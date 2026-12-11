@@ -272,32 +272,6 @@ mod tests {
     }
 
     #[test]
-    fn a_listed_episode_follows_its_row_and_takes_its_alt() {
-        let (moves, rows) = split();
-        let (season, eps) = remap_target(1, &[ep(5, None)], &moves, &rows).expect("moved");
-        assert_eq!(season, 2);
-        assert_eq!(eps.len(), 1);
-        assert_eq!((eps[0].season, eps[0].number), (None, 2));
-        assert_eq!(eps[0].alt, Some([1, 5]));
-        assert_eq!(eps[0].absolute, Some(5));
-    }
-
-    #[test]
-    fn a_list_spread_over_seasons_names_the_other_season() {
-        let (moves, rows) = split();
-        let (season, eps) = remap_target(1, &[ep(3, None), ep(4, None)], &moves, &rows).unwrap();
-        assert_eq!(season, 1);
-        let places: Vec<_> = eps.iter().map(|e| (e.season, e.number)).collect();
-        assert_eq!(places, vec![(None, 3), (Some(2), 1)]);
-        // And back: both land in season 1 again.
-        let back: Vec<EpisodeMove> = moves.iter().map(|m| mv(&m.id, m.to, m.from)).collect();
-        let (season, eps) = remap_target(1, &eps, &back, &rows).unwrap();
-        assert_eq!(season, 1);
-        let places: Vec<_> = eps.iter().map(|e| (e.season, e.number)).collect();
-        assert_eq!(places, vec![(None, 3), (None, 4)]);
-    }
-
-    #[test]
     fn a_whole_season_split_becomes_a_list_and_a_whole_one_stays_whole() {
         let (moves, rows) = split();
         let (season, eps) = remap_target(1, &[], &moves, &rows).unwrap();

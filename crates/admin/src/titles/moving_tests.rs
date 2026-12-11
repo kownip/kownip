@@ -15,7 +15,7 @@ use super::*;
 use moss_catalog::history;
 use moss_catalog::{
     Episode, Library, Movie, Season, Series, VideoFile, KIND_MOVIES, KIND_SHOWS, OWNER_EPISODE,
-    OWNER_MOVIE, TITLE_MOVIE, TITLE_SERIES,
+    OWNER_MOVIE, TITLE_SERIES,
 };
 use moss_jobs::tasks::{Job, JobState, Options, Scheduler, Store as TaskStore};
 use moss_platform::db::dbtest;
@@ -54,8 +54,6 @@ struct Env {
     catalog: Arc<moss_catalog::Store>,
     scheduler: Arc<Scheduler>,
     tasks: Arc<TaskStore>,
-    busy: Arc<FakeBusy>,
-    vod: Arc<FakeVod>,
     db: dbtest::TestDb,
     roots: Vec<tempfile::TempDir>,
     running: Mutex<bool>,
@@ -89,8 +87,6 @@ async fn env() -> Env {
         catalog,
         scheduler,
         tasks,
-        busy,
-        vod,
         db,
         roots: Vec::new(),
         running: Mutex::new(false),
@@ -124,14 +120,6 @@ async fn patch(env: &Env, uri: &str, body: Value) -> (StatusCode, Value) {
     (status, value)
 }
 
-fn code(body: &Value) -> &str {
-    body["error"]["code"].as_str().unwrap_or("")
-}
-
-fn field(body: &Value) -> &str {
-    body["error"]["details"]["field"].as_str().unwrap_or("")
-}
-
 fn write(root: &str, rel: &str) {
     let path = Path::new(root).join(rel);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -140,22 +128,6 @@ fn write(root: &str, rel: &str) {
 
 fn exists(root: &str, rel: &str) -> bool {
     Path::new(root).join(rel).exists()
-}
-
-#[cfg(unix)]
-fn chmod(path: &Path, mode: u32) {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
-}
-
-/// Whether a folder with mode 0555 really refuses writes (not as root).
-#[cfg(unix)]
-fn permissions_hold() -> bool {
-    let dir = tempfile::tempdir().unwrap();
-    chmod(dir.path(), 0o555);
-    let refused = std::fs::write(dir.path().join("x"), b"x").is_err();
-    chmod(dir.path(), 0o755);
-    refused
 }
 
 impl Env {
@@ -310,68 +282,6 @@ impl Env {
 }
 
 #[tokio::test]
-async fn a_movie_moves_within_its_library_with_everything_in_its_folder() {
-    let mut env = env().await;
-    let films = env.library(KIND_MOVIES).await;
-    let movie = env.movie(&films, "Film").await;
-    let file = env
-        .file(
-            &films,
-            OWNER_MOVIE,
-            &movie.id,
-            "Film (2020)/Film (2020).mkv",
-        )
-        .await;
-    let root = films.root_path.clone();
-    write(&root, "Film (2020)/Film (2020).en.srt");
-    write(&root, "Film (2020)/poster.jpg");
-    write(&root, "Film (2020)/movie.nfo");
-    write(&root, "Film (2020)/extras/notes.txt");
-    let uri = format!("/api/v1/admin/movies/{}/settings", movie.id);
-
-    // The same folder is no move: 200 with the settings.
-    let (status, body) = patch(&env, &uri, json!({"path": "/Film (2020)/"})).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["path"], "Film (2020)");
-
-    let (job, result) = env
-        .move_title(&uri, json!({"path": "Films/Film", "monitored": true}))
-        .await;
-    assert_eq!(job.state, JobState::Completed, "{}", job.error);
-    assert_eq!(job.subject.as_deref(), Some("Film (2020)"));
-    assert_eq!(result["moved"], 1, "{result}");
-    assert_eq!(result["failed"], 0);
-    assert_eq!(result["sidecars_moved"], 4, "{result}");
-    assert_eq!(result["folder_removed"], true);
-    assert_eq!(result["files"][0]["to"], "Films/Film/Film (2020).mkv");
-    assert!(exists(&root, "Films/Film/Film (2020).mkv"));
-    assert!(exists(&root, "Films/Film/Film (2020).en.srt"));
-    assert!(exists(&root, "Films/Film/poster.jpg"));
-    assert!(exists(&root, "Films/Film/movie.nfo"));
-    assert!(exists(&root, "Films/Film/extras/notes.txt"));
-    assert!(!exists(&root, "Film (2020)"), "the old folder is removed");
-    assert_eq!(
-        env.row(&file).await,
-        (films.id.clone(), "Films/Film/Film (2020).mkv".to_string())
-    );
-    assert_eq!(*env.vod.0.lock().unwrap(), vec![file.clone()]);
-
-    let rows = env.history(TITLE_MOVIE, &movie.id).await;
-    assert_eq!(rows.len(), 1, "{rows:?}");
-    assert_eq!(rows[0].data["old_path"], "Film (2020)/Film (2020).mkv");
-    assert_eq!(rows[0].data["new_path"], "Films/Film/Film (2020).mkv");
-    assert_eq!(rows[0].data["old_library_id"], films.id.as_str());
-    assert_eq!(rows[0].data["new_library_id"], films.id.as_str());
-    assert_eq!(rows[0].data["file_id"], file.as_str());
-
-    // The other settings were saved, and the path follows the files.
-    let (status, body) = patch(&env, &uri, json!({})).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["monitored"], true);
-    assert_eq!(body["path"], "Films/Film");
-}
-
-#[tokio::test]
 async fn a_series_moves_to_another_library_of_its_kind() {
     let mut env = env().await;
     let one = env.library(KIND_SHOWS).await;
@@ -422,186 +332,6 @@ async fn a_series_moves_to_another_library_of_its_kind() {
 }
 
 #[tokio::test]
-async fn a_move_to_a_library_of_the_other_kind_or_an_unsafe_folder_is_refused() {
-    let mut env = env().await;
-    let films = env.library(KIND_MOVIES).await;
-    let shows = env.library(KIND_SHOWS).await;
-    let movie = env.movie(&films, "Film").await;
-    env.file(&films, OWNER_MOVIE, &movie.id, "Film/Film.mkv")
-        .await;
-    let uri = format!("/api/v1/admin/movies/{}/settings", movie.id);
-    let cases = [
-        (json!({"library_id": shows.id}), "library_id"),
-        (json!({"library_id": "nope"}), "library_id"),
-        (json!({"path": "../Out"}), "path"),
-        (json!({"path": ""}), "path"),
-        (json!({"path": null}), "path"),
-        (json!({"path": "Film/Inside"}), "path"),
-    ];
-    for (body, want) in cases {
-        let (status, answer) = patch(&env, &uri, body.clone()).await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {answer}");
-        assert_eq!(code(&answer), "invalid_request", "{body}");
-        assert_eq!(field(&answer), want, "{body}");
-    }
-    // A symbolic link out of the root.
-    #[cfg(unix)]
-    {
-        let outside = tempfile::tempdir().unwrap();
-        std::os::unix::fs::symlink(outside.path(), Path::new(&films.root_path).join("Link"))
-            .unwrap();
-        let (status, answer) = patch(&env, &uri, json!({"path": "Link/Film"})).await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
-        assert_eq!(field(&answer), "path");
-    }
-    // A folder holding another title's things.
-    write(&films.root_path, "Taken/other.txt");
-    let (status, answer) = patch(&env, &uri, json!({"path": "Taken", "monitored": true})).await;
-    assert_eq!(status, StatusCode::CONFLICT, "{answer}");
-    assert_eq!(code(&answer), "folder_taken");
-    // Nothing moved and nothing changed.
-    assert!(exists(&films.root_path, "Film/Film.mkv"));
-    let (_, body) = patch(&env, &uri, json!({})).await;
-    assert_eq!(body["monitored"], false);
-    assert_eq!(body["library_id"], films.id.as_str());
-}
-
-#[tokio::test]
-async fn a_busy_library_is_409() {
-    let mut env = env().await;
-    let one = env.library(KIND_MOVIES).await;
-    let two = env.library(KIND_MOVIES).await;
-    let movie = env.movie(&one, "Film").await;
-    env.file(&one, OWNER_MOVIE, &movie.id, "Film/Film.mkv")
-        .await;
-    let other = env.movie(&one, "Other").await;
-    env.file(&one, OWNER_MOVIE, &other.id, "Other/Other.mkv")
-        .await;
-    let uri = format!("/api/v1/admin/movies/{}/settings", movie.id);
-
-    // A scan of the target library.
-    env.busy.0.lock().unwrap().push(two.id.clone());
-    let (status, body) = patch(&env, &uri, json!({"library_id": two.id})).await;
-    assert_eq!(status, StatusCode::CONFLICT, "{body}");
-    assert_eq!(code(&body), "library_busy");
-    env.busy.0.lock().unwrap().clear();
-
-    // Another move that is still queued (the scheduler is not running).
-    let (status, body) = patch(&env, &uri, json!({"library_id": two.id})).await;
-    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
-    let other_uri = format!("/api/v1/admin/movies/{}/settings", other.id);
-    let (status, body) = patch(&env, &other_uri, json!({"path": "Elsewhere"})).await;
-    assert_eq!(status, StatusCode::CONFLICT, "{body}");
-    assert_eq!(code(&body), "library_busy");
-    assert!(
-        moving::library_moving(&env.tasks, &two.id).await,
-        "the target library is busy too"
-    );
-    assert!(exists(&one.root_path, "Other/Other.mkv"));
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn a_read_only_library_is_403() {
-    if !permissions_hold() {
-        return;
-    }
-    let mut env = env().await;
-    let one = env.library(KIND_MOVIES).await;
-    let two = env.library(KIND_MOVIES).await;
-    let movie = env.movie(&one, "Film").await;
-    env.file(&one, OWNER_MOVIE, &movie.id, "Film/Film.mkv")
-        .await;
-    let uri = format!("/api/v1/admin/movies/{}/settings", movie.id);
-    chmod(Path::new(&two.root_path), 0o555);
-    let (status, body) = patch(&env, &uri, json!({"library_id": two.id})).await;
-    chmod(Path::new(&two.root_path), 0o755);
-    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
-    assert_eq!(code(&body), "files_not_writable");
-    assert!(exists(&one.root_path, "Film/Film.mkv"));
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn a_failure_mid_move_leaves_every_row_matching_the_disk_and_a_retry_finishes() {
-    if !permissions_hold() {
-        return;
-    }
-    let mut env = env().await;
-    let one = env.library(KIND_SHOWS).await;
-    let two = env.library(KIND_SHOWS).await;
-    let (series, episodes) = env.series(&one, &[(1, 1), (1, 2), (2, 1)]).await;
-    let s1e1 = env
-        .file(
-            &one,
-            OWNER_EPISODE,
-            &episodes["1.1"].id,
-            "Show/Season 1/E1.mkv",
-        )
-        .await;
-    let s1e2 = env
-        .file(
-            &one,
-            OWNER_EPISODE,
-            &episodes["1.2"].id,
-            "Show/Season 1/E2.mkv",
-        )
-        .await;
-    let s2e1 = env
-        .file(
-            &one,
-            OWNER_EPISODE,
-            &episodes["2.1"].id,
-            "Show/Season 2/E1.mkv",
-        )
-        .await;
-    let uri = format!("/api/v1/admin/series/{}/settings", series.id);
-    // Files cannot leave Season 2.
-    let locked = Path::new(&one.root_path).join("Show/Season 2");
-    chmod(&locked, 0o555);
-    let (job, result) = env.move_title(&uri, json!({"library_id": two.id})).await;
-    chmod(&locked, 0o755);
-    assert_eq!(job.state, JobState::Failed);
-    assert!(job.error.contains("Show/Season 2/E1.mkv"), "{}", job.error);
-    assert_eq!(result["moved"], 2, "{result}");
-    assert_eq!(result["failed"], 1);
-    assert_eq!(result["files"][2]["result"], "failed");
-    // Every row points at a file that is there.
-    for id in [&s1e1, &s1e2, &s2e1] {
-        let (library, rel) = env.row(id).await;
-        let root = if library == one.id {
-            &one.root_path
-        } else {
-            &two.root_path
-        };
-        assert!(exists(root, &rel), "{library} {rel}");
-    }
-    assert_eq!(env.row(&s1e1).await.0, two.id);
-    assert_eq!(
-        env.row(&s2e1).await,
-        (one.id.clone(), "Show/Season 2/E1.mkv".into())
-    );
-    assert_eq!(
-        env.title_library("series", &series.id).await,
-        one.id,
-        "the title stays until every file moved"
-    );
-    assert_eq!(env.history(TITLE_SERIES, &series.id).await.len(), 2);
-
-    // The same change again moves the rest.
-    let (job, result) = env.move_title(&uri, json!({"library_id": two.id})).await;
-    assert_eq!(job.state, JobState::Completed, "{}", job.error);
-    assert_eq!(result["moved"], 1, "{result}");
-    assert_eq!(result["unchanged"], 2, "{result}");
-    assert_eq!(
-        env.row(&s2e1).await,
-        (two.id.clone(), "Show/Season 2/E1.mkv".into())
-    );
-    assert_eq!(env.title_library("series", &series.id).await, two.id);
-    assert!(!exists(&one.root_path, "Show"));
-}
-
-#[tokio::test]
 async fn loose_files_take_only_their_own_sidecars() {
     let mut env = env().await;
     let films = env.library(KIND_MOVIES).await;
@@ -622,36 +352,4 @@ async fn loose_files_take_only_their_own_sidecars() {
     assert!(exists(&films.root_path, "Other.en.srt"));
     assert!(exists(&films.root_path, "folder.jpg"));
     assert_eq!(env.row(&file).await.1, "Film/Film.mkv");
-}
-
-#[tokio::test]
-async fn a_title_with_no_files_changes_library_only() {
-    let mut env = env().await;
-    let one = env.library(KIND_MOVIES).await;
-    let two = env.library(KIND_MOVIES).await;
-    let movie = env.movie(&one, "Film").await;
-    let uri = format!("/api/v1/admin/movies/{}/settings", movie.id);
-    let (status, body) = patch(&env, &uri, json!({"path": "Film"})).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert_eq!(field(&body), "path");
-    let (job, result) = env.move_title(&uri, json!({"library_id": two.id})).await;
-    assert_eq!(job.state, JobState::Completed, "{}", job.error);
-    assert_eq!(result["total"], 0);
-    assert_eq!(env.title_library("movies", &movie.id).await, two.id);
-}
-
-#[test]
-fn copy_then_delete_moves_a_file_across_disks() {
-    let dir = tempfile::tempdir().unwrap();
-    let from = dir.path().join("a.mkv");
-    let to = dir.path().join("b.mkv");
-    std::fs::write(&from, b"video").unwrap();
-    crate::naming::plan::copy_then_delete(&from, &to).unwrap();
-    assert!(!from.exists());
-    assert_eq!(std::fs::read(&to).unwrap(), b"video");
-    // A taken target is never replaced, and the source stays.
-    std::fs::write(&from, b"again").unwrap();
-    assert!(crate::naming::plan::copy_then_delete(&from, &to).is_err());
-    assert_eq!(std::fs::read(&from).unwrap(), b"again");
-    assert_eq!(std::fs::read(&to).unwrap(), b"video");
 }

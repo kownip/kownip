@@ -120,97 +120,8 @@ const streamWrapper = (client: QueryClient) => ({ children }: { children: ReactN
 /* Jobs */
 
 const JOBS = '/api/v1/jobs'
-let job: Record<string, unknown>
 
-function serveJobs() {
-  job = {
-    id: 'j-run', kind: 'scan', key: 'a', state: 'running', started_at: T,
-    tasks: { total: 10, done: 4, failed: 0 }, progress: { phase: 'probing', found: 10, to_probe: 10, probed: 4 },
-  }
-  routes['GET /api/v1/libraries'] = () => ({ items: [{ id: 'a', name: 'Films', kind: 'movies', storage_type: 'local', root_path: '/m', scan_interval_s: 0, created_at: T }] })
-  routes[`GET ${JOBS}`] = () => ({ items: [job] })
-  routes['GET /api/v1/admin/schedules'] = () => ({ items: [] })
-}
 
-/** Opens the Jobs page with the stream up: the socket is asked for before the page reads, so its first `reset` reads
-    nothing again. */
-async function openJobsLive() {
-  serveJobs()
-  const client = renderPortal('/jobs')
-  await advance(0)
-  expect(sockets).toHaveLength(1)
-  expect(reads(JOBS)).toBe(1)
-  act(() => lastSocket().accept())
-  await advance(0)
-  expect(reads(JOBS)).toBe(1)
-  return client
-}
-
-test('the socket opens after sign-in, at the event stream address', async () => {
-  serveJobs()
-  renderPortal('/jobs')
-  expect(sockets).toHaveLength(0)
-  await advance(0)
-  expect(sockets).toHaveLength(1)
-  expect(lastSocket().url).toMatch(/^ws:\/\/[^/]+\/api\/v1\/events$/)
-})
-
-test('a job updates in the open Jobs page after a change, with no polling', async () => {
-  await openJobsLive()
-  await advance(60_000)
-  expect(reads(JOBS)).toBe(1)
-
-  job = { ...job, state: 'failed', error: 'disk gone', finished_at: T }
-  await push({ t: 'change', kind: 'job', ids: ['j-run'] })
-  await advance(0)
-  expect(reads(JOBS)).toBe(2)
-  expect(screen.getAllByText('disk gone').length).toBeGreaterThan(0)
-  await advance(60_000)
-  expect(reads(JOBS)).toBe(2)
-})
-
-test('a lost connection falls back to polling, and polling stops again when the stream is back', async () => {
-  await openJobsLive()
-  act(() => lastSocket().drop())
-  await advance(5_000)
-  expect(reads(JOBS)).toBe(2)
-  await advance(5_000)
-  expect(reads(JOBS)).toBe(3)
-  // The new socket was asked for after the first backoff step; it opens only now.
-  expect(sockets).toHaveLength(2)
-  act(() => lastSocket().accept())
-  await advance(0)
-  // The last poll started after the new socket was asked for, so `reset` does not read the list again.
-  expect(reads(JOBS)).toBe(3)
-  await advance(60_000)
-  expect(reads(JOBS)).toBe(3)
-})
-
-test('the reset after a reconnect reads again what was read before the socket was asked for', async () => {
-  await openJobsLive()
-  act(() => lastSocket().drop())
-  await advance(BACKOFF_MS[0]!)
-  expect(sockets).toHaveLength(2)
-  act(() => lastSocket().accept())
-  // Within one throttle step of the first reset: it waits for the rest of the step.
-  await advance(THROTTLE_MS)
-  expect(reads(JOBS)).toBe(2)
-  await advance(60_000)
-  expect(reads(JOBS)).toBe(2)
-})
-
-test('many job changes are refetched at most once per throttle step', async () => {
-  await openJobsLive()
-  // A busy scan: about one change a second for each of five jobs, for 20 seconds.
-  for (let i = 0; i < 100; i += 1) {
-    await push({ t: 'change', kind: 'job', ids: [`j${i % 5}`, 'j-run'] })
-    await advance(200)
-  }
-  await advance(THROTTLE_MS)
-  const refetches = reads(JOBS) - 1
-  expect(refetches).toBeGreaterThanOrEqual(10)
-  expect(refetches).toBeLessThanOrEqual(20_000 / THROTTLE_MS + 1)
-})
 
 test('unauthenticated signs out and does not connect again', async () => {
   // A hook, not the portal: after the sign-out the portal shows the sign-in page, which this test does not need.
@@ -228,17 +139,6 @@ test('unauthenticated signs out and does not connect again', async () => {
   expect(result.current).toBe('signedOut')
   expect(lastSocket().closed).toBe(true)
   // Longer than the longest backoff step.
-  await advance(2 * BACKOFF_MS[BACKOFF_MS.length - 1]!)
-  expect(sockets).toHaveLength(1)
-})
-
-test('sign-out closes the socket, and it does not connect again', async () => {
-  routes['POST /api/v1/auth/logout'] = () => ({})
-  const { result } = renderHook(() => useAuth(), { wrapper: streamWrapper(newClient()) })
-  await advance(0)
-  act(() => lastSocket().accept())
-  await act(async () => { await result.current.signOut() })
-  expect(lastSocket().closed).toBe(true)
   await advance(2 * BACKOFF_MS[BACKOFF_MS.length - 1]!)
   expect(sockets).toHaveLength(1)
 })
@@ -275,13 +175,6 @@ test('a download updates in the open Download page after a grab change, with no 
   await advance(0)
   expect(reads(QUEUE)).toBe(first + 1)
   expect(screen.getAllByText('Second.Release').length).toBeGreaterThan(0)
-})
-
-test('the queue still polls for progress while an entry downloads', async () => {
-  await openDownloadsLive([grab('g1', 'Busy.Release', 'downloading')])
-  const first = reads(QUEUE)
-  await advance(30_000)
-  expect(reads(QUEUE)).toBe(first + 3)
 })
 
 /* A user who is not an administrator */

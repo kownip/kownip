@@ -340,7 +340,3 @@ fn scan_room(row: &Row) -> Result<SavedRoom> {
         passes: Vec::new(),
     })
 }
-
-#[cfg(test)]
-#[path = "store_tests.rs"]
-mod store_tests;

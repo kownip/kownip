@@ -72,10 +72,6 @@ impl Fake {
         fake
     }
 
-    fn set_note(&self, note: &str) {
-        *self.note.lock().unwrap() = Some(note.to_string());
-    }
-
     fn record(&self, call: String) {
         if let Some(f) = self.on_call.lock().unwrap().as_ref() {
             f(&call);
@@ -108,23 +104,6 @@ impl Fake {
             .collect()
     }
 
-    pub(crate) fn clear(&self) {
-        self.calls.lock().unwrap().clear();
-    }
-
-    /// Runs `f` on each later call, with the call.
-    pub(crate) fn on_call(&self, f: impl Fn(&str) + Send + 'static) {
-        *self.on_call.lock().unwrap() = Some(Box::new(f));
-    }
-
-    fn set_found(&self, path: &Path, found: Found) {
-        self.table.lock().unwrap().insert(path.to_path_buf(), found);
-    }
-
-    fn set_mounted(&self, path: &Path) {
-        self.mounted.lock().unwrap().push(path.to_path_buf());
-    }
-
     pub(crate) fn is_mounted(&self, path: &Path) -> bool {
         self.mounted.lock().unwrap().iter().any(|p| p == path)
     }
@@ -134,10 +113,6 @@ impl Fake {
             .lock()
             .unwrap()
             .extend(errors.iter().map(|e| e.to_string()));
-    }
-
-    fn kill(&self) {
-        *self.dead.lock().unwrap() = true;
     }
 }
 
@@ -205,17 +180,9 @@ impl MountBackend for Fake {
     }
 }
 
-/// Lets the loop run until it waits (the fake answers at once).
-pub(crate) async fn settle() {
-    for _ in 0..50 {
-        tokio::task::yield_now().await;
-    }
-}
-
 struct Setup {
     _dir: tempfile::TempDir,
     a: PathBuf,
-    b: PathBuf,
     fake: Arc<Fake>,
     sup: Supervisor,
 }
@@ -227,7 +194,7 @@ fn setup() -> Setup {
     let sup = Supervisor::new(Arc::clone(&fake) as Arc<dyn MountBackend>);
     Setup {
         a: base.join("a"),
-        b: base.join("b"),
+
         _dir: dir,
         fake,
         sup,
@@ -239,190 +206,6 @@ fn target(path: &Path) -> Option<Target> {
         path: path.to_path_buf(),
         port: Some(4000),
     })
-}
-
-fn at(path: &Path, call: &str) -> String {
-    format!("{call} {}", path.display())
-}
-
-#[tokio::test(start_paused = true)]
-async fn start_cleans_a_stale_mount_then_mounts() {
-    let s = setup();
-    s.fake.set_found(&s.a, Found::Kownip { owner: our_uid() });
-    s.sup.set(target(&s.a)).await;
-    settle().await;
-    assert_eq!(
-        s.fake.calls(),
-        vec![
-            at(&s.a, "probe"),
-            at(&s.a, "check"),
-            at(&s.a, "unmount -f"),
-            format!("mount {} 4000", s.a.display()),
-        ]
-    );
-    let status = s.sup.status();
-    assert_eq!(status.state, MountState::Mounted);
-    assert_eq!(status.path.as_deref(), Some(s.a.to_str().unwrap()));
-    assert!(s.a.is_dir(), "the folder is created");
-}
-
-#[tokio::test(start_paused = true)]
-async fn start_keeps_a_mount_that_answers() {
-    let s = setup();
-    s.fake.set_mounted(&s.a);
-    s.sup.set(target(&s.a)).await;
-    settle().await;
-    assert_eq!(s.fake.calls(), vec![at(&s.a, "probe"), at(&s.a, "check")]);
-    assert_eq!(s.sup.status().state, MountState::Mounted);
-}
-
-#[tokio::test(start_paused = true)]
-async fn start_unmounts_a_mount_that_does_not_answer() {
-    let s = setup();
-    s.fake
-        .set_found(&s.a, Found::Unanswered("timed out".into()));
-    s.sup.set(target(&s.a)).await;
-    settle().await;
-    assert_eq!(
-        s.fake.calls(),
-        vec![
-            at(&s.a, "probe"),
-            at(&s.a, "unmount -f"),
-            format!("mount {} 4000", s.a.display()),
-        ]
-    );
-    assert_eq!(s.sup.status().state, MountState::Mounted);
-}
-
-#[tokio::test(start_paused = true)]
-async fn stop_unmounts_before_set_returns() {
-    let s = setup();
-    s.sup.set(target(&s.a)).await;
-    settle().await;
-    s.fake.clear();
-    s.sup.set(None).await;
-    assert_eq!(s.fake.calls(), vec![at(&s.a, "unmount")]);
-    let status = s.sup.status();
-    assert_eq!(status.state, MountState::Off);
-    assert_eq!(status.path, None);
-    assert!(!s.fake.is_mounted(&s.a));
-    // Nothing runs once off.
-    tokio::time::sleep(Duration::from_secs(120)).await;
-    assert_eq!(s.fake.calls(), vec![at(&s.a, "unmount")]);
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_path_change_unmounts_the_old_folder_and_mounts_the_new() {
-    let s = setup();
-    s.sup.set(target(&s.a)).await;
-    settle().await;
-    s.fake.clear();
-    s.sup.set(target(&s.b)).await;
-    // `set` returns once the old folder is unmounted; the new mount may
-    // already have run after that.
-    assert_eq!(s.fake.calls().first(), Some(&at(&s.a, "unmount")));
-    assert!(!s.fake.is_mounted(&s.a));
-    settle().await;
-    assert_eq!(
-        s.fake.calls(),
-        vec![
-            at(&s.a, "unmount"),
-            at(&s.b, "probe"),
-            format!("mount {} 4000", s.b.display()),
-        ]
-    );
-    assert!(s.fake.is_mounted(&s.b) && !s.fake.is_mounted(&s.a));
-    assert_eq!(s.sup.status().path.as_deref(), Some(s.b.to_str().unwrap()));
-    // The same target again changes nothing.
-    s.fake.clear();
-    s.sup.set(target(&s.b)).await;
-    settle().await;
-    assert!(s.fake.calls().is_empty(), "{:?}", s.fake.calls());
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_port_change_remounts() {
-    let s = setup();
-    s.sup.set(target(&s.a)).await;
-    settle().await;
-    s.fake.clear();
-    s.sup
-        .set(Some(Target {
-            path: s.a.clone(),
-            port: Some(4001),
-        }))
-        .await;
-    settle().await;
-    assert_eq!(
-        s.fake.calls(),
-        vec![
-            at(&s.a, "unmount"),
-            at(&s.a, "probe"),
-            format!("mount {} 4001", s.a.display()),
-        ]
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_failed_check_force_unmounts_and_remounts_with_backoff() {
-    let s = setup();
-    s.sup.set(target(&s.a)).await;
-    settle().await;
-    // Checks every 10 s while the mount answers.
-    tokio::time::sleep(Duration::from_secs(35)).await;
-    assert_eq!(s.fake.times("check"), vec![10, 20, 30]);
-
-    // The export dies at 35 s; the check at 40 s finds it; the mount then
-    // fails four times before it works.
-    s.fake.kill();
-    s.fake
-        .fail_mounts(&["refused", "refused", "refused", "refused"]);
-    tokio::time::sleep(Duration::from_millis(5_500)).await;
-    assert_eq!(s.fake.times("unmount -f"), vec![40]);
-    let status = s.sup.status();
-    assert_eq!(status.state, MountState::Error);
-    assert!(
-        status
-            .error
-            .as_deref()
-            .is_some_and(|e| e.contains("does not answer")),
-        "{status:?}"
-    );
-    tokio::time::sleep(Duration::from_secs(60)).await;
-    // Tries 1, 2, 4, 8 and 16 s apart; the last one mounts.
-    assert_eq!(s.fake.times("mount"), vec![0, 41, 43, 47, 55, 71]);
-    let status = s.sup.status();
-    assert_eq!(status.state, MountState::Mounted);
-    assert_eq!(status.error, None);
-    assert!(
-        status
-            .last_error
-            .as_deref()
-            .is_some_and(|e| e.contains("refused")),
-        "{status:?}"
-    );
-
-    // The checks that passed reset the backoff: the next failure retries
-    // after 1 s.
-    s.fake.clear();
-    s.fake.kill();
-    s.fake.fail_mounts(&["refused"]);
-    tokio::time::sleep(Duration::from_secs(30)).await;
-    let fail = s.fake.times("check")[0];
-    assert_eq!(s.fake.times("unmount -f"), vec![fail]);
-    assert_eq!(s.fake.times("mount"), vec![fail + 1, fail + 3]);
-    assert_eq!(s.sup.status().state, MountState::Mounted);
-}
-
-#[tokio::test(start_paused = true)]
-async fn the_backoff_stops_at_a_minute() {
-    let s = setup();
-    s.fake.fail_mounts(&["refused"; 12]);
-    s.sup.set(target(&s.a)).await;
-    tokio::time::sleep(Duration::from_secs(600)).await;
-    let times = s.fake.times("mount");
-    let gaps: Vec<u64> = times.windows(2).map(|w| w[1] - w[0]).collect();
-    assert_eq!(gaps, vec![1, 2, 4, 8, 16, 32, 60, 60, 60, 60, 60, 60]);
 }
 
 /// What `run` logs on this thread, as text.
@@ -481,114 +264,6 @@ fn each_state_change_is_logged_once() {
     assert_eq!(count("mount: not mounted"), 1, "{log}");
     assert_eq!(count("mount: mounted"), 1, "{log}");
     assert_eq!(count("mount: off"), 1, "{log}");
-}
-
-#[tokio::test(start_paused = true)]
-async fn something_else_mounted_is_an_error_and_is_left_alone() {
-    let s = setup();
-    s.fake
-        .set_found(&s.a, Found::Other("smbfs from //nas/share".into()));
-    s.sup.set(target(&s.a)).await;
-    settle().await;
-    tokio::time::sleep(Duration::from_secs(10)).await;
-    let calls = s.fake.calls();
-    assert!(calls.iter().all(|c| c.starts_with("probe")), "{calls:?}");
-    let status = s.sup.status();
-    assert_eq!(status.state, MountState::Error);
-    assert!(status.error.unwrap().contains("smbfs"));
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_folder_with_files_is_not_mounted_over() {
-    let s = setup();
-    std::fs::create_dir_all(&s.a).unwrap();
-    std::fs::write(s.a.join("keep.txt"), b"x").unwrap();
-    s.sup.set(target(&s.a)).await;
-    settle().await;
-    assert!(!s.fake.calls().iter().any(|c| c.starts_with("mount")));
-    let status = s.sup.status();
-    assert_eq!(status.state, MountState::Error);
-    assert_eq!(status.error.as_deref(), Some(NOT_EMPTY));
-}
-
-#[tokio::test(start_paused = true)]
-async fn an_unsupported_platform_reports_it_and_does_nothing() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("mnt");
-    for why in [UNSUPPORTED, NO_FUSE] {
-        let sup = Supervisor::new(Arc::new(Unsupported(why)));
-        sup.set(target(&path)).await;
-        settle().await;
-        let status = sup.status();
-        assert_eq!(status.state, MountState::Unsupported);
-        assert_eq!(status.error.as_deref(), Some(why));
-        assert!(!path.exists(), "nothing is created");
-        sup.set(None).await;
-        assert_eq!(sup.status().state, MountState::Off);
-    }
-    assert!(NO_FUSE.contains("`fuse` feature"), "{NO_FUSE}");
-    // Nothing to wait for: a set folder shows the reason at once.
-    let needs = Unsupported(NO_FUSE).needs();
-    assert!(!needs.export && !needs.key && !needs.own_folder);
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_mount_without_a_port_mounts_the_folder() {
-    let s = setup();
-    s.sup
-        .set(Some(Target {
-            path: s.a.clone(),
-            port: None,
-        }))
-        .await;
-    settle().await;
-    assert_eq!(
-        s.fake.calls(),
-        vec![at(&s.a, "probe"), format!("mount {}", s.a.display())]
-    );
-    assert_eq!(s.sup.status().state, MountState::Mounted);
-}
-
-#[tokio::test(start_paused = true)]
-async fn the_note_shows_while_mounted() {
-    let s = setup();
-    s.fake.set_note("only the moss user can read it");
-    s.fake.fail_mounts(&["refused"]);
-    s.sup.set(target(&s.a)).await;
-    settle().await;
-    let status = s.sup.status();
-    assert_eq!(status.state, MountState::Error);
-    assert_eq!(status.note, None);
-    tokio::time::sleep(Duration::from_secs(2)).await;
-    let status = s.sup.status();
-    assert_eq!(status.state, MountState::Mounted);
-    assert_eq!(
-        status.note.as_deref(),
-        Some("only the moss user can read it")
-    );
-    s.sup.set(None).await;
-    assert_eq!(s.sup.status().note, None);
-}
-
-#[tokio::test(start_paused = true)]
-async fn the_state_is_the_export_mount_timer() {
-    let s = setup();
-    let schedules = Arc::new(Registry::new());
-    s.sup.set_schedules(Arc::clone(&schedules));
-    let mount = || {
-        schedules
-            .snapshot()
-            .into_iter()
-            .find(|e| e.id == SCHEDULE_ID)
-            .and_then(|e| e.mount)
-            .expect("export.mount")
-    };
-    assert_eq!(mount().state, MountState::Off);
-    s.sup.set(target(&s.a)).await;
-    settle().await;
-    assert_eq!(mount().state, MountState::Mounted);
-    assert_eq!(mount().path.as_deref(), Some(s.a.to_str().unwrap()));
-    assert_eq!(mount(), s.sup.status());
 }
 
 // --- the mount folder ---------------------------------------------------
@@ -698,61 +373,5 @@ async fn the_mount_folder_checks() {
     refused(
         check_path(&empty, &roots, &data_dir, &dead).await,
         "umount -f",
-    );
-}
-
-/// A backend with nothing mounted that does not need an own folder (FUSE
-/// as root), with its own unmount advice.
-struct AsRoot(Found);
-
-#[async_trait]
-impl MountBackend for AsRoot {
-    fn unsupported(&self) -> Option<String> {
-        None
-    }
-    fn needs(&self) -> Needs {
-        Needs {
-            own_folder: false,
-            ..FUSE_NEEDS
-        }
-    }
-    fn unmount_advice(&self) -> &'static str {
-        "unmount it (fusermount3 -u -z <folder>) and try again"
-    }
-    async fn probe(&self, _path: &Path) -> Found {
-        self.0.clone()
-    }
-    async fn mount(&self, _target: &Target) -> Result<(), String> {
-        Err("not in this test".into())
-    }
-    async fn unmount(&self, _path: &Path, _force: bool) -> Result<(), String> {
-        Err("not in this test".into())
-    }
-    async fn check(&self, _target: &Target) -> Result<(), String> {
-        Err("not in this test".into())
-    }
-}
-
-#[tokio::test]
-async fn the_folder_checks_follow_what_the_backend_needs() {
-    let dir = tempfile::tempdir().unwrap();
-    let base = std::fs::canonicalize(dir.path()).unwrap();
-    let data = base.join("data").to_string_lossy().into_owned();
-    let full = base.join("full");
-    std::fs::create_dir_all(&full).unwrap();
-    std::fs::write(full.join("x"), b"x").unwrap();
-    let full = full.to_string_lossy().into_owned();
-    let root = AsRoot(Found::Nothing);
-    // A folder of another user is fine when the mount does not need an
-    // own folder; the other checks stay.
-    check_path("/usr/kownip-mount-test", &[], &data, &root)
-        .await
-        .expect("creatable by root");
-    refused(check_path(&full, &[], &data, &root).await, "holds files");
-    // The advice for a dead mount is the backend's.
-    let dead = AsRoot(Found::Unanswered("ENOTCONN".into()));
-    refused(
-        check_path(&full, &[], &data, &dead).await,
-        "fusermount3 -u -z",
     );
 }

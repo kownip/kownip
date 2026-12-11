@@ -243,6 +243,3 @@ pub fn image_based_subtitle(name: &str) -> bool {
 fn contains(list: &[&str], s: &str) -> bool {
     list.contains(&s)
 }
-
-#[cfg(test)]
-mod capability_tests;

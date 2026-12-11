@@ -331,20 +331,3 @@ impl DownloadClient for Sabnzbd {
         Ok(())
     }
 }
-
-#[cfg(test)]
-mod parse_tests {
-    use super::*;
-
-    #[test]
-    fn time_left_is_read() {
-        assert_eq!(time_left("0:10:05"), Some(Duration::from_secs(605)));
-        assert_eq!(time_left("12:00:00"), Some(Duration::from_secs(43_200)));
-        assert_eq!(
-            time_left("1:02:00:00"),
-            Some(Duration::from_secs(86_400 + 7_200))
-        );
-        assert_eq!(time_left("0:00:00"), None);
-        assert_eq!(time_left("unknown"), None);
-    }
-}

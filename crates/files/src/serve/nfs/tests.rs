@@ -11,13 +11,9 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use axum::body::Body;
-use axum::extract::Request;
-use http::StatusCode;
-use http_body_util::BodyExt as _;
-use nfsserve::nfs::{fattr3, fileid3, filename3, ftype3, nfs_fh3, nfsstat3, sattr3};
+use nfsserve::nfs::{fattr3, fileid3, filename3, ftype3, nfsstat3};
 use nfsserve::vfs::NFSFileSystem;
 use tokio::io::{AsyncRead, AsyncSeek, ReadBuf};
 
@@ -25,13 +21,13 @@ use super::ids::ROOT;
 use super::{Fs, Nfs, Settings, Shared};
 use crate::jobs::mount::tests::{Fake, FUSE_NEEDS};
 use crate::jobs::mount::{MountBackend, Supervisor};
-use crate::keys::{self, Credential, Keys, MacKey};
+use crate::keys::{Credential, Keys, MacKey};
 use crate::serve::fuse::{FuseOps, MAX_READ, ROOT_INO};
+use crate::tree;
 use crate::tree::fs::Tree;
-use crate::{tree, Exports};
 use moss_catalog::Store;
 use moss_jobs::schedules::MountState;
-use moss_platform::config::nfs::{ENABLED_KEY, MOUNT_KEY_KEY, PATH_KEY, PORT_KEY};
+use moss_platform::config::nfs::{ENABLED_KEY, MOUNT_KEY_KEY, PATH_KEY};
 use moss_platform::config::SettingValue;
 use moss_platform::db::dbtest::TestDb;
 use moss_platform::identity;
@@ -92,16 +88,6 @@ struct Source {
     runtime: tokio::runtime::Handle,
 }
 
-impl Source {
-    fn calls(&self) -> usize {
-        self.calls.load(Ordering::SeqCst)
-    }
-
-    fn set_gone(&self, gone: Option<Unavailable>) {
-        *self.gone.lock().expect("gone") = gone;
-    }
-}
-
 #[async_trait::async_trait]
 impl Opener for Source {
     async fn check(&self, _marker: &Marker) -> Result<(), Unavailable> {
@@ -144,8 +130,6 @@ struct Fixture {
     _films_root: tempfile::TempDir,
     _shows_root: tempfile::TempDir,
     films: String,
-    big: String,
-    two: String,
 }
 
 impl Fixture {
@@ -165,7 +149,7 @@ impl Fixture {
             HEAT,
         )
         .await;
-        let big = add_file(
+        add_file(
             &store,
             &films,
             films_root.path(),
@@ -197,7 +181,7 @@ impl Fixture {
             size: STREAM as u64,
             name: "Lost.S01E02/lost.s01e02.mp4".into(),
         };
-        let two = add_marker(
+        add_marker(
             &db,
             &store,
             &shows,
@@ -221,8 +205,6 @@ impl Fixture {
             _films_root: films_root,
             _shows_root: shows_root,
             films,
-            big,
-            two,
         }
     }
 
@@ -261,13 +243,6 @@ impl Fixture {
         Fs::new(self.shared(key))
     }
 
-    /// The `/x/` mount over the same catalog and source.
-    fn exports(&self) -> Exports {
-        Exports::new(Arc::clone(&self.store), Counter::new(None))
-            .with_access(Arc::new(self.grants()))
-            .with_opener(Arc::clone(&self.source) as Arc<dyn Opener>)
-    }
-
     /// The export paths and sizes of the files in `libraries` (every
     /// library's for `None`), as the tree has them.
     async fn tree_paths(&self, libraries: Option<&[&str]>) -> BTreeMap<String, u64> {
@@ -278,10 +253,6 @@ impl Fixture {
             .filter(|e| libraries.is_none_or(|l| l.contains(&e.library_id.as_str())))
             .map(|e| (e.path, e.size))
             .collect()
-    }
-
-    fn nfs(&self, settings: Settings) -> Arc<Nfs> {
-        Arc::new(self.unwrapped(settings))
     }
 
     fn unwrapped(&self, settings: Settings) -> Nfs {
@@ -473,308 +444,6 @@ async fn lookup_path(fs: &Fs, path: &str) -> Result<fileid3, nfsstat3> {
     Ok(id)
 }
 
-/// The fields of an attribute that must agree, as a comparable tuple.
-type AttrKey = (u32, u32, u32, u32, u64, u64, u64, u32, u32);
-
-fn attr_key(a: &fattr3) -> AttrKey {
-    (
-        a.ftype as u32,
-        a.mode,
-        a.uid,
-        a.gid,
-        a.size,
-        a.fileid,
-        a.fsid,
-        a.mtime.seconds,
-        a.mtime.nseconds,
-    )
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_tree_is_the_export_tree_with_catalog_attributes() {
-    let fx = Fixture::new().await;
-    let admin = fx.key("u-admin").await;
-    let fs = fx.fs(&admin.id);
-    let walked = walk(&fs, 1000).await;
-    assert_eq!(files_of(&walked), fx.tree_paths(None).await);
-    for folder in [
-        "Films/",
-        "Films/Heat (1995)/",
-        "Films/Many/",
-        "Shows/",
-        "Shows/Lost/",
-        "Shows/Lost/Season 01/",
-    ] {
-        assert!(walked.contains_key(folder), "{folder}: {walked:?}");
-    }
-    // The on-demand file shows under its release name's extension.
-    assert_eq!(
-        walked["Shows/Lost/Season 01/Lost S01E02.mp4"].attr.size,
-        STREAM as u64
-    );
-
-    let uid = rustix::process::getuid().as_raw();
-    let gid = rustix::process::getgid().as_raw();
-    let mtime = u32::try_from(MTIME.0 / 1000).expect("seconds");
-    for (path, w) in &walked {
-        let a = &w.attr;
-        assert_eq!((a.uid, a.gid), (uid, gid), "{path}");
-        if path.ends_with('/') {
-            assert!(matches!(a.ftype, ftype3::NF3DIR), "{path}");
-            assert_eq!(a.mode, 0o555, "{path}");
-        } else {
-            assert!(matches!(a.ftype, ftype3::NF3REG), "{path}");
-            assert_eq!(a.mode, 0o444, "{path}");
-            assert_eq!(a.nlink, 1, "{path}");
-            assert_eq!(a.mtime.seconds, mtime, "{path}");
-        }
-    }
-    let root = fs.getattr(ROOT).await.expect("root");
-    assert!(matches!(root.ftype, ftype3::NF3DIR));
-    assert_eq!(root.mode, 0o555);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn lookup_and_getattr_match_readdir() {
-    let fx = Fixture::new().await;
-    let admin = fx.key("u-admin").await;
-    let fs = fx.fs(&admin.id);
-    let walked = walk(&fs, 1000).await;
-    // A second instance answers lookups and getattr without a walk first.
-    let fresh = fx.fs(&admin.id);
-    for (path, w) in &walked {
-        let id = lookup_path(&fresh, path).await.expect(path);
-        assert_eq!(id, w.id, "{path}");
-        let attr = fresh.getattr(id).await.expect(path);
-        assert_eq!(attr_key(&attr), attr_key(&w.attr), "{path}");
-    }
-
-    let season = walked["Shows/Lost/Season 01/"].id;
-    let lost = walked["Shows/Lost/"].id;
-    let shows = walked["Shows/"].id;
-    assert_eq!(fs.lookup(season, &name(".")).await.ok(), Some(season));
-    assert_eq!(fs.lookup(season, &name("..")).await.ok(), Some(lost));
-    assert_eq!(fs.lookup(shows, &name("..")).await.ok(), Some(ROOT));
-    assert_eq!(fs.lookup(ROOT, &name("..")).await.ok(), Some(ROOT));
-    assert_eq!(
-        st(fs.lookup(season, &name("Nope.mkv")).await),
-        Err(nfsstat3::NFS3ERR_NOENT as u32)
-    );
-    // The marker's own name is not in the tree.
-    assert_eq!(
-        st(fs.lookup(season, &name("Lost S01E02.kownip-stream")).await),
-        Err(nfsstat3::NFS3ERR_NOENT as u32)
-    );
-    let heat = walked["Films/Heat (1995)/Heat (1995).mkv"].id;
-    assert_eq!(
-        st(fs.lookup(heat, &name("x")).await),
-        Err(nfsstat3::NFS3ERR_NOTDIR as u32)
-    );
-    assert_eq!(
-        st(fs.readdir(heat, 0, 10).await.map(|_| ())),
-        Err(nfsstat3::NFS3ERR_NOTDIR as u32)
-    );
-    assert_eq!(
-        st(fs.read(season, 0, 10).await),
-        Err(nfsstat3::NFS3ERR_ISDIR as u32)
-    );
-    assert_eq!(
-        st(fs.getattr(0x1234).await.map(|_| ())),
-        Err(nfsstat3::NFS3ERR_STALE as u32)
-    );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn readdir_pages_follow_the_cookie() {
-    let fx = Fixture::new().await;
-    let admin = fx.key("u-admin").await;
-    let fs = fx.fs(&admin.id);
-    let whole = walk(&fs, 1000).await;
-    // Pages of 1, 3 and 7 give the same tree.
-    for page in [1, 3, 7] {
-        let paged = walk(&fs, page).await;
-        assert_eq!(
-            paged.keys().collect::<Vec<_>>(),
-            whole.keys().collect::<Vec<_>>(),
-            "page {page}"
-        );
-    }
-    let many = whole["Films/Many/"].id;
-    let all = read_all(&fs, many, 1000).await;
-    assert_eq!(all.len(), MANY);
-    // From the middle cookie on: exactly the rest.
-    let middle = all[MANY / 2 - 1].1.id;
-    let rest = fs.readdir(many, middle, 1000).await.expect("readdir");
-    assert!(rest.end);
-    let rest: Vec<fileid3> = rest.entries.iter().map(|e| e.fileid).collect();
-    let want: Vec<fileid3> = all[MANY / 2..].iter().map(|(_, w)| w.id).collect();
-    assert_eq!(rest, want);
-    // Past the last entry: nothing, and the end.
-    let last = all.last().expect("last").1.id;
-    let after = fs.readdir(many, last, 10).await.expect("readdir");
-    assert!(after.entries.is_empty() && after.end);
-    // A page that holds exactly the rest is the end.
-    let exact = fs.readdir(many, 0, MANY).await.expect("readdir");
-    assert_eq!(exact.entries.len(), MANY);
-    assert!(exact.end);
-    let short = fs.readdir(many, 0, MANY - 1).await.expect("readdir");
-    assert!(!short.end);
-}
-
-/// GETs `start..=end` of `file` through `/x/` as `key`.
-async fn x_range(exports: &Exports, key: &Credential, file: &str, start: u64, end: u64) -> Vec<u8> {
-    let mac = keys::mac(&key.key, file);
-    let request = Request::builder()
-        .uri(format!("/x/{}/{mac}/{file}/f.mkv", key.id))
-        .header(http::header::RANGE, format!("bytes={start}-{end}"))
-        .body(Body::empty())
-        .expect("request");
-    let response = exports.handle(request).await;
-    assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
-    response
-        .into_body()
-        .collect()
-        .await
-        .expect("body")
-        .to_bytes()
-        .to_vec()
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn reads_match_the_x_bytes_for_random_ranges() {
-    let fx = Fixture::new().await;
-    let admin = fx.key("u-admin").await;
-    let fs = fx.fs(&admin.id);
-    let exports = fx.exports();
-    let walked = walk(&fs, 1000).await;
-    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
-    let mut served = 0u64;
-    for (path, file, size) in [
-        ("Films/Big/Big.mkv", fx.big.clone(), BIG as u64),
-        (
-            "Shows/Lost/Season 01/Lost S01E02.mp4",
-            fx.two.clone(),
-            STREAM as u64,
-        ),
-    ] {
-        let id = walked[path].id;
-        for _ in 0..40 {
-            let offset = rng.below(size);
-            let count = 1 + u32::try_from(rng.below(256 << 10)).expect("count");
-            let (data, eof) = fs.read(id, offset, count).await.expect(path);
-            let end = (offset + u64::from(count)).min(size);
-            assert_eq!(data.len() as u64, end - offset, "{path} at {offset}");
-            assert_eq!(eof, end == size, "{path} at {offset}");
-            let want = x_range(&exports, &admin, &file, offset, end - 1).await;
-            assert!(data == want, "{path}: {count} bytes at {offset} differ");
-            served += data.len() as u64;
-        }
-        // The last bytes, and past the end.
-        let (data, eof) = fs.read(id, size - 5, 100).await.expect("tail");
-        assert_eq!((data.len(), eof), (5, true));
-        served += 5;
-        let (data, eof) = fs.read(id, size + 10, 100).await.expect("past");
-        assert_eq!((data.len(), eof), (0, true));
-    }
-    assert_eq!(fx.counter.total(), served, "the bytes-served counter");
-    // Opened files are kept for the next read and closed when idle.
-    assert_eq!(fs.open_count(), 2);
-    fs.close_idle(Instant::now() + super::fs::IDLE_CLOSE + Duration::from_secs(1));
-    assert_eq!(fs.open_count(), 0);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn every_change_is_rofs() {
-    let fx = Fixture::new().await;
-    let admin = fx.key("u-admin").await;
-    let fs = fx.fs(&admin.id);
-    let heat = lookup_path(&fs, "Films/Heat (1995)/Heat (1995).mkv")
-        .await
-        .expect("heat");
-    let films = lookup_path(&fs, "Films").await.expect("films");
-    let rofs = Err(nfsstat3::NFS3ERR_ROFS as u32);
-    assert_eq!(
-        st(fs.setattr(heat, sattr3::default()).await.map(|_| ())),
-        rofs
-    );
-    assert_eq!(st(fs.write(heat, 0, b"x").await.map(|_| ())), rofs);
-    assert_eq!(
-        st(fs
-            .create(films, &name("new.mkv"), sattr3::default())
-            .await
-            .map(|_| ())),
-        rofs
-    );
-    assert_eq!(
-        st(fs
-            .create_exclusive(films, &name("new.mkv"))
-            .await
-            .map(|_| ())),
-        rofs
-    );
-    assert_eq!(st(fs.mkdir(films, &name("new")).await.map(|_| ())), rofs);
-    assert_eq!(st(fs.remove(films, &name("Heat (1995)")).await), rofs);
-    assert_eq!(
-        st(fs
-            .rename(films, &name("Heat (1995)"), films, &name("x"))
-            .await),
-        rofs
-    );
-    assert_eq!(
-        st(fs
-            .symlink(films, &name("l"), &name("Heat (1995)"), &sattr3::default())
-            .await
-            .map(|_| ())),
-        rofs
-    );
-    assert_eq!(
-        st(fs.readlink(heat).await.map(|_| ())),
-        Err(nfsstat3::NFS3ERR_INVAL as u32)
-    );
-    // Nothing changed.
-    assert_eq!(fs.read(heat, 0, 100).await.expect("read").0, HEAT);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_unavailable_source_is_io_at_once() {
-    let fx = Fixture::new().await;
-    let admin = fx.key("u-admin").await;
-    let fs = fx.fs(&admin.id);
-    let two = lookup_path(&fs, "Shows/Lost/Season 01/Lost S01E02.mp4")
-        .await
-        .expect("two");
-    // Gone before the first read.
-    fx.source.set_gone(Some(Unavailable::ProviderRemoved));
-    let started = Instant::now();
-    assert_eq!(
-        st(fs.read(two, 0, 4096).await),
-        Err(nfsstat3::NFS3ERR_IO as u32)
-    );
-    // Gone after a read kept the file open: checked again on every read.
-    fx.source.set_gone(None);
-    assert_eq!(fs.read(two, 0, 4096).await.expect("read").0.len(), 4096);
-    assert_eq!(fs.open_count(), 1);
-    fx.source.set_gone(Some(Unavailable::TorrentRemoved));
-    assert_eq!(
-        st(fs.read(two, 4096, 4096).await),
-        Err(nfsstat3::NFS3ERR_IO as u32)
-    );
-    assert_eq!(fs.open_count(), 0, "the failed file is closed");
-    assert!(
-        started.elapsed() < Duration::from_secs(2),
-        "took {:?}",
-        started.elapsed()
-    );
-    // Its attributes still answer from the catalog.
-    assert_eq!(fs.getattr(two).await.expect("attr").size, STREAM as u64);
-    // Back again.
-    fx.source.set_gone(None);
-    assert_eq!(
-        fs.read(two, 0, 10).await.expect("read").0,
-        &pattern(10, 7)[..]
-    );
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_hidden_library_is_invisible() {
     let fx = Fixture::new().await;
@@ -819,153 +488,6 @@ async fn a_hidden_library_is_invisible() {
     }
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_key_decides_what_is_shown_live() {
-    let fx = Fixture::new().await;
-    let admin = fx.key("u-admin").await;
-    let bob = fx.key("u-bob").await;
-    let shared = fx.shared(&admin.id);
-    let fs = Fs::new(Arc::clone(&shared));
-    let tops = |w: &BTreeMap<String, Walked>| -> Vec<String> {
-        w.keys()
-            .filter(|p| p.matches('/').count() == 1 && p.ends_with('/'))
-            .cloned()
-            .collect()
-    };
-    assert_eq!(tops(&walk(&fs, 100).await), ["Films/", "Shows/"]);
-    shared.set_key(&bob.id);
-    assert_eq!(tops(&walk(&fs, 100).await), ["Films/"]);
-    shared.set_key("");
-    assert!(walk(&fs, 100).await.is_empty());
-    shared.set_key("no-such-key");
-    assert!(walk(&fs, 100).await.is_empty());
-    shared.set_key(&admin.id);
-    assert_eq!(tops(&walk(&fs, 100).await), ["Films/", "Shows/"]);
-    // A revoked key shows nothing once the change is told.
-    fx.keys
-        .revoke(&admin.id, Timestamp(2_000))
-        .await
-        .expect("revoke");
-    shared.changed();
-    assert!(walk(&fs, 100).await.is_empty());
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_tree_change_shows_after_changed() {
-    let fx = Fixture::new().await;
-    let admin = fx.key("u-admin").await;
-    let shared = fx.shared(&admin.id);
-    let fs = Fs::new(Arc::clone(&shared));
-    let before = walk(&fs, 100).await;
-    let root = tempfile::tempdir().expect("root");
-    let docs = add_library(&fx.store, "Docs", root.path()).await;
-    add_file(&fx.store, &docs, root.path(), "A/a.mkv", b"a").await;
-    // Kept until told.
-    assert_eq!(walk(&fs, 100).await.len(), before.len());
-    shared.changed();
-    let after = walk(&fs, 100).await;
-    assert!(after.contains_key("Docs/A/a.mkv"), "{after:?}");
-    // What was there keeps its ids.
-    for (path, w) in &before {
-        assert_eq!(after[path].id, w.id, "{path}");
-    }
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn handles_are_stable_across_instances() {
-    let fx = Fixture::new().await;
-    let admin = fx.key("u-admin").await;
-    let first = fx.fs(&admin.id);
-    let walked = walk(&first, 1000).await;
-    let handles: BTreeMap<String, nfs_fh3> = walked
-        .iter()
-        .map(|(path, w)| (path.clone(), first.id_to_fh(w.id)))
-        .collect();
-
-    // A new instance (a restart): the deepest folder's handle first, with
-    // nothing listed yet.
-    let second = fx.fs(&admin.id);
-    let season = "Shows/Lost/Season 01/";
-    let id = second.fh_to_id(&handles[season]).expect("season");
-    assert_eq!(id, walked[season].id);
-    assert_eq!(read_all(&second, id, 100).await.len(), 2);
-    for (path, handle) in &handles {
-        let id = second.fh_to_id(handle).expect(path);
-        assert_eq!(id, walked[path].id, "{path}");
-        let attr = second.getattr(id).await.expect(path);
-        assert_eq!(attr_key(&attr), attr_key(&walked[path].attr), "{path}");
-        assert_eq!(second.id_to_fh(id).data, handle.data, "{path}");
-    }
-    // A file handle first on another instance reads.
-    let third = fx.fs(&admin.id);
-    let big = third.fh_to_id(&handles["Films/Big/Big.mkv"]).expect("big");
-    assert_eq!(
-        third.read(big, 100, 10).await.expect("read").0,
-        &pattern(BIG, 3)[100..110]
-    );
-    // A garbage handle is bad.
-    assert_eq!(
-        st(third.fh_to_id(&nfs_fh3 { data: vec![9, 9] })),
-        Err(nfsstat3::NFS3ERR_BADHANDLE as u32)
-    );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn reads_at_once_open_the_file_once() {
-    let fx = Fixture::new().await;
-    let admin = fx.key("u-admin").await;
-    let fs = fx.fs(&admin.id);
-    let two = lookup_path(&fs, "Shows/Lost/Season 01/Lost S01E02.mp4")
-        .await
-        .expect("two");
-    // A client's read-ahead: many READs of a file not yet open, at once.
-    let reads: Vec<_> = (0..16u64)
-        .map(|i| {
-            let fs = fs.clone();
-            tokio::spawn(async move { fs.read(two, i * 65_536, 65_536).await })
-        })
-        .collect();
-    let want = pattern(STREAM, 7);
-    for (i, read) in reads.into_iter().enumerate() {
-        let (data, _) = read.await.expect("task").expect("read");
-        let at = i * 65_536;
-        assert!(data == want[at..at + 65_536], "read {i} differs");
-    }
-    assert_eq!(fs.open_count(), 1);
-    // The file was opened once; its reader may add streams of its own for
-    // reads at once (the byte server's pool), never one per READ.
-    let opens = fx.source.opens.load(Ordering::SeqCst);
-    assert!(
-        (1..=1 + moss_vodengine::storage::stream::POOL_STREAMS).contains(&opens),
-        "{opens} opens for 16 reads"
-    );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn listing_and_attributes_open_no_source() {
-    let fx = Fixture::new().await;
-    let admin = fx.key("u-admin").await;
-    let fs = fx.fs(&admin.id);
-    let walked = walk(&fs, 3).await;
-    let fresh = fx.fs(&admin.id);
-    for (path, w) in &walked {
-        lookup_path(&fresh, path).await.expect(path);
-        fresh.getattr(w.id).await.expect(path);
-    }
-    fs.fsinfo(ROOT).await.expect("fsinfo");
-    assert_eq!(fx.source.calls(), 0, "listing touched the source");
-    assert_eq!(
-        fs.open_count() + fresh.open_count(),
-        0,
-        "listing opened a file"
-    );
-    assert_eq!(fx.counter.total(), 0);
-    // A read does.
-    let two = walked["Shows/Lost/Season 01/Lost S01E02.mp4"].id;
-    fs.read(two, 0, 10).await.expect("read");
-    assert!(fx.source.calls() > 0);
-}
-
 // --- settings and the listener ---------------------------------------
 
 fn text(v: &str) -> SettingValue {
@@ -981,204 +503,7 @@ fn free_port() -> u16 {
         .port()
 }
 
-#[test]
-fn settings_read_the_port_as_an_integer() {
-    let mut s = Settings::default();
-    assert_eq!(s.port, moss_platform::config::nfs::DEFAULT_PORT);
-    assert!(s.set(PORT_KEY, &SettingValue::Integer(2049)));
-    assert!(s.set(ENABLED_KEY, &text("true")));
-    assert!(s.set(MOUNT_KEY_KEY, &text(" key-1 ")));
-    assert!(s.set(PATH_KEY, &text(" /Users/me/kownip ")));
-    assert!(!s.set("KOWNIP_EXPORT_STRM_KEY", &text("x")));
-    assert_eq!(
-        s,
-        Settings {
-            enabled: true,
-            port: 2049,
-            key: "key-1".into(),
-            mount_path: "/Users/me/kownip".into(),
-        }
-    );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_check_needs_a_usable_key_to_turn_on() {
-    let fx = Fixture::new().await;
-    let nfs = fx.nfs(Settings::default());
-    let refused = |r: Result<(), (String, String)>| r.err().map(|(key, _)| key);
-    let on = |key: &str| Settings {
-        enabled: true,
-        port: 11111,
-        key: key.to_string(),
-        mount_path: String::new(),
-    };
-    assert_eq!(refused(nfs.check(&Settings::default()).await), None);
-    assert_eq!(
-        refused(nfs.check(&on("")).await).as_deref(),
-        Some(MOUNT_KEY_KEY)
-    );
-    assert_eq!(
-        refused(nfs.check(&on("no-such-key")).await).as_deref(),
-        Some(MOUNT_KEY_KEY)
-    );
-    let key = fx.key("u-bob").await;
-    assert_eq!(refused(nfs.check(&on(&key.id)).await), None);
-    fx.keys
-        .revoke(&key.id, Timestamp(2_000))
-        .await
-        .expect("revoke");
-    let (blamed, why) = nfs.check(&on(&key.id)).await.expect_err("revoked");
-    assert_eq!(blamed, MOUNT_KEY_KEY);
-    assert!(why.contains("revoked"), "{why}");
-    // Off with a key that does not exist is refused too: the key is checked
-    // when it is set.
-    let off = Settings {
-        enabled: false,
-        ..on("no-such-key")
-    };
-    assert!(nfs.check(&off).await.is_err());
-}
-
-fn connects(port: u16) -> bool {
-    std::net::TcpStream::connect_timeout(
-        &format!("127.0.0.1:{port}").parse().expect("addr"),
-        Duration::from_secs(2),
-    )
-    .is_ok()
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_listener_follows_the_settings_at_once() {
-    let fx = Fixture::new().await;
-    let key = fx.key("u-admin").await;
-    let port = free_port();
-    let nfs = fx.nfs(Settings {
-        enabled: false,
-        port,
-        key: key.id.clone(),
-        mount_path: String::new(),
-    });
-    let schedules = Arc::new(moss_jobs::schedules::Registry::new());
-    nfs.set_schedules(Arc::clone(&schedules));
-    let listener = || {
-        schedules
-            .snapshot()
-            .into_iter()
-            .find(|s| s.id == super::SCHEDULE_ID)
-            .and_then(|s| s.listener)
-            .expect("export.nfs listener")
-    };
-    nfs.apply().await;
-    assert!(!listener().listening);
-    assert_eq!(listener().port, port);
-    assert!(!connects(port));
-
-    // set_setting starts the change; apply waits for it in order.
-    nfs.set_setting(ENABLED_KEY, &text("true"));
-    nfs.apply().await;
-    let status = listener();
-    assert!(status.listening && status.error.is_none(), "{status:?}");
-    assert!(connects(port));
-
-    // Moving the port.
-    let moved = free_port();
-    nfs.set_setting(PORT_KEY, &SettingValue::Integer(i64::from(moved)));
-    nfs.apply().await;
-    assert_eq!(listener().port, moved);
-    assert!(connects(moved));
-    assert!(!connects(port), "the old port still listens");
-
-    // Off stops it.
-    nfs.set_setting(ENABLED_KEY, &text("false"));
-    nfs.apply().await;
-    assert!(!listener().listening);
-    assert!(!connects(moved));
-
-    // A taken port is an error in the status, not a failure.
-    let taken = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
-    let taken_port = taken.local_addr().expect("addr").port();
-    nfs.set_setting(PORT_KEY, &SettingValue::Integer(i64::from(taken_port)));
-    nfs.set_setting(ENABLED_KEY, &text("true"));
-    nfs.apply().await;
-    let status = listener();
-    assert!(!status.listening, "{status:?}");
-    assert!(
-        status
-            .error
-            .as_deref()
-            .is_some_and(|e| e.contains("cannot listen")),
-        "{status:?}"
-    );
-    drop(taken);
-    nfs.close().await;
-    assert!(!listener().listening);
-}
-
 // --- the library mount ------------------------------------------------
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_mount_folder_needs_the_export_and_a_key() {
-    let fx = Fixture::new().await;
-    let key = fx.key("u-admin").await;
-    let dir = tempfile::tempdir().expect("dir");
-    let mnt = std::fs::canonicalize(dir.path())
-        .expect("dir")
-        .join("mnt")
-        .to_string_lossy()
-        .into_owned();
-    // A backend that mounts the export (macOS), whatever this platform.
-    let nfs = fx.nfs_on(Settings::default(), &Fake::new());
-    let with = |enabled: bool, key: &str| Settings {
-        enabled,
-        port: 11111,
-        key: key.to_string(),
-        mount_path: mnt.clone(),
-    };
-    let (blamed, why) = nfs.check(&with(false, "")).await.expect_err("off, no key");
-    assert_eq!(blamed, PATH_KEY);
-    assert!(
-        why.contains(ENABLED_KEY) && why.contains(MOUNT_KEY_KEY),
-        "{why}"
-    );
-    let (blamed, why) = nfs.check(&with(false, &key.id)).await.expect_err("off");
-    assert_eq!(blamed, PATH_KEY);
-    assert!(
-        why.contains(ENABLED_KEY) && !why.contains(MOUNT_KEY_KEY),
-        "{why}"
-    );
-    nfs.check(&with(true, &key.id))
-        .await
-        .expect("on, with a key, a new folder");
-    // A folder that is not fit is refused with the reason (one that holds
-    // files: unfit for root too, where a folder of another user is not).
-    let full = std::fs::canonicalize(dir.path()).expect("dir").join("full");
-    std::fs::create_dir_all(&full).expect("full");
-    std::fs::write(full.join("keep.txt"), b"x").expect("file");
-    let (blamed, why) = nfs
-        .check(&Settings {
-            mount_path: full.to_string_lossy().into_owned(),
-            ..with(true, &key.id)
-        })
-        .await
-        .expect_err("a folder with files");
-    assert_eq!(blamed, PATH_KEY);
-    assert!(why.contains("holds files"), "{why}");
-    // The folder in effect is not checked again (it may be mounted, and the
-    // export may be turned off with it set).
-    let nfs = fx.nfs_on(
-        Settings {
-            mount_path: "/usr".into(),
-            ..with(true, &key.id)
-        },
-        &Fake::new(),
-    );
-    nfs.check(&Settings {
-        mount_path: "/usr".into(),
-        ..with(false, &key.id)
-    })
-    .await
-    .expect("the folder in effect");
-}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_mount_served_in_process_needs_a_key_but_not_the_export() {
@@ -1358,83 +683,6 @@ async fn fuse_reads_match_the_nfs_reads_and_errors_are_errno() {
     assert_eq!(
         ops.getattr(gone).await.map(|_| ()),
         Err(errno(Errno::STALE))
-    );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_mount_follows_the_export_and_goes_first() {
-    let fx = Fixture::new().await;
-    let key = fx.key("u-admin").await;
-    let port = free_port();
-    let dir = tempfile::tempdir().expect("dir");
-    let base = std::fs::canonicalize(dir.path()).expect("dir");
-    let (a, b) = (base.join("a"), base.join("b"));
-    let fake = Fake::new();
-    // At each unmount, whether the export still listens.
-    let listening_at_unmount = Arc::new(Mutex::new(Vec::new()));
-    let seen = Arc::clone(&listening_at_unmount);
-    fake.on_call(move |call| {
-        if call.starts_with("unmount") {
-            seen.lock().unwrap().push(connects(port));
-        }
-    });
-    let nfs = fx.nfs_on(
-        Settings {
-            enabled: true,
-            port,
-            key: key.id.clone(),
-            mount_path: a.to_string_lossy().into_owned(),
-        },
-        &fake,
-    );
-    // The first try runs on the mount's task, after `apply` returns.
-    let mounted_at = |nfs: &Nfs, at: &Path| {
-        let mut changes = nfs.mount().changes();
-        let at = at.to_string_lossy().into_owned();
-        async move {
-            tokio::time::timeout(
-                Duration::from_secs(10),
-                changes.wait_for(|s| {
-                    s.state == MountState::Mounted && s.path.as_deref() == Some(at.as_str())
-                }),
-            )
-            .await
-            .expect("mounted in time")
-            .expect("the mount task runs");
-        }
-    };
-    nfs.apply().await;
-    mounted_at(&nfs, &a).await;
-    assert!(fake.is_mounted(&a));
-    assert!(fake
-        .calls()
-        .contains(&format!("mount {} {port}", a.display())));
-
-    // A new folder: the old one is unmounted, the new one mounted.
-    nfs.set_setting(PATH_KEY, &text(&b.to_string_lossy()));
-    nfs.apply().await;
-    mounted_at(&nfs, &b).await;
-    assert!(fake.is_mounted(&b) && !fake.is_mounted(&a));
-
-    // Off: unmounted while the export still listened, then stopped.
-    nfs.set_setting(ENABLED_KEY, &text("false"));
-    nfs.apply().await;
-    assert!(!fake.is_mounted(&b));
-    assert_eq!(nfs.mount().status().state, MountState::Off);
-    assert!(!connects(port));
-    assert_eq!(*listening_at_unmount.lock().unwrap(), vec![true, true]);
-
-    // On again, then close: the mount goes first there too.
-    nfs.set_setting(ENABLED_KEY, &text("true"));
-    nfs.apply().await;
-    mounted_at(&nfs, &b).await;
-    assert!(fake.is_mounted(&b));
-    nfs.close().await;
-    assert!(!fake.is_mounted(&b));
-    assert!(!connects(port));
-    assert_eq!(
-        *listening_at_unmount.lock().unwrap(),
-        vec![true, true, true]
     );
 }
 

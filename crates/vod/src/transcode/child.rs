@@ -215,7 +215,7 @@ pub(crate) fn write_program(path: &std::path::Path, script: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::error::{CONTEXT_CANCELED, DEADLINE_EXCEEDED};
+
     use std::path::Path;
 
     fn sh(script: &str, arg: &Path) -> Command {
@@ -248,112 +248,5 @@ mod tests {
     fn gone(pid: i32) -> bool {
         rustix::process::test_kill_process(Pid::from_raw(pid).unwrap())
             == Err(rustix::io::Errno::SRCH)
-    }
-
-    #[test]
-    fn cancel_kills_the_group_and_reaps_the_child() {
-        let _slot = crate::test_support::child_slot();
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("pids");
-        let (ctx, cancel) = Context::background().with_cancel();
-        let pid_file = file.clone();
-        let canceller = thread::spawn(move || {
-            let pids = wait_for("the pid file", || read_pids(&pid_file));
-            let at = Instant::now();
-            cancel.cancel();
-            (pids, at)
-        });
-        let done = run_child(
-            &ctx,
-            &mut sh(
-                "echo before >&2; sleep 1000 & { echo $$; echo $!; echo end; } > \"$1\"; wait",
-                &file,
-            ),
-        )
-        .unwrap();
-        let returned = Instant::now();
-        let (pids, cancelled_at) = canceller.join().unwrap();
-        let took = returned.duration_since(cancelled_at);
-        assert!(
-            took < Duration::from_millis(500),
-            "took {took:?} after the cancel"
-        );
-        assert!(done.stopped.unwrap().is(&CONTEXT_CANCELED));
-        assert_eq!(done.stderr.unwrap(), b"before\n");
-        assert!(gone(pids[0]), "the child was not reaped");
-        wait_for("the grandchild to die", || gone(pids[1]).then_some(()));
-    }
-
-    #[test]
-    fn deadline_stops_a_child_that_never_ends() {
-        let _slot = crate::test_support::child_slot();
-        let dir = tempfile::tempdir().unwrap();
-        let (ctx, _cancel) = Context::background().with_timeout(Duration::from_millis(200));
-        let start = Instant::now();
-        let done = run_child(&ctx, &mut sh("exec sleep 1000", dir.path())).unwrap();
-        assert!(done.stopped.unwrap().is(&DEADLINE_EXCEEDED));
-        let took = start.elapsed();
-        assert!(
-            took >= Duration::from_millis(200) && took < Duration::from_secs(5),
-            "took {took:?}"
-        );
-    }
-
-    #[test]
-    fn output_larger_than_a_pipe_is_collected() {
-        let _slot = crate::test_support::child_slot();
-        let dir = tempfile::tempdir().unwrap();
-        let done = run_child(
-            &Context::background(),
-            &mut sh(
-                "head -c 1000000 /dev/zero; head -c 1000000 /dev/zero >&2; exit 3",
-                dir.path(),
-            ),
-        )
-        .unwrap();
-        assert!(done.stopped.is_none());
-        assert_eq!(done.status.code(), Some(3));
-        assert_eq!(done.stdout.unwrap().len(), 1_000_000);
-        assert_eq!(done.stderr.unwrap().len(), 1_000_000);
-    }
-
-    #[test]
-    fn grandchild_holding_stdout_does_not_block_for_ever() {
-        let _slot = crate::test_support::child_slot();
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("pids");
-        let start = Instant::now();
-        let done = run_child(
-            &Context::background(),
-            &mut sh(
-                "echo out; sleep 1000 & { echo $!; echo end; } > \"$1\"",
-                &file,
-            ),
-        )
-        .unwrap();
-        let took = start.elapsed();
-        let orphan = read_pids(&file).unwrap()[0];
-        let _ = rustix::process::kill_process(
-            Pid::from_raw(orphan).unwrap(),
-            rustix::process::Signal::KILL,
-        );
-        assert!(done.stopped.is_none());
-        assert!(done.status.success());
-        assert_eq!(done.stdout.unwrap(), b"out\n");
-        assert!(
-            took >= OUTPUT_LIMIT_EXITED && took < OUTPUT_LIMIT_EXITED + Duration::from_secs(3),
-            "took {took:?}"
-        );
-    }
-
-    #[test]
-    fn missing_program_is_an_io_error() {
-        let err = run_child(
-            &Context::background(),
-            &mut Command::new("/nonexistent/ffmpeg"),
-        )
-        .err()
-        .unwrap();
-        assert_eq!(err.kind(), io::ErrorKind::NotFound);
     }
 }

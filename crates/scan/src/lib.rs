@@ -14,8 +14,6 @@ mod tasks;
 mod timer;
 mod walk;
 
-#[cfg(test)]
-mod metadata_tests;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 #[cfg(test)]

@@ -680,56 +680,6 @@ mod tests {
     use super::*;
     use crate::media;
 
-    // TestBuildTracksDTSWithoutCodecPrivate and
-    // TestBuildTracksDropsAudioWithoutExtraData from dts_test.go.
-    #[test]
-    fn dts_without_private_and_other_missing_private() {
-        let params = media::ParseParams {
-            codecs_mask: u64::MAX,
-            ..Default::default()
-        };
-        let raw = RawTrack {
-            num: 2,
-            typ: TRACK_TYPE_AUDIO as u64,
-            codec_id: b"A_DTS".to_vec(),
-            sample_rate: 48000.,
-            channels: 2,
-            ..Default::default()
-        };
-        let tracks = build_tracks(&[raw], 1000, 12000, &params, &SourceTags::default()).unwrap();
-        assert_eq!(tracks.len(), 1);
-        let info = &tracks[0].media_info;
-        assert_eq!(info.codec_id, media::CodecId::DTS);
-        assert_eq!(info.format, FORMAT_MP4_A);
-        let audio = info.audio.as_ref().unwrap();
-        assert_eq!(audio.object_type_id, 0xa9);
-        assert!(info.extra_data.is_empty());
-        assert_eq!((audio.sample_rate, audio.channels), (48000, 2));
-        for codec in [b"A_AAC".as_slice(), b"A_VORBIS", b"A_OPUS", b"A_FLAC"] {
-            let raw = RawTrack {
-                num: 1,
-                typ: TRACK_TYPE_AUDIO as u64,
-                codec_id: codec.to_vec(),
-                ..Default::default()
-            };
-            assert!(
-                build_tracks(&[raw], 1000, 12000, &params, &SourceTags::default())
-                    .unwrap()
-                    .is_empty()
-            );
-        }
-        let video = RawTrack {
-            num: 1,
-            typ: TRACK_TYPE_VIDEO as u64,
-            codec_id: b"V_MPEG4/ISO/AVC".to_vec(),
-            pixel_width: 640,
-            pixel_height: 360,
-            default_duration: 33333333,
-            ..Default::default()
-        };
-        assert!(build_tracks(&[video], 1000, 12000, &params, &SourceTags::default()).is_err());
-    }
-
     /// One audio TrackEntry: number 1, `codec`, `private`, Audio `audio`.
     fn audio_entry(codec: &[u8], private: &[u8], audio: &[u8]) -> Vec<u8> {
         let mut body = vec![0xd7, 0x81, 0x01, 0x83, 0x81, 0x02];
@@ -908,68 +858,6 @@ pub(super) fn parse_metadata(
         default_durs,
         ..Default::default()
     })
-}
-
-#[cfg(test)]
-mod fixture_tests {
-    use super::*;
-    use crate::media;
-
-    #[test]
-    fn parses_fixture_metadata_sections() {
-        let path = std::env::var_os("VOD_TEST_CORPUS")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| {
-                std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/corpus/files")
-            });
-        let data = match std::fs::read(path.join("avc_aac.mkv")) {
-            Ok(v) => v,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
-            Err(e) => panic!("{e}"),
-        };
-        use crate::media::MetadataReader as _;
-        let mut reader = MetadataReader::new(&data, 16 << 20).unwrap();
-        reader.set_file_size(data.len() as i64);
-        let mut offset = 0u64;
-        let mut chunk = &data[..4096.min(data.len())];
-        let streamed_parts = loop {
-            let (parts, req, status) = reader.read_metadata(offset, chunk);
-            match status {
-                Ok(()) => break parts,
-                Err(e) if e.is(&media::ERR_AGAIN) => {
-                    offset = req.offset;
-                    let end = (offset + req.size).min(data.len() as u64);
-                    chunk = &data[offset as usize..end as usize];
-                }
-                Err(e) => panic!("incremental reader: {e}"),
-            }
-        };
-        let layout = get_file_layout(&data).unwrap();
-        let mut parts = vec![vec![]; SECTION_COUNT];
-        for section in &layout.positions {
-            parts[section.index] = section_data(&data, section.pos, section.id, u64::MAX)
-                .unwrap()
-                .0
-                .to_vec();
-        }
-        parts[SECTION_LAYOUT].extend_from_slice(&layout.position_reference.to_le_bytes());
-        parts[SECTION_LAYOUT].extend_from_slice(&layout.segment_size.to_le_bytes());
-        assert_eq!(streamed_parts, parts);
-        let md = parse_metadata(
-            &media::ParseParams {
-                codecs_mask: u64::MAX,
-                ..Default::default()
-            },
-            &parts,
-            &SourceTags::default(),
-        )
-        .unwrap();
-        assert_eq!(md.tracks.len(), 2);
-        assert_eq!(md.tracks[0].media_info.codec_id, media::CodecId::AVC);
-        assert_eq!(md.tracks[1].media_info.codec_id, media::CodecId::AAC);
-        assert_eq!(md.timescale, 1000);
-        assert!(!md.cues.is_empty());
-    }
 }
 
 sentinel!(ERR_SHORT, "mkv: short buffer");

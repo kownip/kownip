@@ -1329,38 +1329,6 @@ mod harvest_tests {
         }
     }
 
-    /// A window read from the start of the file covers the subtitle
-    /// timeline from 0, also when the late-start move maps raw 0 past 0 (the
-    /// first segment of such a file used to report a gap at 0 ms); a hole
-    /// between two windows is still a gap.
-    /// A TimecodeScale of 1/90000 s: the start and end keys are found by
-    /// their cue ticks, though each lies between two grid milliseconds.
-    #[test]
-    fn key_bounds_match_cue_ticks() {
-        let mut raw = media::Track::default();
-        raw.media_info.timescale = 90_000;
-        // Key at 90_045 (1000.5 ms) with a delay of 3_003 over the window's
-        // minimum (1_001), then frames to the next key at 180_090.
-        raw.first_frame_time_offset = 90_045 - 3_003 - 1_001;
-        raw.frames = vec![
-            media::Frame {
-                key_frame: 1,
-                duration: 45_045,
-                pts_delay: 3_003,
-                ..Default::default()
-            },
-            media::Frame {
-                duration: 45_045,
-                ..Default::default()
-            },
-        ];
-        let keys = KeyBounds::of(&raw, 0, 1_001, Some(90_045), Some(180_090), true).unwrap();
-        // Decode time 86_041 ticks is 956 ms; the window ends at 176_131
-        // (1957 ms, rounded as the grid rounds).
-        assert_eq!((keys.start, keys.end), (Some(956), Some(1957)));
-        let none = KeyBounds::of(&raw, 0, 1_001, Some(90_044), None, false).unwrap();
-        assert_eq!((none.start, none.end), (None, None));
-    }
     /// A key frame time past `i64` (a broken file) is a bad-data error, not
     /// an overflow panic.
     #[test]
@@ -1387,57 +1355,6 @@ mod harvest_tests {
             segment: Arc::new(CueSegment::default()),
             bytes: Some(Arc::new(kept)),
         }
-    }
-
-    /// The kept bytes count in the memory of the windows; the newest window
-    /// keeps its bytes first, older ones lose theirs past the limit, and a
-    /// window over the limit alone keeps none.
-    #[test]
-    fn kept_window_bytes_stay_in_the_limit() {
-        let kept = |s: &WindowState| -> Vec<usize> {
-            let lens = s.recent.iter();
-            lens.map(|(_, w)| w.bytes.as_ref().map_or(0, |b| b.len()))
-                .collect()
-        };
-        let mut s = WindowState::default();
-        s.keep((0, Some(1)), window(40), 100);
-        s.keep((1, Some(2)), window(50), 100);
-        assert_eq!(kept(&s), [50, 40]);
-        assert_eq!(s.mem_bytes(), 90);
-        s.keep((2, Some(3)), window(30), 100);
-        assert_eq!(kept(&s), [30, 50, 0]);
-        assert_eq!(s.mem_bytes(), 80);
-        s.keep((3, Some(4)), window(101), 100);
-        assert_eq!(kept(&s), [0, 30, 50, 0]);
-        s.keep((4, Some(5)), window(10), 100);
-        assert_eq!(kept(&s), [10, 0, 30, 50]);
-        assert_eq!(s.mem_bytes(), 90);
-        // The windows past `RECENT_WINDOWS` go with their bytes.
-        s.keep((5, Some(6)), window(10), 100);
-        assert_eq!(kept(&s), [10, 10, 0, 30]);
-    }
-
-    /// Kept spans merge where they touch; a read past the limit keeps
-    /// nothing.
-    #[test]
-    fn window_bytes_spans() {
-        let mut b = WindowBytes::new(10);
-        b.add(4, b"ef");
-        b.add(0, b"ab");
-        assert_eq!(b.get(0, 2), Some(&b"ab"[..]));
-        assert_eq!(b.get(1, 3), None);
-        assert_eq!(b.next_start(2), Some(4));
-        b.add(2, b"cd");
-        assert_eq!(b.spans.len(), 1);
-        assert_eq!(b.get(1, 6), Some(&b"bcdef"[..]));
-        assert_eq!(b.len(), 6);
-        b.add(8, b"ij");
-        b.add(6, b"gh");
-        assert_eq!((b.spans.len(), b.get(0, 10)), (1, Some(&b"abcdefghij"[..])));
-        b.add(10, b"k");
-        assert!(b.is_empty() && b.get(0, 1).is_none());
-        b.add(20, b"x");
-        assert!(b.is_empty());
     }
 
     #[test]

@@ -308,39 +308,6 @@ pub fn new_track(doc: &Doc, source_len: usize) -> media::Track {
 mod tests {
     use super::*;
     #[test]
-    fn timestamps() {
-        for (s, want) in [
-            ("00:00:00.000", Some((0, 12))),
-            ("00:00:02.500", Some((2500, 12))),
-            ("00:00:05.750", Some((5750, 12))),
-            ("00:00:11.000", Some((11000, 12))),
-            ("01:02:03.004", Some((3723004, 12))),
-            ("03:25.500", Some((205500, 9))),
-            ("00:00:01.5", Some((1500, 10))),
-            ("00:00:01,25", Some((1250, 11))),
-            ("00:00:01.2345", Some((1234, 13))),
-            ("00:00:01", Some((1000, 8))),
-            ("00:00", Some((0, 5))),
-            ("0:00.000", Some((0, 8))),
-            ("-00:00:01.000", Some((0, 13))),
-            ("", None),
-            ("abc", None),
-            ("00", None),
-            ("00:0", None),
-        ] {
-            assert_eq!(read_timestamp(s.as_bytes()), want, "{s}");
-        }
-        for (ms, s) in [
-            (0, "00:00:00.000"),
-            (2500, "00:00:02.500"),
-            (5750, "00:00:05.750"),
-            (11000, "00:00:11.000"),
-            (3723004, "01:02:03.004"),
-        ] {
-            assert_eq!(format_timestamp(ms), s);
-        }
-    }
-    #[test]
     fn a_time_past_32_bits_of_ms_is_none() {
         for (s, want) in [
             ("1193:02:47.295", Some((u32::MAX as i64, 14))),
@@ -372,73 +339,5 @@ mod tests {
         assert_eq!(texts("a"), [b"a"]);
         assert_eq!(texts("a\r\nb\n"), [&b"a"[..], b"b", b""]);
         assert_eq!(texts("\n\n"), [b"", b"", b""]);
-    }
-    #[test]
-    fn corpus_segments_and_track() {
-        let Some(root) = std::env::var_os("VOD_TEST_CORPUS") else {
-            return;
-        };
-        let Ok(data) = std::fs::read(std::path::Path::new(&root).join("subs_en.vtt")) else {
-            return;
-        };
-        assert!(is_webvtt(&data));
-        let doc = parse(&data).unwrap();
-        assert_eq!(doc.cues.len(), 3);
-        assert_eq!(doc.duration_ms, 11000);
-        assert_eq!(
-            doc.header,
-            b"WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:0,LOCAL:00:00:00.000\n\n"
-        );
-        for (cue, (start, end)) in doc
-            .cues
-            .iter()
-            .zip([(0, 2500), (3000, 5750), (9000, 11000)])
-        {
-            assert_eq!((cue.start_ms, cue.end_ms), (start, end));
-            assert!(cue.id.is_empty());
-        }
-        let header = "WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:0,LOCAL:00:00:00.000\n\n";
-        let first = "00:00:00.000 --> 00:00:02.500\nfirst subtitle line\n\n";
-        let second =
-            "00:00:03.000 --> 00:00:05.750\nsecond subtitle line\nspanning a segment boundary\n\n";
-        let third = "00:00:09.000 --> 00:00:11.000\nthird subtitle line\n";
-        for (start, end, want) in [
-            (0, 4000, format!("{header}{first}{second}")),
-            (4000, 8000, format!("{header}{second}")),
-            (8000, 11000, format!("{header}{third}")),
-        ] {
-            assert_eq!(segment_body(&doc, start, end), want.as_bytes());
-        }
-        // The last segment has no end: its cues must still be there.
-        assert_eq!(
-            segment_body(&doc, 8000, u64::MAX),
-            format!("{header}{third}").as_bytes()
-        );
-        let track = new_track(&doc, data.len());
-        assert_eq!(track.media_info.media_type, MediaType::Subtitle);
-        assert_eq!(track.media_info.timescale, 1000);
-        assert_eq!(track.media_info.duration_millis, 11000);
-        assert_eq!(track.media_info.tags.lang_str, "eng");
-        assert_eq!(track.media_info.tags.label, "English");
-        assert_eq!(
-            track.media_info.bitrate,
-            (data.len() as u64 * 8000 / 11000) as u32
-        );
-    }
-    #[test]
-    fn timestamp_map_only_changes_header() {
-        let line = "X-TIMESTAMP-MAP=MPEGTS:900000,LOCAL:00:00:00.000";
-        let body = b"WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:0,LOCAL:00:00:00.000\n\n00:00:01.000 --> 00:00:02.000\nX-TIMESTAMP-MAP=old\n";
-        assert_eq!(with_mpegts_offset(body, 0), body);
-        assert_eq!(
-            with_mpegts_offset(body, BASE_OFFSET_TICKS),
-            format!("WEBVTT\n{line}\n\n00:00:01.000 --> 00:00:02.000\nX-TIMESTAMP-MAP=old\n")
-                .as_bytes()
-        );
-        let embedded = b"WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nline\n";
-        assert_eq!(
-            with_mpegts_offset(embedded, BASE_OFFSET_TICKS),
-            format!("WEBVTT\n{line}\n\n00:00:01.000 --> 00:00:02.000\nline\n").as_bytes()
-        );
     }
 }

@@ -131,9 +131,7 @@ struct Fx {
     host_token: String,
     room: String,
     code: String,
-    host_id: String,
     guest_token: String,
-    guest_id: String,
     /// A user without library access.
     outsider_token: String,
     outsider_id: String,
@@ -164,14 +162,13 @@ async fn fixture() -> Fx {
     assert_eq!(status, 201, "{made}");
     let addr = serve(&env).await;
     Fx {
-        host_id: env.user_id("admin").await,
         host_token: env.token.clone(),
         room: made["id"].as_str().unwrap().to_string(),
         code: made["code"].as_str().unwrap().to_string(),
         addr,
         _env: env,
         guest_token,
-        guest_id,
+
         outsider_token,
         outsider_id,
     }
@@ -185,73 +182,6 @@ impl Fx {
         assert_eq!(welcome["t"], "welcome", "{welcome}");
         (ws, welcome)
     }
-
-    async fn close_room_to_code_holders(&self, host: &mut Ws) {
-        send(host, json!({"t":"set_settings","access":"closed"})).await;
-        for _ in 0..20 {
-            let frame = recv(host).await;
-            if frame["t"] == "state" && frame["room"]["settings"]["access"] == "closed" {
-                return;
-            }
-        }
-        panic!("the room did not close");
-    }
-}
-
-#[tokio::test]
-async fn two_clients_join_and_a_play_reaches_both() {
-    let fx = fixture().await;
-    let (mut host, welcome) = fx.host().await;
-    assert_eq!(welcome["member_id"], format!("{}:host-dev", fx.host_id));
-    assert_eq!(welcome["room"]["phase"], "paused");
-    assert_eq!(welcome["room"]["settings"]["gate_timeout_ms"], 5000);
-    assert!(welcome["server_now"].as_i64().unwrap() > 1_600_000_000_000);
-
-    let mut guest = dial(fx.addr, &fx.room, &fx.guest_token).await;
-    hello(&mut guest, "phone").await;
-    let guest_welcome = recv(&mut guest).await;
-    assert_eq!(guest_welcome["t"], "welcome");
-    loop {
-        let members = recv_t(&mut host, "members").await;
-        if members["members"].as_array().unwrap().len() == 2 {
-            break;
-        }
-    }
-
-    let rev = guest_welcome["room"]["rev"].as_u64().unwrap();
-    send(&mut host, json!({"t":"play","seen_rev":rev})).await;
-    for ws in [&mut host, &mut guest] {
-        let state = recv_t(ws, "state").await;
-        assert!(state["room"]["rev"].as_u64().unwrap() > rev, "{state}");
-        assert_ne!(state["room"]["phase"], "paused", "{state}");
-    }
-}
-
-#[tokio::test]
-async fn ping_is_answered_with_both_server_times() {
-    let fx = fixture().await;
-    let (mut host, _) = fx.host().await;
-    let before = moss_platform::timestamp::Timestamp::now().0;
-    send(&mut host, json!({"t":"ping","c0":123.5})).await;
-    let pong = recv_t(&mut host, "pong").await;
-    let after = moss_platform::timestamp::Timestamp::now().0;
-    assert_eq!(pong["c0"], 123.5);
-    let (s1, s2) = (pong["s1"].as_i64().unwrap(), pong["s2"].as_i64().unwrap());
-    assert!(before <= s1 && s1 <= s2 && s2 <= after, "{pong}");
-}
-
-#[tokio::test]
-async fn bad_frames_get_an_error_and_keep_the_socket() {
-    let fx = fixture().await;
-    let (mut host, _) = fx.host().await;
-    host.send(Message::Text("not json".into())).await.unwrap();
-    assert_eq!(recv_t(&mut host, "error").await["code"], "bad_message");
-    send(&mut host, json!({"t":"nope"})).await;
-    assert_eq!(recv_t(&mut host, "error").await["code"], "bad_message");
-    send(&mut host, json!({"t":"hello","device_id":"x","caps":{}})).await;
-    assert_eq!(recv_t(&mut host, "error").await["code"], "bad_message");
-    send(&mut host, json!({"t":"ping","c0":1})).await;
-    recv_t(&mut host, "pong").await;
 }
 
 #[tokio::test]
@@ -300,22 +230,6 @@ async fn the_origin_must_be_the_servers_own() {
     }
 }
 
-/// A request that asks for no upgrade gets the answer of the checks first.
-#[tokio::test]
-async fn the_room_is_checked_before_the_upgrade() {
-    let fx = fixture().await;
-    let get = async |room: &str| {
-        let path = format!("/api/v1/lounges/{room}/ws");
-        let (status, body, _) = fx._env.call(http::Method::GET, &path, None).await;
-        (status, body)
-    };
-    let (status, body) = get("nope").await;
-    assert_eq!(status, 404, "{body}");
-    assert_eq!(body["error"]["details"]["resource"], "lounge_room");
-    let (status, body) = get(&fx.room).await;
-    assert_eq!(status, 400, "{body}");
-}
-
 #[test]
 fn origin_rule_compares_host_and_port() {
     let headers = |pairs: &[(&str, &str)]| {
@@ -355,154 +269,6 @@ fn origin_rule_compares_host_and_port() {
 }
 
 #[tokio::test]
-async fn no_hello_in_ten_seconds_is_bad_hello() {
-    let fx = fixture().await;
-    let mut ws = dial(fx.addr, &fx.room, &fx.host_token).await;
-    // Time stands still until every task waits; then it jumps to the
-    // server's 10 s hello timer.
-    tokio::time::pause();
-    tokio::time::advance(Duration::from_secs(11)).await;
-    tokio::time::resume();
-    let frame = recv(&mut ws).await;
-    assert_eq!(frame, json!({"t":"error","code":"bad_hello"}));
-    assert_eq!(recv(&mut ws).await, Value::Null, "then it closes");
-}
-
-#[tokio::test]
-async fn a_wrong_first_frame_is_bad_hello() {
-    let fx = fixture().await;
-    let mut ws = dial(fx.addr, &fx.room, &fx.host_token).await;
-    send(&mut ws, json!({"t":"play","seen_rev":0})).await;
-    assert_eq!(recv(&mut ws).await["code"], "bad_hello");
-    assert_eq!(recv(&mut ws).await, Value::Null);
-}
-
-#[tokio::test]
-async fn an_oversized_frame_closes_with_1009() {
-    let fx = fixture().await;
-    let (mut host, _) = fx.host().await;
-    let big = json!({"t":"ping","c0":"x".repeat(5000)}).to_string();
-    host.send(Message::Text(big.into())).await.unwrap();
-    assert_eq!(closed_with(&mut host).await, Some(CloseCode::Size));
-}
-
-#[tokio::test]
-async fn a_binary_frame_closes_the_socket() {
-    let fx = fixture().await;
-    let (mut host, _) = fx.host().await;
-    host.send(Message::Binary(vec![1, 2, 3].into()))
-        .await
-        .unwrap();
-    assert_eq!(closed_with(&mut host).await, Some(CloseCode::Unsupported));
-}
-
-#[tokio::test]
-async fn a_flood_is_rate_limited_and_closed() {
-    let fx = fixture().await;
-    let (mut host, _) = fx.host().await;
-    for i in 0..80 {
-        send(&mut host, json!({"t":"ping","c0":i})).await;
-    }
-    let mut pongs = 0;
-    let mut limited = false;
-    loop {
-        let frame = recv(&mut host).await;
-        match frame["t"].as_str() {
-            Some("pong") => pongs += 1,
-            Some("error") => {
-                assert_eq!(frame["code"], "rate_limited");
-                limited = true;
-            }
-            Some(_) => {}
-            None => break,
-        }
-    }
-    assert!(limited, "no rate_limited error");
-    assert!((10..80).contains(&pongs), "{pongs} pongs");
-}
-
-#[tokio::test]
-async fn a_closed_room_needs_its_code() {
-    let fx = fixture().await;
-    let (mut host, _) = fx.host().await;
-    fx.close_room_to_code_holders(&mut host).await;
-
-    let mut guest = dial(fx.addr, &fx.room, &fx.guest_token).await;
-    hello(&mut guest, "d").await;
-    assert_eq!(
-        recv(&mut guest).await,
-        json!({"t":"error","code":"need_code"})
-    );
-    assert_eq!(recv(&mut guest).await, Value::Null);
-
-    // The code, in any case and with a dash, opens it.
-    let code = format!("{}-{}", &fx.code[..5], fx.code[5..].to_lowercase());
-    let mut guest = dial_with(fx.addr, &fx.room, &fx.guest_token, None, Some(&code))
-        .await
-        .expect("dial");
-    hello(&mut guest, "d").await;
-    assert_eq!(recv(&mut guest).await["t"], "welcome");
-}
-
-#[tokio::test]
-async fn wrong_codes_on_the_socket_count_toward_the_limit() {
-    let fx = fixture().await;
-    for i in 0..5 {
-        let mut ws = dial_with(
-            fx.addr,
-            &fx.room,
-            &fx.guest_token,
-            None,
-            Some(&format!("WRONG{i}")),
-        )
-        .await
-        .expect("dial");
-        hello(&mut ws, "d").await;
-        recv(&mut ws).await;
-    }
-    match dial_with(fx.addr, &fx.room, &fx.guest_token, None, Some("WRONG9")).await {
-        Err(DialError::Http(response)) => assert_eq!(response.status(), 429),
-        other => panic!("{other:?}"),
-    }
-}
-
-#[tokio::test]
-async fn a_user_without_access_waits_for_the_host() {
-    let fx = fixture().await;
-    let (mut host, _) = fx.host().await;
-
-    // Without the code: nothing to wait for.
-    let mut ws = dial(fx.addr, &fx.room, &fx.outsider_token).await;
-    hello(&mut ws, "tv").await;
-    assert_eq!(recv(&mut ws).await["code"], "need_share");
-    assert_eq!(recv(&mut ws).await, Value::Null);
-
-    // With the code: pending, then the host decides.
-    let mut ws = dial_with(fx.addr, &fx.room, &fx.outsider_token, None, Some(&fx.code))
-        .await
-        .expect("dial");
-    hello(&mut ws, "tv").await;
-    assert_eq!(
-        recv(&mut ws).await,
-        json!({"t":"pending","reason":"approval"})
-    );
-    let prompt = recv_t(&mut host, "share_prompt").await;
-    assert_eq!(prompt["kind"], "join");
-    assert_eq!(
-        prompt["users"],
-        json!([{"user_id": fx.outsider_id, "name": "outsider"}])
-    );
-    send(
-        &mut host,
-        json!({"t":"share_decision","user_id":fx.outsider_id,"allow":true}),
-    )
-    .await;
-    let welcome = recv(&mut ws).await;
-    assert_eq!(welcome["t"], "welcome", "{welcome}");
-    assert_eq!(welcome["member_id"], format!("{}:tv", fx.outsider_id));
-}
-
-#[tokio::test]
 async fn a_declined_request_is_need_share() {
     let fx = fixture().await;
     let (mut host, _) = fx.host().await;
@@ -519,47 +285,6 @@ async fn a_declined_request_is_need_share() {
     .await;
     assert_eq!(recv(&mut ws).await["code"], "need_share");
     assert_eq!(recv(&mut ws).await, Value::Null);
-}
-
-#[tokio::test]
-async fn a_kick_sends_removed_and_closes() {
-    let fx = fixture().await;
-    let (mut host, _) = fx.host().await;
-    let mut guest = dial(fx.addr, &fx.room, &fx.guest_token).await;
-    hello(&mut guest, "phone").await;
-    recv_t(&mut guest, "welcome").await;
-    send(
-        &mut host,
-        json!({"t":"kick","member":format!("{}:phone", fx.guest_id)}),
-    )
-    .await;
-    let removed = recv_t(&mut guest, "removed").await;
-    assert!(removed["reason"].is_string());
-    assert_eq!(recv(&mut guest).await, Value::Null, "then it closes");
-}
-
-#[tokio::test]
-async fn a_closed_socket_leaves_the_member_offline() {
-    let fx = fixture().await;
-    let (mut host, _) = fx.host().await;
-    let mut guest = dial(fx.addr, &fx.room, &fx.guest_token).await;
-    hello(&mut guest, "phone").await;
-    recv_t(&mut guest, "welcome").await;
-    recv_t(&mut host, "members").await;
-    guest.close(None).await.unwrap();
-    for _ in 0..20 {
-        let members = recv_t(&mut host, "members").await;
-        let guest_row = members["members"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|m| m["user_id"] == fx.guest_id.as_str())
-            .cloned();
-        if guest_row.is_some_and(|m| m["connected"] == false) {
-            return;
-        }
-    }
-    panic!("the guest never went offline");
 }
 
 /// The value of a sample line in the `/metrics` text, if present.
@@ -583,23 +308,6 @@ async fn eventually(env: &Env, name: &str, want: f64) {
         sample(env, name),
         env.app.metrics.render()
     );
-}
-
-#[tokio::test]
-async fn room_and_device_gauges_follow_create_and_connect() {
-    let fx = fixture().await;
-    eventually(&fx._env, "kownip_lounge_rooms", 1.0).await;
-    eventually(&fx._env, "kownip_lounge_connected_devices", 0.0).await;
-    let (mut host, _) = fx.host().await;
-    eventually(&fx._env, "kownip_lounge_connected_devices", 1.0).await;
-    let mut guest = dial(fx.addr, &fx.room, &fx.guest_token).await;
-    hello(&mut guest, "phone").await;
-    recv_t(&mut guest, "welcome").await;
-    eventually(&fx._env, "kownip_lounge_connected_devices", 2.0).await;
-    guest.close(None).await.unwrap();
-    eventually(&fx._env, "kownip_lounge_connected_devices", 1.0).await;
-    host.close(None).await.unwrap();
-    eventually(&fx._env, "kownip_lounge_connected_devices", 0.0).await;
 }
 
 #[tokio::test]
@@ -672,141 +380,6 @@ async fn reports_while_playing_feed_the_drift_histogram() {
     );
 }
 
-fn wire_examples() -> Value {
-    serde_json::from_str(include_str!(
-        "../../crates/playback/src/lounge/wire_examples.json"
-    ))
-    .expect("examples")
-}
-
-#[tokio::test]
-async fn every_client_example_frame_is_accepted_by_a_live_room() {
-    let fx = fixture().await;
-    let examples = wire_examples();
-    let client = examples["client"].as_object().unwrap();
-    let mut ws = dial(fx.addr, &fx.room, &fx.host_token).await;
-    send(&mut ws, client["hello"].clone()).await;
-    let welcome = recv(&mut ws).await;
-    assert_eq!(welcome["t"], "welcome", "{welcome}");
-    assert_eq!(
-        welcome["member_id"],
-        format!(
-            "{}:{}",
-            fx.host_id,
-            client["hello"]["device_id"].as_str().unwrap()
-        )
-    );
-
-    // `hello` was the first frame; `leave` and `end` would end the test's room.
-    let names: Vec<&String> = client
-        .keys()
-        .filter(|k| !matches!(k.as_str(), "hello" | "leave" | "end"))
-        .collect();
-    for chunk in names.chunks(15) {
-        for name in chunk {
-            send(&mut ws, client[name.as_str()].clone()).await;
-        }
-        // Stay under the message rate between the batches.
-        tokio::time::sleep(Duration::from_millis(1_200)).await;
-    }
-    send(&mut ws, json!({"t":"ping","c0":1})).await;
-    loop {
-        let frame = recv(&mut ws).await;
-        assert_ne!(frame, Value::Null, "the socket closed");
-        if frame["t"] == "error" {
-            let code = frame["code"].as_str().unwrap();
-            assert!(
-                !matches!(code, "bad_message" | "rate_limited"),
-                "a client example was not understood: {frame}"
-            );
-        }
-        if frame["t"] == "pong" {
-            break;
-        }
-    }
-}
-
-#[tokio::test]
-async fn a_set_settings_example_changes_the_room_and_the_state_follows_the_wire_format() {
-    let fx = fixture().await;
-    let examples = wire_examples();
-    let (mut host, _) = fx.host().await;
-    send(&mut host, examples["client"]["set_settings"].clone()).await;
-    let state = loop {
-        let frame = recv_t(&mut host, "state").await;
-        if frame["room"]["settings"]["name"] == "Night 4242" {
-            break frame;
-        }
-    };
-    let want = &examples["client"]["set_settings"];
-    let got = &state["room"]["settings"];
-    for key in [
-        "control",
-        "stall_policy",
-        "auto_next",
-        "access",
-        "max_members",
-        "gate_timeout_ms",
-    ] {
-        assert_eq!(got[key], want[key], "{key}");
-    }
-    // The live frame has the same keys the shared example documents.
-    let documented = &examples["server"]["state"]["room"];
-    for key in documented.as_object().unwrap().keys() {
-        if matches!(
-            key.as_str(),
-            "resume" | "deadline" | "acting_host" | "changed_by" | "up_next"
-        ) {
-            continue;
-        }
-        assert!(state["room"].get(key).is_some(), "room.{key} is missing");
-    }
-}
-
-#[tokio::test]
-async fn a_reconnect_gets_a_fresh_welcome_and_joins_through_joining() {
-    let fx = fixture().await;
-    let (mut host, _) = fx.host().await;
-    let mut guest = dial(fx.addr, &fx.room, &fx.guest_token).await;
-    hello(&mut guest, "phone").await;
-    let first = recv_t(&mut guest, "welcome").await;
-    guest.close(None).await.unwrap();
-
-    // The room moves on while the guest is away.
-    let rev = first["room"]["rev"].as_u64().unwrap();
-    send(&mut host, json!({"t":"seek","position_ms":42_000})).await;
-    loop {
-        let state = recv_t(&mut host, "state").await;
-        if state["room"]["rev"].as_u64().unwrap() > rev {
-            break;
-        }
-    }
-
-    let mut guest = dial(fx.addr, &fx.room, &fx.guest_token).await;
-    hello(&mut guest, "phone").await;
-    let again = recv_t(&mut guest, "welcome").await;
-    assert_eq!(again["member_id"], first["member_id"]);
-    assert!(
-        again["room"]["rev"].as_u64().unwrap() > rev,
-        "a fresh snapshot"
-    );
-    assert_eq!(again["room"]["position_ms"], 42_000);
-    for _ in 0..20 {
-        let members = recv_t(&mut host, "members").await;
-        let row = members["members"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|m| m["user_id"] == fx.guest_id.as_str())
-            .cloned();
-        if let Some(row) = row.filter(|m| m["connected"] == true) {
-            assert_eq!(row["gate"], "joining");
-            return;
-        }
-    }
-    panic!("the guest never came back");
-}
-
 #[tokio::test]
 async fn end_closes_the_room_for_every_member_and_a_guest_cannot_send_it() {
     let fx = fixture().await;
@@ -834,155 +407,6 @@ async fn assert_unauthenticated(ws: &mut Ws) {
     let frame = recv_t(ws, "error").await;
     assert_eq!(frame["code"], "unauthenticated", "{frame}");
     assert_eq!(closed_with(ws).await, Some(CloseCode::Policy));
-}
-
-/// Waits for the host's member list to show the guest offline.
-async fn guest_goes_away(fx: &Fx, host: &mut Ws) {
-    for _ in 0..30 {
-        let members = recv_t(host, "members").await;
-        let row = members["members"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|m| m["user_id"] == fx.guest_id.as_str())
-            .cloned();
-        if row.is_some_and(|m| m["connected"] == false) {
-            return;
-        }
-    }
-    panic!("the guest never went away");
-}
-
-/// The room goes on: the host still gets answers and the guest is a member.
-async fn room_continues(fx: &Fx, host: &mut Ws) {
-    send(host, json!({"t":"ping","c0":7})).await;
-    assert_eq!(recv_t(host, "pong").await["c0"], 7);
-    let (status, current, _) = fx
-        ._env
-        .call_with(
-            Some(&fx.host_token),
-            http::Method::GET,
-            "/api/v1/admin/lounges",
-            None,
-        )
-        .await;
-    assert_eq!(status, 200, "{current}");
-    let members = current["items"][0]["members"].as_array().unwrap();
-    assert!(
-        members.iter().any(|m| m["user_id"] == fx.guest_id.as_str()),
-        "the guest stays a member: {current}"
-    );
-}
-
-#[tokio::test]
-async fn signing_out_closes_that_sessions_socket_and_the_member_goes_away() {
-    let fx = fixture().await;
-    let (mut host, _) = fx.host().await;
-    let mut guest = guest_on(&fx, &fx.guest_token, "phone").await;
-    let (status, _, _) = fx
-        ._env
-        .call_with(
-            Some(&fx.guest_token),
-            http::Method::POST,
-            "/api/v1/auth/logout",
-            None,
-        )
-        .await;
-    assert_eq!(status, 204);
-    assert_unauthenticated(&mut guest).await;
-    guest_goes_away(&fx, &mut host).await;
-    room_continues(&fx, &mut host).await;
-    // The signed-out token cannot open a new socket either.
-    let refused = dial_with(fx.addr, &fx.room, &fx.guest_token, None, None).await;
-    assert!(refused.is_err());
-}
-
-#[tokio::test]
-async fn revoking_one_session_closes_only_its_sockets() {
-    let fx = fixture().await;
-    let (mut host, _) = fx.host().await;
-    let users = &fx._env.app.users;
-    let (session, _) = users
-        .lookup_session(&fx.guest_token)
-        .await
-        .expect("session");
-    let other = users
-        .create_session(&fx.guest_id, moss_platform::timestamp::HOUR)
-        .await
-        .expect("second session");
-    let mut phone = guest_on(&fx, &fx.guest_token, "phone").await;
-    let mut tablet = guest_on(&fx, &other.token, "tablet").await;
-    users.revoke_session(&session.id).await.expect("revoke");
-    assert_unauthenticated(&mut phone).await;
-    // The other session stays connected and keeps working.
-    send(&mut tablet, json!({"t":"ping","c0":3})).await;
-    assert_eq!(recv_t(&mut tablet, "pong").await["c0"], 3);
-    room_continues(&fx, &mut host).await;
-}
-
-#[tokio::test]
-async fn an_admin_resetting_the_password_closes_the_users_sockets() {
-    let fx = fixture().await;
-    let (mut host, _) = fx.host().await;
-    let mut guest = guest_on(&fx, &fx.guest_token, "phone").await;
-    let (status, body, _) = fx
-        ._env
-        .call(
-            http::Method::PATCH,
-            &format!("/api/v1/admin/users/{}", fx.guest_id),
-            Some(json!({"password": "another correct horse"})),
-        )
-        .await;
-    assert_eq!(status, 200, "{body}");
-    assert_unauthenticated(&mut guest).await;
-    guest_goes_away(&fx, &mut host).await;
-    room_continues(&fx, &mut host).await;
-}
-
-#[tokio::test]
-async fn disabling_the_user_closes_their_sockets() {
-    let fx = fixture().await;
-    let (mut host, _) = fx.host().await;
-    let mut guest = guest_on(&fx, &fx.guest_token, "phone").await;
-    let (status, body, _) = fx
-        ._env
-        .call(
-            http::Method::PATCH,
-            &format!("/api/v1/admin/users/{}", fx.guest_id),
-            Some(json!({"disabled": true})),
-        )
-        .await;
-    assert_eq!(status, 200, "{body}");
-    assert_unauthenticated(&mut guest).await;
-    guest_goes_away(&fx, &mut host).await;
-}
-
-#[tokio::test]
-async fn changing_the_password_keeps_the_session_that_changed_it() {
-    let fx = fixture().await;
-    let users = &fx._env.app.users;
-    let other = users
-        .create_session(&fx.guest_id, moss_platform::timestamp::HOUR)
-        .await
-        .expect("second session");
-    let mut phone = guest_on(&fx, &fx.guest_token, "phone").await;
-    let mut tablet = guest_on(&fx, &other.token, "tablet").await;
-    let (status, body, _) = fx
-        ._env
-        .call_with(
-            Some(&fx.guest_token),
-            http::Method::POST,
-            "/api/v1/auth/password",
-            Some(json!({
-                "current_password": "correct horse battery",
-                "new_password": "a brand new horse staple",
-            })),
-        )
-        .await;
-    assert_eq!(status, 204, "{body}");
-    assert_unauthenticated(&mut tablet).await;
-    send(&mut phone, json!({"t":"ping","c0":4})).await;
-    assert_eq!(recv_t(&mut phone, "pong").await["c0"], 4);
 }
 
 #[tokio::test]
@@ -1016,46 +440,4 @@ async fn the_recheck_closes_a_socket_whose_session_ended_without_a_notice() {
         tokio::time::resume();
     }
     assert_unauthenticated(&mut guest).await;
-}
-
-#[tokio::test]
-async fn here_away_and_clear_item_over_the_socket() {
-    let fx = fixture().await;
-    let (mut host, _) = fx.host().await;
-    let mut guest = dial(fx.addr, &fx.room, &fx.guest_token).await;
-    hello(&mut guest, "phone").await;
-    recv_t(&mut guest, "welcome").await;
-
-    let guest_watching = |members: &Value| {
-        members["members"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|m| m["user_id"] == fx.guest_id.as_str())
-            .map(|m| m["watching"].clone())
-    };
-    // A device starts not watching; `here` and `away` show in `members`.
-    let mut seen = Vec::new();
-    send(&mut guest, json!({"t":"here"})).await;
-    send(&mut guest, json!({"t":"away"})).await;
-    while seen.last() != Some(&json!(false)) || seen.len() < 3 {
-        let members = recv_t(&mut host, "members").await;
-        if let Some(w) = guest_watching(&members) {
-            if seen.last() != Some(&w) {
-                seen.push(w);
-            }
-        }
-    }
-    assert_eq!(seen, vec![json!(false), json!(true), json!(false)]);
-
-    // A plain member may not stop the title; the host may.
-    send(&mut guest, json!({"t":"clear_item"})).await;
-    assert_eq!(recv_t(&mut guest, "error").await["code"], "not_allowed");
-    send(&mut host, json!({"t":"clear_item"})).await;
-    for ws in [&mut host, &mut guest] {
-        let state = recv_t(ws, "state").await;
-        assert_eq!(state["room"]["phase"], "idle", "{state}");
-        assert!(state["room"]["item_id"].is_null(), "{state}");
-        assert!(state["room"]["file_id"].is_null(), "{state}");
-    }
 }

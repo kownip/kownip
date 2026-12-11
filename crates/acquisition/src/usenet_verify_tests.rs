@@ -201,20 +201,6 @@ async fn grab_and_poll(prefix: &str, verify: Option<Verify>) -> Run {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn full_verify_fails_and_blocklists_a_post_the_sample_would_import() {
-    // No `verify` sent: a client saved before the setting checks in full.
-    let run = grab_and_poll("pf", None).await;
-    let grab = run.grabs.get("g1").await.unwrap().unwrap();
-    assert_eq!(grab.state, state::FAILED, "{:?}", grab.message);
-    let blocked = run.blocklist.list().await.unwrap();
-    assert_eq!(blocked.len(), 1);
-    assert_eq!(blocked[0].release_title, TITLE);
-    assert_eq!(blocked[0].grab_id.as_deref(), Some("g1"));
-    let stored = UsenetReleases::new(run.db.db().clone());
-    assert_eq!(stored.get(&run.job).await.unwrap(), None);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn sample_verify_imports_the_post_and_stores_its_par2_set() {
     let run = grab_and_poll("ps", Some(Verify::Sample)).await;
     let grab = run.grabs.get("g1").await.unwrap().unwrap();

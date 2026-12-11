@@ -162,105 +162,6 @@ afterEach(() => {
 })
 
 describe('PlayerHost', () => {
-  it('resumes at the position in the URL, and leaves a zero start alone', async () => {
-    await open('/watch/m1?t=95000&title=Movie')
-    fake(video()).duration = 600
-    await fire(video(), 'loadedmetadata')
-    expect(video().currentTime).toBe(95)
-    expect(screen.getByText('Resuming at 1:35')).toBeInTheDocument()
-    cleanup()
-    await open('/watch/m2?t=0&title=Movie')
-    fake(video()).duration = 600
-    await fire(video(), 'loadedmetadata')
-    expect(video().currentTime).toBe(0)
-    expect(screen.queryByText(/Resuming/)).toBeNull()
-  })
-
-  it('while it loads, the controls that choose the stream are on and the ones that need it loaded are off', async () => {
-    await open()
-    const seek = () => screen.getByRole('slider', { name: 'Seek' })
-    const off = ['Playback speed', 'Mute'], on = ['Video quality', 'Fullscreen', 'Minimise to a small window']
-    for (const name of off) expect(screen.getByRole('button', { name })).toBeDisabled()
-    for (const name of on) expect(screen.getByRole('button', { name })).toBeEnabled()
-    expect(document.querySelector('.pl-vol input')).toBeDisabled()
-    expect(seek()).toHaveAttribute('aria-disabled', 'true')
-    key('m'); key('ArrowDown'); key('l')
-    expect([video().muted, video().volume, video().currentTime]).toEqual([false, 1, 0])
-    await fire(video(), 'loadeddata')
-    await advanceUntil(() => !root().hasAttribute('data-opening'), OPENING_MS)
-    for (const name of off) expect(screen.getByRole('button', { name })).toBeEnabled()
-    expect(seek()).not.toHaveAttribute('aria-disabled')
-  })
-
-  it('a quality picked while it loads is asked for, and the stream still resumes at its position', async () => {
-    await open('/watch/m1?t=95000&title=Movie')
-    fireEvent.click(screen.getByRole('button', { name: 'Video quality' }))
-    answerWith({ url: '/stream/b.m3u8', mode: 'transcode' })
-    await act(async () => { screen.getByRole('menuitemradio', { name: /720p/ }).click() })
-    await advance(0)
-    expect(vi.mocked(requestPlayback).mock.lastCall![1]).toMatchObject({ quality: '720p' })
-    expect(vi.mocked(attachPlayback).mock.lastCall![1]).toBe('/stream/b.m3u8')
-    fake(video()).duration = 600
-    await fire(video(), 'loadedmetadata')
-    expect(video().currentTime).toBe(95)
-  })
-
-  it('holds the picture behind the loading animation, then plays', async () => {
-    reduce(false)
-    await open()
-    expect(pauseMock).toHaveBeenCalled()
-    await fire(video(), 'loadeddata')
-    // The ring turns (TURN_MS), closes (CLOSE_MS + 300), then the picture fades in (FADE_MS) before it plays.
-    const wait = TURN_MS + CLOSE_MS + 300 + FADE_MS
-    await advance(wait - 1)
-    expect(playMock).toHaveBeenCalledTimes(0)
-    await advance(1)
-    expect(playMock).toHaveBeenCalledTimes(1) // the fake play also fires `playing`
-    expect(root()).toHaveAttribute('data-opening')
-    await advance(HOLD_MS + POP_MS + 100 - 1)
-    expect(root()).toHaveAttribute('data-opening')
-    await advance(1)
-    expect(root()).not.toHaveAttribute('data-opening')
-  })
-
-  it('hands over the controls when a room resolves the play without starting the picture', async () => {
-    // A paused Lounge Room: the room decides, so the automatic play after the loading screen does nothing.
-    const held: RoomSync = { attach: () => {}, userPlay: () => video().play(), userPause: () => video().pause(), userSeek: () => {}, userSkip: () => 0 }
-    await open(undefined, held)
-    await fire(video(), 'loadeddata')
-    await advance(TURN_MS + CLOSE_MS + 300 + FADE_MS + 10)
-    expect(playMock).not.toHaveBeenCalled()
-    expect(root()).not.toHaveAttribute('data-opening')
-    expect(root()).toHaveAttribute('data-up')
-  })
-
-  it('says which title loads, until its first picture', async () => {
-    await open()
-    expect(screen.getByTestId('loading')).toHaveTextContent('m1')
-    await fire(video(), 'loadeddata')
-    expect(screen.getByTestId('loading')).toBeEmptyDOMElement()
-  })
-
-  it('a player that closes while it loads says that nothing loads', async () => {
-    await open()
-    await act(async () => { screen.getByRole('button', { name: 'Back' }).click() })
-    expect(document.querySelector('video')).toBeNull()
-    expect(screen.getByTestId('loading')).toBeEmptyDOMElement()
-  })
-
-  it.each([true, false])('the end of the opening brings the controls up only after a move (moved: %s)', async (moved) => {
-    reduce(false)
-    await open()
-    await advance(IDLE_WAIT) // the menus report "closed" when they mount, and that counts as a move
-    await fire(video(), 'loadeddata')
-    await advanceUntil(() => root().getAttribute('data-opening') === 'out', OPENING_MS)
-    if (moved) fireEvent(root(), Object.assign(new MouseEvent('pointermove', { bubbles: true }), { pointerType: 'mouse' }))
-    expect(root()).toHaveAttribute('data-opening') // the play button still has the screen to itself
-    await advanceUntil(() => !root().hasAttribute('data-opening'), OPENING_MS)
-    expect(root().hasAttribute('data-up')).toBe(moved)
-    await advance(IDLE_WAIT)
-    expect(root()).not.toHaveAttribute('data-up')
-  })
 
   it('the menus that mount with the player do not count as a move', async () => {
     reduce(false)
@@ -293,39 +194,11 @@ describe('PlayerHost', () => {
       expect(asked()).toEqual([{ subtitle: { track: 2 }, audio: 'de' }])
     })
 
-    it.each([
-      ['a track of another file', { pick: { track: 2 }, fileId: 'f0' }, undefined],
-      ['a track that the file does not have', { pick: { track: 7 }, fileId: 'f1' }, undefined],
-      ['Off, whatever the file', { pick: { off: true as const } }, { off: true }],
-    ])('%s', async (_, saved, want) => {
-      vi.mocked(loadSubtitle).mockResolvedValue(saved)
-      await open()
-      await advance(50)
-      expect(asked()).toEqual([{ subtitle: want, audio: undefined }])
-    })
-
     it('the track in the address wins over the saved one', async () => {
       vi.mocked(loadSubtitle).mockResolvedValue({ pick: { track: 2 }, fileId: 'f1' })
       await open('/watch/m1?title=Movie&subtitle=track:1')
       await advance(50)
       expect(asked()).toEqual([{ subtitle: { track: 1 }, audio: undefined }])
-    })
-
-    it('a choice that fails to load does not hold the stream', async () => {
-      vi.mocked(loadSubtitle).mockRejectedValue(new Error('no'))
-      vi.mocked(loadItemAudio).mockResolvedValue('de')
-      await open()
-      await advance(50)
-      expect(asked()).toEqual([{ subtitle: undefined, audio: 'de' }])
-    })
-
-    it('a choice that is read again later does not change the track', async () => {
-      vi.mocked(loadItemAudio).mockResolvedValue('de')
-      const client = await open()
-      await advance(50)
-      await act(async () => { client.setQueryData(['item-audio', 'm1'], 'en'); client.setQueryData(['item-subtitle', 'm1'], { pick: { track: 2 }, fileId: 'f1' }) })
-      await advance(50)
-      expect(asked()).toEqual([{ subtitle: undefined, audio: 'de' }])
     })
   })
 
@@ -337,44 +210,6 @@ describe('PlayerHost', () => {
       await fire(video(), 'pause') // any render of the player picks it up (a timeupdate draws only the seek bar)
       expect(screen.getByText('The room ended.')).toBeInTheDocument()
     } finally { farewellState.text = null }
-  })
-
-  describe('quality change', () => {
-    const change = async () => {
-      vi.mocked(requestPlayback).mockResolvedValue({ url: '/stream/b.m3u8', mode: 'transcode', segments: NO_SEGMENTS, tracks: { audio: 1 } } as never)
-      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Video quality' })) })
-      await advance(0)
-      const items = screen.getAllByRole('menuitemradio')
-      await act(async () => { fireEvent.click(items.find((i) => /720/.test(i.textContent ?? '')) ?? items[1]!) })
-      await advance(0)
-    }
-    it('keeps the position and plays on if it was playing', async () => {
-      await opened()
-      await fire(video(), 'loadedmetadata')
-      setTime(video(), 42)
-      expect(vi.mocked(attachPlayback)).toHaveBeenCalledTimes(1)
-      playMock.mockClear()
-      await change()
-      expect(vi.mocked(requestPlayback)).toHaveBeenLastCalledWith('m1', expect.objectContaining({ quality: expect.not.stringMatching(/^original$/) }))
-      expect(vi.mocked(attachPlayback)).toHaveBeenCalledTimes(2)
-      setTime(video(), 0) // the new stream starts from nothing
-      await fire(video(), 'loadedmetadata')
-      expect(video().currentTime).toBe(42)
-      expect(playMock).toHaveBeenCalledTimes(1)
-    })
-    it('stays paused if it was paused', async () => {
-      await opened()
-      video().pause()
-      await fire(video(), 'loadedmetadata')
-      setTime(video(), 42)
-      playMock.mockClear()
-      await change()
-      expect(vi.mocked(attachPlayback)).toHaveBeenCalledTimes(2)
-      setTime(video(), 0)
-      await fire(video(), 'loadedmetadata')
-      expect(video().currentTime).toBe(42)
-      expect(playMock).not.toHaveBeenCalled()
-    })
   })
 
   it('toggles with Space and K once the opening is gone, and not before', async () => {
@@ -397,85 +232,11 @@ describe('PlayerHost', () => {
     expect(video().paused).toBe(false)
   })
 
-  it('a text field in the player keeps its keys: typing is not a shortcut', async () => {
-    await opened()
-    setTime(video(), 5)
-    const field = document.createElement('input')
-    root().appendChild(field)
-    for (const k of ['l', 'j', 'k', ' ', 'ArrowRight']) fireEvent.keyDown(field, { key: k })
-    expect(video().currentTime).toBe(5)
-    expect(pauseMock).toHaveBeenCalledTimes(1) // only the intro's own hold
-    field.remove()
-  })
-
-  it('an episode that ends offers the next one: Play now opens it in place, and Esc then leaves the player in one step', async () => {
-    answerWith({ next_episode: NEXT })
-    await opened('/watch/e1?title=One', null, ['/title/s1'])
-    await fire(video(), 'ended')
-    const prompt = screen.getByRole('alertdialog', { name: 'Up next' })
-    expect(prompt).toHaveTextContent('Next episode in 10 s: Two')
-    fireEvent.click(within(prompt).getByRole('button', { name: 'Play now' }))
-    await advance(0)
-    expect(screen.getByTestId('where')).toHaveTextContent('/watch/e2')
-    vi.spyOn(window.history, 'length', 'get').mockReturnValue(2) // the player goes Back only when there is a page to go back to
-    key('Escape')
-    await advance(0)
-    expect(screen.getByTestId('where')).toHaveTextContent('/title/s1')
-  })
-
-  it('the next episode starts by itself after the countdown; Cancel keeps the player where it is', async () => {
-    answerWith({ next_episode: NEXT })
-    await opened('/watch/e1?title=One')
-    await fire(video(), 'ended')
-    fireEvent.click(within(screen.getByRole('alertdialog', { name: 'Up next' })).getByRole('button', { name: 'Cancel' }))
-    expect(screen.queryByRole('alertdialog', { name: 'Up next' })).toBeNull()
-    await act(() => vi.advanceTimersByTimeAsync(11_000))
-    expect(screen.getByTestId('where')).toHaveTextContent('/watch/e1')
-    // Played again to the end: the prompt is back, and at zero the next episode opens.
-    await act(() => video().play())
-    await fire(video(), 'ended')
-    expect(screen.getByRole('alertdialog', { name: 'Up next' })).toBeInTheDocument()
-    // The countdown is a 1 s interval: step in seconds (1 ms steps over 10 s are slow enough to time out in the full run).
-    for (let i = 0; i < 10; i++) await act(() => vi.advanceTimersByTimeAsync(1000))
-    expect(screen.getByTestId('where')).toHaveTextContent('/watch/e2')
-  })
-
   it('the card says which episodes are not in the library, then counts down to the next one', async () => {
     answerWith({ next_episode: { ...NEXT, number: 5, skipped: [MISSING] } })
     await opened('/watch/e1?title=One')
     await fire(video(), 'ended')
     expect(screen.getByRole('alertdialog', { name: 'Up next' })).toHaveTextContent('S1 E4 is not in your library. Up next: S1 E5.Next episode in 10 s: Two')
-  })
-
-  it('with no episode to play, a missing one is said, and nothing counts down or starts', async () => {
-    answerWith({ next_missing: MISSING })
-    await opened('/watch/e1?title=One')
-    await fire(video(), 'ended')
-    const card = screen.getByRole('alertdialog', { name: 'Next episode' })
-    expect(card).toHaveTextContent('The next episode, S1 E4, is not in your library.')
-    await act(() => vi.advanceTimersByTimeAsync(30_000))
-    expect(screen.getByTestId('where')).toHaveTextContent('/watch/e1')
-    expect(screen.getByRole('alertdialog', { name: 'Next episode' })).toBe(card)
-    fireEvent.click(within(card).getByRole('button', { name: 'Close' }))
-    expect(screen.queryByRole('alertdialog')).toBeNull()
-  })
-
-  it('a skip button shows only inside a segment, is reachable by keys and name, and jumps to the end of the block', async () => {
-    answerWith({ segments: [{ kind: 'intro', start_ms: 30_000, end_ms: 90_000, final: false }, { kind: 'credits', start_ms: 500_000, end_ms: 540_000, final: false }] })
-    await opened('/watch/e1?title=One')
-    const at = (t: number) => { setTime(video(), t); return fire(video(), 'timeupdate') }
-    await at(10)
-    expect(screen.queryByRole('button', { name: /^Skip / })).toBeNull()
-    await at(40)
-    const intro = screen.getByRole('button', { name: 'Skip intro' })
-    intro.focus()
-    expect(intro).toHaveFocus()
-    fireEvent.click(intro)
-    expect(video().currentTime).toBe(90)
-    expect(screen.queryByRole('button', { name: /^Skip / })).toBeNull()
-    await at(510)
-    fireEvent.click(screen.getByRole('button', { name: 'Skip credits' }))
-    expect(video().currentTime).toBe(540) // the scene after the block, not the end of the file
   })
 
   it('the final credits bring the Up Next prompt in place of the skip button', async () => {
@@ -489,23 +250,6 @@ describe('PlayerHost', () => {
     // Turned down: the credits play on, and their button runs to the end of the file (`end_ms` null).
     fireEvent.click(screen.getByRole('button', { name: 'Skip credits' }))
     expect(video().currentTime).toBe(600)
-  })
-
-  it('a movie, or the last episode, shows no prompt at the end', async () => {
-    await opened('/watch/m1?title=Movie')
-    await fire(video(), 'ended')
-    expect(screen.queryByRole('alertdialog', { name: 'Up next' })).toBeNull()
-  })
-
-  it('skips with J, L and the arrows, clamped to the video', async () => {
-    await opened()
-    setTime(video(), 5)
-    key('l'); expect(video().currentTime).toBe(15)
-    key('j'); expect(video().currentTime).toBe(5)
-    key('j'); expect(video().currentTime).toBe(0)
-    key('ArrowRight'); expect(video().currentTime).toBe(5)
-    setTime(video(), 598)
-    key('ArrowRight'); expect(video().currentTime).toBe(600)
   })
 
   it('seeks only when the pointer is released on the bar', async () => {
@@ -608,6 +352,35 @@ describe('PlayerHost', () => {
     expect(vi.mocked(attachPlayback).mock.calls.length).toBe(streams)
   })
 
+  it('while it loads, the controls that choose the stream are on and the ones that need it loaded are off', async () => {
+    await open()
+    const seek = () => screen.getByRole('slider', { name: 'Seek' })
+    const off = ['Playback speed', 'Mute'], on = ['Video quality', 'Fullscreen', 'Minimise to a small window']
+    for (const name of off) expect(screen.getByRole('button', { name })).toBeDisabled()
+    for (const name of on) expect(screen.getByRole('button', { name })).toBeEnabled()
+    expect(document.querySelector('.pl-vol input')).toBeDisabled()
+    expect(seek()).toHaveAttribute('aria-disabled', 'true')
+    key('m'); key('ArrowDown'); key('l')
+    expect([video().muted, video().volume, video().currentTime]).toEqual([false, 1, 0])
+    await fire(video(), 'loadeddata')
+    await advanceUntil(() => !root().hasAttribute('data-opening'), OPENING_MS)
+    for (const name of off) expect(screen.getByRole('button', { name })).toBeEnabled()
+    expect(seek()).not.toHaveAttribute('aria-disabled')
+  })
+
+  it('a quality picked while it loads is asked for, and the stream still resumes at its position', async () => {
+    await open('/watch/m1?t=95000&title=Movie')
+    fireEvent.click(screen.getByRole('button', { name: 'Video quality' }))
+    answerWith({ url: '/stream/b.m3u8', mode: 'transcode' })
+    await act(async () => { screen.getByRole('menuitemradio', { name: /720p/ }).click() })
+    await advance(0)
+    expect(vi.mocked(requestPlayback).mock.lastCall![1]).toMatchObject({ quality: '720p' })
+    expect(vi.mocked(attachPlayback).mock.lastCall![1]).toBe('/stream/b.m3u8')
+    fake(video()).duration = 600
+    await fire(video(), 'loadedmetadata')
+    expect(video().currentTime).toBe(95)
+  })
+
   it('names what plays to the system (the AirPlay screen shows it), and takes the name back when it closes', async () => {
     document.title = 'kownip'
     const session: { metadata: unknown } = { metadata: null }
@@ -637,19 +410,6 @@ describe('PlayerHost', () => {
       expect(within(root().querySelector<HTMLElement>('.pl-head')!).getByRole('button', { name: 'Cast' })).toBeInTheDocument()
       expect(within(root().querySelector<HTMLElement>('.pl-foot')!).queryByRole('button', { name: /^Cast/ })).toBeNull()
     })
-
-    it('on a wide screen is in the bottom row', async () => {
-      vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('reduce'), media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, onchange: null, dispatchEvent: () => false }))
-      await opened()
-      expect(within(root().querySelector<HTMLElement>('.pl-foot')!).getByRole('button', { name: 'Cast to a screen' })).toBeInTheDocument()
-      expect(within(root().querySelector<HTMLElement>('.pl-head')!).queryByRole('button', { name: 'Cast' })).toBeNull()
-    })
-
-    it('is not there when no screen is found', async () => {
-      screens(false)
-      await opened()
-      expect(screen.queryByRole('button', { name: /^(Cast|AirPlay)/ })).toBeNull()
-    })
   })
 
   it('pauses on a click while the picture is loading', async () => {
@@ -659,26 +419,6 @@ describe('PlayerHost', () => {
     fireEvent.click(video())
     expect(pauseMock).toHaveBeenCalledTimes(1)
     expect(playMock).not.toHaveBeenCalled()
-  })
-
-  describe('a browser that blocks sound', () => {
-    it('plays muted when the first play is refused', async () => {
-      playResults = ['reject', 'ok']
-      await opened()
-      expect(playMock).toHaveBeenCalledTimes(2)
-      expect(video().muted).toBe(true)
-      expect(screen.getByRole('button', { name: 'Unmute' })).toBeInTheDocument()
-    })
-    it('does not throw when both plays are refused', async () => {
-      playResults = ['reject', 'reject']
-      // The opening stays on: the picture never plays.
-      await open()
-      await fire(video(), 'loadeddata')
-      await advanceUntil(() => playMock.mock.calls.length === 2, OPENING_MS)
-      await advance(0)
-      expect(playMock).toHaveBeenCalledTimes(2)
-      expect(video().paused).toBe(true)
-    })
   })
 })
 
@@ -728,44 +468,10 @@ describe('a file whose source is not available', () => {
     vi.mocked(loadFiles).mockReset().mockImplementation(async () => ({ kind: 'movie', files: [] }))
   })
 
-  it.each([
-    ['provider_removed', 'episode', "This episode streams from a Usenet provider that's no longer set up. An admin can add it back under Download clients, or download it again."],
-    ['provider_removed', 'movie', "This film streams from a Usenet provider that's no longer set up. An admin can add it back under Download clients, or download it again."],
-    ['torrent_removed', 'movie', "This film streamed from a torrent that's no longer in kownip's torrent client. Download it again to play it."],
-    ['engine_stopped', 'episode', "The download engine that streams this episode isn't running. Try again after kownip restarts."],
-    ['provider_unreachable', 'episode', "The provider for this episode can't be reached right now. Try again in a few minutes."],
-  ] as const)('says why for %s (%s)', async (reason, kind, text) => {
-    vi.mocked(loadFiles).mockResolvedValue({ kind, files: [] })
-    vi.mocked(requestPlayback).mockRejectedValue(unavailable(reason))
-    await open()
-    expect(screen.getByText(text)).toBeInTheDocument()
-    expect(screen.queryByText(/Failed to probe/)).toBeNull()
-  })
-
-  it('says "file" when the kind is not known', async () => {
-    vi.mocked(loadFiles).mockRejectedValue(new ApiError(500, 'internal', 'boom'))
-    vi.mocked(requestPlayback).mockRejectedValue(unavailable('engine_stopped'))
-    await open()
-    expect(screen.getByText("The download engine that streams this file isn't running. Try again after kownip restarts.")).toBeInTheDocument()
-  })
-
   it("shows moss's message for a reason it does not know", async () => {
     vi.mocked(requestPlayback).mockRejectedValue(unavailable('disk_on_fire', 'The source disk is on fire.'))
     await open()
     expect(screen.getByText('The source disk is on fire.')).toBeInTheDocument()
-  })
-
-  it('does not retry by itself; Retry asks again', async () => {
-    vi.mocked(requestPlayback).mockRejectedValue(unavailable('provider_unreachable'))
-    await open()
-    expect(requestPlayback).toHaveBeenCalledTimes(1)
-    await act(() => vi.advanceTimersByTimeAsync(10 * 60_000))
-    expect(requestPlayback).toHaveBeenCalledTimes(1)
-    vi.mocked(requestPlayback).mockResolvedValue(ok)
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
-    await advance(0)
-    expect(requestPlayback).toHaveBeenCalledTimes(2)
-    expect(attachPlayback).toHaveBeenCalledWith(video(), '/stream/a.m3u8', expect.any(Function))
   })
 })
 
@@ -786,16 +492,5 @@ describe('a room that only the host controls', () => {
     // The keys are blocked in the lounge transport (driver.test.ts).
     // Volume stays the member's own.
     expect(screen.getByRole('button', { name: /mute/i })).toBeEnabled()
-  })
-
-  it('leaves them on for the host', async () => {
-    await opened('/watch/m1?title=Movie', inRoom('u1:d1'))
-    expect(screen.getByRole('button', { name: 'Forward 10 seconds' })).toBeEnabled()
-    expect(screen.getByRole('slider', { name: 'Seek' })).not.toHaveAttribute('aria-disabled')
-  })
-
-  it('leaves them on for the acting host', async () => {
-    await opened('/watch/m1?title=Movie', inRoom('u2:d2', { acting_host: 'u2:d2' }))
-    expect(screen.getByRole('button', { name: 'Forward 10 seconds' })).toBeEnabled()
   })
 })

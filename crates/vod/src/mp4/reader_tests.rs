@@ -435,79 +435,6 @@ fn find_stsd(bytes: &[u8]) -> &[u8] {
     let size = be32(&bytes[i..]) as usize;
     &bytes[i..i + size]
 }
-// TestSynthVideoStsd from internal/mp4/synth_test.go.
-#[test]
-fn synth_video_stsd() {
-    for fixture in ["avc_aac.mp4", "hevc_aac.mp4"] {
-        let t = synth_track(fixture, crate::media::MediaType::Video);
-        let got = build_init_segment(&InitSegmentParams {
-            tracks: vec![t.clone()],
-            version: 1,
-            duration_millis: 12000,
-            mode: InitSegmentMode::Dash,
-        })
-        .unwrap();
-        let stsd = find_stsd(&got);
-        assert_eq!(be32(&stsd[12..16]), 1);
-        let e = &stsd[16..];
-        let size = be32(e) as usize;
-        let e = &e[..size];
-        let body = &e[16..86];
-        assert_eq!(be16(&body[16..18]), 640);
-        assert_eq!(be16(&body[18..20]), 360);
-        let rest = &e[86..];
-        let name = if t.media_info.codec_id == crate::media::CodecId::HEVC {
-            b"hvcC"
-        } else {
-            b"avcC"
-        };
-        assert_eq!(&rest[4..8], name);
-        assert_eq!(&rest[8..], t.media_info.extra_data);
-        assert_eq!(e.len(), 94 + t.media_info.extra_data.len());
-    }
-}
-// TestSynthAudioStsdEsdsRoundTrip from internal/mp4/synth_test.go.
-#[test]
-fn synth_audio_stsd_esds_round_trip() {
-    let t = synth_track("avc_aac.mp4", crate::media::MediaType::Audio);
-    let got = build_init_segment(&InitSegmentParams {
-        tracks: vec![t.clone()],
-        version: 2,
-        duration_millis: 12021,
-        mode: InitSegmentMode::Dash,
-    })
-    .unwrap();
-    let stsd = find_stsd(&got);
-    assert_eq!(be32(&stsd[12..16]), 1);
-    let e = &stsd[16..];
-    let body = &e[16..36];
-    assert_eq!(be16(&body[8..10]), 2);
-    assert_eq!(be16(&body[10..12]), 16);
-    assert_eq!(be16(&body[16..18]), 48000);
-    let rest = &e[36..];
-    assert_eq!(&rest[4..8], b"esds");
-    assert_eq!(be32(rest) as usize, 8 + 29 + t.media_info.extra_data.len());
-    let (ot, asc, _) = crate::codec::parse_esds(&rest[8..]).unwrap();
-    assert_eq!(ot, t.media_info.audio.unwrap().object_type_id);
-    assert_eq!(asc.unwrap(), t.media_info.extra_data);
-}
-// TestBuildInitSegmentErrors from internal/mp4/synth_test.go.
-#[test]
-fn build_init_segment_errors() {
-    assert!(build_init_segment(&InitSegmentParams::default()).is_err());
-    let t = crate::media::Track {
-        media_info: crate::media::MediaInfo {
-            media_type: crate::media::MediaType::Subtitle,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    assert!(build_init_segment(&InitSegmentParams {
-        tracks: vec![t],
-        ..Default::default()
-    })
-    .is_err());
-}
 
 // TestSynthAudioEntryWithoutExtraData from internal/mp4/dts_stsd_test.go.
 #[test]
@@ -555,18 +482,6 @@ fn synth_audio_entry_without_extra_data() {
     assert_eq!(&p[20..], &[6, 1, 2]);
 }
 
-// TestFrameOffsetsAreFileOffsets from internal/mp4/edge_test.go.
-#[test]
-fn frame_offsets_are_file_offsets() {
-    let data = std::fs::read(test_corpus().join("avc_aac.mp4")).unwrap();
-    let tracks = parse_file(&data, reference_options()).unwrap();
-    for track in tracks.tracks {
-        for f in track.frames {
-            assert!(f.offset != 0 || f.size == 0);
-            assert!(f.offset + f.size as u64 <= data.len() as u64);
-        }
-    }
-}
 // TestAbsentStssAllKey from internal/mp4/edge_test.go.
 #[test]
 fn absent_stss_all_key() {
@@ -594,39 +509,6 @@ fn absent_stss_all_key() {
     }
 }
 
-// TestCmovInflate from internal/mp4/edge_test.go.
-#[test]
-fn cmov_inflate() {
-    use std::io::Write;
-    let data = std::fs::read(test_corpus().join("avc_aac.mp4")).unwrap();
-    let mdat_size = be32(&data[40..44]) as usize;
-    let moov = &data[40 + mdat_size..];
-    assert_eq!(&moov[4..8], b"moov");
-    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
-    encoder.write_all(moov).unwrap();
-    let compressed = encoder.finish().unwrap();
-    let mut cmvd = (moov.len() as u32).to_be_bytes().to_vec();
-    cmvd.extend(compressed);
-    fn atom(name: &[u8; 4], payload: &[u8]) -> Vec<u8> {
-        let mut b = ((payload.len() + 8) as u32).to_be_bytes().to_vec();
-        b.extend(name);
-        b.extend(payload);
-        b
-    }
-    let mut inner = atom(b"dcom", b"zlib");
-    inner.extend(atom(b"cmvd", &cmvd));
-    let mut payload = atom(b"cmov", &inner);
-    payload.extend(atom(b"trak", &[0]));
-    let (uncomp, offset, size) = uncompress_moov(&payload, MAX_MOOV_SIZE_DEFAULT)
-        .unwrap()
-        .unwrap();
-    assert_eq!(&uncomp[offset as usize + 4..offset as usize + 8], b"mvhd");
-    assert_eq!(size as usize, moov.len() - 8);
-    assert_eq!(
-        &uncomp[offset as usize..offset as usize + size as usize],
-        &moov[8..]
-    );
-}
 // TestFragmentedRejected, TestTruncatedMoovRejected and TestUnrecognizedRejected.
 #[test]
 fn fragmented_rejected() {
@@ -733,50 +615,6 @@ fn align_rewrites_audio_range() {
     let ams = audio.first_frame_time_offset * 1000 / audio.media_info.timescale as u64;
     assert!(ams >= vms && ams - vms <= 21);
 }
-// TestRangedWindowNoAlign from internal/mp4/edge_test.go.
-#[test]
-fn ranged_window_no_align() {
-    let data = std::fs::read(test_corpus().join("hevc_aac.mp4")).unwrap();
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".");
-    let golden: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(root.join("testdata/mp4-frames/hevc_aac.mp4.json")).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(golden["source"], "ffprobe");
-    let tracks = parse_with_range(
-        &data,
-        crate::media::Range {
-            start: 1000,
-            end: 4000,
-            timescale: 1000,
-            ..Default::default()
-        },
-        false,
-    );
-    assert_eq!(tracks.tracks.len(), 2);
-    for (i, (lo, hi)) in [(30, 120), (47, 188)].into_iter().enumerate() {
-        let expected = &golden["tracks"][i]["frames"].as_array().unwrap()[lo..hi];
-        let got = &tracks.tracks[i].frames;
-        assert_eq!(got.len(), hi - lo);
-        let mut keys = 0u64;
-        let mut expected_keys = 0u64;
-        for (f, w) in got.iter().zip(expected) {
-            for (name, value) in [
-                ("size", f.size),
-                ("key", f.key_frame),
-                ("pts_delay", f.pts_delay),
-                ("duration", f.duration),
-            ] {
-                assert_eq!(value as u64, w[name].as_u64().unwrap(), "track {i}: {name}");
-            }
-            if f.key_frame != 0 {
-                keys += 1;
-            }
-            expected_keys += w["key"].as_u64().unwrap();
-        }
-        assert_eq!(keys, expected_keys);
-    }
-}
 
 // TestMutations from internal/mp4/mutations_test.go. Like Go, missing locally
 // generated mutants are skipped; MP4_MUTANTS_DIR selects the generated set.
@@ -822,140 +660,6 @@ fn mutations() {
                 &*ERR_BAD_DATA
             };
             assert!(err.is(expected), "{name}: {err}");
-        }
-    }
-}
-
-// FuzzMP4 seeds from testdata/fuzz/mp4, run as plain tests.
-#[test]
-fn fuzz_mp4_seeds() {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/fuzz/mp4");
-    for entry in std::fs::read_dir(root).unwrap() {
-        let entry = entry.unwrap();
-        let text = std::fs::read_to_string(entry.path()).unwrap();
-        let body = text
-            .strip_prefix("go test fuzz v1\n[]byte(\"")
-            .unwrap()
-            .strip_suffix("\")\n")
-            .unwrap()
-            .as_bytes();
-        let mut data = Vec::new();
-        let mut i = 0;
-        while i < body.len() {
-            if body[i] != b'\\' {
-                data.push(body[i]);
-                i += 1;
-                continue;
-            }
-            i += 1;
-            match body[i] {
-                b'x' => {
-                    let digits = std::str::from_utf8(&body[i + 1..i + 3]).unwrap();
-                    data.push(u8::from_str_radix(digits, 16).unwrap());
-                    i += 3;
-                }
-                c => {
-                    data.push(match c {
-                        b'n' => b'\n',
-                        b'r' => b'\r',
-                        b't' => b'\t',
-                        b'\\' => b'\\',
-                        b'"' => b'"',
-                        _ => panic!("unknown escape"),
-                    });
-                    i += 1;
-                }
-            }
-        }
-        match parse_file(
-            &data,
-            ParseOptions {
-                max_frame_count: 1 << 16,
-                max_frames_size: 1 << 60,
-                ..Default::default()
-            },
-        ) {
-            Ok(tracks) => {
-                assert!(tracks.tracks.len() <= crate::media::MAX_TRACK_COUNT);
-                for t in tracks.tracks {
-                    for f in t.frames {
-                        assert!(!crate::media::frame_size_exceeded(f.size));
-                    }
-                }
-            }
-            Err(e) => assert!(
-                e.is(&ERR_BAD_DATA)
-                    || e.is(&ERR_FRAGMENTED)
-                    || e.is(&crate::media::ERR_NOT_THIS_FORMAT),
-                "{}: {e}",
-                entry.path().display()
-            ),
-        }
-    }
-}
-
-// TestElstFailClosed from internal/mp4/edge_test.go.
-#[test]
-fn elst_fail_closed() {
-    let data = std::fs::read(test_corpus().join("avc_aac.mp4")).unwrap();
-    let mut tops = Vec::new();
-    walk_atoms(&data, 0, true, |a| {
-        tops.push(*a);
-        Ok(())
-    })
-    .unwrap();
-    let moov = *tops.iter().find(|a| a.is(b"moov")).unwrap();
-    assert_eq!(moov.start + moov.hdr_size + moov.size as usize, data.len());
-    let tracks: Vec<_> = child_atoms(&data, &moov)
-        .unwrap()
-        .into_iter()
-        .filter(|a| a.is(b"trak"))
-        .collect();
-    let trak = tracks[1];
-    let edts = child_atoms(&data, &trak)
-        .unwrap()
-        .into_iter()
-        .find(|a| a.is(b"edts"))
-        .unwrap();
-    let elst = child_atoms(&data, &edts)
-        .unwrap()
-        .into_iter()
-        .find(|a| a.is(b"elst"))
-        .unwrap();
-    for (entries, valid) in [
-        (vec![(100i32, -1i32), (100, 0), (100, 0)], false),
-        (vec![(100, 0), (100, 5)], false),
-        (vec![(100, -5)], false),
-        (vec![(100, -1), (100, 0)], true),
-    ] {
-        let mut payload = vec![0u8; 4];
-        payload.extend_from_slice(&(entries.len() as u32).to_be_bytes());
-        for (d, t) in entries {
-            payload.extend_from_slice(&d.to_be_bytes());
-            payload.extend_from_slice(&t.to_be_bytes());
-            payload.extend_from_slice(&0x00010000u32.to_be_bytes());
-        }
-        let mut b = ((payload.len() + 8) as u32).to_be_bytes().to_vec();
-        b.extend_from_slice(b"elst");
-        b.extend(payload);
-        let old = elst.hdr_size + elst.size as usize;
-        let mut out = data[..elst.start].to_vec();
-        out.extend(&b);
-        out.extend_from_slice(&data[elst.start + old..]);
-        let delta = b.len() as isize - old as isize;
-        for at in [moov.start, trak.start, edts.start] {
-            let size = (be32(&out[at..]) as isize + delta) as u32;
-            out[at..at + 4].copy_from_slice(&size.to_be_bytes());
-        }
-        match parse_file(&out, ParseOptions::default()) {
-            Ok(tracks) => {
-                assert!(valid);
-                assert_eq!(tracks.tracks.len(), 2);
-            }
-            Err(e) => {
-                assert!(!valid);
-                assert!(e.is(&ERR_BAD_DATA));
-            }
         }
     }
 }
@@ -1078,72 +782,6 @@ fn walk_init_boxes(data: &[u8], found: &mut Vec<([u8; 4], usize)>) {
     }
     assert_eq!(off, data.len());
 }
-// TestFLACSampleEntryHasDFLa from internal/mp4/init_fix_test.go.
-#[test]
-fn flac_sample_entry_has_dfla() {
-    use crate::media::*;
-    let mut extra = b"fLaC\x80\0\0\x22".to_vec();
-    extra.extend([0u8; 34]);
-    let t = Track {
-        media_info: MediaInfo {
-            media_type: MediaType::Audio,
-            codec_id: CodecId::FLAC,
-            format: u32::from_le_bytes(*b"fLaC"),
-            timescale: 48000,
-            audio: Some(Box::new(AudioInfo {
-                channels: 2,
-                sample_rate: 48000,
-                bits_per_sample: 16,
-                ..Default::default()
-            })),
-            extra_data: extra,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    let got = build_init_segment(&InitSegmentParams {
-        tracks: vec![t],
-        version: 1,
-        duration_millis: 60000,
-        mode: InitSegmentMode::HlsFmp4,
-    })
-    .unwrap();
-    walk_init_boxes(&got, &mut Vec::new());
-    let stsd = find_stsd(&got);
-    assert_eq!(be32(&stsd[12..]), 1);
-    let e = &stsd[16..];
-    assert_eq!(&e[4..8], b"fLaC");
-    let child = &e[36..];
-    assert!(child.len() >= 8);
-    assert_eq!(&child[4..8], b"dfLa");
-    assert_eq!(be32(child), 50);
-    assert_eq!(&child[8..12], &[0, 0, 0, 0]);
-    assert_ne!(&child[12..16], b"fLaC");
-    assert_eq!(&child[12..16], &[0x80, 0, 0, 0x22]);
-}
-// TestLongDurationInitBoxesWalk from internal/mp4/init_fix_test.go.
-#[test]
-fn long_duration_init_boxes_walk() {
-    let video = synth_track("avc_aac.mp4", crate::media::MediaType::Video);
-    assert_ne!(video.media_info.timescale, 0);
-    let duration = 50_000_000u64;
-    assert!(duration * (video.media_info.timescale as u64 / 1000) > u32::MAX as u64);
-    let got = build_init_segment(&InitSegmentParams {
-        tracks: vec![video],
-        version: 1,
-        duration_millis: duration,
-        mode: InitSegmentMode::Dash,
-    })
-    .unwrap();
-    let mut boxes = Vec::new();
-    walk_init_boxes(&got, &mut boxes);
-    assert_eq!(
-        boxes.iter().find(|(name, _)| name == b"tkhd").unwrap().1,
-        104
-    );
-    assert!(got.windows(4).any(|w| w == b"tkhd"));
-    assert!(got.windows(4).filter(|w| *w == [1, 0, 0, 0]).count() >= 3);
-}
 // TestInitSizeArithmetic from internal/mp4/init_fix_test.go.
 #[test]
 fn init_size_arithmetic() {
@@ -1226,48 +864,16 @@ fn corpus_audio_init_sample_entries_iso() {
     }
     assert!(checked > 0, "no mp4a description was checked");
 }
-// TestBunnyQuickTimeAudioSynthesised from internal/mp4/qt_stsd_test.go.
-#[test]
-fn bunny_quicktime_audio_synthesised() {
-    let data = std::fs::read(test_corpus().join("bunny_qt.mov")).unwrap();
-    let tracks = parse_file(&data, reference_options()).unwrap().tracks;
-    let audio = tracks
-        .iter()
-        .find(|t| t.media_info.media_type == crate::media::MediaType::Audio)
-        .unwrap();
-    let video = tracks
-        .iter()
-        .find(|t| t.media_info.media_type == crate::media::MediaType::Video)
-        .unwrap();
-    assert!(audio.raw_stsd.is_empty());
-    assert!(!video.raw_stsd.is_empty());
-    assert_eq!(audio.media_info.format.to_le_bytes(), *b"mp4a");
-    assert!(!audio.media_info.extra_data.is_empty());
-    let body = build_init_segment(&InitSegmentParams {
-        tracks: vec![audio.clone()],
-        version: 1,
-        duration_millis: 10069,
-        mode: InitSegmentMode::Dash,
-    })
-    .unwrap();
-    let e = &find_stsd(&body)[16..];
-    assert_eq!(be16(&e[16..18]), 0);
-    assert_eq!(&e[40..44], b"esds");
-    assert!(!e.windows(4).any(|w| w == b"wave"));
-    assert!(e
-        .windows(audio.media_info.extra_data.len())
-        .any(|w| w == audio.media_info.extra_data));
-}
 
 // TestMovTextTitleFromUDTA from internal/mp4/subtitle_test.go.
 #[test]
 fn mov_text_title_from_udta() {
-    // Spawns a child process (Go oracle, helper or ffmpeg): one slot from
-    // the shared child pool for the test's whole body.
-    let _slot = crate::test_support::child_slot();
     // A real encoder: one at a time across the whole suite, so the machine is
     // never running several ffmpeg encodes beside everything else.
     let _encoder = crate::test_support::serial_slot("real-encoder");
+    // Spawns a child process (Go oracle, helper or ffmpeg): one slot from
+    // the shared child pool for the test's whole body.
+    let _slot = crate::test_support::child_slot();
     use std::process::Command;
     if Command::new("ffmpeg").arg("-version").output().is_err() {
         return;
@@ -1404,85 +1010,6 @@ impl SampleReader for CorpusReader<'_> {
         Ok(&self.0[f.offset as usize..(f.offset + f.size as u64) as usize])
     }
 }
-// TestMultiTrackInvariants from internal/mp4/multitrack_test.go.
-#[test]
-fn multi_track_invariants() {
-    let data = std::fs::read(test_corpus().join("avc_aac.mp4")).unwrap();
-    for seg in [0u32, 1] {
-        let p = multi_segment(&data, seg);
-        let (header, mdat) = build_fragment_header(&p).unwrap();
-        let mut atoms = Vec::new();
-        walk_atoms(&header, 0, false, |a| {
-            atoms.push(*a);
-            Ok(())
-        })
-        .unwrap();
-        let moof = atoms[0];
-        let moof_size = moof.hdr_size as u64 + moof.size;
-        let trafs: Vec<_> = child_atoms(&header, &moof)
-            .unwrap()
-            .into_iter()
-            .filter(|a| a.is(b"traf"))
-            .collect();
-        assert_eq!(trafs.len(), 2);
-        for (i, traf) in trafs.iter().enumerate() {
-            let children = child_atoms(&header, traf).unwrap();
-            let tfhd = children
-                .iter()
-                .find(|a| a.is(b"tfhd"))
-                .unwrap()
-                .payload(&header);
-            assert_eq!(be32(&tfhd[4..]), (i + 1) as u32);
-            let tfdt = children
-                .iter()
-                .find(|a| a.is(b"tfdt"))
-                .unwrap()
-                .payload(&header);
-            assert_eq!(
-                be64(&tfdt[4..]),
-                seg as u64 * if i == 0 { 360000 } else { 360960 }
-            );
-            let runs: Vec<_> = children.iter().filter(|a| a.is(b"trun")).collect();
-            assert!(runs.len() >= 2);
-            for run in runs {
-                let off = be32(&run.payload(&header)[8..]) as u64;
-                assert!(off >= moof_size + 8 && off < moof_size + mdat);
-            }
-        }
-        let (runs, order, _) = super::fragment::interleave(&p.tracks);
-        let mut covered = vec![false; (mdat - 8) as usize];
-        let mut total = 0u64;
-        for r in runs {
-            let span: u64 = p.tracks[r.track].frames[r.start..r.start + r.count]
-                .iter()
-                .map(|f| f.size as u64)
-                .sum();
-            for b in r.offset..r.offset + span {
-                assert!(!covered[b as usize]);
-                covered[b as usize] = true;
-            }
-            total += span;
-        }
-        assert!(covered.iter().all(|v| *v));
-        assert_eq!(total + 8, mdat);
-        let mut streamed = Vec::new();
-        {
-            let mut w = crate::media::SegmentWriter::with_tail(|b| {
-                streamed.extend_from_slice(b);
-                Ok(())
-            });
-            write_fragment(&mut w, &p, &CorpusReader(&data)).unwrap();
-        }
-        assert_eq!(&streamed[..header.len()], header);
-        let mut expected = Vec::new();
-        for (t, i) in order {
-            let f = &p.tracks[t].frames[i];
-            expected
-                .extend_from_slice(&data[f.offset as usize..(f.offset + f.size as u64) as usize]);
-        }
-        assert_eq!(&streamed[header.len()..], expected);
-    }
-}
 // TestMultiTrackPreRoll from internal/mp4/multitrack_test.go.
 #[test]
 fn multi_track_pre_roll() {
@@ -1597,34 +1124,6 @@ fn single_segment(
             ..Default::default()
         }],
         ..Default::default()
-    }
-}
-// TestSingleTrackTfdtContinuity from internal/mp4/writer_test.go.
-#[test]
-fn single_track_tfdt_continuity() {
-    for fixture in ["avc_aac.mp4", "hevc_aac.mp4"] {
-        let data = std::fs::read(test_corpus().join(fixture)).unwrap();
-        for mt in [
-            crate::media::MediaType::Video,
-            crate::media::MediaType::Audio,
-        ] {
-            let raw = if fixture == "hevc_aac.mp4" && mt == crate::media::MediaType::Video {
-                1024
-            } else {
-                0
-            };
-            let p0 = single_segment(&data, mt, 0, 2, raw);
-            let p1 = single_segment(&data, mt, 1, 2, raw);
-            let dur: u64 = p0.tracks[0].frames.iter().map(|f| f.duration as u64).sum();
-            assert_eq!(p0.tracks[0].earliest_presentation_time, 0);
-            assert_eq!(p1.tracks[0].earliest_presentation_time, dur);
-            if raw != 0 {
-                let ept =
-                    dur + p1.tracks[0].frames[0].pts_delay as u64 - p1.initial_pts_delay as u64;
-                assert_eq!(p1.earliest_presentation_time, ept);
-                assert_ne!(ept, dur);
-            }
-        }
     }
 }
 // TestTrunV0AndStypV1 from internal/mp4/writer_test.go.

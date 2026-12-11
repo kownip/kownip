@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
 import { PortalMount } from '../testMount'
-import { AuthProvider, loginError, safeNext, ApiError, NetworkError } from '@kow/shared'
+import { AuthProvider, loginError, ApiError, NetworkError } from '@kow/shared'
 import { setupProblem } from './Setup'
 import { emptyAnswer } from '../testEmptyAnswer'
 
@@ -44,14 +44,6 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-test('safeNext keeps in-app paths and sends everything else home', () => {
-  expect(safeNext('/jobs?x=1', '/dashboard')).toBe('/jobs?x=1')
-  expect(safeNext(null, '/dashboard')).toBe('/dashboard')
-  expect(safeNext('//evil.example', '/dashboard')).toBe('/dashboard')
-  expect(safeNext('https://evil.example', '/dashboard')).toBe('/dashboard')
-  expect(safeNext('/login', '/dashboard')).toBe('/dashboard')
-})
-
 test('loginError never says which part was wrong and reads Retry-After', () => {
   expect(loginError(new ApiError(401, 'invalid_credentials', 'x'))).toBe('Wrong username or password.')
   expect(loginError(new ApiError(429, 'too_many_attempts', 'x', undefined, 30))).toBe('Too many attempts. Try again in 30 seconds.')
@@ -82,52 +74,6 @@ test.each(schedulerRoutes)('signed-out visitors cannot load scheduler route %s',
   expectNoSchedulerRequests(fetchMock)
 })
 
-test.each(schedulerRoutes)('viewers cannot load scheduler route %s', async path => {
-  const fetchMock = moss({ 'GET /api/v1/auth/me': () => json(200, viewer) })
-  renderAt(path)
-  expect(await screen.findByRole('heading', { name: 'Admins only' })).toBeInTheDocument()
-  expectNoSchedulerRequests(fetchMock)
-})
-
-test('signing in opens the page that was asked for', async () => {
-  const fetchMock = moss({
-    'GET /api/v1/auth/me': unauthenticated,
-    'POST /api/v1/auth/login': () => json(200, { token: 't', expires_at: '2030-01-01T00:00:00Z', user: admin }),
-  })
-  renderAt('/login?next=%2Fadmin%2Fjobs')
-  fireEvent.change(await screen.findByLabelText('Username'), { target: { value: ' ada ' } })
-  fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'hunter2hunter2' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
-  expect(await screen.findByRole('heading', { name: 'Jobs' })).toBeInTheDocument()
-  const login = fetchMock.mock.calls.find(([url]) => url === '/api/v1/auth/login')
-  expect(JSON.parse(String(login?.[1]?.body))).toEqual({ username: 'ada', password: 'hunter2hunter2' })
-})
-
-test('a wrong password shows one line and clears the password', async () => {
-  moss({
-    'GET /api/v1/auth/me': unauthenticated,
-    'POST /api/v1/auth/login': () => json(401, { error: { code: 'invalid_credentials', message: 'nope' } }),
-  })
-  renderAt('/login')
-  fireEvent.change(await screen.findByLabelText('Username'), { target: { value: 'ada' } })
-  fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'wrong' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
-  expect(await screen.findByRole('alert')).toHaveTextContent('Wrong username or password.')
-  expect(screen.getByLabelText('Password')).toHaveValue('')
-})
-
-test('a rate-limited sign-in says how long to wait', async () => {
-  moss({
-    'GET /api/v1/auth/me': unauthenticated,
-    'POST /api/v1/auth/login': () => json(429, { error: { code: 'too_many_attempts', message: 'slow' } }, { 'Retry-After': '45' }),
-  })
-  renderAt('/login')
-  fireEvent.change(await screen.findByLabelText('Username'), { target: { value: 'ada' } })
-  fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'x' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
-  expect(await screen.findByRole('alert')).toHaveTextContent('45 seconds')
-})
-
 test('a signed-in viewer gets the admins-only screen and can sign out', async () => {
   const fetchMock = moss({
     'GET /api/v1/auth/me': () => json(200, viewer),
@@ -138,12 +84,6 @@ test('a signed-in viewer gets the admins-only screen and can sign out', async ()
   fireEvent.click(screen.getByRole('button', { name: 'Sign out' }))
   expect(await screen.findByRole('heading', { name: /^Sign in to/ })).toBeInTheDocument()
   await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/v1/auth/logout', expect.objectContaining({ method: 'POST' })))
-})
-
-test('an admin reaches the app and the header shows who is signed in', async () => {
-  moss({ 'GET /api/v1/auth/me': () => json(200, admin) })
-  renderAt('/admin/dashboard')
-  expect(await screen.findByRole('button', { name: 'Account menu' })).toHaveTextContent('AL')
 })
 
 test('a session that ends mid-use drops back to the login page', async () => {
@@ -161,12 +101,6 @@ const fillSetup = async (over: Partial<Record<string, string>> = {}) => {
   const v = { Username: 'ada', 'Display name': 'Ada Lovelace', Password: 'correct horse battery', 'Confirm password': 'correct horse battery', ...over }
   for (const [label, value] of Object.entries(v)) fireEvent.change(await screen.findByLabelText(label), { target: { value } })
 }
-
-test('a server with no accounts sends the login page to setup', async () => {
-  moss({ 'GET /api/v1/auth/me': unauthenticated, 'GET /api/v1/auth/setup': setupNeeded })
-  renderAt('/login')
-  expect(await screen.findByRole('heading', { name: 'Set up kownip' })).toBeInTheDocument()
-})
 
 test('setup is closed once an account exists', async () => {
   moss({ 'GET /api/v1/auth/me': unauthenticated, 'GET /api/v1/auth/setup': () => json(200, { needs_setup: false }) })

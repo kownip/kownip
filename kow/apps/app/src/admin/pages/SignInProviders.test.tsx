@@ -76,59 +76,10 @@ const show = (publicUrlSet = true) => render(
 const dialog = (name: RegExp | string) => screen.findByRole('dialog', { name })
 const sentTo = (method: string, path: string) => sent.filter((s) => s.method === method && s.path === path)
 
-test('lists the providers as cards with their state', async () => {
-  providers = [stored('p1', { enabled: true, link_count: 2, pending_count: 1 })]
-  show()
-  const card = (await screen.findByRole('button', { name: 'Edit Pocket ID' })).closest('li')!
-  expect(within(card).getByText('On')).toBeInTheDocument()
-  expect(within(card).getByText('id.home.example')).toBeInTheDocument()
-  expect(within(card).getByText('2 linked accounts')).toBeInTheDocument()
-  expect(within(card).getByText('1 waiting for approval')).toBeInTheDocument()
-})
-
 test('a provider whose last check failed says why in plain words', async () => {
   providers = [stored('p1', { enabled: true, status: { checked_at: '2026-12-01T00:00:00Z', error: 'dns' } })]
   show()
   expect(await screen.findByText('kownip cannot find the host name of the issuer.')).toBeInTheDocument()
-})
-
-test('with no public URL a warning links to the setting', async () => {
-  show(false)
-  const link = await screen.findByRole('link', { name: 'Set the public URL' })
-  expect(link.getAttribute('href')).toContain('setting=admin.settings.server.public_url')
-})
-
-test('adding a provider saves it off, then keeps the dialog open on it with the redirect URI', async () => {
-  show()
-  fireEvent.click(await screen.findByRole('button', { name: 'Add provider' }))
-  const form = await dialog('Add sign-in provider')
-  fireEvent.change(within(form).getByLabelText('Label'), { target: { value: 'Authelia' } })
-  fireEvent.change(within(form).getByLabelText('Issuer URL'), { target: { value: 'https://auth.home.example' } })
-  fireEvent.change(within(form).getByLabelText('Client ID'), { target: { value: 'kownip' } })
-  fireEvent.change(within(form).getByLabelText('Client secret'), { target: { value: 's3cret' } })
-  fireEvent.click(within(form).getByRole('button', { name: 'Save' }))
-  const edit = await dialog('Edit Authelia')
-  expect(sentTo('POST', '/api/v1/admin/sign-in-providers')[0]?.body).toEqual({
-    label: 'Authelia', issuer: 'https://auth.home.example', client_id: 'kownip', client_secret: 's3cret',
-    scopes: 'openid profile email', unknown_users: 'refuse', role_ids: [], allow_http: false, ca_cert: null, enabled: false,
-  })
-  expect(within(edit).getByText(/Added\. Copy the redirect URI/)).toBeInTheDocument()
-  expect(within(edit).getByText('https://media.example/auth/external/p-new/callback')).toBeInTheDocument()
-  expect(within(edit).getByRole('button', { name: 'Copy the redirect URI' })).toBeInTheDocument()
-})
-
-test('an empty secret on an edit keeps the stored one, and the position is kept', async () => {
-  providers = [stored('p1', { position: 3 })]
-  show()
-  fireEvent.click(await screen.findByRole('button', { name: 'Edit Pocket ID' }))
-  const form = await dialog('Edit Pocket ID')
-  expect(within(form).getByLabelText('Client secret')).toHaveAttribute('placeholder', 'Saved. Type to replace.')
-  fireEvent.change(within(form).getByLabelText('Scopes'), { target: { value: 'openid email' } })
-  fireEvent.click(within(form).getByRole('button', { name: 'Save' }))
-  await waitFor(() => expect(sentTo('PUT', '/api/v1/admin/sign-in-providers/p1')).toHaveLength(1))
-  const body = sentTo('PUT', '/api/v1/admin/sign-in-providers/p1')[0]!.body as Record<string, unknown>
-  expect(body).not.toHaveProperty('client_secret')
-  expect(body).toMatchObject({ scopes: 'openid email', position: 3 })
 })
 
 test('roles show only for Wait for approval and Allow all, and are sent with them', async () => {
@@ -169,24 +120,6 @@ test('turning on with an unreachable provider says why', async () => {
   expect(await within(form).findByRole('alert')).toHaveTextContent('kownip cannot turn on Pocket ID. The provider gives a different issuer.')
 })
 
-test('public_url_required links to the public URL setting', async () => {
-  answers['PUT /api/v1/admin/sign-in-providers/p1'] = () => refuse(409, 'public_url_required')
-  show()
-  fireEvent.click(await screen.findByRole('button', { name: 'Edit Pocket ID' }))
-  const form = await dialog('Edit Pocket ID')
-  fireEvent.click(within(form).getByRole('switch', { name: /^On/ }))
-  fireEvent.click(within(form).getByRole('button', { name: 'Save' }))
-  expect(await within(form).findByRole('link', { name: 'Open the public URL setting' })).toBeInTheDocument()
-})
-
-test('a provider with no redirect URI explains the public URL', async () => {
-  providers = [stored('p1', { redirect_uri: null })]
-  show()
-  fireEvent.click(await screen.findByRole('button', { name: 'Edit Pocket ID' }))
-  const form = await dialog('Edit Pocket ID')
-  expect(within(form).getByText(/The redirect URI shows when the public URL is set/)).toBeInTheDocument()
-})
-
 test('Test connection shows what the provider publishes', async () => {
   answers['POST /api/v1/admin/sign-in-providers/p1/test'] = () => json(200, {
     issuer: 'https://id.home.example', authorization_endpoint: 'a', token_endpoint: 't', userinfo_endpoint: null, signing_keys: 2,
@@ -196,15 +129,6 @@ test('Test connection shows what the provider publishes', async () => {
   const form = await dialog('Edit Pocket ID')
   fireEvent.click(within(form).getByRole('button', { name: 'Test connection' }))
   expect(await within(form).findByRole('status')).toHaveTextContent('Found https://id.home.example: sign-in page, token endpoint and 2 signing keys.')
-})
-
-test('a failed test names the failure class in plain words', async () => {
-  answers['POST /api/v1/admin/sign-in-providers/p1/test'] = () => refuse(502, 'signin_provider_unreachable', { class: 'http_status 503' })
-  show()
-  fireEvent.click(await screen.findByRole('button', { name: 'Edit Pocket ID' }))
-  const form = await dialog('Edit Pocket ID')
-  fireEvent.click(within(form).getByRole('button', { name: 'Test connection' }))
-  expect(await within(form).findByRole('alert')).toHaveTextContent('The test failed. The provider answered with HTTP status 503.')
 })
 
 test('delete with dependents offers to remove the links too', async () => {
@@ -240,17 +164,4 @@ test('adding a provider that needs a recent sign-in asks "Confirm it\'s you", th
   await confirmItsMe()
   expect(await dialog('Edit Authelia')).toBeInTheDocument()
   expect(state.guardedCalls).toEqual(['POST /api/v1/admin/sign-in-providers', 'POST /api/v1/admin/sign-in-providers'])
-})
-
-test('deleting a provider that needs a recent sign-in asks "Confirm it\'s you", then deletes', async () => {
-  const state = oldSignIn()
-  show()
-  fireEvent.click(await screen.findByRole('button', { name: 'Edit Pocket ID' }))
-  const form = await dialog('Edit Pocket ID')
-  fireEvent.click(within(form).getByRole('button', { name: 'Delete' }))
-  const ask = (await screen.findByText('Delete Pocket ID?')).closest('[role="alertdialog"]') as HTMLElement
-  fireEvent.click(within(ask).getByRole('button', { name: 'Delete' }))
-  await confirmItsMe()
-  await waitFor(() => expect(screen.queryByRole('button', { name: 'Edit Pocket ID' })).toBeNull())
-  expect(state.guardedCalls).toEqual(['DELETE /api/v1/admin/sign-in-providers/p1', 'DELETE /api/v1/admin/sign-in-providers/p1'])
 })

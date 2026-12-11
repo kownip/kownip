@@ -457,28 +457,6 @@ impl SegmentReader {
         };
     }
 
-    /// One past the newest segment queued.
-    #[cfg(test)]
-    pub(crate) fn queued_end(&self) -> usize {
-        self.next
-    }
-
-    /// The fetch at the front of the window has ended, with or without its body.
-    #[cfg(test)]
-    pub(crate) fn head_settled(&self) -> bool {
-        self.pending.front().is_some_and(|f| f.task.is_finished())
-    }
-
-    /// Where the request of the fetch at the front of the window is.
-    #[cfg(test)]
-    pub(crate) fn head_stage(&self) -> Option<Stage> {
-        self.pending
-            .front()?
-            .stage
-            .as_ref()
-            .map(|stage| *stage.borrow())
-    }
-
     fn hole(&self, index: usize) -> Hole {
         Hole {
             index,

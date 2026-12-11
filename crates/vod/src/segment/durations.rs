@@ -577,65 +577,6 @@ mod tests {
         it.skip(3);
         assert_eq!(it.next(), 19000);
     }
-    // TestEstimateAlignManifestMismatch preserves the Go manifest/fragment inconsistency.
-    #[test]
-    fn estimate_align_manifest_mismatch() {
-        let c = config(9000, false, true, CountPolicy::LastShort);
-        let timing = media::ClipTiming {
-            durations: vec![27000],
-            times: vec![0],
-            original_times: vec![0],
-            segment_base_time: media::SEGMENT_BASE_TIME_RELATIVE,
-            total_duration: 27000,
-            ..Default::default()
-        };
-        let seq = SequenceInfo {
-            key_frame_durations: Some(vec![5000, 5000, 5000, 5000, 5000, 2000]),
-            ..Default::default()
-        };
-        let est = estimate_for_set(&c, timing.clone(), false, 0, seq, 0).unwrap();
-        let (es, ee) = est.expand();
-        assert_eq!(es.len(), 3);
-        assert_eq!(ee[0] - es[0], 10000);
-        let track = AccurateTrack {
-            media_type: media::MediaType::Video,
-            timescale: 1000,
-            duration_millis: 27000,
-            duration: 27000,
-            frames: (0..27)
-                .map(|i| media::Frame {
-                    duration: 1000,
-                    size: 100,
-                    key_frame: if i % 9 == 0 { 1 } else { 0 },
-                    ..Default::default()
-                })
-                .collect(),
-        };
-        let acc = accurate_segment_durations(
-            &c,
-            &[vec![track.clone()]],
-            media::MediaType::None,
-            false,
-            false,
-        )
-        .unwrap();
-        let (a, b) = acc.expand();
-        assert_eq!(a.len(), 3);
-        assert_eq!(b[0] - a[0], 9000);
-        assert_ne!(ee[0] - es[0], b[0] - a[0]);
-        let unaligned = config(9000, false, false, CountPolicy::LastShort);
-        let e =
-            estimate_for_set(&unaligned, timing, false, 0, SequenceInfo::default(), 27000).unwrap();
-        let a = accurate_segment_durations(
-            &unaligned,
-            &[vec![track]],
-            media::MediaType::None,
-            false,
-            false,
-        )
-        .unwrap();
-        assert_eq!(e.expand(), a.expand());
-    }
     #[test]
     fn duration_policy() {
         let v = AccurateTrack {

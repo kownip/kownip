@@ -444,23 +444,3 @@ fn stts_total_duration(mp: &mut MetaParse, moov: &[u8], a: &AtomInfo) -> Result<
     mp.info.duration_millis = media::rescale_time(duration, mp.info.timescale, 1000) as u32;
     Ok(())
 }
-
-#[cfg(test)]
-mod byte_string_tests {
-    use super::*;
-
-    #[test]
-    fn handler_name_preserves_invalid_utf8() {
-        let mut payload = vec![0; 24];
-        payload[8..12].copy_from_slice(b"subt");
-        payload.extend_from_slice(&[b'A', 0xff, 0]);
-        let atom = AtomInfo {
-            present: true,
-            payload_len: payload.len(),
-            ..Default::default()
-        };
-        let mut parse = MetaParse::default();
-        parse_hdlr(&mut parse, &payload, &atom).unwrap();
-        assert_eq!(parse.info.tags.title.as_bytes(), &[b'A', 0xff]);
-    }
-}

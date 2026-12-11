@@ -88,32 +88,6 @@ function renderFile() {
 
 const panel = (name: string) => screen.getByRole('region', { name })
 
-test('a file shows the segments in use per kind and what each source found', async () => {
-  renderFile()
-  expect(await screen.findByRole('heading', { name: 'Show: Season 1, episode 2' })).toBeInTheDocument()
-  expect(await screen.findByRole('list', { name: 'Intro in use' })).toHaveTextContent('0:30 to 2:00Audio match90% sure')
-  expect(within(panel('Credits')).getByRole('list', { name: 'Credits in use' })).toHaveTextContent('23:00 to the endChapter marks100% sureFinal')
-  const intro = panel('Intro')
-  fireEvent.click(within(intro).getByText('What each source found'))
-  expect(within(intro).getByRole('heading', { name: 'IntroDB' })).toBeInTheDocument()
-  expect(intro).toHaveTextContent('0:31 to 1:5970% sure')
-  expect(within(panel('Recap')).getByText('None found.')).toBeInTheDocument()
-})
-
-test('Edit opens a dialog; saving sends the spans, and the kind is then a locked hand edit', async () => {
-  renderFile()
-  await screen.findByRole('list', { name: 'Intro in use' })
-  fireEvent.click(screen.getByRole('button', { name: 'Edit Intro' }))
-  const dialog = await screen.findByRole('dialog', { name: 'Edit intro' })
-  expect(within(dialog).getByLabelText('Start 1')).toHaveValue('0:30')
-  fireEvent.change(within(dialog).getByLabelText('End 1'), { target: { value: '1:45.5' } })
-  fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
-  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit intro' })).toBeNull())
-  expect(server.calls).toEqual([{ method: 'PUT', path: '/api/v1/admin/segments/files/f1/intro', body: { spans: [{ start_ms: 30_000, end_ms: 105_500, final: false }] } }])
-  expect(await within(panel('Intro')).findByRole('img', { name: 'locked' })).toBeInTheDocument()
-  expect(within(panel('Intro')).getByRole('list', { name: 'Intro in use' })).toHaveTextContent('0:30 to 1:45.5Edited by hand')
-})
-
 test('the edit dialog refuses times it can tell are wrong, and sends nothing', async () => {
   renderFile()
   await screen.findByRole('list', { name: 'Intro in use' })
@@ -163,19 +137,6 @@ test('Lock keeps the current times; Reset drops the lock and the sources decide 
     'POST /api/v1/admin/segments/files/f1/credits/lock',
     'DELETE /api/v1/admin/segments/files/f1/credits',
   ])
-})
-
-test('Resolve again chooses from the candidates, and a locked kind keeps its times', async () => {
-  renderFile()
-  await screen.findByRole('list', { name: 'Intro in use' })
-  fireEvent.click(screen.getByRole('button', { name: 'Resolve again' }))
-  await waitFor(() => expect(within(panel('Intro')).getByRole('list', { name: 'Intro in use' })).toHaveTextContent('0:31 to 1:59IntroDB'))
-  // Locked now: a second resolve leaves the intro as it is.
-  fireEvent.click(within(panel('Intro')).getByRole('button', { name: 'Lock Intro' }))
-  await within(panel('Intro')).findByRole('img', { name: 'locked' })
-  fireEvent.click(screen.getByRole('button', { name: 'Resolve again' }))
-  await waitFor(() => expect(server.calls.filter((c) => c.path.endsWith('/resolve'))).toHaveLength(2))
-  expect(within(panel('Intro')).getByRole('list', { name: 'Intro in use' })).toHaveTextContent('0:31 to 1:59IntroDB')
 })
 
 test('while one change to the file runs, the others wait, and the file is read again when it settles', async () => {

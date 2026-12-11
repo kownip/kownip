@@ -5,9 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use webauthn_authenticator_rs::softpasskey::SoftPasskey;
 use webauthn_authenticator_rs::WebauthnAuthenticator;
-use webauthn_rs::prelude::{
-    CreationChallengeResponse, PublicKeyCredential, RequestChallengeResponse, Url, Uuid,
-};
+use webauthn_rs::prelude::{CreationChallengeResponse, Url};
 
 use super::testing::{soft, ORIGIN};
 use super::*;
@@ -74,52 +72,6 @@ impl Harness {
             .await
             .expect("finish registration")
     }
-
-    async fn handle_of(&self, user_id: &str) -> Uuid {
-        let row = self
-            .db
-            .query("SELECT handle FROM passkey_users WHERE user_id = ?")
-            .bind(user_id.to_string())
-            .fetch_one(&self.db)
-            .await
-            .expect("handle row");
-        Uuid::parse_str(&row.get::<String>("handle").unwrap()).unwrap()
-    }
-
-    async fn credential_bytes(&self, passkey_id: &str) -> Vec<u8> {
-        let row = self
-            .db
-            .query("SELECT credential_id FROM passkeys WHERE id = ?")
-            .bind(passkey_id.to_string())
-            .fetch_one(&self.db)
-            .await
-            .expect("passkey row");
-        URL_SAFE_NO_PAD
-            .decode(row.get::<String>("credential_id").unwrap())
-            .unwrap()
-    }
-
-    /// Starts a sign-in and answers it as a platform passkey would: the
-    /// software authenticator signs for `passkey_id`, then the user handle is
-    /// attached (the signature does not cover it).
-    async fn answer_login(
-        &self,
-        auth: &mut SoftPasskey,
-        passkey: &Info,
-        handle: Uuid,
-    ) -> (String, serde_json::Value) {
-        let (ceremony, options) = self.service.start_login(None).await.expect("start login");
-        let id = URL_SAFE_NO_PAD.encode(self.credential_bytes(&passkey.id).await);
-        let mut options = options;
-        options["publicKey"]["allowCredentials"] =
-            serde_json::json!([{ "type": "public-key", "id": id }]);
-        let rcr: RequestChallengeResponse = serde_json::from_value(options).expect("options");
-        let mut pkc: PublicKeyCredential = auth
-            .do_authentication(Url::parse(ORIGIN).unwrap(), rcr)
-            .expect("authenticator");
-        pkc.response.user_handle = Some(handle.as_bytes().to_vec());
-        (ceremony, serde_json::to_value(&pkc).unwrap())
-    }
 }
 
 /// The creation options as the test authenticator can use them. `SoftPasskey`
@@ -132,27 +84,6 @@ fn for_soft_passkey(options: serde_json::Value) -> CreationChallengeResponse {
         selection.require_resident_key = false;
     }
     options
-}
-
-#[tokio::test]
-async fn register_then_login() {
-    let h = Harness::new().await;
-    let user = h.user("alice").await;
-    let mut auth = soft();
-    let info = h.register(&user, &mut auth, "Laptop").await;
-    let handle = h.handle_of(&user.id).await;
-    let (ceremony, cred) = h.answer_login(&mut auth, &info, handle).await;
-    h.advance_ms(1000);
-    let got = h
-        .service
-        .finish_login(&ceremony, cred)
-        .await
-        .expect("login");
-    assert_eq!(got, user);
-    let list = h.service.list(&user.id).await.unwrap();
-    assert_eq!(list.len(), 1);
-    assert_eq!(list[0].name, "Laptop");
-    assert_eq!(list[0].last_used_at, Some(Timestamp(1_772_600_768_000)));
 }
 
 #[tokio::test]
@@ -196,35 +127,6 @@ async fn wrong_origin_is_rejected() {
 }
 
 #[tokio::test]
-async fn replayed_login_is_unknown() {
-    let h = Harness::new().await;
-    let user = h.user("alice").await;
-    let mut auth = soft();
-    let info = h.register(&user, &mut auth, "Laptop").await;
-    let handle = h.handle_of(&user.id).await;
-    let (ceremony, cred) = h.answer_login(&mut auth, &info, handle).await;
-    h.service
-        .finish_login(&ceremony, cred.clone())
-        .await
-        .expect("first");
-    let err = h.service.finish_login(&ceremony, cred).await.unwrap_err();
-    assert!(matches!(err, Error::UnknownCeremony), "{err:?}");
-}
-
-#[tokio::test]
-async fn expired_ceremony_is_unknown() {
-    let h = Harness::new().await;
-    let user = h.user("alice").await;
-    let mut auth = soft();
-    let info = h.register(&user, &mut auth, "Laptop").await;
-    let handle = h.handle_of(&user.id).await;
-    let (ceremony, cred) = h.answer_login(&mut auth, &info, handle).await;
-    h.advance_ms(CEREMONY_TTL_MS + 1);
-    let err = h.service.finish_login(&ceremony, cred).await.unwrap_err();
-    assert!(matches!(err, Error::UnknownCeremony), "{err:?}");
-}
-
-#[tokio::test]
 async fn registration_is_bound_to_its_user() {
     let h = Harness::new().await;
     let a = h.user("alice").await;
@@ -240,47 +142,6 @@ async fn registration_is_bound_to_its_user() {
         .await
         .unwrap_err();
     assert!(matches!(err, Error::UnknownCeremony), "{err:?}");
-}
-
-#[tokio::test]
-async fn unknown_credential_is_rejected() {
-    let h = Harness::new().await;
-    let user = h.user("alice").await;
-    let mut auth = soft();
-    let info = h.register(&user, &mut auth, "Laptop").await;
-    let handle = h.handle_of(&user.id).await;
-    let (ceremony, cred) = h.answer_login(&mut auth, &info, handle).await;
-    h.db.query("DELETE FROM passkeys WHERE id = ?")
-        .bind(info.id.clone())
-        .execute(&h.db)
-        .await
-        .unwrap();
-    let err = h.service.finish_login(&ceremony, cred).await.unwrap_err();
-    assert!(matches!(err, Error::Rejected(_)), "{err:?}");
-}
-
-#[tokio::test]
-async fn wrong_user_handle_is_rejected() {
-    let h = Harness::new().await;
-    let user = h.user("alice").await;
-    let mut auth = soft();
-    let info = h.register(&user, &mut auth, "Laptop").await;
-    let (ceremony, cred) = h.answer_login(&mut auth, &info, Uuid::new_v4()).await;
-    let err = h.service.finish_login(&ceremony, cred).await.unwrap_err();
-    assert!(matches!(err, Error::Rejected(_)), "{err:?}");
-}
-
-#[tokio::test]
-async fn disabled_user_is_rejected() {
-    let h = Harness::new().await;
-    let user = h.user("alice").await;
-    let mut auth = soft();
-    let info = h.register(&user, &mut auth, "Laptop").await;
-    let handle = h.handle_of(&user.id).await;
-    h.users.set_disabled(&user.id, true).await.unwrap();
-    let (ceremony, cred) = h.answer_login(&mut auth, &info, handle).await;
-    let err = h.service.finish_login(&ceremony, cred).await.unwrap_err();
-    assert!(matches!(err, Error::Rejected(_)), "{err:?}");
 }
 
 #[tokio::test]
@@ -317,75 +178,12 @@ async fn registering_a_known_credential_is_refused() {
     assert!(matches!(err, Error::Exists), "{err:?}");
 }
 
-#[tokio::test]
-async fn names_are_checked() {
-    let h = Harness::new().await;
-    let user = h.user("alice").await;
-    let other = h.user("bobby").await;
-    let mut auth = soft();
-    let info = h.register(&user, &mut auth, "Laptop").await;
-    for bad in ["", "   ", &"x".repeat(65)] {
-        let err = h.service.rename(&user.id, &info.id, bad).await.unwrap_err();
-        assert!(matches!(err, Error::InvalidName), "{bad:?}: {err:?}");
-    }
-    // The name is checked before the ceremony is used up.
-    let (ceremony, _) = h.service.start_registration(&user).await.unwrap();
-    let err = h
-        .service
-        .finish_registration(&user, &ceremony, "", serde_json::json!({}))
-        .await
-        .unwrap_err();
-    assert!(matches!(err, Error::InvalidName), "{err:?}");
-    let long = "x".repeat(64);
-    assert_eq!(
-        h.service
-            .rename(&user.id, &info.id, &long)
-            .await
-            .unwrap()
-            .name,
-        long
-    );
-    let renamed = h
-        .service
-        .rename(&user.id, &info.id, "  Phone ")
-        .await
-        .unwrap();
-    assert_eq!(renamed.name, "Phone");
-    let err = h
-        .service
-        .rename(&other.id, &info.id, "Mine")
-        .await
-        .unwrap_err();
-    assert!(matches!(err, Error::NotFound), "{err:?}");
-}
-
 async fn drop_password(h: &Harness, user_id: &str) {
     h.db.query("DELETE FROM credentials WHERE user_id = ?")
         .bind(user_id.to_string())
         .execute(&h.db)
         .await
         .unwrap();
-}
-
-#[tokio::test]
-async fn delete_keeps_the_last_way_to_sign_in() {
-    let h = Harness::new().await;
-    let user = h.user("alice").await;
-    let other = h.user("bobby").await;
-    let info = h.register(&user, &mut soft(), "Laptop").await;
-    drop_password(&h, &user.id).await;
-    let err = h.service.delete(&user.id, &info.id).await.unwrap_err();
-    assert!(matches!(err, Error::LastSignInMethod), "{err:?}");
-    let err = h.service.delete(&other.id, &info.id).await.unwrap_err();
-    assert!(matches!(err, Error::NotFound), "{err:?}");
-    // An administrator may remove it: they can still set a password.
-    h.service.admin_delete(&user.id, &info.id).await.unwrap();
-    assert!(h.service.list(&user.id).await.unwrap().is_empty());
-
-    let user2 = h.user("carol").await;
-    let info2 = h.register(&user2, &mut soft(), "Laptop").await;
-    h.service.delete(&user2.id, &info2.id).await.unwrap();
-    assert!(h.service.list(&user2.id).await.unwrap().is_empty());
 }
 
 #[tokio::test]

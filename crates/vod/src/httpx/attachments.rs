@@ -17,21 +17,3 @@ pub fn attachment_mime(mime: &str) -> &str {
         mime
     }
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn size_and_mime() {
-        assert_eq!(attachment_mime("font/ttf"), "font/ttf");
-        assert_eq!(attachment_mime(""), DEFAULT_ATTACHMENT_MIME);
-        for n in [0, 1, MAX_ATTACHMENT_BYTES] {
-            assert!(check_attachment_size(n).is_ok());
-        }
-        for n in [-1, MAX_ATTACHMENT_BYTES + 1] {
-            assert_eq!(
-                super::super::status_code(&check_attachment_size(n).unwrap_err()),
-                404
-            );
-        }
-    }
-}

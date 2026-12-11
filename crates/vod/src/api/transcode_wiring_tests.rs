@@ -86,12 +86,12 @@ fn first_uri(playlist: &[u8]) -> String {
 
 #[test]
 fn transcode_subtitle_rendition_map() {
-    // Spawns a child process (Go oracle, helper or ffmpeg): one slot from
-    // the shared child pool for the test's whole body.
-    let _slot = crate::test_support::child_slot();
     // A real encoder: one at a time across the whole suite, so the machine is
     // never running several ffmpeg encodes beside everything else.
     let _encoder = crate::test_support::serial_slot("real-encoder");
+    // Spawns a child process (Go oracle, helper or ffmpeg): one slot from
+    // the shared child pool for the test's whole body.
+    let _slot = crate::test_support::child_slot();
     let Some(ffmpeg) = ffmpeg() else {
         return;
     };
@@ -121,8 +121,8 @@ fn transcode_subtitle_rendition_map() {
 /// and the ASS head. Their cue times are media times.
 #[test]
 fn subtitle_location_routes_answer() {
-    let _slot = crate::test_support::child_slot();
     let _encoder = crate::test_support::serial_slot("real-encoder");
+    let _slot = crate::test_support::child_slot();
     let Some(ffmpeg) = ffmpeg() else {
         return;
     };
@@ -174,12 +174,12 @@ fn subtitle_location_routes_answer() {
 
 #[test]
 fn transcode_end_to_end() {
-    // Spawns a child process (Go oracle, helper or ffmpeg): one slot from
-    // the shared child pool for the test's whole body.
-    let _slot = crate::test_support::child_slot();
     // A real encoder: one at a time across the whole suite, so the machine is
     // never running several ffmpeg encodes beside everything else.
     let _encoder = crate::test_support::serial_slot("real-encoder");
+    // Spawns a child process (Go oracle, helper or ffmpeg): one slot from
+    // the shared child pool for the test's whole body.
+    let _slot = crate::test_support::child_slot();
     let Some(ffmpeg) = ffmpeg() else {
         return;
     };

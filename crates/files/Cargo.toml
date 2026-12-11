@@ -49,5 +49,4 @@ moss-playback = { workspace = true, features = ["testing"] }
 moss-vodengine = { workspace = true, features = ["testing"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
-tower.workspace = true
 tracing-subscriber.workspace = true

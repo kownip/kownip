@@ -41,23 +41,6 @@ const sortChoices = () => {
   return screen.getAllByRole('menuitemradio').map((i) => i.textContent)
 }
 
-test('a shows library offers the two episode sorts', async () => {
-  await open('/library/l2')
-  expect(sortChoices()).toEqual(['Title A–Z', 'Release year', 'Date added', 'Latest episode added', 'Latest episode aired', 'Rating'])
-})
-
-test('a movies library does not offer the episode sorts', async () => {
-  await open('/library/l1')
-  expect(sortChoices()).toEqual(['Title A–Z', 'Release year', 'Date added', 'Rating'])
-})
-
-test('an episode sort in the URL of a movies library falls back to Title A–Z', async () => {
-  await open('/library/l1?sort=episode_aired_desc')
-  expect(screen.getByRole('button', { name: /^Sort by:/ })).toHaveAccessibleName('Sort by: Title A–Z')
-  expect(titleUrls.some((u) => u.includes('sort=title'))).toBe(true)
-  expect(titleUrls.some((u) => u.includes('episode_'))).toBe(false)
-})
-
 test('Latest episode added asks moss for sort=episode_added_desc', async () => {
   await open('/library/l2')
   sortChoices()

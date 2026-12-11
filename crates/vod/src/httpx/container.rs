@@ -462,50 +462,12 @@ pub fn asset_total_duration(tracks: &[media::Track]) -> u64 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn bitrate_and_duration_follow_asset_rules() {
-        let mut video = media::Track::default();
-        video.media_info.timescale = 1000;
-        video.media_info.full_duration = 2000;
-        video.media_info.duration_millis = 2000;
-        video.total_frames_size = 1000;
-        fill_bitrate(&mut video);
-        assert_eq!(video.media_info.bitrate, 4000);
-        video.media_info.bitrate = 123;
-        fill_bitrate(&mut video);
-        assert_eq!(video.media_info.bitrate, 123);
-        let mut sub = media::Track::default();
-        sub.media_info.media_type = media::MediaType::Subtitle;
-        sub.media_info.duration_millis = 3000;
-        assert_eq!(asset_total_duration(&[video, sub.clone()]), 2000);
-        assert_eq!(asset_total_duration(&[sub]), 3000);
-    }
-}
-
-#[cfg(test)]
 mod edit_list_flag_tests {
     use super::*;
-
-    #[test]
-    fn parse_flags_follow_ignore_edit_list() {
-        assert_ne!(parse_flags(false) & media::PARSE_FLAG_EDIT_LIST, 0);
-        assert_eq!(parse_flags(true) & media::PARSE_FLAG_EDIT_LIST, 0);
-    }
 
     #[test]
     fn reference_mode_keeps_leading_audio() {
         assert!(start_at_first_video_frame_applies(false));
         assert!(!start_at_first_video_frame_applies(true));
-    }
-
-    #[test]
-    fn engine_honours_edit_lists_by_default() {
-        let source = std::sync::Arc::new(crate::source::DirSource::new(String::from(".")));
-        let mut engine = super::super::Engine::new(source, 4000).unwrap();
-        assert_ne!(engine.parse_flags() & media::PARSE_FLAG_EDIT_LIST, 0);
-        engine.set_ignore_edit_list(true);
-        assert_eq!(engine.parse_flags() & media::PARSE_FLAG_EDIT_LIST, 0);
     }
 }

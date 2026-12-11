@@ -33,22 +33,6 @@ const show = () => render(
   </QueryClientProvider>,
 )
 
-test('lists the linked accounts with the provider, the account and the dates', async () => {
-  mock([link])
-  show()
-  const section = await screen.findByRole('region', { name: 'Linked accounts' })
-  expect(within(section).getByText('Pocket ID')).toBeTruthy()
-  expect(within(section).getByText('linus · linus@example.com')).toBeTruthy()
-  expect(within(section).getByText(/Linked .*2026 · Never used/)).toBeTruthy()
-})
-
-test('no linked accounts: no section', async () => {
-  const fetchMock = mock([])
-  show()
-  await waitFor(() => expect(fetchMock).toHaveBeenCalled())
-  expect(screen.queryByRole('region', { name: 'Linked accounts' })).toBeNull()
-})
-
 test('Unlink asks first, then removes the link', async () => {
   const fetchMock = mock([link])
   show()

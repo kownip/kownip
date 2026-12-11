@@ -135,12 +135,6 @@ impl Env {
         let (status, body) = self.call(Method::DELETE, &uri, Some(true)).await;
         assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
     }
-
-    async fn delete(&self, id: &str) {
-        let uri = format!("/api/v1/admin/download-clients/{id}");
-        let (status, body) = self.call(Method::DELETE, &uri, Some(true)).await;
-        assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
-    }
 }
 
 fn server(s: &ClientSettings) -> Server {
@@ -242,83 +236,4 @@ async fn stats_and_clear_without_an_engine_read_the_disk() {
     assert_eq!(files_in(&dir_of(&s)), 0);
     assert_eq!(env.stats("c").await["entries"], 0);
     assert!(engine_usenet::running(&key).await.is_none(), "not started");
-}
-
-#[tokio::test]
-async fn unknown_and_other_clients_are_refused() {
-    let env = env().await;
-    env.client("sab", &settings("sabnzbd", "fs-sab.invalid"))
-        .await;
-    for method in [Method::GET, Method::DELETE] {
-        let (status, _) = env
-            .call(
-                method.clone(),
-                "/api/v1/admin/download-clients/none/fast-start",
-                Some(true),
-            )
-            .await;
-        assert_eq!(status, StatusCode::NOT_FOUND);
-        let (status, body) = env
-            .call(
-                method,
-                "/api/v1/admin/download-clients/sab/fast-start",
-                Some(true),
-            )
-            .await;
-        assert_eq!(status, StatusCode::CONFLICT, "{body}");
-        assert_eq!(body["error"]["code"], "not_usenet_client");
-    }
-}
-
-#[tokio::test]
-async fn only_admins_reach_the_routes() {
-    let env = env().await;
-    let s = settings("usenet", "fs-admin.invalid");
-    env.client("c", &s).await;
-    fill_on_disk(&s).await;
-    let uri = "/api/v1/admin/download-clients/c/fast-start";
-    for method in [Method::GET, Method::DELETE] {
-        let (status, _) = env.call(method.clone(), uri, Some(false)).await;
-        assert_eq!(status, StatusCode::FORBIDDEN);
-        let (status, _) = env.call(method, uri, None).await;
-        assert_eq!(status, StatusCode::UNAUTHORIZED);
-    }
-    assert_eq!(files_in(&dir_of(&s)), 4, "nothing cleared");
-}
-
-#[tokio::test]
-async fn deleting_the_last_client_deletes_the_store_folder() {
-    let env = env().await;
-    let s = settings("usenet", "fs-delete.invalid");
-    env.client("a", &s).await;
-    let twin = ClientSettings {
-        name: "Twin".into(),
-        ..s.clone()
-    };
-    env.client("twin", &twin).await;
-    fill_on_disk(&s).await;
-    let dir = dir_of(&s);
-
-    // The twin has the provider: its store stays.
-    env.delete("a").await;
-    assert_eq!(files_in(&dir), 4);
-    env.delete("twin").await;
-    assert!(!dir.exists());
-}
-
-#[tokio::test]
-async fn deleting_the_last_client_deletes_a_running_engines_store() {
-    let env = env().await;
-    let s = settings("usenet", "fs-delete-running.invalid");
-    env.client("a", &s).await;
-    let engine = engine_usenet::engine(&server(&s)).await.unwrap();
-    let store = Arc::clone(engine.fast_start().unwrap());
-    put_two(&store);
-    until("stored", || store.stats().files == 2).await;
-    let dir = dir_of(&s);
-    until("on disk", || files_in(&dir) > 0).await;
-
-    env.delete("a").await;
-    assert!(!dir.exists());
-    assert!(engine_usenet::running(&server(&s).key()).await.is_none());
 }

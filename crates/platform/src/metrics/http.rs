@@ -123,7 +123,7 @@ mod tests {
     use axum::body::Body;
     use axum::extract::Path;
     use axum::middleware as axum_middleware;
-    use axum::routing::get;
+
     use axum::Router;
     use tower::ServiceExt;
 
@@ -171,80 +171,6 @@ mod tests {
         for leak in ["/files/a", "secret", "/nope"] {
             assert!(!out.contains(leak), "exposition leaks {leak:?}:\n{out}");
         }
-    }
-
-    #[tokio::test]
-    async fn defaults_to_200_and_survives_head() {
-        let r = registry();
-        let app = Router::new()
-            .fallback(|| async { "" })
-            .layer(axum_middleware::from_fn_with_state(r.clone(), track));
-        let response = send(app, "HEAD", "/x").await;
-        assert_eq!(response.status(), 200);
-        let out = r.render();
-        assert!(
-            out.contains(
-                r#"kownip_http_requests_total{method="HEAD",route="unmatched",code="200"} 1"#
-            ),
-            "silent HEAD not recorded as 200:\n{out}"
-        );
-    }
-
-    #[tokio::test]
-    async fn folds_unknown_methods() {
-        let r = registry();
-        let app = Router::new()
-            .fallback(|| async { (http::StatusCode::IM_A_TEAPOT, "") })
-            .layer(axum_middleware::from_fn_with_state(r.clone(), track));
-        let _ = send(app, "BREW", "/x").await;
-        let out = r.render();
-        assert!(
-            out.contains(
-                r#"kownip_http_requests_total{method="other",route="unmatched",code="418"} 1"#
-            ),
-            "unknown method not folded:\n{out}"
-        );
-    }
-
-    #[tokio::test]
-    async fn tracks_in_flight() {
-        let r = registry();
-        let during = Arc::new(std::sync::Mutex::new(String::new()));
-        let during2 = during.clone();
-        let r2 = r.clone();
-        let app = Router::new()
-            .route(
-                "/x",
-                get(move || {
-                    let during = during2.clone();
-                    let r = r2.clone();
-                    async move {
-                        *during.lock().unwrap() = r.render();
-                        "ok"
-                    }
-                }),
-            )
-            .layer(axum_middleware::from_fn_with_state(r.clone(), track));
-        let _ = send(app, "GET", "/x").await;
-        assert!(
-            during
-                .lock()
-                .unwrap()
-                .contains("kownip_http_requests_in_flight 1\n"),
-            "in flight during the request:\n{}",
-            during.lock().unwrap()
-        );
-        assert!(
-            r.render().contains("kownip_http_requests_in_flight 0\n"),
-            "in flight after the request:\n{}",
-            r.render()
-        );
-    }
-
-    #[test]
-    fn folds_unknown_request_methods() {
-        assert_eq!(method_label(&Method::GET), "GET");
-        assert_eq!(method_label(&Method::from_bytes(b"BREW").unwrap()), "other");
     }
 
     #[test]

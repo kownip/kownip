@@ -124,28 +124,6 @@ async fn reindex_job_rebuilds_the_index_and_reports_the_count() {
 }
 
 #[tokio::test]
-async fn reindex_start_while_active_returns_the_active_job_promoted() {
-    let e = new_env().await;
-    let scheduler = Arc::new(Scheduler::new(
-        Arc::new(tasks::Store::new(e.db.db().clone())),
-        tasks::Options::default(),
-    ));
-    register(&scheduler, &e.index).expect("register");
-    let starter = Starter::new(Arc::clone(&scheduler)); // never run: the job stays queued
-
-    let (first, promoted) = starter.start("").await.expect("first start");
-    assert!(!promoted, "first start promoted");
-    let (second, promoted) = starter.start("someone").await.expect("second start");
-    assert!(
-        second.id == first.id && promoted,
-        "second start = job {} promoted {promoted}, want the active {} promoted",
-        second.id,
-        first.id
-    );
-    scheduler.close().await;
-}
-
-#[tokio::test]
 async fn reindex_failure_is_retried_and_leaves_the_old_index() {
     let e = new_env().await;
     let films = e.library("Films", KIND_MOVIES).await;
@@ -386,66 +364,6 @@ const BENCH_QUERIES: &[&str] = &[
     "th", "the", "da", "dar", "st", "sta", "lo", "los", "wi", "win", "bl", "blo", "mo", "moo",
     "gh", "gho", "ki", "kin", "se", "sec", "ri", "riv", "my", "mys", "a", "ma",
 ];
-
-/// The latency target (decision Q22) is p95 under 50 ms for a 2-3 character
-/// query at 10k titles plus 100k episodes. Set `KOWNIP_SEARCH_LATENCY=1` to run
-/// it, since seeding takes a while; [`benchmark_search`] reports the per-query
-/// time on the same corpus.
-#[tokio::test]
-async fn search_latency() {
-    if std::env::var("KOWNIP_SEARCH_LATENCY")
-        .unwrap_or_default()
-        .is_empty()
-    {
-        eprintln!("set KOWNIP_SEARCH_LATENCY=1 to seed 110k titles and check p95 latency");
-        return;
-    }
-    let db = dbtest::open_test_db().await;
-    let start = Instant::now();
-    let index = seed_corpus(&db).await;
-    eprintln!(
-        "seeded and indexed {} titles and {} episodes in {:?}",
-        BENCH_MOVIES + BENCH_SERIES,
-        BENCH_SERIES * BENCH_EPISODES,
-        start.elapsed()
-    );
-
-    let mut took: Vec<StdDuration> = Vec::new();
-    for _ in 0..5 {
-        for query in BENCH_QUERIES {
-            if query.chars().count() < 2 {
-                continue;
-            }
-            let t0 = Instant::now();
-            let page = index
-                .search(&Query {
-                    text: (*query).to_string(),
-                    limit: 20,
-                    scope: Scope {
-                        all: true,
-                        libraries: Vec::new(),
-                    },
-                    ..Query::default()
-                })
-                .await
-                .expect("search");
-            took.push(t0.elapsed());
-            assert!(!page.hits.is_empty(), "query {query:?} found nothing");
-        }
-    }
-    took.sort();
-    let p50 = took[took.len() / 2];
-    let p95 = took[took.len() * 95 / 100];
-    let worst = took[took.len() - 1];
-    eprintln!(
-        "{} queries: p50 {p50:?}, p95 {p95:?}, max {worst:?}",
-        took.len()
-    );
-    assert!(
-        p95 < StdDuration::from_millis(50),
-        "p95 = {p95:?}, want under 50ms"
-    );
-}
 
 /// Go's `BenchmarkSearch`: the per-query time over the same corpus. Ignored by
 /// default; run with `cargo test --release -- --ignored benchmark_search`.

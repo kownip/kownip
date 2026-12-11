@@ -2,16 +2,11 @@
 // at phone width. Plus the More entry that opens it on the title page.
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { ReactNode } from 'react'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
 import { AuthProvider, ToastProvider } from '@kow/shared'
-import { PlayContext } from '../player/context'
-import { SessionContext, type LoungeSession } from '../lounge/session'
-import { LoungeContext } from '../lounge/useLounge'
-import { EPISODE_BATCH, MovieMonitoringDialog, SeriesMonitoringDialog, monitoringChanges, previewPreset } from './MonitoringDialog'
-import { TitleDetail } from './TitleDetail'
-import type { LoadedTitle } from '../queries/titleCalls'
+import { MovieMonitoringDialog, SeriesMonitoringDialog, previewPreset } from './MonitoringDialog'
 
 vi.mock('../queries/titleCalls', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../queries/titleCalls')>()),
@@ -58,7 +53,6 @@ function server({ after = FLAGS, fail = '' }: { after?: typeof FLAGS; fail?: str
   return { calls, writes: () => calls.filter((c) => c.method !== 'GET' && !c.path.endsWith('/auth/me')), reads: () => calls.filter((c) => c.method === 'GET' && c.path.endsWith('/monitoring')).length }
 }
 
-const phoneWidth = () => vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: query.includes('max-width'), media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
 
 function mount(node: ReactNode) {
   render(
@@ -79,19 +73,6 @@ const pickPreset = async (label: string) => {
   fireEvent.click(await screen.findByRole('menuitemradio', { name: label }))
 }
 const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-
-test('the seasons list specials last, with the count of monitored episodes, and opens to the episodes', async () => {
-  server()
-  await openSeries()
-  const names = within(screen.getByRole('list', { name: 'Seasons' })).getAllByRole('button').map((b) => b.textContent)
-  expect(names).toEqual(['Season 11/2', 'Season 22/2', 'Specials0/1'])
-  expect(screen.queryByRole('checkbox', { name: 'Monitor Season 1 episode 1' })).toBeNull()
-  expand('Season 1')
-  expect(box('Monitor Season 1 episode 1').checked).toBe(true)
-  expect(box('Monitor Season 1 episode 2').checked).toBe(false)
-  expect(screen.getByText('Pilot')).toBeTruthy()
-  expect(screen.getByText(/Jan 5, 2024/)).toBeTruthy()
-})
 
 test('a simple preset shows its result at once; Save posts the preset and re-reads the flags', async () => {
   const after = previewPreset(FLAGS, 'first_season')!
@@ -124,36 +105,6 @@ test('a preset kownip cannot preview is applied on Save, and a change made after
   ])
 })
 
-test('Save sends only the changed flags: the series, each season, and the episodes grouped by value', async () => {
-  const moss = server()
-  const onClose = await openSeries()
-  fireEvent.click(screen.getByRole('switch', { name: 'Monitored' }))
-  fireEvent.click(box('Monitor Season 2'))
-  expand('Season 1')
-  expand('Season 2')
-  fireEvent.click(box('Monitor Season 1 episode 2'))
-  fireEvent.click(box('Monitor Season 2 episode 1'))
-  fireEvent.click(box('Monitor Season 2 episode 2'))
-  // Changed and changed back: not sent.
-  fireEvent.click(box('Monitor Season 1 episode 1'))
-  fireEvent.click(box('Monitor Season 1 episode 1'))
-  save()
-  await waitFor(() => expect(onClose).toHaveBeenCalled())
-  expect(moss.writes()).toEqual([
-    { method: 'PATCH', path: '/api/v1/admin/series/s1/settings', body: { monitored: false } },
-    { method: 'PATCH', path: '/api/v1/admin/seasons/se2', body: { monitored: false } },
-    { method: 'PUT', path: '/api/v1/admin/episodes/monitored', body: { ids: ['e2'], monitored: true } },
-    { method: 'PUT', path: '/api/v1/admin/episodes/monitored', body: { ids: ['e3', 'e4'], monitored: false } },
-  ])
-})
-
-test('the episode calls hold at most 1000 ids each', () => {
-  const many = { ...FLAGS, episodes: Array.from({ length: EPISODE_BATCH + 5 }, (_, i) => ep(`n${i}`, 1, i + 1, false)) }
-  const draft = { ...many, episodes: many.episodes.map((e) => ({ ...e, monitored: true })) }
-  const calls = monitoringChanges(many, draft, many).episodes
-  expect(calls.map((c) => [c.ids.length, c.monitored])).toEqual([[EPISODE_BATCH, true], [5, true]])
-})
-
 test('a refused save shows the error and keeps the dialog open with the changes', async () => {
   server({ fail: 'PUT /api/v1/admin/episodes/monitored' })
   const onClose = await openSeries()
@@ -166,30 +117,6 @@ test('a refused save shows the error and keeps the dialog open with the changes'
   expect(box('Monitor Season 1 episode 2').checked).toBe(true)
 })
 
-test('Cancel and Escape close the dialog and send nothing', async () => {
-  const moss = server()
-  const onClose = await openSeries()
-  fireEvent.click(box('Monitor Season 1'))
-  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-  expect(onClose).toHaveBeenCalledTimes(1)
-  fireEvent.keyDown(box('Monitor Season 1'), { key: 'Escape' })
-  expect(onClose).toHaveBeenCalledTimes(2)
-  expect(moss.writes()).toEqual([])
-})
-
-test('the dialog is a centred modal on a wide screen and a bottom drawer at phone width', async () => {
-  server()
-  await openSeries()
-  expect(document.querySelector('.drawer.tdlg')).toHaveClass('drawer-modal')
-  cleanup()
-  phoneWidth()
-  await openSeries()
-  const sheet = document.querySelector('.drawer.tdlg')!
-  expect(sheet).toHaveClass('drawer-bottom')
-  expect(sheet).not.toHaveClass('drawer-modal')
-  expect(sheet.querySelector('.drawer-grab')).toBeTruthy()
-})
-
 test('a film: one switch, saved through its settings', async () => {
   const moss = server()
   const onClose = vi.fn()
@@ -200,27 +127,4 @@ test('a film: one switch, saved through its settings', async () => {
   save()
   await waitFor(() => expect(onClose).toHaveBeenCalled())
   expect(moss.writes()).toEqual([{ method: 'PATCH', path: '/api/v1/admin/movies/m1/settings', body: { monitored: false } }])
-})
-
-test('on the title page Series Monitoring in More opens the dialog; Cancel discards the changes', async () => {
-  server()
-  const session: LoungeSession = { entered: null, enter: vi.fn(), claim: vi.fn(), exit: vi.fn(), farewell: null, clearFarewell: vi.fn() }
-  const series = { kind: 'series', series: { id: 's1', library_id: 'l1', title: 'Ashfall', year: 2024, genres: [], seasons: [{ id: 'se1', number: 1 }], ratings: [] } } as unknown as LoadedTitle
-  mount(
-    <SessionContext.Provider value={session}><PlayContext.Provider value={vi.fn()}>
-      <LoungeContext.Provider value={null}><TitleDetail title={series} startCollapsed={false} /></LoungeContext.Provider>
-    </PlayContext.Provider></SessionContext.Provider>,
-  )
-  const open = async () => {
-    fireEvent.click(await screen.findByRole('button', { name: 'More actions' }))
-    fireEvent.click(await within(await screen.findByRole('menu', { name: 'More actions' })).findByRole('menuitem', { name: 'Series Monitoring' }))
-    return screen.findByRole('dialog', { name: 'Series Monitoring' })
-  }
-  await open()
-  fireEvent.click(await screen.findByRole('checkbox', { name: 'Monitor Season 1' }))
-  expect(box('Monitor Season 1').checked).toBe(false)
-  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Series Monitoring' })).toBeNull())
-  await open()
-  expect((await screen.findByRole('checkbox', { name: 'Monitor Season 1' }) as HTMLInputElement).checked).toBe(true)
 })

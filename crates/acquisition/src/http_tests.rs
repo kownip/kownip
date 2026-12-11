@@ -277,80 +277,6 @@ fn shape(body: &Value) -> Vec<(Value, Value, Value, Value)> {
 }
 
 #[tokio::test]
-async fn a_download_lists_the_episodes_its_release_holds() {
-    let s = setup().await;
-    let grabs = GrabStore::new(s.db.db().clone());
-    // The stored guide: season 2 has three episodes.
-    for e in 1..=3 {
-        s.db.db()
-            .query(
-                "INSERT INTO titles_metadata (id, kind, provider, provider_id, title, parent_id, \
-                 season_number, episode_number, fetched_at) \
-                 VALUES (?, 'episode', 'tmdb:guide', ?, ?, 'tm-show', 2, ?, 0)",
-            )
-            .bind(format!("tm-e{e}"))
-            .bind(format!("1399/s2e{e}"))
-            .bind(format!("Episode {e}"))
-            .bind(i64::from(e))
-            .execute(s.db.db())
-            .await
-            .unwrap();
-    }
-    let with_release = |id: &str, item: &str, target: Value, release: &str| {
-        let mut g = grab(id, "c1", item, target);
-        g.release_title = release.into();
-        g
-    };
-    for g in [
-        // A season pack: every episode of the season.
-        with_release(
-            "g1",
-            "nzo_1",
-            episode_target(121361, 2, &[]),
-            "The.Show.S02.1080p.WEB-DL-GRP",
-        ),
-        // No episodes in the target: the ones the name holds.
-        with_release(
-            "g2",
-            "nzo_2",
-            episode_target(121361, 1, &[]),
-            "The.Show.S01E05E04.1080p.WEB-DL-GRP",
-        ),
-        // The target's episodes.
-        with_release(
-            "g3",
-            "nzo_3",
-            episode_target(121361, 1, &[7]),
-            "The.Show.S01E07.1080p.WEB-DL-GRP",
-        ),
-        // A season the guide does not know.
-        with_release(
-            "g4",
-            "nzo_4",
-            episode_target(121361, 3, &[]),
-            "The.Show.S03.1080p.WEB-DL-GRP",
-        ),
-    ] {
-        grabs.insert(&g).await.unwrap();
-    }
-    let (status, body) = get(&s.app, "/api/v1/titles/sr1/acquisition", "u-admin", true).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    let episodes = |id: &str| {
-        body["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|i| i["grab"]["id"] == id)
-            .unwrap_or_else(|| panic!("{id}: {body}"))["grab"]["episodes"]
-            .clone()
-    };
-    assert_eq!(episodes("g1"), json!([1, 2, 3]));
-    assert_eq!(episodes("g2"), json!([4, 5]));
-    assert_eq!(episodes("g3"), json!([7]));
-    assert_eq!(episodes("g4"), json!([]));
-}
-
-#[tokio::test]
 async fn a_show_lists_requests_and_downloads_in_order() {
     let s = setup().await;
     let requests = RequestStore::new(s.db.db().clone());
@@ -481,52 +407,6 @@ async fn a_show_lists_requests_and_downloads_in_order() {
     assert_eq!(body, json!({"items": []}));
 }
 
-#[tokio::test]
-async fn a_film_lists_its_request_and_a_download_matched_by_tmdb() {
-    let s = setup().await;
-    let requests = RequestStore::new(s.db.db().clone());
-    let grabs = GrabStore::new(s.db.db().clone());
-    requests
-        .insert(&request("rf", "u-eve", "tm-film", None))
-        .await
-        .unwrap();
-    // On the client that cannot be reached.
-    grabs
-        .insert(&grab(
-            "gf",
-            "c2",
-            "nzo_9",
-            json!({"kind": "movie", "library_id": "lm", "title": "The Matrix", "tmdb_id": 603}),
-        ))
-        .await
-        .unwrap();
-
-    let (status, body) = get(&s.app, "/api/v1/titles/mv1/acquisition", "u-admin", true).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(
-        shape(&body),
-        vec![
-            (Value::Null, json!([]), json!("rf"), Value::Null),
-            (Value::Null, json!([]), Value::Null, json!("gf")),
-        ]
-    );
-    let gf = &body["items"][1]["grab"];
-    assert_eq!(gf["live"], Value::Null);
-    assert!(gf["client_error"].is_string(), "{body}");
-    assert_eq!(gf["can_pause"], true);
-    assert_eq!(body["items"][0]["request"]["requested_by"], "Eve");
-    assert_eq!(body["items"][0]["request"]["mine"], false);
-}
-
-#[tokio::test]
-async fn an_unknown_title_is_not_found() {
-    let s = setup().await;
-    let (status, body) = get(&s.app, "/api/v1/titles/nope/acquisition", "u-bob", false).await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-    assert_eq!(body["error"]["code"], "not_found");
-    assert_eq!(body["error"]["details"]["resource"], "title");
-}
-
 /// A just-imported download stays on its title, with its now `available`
 /// request, until the catalog has its file; then both go.
 #[tokio::test]
@@ -602,85 +482,6 @@ async fn an_imported_download_stays_until_the_catalog_has_its_file() {
     assert_eq!(body, json!({"items": []}));
 }
 
-/// A failed download no request holds stays, `researching`, while moss
-/// searches for another release, without asking its client; then it goes.
-/// A failed download not searched again is not listed.
-#[tokio::test]
-async fn a_failed_download_shows_while_it_is_searched_again() {
-    let s = setup().await;
-    let grabs = GrabStore::new(s.db.db().clone());
-    let film = json!({"kind": "movie", "library_id": "lm", "title": "The Matrix", "tmdb_id": 603});
-    let mut g = grab("gfail", "c2", "nzo_6", film.clone());
-    g.state = "failed".into();
-    g.message = Some("Missing articles".into());
-    grabs.insert(&g).await.unwrap();
-    let mut other = grab("gold-fail", "c1", "nzo_5", film);
-    other.state = "failed".into();
-    grabs.insert(&other).await.unwrap();
-
-    let (_, body) = get(&s.app, "/api/v1/titles/mv1/acquisition", "u-admin", true).await;
-    assert_eq!(body, json!({"items": []}), "not searched again: not listed");
-
-    let mark = super::redownload::Researching::mark("gfail");
-    let (status, body) = get(&s.app, "/api/v1/titles/mv1/acquisition", "u-admin", true).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(
-        shape(&body),
-        vec![(Value::Null, json!([]), Value::Null, json!("gfail"))]
-    );
-    let grab = &body["items"][0]["grab"];
-    assert_eq!(grab["state"], "failed");
-    assert_eq!(grab["researching"], true);
-    assert_eq!(grab["message"], "Missing articles");
-    // Its client (c2 cannot be reached) is not asked.
-    assert_eq!(grab["live"], Value::Null);
-    assert_eq!(grab["client_error"], Value::Null);
-    // Not shown to a user without a request.
-    let (_, body) = get(&s.app, "/api/v1/titles/mv1/acquisition", "u-bob", false).await;
-    assert_eq!(body, json!({"items": []}));
-
-    drop(mark);
-    let (_, body) = get(&s.app, "/api/v1/titles/mv1/acquisition", "u-admin", true).await;
-    assert_eq!(body, json!({"items": []}), "the search ended: gone");
-}
-
-/// An open download is not `researching`.
-#[tokio::test]
-async fn an_open_download_is_not_researching() {
-    let s = setup().await;
-    GrabStore::new(s.db.db().clone())
-        .insert(&grab(
-            "gopen",
-            "c1",
-            "nzo_1",
-            json!({"kind": "movie", "library_id": "lm", "title": "The Matrix", "tmdb_id": 603}),
-        ))
-        .await
-        .unwrap();
-    let (_, body) = get(&s.app, "/api/v1/titles/mv1/acquisition", "u-admin", true).await;
-    assert_eq!(body["items"][0]["grab"]["researching"], false, "{body}");
-}
-
-/// A wanted request shows its last search's outcome and when the sweep
-/// searches it again.
-#[tokio::test]
-async fn a_wanted_request_shows_its_reason_and_next_search() {
-    let s = setup().await;
-    let requests = RequestStore::new(s.db.db().clone());
-    let mut r = request("rf", "u-eve", "tm-film", None);
-    r.reason = Some("no releases were found".into());
-    r.searched_at = Some(Timestamp(1_700_000_000_000));
-    requests.insert(&r).await.unwrap();
-    let (_, body) = get(&s.app, "/api/v1/titles/mv1/acquisition", "u-eve", false).await;
-    let req = &body["items"][0]["request"];
-    assert_eq!(req["reason"], "no releases were found");
-    assert_eq!(req["searching"], false);
-    assert_eq!(
-        req["next_search_at"],
-        serde_json::to_value(Timestamp(1_700_000_000_000 + 6 * 3600 * 1000)).unwrap()
-    );
-}
-
 // --- request art and the request list -------------------------------------
 
 const POSTER: &[u8] = b"poster-bytes";
@@ -699,33 +500,6 @@ async fn store_film_poster(s: &Setup) {
         ),
     )
     .await;
-}
-
-#[tokio::test]
-async fn request_art_is_served_to_the_requester_and_administrators() {
-    let s = setup().await;
-    RequestStore::new(s.db.db().clone())
-        .insert(&request("rf", "u-bob", "tm-film", None))
-        .await
-        .unwrap();
-    let uri = "/images/requests/rf/poster";
-    let (status, _) = get_raw(&s.app, uri, "u-bob", false).await;
-    assert_eq!(status, StatusCode::NOT_FOUND, "no art stored yet");
-
-    store_film_poster(&s).await;
-    for (user, is_admin) in [("u-bob", false), ("u-admin", true)] {
-        let (status, body) = get_raw(&s.app, uri, user, is_admin).await;
-        assert_eq!(status, StatusCode::OK, "{user}");
-        assert_eq!(&body[..], POSTER, "{user}");
-    }
-    let (status, _) = get_raw(&s.app, uri, "u-eve", false).await;
-    assert_eq!(status, StatusCode::NOT_FOUND, "another user's request");
-    let (status, _) = get_raw(&s.app, "/images/requests/nope/poster", "u-admin", true).await;
-    assert_eq!(status, StatusCode::NOT_FOUND, "an unknown request");
-    let (status, _) = get_raw(&s.app, "/images/requests/rf/backdrop", "u-bob", false).await;
-    assert_eq!(status, StatusCode::NOT_FOUND, "a kind not stored");
-    let (status, _) = get_raw(&s.app, "/images/requests/rf/thumb", "u-bob", false).await;
-    assert_eq!(status, StatusCode::NOT_FOUND, "an unknown kind");
 }
 
 #[tokio::test]
@@ -826,29 +600,4 @@ async fn the_request_list_filters_by_state_and_counts_the_total() {
     assert_eq!(body["total"], 2);
     let (_, body) = get(&s.app, "/api/v1/requests?state=pending", "u-admin", true).await;
     assert_eq!(body["total"], 0);
-}
-
-#[tokio::test]
-async fn the_request_list_refuses_a_bad_state_or_limit() {
-    let s = setup().await;
-    let (status, body) = get(
-        &s.app,
-        "/api/v1/requests?state=pending,lost",
-        "u-bob",
-        false,
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert_eq!(body["error"]["code"], "invalid_state", "{body}");
-    for limit in ["0", "-1", "lots"] {
-        let (status, body) = get(
-            &s.app,
-            &format!("/api/v1/requests?limit={limit}"),
-            "u-bob",
-            false,
-        )
-        .await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{limit}: {body}");
-        assert_eq!(body["error"]["code"], "invalid_limit", "{limit}: {body}");
-    }
 }

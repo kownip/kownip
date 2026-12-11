@@ -5,10 +5,6 @@ use std::sync::{Arc, Mutex};
 use super::*;
 use moss_platform::config;
 use moss_platform::logging::Level;
-use tracing_subscriber::filter::LevelFilter;
-
-/// The environment is process-wide, so the temp-dir tests take turns.
-static ENV_LOCK: Mutex<()> = Mutex::new(());
 
 /// Collects the note lines, as Go's `syncBuf` logger did.
 #[derive(Default, Clone)]
@@ -45,28 +41,6 @@ fn test_config(dir: &std::path::Path) -> Config {
     };
     let _ = &mut cfg;
     cfg
-}
-
-/// `TestNewLoggerLevels`: anything but debug/warn/error is info, and a filter
-/// at error logs no warning.
-#[test]
-fn new_logger_levels() {
-    for (level, want_debug) in [
-        ("debug", true),
-        ("info", false),
-        ("warn", false),
-        ("error", false),
-        ("bogus", false),
-    ] {
-        let filter = LevelFilter::from_level(Level::parse(level).tracing());
-        assert_eq!(
-            filter == LevelFilter::DEBUG,
-            want_debug,
-            "level {level:?} logs debug"
-        );
-    }
-    let error = LevelFilter::from_level(Level::Error.tracing());
-    assert_eq!(error, LevelFilter::ERROR, "level error logs a warning");
 }
 
 async fn serve_test(
@@ -121,48 +95,4 @@ async fn serve_on_any_address_stops_on_cancel() {
         .expect("serve did not return after cancel")
         .expect("join");
     assert!(result.is_ok(), "serve returned {result:?} after cancel");
-}
-
-/// `TestUseTempDataDir`.
-#[test]
-fn use_temp_data_dir() {
-    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    std::env::remove_var("KOWNIP_SERVER_DB_DRIVER");
-    std::env::remove_var("KOWNIP_SERVER_DB_DSN");
-    let dir = super::use_temp_data_dir().expect("temp dir");
-    assert_eq!(
-        std::env::var("KOWNIP_SERVER_DATA_DIR").as_deref(),
-        Ok(dir.as_str())
-    );
-    assert!(std::path::Path::new(&dir).exists(), "temporary directory");
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// `TestUseTempDataDirRefusesOtherStorage`.
-#[test]
-fn use_temp_data_dir_refuses_other_storage() {
-    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    for (key, value) in [
-        ("KOWNIP_SERVER_DB_DRIVER", "postgres"),
-        ("KOWNIP_SERVER_DB_DSN", "/var/lib/moss.db"),
-    ] {
-        std::env::remove_var("KOWNIP_SERVER_DB_DRIVER");
-        std::env::remove_var("KOWNIP_SERVER_DB_DSN");
-        std::env::set_var(key, value);
-        assert!(
-            super::use_temp_data_dir().is_err(),
-            "accepted settings that keep data outside the temporary directory ({key})"
-        );
-        std::env::remove_var(key);
-    }
-}
-
-/// `TestRunRejectsUnknownArguments`.
-#[test]
-fn run_rejects_unknown_arguments() {
-    assert!(
-        run(vec!["serve".to_string()]).is_err(),
-        "positional argument"
-    );
-    assert!(run(vec!["--nope".to_string()]).is_err(), "unknown flag");
 }

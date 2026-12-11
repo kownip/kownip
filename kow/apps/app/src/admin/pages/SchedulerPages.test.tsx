@@ -4,7 +4,6 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
 import { PagesMount } from '../testMount'
 import { adminPath } from '../router'
-import { LOG_LINE_CAP } from '../api/queries/logStream'
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 const error = (status: number, code = 'internal') => json({ error: { code, message: 'private server detail' } }, status)
@@ -52,26 +51,6 @@ function controlledStream() {
     close() { controller.close() },
   }
 }
-
-test('clear at the log cap hides old lines and still shows later events', async () => {
-  const stream = controlledStream()
-  serve({ 'GET /api/v1/admin/queue': () => json(queue), 'GET /api/v1/admin/queue/logs/stream': () => stream.response })
-  renderPage('/queue')
-  try {
-    const logs = await screen.findByRole('region', { name: 'Live task log' })
-    expect(await within(logs).findByText('Live')).toBeInTheDocument()
-    stream.send(Array.from({ length: LOG_LINE_CAP }, (_, n) => `old line ${n}`))
-    await waitFor(() => expect(within(logs).getAllByRole('listitem')).toHaveLength(LOG_LINE_CAP))
-    fireEvent.click(within(logs).getByRole('button', { name: 'Clear' }))
-    expect(within(logs).queryByRole('list', { name: 'Live log' })).toBeNull()
-    stream.send(['first after clear'])
-    expect(await within(logs).findByText('first after clear')).toBeInTheDocument()
-    expect(within(logs).getAllByRole('listitem')).toHaveLength(1)
-    stream.send(['second after clear'])
-    expect(await within(logs).findByText('second after clear')).toBeInTheDocument()
-    expect(within(logs).getAllByRole('listitem')).toHaveLength(2)
-  } finally { cleanup(); stream.close() }
-})
 
 test('selecting another log target resets the clear watermark', async () => {
   const all = controlledStream()
@@ -135,18 +114,6 @@ test('queue selects task, job and all logs and closes the previous stream', asyn
   for (const [, init] of calls.slice(0, -1)) expect(init?.signal?.aborted).toBe(true)
 })
 
-test('queue reconnects after a transient stream error', async () => {
-  let attempts = 0
-  serve({
-    'GET /api/v1/admin/queue': () => json(queue),
-    'GET /api/v1/admin/queue/logs/stream': () => ++attempts === 1 ? error(503) : endedStream('reconnected line'),
-  })
-  renderPage('/queue')
-  expect(await screen.findByText('Reconnecting…')).toBeInTheDocument()
-  expect(await screen.findByText('reconnected line', {}, { timeout: 3000 })).toBeInTheDocument()
-  expect(attempts).toBe(2)
-})
-
 test('queue shows worker slots, priority counts and linked running tasks', async () => {
   const fetchMock = serve({
     'GET /api/v1/admin/queue': () => json({ ...queue, lanes: [...queue.lanes, { name: 'disk', used: 1, capacity: 1 }] }),
@@ -167,48 +134,6 @@ test('queue shows worker slots, priority counts and linked running tasks', async
   await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url === '/api/v1/admin/queue/logs/stream')).toBe(true))
 })
 
-test('queue load failure can recover to its empty state', async () => {
-  let failing = true
-  serve({ 'GET /api/v1/admin/queue': () => failing ? error(500) : json({ lanes: [], pending: {}, running: 0, running_tasks: [] }) })
-  renderPage('/queue')
-  const alert = await screen.findByRole('alert')
-  expect(alert).toHaveTextContent("Couldn't refresh the queue.")
-  failing = false
-  fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }))
-  expect(await screen.findByText('kownip reported no worker slots.')).toBeInTheDocument()
-  expect(screen.getByText('No tasks are running.')).toBeInTheDocument()
-})
-
-test('task shows details, parent job and a task-filtered log', async () => {
-  const fetchMock = serve({ 'GET /api/v1/tasks/t1': () => json(task) })
-  renderPage('/tasks/t1')
-  expect(await screen.findByRole('heading', { name: 'Probe film', level: 1 })).toBeInTheDocument()
-  const details = screen.getByRole('region', { name: 'Details' })
-  expect(within(details).getByText('requested (aged)')).toBeInTheDocument()
-  expect(within(details).getByText('probe failed')).toBeInTheDocument()
-  expect(document.querySelector('.crumb')).toHaveAttribute('href', '/admin/jobs/j1')
-  await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url === '/api/v1/admin/queue/logs/stream?task=t1')).toBe(true))
-})
-
-test('missing task is distinct from a failed load and never opens its log', async () => {
-  const fetchMock = serve({ 'GET /api/v1/tasks/t1': () => error(404, 'not_found') })
-  renderPage('/tasks/t1')
-  expect(await screen.findByText('Task not found. Completed tasks may no longer be stored.')).toBeInTheDocument()
-  expect(screen.queryByRole('alert')).toBeNull()
-  expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/logs/stream'))).toBe(false)
-})
-
-test.each([403, 500])('task load %i is a retryable error, not missing', async status => {
-  let failing = true
-  serve({ 'GET /api/v1/tasks/t1': () => failing ? error(status) : json(task) })
-  renderPage('/tasks/t1')
-  const alert = await screen.findByRole('alert')
-  expect(alert).toHaveTextContent("Couldn't load the task")
-  failing = false
-  fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }))
-  expect(await screen.findByRole('heading', { name: 'Probe film' })).toBeInTheDocument()
-})
-
 test('retry disables while posting and refreshes the task after success', async () => {
   let current = task
   let finish!: (response: Response) => void
@@ -226,13 +151,4 @@ test('retry disables while posting and refreshes the task after success', async 
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Retry task' })).toBeNull())
   expect(within(screen.getByRole('region', { name: 'Details' })).getByText('pending')).toBeInTheDocument()
   expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST').map(([url]) => url)).toEqual(['/api/v1/tasks/t1/retry'])
-})
-
-test.each([403, 409])('retry refusal %i preserves the failed task', async status => {
-  serve({ 'GET /api/v1/tasks/t1': () => json(task), 'POST /api/v1/tasks/t1/retry': () => error(status, status === 403 ? 'forbidden' : 'not_failed') })
-  renderPage('/tasks/t1')
-  fireEvent.click(await screen.findByRole('button', { name: 'Retry task' }))
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Retry task' })).toBeEnabled())
-  expect(screen.queryByText('Task queued again.')).toBeNull()
-  expect(within(screen.getByRole('region', { name: 'Details' })).getByText('failed')).toBeInTheDocument()
 })

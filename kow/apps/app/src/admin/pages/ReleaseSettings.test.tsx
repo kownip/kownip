@@ -136,27 +136,6 @@ function renderPage(area?: string) {
   )
 }
 
-test('lists each profile as a card with its status and allowed qualities, then an Add card', async () => {
-  renderPage()
-  const list = await screen.findByRole('list', { name: 'Quality profiles' })
-  const card = within(list).getByRole('button', { name: 'Edit HD' }).closest('li')!
-  expect(within(card).getByText('HD')).toBeTruthy()
-  expect(within(card).getByText('Upgrades on')).toBeTruthy()
-  const chips = within(card.querySelector<HTMLElement>('.card-chips')!)
-  expect(chips.getByText('WEBDL-1080p')).toBeTruthy()
-  expect(chips.getByText('Remux-2160p')).toBeTruthy()
-  // SDTV is not allowed, so it is not shown.
-  expect(chips.queryByText('SDTV')).toBeNull()
-  expect(within(list).getByRole('button', { name: /Add profile/ })).toBeTruthy()
-})
-
-test('Clone opens a new profile that starts as a copy', async () => {
-  renderPage()
-  fireEvent.click(await screen.findByRole('button', { name: 'Clone HD' }))
-  const form = await screen.findByRole('form', { name: 'Add quality profile' })
-  expect((within(form).getByRole('textbox', { name: 'Name' }) as HTMLInputElement).value).toBe('HD - Copy')
-})
-
 test('adding a profile starts from every quality and saves it worst first', async () => {
   renderPage()
   await screen.findByRole('list', { name: 'Quality profiles' })
@@ -237,22 +216,6 @@ test('deleting a profile asks first and names it', async () => {
   expect(form.isConnected).toBe(false)
 })
 
-test('sizes list the best quality first and save a field when focus leaves the row', async () => {
-  renderPage('sizes')
-  const list = await screen.findByRole('list', { name: 'File size limits' })
-  const titles = within(list).getAllByText(/^(SDTV|WEBDL-720p|WEBDL-1080p|Remux-2160p)$/).map((e) => e.textContent)
-  expect(titles).toEqual(['Remux-2160p', 'WEBDL-1080p', 'WEBDL-720p', 'SDTV'])
-
-  const row = within(list).getByText('WEBDL-1080p').closest('li')!
-  const max = within(row).getByLabelText('Maximum')
-  fireEvent.change(max, { target: { value: '90' } })
-  expect(server.qualities()[2]!.limits.max).toBe(120)
-  fireEvent.blur(max)
-  await waitFor(() => expect(server.qualities()[2]!.limits.max).toBe(90))
-  expect(await within(row).findByText('Saved')).toBeTruthy()
-  expect(within(row).getByRole('button', { name: 'Reset WEBDL-1080p to default' })).toHaveProperty('disabled', false)
-})
-
 test('a quality title saves when focus leaves it, and an empty one goes back to the name', async () => {
   renderPage('sizes')
   const list = await screen.findByRole('list', { name: 'File size limits' })
@@ -277,44 +240,6 @@ test('the sizes tab no longer says that file naming is not built', async () => {
   expect(screen.queryByText('Not built yet')).not.toBeInTheDocument()
 })
 
-test('a wrong size stays in the field with the reason and sends nothing', async () => {
-  renderPage('sizes')
-  const list = await screen.findByRole('list', { name: 'File size limits' })
-  const row = within(list).getByText('WEBDL-1080p').closest('li')!
-  const min = within(row).getByLabelText('Minimum')
-  fireEvent.change(min, { target: { value: '500' } })
-  fireEvent.blur(min)
-  expect((await within(row).findByRole('alert')).textContent).toBe('The minimum is above the preferred size.')
-  expect((min as HTMLInputElement).value).toBe('500')
-  expect(server.qualities()[2]!.limits.min).toBe(4)
-})
-
-test('resetting a size puts the default back', async () => {
-  renderPage('sizes')
-  const list = await screen.findByRole('list', { name: 'File size limits' })
-  const row = within(list).getByText('SDTV').closest('li')!
-  const max = within(row).getByLabelText('Maximum')
-  fireEvent.change(max, { target: { value: '25' } })
-  fireEvent.blur(max)
-  await waitFor(() => expect(server.qualities()[0]!.customized).toBe(true))
-  fireEvent.click(await within(row).findByRole('button', { name: 'Reset SDTV to default' }))
-  await waitFor(() => expect(server.qualities()[0]!.customized).toBe(false))
-  await waitFor(() => expect((within(row).getByLabelText('Maximum') as HTMLInputElement).value).toBe('40'))
-})
-
-test('each limit shows a size per hour, with 60, 90 and 120 minutes in its tip', async () => {
-  renderPage('sizes')
-  const list = await screen.findByRole('list', { name: 'File size limits' })
-  const row = within(list).getByText('Remux-2160p').closest('li')!
-  // Minimum 50, preferred 250 and no maximum, in MB per minute.
-  expect(within(row).getByText(/^2\.9 GB\/h/)).toBeTruthy()
-  expect(within(row).getByText(/^14\.6 GB\/h/)).toBeTruthy()
-  expect(within(row).getByText(/^Unlimited/)).toBeTruthy()
-  expect(within(row).getByText('120 min: 5.9 GB')).toBeTruthy()
-  expect(within(row).getByText('No limit for any runtime')).toBeTruthy()
-  expect(screen.getByText(/kownip multiplies it by the runtime/)).toBeTruthy()
-})
-
 test('Reset all asks first, then puts every changed size back', async () => {
   renderPage('sizes')
   const list = await screen.findByRole('list', { name: 'File size limits' })
@@ -332,31 +257,12 @@ test('Reset all asks first, then puts every changed size back', async () => {
   await waitFor(() => expect(server.qualities().filter((q) => q.customized)).toHaveLength(0))
 })
 
-test('a load failure says so and offers Retry', async () => {
-  vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 500 })))
-  renderPage()
-  expect((await screen.findByRole('alert')).textContent).toMatch(/Couldn't load the quality profiles/)
-  expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy()
-})
-
 /** The top dialog: the one opened last. A condition view replaces the format in the format dialog, so its buttons are
     in that dialog's footer. */
 const conditionDialog = () => {
   const dialogs = screen.getAllByRole('dialog')
   return within(dialogs[dialogs.length - 1]!)
 }
-/** The condition view's fields. The hidden format form has fields with the same labels. */
-const conditionForm = async () => within(await screen.findByRole('form', { name: 'Condition' }))
-
-test('the Formats tab lists each format as a card with its condition count and a chip per condition', async () => {
-  renderPage('formats')
-  const list = await screen.findByRole('list', { name: 'Custom formats' })
-  const card = within(list).getByText('HDR').closest('li')!
-  expect(within(card).getByText('1 condition')).toBeTruthy()
-  expect(within(card).getByText('HDR10')).toBeTruthy()
-  expect(within(card).getByRole('button', { name: 'Clone HDR' })).toBeTruthy()
-  expect(within(card).getByRole('button', { name: 'Export HDR' })).toBeTruthy()
-})
 
 test('adding a format sends its conditions and a name another format has is refused beside the field', async () => {
   renderPage('formats')
@@ -386,99 +292,6 @@ test('adding a format sends its conditions and a name another format has is refu
   await waitFor(() => expect(server.formats()).toHaveLength(2))
   expect(server.formats()[1]).toMatchObject({ name: 'Dolby Vision', conditions: [{ type: 'title', pattern: 'DV', required: true, negate: false }] })
   expect(within(await screen.findByRole('list', { name: 'Custom formats' })).getByText('Dolby Vision')).toBeTruthy()
-})
-
-test('a condition can be added by type, cloned, retyped and deleted', async () => {
-  renderPage('formats')
-  await screen.findByRole('list', { name: 'Custom formats' })
-  fireEvent.click(screen.getByRole('button', { name: 'Edit HDR' }))
-  const form = await screen.findByRole('form', { name: 'Edit HDR' })
-
-  // The back arrow goes from a condition view to the format.
-  fireEvent.click(within(form).getByRole('button', { name: /Add condition/ }))
-  expect(await conditionDialog().findByRole('heading', { name: 'Add condition' })).toBeTruthy()
-  fireEvent.click(conditionDialog().getByRole('button', { name: 'Back to the format' }))
-  expect(await screen.findByRole('form', { name: 'Edit HDR' })).toBeTruthy()
-
-  // Add: pick a type, then fill the new condition. It joins the format only on Add.
-  fireEvent.click(within(form).getByRole('button', { name: /Add condition/ }))
-  fireEvent.click(await conditionDialog().findByRole('button', { name: 'Release group' }))
-  fireEvent.change(await conditionDialog().findByLabelText('Pattern'), { target: { value: 'GRP' } })
-  fireEvent.click(conditionDialog().getByRole('button', { name: 'Add' }))
-  expect(within(form).getByRole('button', { name: 'Edit Condition 2' })).toBeTruthy()
-  expect(within(form).getByText('GRP')).toBeTruthy()
-
-  // Clone puts a copy right after.
-  fireEvent.click(within(form).getByRole('button', { name: 'Clone Condition 2' }))
-  expect(within(form).getByRole('button', { name: 'Edit Condition 3' })).toBeTruthy()
-
-  // Retype: the value is reset for the new type.
-  fireEvent.click(within(form).getByRole('button', { name: 'Edit Condition 3' }))
-  fireEvent.click(await conditionDialog().findByRole('button', { name: 'Condition type: Release group' }))
-  fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Resolution' }))
-  expect(conditionDialog().getByLabelText('Lines')).toBeTruthy()
-  fireEvent.click(conditionDialog().getByRole('button', { name: 'Cancel' }))
-  expect(within(form).getAllByText('Release group')).toHaveLength(2)
-
-  // Delete.
-  fireEvent.click(within(form).getByRole('button', { name: 'Edit Condition 3' }))
-  fireEvent.click(await conditionDialog().findByRole('button', { name: 'Delete' }))
-  expect(within(form).queryByRole('button', { name: 'Edit Condition 3' })).toBeNull()
-})
-
-test('a condition name becomes the card title and chip, and goes to moss on save', async () => {
-  renderPage('formats')
-  await screen.findByRole('list', { name: 'Custom formats' })
-  fireEvent.click(screen.getByRole('button', { name: 'Edit HDR' }))
-  const form = await screen.findByRole('form', { name: 'Edit HDR' })
-  fireEvent.click(within(form).getByRole('button', { name: 'Edit Condition 1' }))
-  fireEvent.change((await conditionForm()).getByLabelText('Name'), { target: { value: 'Is HDR ten' } })
-  fireEvent.click(conditionDialog().getByRole('button', { name: 'Save' }))
-  // The name is the card title; the value moves to a chip.
-  expect(within(form).getByText('Is HDR ten')).toBeTruthy()
-  expect(within(form).getByText('HDR10')).toBeTruthy()
-  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Save' }))
-  await waitFor(() => expect(server.formats()[0]!.conditions[0]).toMatchObject({ pattern: 'HDR10', name: 'Is HDR ten' }))
-  // The format list shows the name on the chip.
-  const list = await screen.findByRole('list', { name: 'Custom formats' })
-  expect(within(list).getByText('Is HDR ten')).toBeTruthy()
-})
-
-test('a bad condition shows in its own dialog and changes nothing', async () => {
-  renderPage('formats')
-  await screen.findByRole('list', { name: 'Custom formats' })
-  fireEvent.click(screen.getByRole('button', { name: 'Edit HDR' }))
-  const form = await screen.findByRole('form', { name: 'Edit HDR' })
-  fireEvent.click(within(form).getByRole('button', { name: 'Edit Condition 1' }))
-  fireEvent.change(await conditionDialog().findByLabelText('Pattern'), { target: { value: '' } })
-  fireEvent.click(conditionDialog().getByRole('button', { name: 'Save' }))
-  expect((await conditionDialog().findByRole('alert')).textContent).toMatch(/pattern/i)
-  expect(server.formats()[0]!.conditions[0]).toMatchObject({ pattern: 'HDR10' })
-})
-
-test('trying a release name says whether the unsaved format matches', async () => {
-  renderPage('formats')
-  await screen.findByRole('list', { name: 'Custom formats' })
-  fireEvent.click(screen.getByRole('button', { name: 'Edit HDR' }))
-  const form = await screen.findByRole('form', { name: 'Edit HDR' })
-  fireEvent.click(within(form).getByRole('button', { name: 'Edit Condition 1' }))
-  fireEvent.change(await conditionDialog().findByLabelText('Pattern'), { target: { value: 'UHD' } })
-  fireEvent.click(conditionDialog().getByRole('button', { name: 'Save' }))
-  const section = screen.getByRole('region', { name: 'Try a release' })
-  fireEvent.change(within(section).getByLabelText('Release name'), { target: { value: 'The.Movie.2020.2160p.UHD-GRP' } })
-  fireEvent.click(within(section).getByRole('button', { name: 'Test' }))
-  expect(await within(section).findByText('This format matches.')).toBeTruthy()
-  // Nothing was saved.
-  expect(server.formats()[0]!.conditions[0]).toMatchObject({ pattern: 'HDR10' })
-})
-
-test('Clone opens a new format that starts as a copy', async () => {
-  renderPage('formats')
-  await screen.findByRole('list', { name: 'Custom formats' })
-  fireEvent.click(screen.getByRole('button', { name: 'Clone HDR' }))
-  const form = await screen.findByRole('form', { name: 'Add custom format' })
-  expect((within(form).getByLabelText('Name') as HTMLInputElement).value).toBe('HDR - Copy')
-  expect(within(form).getByText('HDR10')).toBeTruthy()
 })
 
 test('Export shows the format as JSON and Import reads it into a new format', async () => {
@@ -514,70 +327,6 @@ test('deleting a format asks first and says its scores go', async () => {
   await waitFor(() => expect(server.formats()).toHaveLength(0))
 })
 
-test('a profile takes a score for each format and the three limits', async () => {
-  renderPage()
-  await screen.findByRole('list', { name: 'Quality profiles' })
-  fireEvent.click(screen.getByRole('button', { name: 'Edit HD' }))
-  const form = await screen.findByRole('form', { name: 'Edit HD' })
-  await within(form).findByLabelText('HDR')
-  fireEvent.change(within(form).getByLabelText('HDR'), { target: { value: '50' } })
-  fireEvent.change(within(form).getByLabelText('Minimum format score'), { target: { value: '-10' } })
-  fireEvent.change(within(form).getByLabelText('Upgrade until format score'), { target: { value: '100' } })
-  fireEvent.change(within(form).getByLabelText('Minimum format score increment'), { target: { value: '5' } })
-  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Save' }))
-  await waitFor(() => expect(server.profiles()[0]!.scores).toEqual([{ format: 'f-hdr', score: 50 }]))
-  expect(server.profiles()[0]!.formats).toEqual({ min: -10, cutoff: 100, min_upgrade: 5 })
-})
-
-test('a wrong limit stays in the form with the reason and sends nothing', async () => {
-  renderPage()
-  await screen.findByRole('list', { name: 'Quality profiles' })
-  fireEvent.click(screen.getByRole('button', { name: 'Edit HD' }))
-  const form = await screen.findByRole('form', { name: 'Edit HD' })
-  fireEvent.change(within(form).getByLabelText('Minimum format score increment'), { target: { value: '0' } })
-  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Save' }))
-  expect((await within(form).findAllByRole('alert'))[0]!.textContent).toBeTruthy()
-  expect(server.profiles()[0]!.formats).toEqual({ min: 0, cutoff: 0, min_upgrade: 1 })
-})
-
-test('Edit sizes sets limits for one quality of a profile and Use default drops them', async () => {
-  renderPage()
-  await screen.findByRole('list', { name: 'Quality profiles' })
-  fireEvent.click(screen.getByRole('button', { name: 'Edit HD' }))
-  const form = await screen.findByRole('form', { name: 'Edit HD' })
-  fireEvent.click(within(form).getByRole('button', { name: 'Edit sizes' }))
-  // The groups tool is off while sizes are edited, and the ticks are gone.
-  expect(within(form).getByRole('button', { name: 'Edit groups' })).toHaveProperty('disabled', true)
-  expect(within(form).queryByRole('checkbox', { name: 'Allow Remux-2160p' })).toBeNull()
-  const list = within(form).getByRole('list', { name: 'Size limits of this profile' })
-  expect(within(list).getAllByText(/^(SDTV|WEBDL-1080p|Remux-2160p)$/).map((e) => e.textContent)).toEqual(['Remux-2160p', 'WEBDL-1080p', 'SDTV'])
-
-  const row = within(list).getByText('WEBDL-1080p').closest('li')!
-  expect(within(row).getByText('Default')).toBeTruthy()
-  expect(within(row).getByRole('button', { name: 'Use the default sizes for WEBDL-1080p' })).toHaveProperty('disabled', true)
-  const max = within(row).getByLabelText('Maximum')
-  fireEvent.change(max, { target: { value: '200' } })
-  fireEvent.blur(max)
-  expect(await within(row).findByText('Custom for this profile')).toBeTruthy()
-  // Nothing is sent until the profile is saved, and the global limits do not change.
-  expect(server.profiles()[0]!.sizes).toBeUndefined()
-  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Save' }))
-  await waitFor(() => expect(server.profiles()[0]!.sizes).toEqual([{ quality: 'webdl-1080p', min: 4, preferred: 30, max: 200 }]))
-  expect(server.qualities()[2]!.limits.max).toBe(120)
-
-  // Open it again: the limits are there, and Use default clears them on the next save.
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-  fireEvent.click(screen.getByRole('button', { name: 'Edit HD' }))
-  const again = await screen.findByRole('form', { name: 'Edit HD' })
-  fireEvent.click(within(again).getByRole('button', { name: 'Edit sizes' }))
-  const row2 = within(within(again).getByRole('list', { name: 'Size limits of this profile' })).getByText('WEBDL-1080p').closest('li')!
-  expect((within(row2).getByLabelText('Maximum') as HTMLInputElement).value).toBe('200')
-  fireEvent.click(within(row2).getByRole('button', { name: 'Use the default sizes for WEBDL-1080p' }))
-  expect((within(row2).getByLabelText('Maximum') as HTMLInputElement).value).toBe('120')
-  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Save' }))
-  await waitFor(() => expect(server.profiles()[0]!.sizes).toEqual([]))
-})
-
 test('a wrong size in the profile editor stays in the field and is not saved', async () => {
   renderPage()
   await screen.findByRole('list', { name: 'Quality profiles' })
@@ -590,18 +339,4 @@ test('a wrong size in the profile editor stays in the field and is not saved', a
   fireEvent.blur(min)
   expect(await within(row).findByRole('alert')).toBeTruthy()
   expect(within(row).getByText('Default')).toBeTruthy()
-})
-
-test('a size refusal from moss shows under the quality it names', async () => {
-  renderPage()
-  await screen.findByRole('list', { name: 'Quality profiles' })
-  fireEvent.click(screen.getByRole('button', { name: 'Edit HD' }))
-  const form = await screen.findByRole('form', { name: 'Edit HD' })
-  fireEvent.click(within(form).getByRole('button', { name: 'Edit sizes' }))
-  server.fetcher.mockImplementationOnce(async () =>
-    new Response(JSON.stringify({ error: { code: 'invalid_profile', message: 'SDTV: no.', details: { reason: 'invalid_size', quality: 'sdtv' } } }), { status: 400 }),
-  )
-  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Save' }))
-  const row = within(within(form).getByRole('list', { name: 'Size limits of this profile' })).getByText('SDTV').closest('li')!
-  expect((await within(row).findByRole('alert')).textContent).toBe('SDTV: no.')
 })

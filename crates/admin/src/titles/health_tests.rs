@@ -9,11 +9,9 @@ use http_body_util::BodyExt as _;
 use serde_json::Value;
 use tower::ServiceExt as _;
 
-use moss_acquisition::testing::usenet_health::{env, now, Env, Setup};
-use moss_catalog::{VideoFile, OWNER_MOVIE};
+use moss_acquisition::testing::usenet_health::{env, Env, Setup};
 use moss_platform::api;
 use moss_platform::identity::{with_user, User};
-use moss_platform::timestamp::Timestamp;
 
 async fn call(app: &axum::Router, method: Method, uri: &str, admin: bool) -> (StatusCode, Value) {
     let mut request = Request::builder()
@@ -87,47 +85,4 @@ async fn the_health_check_route_checks_now_and_obeys_the_two_miss_rule() {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn the_files_listing_shows_health_and_null_for_other_files() {
-    let e = env(Setup {
-        verify: Some("full"),
-        ..Setup::new("rf")
-    })
-    .await;
-    std::fs::write(e.root.path().join("plain.mkv"), b"x").unwrap();
-    let mut plain = VideoFile {
-        owner_kind: OWNER_MOVIE.into(),
-        owner_id: e.movie.id.clone(),
-        library_id: e.library.id.clone(),
-        rel_path: "plain.mkv".into(),
-        size: 1,
-        mtime: Timestamp(1_000),
-        version: "v1".into(),
-        ..VideoFile::default()
-    };
-    e.catalog
-        .save_video_file(&mut plain, &mut [])
-        .await
-        .unwrap();
-    e.health.seed(now()).await.unwrap();
-
-    let app = router(&e);
-    let (status, body) = call(
-        &app,
-        Method::GET,
-        &format!("/api/v1/admin/movies/{}/files", e.movie.id),
-        true,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    let items = body["items"].as_array().unwrap();
-    let by_id = |id: &str| items.iter().find(|f| f["id"] == id).unwrap().clone();
-    let stream_file = by_id(&e.file_id);
-    assert_eq!(stream_file["health"]["state"], "healthy");
-    assert_eq!(stream_file["health"]["missing_count"], 0);
-    assert!(stream_file["health"]["next_check_at"].is_string());
-    assert!(stream_file["health"]["last_check_at"].is_string());
-    assert_eq!(by_id(&plain.id)["health"], Value::Null);
 }

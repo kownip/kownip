@@ -298,17 +298,6 @@ fn count_encode(dir: &Path) {
         .or_default() += 1;
 }
 
-/// How many copies were encoded into the cache folder `dir`.
-#[cfg(test)]
-pub(crate) fn encodes(dir: &Path) -> usize {
-    encodes_map()
-        .lock()
-        .expect("encodes")
-        .get(dir)
-        .copied()
-        .unwrap_or_default()
-}
-
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 #[cfg(test)]

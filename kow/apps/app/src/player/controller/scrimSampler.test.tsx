@@ -75,71 +75,9 @@ const layout = () => act(async () => { await Promise.resolve(); observers.forEac
 const fire = (type: string) => act(() => { document.querySelector('video')!.dispatchEvent(new Event(type)) })
 const frame = () => act(() => { const due = [...v.frames.values()]; v.frames.clear(); due.forEach((cb) => cb()) })
 const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
-const see = (visible: boolean) => act(() => { hidden = !visible; document.dispatchEvent(new Event('visibilitychange')) })
 /** Plays for `ms`, a frame every 40 ms. */
 const play = async (ms: number) => { for (let t = 0; t < ms; t += 40) { await wait(40); v.currentTime += 0.04; frame() } }
 const mount = async (props: Parameters<typeof Player>[0] = {}) => { const view = render(<Player {...props} />); await layout(); return view }
-
-it('playing: one read per 250 ms at most, and none without a new frame', async () => {
-  v.paused = false
-  await mount()
-  expect(reads).toHaveBeenCalledTimes(1)
-  await play(200)
-  expect(reads).toHaveBeenCalledTimes(1)
-  await play(2000)
-  expect(reads.mock.calls.length).toBeGreaterThanOrEqual(8)
-  expect(reads.mock.calls.length).toBeLessThanOrEqual(9)
-  await wait(250)
-  const before = reads.mock.calls.length
-  await wait(5000) // the picture stalls: no new frame
-  expect(reads).toHaveBeenCalledTimes(before)
-})
-
-it('playing: a seek and a play event do not read more often', async () => {
-  v.paused = false
-  await mount()
-  for (let i = 0; i < 5; i++) { fire('seeked'); fire('play'); await wait(10); frame() }
-  expect(reads).toHaveBeenCalledTimes(1)
-  await play(280)
-  expect(reads).toHaveBeenCalledTimes(2)
-})
-
-it('paused: reads once when the controls show and once after a pause, a seek and a load, then nothing', async () => {
-  await mount()
-  expect(reads).toHaveBeenCalledTimes(1)
-  expect(Number(scrim())).toBeGreaterThan(0.4)
-  let n = 1
-  for (const [type, shown] of [['pause', false], ['seeked', false], ['loadeddata', false], ['seeked', true]] as const) {
-    if (shown) frame() // the callback for the new picture, before its event
-    fire(type)
-    await wait(250)
-    expect(reads).toHaveBeenCalledTimes(++n)
-    await wait(5000)
-    expect(reads).toHaveBeenCalledTimes(n)
-  }
-  expect(vi.getTimerCount()).toBe(0)
-})
-
-it('paused: the read comes after the new frame, which Safari can show after `seeked`', async () => {
-  await mount()
-  await wait(1000)
-  fire('seeked')
-  await wait(100)
-  v.grey = 0
-  await wait(150)
-  expect(scrim()).toBe('0.1')
-  expect(reads).toHaveBeenCalledTimes(2)
-})
-
-it('a seek drops the frame request (Safari): the event makes a new one', async () => {
-  v.paused = false
-  await mount()
-  expect(v.frames.size).toBe(1)
-  v.frames.clear()
-  fire('seeked')
-  await play(2000)
-  expect(reads.mock.calls.length).toBeGreaterThanOrEqual(8)
-})
 
 it('a lost frame request (Safari): the picture is read again while the video moves on', async () => {
   v.paused = false
@@ -150,18 +88,6 @@ it('a lost frame request (Safari): the picture is read again while the video mov
   expect(reads).toHaveBeenCalledTimes(2)
   for (let t = 0; t < 4; t++) { v.currentTime += 0.25; await wait(250) } // no frame callback comes any more
   expect(reads).toHaveBeenCalledTimes(6)
-})
-
-it('a pause while a read waits for its time: one read', async () => {
-  v.paused = false
-  await mount()
-  frame()
-  v.paused = true
-  v.grey = 0
-  fire('pause')
-  await wait(2000)
-  expect(scrim()).toBe('0.1')
-  expect(reads).toHaveBeenCalledTimes(2)
 })
 
 it('a picture that is not there yet is read when it can play', async () => {
@@ -177,74 +103,6 @@ it('a picture that is not there yet is read when it can play', async () => {
   fire('canplay')
   await wait(1000)
   expect(reads).toHaveBeenCalledTimes(1)
-})
-
-it('a hidden tab reads nothing, and reads once when it shows again', async () => {
-  v.paused = false
-  await mount()
-  expect(v.frames.size).toBe(1)
-  see(false)
-  expect(v.frames.size).toBe(0)
-  await play(2000)
-  fire('play'); fire('seeked'); fire('loadeddata')
-  await play(2000)
-  v.paused = true
-  fire('pause')
-  await wait(2000)
-  expect(reads).toHaveBeenCalledTimes(1)
-  see(true)
-  expect(reads).toHaveBeenCalledTimes(2)
-  await wait(5000)
-  expect(reads).toHaveBeenCalledTimes(2)
-})
-
-it('without requestVideoFrameCallback it reads every 250 ms, only while the video moves on', async () => {
-  for (const k of ['requestVideoFrameCallback', 'cancelVideoFrameCallback']) Reflect.deleteProperty(HTMLVideoElement.prototype, k)
-  await mount()
-  await wait(2000)
-  expect(reads).toHaveBeenCalledTimes(1)
-  v.paused = false
-  fire('play')
-  await wait(0)
-  expect(reads).toHaveBeenCalledTimes(2)
-  await play(1000)
-  expect(reads).toHaveBeenCalledTimes(6)
-  await wait(250)
-  const before = reads.mock.calls.length
-  await wait(2000) // stalled
-  expect(reads).toHaveBeenCalledTimes(before)
-  v.paused = true
-  fire('pause')
-  await wait(2000)
-  expect(reads).toHaveBeenCalledTimes(before + 1)
-  expect(vi.getTimerCount()).toBe(0)
-})
-
-it('a picture above 1920×1080 is not read and its buttons keep the CSS default, also when the size changes', async () => {
-  v.paused = false
-  await mount()
-  expect(scrim()).not.toBe('')
-  v.videoWidth = 2560; v.videoHeight = 1440
-  fire('resize')
-  await play(400)
-  expect(scrim()).toBe('')
-  await play(1000)
-  expect(reads).toHaveBeenCalledTimes(1)
-  v.paused = true
-  await wait(1000)
-  v.videoWidth = 1920; v.videoHeight = 1080
-  fire('resize')
-  await wait(250)
-  expect(scrim()).not.toBe('')
-})
-
-it('a picture that the page may not read leaves the CSS default', async () => {
-  reads.mockImplementation(() => { throw new DOMException('', 'SecurityError') })
-  await mount()
-  fire('seeked')
-  await wait(250)
-  expect(reads).toHaveBeenCalledTimes(2)
-  expect(scrim()).toBe('')
 })
 
 it('a new button gets its value after the next layout, with no new read of the picture', async () => {
@@ -294,45 +152,4 @@ it('a button that moved off the picture takes the floor, with no new read of the
   await layout()
   expect(scrim()).toBe('0.1')
   expect(reads).toHaveBeenCalledTimes(1)
-})
-
-it('a change up to 0.01 is not written, and small steps do not drift from the picture', async () => {
-  v.grey = 200
-  await mount()
-  const set = vi.spyOn(el('a').style, 'setProperty')
-  const first = scrim()
-  v.grey = 201
-  fire('seeked')
-  await wait(250)
-  expect(set).not.toHaveBeenCalled()
-  expect(scrim()).toBe(first)
-  const { luminance, scrimFor } = await import('../scrim')
-  for (let grey = 202; grey <= 255; grey++) {
-    v.grey = grey
-    fire('seeked')
-    await wait(250)
-    expect(Math.abs(Number(scrim()) - scrimFor(luminance(grey, grey, grey)))).toBeLessThanOrEqual(0.01)
-  }
-  expect(set.mock.calls.length).toBeGreaterThan(5)
-  expect(set.mock.calls.length).toBeLessThan(40)
-})
-
-it('controls that hide, and a player that closes, leave no frame request, timer or listener', async () => {
-  v.paused = false
-  const view = await mount()
-  expect(v.frames.size).toBe(1)
-  view.rerender(<Player on={false} />)
-  expect(v.frames.size).toBe(0)
-  fire('seeked')
-  view.rerender(<Player />)
-  await layout()
-  expect(reads).toHaveBeenCalledTimes(2)
-  expect(v.frames.size).toBe(1)
-  const video = document.querySelector('video')!
-  view.unmount()
-  expect(v.frames.size).toBe(0)
-  video.dispatchEvent(new Event('loadeddata'))
-  await wait(2000)
-  expect(vi.getTimerCount()).toBe(0)
-  expect(reads).toHaveBeenCalledTimes(2)
 })

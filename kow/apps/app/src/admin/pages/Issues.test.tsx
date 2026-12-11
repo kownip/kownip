@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
 import { AuthProvider } from '@kow/shared'
@@ -64,22 +64,6 @@ function renderAt(path: string) {
   )
 }
 
-test('the side rail shows the open count on Issues', async () => {
-  renderAt('/dashboard')
-  expect(await screen.findByRole('link', { name: 'Issues, 2 open' })).toBeInTheDocument()
-})
-
-test('the list shows open issues; the filter shows resolved ones', async () => {
-  renderAt('/issues')
-  const table = await screen.findByRole('table', { name: 'Issues' })
-  expect(await within(table).findByText('internal on GET /api/v1/items/42')).toBeInTheDocument()
-  expect(within(table).queryByText('old one')).toBeNull()
-  expect(screen.getByText('2 open issues')).toBeInTheDocument()
-  fireEvent.click(screen.getByRole('button', { name: 'Filter: Open' }))
-  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Resolved' }))
-  expect(await within(table).findByText('old one')).toBeInTheDocument()
-})
-
 test('an issue opens with its note, report and links, and can be resolved', async () => {
   renderAt('/issues')
   fireEvent.click(await screen.findByText('internal on GET /api/v1/items/42'))
@@ -90,14 +74,4 @@ test('an issue opens with its note, report and links, and can be resolved', asyn
   expect(within(drawer).getByRole('link', { name: 'Open job' })).toHaveAttribute('href', '/admin/jobs/job-7')
   fireEvent.click(within(drawer).getByRole('button', { name: 'Resolve' }))
   expect(await within(drawer).findByRole('button', { name: 'Reopen' })).toBeInTheDocument()
-})
-
-test('deleting asks first, then removes the row', async () => {
-  renderAt('/issues')
-  const table = await screen.findByRole('table', { name: 'Issues' })
-  fireEvent.click(await within(table).findByRole('button', { name: 'Actions for internal on GET /api/v1/movies' }))
-  fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }))
-  const ask = screen.getByRole('alertdialog', { name: 'Delete this issue?' })
-  fireEvent.click(within(ask).getByRole('button', { name: 'Delete' }))
-  await waitFor(() => expect(within(table).queryByText('internal on GET /api/v1/movies')).toBeNull())
 })

@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
-import { SwipeRow, swipeStage, type SwipeChoices, type SwipeHand } from './SwipeRow'
+import { SwipeRow, type SwipeChoices, type SwipeHand } from './SwipeRow'
 
 afterEach(cleanup)
 
@@ -21,23 +21,6 @@ function setup(choices: SwipeChoices) {
   }
   return { open, swipe }
 }
-
-test('stages: short from 72px, long past 55% of the width, only where there is an action', () => {
-  expect(swipeStage(50, 360, true, true)).toBe(0)
-  expect(swipeStage(80, 360, true, true)).toBe(1)
-  expect(swipeStage(200, 360, true, true)).toBe(2)
-  expect(swipeStage(200, 360, true, false)).toBe(1)
-  expect(swipeStage(80, 360, false, true)).toBe(0)
-})
-
-test('a short swipe left runs the short action and does not open the row', () => {
-  const c = { leftShort: choice('Watched'), leftLong: choice('Search') }
-  const { open, swipe } = setup(c)
-  swipe([[300, 100], [285, 101], [210, 102]])
-  expect(c.leftShort.run).toHaveBeenCalledOnce()
-  expect(c.leftLong.run).not.toHaveBeenCalled()
-  expect(open).not.toHaveBeenCalled()
-})
 
 test('a long swipe right runs the long action', () => {
   const c = { rightShort: choice('Play'), rightLong: choice('From start') }

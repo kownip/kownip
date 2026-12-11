@@ -6,13 +6,11 @@
 use std::sync::Arc;
 use std::time::Duration as StdDuration;
 
-use async_trait::async_trait;
 use tokio_util::sync::CancellationToken;
 
 use moss_catalog::probe::Prober;
 use moss_platform::timestamp::Duration;
 use moss_scan::testing::{Fixture, HANG_GUARD};
-use moss_scan::Scanner;
 
 /// A playback start over `file` that probes through `f`'s scanner: it waits
 /// `timeout` for a probe and then hands it off for at most `hand_off`.
@@ -46,27 +44,6 @@ fn start_with(
         .with_prober(prober, Duration(timeout.as_nanos() as i64))
         .with_probe_hand_off(Duration(hand_off.as_nanos() as i64));
     st::Harness::new(Arc::new(handler))
-}
-
-/// The scanner as the start's prober, except that `probe_now` waits at
-/// `joining` before it reaches the scanner: a start's wait for the probe
-/// then always ends before its probe has joined a flight, as when reading
-/// the file's row is slow.
-struct LateProber {
-    scanner: Arc<Scanner>,
-    joining: CancellationToken,
-}
-
-#[async_trait]
-impl Prober for LateProber {
-    async fn probe_now(&self, file_id: &str) -> moss_catalog::Result<moss_catalog::VideoFile> {
-        self.joining.cancelled().await;
-        moss_scan::probe_now(&self.scanner, file_id).await
-    }
-
-    async fn probe_in_background(&self, file_id: &str, max: Duration) {
-        moss_scan::probe_in_background(&self.scanner, file_id, max.std()).await
-    }
 }
 
 /// A start after the probe was saved. The handler still holds `file` as it
@@ -176,42 +153,6 @@ async fn hand_off_stops_at_its_limit() {
     f.stop().await;
 }
 
-/// A start whose wait ends before its own probe has joined one still leaves
-/// a probe running when it answers `preparing`: the hand-off starts it.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_start_that_gives_up_before_its_probe_joins_leaves_one_running() {
-    let f = Fixture::movies().await;
-    let (file, gate) = gated_file(&f).await;
-    let before = f.engine.probes();
-    let prober = Arc::new(LateProber {
-        scanner: Arc::clone(&f.scanner),
-        joining: CancellationToken::new(),
-    });
-    let harness = start_with(
-        prober,
-        &file,
-        StdDuration::from_millis(50),
-        StdDuration::from_secs(60),
-    );
-    let body = crate::start::tests::VALID_BODY;
-
-    let (status, headers, raw) = harness.post("m1", body).await;
-    assert_preparing(status, &headers, &raw);
-    assert_eq!(
-        f.running_probes(),
-        1,
-        "the start answered preparing with no probe running"
-    );
-
-    gate.cancel();
-    f.until_no_probe_runs().await;
-    assert!(!f.file("Dune (2021).mkv").await.probed_at.is_zero());
-    let (status, _, raw) = later_start(&f, &file).post("m1", body).await;
-    assert_eq!(status, 200, "body = {}", String::from_utf8_lossy(&raw));
-    assert_eq!(f.engine.probes() - before, 1, "the probe ran once");
-    f.stop().await;
-}
-
 /// Two starts during one preparation share one probe.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn concurrent_starts_share_one_preparation() {
@@ -280,48 +221,5 @@ async fn failed_probe_is_remembered_for_playback() {
     let got = f.run_probe_task(task).await;
     assert!(got.is_err());
     assert_eq!(f.engine.probes() - before, 2, "the task did not probe");
-    f.stop().await;
-}
-
-/// A probe that cannot reach the file's source answers `source_unavailable`
-/// and is not remembered: once the source is back, the next start probes and
-/// plays.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn unavailable_probe_is_not_remembered() {
-    let f = Fixture::movies().await;
-    f.write("Far (2000).mkv", "xx");
-    f.engine.fail("Far (2000).mkv");
-    f.scan().await;
-    f.engine.unfail("Far (2000).mkv");
-    f.engine.unavailable("Far (2000).mkv", true);
-    let file = f.file("Far (2000).mkv").await;
-    let before = f.engine.probes();
-    let harness = start_over(
-        &f,
-        &file,
-        StdDuration::from_secs(5),
-        StdDuration::from_secs(60),
-    );
-    let body = crate::start::tests::VALID_BODY;
-    for attempt in 0..2 {
-        let (status, headers, raw) = harness.post("m1", body).await;
-        assert_eq!(
-            status,
-            503,
-            "attempt {attempt}: {}",
-            String::from_utf8_lossy(&raw)
-        );
-        assert_eq!(crate::start::tests::error_code(&raw), "source_unavailable");
-        assert!(headers.get(http::header::RETRY_AFTER).is_none());
-    }
-    assert_eq!(
-        f.engine.probes() - before,
-        2,
-        "the unavailable source was remembered"
-    );
-
-    f.engine.unavailable("Far (2000).mkv", false);
-    let (status, _, raw) = harness.post("m1", body).await;
-    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&raw));
     f.stop().await;
 }

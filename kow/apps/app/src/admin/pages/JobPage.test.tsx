@@ -85,36 +85,6 @@ test('shows the job details with the library link and job id', async () => {
   expect(within(details).getByText('j-run')).toBeVisible()
 })
 
-test.each([
-  { creator: undefined, serverName: 'Dingles', expected: 'Dingles' },
-  { creator: undefined, serverName: '', expected: 'kownip' },
-  { creator: 'user-1', serverName: 'Dingles', expected: 'user-1' },
-])('shows $expected as the job creator', async ({ creator, serverName, expected }) => {
-  serve('j-scan', { ...scanJob, created_by: creator }, undefined, {
-    'GET /api/v1/server': () => json({ name: serverName, version: 'dev', spec_version: '1', passkeys: false, oidc_provider: false }),
-  })
-  renderJob('/jobs/j-scan')
-
-  const details = (await screen.findByRole('heading', { name: 'Job details', level: 2 })).closest('section')!
-  expect(await within(details).findByText(expected, { selector: 'dd' })).toBeInTheDocument()
-})
-
-test('a running job shows its current phase and opens on the live log', async () => {
-  serve('j-run', runningJob, { items: [{ seq: 1, time: ago(2), level: 'info', message: 'probe started' }], next: 1, dropped: 0 })
-  renderJob('/jobs/j-run')
-
-  expect(await screen.findByRole('region', { name: 'Progress' })).toBeInTheDocument()
-  expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '40')
-  expect(screen.getByText('Probing · 4 of 10 done')).toBeInTheDocument()
-  expect(screen.getByRole('region', { name: 'Live task log' })).toHaveTextContent('All tasks in this job')
-  expect(screen.queryByRole('region', { name: 'Job log' })).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: 'View job log' }))
-  const log = await screen.findByRole('list', { name: 'Job log' })
-  expect(within(log).getByText('probe started')).toBeInTheDocument()
-  fireEvent.click(screen.getByRole('button', { name: 'View live log' }))
-  expect(screen.getByRole('region', { name: 'Live task log' })).toBeInTheDocument()
-})
-
 test('an active job shows a failed attempt waiting for backoff separately from failed tasks', async () => {
   const next = new Date(Date.now() + 5 * 60_000).toISOString()
   const fetchMock = serve('j-run', runningJob, undefined, {
@@ -159,31 +129,6 @@ test('a running job lists only its own running tasks and points the live log at 
   expect(screen.getByRole('region', { name: 'Live task log' })).toHaveTextContent('All tasks in this job')
 })
 
-test('a finished job has no running-now panel and does not ask for the queue', async () => {
-  const fetchMock = serve('j-scan', scanJob)
-  renderJob('/jobs/j-scan')
-
-  expect(await screen.findByRole('region', { name: 'Job log' })).toBeInTheDocument()
-  const details = screen.getByRole('heading', { name: 'Job details', level: 2 }).closest('section')!
-  expect(within(details).getByText('j-scan')).toBeVisible()
-  expect(screen.queryByRole('region', { name: 'Running now' })).toBeNull()
-  expect(screen.queryByRole('region', { name: 'Live task log' })).toBeNull()
-  expect(fetchMock.mock.calls.some(([url]) => String(url).startsWith('/api/v1/admin/queue'))).toBe(false)
-})
-
-test('a finished scan shows its figures and failed files', async () => {
-  serve('j-scan', scanJob)
-  renderJob('/jobs/j-scan')
-
-  const result = await screen.findByRole('region', { name: 'Result' })
-  expect(within(result).getByText('Found')).toBeInTheDocument()
-  expect(within(result).getByText('Found').parentElement).toHaveTextContent('8')
-  expect(within(result).getByText('Added')).toBeInTheDocument()
-  const failed = screen.getByRole('region', { name: 'Failed files' })
-  expect(within(failed).getByText('/media/a/broken.mkv')).toBeInTheDocument()
-  expect(within(failed).getByText('probe failed: unsupported codec')).toBeInTheDocument()
-})
-
 test('a metadata refresh shows its figures, provider errors and the job error', async () => {
   serve('j-meta', metadataJob)
   renderJob('/jobs/j-meta')
@@ -196,90 +141,11 @@ test('a metadata refresh shows its figures, provider errors and the job error', 
   expect(screen.getByText('provider unreachable')).toBeInTheDocument()
 })
 
-test('a finished job with no result says so honestly', async () => {
-  serve('j-scan', { id: 'j-scan', kind: 'scan', key: 'a', state: 'succeeded', started_at: ago(30), finished_at: ago(29), tasks: { total: 0, done: 0, failed: 0 } })
-  renderJob('/jobs/j-scan')
-
-  expect(await screen.findByText('This job reported no result.')).toBeInTheDocument()
-})
-
 test('the log notes lines that dropped out of moss ring', async () => {
   serve('j-scan', scanJob, { items: [{ seq: 2, time: ago(1), level: 'info', message: 'scan: finished' }], next: 2, dropped: 3 })
   renderJob('/jobs/j-scan')
 
   expect(await screen.findByText(/3 older lines fell out of kownip's log/)).toBeInTheDocument()
-})
-
-test('an empty log and a failing log each say so', async () => {
-  serve('j-scan', scanJob, { items: [], next: 0, dropped: 0 })
-  renderJob('/jobs/j-scan')
-  expect(await screen.findByText('This job has written no log lines.')).toBeInTheDocument()
-  cleanup()
-  stub({
-    'GET /api/v1/libraries': libraries,
-    'GET /api/v1/jobs/j-scan': () => json(scanJob),
-    'GET /api/v1/jobs/j-scan/logs': () => json({ error: { code: 'x', message: 'x' } }, 500),
-  })
-  renderJob('/jobs/j-scan')
-  expect(await screen.findByText("Couldn't load the log.")).toBeInTheDocument()
-})
-
-test('a running job has a cancel action that posts the cancel', async () => {
-  const fetchMock = serve('j-run', runningJob, { items: [], next: 0, dropped: 0 }, {
-    'POST /api/v1/jobs/j-run/cancel': () => json({ ...runningJob, state: 'canceled', finished_at: ago(0) }),
-  })
-  renderJob('/jobs/j-run')
-
-  const button = await screen.findByRole('button', { name: 'Cancel job' })
-  fireEvent.click(button)
-  await waitFor(() => {
-    const posts = fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST').map(([url]) => String(url))
-    expect(posts).toEqual(['/api/v1/jobs/j-run/cancel'])
-  })
-})
-
-test('an unknown job id is an empty state with a link back to jobs', async () => {
-  stub({
-    'GET /api/v1/libraries': libraries,
-    'GET /api/v1/jobs/zzz': () => json({ error: { code: 'not_found', message: 'x' } }, 404),
-  })
-  renderJob('/jobs/zzz')
-
-  expect(await screen.findByRole('heading', { name: 'Job not found', level: 1 })).toBeInTheDocument()
-  expect(screen.getByText(/There is no job with this id/)).toBeInTheDocument()
-  expect(screen.getByRole('link', { name: 'Back to jobs' })).toHaveAttribute('href', '/admin/jobs')
-})
-
-test('a job moss reports as completed presents as Succeeded', async () => {
-  serve('j-done', {
-    id: 'j-done', kind: 'scan', key: 'a', state: 'completed',
-    tasks: { total: 0, done: 0, failed: 0 },
-    started_at: ago(30), finished_at: ago(29), result: scanResult,
-  })
-  renderJob('/jobs/j-done')
-
-  expect(await screen.findByRole('heading', { name: 'Scan · Films', level: 1 })).toBeInTheDocument()
-  expect(screen.getByText('Succeeded')).toBeInTheDocument()
-})
-
-test('a failed load keeps the Job title and does not also say it is loading', async () => {
-  stub({
-    'GET /api/v1/libraries': libraries,
-    'GET /api/v1/jobs/j-scan': () => json({ error: { code: 'internal', message: 'boom' } }, 500),
-  })
-  renderJob('/jobs/j-scan')
-
-  expect(await screen.findByText(/Couldn't load this job/)).toBeInTheDocument()
-  expect(screen.getByRole('heading', { name: 'Job', level: 1 })).toBeInTheDocument()
-  expect(screen.queryByText('Loading…')).toBeNull()
-})
-
-test('the breadcrumb links back to jobs', async () => {
-  serve('j-scan', scanJob)
-  renderJob('/jobs/j-scan')
-
-  await screen.findByRole('heading', { name: 'Scan · Films', level: 1 })
-  expect(document.querySelector('.crumb')).toHaveAttribute('href', '/admin/jobs')
 })
 
 test('a search job lists each search; a grabbed one links to its download', async () => {

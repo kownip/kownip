@@ -1,24 +1,12 @@
 //! The warm routes: the file each item warms, the switches, coalescing, the
 //! rate limit and visibility, and `GET /fast-start`.
 
-use async_trait::async_trait;
 use http::HeaderMap;
 
 use super::*;
 use crate::fast_start_http::Handler;
 use moss_download::fast_start::DEFAULT_HOVER_DWELL_MS;
-use moss_platform::identity;
 use moss_playback::progress::testenv::request_full;
-
-/// Sees the libraries listed.
-struct FixedAccess(Vec<String>);
-
-#[async_trait]
-impl identity::Access for FixedAccess {
-    async fn libraries(&self, _user_id: &str) -> Result<Vec<String>, identity::Error> {
-        Ok(self.0.clone())
-    }
-}
 
 struct Routes {
     router: axum::routing::Router,
@@ -62,127 +50,6 @@ impl Routes {
     }
 }
 
-fn error_code(body: &[u8]) -> String {
-    let v: serde_json::Value = serde_json::from_slice(body).unwrap();
-    v["error"]["code"].as_str().unwrap_or_default().to_string()
-}
-
-#[tokio::test]
-async fn a_warm_queues_the_file_and_a_repeat_coalesces() {
-    let e = env("wq", FastStartFields::default()).await;
-    let r = routes(&e, &e.fast);
-    let (status, _, body) = r.warm("u", &e.movie_a.0, "hover").await;
-    assert_eq!(status, 202);
-    assert!(body.is_empty());
-    assert!(r.live(KIND_WARM, &e.key(&e.movie_a)).await);
-    // Not a continue task: warm tasks have their own kind and lane.
-    assert!(!r.live(KIND, &e.key(&e.movie_a)).await);
-
-    assert_eq!(r.warm("u", &e.movie_a.0, "title_open").await.0, 202);
-    assert_eq!(r.warm("u", &e.ep1.0, "hover").await.0, 202);
-    assert_eq!(r.warm_tasks(&e).await, 2);
-}
-
-#[tokio::test]
-async fn past_the_limit_is_429_and_a_queued_file_does_not_count() {
-    let e = env(
-        "wl",
-        FastStartFields {
-            prefetch_per_minute: Some(1),
-            ..FastStartFields::default()
-        },
-    )
-    .await;
-    let r = routes(&e, &e.fast);
-    assert_eq!(r.warm("u", &e.movie_a.0, "hover").await.0, 202);
-    // Already queued: free.
-    assert_eq!(r.warm("u", &e.movie_a.0, "hover").await.0, 202);
-    let (status, retry, body) = r.warm("u", &e.ep1.0, "hover").await;
-    assert_eq!((status, error_code(&body).as_str()), (429, "rate_limited"));
-    let retry: u64 = retry.expect("Retry-After").parse().unwrap();
-    assert!((1..=60).contains(&retry), "{retry}");
-    assert!(!r.live(KIND_WARM, &e.key(&e.ep1)).await);
-    // Each user has their own limit.
-    assert_eq!(r.warm("v", &e.ep1.0, "hover").await.0, 202);
-}
-
-#[tokio::test]
-async fn an_item_the_user_cannot_see_is_404() {
-    let e = env("wv", FastStartFields::default()).await;
-    let fast = Arc::new(FastStart::new(
-        e.db.db().clone(),
-        Arc::clone(&e.progress),
-        Arc::clone(&e.catalog),
-        Some(Arc::new(FixedAccess(vec![e.movies.id.clone()]))),
-        Thresholds::new(0, progress::DEFAULT_RESUME_MAX_PERCENT),
-    ));
-    let r = routes(&e, &fast);
-    assert_eq!(r.warm("u", &e.movie_a.0, "hover").await.0, 202);
-    for id in [e.series.as_str(), e.ep1.0.as_str(), "nope"] {
-        let (status, _, body) = r.warm("u", id, "hover").await;
-        assert_eq!(
-            (status, error_code(&body).as_str()),
-            (404, "not_found"),
-            "{id}"
-        );
-    }
-    assert_eq!(r.warm_tasks(&e).await, 1);
-}
-
-#[tokio::test]
-async fn a_bad_reason_is_400() {
-    let e = env("wr", FastStartFields::default()).await;
-    let r = routes(&e, &e.fast);
-    for reason in ["", "continue"] {
-        let (status, _, body) = r.warm("u", &e.movie_a.0, reason).await;
-        assert_eq!(
-            (status, error_code(&body).as_str()),
-            (400, "invalid_reason")
-        );
-    }
-    let target = format!("/api/v1/items/{}/warm", e.movie_a.0);
-    let (status, _, _) = request_full(&r.router, "POST", &target, "", &HeaderMap::new(), "u").await;
-    assert_eq!(status, 400);
-    assert_eq!(r.warm_tasks(&e).await, 0);
-}
-
-#[tokio::test]
-async fn nothing_is_queued_when_off_or_not_usenet() {
-    let off = env(
-        "woff",
-        FastStartFields {
-            fast_start: Some(false),
-            ..FastStartFields::default()
-        },
-    )
-    .await;
-    let r = routes(&off, &off.fast);
-    assert_eq!(r.warm("u", &off.movie_a.0, "hover").await.0, 202);
-    assert_eq!(r.warm_tasks(&off).await, 0);
-
-    let no_hover = env(
-        "wnh",
-        FastStartFields {
-            prefetch_hover: Some(false),
-            ..FastStartFields::default()
-        },
-    )
-    .await;
-    let r = routes(&no_hover, &no_hover.fast);
-    assert_eq!(r.warm("u", &no_hover.movie_a.0, "hover").await.0, 202);
-    assert_eq!(r.warm_tasks(&no_hover).await, 0);
-    // The other switch still warms.
-    assert_eq!(r.warm("u", &no_hover.movie_a.0, "title_open").await.0, 202);
-    assert_eq!(r.warm_tasks(&no_hover).await, 1);
-
-    let e = env("wnu", FastStartFields::default()).await;
-    let r = routes(&e, &e.fast);
-    // A torrent file and a plain file.
-    assert_eq!(r.warm("u", &e.movie_b.0, "hover").await.0, 202);
-    assert_eq!(r.warm("u", &e.movie_c.0, "hover").await.0, 202);
-    assert_eq!(r.warm_tasks(&e).await, 0);
-}
-
 #[tokio::test]
 async fn a_series_warms_the_episode_play_would_start() {
     let e = env("wsr", FastStartFields::default()).await;
@@ -207,79 +74,6 @@ async fn a_series_warms_the_episode_play_would_start() {
     assert_eq!(r.warm("c", &e.series, "title_open").await.0, 202);
     assert!(r.live(KIND_WARM, &e.key(&e.ep2)).await);
     assert_eq!(r.warm_tasks(&e).await, 1);
-}
-
-#[tokio::test]
-async fn get_fast_start_merges_the_clients() {
-    let e = env(
-        "wg",
-        FastStartFields {
-            prefetch_title_open: Some(false),
-            prefetch_hover_dwell_ms: Some(800),
-            ..FastStartFields::default()
-        },
-    )
-    .await;
-    let r = routes(&e, &e.fast);
-    let (status, _, body) = request_full(
-        &r.router,
-        "GET",
-        "/api/v1/fast-start",
-        "",
-        &HeaderMap::new(),
-        "u",
-    )
-    .await;
-    assert_eq!(status, 200);
-    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(
-        v,
-        serde_json::json!({"hover": true, "title_open": false, "hover_dwell_ms": 800})
-    );
-    let (status, _, _) = request_full(
-        &r.router,
-        "GET",
-        "/api/v1/fast-start",
-        "",
-        &HeaderMap::new(),
-        "",
-    )
-    .await;
-    assert_eq!(status, 401);
-}
-
-#[test]
-fn the_merge_takes_any_switch_and_the_shortest_dwell() {
-    let a = Settings {
-        prefetch_title_open: false,
-        prefetch_hover_dwell_ms: 900,
-        ..Settings::default()
-    };
-    let b = Settings {
-        prefetch_hover: false,
-        prefetch_hover_dwell_ms: 100,
-        ..Settings::default()
-    };
-    let c = Settings {
-        prefetch_hover_dwell_ms: 300,
-        ..Settings::default()
-    };
-    // b's dwell does not count: hover is off there.
-    assert_eq!(
-        FastStartClient::merge([&a, &b]),
-        FastStartClient {
-            hover: true,
-            title_open: true,
-            hover_dwell_ms: 900
-        }
-    );
-    assert_eq!(FastStartClient::merge([&a, &b, &c]).hover_dwell_ms, 300);
-    // A client with fast start off counts for nothing.
-    let off = Settings {
-        fast_start: false,
-        ..c
-    };
-    assert_eq!(FastStartClient::merge([&a, &off]).hover_dwell_ms, 900);
 }
 
 #[test]

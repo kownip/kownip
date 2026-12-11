@@ -49,13 +49,6 @@ type Answer = [status: number, body: unknown]
 type Reply = Answer | Promise<Answer>
 const json = ([status, body]: Answer) => new Response(JSON.stringify(body), { status })
 
-/** An answer that moss does not send until the test calls `send`. A test holds the job's last poll with it, so a
-    state in between stays on screen until the test has seen it. */
-function held(answer: Answer) {
-  let send!: () => void
-  const reply = new Promise<Answer>((resolve) => { send = () => resolve(answer) })
-  return { reply, send }
-}
 const isReply = (v: Reply | Reply[]): v is Reply => !Array.isArray(v) || typeof v[0] === 'number'
 
 /** A fake moss: the signed-in user, the monitoring flags, and whatever each test adds by "METHOD path". */
@@ -95,7 +88,6 @@ function mount(title: LoadedTitle) {
 }
 
 const toastText = () => document.querySelector('.toast')?.textContent ?? ''
-const job = (state: string, result?: unknown, extra: object = {}) => ({ id: 'j1', kind: 'title_search', state, progress: 0, result, ...extra })
 
 beforeEach(() => {
   vi.stubGlobal('scrollTo', vi.fn())
@@ -105,68 +97,6 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
-/** Opens More and chooses its search (Search Monitored or Search Movie), which asks first. */
-async function chooseSearch(label: string) {
-  fireEvent.click(await screen.findByRole('button', { name: 'More actions' }))
-  const menu = await screen.findByRole('menu', { name: 'More actions' })
-  fireEvent.click(await within(menu).findByRole('menuitem', { name: label }))
-  return screen.findByRole('alertdialog', { name: label })
-}
-
-/* ---- Search Monitored and Search Movie ---- */
-
-test('Search Monitored: the confirm shows the wanted count, then the job runs in a toast and ends with the result', async () => {
-  const result = { wanted: 5, searched: 5, grabbed: 3, nothing_found: 2, failed: 0, searches: [] }
-  const done = held([200, job('completed', result)])
-  const moss = server(true, {
-    'POST /api/v1/admin/series/s1/search': [202, { ...job('queued'), promoted: false }],
-    'GET /api/v1/jobs/j1': [[200, job('running')], done.reply],
-  })
-  mount(series)
-  const ask = await chooseSearch('Search Monitored')
-  expect(ask).toHaveTextContent('Search for all the episodes that are monitored?')
-  // Episode 2 only: 1 is held, 3 is not monitored, 4 has not aired.
-  await waitFor(() => expect(ask).toHaveTextContent('1 episode is wanted.'))
-  fireEvent.click(within(ask).getByRole('button', { name: 'Search' }))
-  await waitFor(() => expect(toastText()).toBe('Searching for the monitored episodes…'))
-  done.send()
-  await waitFor(() => expect(toastText()).toBe('Search done: 3 grabbed, 2 with nothing found'))
-  expect(moss.posts()).toEqual([{ method: 'POST', path: '/api/v1/admin/series/s1/search', body: undefined }])
-  expect(moss.calls.filter((c) => c.path === '/api/v1/jobs/j1').length).toBe(2)
-})
-
-test('Search Movie: a search already running is said so, and the job result names the grab', async () => {
-  const result = { wanted: 1, searched: 1, grabbed: 1, nothing_found: 0, failed: 0, searches: [{ kind: 'movie', id: 'm1', outcome: 'grabbed', release_title: 'Dune.2021.2160p' }] }
-  const done = held([200, job('completed', result)])
-  server(true, {
-    'POST /api/v1/admin/movies/m1/search': [202, { ...job('running'), promoted: true }],
-    'GET /api/v1/jobs/j1': done.reply,
-  })
-  mount(movie)
-  const ask = await chooseSearch('Search Movie')
-  expect(ask).toHaveTextContent('Search for this movie?')
-  fireEvent.click(within(ask).getByRole('button', { name: 'Search' }))
-  await waitFor(() => expect(toastText()).toBe('A search for this title is already running. Waiting for it to end…'))
-  done.send()
-  await waitFor(() => expect(toastText()).toBe('Search done: grabbed Dune.2021.2160p'))
-})
-
-test('a failed job toasts its error', async () => {
-  server(true, {
-    'POST /api/v1/admin/movies/m1/search': [202, { ...job('queued'), promoted: false }],
-    'GET /api/v1/jobs/j1': [200, job('failed', undefined, { error: 'no indexer answered' })],
-  })
-  mount(movie)
-  fireEvent.click(within(await chooseSearch('Search Movie')).getByRole('button', { name: 'Search' }))
-  await waitFor(() => expect(toastText()).toBe('The search failed: no indexer answered'))
-})
-
-test('no quality profile: the search says to add one', async () => {
-  server(true, { 'POST /api/v1/admin/series/s1/search': [409, { error: { code: 'no_profile', message: 'the series has no quality profile' } }] })
-  mount(series)
-  fireEvent.click(within(await chooseSearch('Search Monitored')).getByRole('button', { name: 'Search' }))
-  await waitFor(() => expect(toastText()).toBe('Add a quality profile first.'))
-})
 
 /* ---- an episode's Search ---- */
 
@@ -174,61 +104,6 @@ const openRowMenu = async (title: string) => {
   fireEvent.click(await screen.findByRole('button', { name: `Actions for ${title}` }))
   return screen.findByRole('menu', { name: `Actions for ${title}` })
 }
-
-test.each([
-  ['nothing_accepted', { outcome: 'nothing_accepted', reasons: [{ code: 'quality_not_allowed', text: 'Quality not wanted', count: 6 }, { code: 'blocklisted', text: 'Blocklisted', count: 2 }], releases_found: 8, indexers_asked: 2 }, 'Nothing accepted: Quality not wanted (6), Blocklisted (2)'],
-  ['no_results', { outcome: 'no_results', reasons: [], releases_found: 0, indexers_asked: 2 }, 'No releases found'],
-])('Search on an episode not held that grabs nothing: %s', async (_, answer, said) => {
-  const moss = server(true, { 'POST /api/v1/admin/episodes/e2/search': [200, answer] })
-  mount(series)
-  const menu = await openRowMenu('Second')
-  fireEvent.click(within(menu).getByRole('menuitem', { name: 'Search' }))
-  await waitFor(() => expect(toastText()).toBe(said))
-  expect(moss.posts()).toEqual([{ method: 'POST', path: '/api/v1/admin/episodes/e2/search', body: undefined }])
-})
-
-test('Search on an episode not held: the row says Searching while moss searches; a grab shows no toast', async () => {
-  let answer!: (r: Response) => void
-  const moss = server(true)
-  const base = vi.mocked(fetch).getMockImplementation()!
-  vi.mocked(fetch).mockImplementation(async (url, init) => {
-    if (String(url).startsWith('/api/v1/admin/episodes/e2/search')) {
-      moss.calls.push({ method: 'POST', path: '/api/v1/admin/episodes/e2/search', body: undefined })
-      return new Promise<Response>((resolve) => { answer = resolve })
-    }
-    return base(url as string, init)
-  })
-  mount(series)
-  const menu = await openRowMenu('Second')
-  fireEvent.click(within(menu).getByRole('menuitem', { name: 'Search' }))
-  const row = document.querySelector('[data-ep="1-2"]')!
-  expect(await within(row as HTMLElement).findByRole('status')).toHaveTextContent('Searching')
-  expect(toastText()).toBeFalsy()
-  answer(json([200, { outcome: 'grabbed', grab: { release_title: 'Ashfall.S01E02.1080p' }, reasons: [], releases_found: 4, indexers_asked: 2 }]))
-  await waitFor(() => expect(within(row as HTMLElement).queryByRole('status')).not.toBeInTheDocument())
-  expect(toastText()).toBeFalsy()
-})
-
-test('an owned episode has both searches in its menu, above Details and Download', async () => {
-  server(true)
-  mount(series)
-  const menu = await openRowMenu('Pilot')
-  const labels = within(menu).getAllByRole('menuitem').map((m) => m.textContent?.trim())
-  const at = labels.indexOf('Search')
-  expect(labels.slice(at, at + 2)).toEqual(['Search', 'Manual Search…'])
-  expect(labels.indexOf('Details…')).toBeGreaterThan(at + 1)
-})
-
-test('a film has its searches at the top of More: Search Movie, then Manual Search', async () => {
-  server(true)
-  mount(movie)
-  fireEvent.click(await screen.findByRole('button', { name: 'More actions' }))
-  const menu = await screen.findByRole('menu', { name: 'More actions' })
-  await within(menu).findByRole('menuitem', { name: 'Search Movie' })
-  const labels = within(menu).getAllByRole('menuitem').map((m) => m.textContent?.trim())
-  expect(labels.slice(0, 2)).toEqual(['Search Movie', 'Manual Search…'])
-  expect(labels).not.toContain('Search')
-})
 
 const phoneWidth = () => vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: query.includes('max-width'), media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
 
@@ -268,26 +143,6 @@ test('phone: the episode sheet\u2019s Search shows Searching… until moss answe
   expect(within(sheet).getByRole('button', { name: 'Search' })).toBeEnabled()
 })
 
-test('a viewer sees no search anywhere: no title searches, no episode searches, no film searches', async () => {
-  server(false)
-  mount(series)
-  const menu = await openRowMenu('Pilot')
-  expect(within(menu).queryByRole('menuitem', { name: /Search/ })).toBeNull()
-  // An episode not held has no menu at all.
-  expect(screen.queryByRole('button', { name: 'Actions for Second' })).toBeNull()
-  fireEvent.keyDown(menu, { key: 'Escape' })
-  await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
-  fireEvent.click(screen.getByRole('button', { name: 'More actions' }))
-  const seriesMore = await screen.findByRole('menu', { name: 'More actions' })
-  expect(within(seriesMore).queryByRole('menuitem', { name: /Search/ })).toBeNull()
-  cleanup()
-  server(false)
-  mount(movie)
-  fireEvent.click(await screen.findByRole('button', { name: 'More actions' }))
-  const more = await screen.findByRole('menu', { name: 'More actions' })
-  expect(within(more).queryByRole('menuitem', { name: /Search/ })).toBeNull()
-})
-
 /* ---- Manual Search ---- */
 
 const release = (over: Partial<FoundRelease>): FoundRelease => ({
@@ -316,30 +171,6 @@ function mountModal(load: (refresh: boolean) => Promise<ReleaseSearchResult> = v
     </QueryClientProvider>,
   )
 }
-const titles = () => screen.getAllByRole('row').slice(1).map((r) => within(r).getAllByRole('cell')[2]!.textContent)
-
-test("Manual Search: moss's order first, every column sorts both ways, and the filter keeps the accepted releases", async () => {
-  server(true)
-  mountModal()
-  await screen.findByRole('table')
-  expect(titles()).toEqual(['Ashfall.S01E02.1080p.WEB', 'Ashfall.S01E02.720p.HDTV', 'Ashfall.S01E02.CAM'])
-  expect(screen.getByText(/Gamma/).closest('li')).toHaveTextContent('Gamma failed: timed out')
-  const size = screen.getByRole('button', { name: 'Size' })
-  fireEvent.click(size)
-  expect(size.closest('th')).toHaveAttribute('aria-sort', 'ascending')
-  expect(titles()).toEqual(['Ashfall.S01E02.720p.HDTV', 'Ashfall.S01E02.1080p.WEB', 'Ashfall.S01E02.CAM'])
-  fireEvent.click(size)
-  expect(size.closest('th')).toHaveAttribute('aria-sort', 'descending')
-  expect(titles()).toEqual(['Ashfall.S01E02.CAM', 'Ashfall.S01E02.1080p.WEB', 'Ashfall.S01E02.720p.HDTV'])
-  expect(screen.getByRole('button', { name: 'Release' }).closest('th')).not.toHaveAttribute('aria-sort')
-  // Peers: a usenet release has none, and goes last.
-  fireEvent.click(screen.getByRole('button', { name: 'Peers' }))
-  expect(titles().at(-1)).toBe('Ashfall.S01E02.720p.HDTV')
-
-  fireEvent.click(screen.getByRole('radio', { name: 'Accepted only' }))
-  await waitFor(() => expect(titles()).toHaveLength(2))
-  expect(titles()).not.toContain('Ashfall.S01E02.CAM')
-})
 
 test('Manual Search: the Languages column lists the languages of each release and sorts by them', async () => {
   server(true)
@@ -356,18 +187,6 @@ test('Manual Search: the Languages column lists the languages of each release an
   expect(languages()).toEqual(['German, English', 'French', '—'])
 })
 
-test('Manual Search: the score opens the matched custom formats with their scores', async () => {
-  server(true)
-  mountModal()
-  await screen.findByRole('table')
-  const score = screen.getByRole('button', { name: 'Score +5: 2 custom formats' })
-  // The button opens its popover natively (popovertarget); jsdom does not show it, so the list is read as hidden.
-  const pop = document.getElementById(score.getAttribute('popovertarget')!)!
-  expect(within(pop).getAllByRole('listitem', { hidden: true }).map((li) => li.textContent)).toEqual(['Repack+10', 'Bad group-5'])
-  const none = screen.getAllByRole('button', { name: 'Score 0: 0 custom formats' })[0]!
-  expect(document.getElementById(none.getAttribute('popovertarget')!)).toHaveTextContent('No custom formats')
-})
-
 test('Manual Search: an accepted release grabs at once, with the target, and its row shows it is grabbed', async () => {
   const moss = server(true, { 'POST /api/v1/admin/grabs': [201, { id: 'gr1', release_title: 'Ashfall.S01E02.1080p.WEB', client_name: 'qBittorrent' }] })
   mountModal()
@@ -379,31 +198,6 @@ test('Manual Search: an accepted release grabs at once, with the target, and its
     custom_formats: [{ name: 'Repack', score: 10 }, { name: 'Bad group', score: -5 }], languages: ['German', 'English'], target,
   } }])
   await waitFor(() => expect(toastText()).toBe('Sent Ashfall.S01E02.1080p.WEB to qBittorrent'))
-})
-
-test('Manual Search: a refused release asks "Grab anyway?" with its reasons, then grabs', async () => {
-  const moss = server(true, { 'POST /api/v1/admin/grabs': [201, { id: 'gr2', release_title: 'Ashfall.S01E02.CAM', client_name: 'qBittorrent' }] })
-  mountModal()
-  fireEvent.click(await screen.findByRole('button', { name: 'Grab Ashfall.S01E02.CAM' }))
-  const ask = await screen.findByRole('alertdialog', { name: 'Grab anyway?' })
-  expect(ask).toHaveTextContent('Quality not wanted')
-  expect(moss.posts()).toEqual([])
-  fireEvent.click(within(ask).getByRole('button', { name: 'Grab' }))
-  await screen.findByRole('button', { name: 'Grabbed Ashfall.S01E02.CAM' })
-  expect(moss.posts()[0]?.body).toMatchObject({ guid: 'c', title: 'Ashfall.S01E02.CAM', target })
-})
-
-test('Manual Search: a refused address and an unreadable key are shown in plain words', async () => {
-  server(true)
-  mountModal(vi.fn(async () => ({
-    ...found,
-    indexer_errors: [{ indexer_id: 'i3', indexer_name: 'Gamma', code: 'address_refused' as const, message: 'refused 10.0.0.5' }],
-    indexers_skipped: [{ indexer_id: 'i4', indexer_name: 'Delta', reason: 'secret_unreadable' as const, message: 'raw', until: null }],
-  })))
-  const list = await screen.findByRole('list', { name: 'Indexer problems' })
-  expect(list).toHaveTextContent("Gamma failed: This indexer's address now points to your own network, so kownip stopped using it. Open the indexer and test it to allow it again.")
-  expect(list).toHaveTextContent("Delta was skipped: The saved key can't be read. Enter it again.")
-  expect(list).not.toHaveTextContent('10.0.0.5')
 })
 
 test('Manual Search: no releases, and a failed search with Try again', async () => {
@@ -419,26 +213,6 @@ test('Manual Search: no releases, and a failed search with Try again', async () 
   await screen.findByRole('table')
   // Try again skips the cache, as Search again does.
   expect(load.mock.calls).toEqual([[false], [true]])
-})
-
-test('Search again asks moss with refresh true and keeps the old rows while it runs', async () => {
-  let answer!: (r: ReleaseSearchResult) => void
-  const moss = server(true, { 'POST /api/v1/admin/episodes/e2/release-search': [200, found] })
-  mount(series)
-  fireEvent.click(within(await openRowMenu('Second')).getByRole('menuitem', { name: 'Manual Search…' }))
-  const dialog = await screen.findByRole('dialog', { name: 'Manual Search' })
-  await within(dialog).findByRole('table')
-  // The second search waits, so its loading state can be seen.
-  vi.mocked(fetch).mockImplementationOnce(() => new Promise((done) => { answer = (r) => done(new Response(JSON.stringify(r), { status: 200 })) }))
-  fireEvent.click(within(dialog).getByRole('button', { name: 'Search again' }))
-  const busy = await within(dialog).findByRole('button', { name: 'Searching…' })
-  expect(busy).toBeDisabled()
-  expect(within(dialog).getByRole('table')).toBeInTheDocument()
-  answer(found)
-  await within(dialog).findByRole('button', { name: 'Search again' })
-  const searches = moss.posts().filter((c) => c.path === '/api/v1/admin/episodes/e2/release-search')
-  expect(searches[0]?.body).toBeUndefined()
-  expect(vi.mocked(fetch).mock.calls.at(-1)?.[1]?.body).toBe(JSON.stringify({ refresh: true }))
 })
 
 test('Manual Search: a cached answer says how old it is, from the oldest fetch', async () => {

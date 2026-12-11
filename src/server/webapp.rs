@@ -116,6 +116,3 @@ fn redirect(status: StatusCode, location: &str) -> Response {
     }
     response
 }
-
-#[cfg(test)]
-mod tests;

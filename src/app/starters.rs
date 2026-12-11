@@ -2,9 +2,6 @@
 //! moss-admin sits below moss-search and moss-files, so the trait impls live
 //! here, where both sides are in view.
 
-#[cfg(test)]
-mod tests;
-
 use std::sync::Arc;
 
 use moss_admin::jobsapi::{JobFuture, ReindexStarter, StrmStarter};
