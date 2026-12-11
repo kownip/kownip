@@ -184,6 +184,20 @@ export function requestBody(o: RequestOptions, draft: RequestDraft): RequestBody
   return body
 }
 
+/** The fields of the dialog's More options view, by the name the view shows. */
+const MORE_FIELDS: Array<[keyof RequestBody, string]> = [
+  ['client_id', 'Download client'], ['monitor', 'Monitor'], ['monitor_new_seasons', 'Monitor new seasons'], ['series_type', 'Series type'],
+  ['minimum_availability', 'Minimum availability'], ['folder', 'Folder name'], ['search', 'Search now'],
+]
+
+/** The More options that differ from the defaults, or what the view holds when none does. */
+export function moreSummary(o: RequestOptions, draft: RequestDraft): string {
+  const body = requestBody(o, draft)
+  const changed = MORE_FIELDS.filter(([field]) => field in body).map(([, label]) => label)
+  if (changed.length > 0) return `Changed: ${changed.join(', ')}`
+  return `Download client, ${o.kind === 'series' ? 'monitoring' : 'availability'}, folder name`
+}
+
 /** Why moss would refuse the folder name, or null. An empty name is not sent (the library's naming scheme names the
     folder). moss gives the final answer. */
 export function folderProblem(raw: string): string | null {
