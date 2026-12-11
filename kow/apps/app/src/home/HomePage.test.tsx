@@ -319,6 +319,7 @@ test('Enter plays the focused episode and Escape restores it', async () => {
     fireEvent.keyDown(pick, { key: 'Enter' })
     await waitFor(() => expect(where()).toMatch(/^\/watch\//))
     fireEvent.keyDown(await screen.findByLabelText('Player'), { key: 'Escape' })
+    fireEvent.click(await screen.findByRole('button', { name: 'Close' }))
     await waitFor(() => expect(where()).toBe('/title/t1'))
     await waitFor(() => {
       const restored = [...document.querySelectorAll<HTMLElement>('.td-ep')].find((row) => row.dataset.ep === id)?.querySelector('.td-pick')

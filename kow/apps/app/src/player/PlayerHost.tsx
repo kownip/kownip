@@ -2,7 +2,7 @@ import { trackNote } from './trackNote'
 import { useContext, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { matchPath, useLocation, useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { AudioIcon, BackIcon, CastIcon, FullscreenIcon, MiniPlayerIcon, MutedIcon, OpenPlayerIcon, PauseIcon, PlayIcon, ResizeIcon, SkipBackIcon, SkipForwardIcon, CloseIcon, Preview, QualityIcon, SubtitlesIcon, VolumeIcon, serverInfoQuery, usePhoneLayout, reducedMotion } from '@kow/shared'
+import { AudioIcon, BackIcon, CastIcon, FullscreenIcon, MiniPlayerIcon, MutedIcon, OpenPlayerIcon, PauseIcon, PlayIcon, ResizeIcon, SkipBackIcon, SkipForwardIcon, CloseIcon, ConfirmDialog, Preview, QualityIcon, SubtitlesIcon, VolumeIcon, serverInfoQuery, usePhoneLayout, reducedMotion } from '@kow/shared'
 import { KeyList } from '../help/KeyList'
 import { PROFILE, QUALITIES, requestPlayback, saveProgress, saveSubtitle, saveItemAudio, type Quality, type SubtitlePick } from '../title/playback'
 import { audioChoices, subtitleChoices } from '../title/specs'
@@ -120,9 +120,10 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const [opening, setOpening] = useState<'in' | 'out' | 'gone' | false>('in')
   const [rollMark, setRollMark] = useState(0)
   const rolling = snap.rolls > rollMark // the picture is moving (the video's own `playing` event) since the screen began
+  const [confirmExit, setConfirmExit] = useState(false) // Escape asks before it closes the player
   const [wasFull, setWasFull] = useState(full)
   const [holdOver, setHoldOver] = useState(false) // the room hold (below) ran out
-  if (full !== wasFull) { setWasFull(full); if (full) { setIntro(true); setSettled(false); setOpening('in'); setRollMark(snap.rolls); setHoldOver(false) } }
+  if (full !== wasFull) { setWasFull(full); if (full) { setIntro(true); setSettled(false); setOpening('in'); setRollMark(snap.rolls); setHoldOver(false) } else setConfirmExit(false) }
   // In a Lounge Room the loading screen stays until the picture shows what the room shows: a joiner does not see the
   // warm-up and the seeks that bring it there. After ROOM_HOLD_MAX it ends anyway.
   const roomHold = driven && !!lounge?.room && !lounge.inPlace
@@ -373,7 +374,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
     const map: Record<string, () => void> = {
       ' ': toggle, k: toggle, j: () => skip(-skipSeconds), l: () => skip(skipSeconds), ArrowLeft: () => skip(-skipSeconds), ArrowRight: () => skip(skipSeconds),
       ArrowUp: () => nudge(0.1), ArrowDown: () => nudge(-0.1),
-      m: () => mute(true), f: fullscreen, Escape: stop, // in browser fullscreen, Esc only leaves fullscreen first
+      m: () => mute(true), f: fullscreen, Escape: () => { if (failed) stop(); else if (!e.repeat) setConfirmExit(true) }, // in browser fullscreen, Esc only leaves fullscreen first
       '?': () => setHelpOpen(true),
       a: () => openTab('audio', audios.length <= 1 ? 'No other audio tracks for this title' : undefined),
       s: () => openTab('subtitles', choices.length === 0 ? 'No subtitles for this title' : undefined),
@@ -386,7 +387,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   }
 
   // A button presses on the key's release; Space was already spent on pausing, so it must not press the focused button too.
-  const spaceUp = (e: KeyboardEvent) => { if (e.key === ' ' && !isTextEntry(e.target) && !(e.target as HTMLElement).closest('[role="menu"], [role="dialog"]')) e.preventDefault() }
+  const spaceUp = (e: KeyboardEvent) => { if (e.key === ' ' && !isTextEntry(e.target) && !(e.target as HTMLElement).closest('[role="menu"], [role="dialog"], dialog')) e.preventDefault() }
 
   return (
     // eslint-disable-next-line jsx-a11y/no-static-element-interactions -- it holds the controls and is not one itself: the handlers wake them, take the shortcuts and drag the corner card
@@ -536,6 +537,11 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
       )}
 
       {full && helpOpen && <Preview title="Keyboard shortcuts" container={root} onClose={() => setHelpOpen(false)}><KeyList keys={playerKeys(skipSeconds)} /></Preview>}
+      {full && confirmExit && (
+        <ConfirmDialog layer="page" focusConfirm title="Close the player?" confirmLabel="Close" onConfirm={stop} onCancel={() => setConfirmExit(false)}>
+          <p>Playback will stop.</p>
+        </ConfirmDialog>
+      )}
       {failed && (
         <div className="pl-error" role="alert">
           <div><h2>Can't play this</h2><p>{failed.message}</p>

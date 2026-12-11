@@ -95,8 +95,20 @@ export function PlaybackMenu({ ref, categories, container, onOpenChange }: Playb
       if (wrap.current?.contains(target) || panel.current?.contains(target)) return
       close(false)
     }
+    // Escape closes the open panel wherever focus is: Safari does not focus a button on click, so the key can start
+    // outside the menu. Nothing behind the menu gets the key.
+    const onDocKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      close(true)
+    }
     document.addEventListener('click', onDocClick, true)
-    return () => document.removeEventListener('click', onDocClick, true)
+    document.addEventListener('keydown', onDocKeyDown, true)
+    return () => {
+      document.removeEventListener('click', onDocClick, true)
+      document.removeEventListener('keydown', onDocKeyDown, true)
+    }
   }, [open, close])
 
   const place = useCallback(() => {

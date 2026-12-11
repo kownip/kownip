@@ -247,6 +247,39 @@ describe('PlayerHost', () => {
     expect(video().paused).toBe(false)
   })
 
+  it('Esc asks before it closes the player: focus starts on Close, the arrows reach Cancel, Esc cancels', async () => {
+    await opened('/watch/m1?title=Movie', null, ['/title/m1'])
+    vi.spyOn(window.history, 'length', 'get').mockReturnValue(2)
+    key('Escape')
+    const dialog = () => screen.queryByRole('alertdialog', { name: 'Close the player?' })
+    expect(dialog()).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus()
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowLeft' })
+    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus()
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight' })
+    expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus()
+    // Space presses the focused button: the player must not take its release.
+    expect(fireEvent.keyUp(document.activeElement!, { key: ' ' })).toBe(true)
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    expect(dialog()).toBeNull()
+    expect(screen.getByTestId('where')).toHaveTextContent('/watch/m1')
+
+    key('Escape')
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    await advance(0)
+    expect(screen.getByTestId('where')).toHaveTextContent('/title/m1')
+  })
+
+  it('Esc closes an open menu and nothing more, also when focus stayed on the player (Safari)', async () => {
+    await opened()
+    fireEvent.click(screen.getByRole('button', { name: 'Playback settings' }))
+    expect(screen.getByRole('dialog', { name: 'Playback settings' })).toBeInTheDocument()
+    root().focus()
+    key('Escape')
+    expect(screen.queryByRole('dialog', { name: 'Playback settings' })).toBeNull()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(screen.getByTestId('where')).toHaveTextContent('/watch/m1')
+  })
   it('the card says which episodes are not in the library, then counts down to the next one', async () => {
     answerWith({ next_episode: { ...NEXT, number: 5, skipped: [MISSING] } })
     await opened('/watch/e1?title=One')
