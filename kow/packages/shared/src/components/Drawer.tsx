@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type ReactNode, type Ref, type RefObject, type UIEvent } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode, type Ref, type RefObject, type UIEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { BackIcon, CloseIcon } from '../icons'
 import { ModalLayer, useOverlayRoot } from './ModalLayer'
@@ -38,6 +38,9 @@ interface DrawerProps {
   head?: 'row' | 'float'
   /** False: the sheet is in place at once, with no slide in (a picture that grows into it supplies the motion). */
   enter?: boolean
+  /** The panel and its backdrop fade in, and fade out before `onClose` is called. Only for a caller whose `onClose`
+      always closes: one that refuses (it asks about unsaved changes) would leave the panel invisible. */
+  fade?: boolean
   /** Called with the scrolling body, for content that follows its scroll. */
   bodyRef?: Ref<HTMLDivElement>
 }
@@ -45,9 +48,16 @@ interface DrawerProps {
 /** A glass panel on the right, or with `variant="modal"` a wide one in the middle. It is a native modal dialog: the page
     behind is inert and focus stays inside. Escape and the backdrop close it; focus goes in on open and back to whatever
     opened it on close. */
-export function Drawer({ title, onClose, children, className, variant = 'side', description, footer, back, actions, head: headKind = 'row', enter = true, bodyRef }: DrawerProps) {
+export function Drawer({ title, onClose: onClosed, children, className, variant = 'side', description, footer, back, actions, head: headKind = 'row', enter = true, fade = false, bodyRef }: DrawerProps) {
   const panel = useRef<HTMLDivElement>(null)
   const press = useRef<{ x: number; y: number; moved: boolean } | null>(null)
+  const [leaving, setLeaving] = useState(false)
+  const onClose = fade ? () => setLeaving(true) : onClosed
+  const closed = useRef(onClosed)
+  useEffect(() => { closed.current = onClosed })
+  useEffect(() => {
+    if (leaving && panel.current) return afterTransition(panel.current, 'opacity', () => closed.current())
+  }, [leaving])
   const titleId = useId()
   const descId = useId()
   const sub = description && variant !== 'bottom' ? <p id={descId} className="drawer-sub">{description}</p> : null
@@ -61,7 +71,7 @@ export function Drawer({ title, onClose, children, className, variant = 'side', 
 
   return createPortal(
     <ModalLayer
-      className="drawer-layer"
+      className={`drawer-layer${fade ? ' drawer-fade' : ''}${leaving ? ' drawer-leaving' : ''}`}
       labelledBy={titleId}
       describedBy={sub ? descId : undefined}
       onClose={onClose}

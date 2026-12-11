@@ -53,8 +53,17 @@
 @keyframes modal-in { from { transform: translate(-50%, calc(-50% + 16px)); opacity: 0; } }
 @keyframes drawer-fade { from { opacity: 0; } }
 
+/* `fade`: the panel and its backdrop fade in and out. Transitions, so a close part way through the entry fades from there. */
+.drawer-fade :is(.drawer, .drawer-backdrop) { animation: none; transition: opacity var(--dur-slow) var(--ease-soft), translate var(--dur-slow) var(--ease-out); }
+@starting-style {
+  .drawer-fade :is(.drawer, .drawer-backdrop) { opacity: 0; }
+  .drawer-fade .drawer { translate: 0 16px; }
+}
+.drawer-leaving :is(.drawer, .drawer-backdrop) { opacity: 0; pointer-events: none; transition: opacity var(--dur-base) var(--ease-soft); }
+
 @media (prefers-reduced-motion: reduce) {
   .drawer, .drawer-modal, .drawer-backdrop { animation: none; }
+  .drawer-fade :is(.drawer, .drawer-backdrop) { transition: none; }
 }
 
 /* The bottom sheet (variant "bottom"): a phone sheet that rises from the bottom edge to just under the top safe area

@@ -61,7 +61,7 @@ export function EpisodeDetails({ items, current, onStep, series, season, progres
     </>
   )
   return (
-    <Drawer variant="modal" head="float" title={`${episodePlace(season, ep.number)} · ${title}`} onClose={onClose} actions={actions} className="td-details-panel">
+    <Drawer variant="modal" fade head="float" title={`${episodePlace(season, ep.number)} · ${title}`} onClose={onClose} actions={actions} className="td-details-panel">
       <div className="td-hero">
         <div className="td-hero-art"><div className="td-hero-img" style={{ background: art(episodeKey(ep), heroSrc(ep.still_url ?? ep.thumb_url)) }} /></div>
         <div className="td-hero-txt">
@@ -154,7 +154,7 @@ export function SeasonDetails({ series, seasons, number, episodes, progress, pla
     </>
   )
   return (
-    <Drawer variant={phone ? 'bottom' : 'modal'} head="float" title={`${series.title} · ${name}`} onClose={onClose} actions={phone ? undefined : actions} className="td-details-panel td-season-panel">
+    <Drawer variant={phone ? 'bottom' : 'modal'} fade={!phone} head="float" title={`${series.title} · ${name}`} onClose={onClose} actions={phone ? undefined : actions} className="td-details-panel td-season-panel">
       <div className="td-season" style={tint ? { '--season-tint': tint } as CSSProperties : undefined}>
       {season.number > 0 && <span className="td-season-num" aria-hidden="true">{season.number}</span>}
       <div className="td-hero" data-drawer-grab={phone || undefined}>
