@@ -236,8 +236,8 @@ fn filters_keep_debug_to_moss_and_request_spans_off_stderr() {
     assert!(!stored.would_enable("hyper::proto", &L::INFO));
     assert!(stored.would_enable("hyper::proto", &L::WARN));
     assert!(store_targets(Level::Warn).would_enable(REQUEST_TARGET, &L::INFO));
-    assert!(store_targets(Level::Error).would_enable("infinidysk_nntp::pool", &L::WARN));
-    assert!(!stored.would_enable("infinidysk_stream", &L::INFO));
+    assert!(store_targets(Level::Error).would_enable("moss_usenet::nntp::pool", &L::WARN));
+    assert!(!stored.would_enable("moss_usenet::reader", &L::INFO));
 
     let stderr = stderr_targets(Level::Info, true);
     assert!(stderr.would_enable("moss::scan", &L::INFO));
