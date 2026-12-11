@@ -3,24 +3,24 @@ use crate::yenc::crc32;
 
 /// One logical file split into yEnc articles, as a provider would serve it.
 #[derive(Debug, Clone)]
-pub(crate) struct Corpus {
+pub struct Corpus {
     /// The decoded file.
-    pub(crate) data: Vec<u8>,
-    pub(crate) articles: Vec<Article>,
+    pub data: Vec<u8>,
+    pub articles: Vec<Article>,
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct Article {
+pub struct Article {
     /// Message-id without angle brackets, e.g. `bench-0000@loopback`.
-    pub(crate) message_id: String,
+    pub message_id: String,
     /// BODY response payload: dot-stuffed yEnc lines plus the `.\r\n` terminator.
-    pub(crate) wire: Vec<u8>,
+    pub wire: Vec<u8>,
 }
 
 impl Corpus {
     /// Generates `article_count` articles of `article_size` bytes from `seed`.
-    ///
-    pub(crate) fn generate(seed: u64, article_count: usize, article_size: usize) -> Self {
+    #[must_use]
+    pub fn generate(seed: u64, article_count: usize, article_size: usize) -> Self {
         let mut data = vec![0u8; article_count * article_size];
         let mut state = seed;
         for chunk in data.chunks_mut(8) {
@@ -55,7 +55,7 @@ impl Corpus {
 /// Posts `data` as `name` in articles of `article_size` bytes, with message-ids
 /// `<prefix>-<index>@loopback`.
 #[must_use]
-pub(crate) fn post(prefix: &str, name: &str, data: &[u8], article_size: usize) -> Vec<Article> {
+pub fn post(prefix: &str, name: &str, data: &[u8], article_size: usize) -> Vec<Article> {
     let total = data.len().div_ceil(article_size);
     data.chunks(article_size)
         .enumerate()
@@ -107,7 +107,7 @@ fn wire_body(
 
 /// yEnc lines of at most `line` encoded bytes, `\r\n` between them. Leading dots are
 /// left for the caller to dot-stuff.
-pub(crate) fn encode(data: &[u8], line: usize) -> Vec<u8> {
+fn encode(data: &[u8], line: usize) -> Vec<u8> {
     let mut out = Vec::with_capacity(data.len() * 2);
     let mut column = 0;
     for (i, &byte) in data.iter().enumerate() {

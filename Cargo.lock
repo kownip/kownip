@@ -3669,6 +3669,7 @@ dependencies = [
  "lzma-rs",
  "quick-xml 0.42.0",
  "quick_cache",
+ "rcgen",
  "regex",
  "rustls",
  "serde",
