@@ -275,7 +275,8 @@ path, _ := e.Location("9f3a", target)
 // hls/9f3a/master-v1-a2-qh720r3000.m3u8
 ```
 
-The token is `-q<c><H>r<K>[b<B>]`: `c` is the codec letter (`h` = H.264), `H`
+The token is `-q<c><H>r<K>[b<B>]`: `c` is the codec letter (`h` = H.264, `x` =
+HEVC, which is a 404 on `hls` and needs `hlsfmp4`), `H`
 the maximum height, `K` the bitrate in kbit/s (0 = the default for the output
 height) and `B` the burn-in track number. It is canonical — no leading zeros,
 no `b0` — so one spec has one URL and one cache key. A burn-in PGS track with no
