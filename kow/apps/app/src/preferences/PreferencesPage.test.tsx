@@ -50,6 +50,13 @@ test('Player has Video, Audio and Subtitles tabs', () => {
   expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Video', 'Audio', 'Subtitles'])
 })
 
+test('Player Video shows Controls as a section of its own', () => {
+  renderAt('/preferences/player')
+  const controls = screen.getByRole('heading', { level: 2, name: 'Controls' }).closest('section')!
+  expect(within(controls).getByText('Button style')).toBeInTheDocument()
+  expect(within(controls).queryByText('Picture fit')).not.toBeInTheDocument()
+})
+
 test('settings arrows move tab focus without selecting and left reaches the current rail item', () => {
   vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList)
   renderAt('/preferences/player')
