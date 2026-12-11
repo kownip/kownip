@@ -1,0 +1,7 @@
+{
+  "ts_segment": {
+    "method": "GET",
+    "reason": "MPEG-TS muxer is M4/W11; HLS serves fMP4 (internal/httpx/router.go deviation note)",
+    "status": 200
+  }
+}

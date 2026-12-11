@@ -1,0 +1,40 @@
+{
+  "absent_markers": [],
+  "description": "Suffix range -> 206, last 100 bytes",
+  "name": "range_suffix",
+  "normalize_origin": false,
+  "policy": "full",
+  "record_origin": "http://127.0.0.1:8001",
+  "recorded_from": "http://127.0.0.1:8001",
+  "request": {
+    "headers": {
+      "Range": "bytes=-100"
+    },
+    "method": "GET",
+    "path": "/local/hlsfmp4/content/avc_aac.mp4/seg-1-v1-a1.m4s"
+  },
+  "response": {
+    "body_len": 100,
+    "body_len_normalized": 100,
+    "body_sha256": "1863c4912bc82a2009c2e77dafb8be0ca171ed70e8fcaf2eda7b399e29b8302a",
+    "body_sha256_normalized": "1863c4912bc82a2009c2e77dafb8be0ca171ed70e8fcaf2eda7b399e29b8302a",
+    "headers": {
+      "accept-ranges": null,
+      "access-control-allow-origin": "*",
+      "cache-control": null,
+      "content-length": "100",
+      "content-range": "bytes 1070352-1070451/1070452",
+      "content-type": "video/mp4",
+      "etag": "\"-1-105574\"",
+      "expires": null,
+      "last-modified": null
+    },
+    "status": 206
+  },
+  "slice": {
+    "first": 1070352,
+    "last": 1070451,
+    "of": "segment_whole",
+    "total": 1070452
+  }
+}

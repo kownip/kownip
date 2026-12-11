@@ -1,0 +1,33 @@
+{
+  "absent_markers": [],
+  "description": "MPEG-TS media segment 1",
+  "name": "ts_segment",
+  "normalize_origin": false,
+  "policy": "full",
+  "record_origin": "http://127.0.0.1:8001",
+  "recorded_from": "http://127.0.0.1:8001",
+  "request": {
+    "headers": {},
+    "method": "GET",
+    "path": "/local/hls/content/avc_aac.mp4/seg-1-v1-a1.ts"
+  },
+  "response": {
+    "body_len": 1113336,
+    "body_len_normalized": 1113336,
+    "body_sha256": "f6df86ff0fa8398a0ce5d609209b7f8cf85b3799907c3711ee38262e197ad4bb",
+    "body_sha256_normalized": "f6df86ff0fa8398a0ce5d609209b7f8cf85b3799907c3711ee38262e197ad4bb",
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": null,
+      "content-length": "1113336",
+      "content-range": null,
+      "content-type": "video/MP2T",
+      "etag": "\"-1-10fcf8\"",
+      "expires": null,
+      "last-modified": null
+    },
+    "status": 200
+  },
+  "slice": null
+}

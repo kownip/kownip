@@ -1,0 +1,35 @@
+{
+  "absent_markers": [],
+  "description": "If-None-Match with the current ETag -> 304, no body",
+  "name": "inm_hit",
+  "normalize_origin": true,
+  "policy": "full",
+  "record_origin": "http://127.0.0.1:8001",
+  "recorded_from": "http://127.0.0.1:8001",
+  "request": {
+    "headers": {
+      "If-None-Match": "\"-1-23c\""
+    },
+    "method": "GET",
+    "path": "/local/hlsfmp4/content/avc_aac.mp4/index.m3u8"
+  },
+  "response": {
+    "body_len": 0,
+    "body_len_normalized": 0,
+    "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "body_sha256_normalized": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "headers": {
+      "accept-ranges": null,
+      "access-control-allow-origin": "*",
+      "cache-control": null,
+      "content-length": null,
+      "content-range": null,
+      "content-type": null,
+      "etag": "\"-1-23c\"",
+      "expires": null,
+      "last-modified": null
+    },
+    "status": 304
+  },
+  "slice": null
+}

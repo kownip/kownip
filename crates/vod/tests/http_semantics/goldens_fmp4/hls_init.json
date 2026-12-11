@@ -1,0 +1,33 @@
+{
+  "absent_markers": [],
+  "description": "fMP4 init segment for the muxed A/V trackspec",
+  "name": "hls_init",
+  "normalize_origin": false,
+  "policy": "full",
+  "record_origin": "http://127.0.0.1:8001",
+  "recorded_from": "http://127.0.0.1:8001",
+  "request": {
+    "headers": {},
+    "method": "GET",
+    "path": "/local/hlsfmp4/content/avc_aac.mp4/init-v1-a1.mp4"
+  },
+  "response": {
+    "body_len": 1170,
+    "body_len_normalized": 1170,
+    "body_sha256": "5bd837133994f836beddfe2abe9fb6bc7be3ca41fca8d588db91669b28d4cc29",
+    "body_sha256_normalized": "5bd837133994f836beddfe2abe9fb6bc7be3ca41fca8d588db91669b28d4cc29",
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": null,
+      "content-length": "1170",
+      "content-range": null,
+      "content-type": "video/mp4",
+      "etag": "\"-1-492\"",
+      "expires": null,
+      "last-modified": null
+    },
+    "status": 200
+  },
+  "slice": null
+}

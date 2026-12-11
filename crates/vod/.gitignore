@@ -1,0 +1,75 @@
+# --- vendored C reference -------------------------------------------------
+# Kaltura's nginx-vod-module is a foreign checkout with its own .git. We do not
+# vendor it into our history; reference/PINNED-COMMIT records the exact revision
+# every claim in CONTEXT.md and every test baseline was measured against.
+reference/nginx-vod-module/
+
+# --- generated test material ----------------------------------------------
+# The media corpus and the oracle outputs are ~140MB of derived data, fully
+# reproducible from tests/corpus/*.sh (seconds). tests/corpus/files.sha256 pins
+# the exact bytes the goldens were captured from, so drift is detectable
+# without storing the media.
+tests/corpus/files/
+# Timeline fixtures for the edit-list goldens (ffmpeg does not reproduce them
+# byte for byte): files.sha256 pins them, the cache restores them.
+tests/corpus/editlist/*.mp4
+# Real-world fixture cut from a user's library (third-party media, ~277 MB):
+# tracked is only tests/corpus/make_real_fixture.sh, which pins both hashes.
+tests/corpus/real/
+tests/oracle/
+# NOTE: do NOT ignore tests/goldens/**/*.mp4 - gitignore matches DIRECTORIES too,
+# and every fixture's golden directory is named <file>.mp4/ or <file>.mkv/, so
+# that pattern silently untracked the entire golden corpus (28 files, found
+# 2026-10-20). The goldens are small JSON and they are the acceptance gate, so
+# they are tracked. If media dumps are ever added under tests/goldens, ignore
+# them by an explicit path (e.g. tests/goldens/**/segments/), never by extension.
+
+# --- python ---------------------------------------------------------------
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+
+# --- go -------------------------------------------------------------------
+/bin/
+*.test
+*.out
+coverage.*
+/vod
+
+# --- credentials (never commit) -------------------------------------------
+auth.json
+*.pem
+*.key
+!tests/**/*.key
+credentials*.json
+secrets*.json
+.env
+.env.*
+
+# --- ai-agent working files (local only, never commit) ------------------------
+# Agent context, plans, and scratch live alongside the code but are not part
+# of the project. Local copies are kept; they are simply untracked.
+CONTEXT.md
+PLAN.md
+AGENTS.md
+CLAUDE.md
+.commandcode/
+docs/plans/
+
+# --- editors / OS / local scratch ----------------------------------------
+.DS_Store
+.idea/
+.vscode/
+*.swp
+/tmp/
+/scratch/
+
+# --- rust -----------------------------------------------------------------
+/target/
+
+# cargo-fuzz builds in its own workspace; these are generated.
+/fuzz/target/
+/fuzz/artifacts/
+/fuzz/corpus/
