@@ -1,0 +1,43 @@
+{
+  "id": "vp9_opus.mkv",
+  "container": "matroska",
+  "version": "normalised",
+  "size_bytes": 667087,
+  "duration_ms": 12008,
+  "bitrate_bps": 444428,
+  "tracks": [
+    {
+      "index": 0,
+      "number": 1,
+      "type": "video",
+      "codec": "vp9",
+      "codec_name": "vp9",
+      "language": "und",
+      "default": false,
+      "duration_ms": 12008,
+      "bitrate_bps": 317005,
+      "video": {
+        "width": 640,
+        "height": 360,
+        "frame_rate": 30.0,
+        "hdr": ""
+      }
+    },
+    {
+      "index": 1,
+      "number": 1,
+      "type": "audio",
+      "codec": "opus",
+      "codec_name": "opus",
+      "language": "und",
+      "default": false,
+      "duration_ms": 12008,
+      "bitrate_bps": 122370,
+      "audio": {
+        "channels": 1,
+        "sample_rate": 48000,
+        "layout": "mono"
+      }
+    }
+  ]
+}

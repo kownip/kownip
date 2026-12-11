@@ -1,0 +1,43 @@
+{
+  "id": "avc_flac.mkv",
+  "container": "matroska",
+  "version": "normalised",
+  "size_bytes": 3163796,
+  "duration_ms": 12000,
+  "bitrate_bps": 2109197,
+  "tracks": [
+    {
+      "index": 0,
+      "number": 1,
+      "type": "video",
+      "codec": "avc1.42c01e",
+      "codec_name": "h264",
+      "language": "und",
+      "default": false,
+      "duration_ms": 12000,
+      "bitrate_bps": 2001238,
+      "video": {
+        "width": 640,
+        "height": 360,
+        "frame_rate": 30.0,
+        "hdr": ""
+      }
+    },
+    {
+      "index": 1,
+      "number": 1,
+      "type": "audio",
+      "codec": "fLaC",
+      "codec_name": "flac",
+      "language": "und",
+      "default": false,
+      "duration_ms": 12000,
+      "bitrate_bps": 104866,
+      "audio": {
+        "channels": 1,
+        "sample_rate": 48000,
+        "layout": "mono"
+      }
+    }
+  ]
+}

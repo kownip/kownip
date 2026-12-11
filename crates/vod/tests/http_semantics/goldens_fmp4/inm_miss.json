@@ -1,0 +1,35 @@
+{
+  "absent_markers": [],
+  "description": "If-None-Match with a bogus ETag -> 200, full body",
+  "name": "inm_miss",
+  "normalize_origin": true,
+  "policy": "full",
+  "record_origin": "http://127.0.0.1:8001",
+  "recorded_from": "http://127.0.0.1:8001",
+  "request": {
+    "headers": {
+      "If-None-Match": "\"bogus-etag\""
+    },
+    "method": "GET",
+    "path": "/local/hlsfmp4/content/avc_aac.mp4/index.m3u8"
+  },
+  "response": {
+    "body_len": 572,
+    "body_len_normalized": 507,
+    "body_sha256": "84d5468a0ebf37e909ad552636fd9af317cf45ebb859086d0051b032e34d25aa",
+    "body_sha256_normalized": "b197293628ab63a9d80beaea6f1d5f249c41d31c6794689e36eed1dc457fa29e",
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": null,
+      "content-length": "572",
+      "content-range": null,
+      "content-type": "application/vnd.apple.mpegurl",
+      "etag": "\"-1-23c\"",
+      "expires": null,
+      "last-modified": null
+    },
+    "status": 200
+  },
+  "slice": null
+}

@@ -1,0 +1,53 @@
+[package]
+name = "vod"
+version = "0.1.0"
+edition = "2021"
+license = "UNLICENSED"
+
+[features]
+# Test helpers (child-process slots). Compiled for unit tests and, through the
+# self dev-dependency, for integration tests, benches and examples. Product code
+# must not use it.
+test-support = ["dep:libc"]
+# The HTTP server that the tests drive. moss must not turn this on.
+test-server = ["tokio/rt-multi-thread", "tokio/signal"]
+
+[[bin]]
+name = "vod-test-server"
+required-features = ["test-server"]
+
+[dependencies]
+tokio = { version = "1.54.1", features = ["rt", "time", "sync", "macros", "net"] }
+tokio-util = "0.7.20"
+flate2 = "1"
+crc32fast = "1"
+md5 = "0.8"
+sha2 = "0.10"
+rusqlite = { version = "0.37", features = ["bundled"] }
+postgres = "0.19"
+tempfile = "3"
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+bytes = "1"
+serde = { version = "1", features = ["derive"] }
+# `MediaInfo` is stored as JSON and must read back exactly.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["event", "fs", "process", "thread"] }
+libc = { version = "0.2", optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+process_guard = "0.5"
+
+[dev-dependencies]
+vod = { path = ".", features = ["test-support", "test-server"] }
+
+[[bench]]
+name = "index_bench"
+harness = false
+
+[[bench]]
+name = "segment_bench"
+harness = false

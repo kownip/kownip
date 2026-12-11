@@ -1,0 +1,38 @@
+{
+  "_comment": [
+    "Allowances for the differential runner. A row may be excused ONLY when the",
+    "columns listed in 'columns' are the only ones failing and every column in",
+    "'requires' passes - so an allowance can never hide a real regression (if the",
+    "samples stop matching, the multi-track rule below stops applying).",
+    "",
+    "Every reason names a registered deviation or a documented muxing difference.",
+    "Used for Go-vs-reference runs (scoreboard, ad-hoc); never for the",
+    "reference-vs-reference positive control, where everything must match."
+  ],
+  "allow": [
+    {
+      "match": "^(avc_aac|avc_aac_2audio|avc_aac_faststart|avc_aac_negcts|avc_aac_vfr|hevc_aac)\\.mp4 hlsfmp4$",
+      "columns": ["raw"],
+      "requires": ["manifest", "init", "samples"],
+      "reason": "multi-track fMP4: one fragment's interleave run-split differs (same 120+187 samples, same tfdt/durations); samples are equivalent, raw bytes are not. Documented in tests/differential/README.md"
+    },
+    {
+      "match": "^hevc_aac\\.mp4 hls$",
+      "columns": ["raw"],
+      "requires": ["manifest", "init", "samples"],
+      "reason": "HEVC over the hls location is fMP4 (the reference does the same), so this is the multi-track fMP4 run-split difference, not TS"
+    },
+    {
+      "match": "^avc_aac_allkey\\.mp4 (hls|hlsfmp4|dash)$",
+      "columns": ["raw", "samples"],
+      "requires": ["manifest"],
+      "reason": "deviation D7: the file has no stss, so absent-stss means all-key (ISO) and we inline SPS/PPS per frame; the reference marks every frame non-sync. Same 120/120 units and identical timestamps, +36 bytes per unit, and our output decodes"
+    },
+    {
+      "match": "^vp9_opus\\.mp4 dash$",
+      "columns": ["init"],
+      "requires": ["manifest", "raw", "samples"],
+      "reason": "deviations D9/D10: the WebM init differs from the reference in exactly the 7-byte Segment size field, which is what makes the output decodable (the reference's own WebM video does not decode); fragments are raw-identical"
+    }
+  ]
+}

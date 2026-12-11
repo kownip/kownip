@@ -1,0 +1,20 @@
+reference/nginx-vod-module is a checkout of https://github.com/kaltura/nginx-vod-module
+NOT vendored into this repository (see .gitignore). To reproduce the environment
+every measurement, baseline and golden in this repo was taken against:
+
+  commit   26f06877b0f2a2336e59cda93a3de18d7b23a3e2
+  describe 1.33-13-g26f0687
+  date     2024-03-18
+
+  git clone https://github.com/kaltura/nginx-vod-module reference/nginx-vod-module
+  cd reference/nginx-vod-module && git checkout 26f06877b0f2a2336e59cda93a3de18d7b23a3e2
+
+Measured facts that depend on this exact revision (each has a finding and a test):
+  * Matroska INPUT is disabled: ngx_http_vod_module.c:253 reads
+    "// XXXXX add &mkv_format," (enabled only by tests/reference/Dockerfile
+    --build-arg ENABLE_MKV=1).
+  * The MKV last-GOP duration estimate is wrong (89100-tick final frame).
+  * fMP4 fragments carry several trun boxes per traf, one frame of decode
+    pre-roll, and per-fragment composition-offset rebasing.
+  * Codec accept masks per request type (ngx_http_vod_hls.c:19-37,
+    ngx_http_vod_dash.c:18-20).

@@ -3,8 +3,9 @@
 [workspace]
 # The root package is a member by itself. Do not add ".": Cargo would then ignore
 # `exclude`. infinidysk/ is our InfiniDysk fork, a workspace of its own.
+# crates/vod/fuzz (cargo-fuzz) needs its own lockfile and a nightly toolchain.
 members = ["crates/*"]
-exclude = ["infinidysk"]
+exclude = ["infinidysk", "crates/vod/fuzz"]
 default-members = [".", "crates/*"]
 resolver = "2"
 
@@ -32,7 +33,7 @@ moss-playback = { path = "crates/playback" }
 moss-scan = { path = "crates/scan" }
 moss-mock = { path = "crates/mock" }
 moss-vodengine = { path = "crates/vodengine" }
-vod = { path = "../vod" }
+vod = { path = "crates/vod" }
 argon2 = { version = "0.5", default-features = false, features = ["alloc"] }
 async-trait = "0.1"
 aws-lc-rs = "1"
@@ -248,8 +249,8 @@ lto = "thin"
 codegen-units = 1
 
 # vod parses untrusted media files: an arithmetic overflow must stop the
-# request, not wrap. vod's own manifest already sets this; a dependency's
-# profile is ignored, so moss repeats it. Measured cost on loads: 2 to 4 %.
+# request (a panic, an error answer), not wrap into a wrong offset or size.
+# Measured cost on loads: 2 to 4 %.
 [profile.release.package.vod]
 overflow-checks = true
 

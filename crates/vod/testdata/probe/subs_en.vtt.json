@@ -1,0 +1,22 @@
+{
+  "id": "subs_en.vtt",
+  "container": "webvtt",
+  "version": "normalised",
+  "size_bytes": 233,
+  "duration_ms": 11000,
+  "bitrate_bps": 169,
+  "tracks": [
+    {
+      "index": 0,
+      "number": 1,
+      "type": "subtitle",
+      "codec": "",
+      "codec_name": "webvtt",
+      "language": "eng",
+      "default": false,
+      "subtitle_format": "webvtt",
+      "duration_ms": 11000,
+      "bitrate_bps": 169
+    }
+  ]
+}

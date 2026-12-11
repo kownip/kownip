@@ -1,0 +1,14 @@
+WEBVTT - a
+
+STYLE
+::cue{}
+
+NOTE x
+
+id
+01:02:03.004 --> 01:02:04.500 line:0 align:start
+<v A>a</v>
+b
+
+00:01.000 --> 00:02.000
+c

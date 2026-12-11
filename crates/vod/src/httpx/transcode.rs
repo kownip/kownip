@@ -1,0 +1,923 @@
+//! Transcode routes (B6, plan §7.7 and §8; B6c for fMP4): the HLS master, the
+//! media playlist, the init segment and the media segment of a -q URL.
+use super::{Engine, Kind, Route};
+use crate::error::{Error, Result};
+use crate::media::{self, MediaType};
+use crate::segment;
+use crate::transcode::spec::{self, Spec};
+use crate::transcode::{initcache, loopback, proc, session, store};
+use std::sync::Arc;
+
+const CONTENT_TYPE_TS: &str = "video/mp2t";
+const CONTENT_TYPE_FMP4: &str = "video/mp4";
+const AUDIO_BITRATE: u64 = 160_000;
+
+/// Options for on-the-fly transcoding, from the CLI or an embedding caller.
+#[derive(Clone, Debug, Default)]
+pub struct TranscodeOptions {
+    pub ffmpeg: String,
+    pub storage: String,
+    pub work_dir: String,
+    pub cache_bytes: i64,
+    pub max_concurrent: i64,
+    pub hwaccel: String,
+    pub hw_device: String,
+    pub hw_decode: String,
+    pub hw_max: i64,
+    pub hw_prefer: String,
+    pub logger: Option<session::Logger>,
+}
+
+pub struct TranscodeRuntime {
+    pub manager: Arc<session::Manager>,
+    pub loopback: Arc<loopback::Server>,
+    pub cache: Arc<store::Cache>,
+}
+
+impl TranscodeRuntime {
+    /// Closes the session manager first, so every ffmpeg run stops and its
+    /// source lease is released, then the loopback listener, then the segment
+    /// cache. Returns the manager's error.
+    pub fn close(&self, ctx: &crate::context::Context) -> Option<Error> {
+        let err = self.manager.close(ctx).err();
+        let _ = self.loopback.close();
+        let _ = self.cache.close();
+        err
+    }
+}
+
+impl Engine {
+    /// enable_transcode wires the session manager, loopback listener and
+    /// segment/init caches. Called once at startup, when -ffmpeg is set.
+    pub fn enable_transcode(&mut self, o: &TranscodeOptions) -> Result<()> {
+        let mut cfg = store::Config {
+            ..Default::default()
+        };
+        match o.storage.as_str() {
+            "" | "disk" => cfg.storage = "disk".into(),
+            "memory" => cfg.storage = "memory".into(),
+            other => {
+                return Err(Error::new(format!(
+                    "transcode storage {:?}: want disk or memory",
+                    other
+                )))
+            }
+        }
+        if !o.work_dir.is_empty() {
+            cfg.work_dir = std::path::PathBuf::from(&o.work_dir);
+        }
+        if o.cache_bytes > 0 {
+            cfg.cache_bytes = o.cache_bytes;
+        }
+        let cache = Arc::new(store::Cache::new(cfg)?);
+        let loopback = Arc::new(loopback::Server::new()?);
+        let ffmpeg_version = detect_version(&o.ffmpeg);
+        let scfg = session::Config {
+            ffmpeg: o.ffmpeg.clone(),
+            cache: Some(cache.clone()),
+            inits: Some(Arc::new(initcache::Memory::default())),
+            ffmpeg_version,
+            max_concurrent: o.max_concurrent,
+            preset: "veryfast".into(),
+            starter: Some(proc::exec_starter()),
+            loopback: Some(loopback.clone()),
+            logger: o.logger.clone(),
+            ..Default::default()
+        };
+        let manager = session::Manager::new(scfg)?;
+        self.transcode = Some(TranscodeRuntime {
+            manager,
+            loopback,
+            cache,
+        });
+        Ok(())
+    }
+
+    fn transcode_container(route: &Route) -> crate::hls::ContainerFormat {
+        if route.proto == super::Proto::HlsFmp4 {
+            crate::hls::ContainerFormat::Fmp4
+        } else {
+            crate::hls::ContainerFormat::MpegTs
+        }
+    }
+
+    fn transcode_plan(&self, route: &Route, asset: &super::Asset) -> Result<TranscodePlan> {
+        let sp = match &route.tokens {
+            Some(t) => match &t.transcode {
+                Some(s) => s.clone(),
+                None => return Err(super::not_found("no transcode spec in this request")),
+            },
+            None => return Err(super::not_found("no transcode spec in this request")),
+        };
+        let container = Self::transcode_container(route);
+        if spec::fmp4_only(&sp.video_codec) && container != crate::hls::ContainerFormat::Fmp4 {
+            return Err(super::not_found(format!(
+                "{} is offered in fMP4 segments only",
+                sp.video_codec
+            )));
+        }
+        let masks = &route.tokens.as_ref().unwrap().tracks.masks;
+        let (video, audio, subs) = transcode_selection(asset, masks);
+        let Some(video) = video else {
+            return Err(super::not_found(
+                "no video stream was selected for transcoding",
+            ));
+        };
+        if !video
+            .media_info
+            .video
+            .as_ref()
+            .is_some_and(|v| v.height != 0)
+        {
+            return Err(super::not_found(
+                "no video stream was selected for transcoding",
+            ));
+        }
+        if mask_any(&masks[MediaType::Audio.0 as usize]) && audio.is_none() {
+            return Err(super::not_found("the selected audio stream does not exist"));
+        }
+        // A bare t asks for every subtitle track, which may be none; only a
+        // numbered t must name a track that exists.
+        let subtitle_mask = &masks[MediaType::Subtitle.0 as usize];
+        if mask_any(subtitle_mask)
+            && media::track_mask_get_set_bits(subtitle_mask) != media::MAX_TRACK_COUNT as u32
+            && !mask_matches(asset, subtitle_mask, MediaType::Subtitle)
+        {
+            return Err(super::not_found(
+                "the selected subtitle stream does not exist",
+            ));
+        }
+        let hdr = transcode_hdr(asset, &video);
+        let hdr_ok = self
+            .transcode
+            .as_ref()
+            .is_some_and(|runtime| runtime.manager.hdr_ok());
+        if hdr_refused(hdr, hdr_ok) {
+            return Err(super::not_found(
+                "the video stream is HDR and no tone-mapping chain passed the probe",
+            ));
+        }
+        let burn = transcode_burn_track(asset, sp.burn_subtitle)?;
+        let audio_pos = audio.as_ref().map_or(-1, |t| t.container_index);
+        let burn_pos = burn.as_ref().map_or(-1, |t| t.container_index);
+        // The video drives the segments (the encoder cuts on its key frames, and
+        // audio that runs on past its last frame stays in the last segment), so
+        // the playlist ends where the video does, counting a late start. Audio
+        // that extends past it, as a shifted track can by under a segment, must
+        // not declare a segment the encoder never writes.
+        let total_ms = super::timeline_total_millis(
+            self.segment_conf.segment_duration,
+            std::slice::from_ref(&video),
+        );
+        if total_ms == 0 {
+            return Err(super::not_found(
+                "the selected video stream has no duration",
+            ));
+        }
+        let seg_ms = self.segment_conf.segment_duration;
+        let key = session::StreamKey {
+            id: crate::source::Id::new(route.id.as_slice()),
+            version: asset_version(asset),
+            spec: sp.clone(),
+            video_pos: video.container_index,
+            audio_pos,
+            burn_pos,
+            src_width: video.media_info.video.as_ref().unwrap().width as i64,
+            src_height: video.media_info.video.as_ref().unwrap().height as i64,
+            segment_ms: seg_ms,
+            duration_ms: total_ms,
+            source_start_ms: super::asset_presentation_origin_millis(asset),
+            source_cut: asset.tracks.iter().any(|t| t.edit_cut),
+            fmp4: container == crate::hls::ContainerFormat::Fmp4,
+            hdr,
+            ..Default::default()
+        };
+        Ok(TranscodePlan {
+            token: sp.token(),
+            spec: sp,
+            total_ms,
+            seg_ms,
+            video,
+            audio,
+            subs,
+            key,
+            container,
+        })
+    }
+
+    /// stream_plan is the plan of whichever stream the route names: the audio
+    /// rendition of a -qa URL, or the video transcode of a -q one.
+    fn stream_plan(&self, route: &Route, asset: &super::Asset) -> Result<StreamPlan> {
+        if route
+            .tokens
+            .as_ref()
+            .is_some_and(|t| t.audio_transcode.is_some())
+        {
+            let plan = self.audio_transcode_plan(route, asset)?;
+            return Ok(StreamPlan {
+                key: plan.key,
+                total_ms: plan.total_ms,
+                seg_ms: plan.seg_ms,
+                fmp4: true,
+            });
+        }
+        let plan = self.transcode_plan(route, asset)?;
+        let fmp4 = plan.container == crate::hls::ContainerFormat::Fmp4;
+        Ok(StreamPlan {
+            key: plan.key,
+            total_ms: plan.total_ms,
+            seg_ms: plan.seg_ms,
+            fmp4,
+        })
+    }
+
+    /// audio_transcode_plan resolves the one selected audio track and builds
+    /// the session key. Only total_ms, seg_ms, token and key of the plan are
+    /// meaningful: there is no video, burn-in or subtitle in an audio stream.
+    fn audio_transcode_plan(
+        &self,
+        route: &Route,
+        asset: &super::Asset,
+    ) -> Result<AudioTranscodePlan> {
+        let sp = match &route.tokens {
+            Some(t) => match &t.audio_transcode {
+                Some(s) => s.clone(),
+                None => return Err(super::not_found("no audio transcode spec in this request")),
+            },
+            None => return Err(super::not_found("no audio transcode spec in this request")),
+        };
+        let masks = &route.tokens.as_ref().unwrap().tracks.masks;
+        let (_, audio, _) = transcode_selection(asset, masks);
+        let Some(audio) = audio else {
+            return Err(super::not_found("the selected audio stream does not exist"));
+        };
+        let total_ms = super::timeline_total_millis(
+            self.segment_conf.segment_duration,
+            std::slice::from_ref(&audio),
+        );
+        if total_ms == 0 {
+            return Err(super::not_found(
+                "the selected audio stream has no duration",
+            ));
+        }
+        let seg_ms = self.segment_conf.segment_duration;
+        let key = session::StreamKey {
+            id: crate::source::Id::new(route.id.as_slice()),
+            version: asset_version(asset),
+            audio: sp,
+            video_pos: -1,
+            audio_pos: audio.container_index,
+            burn_pos: -1,
+            segment_ms: seg_ms,
+            duration_ms: total_ms,
+            source_start_ms: super::asset_presentation_origin_millis(asset),
+            source_cut: asset.tracks.iter().any(|t| t.edit_cut),
+            fmp4: true,
+            ..Default::default()
+        };
+        Ok(AudioTranscodePlan {
+            token: route
+                .tokens
+                .as_ref()
+                .unwrap()
+                .audio_transcode
+                .as_ref()
+                .unwrap()
+                .audio_token(),
+            key,
+            total_ms,
+            seg_ms,
+            audio,
+        })
+    }
+
+    /// audio_master_body builds the master: the remux video variant and
+    /// subtitle renditions as the request's other tokens select them, plus the
+    /// converted audio as the AUDIO rendition.
+    pub fn audio_master_body(&self, route: &Route, asset: &super::Asset) -> Result<Vec<u8>> {
+        use crate::hls;
+        let plan = self.audio_transcode_plan(route, asset)?;
+        // The remux tracks come from the same request with the audio mask
+        // cleared: the source audio (DTS, TrueHD) is replaced by the converted
+        // rendition, and serve_tracks would otherwise refuse or list it.
+        let mut rest = route.clone();
+        rest.tokens.as_mut().unwrap().tracks.masks[MediaType::Audio.0 as usize] =
+            Default::default();
+        let tracks =
+            super::serve_tracks(&rest, asset.format, &asset.tracks, &asset.subtitle_offer())?;
+        if !tracks
+            .iter()
+            .any(|t| t.media_info.media_type == MediaType::Video)
+        {
+            return Err(super::not_found("no video stream was selected"));
+        }
+        let mut ht: Vec<Option<hls::Track>> = super::hls_tracks(asset, &tracks)
+            .into_iter()
+            .map(Some)
+            .collect();
+        ht.push(Some(audio_rendition_track(asset, &plan, route)));
+        // The converted audio is its own playlist, so the master must not mux
+        // it into the video variant: force the video-only variant plus AUDIO
+        // group.
+        let conf = hls::Config {
+            force_unmuxed: true,
+            ..Default::default()
+        };
+        let tokens = route.tokens.as_ref().unwrap();
+        hls::build_master_playlist(&hls::MasterParams {
+            conf: &conf,
+            base_url: "",
+            media_uri: "",
+            tracks: &ht,
+            container: hls::ContainerFormat::Fmp4,
+            sample_aes_cenc: false,
+            closed_captions_set: false,
+            closed_captions: &[],
+            media_type_vod: true,
+            is_live_event: false,
+            clip_count: 1,
+            audio_filtering_needed: false,
+            has_multi_sequences: false,
+            default_audio: 0,
+            default_subtitle: tokens.tracks.default_subtitle as i32,
+        })
+        .map_err(Error::new)
+    }
+
+    /// audio_index_body builds the audio rendition's media playlist on the
+    /// fixed encoder grid.
+    pub fn audio_index_body(&self, route: &Route, asset: &super::Asset) -> Result<Vec<u8>> {
+        use crate::hls;
+        let plan = self.audio_transcode_plan(route, asset)?;
+        let audio = audio_rendition_track(asset, &plan, route);
+        let durations = transcode_durations(plan.total_ms, plan.seg_ms);
+        let body = hls::build_index_playlist(&hls::IndexParams {
+            conf: &hls::Config::default(),
+            base_url: "",
+            segments_base_url: "",
+            container: hls::ContainerFormat::Fmp4,
+            set: &hls::PlaylistSet {
+                tracks: vec![Some(hls::Track {
+                    media_type: MediaType::Audio,
+                    index: audio.index,
+                    codec_id: audio.codec_id,
+                    codec_name: audio.codec_name,
+                    transcode_token: plan.token.clone(),
+                    ..Default::default()
+                })],
+                media_type_vod: true,
+                presentation_end: true,
+                ..Default::default()
+            },
+            durations: &durations,
+            max_segment_duration: self.segment_conf.max_segment_duration,
+            encryption: hls::EncryptionMethod::None,
+        })
+        .map_err(Error::new)?;
+        // Reading the playlist is watching: keep the stream's runs alive.
+        if let Some(rt) = &self.transcode {
+            rt.manager.touch(plan.key.clone());
+        }
+        Ok(body)
+    }
+
+    pub fn transcode_master_body(&self, route: &Route, asset: &super::Asset) -> Result<Vec<u8>> {
+        use crate::hls;
+        let plan = self.transcode_plan(route, asset)?;
+        let src_w = plan.video.media_info.video.as_ref().unwrap().width as i64;
+        let src_h = plan.video.media_info.video.as_ref().unwrap().height as i64;
+        let (out_w, out_h) = spec::output_size(src_w, src_h, plan.spec.max_height);
+        let mut bandwidth = plan.spec.max_bitrate_bps;
+        if bandwidth == 0 {
+            bandwidth = spec::default_bitrate(out_h);
+        }
+        if plan.audio.is_some() {
+            bandwidth += AUDIO_BITRATE;
+        }
+        bandwidth = (bandwidth * 11).div_ceil(10);
+
+        let codecs = spec::codecs_attr(&plan.spec.video_codec, out_h, plan.audio.is_some());
+        let mut video =
+            hls::track_from_media_info(&plan.video.media_info, plan.video.index, &codecs, false);
+        video.width = out_w as u16;
+        video.height = out_h as u16;
+        video.bitrate = bandwidth as u32;
+        video.avg_bitrate = 0;
+        video.key_frame_bitrate = 0;
+        video.bandwidth_override = bandwidth;
+        video.codecs_override = codecs;
+        video.transfer_chr = 1;
+        video.is_dovi = false;
+        video.transcode_token = plan.token.clone();
+        let mut tracks = vec![Some(video)];
+
+        if let Some(audio) = &plan.audio {
+            let mut at =
+                hls::track_from_media_info(&audio.media_info, audio.index, "mp4a.40.2", false);
+            at.bitrate = 0;
+            at.avg_bitrate = 0;
+            at.transcode_token = plan.token.clone();
+            tracks.push(Some(at));
+        }
+        // dt<N> marks a listed subtitle rendition the default, as on the
+        // remux master.
+        let default_subtitle = route.tokens.as_ref().unwrap().tracks.default_subtitle;
+        if default_subtitle > 0
+            && !plan
+                .subs
+                .iter()
+                .any(|t| u64::from(t.index) + 1 == u64::from(default_subtitle))
+        {
+            return Err(super::bad_request(format!(
+                "default subtitle track {default_subtitle} does not exist"
+            )));
+        }
+        for sub in &plan.subs {
+            let mut st = hls::track_from_media_info(
+                &sub.media_info,
+                sub.index,
+                &sub.media_info.codec_name,
+                asset.format == media::FormatId::MKV,
+            );
+            st.forced = sub.forced;
+            st.embedded_subtitle = embedded_subtitle_asset(asset);
+            st.transcode_token = plan.token.clone();
+            tracks.push(Some(st));
+        }
+        hls::build_master_playlist(&hls::MasterParams {
+            conf: &hls::Config::default(),
+            base_url: "",
+            media_uri: "",
+            tracks: &tracks,
+            container: plan.container,
+            sample_aes_cenc: false,
+            closed_captions_set: false,
+            closed_captions: &[],
+            media_type_vod: true,
+            is_live_event: false,
+            clip_count: 1,
+            audio_filtering_needed: false,
+            has_multi_sequences: false,
+            default_audio: 0,
+            default_subtitle: default_subtitle as i32,
+        })
+        .map_err(Error::new)
+    }
+
+    pub fn transcode_index_body(&self, route: &Route, asset: &super::Asset) -> Result<Vec<u8>> {
+        use crate::hls;
+        let (sel_video, sel_audio, _subs) =
+            transcode_selection(asset, &route.tokens.as_ref().unwrap().tracks.masks);
+        if sel_video.is_none() && sel_audio.is_none() {
+            // A subtitle rendition of a transcoded stream: the cues are the
+            // remux's, the grid is the encoder's (plan D4).
+            let tracks =
+                super::serve_tracks(route, asset.format, &asset.tracks, &asset.subtitle_offer())?;
+            if tracks.is_empty()
+                || !tracks
+                    .iter()
+                    .all(|t| t.media_info.media_type == MediaType::Subtitle)
+            {
+                return Err(super::not_found(
+                    "no video stream was selected for transcoding",
+                ));
+            }
+            let total = asset
+                .tracks
+                .iter()
+                .find(|t| t.media_info.media_type == MediaType::Video)
+                .map(|t| super::track_set_duration_millis(std::slice::from_ref(t)))
+                .unwrap_or(0);
+            if total == 0 {
+                return Err(super::not_found(
+                    "no video stream was found for the transcode grid",
+                ));
+            }
+            let mut ht = super::hls_tracks(asset, &tracks)
+                .into_iter()
+                .map(Some)
+                .collect::<Vec<_>>();
+            for t in ht.iter_mut().flatten() {
+                t.transcode_token = route
+                    .tokens
+                    .as_ref()
+                    .and_then(|t| t.transcode.as_ref())
+                    .map(|s| s.token())
+                    .unwrap_or_default();
+            }
+            let durations = transcode_durations(total, self.segment_conf.segment_duration);
+            let body = hls::build_index_playlist(&hls::IndexParams {
+                conf: &hls::Config::default(),
+                base_url: "",
+                segments_base_url: "",
+                container: hls::ContainerFormat::MpegTs,
+                set: &hls::PlaylistSet {
+                    tracks: ht,
+                    media_type_vod: true,
+                    presentation_end: true,
+                    ..Default::default()
+                },
+                durations: &durations,
+                max_segment_duration: self.segment_conf.max_segment_duration,
+                encryption: hls::EncryptionMethod::None,
+            })
+            .map_err(Error::new)?;
+            return Ok(body);
+        }
+        let plan = self.transcode_plan(route, asset)?;
+        let mut tracks = vec![Some(hls::Track {
+            media_type: MediaType::Video,
+            index: plan.video.index,
+            codec_id: media::CodecId::AVC,
+            codec_name: "avc1".into(),
+            transcode_token: plan.token.clone(),
+            ..Default::default()
+        })];
+        if let Some(audio) = &plan.audio {
+            tracks.push(Some(hls::Track {
+                media_type: MediaType::Audio,
+                index: audio.index,
+                codec_id: media::CodecId::AAC,
+                codec_name: "mp4a.40.2".into(),
+                transcode_token: plan.token.clone(),
+                ..Default::default()
+            }));
+        }
+        let durations = transcode_durations(plan.total_ms, plan.seg_ms);
+        let body = hls::build_index_playlist(&hls::IndexParams {
+            conf: &hls::Config::default(),
+            base_url: "",
+            segments_base_url: "",
+            container: plan.container,
+            set: &hls::PlaylistSet {
+                tracks,
+                media_type_vod: true,
+                presentation_end: true,
+                ..Default::default()
+            },
+            durations: &durations,
+            max_segment_duration: self.segment_conf.max_segment_duration,
+            encryption: hls::EncryptionMethod::None,
+        })
+        .map_err(Error::new)?;
+        if let Some(rt) = &self.transcode {
+            rt.manager.touch(plan.key.clone());
+        }
+        Ok(body)
+    }
+
+    /// Produces segment N-1 and returns its bytes. The third element is the
+    /// media window the segment covers; the init segment has none.
+    ///
+    /// `ctx` is the request's context: the wait resolves with its error when a
+    /// client goes away, while the run it started keeps going for the reaper.
+    /// The opener deliberately detaches: the run's lease outlives the request
+    /// that started it.
+    pub fn transcode_segment_body(
+        self: &Arc<Self>,
+        ctx: &crate::context::Context,
+        route: &Route,
+        asset: &super::Asset,
+        init: bool,
+    ) -> Result<(Vec<u8>, &'static str, (u64, u64))> {
+        let rt = match &self.transcode {
+            Some(rt) => rt,
+            None => return Err(super::not_found("transcoding is not enabled")),
+        };
+        let route_file = route.tokens.as_ref().map(|t| t.segment_index).unwrap_or(0);
+        let mut plan = self.stream_plan(route, asset)?;
+        let opener = {
+            let engine = self.clone();
+            let id = plan.key.id.clone();
+            Arc::new(move |open_ctx: &crate::context::Context| {
+                let lease = engine.load_asset_id(&open_ctx.without_cancel(), &id)?;
+                let file = lease.file_arc();
+                let mod_time = lease.asset().mod_time;
+                Ok((
+                    file,
+                    mod_time,
+                    Box::new(move || drop(lease)) as Box<dyn FnOnce() + Send>,
+                ))
+            }) as session::Opener
+        };
+        if init {
+            if !plan.fmp4 {
+                return Err(super::not_found(
+                    "transcode: an MPEG-TS stream has no init segment",
+                ));
+            }
+            let bytes = rt
+                .manager
+                .init(ctx, plan.key.clone(), opener)
+                .map_err(|e| transcode_http_error(&e))?;
+            return Ok((bytes, CONTENT_TYPE_FMP4, (0, 0)));
+        }
+        let wanted_fmp4 = route.kind == Kind::HlsFmp4;
+        if wanted_fmp4 != plan.fmp4 {
+            return Err(super::not_found(
+                "transcode: this is not this stream's segment kind",
+            ));
+        }
+        let mut seg = rt
+            .manager
+            .segment(ctx, plan.key.clone(), opener, route_file as i64)
+            .map_err(|e| transcode_http_error(&e))?;
+        let mut body = Vec::with_capacity(seg.size().max(0) as usize);
+        use std::io::Read;
+        seg.read_to_end(&mut body)
+            .map_err(|e| Error::new(e.to_string()))?;
+        plan.key.intent.clear();
+        let ct = if wanted_fmp4 {
+            CONTENT_TYPE_FMP4
+        } else {
+            CONTENT_TYPE_TS
+        };
+        // The window is the fixed encoder grid the playlist declares, never the
+        // source track's own segmentation: segment k covers [k*D, (k+1)*D)
+        // clamped to the stream's total.
+        let window = transcode_window(plan.total_ms, plan.seg_ms, route_file).unwrap_or((0, 0));
+        Ok((body, ct, window))
+    }
+}
+
+fn detect_version(ffmpeg: &str) -> String {
+    let out = std::process::Command::new(ffmpeg)
+        .arg("-version")
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output();
+    match out {
+        Ok(o) => String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .next()
+            .unwrap_or("")
+            .to_string(),
+        Err(_) => String::new(),
+    }
+}
+
+pub struct TranscodePlan {
+    spec: Spec,
+    token: String,
+    key: session::StreamKey,
+    total_ms: u64,
+    seg_ms: u64,
+    video: media::Track,
+    audio: Option<media::Track>,
+    subs: Vec<media::Track>,
+    container: crate::hls::ContainerFormat,
+}
+
+/// AudioTranscodePlan is everything one -qa audio rendition request needs:
+/// the one selected audio track, the fixed segment grid and the session key
+/// every runner shares. The video of the master is the ordinary remux.
+pub struct AudioTranscodePlan {
+    token: String,
+    key: session::StreamKey,
+    total_ms: u64,
+    seg_ms: u64,
+    audio: media::Track,
+}
+
+/// StreamPlan is the part of a plan the segment and init routes need,
+/// whichever stream the route names: the audio rendition of a -qa URL, or the
+/// video transcode of a -q one.
+struct StreamPlan {
+    key: session::StreamKey,
+    total_ms: u64,
+    seg_ms: u64,
+    fmp4: bool,
+}
+
+/// audioRenditionTrack is the master's view of the converted track: the output
+/// codec and channels, not the source's, and the -qa token in its URLs.
+fn audio_rendition_track(
+    asset: &super::Asset,
+    plan: &AudioTranscodePlan,
+    route: &Route,
+) -> crate::hls::Track {
+    let sp = route
+        .tokens
+        .as_ref()
+        .unwrap()
+        .audio_transcode
+        .as_ref()
+        .unwrap();
+    let mut t = crate::hls::track_from_media_info(
+        &plan.audio.media_info,
+        plan.audio.index,
+        "mp4a.40.2",
+        asset.format == media::FormatId::MKV,
+    );
+    t.codec_id = media::CodecId::AAC;
+    t.codec_name = "mp4a.40.2".into();
+    if sp.codec == "eac3" {
+        t.codec_id = media::CodecId::EAC3;
+        t.codec_name = "ec-3".into();
+    }
+    t.channels = sp.channels as u16;
+    t.bitrate = sp.bitrate_bps as u32;
+    t.avg_bitrate = 0;
+    t.transcode_token = plan.token.clone();
+    t
+}
+
+fn transcode_selection(
+    asset: &super::Asset,
+    masks: &[media::TrackMask; media::MEDIA_TYPE_COUNT],
+) -> (
+    Option<media::Track>,
+    Option<media::Track>,
+    Vec<media::Track>,
+) {
+    let (mut video, mut audio) = (None, None);
+    let mut subs = Vec::new();
+    for (i, t) in asset.tracks.iter().enumerate() {
+        let mt = t.media_info.media_type;
+        if !media::track_mask_is_bit_set(&masks[mt.0 as usize], t.index) {
+            continue;
+        }
+        match mt {
+            MediaType::Video if video.is_none() => video = Some(t.clone()),
+            MediaType::Audio if audio.is_none() => audio = Some(t.clone()),
+            MediaType::Subtitle if text_subtitle(asset, i) => subs.push(t.clone()),
+            _ => {}
+        }
+    }
+    (video, audio, subs)
+}
+
+fn text_subtitle(asset: &super::Asset, i: usize) -> bool {
+    if asset.tracks[i].media_info.media_type != MediaType::Subtitle {
+        return false;
+    }
+    if asset.subtitle.is_some() {
+        return asset.tracks[i].media_info.codec_id == media::CodecId::WebVTT;
+    }
+    super::SubtitleOffer::offers(&asset.subtitle_offer(), i)
+}
+
+fn embedded_subtitle_asset(asset: &super::Asset) -> bool {
+    asset.format == media::FormatId::MKV || asset.format == media::FormatId::MP4
+}
+
+fn mask_any(m: &media::TrackMask) -> bool {
+    m.iter().any(|w| *w != 0)
+}
+
+fn mask_matches(asset: &super::Asset, m: &media::TrackMask, mt: MediaType) -> bool {
+    asset
+        .tracks
+        .iter()
+        .any(|t| t.media_info.media_type == mt && media::track_mask_is_bit_set(m, t.index))
+}
+
+fn transcode_burn_track(asset: &super::Asset, number: i64) -> Result<Option<media::Track>> {
+    if number == 0 {
+        return Ok(None);
+    }
+    for t in &asset.tracks {
+        if t.media_info.media_type != MediaType::Subtitle || t.index as i64 + 1 != number {
+            continue;
+        }
+        match t.media_info.codec_id {
+            media::CodecId::PGS | media::CodecId::VobSub => return Ok(Some(t.clone())),
+            _ => {
+                return Err(super::not_found(format!(
+                    "subtitle {} cannot be burned in; only pgs and vobsub are supported",
+                    number
+                )))
+            }
+        }
+    }
+    Err(super::not_found(format!(
+        "the burn-in subtitle {} does not exist",
+        number
+    )))
+}
+
+/// An HDR source is refused only when no tone-mapping chain passed the probe
+/// (`hdr_ok` false). With a passing chain it goes on to the session, which
+/// picks the chain per stream.
+fn hdr_refused(hdr: bool, hdr_ok: bool) -> bool {
+    hdr && !hdr_ok
+}
+
+fn transcode_hdr(asset: &super::Asset, t: &media::Track) -> bool {
+    let Some(v) = &t.media_info.video else {
+        return false;
+    };
+    if v.dovi_profile != 0 || v.dovi_level != 0 {
+        return true;
+    }
+    let chr = match asset.format {
+        media::FormatId::MP4 => match t.media_info.codec_id {
+            media::CodecId::AVC | media::CodecId::HEVC => crate::codec::transfer_characteristics(
+                t.media_info.codec_id,
+                &t.media_info.extra_data,
+            )
+            .unwrap_or(0),
+            _ => 0,
+        },
+        media::FormatId::MKV => {
+            if v.colour_transfer != 0 {
+                v.colour_transfer
+            } else {
+                v.transfer_chr
+            }
+        }
+        _ => 0,
+    };
+    chr == 16 || chr == 18
+}
+
+pub(super) fn asset_version(asset: &super::Asset) -> String {
+    // `size-mtime_nanos-inode` on unix. It is part of every StreamKey, so of
+    // the transcode stream hash and the init-cache key.
+    asset.version.clone()
+}
+
+/// The media time segment k covers on the fixed transcode grid, `[k*D,
+/// (k+1)*D)` clamped to `total_ms`. `None` means k is not a segment of the
+/// stream.
+pub fn transcode_window(total_ms: u64, segment_ms: u64, k: u32) -> Option<(u64, u64)> {
+    if segment_ms == 0 || u64::from(k) >= total_ms.div_ceil(segment_ms) {
+        return None;
+    }
+    let start = u64::from(k) * segment_ms;
+    let end = (start + segment_ms).min(total_ms);
+    Some((start, end))
+}
+
+pub(crate) fn transcode_durations(total_ms: u64, seg_ms: u64) -> segment::SegmentDurations {
+    let n = ((total_ms - 1) / seg_ms + 1) as u32;
+    let mut d = segment::SegmentDurations {
+        timescale: 1000,
+        segment_count: n,
+        duration: total_ms,
+        ..Default::default()
+    };
+    if n > 1 {
+        d.items.push(segment::SegmentDurationItem {
+            segment_index: 0,
+            repeat_count: n - 1,
+            duration: seg_ms,
+            ..Default::default()
+        });
+    }
+    d.items.push(segment::SegmentDurationItem {
+        segment_index: n - 1,
+        repeat_count: 1,
+        duration: total_ms - (n as u64 - 1) * seg_ms,
+        ..Default::default()
+    });
+    d
+}
+
+/// transcodeHTTPError maps the session Manager's sentinels onto plan §8.
+fn transcode_http_error(err: &Error) -> Error {
+    if err.is(&session::ERR_BUSY) {
+        return super::retryable(503, 5, "transcode: concurrency cap reached");
+    }
+    if err.is(&session::ERR_TIMEOUT) {
+        return super::retryable(503, 2, "transcode: segment not ready in time");
+    }
+    if err.is(&session::ERR_ENCODER) {
+        return super::bad_gateway(format!("transcode: encoder failed: {}", err.message()));
+    }
+    if err.is(&session::ERR_PAST_END) {
+        return super::not_found("transcode: segment is past the end of the output");
+    }
+    if err.is(&session::ERR_HDR_UNAVAILABLE) {
+        return super::not_found("transcode: no tone-mapping chain for the HDR source");
+    }
+    if err.is(&session::ERR_CODEC_UNAVAILABLE) {
+        return super::not_found("transcode: this server has no hardware encoder for the codec");
+    }
+    if err.is(&session::ERR_CLOSED) {
+        return super::unavailable("transcode: manager is closed");
+    }
+    err.clone()
+}
+
+#[cfg(test)]
+mod hdr_rule_tests {
+    use super::hdr_refused;
+
+    /// An HDR source is refused only without a passing tone-map chain; an SDR
+    /// source is never refused here. This is the rule the port had dropped,
+    /// which refused every HDR source whatever the probe found.
+    #[test]
+    fn hdr_is_refused_only_without_a_passing_chain() {
+        assert!(
+            hdr_refused(true, false),
+            "HDR with no chain must be refused"
+        );
+        assert!(
+            !hdr_refused(true, true),
+            "HDR with a passing chain must go on to the session"
+        );
+        assert!(!hdr_refused(false, false), "SDR is never refused here");
+        assert!(!hdr_refused(false, true), "SDR is never refused here");
+    }
+}
