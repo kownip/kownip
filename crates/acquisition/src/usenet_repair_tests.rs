@@ -6,9 +6,6 @@
 use std::sync::Arc;
 use std::time::Duration as StdDuration;
 
-use base64::Engine as _;
-use infinidysk_core::{FileMeta, NzbFile, Segment, Segments};
-use infinidysk_testkit::{Article, LoopbackServer};
 use md5::{Digest as _, Md5};
 
 use super::*;
@@ -18,8 +15,12 @@ use crate::usenet_health::{state, UsenetHealth};
 use crate::usenet_release::UsenetReleases;
 use moss_catalog::history::event;
 use moss_catalog::{Library, Movie, VideoFile, KIND_MOVIES, OWNER_MOVIE};
-use moss_download::engine_usenet::{self, DataFile, Par2Segment, Server, UsenetRelease};
-use moss_download::usenet_testkit::{counting_proxy, nzb_bytes, posted, Posted, ARTICLE};
+use moss_download::engine_usenet::{
+    self, DataFile, Par2Segment, Server, UsenetRelease, UsenetRuntime,
+};
+use moss_download::usenet_testkit::{
+    counting_proxy, nzb_bytes, plain_layout, posted, Article, LoopbackServer, Posted, ARTICLE,
+};
 use moss_download::{OnUnhealthy, Repair as RepairSetting};
 use moss_platform::db::dbtest;
 use moss_platform::secrets::Secret;
@@ -105,7 +106,7 @@ fn packet(set: &[u8; 16], kind: &[u8; 16], body: &[u8]) -> Vec<u8> {
 /// The index file and one volume per entry of `blocks` (named
 /// `<name>.volNN+MM.par2`), protecting `data` named `name`.
 fn par2_files(name: &str, data: &[u8], blocks: &[u32]) -> Vec<(String, Vec<u8>)> {
-    let hash_16k = infinidysk_par2::hash_16k(data);
+    let hash_16k = moss_par2::hash_16k(data);
     let mut id_in = hash_16k.to_vec();
     id_in.extend_from_slice(&(data.len() as u64).to_le_bytes());
     id_in.extend_from_slice(name.as_bytes());
@@ -124,7 +125,7 @@ fn par2_files(name: &str, data: &[u8], blocks: &[u32]) -> Vec<(String, Vec<u8>)>
     }
     let mut ifsc = file_id.to_vec();
     for chunk in data.chunks(SLICE) {
-        let c = infinidysk_par2::Slice::checksum(SLICE as u64, chunk).unwrap();
+        let c = moss_par2::Slice::checksum(SLICE as u64, chunk).unwrap();
         ifsc.extend_from_slice(&c.md5);
         ifsc.extend_from_slice(&c.crc32.to_le_bytes());
     }
@@ -172,12 +173,14 @@ fn par2_files(name: &str, data: &[u8], blocks: &[u32]) -> Vec<(String, Vec<u8>)>
 struct Env {
     db: dbtest::TestDb,
     health: UsenetHealth,
+    usenet: Arc<UsenetRuntime>,
     server: Server,
     job: String,
     file_id: String,
     client_id: String,
     settings: ClientSettings,
     _root: tempfile::TempDir,
+    _folder: tempfile::TempDir,
 }
 
 struct Setup<'a> {
@@ -256,35 +259,15 @@ fn segments(p: &Posted) -> Vec<Par2Segment> {
 }
 
 fn layout_of(video: &Posted) -> String {
-    let items = video
-        .articles
-        .iter()
-        .enumerate()
-        .map(|(i, a)| Segment {
-            id: a.message_id.clone(),
-            size: ARTICLE.min(video.len - i * ARTICLE) as u32,
-            fallbacks: Vec::new(),
-        })
-        .collect();
-    let meta = FileMeta::Nzb(NzbFile {
-        segments: Segments {
-            items,
-            sizes_trusted: true,
-            missing: Vec::new(),
-            corrupt: Vec::new(),
-        },
-        proof: None,
-    });
-    base64::engine::general_purpose::STANDARD
-        .encode(infinidysk_core::blob::encode_meta(&meta).unwrap())
+    plain_layout(&video.articles, video.len, ARTICLE)
 }
 
 /// A film with one Usenet stream file whose release kept a PAR2 set, a
 /// fake server that lacks `missing`, and the checker. The file's row
 /// already has one miss, so the next check is the second.
 async fn env(setup: Setup<'_>) -> Env {
-    let folder: &'static tempfile::TempDir = Box::leak(Box::new(tempfile::tempdir().unwrap()));
-    engine_usenet::configure(folder.path().to_path_buf());
+    let folder = tempfile::tempdir().unwrap();
+    let usenet = Arc::new(UsenetRuntime::new(folder.path().to_path_buf()));
     let job = setup.job;
     let data: Vec<u8> = (0..LEN as u64)
         .map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8)
@@ -322,6 +305,7 @@ async fn env(setup: Setup<'_>) -> Env {
         .await
         .unwrap();
     let server = Server::of(&settings.connection(&secret));
+    usenet.sync_providers(vec![server.clone()]).await.unwrap();
 
     let catalog = Arc::new(moss_catalog::Store::new(db.db().clone()));
     let root = tempfile::tempdir().unwrap();
@@ -346,7 +330,6 @@ async fn env(setup: Setup<'_>) -> Env {
     let marker = root.path().join(&rel);
     std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
     let body = Marker::Usenet {
-        server: server.key(),
         layout: layout.clone(),
         size: LEN as u64,
         name: name.clone(),
@@ -390,6 +373,7 @@ async fn env(setup: Setup<'_>) -> Env {
         Arc::clone(&catalog),
         None,
         &moss_platform::background::Background::new(),
+        Arc::clone(&usenet),
     );
     health.seed(Timestamp::now().0).await.unwrap();
     db.db()
@@ -401,12 +385,14 @@ async fn env(setup: Setup<'_>) -> Env {
     Env {
         db,
         health,
+        usenet,
         server,
         job: job.into(),
         file_id: file.id,
         client_id: stored.id,
         settings,
         _root: root,
+        _folder: folder,
     }
 }
 
@@ -448,8 +434,8 @@ impl Env {
     }
 
     fn patch_dir(&self) -> std::path::PathBuf {
-        engine_usenet::patches_dir()
-            .unwrap()
+        self.usenet
+            .patches_dir()
             .join(engine_usenet::safe(&self.job))
     }
 }
@@ -498,7 +484,7 @@ async fn an_unreachable_provider_keeps_the_repair_for_later() {
 async fn a_repair_waits_while_a_stream_is_open() {
     let _serial = SERIAL.lock().await;
     let e = env(Setup::new("rp7")).await;
-    let open = engine_usenet::engine(&e.server).await.unwrap().activity();
+    let open = e.usenet.engine(&e.server).await.unwrap().activity();
     let h = e.health.check(&e.file_id).await.unwrap().unwrap();
     assert_eq!(h.state, state::REPAIRING);
     tokio::time::sleep(StdDuration::from_millis(1500)).await;
@@ -538,13 +524,13 @@ async fn a_repair_waits_for_a_stream_on_an_engine_that_started_after_it() {
     let _serial = SERIAL.lock().await;
     let e = env(Setup::new("rp7b")).await;
     let other = second_provider(&e, true).await;
-    let own = engine_usenet::engine(&e.server).await.unwrap().activity();
+    let own = e.usenet.engine(&e.server).await.unwrap().activity();
     let h = e.health.check(&e.file_id).await.unwrap().unwrap();
     assert_eq!(h.state, state::REPAIRING);
     // The repair waits for the first stream. The other provider's engine
     // starts only now, and its stream holds the repair after the first ends.
-    assert!(engine_usenet::running(&other.key()).await.is_none());
-    let late = engine_usenet::engine(&other).await.unwrap().activity();
+    assert!(e.usenet.running(&other.key()).await.is_none());
+    let late = e.usenet.engine(&other).await.unwrap().activity();
     drop(own);
     tokio::time::sleep(StdDuration::from_millis(1500)).await;
     assert!(e.health.repairs().pending(&e.file_id));

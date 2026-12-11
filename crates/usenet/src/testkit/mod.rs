@@ -1,25 +1,32 @@
 // Derived from InfiniDysk (MIT), https://github.com/infinidysk/infinidysk crates/testkit/src/lib.rs at aef7af05. See LICENSES/infinidysk-MIT.txt.
-//! Test support: a loopback NNTP server and a deterministic yEnc corpus. Compiled for
-//! tests only.
+//! Test support: a loopback NNTP server and a deterministic yEnc corpus.
 
 mod corpus;
 mod server;
+#[cfg(test)]
+mod tests;
 
-pub(crate) use corpus::{post, Article, Corpus};
-pub(crate) use server::LoopbackServer;
+pub use corpus::{post, Article, Corpus};
+pub use server::{Impairment, LoopbackServer};
 
+#[cfg(test)]
 use std::sync::Arc;
+#[cfg(test)]
 use std::time::Duration;
 
+#[cfg(test)]
 use crate::layout::{Layout, Segment};
+#[cfg(test)]
 use crate::nntp::{Client, ClientOptions, NoMetrics, Provider, Secret};
 
 /// A client over plain-TCP `servers`, tried in order, each allowing `max_connections`
 /// with 4 pipelined requests per connection.
+#[cfg(test)]
 pub(crate) fn client(servers: &[&LoopbackServer], max_connections: usize) -> Arc<Client> {
     client_timed(servers, max_connections, Duration::from_secs(5))
 }
 
+#[cfg(test)]
 pub(crate) fn client_timed(
     servers: &[&LoopbackServer],
     max_connections: usize,
@@ -46,6 +53,7 @@ pub(crate) fn client_timed(
 }
 
 /// The exact layout of `articles` posting `len` bytes in `article_size` parts.
+#[cfg(test)]
 pub(crate) fn layout(articles: &[Article], len: usize, article_size: usize) -> Arc<Layout> {
     let segments = articles
         .iter()

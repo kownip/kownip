@@ -16,7 +16,6 @@ target/
 # the vendored crate's license notes and patch description ship with it
 !vendor/nfsserve/README.md
 !vendor/nfsserve/KOWNIP-PATCH.md
-!infinidysk/**/*.md
 # the agent instructions, kow's docs and the agent skills are tracked
 !/AGENTS.md
 !/CLAUDE.md

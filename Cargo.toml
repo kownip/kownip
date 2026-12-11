@@ -2,10 +2,9 @@
 # tests/, benches/, examples/) and the library crates under crates/.
 [workspace]
 # The root package is a member by itself. Do not add ".": Cargo would then ignore
-# `exclude`. infinidysk/ is our InfiniDysk fork, a workspace of its own.
-# crates/vod/fuzz (cargo-fuzz) needs its own lockfile and a nightly toolchain.
+# `exclude`. crates/vod/fuzz (cargo-fuzz) needs its own lockfile and a nightly toolchain.
 members = ["crates/*"]
-exclude = ["infinidysk", "crates/vod/fuzz"]
+exclude = ["crates/vod/fuzz"]
 default-members = [".", "crates/*"]
 resolver = "2"
 
@@ -33,6 +32,7 @@ moss-playback = { path = "crates/playback" }
 moss-scan = { path = "crates/scan" }
 moss-mock = { path = "crates/mock" }
 moss-vodengine = { path = "crates/vodengine" }
+moss-par2 = { path = "crates/par2" }
 vod = { path = "crates/vod" }
 argon2 = { version = "0.5", default-features = false, features = ["alloc"] }
 async-trait = "0.1"
@@ -96,19 +96,11 @@ roxmltree = "0.21.2"
 sha1 = { version = "0.10", features = ["compress"] }
 librqbit = { version = "9.1.0", default-features = false, features = ["rust-tls"] }
 
-# The built-in Usenet engine (crates/download/src/engine_usenet.rs): our fork of
-# InfiniDysk's crates (MIT), see infinidysk/KOWNIP.md.
-infinidysk-core = { path = "infinidysk/crates/core" }
-infinidysk-db = { path = "infinidysk/crates/db" }
-infinidysk-nntp = { path = "infinidysk/crates/nntp" }
-infinidysk-par2 = { path = "infinidysk/crates/par2" }
-infinidysk-queue = { path = "infinidysk/crates/queue" }
-infinidysk-stream = { path = "infinidysk/crates/stream" }
-infinidysk-vfs = { path = "infinidysk/crates/vfs" }
 rusty-chromaprint = "0.3"
 tower-http = { version = "0.6", default-features = false, features = ["fs", "timeout"] }
 
 # The in-house Usenet engine (crates/usenet, docs/usenet-engine.md).
+moss-usenet = { path = "crates/usenet" }
 aes = "0.9"
 bytes = "1.12"
 crc32fast = "1.5"
@@ -124,7 +116,6 @@ webpki-roots = "1"
 fuser = "0.19"
 
 # Tests only.
-infinidysk-testkit = { path = "infinidysk/crates/testkit" }
 tempfile = "3"
 # Certificates for the HTTPS and TLS tests.
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }

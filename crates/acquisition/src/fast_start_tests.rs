@@ -7,9 +7,6 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 use std::time::Duration as StdDuration;
 
-use base64::Engine as _;
-use infinidysk_core::{FileMeta, NzbFile, Segment, Segments};
-use infinidysk_testkit::{post, LoopbackServer};
 use tokio_util::sync::CancellationToken;
 
 use super::fast_start::*;
@@ -19,8 +16,9 @@ use moss_catalog::{
     Episode, Library, Movie, Season, Series, VideoFile, KIND_MOVIES, KIND_SHOWS, OWNER_EPISODE,
     OWNER_MOVIE,
 };
-use moss_download::engine_usenet::{self, Server};
+use moss_download::engine_usenet::{self, UsenetRuntime};
 use moss_download::fast_start::{Settings, Store as FastStore};
+use moss_download::usenet_testkit::{plain_layout, post, LoopbackServer};
 use moss_jobs::tasks::{self as sched, Scheduler, TaskState};
 use moss_platform::db::dbtest;
 use moss_platform::secrets::Secret;
@@ -54,18 +52,16 @@ struct Env {
     /// The show of `ep1` and `ep2`.
     series: String,
     wake: Arc<tokio::sync::Notify>,
-    /// The provider of the client.
-    server: Server,
+    runtime: Arc<UsenetRuntime>,
+    _nntp: LoopbackServer,
+    _folder: tempfile::TempDir,
     _root: tempfile::TempDir,
 }
 
 impl Env {
     /// An open stream on the provider of this test's client.
     async fn stream_open(&self) -> engine_usenet::Activity {
-        engine_usenet::engine(&self.server)
-            .await
-            .unwrap()
-            .activity()
+        self.runtime.activity()
     }
 }
 
@@ -99,33 +95,15 @@ fn client(port: u16, fast_start: FastStartFields) -> ClientSettings {
     }
 }
 
-/// A file posted to a loopback server: its marker layout and the port.
-async fn posted(prefix: &str) -> (String, u16) {
+/// A file posted to a loopback server: its marker layout and the server.
+async fn posted(prefix: &str) -> (String, LoopbackServer) {
     let data: Vec<u8> = (0..(ARTICLES * ARTICLE) as u32)
         .map(|i| (i * 7 % 251) as u8)
         .collect();
     let articles = post(prefix, "a.mkv", &data, ARTICLE);
-    let meta = FileMeta::Nzb(NzbFile {
-        segments: Segments {
-            items: articles
-                .iter()
-                .map(|a| Segment {
-                    id: a.message_id.clone(),
-                    size: ARTICLE as u32,
-                    fallbacks: Vec::new(),
-                })
-                .collect(),
-            sizes_trusted: true,
-            ..Segments::default()
-        },
-        proof: None,
-    });
-    // Lives for the test process, like the shared engine that reads it.
-    let nntp: &'static LoopbackServer =
-        Box::leak(Box::new(LoopbackServer::start(articles).await.unwrap()));
-    let layout = base64::engine::general_purpose::STANDARD
-        .encode(infinidysk_core::blob::encode_meta(&meta).unwrap());
-    (layout, nntp.addr().port())
+    let layout = plain_layout(&articles, data.len(), ARTICLE);
+    let nntp = LoopbackServer::start(articles).await.unwrap();
+    (layout, nntp)
 }
 
 /// Writes `body` at `rel` below `library` and returns its catalog row.
@@ -146,18 +124,19 @@ fn file(library: &Library, owner_kind: &str, owner_id: &str, rel: &str, body: &[
 }
 
 async fn env(prefix: &str, fast_start: FastStartFields) -> Env {
-    let folder: &'static tempfile::TempDir = Box::leak(Box::new(tempfile::tempdir().unwrap()));
-    engine_usenet::configure(folder.path().to_path_buf());
-    let (layout, port) = posted(prefix).await;
+    let folder = tempfile::tempdir().unwrap();
+    let runtime = Arc::new(UsenetRuntime::new(folder.path().to_path_buf()));
+    let (layout, nntp) = posted(prefix).await;
 
     let db = dbtest::open_test_db().await;
-    let settings = client(port, fast_start);
+    let settings = client(nntp.addr().port(), fast_start);
     let secret = Secret::new("");
     ClientStore::new(db.db().clone())
         .create_client("u0", &settings, &secret, Timestamp::now())
         .await
         .unwrap();
-    let server = Server::of(&settings.connection(&secret));
+    let server = engine_usenet::Server::of(&settings.connection(&secret));
+    runtime.sync_providers(vec![server.clone()]).await.unwrap();
 
     let catalog = Arc::new(moss_catalog::Store::new(db.db().clone()));
     let root = tempfile::tempdir().unwrap();
@@ -177,7 +156,6 @@ async fn env(prefix: &str, fast_start: FastStartFields) -> Env {
     catalog.create_library(&mut shows).await.unwrap();
 
     let usenet = serde_json::to_string(&Marker::Usenet {
-        server: server.key(),
         layout: layout.clone(),
         size: (ARTICLES * ARTICLE) as u64,
         name: "a.mkv".into(),
@@ -257,6 +235,7 @@ async fn env(prefix: &str, fast_start: FastStartFields) -> Env {
         Arc::clone(&catalog),
         None,
         Thresholds::new(0, progress::DEFAULT_RESUME_MAX_PERCENT),
+        Arc::clone(&runtime),
     ));
     let mut films = films.into_iter();
     let mut episodes = episodes.into_iter();
@@ -274,7 +253,9 @@ async fn env(prefix: &str, fast_start: FastStartFields) -> Env {
         ep2: episodes.next().unwrap(),
         series: series.id,
         wake,
-        server,
+        runtime,
+        _nntp: nntp,
+        _folder: folder,
         _root: root,
     }
 }

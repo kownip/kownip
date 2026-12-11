@@ -28,7 +28,7 @@ const ADMIN = { username: process.env.VERIFY_ADMIN_USER ?? 'admin', password: pr
 // The data that moss needs to show the catalog. Not copied: backups, logs, the Usenet cache, transcode output.
 const COPIED = ['settings.toml', 'oidc', 'segments', 'images']
 // What the moss binary is built from, from the repo root. A commit that changes nothing here needs no rebuild.
-const MOSS_SOURCES = ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'src', 'crates', 'infinidysk', 'vendor', 'migrations', 'api']
+const MOSS_SOURCES = ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'src', 'crates', 'vendor', 'migrations', 'api']
 
 function die(msg) { console.error(`verify-kownip: ${msg}`); process.exit(1) }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))

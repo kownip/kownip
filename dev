@@ -255,10 +255,10 @@ async function restartCargo(svc, why) {
 }
 
 // The folders moss is built from (crates/ holds vod too). The rest of the repo (kow/ and its node_modules, docs) needs no rebuild.
-const MOSS_SOURCES = ['src/', 'crates/', 'infinidysk/', 'vendor/']
+const MOSS_SOURCES = ['src/', 'crates/', 'vendor/']
 // Not in the moss binary, at any depth.
 const NOT_BUILT = new Set(['target', 'node_modules', 'tests', 'benches', 'examples', 'fuzz', 'testdata'])
-// `f` is a path from the repo root. infinidysk's own Cargo.lock is not used: the root one is.
+// `f` is a path from the repo root.
 function needsMossBuild(f) {
   if (f === 'Cargo.toml' || f === 'Cargo.lock') return true
   if (!MOSS_SOURCES.some((d) => f.startsWith(d))) return false

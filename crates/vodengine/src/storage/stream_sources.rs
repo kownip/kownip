@@ -6,7 +6,7 @@ use moss_platform::db::{self, Db};
 
 /// The values of `stream_sources.kind`.
 pub mod kind {
-    /// A Usenet marker; the key is the provider key.
+    /// A Usenet marker; the key is empty (provider-free).
     pub const USENET: &str = "usenet";
     /// A torrent marker; the key is the info hash.
     pub const TORRENT: &str = "torrent";
@@ -33,7 +33,7 @@ pub async fn record(db: &Db, id: &str, marker: &Marker, now: i64) -> Result<(), 
 /// The `stream_sources.kind` and `source_key` of `marker`.
 pub fn source_key(marker: &Marker) -> (&'static str, &str) {
     match marker {
-        Marker::Usenet { server, .. } => (kind::USENET, server),
+        Marker::Usenet { .. } => (kind::USENET, ""),
         Marker::Torrent { hash, .. } => (kind::TORRENT, hash),
     }
 }

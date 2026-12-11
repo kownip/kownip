@@ -39,7 +39,7 @@ pub mod event {
     /// The Usenet health check rebuilt a file's gone articles from PAR2.
     pub const HEALTH_CHECK_REPAIRED: &str = "health_check_repaired";
     /// A file was removed because the download client it streamed from was
-    /// deleted (or moved to another provider) with `dependents=redownload`.
+    /// deleted (or changed so its source went away) with `dependents=redownload`.
     pub const SOURCE_REMOVED: &str = "source_removed";
 }
 
@@ -415,7 +415,7 @@ pub async fn health_check_failed(
 }
 
 /// `source_removed`: the download client `file` streamed from was deleted
-/// or moved to another provider, and the file was removed so its title is
+/// or changed so its source went away, and the file was removed so its title is
 /// downloaded again. `removed` tells whether the file was removed (a delete
 /// can fail; the file then stays).
 pub async fn source_removed(db: &Db, file: &FileFacts, removed: bool) {

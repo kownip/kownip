@@ -224,3 +224,81 @@ async fn blocking_reads_return_exact_bytes_and_stop_when_cancelled() {
         .unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::Interrupted);
 }
+
+#[tokio::test]
+async fn flight_rechecks_memory_under_inflight_lock_without_duplicate_fetch() {
+    use super::cache::FlightLookup;
+    use crate::nntp::Workload;
+    use bytes::Bytes;
+
+    let corpus = Corpus::generate(77, 1, ARTICLE_SIZE);
+    let article = &corpus.articles[0];
+    let server = LoopbackServer::start(corpus.articles.clone())
+        .await
+        .unwrap();
+    let (client, _) = setup(&corpus, &[&server]);
+    let cache = Arc::new(Cache::new(4 * ARTICLE_SIZE as u64));
+
+    // Simulate Flight 1 finishing (inserting into memory and dropping Landing)
+    // after Reader 2 missed the lock-free check in `Cache::body` and before
+    // Reader 2 acquired `inflight.lock()` inside `Cache::flight`.
+    let expected = Bytes::from(corpus.data.clone());
+    cache.insert(&article.message_id, expected.clone());
+
+    match cache.flight(
+        &client,
+        &article.message_id,
+        Workload::Stream,
+        None,
+        None,
+        None,
+    ) {
+        FlightLookup::Hit(got) => assert_eq!(got, expected),
+        FlightLookup::Join(..) => panic!("unexpected in-flight join"),
+        FlightLookup::Start(_) => panic!("flight started a duplicate fetch for cached article"),
+    }
+
+    assert_eq!(server.body_commands(), 0, "no NNTP BODY command issued");
+    let stats = cache.stats();
+    assert_eq!(stats.misses, 0);
+    assert_eq!(stats.memory_hits, 1);
+    assert_eq!(stats.bytes_served, expected.len() as u64);
+
+    // Concurrent `Cache::body` calls on an uncached held article share one NNTP fetch.
+    let cache = Arc::new(Cache::new(4 * ARTICLE_SIZE as u64));
+    let (arrived, release) = server.hold_article(&article.message_id);
+    let f1 = tokio::spawn({
+        let cache = Arc::clone(&cache);
+        let client = Arc::clone(&client);
+        let id = article.message_id.clone();
+        async move {
+            cache
+                .body(&client, &id, Workload::Stream, None, None, None)
+                .await
+                .unwrap()
+        }
+    });
+    arrived.await.unwrap();
+    let f2 = cache.body(
+        &client,
+        &article.message_id,
+        Workload::Stream,
+        None,
+        None,
+        None,
+    );
+    let f3 = cache.body(
+        &client,
+        &article.message_id,
+        Workload::Stream,
+        None,
+        None,
+        None,
+    );
+    let _ = release.send(());
+    let (r1, r2, r3) = tokio::join!(f1, f2, f3);
+    assert_eq!(r1.unwrap(), expected);
+    assert_eq!(r2.unwrap(), expected);
+    assert_eq!(r3.unwrap(), expected);
+    assert_eq!(server.body_commands(), 1, "at most one NNTP BODY command");
+}

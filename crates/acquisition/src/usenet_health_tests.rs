@@ -7,15 +7,13 @@
 use std::sync::Arc;
 use std::time::Duration as StdDuration;
 
-use infinidysk_testkit::LoopbackServer;
 use serde_json::json;
 use tokio::io::AsyncReadExt as _;
 
 use super::blocklist::Blocklist;
 use super::usenet_health::*;
 use crate::testing::usenet_health::*;
-use moss_download::engine_usenet;
-use moss_download::usenet_testkit::{counting_proxy, release, ARTICLE};
+use moss_download::usenet_testkit::{counting_proxy, release, LoopbackServer, ARTICLE};
 use moss_download::OnUnhealthy;
 use moss_release::{
     decide, Context, FormatSet, Profile, Propers, Protocol, RejectionCode, Release as Candidate,
@@ -111,6 +109,7 @@ async fn a_check_keeps_at_most_ten_requests_in_flight() {
         Arc::clone(&wide.catalog),
         None,
         &moss_platform::background::Background::new(),
+        Arc::clone(&wide.usenet),
     )
     .with_in_flight(60);
     health.seed(now()).await.unwrap();
@@ -125,7 +124,7 @@ async fn a_check_keeps_at_most_ten_requests_in_flight() {
 async fn the_job_does_not_start_a_file_while_a_stream_is_open() {
     let e = env(Setup::new("cy")).await;
     e.health.seed(now()).await.unwrap();
-    let open = engine_usenet::engine(&e.server).await.unwrap().activity();
+    let open = e.usenet.activity();
     let result = e.health.tick(BUDGET, &|_| {}).await.unwrap();
     assert!(result.yielded, "{result:?}");
     assert_eq!(result.checked, 0);
@@ -137,15 +136,16 @@ async fn the_job_does_not_start_a_file_while_a_stream_is_open() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_stream_counts_as_open_from_its_first_provider_read_until_dropped() {
     let e = env(Setup::new("co")).await;
-    let engine = engine_usenet::engine(&e.server).await.unwrap();
-    let mut reader = engine
-        .open_blob(&e.layout, &e.release.files[0].name)
+    let mut reader = e
+        .usenet
+        .open_marker(&e.layout, &e.release.files[0].name, None)
+        .await
         .unwrap();
     // Nothing of the file is in the fast start store: the read goes to
     // the provider and counts the stream.
     let mut byte = [0u8; 1];
     reader.read_exact(&mut byte).await.unwrap();
-    assert!(engine.busy());
+    assert!(e.usenet.busy());
     drop(reader);
 }
 
@@ -160,9 +160,10 @@ async fn a_streaming_miss_makes_the_file_due_and_keeps_its_state() {
     e.health.seed(now()).await.unwrap();
     assert!(e.row().await.unwrap().next_check_at > now() + DAY);
 
-    let engine = engine_usenet::engine(&e.server).await.unwrap();
-    let mut reader = engine
-        .open_blob(&e.layout, &e.release.files[0].name)
+    let mut reader = e
+        .usenet
+        .open_marker(&e.layout, &e.release.files[0].name, None)
+        .await
         .unwrap();
     let mut buf = Vec::new();
     reader.read_to_end(&mut buf).await.unwrap();
@@ -171,12 +172,12 @@ async fn a_streaming_miss_makes_the_file_due_and_keeps_its_state() {
     assert!(buf[3 * ARTICLE..4 * ARTICLE].iter().all(|b| *b == 0));
 
     let at = now();
-    assert_eq!(drain_misses(e.db.db(), at).await.unwrap(), 1);
+    assert_eq!(drain_misses(e.db.db(), &e.usenet, at).await.unwrap(), 1);
     let row = e.row().await.unwrap();
     assert_eq!(row.next_check_at, at);
     assert_eq!(row.state, state::HEALTHY);
     // Taken once: nothing left to drain.
-    assert_eq!(drain_misses(e.db.db(), at + 1).await.unwrap(), 0);
+    assert_eq!(drain_misses(e.db.db(), &e.usenet, at + 1).await.unwrap(), 0);
 }
 
 // Playback reads through a disabled client's provider too.
@@ -189,7 +190,7 @@ async fn a_stream_of_a_disabled_client_holds_the_job_back() {
     })
     .await;
     e.health.seed(now()).await.unwrap();
-    let open = engine_usenet::engine(&e.server).await.unwrap().activity();
+    let open = e.usenet.engine(&e.server).await.unwrap().activity();
     let result = e.health.tick(BUDGET, &|_| {}).await.unwrap();
     assert!(result.yielded, "{result:?}");
     assert_eq!(result.checked, 0);
@@ -207,15 +208,17 @@ async fn a_streaming_miss_of_a_disabled_client_is_taken() {
     .await;
     e.health.seed(now()).await.unwrap();
     assert!(e.row().await.unwrap().next_check_at > now() + DAY);
-    let engine = engine_usenet::engine(&e.server).await.unwrap();
-    let mut reader = engine
-        .open_blob(&e.layout, &e.release.files[0].name)
+    let _engine = e.usenet.engine(&e.server).await.unwrap();
+    let mut reader = e
+        .usenet
+        .open_marker(&e.layout, &e.release.files[0].name, None)
+        .await
         .unwrap();
     let mut buf = Vec::new();
     reader.read_to_end(&mut buf).await.unwrap();
     drop(reader);
     let at = now();
-    assert_eq!(drain_misses(e.db.db(), at).await.unwrap(), 1);
+    assert_eq!(drain_misses(e.db.db(), &e.usenet, at).await.unwrap(), 1);
     assert_eq!(e.row().await.unwrap().next_check_at, at);
 }
 

@@ -1,5 +1,5 @@
 //! Downloads again the titles of on-demand files whose download client was
-//! deleted or moved to another provider (`dependents=redownload`).
+//! deleted or changed so its source went away (`dependents=redownload`).
 //!
 //! The administrator's request lists the files on the gone source (see
 //! [`super::stream_sources`]) before it changes the client and starts a

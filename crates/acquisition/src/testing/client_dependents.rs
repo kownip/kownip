@@ -10,7 +10,6 @@ use crate::clients::model::ClientSettings;
 use crate::clients::store::{Store as ClientStore, Stored};
 use crate::usenet_health::{Owner, Research};
 use moss_catalog::{Library, Movie, VideoFile, KIND_MOVIES};
-use moss_download::engine_usenet::Server;
 use moss_jobs::tasks::{JobState, Options, Scheduler, Store as TaskStore, TaskState};
 use moss_platform::db::dbtest;
 use moss_platform::secrets::Secret;
@@ -214,9 +213,8 @@ impl Env {
     }
 }
 
-pub fn usenet_marker(server: &str, name: &str) -> Marker {
+pub fn usenet_marker(name: &str) -> Marker {
     Marker::Usenet {
-        server: server.into(),
         layout: "AAAA".into(),
         size: 10,
         name: name.into(),
@@ -231,8 +229,4 @@ pub fn torrent_marker(name: &str) -> Marker {
         size: 10,
         name: name.into(),
     }
-}
-
-pub fn key(s: &ClientSettings) -> String {
-    Server::of(&s.connection(&Secret::new("p"))).key()
 }

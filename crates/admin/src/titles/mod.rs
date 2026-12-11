@@ -216,6 +216,7 @@ pub struct Handler {
     health: Option<Arc<moss_acquisition::usenet_health::UsenetHealth>>,
     regroup: Option<Arc<dyn Regroup>>,
     library_only: bool,
+    usenet: Option<Arc<moss_download::engine_usenet::UsenetRuntime>>,
 }
 
 impl Handler {
@@ -238,7 +239,17 @@ impl Handler {
             health: None,
             regroup: None,
             library_only: false,
+            usenet: None,
         }
+    }
+
+    /// Attaches the built-in Usenet runtime.
+    pub fn with_usenet(
+        mut self,
+        usenet: Arc<moss_download::engine_usenet::UsenetRuntime>,
+    ) -> Handler {
+        self.usenet = Some(usenet);
+        self
     }
 
     /// Serves only what manages the library: settings, files and history. Not

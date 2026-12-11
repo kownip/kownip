@@ -14,7 +14,7 @@ use tokio::io::{AsyncRead, AsyncSeek, ReadBuf};
 use super::crypt::{Cipher, Crypt, BLOCK};
 use crate::layout::{self, Layout};
 use crate::nntp::Client;
-use crate::reader::{seek_target, Budget, ReaderOpts, SegmentReader};
+use crate::reader::{seek_target, Budget, Cache, Gaps, ReaderOpts, Report, SegmentReader};
 
 /// Where a stored (uncompressed) member's bytes are: spans of its volumes, in order,
 /// and the encryption when it has one.
@@ -175,6 +175,34 @@ impl MemberReader {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    /// Serves and keeps volume segments through `cache`, shared with other readers.
+    #[must_use]
+    pub fn with_cache(mut self, cache: Arc<Cache>) -> Self {
+        self.inner_reader_mut().set_cache(cache);
+        self
+    }
+
+    /// Tells `report` about every segment filled, padded or cut for a fault.
+    #[must_use]
+    pub fn with_report(mut self, report: Report) -> Self {
+        self.inner_reader_mut().set_report(report);
+        self
+    }
+
+    /// Shares the volume segments' holes with other readers.
+    #[must_use]
+    pub fn with_gaps(mut self, gaps: Arc<Gaps>) -> Self {
+        self.inner_reader_mut().set_gaps(gaps);
+        self
+    }
+
+    fn inner_reader_mut(&mut self) -> &mut SegmentReader {
+        match &mut self.0 {
+            Inner::Parts(r) => &mut r.inner,
+            Inner::Crypt(r) => &mut r.inner.inner,
+        }
     }
 
     /// The caller reads no further than `end`, so read-ahead stops there.

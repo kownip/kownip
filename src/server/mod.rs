@@ -191,6 +191,8 @@ pub struct AcquisitionDeps {
     /// The Usenet health checks the check-now route runs (the app's, so a
     /// check by hand and the job share one set of claims and repairs).
     pub usenet_health: Option<Arc<moss_acquisition::usenet_health::UsenetHealth>>,
+    /// The shared built-in Usenet runtime (NNTP pool, segment cache, jobs).
+    pub usenet_runtime: Option<Arc<moss_download::engine_usenet::UsenetRuntime>>,
     /// Called after a download client is created or updated; the app makes
     /// the scanner forget remembered probe failures.
     pub download_clients_changed: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -784,11 +786,18 @@ fn acquisition_routes(
     mut titles: moss_admin::titles::Handler,
 ) -> moss_admin::titles::Handler {
     let search = || {
-        Arc::new(moss_acquisition::titles::TitleSearch::from_db(
+        let search = moss_acquisition::titles::TitleSearch::from_db(
             deps.db.clone(),
             acquisition.poll_waker.clone(),
-        ))
+        );
+        Arc::new(match acquisition.usenet_runtime.clone() {
+            Some(usenet) => search.with_usenet(usenet),
+            None => search,
+        })
     };
+    if let Some(usenet) = acquisition.usenet_runtime.clone() {
+        titles = titles.with_usenet(usenet);
+    }
     let events = |requests: &Arc<moss_acquisition::requests::Requests>| {
         moss_acquisition::redownload::events(
             Arc::clone(requests),
@@ -805,6 +814,9 @@ fn acquisition_routes(
         moss_acquisition::quality::Store::new(deps.db.clone()),
         acquisition.poll_waker.clone(),
     );
+    if let Some(usenet) = acquisition.usenet_runtime.clone() {
+        admin = admin.with_usenet(usenet);
+    }
     if let Some(scheduler) = deps.scheduler.clone() {
         admin = admin.with_scheduler(scheduler);
     }
@@ -1214,6 +1226,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
             requests: Some(Arc::clone(&on.requests)),
             poll_waker: on.poll_waker.clone(),
             usenet_health: Some(Arc::clone(&on.usenet_health)),
+            usenet_runtime: Some(Arc::clone(&app.usenet_runtime)),
             download_clients_changed: Some({
                 let scanner = Arc::clone(&app.scanner);
                 Arc::new(move || scanner.forget_probe_failures())

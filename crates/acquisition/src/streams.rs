@@ -3,6 +3,7 @@
 //! for the importer, and [`EngineOpener`] opens a marker's bytes for vod.
 
 use std::pin::Pin;
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -16,26 +17,35 @@ use moss_vodengine::storage::stream::{Marker, OpenError, Opener, Stream, Unavail
 const OPEN_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Lists on-demand downloads of the built-in engines.
-pub struct EngineStreams;
+pub struct EngineStreams {
+    usenet: Arc<engine_usenet::UsenetRuntime>,
+}
+
+impl EngineStreams {
+    /// Lists on-demand downloads using `usenet` for built-in Usenet jobs.
+    pub fn new(usenet: Arc<engine_usenet::UsenetRuntime>) -> EngineStreams {
+        EngineStreams { usenet }
+    }
+}
 
 #[async_trait]
 impl StreamFiles for EngineStreams {
     async fn files(&self, output: &str) -> Result<Vec<StreamFile>, String> {
         if let Some(id) = output.strip_prefix(engine_usenet::STREAM_PREFIX) {
-            let engine = engine_usenet::with_job(id)
+            let engine = self
+                .usenet
+                .with_job(id)
                 .await
                 .ok_or_else(|| "the Usenet engine no longer has the job".to_string())?;
             let files = engine
                 .files(id)
                 .ok_or_else(|| "the job's files are not known".to_string())?;
-            let server = engine_usenet::key_of(&engine).to_string();
             return Ok(files
                 .into_iter()
                 .map(|(path, size, layout)| StreamFile {
                     path: path.clone(),
                     size,
                     marker: Marker::Usenet {
-                        server: server.clone(),
                         layout,
                         size,
                         name: path,
@@ -70,22 +80,28 @@ impl StreamFiles for EngineStreams {
 /// Opens markers on the app's runtime.
 pub struct EngineOpener {
     runtime: tokio::runtime::Handle,
+    usenet: Arc<engine_usenet::UsenetRuntime>,
     clients: Option<ClientStore>,
 }
 
 impl EngineOpener {
-    /// An opener that drives the engines on `runtime`.
-    pub fn new(runtime: tokio::runtime::Handle) -> EngineOpener {
+    /// An opener that drives the engines on `runtime`, using `usenet` for
+    /// Usenet stream markers.
+    pub fn new(
+        runtime: tokio::runtime::Handle,
+        usenet: Arc<engine_usenet::UsenetRuntime>,
+    ) -> EngineOpener {
         EngineOpener {
             runtime,
+            usenet,
             clients: None,
         }
     }
 
-    /// Checks markers against the download clients in `clients`: a file
-    /// whose client is gone is [`Unavailable`], and a Usenet engine runs on
-    /// the stored provider settings (also after a restart). Without a store
-    /// only running engines count.
+    /// Checks markers against the download clients in `clients`: a Usenet
+    /// marker requires at least one enabled built-in Usenet client, and a
+    /// torrent marker requires the built-in torrent client. Without a store,
+    /// Usenet reads require at least one provider configured on `usenet`.
     pub fn with_clients(mut self, clients: ClientStore) -> EngineOpener {
         self.clients = Some(clients);
         self
@@ -94,9 +110,9 @@ impl EngineOpener {
 
 /// What a marker's source is, once [`source`] found it set up.
 enum Source {
-    /// The stored provider of a Usenet marker; `None` when the opener has no
-    /// client store and the provider's engine runs.
-    Usenet(Option<engine_usenet::Server>),
+    /// Enabled Usenet provider settings from `clients` (`None` when the opener
+    /// has no client store and `usenet` already holds providers).
+    Usenet(Option<Vec<engine_usenet::Server>>),
     /// A torrent marker with the built-in torrent client set up.
     Torrent,
 }
@@ -104,28 +120,36 @@ enum Source {
 /// Finds the source of `marker` without network: the engine must be set up
 /// in this process and its download client must still exist. A client store
 /// that cannot be read is an error (not [`Unavailable`]).
-async fn source(clients: Option<&ClientStore>, marker: &Marker) -> Result<Source, OpenError> {
+async fn source(
+    clients: Option<&ClientStore>,
+    usenet: &engine_usenet::UsenetRuntime,
+    marker: &Marker,
+) -> Result<Source, OpenError> {
     match marker {
-        Marker::Usenet { server, .. } => {
-            if !engine_usenet::configured() {
-                return Err(Unavailable::EngineStopped.into());
-            }
+        Marker::Usenet { .. } => {
             let Some(clients) = clients else {
-                return match engine_usenet::running(server).await {
-                    Some(_) => Ok(Source::Usenet(None)),
-                    None => Err(Unavailable::ProviderRemoved.into()),
+                return if usenet.has_providers() {
+                    Ok(Source::Usenet(None))
+                } else {
+                    Err(Unavailable::ProviderRemoved.into())
                 };
             };
             let list = clients
                 .list_clients()
                 .await
                 .map_err(|e| OpenError::Failed(format!("cannot read the download clients: {e}")))?;
-            list.into_iter()
-                .filter(|c| c.settings.client_kind() == ClientKind::BuiltinUsenet)
+            let servers: Vec<engine_usenet::Server> = list
+                .into_iter()
+                .filter(|c| {
+                    c.settings.client_kind() == ClientKind::BuiltinUsenet && c.settings.enabled
+                })
                 .map(|c| engine_usenet::Server::of(&c.settings.connection(&c.secret)))
-                .find(|s| s.key() == *server)
-                .map(|s| Source::Usenet(Some(s)))
-                .ok_or(Unavailable::ProviderRemoved.into())
+                .collect();
+            if servers.is_empty() {
+                Err(Unavailable::ProviderRemoved.into())
+            } else {
+                Ok(Source::Usenet(Some(servers)))
+            }
         }
         Marker::Torrent { hash, .. } => {
             if !engine_torrent::configured() {
@@ -155,7 +179,7 @@ async fn source(clients: Option<&ClientStore>, marker: &Marker) -> Result<Source
 #[async_trait]
 impl Opener for EngineOpener {
     async fn check(&self, marker: &Marker) -> Result<(), Unavailable> {
-        match source(self.clients.as_ref(), marker).await {
+        match source(self.clients.as_ref(), &self.usenet, marker).await {
             Ok(_) => Ok(()),
             Err(OpenError::Unavailable(u)) => Err(u),
             // Not a fact about the source: the open reports it.
@@ -172,10 +196,11 @@ impl Opener for EngineOpener {
     ) -> Result<(Pin<Box<dyn Stream>>, tokio::runtime::Handle), OpenError> {
         let marker = marker.clone();
         let clients = self.clients.clone();
+        let usenet = Arc::clone(&self.usenet);
         let (tx, rx) = std::sync::mpsc::channel();
         self.runtime.spawn(async move {
             let result = async {
-                let found = source(clients.as_ref(), &marker).await?;
+                let found = source(clients.as_ref(), &usenet, &marker).await?;
                 match (marker, found) {
                     (Marker::Torrent { hash, file, .. }, _) => {
                         let engine = engine_torrent::engine()
@@ -191,27 +216,23 @@ impl Opener for EngineOpener {
                     }
                     (
                         Marker::Usenet {
-                            server,
-                            layout,
-                            name,
-                            job,
-                            ..
+                            layout, name, job, ..
                         },
-                        found,
+                        Source::Usenet(servers),
                     ) => {
-                        let engine = match found {
-                            // The stored settings apply to a running engine
-                            // too (a new password reaches it here).
-                            Source::Usenet(Some(stored)) => engine_usenet::engine(&stored)
+                        if let Some(servers) = servers {
+                            usenet
+                                .sync_providers(servers)
                                 .await
-                                .map_err(|e| OpenError::Failed(e.to_string()))?,
-                            _ => engine_usenet::running(&server)
-                                .await
-                                .ok_or(Unavailable::ProviderRemoved)?,
-                        };
-                        engine
+                                .map_err(|e| OpenError::Failed(e.to_string()))?;
+                        }
+                        usenet
                             .open_marker(&layout, &name, job.as_deref())
+                            .await
                             .map_err(|e| OpenError::Failed(e.to_string()))
+                    }
+                    (Marker::Usenet { .. }, Source::Torrent) => {
+                        unreachable!("Usenet marker checked as Usenet source")
                     }
                 }
             }

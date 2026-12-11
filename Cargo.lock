@@ -660,15 +660,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
 
 [[package]]
-name = "cobs"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0fa961b519f0b462e3a3b4a34b64d119eeaca1d59af726fe450bbba07a9fc0a1"
-dependencies = [
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "combine"
 version = "4.6.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1311,18 +1302,6 @@ checksum = "5ab6bbd053d3cdc62ba3de82aae11530a97bbd5b3a572fbdbcd0f0e545e3ff21"
 dependencies = [
  "serde",
 ]
-
-[[package]]
-name = "embedded-io"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ef1a6892d9eef45c8fa6b9e0086428a2cca8491aca8f787c534a3d6d0bcb3ced"
-
-[[package]]
-name = "embedded-io"
-version = "0.6.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "edd0f118536f44f5ccd48bcb8b111bdc3de888b58c74639dfb034a357d0f206d"
 
 [[package]]
 name = "encoding_rs"
@@ -2204,142 +2183,6 @@ dependencies = [
  "hashbrown 0.17.1",
  "serde",
  "serde_core",
-]
-
-[[package]]
-name = "infinidysk-archive"
-version = "0.0.0"
-dependencies = [
- "hmac 0.13.0",
- "infinidysk-core",
- "infinidysk-yenc",
- "lzma-rs",
- "sha1 0.11.0",
- "sha2 0.11.1",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "infinidysk-core"
-version = "0.0.0"
-dependencies = [
- "aes",
- "postcard",
- "serde",
- "thiserror 2.0.21",
- "uuid",
- "zstd",
-]
-
-[[package]]
-name = "infinidysk-db"
-version = "0.0.0"
-dependencies = [
- "futures-util",
- "infinidysk-core",
- "sha2 0.11.1",
- "sqlx",
- "thiserror 2.0.21",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "infinidysk-nntp"
-version = "0.0.0"
-dependencies = [
- "bytes",
- "infinidysk-core",
- "infinidysk-yenc",
- "nix 0.31.4",
- "rustls",
- "sha2 0.11.1",
- "socket2",
- "thiserror 2.0.21",
- "tokio",
- "tokio-rustls",
- "tokio-util",
- "toml",
- "tracing",
- "webpki-roots",
-]
-
-[[package]]
-name = "infinidysk-par2"
-version = "0.0.0"
-dependencies = [
- "infinidysk-yenc",
- "md-5",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "infinidysk-queue"
-version = "0.0.0"
-dependencies = [
- "bytes",
- "flate2",
- "futures-util",
- "infinidysk-archive",
- "infinidysk-core",
- "infinidysk-db",
- "infinidysk-nntp",
- "infinidysk-par2",
- "quick-xml 0.42.0",
- "regex",
- "sha2 0.11.1",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "tracing",
-]
-
-[[package]]
-name = "infinidysk-stream"
-version = "0.0.0"
-dependencies = [
- "bytes",
- "crc32fast",
- "futures-util",
- "infinidysk-core",
- "infinidysk-nntp",
- "nix 0.31.4",
- "quick_cache",
- "sha2 0.11.1",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "infinidysk-testkit"
-version = "0.0.0"
-dependencies = [
- "infinidysk-yenc",
- "rcgen",
- "rustls",
- "tokio",
- "tokio-rustls",
-]
-
-[[package]]
-name = "infinidysk-vfs"
-version = "0.0.0"
-dependencies = [
- "infinidysk-core",
- "infinidysk-db",
- "infinidysk-nntp",
- "infinidysk-stream",
- "quick_cache",
- "thiserror 2.0.21",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "infinidysk-yenc"
-version = "0.0.0"
-dependencies = [
- "cmake",
 ]
 
 [[package]]
@@ -3268,11 +3111,6 @@ dependencies = [
  "futures-util",
  "http",
  "http-body-util",
- "infinidysk-core",
- "infinidysk-nntp",
- "infinidysk-par2",
- "infinidysk-queue",
- "infinidysk-testkit",
  "md-5",
  "moss-accounts",
  "moss-catalog",
@@ -3280,6 +3118,7 @@ dependencies = [
  "moss-jobs",
  "moss-metadata",
  "moss-mock",
+ "moss-par2",
  "moss-platform",
  "moss-playback",
  "moss-release",
@@ -3310,7 +3149,6 @@ dependencies = [
  "futures-util",
  "http",
  "http-body-util",
- "infinidysk-testkit",
  "moss-accounts",
  "moss-acquisition",
  "moss-catalog",
@@ -3387,17 +3225,12 @@ dependencies = [
  "futures-util",
  "hex",
  "http",
- "infinidysk-core",
- "infinidysk-db",
- "infinidysk-nntp",
- "infinidysk-queue",
- "infinidysk-stream",
- "infinidysk-testkit",
- "infinidysk-vfs",
  "librqbit",
+ "moss-download",
  "moss-mock",
  "moss-platform",
  "moss-release",
+ "moss-usenet",
  "moss-vodengine",
  "percent-encoding",
  "reqwest 0.12.28",
@@ -3517,6 +3350,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "moss-par2"
+version = "0.1.0"
+dependencies = [
+ "crc32fast",
+ "md-5",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "moss-platform"
 version = "0.1.0"
 dependencies = [
@@ -3535,7 +3377,6 @@ dependencies = [
  "http-body-util",
  "hyper",
  "iana-time-zone",
- "infinidysk-nntp",
  "ipnet",
  "percent-encoding",
  "postgres",
@@ -3658,11 +3499,15 @@ dependencies = [
  "futures-util",
  "hmac 0.12.1",
  "lzma-rs",
+ "md-5",
+ "moss-par2",
  "quick-xml 0.42.0",
  "quick_cache",
+ "rcgen",
  "regex",
  "rustls",
  "serde",
+ "serde_json",
  "sha1 0.10.7",
  "sha2 0.10.9",
  "socket2",
@@ -4352,18 +4197,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "10ab3eb7f3becc3a1cbc4f2c6f20267996cfc1a6467a873763411b136a122715"
 dependencies = [
  "portable-atomic",
-]
-
-[[package]]
-name = "postcard"
-version = "1.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5431b3dcfdf6d1985c87d11f267a171c0dec0a8cd544c6727b747d36365f1fca"
-dependencies = [
- "cobs",
- "embedded-io 0.4.0",
- "embedded-io 0.6.1",
- "serde",
 ]
 
 [[package]]
@@ -5754,7 +5587,6 @@ dependencies = [
  "log",
  "memchr",
  "percent-encoding",
- "rustls",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -5764,8 +5596,6 @@ dependencies = [
  "tokio-stream",
  "tracing",
  "url",
- "uuid",
- "webpki-roots",
 ]
 
 [[package]]
@@ -5802,7 +5632,6 @@ dependencies = [
  "sqlx-postgres",
  "sqlx-sqlite",
  "syn 2.0.119",
- "thiserror 2.0.21",
  "tokio",
  "url",
 ]
@@ -5832,7 +5661,6 @@ dependencies = [
  "sqlx-core",
  "thiserror 2.0.21",
  "tracing",
- "uuid",
 ]
 
 [[package]]
@@ -5869,7 +5697,6 @@ dependencies = [
  "stringprep",
  "thiserror 2.0.21",
  "tracing",
- "uuid",
  "whoami",
 ]
 
@@ -5895,7 +5722,6 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "url",
- "uuid",
 ]
 
 [[package]]
@@ -6328,7 +6154,6 @@ version = "1.2.1+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d5755c51863cdac711f1956baf8eb9588e060755f7d3c4c979e70ea1e1f32cd7"
 dependencies = [
- "indexmap 2.14.2",
  "serde_core",
  "serde_spanned",
  "toml_datetime",
@@ -7404,34 +7229,6 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
-
-[[package]]
-name = "zstd"
-version = "0.14.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ad5020ab8f27bfc0024ad0a07aed6bf022a16208f479686fbed4fdd0c85eb0b3"
-dependencies = [
- "zstd-safe",
-]
-
-[[package]]
-name = "zstd-safe"
-version = "8.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5a9ea9cc2576c2fcc104e9cec04f46e3ede564f4fbc206831e4ef7e859a4140d"
-dependencies = [
- "zstd-sys",
-]
-
-[[package]]
-name = "zstd-sys"
-version = "2.1.3+zstd.1.5.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f729a06d0257428fd9d997ac8db7e1407bd0262ab016b085b36bc52957c0052d"
-dependencies = [
- "cc",
- "pkg-config",
-]
 
 [[package]]
 name = "zune-core"

@@ -2084,6 +2084,15 @@ impl Requests {
         self
     }
 
+    /// Attaches the built-in Usenet runtime to this service's grabber.
+    pub fn with_usenet(
+        mut self,
+        usenet: Arc<moss_download::engine_usenet::UsenetRuntime>,
+    ) -> Requests {
+        self.grabber = self.grabber.with_usenet(usenet);
+        self
+    }
+
     /// The grabber (its client store).
     pub fn grabber(&self) -> &Grabber {
         &self.grabber

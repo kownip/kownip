@@ -21,6 +21,12 @@ const TYPICAL_SEGMENT: u64 = 700 * 1024;
 pub(super) type Body = Result<Bytes, Arc<Error>>;
 type Flight = Shared<BoxFuture<'static, Body>>;
 
+pub(super) enum FlightLookup {
+    Hit(Bytes),
+    Join(Flight, watch::Receiver<Stage>),
+    Start(Flight),
+}
+
 #[derive(Clone)]
 struct ByLength;
 
@@ -142,11 +148,12 @@ impl Cache {
             self.served(&self.memory_hits, &data);
             return Ok(data);
         }
-        let (flight, leader) =
-            self.flight(client, message_id, workload, begin, stage.clone(), progress);
-        let Some(mut leader) = leader else {
-            return flight.await;
-        };
+        let (flight, mut leader) =
+            match self.flight(client, message_id, workload, begin, stage.clone(), progress) {
+                FlightLookup::Hit(data) => return Ok(data),
+                FlightLookup::Start(flight) => return flight.await,
+                FlightLookup::Join(flight, leader) => (flight, leader),
+            };
         let forward = async {
             if let Some(stage) = &stage {
                 loop {
@@ -191,10 +198,11 @@ impl Cache {
             .fetch_add(data.len() as u64, Ordering::Relaxed);
     }
 
-    /// The fetch in flight for `message_id`, and the leader's stages when it was already
-    /// running. A fetch is joined only when it started at least as urgent as `workload`:
+    /// The fetch in flight for `message_id`, a memory hit when another fetch
+    /// landed after the unlocked check in `body`, or a newly started fetch.
+    /// A fetch is joined only when it started at least as urgent as `workload`:
     /// playback never waits behind a health check's admission.
-    fn flight(
+    pub(super) fn flight(
         self: &Arc<Self>,
         client: &Arc<Client>,
         message_id: &str,
@@ -202,7 +210,7 @@ impl Cache {
         begin: Option<u64>,
         stage: Option<Arc<watch::Sender<Stage>>>,
         progress: Option<Progress>,
-    ) -> (Flight, Option<watch::Receiver<Stage>>) {
+    ) -> FlightLookup {
         let mut inflight = self.inflight.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some((flight, leader)) = inflight
             .flights
@@ -210,7 +218,13 @@ impl Cache {
             .filter(|running| running.workload.lane() <= workload.lane())
             .and_then(|running| Some((running.flight.upgrade()?, running.stage.clone())))
         {
-            return (flight, Some(leader));
+            return FlightLookup::Join(flight, leader);
+        }
+        // Re-check memory under `inflight.lock()`: another fetch may have inserted
+        // the body and dropped `Landing` after the unlocked check in `body()`.
+        if let Some(data) = self.memory.get(message_id) {
+            self.served(&self.memory_hits, &data);
+            return FlightLookup::Hit(data);
         }
         inflight.generation += 1;
         let generation = inflight.generation;
@@ -254,7 +268,7 @@ impl Cache {
                 },
             );
         }
-        (flight, None)
+        FlightLookup::Start(flight)
     }
 }
 

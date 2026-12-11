@@ -1,9 +1,13 @@
 //! Command usenet-check STATs every segment of a release on the Usenet
-//! provider of the moss database, and prints a JSON report. It never prints
-//! the provider's host, user name or password.
+//! provider of the moss database, or runs the `--bench` playback throughput
+//! and seek-latency benchmark, and prints a JSON report. It never prints the
+//! provider's host, user name or password.
 //!
 //! usenet-check (<nzb path> | --file <catalog file id>) --db <moss.db>
 //!     [--connections N] [--all]
+//! usenet-check --bench (--file <catalog file id> | --marker <path>) --db <moss.db>
+//!     [--connections N] [--seeks N] [--bytes N] [--readers N]
+//!     [--initial-ahead N] [--max-ahead N]
 //!
 //! It runs no migration and writes no rows. It reads the secret key from
 //! `secret.key` next to the database, as moss keeps it in its data directory. Use a copy of a live database. `--all` counts every missing segment; without it the
@@ -11,7 +15,7 @@
 
 use std::process::ExitCode;
 
-use moss_acquisition::usenet_check::{run, Command};
+use moss_acquisition::usenet_check::{execute, Command};
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -46,7 +50,7 @@ async fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     }
-    match run(&cmd, &db).await {
+    match execute(&cmd, &db).await {
         Ok(report) => {
             println!(
                 "{}",

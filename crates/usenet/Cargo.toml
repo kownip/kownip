@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# Test support (LoopbackServer, deterministic yEnc corpus). Product builds leave it off.
+testing = ["dep:rcgen"]
+
 [dependencies]
 aes.workspace = true
 aws-lc-rs.workspace = true
@@ -13,11 +17,14 @@ flate2.workspace = true
 futures-util.workspace = true
 hmac.workspace = true
 lzma-rs.workspace = true
+moss-par2.workspace = true
 quick_cache.workspace = true
 quick-xml.workspace = true
+rcgen = { workspace = true, optional = true }
 regex.workspace = true
 rustls.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 sha1.workspace = true
 sha2.workspace = true
 socket2.workspace = true
@@ -29,4 +36,6 @@ tracing.workspace = true
 webpki-roots.workspace = true
 
 [dev-dependencies]
+md-5.workspace = true
+rcgen.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

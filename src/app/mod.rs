@@ -257,6 +257,9 @@ pub struct App {
     pub memory: Arc<dyn moss_admin::dashboard::MemoryStats>,
     /// Finding and downloading new media; `None` when it is off.
     pub acquisition: Option<acquisition::Acquisition>,
+    /// The shared built-in Usenet runtime (NNTP pool, segment cache, jobs).
+    /// On-demand files read through it even while acquisition is off.
+    pub usenet_runtime: Arc<moss_download::engine_usenet::UsenetRuntime>,
     /// The timers, loops and one-off tasks the services run in the
     /// background; [`App::close`] stops them and waits for them.
     background: Background,
@@ -483,11 +486,22 @@ impl App {
 
         // 15. the vod engine, unless the caller injected one. It reads an
         // on-demand file through `opener`, as every other reader does.
+        let usenet_runtime = Arc::new(moss_download::engine_usenet::UsenetRuntime::new(
+            std::path::Path::new(&cfg.data_dir).join("usenet"),
+        ));
+        if let Err(error) =
+            moss_acquisition::usenet_health::sync_runtime(&database, &usenet_runtime).await
+        {
+            tracing::warn!(%error, "usenet: initial provider sync failed");
+        }
         let opener: Arc<dyn moss_vodengine::storage::stream::Opener> = Arc::new(
-            moss_acquisition::streams::EngineOpener::new(tokio::runtime::Handle::current())
-                .with_clients(moss_acquisition::clients::store::Store::new(
-                    database.clone(),
-                )),
+            moss_acquisition::streams::EngineOpener::new(
+                tokio::runtime::Handle::current(),
+                Arc::clone(&usenet_runtime),
+            )
+            .with_clients(moss_acquisition::clients::store::Store::new(
+                database.clone(),
+            )),
         );
         //
         // Building it is blocking work: it opens the index connection and runs
@@ -1016,6 +1030,7 @@ impl App {
                 schedules: &schedules,
                 scans: &scans,
                 background: &background,
+                usenet: &usenet_runtime,
             })
             .await;
             match started {
@@ -1344,6 +1359,7 @@ impl App {
                 .clone()
                 .unwrap_or_else(|| Arc::new(moss_admin::dashboard::NoMemory)),
             acquisition,
+            usenet_runtime,
             export_strm,
             webdav,
             nfs,

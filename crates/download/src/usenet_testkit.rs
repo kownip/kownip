@@ -6,9 +6,31 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use infinidysk_testkit::{post, Article};
+use moss_usenet::layout::{Layout, Segment};
+use moss_usenet::plan::Source;
+pub use moss_usenet::testkit::{post, Article, Impairment, LoopbackServer};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+
+/// Encodes a plain single-file stream layout for `articles` posting `len` bytes
+/// in `article_size`-byte segments, ready for [`crate::engine_usenet::UsenetRuntime`]
+/// and `Marker::Usenet.layout`.
+pub fn plain_layout(articles: &[Article], len: usize, article_size: usize) -> String {
+    let segments = articles
+        .iter()
+        .enumerate()
+        .map(|(i, article)| Segment {
+            message_id: article.message_id.clone(),
+            size: (len - i * article_size).min(article_size) as u64,
+            begin: Some((i * article_size) as u64),
+            alternates: Vec::new(),
+        })
+        .collect();
+    let layout = Layout::new(segments).expect("non-empty test articles");
+    Source::Plain { layout }
+        .to_json()
+        .expect("serialize plain test Source")
+}
 
 /// The article size of the test posts.
 pub const ARTICLE: usize = 16 << 10;

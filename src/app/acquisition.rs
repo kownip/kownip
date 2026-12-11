@@ -90,6 +90,8 @@ pub(super) struct Parts<'a> {
     pub schedules: &'a Arc<schedules::Registry>,
     pub scans: &'a Arc<moss_scan::Starter>,
     pub background: &'a Background,
+    /// The shared built-in Usenet runtime (NNTP pool, segment cache, jobs).
+    pub usenet: &'a Arc<engine_usenet::UsenetRuntime>,
 }
 
 /// Turns acquisition on for an install that already uses it (it has an indexer
@@ -137,6 +139,7 @@ pub(super) async fn start(parts: Parts<'_>) -> Result<Acquisition> {
         schedules,
         scans,
         background,
+        usenet,
     } = parts;
     let access = || Arc::clone(access) as Arc<dyn identity::Access>;
     let invalidator = || {
@@ -155,7 +158,10 @@ pub(super) async fn start(parts: Parts<'_>) -> Result<Acquisition> {
     // New grabs and finished built-in Usenet jobs wake the download poller,
     // so their state and import follow at once.
     let poll_waker = PollWaker::default();
-    let title_search = Arc::new(titles::TitleSearch::from_db(db.clone(), poll_waker.clone()));
+    let title_search = Arc::new(
+        titles::TitleSearch::from_db(db.clone(), poll_waker.clone())
+            .with_usenet(Arc::clone(usenet)),
+    );
     titles::register(scheduler, &title_search)?;
     wanted::register(
         scheduler,
@@ -171,6 +177,7 @@ pub(super) async fn start(parts: Parts<'_>) -> Result<Acquisition> {
         Arc::clone(store),
         Some(access()),
         Arc::clone(thresholds),
+        Arc::clone(usenet),
     ));
     fast_start::register(scheduler, &fast_start)?;
 
@@ -181,6 +188,7 @@ pub(super) async fn start(parts: Parts<'_>) -> Result<Acquisition> {
             Arc::clone(store),
             Some(invalidator()),
             background,
+            Arc::clone(usenet),
         )
         .with_research(Arc::clone(&title_search) as _),
     );
@@ -218,6 +226,7 @@ pub(super) async fn start(parts: Parts<'_>) -> Result<Acquisition> {
         .with_title_details(Arc::clone(metadata) as _)
         .with_title_art(Arc::clone(metadata_tasks) as _)
         .with_access(access())
+        .with_usenet(Arc::clone(usenet))
         .with_jobs(Arc::clone(scheduler)),
     );
     requests.register_jobs()?;
@@ -234,7 +243,6 @@ pub(super) async fn start(parts: Parts<'_>) -> Result<Acquisition> {
         persistence: true,
         initial_peers: Vec::new(),
     });
-    engine_usenet::configure(data_dir.join("usenet"));
 
     // The download poller: follows grabs, imports finished downloads,
     // blocklists failed ones.
@@ -244,7 +252,7 @@ pub(super) async fn start(parts: Parts<'_>) -> Result<Acquisition> {
         quality::Store::new(db.clone()),
         Some(Arc::clone(scans) as _),
     )
-    .with_streams(Arc::new(streams::EngineStreams))
+    .with_streams(Arc::new(streams::EngineStreams::new(Arc::clone(usenet))))
     .with_marks(db.clone());
     let poller = Arc::new(
         poll::Poller::new(
@@ -254,6 +262,7 @@ pub(super) async fn start(parts: Parts<'_>) -> Result<Acquisition> {
             importer,
             poll_waker.clone(),
         )
+        .with_usenet(Arc::clone(usenet))
         .with_events(redownload::events(
             Arc::clone(&requests),
             Arc::clone(&title_search),
@@ -261,7 +270,7 @@ pub(super) async fn start(parts: Parts<'_>) -> Result<Acquisition> {
         )),
     );
     let waker = poller.waker();
-    engine_usenet::on_settled(move || waker.wake());
+    usenet.on_settled(move || waker.wake());
     poller.register(scheduler)?;
     requests.register_sweep(scheduler)?;
 

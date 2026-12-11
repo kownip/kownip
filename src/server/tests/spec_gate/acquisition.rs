@@ -240,15 +240,8 @@ pub(super) async fn download_clients() -> Report {
     g.send(delete(store).p("id", &news), 204).await;
     g.send(delete(store).p("id", &s.client), 409).await;
 
-    // A library file that streams from the client keeps it from going.
-    let key = moss_download::engine_usenet::provider_key("127.0.0.1", port, "u");
-    let db = &g.env.app.db;
-    db.query("INSERT INTO stream_sources (file_id, kind, source_key, updated_at) VALUES (?, 'usenet', ?, 0)")
-        .bind(s.w.batman_file.clone())
-        .bind(key)
-        .execute(db)
-        .await
-        .expect("a streamed file");
+    // Dune from World::boot streams from the built-in Usenet source, so deleting the sole
+    // Usenet client leaves it without a provider.
     let lost = g
         .send(
             get("/api/v1/admin/download-clients/{id}/dependents").p("id", &news),

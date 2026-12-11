@@ -564,6 +564,17 @@ pub fn build(
     connection: Connection,
     http: reqwest::Client,
 ) -> Box<dyn DownloadClient> {
+    build_with(kind, connection, http, None)
+}
+
+/// The adapter for `kind`, using `usenet` when `kind` is
+/// [`ClientKind::BuiltinUsenet`].
+pub fn build_with(
+    kind: ClientKind,
+    connection: Connection,
+    http: reqwest::Client,
+    usenet: Option<&std::sync::Arc<engine_usenet::UsenetRuntime>>,
+) -> Box<dyn DownloadClient> {
     match kind {
         ClientKind::Sabnzbd => Box::new(sabnzbd::Sabnzbd::new(connection, http)),
         ClientKind::Nzbget => Box::new(nzbget::Nzbget::new(connection, http)),
@@ -577,6 +588,9 @@ pub fn build(
             Box::new(blackhole::Blackhole::new(connection, Protocol::Torrent))
         }
         ClientKind::BuiltinTorrent => Box::new(engine_torrent::BuiltinTorrent::new(connection)),
-        ClientKind::BuiltinUsenet => Box::new(engine_usenet::BuiltinUsenet::new(connection)),
+        ClientKind::BuiltinUsenet => Box::new(engine_usenet::BuiltinUsenet::new(
+            connection,
+            usenet.cloned(),
+        )),
     }
 }

@@ -7,8 +7,8 @@
 //!    the MD5 of the first 16 KiB) and STAT their articles;
 //! 2. read the index and as many recovery volumes as the missing slices
 //!    need, in memory (at most [`PAR2_BYTES`]);
-//! 3. stream every other needed article once through InfiniDysk's RS
-//!    decoder (`infinidysk_par2::Repair`), never keeping the release;
+//! 3. stream every other needed article once through the RS decoder
+//!    (`moss_par2::Repair`), never keeping the release;
 //! 4. cut the rebuilt slices into the missing articles and write each as a
 //!    patch under `<data dir>/usenet/patches/<job>/`, listed in
 //!    `patches.json` there. The engine's clients serve them in place of
@@ -24,13 +24,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use futures_util::StreamExt as _;
-use infinidysk_core::FileMeta;
-use infinidysk_nntp::{Body, Client, Workload};
-use infinidysk_par2::{Id, Rank, Reader, Repair};
+use moss_download::engine_usenet::{
+    self, ArticleBody, ArticleError, Par2Volume, Patch, UsenetClient, UsenetRelease, UsenetRuntime,
+    Workload,
+};
+use moss_par2::{Id, Rank, Reader, Repair};
 use tokio_util::sync::CancellationToken;
 
-use super::usenet_health::{error_text, segment_ids, Providers};
-use moss_download::engine_usenet::{self, Par2Volume, Patch, UsenetRelease};
+use super::usenet_health::error_text;
 use moss_platform::background::Background;
 use moss_platform::db::{self, Db};
 use moss_platform::timestamp::Timestamp;
@@ -88,9 +89,9 @@ impl From<Stop> for Fail {
     }
 }
 
-fn par2(e: infinidysk_par2::Error) -> Fail {
+fn par2(e: moss_par2::Error) -> Fail {
     match e {
-        infinidysk_par2::Error::Cancelled => Fail::Cancelled,
+        moss_par2::Error::Cancelled => Fail::Cancelled,
         e => Fail::Unrepairable(format!("PAR2: {e}")),
     }
 }
@@ -99,20 +100,20 @@ fn unrepairable(why: &str) -> Fail {
     Fail::Unrepairable(why.to_string())
 }
 
-/// Where a repair reads: the engine's shared client, and the providers whose
-/// streams and downloads it gives way to.
+/// Where a repair reads: the runtime's shared client, giving way to streams
+/// and downloads on the same runtime.
 struct Link<'a> {
-    client: &'a Client,
-    gives_way_to: &'a Providers,
+    runtime: &'a UsenetRuntime,
+    client: UsenetClient,
 }
 
-/// Waits while a stream or download of `link`'s providers is open.
+/// Waits while a stream or download on `link.runtime` is open.
 async fn gate(link: &Link<'_>, cancel: &CancellationToken) -> Result<(), Stop> {
     loop {
         if cancel.is_cancelled() {
             return Err(Stop::Cancelled);
         }
-        if !link.gives_way_to.busy().await {
+        if !link.runtime.busy() {
             return Ok(());
         }
         tokio::select! {
@@ -122,18 +123,17 @@ async fn gate(link: &Link<'_>, cancel: &CancellationToken) -> Result<(), Stop> {
     }
 }
 
-fn stop(e: &infinidysk_nntp::Error) -> Stop {
-    use infinidysk_nntp::Error as E;
+fn stop(e: &ArticleError) -> Stop {
     match e {
-        E::NotFound | E::Yenc(_) | E::CrcMismatch { .. } | E::TooLarge => Stop::Gone,
+        ArticleError::NotFound | ArticleError::Corrupt => Stop::Gone,
         e => Stop::Retry(error_text(e)),
     }
 }
 
-async fn body(link: &Link<'_>, id: &str, cancel: &CancellationToken) -> Result<Body, Stop> {
+async fn body(link: &Link<'_>, id: &str, cancel: &CancellationToken) -> Result<ArticleBody, Stop> {
     gate(link, cancel).await?;
     tokio::select! {
-        r = link.client.body_with(id, Workload::Health, None, None, None) => r.map_err(|e| stop(&e)),
+        r = link.client.body(id, Workload::Health) => r.map_err(|e| stop(&e)),
         _ = cancel.cancelled() => Err(Stop::Cancelled),
     }
 }
@@ -141,7 +141,7 @@ async fn body(link: &Link<'_>, id: &str, cancel: &CancellationToken) -> Result<B
 async fn stat(link: &Link<'_>, id: &str, cancel: &CancellationToken) -> Result<(), Stop> {
     gate(link, cancel).await?;
     tokio::select! {
-        r = link.client.stat(id, Workload::Health, None) => r.map_err(|e| stop(&e)),
+        r = link.client.stat(id, Workload::Health) => r.map_err(|e| stop(&e)),
         _ = cancel.cancelled() => Err(Stop::Cancelled),
     }
 }
@@ -177,23 +177,22 @@ impl Source {
     }
 }
 
-/// Repairs the file with layout `meta` (named `name`) of job `job` from
-/// `release`'s PAR2 set, and writes the patches. It reads through `client`
-/// and pauses while a stream or download of `gives_way_to` is open.
+/// Repairs the file with `layout` (`Source` JSON, named `name`) of job `job`
+/// from `release`'s PAR2 set, and writes the patches. It reads through
+/// `runtime` and pauses while a stream or download on it is open.
 pub(crate) async fn repair(
-    client: &Client,
-    gives_way_to: &Providers,
+    runtime: &UsenetRuntime,
     release: &UsenetRelease,
-    meta: &FileMeta,
+    layout: &str,
     name: &str,
     job: &str,
     cancel: &CancellationToken,
 ) -> Outcome {
     let link = Link {
-        client,
-        gives_way_to,
+        runtime,
+        client: runtime.client(),
     };
-    let rebuilt = match run(&link, release, meta, name, cancel).await {
+    let rebuilt = match run(&link, release, layout, name, cancel).await {
         Ok(r) => r,
         Err(Fail::Unrepairable(why)) => return Outcome::Unrepairable(why),
         Err(Fail::Retry(why)) => return Outcome::Retry(why),
@@ -205,7 +204,7 @@ pub(crate) async fn repair(
     if rebuilt.is_empty() {
         return Outcome::Repaired(Vec::new());
     }
-    match write_patches(job, rebuilt).await {
+    match write_patches(runtime, job, rebuilt).await {
         Ok(patches) => Outcome::Repaired(patches),
         Err(why) => Outcome::Retry(why),
     }
@@ -217,12 +216,15 @@ type Rebuilt = (String, u64, u64, Vec<u8>);
 async fn run(
     link: &Link<'_>,
     release: &UsenetRelease,
-    meta: &FileMeta,
+    layout: &str,
     name: &str,
     cancel: &CancellationToken,
 ) -> Result<Vec<Rebuilt>, Fail> {
-    let posted = posted_files(release, meta, name)?;
-    let wanted: HashSet<String> = segment_ids(meta).into_iter().collect();
+    let posted = posted_files(release, layout, name)?;
+    let wanted: HashSet<String> = engine_usenet::layout_segments(layout)
+        .map_err(|e| unrepairable(&e))?
+        .into_iter()
+        .collect();
     let affected: HashSet<usize> = posted
         .iter()
         .enumerate()
@@ -304,7 +306,7 @@ async fn run(
 
 /// The release's data files; a release kept before them falls back to the
 /// file itself (a plain post).
-fn posted_files(release: &UsenetRelease, meta: &FileMeta, name: &str) -> Result<Vec<Posted>, Fail> {
+fn posted_files(release: &UsenetRelease, layout: &str, name: &str) -> Result<Vec<Posted>, Fail> {
     if !release.files.is_empty() {
         return Ok(release
             .files
@@ -315,12 +317,12 @@ fn posted_files(release: &UsenetRelease, meta: &FileMeta, name: &str) -> Result<
             })
             .collect());
     }
-    match meta {
-        FileMeta::Nzb(f) => Ok(vec![Posted {
+    match engine_usenet::plain_layout_segments(layout) {
+        Ok(Some(ids)) => Ok(vec![Posted {
             name: name.to_string(),
-            ids: f.segments.items.iter().map(|s| s.id.clone()).collect(),
+            ids,
         }]),
-        FileMeta::Multipart(_) => Err(unrepairable("the release's data files are not known")),
+        Ok(None) | Err(_) => Err(unrepairable("the release's data files are not known")),
     }
 }
 
@@ -343,7 +345,7 @@ async fn heads(
                     file_size: Some(b.file_size),
                     part: Some(b.data.len() as u64),
                     hash_16k: (b.data.len() >= 16 << 10 || b.data.len() as u64 == b.file_size)
-                        .then(|| infinidysk_par2::hash_16k(&b.data)),
+                        .then(|| moss_par2::hash_16k(&b.data)),
                 }),
                 Err(Stop::Gone) => match p.ids.get(1) {
                     Some(second) => match body(link, second, cancel).await {
@@ -449,7 +451,7 @@ async fn read_volume(
 /// The posted file of each PAR2 source: by name, then by size, then by the
 /// MD5 of the first 16 KiB. `None` where nothing matches.
 fn map_sources(
-    rs: &infinidysk_par2::RepairSet<'_>,
+    rs: &moss_par2::RepairSet<'_>,
     posted: &[Posted],
     heads: &[Head],
 ) -> Vec<Option<usize>> {
@@ -750,7 +752,7 @@ impl SliceBuf {
                     if off + take as u64 == slice_end {
                         match decoder.feed(s.first + local, &self.buf, || cancel.is_cancelled()) {
                             Ok(()) => {}
-                            Err(infinidysk_par2::Error::Slice { .. }) => bad.push(local),
+                            Err(moss_par2::Error::Slice { .. }) => bad.push(local),
                             Err(e) => return Err(par2(e)),
                         }
                         self.at = None;
@@ -768,11 +770,14 @@ impl SliceBuf {
 }
 
 /// Writes rebuilt articles as patch files of `job`, adds them to the job's
-/// patch list, and serves them.
-async fn write_patches(job: &str, rebuilt: Vec<Rebuilt>) -> Result<Vec<Patch>, String> {
+/// patch list, and serves them on `runtime`.
+async fn write_patches(
+    runtime: &UsenetRuntime,
+    job: &str,
+    rebuilt: Vec<Rebuilt>,
+) -> Result<Vec<Patch>, String> {
     use sha1::Digest as _;
-    let root = engine_usenet::patches_dir()
-        .ok_or_else(|| "the Usenet engine is not configured".to_string())?;
+    let root = runtime.patches_dir();
     let folder = engine_usenet::safe(job);
     let dir = root.join(&folder);
     let io = |_: std::io::Error| "cannot write the repaired articles".to_string();
@@ -805,7 +810,7 @@ async fn write_patches(job: &str, rebuilt: Vec<Rebuilt>) -> Result<Vec<Patch>, S
         .await
         .map_err(io)?;
     tokio::fs::rename(&tmp, &list_path).await.map_err(io)?;
-    engine_usenet::add_patches(job, patches.clone());
+    runtime.add_patches(job, patches.clone());
     Ok(patches)
 }
 
@@ -836,7 +841,7 @@ pub async fn save_patches(db: &Db, job: &str, patches: &[Patch]) -> Result<(), d
 /// Deletes the patches of jobs no live file uses any more (no
 /// `usenet_health` row): rows, files and the served copies. Returns how
 /// many jobs it cleared.
-pub async fn drop_orphans(db: &Db) -> Result<usize, db::Error> {
+pub async fn drop_orphans(db: &Db, runtime: Option<&UsenetRuntime>) -> Result<usize, db::Error> {
     let rows = db
         .query(
             "SELECT DISTINCT job_id FROM usenet_patches WHERE job_id NOT IN \
@@ -851,9 +856,9 @@ pub async fn drop_orphans(db: &Db) -> Result<usize, db::Error> {
             .bind(job.as_str())
             .execute(db)
             .await?;
-        engine_usenet::forget_patches(&job);
-        if let Some(root) = engine_usenet::patches_dir() {
-            let dir = root.join(engine_usenet::safe(&job));
+        if let Some(runtime) = runtime {
+            runtime.forget_patches(&job);
+            let dir = runtime.patches_dir().join(engine_usenet::safe(&job));
             if let Err(e) = tokio::fs::remove_dir_all(&dir).await {
                 if e.kind() != std::io::ErrorKind::NotFound {
                     tracing::warn!(job = %job, "usenet repair: cannot delete the patches");

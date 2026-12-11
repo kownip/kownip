@@ -954,6 +954,15 @@ impl IndexerInput {
 impl ClientInput {
     /// The checked settings and the secret (`None`: keep the stored one).
     pub fn check(&self) -> Result<(ClientSettings, Option<Secret>), api::Error> {
+        self.check_in(None)
+    }
+
+    /// Like [`check`](Self::check), also checking the fast-start budget
+    /// ceiling against `usenet_folder` when provided.
+    pub fn check_in(
+        &self,
+        usenet_folder: Option<&std::path::Path>,
+    ) -> Result<(ClientSettings, Option<Secret>), api::Error> {
         const CODE: ErrorCode = crate::codes::INVALID_DOWNLOAD_CLIENT;
         let name = text(CODE, "name", &self.name, MAX_NAME, true)?;
         let kind = ClientKind::from_key(self.kind.trim())
@@ -1121,7 +1130,7 @@ impl ClientInput {
             connections.unwrap_or(moss_download::engine_usenet::DEFAULT_CONNECTIONS as u32),
             &self.fast_start_input(),
             || {
-                let folder = moss_download::engine_usenet::folder()?;
+                let folder = usenet_folder?;
                 fast_start::ceiling(&fast_start::store_dir(folder, &provider))
             },
         )?;

@@ -199,7 +199,7 @@ time, after the current title-management and kow work. Each step keeps moss work
   `crates/usenet`, delete `infinidysk/` and the in-memory DB. Gate: planner tests on
   obfuscated, PAR2-named, RAR, 7z and plain NZBs; an on-demand grab end to end on the fake server; a marker imported through one provider plays after
   that client is replaced by another provider; the Night of the
-  Living Dead REMUX plays live; on starr one reader does at least 61 MB/s and a seek gets its first byte in under 0.3 s (nzbdav's numbers, design section 11); `cargo tree` shows no infinidysk; `make check`. Also: one `UsenetRuntime` that owns the engine's process-wide state (optimizations.md M-P1-5 group 1, moved here: the new engine gets it from the start; tune the reader preset windows on starr; the probe preset stays strict, and the derived AES key is stored as is (decided 2026-12-04).
+  Living Dead REMUX plays live; on starr one reader does at least 61 MB/s and a seek gets its first byte in under 0.3 s (nzbdav's numbers, design section 11); `cargo tree` shows no infinidysk; `make check`. Also: one `UsenetRuntime` that owns the engine's process-wide state (optimizations.md M-P1-5 group 1, moved here: the new engine gets it from the start; tune the reader preset windows on starr; the probe preset stays strict, and the derived AES key is stored as is (decided 2026-12-04). Branch: feat/usenet-u4, worktree: /Users/littlerandom/.worktrees/kownip/t3-88bb8635-ed9691bff7da41fa
 - [ ] **U4b (moss). Download clients: dependents for provider-free markers.** Merge with U4. Markers name no provider after U4, so
   deleting a Usenet client, or changing its provider, leaves files without a source only when no Usenet provider is
   left. Change the gone-source rule and the `dependents` count in `stream_sources.rs`, `client_redownload`, and the
@@ -377,7 +377,6 @@ Each item starts from `perf/optimization-high` on its own branch. One commit per
 
 - [ ] **Race: `POST /api/v1/admin/schedules/export.strm/run` answers 500 "tasks: job is not active"** (seen once under load by the
   contract gate, 2026-12-09, from M-N5; find the race).
-- [ ] **M-N6 (rest). Check whether the infinidysk rev pin in Cargo.toml (f9fa64d) needs the fork fix ec0ec457, or whether the local path patch makes the pin moot.**
 
 - [ ] **M-N7. Error codes on indexer and client status** (found 2026-12-09 in the K-N2 review). `IndexerStatus.last_error` (RSS,
   health) and the pause notice are plain strings, so kow shows moss's technical text (e.g. a refused address). Add

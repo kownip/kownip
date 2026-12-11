@@ -40,6 +40,7 @@ async fn repaired_bodies_and_stat_use_no_provider_or_request_slot() {
                     file_size: 200,
                     part: Some(2),
                     total: Some(3),
+                    name: None,
                 }))
             }) as crate::nntp::RepairFuture<'_>
         })
@@ -273,4 +274,27 @@ async fn a_provider_removed_and_added_again_still_counts_its_old_connections() {
     read.await.unwrap().unwrap();
     second.await.unwrap().unwrap();
     assert_eq!(peak, 1, "max_connections is 1 and the old read holds it");
+}
+
+#[tokio::test]
+async fn empty_provider_client_returns_unavailable_until_replaced() {
+    let corpus = Corpus::generate(11, 1, 1024);
+    let server = LoopbackServer::start(corpus.articles.clone())
+        .await
+        .unwrap();
+    let (client, _) = new_client([], options(1));
+    assert!(matches!(
+        body(&client, &corpus.articles[0].message_id).await,
+        Err(Error::Unavailable)
+    ));
+    assert!(matches!(
+        client
+            .stat(&corpus.articles[0].message_id, Workload::Queue)
+            .await,
+        Err(Error::Unavailable)
+    ));
+
+    client.replace([kept(&server, 1, 0)]).unwrap();
+    let got = body(&client, &corpus.articles[0].message_id).await.unwrap();
+    assert_eq!(got.data.as_ref(), corpus.data.as_slice());
 }

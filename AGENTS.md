@@ -3,8 +3,7 @@
 Also read `/Users/littlerandom/development/kownip/AGENTS.md`: it holds the rules shared by all kownip projects. It points to notes (delegation, git/worktrees/commits) to read when the task needs them.
 
 This is the one kownip repo: moss (Cargo workspace: the top crate at the root plus `crates/`, see `README.md`),
-the vod engine in `crates/vod/`, the web app in `kow/`, and our InfiniDysk fork in `infinidysk/` (a workspace of its own,
-see `infinidysk/KOWNIP.md`). `kow/` and `crates/vod/` have their own `AGENTS.md`. Agent skills, notes and profiles are in
+the vod engine in `crates/vod/`, and the web app in `kow/`. `kow/` and `crates/vod/` have their own `AGENTS.md`. Agent skills, notes and profiles are in
 `.agents/`. Build and test with
 cargo; the gate before calling a change done is `make check`. `./dev` (at the root; helpers in `scripts/dev/`) runs the stack on
 the data in the parent folder.
@@ -46,6 +45,6 @@ in `/Users/littlerandom/development/kownip/kownip/.agents/notes/git-and-flow.md`
 - **Clean up a finished worktree.** When its branch is merged into `main` and pushed, remove the worktree and
   delete the branch in the same session. Check `git status` in it first: if it has uncommitted or unmerged work,
   keep it and tell the user.
-- A worktree needs no sibling symlinks: vod and infinidysk are in the repo.
+- A worktree needs no sibling symlinks: vod is in the repo.
 - Parallel agents each get their own worktree and branch, and stay inside the
   files they were assigned.

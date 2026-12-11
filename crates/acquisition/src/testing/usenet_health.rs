@@ -5,9 +5,6 @@
 
 use std::sync::{Arc, Mutex};
 
-use base64::Engine as _;
-use infinidysk_core::{FileMeta, NzbFile, Segment, Segments};
-use infinidysk_testkit::LoopbackServer;
 use serde_json::Value;
 
 use crate::blocklist::Blocklist;
@@ -16,8 +13,8 @@ use crate::clients::store::Store as ClientStore;
 use crate::grab::{state as grab_state, GrabRecord, GrabStore};
 use crate::usenet_health::*;
 use moss_catalog::{Library, Movie, VideoFile, KIND_MOVIES, OWNER_MOVIE};
-use moss_download::engine_usenet::{self, Server};
-use moss_download::usenet_testkit::{release, Release, ARTICLE};
+use moss_download::engine_usenet::{Server, UsenetRuntime};
+use moss_download::usenet_testkit::{plain_layout, release, LoopbackServer, Release, ARTICLE};
 use moss_download::OnUnhealthy;
 use moss_platform::db::dbtest;
 use moss_platform::secrets::Secret;
@@ -47,6 +44,7 @@ pub struct Env {
     pub catalog: Arc<moss_catalog::Store>,
     pub health: Arc<UsenetHealth>,
     pub searches: Arc<Searches>,
+    pub usenet: Arc<UsenetRuntime>,
     pub release: Release,
     pub server: Server,
     pub layout: String,
@@ -55,6 +53,7 @@ pub struct Env {
     pub file_id: String,
     pub marker: std::path::PathBuf,
     pub root: tempfile::TempDir,
+    pub _folder: tempfile::TempDir,
 }
 
 pub struct Setup<'a> {
@@ -117,34 +116,14 @@ pub fn client(port: u16, action: OnUnhealthy, connections: u32) -> ClientSetting
 
 /// The video of `r` as a marker layout.
 pub fn layout_of(r: &Release) -> String {
-    let items = r.files[0]
-        .articles
-        .iter()
-        .enumerate()
-        .map(|(i, a)| Segment {
-            id: a.message_id.clone(),
-            size: ARTICLE.min(r.files[0].len - i * ARTICLE) as u32,
-            fallbacks: Vec::new(),
-        })
-        .collect();
-    let meta = FileMeta::Nzb(NzbFile {
-        segments: Segments {
-            items,
-            sizes_trusted: true,
-            missing: Vec::new(),
-            corrupt: Vec::new(),
-        },
-        proof: None,
-    });
-    base64::engine::general_purpose::STANDARD
-        .encode(infinidysk_core::blob::encode_meta(&meta).unwrap())
+    plain_layout(&r.files[0].articles, r.files[0].len, ARTICLE)
 }
 
 /// A monitored film with one Usenet stream file, its grab and its
 /// `usenet_downloads` row, a fake server, and the checker.
 pub async fn env(setup: Setup<'_>) -> Env {
-    let folder: &'static tempfile::TempDir = Box::leak(Box::new(tempfile::tempdir().unwrap()));
-    engine_usenet::configure(folder.path().to_path_buf());
+    let folder = tempfile::tempdir().unwrap();
+    let usenet = Arc::new(UsenetRuntime::new(folder.path().to_path_buf()));
     let r = release(setup.prefix);
     let nntp = LoopbackServer::start(r.served(setup.missing))
         .await
@@ -163,6 +142,9 @@ pub async fn env(setup: Setup<'_>) -> Env {
         .await
         .unwrap();
     let server = Server::of(&settings.connection(&secret));
+    if setup.enabled {
+        usenet.sync_providers(vec![server.clone()]).await.unwrap();
+    }
 
     let catalog = Arc::new(moss_catalog::Store::new(db.db().clone()));
     let root = tempfile::tempdir().unwrap();
@@ -193,7 +175,6 @@ pub async fn env(setup: Setup<'_>) -> Env {
     let marker = root.path().join(&rel);
     std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
     let body = Marker::Usenet {
-        server: server.key(),
         layout: layout.clone(),
         size: r.files[0].len as u64,
         name: r.files[0].name.clone(),
@@ -258,6 +239,7 @@ pub async fn env(setup: Setup<'_>) -> Env {
             Arc::clone(&catalog),
             None,
             &moss_platform::background::Background::new(),
+            Arc::clone(&usenet),
         )
         .with_research(Arc::clone(&searches) as Arc<dyn Research>),
     );
@@ -266,6 +248,7 @@ pub async fn env(setup: Setup<'_>) -> Env {
         catalog,
         health,
         searches,
+        usenet,
         release: r,
         server,
         layout,
@@ -274,6 +257,7 @@ pub async fn env(setup: Setup<'_>) -> Env {
         file_id: file.id,
         marker,
         root,
+        _folder: folder,
     }
 }
 
