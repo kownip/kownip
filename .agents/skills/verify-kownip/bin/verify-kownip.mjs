@@ -8,6 +8,7 @@
 // VERIFY_KOW_DIR=<worktree>/kow serves that checkout; set it on every command of the run.
 // Read SKILL.md next to this folder before you use it.
 import { spawn, execFileSync } from 'node:child_process'
+import { once } from 'node:events'
 import { closeSync, cpSync, createWriteStream, openSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { createServer } from 'node:net'
@@ -70,12 +71,13 @@ async function waitOk(url, what, ms, child) {
   throw new Error(`${what} not ready at ${url} after ${ms / 1000} s`)
 }
 
-function start(cmd, args, env, cwd, log) {
+async function start(cmd, args, env, cwd, log) {
   const fd = openSync(log, 'a')
   // detached and unref'd, with output straight to the log file: the server outlives this command, in its own
   // process group, so stop() ends the whole tree and nothing else.
   const child = spawn(cmd, args, { cwd, env: { ...process.env, ...env }, detached: true, stdio: ['ignore', fd, fd] })
   closeSync(fd)
+  await once(child, 'spawn') // throws when the command cannot start: such a child has no pid
   child.unref()
   return child
 }
@@ -135,11 +137,11 @@ async function launch() {
     const appPort = await freePort()
     state.mossUrl = `http://127.0.0.1:${mossPort}`
     state.appUrl = `http://127.0.0.1:${appPort}`
-    const moss = start(bin, [], { KOWNIP_SERVER_HTTP_ADDR: `127.0.0.1:${mossPort}`, KOWNIP_SERVER_DATA_DIR: data }, root, join(evidence, 'moss.log'))
+    const moss = await start(bin, [], { KOWNIP_SERVER_HTTP_ADDR: `127.0.0.1:${mossPort}`, KOWNIP_SERVER_DATA_DIR: data }, root, join(evidence, 'moss.log'))
     state.pids.push(moss.pid)
     save()
     await waitOk(`${state.mossUrl}/healthz`, 'moss', 120_000, moss)
-    const kow = start(join(KOW, 'node_modules', '.bin', 'vite'), ['--host', '127.0.0.1', '--port', String(appPort), '--strictPort'],
+    const kow = await start(join(KOW, 'node_modules', '.bin', 'vite'), ['--host', '127.0.0.1', '--port', String(appPort), '--strictPort'],
       { KOW_API_TARGET: state.mossUrl, FORCE_COLOR: '0' }, join(KOW, 'apps', 'app'), join(evidence, 'kow.log'))
     state.pids.push(kow.pid)
     save()
