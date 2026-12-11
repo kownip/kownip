@@ -179,3 +179,4 @@ U4 stays in `TODO.md` until these pass.
 | 06:40 | Live gates left to the owner | No provider secrets and no starr host on that machine |
 | 06:41 | P1 worker started (Sonnet 5.5, thinking high) | Moving code and adding a test feature is mostly mechanical |
 | handoff | P1 worker cancelled before its first edit | Work moves to another machine; one agent per phase |
+| 06:53 | Takeover on local Mac; workers on Gemini 4 Hydrogen | Owner asked to spawn Hydrogen instead of Sonnet; live provider (`newshosting`) and `ssh starr` are both available here |
