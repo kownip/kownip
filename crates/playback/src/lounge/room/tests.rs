@@ -709,3 +709,196 @@ fn members_of_an_idle_room_are_normal_and_all_wait_in_the_first_gate() {
 }
 
 // ---- clear_item, here and away (2026-11-23) ----
+
+#[test]
+fn host_inheritance_clears_stale_title_prompts_and_never_kicks_new_host() {
+    // Up-next prompt: u-host leaves, b (lacking item2) inherits host -> up_next is cleared.
+    let mut sim = Sim::ended_with(&["a", "b"]);
+    sim.candidate(next_item(&["b"], true));
+    assert!(sim.snap().up_next.is_some());
+    sim.cmd("a", Command::Leave);
+    assert_eq!(sim.snap().host, "b");
+    assert_eq!(sim.snap().up_next, None);
+    let outs = sim.cmd(
+        "b",
+        Command::NextDecision {
+            choice: NextChoice::Without,
+        },
+    );
+    assert!(outs.is_empty());
+    assert!(sim.room.member("b").is_some());
+
+    // Pending set_item prompt: u-host leaves, b (lacking item2) inherits host -> pending_item cleared.
+    let mut sim = Sim::playing_with(&["a", "b"]);
+    sim.set_item("a", next_item(&["b"], true));
+    assert_eq!(sim.room.pending_item_id(), Some("item2"));
+    sim.cmd("a", Command::Leave);
+    assert_eq!(sim.snap().host, "b");
+    assert_eq!(sim.room.pending_item_id(), None);
+    sim.cmd(
+        "b",
+        Command::NextDecision {
+            choice: NextChoice::Without,
+        },
+    );
+    assert_eq!(sim.snap().item_id.as_deref(), Some("item"));
+}
+
+#[test]
+fn restored_pass_only_member_does_not_inherit_host() {
+    let mut sim = Sim::paused_with(&["a"]);
+    sim.cmd(
+        "a",
+        Command::Share {
+            user_ids: vec!["guest".into()],
+        },
+    );
+    sim.join_as("g1", "guest", false);
+    let saved = sim.room.save(sim.now);
+    let (mut restored, _) = Room::restore(saved, sim.now);
+    let outs = restored.handle(
+        sim.now,
+        Event::Command {
+            member: "restored:u-host".into(),
+            command: Command::Leave,
+        },
+    );
+    assert!(has_out(&outs, |o| matches!(
+        o,
+        Out::Ended { reason: "no_host" }
+    )));
+}
+
+#[test]
+fn turning_auto_next_off_cancels_active_up_next() {
+    let mut sim = Sim::ended_with(&["a", "b"]);
+    sim.candidate(next_item(&[], true));
+    assert!(sim.snap().up_next.is_some());
+    sim.set(
+        "a",
+        SettingsPatch {
+            auto_next: Some(false),
+            ..patch()
+        },
+    );
+    assert_eq!(sim.snap().up_next, None);
+    sim.advance(UP_NEXT + 1_000);
+    sim.event(Event::Tick);
+    assert_eq!(sim.snap().item_id.as_deref(), Some("item"));
+    assert_eq!(sim.snap().phase, Phase::Ended);
+}
+
+#[test]
+fn pending_item_and_up_next_do_not_collide_or_leak() {
+    // set_item while up_next is open supersedes up_next.
+    let mut sim = Sim::ended_with(&["a", "b"]);
+    sim.candidate(next_item(&["b"], true));
+    assert!(sim.snap().up_next.is_some());
+    sim.set_item("a", next_item(&["b"], true));
+    assert_eq!(sim.snap().up_next, None);
+    assert_eq!(sim.room.pending_item_id(), Some("item2"));
+
+    // end_item clears an unanswered pending_item.
+    let mut sim = Sim::playing_with(&["a", "b"]);
+    sim.set_item("a", next_item(&["b"], true));
+    assert_eq!(sim.room.pending_item_id(), Some("item2"));
+    sim.advance(DURATION);
+    sim.event(Event::Tick);
+    assert_eq!(sim.snap().phase, Phase::Ended);
+    assert_eq!(sim.room.pending_item_id(), None);
+}
+
+#[test]
+fn play_does_not_start_with_zero_playable_watchers() {
+    let mut sim = Sim::paused_with(&["a", "b"]);
+    sim.cmd("a", Command::Away);
+    sim.cmd("b", Command::Away);
+    sim.play("a");
+    assert_eq!(sim.snap().phase, Phase::Paused);
+
+    // Same when the only watching member cannot play the file.
+    sim.cmd("a", Command::Here);
+    sim.cmd(
+        "a",
+        Command::CantPlay {
+            reason: "codec".into(),
+        },
+    );
+    sim.play("a");
+    assert_eq!(sim.snap().phase, Phase::Paused);
+}
+
+#[test]
+fn switching_or_setting_items_resets_catch_up_and_long_stalls() {
+    let mut sim = Sim::playing_with(&["a", "b"]);
+    for _ in 0..3 {
+        sim.long_stall("b");
+        if is_waiting_resume(&sim) {
+            sim.resume(&["a", "b"]);
+        }
+    }
+    assert_eq!(sim.gate_of("b"), Gate::CatchUp);
+    assert!(!sim.room.member("b").unwrap().long_stalls.is_empty());
+
+    // Switching via up_next resets CatchUp and long_stalls.
+    sim.advance(DURATION);
+    sim.event(Event::Tick);
+    sim.candidate(next_item(&[], true));
+    sim.cmd("a", Command::NextNow);
+    assert_eq!(sim.gate_of("b"), Gate::Normal);
+    assert!(sim.room.member("b").unwrap().long_stalls.is_empty());
+
+    // Direct set_item resets CatchUp too.
+    sim.resume(&["a", "b"]);
+    for _ in 0..3 {
+        sim.long_stall("b");
+        if is_waiting_resume(&sim) {
+            sim.resume(&["a", "b"]);
+        }
+    }
+    assert_eq!(sim.gate_of("b"), Gate::CatchUp);
+    sim.set_item(
+        "a",
+        NextItem {
+            item_id: "item3".into(),
+            file_id: "file3".into(),
+            duration_ms: 300_000,
+            no_access: Vec::new(),
+            host_has_access: true,
+        },
+    );
+    assert_eq!(sim.gate_of("b"), Gate::Normal);
+}
+
+#[test]
+fn acting_host_cannot_switch_to_title_that_real_host_lacks_access_to() {
+    let mut sim = host_room(Control::Everyone);
+    sim.drop_member("a");
+    sim.advance(HANDOFF_DELAY);
+    sim.event(Event::Tick);
+    assert_eq!(sim.acting().as_deref(), Some("b"));
+    // Acting host b has access to item2, but real host u-host does not.
+    let outs = sim.set_item("b", next_item(&["u-host"], true));
+    assert!(has_error(&outs, "not_allowed"));
+    assert_eq!(sim.room.pending_item_id(), None);
+}
+
+#[test]
+fn acting_host_loses_role_when_new_title_leaves_it_without_own_access() {
+    let mut sim = host_room(Control::Everyone);
+    // Host opens a pending item that b lacks access to, then disconnects.
+    sim.set_item("a", next_item(&["b"], true));
+    sim.drop_member("a");
+    sim.advance(HANDOFF_DELAY);
+    sim.event(Event::Tick);
+    assert_eq!(sim.acting().as_deref(), Some("b"));
+    // b shares item2; after switching, b only has a pass so acting_host moves to c (who owns item2).
+    sim.cmd(
+        "b",
+        Command::NextDecision {
+            choice: NextChoice::Share,
+        },
+    );
+    assert_eq!(sim.snap().item_id.as_deref(), Some("item2"));
+    assert_eq!(sim.acting().as_deref(), Some("c"));
+}

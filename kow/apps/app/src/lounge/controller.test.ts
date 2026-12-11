@@ -65,6 +65,12 @@ describe('drift prompt', () => {
     const r = prompted()
     expect(kinds(r.step(input({ local: withDrift(0), answer: 'sync' }), 3100))).toEqual(['closePrompt'])
   })
+  it('closes an open prompt when gate leaves normal without a key change', () => {
+    const r = prompted()
+    const e = r.step(input({ gate: 'catch_up', local: withDrift(0) }), 3100)
+    expect(kinds(e)).toContain('closePrompt')
+    expect(r.state.prompt).toBeNull()
+  })
 })
 
 describe('landing', () => {
@@ -101,6 +107,19 @@ describe('joining', () => {
     expect(r.step(playing(0), 3000)).toEqual([])
     expect(r.step(playing(1999), 4999)).toEqual([])
     expect(kinds(r.step(playing(2000), 5000))).toEqual(['send'])
+  })
+  it('resets inSyncSent across room key changes so a joining client can retry after a pause', () => {
+    const r = new Run()
+    const playing = (t: number, rm = room()) => join({ room: rm, serverNow: 21_000 + t, local: { positionMs: 30_000 + t } })
+    r.step(playing(0), 0)
+    expect(kinds(r.step(playing(2000), 2000))).toEqual(['send'])
+    expect(r.state.inSyncSent).toBe(true)
+    // Room pauses before in_sync is accepted on server, then resumes with a new anchor.
+    r.step(join({ room: room({ phase: 'paused', position_ms: 32_000, anchor: 23_000 }), serverNow: 23_000, local: { positionMs: 32_000, paused: true } }), 2100)
+    expect(r.state.inSyncSent).toBe(false)
+    const resumed = room({ phase: 'playing', position_ms: 32_000, anchor: 24_000 })
+    r.step(join({ room: resumed, serverNow: 25_000, local: { positionMs: 33_000, paused: false } }), 3000)
+    expect(kinds(r.step(join({ room: resumed, serverNow: 27_000, local: { positionMs: 35_000, paused: false } }), 5000))).toEqual(['send'])
   })
 })
 

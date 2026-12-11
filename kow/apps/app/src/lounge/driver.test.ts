@@ -808,4 +808,18 @@ describe('the player in a room', () => {
     expect(sock.sent.filter((m) => ['play', 'pause', 'seek'].includes(m.t))).toHaveLength(0)
     expect(vid.play).not.toHaveBeenCalled()
   })
+
+  it('keeps holdUntil on another member state while own seek is in flight, and clears on error', () => {
+    setup([member({ id: 1, user_id: 7 }), member({ id: 2, user_id: 8 })])
+    welcome(room({ rev: 1, phase: 'paused', position_ms: 10_000 }))
+    vid.currentTime = 10
+    driver.userSeek(20)
+    expect(vid.currentTime).toBe(20)
+    // Concurrent state from member 2 arrives before member 1's seek lands on the server.
+    driver.handle({ t: 'state', room: room({ rev: 2, phase: 'waiting', position_ms: 15_000, changed_by: 2 }) })
+    expect(vid.currentTime).toBe(20)
+    // A server error (e.g. not_allowed) clears holdUntil so the player snaps back.
+    driver.handle({ t: 'error', code: 'not_allowed' })
+    expect(vid.currentTime).toBe(15)
+  })
 })

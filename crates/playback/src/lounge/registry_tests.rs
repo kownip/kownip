@@ -331,3 +331,141 @@ async fn set_item_asks_the_host_about_members_without_access() {
     let info = room.pass_info("u2").await.expect("info");
     assert!(info.holds_pass);
 }
+
+#[tokio::test(start_paused = true)]
+async fn auto_next_asks_to_share_for_pass_only_guests_from_previous_episode() {
+    let fx = fixture();
+    fx.deps.set_file(
+        "e1",
+        ItemFile {
+            item_id: "e1".into(),
+            file_id: "f1".into(),
+            duration_ms: 2000,
+        },
+    );
+    fx.deps.set_next(
+        "e1",
+        ItemFile {
+            item_id: "e2".into(),
+            file_id: "f2".into(),
+            duration_ms: 600_000,
+        },
+    );
+    fx.deps.deny("u2", "e1");
+    fx.deps.deny("u2", "e2");
+    let room = fx
+        .reg
+        .create("u1".into(), "u1".into(), Some("e1".into()), None, None)
+        .await
+        .expect("create");
+    let mut a = room.connect(req("a", "u1")).await.expect("a");
+    a.send(Command::Here).await;
+    a.send(Command::Share {
+        user_ids: vec!["u2".into()],
+    })
+    .await;
+    settle().await;
+    let _b = room.connect(req("b", "u2")).await.expect("b");
+    _b.send(Command::Here).await;
+    settle().await;
+    let rev = room.snapshot().await.rev;
+    a.send(Command::Play { seen_rev: rev }).await;
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    // u2 only had a pass for e1, so auto-next must prompt to share e2.
+    let users = expect(&mut a, |e| match e {
+        ServerEvent::SharePrompt {
+            kind: "next",
+            users,
+            item_id,
+            ..
+        } if item_id == "e2" => Some(users.clone()),
+        _ => None,
+    })
+    .await;
+    assert_eq!(users.len(), 1);
+    assert_eq!(users[0].user_id, "u2");
+    a.send(Command::NextDecision {
+        choice: crate::lounge::room::NextChoice::Share,
+    })
+    .await;
+    settle().await;
+    a.send(Command::NextNow).await;
+    settle().await;
+    assert_eq!(room.snapshot().await.item_id.as_deref(), Some("e2"));
+    assert!(room.pass_info("u2").await.expect("pass").holds_pass);
+}
+
+#[tokio::test(start_paused = true)]
+async fn joining_during_pending_set_item_rechecks_access_for_the_new_member() {
+    let fx = fixture();
+    fx.deps.set_file(
+        "e1",
+        ItemFile {
+            item_id: "e1".into(),
+            file_id: "f1".into(),
+            duration_ms: 600_000,
+        },
+    );
+    fx.deps.set_file(
+        "e2",
+        ItemFile {
+            item_id: "e2".into(),
+            file_id: "f2".into(),
+            duration_ms: 600_000,
+        },
+    );
+    fx.deps.deny("u2", "e2");
+    fx.deps.deny("u3", "e1");
+    fx.deps.deny("u3", "e2");
+    let room = fx
+        .reg
+        .create("u1".into(), "u1".into(), Some("e1".into()), None, None)
+        .await
+        .expect("create");
+    let mut a = room.connect(req("a", "u1")).await.expect("a");
+    a.send(Command::Here).await;
+    let _b = room.connect(req("b", "u2")).await.expect("b");
+    _b.send(Command::Here).await;
+    a.send(Command::Share {
+        user_ids: vec!["u3".into()],
+    })
+    .await;
+    settle().await;
+    // Host picks e2 while only u1 and u2 are in the room.
+    a.send(set_item("e2")).await;
+    let first = expect(&mut a, |e| match e {
+        ServerEvent::SharePrompt {
+            kind: "item",
+            users,
+            ..
+        } => Some(users.clone()),
+        _ => None,
+    })
+    .await;
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].user_id, "u2");
+
+    // u3 joins with its e1 pass before the host answers: the prompt refreshes with u3 included.
+    let _c = room.connect(req("c", "u3")).await.expect("c");
+    let refreshed = expect(&mut a, |e| match e {
+        ServerEvent::SharePrompt {
+            kind: "item",
+            users,
+            ..
+        } => Some(users.clone()),
+        _ => None,
+    })
+    .await;
+    let ids: Vec<&str> = refreshed.iter().map(|u| u.user_id.as_str()).collect();
+    assert_eq!(ids, vec!["u2", "u3"]);
+
+    // Sharing now grants e2 passes to both u2 and u3.
+    a.send(Command::NextDecision {
+        choice: crate::lounge::room::NextChoice::Share,
+    })
+    .await;
+    settle().await;
+    assert_eq!(room.snapshot().await.item_id.as_deref(), Some("e2"));
+    assert!(room.pass_info("u2").await.expect("u2 pass").holds_pass);
+    assert!(room.pass_info("u3").await.expect("u3 pass").holds_pass);
+}

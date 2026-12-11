@@ -129,21 +129,33 @@ export class Driver implements EventListenerObject {
     return this.socket.send(msg)
   }
 
+  private resetController(): void {
+    const hadPrompt = this.state.prompt !== null
+    this.state = initialState
+    if (hadPrompt) this.listeners.onPrompt?.(null)
+  }
+
   // Server messages
 
   handle(msg: ServerMsg): void {
     if (msg.t === 'welcome') {
       this.memberId = msg.member_id
       this.room = msg.room
-      this.state = initialState // a new welcome is a fresh join
+      this.resetController() // a new welcome is a fresh join
       this.holdUntil = 0
     } else if (msg.t === 'state') {
+      const byOther = msg.room.changed_by !== undefined && String(msg.room.changed_by) !== String(this.memberId)
+      const itemChanged = String(msg.room.item_id) !== String(this.lastItem)
       this.room = msg.room
-      this.holdUntil = 0
+      if (!byOther || itemChanged || msg.room.phase === 'ended' || msg.room.phase === 'idle') {
+        this.holdUntil = 0
+      }
     } else if (msg.t === 'members') {
       this.members = msg.members
     } else if (msg.t === 'resync') {
-      this.state = initialState
+      this.resetController()
+      this.holdUntil = 0
+    } else if (msg.t === 'error') {
       this.holdUntil = 0
     }
     if (this.room && String(this.room.item_id) !== String(this.lastItem)) {
@@ -151,7 +163,7 @@ export class Driver implements EventListenerObject {
       // new element, and the controller starts fresh on it (see element()).
       if (this.lastItem !== undefined && this.room.item_id !== null) this.staleEl = this.el
       this.lastItem = this.room.item_id
-      this.state = initialState
+      this.resetController()
     }
     if (this.room && this.room.phase !== 'playing') {
       this.cancelPlay()
@@ -379,7 +391,7 @@ export class Driver implements EventListenerObject {
     if (this.probing && this.probing.el !== el) this.endProbe(this.probing, 'abort')
     this.el = el
     if (el !== this.staleEl) this.staleEl = null
-    this.state = initialState // the controller is per element
+    this.resetController() // the controller is per element
     this.loadedOnce = false
     this.restartSent = false
     this.warm = false
@@ -402,7 +414,7 @@ export class Driver implements EventListenerObject {
     // new title's, and the driver steps again.
     if (el === this.staleEl && (ev.type === 'loadstart' || ev.type === 'emptied')) {
       this.staleEl = null
-      this.state = initialState
+      this.resetController()
       this.loadedOnce = false // the old title's data is gone, and this load is not a restart of it
       this.restartSent = false
     }
@@ -447,7 +459,7 @@ export class Driver implements EventListenerObject {
         if (this.loadedOnce && !this.restartSent) {
           this.warmed.delete(el) // a new source starts cold
           this.restartSent = true
-          this.state = initialState
+          this.resetController()
           this.socket.send({ t: 'restarting' })
         }
         break

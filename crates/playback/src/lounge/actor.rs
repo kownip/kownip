@@ -645,6 +645,7 @@ impl Actor {
             },
         );
         let before = self.room.member_views();
+        let was_member = before.iter().any(|m| m.user_id == req.user_id);
         let join = Event::Join {
             member: req.member_id.clone(),
             user_id: req.user_id,
@@ -654,6 +655,11 @@ impl Actor {
             via_code: req.has_code,
         };
         self.process(Work::Event(join)).await;
+        if !was_member {
+            if let Some((by, item_id, file_id)) = self.room.take_pending_item() {
+                self.set_item(by, item_id, Some(file_id)).await;
+            }
+        }
         let views = self.room.member_views();
         if views == before {
             // No broadcast reached the new device; it still needs the list.
@@ -695,7 +701,7 @@ impl Actor {
         let next = self.deps.next_item(snap.item_id.as_deref()?).await?;
         let mut no_access = Vec::new();
         for user in self.member_users() {
-            if !self.deps.own_access(&user, &next.item_id).await && !self.room.has_pass(&user) {
+            if !self.deps.own_access(&user, &next.item_id).await {
                 no_access.push(user);
             }
         }
