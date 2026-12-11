@@ -1,6 +1,6 @@
 ---
 name: verify-kow
-description: Drive the real kownip web app (kow on a private moss) in a browser to prove that a feature works as a user sees it, with screenshots, ARIA snapshots and API answers as evidence. Use it after a change to kow or moss that a user can see (first map: search), when asked to "verify in the app", or to check a bug report. Never use it against the developer's own servers on 8080, 5174 or 4174.
+description: Drive the real kownip web app (kow on a private moss) in a browser to prove that a feature works as a user sees it, with screenshots, ARIA snapshots and API answers as evidence. Use it after a change to kow or moss that a user can see (the map covers search and reduce motion), when asked to "verify in the app", or to check a bug report. Never use it against the developer's own servers on 8080, 5174 or 4174.
 ---
 
 # verify-kow
@@ -46,6 +46,14 @@ Chromium.
 
 Only one run at a time: `launch` refuses while a run is up. The run's state is
 `kow/e2e/.state/verify-kow/state.json` (git-ignored).
+
+Vite allows one dev server per checkout. If a dev server of the same `kow/` is already running, the kow log says
+`Found another Vite dev process for this project` and `launch` fails. Verify a worktree (below), or stop that server
+only if you started it. Do not pass `--bypass-lock`: the two servers would share Vite's dependency cache.
+
+A moss that has the acquisition switch starts with acquisition off, and its admin routes then answer 404, so `launch`
+fails at the download-client check. Set `KOWNIP_ACQUISITION_ENABLED=true` in the shell of `launch`: moss gets the
+shell's environment.
 
 To verify a branch, set `VERIFY_KOW_DIR=<worktree>/kow` on every command of the run (`launch`, `doctor`, `drive`, `stop`).
 The run then serves that checkout's kow, and its state and evidence go to that folder's `e2e/.state/verify-kow/`. The

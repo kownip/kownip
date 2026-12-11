@@ -205,7 +205,9 @@ async function doctor() {
     const repo = resolve(dirname(s.mossBin), '..', '..')
     // --first-parent: a merge counts by its own date, not by the older dates of the commits it brings in.
     const committed = Number(execFileSync('git', ['-C', repo, 'log', '-1', '--first-parent', '--format=%ct', '--', ...MOSS_SOURCES], { encoding: 'utf8' }).trim()) * 1000
-    if (s.mossBinMtime < committed) throw new Error(`moss has commits after this build: run \`cargo build -p moss --bin moss\` in ${repo}, then stop and launch`)
+    // A commit of code that was built before it also lands here. Cargo then compiles nothing and keeps the old time:
+    // only after cargo has said the build is current may `touch` mark it so.
+    if (s.mossBinMtime < committed) throw new Error(`moss has commits after this build: run \`cargo build -p moss --bin moss\` in ${repo}, then stop and launch. If cargo compiles nothing, the build already has them: \`touch ${s.mossBin}\``)
   })
   await check('admin and viewer sign-in', async () => { await session(s.mossUrl, s.admin); await session(s.mossUrl, s.viewer) })
   await check('no download clients or indexers', async () => {
