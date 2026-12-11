@@ -23,6 +23,9 @@ export const isProxy = (s: Pick<ServerSetting, 'key'>) => settingsKey(s.key) ===
 
 export const isStartup = (s: Pick<ServerSetting, 'key'>) => /^(KOWNIP_ACCOUNTS_COOKIE_|KOWNIP_ACCOUNTS_SETUP_)/.test(settingsKey(s.key))
 
+/** The setting that makes the server find and download new media. */
+export const isAcquisition = (s: Pick<ServerSetting, 'key'>) => settingsKey(s.key) === 'KOWNIP_ACQUISITION_ENABLED'
+
 /** The HTTPS settings (`KOWNIP_SERVER_TLS`, `_TLS_PORT`, `_TLS_CERT`, `_TLS_KEY`, `_TLS_REDIRECT`): their own section under General. */
 export const isHttps = (s: Pick<ServerSetting, 'key'>) => /^KOWNIP_SERVER_TLS(_|$)/.test(settingsKey(s.key))
 

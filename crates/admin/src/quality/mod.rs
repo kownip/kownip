@@ -102,18 +102,40 @@ fn lookup_error<'a>(resource: &'static str, id: &'a str) -> impl FnOnce(Error) -
 /// Serves the quality routes.
 pub struct Handler {
     store: Store,
+    library_only: bool,
 }
 
 impl Handler {
     /// A handler over `store`.
     pub fn new(store: Store) -> Handler {
-        Handler { store }
+        Handler {
+            store,
+            library_only: false,
+        }
+    }
+
+    /// Serves only what names the library's files: the quality list and the
+    /// titles. Not limits, profiles and custom formats.
+    pub fn library_only(mut self) -> Handler {
+        self.library_only = true;
+        self
     }
 
     /// Registers the routes on `mux`.
     pub fn routes(self, mux: &mut api::Mux) {
-        api::routes(mux, Arc::new(self))
+        let library_only = self.library_only;
+        let mut routes = api::routes(mux, Arc::new(self));
+        routes
             .add("GET /api/v1/admin/qualities", Level::Admin, list_qualities)
+            .add(
+                "PUT /api/v1/admin/qualities/{key}/title",
+                Level::Admin,
+                put_title,
+            );
+        if library_only {
+            return;
+        }
+        routes
             .add(
                 "PUT /api/v1/admin/qualities/{key}",
                 Level::Admin,
@@ -123,11 +145,6 @@ impl Handler {
                 "DELETE /api/v1/admin/qualities/{key}",
                 Level::Admin,
                 reset_limits,
-            )
-            .add(
-                "PUT /api/v1/admin/qualities/{key}/title",
-                Level::Admin,
-                put_title,
             )
             .add(
                 "GET /api/v1/admin/quality-profiles",

@@ -4,7 +4,7 @@ import {
   BlocklistIcon, DownloadIcon, HistoryIcon, LibrariesIcon, RequestsIcon, SettingsIcon, LayersIcon, RadarIcon, RosetteIcon, RulerIcon, SearchIcon, ServerIcon, type IconProps,
 } from '@kow/shared'
 
-export { JOBS_PATH, NAV_GROUPS, NAV_GROUP_LABELS, type NavItem } from '../../systemNav'
+export { JOBS_PATH, navGroups, NAV_GROUP_LABELS, type NavItem } from '../../systemNav'
 import { JOBS_PATH } from '../../systemNav'
 
 export const JOBS_SETTINGS = '/jobs/settings'
@@ -15,6 +15,8 @@ export const SEGMENTS_SETTINGS = '/segments/settings'
 /** The four destinations in the tab bar above 760px (the 761 to 860px rail); everything else is reached from the More
     screen. */
 export const DEFAULT_PRIMARY: string[] = ['/dashboard', '/library', '/requests', '/download']
+/** The same four on a server without acquisition. */
+export const LIBRARY_PRIMARY: string[] = ['/dashboard', '/library', '/users', '/settings']
 
 /** The admin destinations in the tab bar at 760px and below: Dashboard only, then More. Everything else is reached from
     the More screen; the phone top bar's mark goes back to the app. */

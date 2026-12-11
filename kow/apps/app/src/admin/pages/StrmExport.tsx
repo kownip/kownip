@@ -2,7 +2,7 @@
    adds that folder as a library. The settings are moss's (KOWNIP_EXPORT_STRM_*); moss checks them, and its refusal
    shows under the field it names. The page checks nothing of its own beyond marking the fields the export needs. */
 import { useId, useMemo, useState } from 'react'
-import { ApiError, ErrorPanel, Segmented, SettingsGroup, SettingsSection, Surface, Switch, useNow, useToast } from '@kow/shared'
+import { ApiError, ErrorPanel, Segmented, SettingsGroup, SettingsSection, Surface, Switch, useAcquisition, useNow, useToast } from '@kow/shared'
 import { useSettings } from '../api/queries/settings'
 import { useRebuildStrm, useStrmTimer, type RunStatus } from '../api/queries/otherApps'
 import { Link } from '../router'
@@ -82,6 +82,8 @@ function LastRun({ enabled }: { enabled: boolean }) {
 /** The .strm export section of the Sharing tab. */
 export function StrmExport() {
   const settingsQ = useSettings()
+  // Without acquisition no file is on demand, and the export holds all files.
+  const acquisition = useAcquisition()
   const saver = useSettingSaver()
   const ids = { dir: useId(), base: useId(), key: useId() }
   const items = settingsQ.data?.items
@@ -161,7 +163,7 @@ export function StrmExport() {
                 onClear={() => saver.setError(STRM_KEYS.baseUrl, undefined)}
               />
             </OptionRow>
-            <OptionRow
+            {acquisition && <OptionRow
               id={STRM_KEYS.files}
               name="Files"
               desc="On-demand files (Usenet, torrents) are not on disk, so other apps can't read them any other way. That is why they are the default."
@@ -176,10 +178,10 @@ export function StrmExport() {
                 disabled={locked(STRM_KEYS.files)}
                 onChange={(value) => saver.save(STRM_KEYS.files, value)}
               />
-            </OptionRow>
+            </OptionRow>}
           </SettingsGroup>
           <p className="oa-note">
-            When the other app scans the folder, it reads each video from the provider through kownip to probe it and make
+            When the other app scans the folder, it reads each video {acquisition && 'from the provider '}through kownip to probe it and make
             thumbnails. A first scan of a large folder can take a long time.
           </p>
         </div>

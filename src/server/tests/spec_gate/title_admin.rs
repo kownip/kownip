@@ -206,7 +206,8 @@ pub(super) async fn monitoring_and_files() -> Report {
     let check = "/api/v1/admin/files/{id}/health-check";
     g.send(post(check).p("id", &w.dune_file), 200).await;
     {
-        let _held = g.env.app.usenet_health.hold_for_test(&w.dune_file);
+        let acquisition = g.env.app.acquisition.as_ref().expect("acquisition is on");
+        let _held = acquisition.usenet_health.hold_for_test(&w.dune_file);
         g.send(post(check).p("id", &w.dune_file), 409).await;
     }
     // The stream file with its health and a custom format.

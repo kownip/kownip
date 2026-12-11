@@ -14,7 +14,7 @@ import { moreTitlesQuery } from '../../queries/titles'
 import { usePhoneLayout } from '../../phone/PhoneChrome'
 import { useBackdropScroll } from '../../phone/backdropScroll'
 import { type Movie, type Series, airDate, art, hue, language, minutes } from './model'
-import { useTwoLineTitle } from './hooks'
+import { useListedSeasons, useTwoLineTitle } from './hooks'
 
 /** What moss knows about the film, as a quiet two-column list. Rows with nothing to say are left out. */
 export function MovieDetails({ movie }: { movie: Movie }) {
@@ -136,7 +136,7 @@ export function TitleHero({ info, kind, library, collapsed, onToggle, more, chil
     watch?.observe(el)
     return () => { watch?.disconnect(); hero?.style.removeProperty('--lede-extra-height') }
   }, [info.overview, collapsed])
-  const seasonCount = kind === 'series' ? (info as Series).seasons.length : 0
+  const seasonCount = useListedSeasons(kind === 'series' ? (info as Series) : undefined).length
   const seasons = `${seasonCount} ${seasonCount === 1 ? 'season' : 'seasons'}`
   const toggleLabel = collapsed ? 'Expand hero' : 'Collapse hero'
   const toggle = kind === 'series' && (
@@ -206,7 +206,7 @@ export function PhoneTitleHeader({ info, kind, children }: { info: Movie | Serie
   const peekPoster = titlePeek(info.id)?.poster
   const backdropReady = useDecoded(peekPoster ? backdrop : undefined)
   const [peekDone, setPeekDone] = useState(false)
-  const seasonCount = kind === 'series' ? (info as Series).seasons.length : 0
+  const seasonCount = useListedSeasons(kind === 'series' ? (info as Series) : undefined).length
   const facts = [
     info.year ? String(info.year) : undefined,
     info.content_rating || undefined,

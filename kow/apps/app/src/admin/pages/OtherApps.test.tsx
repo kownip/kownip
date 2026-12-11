@@ -28,10 +28,12 @@ let rebuildAnswer: () => Response
 let strmStatus: unknown
 let nfsListener: unknown
 let mountStatus: unknown
+let acquisition: boolean
 
 beforeEach(() => {
   localStorage.clear()
   calls = []
+  acquisition = true
   createAnswer = undefined
   patchAnswer = undefined
   rebuildAnswer = () => json(202, { id: 'j1', kind: 'export_strm', promoted: false })
@@ -61,7 +63,7 @@ beforeEach(() => {
     const body = init?.body ? JSON.parse(String(init.body)) : undefined
     calls.push({ key: `${method} ${path}`, body })
     if (path === '/api/v1/auth/me') return json(200, { id: 'u-ada', username: 'ada', display_name: 'Ada', is_admin: true, disabled: false, created_at: '', updated_at: '' })
-    if (path === '/api/v1/server') return json(200, { name: '', version: 'dev', spec_version: '1', signin: { methods: ['password'], artwork: 'forest' }, oidc_provider: true })
+    if (path === '/api/v1/server') return json(200, { name: '', version: 'dev', spec_version: '1', signin: { methods: ['password'], artwork: 'forest' }, oidc_provider: true, acquisition })
     if (path === '/api/v1/admin/users') {
       return json(200, { items: [
         { id: 'u-linus', username: 'linus', display_name: 'Linus', is_admin: false, disabled: false, created_at: '', updated_at: '' },
@@ -150,6 +152,17 @@ test('revokes a key after a confirm; the key stays listed, greyed', async () => 
   await waitFor(() => expect(sent('DELETE /api/v1/admin/access-keys/k-jelly')).toHaveLength(1))
   await waitFor(() => expect(rowOf('Jellyfin').className).toContain('is-revoked'))
   expect(within(rowOf('Jellyfin')).queryByRole('button', { name: /^Actions for/ })).toBeNull()
+})
+
+/* .strm export */
+
+test('without acquisition there is no choice of files: the export holds all of them', async () => {
+  acquisition = false
+  renderAt('/library/settings/sharing')
+  expect(await screen.findByText('Wrote 12 files.')).toBeTruthy()
+  expect(screen.queryByRole('radiogroup', { name: 'Files' })).toBeNull()
+  expect(screen.queryByRole('radio', { name: 'Only on-demand' })).toBeNull()
+  expect(document.body.textContent).not.toMatch(/Usenet|torrent|provider/)
 })
 
 test('a refused base URL names the setting in words', async () => {

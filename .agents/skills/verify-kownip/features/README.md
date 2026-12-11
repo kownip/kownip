@@ -1,10 +1,12 @@
 # kownip verification map
 
 This folder is the maintained list of what kownip does for a user and what proves that it works. Read this index,
-then use the feature file as the recipe. The map covers search and the Reduce motion preference. Add other features with the
+then use the feature file as the recipe. The map covers search, the Reduce motion preference, player seeking, the acquisition switch, and what the app hides while acquisition is off. Add other features with the
 same shape.
 
 ## Baseline preconditions
+
+These are for a run on a copy of the data. A run from `launch --fresh` has its own data (SKILL.md, Launch).
 
 - A run from `launch` that `doctor` reports as ready. Never drive the developer's own servers (8080, 5174, 4174).
 - The copied data has the libraries `Anime`, `Documentaries` and `Silver Screen`, the series
@@ -47,3 +49,5 @@ Each feature file starts with an H1 and one paragraph on what the user sees. The
 | Search at phone width | [search-phone.md](./search-phone.md) | none yet | not driven |
 | Reduce motion: only fades, desktop and phone | [reduce-motion.md](./reduce-motion.md) | `reduce-motion`, and `reduce-motion --phone` | passes (2026-12-11) |
 | Player seek interval and all seek methods | [player-seek.md](./player-seek.md) | `player-seek` | passes on desktop; `--phone` fails at `seek-mini` (2026-12-11 app bug) |
+| The acquisition switch (off, on, off) | [acquisition.md](./acquisition.md) | `acquisition`, after `launch --fresh` | passes (2026-12-10) |
+| Nothing of acquisition while it is off, desktop and phone | [acquisition-hidden.md](./acquisition-hidden.md) | `acquisition-hidden`, and Bombadil `fuzz acquisition-off`, after `launch --fresh` | passes (2026-12-11) |

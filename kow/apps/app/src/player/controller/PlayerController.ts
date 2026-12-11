@@ -88,6 +88,8 @@ export interface PlayerOptions {
   fetch(choice: Choice): Promise<Answer>
   /** What the title is, for the words of a failure. */
   kindOf(): Promise<ItemKind>
+  /** The server has no acquisition, so a file that is not on disk cannot play. */
+  onDemandOff?(): boolean
   /** Saves the position. Called only with a known duration. */
   save(positionMs: number, durationMs: number): void
   /** A short message for the viewer. */
@@ -364,7 +366,7 @@ export class PlayerController implements EventListenerObject {
     // The file's source is gone or down: say why, as an episode or a film. No retry: the source comes back only when
     // someone acts.
     if (isSourceUnavailable(err)) {
-      void this.options.kindOf().then((kind) => { if (!signal.aborted) fail(sourceUnavailableText(err, kind)) })
+      void this.options.kindOf().then((kind) => { if (!signal.aborted) fail(sourceUnavailableText(err, kind, this.options.onDemandOff?.())) })
       return
     }
     fail(err instanceof PrepareTimeout ? err.message

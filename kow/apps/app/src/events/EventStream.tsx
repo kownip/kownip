@@ -2,7 +2,7 @@
 // `useStreamLive` whether they can stop polling.
 import { useQueryClient } from '@tanstack/react-query'
 import { createContext, useContext, useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { useAuth } from '@kow/shared'
+import { serverInfoKeys, useAuth } from '@kow/shared'
 import type { WebSocketLike } from '../lounge/socket'
 import { eventsSocketUrl } from '../queries/sockets'
 import { PreferenceFollower } from '../preferences/follow/follower'
@@ -43,6 +43,7 @@ export function EventStreamProvider({ children, createSocket }: { children: Reac
     if (userId === null) return
     const refresher = new StreamRefresher(client, QUERY_KINDS.filter((kind) => hearsKind(kind, isAdmin)))
     const follower = new PreferenceFollower(FOLLOWED, userId)
+    let connected = false
     const socket = new EventSocket({
       url: eventsSocketUrl(),
       onConnecting: () => { refresher.connecting(); follower.connecting() },
@@ -50,6 +51,9 @@ export function EventStreamProvider({ children, createSocket }: { children: Reac
         if (frame.t === 'reset') {
           refresher.reset(frame.reason)
           follower.reset(frame.reason)
+          // A second connection can be to a server that restarted, so with other startup settings.
+          if (frame.reason === 'connected' && connected) void client.invalidateQueries({ queryKey: serverInfoKeys.all })
+          connected = true
         } else if (frame.kind === 'preference') {
           // A preference of this user changed on some device (or on this one: the echo reads the same document).
           follower.changed(frame.ids)

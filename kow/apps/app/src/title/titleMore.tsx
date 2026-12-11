@@ -88,7 +88,8 @@ export function useTitleMore({ kind, id, name, title, fileId, onDeleted }: {
   // An administrator finds the title actions at the top, with the general items below them. Search Movie there is the
   // film's one automatic search, with Manual Search after it.
   const adminMenu = useTitleActionEntries({ kind, onSearchMonitored, wanted, open: openAction, searchExtras: kind === 'movie' ? [manualMovieEntry] : [] })
-  const more = adminMenu.entries.length ? [...adminMenu.entries.slice(1), 'separator' as const, ...baseMore] : baseMore
+  // A series without acquisition has no general items: then no divider either, or it would end the menu.
+  const more = adminMenu.entries.length ? [...adminMenu.entries.slice(1), ...(baseMore.length ? ['separator' as const, ...baseMore] : [])] : baseMore
   const movieName = movie ? (movie.year ? `${movie.title} (${movie.year})` : movie.title) : name
 
   const dialogs = <>

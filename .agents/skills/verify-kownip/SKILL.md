@@ -1,6 +1,6 @@
 ---
 name: verify-kownip
-description: Drive the real kownip web app (kow on a private moss) in a browser to prove that a feature works as a user sees it, with screenshots, ARIA snapshots and API answers as evidence. Use it after a change to kow or moss that a user can see (the map covers search and reduce motion), when asked to "verify in the app", or to check a bug report. Never use it against the developer's own servers on 8080, 5174 or 4174.
+description: Drive the real kownip web app (kow on a private moss) in a browser to prove that a feature works as a user sees it, with screenshots, ARIA snapshots and API answers as evidence. Use it after a change to kow or moss that a user can see (the map covers search, reduce motion, player seeking, the acquisition switch and what is hidden while it is off), when asked to "verify in the app", or to check a bug report. Never use it against the developer's own servers on 8080, 5174 or 4174.
 ---
 
 # verify-kownip
@@ -13,10 +13,12 @@ All commands run from the repo root. `V` is the helper:
 ```sh
 V=".agents/skills/verify-kownip/bin/verify-kownip.mjs"
 node --no-warnings $V launch    # start a private moss + kow, wait until usable, print the URLs
+node --no-warnings $V launch --fresh   # the same on an empty install, with no copy of your data
 node --no-warnings $V doctor    # read-only: is this run worth driving?
 node --no-warnings $V drive search-pane          # run journeys/search-pane.mjs, desktop 1280x800
 node --no-warnings $V drive search-page --phone  # the same at 390x844 with touch
 node --no-warnings $V drive /path/to/my-journey.mjs
+node --no-warnings $V fuzz acquisition-off --admin --phone --time 4m   # Bombadil: random exploration against properties
 node --no-warnings $V stop      # stop this run, delete its data copy, keep the evidence
 ```
 
@@ -44,6 +46,12 @@ Chromium.
 5. Prints the run id, both URLs, the moss binary, the evidence folder and the two user names. The passwords are only in the state
    file.
 
+`launch --fresh` is for what a new install does. It needs no data folder, but it needs `ffmpeg` and the TMDB stub
+(`make tmdb-stub`). Instead of steps 1 and 2 it makes one movie (`Test Movie`, library `Films`) and two series
+(`Test Show` and `Breaking Bad`, library `Shows`, one episode each), does the first-run setup, and starts the stub as the metadata provider. No `KOWNIP_`
+variable of your shell reaches that moss, so every setting has its default. Acquisition is thus off. A run on a copy
+always has it on.
+
 Only one run at a time: `launch` refuses while a run is up. The run's state is
 `kow/e2e/.state/verify-kownip/state.json` (git-ignored).
 
@@ -70,7 +78,7 @@ way you did not expect. Every line must say `ok`. It checks these items:
 - The moss binary did not change after launch, and it is newer than the last commit that changed moss's own files. A stale binary tests
   old code: rebuild, then `stop` and `launch`.
 - The admin and the viewer can sign in.
-- There are no download clients and no indexers.
+- There are no download clients and no indexers, or acquisition is off.
 - moss has no open connection to a Usenet port (119 or 563).
 
 If one line is `FAIL`, do not drive. Fix the cause or `stop` and `launch` again.
@@ -84,9 +92,14 @@ A journey is an ES module with a default export. `drive` gives it these argument
 - `app(route)`: the URL of a hash route, for example `app('/search?q=Frieren')`. kow uses the hash router.
 - `expect`: Playwright's `expect`. It works outside the test runner.
 - `step(text)`: writes a line to `steps.log`. Give each step the sub-feature id from the map.
-- `evidence(page, label)`: saves `<label>.aria.txt` (the URL and the ARIA snapshot) and `<label>.png`.
+- `evidence(page, label, { fullPage })`: saves `<label>.aria.txt` (the URL and the ARIA snapshot) and `<label>.png`,
+  the whole scroll height with `fullPage: true`.
+- `evidenceDir`: the journey's evidence folder, for a file of its own (such as a contact sheet).
 - `saveJson(label, body)`: saves `<label>.json`, for an API answer that the step depends on.
-- `phone`, `state` (`appUrl`, `mossUrl`).
+- `api(who)`: a moss API session, the admin's if you leave `who` out: `get`, `post`, `put`, `patch`, `del`, and
+  `status(path)` for a route that can be absent. Sign in again after a restart.
+- `restartMoss()`: stops this run's moss and starts it on the same data and port, for a setting that applies at start.
+- `phone`, `state` (`appUrl`, `mossUrl`, `fresh`).
 
 A journey fails on the first failed `expect`. `drive` then saves `failure.aria.txt`, `failure.png` and the stack
 in `steps.log`, and exits with code 1. `PASS` as the last line of `steps.log` means every step passed.
@@ -103,6 +116,32 @@ Rules for journeys:
 
 Existing journeys are in `journeys/`. Each one names its feature file.
 
+## Fuzz
+
+`fuzz <spec>` runs [Bombadil](https://github.com/antithesishq/bombadil) with `bombadil/<spec>.ts` against this run.
+Bombadil clicks, types, scrolls and goes back at random, and checks the spec's properties in every state it reaches,
+so it finds states that no journey thought of. A journey proves the paths you name; a fuzz run looks for the ones
+you did not.
+
+```sh
+node --no-warnings $V fuzz acquisition-off                  # as the viewer, 1280x800, 3 minutes
+node --no-warnings $V fuzz acquisition-off --admin --phone  # as the admin, 390x844 (kow's phone layout is by width)
+node --no-warnings $V fuzz acquisition-off --time 10m
+node --no-warnings $V fuzz acquisition-off --admin --expect-violation   # a control: passes only on a violation
+```
+
+- Needs `bombadil` on `PATH` (or `BOMBADIL`): `curl -L -o ~/.local/bin/bombadil
+  https://github.com/antithesishq/bombadil/releases/latest/download/bombadil-x86_64-linux && chmod +x
+  ~/.local/bin/bombadil` (`bombadil-aarch64-darwin` on a Mac). It uses Playwright's Chromium, or `CHROME`.
+- It signs in through the API and gives Bombadil the `moss_session` cookie, so the run starts signed in.
+- Output, in `<evidence>/bombadil/`: `<label>.trace` (replay it with the `--reproduce` command in `<label>.log`, or
+  open it with `bombadil browser inspect`), `<label>.trace.txt`, `<label>.summary.json` (states, pages reached,
+  violations), and `<label>.screens/` with a screenshot of each violation and of one state in 40.
+- A spec exports properties and action generators only. An extractor runs in the page, so it cannot use the
+  spec's top-level constants: keep its patterns inside it. Filter out clicks that would end the session or delete
+  the data (see `bombadil/acquisition-off.ts`).
+- A spec with no control proves little: run it once where the property must fail (`--expect-violation`).
+
 ## Evidence
 
 Everything for run `<run>` is in `kow/e2e/.state/verify-kownip/evidence/<run>/`:
@@ -110,6 +149,7 @@ Everything for run `<run>` is in `kow/e2e/.state/verify-kownip/evidence/<run>/`:
 - `moss.log` and `kow.log`: the server logs.
 - `<journey>[-phone]/steps.log`: each step with its time, then `PASS` or `FAIL` and the stack.
 - `<journey>/*.png`, `*.aria.txt`, `*.json`: the evidence of each step.
+- `bombadil/`: the output of each `fuzz` run (Fuzz).
 
 A new drive of the same journey in the same run replaces that journey's folder. A proof states the run id, the
 journey, the viewport, and the files that show each claim. It shows the action and the result, not only the

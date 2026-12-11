@@ -3328,7 +3328,9 @@ export interface paths {
         };
         /**
          * List jobs
-         * @description Queued, running, paused and finished jobs, newest first. Jobs are
+         * @description A server with acquisition off leaves out the jobs of acquisition.
+         *
+         *     Queued, running, paused and finished jobs, newest first. Jobs are
          *     stored, so the list survives a restart; finished jobs are pruned by the
          *     job retention settings (`KOWNIP_JOBS_KEEP`, `KOWNIP_JOBS_MAX_AGE`).
          */
@@ -4298,7 +4300,10 @@ export interface paths {
         };
         /**
          * Search the metadata providers
-         * @description Asks the metadata provider the administrator chose (TMDB, TVDB, or both under `hybrid`, which uses TMDB for movies and TVDB for series; `KOWNIP_METADATA_PROVIDER`) for `q`, stores
+         * @description Only on a server with acquisition on (`acquisition` of `GET /server`);
+         *     else the answer is 404, and `search` returns no `discovery` hits.
+         *
+         *     Asks the metadata provider the administrator chose (TMDB, TVDB, or both under `hybrid`, which uses TMDB for movies and TVDB for series; `KOWNIP_METADATA_PROVIDER`) for `q`, stores
          *     every result as a `titles_metadata` row, and answers once all of them
          *     have replied. Type-ahead (`search`) never calls the providers; this
          *     runs only when a user asks to search online. Results already held by a
@@ -9266,6 +9271,11 @@ export interface components {
             /** @description Comma-separated ISO 3166-1 countries whose alternative titles are searchable. Reindex search to apply it to existing titles. */
             KOWNIP_SEARCH_ALIAS_COUNTRIES?: string | null;
             /**
+             * @description Whether kownip finds and downloads new media, or only serves the libraries it has. Applies after a restart.
+             * @enum {string|null}
+             */
+            KOWNIP_ACQUISITION_ENABLED?: "true" | "false" | null;
+            /**
              * @description Whether a request from a user who is not an administrator waits for an administrator to approve it before kownip searches; an administrator's request never waits.
              * @enum {string|null}
              */
@@ -10272,6 +10282,14 @@ export interface components {
             signin: components["schemas"]["SigninInfo"];
             /** @description Whether other apps can sign in through this server (OpenID Connect). True when `KOWNIP_SERVER_PUBLIC_URL` is an https address (or a loopback address) and the signing keys could be opened. */
             oidc_provider: boolean;
+            /**
+             * @description Whether this server finds and downloads new media
+             *     (`KOWNIP_ACQUISITION_ENABLED`, as it was when the server started).
+             *     When false, the server only serves the libraries it has: the
+             *     request, release, download and monitoring routes are not there and
+             *     answer 404.
+             */
+            acquisition: boolean;
             /** @description Data licence lines a client shows on its about page, for example the IntroDB ODbL line while `KOWNIP_SEGMENTS_INTRODB` is on. Empty when no such data is used. */
             attributions: string[];
         };

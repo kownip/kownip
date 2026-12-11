@@ -63,6 +63,7 @@ pub fn test_config(dir: &std::path::Path) -> Config {
         metadata_country: "US".to_string(),
         search_alias_languages: "en".to_string(),
         search_alias_countries: "US".to_string(),
+        acquisition_enabled: Some(true),
         ..Config::default()
     }
 }

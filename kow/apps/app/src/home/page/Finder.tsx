@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
-import { GlobeIcon, Keycap, LibrariesIcon, LibraryIcon, SearchIcon, SettingsIcon, RECENT_SEARCHES, clearRecentSearches, getConfig, imageWidthFor, posterSrc, rememberSearch, searchHitPath, settingSuggestions, useAuth, useStored, type SearchHit } from '@kow/shared'
+import { GlobeIcon, Keycap, LibrariesIcon, LibraryIcon, SearchIcon, SettingsIcon, RECENT_SEARCHES, clearRecentSearches, getConfig, imageWidthFor, posterSrc, rememberSearch, searchHitPath, settingSuggestions, useAcquisition, useAuth, useStored, type SearchHit } from '@kow/shared'
 import { useChrome } from '../chrome'
 import { useCatalogSearch } from '../useCatalogSearch'
 import { adminHitPath, useAdminSearch } from '../adminHits'
@@ -50,7 +50,8 @@ export function Finder({ close, onRequest }: { close: () => void; onRequest: (hi
   const [chip, setChip] = useState<Chip>('All')
   const { state } = useAuth()
   const admin = state.status === 'signedIn' && state.user.is_admin
-  const chips: readonly Chip[] = admin ? [...CHIPS, SYSTEM_CHIP] : CHIPS
+  const acquisition = useAcquisition()
+  const chips = (admin ? [...CHIPS, SYSTEM_CHIP] as const : CHIPS).filter((c) => acquisition || c !== 'My requests')
   const needle = q.trim().toLowerCase()
   const navigate = useNavigate()
   // Titles, libraries and user settings come from moss; the client's own pages are listed here.

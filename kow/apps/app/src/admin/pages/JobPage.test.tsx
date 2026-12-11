@@ -148,7 +148,8 @@ test('the log notes lines that dropped out of moss ring', async () => {
   expect(await screen.findByText(/3 older lines fell out of kownip's log/)).toBeInTheDocument()
 })
 
-test('a search job lists each search; a grabbed one links to its download', async () => {
+test.each([true, false])('a search job lists each search; a grabbed one links to its download, with acquisition %s', async (acquisition) => {
+
   const searchJob = {
     id: 'j-srch', kind: 'request-search', key: 'r1', subject: 'Show · Season 1', state: 'succeeded',
     started_at: ago(5), finished_at: ago(4), tasks: { total: 1, done: 1, failed: 0 },
@@ -160,13 +161,14 @@ test('a search job lists each search; a grabbed one links to its download', asyn
       ],
     },
   }
-  serve('j-srch', searchJob)
+  serve('j-srch', searchJob, undefined, { 'GET /api/v1/server': () => json({ name: '', acquisition }) })
   renderJob('/jobs/j-srch')
 
   expect(await screen.findByRole('heading', { name: 'Request search · Show · Season 1', level: 1 })).toBeInTheDocument()
   const list = screen.getByRole('heading', { name: 'Searches', level: 2 }).closest('section')!
   const items = within(list).getAllByRole('listitem')
   expect(items.map((li) => li.textContent)).toEqual(['Season 1 packGrabbed: Show.S01.1080p', 'S01E03Not found'])
-  expect(within(items[0]!).getByRole('link')).toHaveAttribute('href', '/admin/download?grab=g7')
+  if (acquisition) expect(await within(items[0]!).findByRole('link')).toHaveAttribute('href', '/admin/download?grab=g7')
+  else expect(within(items[0]!).queryByRole('link')).not.toBeInTheDocument()
   expect(within(items[1]!).queryByRole('link')).not.toBeInTheDocument()
 })

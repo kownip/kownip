@@ -137,7 +137,12 @@ for approval, and the last check failure in plain words. With no public URL a wa
 
 ## Requests, Releases and Download
 
-Three pages that find and fetch releases. Settings are for how a page behaves; the things a page manages (profiles,
+Three pages that find and fetch releases. They exist only on a server with acquisition on (`useAcquisition()` in
+`@kow/shared`, from `GET /server`; the switch is in Settings, General, Acquisition). Every menu, route, button and
+query that needs it asks that hook. Without acquisition the app shows no title, season or episode that the server does not
+hold (search, `useSeriesGuide`), and Settings hides what only acquisition uses (`isAcquisitionOnly`). A side rail page says so with `acquisition: true` on its `NavItem` (`systemNav.ts`).
+
+Settings are for how a page behaves; the things a page manages (profiles,
 formats, sizes, indexers, clients) are pages of their own, not settings. Requests keeps a **Settings** button on the
 title row, as Library does (`components/SettingsToggle.tsx`; the button is lit on the settings view and goes back).
 Releases and Download have no settings view yet.
@@ -765,11 +770,17 @@ change. The admin portal keeps its own frame.
   `GET /metadata/{id}/details`, which asks the provider; when that fails the card says so and stays usable. The
   actions follow the state: in your library (Open), requested (the status), or not requested (Quick request and
   Request…). Quick request sends only `metadata_id`. `#/discover/:id` is a link to the card: it opens over the Search
-  page, and closing it goes back, or to Search when there is no page to go back to.
-- **Request dialog** (`search/RequestDialog.tsx`, in `TitleDialog`): Request… replaces the card with it: Server
-  (disabled, kow knows one server), Library and, for a series, the seasons with their episode counts; with
-  `request_advanced` also profile, client, the series options or minimum availability, tags (`TagField` with the
-  tags from `GET /requests/options`), folder name and Search now. The body has only what differs from the defaults.
+  page, and closing it goes back, or to Search when there is no page to go back to. Without acquisition, an old
+  `#/discover/:id` link opens Home.
+- **Request dialog** (`search/RequestDialog.tsx`, in `TitleDialog`): Request… replaces the card with it. The dialog has
+  two views. The first is "Request series" or "Request movie", over the dimmed poster of the title: for a series a
+  table of seasons (with their episode counts and years), then Quality profile (only with `request_advanced`) and
+  Library in one row, then (only with `request_advanced`) Tags (`TagField` with the tags from `GET /requests/options`).
+  With no season picked the main button is "Select seasons" and is off. With `request_advanced` a More options row
+  names the changed fields and opens the second view: client, the series options or minimum availability, folder name,
+  Search now and Server (disabled, kow knows one server). Done, the back arrow, Escape and the backdrop go back to the
+  first view. On a phone, Escape and a drag down close the dialog. A refusal for a field in More options opens that
+  view. The body has only what differs from the defaults.
 - **Download status on the title page** (`title/acquisition.ts`, `title/AcquisitionStatus.tsx`): kow reads
   `GET /titles/{id}/acquisition` (every 5 s while anything is on the way, else on focus and after any action) and maps
   each episode to one state: requested, searching, queued, downloading, paused, stalled, failed or importing

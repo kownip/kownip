@@ -26,6 +26,9 @@ export function useServerInfo() {
   return useQuery(serverInfoQuery())
 }
 
+/** Whether the server finds and downloads new media. Its routes answer 404 when it does not. False while moss has not answered. */
+export const useAcquisition = (): boolean => useServerInfo().data?.acquisition ?? false
+
 /** How the signed-in person can confirm it is them, for `ConfirmItsYou`. Null until it is known. moss is asked only
     while `enabled`. When the server offers no passkeys, or does not answer, the answer is the password: moss then says
     if it refuses one. */

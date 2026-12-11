@@ -257,6 +257,9 @@ pub struct Config {
     pub search_alias_languages: String,
     /// KOWNIP_SEARCH_ALIAS_COUNTRIES.
     pub search_alias_countries: String,
+    /// KOWNIP_ACQUISITION_ENABLED: kownip finds and downloads new media.
+    /// `None` means nobody chose, which is off.
+    pub acquisition_enabled: Option<bool>,
     /// Users' requests are searched without an administrator's approval
     /// (KOWNIP_ACQUISITION_REQUIRE_APPROVAL=false).
     pub acquisition_approval_off: bool,
@@ -420,6 +423,7 @@ impl Default for Config {
             search_online_per_minute: 0,
             search_alias_languages: String::new(),
             search_alias_countries: String::new(),
+            acquisition_enabled: None,
             acquisition_approval_off: false,
             title_metadata_max_age: Duration::ZERO,
             title_metadata_max_size: 0,
@@ -770,6 +774,14 @@ pub fn load_with(env: &dyn Env) -> Result<Config, Error> {
     if !cfg.segments_schedule.is_empty() {
         moss_platform::schedule::Schedule::parse(&cfg.segments_schedule, false)
             .map_err(|e| Error::msg(format!("config: KOWNIP_SEGMENTS_SCHEDULE: {e}")))?;
+    }
+    if let Some(raw) = non_empty(env, "KOWNIP_ACQUISITION_ENABLED") {
+        let b = parse_bool(&raw).ok_or_else(|| {
+            Error::msg(format!(
+                "config: KOWNIP_ACQUISITION_ENABLED {raw:?}: invalid syntax"
+            ))
+        })?;
+        cfg.acquisition_enabled = Some(b);
     }
     if let Some(raw) = non_empty(env, "KOWNIP_ACQUISITION_REQUIRE_APPROVAL") {
         let b = parse_bool(&raw).ok_or_else(|| {

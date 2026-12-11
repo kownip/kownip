@@ -27,12 +27,13 @@ const requestBusy = (r: TitleRequest) => r.searching || r.state === 'grabbed'
 
 /** A user can ask at any time, and moss moves requests on its own as it searches and imports: a request change refetches
     the list. While the event stream is down it is polled, every 10 seconds while one is searching or downloading, else
-    every minute. */
-export function useRequests(filter: RequestFilter = {}) {
+    every minute. `enabled` false asks nothing. */
+export function useRequests(filter: RequestFilter = {}, enabled = true) {
   const live = useStreamLive('request')
   return useQuery({
     queryKey: [...acquisitionKeys.requests, filter.states?.join(',') ?? '', filter.limit ?? 0],
     queryFn: () => listRequests(filter),
+    enabled,
     refetchInterval: live ? false : pollWhile<RequestPage>((d) => !!d?.items.some(requestBusy)),
   })
 }

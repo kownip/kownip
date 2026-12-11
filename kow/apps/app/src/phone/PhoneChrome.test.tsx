@@ -57,9 +57,11 @@ test('the Preferences screen goes back to More', async () => {
 
 test('the System screen lists every system page in the side rail groups, each opening it in the portal', () => {
   const go = vi.fn()
-  const groups = systemGroups(go)
+  const groups = systemGroups(true, go)
   expect(groups.map((g) => g.label)).toEqual(['Media', 'Server', 'Diagnostics'])
   expect(groups.flatMap((g) => g.items.map((i) => i.label))).toEqual(['Dashboard', 'Library', 'Requests', 'Releases', 'Download', 'Users', 'Apps', 'Playback', 'Segments', 'Settings', 'Jobs', 'Issues', 'Logs', 'Developer'])
+  const plain = systemGroups(false, go).flatMap((g) => g.items.map((i) => i.label))
+  expect(plain).toEqual(['Dashboard', 'Library', 'Users', 'Apps', 'Playback', 'Segments', 'Settings', 'Jobs', 'Issues', 'Logs', 'Developer'])
   groups[2]?.items[0]?.onSelect()
   expect(go).toHaveBeenCalledWith('/admin/jobs')
 })

@@ -54,6 +54,8 @@ pub struct Query {
     pub library_id: String,
     /// What the caller may see.
     pub scope: Scope,
+    /// Leaves out the titles that no library holds.
+    pub held_only: bool,
     /// Where the page starts.
     pub after: Option<Cursor>,
     /// Hits returned at most.
@@ -346,7 +348,7 @@ impl Index {
         let mut hits: Vec<Hit> = Vec::new();
         let mut started = q.after.is_none();
         // A library filter names owned titles only.
-        for ph in phases(&p, &kinds, q.library_id.is_empty()) {
+        for ph in phases(&p, &kinds, q.library_id.is_empty() && !q.held_only) {
             if no_libraries && ph.discovery == 0 {
                 continue;
             }

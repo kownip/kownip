@@ -12,7 +12,9 @@ seasons, cast and links. From there they can request it with all defaults (Quick
   provider does not answer it shows "More details could not be loaded." and the rest stays.
 - `req-quick` Quick request creates a request. The state changes to the request state, and the request shows
   under the user's requests.
-- `req-options` Request… opens the Request dialog (seasons for a series, folder name). Cancel closes it.
+- `req-options` Request… opens the Request dialog ("Request series" or "Request movie": seasons for a series, quality
+  profile, library, tags). More options opens a second view (download client, folder name and the rest). Done goes back.
+  Cancel closes the dialog.
 - `req-owned` a result that a library already holds shows "In your library." and an Open link.
 - `req-discover` `#/discover/<id>` opens the card over the search page. Closing it shows the search page.
 
@@ -36,7 +38,8 @@ No journey yet. Write `journeys/search-request.mjs` with these steps:
   `discovery: true`. In region `Not in your library` choose the button whose name starts with its title. A dialog
   with that title shows, with the status `Not in your library. Not requested.` and the buttons `Request…` and
   `Quick request`.
-- **Options.** Choose `Request…`. The Request dialog shows. Choose `Cancel`: the card comes back and nothing is
+- **Options.** Choose `Request…`. The Request dialog shows (`Request movie` or `Request series`). Choose `More options`:
+  the dialog's name is now `More options`. Choose `Done`, then `Cancel`: the card comes back and nothing is
   requested (`GET /api/v1/requests` as this user does not list the title).
 - **Quick.** Open the card again and choose `Quick request`. The button shows `Requesting…`, then the status
   shows the request state. Save the answer of `POST /api/v1/requests` and then of `GET /api/v1/requests` (the user's requests, which list the title).

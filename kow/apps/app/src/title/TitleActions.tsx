@@ -1,25 +1,26 @@
 import { useState, type ReactNode } from 'react'
-import { BookmarkIcon, ConfirmDialog, FileVideoIcon, HistoryIcon, SearchIcon, TrashIcon, WrenchIcon, useAuth, type MenuEntry } from '@kow/shared'
+import { BookmarkIcon, ConfirmDialog, FileVideoIcon, HistoryIcon, SearchIcon, TrashIcon, WrenchIcon, useAcquisition, useAuth, type MenuEntry } from '@kow/shared'
 import './TitleActions.css'
 
 export type TitleAction = 'files' | 'history' | 'monitoring' | 'edit' | 'delete'
-type Entry = { id: TitleAction | 'search'; label: string; icon: ReactNode }
+type Entry = { id: TitleAction | 'search'; label: string; icon: ReactNode; /** Only on a server that finds and downloads new media. */ acquisition?: true }
 
 /** The admin actions in Sonarr's order and groups: search; the files and the history; monitoring, edit and delete.
-    A divider goes between two groups. */
-export function titleActionGroups(kind: 'movie' | 'series'): Entry[][] {
-  return [
-    [{ id: 'search', label: kind === 'series' ? 'Search Monitored' : 'Search Movie', icon: <SearchIcon /> }],
+    A divider goes between two groups. Without acquisition there is nothing to search for or to monitor. */
+export function titleActionGroups(kind: 'movie' | 'series', acquisition: boolean): Entry[][] {
+  const groups: Entry[][] = [
+    [{ id: 'search', label: kind === 'series' ? 'Search Monitored' : 'Search Movie', icon: <SearchIcon />, acquisition: true }],
     [
       { id: 'files', label: kind === 'series' ? 'Manage Episodes' : 'Manage Files', icon: <FileVideoIcon /> },
       { id: 'history', label: 'History', icon: <HistoryIcon /> },
     ],
     [
-      { id: 'monitoring', label: kind === 'series' ? 'Series Monitoring' : 'Monitoring', icon: <BookmarkIcon /> },
+      { id: 'monitoring', label: kind === 'series' ? 'Series Monitoring' : 'Monitoring', icon: <BookmarkIcon />, acquisition: true },
       { id: 'edit', label: 'Edit', icon: <WrenchIcon /> },
       { id: 'delete', label: 'Delete', icon: <TrashIcon /> },
     ],
   ]
+  return groups.map((group) => group.filter((entry) => acquisition || !entry.acquisition)).filter((group) => group.length > 0)
 }
 
 interface TitleActionsProps {
@@ -76,9 +77,10 @@ function useTitleActionChoice({ kind, onAction, open, onSearchMonitored, wanted 
     in the search group, after Search Monitored or Search Movie (a film's Manual Search). */
 export function useTitleActionEntries({ searchExtras = [], ...props }: Pick<TitleActionsProps, 'kind' | 'onAction' | 'open' | 'onSearchMonitored' | 'wanted'> & { searchExtras?: MenuEntry[] }): { entries: MenuEntry[]; dialogs: ReactNode } {
   const admin = useIsAdmin()
+  const acquisition = useAcquisition()
   const { choose, dialogs } = useTitleActionChoice(props)
   if (!admin) return { entries: [], dialogs: null }
-  const entries = titleActionGroups(props.kind).flatMap((group): MenuEntry[] => [
+  const entries = titleActionGroups(props.kind, acquisition).flatMap((group): MenuEntry[] => [
     'separator',
     ...group.map((entry) => ({ label: entry.label, icon: entry.icon, onSelect: () => choose(entry) })),
     ...(group.some((entry) => entry.id === 'search') ? searchExtras : []),

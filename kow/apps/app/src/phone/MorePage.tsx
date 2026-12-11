@@ -2,9 +2,9 @@
 // System for an admin) and Sign out. `#/more/preferences` and `#/more/system` are the Preferences and System lists, each a
 // screen of its own one step in.
 import { Navigate, useNavigate } from 'react-router'
-import { ACCOUNT_ITEMS, MoreGroup, NavIcon, MoreScreen, ProfileCard, revealFrom, useAuth, useServerInfo, useSignOut, type MoreGroupData } from '@kow/shared'
+import { ACCOUNT_ITEMS, MoreGroup, NavIcon, MoreScreen, ProfileCard, revealFrom, useAcquisition, useAuth, useServerInfo, useSignOut, type MoreGroupData } from '@kow/shared'
 import { loadAdmin } from '../adminChunk'
-import { NAV_GROUPS, NAV_GROUP_LABELS } from '../systemNav'
+import { navGroups, NAV_GROUP_LABELS } from '../systemNav'
 import { PREFERENCE_LINKS } from '../preferences/PreferencesPage'
 import { WindowPhoneChrome, usePhoneLayout } from './PhoneChrome'
 import './MorePage.css'
@@ -28,9 +28,9 @@ export function preferenceGroups(go: (to: string) => void): MoreGroupData[] {
   return [{ label: 'Preferences', hideLabel: true, items: PREFERENCE_LINKS.map((link) => ({ key: link.to, label: link.label, icon: link.icon, navigates: true, onSelect: () => go(link.to) })) }]
 }
 
-/** The System list: every system page, in the side rail's groups (Media, Server, Diagnostics). `go` gets the app path. */
-export function systemGroups(go: (to: string) => void): MoreGroupData[] {
-  return NAV_GROUPS.map((group, n) => ({
+/** The System list: every system page this server has, in the side rail's groups (Media, Server, Diagnostics). `go` gets the app path. */
+export function systemGroups(acquisition: boolean, go: (to: string) => void): MoreGroupData[] {
+  return navGroups(acquisition).map((group, n) => ({
     label: NAV_GROUP_LABELS[n] ?? 'More pages',
     items: group.map((item) => ({ key: item.to, label: item.label, icon: <NavIcon name={item.icon} />, navigates: true, onSelect: () => go(`/admin${item.to}`) })),
   }))
@@ -94,6 +94,7 @@ export function MoreSystemPage() {
   const phone = usePhoneLayout()
   const navigate = useNavigate()
   const { state } = useAuth()
+  const acquisition = useAcquisition()
   if (!phone) return <Navigate to="/admin/dashboard" replace />
   if (state.status === 'signedIn' && !state.user.is_admin) return <Navigate to="/more" replace />
   const back = () => void navigate('/more')
@@ -102,7 +103,7 @@ export function MoreSystemPage() {
       <WindowPhoneChrome onBack={back} />
       <main className="mo-main">
         <MoreScreen title="System">
-          {systemGroups((to) => void loadAdmin().catch(() => undefined).then(() => navigate(to))).map((group) => <MoreGroup key={group.label} group={group} />)}
+          {systemGroups(acquisition, (to) => void loadAdmin().catch(() => undefined).then(() => navigate(to))).map((group) => <MoreGroup key={group.label} group={group} />)}
         </MoreScreen>
       </main>
     </div>

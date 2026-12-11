@@ -1,13 +1,13 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useErrorToast, useToast } from '@kow/shared'
+import { useAcquisition, useErrorToast, useServerInfo, useToast } from '@kow/shared'
 import { useRoomPlay } from '../../lounge/roomPlay'
-import { episodeQuery, itemSubtitleKeys, seasonQuery, itemSubtitleQuery, progressKeys, progressQuery, seriesProgressKeys } from '../../queries/titles'
+import { episodeQuery, itemSubtitleKeys, seasonQuery, itemSubtitleQuery, progressKeys, progressQuery, seriesEpisodesQuery, seriesProgressKeys } from '../../queries/titles'
 import { saveSubtitle, setWatched, type Progress, type SavedPick, type SubtitlePick } from '../playback'
 import { subtitleChoices, type SubtitleChoice } from '../specs'
 import { mainFile } from '../titleMore'
 import { watchChanged } from '../../changed'
-import { type OwnedEpisode, type Play } from './model'
+import { type OwnedEpisode, type Play, type Series, heldOnly, isHeldSeason } from './model'
 
 export function useProgress(id: string | undefined) {
   return useQuery(progressQuery(id))
@@ -21,6 +21,23 @@ export function useEpisode(id: string | undefined, on = true) {
 /** One season's cast and crew, read when its details open. The data is null for a season only the guide lists. */
 export function useSeason(seriesId: string, number: number) {
   return useQuery(seasonQuery(seriesId, number))
+}
+
+/** The seasons and episodes that a series page lists: all that the metadata provider knows or, without acquisition, only
+    those the server holds. */
+export function useSeriesGuide(seriesId: string) {
+  const server = useServerInfo()
+  const acquisition = useAcquisition()
+  const guide = useQuery(seriesEpisodesQuery(seriesId))
+  const data = useMemo(() => (server.isPending ? undefined : acquisition ? guide.data : guide.data && heldOnly(guide.data)), [server.isPending, acquisition, guide.data])
+  return { data, isError: guide.isError }
+}
+
+/** The seasons of a series that its page counts, as `useSeriesGuide` lists them. */
+export function useListedSeasons(series: Series | undefined): Series['seasons'] {
+  const acquisition = useAcquisition()
+  const seasons = series?.seasons ?? []
+  return acquisition ? seasons : seasons.filter(isHeldSeason)
 }
 
 /* ---- playback ---- */

@@ -1,5 +1,5 @@
 import { Navigate as AppNavigate, Route, Routes, useParams, useSearchParams } from 'react-router'
-import { RequireAuth } from '@kow/shared'
+import { RequireAuth, useAcquisition, useServerInfo } from '@kow/shared'
 import { useAdminRoot } from './adminRoot'
 import { RecentSignInProvider } from './api/recentSignIn'
 import { SystemShell } from './components/SystemShell'
@@ -56,9 +56,37 @@ function FromOldSettings({ page, first }: { page: string; first: string }) {
   return <Navigate to={`${page}/${useParams().area ?? first}`} replace />
 }
 
+/** The pages that find and download new media. */
+const ACQUISITION_ROUTES = (
+  <>
+    <Route path="requests" element={<Requests />} />
+    <Route path="requests/settings" element={<RequestSettings />} />
+    <Route path="releases" element={<Releases />} />
+    <Route path="releases/profiles" element={<ReleaseRules area="profiles" />} />
+    <Route path="releases/formats" element={<ReleaseRules area="formats" />} />
+    <Route path="releases/sizes" element={<ReleaseRules area="sizes" />} />
+    <Route path="releases/settings" element={<Navigate to="/releases/profiles" replace />} />
+    <Route path="releases/settings/:area" element={<FromOldSettings page="/releases" first="profiles" />} />
+    <Route path="download" element={<Download />} />
+    <Route path="download/history" element={<Download view="history" />} />
+    <Route path="download/blocklist" element={<Download view="blocklist" />} />
+    <Route path="download/indexers" element={<Download view="indexers" />} />
+    <Route path="download/clients" element={<Download view="clients" />} />
+    <Route path="download/settings" element={<Navigate to="/download/indexers" replace />} />
+    <Route path="download/settings/:area" element={<FromOldSettings page="/download" first="indexers" />} />
+    <Route path="acquisition" element={<FromAcquisition />} />
+  </>
+)
+
+/** A server's answer decides whether the pages above exist, so until it arrives their address is not yet wrong. */
+function NotFound() {
+  return useServerInfo().isPending ? null : <Placeholder title="Not found" />
+}
+
 /** The pages behind the shell, once the gate has let an admin in. A change that needs a recent sign-in asks
     "Confirm it's you" from here. */
 export function AdminPages() {
+  const acquisition = useAcquisition()
   return (
     <RecentSignInProvider>
       <Routes>
@@ -90,27 +118,12 @@ export function AdminPages() {
           <Route path="apps/strm" element={<Navigate to="/library/settings/sharing" replace />} />
           <Route path="apps/webdav" element={<Navigate to="/library/settings/sharing" replace />} />
           <Route path="apps/mount" element={<Navigate to="/library/settings/sharing" replace />} />
-          <Route path="requests" element={<Requests />} />
-          <Route path="requests/settings" element={<RequestSettings />} />
-          <Route path="releases" element={<Releases />} />
-          <Route path="releases/profiles" element={<ReleaseRules area="profiles" />} />
-          <Route path="releases/formats" element={<ReleaseRules area="formats" />} />
-          <Route path="releases/sizes" element={<ReleaseRules area="sizes" />} />
-          <Route path="releases/settings" element={<Navigate to="/releases/profiles" replace />} />
-          <Route path="releases/settings/:area" element={<FromOldSettings page="/releases" first="profiles" />} />
-          <Route path="download" element={<Download />} />
-          <Route path="download/history" element={<Download view="history" />} />
-          <Route path="download/blocklist" element={<Download view="blocklist" />} />
-          <Route path="download/indexers" element={<Download view="indexers" />} />
-          <Route path="download/clients" element={<Download view="clients" />} />
-          <Route path="download/settings" element={<Navigate to="/download/indexers" replace />} />
-          <Route path="download/settings/:area" element={<FromOldSettings page="/download" first="indexers" />} />
-          <Route path="acquisition" element={<FromAcquisition />} />
+          {acquisition && ACQUISITION_ROUTES}
           <Route path="issues" element={<Issues />} />
           <Route path="logs" element={<Logs />} />
           <Route path="developer" element={<Developer />} />
           <Route path="more" element={<More />} />
-          <Route path="*" element={<Placeholder title="Not found" />} />
+          <Route path="*" element={<NotFound />} />
         </Route>
       </Routes>
     </RecentSignInProvider>

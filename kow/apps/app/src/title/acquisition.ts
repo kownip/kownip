@@ -3,7 +3,7 @@
 // AcquisitionStatus.tsx.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { ApiError, POLL, clearStored, defineKeys, defineTextKey, useAuth, useErrorToast, useStored, useToast, writeStored, type components } from '@kow/shared'
+import { ApiError, POLL, clearStored, defineKeys, defineTextKey, useAcquisition, useAuth, useErrorToast, useStored, useToast, writeStored, type components } from '@kow/shared'
 import { APP_KEYS } from '../storageKeys'
 import { downloadsChanged, titleFilesChanged } from '../changed'
 import { titleAcquisitionKeys, titleAcquisitionQuery, pauseGrab, removeGrab, resumeGrab, retryGrabImport, type TitleAcquisitionList } from '../queries/downloads'
@@ -28,13 +28,13 @@ export const acquisitionTiming: { pollMs: number } = { pollMs: POLL.watch }
 /** Read again every few seconds while anything is on the way; stop when nothing is. */
 export const pollInterval = (data: TitleAcquisitionList | undefined): number | false => (data && data.items.length > 0 ? acquisitionTiming.pollMs : false)
 
-/** The title's downloads and requests. Off when nobody is signed in. */
+/** The title's downloads and requests. Off when nobody is signed in, and without acquisition. */
 export function useTitleAcquisition(titleId: string | undefined) {
   const { state } = useAuth()
-  const on = !!titleId && state.status === 'signedIn'
+  const acquisition = useAcquisition()
   return useQuery({
     ...titleAcquisitionQuery(titleId ?? ''),
-    enabled: on,
+    enabled: acquisition && !!titleId && state.status === 'signedIn',
     refetchOnWindowFocus: true,
     refetchInterval: (query) => pollInterval(query.state.data),
   })
@@ -424,10 +424,11 @@ export function setOverviewShown(userId: string, on: boolean): void {
   else clearStored(overviewKey(userId))
 }
 
-/** Whether the signed-in user shows the Download overview strip, and the switch. Off when nobody is signed in. */
+/** Whether the signed-in user shows the Download overview strip, and the switch. Off when nobody is signed in, and without acquisition. */
 export function useOverviewSetting(): { userId?: string; shown: boolean; setShown: (on: boolean) => void } {
   const { state } = useAuth()
-  const userId = state.status === 'signedIn' ? state.user.id : undefined
+  const acquisition = useAcquisition()
+  const userId = acquisition && state.status === 'signedIn' ? state.user.id : undefined
   const [stored] = useStored(overviewKey(userId ?? ''))
   const shown = !!userId && stored
   const setShown = useCallback((on: boolean) => { if (userId) setOverviewShown(userId, on) }, [userId])

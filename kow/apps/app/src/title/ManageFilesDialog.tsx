@@ -1,10 +1,10 @@
 // The Manage files dialog of a title (Manage Episodes for a series), as Sonarr's: the title's files with their
 // episodes, quality, languages, release group and size. Edit sets a file's quality, languages and release group;
-// the chosen files can be deleted from disk, after a confirm. A Usenet stream file shows its article health, and
-// Check now runs its health check.
+// the chosen files can be deleted from disk, after a confirm. With acquisition on, a
+// Usenet stream file shows its article health, and Check now runs its health check.
 import { useId, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ApiError, Checkbox, ConfirmDialog, Pill, Select, TextInput, type PillTone } from '@kow/shared'
+import { ApiError, Checkbox, ConfirmDialog, Pill, Select, TextInput, useAcquisition, type PillTone } from '@kow/shared'
 import { TitleDialog } from './TitleDialog'
 import { useQualityList } from './qualityNames'
 import { seriesEpisodesKeys, titleKeys } from '../queries/titles'
@@ -106,6 +106,7 @@ function FileEditor({ file, onDone }: { file: TitleFile; onDone: (saved: boolean
 
 export function ManageFilesDialog({ title, onClose }: { title: TitleRef; onClose: () => void }) {
   const client = useQueryClient()
+  const acquisition = useAcquisition()
   const query = titleFilesQuery(title)
   const files = useQuery(query)
   const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set())
@@ -182,7 +183,7 @@ export function ManageFilesDialog({ title, onClose }: { title: TitleRef; onClose
       </div>
       <ul className="tdm-files" aria-label="Files">
         {items.map((f) => {
-          const facts = [f.quality?.name, f.languages.join(', '), f.release_group, formatSize(f.size), f.custom_format_score != null ? `Score ${f.custom_format_score}` : null].filter(Boolean)
+          const facts = [f.quality?.name, f.languages.join(', '), f.release_group, formatSize(f.size), acquisition && f.custom_format_score != null ? `Score ${f.custom_format_score}` : null].filter(Boolean)
           return (
             <li key={f.id} className="tdm-file" data-material="well">
               <div className="tdm-row">
@@ -190,7 +191,7 @@ export function ManageFilesDialog({ title, onClose }: { title: TitleRef; onClose
                 <div className="tdm-text">
                   <p className="tdm-name" title={f.rel_path}>{f.episodes.length > 0 && <span className="tdm-code">{codes(f)}</span>}{fileName(f.rel_path)}</p>
                   <p className="tdm-facts">{facts.join(' · ')}</p>
-                  {f.health && <HealthLine file={f} health={f.health} checking={checking.has(f.id)} note={checkNotes.get(f.id)} onCheck={() => void check(f.id)} />}
+                  {acquisition && f.health && <HealthLine file={f} health={f.health} checking={checking.has(f.id)} note={checkNotes.get(f.id)} onCheck={() => void check(f.id)} />}
                 </div>
                 <button type="button" className="btn tdm-edit-btn" aria-expanded={editing === f.id} aria-label={`Edit ${fileName(f.rel_path)}`}
                   onClick={() => setEditing(editing === f.id ? null : f.id)}>Edit</button>

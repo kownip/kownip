@@ -61,6 +61,8 @@ pub struct Handler {
     pub(super) access: Option<Arc<dyn identity::Access>>,
     pub(super) titles: Option<Arc<dyn Titles>>,
     pub(super) online: Option<Arc<Online>>,
+    /// Leaves the titles that no library holds out of the search.
+    pub(super) held_only: bool,
     /// The user settings registry, returned as kind [`KIND_SETTING`].
     pub(super) settings: Vec<registry::Entry>,
     /// The server settings registry; only an administrator's search returns it.
@@ -81,6 +83,7 @@ impl Handler {
             access: None,
             titles: None,
             online: None,
+            held_only: false,
             settings: Vec::new(),
             admin_settings: Vec::new(),
         }
@@ -105,6 +108,14 @@ impl Handler {
     pub fn with_online(self, online: Arc<Online>) -> Handler {
         Handler {
             online: Some(online),
+            ..self
+        }
+    }
+
+    /// Leaves the titles that no library holds out of the search.
+    pub fn with_held_titles_only(self) -> Handler {
+        Handler {
+            held_only: true,
             ..self
         }
     }
@@ -397,6 +408,7 @@ async fn search(
         text: text.clone(),
         limit,
         library_id: values.get("library_id").unwrap_or_default().to_string(),
+        held_only: h.held_only,
         ..Query::default()
     };
     if values.has("kind") {

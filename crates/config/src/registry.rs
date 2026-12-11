@@ -1219,6 +1219,16 @@ static REGISTRY: LazyLock<Vec<Entry>> = LazyLock::new(|| {
         .default_value("US")
         .writable(|c, v| c.search_alias_countries = v),
         flag(
+            "admin.settings.acquisition.enabled",
+            "Find and download media",
+            "acquisition",
+            "Whether kownip finds and downloads new media, or only serves the libraries it has. Applies after a restart.",
+            |c| c.acquisition_enabled.unwrap_or(false),
+        )
+        .default_value("false")
+        .startup()
+        .writable(|c, v| c.acquisition_enabled = Some(v)),
+        flag(
             "admin.settings.acquisition.require_approval",
             "Requests need approval",
             "acquisition",

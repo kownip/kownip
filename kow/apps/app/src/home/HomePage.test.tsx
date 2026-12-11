@@ -8,6 +8,7 @@ import { deleteTitleNow } from '../title/dropTitle'
 import { PlayerProvider } from '../player/PlayerHost'
 import { seriesAnswer, seriesFixtureAnswer } from '../title/seriesFixture'
 import { resetWarmed } from '../fast-start/warm'
+import { acquisitionClient } from '../testAcquisition'
 
 let uninstallModality: () => void
 beforeEach(() => {
@@ -103,7 +104,7 @@ async function home(withPlayer = false, continueGate?: Promise<void>, backdrop =
     if (init?.method === 'POST' && /\/api\/v1\/items\/[^/]+\/playback$/.test(path)) return json(PLAYBACK)
     return new Response(JSON.stringify({ error: { code: 'not_found', message: 'no such path' } }), { status: 404 })
   }))
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const client = acquisitionClient({ defaultOptions: { queries: { retry: false } } })
   lastClient = client
   const container = withCanvas ? document.body.appendChild(Object.assign(document.createElement('main'), { className: 'canvas' })) : undefined
   render(

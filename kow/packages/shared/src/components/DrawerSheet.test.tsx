@@ -69,3 +69,27 @@ test('a sheet removed while it slides out does not call onClose', () => {
   vi.restoreAllMocks()
   vi.useRealTimers()
 })
+
+test.each([
+  ['the close button', () => fireEvent.click(document.querySelector('.drawer-close')!)],
+  ['Escape', () => fireEvent.keyDown(document.querySelector('dialog')!, { key: 'Escape' })],
+  ['the backdrop', () => {
+    const backdrop = document.querySelector('.drawer-backdrop')!
+    fireEvent.pointerDown(backdrop)
+    fireEvent.click(backdrop)
+  }],
+])('a fading modal closed with %s stays until it has faded out, then closes once', (_name, close) => {
+  vi.useFakeTimers()
+  // jsdom has no style sheet, so the panel gets its fade here.
+  vi.spyOn(window, 'getComputedStyle').mockImplementation(() => ({ transitionProperty: 'opacity', transitionDuration: '0.22s', transitionDelay: '0s' }) as CSSStyleDeclaration)
+  const onClose = vi.fn()
+  render(<Drawer variant="modal" fade title="Pilot" onClose={onClose}><p>Body</p></Drawer>)
+  close()
+  vi.advanceTimersByTime(200)
+  close()
+  expect(onClose).not.toHaveBeenCalled()
+  vi.advanceTimersByTime(100)
+  expect(onClose).toHaveBeenCalledTimes(1)
+  vi.restoreAllMocks()
+  vi.useRealTimers()
+})

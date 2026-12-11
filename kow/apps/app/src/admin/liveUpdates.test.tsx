@@ -11,6 +11,7 @@ import { myRequestsQuery } from '../queries/requests'
 import { useJobs } from './api/queries/jobs'
 import { PortalMount } from './testMount'
 import { adminPath } from './router'
+import { acquisitionClient } from '../testAcquisition'
 
 /* The admin pages that the event stream drives: a change refetches them, and they poll only while the socket is down. */
 
@@ -90,7 +91,7 @@ const reads = (path: string) => fetched.filter((key) => key === `GET ${path}`).l
 const push = (frame: unknown) => act(() => { lastSocket().recv(frame) })
 
 /** The app's query client settings: an answer is fresh for 30 seconds. */
-const newClient = () => new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } })
+const newClient = () => acquisitionClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } })
 
 function renderPortal(path: string) {
   const client = newClient()

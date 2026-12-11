@@ -173,13 +173,21 @@ pub struct Deps {
     /// Data licence lines shown in `GET /api/v1/server` (the IntroDB ODbL
     /// line while that source is on).
     pub attributions: Vec<String>,
+    /// Finding and downloading new media; `None` when it is off, and then none
+    /// of its routes are served.
+    pub acquisition: Option<AcquisitionDeps>,
+    /// The app's tracked background work: a search a route starts (remove
+    /// and blocklist) runs on it, so shutdown stops and waits for it.
+    pub background: moss_platform::background::Background,
+}
+
+/// The acquisition services the routes use.
+#[derive(Clone, Default)]
+pub struct AcquisitionDeps {
     /// Title requests (`/api/v1/requests`, `/api/v1/admin/requests/...`).
     pub requests: Option<Arc<moss_acquisition::requests::Requests>>,
     /// Wakes the download poller after a grab made through the routes.
     pub poll_waker: moss_acquisition::poll::PollWaker,
-    /// The app's tracked background work: a search a route starts (remove
-    /// and blocklist) runs on it, so shutdown stops and waits for it.
-    pub background: moss_platform::background::Background,
     /// The Usenet health checks the check-now route runs (the app's, so a
     /// check by hand and the job share one set of claims and repairs).
     pub usenet_health: Option<Arc<moss_acquisition::usenet_health::UsenetHealth>>,
@@ -336,6 +344,7 @@ impl Server {
             signin: Arc::clone(&deps.signin),
             external: Arc::clone(&deps.external),
             art: signin_art.clone(),
+            acquisition: deps.acquisition.is_some(),
             attributions: deps.attributions.clone(),
         };
         api::routes(&mut mux, Arc::new(info)).add("GET /api/v1/server", Level::Public, server_info);
@@ -464,6 +473,10 @@ impl Server {
             if let Some(strm) = deps.strm.clone() {
                 handler = handler.with_strm(strm);
             }
+            // Jobs that acquisition left behind show again when it is on.
+            if deps.acquisition.is_none() {
+                handler = handler.without_kinds(&crate::app::acquisition::JOB_KINDS);
+            }
             let handler = Arc::new(handler);
             Arc::clone(&handler).register(&mut mux);
             jobs = Some(handler);
@@ -483,9 +496,6 @@ impl Server {
         }
         if let Some(progress) = deps.progress.clone() {
             progress.routes(&mut mux);
-        }
-        if let Some(fast_start) = deps.fast_start.clone() {
-            fast_start.routes(&mut mux);
         }
         if let Some(activity) = deps.activity.clone() {
             activity.routes(&mut mux);
@@ -508,83 +518,30 @@ impl Server {
         if deps.fs {
             moss_catalog::fs::http::Handler::new().routes(&mut mux);
         }
-        moss_admin::quality::Handler::new(moss_acquisition::quality::Store::new(deps.db.clone()))
-            .routes(&mut mux);
-        let mut acquisition = moss_admin::acquisition::Handler::new(
-            moss_acquisition::clients::store::Store::new(deps.db.clone()),
-            moss_acquisition::quality::Store::new(deps.db.clone()),
-            deps.poll_waker.clone(),
-        );
-        if let Some(scheduler) = deps.scheduler.clone() {
-            acquisition = acquisition.with_scheduler(scheduler);
+        let mut quality = moss_admin::quality::Handler::new(moss_acquisition::quality::Store::new(
+            deps.db.clone(),
+        ));
+        let mut titles = moss_admin::titles::Handler::new(moss_admin::titles::store::Store::new(
+            deps.db.clone(),
+        ))
+        .with_invalidator(deps.libraries_invalidator.clone())
+        .with_busy(deps.libraries_busy.clone())
+        // The `title-move` job kind is registered in `app` (step 20).
+        .with_moves(deps.scheduler.clone());
+        if let Some(metadata) = deps.metadata.clone() {
+            titles = titles.with_regroup(metadata);
         }
-        if let Some(changed) = deps.download_clients_changed.clone() {
-            acquisition = acquisition.with_clients_changed(changed);
+        if let Some(catalog) = deps.catalog.clone() {
+            titles = titles.with_catalog(catalog);
         }
-        match deps.requests.clone() {
-            Some(requests) => acquisition
-                .with_events(moss_acquisition::redownload::events(
-                    requests,
-                    Arc::new(moss_acquisition::titles::TitleSearch::from_db(
-                        deps.db.clone(),
-                        deps.poll_waker.clone(),
-                    )),
-                    deps.background.clone(),
-                ))
-                .routes(&mut mux),
-            None => acquisition.routes(&mut mux),
+        if let Some(acquisition) = &deps.acquisition {
+            titles = acquisition_routes(&mut mux, &deps, acquisition, titles);
+        } else {
+            quality = quality.library_only();
+            titles = titles.library_only();
         }
-        if let Some(requests) = deps.requests.clone() {
-            let mut handler = moss_acquisition::http::Handler::new(requests)
-                .with_permissions(moss_accounts::permissions::Store::new(deps.db.clone()));
-            if let Some(store) = deps.catalog.clone() {
-                handler = handler.with_images(Arc::new(moss_catalog::browse::Handler::new(
-                    store,
-                    &deps.data_dir,
-                )));
-            }
-            handler.routes(&mut mux);
-        }
-        {
-            let mut titles = moss_admin::titles::Handler::new(
-                moss_admin::titles::store::Store::new(deps.db.clone()),
-            )
-            .with_invalidator(deps.libraries_invalidator.clone())
-            .with_busy(deps.libraries_busy.clone())
-            // The `title-move` job kind is registered in `app` (step 20).
-            .with_moves(deps.scheduler.clone());
-            if let Some(metadata) = deps.metadata.clone() {
-                titles = titles.with_regroup(metadata);
-            }
-            if let Some(health) = deps.usenet_health.clone() {
-                titles = titles.with_health(health);
-            }
-            if let Some(catalog) = deps.catalog.clone() {
-                titles = titles.with_catalog(catalog);
-            }
-            if let Some(requests) = deps.requests.clone() {
-                titles = titles.with_events(moss_acquisition::redownload::events(
-                    requests,
-                    Arc::new(moss_acquisition::titles::TitleSearch::from_db(
-                        deps.db.clone(),
-                        deps.poll_waker.clone(),
-                    )),
-                    deps.background.clone(),
-                ));
-            }
-            // The `title-search` job kind is registered in `app` (step 20);
-            // the routes only start jobs of it.
-            titles = titles.with_search(
-                Arc::new(moss_acquisition::titles::TitleSearch::from_db(
-                    deps.db.clone(),
-                    deps.poll_waker.clone(),
-                )),
-                deps.scheduler
-                    .clone()
-                    .map(moss_acquisition::titles::Starter::new),
-            );
-            titles.routes(&mut mux);
-        }
+        quality.routes(&mut mux);
+        titles.routes(&mut mux);
         if let Some(catalog) = deps.catalog.clone() {
             moss_admin::naming::Handler::new(
                 moss_acquisition::naming::Store::new(deps.db.clone()),
@@ -818,6 +775,69 @@ impl std::fmt::Debug for Server {
     }
 }
 
+/// Registers the acquisition routes and gives the title routes their searches,
+/// health checks and grab events.
+fn acquisition_routes(
+    mux: &mut api::Mux,
+    deps: &Deps,
+    acquisition: &AcquisitionDeps,
+    mut titles: moss_admin::titles::Handler,
+) -> moss_admin::titles::Handler {
+    let search = || {
+        Arc::new(moss_acquisition::titles::TitleSearch::from_db(
+            deps.db.clone(),
+            acquisition.poll_waker.clone(),
+        ))
+    };
+    let events = |requests: &Arc<moss_acquisition::requests::Requests>| {
+        moss_acquisition::redownload::events(
+            Arc::clone(requests),
+            search(),
+            deps.background.clone(),
+        )
+    };
+
+    if let Some(fast_start) = acquisition.fast_start.clone() {
+        fast_start.routes(mux);
+    }
+    let mut admin = moss_admin::acquisition::Handler::new(
+        moss_acquisition::clients::store::Store::new(deps.db.clone()),
+        moss_acquisition::quality::Store::new(deps.db.clone()),
+        acquisition.poll_waker.clone(),
+    );
+    if let Some(scheduler) = deps.scheduler.clone() {
+        admin = admin.with_scheduler(scheduler);
+    }
+    if let Some(changed) = acquisition.download_clients_changed.clone() {
+        admin = admin.with_clients_changed(changed);
+    }
+    if let Some(requests) = &acquisition.requests {
+        admin = admin.with_events(events(requests));
+        titles = titles.with_events(events(requests));
+        let mut handler = moss_acquisition::http::Handler::new(Arc::clone(requests))
+            .with_permissions(moss_accounts::permissions::Store::new(deps.db.clone()));
+        if let Some(store) = deps.catalog.clone() {
+            handler = handler.with_images(Arc::new(moss_catalog::browse::Handler::new(
+                store,
+                &deps.data_dir,
+            )));
+        }
+        handler.routes(mux);
+    }
+    admin.routes(mux);
+    if let Some(health) = acquisition.usenet_health.clone() {
+        titles = titles.with_health(health);
+    }
+    // The `title-search` job kind is registered with acquisition in `app`; the
+    // routes only start jobs of it.
+    titles.with_search(
+        search(),
+        deps.scheduler
+            .clone()
+            .map(moss_acquisition::titles::Starter::new),
+    )
+}
+
 /// Builds the whole server from a running [`crate::app::App`]: Go's
 /// `internal/server.New(a)`.
 pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
@@ -841,9 +861,13 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         .collect();
 
     // The server settings registry as search entries: the admin search and an
-    // administrator's app search use it.
+    // administrator's app search use it. With acquisition off, the settings that
+    // only it uses are not found.
     let admin_settings: Vec<registry::Entry> = moss_config::settings()
         .into_iter()
+        .filter(|s| {
+            app.acquisition.is_some() || !crate::app::acquisition::is_only_setting(&s.key, &s.page)
+        })
         .map(|s| registry::Entry {
             kind: "setting".to_string(),
             name: s.name,
@@ -852,14 +876,18 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
             page: s.page,
         })
         .collect();
-    let search = Arc::new(
-        moss_search::Handler::new(Arc::clone(&app.search))
-            .with_access(Some(Arc::clone(&access)))
-            .with_titles(Arc::clone(&app.store) as Arc<dyn moss_search::Titles>)
-            .with_online(Arc::clone(&app.online))
-            .with_settings(user_settings)
-            .with_admin_settings(admin_settings.clone()),
-    );
+    let mut search = moss_search::Handler::new(Arc::clone(&app.search))
+        .with_access(Some(Arc::clone(&access)))
+        .with_titles(Arc::clone(&app.store) as Arc<dyn moss_search::Titles>)
+        .with_settings(user_settings)
+        .with_admin_settings(admin_settings.clone());
+    // A title that no library holds is found only where it can be requested.
+    if app.acquisition.is_some() {
+        search = search.with_online(Arc::clone(&app.online));
+    } else {
+        search = search.with_held_titles_only();
+    }
+    let search = Arc::new(search);
 
     // The admin search: the settings and pages registries, files, accounts
     // and jobs.
@@ -1182,23 +1210,25 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
             Arc::clone(&diagnostics),
         ))),
         diagnostics: Some(diagnostics),
-        requests: Some(Arc::clone(&app.requests)),
-        usenet_health: Some(Arc::clone(&app.usenet_health)),
-        poll_waker: app.poll_waker.clone(),
+        acquisition: app.acquisition.as_ref().map(|on| AcquisitionDeps {
+            requests: Some(Arc::clone(&on.requests)),
+            poll_waker: on.poll_waker.clone(),
+            usenet_health: Some(Arc::clone(&on.usenet_health)),
+            download_clients_changed: Some({
+                let scanner = Arc::clone(&app.scanner);
+                Arc::new(move || scanner.forget_probe_failures())
+            }),
+            fast_start: Some(Arc::new(moss_acquisition::fast_start_http::Handler::new(
+                Arc::clone(&on.fast_start),
+                Arc::clone(&app.tasks),
+            ))),
+        }),
         background: app.background().clone(),
-        fast_start: Some(Arc::new(moss_acquisition::fast_start_http::Handler::new(
-            Arc::clone(&app.fast_start),
-            Arc::clone(&app.tasks),
-        ))),
         segments: Some(Arc::new(moss_metadata::segments::http::Handler::new(
             app.db.clone(),
             app.segments.clone(),
         ))),
         attributions: app.attributions.clone(),
-        download_clients_changed: Some({
-            let scanner = Arc::clone(&app.scanner);
-            Arc::new(move || scanner.forget_probe_failures())
-        }),
     };
     Server::new(deps)
 }
@@ -1434,6 +1464,7 @@ struct ServerInfo {
     signin: Arc<moss_accounts::signin::SignIn>,
     external: Arc<moss_accounts::external::Service>,
     art: Option<Arc<moss_catalog::signin_art::SigninArt>>,
+    acquisition: bool,
     attributions: Vec<String>,
 }
 
@@ -1444,6 +1475,7 @@ struct ServerInfoBody {
     spec_version: String,
     signin: SigninInfoBody,
     oidc_provider: bool,
+    acquisition: bool,
     attributions: Vec<String>,
 }
 
@@ -1512,6 +1544,7 @@ async fn server_info(State(info): State<Arc<ServerInfo>>) -> Response {
             spec_version: SPEC_VERSION.to_string(),
             signin,
             oidc_provider: info.signin.features().oidc_provider,
+            acquisition: info.acquisition,
             attributions: info.attributions.clone(),
         },
     )
@@ -1998,6 +2031,8 @@ async fn settings_list(
 
 #[cfg(test)]
 mod app_tests;
+#[cfg(test)]
+mod app_tests_acquisition;
 #[cfg(test)]
 mod app_tests_enforce;
 #[cfg(test)]

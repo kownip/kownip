@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { ApiError, describeError, Segmented, TextInput, ResetIcon, isCommitEnter, SettingsRow } from '@kow/shared'
+import { ApiError, describeError, Segmented, Switch, TextInput, ResetIcon, isCommitEnter, SettingsRow } from '@kow/shared'
 import { type ServerSetting, type SettingValue } from '../../api/queries/settings'
 import { ScheduleInput } from '../../components/ScheduleInput'
 import { DurationInput } from '../../components/DurationInput'
@@ -34,6 +34,9 @@ interface RowProps {
 const LIST_KEYS = new Set(['KOWNIP_SERVER_TRUSTED_PROXIES'])
 
 const listLines = (text: string) => text.split(/[\s,]+/).filter(Boolean)
+
+/** On/off settings drawn as a switch. */
+const SWITCH_KEYS = new Set(['KOWNIP_ACQUISITION_ENABLED'])
 
 export const PROXY_ABOUT = 'If a reverse proxy (for example Traefik, nginx, Caddy or Cloudflare Tunnel) is in front of kownip, add its address here. kownip then reads the visitor\'s real address from the X-Forwarded-For header that the proxy sends. If you do not add the proxy, every request seems to come from the proxy. Then sign-in limits apply to all visitors as one, and logs show the proxy, not the visitor. Do not add an address that you do not control: kownip trusts the header only from the addresses in this list.'
 
@@ -190,6 +193,9 @@ export function SettingRow({ setting, advanced, showKey, saving, saved, error, o
     control = <span className={`pill ${state.tone}`} title={state.title}>{state.label}</span>
   } else if (!setting.writable) {
     control = <span className="set-readonly">{draftOf(setting) || 'Not set'}</span>
+  } else if (SWITCH_KEYS.has(key)) {
+    const on = draftOf(setting) === 'true'
+    control = <Switch label={on ? 'On' : 'Off'} checked={on} disabled={saving} onChange={(next) => onSave(setting.key, String(next))} />
   } else if (LIST_KEYS.has(key)) {
     control = (
       <ListInput

@@ -157,6 +157,8 @@ pub struct Handler {
     libraries: Option<Arc<dyn Libraries>>,
     probes: Option<Arc<dyn Probes>>,
     results: Option<Arc<dyn JobResults>>,
+    /// Job kinds that no list shows.
+    hidden_kinds: &'static [&'static str],
     /// How often a quiet stream writes a comment line.
     pub(crate) heartbeat: std::time::Duration,
     /// How often a job log stream looks for newly stored lines.
@@ -182,9 +184,16 @@ impl Handler {
             libraries: None,
             probes: None,
             results: None,
+            hidden_kinds: &[],
             heartbeat: logs::DEFAULT_HEARTBEAT,
             poll: logs::DEFAULT_POLL,
         }
+    }
+
+    /// Leaves the jobs of these kinds out of the job list and the counts.
+    pub fn without_kinds(mut self, kinds: &'static [&'static str]) -> Handler {
+        self.hidden_kinds = kinds;
+        self
     }
 
     /// Serves the scan routes from `s`.
@@ -464,7 +473,7 @@ impl Handler {
     /// Counts the jobs by state and renders the newest `recent`, for the
     /// dashboard.
     pub async fn summary(&self, recent: usize) -> Result<(i64, i64, i64, Vec<JobJson>), Failure> {
-        let jobs = self.sched.store().list_jobs(&[]).await.map_err(internal)?;
+        let jobs = self.jobs(&[]).await?;
         let (mut running, mut paused, mut queued) = (0, 0, 0);
         for job in &jobs {
             match job.state {
@@ -485,6 +494,18 @@ impl Handler {
 // --- jobs --------------------------------------------------------------
 
 impl Handler {
+    /// The jobs that show, in the given states (all when none).
+    async fn jobs(&self, states: &[JobState]) -> Result<Vec<Job>, Failure> {
+        let mut jobs = self
+            .sched
+            .store()
+            .list_jobs(states)
+            .await
+            .map_err(internal)?;
+        jobs.retain(|job| !self.hidden_kinds.contains(&job.kind.as_str()));
+        Ok(jobs)
+    }
+
     pub(super) async fn load_job_by_id(&self, id: &str) -> Result<Job, Failure> {
         match self.sched.store().get_job(id).await {
             Ok(job) => Ok(job),
@@ -572,7 +593,7 @@ async fn list(State(h): State<Arc<Handler>>, request: Request) -> Result<Respons
             }
         }
     }
-    let jobs = h.sched.store().list_jobs(&states).await.map_err(internal)?;
+    let jobs = h.jobs(&states).await?;
     let mut items = Vec::with_capacity(jobs.len());
     for job in &jobs {
         items.push(h.job(job).await?);

@@ -24,6 +24,8 @@ test.each([
   ['KOWNIP_SERVER_NAME', 'general'],
   ['KOWNIP_ACCOUNTS_COOKIE_SECURE', 'general'],
   ['KOWNIP_METRICS_TOKEN', 'general'],
+  ['KOWNIP_ACQUISITION_ENABLED', 'general'],
+  ['KOWNIP_ACQUISITION_REQUIRE_APPROVAL', 'requests'],
   ['KOWNIP_SERVER_PUBLIC_URL', 'signin'],
   ['KOWNIP_ACCOUNTS_SIGNIN_METHODS', 'signin'],
   ['KOWNIP_SIGNIN_ARTWORK', 'signin'],
