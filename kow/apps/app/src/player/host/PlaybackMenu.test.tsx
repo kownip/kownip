@@ -1,0 +1,103 @@
+import { createRef } from 'react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { AudioIcon, QualityIcon, SubtitlesIcon } from '@kow/shared'
+import { PlaybackMenu, type PlaybackCategory, type PlaybackMenuHandle } from './PlaybackMenu'
+
+afterEach(cleanup)
+
+function makeCategories(subCount = 3, onPick = vi.fn()): PlaybackCategory[] {
+  const subs = Array.from({ length: subCount }, (_, i) => ({
+    key: `sub-${i}`,
+    label: i === 0 ? 'Off' : `Track ${i}`,
+    checked: i === 0,
+    onSelect: () => onPick(`sub-${i}`),
+  }))
+  return [
+    {
+      id: 'quality',
+      label: 'Video quality',
+      icon: <QualityIcon />,
+      options: [
+        { key: '1080p', label: '1080p', checked: true, onSelect: () => onPick('1080p') },
+        { key: '720p', label: '720p', checked: false, onSelect: () => onPick('720p') },
+      ],
+      footer: 'Direct play',
+    },
+    {
+      id: 'audio',
+      label: 'Audio',
+      icon: <AudioIcon />,
+      options: [
+        { key: 'ja', label: 'Japanese · AAC 2.0', checked: true, onSelect: () => onPick('ja') },
+        { key: 'en', label: 'English · AAC 2.0', checked: false, onSelect: () => onPick('en') },
+      ],
+      footer: 'Transcoding audio',
+    },
+    {
+      id: 'subtitles',
+      label: 'Subtitles',
+      icon: <SubtitlesIcon />,
+      dot: subCount > 1,
+      options: subs,
+    },
+  ]
+}
+
+describe('PlaybackMenu', () => {
+  it('switches categories on the left rail, picks an option, and closes', () => {
+    const onPick = vi.fn()
+    const onOpenChange = vi.fn()
+    render(<PlaybackMenu categories={makeCategories(3, onPick)} onOpenChange={onOpenChange} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Playback settings' }))
+    expect(onOpenChange).toHaveBeenLastCalledWith(true)
+    expect(screen.getByText('Direct play')).toBeInTheDocument()
+    expect(screen.queryByRole('searchbox')).toBeNull()
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Audio' }))
+    expect(screen.getByText('Transcoding audio')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'English · AAC 2.0' }))
+    expect(onPick).toHaveBeenCalledWith('en')
+    expect(screen.queryByRole('dialog', { name: 'Playback settings' })).toBeNull()
+    expect(onOpenChange).toHaveBeenLastCalledWith(false)
+  })
+
+  it('shows a search bar only when options exceed 6, filters live, and clears on tab switch', () => {
+    render(<PlaybackMenu categories={makeCategories(9)} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Playback settings' }))
+    expect(screen.queryByRole('searchbox')).toBeNull()
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Subtitles' }))
+    const search = screen.getByRole('searchbox', { name: 'Filter subtitles' })
+    expect(screen.getByText('9 of 9')).toBeInTheDocument()
+
+    fireEvent.change(search, { target: { value: 'Track 7' } })
+    expect(screen.getByText('1 of 9')).toBeInTheDocument()
+    expect(screen.getByRole('menuitemradio', { name: 'Track 7' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitemradio', { name: 'Off' })).toBeNull()
+
+    fireEvent.change(search, { target: { value: 'zzz' } })
+    expect(screen.getByText('No matches for "zzz"')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Video quality' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Subtitles' }))
+    expect(screen.getByRole('searchbox', { name: 'Filter subtitles' })).toHaveValue('')
+    expect(screen.getByText('9 of 9')).toBeInTheDocument()
+  })
+
+  it('supports imperative openTab, Arrow keys on the rail, and Escape to close', () => {
+    const ref = createRef<PlaybackMenuHandle>()
+    render(<PlaybackMenu ref={ref} categories={makeCategories(3)} />)
+
+    act(() => { ref.current?.openTab('audio') })
+    const audioTab = screen.getByRole('tab', { name: 'Audio' })
+    expect(audioTab).toHaveAttribute('aria-selected', 'true')
+
+    fireEvent.keyDown(audioTab, { key: 'ArrowDown' })
+    expect(screen.getByRole('tab', { name: 'Subtitles' })).toHaveAttribute('aria-selected', 'true')
+
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Playback settings' }), { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: 'Playback settings' })).toBeNull()
+  })
+})
