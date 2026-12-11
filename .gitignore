@@ -17,7 +17,9 @@ target/
 !vendor/nfsserve/README.md
 !vendor/nfsserve/KOWNIP-PATCH.md
 !infinidysk/**/*.md
-# kow's docs and the agent skills are tracked
+# the agent instructions, kow's docs and the agent skills are tracked
+!/AGENTS.md
+!/CLAUDE.md
 !/kow/**/*.md
 !/.agents/**/*.md
 /.claude/settings.local.json
