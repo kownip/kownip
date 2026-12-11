@@ -35,7 +35,7 @@ function RowSpot({ row }: { row: Row }) {
 }
 
 /** One tab of settings as a settings section: a short note on the left saying what it is for, the settings on the
-    right. Draw it inside a SettingsArea. */
+    right. Each group with an `about` is a section of its own below it. Draw it inside a SettingsArea. */
 export function TabSection({ tab }: { tab: Tab }) {
   const Wrap = tab.Provider ?? Fragment
   const [params] = useSearchParams()
@@ -44,13 +44,20 @@ export function TabSection({ tab }: { tab: Tab }) {
   return (
     <Wrap>
       <SettingsSection title={tab.label} about={tab.about} lead={tab.lead}>
-        {tab.groups.map((group, i) => (
+        {tab.groups.filter((g) => !g.about).map((group, i) => (
           <SettingsGroup key={group.title ?? i} title={group.title}>
             {group.rows.map((row) => <PlanRow key={row.id} row={row} />)}
           </SettingsGroup>
         ))}
         {lit && <RowSpot row={lit} />}
       </SettingsSection>
+      {tab.groups.filter((g) => g.about).map((group) => (
+        <SettingsSection key={group.title} title={group.title} about={group.about}>
+          <SettingsGroup>
+            {group.rows.map((row) => <PlanRow key={row.id} row={row} />)}
+          </SettingsGroup>
+        </SettingsSection>
+      ))}
     </Wrap>
   )
 }
