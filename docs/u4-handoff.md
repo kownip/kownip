@@ -159,10 +159,13 @@ behaviour of the old planner, kept or dropped, with the reason for each drop.
   Usenet file, and changing the only client's provider counts 0 (4 acquisition + 4 admin tests pass); `spec_gate` (33 pass); `make check` (1101 pass in 83.91 s).
 
 ### P6. The lever for the owner's live gates
-- [ ] A dev command (extend `src/bin/usenet-check.rs` or add one) that reads one catalog file's marker through the
-      runtime with the playback preset and prints JSON: MB/s for a straight read and first-byte time for N seeks.
-      A test runs it against the loopback server. It never prints the provider's host, user name or password.
-- Verification: the test; `make check`.
+- [x] A dev command (extended `src/bin/usenet-check.rs` with `--bench`) that reads one catalog file's marker (`--file`)
+      or standalone marker (`--marker`) through `UsenetRuntime` with the playback preset (plus optional `--readers`,
+      `--bytes`, `--seeks`, `--initial-ahead`, `--max-ahead`) and prints JSON: MB/s for straight read(s) plus
+      first-byte and first-4-MB time for N cold-cache seeks. Loopback tests verify CLI, metrics, parallel readers, and
+      credential redaction (never prints provider host, user name or password).
+- Verification: `cargo test -p moss-acquisition usenet_check` (5 pass), `cargo build --locked --bin usenet-check`,
+  `cargo tree --workspace | grep -i infinidysk` (empty), `make check` (1105 pass in 85.88 s).
 
 ## Owner-run gates (need the live provider account and `ssh starr`)
 - The Night of the Living Dead REMUX plays live.
@@ -185,3 +188,4 @@ U4 stays in `TODO.md` until these pass.
 | 08:00 | P3 verified & pushed (`b6b7b85b`); `MemberReader`/`SourceReader` forward cache/report/gaps; empty provider pool supported | Keeps cache & miss reporting uniform across Plain & Member streams; `UsenetRuntime` starts cleanly with 0 providers |
 | 08:10 | P4 verified & pushed (`7f373100`); `testing`-feature check moved into `scripts/check-mock-boundary.sh` | Dropping `check-usenet-manifests.py` would otherwise have lost the product-build `testing`-feature guard |
 | 11:10 | P5 verified & pushed (`b9d22414`); `stream_sources::source_of` gates `BuiltinUsenet` on `enabled` | Matches `UsenetRuntime` and `EngineOpener` which only use enabled Usenet clients; disabling the last enabled client loses the Usenet source |
+| 11:23 | P6 verified & pushed (`ef5cda4b`); `--bench` uses cold per-reader/per-seek cache over warm pool and adds §11 metrics | Prevents RAM cache deduplication on `--readers 2` and measures honest cold-cache seek TTFB and first-4-MB latency; added `--marker`, `--readers`, `--initial-ahead`/`--max-ahead` for `starr` tuning |
