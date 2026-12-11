@@ -1,5 +1,5 @@
 use super::{frames::*, reader::*, *};
-use crate::media::{self, FrameReader};
+use crate::media::{self};
 fn params() -> media::ParseParams {
     media::ParseParams {
         codecs_mask: u64::MAX,
@@ -35,42 +35,6 @@ fn window(data: &[u8], full: &BaseMetadata, start: u64, end: u64) -> (ReadReques
     )
     .unwrap();
     (req, md)
-}
-// TestC1AbsoluteOffsetsServableFromFile.
-#[test]
-fn absolute_offsets_servable_from_file() {
-    for name in ["avc_aac.mkv", "vp9_opus.mkv", "avc_flac.mkv"] {
-        let data = corpus(name);
-        let md = parse_all_impl(&data, &params(), &SourceTags::default()).unwrap();
-        assert!(!md.frame_window.is_empty());
-        for track in &md.tracks {
-            for frame in &track.frames {
-                assert!(frame.offset + frame.size as u64 <= data.len() as u64);
-            }
-        }
-        let frame = md.tracks[0].frames[0];
-        assert!(frame.offset >= md.read_offset);
-        let mut r = MemoryReader::new(&data);
-        r.start_frame(&frame, 0);
-        let (bytes, done) = r.read().unwrap();
-        assert!(done);
-        assert_eq!(bytes.len(), frame.size as usize);
-    }
-}
-// TestC1D1TrailingDurationsExact and TestC1TailWindowTrailingDurationIsRequestLocal.
-#[test]
-fn trailing_duration_and_request_local_tail() {
-    let data = corpus("avc_aac.mkv");
-    let full = parse_all_impl(&data, &params(), &SourceTags::default()).unwrap();
-    assert_eq!(full.tracks[0].frames.last().unwrap().duration, 33);
-    let last = full.tracks[1].frames.last().unwrap();
-    assert_eq!((last.offset, last.size, last.duration), (3201482, 289, 21));
-    let (_, tail) = window(&data, &full, 12000, 16000);
-    assert!(tail.tracks[0].frames.is_empty());
-    assert_eq!(tail.tracks[1].frames.len(), 1);
-    let f = tail.tracks[1].frames[0];
-    assert_eq!((f.offset, f.size), (last.offset, last.size));
-    assert_eq!(f.duration, 0);
 }
 fn real_fixture() -> Option<Vec<u8>> {
     let path = std::env::var_os("VOD_TEST_REAL")

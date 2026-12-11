@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
-import { SwipeRow, swipeStage, type SwipeChoices } from './SwipeRow'
+import { SwipeRow, type SwipeChoices, type SwipeHand } from './SwipeRow'
 
 afterEach(cleanup)
 
@@ -21,23 +21,6 @@ function setup(choices: SwipeChoices) {
   }
   return { open, swipe }
 }
-
-test('stages: short from 72px, long past 55% of the width, only where there is an action', () => {
-  expect(swipeStage(50, 360, true, true)).toBe(0)
-  expect(swipeStage(80, 360, true, true)).toBe(1)
-  expect(swipeStage(200, 360, true, true)).toBe(2)
-  expect(swipeStage(200, 360, true, false)).toBe(1)
-  expect(swipeStage(80, 360, false, true)).toBe(0)
-})
-
-test('a short swipe left runs the short action and does not open the row', () => {
-  const c = { leftShort: choice('Watched'), leftLong: choice('Search') }
-  const { open, swipe } = setup(c)
-  swipe([[300, 100], [285, 101], [210, 102]])
-  expect(c.leftShort.run).toHaveBeenCalledOnce()
-  expect(c.leftLong.run).not.toHaveBeenCalled()
-  expect(open).not.toHaveBeenCalled()
-})
 
 test('a long swipe right runs the long action', () => {
   const c = { rightShort: choice('Play'), rightLong: choice('From start') }
@@ -89,4 +72,17 @@ test('the strip stays until the row is home, and a row removed before that leave
   expect(vi.getTimerCount()).toBe(0)
   vi.restoreAllMocks()
   vi.useRealTimers()
+})
+
+test('a hand swipes the row as a finger does: release runs the action it reached, cancel runs none', () => {
+  const c = { leftShort: choice('Watched'), leftLong: choice('Search') }
+  const hand: { current: SwipeHand | null } = { current: null }
+  const { container } = render(<ul><SwipeRow choices={c} hand={hand}>Episode</SwipeRow></ul>)
+  Object.defineProperty(container.querySelector('li')!, 'offsetWidth', { value: 360 })
+  act(() => { hand.current!.pull(-100); hand.current!.cancel() })
+  expect(c.leftShort.run).not.toHaveBeenCalled()
+  act(() => { hand.current!.pull(-100); hand.current!.release() })
+  expect(c.leftShort.run).toHaveBeenCalledOnce()
+  act(() => { hand.current!.pull(-100); hand.current!.pull(-240); hand.current!.release() })
+  expect(c.leftLong.run).toHaveBeenCalledOnce()
 })

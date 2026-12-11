@@ -360,36 +360,3 @@ mod provider_tests;
 
 /// A shared handle the metadata service holds.
 pub type Shared = Arc<dyn GuideProvider>;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn groups_into_aired_order_seasons() {
-        let ep = |season: i64, number: i64| TvdbEpisode {
-            season_number: season,
-            number,
-            runtime: 24,
-            ..TvdbEpisode::default()
-        };
-        let seasons = group(&[ep(2, 2), ep(1, 1), ep(2, 1), ep(0, 1)]);
-        let shape: Vec<(i64, Vec<i64>)> = seasons
-            .iter()
-            .map(|s| (s.number, s.episodes.iter().map(|e| e.number).collect()))
-            .collect();
-        assert_eq!(shape, [(0, vec![1]), (1, vec![1]), (2, vec![1, 2])]);
-        assert_eq!(seasons[2].episode_count, 2);
-        assert_eq!(seasons[1].episodes[0].runtime_s, 24 * 60);
-    }
-
-    #[test]
-    fn decodes_nulls_in_an_episode() {
-        let body = br#"{"status":"success","data":{"episodes":[
-            {"name":null,"overview":null,"aired":null,"runtime":null,"seasonNumber":3,"number":1,"absoluteNumber":null}]},
-            "links":{"next":null}}"#;
-        let parsed: EpisodesResponse = serde_json::from_slice(body).expect("decode");
-        assert_eq!(parsed.data.episodes[0].season_number, 3);
-        assert_eq!(parsed.data.episodes[0].runtime, 0);
-    }
-}

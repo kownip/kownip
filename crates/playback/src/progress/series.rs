@@ -218,19 +218,6 @@ pub async fn play_episode(
     Ok(episodes.iter().find(|id| has_file(id)).cloned())
 }
 
-/// Picks the episode to watch next from the episode ids in watch order. It is
-/// the first unwatched episode after the last watched one. When nothing follows
-/// the last watched episode, it is the first unwatched episode of the series, so
-/// an episode skipped earlier is not lost. With nothing watched that is the
-/// first episode; `""` means every episode is watched.
-#[cfg(test)]
-pub(crate) fn next_episode_id<F>(episodes: &[String], watched: F) -> String
-where
-    F: Fn(&str) -> bool,
-{
-    pick_next_episode(episodes, watched, |_| true).0
-}
-
 /// As [`next_episode_id`], but only an episode with a file can be picked. The
 /// second value is the ids of the episodes without a file that were passed over
 /// before the pick; with no pick it is the first such episode after the last

@@ -5,8 +5,8 @@
 mod corpus;
 mod server;
 
-pub(crate) use corpus::{encode, post, Article, Corpus};
-pub(crate) use server::{Impairment, LoopbackServer};
+pub(crate) use corpus::{post, Article, Corpus};
+pub(crate) use server::LoopbackServer;
 
 use std::sync::Arc;
 use std::time::Duration;

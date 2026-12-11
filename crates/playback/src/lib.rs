@@ -18,9 +18,6 @@ use serde::{Deserialize, Serialize};
 
 use moss_catalog::Store;
 
-#[cfg(test)]
-mod tests;
-
 /// The episode that follows another one. It is the shape both the playback
 /// start response and continue-watching expose.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

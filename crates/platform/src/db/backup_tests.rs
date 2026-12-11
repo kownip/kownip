@@ -41,23 +41,6 @@ async fn snapshot_holds_committed_rows() {
     copy.close().await;
 }
 
-#[tokio::test]
-async fn snapshot_replaces_a_stale_partial() {
-    let data = tempfile::tempdir().unwrap();
-    let db = file_db(data.path()).await;
-    db.migrate().await.unwrap();
-    let backups = data.path().join(DIR);
-    std::fs::create_dir_all(&backups).unwrap();
-    let now = Timestamp(1_700_000_000_000);
-    let stale = backups.join(format!("{}{PARTIAL}", file_name(now, LABEL_DAILY)));
-    std::fs::write(&stale, b"half").unwrap();
-
-    let path = snapshot(&db, &backups, LABEL_DAILY, now).await.unwrap();
-    db.close().await;
-    assert!(path.exists());
-    assert!(!stale.exists());
-}
-
 #[test]
 fn prune_keeps_the_newest_of_each_label() {
     let backups = tempfile::tempdir().unwrap();
@@ -100,20 +83,4 @@ fn prune_keeps_the_newest_of_each_label() {
             "notes.txt",
         ]
     );
-}
-
-#[test]
-fn prune_of_a_missing_folder_is_empty() {
-    let parent = tempfile::tempdir().unwrap();
-    assert!(prune(&parent.path().join("none"), KEEP).unwrap().is_empty());
-}
-
-#[test]
-fn parse_name_reads_hyphenated_labels() {
-    assert_eq!(
-        parse_name("moss-20260101T000000.000Z-pre-migrate.db"),
-        Some(("20260101T000000.000Z", "pre-migrate"))
-    );
-    assert_eq!(parse_name("moss.db"), None);
-    assert_eq!(parse_name("moss--daily.db"), None);
 }

@@ -130,8 +130,6 @@ tempfile = "3"
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
 # The test PAR2 encoder (src/acquisition/usenet_repair_tests.rs).
 md-5 = "0.11"
-# The yEnc decoder's differential oracle (crates/usenet/src/yenc/tests.rs).
-yencoding = "0.3"
 webauthn-authenticator-rs = { version = "0.6.2", default-features = false, features = ["softpasskey"] }
 tokio-tungstenite = "0.29"
 jsonschema = { version = "0.65.0", default-features = false }
@@ -158,15 +156,18 @@ path = "src/main.rs"
 [[bin]]
 name = "usenet-check"
 path = "src/bin/usenet-check.rs"
+test = false
 
 [[bin]]
 name = "segments-dev"
 path = "src/bin/segments-dev.rs"
+test = false
 
 [[bin]]
 name = "tmdb-stub"
 path = "src/bin/tmdb-stub.rs"
 required-features = ["mock"]
+test = false
 
 [dependencies]
 moss-acquisition.workspace = true
@@ -262,6 +263,25 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+# Tests need no debug info: a failed assertion names its line without it.
+[profile.test]
+debug = false
+
+# Hashing code. Password hashing is slow by design, and the video tests hash
+# whole segments: without optimization the tests spend most of their time here.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3
+
+# SQLite runs under almost every test.
+[profile.dev.package.libsqlite3-sys]
+opt-level = 1
 
 [[bench]]
 name = "parse_and_fold"

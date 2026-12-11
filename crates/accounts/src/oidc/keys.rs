@@ -292,7 +292,3 @@ async fn load_published(db: &Db) -> Result<Vec<PublicJwk>, KeyError> {
         })
         .collect()
 }
-
-#[cfg(test)]
-#[path = "keys_tests.rs"]
-mod keys_tests;

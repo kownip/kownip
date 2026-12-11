@@ -144,12 +144,17 @@ export function step(
   if (key !== s.key) {
     // The settle is for a picture that played: a device that was still landing seeks at once.
     const fromPlay = (s.key?.startsWith('playing|') ?? false) && s.landing === null
-    s = { ...s, key, landing: null, driftSince: null, stayBase: null, syncSince: null, relanded: false, nudge: NO_NUDGE }
+    s = { ...s, key, landing: null, driftSince: null, stayBase: null, syncSince: null, inSyncSent: false, relanded: false, nudge: NO_NUDGE }
     s.pausedAt = room.phase === 'paused' && fromPlay ? now : null
     if (s.prompt) effects.push({ kind: 'closePrompt' })
     s.prompt = null
   }
   if (input.gate !== 'joining') s.inSyncSent = false
+  if (input.gate !== 'normal' && s.prompt) {
+    effects.push({ kind: 'closePrompt' })
+    s.prompt = null
+    s.driftSince = null
+  }
 
   // `pausing`: a pause effect of this step is not in the snapshot yet.
   const settled = (pausing = false): boolean =>

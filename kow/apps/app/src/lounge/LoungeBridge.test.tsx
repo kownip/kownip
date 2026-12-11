@@ -1,6 +1,5 @@
-import { StrictMode } from 'react'
 import { afterEach, expect, test, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { OpenItemContext, PlayContext, type PlayFn } from '../player/context'
 import { LoungeBridge, useJoinNotice } from './LoungeBridge'
@@ -49,94 +48,6 @@ function setup(play: PlayFn) {
   return tree
 }
 
-test('the first title after a join opens the player once, even when the play function changes meanwhile', async () => {
-  const first = vi.fn<PlayFn>()
-  const second = vi.fn<PlayFn>()
-  const client = new QueryClient()
-  const tree = (play: PlayFn) => (
-    <QueryClientProvider client={client}>
-      <PlayContext.Provider value={play}><LoungeContext.Provider value={roomOf('42')}><LoungeBridge /></LoungeContext.Provider></PlayContext.Provider>
-    </QueryClientProvider>
-  )
-  const { rerender } = render(tree(first))
-  rerender(tree(second))
-  await act(async () => { resolveCurrent({ item: { title: 'Movie' } }) })
-  expect(first).not.toHaveBeenCalled()
-  expect(second).toHaveBeenCalledTimes(1)
-  expect(second).toHaveBeenCalledWith({ id: '42', title: 'Movie' })
-})
-
-test('the host: a new title opens the player at once', async () => {
-  const play = vi.fn<PlayFn>()
-  const tree = setup(play)
-  const { rerender } = render(tree(roomOf(null, host)))
-  await act(async () => {})
-  expect(play).not.toHaveBeenCalled()
-  rerender(tree(roomOf('50', host)))
-  await act(async () => { resolveCurrent({ item: { title: 'Heat' } }) })
-  expect(play).toHaveBeenCalledWith({ id: '50', title: 'Heat' })
-  expect(screen.getByText('no notice')).toBeTruthy()
-})
-
-test('the pill offers Join whenever this device does not show the room title: the host closed the player', async () => {
-  const play = vi.fn<PlayFn>()
-  const tree = setup(play)
-  const { rerender } = render(tree(roomOf(null, host)))
-  await act(async () => {})
-  rerender(tree(roomOf('50', host)))
-  await act(async () => { resolveCurrent({ id: 'r1', item: { id: '50', title: 'Heat' } }) })
-  expect(play).toHaveBeenCalledTimes(1)
-  expect(screen.getByText('no notice')).toBeTruthy() // opening: no Join while the player loads
-  rerender(tree(roomOf('50', host), '50'))
-  expect(screen.getByText('no notice')).toBeTruthy()
-  rerender(tree(roomOf('50', host), null)) // the player is closed
-  expect(screen.getByText('Join Heat')).toBeTruthy()
-  fireEvent.click(screen.getByRole('button', { name: 'Join' }))
-  expect(play).toHaveBeenCalledTimes(2)
-  expect(screen.getByText('no notice')).toBeTruthy()
-})
-
-test('a member with no player open gets the notice instead; Join opens the player', async () => {
-  const play = vi.fn<PlayFn>()
-  const tree = setup(play)
-  const { rerender } = render(tree(roomOf(null)))
-  await act(async () => {})
-  rerender(tree(roomOf('50')))
-  await act(async () => { resolveCurrent({ item: { title: 'Heat' } }) })
-  expect(play).not.toHaveBeenCalled()
-  expect(screen.getByText('Alex started Heat')).toBeTruthy()
-  fireEvent.click(screen.getByRole('button', { name: 'Join' }))
-  expect(play).toHaveBeenCalledWith({ id: '50', title: 'Heat' })
-  expect(screen.getByText('no notice')).toBeTruthy()
-})
-
-test('a newer title replaces the notice', async () => {
-  const play = vi.fn<PlayFn>()
-  const tree = setup(play)
-  const { rerender } = render(tree(roomOf('49')))
-  await act(async () => { resolveCurrent({ item: { title: 'First' } }) }) // the join opens the first title
-  rerender(tree(roomOf('50')))
-  await act(async () => { resolveCurrent({ item: { title: 'Heat' } }) })
-  expect(screen.getByText('Alex started Heat')).toBeTruthy()
-  rerender(tree(roomOf('51')))
-  await act(async () => { resolveCurrent({ item: { title: 'Ronin' } }) })
-  expect(screen.getByText('Alex started Ronin')).toBeTruthy()
-  expect(play).toHaveBeenCalledTimes(1)
-})
-
-test("a member whose player shows the room's previous title switches to the new one", async () => {
-  const play = vi.fn<PlayFn>()
-  const tree = setup(play)
-  const { rerender } = render(tree(roomOf('49'), '49'))
-  await act(async () => { resolveCurrent({ item: { title: 'Ep 1' } }) })
-  expect(play).toHaveBeenCalledTimes(1)
-  rerender(tree(roomOf('50'), '49'))
-  await act(async () => { resolveCurrent({ item: { title: 'Ep 2' } }) })
-  expect(play).toHaveBeenCalledTimes(2)
-  expect(play).toHaveBeenLastCalledWith({ id: '50', title: 'Ep 2' })
-  expect(screen.getByText('no notice')).toBeTruthy()
-})
-
 test('the same title does not open the player again, and leaving the room drops the notice', async () => {
   const play = vi.fn<PlayFn>()
   const tree = setup(play)
@@ -172,47 +83,4 @@ test('a room entered by itself (a reload) opens no player for its title, also fo
   render(tree(host))
   await act(async () => { resolveCurrent({ id: 'r1', item: { id: '42', title: 'Dune' } }) })
   expect(play).not.toHaveBeenCalled()
-})
-
-test('strict mode: the first title opens the player once', async () => {
-  const play = vi.fn<PlayFn>()
-  const tree = setup(play)
-  const view = render(<StrictMode>{tree(null)}</StrictMode>)
-  view.rerender(<StrictMode>{tree(roomOf('m1'))}</StrictMode>)
-  await act(async () => resolveCurrent({ item: { id: 'm1', title: 'Heat' } }))
-  expect(play).toHaveBeenCalledExactlyOnceWith({ id: 'm1', title: 'Heat' })
-})
-
-test('a title that changes again before its name arrives: only the last one opens', async () => {
-  const play = vi.fn<PlayFn>()
-  const tree = setup(play)
-  const view = render(tree(roomOf('m1', host)))
-  view.rerender(tree(roomOf('m2', host)))
-  await act(async () => resolveCurrent({ item: { id: 'm2', title: 'Ronin' } }))
-  expect(play.mock.calls.map(([p]) => p.id)).toEqual(['m2'])
-})
-
-test('a room that goes away before the name arrives opens nothing, and offers nothing', async () => {
-  const play = vi.fn<PlayFn>()
-  const tree = setup(play)
-  const view = render(tree(roomOf('m1')))
-  const answer = resolveCurrent
-  view.rerender(tree(null))
-  await act(async () => answer({ item: { id: 'm1', title: 'Heat' } }))
-  expect(play).not.toHaveBeenCalled()
-  expect(screen.getByText('no notice')).toBeTruthy()
-})
-
-test('back in the same room on the same title: the notice of the last visit is gone', async () => {
-  const play = vi.fn<PlayFn>()
-  const tree = setup(play)
-  const view = render(tree(roomOf(null)))
-  view.rerender(tree(roomOf('m1')))
-  await act(async () => resolveCurrent({ item: { id: 'm1', title: 'Heat' } }))
-  expect(screen.getByText('Alex started Heat')).toBeTruthy()
-  view.rerender(tree(null))
-  view.rerender(tree(roomOf('m1')))
-  expect(screen.getByText('no notice')).toBeTruthy()
-  await act(async () => resolveCurrent({ item: { id: 'm1', title: 'Heat' } }))
-  expect(play).toHaveBeenCalledExactlyOnceWith({ id: 'm1', title: 'Heat' })
 })

@@ -1,6 +1,6 @@
 :where(html[data-app="admin"]) {
-/* The Apps section's pages for apps that read the library (OtherApps.tsx). The rows come from Settings.css
-   (.settings-page), the table, toolbar and pills from components/ and ListPage.css, the secret dialog from Apps.css. */
+/* How other apps read the library: the Access keys page and the Sharing tab of the Library settings view
+   (.strm export, WebDAV and Local mount). The rows come from Settings.css (.settings-page), the table, toolbar and pills from components/ and ListPage.css, the secret dialog from Apps.css. */
 
 /* Access keys: a revoked key stays listed, greyed, and has no actions. */
 .keys-table td.name .nm { font-weight: 500; }
@@ -26,51 +26,51 @@
   .keys-table :is(td.user, td.created, td.used)::before { content: attr(data-label) ' '; }
 }
 
-/* The .strm export and WebDAV pages. */
-.other-apps-page .oa-loading { margin: 0; color: var(--muted); }
-.other-apps-page .kow-set-control .oa-text { width: 280px; text-align: left; }
-.other-apps-page .kow-set-control .oa-select { min-width: 220px; max-width: 320px; }
-.other-apps-page .oa-note { margin: 0; color: var(--faint); font-size: var(--fs-sm); line-height: 21px; }
+/* The Sharing tab. */
+.settings-page .oa-loading { margin: 0; color: var(--muted); }
+.settings-page .kow-set-control .oa-text { width: 280px; text-align: left; }
+.settings-page .kow-set-control .oa-select { min-width: 220px; max-width: 320px; }
+.settings-page .oa-note { margin: 0; color: var(--faint); font-size: var(--fs-sm); line-height: 21px; }
 
 /* The last run of the export: its state, what it did, and Rebuild now. */
-.other-apps-page .oa-status-body { display: grid; gap: 12px; padding: 18px 22px; }
-.other-apps-page .oa-status-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
-.other-apps-page .oa-status-when { color: var(--muted); font-size: var(--fs-sm); }
-.other-apps-page .oa-status-message, .other-apps-page .oa-status-note { margin: 0; color: var(--muted); font-size: var(--fs-sm); line-height: 21px; }
-.other-apps-page .oa-status-note a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
-.other-apps-page .oa-run-counts { display: flex; flex-wrap: wrap; gap: 8px 32px; margin: 0; }
-.other-apps-page .oa-run-counts div { display: grid; gap: 2px; }
-.other-apps-page .oa-run-counts dt { color: var(--faint); font-size: var(--fs-xs); }
-.other-apps-page .oa-run-counts dd { margin: 0; font-size: var(--fs-lg); font-weight: 600; font-variant-numeric: tabular-nums; }
-.other-apps-page .oa-run-counts [data-tone="negative"] dd { color: var(--pill-negative-ink); }
-.other-apps-page .oa-run-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
-.other-apps-page .oa-run-hint { color: var(--faint); font-size: var(--fs-sm); }
-.other-apps-page .oa-run .kow-set-error { margin: 0; }
+.settings-page .oa-status-body { display: grid; gap: 12px; padding: 18px 22px; }
+.settings-page .oa-status-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.settings-page .oa-status-when { color: var(--muted); font-size: var(--fs-sm); }
+.settings-page .oa-status-message, .settings-page .oa-status-note { margin: 0; color: var(--muted); font-size: var(--fs-sm); line-height: 21px; }
+.settings-page .oa-status-note a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.settings-page .oa-run-counts { display: flex; flex-wrap: wrap; gap: 8px 32px; margin: 0; }
+.settings-page .oa-run-counts div { display: grid; gap: 2px; }
+.settings-page .oa-run-counts dt { color: var(--faint); font-size: var(--fs-xs); }
+.settings-page .oa-run-counts dd { margin: 0; font-size: var(--fs-lg); font-weight: 600; font-variant-numeric: tabular-nums; }
+.settings-page .oa-run-counts [data-tone="negative"] dd { color: var(--pill-negative-ink); }
+.settings-page .oa-run-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.settings-page .oa-run-hint { color: var(--faint); font-size: var(--fs-sm); }
+.settings-page .oa-run .kow-set-error { margin: 0; }
 
 /* WebDAV: how to connect. */
-.other-apps-page .oa-connect { display: grid; gap: 14px; padding: 18px 22px; }
-.other-apps-page .oa-facts { display: grid; gap: 12px; margin: 0; }
-.other-apps-page .oa-fact { display: grid; grid-template-columns: 120px minmax(0, 1fr); align-items: center; gap: 4px 16px; }
-.other-apps-page .oa-fact dt { color: var(--faint); font-size: var(--fs-sm); }
-.other-apps-page .oa-fact dd { margin: 0; min-width: 0; }
-.other-apps-page .oa-fact dd a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
-.other-apps-page .oa-url { display: flex; align-items: center; gap: 10px; }
-.other-apps-page .oa-url code { min-width: 0; overflow-wrap: break-word; font-size: var(--fs-sm); }
-.other-apps-page .oa-warning { margin: 0; padding: 10px 14px; border-radius: var(--radius-item); background: var(--pill-warning-bg); color: var(--pill-warning-ink); font-size: var(--fs-sm); line-height: 21px; }
-.other-apps-page .oa-warning a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.settings-page .oa-connect { display: grid; gap: 14px; padding: 18px 22px; }
+.settings-page .oa-facts { display: grid; gap: 12px; margin: 0; }
+.settings-page .oa-fact { display: grid; grid-template-columns: 120px minmax(0, 1fr); align-items: center; gap: 4px 16px; }
+.settings-page .oa-fact dt { color: var(--faint); font-size: var(--fs-sm); }
+.settings-page .oa-fact dd { margin: 0; min-width: 0; }
+.settings-page .oa-fact dd a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.settings-page .oa-url { display: flex; align-items: center; gap: 10px; }
+.settings-page .oa-url code { min-width: 0; overflow-wrap: break-word; font-size: var(--fs-sm); }
+.settings-page .oa-warning { margin: 0; padding: 10px 14px; border-radius: var(--radius-item); background: var(--pill-warning-bg); color: var(--pill-warning-ink); font-size: var(--fs-sm); line-height: 21px; }
+.settings-page .oa-warning a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 
 /* The local mount: the NFS listener under its switch, and the mount state's folder and error. */
-.other-apps-page .oa-listener { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 4px; }
-.other-apps-page .oa-listener-error { color: var(--pill-negative-ink); font-size: var(--fs-sm); }
-.other-apps-page .oa-path { overflow-wrap: anywhere; font-size: var(--fs-sm); color: var(--text); }
-.other-apps-page .oa-status-body .kow-set-error { margin: 0; }
+.settings-page .oa-listener { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 4px; }
+.settings-page .oa-listener-error { color: var(--pill-negative-ink); font-size: var(--fs-sm); }
+.settings-page .oa-path { overflow-wrap: anywhere; font-size: var(--fs-sm); color: var(--text); }
+.settings-page .oa-status-body .kow-set-error { margin: 0; }
 
 /* Phone: the fields take the row; a fact's name sits over its value. */
 @media (max-width: 860px) {
-  .other-apps-page .kow-set-control .oa-text { flex: 1 1 100%; width: auto; }
-  .other-apps-page .kow-set-control .oa-select { flex: 1 1 100%; max-width: none; }
-  .other-apps-page .oa-status-body, .other-apps-page .oa-connect { padding: 16px; }
-  .other-apps-page .oa-fact { grid-template-columns: minmax(0, 1fr); }
-  .other-apps-page .oa-url { align-items: flex-start; }
+  .settings-page .kow-set-control .oa-text { flex: 1 1 100%; width: auto; }
+  .settings-page .kow-set-control .oa-select { flex: 1 1 100%; max-width: none; }
+  .settings-page .oa-status-body, .settings-page .oa-connect { padding: 16px; }
+  .settings-page .oa-fact { grid-template-columns: minmax(0, 1fr); }
+  .settings-page .oa-url { align-items: flex-start; }
 }
 }

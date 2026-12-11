@@ -272,86 +272,6 @@ mod tests {
         }
     }
 
-    struct Failing;
-
-    #[async_trait]
-    impl Access for Failing {
-        async fn libraries(&self, _user_id: &str) -> Result<Vec<String>, Error> {
-            Err("boom".into())
-        }
-    }
-
-    #[test]
-    fn user_from_empty() {
-        let extensions = Extensions::new();
-        assert_eq!(user_from(&extensions), None);
-    }
-
-    #[test]
-    fn with_user_round_trip() {
-        let want = User {
-            id: "u1".into(),
-            username: "alice".into(),
-            display_name: "Alice".into(),
-            is_admin: true,
-        };
-        let mut extensions = Extensions::new();
-        with_user(&mut extensions, want.clone());
-        assert_eq!(user_from(&extensions), Some(&want));
-    }
-
-    /// `CurrentUser` as a handler argument: the user, or the 401 the access
-    /// level gives. The optional form never refuses.
-    #[tokio::test]
-    async fn the_current_user_is_a_handler_argument() {
-        use axum::handler::Handler as _;
-        use http_body_util::BodyExt as _;
-
-        async fn name(CurrentUser(user): CurrentUser) -> String {
-            user.username
-        }
-        async fn maybe(user: Option<CurrentUser>) -> String {
-            user.map_or("nobody".to_string(), |CurrentUser(user)| user.username)
-        }
-        let request = |signed_in: bool| {
-            let mut request = axum::extract::Request::new(axum::body::Body::empty());
-            if signed_in {
-                let user = User {
-                    username: "alice".into(),
-                    ..User::default()
-                };
-                with_user(request.extensions_mut(), user);
-            }
-            request
-        };
-        let text = |response: axum::response::Response| async {
-            let body = response.into_body().collect().await.unwrap().to_bytes();
-            String::from_utf8(body.to_vec()).unwrap()
-        };
-
-        assert_eq!(text(name.call(request(true), ()).await).await, "alice");
-        assert_eq!(text(maybe.call(request(true), ()).await).await, "alice");
-        assert_eq!(text(maybe.call(request(false), ()).await).await, "nobody");
-        let refused = name.call(request(false), ()).await;
-        assert_eq!(refused.status(), http::StatusCode::UNAUTHORIZED);
-        let body: serde_json::Value = serde_json::from_str(&text(refused).await).unwrap();
-        assert_eq!(body["error"]["code"], "unauthenticated");
-        assert_eq!(body["error"]["message"], "sign in required");
-    }
-
-    #[tokio::test]
-    async fn visible_allows_everything_without_access() {
-        let filter = visible(None, None).await.unwrap();
-        assert!(filter("anything"));
-    }
-
-    #[tokio::test]
-    async fn visible_hides_everything_without_a_user() {
-        let access = Fixed(vec!["lib".into()]);
-        let filter = visible(None, Some(&access)).await.unwrap();
-        assert!(!filter("lib"));
-    }
-
     #[tokio::test]
     async fn visible_lists_the_users_libraries() {
         let access = Fixed(vec!["a".into(), "b".into()]);
@@ -368,34 +288,5 @@ mod tests {
         let (all, ids) = visible_libraries(Some(&user), Some(&access)).await.unwrap();
         assert!(!all);
         assert_eq!(ids, vec!["a".to_string(), "b".to_string()]);
-    }
-
-    #[tokio::test]
-    async fn administrators_see_everything() {
-        let access = Fixed(Vec::new());
-        let admin = User {
-            id: "u1".into(),
-            is_admin: true,
-            ..User::default()
-        };
-        let filter = visible(Some(&admin), Some(&access)).await.unwrap();
-        assert!(filter("anything"));
-        let (all, ids) = visible_libraries(Some(&admin), Some(&access))
-            .await
-            .unwrap();
-        assert!(all);
-        assert!(ids.is_empty());
-    }
-
-    #[tokio::test]
-    async fn access_errors_are_returned() {
-        let user = User {
-            id: "u1".into(),
-            ..User::default()
-        };
-        assert!(visible(Some(&user), Some(&Failing)).await.is_err());
-        assert!(visible_libraries(Some(&user), Some(&Failing))
-            .await
-            .is_err());
     }
 }

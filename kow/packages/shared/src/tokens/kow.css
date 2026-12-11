@@ -154,6 +154,8 @@
   --modal-w-form: 680px;            /* a centred form panel (Drawer variant="modal"): two columns of fields where they fit */
   --modal-w-form-nav: 880px;        /* a form panel with section tabs (FormSections) at the left */
   --modal-h-form-nav: 940px;        /* its fixed height (up to the window), so a choice in it never resizes it */
+  --modal-w-title: 760px;           /* the request card: a title's details, narrower than the episode details */
+  --modal-h-title: 860px;           /* its fixed height (up to the window), so details that arrive never resize it */
   --stage-inset-x: 10vw;     /* a stage panel (Preview) is 80% of the window wide and tall, so the page still shows around it */
   --stage-inset-y: 10vh;
   --drawer-inset: 10px;      /* the drawer floats this far from the window edge, like the header */

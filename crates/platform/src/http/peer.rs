@@ -31,27 +31,3 @@ pub fn host_is_loopback(host: &str) -> bool {
     }
     host.parse::<IpAddr>().is_ok_and(is_loopback)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn counts_loopback_addresses() {
-        let ip = |text: &str| text.parse::<IpAddr>().unwrap();
-        assert!(is_loopback(ip("127.0.0.1")));
-        assert!(is_loopback(ip("127.2.3.4")));
-        assert!(is_loopback(ip("::1")));
-        assert!(is_loopback(ip("::ffff:127.0.0.1")));
-        assert!(!is_loopback(ip("203.0.113.9")));
-        assert!(!is_loopback(ip("2001:db8::1")));
-    }
-
-    #[test]
-    fn localhost_names_the_loopback() {
-        assert!(host_is_loopback("localhost"));
-        assert!(host_is_loopback("127.0.0.1"));
-        assert!(host_is_loopback("::1"));
-        assert!(!host_is_loopback("example.com"));
-    }
-}

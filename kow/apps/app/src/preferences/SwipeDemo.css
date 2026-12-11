@@ -1,0 +1,32 @@
+/* The swipe preview in Preferences (SwipeDemo.tsx): a slice of a phone's screen where a finger swipes a real episode row
+   again and again, beside what each swipe does. */
+.pf-swipe { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 380px) minmax(150px, 1fr); align-items: center; gap: 12px 24px; }
+.pf-swipe-screen { position: relative; overflow: hidden; border-radius: var(--radius-tile); opacity: 0; transition: opacity var(--dur-base) var(--ease-soft); }
+.pf-swipe-screen[data-ready] { opacity: 1; }
+.pf-swipe-list { margin: 0; padding: 4px 14px; list-style: none; }
+
+/* The finger: it lands (shrinks in), moves with the script, and lifts (grows away). */
+.pf-swipe-finger { position: absolute; top: -18px; left: -18px; z-index: 2; width: 36px; height: 36px; border: 2px solid var(--text); border-radius: 50%; background: color-mix(in srgb, var(--text) 35%, transparent); opacity: 0; scale: 1.5; pointer-events: none; transition: opacity var(--dur-base) var(--ease-soft), scale var(--dur-base) var(--ease-out); }
+.pf-swipe-finger[data-down] { opacity: 0.9; scale: 1; }
+
+/* Play, acted out: the episode's picture fills the screen. */
+.pf-swipe-play { position: absolute; inset: 0; z-index: 3; display: grid; place-items: center; border-radius: inherit; opacity: 0; scale: 1.04; pointer-events: none; transition: opacity var(--dur-slow) var(--ease-out), scale var(--dur-slow) var(--ease-out); }
+.pf-swipe-play::before { content: ''; position: absolute; inset: 0; background: color-mix(in srgb, var(--ground) 45%, transparent); }
+.pf-swipe-play[data-on] { opacity: 1; scale: 1; }
+.pf-swipe-play-copy { position: relative; display: flex; align-items: center; gap: 8px; color: var(--text); font-size: var(--fs-sm); font-weight: 600; }
+.pf-swipe-play-copy svg { width: 18px; height: 18px; fill: currentColor; stroke: none; }
+.pf-swipe-bar { position: absolute; right: 14px; bottom: 14px; left: 14px; height: 3px; overflow: hidden; border-radius: var(--radius-control); background: color-mix(in srgb, var(--text) 30%, transparent); }
+.pf-swipe-bar > i { position: absolute; inset: 0; background: var(--accent); transform-origin: left; }
+
+.pf-swipe-side { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
+.pf-swipe-says { display: grid; gap: 10px; min-width: 0; margin: 0; }
+.pf-swipe-says > div { opacity: 0.5; transition: opacity var(--dur-base) var(--ease-soft); }
+.pf-swipe-says > div[data-now] { opacity: 1; }
+.pf-swipe-says dt { color: var(--muted); font-size: var(--fs-xs); }
+.pf-swipe-says dd { margin: 0; font-size: var(--fs-sm); font-weight: 600; }
+@media (max-width: 860px) {
+  .pf-swipe { grid-template-columns: minmax(0, 1fr); }
+  .pf-swipe-screen { max-width: 380px; width: 100%; }
+  .pf-swipe-says { grid-template-columns: 1fr 1fr; flex: 1; }
+}
+html[data-reduced-motion] :is(.pf-swipe-screen, .pf-swipe-finger, .pf-swipe-play, .pf-swipe-says > div) { transition: none; }

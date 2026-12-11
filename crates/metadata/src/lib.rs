@@ -62,7 +62,7 @@ pub use tasks::{
     hand_off, register, Counts, Deps, JobEnqueuer, Tasks, TitleRef, DEFAULT_TICK, JOB_KIND,
     KIND_CHANGES, KIND_MOVIE, KIND_SERIES, KIND_TITLE_ART, SYNC_SCOPE,
 };
-pub use titles::{SweepResult, MAX_TITLE_AGE};
+pub use titles::{SweepResult, TitleDetails, MAX_TITLE_AGE};
 
 /// The library-refresh result, Go's `metadata.Result`.
 pub type RefreshResult = LibraryRefreshResult;
@@ -563,6 +563,8 @@ pub struct SeasonInfo {
     pub overview: String,
     /// The air date, ISO 8601.
     pub air_date: String,
+    /// How many episodes the provider counts; 0 unknown.
+    pub episode_count: i64,
     /// Candidate posters, best first.
     pub posters: Vec<ImageRef>,
     /// The episodes.

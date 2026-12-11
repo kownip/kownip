@@ -1,8 +1,8 @@
-// The request mutation of the quick info card and the Request dialog, the body the dialog sends, and the text for
+// The request mutation of the request card and the Request dialog, the body the dialog sends, and the text for
 // moss's refusals.
 import { useIsMutating, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router'
-import { ApiError, getConfig, titleMetadataKeys, useToast } from '@kow/shared'
+import { ApiError, getConfig, titleMetadataKeys, useToast, type SearchHit } from '@kow/shared'
 import { createRequest, myRequestsQuery, type CreateAnswer, type RequestBody, type RequestOptions, type TitleRequest, type TitleRequestCreated } from '../queries/requests'
 import { episodesLine, refreshAcquisition, until } from '../title/acquisition'
 import { refusalText } from '../title/titleAdmin'
@@ -11,6 +11,17 @@ export type Monitor = RequestBody['monitor'] & string
 
 /** The key of the request mutation for one title. Every request button for the title is disabled while one runs. */
 export const createRequestKey = (metadataId: string) => ['create-request', metadataId] as const
+
+/** Whether a search hit is a film or series that no library holds: it opens the request card. Any other hit opens its
+    page. */
+export const requestable = (hit: SearchHit) => !!hit.discovery && (hit.kind === 'movie' || hit.kind === 'series')
+
+/** A season's name: the provider's, else "Season 2" or "Specials". */
+export const seasonName = (s: { number: number; name?: string | null }) => s.name || (s.number === 0 ? 'Specials' : `Season ${s.number}`)
+
+/** "10 episodes · 2019", of what is known. */
+export const seasonFacts = (s: { episode_count?: number; air_date?: string | null }) =>
+  [s.episode_count !== undefined && (s.episode_count === 1 ? '1 episode' : `${s.episode_count} episodes`), s.air_date?.slice(0, 4)].filter(Boolean).join(' · ')
 
 /** True while any request for the title is in flight, from any component. */
 export const useRequestInFlight = (metadataId: string) => useIsMutating({ mutationKey: createRequestKey(metadataId) }) > 0
@@ -42,7 +53,7 @@ export function createdText({ created, existing }: CreateAnswer): string {
 /** moss refused a film that has an open request in the library (409 `request_exists`). */
 export const isRequestExists = (err: unknown) => err instanceof ApiError && err.code === 'request_exists'
 
-/** The request mutation for one title, shared by the card, the Discover row and the Request dialog. On success it
+/** The request mutation for one title, shared by the card and the Request dialog. On success it
     updates the caches and shows a toast (with Open when the title is in the library). On `request_exists` it reloads
     the request list, so the open request shows, and says "Already requested." */
 export function useCreateRequest(metadataId: string) {

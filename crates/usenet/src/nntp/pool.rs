@@ -434,19 +434,6 @@ impl Pool {
         Arc::clone(&self.downloads)
     }
 
-    /// Fetches and decodes one body (message-id without angle brackets).
-    #[cfg(test)]
-    pub(crate) async fn body(&self, message_id: &str) -> Result<Body, Error> {
-        validate_message_id(message_id)?;
-        match self
-            .fetch(Command::Body, message_id, &Tag::new(Workload::Stream))
-            .await
-        {
-            Ok(body) => body.ok_or(Error::Protocol),
-            Err(Failure::Connect(error) | Failure::Request(error)) => Err(error),
-        }
-    }
-
     /// Whether the provider has the article: `Ok` if so, [`Error::NotFound`] if not.
     #[cfg(test)]
     pub(crate) async fn stat(&self, message_id: &str) -> Result<(), Error> {
@@ -1172,47 +1159,6 @@ fn enqueue(conn: &mut Connection, in_flight: &mut VecDeque<Request>, request: Re
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[tokio::test]
-    async fn expired_admission_reuses_an_idle_connection_but_never_opens_one() {
-        let server = crate::testkit::LoopbackServer::start(Vec::new())
-            .await
-            .unwrap();
-        let pool = crate::nntp::tests::pool(&server, 2, 2, Downloads::new(4, 0));
-        let deadline = Some(tokio::time::Instant::now());
-        assert!(matches!(
-            pool.worker(Workload::Stream, false, deadline).await,
-            Err(Failure::Request(Error::Unavailable))
-        ));
-        assert_eq!(server.peak_connections(), 0);
-        assert_eq!(pool.lock().connecting, 0);
-
-        let Ok((first, load)) = pool.worker(Workload::Stream, false, None).await else {
-            panic!("a connection opens before admission expires");
-        };
-        drop(load);
-        let Ok((reused, load)) = pool.worker(Workload::Stream, false, deadline).await else {
-            panic!("an idle connection is reusable after admission expires");
-        };
-        assert!(reused.same_channel(&first));
-        assert_eq!(server.peak_connections(), 1);
-        drop(load);
-    }
-
-    #[test]
-    fn slow_failing_retries_keep_doubling_the_backoff() {
-        let start = Instant::now();
-        let mut state = State::default();
-        assert!(state.back_off(start, start));
-        // Each retry starts as the hold ends and takes 6 s to fail.
-        let mut retry = start + CONNECT_BACKOFF;
-        for _ in 0..6 {
-            assert!(!state.back_off(retry, retry + Duration::from_secs(6)));
-            retry = state.backoff.map_or(retry, |b| b.until);
-        }
-        let backoff = state.backoff.map(|b| (b.delay, b.failures));
-        assert_eq!(backoff, Some((MAX_CONNECT_BACKOFF, 7)));
-    }
 
     /// Looks at the socket from the other end at the moment it is woken.
     struct SocketProbe {

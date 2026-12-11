@@ -2,7 +2,7 @@
    one user. Its secret is shown once, when it is made. A revoked key stays listed, greyed. */
 import { useId, useMemo, useState } from 'react'
 import {
-  ApiError, ConfirmDialog, Drawer, EmptyState, ErrorPanel, Menu, useNow, usePhoneLayout, useToast, AddIcon, DotsIcon, RefreshIcon,
+  ApiError, ConfirmDialog, Drawer, EmptyState, ErrorPanel, Menu, PageHeader, useNow, usePhoneLayout, useToast, AddIcon, DotsIcon, RefreshIcon,
   describeError, type MenuEntry,
 } from '@kow/shared'
 import { useAccessKeys, useCreateAccessKey, useRevokeAccessKey, type AccessKey, type AccessKeyCreated } from '../api/queries/otherApps'
@@ -11,11 +11,16 @@ import { CopyButton } from '../components/CopyButton'
 import { DataTable, type DataTableColumn } from '../components/DataTable'
 import { Field, FormGroup, FormNotice } from '../components/ModalForm'
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
+import { APPS_PATH } from '../components/navItems'
+import { pageLead } from '../components/PageLead'
+import { SectionNav } from '../components/SectionNav'
 import { ADMIN_TABLES } from '../storageKeys'
 import { Tip, Toolbar, ToolDivider, ToolGroup } from '../components/Toolbar'
 import { ago } from '../../title/acquisition'
 import { day } from './appsModel'
-import type { TabPanelProps } from './otherAppsModel'
+import './pages.css'
+import './Apps.css'
+import './OtherApps.css'
 
 const TABLE_STORE = localStorageTablePrefs(ADMIN_TABLES.accessKeys)
 
@@ -104,9 +109,9 @@ function KeySecret({ created, onClose }: { created: AccessKeyCreated; onClose: (
   )
 }
 
-/** The toolbar is a direct child of the page, outside the tab panel element: the phone header puts its tools on the
-    title's row (page-head in Toolbar.css). */
-export function AccessKeysPanel({ panel }: { panel: TabPanelProps }) {
+/** The Access keys page. The toolbar is a direct child of the page: the phone header puts its tools on the title's row
+    (page-head in Toolbar.css). */
+export function AccessKeys() {
   const toast = useToast()
   const now = useNow(60_000)
   const keysQ = useAccessKeys()
@@ -155,7 +160,10 @@ export function AccessKeysPanel({ panel }: { panel: TabPanelProps }) {
   }
 
   return (
-    <>
+    <div className="list-page page-head">
+      <PageHeader title="Apps" {...pageLead('apps.keys')} />
+      <SectionNav page={APPS_PATH} />
+
       <Toolbar label="Access key actions" lead={<span className="count">{lead}</span>}>
         <ToolGroup>
           <button type="button" className="icon-btn add-btn" aria-label="New access key" onClick={() => setCreating(true)}>
@@ -172,31 +180,29 @@ export function AccessKeysPanel({ panel }: { panel: TabPanelProps }) {
         </ToolGroup>
       </Toolbar>
 
-      <div {...panel}>
-        {keysQ.isError ? (
-          <section aria-label="Access keys">
-            <ErrorPanel error={keysQ.error} title="Couldn't load the access keys" onRetry={() => void keysQ.refetch()} />
-          </section>
-        ) : !keysQ.isPending && keys.length === 0 ? (
-          <section aria-label="Access keys">
-            <EmptyState className="empty" action={<button className="btn" type="button" onClick={() => setCreating(true)}>Make a key</button>}>
-              No access keys yet. Make one for each app that reads the library.
-            </EmptyState>
-          </section>
-        ) : (
-          <DataTable
-            className="keys-table dt-flat"
-            label="Access keys"
-            rows={keys}
-            columns={columns}
-            rowKey={(k) => k.id}
-            initialSort={{ id: 'created', dir: 'desc' }}
-            prefs={prefs}
-            loading={keysQ.isPending}
-            rowClassName={(k) => (k.revoked_at ? 'is-revoked' : undefined)}
-          />
-        )}
-      </div>
+      {keysQ.isError ? (
+        <section aria-label="Access keys">
+          <ErrorPanel error={keysQ.error} title="Couldn't load the access keys" onRetry={() => void keysQ.refetch()} />
+        </section>
+      ) : !keysQ.isPending && keys.length === 0 ? (
+        <section aria-label="Access keys">
+          <EmptyState className="empty" action={<button className="btn" type="button" onClick={() => setCreating(true)}>Make a key</button>}>
+            No access keys yet. Make one for each app that reads the library.
+          </EmptyState>
+        </section>
+      ) : (
+        <DataTable
+          className="keys-table dt-flat"
+          label="Access keys"
+          rows={keys}
+          columns={columns}
+          rowKey={(k) => k.id}
+          initialSort={{ id: 'created', dir: 'desc' }}
+          prefs={prefs}
+          loading={keysQ.isPending}
+          rowClassName={(k) => (k.revoked_at ? 'is-revoked' : undefined)}
+        />
+      )}
 
       {creating && (
         <CreateKey
@@ -222,6 +228,6 @@ export function AccessKeysPanel({ panel }: { panel: TabPanelProps }) {
           {revokeError && <p className="form-error" role="alert">{revokeError}</p>}
         </ConfirmDialog>
       )}
-    </>
+    </div>
   )
 }

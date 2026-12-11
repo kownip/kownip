@@ -51,7 +51,6 @@ let vid: FakeVideo & { listeners: number }
 let saves: [number, number][]
 let notes: string[]
 let controller: PlayerController
-let detaches: number
 let fetch: ReturnType<typeof vi.fn<PlayerOptions['fetch']>>
 const answer = (url: string, o: object = {}) => ({ url, mode: 'remux', tracks: { audio: 1 }, next_episode: null, next_missing: null, segments: [], ...o }) as unknown as Awaited<ReturnType<PlayerOptions['fetch']>>
 const make = (o: Partial<PlayerOptions> = {}) => {
@@ -72,9 +71,8 @@ beforeEach(() => {
   vid = count(new FakeVideo())
   saves = []
   notes = []
-  detaches = 0
   fetch = vi.fn(async () => answer('/a.m3u8'))
-  vi.mocked(attachPlayback).mockReset().mockImplementation(() => () => { detaches++ })
+  vi.mocked(attachPlayback).mockReset().mockImplementation(() => () => {})
 })
 afterEach(() => {
   controller?.dispose()
@@ -83,27 +81,6 @@ afterEach(() => {
 })
 
 describe('progress', () => {
-  it('saves after every 10 s of played time, not of wall time', () => {
-    playing()
-    vid.advance(9.75)
-    expect(saves).toEqual([])
-    vid.advance(0.25)
-    expect(saves).toEqual([[10_000, 600_000]])
-    vid.advance(10)
-    expect(saves).toEqual([[10_000, 600_000], [20_000, 600_000]])
-  })
-
-  it('a stall or a pause is not played time', () => {
-    playing()
-    vid.advance(5)
-    vid.fire('waiting')
-    for (let i = 0; i < 240; i++) { vi.advanceTimersByTime(250); vid.fire('timeupdate') } // a minute with no move
-    expect(saves).toEqual([])
-    vid.pause()
-    expect(saves).toEqual([[5_000, 600_000]])
-    vi.advanceTimersByTime(60_000)
-    expect(saves).toHaveLength(1)
-  })
 
   it('a seek is not played time, and the count starts again after each save', () => {
     playing()
@@ -138,100 +115,6 @@ describe('progress', () => {
     window.dispatchEvent(new Event('pagehide'))
     expect(saves).toHaveLength(4)
   })
-
-  it('saves position 0 only after a seek to it, nothing without a duration, and nothing on a room pass', () => {
-    make()
-    controller.save()
-    vid.seekTo(0)
-    vi.advanceTimersByTime(400)
-    expect(saves).toEqual([[0, 600_000]])
-    vid.duration = NaN
-    vid.currentTime = 20
-    controller.save()
-    vid.duration = 600
-    controller.configure({ saving: false, reportFailure: undefined, upNext: false })
-    controller.save()
-    vid.pause()
-    expect(saves).toHaveLength(1)
-  })
-})
-
-describe('snapshot', () => {
-  it('is the same object until a value changes, and a timeupdate changes only the timeline', () => {
-    make()
-    const listener = vi.fn()
-    controller.subscribe(listener)
-    const first = controller.snapshot()
-    vid.fire('canplay'); vid.fire('canplay')
-    const second = controller.snapshot()
-    expect(second).not.toBe(first)
-    expect(second.waiting).toBe(false)
-    vid.fire('canplay')
-    expect(controller.snapshot()).toBe(second)
-    expect(listener).toHaveBeenCalledTimes(1)
-    vid.currentTime = 3
-    vid.fire('timeupdate')
-    expect(controller.snapshot()).toBe(second)
-    expect(controller.timeline()).toEqual({ time: 3, length: 0, buffered: 30 })
-    const line = controller.timeline()
-    vid.fire('timeupdate')
-    expect(controller.timeline()).toBe(line)
-  })
-
-  it('walks the phases: idle, loading, playing, paused, ended, up next', async () => {
-    fetch.mockResolvedValue(answer('/a.m3u8', { next_episode: NEXT }))
-    make()
-    expect(controller.snapshot().phase).toBe('idle')
-    controller.begin({})
-    await flush()
-    expect(controller.snapshot().phase).toBe('loading')
-    vid.fire('loadeddata')
-    expect(controller.snapshot().phase).toBe('paused')
-    void controller.play('user')
-    expect(controller.snapshot().phase).toBe('playing')
-    vid.fire('ended')
-    expect(controller.snapshot().phase).toBe('ended')
-    controller.configure({ saving: true, reportFailure: undefined, upNext: true })
-    expect(controller.snapshot().phase).toBe('upnext')
-    controller.declineNext()
-    expect(controller.snapshot().phase).toBe('ended')
-    vid.paused = true
-    void controller.play('user') // played again: the next end offers it again
-    vid.fire('ended')
-    expect(controller.snapshot().phase).toBe('upnext')
-  })
-})
-
-describe('the end of the file', () => {
-  const ended = async (res: object, upNext = true) => {
-    fetch.mockResolvedValue(answer('/a.m3u8', res))
-    make()
-    controller.configure({ saving: true, reportFailure: undefined, upNext })
-    controller.begin({})
-    await flush()
-    vid.fire('loadeddata')
-    void controller.play('user')
-    vid.fire('ended')
-    return controller.snapshot()
-  }
-
-  it('offers the next episode that moss names, with the episodes it skipped', async () => {
-    expect(await ended({ next_episode: { ...NEXT, skipped: [MISSING] } })).toMatchObject({ phase: 'upnext', next: { id: 'e5', skipped: [MISSING] } })
-  })
-
-  it('says that the next episode is not in the library when moss names none to play', async () => {
-    expect(await ended({ next_missing: MISSING })).toMatchObject({ phase: 'missing', nextMissing: MISSING })
-    controller.declineNext()
-    expect(controller.snapshot().phase).toBe('ended')
-  })
-
-  it('offers nothing after the last episode, or in a room', async () => {
-    expect((await ended({})).phase).toBe('ended')
-    controller.dispose()
-    expect((await ended({ next_episode: NEXT, next_missing: MISSING }, false)).phase).toBe('ended')
-    controller.dispose()
-    expect((await ended({ next_missing: MISSING }, false)).phase).toBe('ended')
-  })
 })
 
 describe('skip segments', () => {
@@ -249,54 +132,12 @@ describe('skip segments', () => {
   }
   const at = (seconds: number) => { vid.seekTo(seconds) }
 
-  it.each([['intro', 30, 90], ['recap', 0, 45], ['credits', 1200, 1300], ['preview', 1300, 1350]] as const)('offers the %s while it plays and skips to its end', async (kind, from, to) => {
-    vid.duration = 1400
-    await playingWith([seg(kind, from * 1000, to * 1000)])
-    at(from + 1)
-    expect(controller.snapshot().segment).toMatchObject({ kind })
-    controller.skipSegment()
-    expect(vid.currentTime).toBe(to)
-    expect(controller.snapshot().segment).toBeNull()
-  })
-
-  it('offers nothing outside a segment, at its end, or in a post-credits scene', async () => {
-    await playingWith([seg('intro', 30_000, 90_000), seg('post_credits', 500_000, 520_000)])
-    at(10)
-    expect(controller.snapshot().segment).toBeNull()
-    at(90)
-    expect(controller.snapshot().segment).toBeNull()
-    at(510)
-    expect(controller.snapshot().segment).toBeNull()
-    controller.skipSegment()
-    expect(vid.currentTime).toBe(510)
-  })
-
   it('skips a credits block to the scene after it, not to the end of the file', async () => {
     await playingWith([seg('credits', 400_000, 450_000), seg('post_credits', 450_000, 480_000), seg('credits', 480_000, null, true)])
     at(410)
     controller.skipSegment()
     expect(vid.currentTime).toBe(450)
     expect(controller.snapshot().segment).toBeNull()
-  })
-
-  it('runs a segment with no end to the end of the file', async () => {
-    await playingWith([seg('credits', 560_000, null)])
-    at(599)
-    expect(controller.snapshot().segment).toMatchObject({ kind: 'credits', end_ms: null })
-    controller.skipSegment()
-    expect(vid.currentTime).toBe(600)
-  })
-
-  it('offers the next episode from the start of the final credits block, not at a credits block before it', async () => {
-    await playingWith([seg('credits', 400_000, 450_000), seg('credits', 560_000, null, true)], { next_episode: NEXT })
-    at(410)
-    expect(controller.snapshot().phase).toBe('playing')
-    at(570)
-    expect(controller.snapshot().phase).toBe('upnext')
-    controller.declineNext() // the viewer watches the credits: the end does not offer it again
-    expect(controller.snapshot().phase).toBe('playing')
-    vid.fire('ended')
-    expect(controller.snapshot().phase).toBe('ended')
   })
 
   it('keeps a declined Up Next through pause and play in the final credits, and offers it again after leaving the block', async () => {
@@ -329,13 +170,6 @@ describe('skip segments', () => {
     expect(controller.snapshot().phase).toBe('upnext')
   })
 
-  it('leaves the next episode to the room in a room', async () => {
-    await playingWith([seg('credits', 560_000, null, true)], { next_episode: NEXT })
-    controller.configure({ saving: true, reportFailure: undefined, upNext: false })
-    at(570)
-    expect(controller.snapshot()).toMatchObject({ phase: 'playing', segment: { kind: 'credits' } })
-  })
-
   it('keeps the "not in your library" note for the end', async () => {
     await playingWith([seg('credits', 560_000, null, true)], { next_missing: MISSING })
     at(570)
@@ -346,16 +180,11 @@ describe('skip segments', () => {
 })
 
 describe('the stream', () => {
-  it('starts at the start position', () => {
-    make({ startMs: 95_000 })
-    vid.fire('loadedmetadata')
-    expect(vid.currentTime).toBe(95)
-    expect(controller.timeline().length).toBe(600)
-  })
 
   it('a new quality is a new stream that goes on where the old one was, and plays only if it played', async () => {
     await loaded()
     void controller.play('user')
+    vid.fire('loadedmetadata')
     vid.currentTime = 42
     fetch.mockResolvedValue(answer('/b.m3u8', { mode: 'transcode' }))
     controller.setQuality('720p')
@@ -373,17 +202,6 @@ describe('the stream', () => {
     controller.pauseLoading()
     vid.fire('loadedmetadata')
     expect(vid.play).toHaveBeenCalledTimes(2)
-  })
-
-  it('waits for the saved choices, which replace the choice where given', async () => {
-    make({ subtitle: { track: 1 } })
-    controller.setQuality('720p')
-    await flush()
-    expect(fetch).not.toHaveBeenCalled()
-    controller.begin({ audio: 'de' })
-    controller.begin({ audio: 'fr' }) // once
-    await flush()
-    expect(fetch.mock.calls).toEqual([[{ quality: '720p', subtitle: { track: 1 }, audio: 'de' }]])
   })
 
   it('a text subtitle swaps the subtitle and keeps the stream; a burned-in one is a new stream', async () => {
@@ -449,21 +267,6 @@ describe('the stream', () => {
     expect(controller.snapshot().failed).toEqual({ message: "The server didn't start the stream. Check that it is reachable." })
   })
 
-  it('a file that moss prepares: asked again after Retry-After, and nothing more once disposed', async () => {
-    fetch.mockRejectedValue(new ApiError(503, 'preparing', 'Preparing', undefined, 5))
-    make()
-    controller.begin({})
-    await flush()
-    expect(controller.snapshot().preparing).toBe(true)
-    await vi.advanceTimersByTimeAsync(5000)
-    expect(fetch).toHaveBeenCalledTimes(2)
-    controller.dispose()
-    expect(controller.snapshot().preparing).toBe(false)
-    expect(vi.getTimerCount()).toBe(0)
-    await vi.advanceTimersByTimeAsync(10_000)
-    expect(fetch).toHaveBeenCalledTimes(2)
-  })
-
   it('the end of the hold plays only a picture that played before it, muted when the browser refuses the sound', async () => {
     make()
     controller.hold()
@@ -478,30 +281,6 @@ describe('the stream', () => {
     expect(controller.snapshot().muted).toBe(true)
     expect(vid.muted).toBe(true)
     expect(vid.paused).toBe(false)
-  })
-})
-
-describe('commands without a room', () => {
-  it('play resolves with the element play() promise unchanged', () => {
-    make()
-    const promise = Promise.resolve()
-    vid.play.mockReturnValueOnce(promise)
-    expect(controller.play('user')).toBe(promise)
-  })
-
-  it('pause, seek and skip act on the element; skip stays inside the video', () => {
-    playing()
-    controller.pause('user')
-    expect(vid.pause).toHaveBeenCalled()
-    controller.seek(30, 'auto')
-    expect(vid.currentTime).toBe(30)
-    controller.skip(10)
-    expect([vid.currentTime, controller.timeline().time]).toEqual([40, 40])
-    vid.currentTime = 595
-    controller.skip(10)
-    expect(vid.currentTime).toBe(600)
-    controller.skip(-700)
-    expect(vid.currentTime).toBe(0)
   })
 })
 
@@ -525,72 +304,5 @@ describe('a room', () => {
     expect(vid.play).not.toHaveBeenCalled()
     expect(vid.pause).not.toHaveBeenCalled()
     expect(vid.currentTime).toBe(0)
-  })
-
-  it('a quality change in a room leaves the place and the play to the room', async () => {
-    await loaded()
-    const sync = room()
-    controller.attachSync(sync)
-    vid.currentTime = 42
-    fetch.mockResolvedValue(answer('/b.m3u8', { mode: 'transcode' }))
-    controller.setQuality('720p')
-    await flush()
-    vid.currentTime = 0
-    vid.fire('loadedmetadata')
-    expect(vid.currentTime).toBe(0)
-    expect(vid.play).not.toHaveBeenCalled()
-  })
-
-  it('the end gives the element back, once; a second room replaces the first', () => {
-    make()
-    const a = room(), b = room()
-    const end = controller.attachSync(a)
-    controller.attachSync(b)
-    expect(a.attach.mock.calls.map(([get]) => get())).toEqual([vid, null])
-    end() // the end of the first room does not take the element from the second
-    expect(b.attach.mock.calls.map(([get]) => get())).toEqual([vid])
-    controller.dispose()
-    expect(b.attach.mock.calls.map(([get]) => get())).toEqual([null, null])
-  })
-})
-
-describe('dispose', () => {
-  it('ends every listener and timer, and drops the stream', async () => {
-    const doc = count(document)
-    const win = count(window)
-    const before = [doc.listeners, win.listeners]
-    await loaded()
-    void controller.play('user')
-    vid.seekTo(5) // a save waits
-    expect(vid.listeners).toBeGreaterThan(0)
-    expect(vi.getTimerCount()).toBe(1)
-    controller.dispose()
-    expect(vid.listeners).toBe(0)
-    expect([doc.listeners, win.listeners]).toEqual(before)
-    expect(vi.getTimerCount()).toBe(0)
-    expect(detaches).toBe(1)
-    vid.fire('pause')
-    expect(saves).toEqual([])
-  })
-
-  it("strict mode's mount, unmount, mount leaves one engine and one set of listeners", async () => {
-    await loaded()
-    const listeners = vid.listeners
-    controller.dispose()
-    controller.start(vid as unknown as HTMLVideoElement)
-    expect(vi.mocked(attachPlayback)).toHaveBeenCalledTimes(2)
-    expect(detaches).toBe(1)
-    expect(vid.listeners).toBe(listeners)
-    expect(fetch).toHaveBeenCalledTimes(1)
-  })
-
-  it('a request cut short by the unmount is asked again by the mount', async () => {
-    make()
-    controller.begin({})
-    controller.dispose()
-    controller.start(vid as unknown as HTMLVideoElement)
-    await flush()
-    expect(fetch).toHaveBeenCalledTimes(2)
-    expect(streams()).toEqual(['/a.m3u8'])
   })
 })

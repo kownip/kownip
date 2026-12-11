@@ -82,8 +82,8 @@ const kindWord = (k: Kind) => (k === 'shows' ? 'Series' : 'Movies')
 interface CreateLibraryWizardProps {
   onClose: () => void
   onCreated: (library: Library) => void
-  /** Called after a folder of libraries was added, with how many were created. */
-  onImported: (created: number) => void
+  /** Called when every chosen folder was added: how many, and whether all their scans started. */
+  onImported: (created: number, scanning: boolean) => void
 }
 
 /** Add libraries, a stage at a time. The folder comes first: moss looks inside it and the next stage arrives filled
@@ -115,7 +115,7 @@ export function CreateLibraryWizard({ onClose, onCreated, onImported }: CreateLi
   const [scanAfter, setScanAfter] = useState(true)
   const [advanced, setAdvanced] = useState(false)
   const [formError, setFormError] = useState<string>()
-  const [results, setResults] = useState<LibraryImportResults['results']>()
+  const [results, setResults] = useState<{ items: LibraryImportResults['results']; scanning: boolean }>()
 
   const steps = stepsFor(mode)
   const step = steps[idx]!
@@ -218,9 +218,13 @@ export function CreateLibraryWizard({ onClose, onCreated, onImported }: CreateLi
       doImport.mutate(importRequest(rows, options, scanSchedule), {
         onSuccess: async (res) => {
           const created = res.results.filter((r) => r.status === 'created')
-          if (scanAfter) await Promise.allSettled(created.flatMap((r) => (r.library ? [scanLibrary(r.library.id)] : [])))
-          setResults(res.results)
-          onImported(created.length)
+          const scans = scanAfter
+            ? await Promise.allSettled(created.flatMap((r) => (r.library ? [scanLibrary(r.library.id)] : [])))
+            : []
+          const scanning = scans.length > 0 && scans.every((s) => s.status === 'fulfilled')
+          // Only a folder that was not added needs a screen; the page's toast says the rest.
+          if (created.length === res.results.length) onImported(created.length, scanning)
+          else setResults({ items: res.results, scanning })
         },
       })
       return
@@ -246,29 +250,27 @@ export function CreateLibraryWizard({ onClose, onCreated, onImported }: CreateLi
   }
 
   if (results) {
-    const count = (s: string) => results.filter((r) => r.status === s).length
-    const problems = results.filter((r) => r.status !== 'created')
+    const count = (s: string) => results.items.filter((r) => r.status === s).length
+    const problems = results.items.filter((r) => r.status !== 'created')
     return (
       <Preview title="Add libraries" className="lib-preview list-page" onClose={onClose}>
-        <div className="drawer-section">
+        <div className="wiz-result">
           <h3>
-            Added {count('created')} {count('created') === 1 ? 'library' : 'libraries'}
+            {count('created') === 0 ? 'No libraries added' : `Added ${count('created')} ${count('created') === 1 ? 'library' : 'libraries'}`}
           </h3>
           <p className="drawer-note">
             {count('exists') > 0 && `${count('exists')} already existed. `}
             {count('failed') > 0 && `${count('failed')} could not be added. `}
-            {scanAfter && count('created') > 0 && 'Scans were started for the new libraries.'}
+            {results.scanning && 'Scans were started for the new libraries.'}
           </p>
-          {problems.length > 0 && (
-            <ul className="failed-list">
-              {problems.map((r) => (
-                <li key={r.root_path} className="well">
-                  <span>{r.name}</span>
-                  <span className="m">{r.status === 'exists' ? 'Another library already uses this folder.' : r.error?.message}</span>
-                </li>
-              ))}
-            </ul>
-          )}
+          <ul className="failed-list">
+            {problems.map((r) => (
+              <li key={r.root_path} className="well">
+                <span>{r.name}</span>
+                <span className="m">{r.status === 'exists' ? 'Another library already uses this folder.' : r.error?.message}</span>
+              </li>
+            ))}
+          </ul>
           <button className="btn primary" type="button" onClick={onClose}>Done</button>
         </div>
       </Preview>

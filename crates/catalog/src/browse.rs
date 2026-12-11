@@ -1,6 +1,7 @@
 //! The read-only browse endpoints: title lists, rows, shortcuts, movie, series
 //! and episode detail, and movie artwork. Port of `internal/catalog/browse`.
 
+use std::cmp::Reverse;
 use std::path::{self, Component, PathBuf};
 use std::sync::Arc;
 
@@ -25,6 +26,8 @@ const MAX_LIBRARY_FILTER: usize = 50;
 const MAX_SHORTCUTS: usize = 50;
 const MAX_SHORTCUT_NAME: usize = 100;
 const MAX_POSITION: i64 = 10_000;
+/// The most cast, and the most crew, one title is answered with.
+const MAX_CREDITS: usize = 50;
 const TITLE_CACHE_CONTROL: &str = "private, no-cache";
 const IMAGE_CACHE_CONTROL: &str = "private, max-age=3600";
 
@@ -520,10 +523,10 @@ impl Handler {
     ) -> R<Vec<CreditJson>> {
         let credits = self
             .store
-            .list_credits_on(db, owner_kind, id, kind, 50)
+            .list_credits_on(db, owner_kind, id, kind, MAX_CREDITS as i64)
             .await
             .map_err(Failure::internal)?;
-        Ok(credits.iter().map(credit_json).collect())
+        Ok(credits.iter().map(stored_credit_json).collect())
     }
 
     // --- shortcuts -----------------------------------------------------
@@ -1724,8 +1727,9 @@ struct RatingJson {
     votes: i64,
 }
 
+/// One credit, as the API answers it.
 #[derive(Serialize)]
-struct CreditJson {
+pub struct CreditJson {
     provider: String,
     provider_id: String,
     credit_id: String,
@@ -1734,7 +1738,7 @@ struct CreditJson {
     gender: i64,
     known_for_department: String,
     popularity: f64,
-    /// The moss URL of the person's photo; empty when there is none.
+    /// The URL of the person's photo; empty when there is none.
     profile_url: String,
     character: String,
     department: String,
@@ -1743,8 +1747,7 @@ struct CreditJson {
     episode_count: i64,
 }
 
-fn credit_json(stored: &StoredCredit) -> CreditJson {
-    let credit = &stored.credit;
+fn credit_json(credit: &Credit, profile_url: String) -> CreditJson {
     CreditJson {
         provider: credit.provider.clone(),
         provider_id: credit.provider_id.clone(),
@@ -1754,17 +1757,44 @@ fn credit_json(stored: &StoredCredit) -> CreditJson {
         gender: credit.gender,
         known_for_department: credit.known_for_department.clone(),
         popularity: credit.popularity,
-        profile_url: if stored.has_photo {
-            format!("/images/people/{}/profile", stored.person_id)
-        } else {
-            String::new()
-        },
+        profile_url,
         character: credit.character.clone(),
         department: credit.department.clone(),
         job: credit.job.clone(),
         order: credit.order,
         episode_count: credit.episode_count,
     }
+}
+
+/// A stored credit, with moss's own copy of the photo.
+fn stored_credit_json(stored: &StoredCredit) -> CreditJson {
+    let photo = if stored.has_photo {
+        format!("/images/people/{}/profile", stored.person_id)
+    } else {
+        String::new()
+    };
+    credit_json(&stored.credit, photo)
+}
+
+/// The `kind` (`cast` or `crew`) of credits that moss does not store, with the
+/// provider's own photo URLs. The directors, the writers, the first billed and
+/// those in the most episodes come first, so the limit does not drop them.
+pub fn provider_credits(credits: &[Credit], kind: &str) -> Vec<CreditJson> {
+    let mut wanted: Vec<&Credit> = credits.iter().filter(|c| c.kind == kind).collect();
+    wanted.sort_by_key(|credit| {
+        let department = match credit.department.as_str() {
+            "Directing" => 0,
+            "Writing" => 1,
+            _ => 2,
+        };
+        let order = credit.order.unwrap_or(i64::MAX);
+        (department, order, Reverse(credit.episode_count))
+    });
+    wanted
+        .into_iter()
+        .take(MAX_CREDITS)
+        .map(|credit| credit_json(credit, credit.profile_url.clone()))
+        .collect()
 }
 
 #[derive(Serialize)]

@@ -17,7 +17,7 @@ import { SegmentsFile, SegmentsItem } from './pages/SegmentsFile'
 import { Setup } from './pages/Setup'
 import { Users } from './pages/Users'
 import { Apps } from './pages/Apps'
-import { OtherApps } from './pages/OtherApps'
+import { AccessKeys } from './pages/AccessKeys'
 import { Developer } from './pages/Developer'
 import { Issues } from './pages/Issues'
 import { Logs } from './pages/Logs'
@@ -85,10 +85,11 @@ export function AdminPages() {
           <Route path="segments/files/:id" element={<SegmentsFile />} />
           <Route path="users" element={<Users />} />
           <Route path="apps" element={<Apps />} />
-          <Route path="apps/keys" element={<OtherApps view="keys" />} />
-          <Route path="apps/strm" element={<OtherApps view="strm" />} />
-          <Route path="apps/webdav" element={<OtherApps view="webdav" />} />
-          <Route path="apps/mount" element={<OtherApps view="mount" />} />
+          <Route path="apps/keys" element={<AccessKeys />} />
+          {/* These pages are the Sharing tab of the Library settings view now. */}
+          <Route path="apps/strm" element={<Navigate to="/library/settings/sharing" replace />} />
+          <Route path="apps/webdav" element={<Navigate to="/library/settings/sharing" replace />} />
+          <Route path="apps/mount" element={<Navigate to="/library/settings/sharing" replace />} />
           <Route path="requests" element={<Requests />} />
           <Route path="requests/settings" element={<RequestSettings />} />
           <Route path="releases" element={<Releases />} />

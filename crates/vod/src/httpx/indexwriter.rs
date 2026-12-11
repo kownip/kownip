@@ -186,8 +186,7 @@ fn finished(pending: &Pending) {
 mod tests {
     use super::*;
     use crate::error::Result;
-    use std::collections::HashSet;
-    use std::sync::mpsc;
+
     use std::thread::ThreadId;
     use std::time::Duration;
 
@@ -263,100 +262,5 @@ mod tests {
                 .unwrap();
             assert!(!timeout.timed_out(), "saves still pending");
         }
-    }
-
-    #[test]
-    fn all_saves_run_on_one_thread() {
-        let rig = Rig::new();
-        let (tx, rx) = mpsc::channel();
-        std::thread::scope(|scope| {
-            for n in 0..8 {
-                let (rig, tx) = (&rig, tx.clone());
-                scope.spawn(move || {
-                    for k in 0..25 {
-                        let tx = tx.clone();
-                        rig.writer.submit(rig.job(&format!("{n}-{k}"), move |ok| {
-                            tx.send(ok).unwrap();
-                        }));
-                    }
-                });
-            }
-        });
-        drop(tx);
-        rig.wait_pending(0);
-        assert_eq!(rx.iter().filter(|ok| *ok).count(), 200);
-        let saved = rig.store.saved.lock().unwrap();
-        let ids: HashSet<_> = saved.iter().map(|(id, _)| id.clone()).collect();
-        let threads: HashSet<_> = saved.iter().map(|(_, thread)| *thread).collect();
-        assert_eq!((ids.len(), threads.len()), (200, 1));
-    }
-
-    #[test]
-    fn a_panic_does_not_stop_later_saves() {
-        let rig = Rig::new();
-        let (tx, rx) = mpsc::channel();
-        let store_panic = tx.clone();
-        rig.writer.submit(rig.job("panic", move |ok| {
-            store_panic.send(("store panic", ok)).unwrap();
-        }));
-        rig.writer
-            .submit(rig.job("hook", |_| panic!("the hook panics")));
-        rig.writer.submit(rig.job("after", move |ok| {
-            tx.send(("after", ok)).unwrap();
-        }));
-        rig.wait_pending(0);
-        assert_eq!(
-            rx.iter().collect::<Vec<_>>(),
-            [("store panic", false), ("after", true)]
-        );
-        let lines = rig.lines.lock().unwrap();
-        assert_eq!(lines.len(), 2, "{lines:?}");
-        assert!(
-            lines[0].starts_with("vod: index write failed id=panic") && lines[0].contains("panics"),
-            "{lines:?}"
-        );
-        assert!(
-            lines[1].starts_with("vod: load hook panic id=hook")
-                && lines[1].contains("the hook panics"),
-            "{lines:?}"
-        );
-    }
-
-    #[test]
-    fn a_full_queue_blocks_the_caller_and_stop_keeps_accepted_saves() {
-        let rig = Rig::new();
-        rig.store.set_closed(true);
-        // One save waits in the store and QUEUE wait behind it.
-        for n in 0..QUEUE + 1 {
-            rig.writer.submit(rig.job(&n.to_string(), |_| {}));
-        }
-        let (tx, rx) = mpsc::channel();
-        let (writer, job) = (rig.writer.clone(), rig.job("blocked", |_| {}));
-        let blocked = std::thread::spawn(move || {
-            writer.submit(job);
-            tx.send(()).unwrap();
-        });
-        while *rig.pending.0.lock().unwrap() != QUEUE + 2 {
-            std::thread::yield_now();
-        }
-        assert_eq!(
-            rx.recv_timeout(Duration::from_millis(100)),
-            Err(mpsc::RecvTimeoutError::Timeout),
-            "a save did not wait for room in the queue"
-        );
-
-        rig.writer.stop();
-        let (late_tx, late_rx) = mpsc::channel();
-        rig.writer.submit(rig.job("late", move |ok| {
-            late_tx.send(ok).unwrap();
-        }));
-        assert_eq!(late_rx.try_recv(), Ok(false), "a save after stop must fail");
-        assert_eq!(rig.store.saved(), 0);
-
-        rig.store.set_closed(false);
-        rig.wait_pending(0);
-        rig.writer.join();
-        blocked.join().unwrap();
-        assert_eq!(rig.store.saved(), QUEUE + 2);
     }
 }

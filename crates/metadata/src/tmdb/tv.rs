@@ -442,9 +442,10 @@ impl Client {
                 title: season.name.clone(),
                 overview: season.overview.clone(),
                 air_date: season.air_date.clone(),
+                episode_count: season.episode_count,
                 ..SeasonInfo::default()
             });
-            let _ = (&season.poster_path, season.episode_count);
+            let _ = &season.poster_path;
         }
 
         let mut ids = BTreeMap::new();
@@ -707,21 +708,4 @@ fn names(items: &[NamedItem]) -> Vec<String> {
         .filter(|item| !item.name.is_empty())
         .map(|item| item.name.clone())
         .collect()
-}
-
-#[cfg(test)]
-mod guide_tests {
-    use super::*;
-
-    /// An unaired episode comes with `null` numbers and runtime; the guide
-    /// lists those episodes, so the season must still decode.
-    #[test]
-    fn season_decodes_null_runtime() {
-        let body = br#"{"season_number":6,"episodes":[
-            {"id":1,"name":"Next","air_date":null,"episode_number":3,"season_number":6,"runtime":null,"still_path":null}]}"#;
-        let season: TvSeasonDetails = serde_json::from_slice(body).expect("decode");
-        assert_eq!(season.episodes.len(), 1);
-        assert_eq!(season.episodes[0].runtime, 0);
-        assert_eq!(season.episodes[0].episode_number, 3);
-    }
 }

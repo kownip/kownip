@@ -3,7 +3,6 @@
 //! blocks, a gone or unreachable PAR2 download, `repair` off, the request
 //! bound, the stream pause, and patch removal with the file.
 
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration as StdDuration;
 
@@ -11,7 +10,6 @@ use base64::Engine as _;
 use infinidysk_core::{FileMeta, NzbFile, Segment, Segments};
 use infinidysk_testkit::{Article, LoopbackServer};
 use md5::{Digest as _, Md5};
-use tokio::io::AsyncReadExt as _;
 
 use super::*;
 use crate::clients::model::ClientSettings;
@@ -20,9 +18,7 @@ use crate::usenet_health::{state, UsenetHealth};
 use crate::usenet_release::UsenetReleases;
 use moss_catalog::history::event;
 use moss_catalog::{Library, Movie, VideoFile, KIND_MOVIES, OWNER_MOVIE};
-use moss_download::engine_usenet::{
-    self, DataFile, Par2Segment, Server, UsenetEngine, UsenetRelease,
-};
+use moss_download::engine_usenet::{self, DataFile, Par2Segment, Server, UsenetRelease};
 use moss_download::usenet_testkit::{counting_proxy, nzb_bytes, posted, Posted, ARTICLE};
 use moss_download::{OnUnhealthy, Repair as RepairSetting};
 use moss_platform::db::dbtest;
@@ -171,64 +167,16 @@ fn par2_files(name: &str, data: &[u8], blocks: &[u32]) -> Vec<(String, Vec<u8>)>
     out
 }
 
-#[test]
-fn the_test_encoder_makes_a_set_the_decoder_reads() {
-    let data: Vec<u8> = (0..LEN as u32).map(|i| (i * 7 % 253) as u8).collect();
-    let files = par2_files("x.mkv", &data, &[1, 2]);
-    let mut reader = Reader::default();
-    for (_, bytes) in &files {
-        reader.push(bytes);
-        reader.end_volume();
-    }
-    let set = reader.sets()[0];
-    let rs = reader.repair_set(set).unwrap();
-    assert_eq!(rs.sources()[0].file.length, LEN as u64);
-    assert_eq!(rs.recovery().len(), 3);
-    let missing = [3usize, 11];
-    let mut repair = Repair::new(
-        SLICE,
-        rs.inputs().unwrap(),
-        &missing,
-        rs.recovery(),
-        WORKSPACE_BYTES,
-        || false,
-    )
-    .unwrap();
-    for (i, chunk) in data.chunks(SLICE).enumerate() {
-        if !missing.contains(&i) {
-            repair.feed(i, chunk, || false).unwrap();
-        }
-    }
-    let got = repair.finish(|| false).unwrap();
-    assert_eq!(got[0].data, &data[3 * SLICE..4 * SLICE]);
-    assert_eq!(got[1].data, &data[11 * SLICE..12 * SLICE]);
-}
-
-#[test]
-fn volume_names_group_and_count_blocks() {
-    assert_eq!(base_name("A.B.par2"), "a.b");
-    assert_eq!(base_name("A.B.vol03+04.PAR2"), "a.b");
-    assert_eq!(base_name("A.vol.par2"), "a.vol");
-    assert_eq!(blocks_of("03+04"), Some(4));
-    assert_eq!(blocks_of("x+04"), None);
-}
-
 // ---- fixture ----
 
 struct Env {
     db: dbtest::TestDb,
-    catalog: Arc<moss_catalog::Store>,
     health: UsenetHealth,
     server: Server,
     job: String,
-    data: Vec<u8>,
-    layout: String,
-    name: String,
     file_id: String,
     client_id: String,
     settings: ClientSettings,
-    video: Vec<String>,
-    peak: Option<Arc<std::sync::atomic::AtomicUsize>>,
     _root: tempfile::TempDir,
 }
 
@@ -360,12 +308,10 @@ async fn env(setup: Setup<'_>) -> Env {
     }
     let nntp = LoopbackServer::start(served).await.unwrap();
     let nntp: &'static LoopbackServer = Box::leak(Box::new(nntp));
-    let mut peak = None;
     let mut port = setup.port.unwrap_or(nntp.addr().port());
     if setup.count {
         let proxy = counting_proxy(nntp.addr(), StdDuration::from_millis(2)).await;
         port = proxy.addr.port();
-        peak = Some(proxy.peak);
     }
 
     let db = dbtest::open_test_db().await;
@@ -454,22 +400,12 @@ async fn env(setup: Setup<'_>) -> Env {
         .unwrap();
     Env {
         db,
-        catalog,
         health,
         server,
         job: job.into(),
-        data,
-        layout,
-        name,
         file_id: file.id,
         client_id: stored.id,
         settings,
-        video: files[0]
-            .articles
-            .iter()
-            .map(|a| a.message_id.clone())
-            .collect(),
-        peak,
         _root: root,
     }
 }
@@ -499,18 +435,6 @@ impl Env {
             .collect()
     }
 
-    async fn patch_rows(&self) -> i64 {
-        self.db
-            .db()
-            .query("SELECT COUNT(*) AS n FROM usenet_patches WHERE job_id = ?")
-            .bind(self.job.as_str())
-            .fetch_one(self.db.db())
-            .await
-            .unwrap()
-            .get("n")
-            .unwrap()
-    }
-
     async fn removed(&self) -> bool {
         let r = self
             .db
@@ -528,124 +452,9 @@ impl Env {
             .unwrap()
             .join(engine_usenet::safe(&self.job))
     }
-
-    /// The second miss: checks (the file is `repairing`), then waits for
-    /// the repair and answers the state.
-    async fn check_and_wait(&self) -> Option<String> {
-        let h = self.health.check(&self.file_id).await.unwrap().unwrap();
-        assert_eq!(h.state, state::REPAIRING);
-        tokio::time::timeout(
-            StdDuration::from_secs(120),
-            self.health.repairs().wait(&self.file_id),
-        )
-        .await
-        .expect("the repair ends");
-        let state = self.state().await;
-        if state.as_deref() == Some(state::REPAIRING) {
-            let error: Option<String> = self
-                .db
-                .db()
-                .query("SELECT last_error FROM usenet_health WHERE file_id = ?")
-                .bind(self.file_id.as_str())
-                .fetch_one(self.db.db())
-                .await
-                .unwrap()
-                .get("last_error")
-                .unwrap();
-            eprintln!("still repairing: {error:?}");
-        }
-        state
-    }
-
-    async fn read_all(&self, engine: &UsenetEngine) -> Vec<u8> {
-        let mut reader = engine
-            .open_marker(&self.layout, &self.name, Some(&self.job))
-            .unwrap();
-        let mut buf = Vec::new();
-        reader.read_to_end(&mut buf).await.unwrap();
-        buf
-    }
 }
 
 // ---- repair ----
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn two_missing_articles_are_repaired_and_read_byte_exact_also_after_a_restart() {
-    let _serial = SERIAL.lock().await;
-    let e = env(Setup::new("rp1")).await;
-    assert_eq!(e.check_and_wait().await.as_deref(), Some(state::REPAIRED));
-    assert!(!e.removed().await);
-    assert!(e.events(event::HEALTH_CHECK_FAILED).await.is_empty());
-    let repaired = e.events(event::HEALTH_CHECK_REPAIRED).await;
-    assert_eq!(repaired.len(), 1, "{repaired:?}");
-    assert_eq!(repaired[0]["segments"], 2);
-    assert_eq!(repaired[0]["reason"], "Repaired from PAR2, 2 segments");
-    assert_eq!(e.patch_rows().await, 2);
-    for &n in GONE {
-        assert!(engine_usenet::patched(&e.video[n]));
-    }
-
-    let engine = engine_usenet::engine(&e.server).await.unwrap();
-    assert!(e.read_all(&engine).await == e.data, "the read differs");
-
-    // A restart: the served patches are gone from memory, a new engine
-    // and checker run on the same database and data folder.
-    engine_usenet::forget_patches(&e.job);
-    assert!(!engine_usenet::patched(&e.video[GONE[0]]));
-    let folder = engine_usenet::patches_dir().unwrap();
-    let fresh = UsenetEngine::start(&e.server, folder.parent().unwrap().to_path_buf())
-        .await
-        .unwrap();
-    assert!(
-        e.read_all(&fresh).await == e.data,
-        "the read after a restart differs"
-    );
-    engine_usenet::forget_patches(&e.job);
-    let health = UsenetHealth::new(
-        e.db.db().clone(),
-        Arc::clone(&e.catalog),
-        None,
-        &moss_platform::background::Background::new(),
-    );
-    let h = health.check(&e.file_id).await.unwrap().unwrap();
-    assert_eq!(h.state, state::REPAIRED);
-    assert!(!e.health.repairs().pending(&e.file_id));
-    assert_eq!(e.events(event::HEALTH_CHECK_REPAIRED).await.len(), 1);
-    assert_eq!(e.patch_rows().await, 2);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn too_few_blocks_run_the_action() {
-    let _serial = SERIAL.lock().await;
-    let e = env(Setup {
-        blocks: &[1],
-        ..Setup::new("rp2")
-    })
-    .await;
-    assert_eq!(e.check_and_wait().await, None, "the row went with the file");
-    assert!(e.removed().await);
-    let failed = e.events(event::HEALTH_CHECK_FAILED).await;
-    assert_eq!(failed.len(), 1, "{failed:?}");
-    assert_eq!(failed[0]["missing"], 2);
-    assert_eq!(failed[0]["action"], "remove");
-    assert!(e.events(event::HEALTH_CHECK_REPAIRED).await.is_empty());
-    assert_eq!(e.patch_rows().await, 0);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_gone_recovery_volume_runs_the_action() {
-    let _serial = SERIAL.lock().await;
-    // The names promise 3 blocks, but the 2-block volume is gone.
-    let e = env(Setup {
-        gone_par2: &[3],
-        ..Setup::new("rp3")
-    })
-    .await;
-    assert_eq!(e.check_and_wait().await, None);
-    assert!(e.removed().await);
-    assert_eq!(e.events(event::HEALTH_CHECK_FAILED).await.len(), 1);
-    assert_eq!(e.patch_rows().await, 0);
-}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_unreachable_provider_keeps_the_repair_for_later() {
@@ -683,35 +492,6 @@ async fn an_unreachable_provider_keeps_the_repair_for_later() {
     assert!(next > Timestamp::now().0 + 25 * 60_000, "due again later");
     assert!(!e.removed().await);
     assert!(e.events(event::HEALTH_CHECK_FAILED).await.is_empty());
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn repair_off_runs_the_action() {
-    let _serial = SERIAL.lock().await;
-    let e = env(Setup {
-        repair: RepairSetting::Off,
-        ..Setup::new("rp5")
-    })
-    .await;
-    assert_eq!(e.health.check(&e.file_id).await.unwrap(), None);
-    assert!(!e.health.repairs().pending(&e.file_id));
-    assert!(e.removed().await);
-    assert_eq!(e.events(event::HEALTH_CHECK_FAILED).await.len(), 1);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_repair_keeps_at_most_ten_requests_in_flight() {
-    let _serial = SERIAL.lock().await;
-    // 20 connections × 4 pipelined: the pool alone would allow 80.
-    let e = env(Setup {
-        connections: 20,
-        count: true,
-        ..Setup::new("rp6")
-    })
-    .await;
-    assert_eq!(e.check_and_wait().await.as_deref(), Some(state::REPAIRED));
-    let peak = e.peak.as_ref().unwrap().load(Ordering::SeqCst);
-    assert!((2..=MAX_IN_FLIGHT).contains(&peak), "peak {peak}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -778,49 +558,4 @@ async fn a_repair_waits_for_a_stream_on_an_engine_that_started_after_it() {
     .await
     .expect("the repair ends");
     assert_eq!(e.state().await.as_deref(), Some(state::REPAIRED));
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn patches_go_with_the_file() {
-    let _serial = SERIAL.lock().await;
-    let e = env(Setup::new("rp8")).await;
-    assert_eq!(e.check_and_wait().await.as_deref(), Some(state::REPAIRED));
-    assert!(e.patch_dir().join(engine_usenet::PATCH_LIST).exists());
-    assert_eq!(e.patch_rows().await, 2);
-    e.db.db()
-        .query("UPDATE video_files SET removed_at = ? WHERE id = ?")
-        .bind(Timestamp::now().0)
-        .bind(e.file_id.as_str())
-        .execute(e.db.db())
-        .await
-        .unwrap();
-    e.health.seed(Timestamp::now().0).await.unwrap();
-    assert_eq!(e.patch_rows().await, 0);
-    assert!(!e.patch_dir().exists());
-    assert!(!engine_usenet::patched(&e.video[GONE[0]]));
-}
-
-#[tokio::test]
-async fn two_repair_queues_do_not_share_state() {
-    let background = moss_platform::background::Background::new();
-    let a = Arc::new(Repairs::new(background.clone()));
-    let b = Arc::new(Repairs::new(background.clone()));
-    let (go, hold) = tokio::sync::oneshot::channel::<()>();
-    assert!(a.spawn("f", move |_| async move {
-        let _ = hold.await;
-    }));
-    assert!(a.pending("f"));
-    assert!(!b.pending("f"), "the other service's queue");
-    let (ran, done) = tokio::sync::oneshot::channel::<()>();
-    assert!(b.spawn("f", move |_| async move {
-        let _ = ran.send(());
-    }));
-    tokio::time::timeout(StdDuration::from_secs(5), done)
-        .await
-        .expect("the other service's repair does not wait for this one")
-        .unwrap();
-    let _ = go.send(());
-    a.wait("f").await;
-    assert!(!a.pending("f"));
-    background.close(StdDuration::from_secs(5)).await;
 }

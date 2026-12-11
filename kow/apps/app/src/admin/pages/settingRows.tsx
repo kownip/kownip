@@ -1,4 +1,4 @@
-/* The setting rows of the Apps pages that write moss settings one at a time (.strm export, WebDAV, local mount): a row
+/* The setting rows of the Library settings tabs that write moss settings one at a time (.strm export, WebDAV, local mount): a row
    with its name, text and moss's refusal; a text field that saves on blur or Enter; and the access key picker. */
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Select, SettingsRow, TextInput, isCommitEnter, type MenuEntry } from '@kow/shared'
@@ -13,12 +13,12 @@ import type { useSettingSaver } from './useSettingSaver'
 export const settingText = (setting: ServerSetting | undefined) => (setting?.value === undefined || setting.value === null ? '' : String(setting.value))
 
 /** One row of the panel: the name, what it does, a "Required" tag, moss's refusal, and the control with its stamp.
-    `extra` are more lines under the description. */
-export function OptionRow({ name, nameId, desc, required, error, saved, children, extra }: {
-  name: string; nameId?: string; desc: ReactNode; required?: boolean; error?: string; saved?: boolean; children: ReactNode; extra?: ReactNode
+    `id` is the setting's key, so a link from search finds the row. `extra` are more lines under the description. */
+export function OptionRow({ id, name, nameId, desc, required, error, saved, children, extra }: {
+  id: string; name: string; nameId?: string; desc: ReactNode; required?: boolean; error?: string; saved?: boolean; children: ReactNode; extra?: ReactNode
 }) {
   return (
-    <SettingsRow name={name} nameId={nameId} desc={desc} tag={required ? 'Required' : undefined} details={extra} error={error} saved={saved ?? false}>
+    <SettingsRow id={id} name={name} nameId={nameId} desc={desc} tag={required ? 'Required' : undefined} details={extra} error={error} saved={saved ?? false}>
       {children}
     </SettingsRow>
   )
@@ -88,6 +88,7 @@ export function AccessKeyRow({ settingKey, keyId, nameId, desc, revokedEffect, s
     : <span className="kow-set-desc"><Link to={ACCESS_KEYS_PATH}>Make an access key</Link></span>
   return (
     <OptionRow
+      id={settingKey}
       name="Access key"
       nameId={nameId}
       desc={desc}

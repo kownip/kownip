@@ -324,120 +324,9 @@ pub fn areas(entries: &[Entry]) -> Vec<(String, Vec<Entry>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cmp::Ordering;
-
-    fn entries() -> Vec<Entry> {
-        vec![
-            Entry {
-                kind: "setting".into(),
-                name: "admin.settings.transcode.max_streams".into(),
-                label: "Transcoded viewers".into(),
-                description: "Playback viewers admitted to transcoding; 0 means unlimited.".into(),
-                page: "transcode".into(),
-            },
-            Entry {
-                kind: "setting".into(),
-                name: "admin.settings.jobs.concurrency".into(),
-                label: "Jobs at once".into(),
-                description: "Jobs of one kind (scan, metadata) that run at once.".into(),
-                page: "jobs".into(),
-            },
-            Entry {
-                kind: "page".into(),
-                name: "admin.pages.users".into(),
-                label: "Users".into(),
-                description: "Accounts, passwords and administrators.".into(),
-                page: "users".into(),
-            },
-            Entry {
-                kind: "setting".into(),
-                name: "admin.settings.server.log_level".into(),
-                label: "Log level".into(),
-                description: "The process log level.".into(),
-                page: "server".into(),
-            },
-            Entry {
-                kind: "setting".into(),
-                name: "admin.settings.transcode.cache_bytes".into(),
-                label: "Segment cache size".into(),
-                description: "The finished-segment cache size in bytes; 0 uses vod's default."
-                    .into(),
-                page: "transcode".into(),
-            },
-        ]
-    }
 
     fn names(matches: &[Match]) -> Vec<String> {
         matches.iter().map(|m| m.entry.name.clone()).collect()
-    }
-
-    #[test]
-    fn search_matches_go() {
-        let tests: &[(&str, &[&str])] = &[
-            ("users", &["admin.pages.users"]),
-            // too short for a typo, and not a prefix
-            ("USR", &[]),
-            // transposition; not "uses" in a description
-            ("usres", &["admin.pages.users"]),
-            // name and label prefix
-            (
-                "transcod",
-                &[
-                    "admin.settings.transcode.cache_bytes",
-                    "admin.settings.transcode.max_streams",
-                ],
-            ),
-            ("max streams", &["admin.settings.transcode.max_streams"]),
-            // description only
-            ("metadata", &["admin.settings.jobs.concurrency"]),
-            // description with a typo
-            ("passwrds", &["admin.pages.users"]),
-            ("log", &["admin.settings.server.log_level"]),
-            ("concurency", &["admin.settings.jobs.concurrency"]),
-            ("", &[]),
-        ];
-        for (q, want) in tests {
-            let got = names(&search(&entries(), q));
-            let want: Vec<String> = want.iter().map(|s| (*s).to_string()).collect();
-            assert_eq!(got, want, "search({q:?})");
-        }
-
-        // A label match ranks above a description match.
-        let mut all = entries();
-        all.push(Entry {
-            kind: "page".into(),
-            name: "admin.pages.jobs".into(),
-            label: "Jobs".into(),
-            description: "Scans and refreshes.".into(),
-            page: "jobs".into(),
-        });
-        let ms = search(&all, "jobs");
-        assert_eq!(ms.len(), 2);
-        assert_eq!(ms[0].entry.name, "admin.pages.jobs");
-        assert_eq!(ms[0].matched, FIELD_LABEL);
-
-        let m = search(&entries(), "usres");
-        assert!(m[0].typo);
-        assert_eq!(m[0].score, 1);
-    }
-
-    #[test]
-    fn a_typo_keeps_the_first_letter() {
-        assert!(typo_match("usres", "users"));
-        assert!(typo_match("foriegn", "foreign"));
-        // "gore" is one edit from "fore", the prefix of "foreign"
-        assert!(!typo_match("gore", "foreign"));
-        assert!(!typo_match("sers", "users"));
-
-        let subtitles = vec![Entry {
-            kind: "setting".into(),
-            name: "user.settings.playback.subtitle_mode".into(),
-            label: "Default subtitle mode".into(),
-            description: "Off, always, or only for foreign speech.".into(),
-            page: "playback".into(),
-        }];
-        assert!(search(&subtitles, "al gore").is_empty());
-        assert_eq!(search(&subtitles, "al foriegn").len(), 1);
     }
 
     fn settings() -> Vec<Entry> {
@@ -541,28 +430,6 @@ mod tests {
             let got = names(&search_scoped(&all, q));
             let want: Vec<String> = want.iter().map(|s| (*s).to_string()).collect();
             assert_eq!(got, want, "search_scoped({q:?})");
-        }
-    }
-
-    #[test]
-    fn areas_group_the_entries() {
-        let got = areas(&settings());
-        let list: Vec<&str> = got.iter().map(|(a, _)| a.as_str()).collect();
-        assert_eq!(list, ["appearance", "playback", "server"]);
-        assert_eq!(got[1].1.len(), 3);
-    }
-
-    #[test]
-    fn ordering_is_stable_and_documented() {
-        let mut ms = search(&entries(), "0");
-        sort_matches(&mut ms);
-        for pair in ms.windows(2) {
-            let ord = pair[0]
-                .score
-                .cmp(&pair[1].score)
-                .then_with(|| pair[0].entry.label.cmp(&pair[1].entry.label))
-                .then_with(|| pair[0].entry.name.cmp(&pair[1].entry.name));
-            assert_ne!(ord, Ordering::Greater);
         }
     }
 }

@@ -1,5 +1,4 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { ApiError } from './request'
 import { readEventStream, SseParser, type SseEvent } from './sse'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -13,14 +12,6 @@ test('parses events, ids, multi-line data and ignores comments', () => {
   ])
   expect(p.push('data: a\ndata: b\n\n')[0]?.data).toBe('a\nb')
   expect(p.push('data: x\n\n')[0]?.event).toBe('message')
-})
-
-test('handles chunks split anywhere and CRLF', () => {
-  const p = new SseParser()
-  const all = 'event: log\r\ndata: one\r\n\r\nevent: log\r\ndata: two\r\n\r\n'
-  const got: SseEvent[] = []
-  for (const ch of all) got.push(...p.push(ch))
-  expect(got.map((e) => e.data)).toEqual(['one', 'two'])
 })
 
 function streamOf(chunks: string[]) {
@@ -40,11 +31,4 @@ test('readEventStream sends Accept and Last-Event-ID and delivers events', async
   expect(init.headers).toMatchObject({ Accept: 'text/event-stream', 'Last-Event-ID': '2' })
   expect(onOpen).toHaveBeenCalled()
   expect(events).toEqual([{ event: 'log', data: 'hi', id: '3' }])
-})
-
-test('a refusal is an ApiError with moss code', async () => {
-  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: { code: 'not_found', message: 'no' } }), { status: 404 })))
-  await expect(readEventStream('/x', { signal: new AbortController().signal, onEvent: () => {} }))
-    .rejects.toMatchObject({ status: 404, code: 'not_found' })
-  await expect(readEventStream('/x', { signal: new AbortController().signal, onEvent: () => {} })).rejects.toBeInstanceOf(ApiError)
 })

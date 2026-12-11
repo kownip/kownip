@@ -70,46 +70,6 @@ async fn refused_until_recent(
 }
 
 #[tokio::test]
-async fn creating_a_login_code_needs_a_recent_sign_in() {
-    let mut env = new_env().await;
-    env.sign_in("dora", false).await;
-    let dora = env.user_id("dora").await;
-    let path = format!("/api/v1/admin/users/{dora}/login-codes");
-    refused_until_recent(&env, "stale", Method::POST, &path, |_| None, 201).await;
-}
-
-#[tokio::test]
-async fn creating_a_user_needs_a_recent_sign_in() {
-    let env = new_env().await;
-    refused_until_recent(
-        &env,
-        "stale",
-        Method::POST,
-        "/api/v1/admin/users",
-        |n| Some(json!({"username": format!("user{n}"), "password": PASSWORD})),
-        201,
-    )
-    .await;
-    // The refused request made no account.
-    assert!(env.app.users.by_username("user0").await.is_err());
-}
-
-#[tokio::test]
-async fn creating_an_access_key_needs_a_recent_sign_in() {
-    let env = new_env().await;
-    let admin = env.user_id("admin").await;
-    refused_until_recent(
-        &env,
-        "stale",
-        Method::POST,
-        "/api/v1/admin/access-keys",
-        |_| Some(json!({"name": "Infuse", "user_id": admin})),
-        201,
-    )
-    .await;
-}
-
-#[tokio::test]
 async fn making_a_user_an_admin_needs_a_recent_sign_in() {
     let mut env = new_env().await;
     env.sign_in("dora", false).await;

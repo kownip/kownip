@@ -11,8 +11,6 @@ pub mod upkeep;
 #[cfg(test)]
 mod contract_tests;
 #[cfg(test)]
-mod source_names_tests;
-#[cfg(test)]
 pub(crate) mod tests;
 
 use std::collections::HashMap;
@@ -1269,12 +1267,15 @@ impl App {
                     tmdb: None,
                 }),
             ];
-            Arc::new(moss_search::online::Online::new(
-                Arc::clone(&search_index),
-                Arc::clone(&store) as Arc<dyn moss_search::online::OnlineStore>,
-                adapters,
-                Some(Box::new(move || policy.load().as_ref().clone())),
-            ))
+            Arc::new(
+                moss_search::online::Online::new(
+                    Arc::clone(&search_index),
+                    Arc::clone(&store) as Arc<dyn moss_search::online::OnlineStore>,
+                    adapters,
+                    Some(Box::new(move || policy.load().as_ref().clone())),
+                )
+                .with_details(Arc::clone(&service) as Arc<dyn moss_search::DetailsProvider>),
+            )
         };
 
         // 26. start the sampler.

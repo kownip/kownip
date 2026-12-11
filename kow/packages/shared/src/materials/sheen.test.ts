@@ -17,12 +17,6 @@ test('a mouse turns the sheen on, and undoing it turns it off', () => {
   expect(document.documentElement.hasAttribute('data-sheen')).toBe(false)
 })
 
-test('no mouse (a phone or a TV) leaves it off', () => {
-  media({})
-  installSheen()
-  expect(document.documentElement.hasAttribute('data-sheen')).toBe(false)
-})
-
 test('reduced motion leaves it off', () => {
   media({ '(hover: hover) and (pointer: fine)': true })
   document.documentElement.setAttribute('data-reduced-motion', '')

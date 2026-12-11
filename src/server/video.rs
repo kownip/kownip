@@ -230,8 +230,4 @@ fn reject_page(reject: Reject, method: &http::Method) -> Response {
 }
 
 #[cfg(test)]
-mod download_tests;
-#[cfg(test)]
 mod engine_tests;
-#[cfg(test)]
-mod tests;

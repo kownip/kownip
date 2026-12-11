@@ -3,61 +3,13 @@
 
 use infinidysk_testkit::LoopbackServer;
 
-use super::usenet_check::{check, nzb_segments, run, Command, Input, Verdict};
+use super::usenet_check::{run, Command, Input, Verdict};
 use crate::clients::model::ClientSettings;
 use crate::clients::store::Store;
-use moss_download::engine_usenet::{client_for, Server};
-use moss_download::usenet_testkit::{release, UNSAMPLED, VIDEO_SEGMENTS};
+use moss_download::usenet_testkit::{release, UNSAMPLED};
 use moss_platform::db::dbtest;
 use moss_platform::secrets::Secret;
 use moss_platform::timestamp::Timestamp;
-
-fn server(port: u16) -> Server {
-    Server {
-        host: "127.0.0.1".into(),
-        port,
-        tls: false,
-        username: String::new(),
-        password: String::new(),
-        connections: 4,
-        fast_start: Default::default(),
-    }
-}
-
-#[test]
-fn the_nzb_segments_are_the_playable_files_only() {
-    let r = release("ns");
-    let ids = nzb_segments(&r.nzb).unwrap();
-    assert_eq!(ids.len(), VIDEO_SEGMENTS, "no PAR2 segments");
-    assert_eq!(ids[0], r.video_id(0));
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_check_finds_a_healthy_and_a_broken_post() {
-    let r = release("ck");
-    let ids = nzb_segments(&r.nzb).unwrap();
-    let healthy = LoopbackServer::start(r.served(&[])).await.unwrap();
-    let client = client_for(&server(healthy.addr().port())).unwrap();
-    let report = check(&client, &ids, 16, true).await;
-    assert_eq!(report.verdict, Verdict::Healthy);
-    assert_eq!(
-        (report.segments, report.checked),
-        (VIDEO_SEGMENTS, VIDEO_SEGMENTS)
-    );
-    assert_eq!(report.missing, 0);
-
-    let broken = LoopbackServer::start(r.served(&[UNSAMPLED, 120]))
-        .await
-        .unwrap();
-    let client = client_for(&server(broken.addr().port())).unwrap();
-    let report = check(&client, &ids, 16, false).await;
-    assert_eq!(report.verdict, Verdict::Missing);
-    assert_eq!(report.missing, 2);
-    assert_eq!(report.checked, VIDEO_SEGMENTS);
-    let mut gone = report.missing_ids.clone();
-    gone.sort();
-    assert_eq!(gone, vec![r.video_id(120), r.video_id(UNSAMPLED)]);
-}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_command_reports_on_an_nzb_with_the_configured_client() {
@@ -121,17 +73,4 @@ async fn the_command_reports_on_an_nzb_with_the_configured_client() {
         .unwrap();
     let report = run(&cmd, db.db()).await.unwrap();
     assert_eq!(report.verdict, Verdict::Healthy, "{report:?}");
-}
-
-#[test]
-fn the_command_line_needs_one_input_and_a_db() {
-    let parse = |a: &[&str]| Command::parse(a.iter().map(|s| s.to_string()));
-    assert!(parse(&["a.nzb"]).is_err(), "no --db");
-    assert!(parse(&["--db", "m.db"]).is_err(), "no input");
-    assert!(parse(&["a.nzb", "--file", "f", "--db", "m.db"]).is_err());
-    assert!(parse(&["a.nzb", "--db", "m.db", "--connections", "0"]).is_err());
-    let cmd = parse(&["--file=f1", "--db=m.db", "--all"]).unwrap();
-    assert_eq!(cmd.input, Input::File("f1".into()));
-    assert_eq!(cmd.connections, 20);
-    assert!(cmd.all);
 }

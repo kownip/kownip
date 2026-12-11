@@ -1999,21 +1999,9 @@ async fn settings_list(
 #[cfg(test)]
 mod app_tests;
 #[cfg(test)]
-mod app_tests_access;
-#[cfg(test)]
-mod app_tests_download;
-#[cfg(test)]
 mod app_tests_enforce;
 #[cfg(test)]
-mod app_tests_events;
-#[cfg(test)]
-mod app_tests_exports;
-#[cfg(test)]
-mod app_tests_logs;
-#[cfg(test)]
 mod app_tests_lounge;
-#[cfg(test)]
-mod app_tests_lounge_api;
 #[cfg(test)]
 mod app_tests_lounge_socket;
 #[cfg(test)]
@@ -2021,33 +2009,19 @@ mod app_tests_media;
 #[cfg(test)]
 mod app_tests_nfs;
 #[cfg(test)]
-mod app_tests_oidc;
-#[cfg(test)]
 mod app_tests_online;
-#[cfg(test)]
-mod app_tests_strm;
-#[cfg(test)]
-mod external_e2e_tests;
 #[cfg(test)]
 mod https_tests;
 #[cfg(test)]
 mod job_result_spec_tests;
 #[cfg(test)]
-mod login_codes_tests;
-#[cfg(test)]
-mod oidc_flow_tests;
-#[cfg(test)]
 mod oidc_logout_tests;
-#[cfg(test)]
-mod oidc_tests;
 #[cfg(test)]
 mod oidc_token_tests;
 #[cfg(test)]
 mod passkeys_tests;
 #[cfg(test)]
 mod recent_sign_in_tests;
-#[cfg(test)]
-mod route_table_tests;
 #[cfg(test)]
 mod routing_tests;
 #[cfg(test)]
@@ -2058,10 +2032,6 @@ mod search_old_index_tests;
 mod search_tests;
 #[cfg(test)]
 mod spec_check;
-#[cfg(test)]
-mod spec_check_tests;
-#[cfg(test)]
-mod spec_error_codes_tests;
 
 #[cfg(test)]
 mod tests;

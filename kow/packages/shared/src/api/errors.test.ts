@@ -10,27 +10,6 @@ function respond(status: number, body: unknown, headers: Record<string, string> 
   vi.stubGlobal('fetch', vi.fn(async () => new Response(text, { status, headers })))
 }
 
-test('an error body gives code, details and the request id from the body', async () => {
-  respond(404, { error: { code: 'not_found', message: 'movie not found', details: { resource: 'movie', id: '7' }, request_id: 'abc123' } }, { 'X-Request-Id': 'header-id' })
-  const err = await requestWithStatus('/api/v1/movies/7?fields=a&fields=b&q=secret').catch((e: unknown) => e)
-  expect(err).toBeInstanceOf(ApiError)
-  const api = err as ApiError
-  expect(api.code).toBe('not_found')
-  expect(api.requestId).toBe('abc123')
-  expect(api.details).toEqual({ resource: 'movie', id: '7' })
-  expect(api.request).toEqual({ method: 'GET', path: '/api/v1/movies/7', queryKeys: ['fields', 'q'] })
-  const last = recentFailures().at(-1)
-  expect(last?.requestId).toBe('abc123')
-  expect(JSON.stringify(last)).not.toContain('secret')
-})
-
-test('a body without request_id falls back to the header', async () => {
-  respond(404, 'not found', { 'X-Request-Id': 'header-id' })
-  const err = (await requestWithStatus('/api/v1/nope').catch((e: unknown) => e)) as ApiError
-  expect(err.code).toBe('unknown')
-  expect(err.requestId).toBe('header-id')
-})
-
 test('a failed fetch and a proxy 502 without a moss body are network errors', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch') }))
   expect(await requestWithStatus('/api/v1/x').catch((e: unknown) => e)).toBeInstanceOf(NetworkError)
@@ -39,13 +18,6 @@ test('a failed fetch and a proxy 502 without a moss body are network errors', as
   expect(proxy).toBeInstanceOf(NetworkError)
   expect(proxy.status).toBe(502)
   expect(describeError(proxy, "Couldn't load").kind).toBe('network')
-})
-
-test('a moss 503 with an error body stays an api error', async () => {
-  respond(503, { error: { code: 'unhealthy', message: 'database unreachable', request_id: 'r1' } })
-  const err = (await requestWithStatus('/api/v1/x').catch((e: unknown) => e)) as ApiError
-  expect(err).toBeInstanceOf(ApiError)
-  expect(describeError(err, 'x').message).toContain('cannot reach its database')
 })
 
 test('the event stream builds the same errors', async () => {

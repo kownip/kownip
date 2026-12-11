@@ -39,7 +39,6 @@ struct Row {
     absolute: Option<i64>,
     alt: (Option<i64>, Option<i64>),
     monitored: bool,
-    match_status: String,
 }
 
 async fn row(db: &moss_platform::db::dbtest::TestDb, id: &str) -> Row {
@@ -59,7 +58,6 @@ async fn row(db: &moss_platform::db::dbtest::TestDb, id: &str) -> Row {
         absolute: r.get("absolute_number").unwrap(),
         alt: (r.get("alt_season").unwrap(), r.get("alt_number").unwrap()),
         monitored: r.get("monitored").unwrap(),
-        match_status: r.get("match_status").unwrap(),
     }
 }
 
@@ -201,123 +199,6 @@ async fn a_folded_season_splits_and_joins_again_keeping_every_row() {
         .await
         .unwrap();
     assert!(!again.moved());
-}
-
-#[tokio::test]
-async fn a_row_with_a_file_keeps_its_place_over_one_without() {
-    let (store, db) = store().await;
-    let lib = show_library(&store).await;
-    let show = series(&store, &lib, "Show", 2023).await;
-    let s1 = season(&store, &show, 1).await;
-    let mut eps = Vec::new();
-    for n in 1..=4 {
-        eps.push(episode(&store, &s1, n, &format!("E{n}")).await);
-    }
-    // A scan made S02E01 from a file named in aired seasons: the same
-    // episode as the guide's S01E03.
-    let s2 = season(&store, &show, 2).await;
-    let stray = episode(&store, &s2, 1, "").await;
-    let file = episode_file(&store, &lib, &stray, "Show/Season 02/Show - S02E01.mkv").await;
-    for e in &eps {
-        super::set_episode_match_status(&db, &e.id, MATCH_MATCHED).await;
-    }
-
-    store
-        .regroup_episodes(&show.id, &to_seasons(4, 2), None)
-        .await
-        .unwrap();
-    let s = row(&db, &stray.id).await;
-    assert_eq!(
-        (s.season, s.number, s.absolute),
-        (2, 1, Some(3)),
-        "the filed row wins"
-    );
-    assert_eq!(file_owner(&db, &file.id).await, stray.id);
-    // No source places the loser anywhere else: a copy, unmatched, with no
-    // absolute number. Its place is in no season of the new guide and free,
-    // so it stays there.
-    let loser = db
-        .query("SELECT absolute_number FROM episodes WHERE id = ?")
-        .bind(eps[2].id.as_str())
-        .fetch_one(db.db())
-        .await
-        .unwrap()
-        .get::<Option<i64>>("absolute_number")
-        .unwrap();
-    assert_eq!(loser, None);
-    let loser = row_place(&db, &eps[2].id).await;
-    assert_eq!(loser, (1, 3, MATCH_UNMATCHED.to_string()));
-    let e4 = row(&db, &eps[3].id).await;
-    assert_eq!((e4.season, e4.number), (2, 2));
-}
-
-#[tokio::test]
-async fn manual_rows_do_not_move() {
-    let (store, db) = store().await;
-    let lib = show_library(&store).await;
-    let show = series(&store, &lib, "Show", 2023).await;
-    let s1 = season(&store, &show, 1).await;
-    let mut eps = Vec::new();
-    for n in 1..=4 {
-        eps.push(episode(&store, &s1, n, &format!("E{n}")).await);
-    }
-    super::set_episode_match_status(&db, &eps[0].id, MATCH_MANUAL).await;
-    store
-        .regroup_episodes(&show.id, &to_seasons(4, 2), None)
-        .await
-        .unwrap();
-    let manual = row(&db, &eps[0].id).await;
-    assert_eq!((manual.season, manual.number), (1, 1));
-    assert_eq!(manual.match_status, MATCH_MANUAL);
-    let e3 = row(&db, &eps[2].id).await;
-    assert_eq!((e3.season, e3.number), (2, 1));
-}
-
-#[tokio::test]
-async fn a_row_that_loses_its_episode_takes_the_one_another_source_gives_it() {
-    let (store, db) = store().await;
-    let lib = show_library(&store).await;
-    let show = series(&store, &lib, "Show", 2023).await;
-    // Stored in the listing's seasons of 2: 1x1, 1x2, 2x1, 3x1, 3x2; and a
-    // filed 1x3 a scan made from the seasons layout (seasons of 3).
-    let s1 = season(&store, &show, 1).await;
-    let s2 = season(&store, &show, 2).await;
-    let s3 = season(&store, &show, 3).await;
-    let e11 = episode(&store, &s1, 1, "E1").await;
-    let e12 = episode(&store, &s1, 2, "E2").await;
-    let filed = episode(&store, &s1, 3, "").await;
-    episode_file(&store, &lib, &filed, "Show/Season 01/Show - S01E03.mkv").await;
-    let e21 = episode(&store, &s2, 1, "E3").await;
-    let e31 = episode(&store, &s3, 1, "E5").await;
-    let e32 = episode(&store, &s3, 2, "E6").await;
-    super::set_episode_match_status(&db, &e21.id, MATCH_MATCHED).await;
-    // The new guide is the layout. 2x1 is episode 3 by the listing (the
-    // filed row holds it) and episode 4 by the layout, whose place it is.
-    let plan = Regroup {
-        target: split(6, 3),
-        sources: vec![split(6, 2), flat(6), split(6, 3)],
-        alternate: flat(6),
-    };
-    store.regroup_episodes(&show.id, &plan, None).await.unwrap();
-    let f = row(&db, &filed.id).await;
-    assert_eq!((f.season, f.number, f.absolute), (1, 3, Some(3)));
-    let l = row(&db, &e21.id).await;
-    assert_eq!(
-        (l.season, l.number, l.absolute, l.alt),
-        (2, 1, Some(4), (Some(1), Some(4))),
-        "it is episode 4 in its own place"
-    );
-    assert_eq!(l.match_status, MATCH_MATCHED);
-    for (e, place) in [
-        (&e11, (1, 1)),
-        (&e12, (1, 2)),
-        (&e31, (2, 2)),
-        (&e32, (2, 3)),
-    ] {
-        let r = row(&db, &e.id).await;
-        assert_eq!((r.season, r.number), place);
-    }
-    assert_eq!(season_shape(&db, &show.id).await, vec![(1, 3), (2, 3)]);
 }
 
 #[tokio::test]

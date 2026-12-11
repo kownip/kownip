@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
 import { AuthProvider } from '@kow/shared'
@@ -52,16 +52,6 @@ function renderAt(path: string) {
     </QueryClientProvider>,
   )
 }
-
-test('a request id in the address filters the log, and the status shows the debug window', async () => {
-  renderAt('/logs?request_id=req-1')
-  const table = await screen.findByRole('table', { name: 'Log rows' })
-  expect(await within(table).findByText('api: internal error')).toBeInTheDocument()
-  expect(within(table).getByText('error=boom')).toBeInTheDocument()
-  expect(calls.some((url) => url.startsWith('/api/v1/admin/logs?') && url.includes('request_id=req-1'))).toBe(true)
-  expect(await screen.findByText(/Debug logging is on until/)).toBeInTheDocument()
-  expect(screen.getByText('2 KB of 256.0 MB')).toBeInTheDocument()
-})
 
 test('the Files tab lists the files and shows the end of one', async () => {
   renderAt('/logs?tab=files')

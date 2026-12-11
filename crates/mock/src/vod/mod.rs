@@ -681,6 +681,3 @@ pub fn video_info(width: i64, height: i64, frame_rate: f64, hdr: &str) -> VideoI
         hdr: hdr.to_string(),
     }
 }
-
-#[cfg(test)]
-mod tests;

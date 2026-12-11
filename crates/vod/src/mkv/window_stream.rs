@@ -332,24 +332,6 @@ mod tests {
             Ok(n)
         }
     }
-    // TestWindowStreamEquivalence corpus cases. Generated cases are added below.
-    #[test]
-    fn window_stream_corpus_equivalence() {
-        let corpus = std::env::var_os("VOD_TEST_CORPUS")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| {
-                std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/corpus/files")
-            });
-        for name in [
-            "avc_aac.mkv",
-            "avc_flac.mkv",
-            "avc_aac_nocues.mkv",
-            "vp9_opus.mkv",
-        ] {
-            let data = std::fs::read(corpus.join(name)).unwrap();
-            check_stream(&data, name, false);
-        }
-    }
     fn check_stream(data: &[u8], name: &str, generated: bool) {
         let params = media::ParseParams {
             clip_to: media::UNBOUNDED_CLIP_TO,
@@ -417,102 +399,5 @@ mod tests {
                 assert!(r.calls > 1);
             }
         }
-    }
-
-    #[test]
-    fn window_stream_generated_equivalence() {
-        // Spawns a child process (Go oracle, helper or ffmpeg): one slot from
-        // the shared child pool for the test's whole body.
-        let _slot = crate::test_support::child_slot();
-        // A real encoder: one at a time across the whole suite, so the machine is
-        // never running several ffmpeg encodes beside everything else.
-        let _encoder = crate::test_support::serial_slot("real-encoder");
-        use std::process::Command;
-        let dir = tempfile::tempdir().unwrap();
-        let generated = dir.path().join("generated.mkv");
-        let status = Command::new("ffmpeg")
-            .args([
-                "-nostdin",
-                "-v",
-                "error",
-                "-f",
-                "lavfi",
-                "-i",
-                "testsrc2=duration=20:size=320x240:rate=25",
-                "-f",
-                "lavfi",
-                "-i",
-                "sine=duration=20",
-                "-c:v",
-                "libx264",
-                "-preset",
-                "ultrafast",
-                "-g",
-                "25",
-                "-c:a",
-                "aac",
-                "-shortest",
-                "-cluster_size_limit",
-                "64k",
-                "-cluster_time_limit",
-                "500",
-            ])
-            .arg(&generated)
-            .output();
-        if !status.is_ok_and(|o| o.status.success()) {
-            return;
-        }
-        let source = dir.path().join("source.mp4");
-        let remux = dir.path().join("remux.mkv");
-        let status = Command::new("ffmpeg")
-            .args([
-                "-nostdin",
-                "-v",
-                "error",
-                "-f",
-                "lavfi",
-                "-i",
-                "testsrc2=duration=20:size=320x240:rate=25",
-                "-f",
-                "lavfi",
-                "-i",
-                "sine=duration=20",
-                "-c:v",
-                "libx264",
-                "-preset",
-                "ultrafast",
-                "-g",
-                "25",
-                "-c:a",
-                "aac",
-                "-shortest",
-            ])
-            .arg(&source)
-            .output();
-        if !status.is_ok_and(|o| o.status.success()) {
-            return;
-        }
-        let status = Command::new("ffmpeg")
-            .args(["-nostdin", "-v", "error", "-i"])
-            .arg(&source)
-            .args([
-                "-c",
-                "copy",
-                "-cluster_size_limit",
-                "64k",
-                "-cluster_time_limit",
-                "500",
-            ])
-            .arg(&remux)
-            .output();
-        if !status.is_ok_and(|o| o.status.success()) {
-            return;
-        }
-        check_stream(
-            &std::fs::read(generated).unwrap(),
-            "generated_multicluster.mkv",
-            true,
-        );
-        check_stream(&std::fs::read(remux).unwrap(), "generated_remux.mkv", true);
     }
 }

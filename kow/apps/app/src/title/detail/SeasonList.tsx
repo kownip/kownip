@@ -18,6 +18,12 @@ import { EpisodeRow, MissingRow, revealRow } from './EpisodeRow'
 
 let returningEpisode: { seriesId: string; season: number; episodeId: string } | undefined
 
+/** The list position where a row rests: near the top, with the episode before it showing above. */
+const restTop = (row: HTMLElement) => {
+  const before = row.previousElementSibling
+  return before instanceof HTMLElement ? Math.max(0, before.offsetTop - 12) : 0
+}
+
 /** Season chips directly above a scrolling episode list. The list opens with the episode to watch near the top
     and fades before its top and bottom edges. */
 export function SeasonList({ series, progress, progressPending, play, onCurrent, focus, reveal, fillViewport, overview }: {
@@ -107,14 +113,10 @@ export function SeasonList({ series, progress, progressPending, play, onCurrent,
     revealRow(row)
   }
 
-  // Follow the expanding keyboard selection only while it crosses the list's visible edges (inside its fades).
   // One scroll loop follows the changing geometry instead of starting a second smooth scroll at transition end.
-  const followFocused = () => {
+  // distance() says how far the list still has to scroll.
+  const follow = (el: HTMLElement, row: HTMLElement, distance: () => number, instant = false) => {
     stopFollowing.current()
-    const el = scroller.current
-    const active = document.activeElement
-    const row = active instanceof Element ? active.closest<HTMLElement>('.td-ep') : null
-    if (!row || !el) return
     let frame = 0
     let started = 0
     let previous = 0
@@ -129,27 +131,38 @@ export function SeasonList({ series, progress, progressPending, play, onCurrent,
     window.addEventListener('wheel', stop, { passive: true })
     window.addEventListener('touchstart', stop, { passive: true })
     window.addEventListener('pointerdown', stop, { passive: true })
+    const step = (time: number) => {
+      if (!row.isConnected || !el.contains(document.activeElement)) return stop()
+      if (!started) { started = time; previous = time }
+      const delta = distance()
+      const fraction = instant ? 1 : 1 - Math.exp(-Math.max(1, time - previous) / 85)
+      previous = time
+      if (Math.abs(delta) > 0.5) el.scrollTop += delta * fraction
+      if (time - started < 500 || (Math.abs(delta) > 1 && time - started < 1500)) frame = requestAnimationFrame(step)
+      else stop()
+    }
+    frame = requestAnimationFrame(step)
+  }
+
+  // Follow the expanding keyboard selection only while it crosses the list's visible edges (inside its fades).
+  const followFocused = () => {
+    const el = scroller.current
+    const active = document.activeElement
+    const row = active instanceof Element ? active.closest<HTMLElement>('.td-ep') : null
+    if (!row || !el) return
     const listBox = el.getBoundingClientRect()
     const rowBox = row.getBoundingClientRect()
     const pageDelta = rowBox.top < 0 ? Math.min(0, Math.max(rowBox.top, listBox.top)) : rowBox.bottom > window.innerHeight ? Math.max(0, Math.min(rowBox.bottom, listBox.bottom) - window.innerHeight) : 0
     if (pageDelta) window.scrollBy({ top: pageDelta, behavior: scrollBehavior() })
-    const follow = (time: number) => {
-      if (!row.isConnected || !el.contains(document.activeElement)) return stop()
-      if (!started) { started = time; previous = time }
+    follow(el, row, () => {
       // The list's scroll padding holds its edge fades plus a margin, so the row stops clear of the fades.
       const bounds = el.getBoundingClientRect()
       const item = row.getBoundingClientRect()
       const pad = getComputedStyle(el)
       const top = bounds.top + (parseFloat(pad.scrollPaddingTop) || 0)
       const bottom = bounds.bottom - (parseFloat(pad.scrollPaddingBottom) || 0)
-      const delta = item.top < top ? item.top - top : item.bottom > bottom ? Math.min(item.bottom - bottom, item.top - top) : 0
-      const fraction = reducedMotion() ? 1 : 1 - Math.exp(-Math.max(1, time - previous) / 85)
-      previous = time
-      if (Math.abs(delta) > 0.5) el.scrollTop += delta * fraction
-      if (time - started < 500 || (Math.abs(delta) > 1 && time - started < 1500)) frame = requestAnimationFrame(follow)
-      else stop()
-    }
-    frame = requestAnimationFrame(follow)
+      return item.top < top ? item.top - top : item.bottom > bottom ? Math.min(item.bottom - bottom, item.top - top) : 0
+    }, reducedMotion())
   }
 
   const select = (id: string) => {
@@ -158,6 +171,18 @@ export function SeasonList({ series, progress, progressPending, play, onCurrent,
     setPicked({ season: season.number, id })
     const row = [...(scroller.current?.querySelectorAll<HTMLElement>('[data-ep]') ?? [])].find((item) => item.dataset.ep === id)
     row?.querySelector<HTMLElement>('.td-pick')?.focus({ preventScroll: true })
+    return row
+  }
+
+  /** A click on a row selects it and brings it to its resting place, with the season chips under the bar. */
+  const pick = (id: string) => {
+    const row = select(id)
+    const el = scroller.current
+    if (!row || !el) return
+    const instant = reducedMotion()
+    // With the hero folded the chips already rest there, and only the list scrolls.
+    el.closest('.td:not([data-hero-collapsed])')?.querySelector('.td-lhead')?.scrollIntoView?.({ block: 'start', behavior: scrollBehavior() })
+    follow(el, row, () => Math.min(restTop(row), el.scrollHeight - el.clientHeight) - el.scrollTop, instant)
   }
 
   useEffect(() => { if (settled && current && season) onCurrent(current, season) }, [settled, current, season, onCurrent])
@@ -181,11 +206,9 @@ export function SeasonList({ series, progress, progressPending, play, onCurrent,
       }
     }
     const row = selectedId ? el.querySelector<HTMLElement>(`[data-ep="${selectedId}"]`) : null
-    if (placed.current !== season?.number) { // once per season: the row to watch sits near the top, with the episode before it showing above
+    if (placed.current !== season?.number) { // once per season: the row to watch starts at its resting place
       placed.current = season?.number
-      const before = row?.previousElementSibling
-      const top = before instanceof HTMLElement ? before.offsetTop : row?.offsetTop
-      el.scrollTop = !before || top === undefined ? 0 : Math.max(0, top - 12)
+      el.scrollTop = row ? restTop(row) : 0
     }
     if (reveal && row && !revealed.current) {
       revealed.current = true
@@ -247,9 +270,9 @@ export function SeasonList({ series, progress, progressPending, play, onCurrent,
       <ul key={season.number} ref={scroller} className="td-scroll" data-season-transition={settled && seasonDirection ? (seasonDirection > 0 ? 'forward' : 'backward') : undefined} style={settled || fillViewport ? undefined : { minHeight: held }}>
         {phone ? items.map((e) => <PhoneEpisodeRow key={isOwned(e) ? e.id : `${e.season_number}-${e.number}`} ep={e} progress={isOwned(e) ? progress.get(e.id) : undefined} onOpen={() => setSheet(e)} monitor={monitorOf(e)} swipes={swipesOf(e)}
           acq={activityOf(e)} searching={searches.searching(e)} justAdded={justAdded(e.season_number, e.number)} />)
-        : items.map((e) => !isOwned(e) ? <MissingRow key={episodeKey(e)} ep={e} monitor={monitorOf(e)} searches={searches.entries(e)} searching={searches.searching(e)} acq={activityOf(e)} admin={admin} actions={acqActions} onChoose={searches.choose(e)} selected={episodeKey(e) === selectedId} onSelect={() => select(episodeKey(e))} onFocus={() => { stopFollowing.current(); setPicked({ season: season.number, id: episodeKey(e) }); if (isKeyboardInput()) followFocused() }} onDetails={() => setDetails(episodeKey(e))} /> : (
+        : items.map((e) => !isOwned(e) ? <MissingRow key={episodeKey(e)} ep={e} monitor={monitorOf(e)} searches={searches.entries(e)} searching={searches.searching(e)} acq={activityOf(e)} admin={admin} actions={acqActions} onChoose={searches.choose(e)} selected={episodeKey(e) === selectedId} onSelect={() => pick(episodeKey(e))} onFocus={() => { stopFollowing.current(); setPicked({ season: season.number, id: episodeKey(e) }); if (isKeyboardInput()) followFocused() }} onDetails={() => setDetails(episodeKey(e))} /> : (
           <EpisodeRow key={e.id} ep={e} monitor={monitorOf(e)} searches={searches.entries(e)} searching={searches.searching(e)} acq={activityOf(e)} justAdded={justAdded(e.season_number, e.number)} progress={progress.get(e.id)} eyebrow={episodeEyebrow(series.title, season, e)} selected={e.id === selectedId} play={play}
-            onSelect={() => select(e.id)} onFocus={() => { stopFollowing.current(); setPicked({ season: season.number, id: e.id }); if (isKeyboardInput()) followFocused() }} onDetails={() => setDetails(e.id)} rememberReturn={() => { returningEpisode = { seriesId: series.id, season: season.number, episodeId: e.id } }} />
+            onSelect={() => pick(e.id)} onFocus={() => { stopFollowing.current(); setPicked({ season: season.number, id: e.id }); if (isKeyboardInput()) followFocused() }} onDetails={() => setDetails(e.id)} rememberReturn={() => { returningEpisode = { seriesId: series.id, season: season.number, episodeId: e.id } }} />
         ))}
       </ul>
       {phone && sheetEp && <EpisodeSheet ep={sheetEp} season={season} searches={searches.entries(sheetEp)} links={(full) => episodeLinks(series, sheetEp, full)} progress={isOwned(sheetEp) ? progress.get(sheetEp.id) : undefined} eyebrow={episodeEyebrow(series.title, season, sheetEp)} play={play} onClose={() => setSheet(undefined)}

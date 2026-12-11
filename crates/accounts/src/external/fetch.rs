@@ -253,18 +253,6 @@ impl ProviderClient {
         ProviderClient::build(issuer, allow_http, ca_cert, lookup, REQUEST_TIMEOUT)
     }
 
-    /// [`ProviderClient::with_lookup`] with a shorter request timeout.
-    #[cfg(test)]
-    pub(crate) fn with_timeout(
-        issuer: &str,
-        allow_http: bool,
-        ca_cert: Option<&str>,
-        lookup: Arc<dyn Lookup>,
-        timeout: Duration,
-    ) -> Result<ProviderClient, FetchError> {
-        ProviderClient::build(issuer, allow_http, ca_cert, lookup, timeout)
-    }
-
     fn build(
         issuer: &str,
         allow_http: bool,

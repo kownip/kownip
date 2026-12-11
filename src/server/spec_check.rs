@@ -71,12 +71,6 @@ impl Spec {
         })
     }
 
-    /// A spec from YAML text (the checker's own tests).
-    pub(crate) fn from_yaml(text: &str) -> Spec {
-        let yaml: serde_yaml::Value = serde_yaml::from_str(text).expect("yaml");
-        Spec::new(serde_json::to_value(yaml).expect("json"))
-    }
-
     pub(crate) fn new(mut doc: Value) -> Spec {
         read_nullable(&mut doc);
         let registry = Registry::new()

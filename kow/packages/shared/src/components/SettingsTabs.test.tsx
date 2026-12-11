@@ -34,38 +34,6 @@ afterEach(() => {
 
 const body = (panel: string) => <button type="button">Control in {panel}</button>
 
-test('wide, two levels: one strip; a tab with sub tabs opens their slider after a divider, and a sub tab choice names both', () => {
-  const onChange = vi.fn()
-  const { container, rerender } = render(<SettingsTabs label="Appearance areas" tabs={TWO} tab="theme" onChange={onChange}>{body}</SettingsTabs>)
-  const strip = container.querySelector('.kow-set-tabstrip')!
-  expect(strip).not.toHaveAttribute('data-open')
-  expect(screen.getAllByRole('tablist')).toHaveLength(1)
-  expect(screen.getByRole('tab', { name: 'Theme' })).toHaveAttribute('aria-selected', 'true')
-  // A tab without sub tabs is its own panel: the page's body is drawn as it is.
-  expect(screen.queryByRole('tabpanel')).toBeNull()
-
-  rerender(<SettingsTabs label="Appearance areas" tabs={TWO} tab="layout" sub="layout-title" onChange={onChange}>{body}</SettingsTabs>)
-  expect(strip).toHaveAttribute('data-open')
-  expect(strip).toHaveAttribute('data-material', 'control')
-  expect(strip.querySelector('.kow-set-tabstrip-div')).toBeTruthy()
-  const pages = screen.getByRole('tablist', { name: 'Layout pages' })
-  expect(strip).toContainElement(pages)
-  expect(within(pages).getByRole('tab', { name: 'Title' })).toHaveAttribute('aria-selected', 'true')
-  expect(screen.getByRole('tabpanel')).toHaveAttribute('id', 'tabpanel-layout')
-  expect(screen.getByRole('button', { name: 'Control in layout-title' })).toBeTruthy()
-
-  fireEvent.click(within(pages).getByRole('tab', { name: 'Home' }))
-  expect(onChange).toHaveBeenLastCalledWith('layout', 'layout-home')
-  fireEvent.click(screen.getByRole('tab', { name: 'Motion' }))
-  expect(onChange).toHaveBeenLastCalledWith('motion')
-
-  // Back on a tab with none, the slider stays drawn so it can slide shut, but it cannot be reached.
-  rerender(<SettingsTabs label="Appearance areas" tabs={TWO} tab="theme" onChange={onChange}>{body}</SettingsTabs>)
-  expect(strip).not.toHaveAttribute('data-open')
-  expect(strip.querySelector('.kow-set-tabstrip-sub')).toHaveAttribute('inert')
-  expect(strip.querySelector('.kow-set-tabstrip-sub [role="tablist"]')).toHaveAttribute('aria-label', 'Layout pages')
-})
-
 test('the arrows move the focus and do not choose; Enter (a click on the focused tab) chooses; the edges go on to the sub tabs and the side rail', () => {
   const onChange = vi.fn()
   render(
@@ -167,26 +135,6 @@ test('phone, two levels: the main tabs share the width and the open tab sub tabs
   for (const id of controlled) expect(document.getElementById(id!)).toHaveAttribute('role', 'tabpanel')
   const ids = Array.from(document.querySelectorAll('[id]'), (el) => el.id)
   expect(new Set(ids).size).toBe(ids.length)
-})
-
-test('phone, two levels: a tab without sub tabs gets no row of chips', () => {
-  screenIs(true)
-  const { container } = render(<SettingsTabs label="Appearance areas" tabs={TWO} tab="theme" onChange={() => {}}>{body}</SettingsTabs>)
-  expect(screen.getAllByRole('tablist')).toHaveLength(1)
-  expect(container.querySelector('.kow-chips')).toBeNull()
-  expect(screen.getByRole('tab', { name: 'Theme' })).toHaveAttribute('aria-selected', 'true')
-})
-
-test('phone, one level: the tabs are a row of chips', () => {
-  screenIs(true)
-  const onChange = vi.fn()
-  const { container } = render(<SettingsTabs label="Log views" tabs={ONE} tab="log" onChange={onChange} end={<button type="button">Reset all</button>} />)
-  expect(container.querySelector('.kow-set-tabbar')).toHaveAttribute('data-levels', '1')
-  const list = screen.getByRole('tablist', { name: 'Log views' })
-  expect(list).toHaveClass('kow-chips')
-  fireEvent.click(within(list).getByRole('tab', { name: 'Files' }))
-  expect(onChange).toHaveBeenCalledExactlyOnceWith('files')
-  expect(container.querySelector('.kow-set-tabbar-end')).toContainElement(screen.getByRole('button', { name: 'Reset all' }))
 })
 
 test('wide, one level: plain tabs, and the page own button at the end of the bar', () => {

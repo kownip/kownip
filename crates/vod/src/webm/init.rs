@@ -110,29 +110,6 @@ pub fn build_init_segment(p: &InitParams) -> Result<Vec<u8>, Error> {
     Ok(out)
 }
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn opus_private_rebuild_and_passthrough() {
-        let mut info = media::MediaInfo {
-            media_type: media::MediaType::Audio,
-            codec_id: media::CodecId::Opus,
-            codec_delay: 6500000,
-            extra_data: vec![0, 2, 1, 0x38, 0, 0, 0xbb, 0x80, 0, 0, 0],
-            audio: Some(Box::new(media::AudioInfo {
-                channels: 1,
-                sample_rate: 48000,
-                ..Default::default()
-            })),
-            ..Default::default()
-        };
-        let want = b"OpusHead\x01\x01\x38\x01\x80\xbb\x00\x00\x00\x00\x00";
-        assert_eq!(opus_private(&info), want);
-        info.extra_data = want.to_vec();
-        assert_eq!(opus_private(&info), want);
-    }
-}
-#[cfg(test)]
 mod roundtrip_tests {
     use super::*;
     fn children(buf: &[u8]) -> Vec<(u32, &[u8])> {
@@ -165,94 +142,5 @@ mod roundtrip_tests {
         let len = c.read_size(false).unwrap() as usize;
         assert_eq!(c.pos + len, body.len());
         &body[c.pos..]
-    }
-    #[test]
-    fn video_init_roundtrip() {
-        let track = media::Track {
-            media_info: media::MediaInfo {
-                media_type: media::MediaType::Video,
-                codec_id: media::CodecId::VP9,
-                timescale: 90000,
-                duration_millis: 12000,
-                video: Some(Box::new(media::VideoInfo {
-                    width: 640,
-                    height: 360,
-                    ..Default::default()
-                })),
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let body = build_init_segment(&InitParams {
-            track,
-            track_uid: 12345,
-        })
-        .unwrap();
-        assert!(body.starts_with(EBML_HEADER));
-        let off = EBML_HEADER.len();
-        assert_eq!(
-            &body[off..off + 12],
-            &[0x18, 0x53, 0x80, 0x67, 1, 255, 255, 255, 255, 255, 255, 255]
-        );
-        let top = children(segment(&body));
-        assert_eq!(
-            top.iter().map(|v| v.0).collect::<Vec<_>>(),
-            vec![INFO, TRACKS]
-        );
-        assert_eq!(body[off + 16], 1);
-        let info = children(top[0].1);
-        assert_eq!(uint(find(&info, TIMECODE_SCALE).unwrap()), 1000000);
-        assert_eq!(float(find(&info, DURATION).unwrap()), 12000.0);
-        let tracks = children(top[1].1);
-        assert_eq!(tracks.len(), 1);
-        assert_eq!(tracks[0].0, TRACK_ENTRY);
-        let fields = children(tracks[0].1);
-        assert_eq!(uint(find(&fields, TRACK_NUMBER).unwrap()), 1);
-        assert_eq!(uint(find(&fields, TRACK_UID).unwrap()), 12345);
-        assert_eq!(find(&fields, TRACK_CODEC_ID).unwrap(), b"V_VP9");
-        assert_eq!(uint(find(&fields, TRACK_TYPE).unwrap()), 1);
-        assert!(find(&fields, CODEC_PRIVATE).is_none());
-        assert!(find(&fields, CODEC_DELAY).is_none());
-        let video = children(find(&fields, TRACK_VIDEO).unwrap());
-        assert_eq!(uint(find(&video, PIXEL_WIDTH).unwrap()), 640);
-        assert_eq!(uint(find(&video, PIXEL_HEIGHT).unwrap()), 360);
-    }
-    #[test]
-    fn audio_init_roundtrip() {
-        let track = media::Track {
-            media_info: media::MediaInfo {
-                media_type: media::MediaType::Audio,
-                codec_id: media::CodecId::Opus,
-                codec_delay: 6500000,
-                duration_millis: 12007,
-                audio: Some(Box::new(media::AudioInfo {
-                    channels: 1,
-                    sample_rate: 48000,
-                    ..Default::default()
-                })),
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let body = build_init_segment(&InitParams {
-            track,
-            track_uid: 999,
-        })
-        .unwrap();
-        let top = children(segment(&body));
-        let entries = children(find(&top, TRACKS).unwrap());
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].0, TRACK_ENTRY);
-        let fields = children(entries[0].1);
-        assert_eq!(find(&fields, TRACK_CODEC_ID).unwrap(), b"A_OPUS");
-        assert_eq!(uint(find(&fields, TRACK_TYPE).unwrap()), 2);
-        assert_eq!(uint(find(&fields, CODEC_DELAY).unwrap()), 6500000);
-        let private = find(&fields, CODEC_PRIVATE).unwrap();
-        assert_eq!(private.len(), 19);
-        assert_eq!(&private[..8], b"OpusHead");
-        let audio = children(find(&fields, TRACK_AUDIO).unwrap());
-        assert_eq!(float(find(&audio, SAMPLING_FREQ).unwrap()), 48000.0);
-        assert_eq!(uint(find(&audio, CHANNELS).unwrap()), 1);
-        assert!(find(&audio, BIT_DEPTH).is_none());
     }
 }

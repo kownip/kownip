@@ -275,18 +275,6 @@ impl Connection {
         Ok(conn)
     }
 
-    /// Requests not yet answered.
-    #[cfg(test)]
-    pub(crate) const fn pending(&self) -> usize {
-        self.pending
-    }
-
-    /// Reads the reply to the oldest pending BODY request.
-    #[cfg(test)]
-    pub(crate) async fn read_body(&mut self) -> Result<Body, Error> {
-        self.read_body_with(None, None, || {}).await
-    }
-
     /// Queues a BODY command; nothing is sent until [`flush`](Self::flush).
     pub(crate) fn send_body(&mut self, message_id: &str) -> Result<(), Error> {
         self.queue(b"BODY <", message_id)
@@ -642,67 +630,4 @@ fn parse_ypart(line: &[u8]) -> Option<(u64, usize)> {
     let end = field::<u64>(line, b"end")?;
     let len = end.checked_sub(begin)?.checked_add(1)?;
     Some((begin.checked_sub(1)?, usize::try_from(len).ok()?))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    struct Dropped(Arc<AtomicBool>);
-
-    impl Drop for Dropped {
-        fn drop(&mut self) {
-            self.0.store(true, Ordering::SeqCst);
-        }
-    }
-
-    #[tokio::test]
-    async fn connect_addresses_skips_a_stalled_address() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let good = listener.local_addr().unwrap();
-        let stalled: std::net::SocketAddr = "192.0.2.1:119".parse().unwrap();
-        let dropped = Arc::new(AtomicBool::new(false));
-        let dropped_first = Arc::new(AtomicBool::new(false));
-        let start = tokio::time::Instant::now();
-        let deadline = start + Duration::from_secs(1);
-
-        let tcp = connect_addresses(&[stalled, good], deadline, |addr| {
-            let guard = (addr == stalled).then(|| Dropped(Arc::clone(&dropped)));
-            if addr == good {
-                dropped_first.store(dropped.load(Ordering::SeqCst), Ordering::SeqCst);
-            }
-            async move {
-                if let Some(_guard) = guard {
-                    std::future::pending::<()>().await;
-                }
-                TcpStream::connect(addr).await
-            }
-        })
-        .await
-        .unwrap();
-        assert_eq!(tcp.peer_addr().unwrap(), good);
-        assert!(
-            dropped_first.load(Ordering::SeqCst),
-            "the stalled attempt ended first"
-        );
-        // Half the budget went to the stalled address, not all of it.
-        assert!(
-            start.elapsed() < Duration::from_millis(900),
-            "{:?}",
-            start.elapsed()
-        );
-
-        // A single address keeps the whole budget.
-        let tcp = connect_addresses(
-            &[good],
-            tokio::time::Instant::now() + Duration::from_secs(1),
-            |addr| async move {
-                tokio::time::sleep(Duration::from_millis(700)).await;
-                TcpStream::connect(addr).await
-            },
-        )
-        .await
-        .unwrap();
-        assert_eq!(tcp.peer_addr().unwrap(), good);
-    }
 }

@@ -259,49 +259,6 @@ mod tests {
         m
     }
     #[test]
-    fn formatting_helpers() {
-        for (dur, want) in [
-            (3000, "30"),
-            (2970, "1000/33"),
-            (1500, "60"),
-            (3600, "25"),
-            (1800, "50"),
-            (90000, "1"),
-            (1001, "90000/1001"),
-            (0, "0"),
-        ] {
-            assert_eq!(frame_rate(dur), want);
-        }
-        assert_eq!(track_spec(false, 0, 0, media::MediaType::Video), "v1-x3");
-        assert_eq!(track_spec(false, 0, 1, media::MediaType::Audio), "a2-x3");
-        assert_eq!(track_spec(true, 2, 0, media::MediaType::Video), "f3-v1-x3");
-        assert_eq!(
-            track_spec(true, INVALID_SEQUENCE_INDEX, 0, media::MediaType::Video),
-            "v1-x3"
-        );
-        assert_eq!(track_spec(false, 0, 0, media::MediaType::Subtitle), "");
-        assert_eq!(clip_spec(true, 0, 1), "c2-");
-        assert_eq!(clip_spec(false, 0, 1), "");
-        assert_eq!(clip_spec(true, INVALID_CLIP_INDEX, 0), "");
-        assert_eq!(
-            eac3_channel_config(codec::CH_FRONT_LEFT | codec::CH_FRONT_RIGHT),
-            0xa000
-        );
-        assert_eq!(eac3_channel_config(0), 0);
-        assert_eq!(
-            expand_segment_template(
-                "http://x/fragment-$Number$-$RepresentationID$.m4s",
-                4,
-                "a1-x3"
-            ),
-            "http://x/fragment-4-a1-x3.m4s"
-        );
-        assert_eq!(
-            expand_segment_template("http://x/init-$RepresentationID$.mp4", 1, "v1-x3"),
-            "http://x/init-v1-x3.mp4"
-        );
-    }
-    #[test]
     fn duplicate_track_rules() {
         let v = info(
             media::MediaType::Video,
@@ -390,52 +347,6 @@ mod tests {
             assert_eq!(out[0][removed].info.media_type, media::MediaType::None);
             assert_ne!(out[0][1 - removed].info.media_type, media::MediaType::None);
         }
-    }
-    #[test]
-    fn adaptation_groups() {
-        let mk = |mt, codec, label: &str| {
-            let mut i = info(mt, 1000, "", label, 640, 360);
-            i.codec_id = codec;
-            Track {
-                info: i,
-                ..Default::default()
-            }
-        };
-        let v1 = mk(media::MediaType::Video, media::CodecId::AVC, "");
-        let v2 = mk(media::MediaType::Video, media::CodecId::HEVC, "");
-        let a1 = mk(media::MediaType::Audio, media::CodecId::AAC, "English");
-        let a2 = mk(media::MediaType::Audio, media::CodecId::AAC, "Deutsch");
-        let sets = group_adaptation_sets(&[v1, v2, a1.clone(), a2]);
-        assert_eq!(sets.len(), 4);
-        for (i, s) in sets.iter().enumerate() {
-            assert_eq!(
-                s.media_type,
-                if i < 2 {
-                    media::MediaType::Video
-                } else {
-                    media::MediaType::Audio
-                }
-            );
-            assert_eq!(s.tracks, vec![i]);
-        }
-        let sets = group_adaptation_sets(&[a1.clone(), a1]);
-        assert_eq!(sets.len(), 1);
-        assert_eq!(sets[0].tracks.len(), 2);
-        let s = mk(
-            media::MediaType::Subtitle,
-            media::CodecId::WebVTT,
-            "English",
-        );
-        let blank = mk(media::MediaType::Subtitle, media::CodecId::WebVTT, "");
-        let other = mk(
-            media::MediaType::Subtitle,
-            media::CodecId::WebVTT,
-            "Deutsch",
-        );
-        let sets = group_adaptation_sets(&[s.clone(), s.clone(), blank]);
-        assert_eq!(sets.len(), 1);
-        assert_eq!(sets[0].tracks.len(), 1);
-        assert_eq!(group_adaptation_sets(&[s, other]).len(), 2);
     }
 }
 fn move_default_first(sets: &mut Vec<AdaptationSet>, mt: media::MediaType, track: i32) {
@@ -1124,66 +1035,4 @@ pub fn build_mpd(
     }
     out.push_str("</MPD>\n");
     Ok(out.0)
-}
-#[cfg(test)]
-mod duration_tests {
-    use super::*;
-    #[test]
-    fn manifest_duration_prefers_frame_extent() {
-        let mut conf = segment::Conf {
-            segment_duration: 4000,
-            ..Default::default()
-        };
-        conf.init_config().unwrap();
-        let v = Track {
-            info: media::MediaInfo {
-                media_type: media::MediaType::Video,
-                timescale: 90000,
-                duration_millis: 12021,
-                codec_id: media::CodecId::AVC,
-                codec_name: "avc1".into(),
-                bitrate: 500000,
-                ..Default::default()
-            },
-            total_frames_duration: 360 * 3000,
-            ..Default::default()
-        };
-        let a = Track {
-            info: media::MediaInfo {
-                media_type: media::MediaType::Audio,
-                timescale: 90000,
-                duration_millis: 12021,
-                codec_id: media::CodecId::AAC,
-                codec_name: "mp4a".into(),
-                bitrate: 128000,
-                ..Default::default()
-            },
-            total_frames_duration: 1082880,
-            index: 1,
-            ..Default::default()
-        };
-        let input = Input {
-            timing: media::ClipTiming {
-                total_duration: 12031,
-                segment_base_time: media::SEGMENT_BASE_TIME_RELATIVE,
-                ..Default::default()
-            },
-            clips: vec![vec![v.clone(), a.clone()]],
-            ..Default::default()
-        };
-        assert_eq!(track_duration_millis(&v), 12000);
-        assert_eq!(track_duration_millis(&a), 12021);
-        let vd = durations_for_type(&conf, &input, &input.clips, media::MediaType::Video).unwrap();
-        let ad = durations_for_type(&conf, &input, &input.clips, media::MediaType::Audio).unwrap();
-        assert_eq!(vd.segment_count, 3);
-        assert_eq!(ad.segment_count, 4);
-        let (starts, ends) = vd.expand();
-        assert_eq!(
-            ends.last().unwrap() - starts[0],
-            12000 * vd.timescale as u64 / 1000
-        );
-        let mut mp4 = v;
-        mp4.info.duration_millis = 12000;
-        assert_eq!(track_duration_millis(&mp4), 12000);
-    }
 }

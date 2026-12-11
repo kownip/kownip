@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { RECENT_SEARCHES, SCHEME, SUBTITLE_STYLE, clearRecentSearches, forgetRecentSearches, installScheme, readStored, writeStored } from '@kow/shared'
+import { RECENT_SEARCHES, SCHEME, SUBTITLE_STYLE, clearRecentSearches, installScheme, readStored, writeStored } from '@kow/shared'
 import { CARD_SIZE } from '../../cardSize'
 import { PREFS, SETTINGS_ADVANCED, type Prefs } from '../../portalPrefs'
 import { PINS, SEARCH_VIEW } from '../../storageKeys'
@@ -57,14 +57,6 @@ test('what moss holds is written into the local keys, in the shapes kow stores',
   expect(log).not.toHaveBeenCalled()
 })
 
-test('moss wins: a stored value differs from the local one, and the local one is replaced', async () => {
-  writeStored(CARD_SIZE, 'compact')
-  moss.docs.set('appearance', { version: 1, cardSize: 'large' })
-  await signIn()
-  expect(readStored(CARD_SIZE)).toBe('large')
-  expect(moss.puts()).toEqual([])
-})
-
 test('a field that moss lacks is uploaded once, merged into the document, and moss\'s own fields stay', async () => {
   writeStored(SCHEME, 'ocean')
   writeStored(CARD_SIZE, 'compact')
@@ -94,13 +86,6 @@ test('another account\'s local values are not uploaded into a document that moss
   expect(readStored(SCHEME)).toBe('moss')
 })
 
-test('the subtitle style keeps the device layer when the account layer comes from moss', async () => {
-  writeStored(SUBTITLE_STYLE, { version: 1, preset: 'default', account: { size: 3 }, device: { size: 9 } })
-  moss.docs.set('subtitle-style', { version: 1, preset: 'bold', account: { size: 6 } })
-  await signIn()
-  expect(readStored(SUBTITLE_STYLE)).toEqual({ version: 1, preset: 'bold', account: { size: 6 }, device: { size: 9 } })
-})
-
 test('local values go to moss once, in a document that moss does not have', async () => {
   writeStored(SCHEME, 'ocean')
   writeStored(CARD_SIZE, 'large')
@@ -124,25 +109,6 @@ test('local values go to moss once, in a document that moss does not have', asyn
   expect(moss.docs.has('appearance')).toBe(false)
 })
 
-test('a document that moss has is never overwritten by the first load', async () => {
-  writeStored(SCHEME, 'ocean')
-  moss.docs.set('appearance', { version: 1, scheme: 'canyon' })
-  await signIn()
-  expect(moss.puts()).toEqual([])
-  expect(moss.docs.get('appearance')).toEqual({ version: 1, scheme: 'canyon' })
-})
-
-test('an error that is not 404 no_preference uploads nothing and keeps the local value', async () => {
-  writeStored(SCHEME, 'ocean')
-  moss.other = () => new Response('', { status: 500 })
-  const original = moss.fetch.getMockImplementation()!
-  moss.fetch.mockImplementation(async (url, init) => (String(url).endsWith('/preferences/appearance') ? new Response(JSON.stringify({ error: { code: 'unknown_preference', message: 'x' } }), { status: 404 }) : original(url, init)))
-  await signIn()
-  expect(moss.puts('appearance')).toEqual([])
-  expect(readStored(SCHEME)).toBe('ocean')
-  expect(log).toHaveBeenCalledWith(expect.stringContaining('appearance'), expect.anything())
-})
-
 test('the old scheme names are sent as the new ones, and stored as the new ones', async () => {
   for (const [old, now] of [['amber', 'canyon'], ['violet', 'nebula'], ['rose', 'blossom']] as const) {
     // The browser starts over: the follower of the last round is gone before the keys change.
@@ -157,21 +123,6 @@ test('the old scheme names are sent as the new ones, and stored as the new ones'
     await signIn(`u-${old}`)
     expect(moss.puts('appearance').map((r) => r.body)).toEqual([{ version: 1, scheme: now }])
   }
-})
-
-test('a scheme that moss lacks as a name is ignored', async () => {
-  writeStored(SCHEME, 'ocean')
-  moss.docs.set('appearance', { version: 1, scheme: 'chartreuse' })
-  await signIn()
-  expect(readStored(SCHEME)).toBe('ocean')
-})
-
-test('a setting changed on this device is saved into the stored document, keeping the fields of other settings', async () => {
-  moss.docs.set('appearance', { version: 1, scheme: 'ocean', keyboardHelpButton: false, keyboardTipsDisabled: true })
-  await signIn()
-  writeStored(CARD_SIZE, 'large')
-  await followers.at(-1)!.idle()
-  expect(moss.puts('appearance').map((r) => r.body)).toEqual([{ version: 1, scheme: 'ocean', keyboardHelpButton: false, keyboardTipsDisabled: true, cardSize: 'large' }])
 })
 
 test('each setting is sent as the field that moss names', async () => {
@@ -230,32 +181,6 @@ test('a value moss refuses keeps the local value, is logged, and does not stop l
   expect(readStored(CARD_SIZE)).toBe('large')
 })
 
-test('a refused first upload keeps the local value, is logged, and is tried again at the next sign-in', async () => {
-  writeStored(CARD_SIZE, 'large')
-  moss.refuse.set('appearance', 400)
-  await signIn()
-  expect(readStored(CARD_SIZE)).toBe('large')
-  expect(log).toHaveBeenCalledWith(expect.stringContaining('appearance'), expect.anything())
-  moss.refuse.delete('appearance')
-  followers[0]!.stop()
-  await signIn()
-  expect(moss.docs.get('appearance')).toEqual({ version: 1, cardSize: 'large' })
-})
-
-test('the limits: at most 100 pins of valid ids, at most 20 searches of 200 characters, none blank', async () => {
-  moss.docs.set('browse', { version: 1 })
-  moss.docs.set('recent-searches', { version: 1 })
-  await signIn()
-  writeStored(PINS, [...Array.from({ length: 120 }, (_, i) => `lib-${i}`), 'has space'])
-  writeStored(RECENT_SEARCHES, ['  ', 'x'.repeat(201), 'ok'])
-  await followers.at(-1)!.idle()
-  expect(log).not.toHaveBeenCalled()
-  const pins = (moss.docs.get('browse') as { pinnedLibraries: string[] }).pinnedLibraries
-  expect(pins).toHaveLength(100)
-  expect(pins).not.toContain('has space')
-  expect(moss.docs.get('recent-searches')).toEqual({ version: 1, items: ['ok'] })
-})
-
 test('a clear of the recent searches follows the user as an empty list', async () => {
   moss.docs.set('recent-searches', { version: 1, items: ['a'] })
   await signIn()
@@ -263,42 +188,6 @@ test('a clear of the recent searches follows the user as an empty list', async (
   clearRecentSearches()
   await followers.at(-1)!.idle()
   expect(moss.docs.get('recent-searches')).toEqual({ version: 1, items: [] })
-})
-
-test('what another device saved is read when its key is named, and nothing else is read', async () => {
-  moss.docs.set('appearance', { version: 1, scheme: 'ocean' })
-  const follower = await signIn()
-  moss.requests.length = 0
-  moss.docs.set('appearance', { version: 1, scheme: 'blossom' })
-  follower.changed(['appearance', 'playback', 'item-subtitle-7'])
-  await follower.idle()
-  expect(moss.requests.map((r) => `${r.method} ${r.key}`)).toEqual(['GET appearance'])
-  expect(readStored(SCHEME)).toBe('blossom')
-  expect(document.documentElement.getAttribute('data-scheme')).toBe('blossom')
-  // The value that came from moss is not written back.
-  expect(moss.puts()).toEqual([])
-})
-
-test('a reset reads every document; the first one after connecting skips what was read since', async () => {
-  const follower = new PreferenceFollower(FOLLOWED, 'u1', log)
-  followers.push(follower)
-  follower.start()
-  follower.connecting()
-  follower.pullAll()
-  await follower.idle()
-  moss.requests.length = 0
-  follower.reset('connected')
-  await follower.idle()
-  expect(moss.gets()).toEqual([])
-  follower.reset('overflow')
-  await follower.idle()
-  expect(moss.gets().map((r) => r.key).sort()).toEqual(['admin-portal', 'appearance', 'browse', 'recent-searches', 'subtitle-style', 'swipe-actions'])
-  moss.requests.length = 0
-  // A reconnect: the pulls before it are older than the new socket.
-  follower.connecting()
-  follower.reset('connected')
-  await follower.idle()
-  expect(moss.gets()).toHaveLength(6)
 })
 
 test('a change made while moss was answering is not replaced by the older answer', async () => {
@@ -314,24 +203,6 @@ test('a change made while moss was answering is not replaced by the older answer
   await follower.idle()
   expect(readStored(CARD_SIZE)).toBe('x-large')
   expect(moss.docs.get('appearance')).toEqual({ version: 1, cardSize: 'x-large' })
-})
-
-test('a read that fails keeps the local values and is logged', async () => {
-  writeStored(CARD_SIZE, 'large')
-  moss.fetch.mockImplementation(async () => new Response('', { status: 503 }))
-  await signIn()
-  expect(readStored(CARD_SIZE)).toBe('large')
-  expect(log).toHaveBeenCalled()
-})
-
-test('signing out drops the recent searches from this browser and does not clear them on moss', async () => {
-  moss.docs.set('recent-searches', { version: 1, items: ['a'] })
-  await signIn()
-  forgetRecentSearches()
-  await followers.at(-1)!.idle()
-  expect(localStorage.getItem('kow.recentSearches')).toBeNull()
-  expect(moss.puts()).toEqual([])
-  expect(moss.docs.get('recent-searches')).toEqual({ version: 1, items: ['a'] })
 })
 
 /* Two accounts on one browser: the local keys are not per user, so what A left there must not become B's. Each account

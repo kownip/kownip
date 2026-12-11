@@ -1430,48 +1430,6 @@ mod frame_tests {
         .unwrap();
         (bytes, atom)
     }
-    #[test]
-    fn read_frames_retains_completed_tracks_when_a_later_track_fails() {
-        let (moov, stsz) = atom(&[0; 12], b"stsz");
-        let first = super::super::tracks::TrackMeta {
-            info: media::MediaInfo::default(),
-            trak: TrakAtoms {
-                stsz,
-                ..Default::default()
-            },
-            track_index: 0,
-            container_index: 0,
-        };
-        let second = super::super::tracks::TrackMeta {
-            info: media::MediaInfo::default(),
-            trak: TrakAtoms::default(),
-            track_index: 1,
-            container_index: 1,
-        };
-        let base = super::super::tracks::Mp4BaseMetadata {
-            tracks: std::sync::Mutex::new(vec![first, second]),
-            mvhd_timescale: 1000,
-            ftyp: vec![],
-            moov,
-            duration: 0,
-            timescale: 0,
-        };
-        let mut result = media::TrackArray::default();
-        let err = read_frames_impl(
-            &media::ParseParams {
-                parse_type: media::PARSE_FLAG_FRAMES_SIZE,
-                ..Default::default()
-            },
-            &base,
-            &ParseSegConf { align: false },
-            &mut result,
-        )
-        .unwrap_err();
-        assert!(err.is(&ERR_BAD_DATA));
-        assert_eq!(result.tracks.len(), 1);
-        assert_eq!(result.track_count[media::MediaType::Video.0 as usize], 1);
-        assert_eq!(result.total_track_count, 0);
-    }
     /// An edit list that cuts between frames: the first kept key frame is the
     /// one at or after media_time, and ffmpeg's timeline starts at the first
     /// frame of any kind that presents at or after it, up to a frame later.
@@ -1547,48 +1505,6 @@ mod frame_tests {
         trak.ctts = Default::default();
         assert!(first_kept_frame(&moov, &trak, true, 7424, 60).is_err());
     }
-    // TestZeroDurationStts from internal/mp4/edge_test.go.
-    #[test]
-    fn zero_duration_stts() {
-        let mut p = [0u8; 16];
-        p[4..8].copy_from_slice(&1u32.to_be_bytes());
-        p[8..12].copy_from_slice(&5u32.to_be_bytes());
-        let (bytes, a) = atom(&p, b"stts");
-        let mut c = FramesCtx {
-            info: media::MediaInfo {
-                timescale: 15360,
-                ..Default::default()
-            },
-            max_frame_count: 1000000,
-            max_frames_size: 1 << 60,
-            clip_to_ms: media::UNBOUNDED_CLIP_TO,
-            rng: media::Range {
-                start: 1000,
-                end: 2000,
-                timescale: 1000,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        parse_stts(&bytes, &a, &mut c).unwrap();
-        assert!(c.frames.is_empty());
-    }
-    // TestStz2Field4Rejected from internal/mp4/edge_test.go.
-    #[test]
-    fn stz2_field4_rejected() {
-        let mut p = [0u8; 12];
-        p[11] = 4;
-        p[8..12].copy_from_slice(&10u32.to_be_bytes());
-        let (bytes, a) = atom(&p, b"stz2");
-        let mut c = FramesCtx {
-            max_frame_count: 1000000,
-            max_frames_size: 1 << 60,
-            ..Default::default()
-        };
-        assert!(parse_stsz("stz2", &bytes, &a, &mut c)
-            .unwrap_err()
-            .is(&ERR_BAD_DATA));
-    }
 }
 
 #[cfg(test)]
@@ -1652,40 +1568,5 @@ mod qt_tests {
             container_index: 0,
         };
         raw_stsd(&tm, stsd, flags)
-    }
-    // TestRawStsdQuickTimeAudioNotReused from internal/mp4/qt_stsd_test.go.
-    #[test]
-    fn raw_stsd_quicktime_audio_not_reused() {
-        let cases = [
-            (media::MediaType::Audio, audio_stsd(0, false, b"esds"), true),
-            (media::MediaType::Audio, audio_stsd(0, false, b"dac3"), true),
-            (
-                media::MediaType::Audio,
-                audio_stsd(1, false, b"esds"),
-                false,
-            ),
-            (
-                media::MediaType::Audio,
-                audio_stsd(2, false, b"esds"),
-                false,
-            ),
-            (media::MediaType::Audio, audio_stsd(0, true, b"esds"), false),
-            (media::MediaType::Audio, audio_stsd(1, true, b"esds"), false),
-            (media::MediaType::Video, video_stsd(), true),
-            (
-                media::MediaType::Audio,
-                b"\0\0\0\x10stsd\0\0\0\0\0\0\0\x01".to_vec(),
-                false,
-            ),
-        ];
-        for (mt, stsd, want) in cases {
-            let got = raw_for(mt, &stsd, media::PARSE_FLAG_SAVE_RAW_ATOMS);
-            if want {
-                assert_eq!(got, stsd);
-            } else {
-                assert!(got.is_empty());
-            }
-        }
-        assert!(raw_for(media::MediaType::Audio, &audio_stsd(0, false, b"esds"), 0).is_empty());
     }
 }

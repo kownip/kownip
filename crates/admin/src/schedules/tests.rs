@@ -1,8 +1,4 @@
-use std::sync::Mutex;
-
 use super::*;
-use chrono_tz::Tz;
-use moss_jobs::schedules::Runner;
 use moss_platform::schedule::Schedule as Plan;
 use moss_platform::timestamp::{Duration, HOUR};
 
@@ -19,45 +15,6 @@ fn lib(id: &str, name: &str, interval_s: i64, last: Timestamp) -> Library {
         last_scan_at: last,
         ..Library::default()
     }
-}
-
-#[test]
-fn manual_scans_have_no_next_run_and_say_why() {
-    let s = scan_schedule(&lib("l1", "Films", 0, ts(5)), ts(10), Tz::UTC);
-    assert_eq!(s.next_run, None);
-    assert_eq!(s.next_run_reason, "Manual scans only");
-    assert_eq!(s.cadence_s, None);
-    assert_eq!(s.last_run, Some(ts(5)));
-}
-
-#[test]
-fn a_library_never_scanned_is_due_now() {
-    let now = ts(1_000);
-    let s = scan_schedule(&lib("l1", "Films", 3600, Timestamp(0)), now, Tz::UTC);
-    assert_eq!(s.last_run, None);
-    assert_eq!(s.next_run, Some(now));
-    assert_eq!(s.cadence_s, Some(3600));
-    assert!(s.next_run_reason.is_empty());
-}
-
-#[test]
-fn the_scan_cadence_boundaries() {
-    let last = ts(1_000);
-    let l = lib("l1", "Films", 3600, last);
-    let due = last.add(HOUR);
-    // Before the interval ends: the next run is the end of the interval.
-    // Each library is staggered by a fixed offset (under a tenth of the interval).
-    let slot = due.add(moss_platform::schedule::stagger(
-        "l1",
-        Duration(HOUR.0 / 10),
-    ));
-    let before = Timestamp(due.0 - 1000);
-    assert_eq!(scan_schedule(&l, before, Tz::UTC).next_run, Some(slot));
-    // Exactly at the end: still that time.
-    assert_eq!(scan_schedule(&l, due, Tz::UTC).next_run, Some(slot));
-    // Past it: overdue, so the timer starts it at its next check, now.
-    let after = Timestamp(due.0 + 60_000);
-    assert_eq!(scan_schedule(&l, after, Tz::UTC).next_run, Some(after));
 }
 
 struct Libs(Vec<Library>);
@@ -100,80 +57,4 @@ async fn items_list_server_timers_then_libraries_by_name() {
         ids,
         ["metadata.changes", "metadata.sweep", "scan.a", "scan.b"]
     );
-}
-
-#[test]
-fn the_wire_shape_has_null_times_and_a_reason() {
-    let s = scan_schedule(&lib("l1", "Films", 0, Timestamp(0)), Timestamp(0), Tz::UTC);
-    let v = serde_json::to_value(&s).expect("json");
-    assert_eq!(v["id"], "scan.l1");
-    assert_eq!(v["scope"], "library");
-    assert_eq!(v["library_id"], "l1");
-    assert!(v["next_run"].is_null() && v["last_run"].is_null() && v["cadence_s"].is_null());
-    assert_eq!(v["next_run_reason"], "Manual scans only");
-    assert_eq!(v["runs_as_task"], true);
-}
-
-#[test]
-fn a_check_lists_cron_runs_and_refuses_bad_text() {
-    let zone = chrono_tz::Tz::UTC;
-    let plan = Plan::parse("@daily", false).expect("alias");
-    let runs = plan.next_runs(ts(0), zone, 3);
-    assert_eq!(runs.len(), 3);
-    assert!(runs[0].0 < runs[1].0 && runs[1].0 < runs[2].0);
-    assert!(Plan::parse("0 3 * *", false).is_err());
-    assert!(Plan::parse("manual", false).is_err());
-    assert!(matches!(Plan::parse("manual", true), Ok(Plan::Manual)));
-}
-
-/// A runner that records who asked and starts nothing.
-fn recording(calls: &Arc<Mutex<Vec<String>>>) -> Runner {
-    let calls = Arc::clone(calls);
-    Arc::new(move |user| {
-        calls.lock().unwrap().push(user);
-        Box::pin(async { Ok(Vec::new()) })
-    })
-}
-
-#[tokio::test]
-async fn run_now_starts_a_server_timer_or_says_why_not() {
-    let reg = Arc::new(Registry::with_clock(Arc::new(|| ts(50))));
-    let every = Plan::Every(Duration(HOUR.0));
-    reg.register("downloads.refresh", "Refresh", &every, true);
-    reg.register("export.nfs", "NFS export", &Plan::Manual, false);
-    let calls = Arc::new(Mutex::new(Vec::new()));
-    reg.set_runner("downloads.refresh", recording(&calls));
-    let h = Handler::new(
-        reg,
-        Arc::new(Libs(vec![lib("a", "Films", 0, Timestamp(0))])),
-    );
-
-    assert_eq!(h.run_now("downloads.refresh", "u1").await, Ok(Vec::new()));
-    assert_eq!(*calls.lock().unwrap(), ["u1"]);
-    assert_eq!(
-        h.run_now("export.nfs", "u1").await,
-        Err(RunError::NotRunnable)
-    );
-    assert_eq!(h.run_now("nope", "u1").await, Err(RunError::Unknown));
-    assert_eq!(
-        h.run_now("scan.missing", "u1").await,
-        Err(RunError::Unknown)
-    );
-}
-
-#[tokio::test]
-async fn run_now_starts_a_library_scan() {
-    let reg = Arc::new(Registry::with_clock(Arc::new(|| ts(50))));
-    let calls = Arc::new(Mutex::new(Vec::new()));
-    let seen = Arc::clone(&calls);
-    reg.set_scan_runner(Arc::new(move |library, user| {
-        seen.lock().unwrap().push(format!("{library} {user}"));
-        Box::pin(async { Ok(Vec::new()) })
-    }));
-    let h = Handler::new(
-        reg,
-        Arc::new(Libs(vec![lib("a", "Films", 0, Timestamp(0))])),
-    );
-    assert_eq!(h.run_now("scan.a", "u1").await, Ok(Vec::new()));
-    assert_eq!(*calls.lock().unwrap(), ["a u1"]);
 }

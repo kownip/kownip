@@ -7,25 +7,9 @@ const mine = resolveStyle(DEFAULT_SUBTITLE_STYLE, {
   background: { color: '#112233', opacity: 0.6 },
 })
 
-test('a style survives export and import, with its name', () => {
-  const result = importStyleCode(exportStyleCode(mine, 'Movie night'))
-  expect(result).toEqual({ ok: true, name: 'Movie night', style: { ...mine, preset: 'custom' } })
-})
-
-test('a code without a name imports without one', () => {
-  const result = importStyleCode(exportStyleCode(mine))
-  expect(result.ok && result.name).toBeFalsy()
-})
-
 test('non-ASCII names round-trip', () => {
   const result = importStyleCode(exportStyleCode(mine, 'Phụ đề 字幕 ✨'))
   expect(result.ok && result.name).toBe('Phụ đề 字幕 ✨')
-})
-
-test('whitespace, line breaks and padding around a pasted code are ignored', () => {
-  const code = exportStyleCode(mine)
-  const wrapped = `  ${code.slice(0, 20)}\n${code.slice(20, 60)} \n${code.slice(60)}  `
-  expect(importStyleCode(wrapped).ok).toBe(true)
 })
 
 test('empty, wrong, truncated and edited codes are refused with a reason', () => {

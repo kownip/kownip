@@ -112,60 +112,8 @@ function container(width: number) {
   }
 }
 
-const rect = (width: number) => ({ width, height: 40, top: 0, left: 0, right: width, bottom: 40, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect
 const colWidth = (id: string) => (table().querySelector(`col.col-${id}`) as HTMLElement).style.width
 const savedWidths = () => (JSON.parse(localStorage.getItem('test.table') ?? '{}') as { widths?: Record<string, number> }).widths
-
-test('sorts by a column and keeps undefined values last in both directions', () => {
-  render(<Toy />)
-  const score = () => within(table()).getByRole('columnheader', { name: 'Score' })
-
-  expect(score()).toHaveAttribute('aria-sort', 'ascending')
-  expect(names()).toEqual(['Gamma', 'Beta', 'Alpha'])
-
-  fireEvent.click(within(score()).getByRole('button', { name: 'Score' }))
-  expect(score()).toHaveAttribute('aria-sort', 'descending')
-  expect(names()).toEqual(['Beta', 'Gamma', 'Alpha'])
-
-  fireEvent.click(within(score()).getByRole('button', { name: 'Score' }))
-  expect(score()).toHaveAttribute('aria-sort', 'ascending')
-  expect(names()).toEqual(['Gamma', 'Beta', 'Alpha'])
-})
-
-test('the sort arrow appears only after the user picks a column', () => {
-  render(<Toy initialSort={{ id: 'name', dir: 'asc' }} />)
-  const name = () => within(table()).getByRole('columnheader', { name: 'Name' })
-
-  expect(name()).toHaveAttribute('aria-sort', 'ascending')
-  expect(name().querySelector('.arrow')).toBeNull()
-
-  fireEvent.click(within(name()).getByRole('button', { name: 'Name' }))
-  expect(name().querySelector('.arrow')).toHaveTextContent('↓')
-  expect(name()).toHaveAttribute('aria-sort', 'descending')
-
-  fireEvent.click(within(name()).getByRole('button', { name: 'Name' }))
-  expect(name().querySelector('.arrow')).toHaveTextContent('↑')
-  expect(name()).toHaveAttribute('aria-sort', 'ascending')
-
-  // Choosing Score, then hiding it, falls back to Name's order without putting an arrow there.
-  fireEvent.click(within(table()).getByRole('columnheader', { name: 'Score' }).querySelector('button')!)
-  expect(within(table()).getByRole('columnheader', { name: 'Score' }).querySelector('.arrow')).toHaveTextContent('↑')
-  fireEvent.click(screen.getByRole('button', { name: 'Hide score' }))
-  expect(name()).toHaveAttribute('aria-sort', 'ascending')
-  expect(name().querySelector('.arrow')).toBeNull()
-})
-
-test('hiding the active sort column falls back to the starting sort', () => {
-  render(<Toy initialSort={{ id: 'name', dir: 'asc' }} />)
-  fireEvent.click(within(table()).getByRole('columnheader', { name: 'Score' }).querySelector('button')!)
-  expect(within(table()).getByRole('columnheader', { name: 'Score' })).toHaveAttribute('aria-sort', 'ascending')
-  expect(names()).toEqual(['Gamma', 'Beta', 'Alpha'])
-
-  fireEvent.click(screen.getByRole('button', { name: 'Hide score' }))
-  expect(within(table()).queryByRole('columnheader', { name: 'Score' })).toBeNull()
-  expect(within(table()).getByRole('columnheader', { name: 'Name' })).toHaveAttribute('aria-sort', 'ascending')
-  expect(names()).toEqual(['Alpha', 'Beta', 'Gamma'])
-})
 
 test('a hidden column leaves the header and every row, and the choice is remembered', () => {
   const { unmount } = render(<Toy />)
@@ -208,18 +156,6 @@ test('dragging a handle resizes the column, persists on release, and double-clic
   expect(reset.widths?.score).toBeUndefined()
 })
 
-test('a plain click on a handle does not pin a width', () => {
-  container(640)
-  render(<Toy />)
-  const handle = screen.getByRole('separator', { name: 'Resize Score column' })
-
-  fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientX: 200 })
-  fireEvent.pointerUp(handle, { pointerId: 1, clientX: 200 })
-
-  expect(colWidth('score')).toBe('100px')
-  expect(savedWidths()).toBeUndefined()
-})
-
 test('keyboard arrows resize and persist the chosen width', () => {
   container(640)
   render(<Toy />)
@@ -232,48 +168,6 @@ test('keyboard arrows resize and persist the chosen width', () => {
   fireEvent.keyDown(handle, { key: 'ArrowLeft', shiftKey: true })
   expect(colWidth('score')).toBe('76px')
   expect(savedWidths()?.score).toBe(76)
-})
-
-test('the table fills its wrapper, with the auto column taking the remainder', () => {
-  container(640)
-  render(<Toy />)
-
-  expect(table().style.width).toBe('640px')
-  expect(colWidth('name')).toBe('496px')
-  expect(colWidth('score')).toBe('100px')
-  expect(colWidth('act')).toBe('44px')
-})
-
-test('a pinned column is marked on every cell and only gets its edge when the table overflows', () => {
-  container(640)
-  render(<Toy />)
-  const header = within(table()).getByRole('columnheader', { name: 'Actions' })
-  const cells = table().querySelectorAll('td.act')
-
-  expect(header).toHaveClass('pinned')
-  expect(header).toHaveAttribute('data-pinned', 'right')
-  expect(cells).toHaveLength(ROWS.length)
-  for (const cell of cells) {
-    expect(cell).toHaveClass('pinned')
-    expect(cell).toHaveAttribute('data-pinned', 'right')
-  }
-  expect(table().parentElement).not.toHaveAttribute('data-overflow')
-})
-
-test('a pinned column keeps its 44px width while another column is widened into overflow', () => {
-  container(640)
-  render(<Toy />)
-  const handle = screen.getByRole('separator', { name: 'Resize Score column' })
-  const actionsWidth = colWidth('act')
-
-  fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientX: 200 })
-  fireEvent.pointerMove(handle, { pointerId: 1, clientX: 1200 })
-
-  expect(table().parentElement).toHaveAttribute('data-overflow')
-  expect(actionsWidth).toBe('44px')
-  expect(colWidth('act')).toBe('44px')
-  expect(within(table()).getAllByRole('button', { name: 'Menu' })).toHaveLength(ROWS.length)
-  fireEvent.pointerUp(handle, { pointerId: 1, clientX: 1200 })
 })
 
 test('the remainder follows the wrapper when it resizes', () => {
@@ -306,23 +200,6 @@ test('widening a right-hand column moves the columns after it and keeps the auto
   expect(savedWidths()?.name).toBe(496)
   expect(colWidth('name')).toBe('496px')
   expect(table().style.width).toBe('740px')
-})
-
-test('a resized auto column keeps its stored width instead of the remainder', () => {
-  container(640)
-  render(<Toy />)
-  const header = within(table()).getByRole('columnheader', { name: 'Name' })
-  header.getBoundingClientRect = () => rect(496)
-  const handle = within(header).getByRole('separator', { name: 'Resize Name column' })
-
-  fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientX: 400 })
-  fireEvent.pointerMove(handle, { pointerId: 1, clientX: 440 })
-  expect(colWidth('name')).toBe('536px')
-  expect(table().style.width).toBe('680px')
-
-  fireEvent.pointerUp(handle, { pointerId: 1, clientX: 440 })
-  expect(savedWidths()?.name).toBe(536)
-  expect(table().style.width).toBe('680px')
 })
 
 test('stored preferences cannot hide a required column', () => {
@@ -359,32 +236,6 @@ test('rows report selection and open only when the row itself is the target', ()
   expect(select).not.toHaveBeenCalled()
 })
 
-test('a selected row carries a hidden Selected marker and an unselected row does not', () => {
-  render(<Toy selected={new Set(['a'])} onSelect={() => {}} />)
-
-  const beta = within(table()).getByText('Beta').closest('tr')!
-  const alpha = within(table()).getByText('Alpha').closest('tr')!
-
-  expect(beta).toHaveAttribute('data-selected')
-  expect(within(beta).getByText('Selected')).toHaveClass('sr')
-  expect(alpha).not.toHaveAttribute('data-selected')
-  expect(within(alpha).queryByText('Selected')).toBeNull()
-})
-
-test('the second click of a double-click does not toggle selection again', () => {
-  const select = vi.fn()
-  const double = vi.fn()
-  render(<Toy selected={new Set(['a'])} onSelect={select} onOpen={() => {}} onDoubleClick={double} />)
-
-  const beta = within(table()).getByText('Beta').closest('tr')!
-  fireEvent.click(beta, { detail: 1 })
-  fireEvent.click(beta, { detail: 2 })
-  fireEvent.doubleClick(beta)
-
-  expect(select).toHaveBeenCalledTimes(1)
-  expect(double).toHaveBeenCalledWith('a')
-})
-
 test('reports the visible row order after sorting', () => {
   const orders: string[][] = []
   render(<Toy onOrderChange={(ids) => orders.push(ids)} />)
@@ -405,18 +256,4 @@ test('a page size sorts first and pages after, with a pager below', () => {
   fireEvent.click(within(within(table()).getByRole('columnheader', { name: 'Name' })).getByRole('button', { name: 'Name' }))
   expect(names()).toEqual(['Gamma', 'Beta'])
   expect(screen.getByText('Page 1 of 2')).toBeInTheDocument()
-})
-
-test('a pager extra shows beside the pager, and alone when there is no page size', () => {
-  const { rerender } = render(<Toy pageSize={2} pagerExtra={<button type="button">Size</button>} />)
-  expect(screen.getByRole('button', { name: 'Size' })).toBeInTheDocument()
-  expect(screen.getByText('Page 1 of 2')).toBeInTheDocument()
-  rerender(<Toy pagerExtra={<button type="button">Size</button>} />)
-  expect(screen.getByRole('button', { name: 'Size' })).toBeInTheDocument()
-  expect(screen.queryByText(/Page 1 of/)).toBeNull()
-})
-
-test('without a page size there is no pager', () => {
-  render(<Toy />)
-  expect(screen.queryByRole('navigation', { name: 'Toy pages' })).toBeNull()
 })

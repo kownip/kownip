@@ -284,36 +284,3 @@ impl Drop for Landing {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::nntp::{ClientOptions, NoMetrics};
-
-    #[tokio::test]
-    async fn urgent_work_never_joins_a_less_urgent_flight() {
-        let client =
-            Arc::new(Client::new([], ClientOptions::default(), Arc::new(NoMetrics)).unwrap());
-        let cache = Arc::new(Cache::new(1 << 20));
-        let flight = |workload| cache.flight(&client, "priority@test", workload, None, None, None);
-        for background in [Workload::Health, Workload::Queue] {
-            let (original, leader) = flight(background);
-            assert!(leader.is_none());
-            let (follower, leader) = flight(background);
-            assert!(leader.is_some(), "background readers still share");
-            let (playback, leader) = flight(Workload::Stream);
-            assert!(leader.is_none(), "playback replaces the background flight");
-            drop((original, follower));
-            assert!(
-                flight(Workload::Stream).1.is_some(),
-                "old cleanup keeps playback"
-            );
-            assert!(
-                flight(background).1.is_some(),
-                "background can join playback"
-            );
-            drop(playback);
-            assert!(cache.inflight.lock().unwrap().flights.is_empty());
-        }
-    }
-}

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ComponentType, type ReactNode } from 'react'
 import { Spotlight, Switch, Panel, SettingsTabs, ErrorPanel, PageHeader, SettingsArea, SettingsEmpty, SettingsGroup, SettingsRow, SettingsSection, ConfirmDialog, useSettingSpotlight, useStored } from '@kow/shared'
 import { type ServerSetting, type SettingValue, usePatchSettings, useSettings, useTranscodeHardware } from '../api/queries/settings'
 import { SETTINGS_ADVANCED } from '../storageKeys'
@@ -8,7 +8,7 @@ import { LibrarySettingsToggle } from '../components/LibrarySettingsToggle'
 import { SectionGear } from '../components/SectionNav'
 import { NamingPanel } from '../components/NamingPanel'
 import { SettingsToggle } from '../components/SettingsToggle'
-import { APPS_PATH, JOBS_PATH, JOBS_SETTINGS, LIBRARY_PATH, LIBRARY_SETTINGS, REQUESTS_SETTINGS, SEGMENTS_PATH, SEGMENTS_SETTINGS } from '../components/navItems'
+import { JOBS_PATH, JOBS_SETTINGS, LIBRARY_PATH, LIBRARY_SETTINGS, REQUESTS_SETTINGS, SEGMENTS_PATH, SEGMENTS_SETTINGS } from '../components/navItems'
 import { Attributions } from '../components/Attributions'
 import { SegmentLibraryScopes } from './SegmentScopes'
 import { AREAS, areaOf, JOBS_AREAS, LIBRARY_AREAS, OTHER_PAGE_AREAS, keyShownFor, PLAYBACK_AREAS, SEGMENTS_AREAS, type SettingArea, isAdvanced, settingLabel, settingsKey } from './settingsModel'
@@ -20,10 +20,11 @@ import { MetadataServerRow } from './MetadataServerRow'
 import { HttpsStatus } from './HttpsStatus'
 import { HardwareReport } from './HardwareReport'
 import { StillsUsage } from './StillsUsage'
+import { Sharing } from './Sharing'
 import { advise, backendChoices, defaultBackend, hardwareOn, usableBackends } from './hardwareModel'
 import './pages.css'
 import './Settings.css'
-import { PAGE_LEADS } from '../components/PageLead'
+import { PAGE_LEADS, type PageLeadId } from '../components/PageLead'
 import { isApiKey, isCommunity, isHardware, isHttps, isHttpsSwitch, isProvider, isProxy, isResume, isSearch, isStartup, isStills, isTracks } from './settings/matchers'
 import { PROXY_ABOUT, ProxyNotice, SettingRow, refusal } from './settings/SettingRow'
 
@@ -35,7 +36,14 @@ type Section = (typeof AREAS)[number] & { rows: ServerSetting[] }
 const SETTINGS_AREAS = AREAS.map((a) => a.id).filter((id) => !PLAYBACK_AREAS.includes(id) && !LIBRARY_AREAS.includes(id) && !JOBS_AREAS.includes(id) && !SEGMENTS_AREAS.includes(id) && !OTHER_PAGE_AREAS.includes(id))
 
 /** The page of each area that is not on Settings, Playback, Library or Jobs (`OTHER_PAGE_AREAS`). */
-const OTHER_PAGE: Partial<Record<SettingArea, string>> = { requests: REQUESTS_SETTINGS, strm: `${APPS_PATH}/strm`, webdav: `${APPS_PATH}/webdav`, mount: `${APPS_PATH}/mount` }
+const OTHER_PAGE: Partial<Record<SettingArea, string>> = { requests: REQUESTS_SETTINGS }
+
+/** The areas that draw their own body instead of the rows of moss's list, with the page description where they have
+    their own. Advanced does not hide anything on them. */
+const OWN_PANELS: Partial<Record<SettingArea, { Panel: ComponentType; lead?: PageLeadId }>> = {
+  naming: { Panel: NamingPanel },
+  sharing: { Panel: Sharing, lead: 'library.sharing' },
+}
 
 function areaPath(area: SettingArea, params: URLSearchParams) {
   const next = new URLSearchParams(params)
@@ -149,7 +157,7 @@ function SettingsPage({ title, areas, library = false, titleAction, gearPage }: 
       navigate(areaPath(area, params), { replace: true })
       return
     }
-    if (isAdvanced(target) && !advanced) setAdvanced(true)
+    if (isAdvanced(target) && !advanced && !OWN_PANELS[area]) setAdvanced(true)
     if (wanted !== area) navigate(areaPath(area, params), { replace: true })
   }, [target, areas, advanced, params, setAdvanced, navigate, wanted])
   const openIndex = Math.max(0, sections.findIndex((g) => g.id === wanted))
@@ -288,21 +296,29 @@ function SettingsPage({ title, areas, library = false, titleAction, gearPage }: 
   // One area's body. It is drawn for the area SettingsArea gives, which is the old one while it fades out.
   const areaBody = (open: Section | undefined) => {
     if (!open) return null
+    const own = OWN_PANELS[open.id]
     const keyRows = open.id === 'metadata' ? open.rows.filter((r) => isApiKey(r) && keyShownFor(settingsKey(r.key), provider)) : []
     // With no other transcoding rows, the area's own intro sits beside the hardware panel.
     const hardwareOnly = open.id === 'transcoding' && !open.rows.some((r) => !isHardware(r))
     // The Spotlight points at the row once its area is drawn.
-    const lit = open.rows.find((row) => row === target)
+    const lit = target && areaOf(target) === open.id && (own || open.rows.includes(target)) ? target : undefined
+    if (own) {
+      return (
+        <>
+          <own.Panel />
+          {lit && <SettingSpot setting={lit} />}
+        </>
+      )
+    }
     return (
       <>
         {lit && <SettingSpot setting={lit} />}
-        {open.id === 'naming' && <NamingPanel />}
-        {keepEmpty && open.id !== 'naming' && open.rows.length === 0 && (
+        {keepEmpty && open.rows.length === 0 && (
           <SettingsSection title={open.title} about={open.about}>
             <SettingsEmpty>{advanced ? 'No settings here.' : 'Turn on Advanced to see more settings.'}</SettingsEmpty>
           </SettingsSection>
         )}
-        {open.id !== 'naming' && !(keepEmpty && open.rows.length === 0) && (open.id !== 'metadata' && open.id !== 'playback' && open.id !== 'segments' || open.rows.some((r) =>
+        {!(keepEmpty && open.rows.length === 0) && (open.id !== 'metadata' && open.id !== 'playback' && open.id !== 'segments' || open.rows.some((r) =>
           open.id === 'metadata' ? isProvider(r) : open.id === 'segments' ? !isCommunity(r) : !isTracks(r) && !isResume(r)
         )) && (
           <SettingsSection
@@ -436,13 +452,14 @@ function SettingsPage({ title, areas, library = false, titleAction, gearPage }: 
 
   const loading = settingsQ.isPending
   const failed = settingsQ.isError && !settingsQ.data
-  const lead = PAGE_LEADS.settings
+  const ownLead = open && OWN_PANELS[open.id]?.lead
+  const lead = PAGE_LEADS[ownLead ?? 'settings']
 
   return (
     <div className="list-page page-head settings-page">
       <PageHeader
         title={title}
-        lead={loading || failed ? lead.description : `${changeable} of ${visibleItems.length} settings can be changed here. ${lead.description}`}
+        lead={loading || failed || ownLead ? lead.description : `${changeable} of ${visibleItems.length} settings can be changed here. ${lead.description}`}
         summary={lead.summary}
         actions={titleAction}
         phoneActions={titleAction && <SectionGear page={gearPage ?? (library ? LIBRARY_PATH : JOBS_PATH)} />}

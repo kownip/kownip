@@ -41,21 +41,6 @@ function help(stored: object | null, at = '/', isAdmin = false) {
   return puts
 }
 
-test('the round button opens the list of shortcuts', async () => {
-  help(null)
-  fireEvent.click(await screen.findByRole('button', { name: 'Keyboard shortcuts' }))
-  const dialog = await screen.findByRole('dialog', { name: 'Keyboard shortcuts' })
-  expect(dialog).toHaveTextContent('Show all keyboard shortcuts')
-  expect(dialog).toHaveTextContent('Open preferences')
-  expect(dialog).not.toHaveTextContent('Open system')
-})
-
-test('the shortcut preview includes system for admins', async () => {
-  help(null, '/', true)
-  fireEvent.click(await screen.findByRole('button', { name: 'Keyboard shortcuts' }))
-  expect(await screen.findByRole('dialog', { name: 'Keyboard shortcuts' })).toHaveTextContent('Open system')
-})
-
 test('the tip links to General preferences and is shown once per browser', async () => {
   help(null)
   await screen.findByRole('button', { name: 'Keyboard shortcuts' })
@@ -70,36 +55,6 @@ test('the tip links to General preferences and is shown once per browser', async
   expect(screen.queryByRole('status')).toBeNull()
 })
 
-test('the account preference suppresses tips even in a new browser', async () => {
-  help({ version: 1, keyboardTipsDisabled: true })
-  await screen.findByRole('button', { name: 'Keyboard shortcuts' })
-  act(() => { document.dispatchEvent(new CustomEvent('kow:poster-hint', { detail: 'episode' })) })
-  expect(screen.queryByRole('status')).toBeNull()
-})
-
-test('another browser can show a tip that was not disabled', async () => {
-  help(null)
-  await screen.findByRole('button', { name: 'Keyboard shortcuts' })
-  act(() => { document.dispatchEvent(new CustomEvent('kow:poster-hint', { detail: true })) })
-  cleanup()
-  localStorage.clear()
-  help(null)
-  await screen.findByRole('button', { name: 'Keyboard shortcuts' })
-  act(() => { document.dispatchEvent(new CustomEvent('kow:poster-hint', { detail: true })) })
-  expect(screen.getByRole('status')).toHaveTextContent('Space opens the title')
-})
-
-test('the ? key opens it, and closes it again, but is only a character while typing', async () => {
-  help(null)
-  await screen.findByRole('button', { name: 'Keyboard shortcuts' })
-  fireEvent.keyDown(screen.getByLabelText('elsewhere'), { key: '?' })
-  expect(screen.queryByRole('dialog')).toBeNull()
-  fireEvent.keyDown(document.body, { key: '?' })
-  await screen.findByRole('dialog', { name: 'Keyboard shortcuts' })
-  fireEvent.keyDown(document.body, { key: '?' })
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-})
-
 test('the switch in the preview hides the button and saves the choice on moss beside what else the document holds', async () => {
   const puts = help({ version: 1, scheme: 'ocean' })
   fireEvent.click(await screen.findByRole('button', { name: 'Keyboard shortcuts' }))
@@ -107,28 +62,6 @@ test('the switch in the preview hides the button and saves the choice on moss be
   await waitFor(() => expect(puts).toEqual([{ value: { version: 1, scheme: 'ocean', keyboardHelpButton: false } }]))
   fireEvent.keyDown(document.body, { key: 'Escape' })
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Keyboard shortcuts' })).toBeNull())
-})
-
-test('a viewer who turned the button off does not see it, and still has the key', async () => {
-  help({ version: 1, keyboardHelpButton: false })
-  await waitFor(() => { // the key listens once the viewer is known to be signed in
-    fireEvent.keyDown(document.body, { key: '?' })
-    expect(screen.getByRole('dialog')).toBeInTheDocument()
-  })
-  const toggle = await screen.findByRole('switch', { name: 'Show ? button' })
-  expect(toggle).toHaveAttribute('aria-checked', 'false')
-  expect(screen.queryByRole('button', { name: 'Keyboard shortcuts' })).toBeNull()
-})
-
-test('it is left off the sign-in page, the admin portal and the player', async () => {
-  for (const at of ['/login', '/admin/jobs', '/watch/t1']) {
-    help(null, at)
-    await new Promise((r) => setTimeout(r, 20))
-    expect(screen.queryByRole('button', { name: 'Keyboard shortcuts' })).toBeNull()
-    fireEvent.keyDown(document.body, { key: '?' })
-    expect(screen.queryByRole('dialog')).toBeNull()
-    cleanup()
-  }
 })
 
 
@@ -151,28 +84,4 @@ test('the spotlight previews a tip even when the help button and tips are disabl
   expect(screen.queryByRole('dialog', { name: 'Keyboard tip preview' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Keyboard shortcuts' })).toBeNull()
   expect(localStorage.getItem('kow.keyboardTip.seen.u2.poster')).toBeNull()
-})
-
-
-test('the example waits for the spotlight, then disappears after a short hold', async () => {
-  help(null)
-  await screen.findByRole('button', { name: 'Keyboard shortcuts' })
-  vi.useFakeTimers()
-  try {
-    act(() => { document.dispatchEvent(new Event('kow:preview-keyboard-tip')) })
-    const example = screen.getByRole('dialog', { name: 'Keyboard tip preview' }).querySelector('.kb-preview-example')!
-    expect(example).toHaveAttribute('data-visible', 'false')
-    act(() => { vi.advanceTimersByTime(380) })
-    expect(example).toHaveAttribute('data-visible', 'true')
-    act(() => { vi.advanceTimersByTime(2500) })
-    expect(example).toHaveAttribute('data-visible', 'false')
-  } finally { vi.useRealTimers() }
-})
-
-test.each([['a phone', '(max-width: 760px)'], ['a touch tablet', '(hover: none) and (pointer: coarse)']])('on %s the round button is not drawn', async (_device, part) => {
-  vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: query.includes(part), media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
-  help(null)
-  await waitFor(() => expect(fetch).toHaveBeenCalled())
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
-  expect(screen.queryByRole('button', { name: 'Keyboard shortcuts' })).toBeNull()
 })

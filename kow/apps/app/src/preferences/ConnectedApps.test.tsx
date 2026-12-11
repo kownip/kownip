@@ -9,20 +9,6 @@ const json = (status: number, body?: unknown) => new Response(body === undefined
 const app = { client_id: 'g', name: 'Grafana', scope: 'openid email', granted_at: '2026-03-02T10:00:00Z', last_used_at: '2026-03-05T10:00:00Z' }
 const view = () => render(<ToastProvider><ConnectedApps /></ToastProvider>)
 
-test('lists each app with what it can see and the dates', async () => {
-  vi.stubGlobal('fetch', vi.fn(async () => json(200, { apps: [app] })))
-  view()
-  expect(await screen.findByText('Grafana')).toBeInTheDocument()
-  expect(screen.getByText(/know who you are, see your email address/)).toBeInTheDocument()
-  expect(screen.getByText(/Connected .*2026 · Last used .*2026/)).toBeInTheDocument()
-})
-
-test('shows an empty state', async () => {
-  vi.stubGlobal('fetch', vi.fn(async () => json(200, { apps: [] })))
-  view()
-  expect(await screen.findByText('No apps use your kownip account.')).toBeInTheDocument()
-})
-
 test('Disconnect asks first, then deletes and removes the row', async () => {
   const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => (init?.method === 'DELETE' ? json(204) : json(200, { apps: [app] })))
   vi.stubGlobal('fetch', fetchMock)

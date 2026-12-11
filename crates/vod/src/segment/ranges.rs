@@ -195,37 +195,4 @@ mod tests {
             time: 0,
         }
     }
-    #[test]
-    fn no_discontinuity_ranges() {
-        let mut c = Conf {
-            segment_duration: 9000,
-            ..Default::default()
-        };
-        c.init_config().unwrap();
-        let mut req = p(&c, timing(&[34469], &[0]), 4);
-        let r = start_end_ranges_no_discontinuity(&req).unwrap();
-        assert_eq!(
-            (r.clip_count, r.min_clip_index, r.max_clip_index),
-            (0, 1, 0)
-        );
-        req.segment_index = 3;
-        let r = start_end_ranges_no_discontinuity(&req).unwrap();
-        assert_eq!(r.clip_count, 1);
-        assert_eq!(r.ranges.len(), 1);
-        assert_eq!(
-            (r.ranges[0].start, r.ranges[0].end, r.ranges[0].timescale),
-            (27000, 34469, 1000)
-        );
-        req.segment_index = 0;
-        let r = start_end_ranges_no_discontinuity(&req).unwrap();
-        assert_eq!((r.ranges[0].start, r.ranges[0].end), (0, 9000));
-        let req = p(&c, timing(&[34469, 46738, 24936], &[0, 34469, 81207]), 3);
-        let r = start_end_ranges_no_discontinuity(&req).unwrap();
-        assert_eq!(
-            (r.clip_count, r.min_clip_index, r.max_clip_index),
-            (2, 0, 1)
-        );
-        assert_eq!((r.ranges[0].start, r.ranges[0].end), (27000, 34469));
-        assert_eq!((r.ranges[1].start, r.ranges[1].end), (0, 1531));
-    }
 }

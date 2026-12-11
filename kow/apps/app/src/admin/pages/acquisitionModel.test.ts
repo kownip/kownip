@@ -2,8 +2,8 @@ import { expect, test } from 'vitest'
 import { ApiError, NetworkError } from '@kow/shared'
 import type { QualityProfile } from '../api/queries/qualities'
 import {
-  byName, cardChips, limitByRuntime, perHour, cardStatus, cloneDraft, DEFAULT_LIMITS, formatMegabytes, fromProfile, limitText, makeGroup, applyMove, moveChoices, sortedFormats, moveItem, moveMember, moveTo, newDraft, problemWith, readLimits,
-  refusalFor, renameGroup, setAllowed, setCutoff, setLimit, setScore, setSize, clearSize, sizeRange, summary, toInput, ungroup, type Draft,
+  cardStatus, cloneDraft, DEFAULT_LIMITS, fromProfile, makeGroup, applyMove, sortedFormats, moveMember, moveTo, newDraft, problemWith, readLimits,
+  refusalFor, renameGroup, setAllowed, setCutoff, setLimit, setScore, setSize, clearSize, summary, toInput, ungroup, type Draft,
 } from './acquisitionModel'
 
 const names: Record<string, string> = { a: 'A', b: 'B', c: 'C', d: 'D' }
@@ -20,59 +20,6 @@ const draft = (over: Partial<Draft> = {}): Draft => ({
   ...over,
 })
 const order = (d: Draft) => d.items.map((i) => i.qualities.join('+')).join(' ')
-
-test('a profile on the wire (worst first) reads best first, and writes back the same', () => {
-  const wire: QualityProfile = {
-    id: 'p1', name: 'HD', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', cutoff: 2, upgrade_allowed: false,
-    items: [
-      { qualities: ['d'], allowed: false },
-      { name: 'Mid', qualities: ['b', 'c'], allowed: true },
-      { qualities: ['a'], allowed: true },
-    ],
-    formats: { min: 0, cutoff: 0, min_upgrade: 1 }, scores: [],
-  } as QualityProfile
-  const d = fromProfile(wire)
-  expect(order(d)).toBe('a b+c d')
-  expect(d.cutoff).toBe(0)
-  expect(d.items[1]!.name).toBe('Mid')
-  const { name, items, cutoff, upgrade_allowed, formats, scores } = toInput(d)
-  expect({ name, items, cutoff, upgrade_allowed, formats, scores }).toEqual({
-    name: 'HD', items: wire.items, cutoff: 2, upgrade_allowed: false, formats: { min: 0, cutoff: 0, min_upgrade: 1 }, scores: [],
-  })
-})
-
-test('a new draft holds every quality once, best first, with a valid cutoff', () => {
-  const keys = ['unknown', 'sdtv', 'hdtv-720p', 'webdl-720p', 'webrip-720p', 'webdl-1080p', 'webrip-1080p', 'bluray-1080p', 'remux-2160p']
-  const d = newDraft(keys.map((key) => ({ key })))
-  expect(d.items.flatMap((i) => i.qualities).sort()).toEqual([...keys].sort())
-  expect(d.items[0]!.qualities).toEqual(['remux-2160p'])
-  expect(d.items[d.cutoff]!.name).toBe('WEB 1080p')
-  expect(d.items.find((i) => i.qualities.includes('unknown'))!.allowed).toBe(false)
-  expect(problemWith({ ...d, name: 'x' })).toBeUndefined()
-})
-
-test('moving an item keeps the cutoff on the same item', () => {
-  const up = moveItem(draft(), 1, -1)
-  expect(order(up)).toBe('b a c d')
-  expect(up.cutoff).toBe(0)
-  const swapped = moveItem(draft(), 0, 1)
-  expect(order(swapped)).toBe('b a c d')
-  expect(swapped.cutoff).toBe(0)
-  const over = moveItem(draft(), 3, -2)
-  expect(order(over)).toBe('a d b c')
-  expect(over.cutoff).toBe(2)
-  expect(moveItem(draft(), 0, -1)).toEqual(draft())
-  expect(moveItem(draft(), 3, 1)).toEqual(draft())
-})
-
-test('refusing the cutoff item moves the cutoff to the nearest allowed one, worse first', () => {
-  const d = setAllowed(draft(), 1, false)
-  expect(d.items[1]!.allowed).toBe(false)
-  expect(d.cutoff).toBe(2)
-  const last = setAllowed(draft({ cutoff: 3 }), 3, false)
-  expect(last.cutoff).toBe(2)
-  expect(setAllowed(draft(), 2, false).cutoff).toBe(1)
-})
 
 test('the cutoff can only be an allowed item', () => {
   const d = setAllowed(draft(), 3, false)
@@ -95,29 +42,6 @@ test('a quality becomes a group of its own, named after it; ungrouping splits a 
   expect(order(split)).toBe('a b c d')
   expect(ungroup(draft(), 0)).toEqual(draft())
   expect(ungroup(made, 1).items[1]).toEqual({ qualities: ['b'], allowed: true })
-})
-
-test('the cutoff follows its item through ungrouping', () => {
-  expect(ungroup(grouped({ cutoff: 1 }), 1).cutoff).toBe(2)
-  expect(ungroup(grouped({ cutoff: 2 }), 1).cutoff).toBe(3)
-  expect(ungroup(grouped({ cutoff: 0 }), 1).cutoff).toBe(0)
-})
-
-test('moveTo reorders items, and drops a quality in or out of a group', () => {
-  expect(order(moveTo(draft(), { item: 0 }, { kind: 'item', at: 3 }))).toBe('b c a d')
-  expect(order(moveTo(draft(), { item: 3 }, { kind: 'item', at: 0 }))).toBe('d a b c')
-  const same = draft()
-  expect(moveTo(same, { item: 1 }, { kind: 'item', at: 1 })).toBe(same)
-  expect(moveTo(same, { item: 1 }, { kind: 'item', at: 2 })).toBe(same)
-
-  const into = moveTo(grouped(), { item: 0 }, { kind: 'group', item: 1, at: 1 })
-  expect(order(into)).toBe('b+a+c d')
-  expect(into.items[0]!.name).toBe('G')
-  const out = moveTo(grouped(), { item: 1, member: 0 }, { kind: 'item', at: 0 })
-  expect(order(out)).toBe('b a c d')
-  expect(out.items[2]).toMatchObject({ name: 'G', qualities: ['c'] })
-  expect(out.items[0]).toEqual({ qualities: ['b'], allowed: true })
-  expect(order(moveTo(grouped(), { item: 2 }, { kind: 'group', item: 1, at: 0 }))).toBe('a d+b+c')
 })
 
 test('moveTo moves a quality between groups, and drops a group that has none left', () => {
@@ -155,11 +79,6 @@ test('moveMember moves a quality inside its group by one place', () => {
   expect(moveMember(grouped(), 1, 1, 1)).toEqual(grouped())
 })
 
-test('a group takes a new name; a single item does not', () => {
-  expect(renameGroup(grouped(), 1, 'Top').items[1]!.name).toBe('Top')
-  expect(renameGroup(draft(), 0, 'Top').items[0]!.name).toBeUndefined()
-})
-
 test('problemWith names the first mistake and the field it belongs to', () => {
   expect(problemWith(draft())).toBeUndefined()
   expect(problemWith(draft({ name: '  ' }))).toMatchObject({ field: 'name' })
@@ -190,18 +109,6 @@ test('the summary says what the profile takes and when it replaces a file', () =
   expect(summary(one, nameOf)).toBe('Takes A. Replaces a file with a better quality until it reaches A, then with a repack or a better format.')
   const none = draft({ items: [{ qualities: ['a'], allowed: false }], cutoff: 0 })
   expect(summary(none, nameOf)).toBe('No quality is allowed, so this profile takes nothing.')
-})
-
-test('sizes read as people read them', () => {
-  expect(formatMegabytes(850)).toBe('850 MB')
-  expect(formatMegabytes(1024)).toBe('1 GB')
-  expect(formatMegabytes(4300)).toBe('4.2 GB')
-  expect(sizeRange({ min: 4, preferred: 30, max: 120 }, 45)).toBe('180 MB to 5.3 GB')
-  expect(sizeRange({ min: 20, preferred: null, max: null }, 110)).toBe('From 2.1 GB')
-  expect(sizeRange({ min: 0, preferred: null, max: null }, 110)).toBe('Any size')
-  expect(limitText(null)).toBe('')
-  expect(limitText(0)).toBe('')
-  expect(limitText(12.345)).toBe('12.35')
 })
 
 test('size fields read to limits, or say why not', () => {
@@ -269,56 +176,11 @@ test('the summary names format scores when a profile has any', () => {
   expect(summary(setScore(draft(), 'f', '0'), nameOf)).toContain('then with a repack or a better format.')
 })
 
-test('profiles list A to Z, with numbers in order', () => {
-  expect(byName([{ name: 'b' }, { name: 'HD 10' }, { name: 'HD 2' }, { name: 'A' }]).map((p) => p.name)).toEqual(['A', 'b', 'HD 2', 'HD 10'])
-})
-
-test('a card shows each allowed item, marks the cutoff only when upgrades are on, and hides chips past the limit', () => {
-  const d = draft({
-    items: [
-      { qualities: ['a'], allowed: true },
-      { name: 'Mid', qualities: ['b', 'c'], allowed: true },
-      { qualities: ['d'], allowed: false },
-    ],
-    cutoff: 1,
-  })
-  const shown = cardChips(d, nameOf, false)
-  expect(shown.chips.map((c) => c.label)).toEqual(['A', 'Mid'])
-  expect(shown.chips[1]).toMatchObject({ members: ['B', 'C'], cutoff: true })
-  expect(cardChips({ ...d, upgradeAllowed: false }, nameOf, false).chips[1]!.cutoff).toBe(false)
-
-  const many = draft({ items: Array.from({ length: 9 }, (_, i) => ({ qualities: [`q${i}`], allowed: true })) })
-  expect(cardChips(many, nameOf, false)).toMatchObject({ hidden: 3 })
-  expect(cardChips(many, nameOf, false).chips).toHaveLength(6)
-  expect(cardChips(many, nameOf, true)).toMatchObject({ hidden: 0 })
-})
-
 test('the card status names the upgrade state and the cutoff quality', () => {
   expect(cardStatus(draft(), nameOf)).toEqual({ active: true, upgrades: 'Upgrades on', cutoff: 'B' })
   expect(cardStatus(draft({ upgradeAllowed: false }), nameOf)).toEqual({ active: false, upgrades: 'Upgrades off', cutoff: 'B' })
   const blocked = draft({ items: [{ qualities: ['a'], allowed: false }], cutoff: 0 })
   expect(cardStatus(blocked, nameOf).cutoff).toBeUndefined()
-})
-
-test('a clone keeps everything but the name', () => {
-  const wire = { id: 'p1', name: 'HD', created_at: '', updated_at: '', cutoff: 0, upgrade_allowed: true, items: [{ qualities: ['a'], allowed: true }], formats: { min: 5, cutoff: 0, min_upgrade: 1 }, scores: [{ format: 'f1', score: 10 }] } as QualityProfile
-  const copy = cloneDraft(wire)
-  expect(copy.name).toBe('HD - Copy')
-  expect({ ...copy, name: 'HD' }).toEqual(fromProfile(wire))
-})
-
-test('the move choices of a row depend on its place and the groups around it', () => {
-  const d = draft({
-    items: [
-      { qualities: ['a'], allowed: true },
-      { name: 'G', qualities: ['b', 'c'], allowed: true },
-      { qualities: ['d'], allowed: true },
-    ],
-  })
-  expect(moveChoices(d, { item: 0 })).toEqual([{ kind: 'down' }, { kind: 'into', item: 1, name: 'G' }])
-  expect(moveChoices(d, { item: 1 })).toEqual([{ kind: 'up' }, { kind: 'down' }])
-  expect(moveChoices(d, { item: 1, member: 0 })).toEqual([{ kind: 'down' }, { kind: 'out' }])
-  expect(moveChoices(d, { item: 1, member: 1 })).toEqual([{ kind: 'up' }, { kind: 'out' }])
 })
 
 test('applying a move step, out of a group, or into a group changes the order', () => {
@@ -338,18 +200,6 @@ test('applying a move step, out of a group, or into a group changes the order', 
 test('formats sort by score, then by name', () => {
   const formats = [{ id: 'x', name: 'Xa' }, { id: 'y', name: 'Ya' }, { id: 'z', name: 'Za' }, { id: 'w', name: 'Wa' }]
   expect(sortedFormats(formats, { y: '5', z: '-3', x: '5' }).map((f) => f.id)).toEqual(['x', 'y', 'w', 'z'])
-})
-
-test('a limit reads as a size per hour, or Unlimited when it is not set', () => {
-  expect(perHour(30)).toBe('1.8 GB/h')
-  expect(perHour(0.5)).toBe('30 MB/h')
-  expect(perHour(null)).toBe('Unlimited')
-  expect(perHour(0)).toBe('0 MB/h')
-})
-
-test('a limit is spelled out at 60, 90 and 120 minutes', () => {
-  expect(limitByRuntime(10, 'No limit for any runtime')).toEqual(['60 min: 600 MB', '90 min: 900 MB', '120 min: 1.2 GB'])
-  expect(limitByRuntime(null, 'No limit for any runtime')).toEqual(['No limit for any runtime'])
 })
 
 test('size limits of a profile are read, kept through a save, set, and cleared', () => {

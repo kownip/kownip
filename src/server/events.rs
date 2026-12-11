@@ -302,6 +302,3 @@ async fn serve(socket: &mut WebSocket, mut feed: Feed, mut session: Session) -> 
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

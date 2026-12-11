@@ -8,6 +8,7 @@ import { adminHitPath, useAdminSearch } from '../adminHits'
 import { SlashTip } from '../SlashTip'
 import { fitSpot, getSpot, keptResults, resetSpot, setSpot, getLarge, toggleLarge, useLarge, useSpot, type Spot } from '../finderSpot'
 import { settingAreasQuery } from '../../queries/search'
+import { requestable } from '../../search/requests'
 
 /** Whether a key press is going into a text field, where `/` is just a character. */
 export function isTyping(target: EventTarget | null) {
@@ -39,7 +40,9 @@ function SearchResult({ hit, onOpen }: { hit: SearchHit; onOpen: () => void }) {
   )
 }
 
-export function Finder({ close }: { close: () => void }) {
+/** The search panel. A film or series that no library holds goes to `onRequest` (its request card opens); any other
+    hit opens its page. */
+export function Finder({ close, onRequest }: { close: () => void; onRequest: (hit: SearchHit) => void }) {
   const { Pane } = useChrome()
   const [q, setQ] = useState('')
   const field = useRef<HTMLInputElement>(null)
@@ -64,7 +67,8 @@ export function Finder({ close }: { close: () => void }) {
   const open = (hit: SearchHit) => {
     rememberSearch(q)
     const path = searchHitPath(hit)
-    if (path) navigate(path)
+    if (requestable(hit)) onRequest(hit)
+    else if (path) navigate(path)
     close()
   }
   const showTitles = chip === 'All' || chip === 'Titles'

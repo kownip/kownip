@@ -1,19 +1,19 @@
 import type { ServerSetting, SettingValue } from '../api/queries/settings'
+import { formatSize, parseSize } from './sizeModel'
 
 /** moss lists its settings and grows the list, so KOW reads the list and only decides where a key is
     shown. A server key (name, address, data) is shown under General. A key it does not know lands in `maintenance`, with a label made from its name. */
-export type SettingArea = 'general' | 'signin' | 'defaults' | 'playback' | 'metadata' | 'naming' | 'requests' | 'strm' | 'webdav' | 'mount' | 'tasks' | 'transcoding' | 'logs' | 'segments' | 'maintenance'
+export type SettingArea = 'general' | 'signin' | 'defaults' | 'playback' | 'metadata' | 'naming' | 'requests' | 'sharing' | 'tasks' | 'transcoding' | 'logs' | 'segments' | 'maintenance'
 
 /** The areas shown on the Playback page rather than under Settings. */
 export const PLAYBACK_AREAS: SettingArea[] = ['playback', 'transcoding']
-export const LIBRARY_AREAS: readonly SettingArea[] = ['defaults', 'metadata', 'naming']
+export const LIBRARY_AREAS: readonly SettingArea[] = ['defaults', 'metadata', 'naming', 'sharing']
 export const JOBS_AREAS: readonly SettingArea[] = ['tasks']
 /** The skip segment settings, on the Segments page's settings view. */
 export const SEGMENTS_AREAS: readonly SettingArea[] = ['segments']
 
-/** Areas shown on another page, not under Settings: the request settings are on Requests, the .strm export, the
-    WebDAV share and the local mount on their pages under Apps. */
-export const OTHER_PAGE_AREAS: readonly SettingArea[] = ['requests', 'strm', 'webdav', 'mount']
+/** Areas shown on another page, not under Settings: the request settings are on Requests. */
+export const OTHER_PAGE_AREAS: readonly SettingArea[] = ['requests']
 
 export const AREAS: { id: SettingArea; title: string; about: string }[] = [
   { id: 'general', title: 'General', about: 'How these pages behave in this browser, then the server\'s own name and where it keeps things.' },
@@ -21,11 +21,9 @@ export const AREAS: { id: SettingArea; title: string; about: string }[] = [
   { id: 'defaults', title: 'General', about: 'How kownip reads and organises your libraries.' },
   { id: 'playback', title: 'Playback', about: 'Limits on streams and viewers, and how long a playback link stays valid.' },
   { id: 'requests', title: 'Requests', about: 'Whether a request waits for an administrator.' },
-  { id: 'strm', title: '.strm export', about: 'A folder of .strm files that other apps read the library through.' },
-  { id: 'webdav', title: 'WebDAV', about: 'The library as a read-only WebDAV share.' },
-  { id: 'mount', title: 'Local mount', about: 'The library as a read-only folder on the server, and the NFS export it uses on macOS.' },
   { id: 'metadata', title: 'Metadata', about: 'Where kownip looks up titles, and the keys it uses. Secrets are never sent to kownip; it only says whether one is configured.' },
   { id: 'naming', title: 'Naming', about: 'How kownip names movie and episode files and their folders. A library is renamed from its menu on the Library page.' },
+  { id: 'sharing', title: 'Sharing', about: 'How other apps read the library: a folder of .strm files, a WebDAV share, and a read-only folder on the server.' },
   { id: 'tasks', title: 'Tasks', about: 'How many background tasks run at once, how long finished jobs and their logs are kept, and how fast kownip may ask TMDB.' },
   { id: 'transcoding', title: 'Transcoding', about: 'How kownip runs FFmpeg and cuts segments.' },
   { id: 'logs', title: 'Logs', about: 'How big the server log may grow, how long it keeps each kind of line, and debug logging. Job logs have their own limits under Tasks. The log itself is on the Logs page.' },
@@ -68,9 +66,7 @@ export function areaOf(setting: Pick<ServerSetting, 'key'>): SettingArea {
   if (name === 'SERVER_PUBLIC_URL' || name === 'ACCOUNTS_SIGNIN_METHODS' || name.startsWith('SIGNIN_')) return 'signin'
   if (name.startsWith('LIBRARIES_') || name === 'MEDIA_DIR') return 'defaults'
   if (name.startsWith('ACQUISITION_')) return 'requests'
-  if (name.startsWith('EXPORT_WEBDAV_')) return 'webdav'
-  if (name.startsWith('EXPORT_STRM_')) return 'strm'
-  if (name.startsWith('EXPORT_NFS_') || name.startsWith('EXPORT_MOUNT_')) return 'mount'
+  if (name.startsWith('EXPORT_')) return 'sharing'
   if (/^(PLAYBACK_SIGNING_|ACCOUNTS_COOKIE_|ACCOUNTS_SETUP_)/.test(name) || name === 'METRICS_TOKEN') return 'general'
   if (/^(TRANSCODE_MAX_STREAMS|TRANSCODE_WORK_DIR)$/.test(name) || /^(PLAYBACK_|ACCOUNTS_SESSION_)/.test(name)) return 'playback'
   if (/^METADATA_TMDB_(RATE|BURST|TASK_SHARE)$/.test(name) || name.startsWith('JOBS_')) return 'tasks'
@@ -119,6 +115,8 @@ const LABELS: Record<string, string> = {
   KOWNIP_JOBS_KEEP: 'Finished Jobs Kept',
   KOWNIP_JOBS_MAX_AGE: 'Keep Finished Jobs For',
   KOWNIP_JOBS_LOG_MAX_AGE: 'Keep Job Logs For',
+  KOWNIP_PLAYBACK_MEDIA_CACHE_BYTES: 'Media Cache Size',
+  KOWNIP_TRANSCODE_CACHE_BYTES: 'Segment Cache Size',
   KOWNIP_TRANSCODE_HWACCEL: 'Hardware Encoder',
   KOWNIP_TRANSCODE_HWACCEL_DEVICE: 'Hardware Device',
   KOWNIP_TRANSCODE_HWACCEL_DECODE: 'Hardware Decode',
@@ -164,9 +162,22 @@ const DURATION = /^(\d+(\.\d+)?(ns|us|µs|ms|s|m|h))+$/
 
 export type Parsed = { ok: true; value: SettingValue } | { ok: false; message: string }
 
+/** A setting that moss keeps in bytes. It is shown and typed as a size, such as `512M`. */
+export const isSize = (setting: Pick<ServerSetting, 'key' | 'type'>): boolean =>
+  setting.type === 'integer' && setting.key.endsWith('_BYTES')
+
 /** Read what was typed. moss still has the last word; this only catches what is plainly wrong. */
 export function parseDraft(setting: ServerSetting, draft: string): Parsed {
   const text = draft.trim()
+  if (isSize(setting)) {
+    const bytes = parseSize(text)
+    if (bytes === undefined) return { ok: false, message: 'Use a size such as 512M or 2G.' }
+    if (!Number.isSafeInteger(bytes)) return { ok: false, message: 'That size is too large.' }
+    if (setting.minimum !== undefined && bytes < setting.minimum) {
+      return { ok: false, message: `Must be at least ${formatSize(setting.minimum)}.` }
+    }
+    return { ok: true, value: bytes }
+  }
   if (setting.type === 'integer') {
     if (!/^\d+$/.test(text)) return { ok: false, message: 'Enter a whole number.' }
     const n = Number(text)
@@ -212,7 +223,11 @@ export function secretState(setting: Pick<ServerSetting, 'set' | 'source'>): { l
   return { label: 'Default', tone: 'positive', title: setting.source === 'env' ? 'Set in the environment when kownip started' : 'The key that comes with kownip' }
 }
 
-export const draftOf = (setting: ServerSetting) => String(setting.value ?? '')
+/** A value or default of a setting, as the page shows it. */
+export const settingText = (setting: ServerSetting, value: ServerSetting['value'] | ServerSetting['default']): string =>
+  isSize(setting) && typeof value === 'number' ? formatSize(value) : String(value ?? '')
+
+export const draftOf = (setting: ServerSetting) => settingText(setting, setting.value)
 
 /** Where the value in effect comes from, in words. */
 export const SOURCE_LABEL = { file: '', stored: '', env: 'From environment', default: '' } as const

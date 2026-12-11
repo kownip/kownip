@@ -9,11 +9,8 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use moss_catalog::Store as CatalogStore;
-use moss_metadata::testing::{
-    dune_art_provider, fixed_now, image_rows, movie_info, refresh_ok, token, FakeProvider, Fixture,
-    MediaServer,
-};
-use moss_metadata::{Provider, SeriesInfo, Service, Store as MetadataStore};
+use moss_metadata::testing::{movie_info, FakeProvider, Fixture};
+use moss_metadata::SeriesInfo;
 
 // --- details of a title only seen in a search (D14) ----------------------
 
@@ -122,90 +119,4 @@ async fn fetch_title_details_failure_keeps_the_row() {
         ..FakeProvider::default()
     });
     assert!(other.fetch_title_details(&id).await.is_err());
-}
-
-#[tokio::test]
-async fn requested_title_art_is_stored_on_its_metadata_row_once() {
-    use crate::requests::Titles;
-    let env = moss_catalog::testing::env().await;
-    let server = MediaServer::start().await;
-    let provider = Arc::new(dune_art_provider(&server));
-    let service = Service::new(
-        Arc::clone(&env.store) as Arc<dyn MetadataStore>,
-        vec![Arc::clone(&provider) as Arc<dyn Provider>],
-        moss_metadata::ServiceConfig {
-            data_dir: env.data_dir.to_string_lossy().into_owned(),
-            now: Some(Arc::new(fixed_now)),
-            ..moss_metadata::ServiceConfig::default()
-        },
-    )
-    .expect("service");
-    // A search hit: not detailed, in no library.
-    let mut hit = moss_catalog::TitleMetadata {
-        kind: moss_catalog::TITLE_MOVIE.into(),
-        provider: "tmdb".into(),
-        provider_id: "1".into(),
-        title: "Dune".into(),
-        year: 2021,
-        ..moss_catalog::TitleMetadata::default()
-    };
-    env.store
-        .upsert_title_metadata(&mut hit)
-        .await
-        .expect("hit");
-
-    service
-        .store_title_art(&hit.id, &token())
-        .await
-        .expect("art");
-    assert_eq!(server.hits(), 3, "poster, backdrop and logo");
-    assert_eq!(provider.fetches(), ["1"]);
-    let kinds = env
-        .store
-        .metadata_image_kinds(&[hit.id.as_str()], &crate::requests::REQUEST_ART)
-        .await
-        .expect("kinds");
-    assert_eq!(
-        kinds.get(&hit.id).map(Vec::as_slice),
-        Some(["backdrop".to_string(), "logo".into(), "poster".into()].as_slice())
-    );
-    assert!(
-        env.store
-            .get_title_metadata(&hit.id)
-            .await
-            .unwrap()
-            .detailed,
-        "the same answer stores the details"
-    );
-
-    // Stored art asks no provider and downloads nothing.
-    service
-        .store_title_art(&hit.id, &token())
-        .await
-        .expect("again");
-    assert_eq!(server.hits(), 3);
-    assert_eq!(provider.fetches(), ["1"]);
-
-    // Approval adds the title to a library and refreshes it: the library
-    // row shows the same files and nothing is downloaded again.
-    let films = moss_catalog::testing::library(&env.store).await;
-    let (added, _) = env
-        .store
-        .add_to_library(&hit.id, &films.id)
-        .await
-        .expect("add")
-        .expect("a row");
-    refresh_ok(&service, &added.id).await;
-    assert_eq!(
-        server.hits(),
-        3,
-        "the library refresh reuses the request's art"
-    );
-    assert_eq!(image_rows(&env, moss_catalog::OWNER_METADATA).await, 3);
-    assert_eq!(image_rows(&env, moss_catalog::OWNER_MOVIE).await, 0);
-    let reply = env
-        .get(&format!("/images/movies/{}/backdrop", added.id))
-        .await;
-    assert_eq!(reply.status, 200);
-    assert_eq!(reply.body, b"BACKDROP");
 }

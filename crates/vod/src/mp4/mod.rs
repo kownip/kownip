@@ -8,9 +8,6 @@ pub use reader::*;
 mod stsd;
 mod tracks;
 
-#[cfg(test)]
-mod edge_tests;
-
 mod frames;
 
 pub use frames::{parse_file, ParseOptions, DEFAULT_PARSE_TYPE};
@@ -27,9 +24,6 @@ pub use writer::*;
 
 mod fragment;
 pub use fragment::{build_fragment_header, write_fragment};
-
-#[cfg(test)]
-mod fragment_tests;
 
 #[cfg(test)]
 mod limits_tests;

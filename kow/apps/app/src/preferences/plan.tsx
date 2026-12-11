@@ -16,7 +16,9 @@ export type Row = { id: string; name: string; desc: string } & (
   | { kind: 'switch'; value: boolean }
 )
 
-export interface Group { title?: string; rows: Row[] }
+/** A group with `about` is a settings section of its own, with its title and `about` on the left, below the tab's section. */
+/** `demo` shows the settings of the group at work, above its rows. */
+export type Group = { rows: Row[]; demo?: ReactNode } & ({ title?: string; about?: never } | { title: string; about: string })
 /** `lead` sits above the groups and stays in view; `Provider` wraps lead and groups so they can share state. */
 export interface Tab {
   id: string; label: string; about: string; groups: Group[]; lead?: ReactNode; Provider?: ComponentType<{ children: ReactNode }>
@@ -130,7 +132,6 @@ export const APPEARANCE: Tab[] = [
         rows: [
           choice('mode', 'Mode', 'Light, dark, or whichever your device is using.', ['Light', 'Dark', 'System'], 'System'),
           { id: 'accent', name: 'Color scheme', desc: 'The color of selections, links and progress, and the glow behind the glass.', control: <ColorScheme /> },
-          toggle('contrast', 'High contrast', 'Stronger text and borders so surfaces are easier to tell apart.', false),
           choice('background', 'Background', 'What sits behind the glass.', ['Solid', 'Gradient', 'Artwork']),
           choice('radius', 'Corner radius', 'How round buttons, panels and cards are.', ['Sharp', 'Soft', 'Round'], 'Soft'),
         ],
@@ -163,7 +164,7 @@ export const PLAYBACK: Tab[] = [
   {
     id: 'video',
     label: 'Video',
-    about: 'How the picture and the player controls look and behave.',
+    about: 'How the picture looks and how titles play.',
     groups: [
       {
         title: 'Picture',
@@ -176,6 +177,7 @@ export const PLAYBACK: Tab[] = [
       },
       {
         title: 'Controls',
+        about: 'How the player’s buttons look and when they show.',
         rows: [
           choice('glass', 'Button style', 'The look of the player’s buttons.', ['Glass', 'Flat']),
           choice('control-size', 'Control size', 'Buttons scale with the player; this nudges them up or down.', ['Small', 'Default', 'Large'], 'Default'),

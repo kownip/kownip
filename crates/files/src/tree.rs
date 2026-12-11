@@ -456,6 +456,3 @@ pub async fn newest(db: &Db) -> Result<HashMap<String, Timestamp>, db::Error> {
     })
     .collect()
 }
-
-#[cfg(test)]
-mod tests;

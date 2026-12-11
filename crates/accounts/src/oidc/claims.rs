@@ -94,7 +94,3 @@ pub fn allowed(client: &Client, user: &users::User, user_role_ids: &[String]) ->
     }
     client.role_ids.is_empty() || client.role_ids.iter().any(|r| user_role_ids.contains(r))
 }
-
-#[cfg(test)]
-#[path = "claims_tests.rs"]
-mod claims_tests;

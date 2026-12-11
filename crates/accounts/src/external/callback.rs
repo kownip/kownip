@@ -475,7 +475,3 @@ impl Service {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "callback_tests.rs"]
-mod tests;

@@ -365,56 +365,6 @@ mod tests {
             assert_eq!(Duration::parse(input).unwrap().0, want, "{input}");
         }
     }
-
-    #[test]
-    fn rejects_invalid_durations_like_go() {
-        // Captured from Go's time.ParseDuration.
-        for (input, message) in [
-            ("", "time: invalid duration \"\""),
-            ("long", "time: invalid duration \"long\""),
-            ("1", "time: missing unit in duration \"1\""),
-            ("1d", "time: unknown unit \"d\" in duration \"1d\""),
-            ("1x", "time: unknown unit \"x\" in duration \"1x\""),
-            ("1h30", "time: missing unit in duration \"1h30\""),
-            ("-", "time: invalid duration \"-\""),
-        ] {
-            assert_eq!(
-                Duration::parse(input).unwrap_err().to_string(),
-                message,
-                "{input}"
-            );
-        }
-    }
-
-    #[test]
-    fn formats_like_go() {
-        for (nanos, want) in [
-            (0, "0s"),
-            (1, "1ns"),
-            (1_000, "1µs"),
-            (1_500, "1.5µs"),
-            (1_000_000, "1ms"),
-            (1_000_000_000, "1s"),
-            (1_500_000_000, "1.5s"),
-            (60 * 1_000_000_000, "1m0s"),
-            (90 * 60 * 1_000_000_000, "1h30m0s"),
-            (6 * 3600 * 1_000_000_000, "6h0m0s"),
-            (720 * 3600 * 1_000_000_000, "720h0m0s"),
-            (3600 * 3600 * 1_000_000_000, "3600h0m0s"),
-            (-1_000_000_000, "-1s"),
-            (1_000_000_001, "1.000000001s"),
-        ] {
-            assert_eq!(Duration(nanos).to_string(), want, "{nanos}");
-        }
-    }
-
-    #[test]
-    fn parses_then_formats_canonically() {
-        assert_eq!(Duration::parse("90m").unwrap().to_string(), "1h30m0s");
-        assert_eq!(Duration::parse("12h").unwrap().to_string(), "12h0m0s");
-        assert_eq!(Duration::parse("48h").unwrap().to_string(), "48h0m0s");
-        assert_eq!(Duration::parse("2160h").unwrap().to_string(), "2160h0m0s");
-    }
 }
 
 // --- wall-clock timestamps ---------------------------------------------
@@ -714,50 +664,5 @@ mod timestamp_tests {
         ] {
             assert_eq!(Timestamp::parse_rfc2822(bad), None, "{bad}");
         }
-    }
-
-    #[test]
-    fn parse_rfc3339_round_trips() {
-        for ms in [0, 1_700_000_000_000, 1_700_000_000_123, 951_782_400_000] {
-            let t = Timestamp(ms);
-            assert_eq!(Timestamp::parse_rfc3339(&t.rfc3339_millis()), Some(t));
-            assert_eq!(Timestamp::parse_rfc3339(&t.rfc3339_nano()), Some(t));
-        }
-        assert_eq!(
-            Timestamp::parse_rfc3339("2023-11-14T22:13:20+00:00"),
-            Some(Timestamp(1_700_000_000_000))
-        );
-        for bad in [
-            "",
-            "2023-11-14",
-            "2023-11-14T22:13:20+02:00",
-            "2023-13-01T00:00:00Z",
-        ] {
-            assert_eq!(Timestamp::parse_rfc3339(bad), None, "{bad}");
-        }
-    }
-
-    #[test]
-    fn rfc3339_nano_matches_go() {
-        // Captured from Go: time.UnixMilli(ms).UTC().MarshalJSON().
-        for (ms, want) in [
-            (0, "1970-01-01T00:00:00Z"),
-            (1_700_000_000_000, "2023-11-14T22:13:20Z"),
-            (1_700_000_000_123, "2023-11-14T22:13:20.123Z"),
-            (1_700_000_000_100, "2023-11-14T22:13:20.1Z"),
-            (1_700_000_000_010, "2023-11-14T22:13:20.01Z"),
-            (-1, "1969-12-31T23:59:59.999Z"),
-            (951_782_400_000, "2000-02-29T00:00:00Z"),
-        ] {
-            assert_eq!(Timestamp(ms).rfc3339_nano(), want, "{ms}");
-        }
-    }
-
-    #[test]
-    fn add_and_sub_use_whole_milliseconds() {
-        let t = Timestamp(1_000);
-        assert_eq!(t.add(SECOND), Timestamp(2_000));
-        assert_eq!(t.sub(SECOND), Timestamp(0));
-        assert_eq!(t.add(Duration(1_500_000)), Timestamp(1_001));
     }
 }

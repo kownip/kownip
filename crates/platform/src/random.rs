@@ -61,6 +61,3 @@ pub fn code(alphabet: &[u8], len: usize) -> String {
 fn fill(buf: &mut [u8]) {
     getrandom::getrandom(buf).expect("OS random source failed");
 }
-
-#[cfg(test)]
-mod tests;

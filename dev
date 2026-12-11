@@ -1,0 +1,774 @@
+#!/usr/bin/env node
+// Dev environment launcher for kownip. Usage: ./dev <preset> [flags]   (./dev list for presets; plain ./dev runs the default)
+import { spawn, spawnSync } from 'node:child_process'
+import { createInterface } from 'node:readline'
+import { watch, mkdirSync, mkdtempSync, existsSync, realpathSync, cpSync, rmSync, writeFileSync, readFileSync, chmodSync, renameSync, copyFileSync, accessSync, constants as fsConstants } from 'node:fs'
+import { connect, createServer } from 'node:net'
+import { networkInterfaces, tmpdir } from 'node:os'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { DatabaseSync } from 'node:sqlite'
+
+// The checkout this script is in (the main one or a worktree): moss at its root, kow in kow/.
+const mossDir = dirname(fileURLToPath(import.meta.url))
+// The folder that holds the main checkout, and beside it what is in no repo (.data, .content, .secrets) and
+// kownip-site. Found through git, so a worktree uses the same data as the main checkout.
+const ROOT = findRoot()
+function findRoot() {
+  const git = spawnSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: mossDir, encoding: 'utf8' })
+  if (git.status !== 0) throw new Error(`cannot find the main checkout of ${mossDir}: ${git.error?.message ?? git.stderr.trim()}`)
+  return dirname(dirname(git.stdout.trim()))
+}
+// The kow folder to run: the one in this checkout, or another one (KOW_DIR=<worktree>/kow ./dev public), as in scripts/dev/phone-preview.sh.
+const KOW_DIR = process.env.KOW_DIR ? resolve(process.env.KOW_DIR) : join(mossDir, 'kow')
+const SITE_DIR = join(ROOT, 'kownip-site')
+// Where real moss keeps its database and work files. Persistent: nothing here is ever deleted.
+// DEV_DATA_DIR overrides it (e.g. to test against an empty dir).
+const DATA_DIR = process.env.DEV_DATA_DIR ? resolve(process.env.DEV_DATA_DIR) : join(ROOT, '.data')
+// The folder Add library's folder browser opens at (moss's KOWNIP_MEDIA_DIR): the test media in .content.
+// A KOWNIP_MEDIA_DIR already set in the shell wins. A media folder saved in the admin portal beats both.
+const MEDIA_DIR = process.env.KOWNIP_MEDIA_DIR || join(ROOT, '.content')
+
+const mossPort = 8080
+const KOW_PORT = 5174
+const SITE_PORT = 5175
+const PREVIEW_PORT = 4174
+
+// Presets: which services to run, and per-service options. Add new ones here.
+//   backend: 'moss' | null (kow alone, pointed at a moss you run yourself)
+const PRESETS = {
+  default: { desc: 'moss (persistent data in .data) + kow; what plain ./dev runs', backend: 'moss' },
+  ephemeral: { desc: 'moss on an empty throwaway database and data folder in the OS temp dir (deleted on exit) + kow', backend: 'moss', ephemeral: true },
+  clean: { desc: 'moss on a throwaway copy of .data (no download clients or indexers) in the OS temp dir (deleted on exit) + kow', backend: 'moss', fresh: true },
+  slow: { desc: 'moss + kow through a slow-response proxy (real .data)', backend: 'moss', slowProxy: true },
+  offline: { desc: 'tmdb-stub + moss on a throwaway copy of .data (no download clients or indexers; OS temp dir) + kow; no TMDB key', backend: 'moss', fresh: true, stub: true },
+  moss: { desc: 'real moss only', backend: 'moss', noKow: true },
+  public: { desc: 'moss (real .data) + kow production build on :4174 via vite preview (LAN; what the phone and the port forward use)', backend: 'moss', preview: true },
+  kow: { desc: 'kow only, proxying to a moss on :8080 you run yourself', backend: null },
+  site: { desc: 'kownip-site (the kownip.com website) only; needs no moss or kow', backend: null, noKow: true, site: true },
+}
+
+// ---------- output ----------
+const COLORS = { moss: 36, kow: 32, dev: 33, 'tmdb-stub': 35, site: 34 }
+const tty = process.stdout.isTTY
+let rl = null
+function out(label, line) {
+  const color = COLORS[label] ?? 37
+  const prefix = tty ? `\x1b[${color}m[${label}]\x1b[0m` : `[${label}]`
+  if (rl || status) { process.stdout.write('\x1b[2K\r') } // clear the prompt or progress line
+  process.stdout.write(`${prefix} ${line}\n`)
+  if (status) process.stdout.write(status)
+  if (rl) rl.prompt(true)
+}
+const log = (m) => out('dev', m)
+
+// A transient bottom line (cargo's progress bar). Redrawn after every normal line, cleared when done.
+let status = ''
+function setStatus(text) {
+  if (!tty) return
+  if (status) process.stdout.write('\x1b[2K\r')
+  status = text
+  if (status) process.stdout.write(status)
+}
+
+// The label-prefixed progress bar line for a service (see setStatus).
+function barLine(label) {
+  const color = COLORS[label] ?? 37
+  const prefix = `\x1b[${color}m[${label}]\x1b[0m`
+  return (text) => setStatus(text ? `${prefix} ${text}` : '')
+}
+
+// `onPartial(text)` gets the unfinished last line after each chunk (a `\r`-redrawn bar); only its
+// latest redraw is kept. Full lines go through out().
+function pipeLines(label, stream, onPartial) {
+  let buf = ''
+  stream.on('data', (d) => {
+    buf += d.toString()
+    let i
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i).replace(/\x1b\[[0-9;]*[A-Za-z]/g, (m) => (onPartial ? '' : m))
+      const last = line.slice(line.lastIndexOf('\r') + 1) // a bar redraw ends in \r, then the real line follows
+      out(label, onPartial ? last : line.replace(/\r$/, ''))
+      buf = buf.slice(i + 1)
+    }
+    if (onPartial) {
+      const clean = buf.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '')
+      const bars = clean.split('\r').filter((x) => x.trim())
+      if (bars.length) onPartial(bars[bars.length - 1])
+    }
+  })
+  stream.on('end', () => { if (buf && !onPartial) out(label, buf) })
+}
+
+// ---------- helpers ----------
+// The only place this script deletes anything is a throwaway folder it created itself with
+// makeThrowaway() in the OS temp dir. Media and content folders are only ever read by moss, and
+// the persistent .data folder is never removed.
+const throwaways = new Set()
+function makeThrowaway() {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'kownip-dev-')))
+  throwaways.add(dir)
+  return dir
+}
+// Copies .data into the throwaway folder without the Usenet logins, other download clients and indexers. moss starts
+// background jobs by itself; on a copy they would use the same accounts as the real moss (the Usenet account has a
+// hard connection limit). Throws when they cannot be removed, so moss never starts with them.
+function copyData(dir) {
+  cpSync(DATA_DIR, dir, { recursive: true })
+  const file = join(dir, 'moss.db')
+  if (!existsSync(file)) return
+  const db = new DatabaseSync(file) // foreign keys are on: what belongs to an indexer goes with it
+  try { db.exec('BEGIN; DELETE FROM download_clients; DELETE FROM indexers; COMMIT') } finally { db.close() }
+}
+function removeThrowaway(dir) {
+  if (!throwaways.has(dir)) throw new Error(`refusing to delete ${dir}: not a folder this script created`)
+  rmSync(dir, { recursive: true, force: true }) // does not follow symlinks
+  throwaways.delete(dir)
+}
+function removeAllThrowaways() {
+  for (const dir of [...throwaways]) {
+    try { removeThrowaway(dir) } catch (e) { console.error(`could not delete ${dir}: ${e.message}`) }
+  }
+}
+// Last resort: a crash or a stray exit still removes the folders (SIGKILL cannot be caught; the OS clears tmp later).
+process.on('exit', removeAllThrowaways)
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+// Whether something listens on `port` on this Mac. Both loopback addresses: Astro listens only on ::1.
+async function portOpen(port) {
+  const open = await Promise.all(['127.0.0.1', '::1'].map((host) => new Promise((resolve) => {
+    const s = connect({ port, host })
+    s.once('connect', () => { s.destroy(); resolve(true) })
+    s.once('error', () => resolve(false))
+  })))
+  return open.includes(true)
+}
+
+async function waitReady(svc, timeoutMs = 120000) {
+  const start = Date.now()
+  while (Date.now() - start < timeoutMs) {
+    if (svc.exited) return false
+    if (svc.ready.http) {
+      try { if ((await fetch(svc.ready.http)).status < 500) return true } catch { /* not up yet */ }
+    } else if (await portOpen(svc.ready.port)) return true
+    await sleep(300)
+  }
+  return false
+}
+
+// ---------- services ----------
+const services = new Map() // name -> svc
+let shuttingDown = false
+
+function killGroup(child, sig) {
+  try { process.kill(-child.pid, sig) } catch { /* already gone */ }
+}
+
+async function stopChild(svc, graceMs = 3000) {
+  const child = svc.child
+  if (!child || svc.exited) return
+  svc.stopping = true
+  killGroup(child, 'SIGTERM')
+  const start = Date.now()
+  while (!svc.exited && Date.now() - start < graceMs) await sleep(50)
+  if (!svc.exited) { killGroup(child, 'SIGKILL'); await sleep(100) }
+  svc.stopping = false
+}
+
+// A one-shot build step (svc.build = { cmd, args, cwd }), output piped under the service's name.
+function runBuild(svc) {
+  const { cmd, args, cwd } = svc.build
+  log(`building ${svc.name}…`)
+  return new Promise((res) => {
+    const child = spawn(cmd, args, { cwd, env: { ...process.env, ...svc.env }, stdio: ['ignore', 'pipe', 'pipe'] })
+    pipeLines(svc.name, child.stdout)
+    pipeLines(svc.name, child.stderr)
+    child.on('error', (e) => { log(`${svc.name} build: ${e.message}`); res(false) })
+    child.on('exit', (code) => res(code === 0))
+  })
+}
+
+function startChild(svc) {
+  svc.exited = false
+  const child = spawn(svc.cmd, svc.args, {
+    cwd: svc.cwd,
+    env: { ...process.env, ...svc.env },
+    detached: true, // own process group, so we can signal cargo/npm grandchildren too
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  svc.child = child
+  pipeLines(svc.name, child.stdout)
+  pipeLines(svc.name, child.stderr)
+  child.on('exit', (code, sig) => {
+    if (svc.child !== child) return
+    svc.exited = true
+    if (svc.stopping || shuttingDown || svc.restarting) return
+    log(`${svc.name} exited (${sig ?? code}); shutting everything down`)
+    shutdown(1)
+  })
+}
+
+// Rust services: cargo build in place (debug profile); the old process keeps running if it fails.
+// Cargo's output (Compiling ..., warnings, errors) is streamed live so a long build never looks hung.
+function cargoBuild(svc) {
+  return new Promise((resolve) => {
+    const started = Date.now()
+    // Cargo only draws its `Building [===>  ] 120/300` bar on a terminal; force it on, and show it as a
+    // single redrawn bottom line. Skipped when the dev> prompt is up (rebuilds) so the two don't fight.
+    const showBar = tty && !rl
+    const env = showBar ? { ...process.env, CARGO_TERM_PROGRESS_WHEN: 'always', CARGO_TERM_PROGRESS_WIDTH: String(Math.min(80, (process.stdout.columns ?? 80) - 8)) } : process.env
+    const child = spawn('cargo', ['build', ...(svc.cargoArgs ?? ['-p', svc.pkg])], {
+      cwd: mossDir, env, stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    pipeLines(svc.name, child.stdout)
+    pipeLines(svc.name, child.stderr, showBar ? barLine(svc.name) : undefined)
+    child.on('error', (e) => { out(svc.name, String(e)); resolve(false) })
+    child.on('close', (code) => {
+      setStatus('')
+      if (code !== 0) return resolve(false)
+      svc.bin = join(mossDir, 'target', 'debug', svc.binName)
+      log(`${svc.name} built in ${((Date.now() - started) / 1000).toFixed(1)}s`)
+      resolve(true)
+    })
+  })
+}
+
+async function restartCargo(svc, why) {
+  if (svc.busy) { svc.again = true; return }
+  svc.busy = true
+  try {
+    do {
+      svc.again = false
+      log(`${why}: rebuilding ${svc.name}`)
+      if (!(await cargoBuild(svc))) { log(`${svc.name} build failed; keeping the old process`); continue }
+      svc.restarting = true
+      await stopChild(svc)
+      startChild(svc)
+      svc.restarting = false
+      if (await waitReady(svc, 30000)) {
+        log(`${svc.name} restarted`)
+        await svc.afterStart?.()
+      } else log(`${svc.name} did not come back up`)
+    } while (svc.again)
+  } finally { svc.busy = false }
+}
+
+// The folders moss is built from (crates/ holds vod too). The rest of the repo (kow/ and its node_modules, docs) needs no rebuild.
+const MOSS_SOURCES = ['src/', 'crates/', 'infinidysk/', 'vendor/']
+// Not in the moss binary, at any depth.
+const NOT_BUILT = new Set(['target', 'node_modules', 'tests', 'benches', 'examples', 'fuzz', 'testdata'])
+// `f` is a path from the repo root. infinidysk's own Cargo.lock is not used: the root one is.
+function needsMossBuild(f) {
+  if (f === 'Cargo.toml' || f === 'Cargo.lock') return true
+  if (!MOSS_SOURCES.some((d) => f.startsWith(d))) return false
+  const parts = f.split('/')
+  const base = parts.pop()
+  if (parts.some((p) => NOT_BUILT.has(p))) return false
+  return base === 'Cargo.toml' || (base.endsWith('.rs') && !base.endsWith('_tests.rs') && base !== 'tests.rs')
+}
+function watchMoss(svc) {
+  let timer = null
+  const w = watch(mossDir, { recursive: true }, (_ev, file) => {
+    if (!file || !watching) return
+    const f = String(file)
+    if (!needsMossBuild(f)) return
+    clearTimeout(timer)
+    timer = setTimeout(() => restartCargo(svc, f), 300)
+  })
+  svc.watcher = w
+}
+let watching = true
+
+// First run (or after .data was deleted): start with an empty data folder.
+function seedDataDir() {
+  mkdirSync(DATA_DIR, { recursive: true })
+}
+
+// ---------- local seed (this host only) ----------
+// The rows a recreated .data gets back (docs/migration-baseline.md, MB1). The seed holds account logins
+// and test users: it lives in .secrets (in no repo), is never committed, and moss's code knows nothing about it.
+// DEV_SEED_DIR overrides it, for testing ./dev reset against a copy.
+const SEED_DIR = process.env.DEV_SEED_DIR ? resolve(process.env.DEV_SEED_DIR) : join(ROOT, '.secrets', 'moss-seed')
+const SEED_TABLES = ['download_clients', 'indexers', 'custom_formats', 'quality_profiles', 'quality_sizes']
+const SEALED_PREFIX = 'sealed:v1:'
+
+function sqlLiteral(v) {
+  if (v === null) return 'NULL'
+  if (typeof v === 'bigint' || typeof v === 'number') return String(v)
+  if (typeof v === 'string') return `'${v.replaceAll("'", "''")}'`
+  throw new Error(`seed-export: cannot write a ${v?.constructor?.name ?? typeof v} value`)
+}
+
+// Writes through a .partial file and a rename, so a failed export never leaves half a seed file.
+function writePrivate(path, data) {
+  const partial = `${path}.partial`
+  writeFileSync(partial, data, { mode: 0o600 })
+  chmodSync(partial, 0o600)
+  renameSync(partial, path)
+}
+
+// Writes the seed tables of .data/moss.db (read-only, one snapshot) to .secrets/moss-seed/seed.sql, and copies
+// .data/secret.key when moss has made one. Prints row counts, never values.
+function seedExport() {
+  const file = join(DATA_DIR, 'moss.db')
+  if (!existsSync(file)) throw new Error(`seed-export: ${file} does not exist`)
+  mkdirSync(SEED_DIR, { recursive: true, mode: 0o700 })
+  chmodSync(join(ROOT, '.secrets'), 0o700)
+  chmodSync(SEED_DIR, 0o700)
+
+  const db = new DatabaseSync(file, { readOnly: true, readBigInts: true })
+  const lines = [`-- Local dev seed for this host. Never commit it. Written by ./dev seed-export on ${new Date().toISOString()}.`, 'BEGIN;']
+  const counts = []
+  let sealed = 0
+  try {
+    db.exec('BEGIN') // one read snapshot for every table
+    for (const table of SEED_TABLES) {
+      const columns = db.prepare(`PRAGMA table_info("${table}")`).all().map((c) => c.name)
+      if (columns.length === 0) throw new Error(`seed-export: no table ${table} in ${file}`)
+      const rows = db.prepare(`SELECT ${columns.map((c) => `"${c}"`).join(', ')} FROM "${table}" ORDER BY rowid`).all()
+      lines.push(`DELETE FROM ${table};`) // the seed replaces any default rows a new schema has
+      for (const row of rows) {
+        if (typeof row.secret === 'string' && row.secret.startsWith(SEALED_PREFIX)) sealed++
+        lines.push(`INSERT INTO ${table} (${columns.join(', ')}) VALUES (${columns.map((c) => sqlLiteral(row[c])).join(', ')});`)
+      }
+      counts.push(`${table} ${rows.length}`)
+    }
+    db.exec('COMMIT')
+  } finally {
+    db.close()
+  }
+  lines.push('COMMIT;', '')
+
+  // A sealed secret opens only with the key it was sealed with (crates/platform/src/sealed.rs).
+  const key = join(DATA_DIR, 'secret.key')
+  const hasKey = existsSync(key)
+  if (sealed > 0 && !hasKey) throw new Error(`seed-export: ${sealed} secrets are sealed but ${key} is missing; nothing written`)
+  writePrivate(join(SEED_DIR, 'seed.sql'), lines.join('\n'))
+  if (hasKey) writePrivate(join(SEED_DIR, 'secret.key'), readFileSync(key))
+  else rmSync(join(SEED_DIR, 'secret.key'), { force: true }) // a stale key would not match these rows
+  console.log(`seed written to ${SEED_DIR}: ${counts.join(', ')}`)
+  console.log(hasKey ? `secret.key copied (${sealed} sealed secrets)` : 'no secret.key yet: the secrets are plain text (moss seals them at its next start)')
+}
+
+// ---------- reset ----------
+// A port nobody listens on, picked by the OS.
+function freePort() {
+  return new Promise((res, rej) => {
+    const s = createServer()
+    s.once('error', rej)
+    s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => res(port)) })
+  })
+}
+
+async function mossAnswers(port) {
+  try { return (await fetch(`http://127.0.0.1:${port}/healthz`)).ok } catch { return false }
+}
+
+// Reads the seed files before anything is moved, so a missing or unreadable seed changes nothing.
+function readSeed() {
+  const files = { sql: join(SEED_DIR, 'seed.sql'), users: join(SEED_DIR, 'users.json') }
+  for (const f of Object.values(files)) {
+    try { accessSync(f, fsConstants.R_OK) } catch { throw new Error(`reset: cannot read ${f}; run ./dev seed-export (users.json is written by hand)`) }
+  }
+  const users = JSON.parse(readFileSync(files.users, 'utf8'))
+  if (users.users?.filter((u) => u.is_admin).length !== 1) throw new Error(`reset: ${files.users} must list exactly one user with is_admin`)
+  const key = join(SEED_DIR, 'secret.key')
+  return { sql: readFileSync(files.sql, 'utf8'), users, key: existsSync(key) ? key : null }
+}
+
+// Runs moss on DATA_DIR on `port` until it answers /healthz. Never 8080: a moss of another session may hold it.
+async function startResetMoss(svc, port) {
+  svc.env = { KOWNIP_SERVER_DATA_DIR: DATA_DIR, KOWNIP_SERVER_HTTP_ADDR: `127.0.0.1:${port}`, KOWNIP_MEDIA_DIR: MEDIA_DIR }
+  svc.ready = { http: `http://127.0.0.1:${port}/healthz` }
+  startChild(svc)
+  if (!(await waitReady(svc))) throw new Error(`reset: moss did not answer on 127.0.0.1:${port}`)
+}
+
+// Makes the seed users through moss's API, so moss hashes the passwords and checks its own rules. The setup call
+// needs no token while no user exists; the rest send the admin's bearer token (exempt from the Origin check).
+// A failure names the call and moss's error code, never a password or token.
+async function makeUsers(port, seed) {
+  const base = `http://127.0.0.1:${port}/api/v1`
+  let token = ''
+  const call = async (method, path, body) => {
+    const res = await fetch(`${base}${path}`, {
+      method,
+      headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify(body),
+    })
+    const json = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(`reset: ${method} /api/v1${path} answered ${res.status} ${json.code ?? json.error?.code ?? ''}`.trim())
+    return json
+  }
+  const admin = seed.users.find((u) => u.is_admin)
+  if (admin.permissions?.length) throw new Error('reset: users.json gives the admin permissions; an admin has them all, remove them')
+  const setup = await call('POST', '/auth/setup', { username: admin.username, display_name: admin.display_name, password: admin.password })
+  token = setup.token
+  const ids = new Map([[admin.username, setup.user.id]])
+  const roles = new Map()
+  for (const name of seed.roles) roles.set(name, (await call('POST', '/admin/roles', { name })).id)
+  for (const u of seed.users) {
+    if (u === admin) continue
+    const made = await call('POST', '/admin/users', { username: u.username, display_name: u.display_name, password: u.password, is_admin: !!u.is_admin, permissions: u.permissions ?? [] })
+    ids.set(u.username, made.id)
+  }
+  for (const u of seed.users) {
+    if (!u.roles?.length) continue
+    const roleIds = u.roles.map((r) => roles.get(r) ?? (() => { throw new Error(`reset: users.json gives ${u.username} the unknown role ${r}`) })())
+    await call('PUT', `/admin/users/${ids.get(u.username)}/roles`, { role_ids: roleIds })
+  }
+  return [...ids.keys()]
+}
+
+// Applies seed.sql (one BEGIN/COMMIT) with foreign keys on. On an error nothing of it is kept.
+function applySeed(sql) {
+  const db = new DatabaseSync(join(DATA_DIR, 'moss.db'))
+  try {
+    db.exec('PRAGMA foreign_keys = ON')
+    try { db.exec(sql) } catch (e) {
+      if (db.isTransaction) db.exec('ROLLBACK')
+      throw new Error(`reset: seed.sql did not apply (${e.message}); nothing from it was kept. Fix the seed (./dev seed-export, or edit it to match the schema)`)
+    }
+    return SEED_TABLES.map((t) => `${t} ${db.prepare(`SELECT count(*) AS n FROM "${t}"`).get().n}`)
+  } finally { db.close() }
+}
+
+// Recreates DATA_DIR from the local seed (docs/migration-baseline.md, step 3). The old folder is moved to
+// <parent>/.data-old/<UTC stamp>/, never deleted. Prints counts and usernames, never seed values.
+async function reset() {
+  if (!process.env.DEV_DATA_DIR && (await mossAnswers(mossPort))) {
+    throw new Error(`reset: a moss answers on :${mossPort} and may use ${DATA_DIR}; stop it first (./dev, ./dev moss or ./dev public)`)
+  }
+  const seed = readSeed()
+  if (spawnSync('cargo', ['--version']).status !== 0) throw new Error('reset: cargo is not installed or not on PATH')
+  const svc = { name: 'moss', pkg: 'moss', binName: 'moss', exited: true }
+  if (!(await cargoBuild(svc))) throw new Error('reset: moss build failed; nothing was moved')
+  svc.cmd = svc.bin
+  svc.args = []
+
+  if (existsSync(DATA_DIR)) {
+    const old = join(dirname(DATA_DIR), '.data-old', new Date().toISOString().replace(/\.\d+Z$/, 'Z').replaceAll(':', '-'))
+    mkdirSync(dirname(old), { recursive: true })
+    renameSync(DATA_DIR, old)
+    const size = spawnSync('du', ['-sh', old], { encoding: 'utf8' }).stdout.split('\t')[0]
+    log(`old data moved to ${old} (${size}); delete it yourself when it is no longer needed`)
+    mkdirSync(DATA_DIR)
+    if (existsSync(join(old, 'settings.toml'))) copyFileSync(join(old, 'settings.toml'), join(DATA_DIR, 'settings.toml'))
+  } else mkdirSync(DATA_DIR, { recursive: true })
+  if (seed.key) {
+    copyFileSync(seed.key, join(DATA_DIR, 'secret.key'))
+    chmodSync(join(DATA_DIR, 'secret.key'), 0o600)
+  }
+
+  // moss creates the schema on its first start, and the users are made in that run. The seed rows come last, with
+  // moss stopped: moss has no switch for its background jobs, so it never runs with the seed's accounts here.
+  const port = await freePort()
+  let made
+  try {
+    await startResetMoss(svc, port)
+    made = await makeUsers(port, seed.users)
+  } finally {
+    await stopChild(svc, 30000)
+  }
+  if (!svc.exited) throw new Error('reset: moss did not stop')
+  log(`users made: ${made.join(', ')}`)
+  log(`seed applied: ${applySeed(seed.sql).join(', ')}`)
+}
+
+// ---------- main ----------
+function parseArgs(argv) {
+  const opts = { flags: {}, rest: [] }
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]
+    if (a === '--help') opts.flags.help = true
+    else if (a === '--no-watch') opts.flags.noWatch = true
+    else if (a === '--https') opts.flags.https = true
+    else if (a === '--no-https') opts.flags.https = false
+    else if (a === '--lan') opts.flags.lan = true
+    else if (a === '--delay') {
+      const value = argv[++i]
+      if (value === undefined || !/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) > 2147483647) throw new Error('--delay requires a non-negative integer in milliseconds (at most 2147483647)')
+      opts.flags.delay = Number(value)
+    }
+    else opts.rest.push(a)
+  }
+  return opts
+}
+
+// Non-internal IPv4 addresses of this Mac, en0 (Wi-Fi) first.
+function lanAddresses() {
+  const out = []
+  for (const [name, addrs] of Object.entries(networkInterfaces())) {
+    for (const a of addrs ?? []) {
+      if (a.family === 'IPv4' && !a.internal) out.push({ name, ip: a.address })
+    }
+  }
+  out.sort((a, b) => (a.name === 'en0' ? -1 : 0) - (b.name === 'en0' ? -1 : 0))
+  return out.map((a) => a.ip)
+}
+
+function usage(presetName) {
+  if (presetName) {
+    const preset = PRESETS[presetName]
+    console.log(`Usage: ./dev ${presetName}${preset.backend === 'moss' ? ' [--no-watch] [--lan]' : ''}${!preset.noKow ? ' [--https|--no-https]' : ''}${preset.slowProxy ? ' [--delay ms]' : ''}`)
+    console.log(`\n${preset.desc}\n\nOptions:`)
+    if (preset.backend === 'moss') {
+      console.log('  --no-watch   disable automatic moss rebuilds')
+      console.log('  --lan        bind moss to 0.0.0.0 so devices on the LAN (a real iPhone) can reach it')
+    }
+    if (!preset.noKow) {
+      console.log('  --https      serve kow over HTTPS with a self-signed certificate')
+      console.log('  --no-https   serve kow over HTTP (default)')
+    }
+    console.log('  --help       show help for this preset')
+    if (preset.slowProxy) {
+      console.log('\nSlow preset options:')
+      console.log('  --delay ms   response delay in milliseconds (default: 1500)')
+    }
+    return
+  }
+  console.log('Usage: ./dev [preset] [options]\n')
+  console.log('Presets:')
+  for (const [n, p] of Object.entries(PRESETS)) console.log(`  ${n.padEnd(20)} ${p.desc}`)
+  console.log('\nCommands:')
+  console.log(`  ${'seed-export'.padEnd(20)} write the local dev seed (download clients, indexers, formats, profiles, sizes) from .data to .secrets/moss-seed`)
+  console.log(`  ${'reset'.padEnd(20)} move .data to .data-old/<stamp>, recreate it and restore the seed from .secrets/moss-seed (stop moss first)`)
+  console.log('\nOptions:')
+  console.log('  --no-watch            disable automatic moss rebuilds')
+  console.log('  --lan                 bind moss to 0.0.0.0 so devices on the LAN (a real iPhone) can reach it')
+  console.log('  --https               serve kow over HTTPS with a self-signed certificate')
+  console.log('  --no-https            serve kow over HTTP (default)')
+  console.log('  --help                show this help, or preset-specific help after a preset')
+}
+
+async function shutdown(code = 0) {
+  if (shuttingDown) return
+  shuttingDown = true
+  log('stopping…')
+  rl?.close()
+  for (const svc of services.values()) svc.watcher?.close()
+  await Promise.all([...services.values()].map(stopChild))
+  removeAllThrowaways()
+  process.exit(code)
+}
+
+async function main() {
+  const { flags, rest } = parseArgs(process.argv.slice(2))
+  const name = rest[0] ?? 'default'
+  if (name === 'list' || name === 'help' || (flags.help && rest.length === 0)) return usage()
+  if (name === 'seed-export') return seedExport()
+  if (name === 'reset') return reset()
+  const preset = PRESETS[name]
+  if (!preset) { console.error(`unknown preset "${name}"\n`); usage(); process.exit(2) }
+
+  if (flags.help) return usage(name)
+  if (flags.lan && preset.backend !== 'moss') throw new Error('--lan needs a preset that runs moss')
+  if (flags.delay !== undefined && !preset.slowProxy) throw new Error('--delay is only supported with the slow preset')
+
+  watching = !flags.noWatch
+
+  process.on('SIGINT', () => shutdown(0))
+  process.on('SIGTERM', () => shutdown(0))
+  process.on('SIGHUP', () => shutdown(0))
+
+  const plan = []
+  const mossEnv = {}
+  if (preset.backend === 'moss') {
+    mossEnv.KOWNIP_SERVER_HTTP_ADDR = `${flags.lan ? '0.0.0.0' : '127.0.0.1'}:${mossPort}`
+    if (preset.ephemeral || preset.fresh) {
+      // Everything moss writes (database, logs, images, transcode work files, its TMPDIR) goes under one
+      // throwaway folder in the OS temp dir. It is deleted on exit.
+      const dir = makeThrowaway()
+      if (preset.fresh) {
+        seedDataDir()
+        copyData(dir)
+      }
+      const tmp = join(dir, 'tmp')
+      mkdirSync(tmp, { recursive: true })
+      mossEnv.KOWNIP_SERVER_DATA_DIR = dir
+      mossEnv.TMPDIR = tmp
+      log(`${preset.fresh ? 'throwaway copy of the database, without download clients and indexers,' : 'empty throwaway database'} in ${dir} (deleted on exit)`)
+    } else {
+      seedDataDir()
+      mossEnv.KOWNIP_SERVER_DATA_DIR = DATA_DIR
+      log(`data kept in ${relative(ROOT, DATA_DIR)} (survives restarts)`)
+    }
+    mossEnv.KOWNIP_MEDIA_DIR = MEDIA_DIR
+    // Passkeys and the OIDC provider need a public URL: the address in the browser, which is kow's
+    // dev server (it forwards the API to moss). A KOWNIP_SERVER_PUBLIC_URL set in the shell wins.
+    // Not with --lan: a phone uses an IP address, and passkeys refuse IP addresses.
+    if (!process.env.KOWNIP_SERVER_PUBLIC_URL && !flags.lan) {
+      mossEnv.KOWNIP_SERVER_PUBLIC_URL = `http://localhost:${preset.preview ? PREVIEW_PORT : KOW_PORT}`
+    }
+    // Offline: a fake TMDB on :18090. Both binaries are built with the `mock` feature so cargo
+    // compiles the library once. The throwaway data copy (preset.fresh) keeps stub metadata out of .data.
+    const cargoArgs = preset.stub ? ['--features', 'mock', '--bin', 'moss'] : undefined
+    if (preset.stub) {
+      const stubPort = 18090
+      mossEnv.KOWNIP_METADATA_TMDB_BASE_URL = `http://127.0.0.1:${stubPort}/3`
+      mossEnv.KOWNIP_METADATA_TMDB_API_KEY = 'offline-stub-key'
+      mossEnv.KOWNIP_METADATA_TVDB_BASE_URL = `http://127.0.0.1:${stubPort}/tvdb/v4`
+      mossEnv.KOWNIP_METADATA_TVDB_API_KEY = 'offline-stub-key'
+      plan.push({
+        name: 'tmdb-stub', pkg: 'moss', binName: 'tmdb-stub', cwd: mossDir, cargo: true,
+        cargoArgs: ['--features', 'mock', '--bin', 'tmdb-stub'],
+        port: stubPort, ready: { port: stubPort }, env: {}, args: ['-addr', `127.0.0.1:${stubPort}`],
+      })
+    }
+    plan.push({
+      name: 'moss', pkg: 'moss', binName: 'moss', cwd: mossDir, cargo: true, cargoArgs,
+      port: mossPort, ready: { http: `http://127.0.0.1:${mossPort}/healthz` }, env: mossEnv,
+    })
+  }
+
+  if (preset.slowProxy) {
+    plan.push({
+      name: 'slow-proxy', cwd: mossDir, cmd: process.execPath, args: [join(mossDir, 'scripts', 'dev', 'slow-proxy.mjs'), String(flags.delay ?? 1500)],
+      port: 19081, ready: { port: 19081 }, env: { SLOW_PROXY_TARGET: `http://127.0.0.1:${mossPort}` },
+    })
+  }
+
+  if (!preset.noKow) {
+    const target = preset.slowProxy ? 19081 : mossPort
+    const https = flags.https ?? false
+    if (preset.preview) {
+      // The production build, served by `vite preview` on all interfaces. It forwards /api to moss
+      // through the same server.proxy as the dev server (KOW_API_TARGET). `restart kow` rebuilds.
+      if (https) throw new Error('--https is not supported with the public preset')
+      plan.push({
+        name: 'kow', cwd: join(KOW_DIR, 'apps', 'app'), cmd: join(KOW_DIR, 'node_modules', '.bin', 'vite'),
+        args: ['preview', '--host', '0.0.0.0', '--port', String(PREVIEW_PORT), '--strictPort'],
+        build: { cmd: 'npm', args: ['run', 'build', '-w', '@kow/app'], cwd: KOW_DIR },
+        port: PREVIEW_PORT, ready: { port: PREVIEW_PORT },
+        env: { KOW_API_TARGET: `http://127.0.0.1:${target}`, FORCE_COLOR: '0' },
+      })
+    } else plan.push({
+      name: 'kow', cwd: KOW_DIR, cmd: 'npm', args: ['run', 'dev'], port: KOW_PORT,
+      ready: { port: KOW_PORT },
+      env: { KOW_API_TARGET: `http://127.0.0.1:${target}`, ...(https ? { KOW_HTTPS: '1' } : {}), FORCE_COLOR: '0' },
+    })
+  }
+
+  if (preset.site) {
+    if (!existsSync(join(SITE_DIR, 'package.json'))) {
+      console.error('kownip-site is not scaffolded yet (no package.json); see kownip-site/TODO.md'); process.exit(1)
+    }
+    plan.push({
+      name: 'site', cwd: SITE_DIR, cmd: 'npm', args: ['run', 'dev', '--', '--port', String(SITE_PORT)], port: SITE_PORT,
+      // ASTRO_DEV_BACKGROUND=0: Astro 7 detaches `astro dev` when it detects an AI agent; the
+      // launcher must own the process, so force the foreground server.
+      ready: { port: SITE_PORT }, env: { FORCE_COLOR: '0', ASTRO_DEV_BACKGROUND: '0' },
+    })
+  }
+
+  for (const p of plan) {
+    if (await portOpen(p.port)) {
+      console.error(`port ${p.port} is already in use (needed by ${p.name}); stop whatever is on it first`)
+      process.exit(1)
+    }
+  }
+  if (plan.some((p) => p.cargo) && spawnSync('cargo', ['--version']).status !== 0) {
+    console.error('cargo is not installed or not on PATH'); process.exit(1)
+  }
+
+  log(`preset ${name}${watching && preset.backend === 'moss' ? ' (watching moss sources)' : ''}`)
+  for (const p of plan) {
+    const svc = { ...p, exited: true, ready: p.ready }
+    services.set(p.name, svc)
+    if (svc.cargo) {
+      log(`building ${svc.name} (first build can take a few minutes)…`)
+      if (!(await cargoBuild(svc))) { console.error('initial build failed'); return shutdown(1) }
+      svc.cmd = svc.bin
+      svc.args = p.args ?? []
+    }
+    if (svc.build && !(await runBuild(svc))) { console.error(`${svc.name} build failed`); return shutdown(1) }
+    startChild(svc)
+    if (!(await waitReady(svc))) {
+      log(`${svc.name} did not become ready`)
+      return shutdown(1)
+    }
+    log(`${svc.name} ready`)
+    if (svc.cargo) watchMoss(svc)
+  }
+
+  const urls = []
+  if (services.has('kow')) {
+    const s = services.get('kow')
+    if (preset.preview) {
+      urls.push(`kow:  http://localhost:${PREVIEW_PORT}/   admin: /#/admin   (production build)`)
+      for (const ip of lanAddresses()) urls.push(`kow (LAN): http://${ip}:${PREVIEW_PORT}/`)
+    } else urls.push(`kow:  ${s.env.KOW_HTTPS ? 'https' : 'http'}://localhost:${KOW_PORT}/   admin: /#/admin`)
+  }
+  if (services.has('site')) urls.push(`site: http://localhost:${SITE_PORT}/`)
+  if (services.has('moss')) {
+    urls.push(`moss: http://127.0.0.1:${mossPort}/`)
+    if (flags.lan) {
+      const lan = lanAddresses()
+      if (lan.length === 0) urls.push('moss (LAN): no LAN IPv4 address found')
+      for (const ip of lan) urls.push(`moss (LAN): http://${ip}:${mossPort}/`)
+    }
+  }
+  for (const u of urls) log(u)
+
+  startPrompt(name, preset)
+}
+
+// ---------- prompt ----------
+function startPrompt(presetName, preset) {
+  if (!process.stdin.isTTY) return
+  const commands = ['restart', 'watch', 'status', 'help', 'quit']
+  rl = createInterface({
+    input: process.stdin, output: process.stdout, prompt: 'dev> ',
+    completer: (line) => {
+      const parts = line.split(/\s+/)
+      const pool = parts.length <= 1 ? commands
+        : parts[0] === 'restart' ? ['moss', 'kow', 'site']
+        : parts[0] === 'watch' ? ['on', 'off'] : []
+      const cur = parts[parts.length - 1]
+      const hits = pool.filter((c) => c.startsWith(cur))
+      return [hits.length ? hits : pool, cur]
+    },
+  })
+  rl.on('close', () => { if (!shuttingDown) shutdown(0) })
+  rl.on('line', async (line) => {
+    const [cmd, ...args] = line.trim().split(/\s+/)
+    try { await handle(cmd, args, line.trim().slice(cmd?.length ?? 0).trim(), preset) } catch (e) { log(`error: ${e.message}`) }
+    if (!shuttingDown) rl.prompt()
+  })
+  log('type "help" for commands')
+  rl.prompt()
+}
+
+async function handle(cmd, args, raw, preset) {
+  switch (cmd) {
+    case '': case undefined: return
+    case 'help':
+      log('restart moss|kow|site | watch on|off | status | quit')
+      return
+    case 'watch':
+      if (args[0] !== 'on' && args[0] !== 'off') { return log(`watch is ${watching ? 'on' : 'off'}`) }
+      watching = args[0] === 'on'
+      return log(`watch ${args[0]}`)
+    case 'restart': {
+      const svc = services.get(args[0])
+      if (!svc) throw new Error(`not running: ${args[0] ?? '(name?)'}`)
+      if (svc.cargo) return restartCargo(svc, 'manual restart')
+      if (svc.build && !(await runBuild(svc))) return log(`${svc.name} build failed; preview not restarted`)
+      svc.restarting = true
+      await stopChild(svc)
+      startChild(svc)
+      svc.restarting = false
+      return log(`${svc.name} restarted`)
+    }
+    case 'status':
+      for (const s of services.values()) log(`${s.name}: ${s.exited ? 'stopped' : 'running'} (pid ${s.child?.pid})`)
+      return log(`watch ${watching ? 'on' : 'off'}`)
+    case 'quit': case 'exit':
+      return shutdown(0)
+    default:
+      throw new Error(`unknown command "${cmd}" (try help)`)
+  }
+}
+
+main().catch((e) => { console.error(e); shutdown(1) })

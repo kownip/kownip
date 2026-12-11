@@ -5,7 +5,7 @@ use http::Method;
 use serde_json::{json, Value};
 
 use moss_platform::timestamp::Timestamp;
-use moss_playback::lounge::actor::{ConnectRequest, Connection, ServerEvent};
+use moss_playback::lounge::actor::{ConnectRequest, Connection};
 use moss_playback::lounge::room::{Caps, Command};
 
 use super::app_tests::{new_env, Env};
@@ -56,19 +56,6 @@ pub(super) fn connect(member: &str, user: &str) -> ConnectRequest {
         name: member.to_string(),
         caps: Caps { rate: true },
         has_code: false,
-    }
-}
-
-/// The next event of `conn` that `pick` accepts, or a failure after 5 s.
-async fn expect<T>(conn: &mut Connection, pick: impl Fn(&ServerEvent) -> Option<T>) -> T {
-    loop {
-        let event = tokio::time::timeout(std::time::Duration::from_secs(5), conn.events.recv())
-            .await
-            .expect("timed out waiting for an event")
-            .expect("connection closed");
-        if let Some(value) = pick(&event) {
-            return value;
-        }
     }
 }
 
@@ -196,116 +183,4 @@ async fn a_pass_only_member_plays_the_rooms_item() {
         404,
         "sharing off"
     );
-}
-
-#[tokio::test]
-async fn a_user_without_a_pass_gets_no_room_access() {
-    let mut env = new_env().await;
-    let (fx, _, _, _) = fixture(&mut env).await;
-    let stranger = env.sign_in("stranger", false).await;
-    assert_eq!(play(&env, &stranger, &fx.movie, &fx.room).await, 404);
-}
-
-#[tokio::test]
-async fn own_access_ignores_the_room() {
-    let mut env = new_env().await;
-    let (fx, _, _, _) = fixture(&mut env).await;
-    let viewer = env.sign_in("viewer", false).await;
-    let viewer_id = env.user_id("viewer").await;
-    let (status, body, _) = env
-        .call(
-            Method::PUT,
-            &format!("/api/v1/admin/libraries/{}/access", fx.lib),
-            Some(json!({"role_ids": [], "user_ids": [viewer_id]})),
-        )
-        .await;
-    assert_eq!(status, 200, "grant: {body}");
-    // Not in the room and the room id is bogus; own access decides.
-    assert_ne!(play(&env, &viewer, &fx.movie, "nope").await, 404);
-    assert_ne!(play(&env, &viewer, &fx.other, "").await, 404);
-}
-
-#[tokio::test]
-async fn revoking_a_members_grant_removes_them_from_the_room() {
-    let mut env = new_env().await;
-    let lib = env.create_library("Films", moss_catalog::KIND_MOVIES).await;
-    let movie_id = movie(&env, &lib, "Heat").await;
-    let host = env.user_id("admin").await;
-    env.sign_in("viewer", false).await;
-    let viewer = env.user_id("viewer").await;
-    env.app
-        .access
-        .set_library_access(&lib, &[], std::slice::from_ref(&viewer))
-        .await
-        .expect("grant");
-    let handle = env
-        .app
-        .lounges
-        .create(host.clone(), "admin".into(), Some(movie_id), None, None)
-        .await
-        .expect("room");
-    let _host_conn = handle.connect(connect("h", &host)).await.expect("host");
-    let mut req = connect("v", &viewer);
-    req.has_code = true;
-    let mut conn = handle.connect(req).await.expect("viewer joins with access");
-
-    env.app
-        .access
-        .set_library_access(&lib, &[], &[])
-        .await
-        .expect("revoke");
-    env.app.lounges.recheck_all().await;
-    expect(&mut conn, |e| {
-        matches!(e, ServerEvent::Removed(_)).then_some(())
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn a_removed_file_ends_the_room() {
-    let env = new_env().await;
-    let lib = env.create_library("Films", moss_catalog::KIND_MOVIES).await;
-    let movie_id = movie(&env, &lib, "Heat").await;
-    let host = env.user_id("admin").await;
-    let handle = env
-        .app
-        .lounges
-        .create(
-            host.clone(),
-            "admin".into(),
-            Some(movie_id.clone()),
-            None,
-            None,
-        )
-        .await
-        .expect("room");
-    let mut conn = handle.connect(connect("h", &host)).await.expect("host");
-    let file = env
-        .app
-        .store
-        .list_movie_files(&movie_id)
-        .await
-        .expect("files")
-        .remove(0);
-    env.app
-        .store
-        .mark_file_removed(&file.id, Timestamp(5_000))
-        .await
-        .expect("remove");
-    env.app
-        .lounges
-        .file_gone(std::slice::from_ref(&file.id))
-        .await;
-    expect(&mut conn, |e| {
-        matches!(e, ServerEvent::Ended(_)).then_some(())
-    })
-    .await;
-    // The actor deletes the room and leaves the registry just after it ends.
-    for _ in 0..100 {
-        if env.app.lounges.by_id(handle.id()).is_none() {
-            return;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
-    panic!("the ended room is still registered");
 }

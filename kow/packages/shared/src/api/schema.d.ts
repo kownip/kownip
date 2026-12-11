@@ -4359,6 +4359,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/metadata/{id}/details": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get a movie's or series' details from its provider
+         * @description The row of `getTitleMetadata`, with what the provider says beyond it:
+         *     a backdrop, the cast and crew, the title's ids and a series' seasons.
+         *     moss asks the provider, stores the row detailed, and reuses the answer
+         *     for 10 minutes. The online search permission applies. Each user has the
+         *     same limit per minute as for online searches, counted apart from them;
+         *     a reused answer does not count. A season or an episode has no details
+         *     (404).
+         */
+        get: operations["getTitleDetails"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/settings": {
         parameters: {
             query?: never;
@@ -9536,6 +9564,26 @@ export interface components {
                 kind: "movie" | "series" | "episode";
                 id: string;
                 library_id: string;
+            }[];
+        };
+        /** @description A title's row, with what its provider says beyond it. */
+        TitleDetails: components["schemas"]["TitleMetadata"] & {
+            /** @description The provider's absolute image URL. */
+            backdrop_url?: string;
+            /** @description At most 50, first billed first. `profile_url` is the provider's absolute image URL. */
+            cast: components["schemas"]["Credit"][];
+            /** @description At most 50, directors and writers first. `profile_url` is the provider's absolute image URL. */
+            crew: components["schemas"]["Credit"][];
+            external_ids: components["schemas"]["ExternalIds"];
+            /** @description A series only. Season 0 is the specials. */
+            seasons?: {
+                number: number;
+                name?: string;
+                overview?: string;
+                /** @description The first air date, `YYYY-MM-DD`. */
+                air_date?: string;
+                /** @description Absent when the provider does not say. */
+                episode_count?: number;
             }[];
         };
         UserSetting: {
@@ -19322,6 +19370,67 @@ export interface operations {
             };
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    getTitleDetails: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The row and its details. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TitleDetails"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            /** @description Online search is turned off for users (`online_search_disabled`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            /** @description The per-user limit is reached (`rate_limited`); wait `Retry-After` seconds. */
+            429: {
+                headers: {
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The provider did not answer (`provider_error`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The title's provider is not configured (`no_providers`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     listUserSettings: {

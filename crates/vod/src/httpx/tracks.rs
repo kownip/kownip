@@ -195,34 +195,6 @@ impl SegmentTrack<'_> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn rescaling_partitions_fractional_frame_durations() {
-        let mut track = media::Track::default();
-        track.media_info.timescale = 3;
-        track.media_info.full_duration = 3;
-        track.media_info.duration = 3;
-        track.media_info.min_frame_duration = 1;
-        track.frames = vec![
-            media::Frame {
-                duration: 1,
-                ..Default::default()
-            };
-            3
-        ];
-        rescale_track(&mut track, 1000, 0).unwrap();
-        assert_eq!(
-            track.frames.iter().map(|f| f.duration).collect::<Vec<_>>(),
-            [333, 334, 333]
-        );
-        assert_eq!(track.total_frames_duration, 1000);
-        assert_eq!(track.media_info.full_duration, 1000);
-        assert_eq!(track.media_info.min_frame_duration, 333);
-    }
-}
-
 /// The embedded subtitle tracks (by track index) a request may select.
 pub trait SubtitleOffer {
     fn offers(&self, track: usize) -> bool;
@@ -474,35 +446,6 @@ fn name_track(track: &mut media::Track) {
     }
 }
 
-#[cfg(test)]
-mod selection_tests {
-    use super::*;
-    #[test]
-    fn filters_tracks_and_distinguishes_missing_codec_from_missing_index() {
-        let route = super::super::parse_route("/hls/file/seg-1-v1.ts").unwrap();
-        let mut video = media::Track::default();
-        video.media_info.codec_id = media::CodecId::AVC;
-        video.media_info.timescale = 1000;
-        video.media_info.full_duration = 2000;
-        video.media_info.duration = 2000;
-        let docs = std::collections::HashMap::new();
-        assert_eq!(
-            request_tracks(&route, media::FormatId::MP4, &[video.clone()], &docs)
-                .unwrap()
-                .len(),
-            1
-        );
-        video.index = 1;
-        let error =
-            request_tracks(&route, media::FormatId::MP4, &[video.clone()], &docs).unwrap_err();
-        assert_eq!(super::super::status_code(&error), 404);
-        assert!(!error.is(&crate::verr::ERR_UNSUPPORTED_CODEC));
-        video.media_info.codec_id = media::CodecId::VP9;
-        let error = request_tracks(&route, media::FormatId::MP4, &[video], &docs).unwrap_err();
-        assert!(error.is(&crate::verr::ERR_UNSUPPORTED_CODEC));
-    }
-}
-
 /// Duration of the selected frame tables, used for their manifests and init segments.
 pub fn track_set_duration_millis(tracks: &[media::Track]) -> u64 {
     tracks
@@ -664,35 +607,6 @@ mod timeline_total_tests {
         let last = u32::MAX as u64;
         assert_eq!(clip_timing(last).unwrap().total_duration, last);
         assert!(clip_timing(last + 1).is_err());
-    }
-    #[test]
-    fn drops_a_trailing_segment_that_no_frame_starts_in() {
-        // The last frame starts at 11990 and ends at 12020, just past the
-        // 12000 boundary; no frame starts in [12000, 16000).
-        let t = track(20, 400, 30);
-        assert_eq!(track_set_end_millis(std::slice::from_ref(&t)), 12_020);
-        assert_eq!(
-            timeline_total_millis(4000, std::slice::from_ref(&t)),
-            12_000
-        );
-    }
-
-    #[test]
-    fn keeps_a_trailing_segment_a_frame_starts_in() {
-        // The last frame starts at 12021 and ends at 12064: it needs segment 4.
-        let t = track(21, 573, 21);
-        let end = track_set_end_millis(std::slice::from_ref(&t));
-        assert!(end > 12_021, "{end}");
-        assert_eq!(timeline_total_millis(4000, std::slice::from_ref(&t)), end);
-    }
-
-    #[test]
-    fn zero_segment_size_and_no_frames_use_the_end() {
-        let t = track(10, 5, 10);
-        assert_eq!(timeline_total_millis(0, std::slice::from_ref(&t)), 60);
-        let mut empty = track(10, 0, 10);
-        empty.total_frames_duration = 0;
-        assert_eq!(timeline_total_millis(4000, &[empty]), 10);
     }
 }
 

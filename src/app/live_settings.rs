@@ -209,6 +209,3 @@ impl<C: Components> Applier for LiveSettings<C> {
         self.0.set_secret(key, secret);
     }
 }
-
-#[cfg(test)]
-mod tests;

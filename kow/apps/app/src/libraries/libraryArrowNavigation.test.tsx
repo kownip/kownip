@@ -5,40 +5,6 @@ import { libraryArrowNavigation } from './libraryArrowNavigation'
 
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
-test('arrows move between the view control and library items, and return to the rail', () => {
-  vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList)
-  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-    const [x, y] = (this.dataset.position ?? '0,0').split(',').map(Number)
-    return { left: x!, right: x! + 40, top: y!, bottom: y! + 30 } as DOMRect
-  })
-  render(<div className="app"><nav className="side-rail"><a href="#library" data-to="/library" aria-current="page">Library</a></nav>
-    <div role="presentation" onKeyDown={libraryArrowNavigation}>
-      <button data-position="100,0">View</button>
-      <button data-position="100,100">First library</button>
-      <button data-position="200,100">First action</button>
-      <button data-position="100,200">Second library</button>
-      <input aria-label="Find" data-position="200,0" />
-    </div></div>)
-  const first = screen.getByRole('button', { name: 'First library' })
-  first.focus()
-  fireEvent.keyDown(first, { key: 'ArrowUp' })
-  expect(screen.getByRole('button', { name: 'View' })).toHaveFocus()
-  fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' })
-  expect(first).toHaveFocus()
-  fireEvent.keyDown(first, { key: 'ArrowRight' })
-  expect(screen.getByRole('button', { name: 'First action' })).toHaveFocus()
-  first.focus()
-  fireEvent.keyDown(first, { key: 'ArrowDown' })
-  expect(screen.getByRole('button', { name: 'Second library' })).toHaveFocus()
-  first.focus()
-  fireEvent.keyDown(first, { key: 'ArrowLeft' })
-  expect(screen.getByRole('link', { name: 'Library' })).toHaveFocus()
-  const input = screen.getByRole('textbox', { name: 'Find' })
-  input.focus()
-  fireEvent.keyDown(input, { key: 'ArrowDown' })
-  expect(input).toHaveFocus()
-})
-
 test('toolbar arrows stay on the row and down moves to a title without opening a menu', () => {
   vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList)
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {

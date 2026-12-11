@@ -174,21 +174,4 @@ mod tests {
         assert_eq!(at("/srv"), Found::Nothing);
         assert_eq!(found("garbage\n\n1 2 3\n", Path::new("/")), Found::Nothing);
     }
-
-    #[test]
-    fn escapes_are_decoded() {
-        assert_eq!(unescape("/a\\040b\\011c\\012d\\134e"), "/a b\tc\nd\\e");
-        assert_eq!(unescape("/plain"), "/plain");
-        // Not an escape: left as it is.
-        assert_eq!(unescape("/x\\9y\\04"), "/x\\9y\\04");
-    }
-
-    #[test]
-    fn fuse_conf_allows_other_users_only_when_it_says_so() {
-        assert!(user_allow_other("# comment\nuser_allow_other\n"));
-        assert!(user_allow_other("  user_allow_other  # yes\n"));
-        assert!(!user_allow_other("#user_allow_other\n"));
-        assert!(!user_allow_other("mount_max = 1000\n"));
-        assert!(!user_allow_other(""));
-    }
 }

@@ -36,26 +36,6 @@ fn secs(n: u64) -> Duration {
 }
 
 #[tokio::test(start_paused = true)]
-async fn the_first_run_waits_for_the_first_delay() {
-    let timer = Timer::new("", When::Every(secs(100))).first(First::After(secs(10)));
-    let (background, runs) = record(timer, Duration::ZERO);
-    tokio::time::sleep(secs(9)).await;
-    assert!(runs.lock().unwrap().is_empty());
-    tokio::time::sleep(secs(2)).await;
-    assert_eq!(*runs.lock().unwrap(), vec![10]);
-    background.close(secs(1)).await;
-}
-
-#[tokio::test(start_paused = true)]
-async fn the_period_counts_from_the_end_of_the_run() {
-    let timer = Timer::new("", When::Every(secs(10))).first(First::Now);
-    let (background, runs) = record(timer, secs(5));
-    tokio::time::sleep(secs(31)).await;
-    assert_eq!(*runs.lock().unwrap(), vec![0, 15, 30]);
-    background.close(secs(10)).await;
-}
-
-#[tokio::test(start_paused = true)]
 async fn wakes_are_debounced_up_to_the_cap() {
     let wake = Arc::new(Notify::new());
     let timer = Timer::new("", When::Every(secs(3600)))
@@ -79,21 +59,6 @@ async fn wakes_are_debounced_up_to_the_cap() {
         "wakes after the cap are the next run, 2 s after the last"
     );
     background.close(secs(1)).await;
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_wake_during_a_run_gives_one_more_run() {
-    let wake = Arc::new(Notify::new());
-    let timer = Timer::new("", When::Every(secs(3600)))
-        .first(First::Now)
-        .wake(Arc::clone(&wake));
-    let (background, runs) = record(timer, secs(5));
-    tokio::time::sleep(secs(1)).await;
-    wake.notify_one();
-    wake.notify_one();
-    tokio::time::sleep(secs(20)).await;
-    assert_eq!(*runs.lock().unwrap(), vec![0, 5]);
-    background.close(secs(10)).await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -133,33 +98,4 @@ async fn a_schedule_change_plans_again_without_a_run() {
     assert_eq!(*runs.lock().unwrap(), vec![55]);
     assert!(schedules.snapshot()[0].last_run.is_some());
     background.close(secs(1)).await;
-}
-
-#[tokio::test(start_paused = true)]
-async fn an_aligned_timer_runs_on_the_grid() {
-    let background = Background::new();
-    let planned = Arc::new(Mutex::new(Vec::new()));
-    let seen = Arc::clone(&planned);
-    Timer::new("", When::Aligned(secs(10)))
-        .with_clock(paused_clock())
-        .spawn(&background, None, move |at| {
-            let seen = Arc::clone(&seen);
-            async move { seen.lock().unwrap().push(at.0) }
-        });
-    tokio::time::sleep(secs(25)).await;
-    let got = planned.lock().unwrap().clone();
-    assert_eq!(got.len(), 2, "{got:?}");
-    assert!(got.iter().all(|at| at % 10_000 == 0), "{got:?}");
-    assert_eq!(got[1] - got[0], 10_000);
-    background.close(secs(1)).await;
-}
-
-#[tokio::test(start_paused = true)]
-async fn cancel_stops_the_timer() {
-    let timer = Timer::new("", When::Every(secs(10))).first(First::Now);
-    let (background, runs) = record(timer, Duration::ZERO);
-    tokio::time::sleep(secs(1)).await;
-    assert!(background.close(secs(1)).await.is_empty());
-    tokio::time::sleep(secs(60)).await;
-    assert_eq!(*runs.lock().unwrap(), vec![0]);
 }

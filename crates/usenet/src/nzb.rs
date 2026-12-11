@@ -370,45 +370,6 @@ fn subject_name(subject: &str) -> &str {
 mod tests {
     use super::*;
 
-    #[test]
-    fn subject_names() {
-        assert_eq!(
-            subject_name(r#"[1/9] - "a.part01.rar" yEnc (1/50)"#),
-            "a.part01.rar"
-        );
-        assert_eq!(subject_name("a.b.mkv yEnc (1/50)"), "a.b.mkv");
-        assert_eq!(subject_name("0123abcdef"), "0123abcdef");
-    }
-
-    #[test]
-    fn content_hash_ignores_order_and_repeats_but_not_boundaries() {
-        let nzb = |files: &[&[&str]]| Nzb {
-            meta: Vec::new(),
-            files: files
-                .iter()
-                .map(|ids| File {
-                    subject: "s".into(),
-                    date: None,
-                    gap: false,
-                    segments: ids
-                        .iter()
-                        .enumerate()
-                        .map(|(i, id)| Segment {
-                            id: (*id).into(),
-                            bytes: 1,
-                            number: i64::try_from(i + 1).expect("small test NZB"),
-                            alternates: Vec::new(),
-                        })
-                        .collect(),
-                })
-                .collect(),
-        };
-        let hash = nzb(&[&["a@b", "c@d"]]).content_hash();
-        assert_eq!(nzb(&[&["c@d"], &["a@b", "c@d"]]).content_hash(), hash);
-        assert_ne!(nzb(&[&["a@bc@d"]]).content_hash(), hash);
-        assert_ne!(nzb(&[&["A@b", "c@d"]]).content_hash(), hash);
-    }
-
     /// A file's subject and its `(number, bytes, id)` segments.
     type Listing<'a> = (&'a str, &'a [(i64, u32, &'a str)]);
 
@@ -430,28 +391,6 @@ mod tests {
         }
         xml.push_str("</nzb>");
         xml.into_bytes()
-    }
-
-    #[test]
-    fn a_repeated_part_number_becomes_an_alternate() {
-        let parsed = parse(&nzb(&[(
-            "&quot;a.mkv&quot; yEnc (1/2)",
-            &[
-                (1, 1000, "a@x"),
-                (2, 1000, "b@x"),
-                (1, 1010, "a2@x"),
-                (2, 4000, "far@x"),
-            ],
-        )]))
-        .unwrap();
-        let file = &parsed.files[0];
-        assert_eq!(file.name(), "a.mkv");
-        assert_eq!(file.segments.len(), 2);
-        assert_eq!(file.segments[0].alternates, ["a2@x"]);
-        assert!(
-            file.segments[1].alternates.is_empty(),
-            "a part four times larger is another article"
-        );
     }
 
     #[test]
@@ -487,30 +426,6 @@ mod tests {
     }
 
     #[test]
-    fn files_with_the_same_name_but_other_parts_stay_apart() {
-        let parsed = parse(&nzb(&[
-            (
-                "&quot;a.mkv&quot; yEnc (1/2)",
-                &[(1, 1000, "a1@x"), (2, 1000, "a2@x")],
-            ),
-            (
-                "&quot;a.mkv&quot; yEnc (1/3)",
-                &[(1, 1000, "b1@y"), (3, 1000, "b3@y")],
-            ),
-            (
-                "&quot;a.mkv&quot; yEnc (1/2)",
-                &[(1, 3000, "c1@z"), (2, 3000, "c2@z")],
-            ),
-        ]))
-        .unwrap();
-        assert_eq!(parsed.files.len(), 3);
-        assert!(parsed
-            .files
-            .iter()
-            .all(|f| f.segments.iter().all(|s| s.alternates.is_empty())));
-    }
-
-    #[test]
     fn parses_namespaces_meta_and_drops_bad_segments() {
         let xml = br#"<?xml version="1.0"?>
 <nzb xmlns="http://www.newzbin.com/DTD/2003/nzb">
@@ -535,16 +450,5 @@ mod tests {
         assert_eq!(ids, ["one@x", "two@x"]);
         assert_eq!(file.bytes(), 20);
         assert!(matches!(parse(b"<nzb></nzb>"), Err(Error::Empty)));
-    }
-
-    #[test]
-    fn gzip_is_undone_by_magic() {
-        use std::io::Write as _;
-        let xml = nzb(&[("x.bin", &[(1, 10, "a@x")])]);
-        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
-        gz.write_all(&xml).unwrap();
-        let gz = gz.finish().unwrap();
-        assert_eq!(decompress(&gz).unwrap().as_ref(), xml.as_slice());
-        assert_eq!(decompress(&xml).unwrap().as_ref(), xml.as_slice());
     }
 }

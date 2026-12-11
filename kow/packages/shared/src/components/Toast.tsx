@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useLayoutEffect, useReducer, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import './Toast.css'
 
@@ -26,8 +26,14 @@ function topModal(): HTMLDialogElement | null {
 }
 
 export function Toast({ message, action, onHold }: ToastProps) {
-  // Chosen when the message is shown: a dialog that opens later covers the toast until the next one.
+  // Chosen when the message is shown: a dialog that opens later covers the toast until the next one. When its dialog
+  // closes (the action that shows a toast often closes the dialog too), the toast moves to what is under it.
+  const [, chooseAgain] = useReducer((n: number) => n + 1, 0)
   const host = message === null ? null : topModal()
+  useLayoutEffect(() => {
+    host?.addEventListener('close', chooseAgain)
+    return () => host?.removeEventListener('close', chooseAgain)
+  }, [host])
   const toast = (
     <div
       className="toast"

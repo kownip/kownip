@@ -25,7 +25,7 @@ import { MemberStrip, PlayerLounge } from '../lounge/PlayerLounge'
 import { useRoomPresence } from '../lounge/presence'
 import { filesQuery, itemAudioKeys, itemAudioQuery, itemSubtitleKeys, itemSubtitleQuery, progressKeys, seriesProgressKeys, seriesQuery } from '../queries/titles'
 import './PlayerHost.css'
-import { enterFullscreen, useCast, useNativeFullscreen, useStreamSubtitles, useZoomCompensation } from './host/hooks'
+import { enterFullscreen, useCast, useNativeFullscreen, useNowPlaying, useStreamSubtitles, useZoomCompensation } from './host/hooks'
 import { CLOSE_MS, FADE_MS, HOLD_MS, IDLE_MS, LATE_MS, PLAYER_KEYS, POP_MS, ROOM_HOLD_MAX, SHORTCUTS, SKIP, TALLY_FADE_MS, TALLY_MS, TURN_MS, isTextEntry } from './host/constants'
 import { useMiniBox } from './host/useMiniBox'
 import { Btn, CornerLine, SeekBar } from './host/controls'
@@ -54,6 +54,9 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const video = useRef<HTMLVideoElement>(null)
   const root = useRef<HTMLDivElement>(null)
   const idle = useRef<number>(0)
+  // Before the effect that loads the stream, so the stream starts with its name.
+  useNowPlaying(session.title, session.sub)
+  const menuUp = useRef(false) // a menu is open: the controls stay, or the button it hangs from would vanish under it
   const cast = useCast(video)
   const phone = usePhoneLayout()
   const roomSync = useContext(SyncContext)
@@ -125,6 +128,10 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   }, [roomHold, started, intro])
   const holding = roomHold && !holdOver
   const pouring = intro && started && settled && !holding
+  // Until the picture shows, the controls that need a loaded stream are off. Quality, audio and subtitles stay on: they
+  // choose which stream loads.
+  const booting = !started || intro
+  const bootOff = booting && 'Available when the video has loaded'
   const [speed, setSpeed] = useState(1)
   const files = useQuery(filesQuery(session.id))
   const choices = subtitleChoices(files.data?.files.find((f) => f.playable) ?? files.data?.files[0])
@@ -215,7 +222,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
     if (opening === false || intro || !rolling) return
     const next = opening === 'in' ? 'out' : opening === 'out' ? 'gone' : false
     const ms = opening === 'in' ? HOLD_MS : opening === 'out' ? POP_MS : 100
-    const t = window.setTimeout(() => { if (opening === 'in') setUp(false); setOpening(next) }, reducedMotion() ? 0 : ms)
+    const t = window.setTimeout(() => { if (opening === 'in') setUp(menuUp.current); setOpening(next) }, reducedMotion() ? 0 : ms)
     return () => window.clearTimeout(t)
   }, [opening, intro, rolling])
 
@@ -235,7 +242,6 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
 
   // Mouse, touch and keys bring the controls up, except while the page is opening: its play button has the screen to itself
   // until it is gone, so a mouse that keeps moving cannot bring the controls in, out and in again.
-  const menuUp = useRef(false) // a menu is open: the controls stay, or the button it hangs from would vanish under it
   // A move during the opening is kept: when the opening ends within IDLE_MS of it, the controls come up at once, so a
   // pointer that moved then can press a button (hidden controls take no taps).
   const movedAt = useRef(0)
@@ -275,6 +281,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   }
   // In a room where only the host controls playback, the play, skip and seek controls are off for everyone else.
   const hostOnly = driven && !!lounge?.room && !canControl(lounge.room, findMe(lounge.members, lounge.memberId))
+  const hostOff = hostOnly && 'Only the host can do this'
   const toggle = () => { if (!locked) controller.toggle() }
   const skipLabel = snap.segment && started && !intro && !hostOnly && snap.phase !== 'upnext' ? SKIP_LABELS[snap.segment.kind] : undefined
   // A touch (or pen) tap on the picture only shows or hides the controls; play and pause stay on the play button. A mouse
@@ -285,6 +292,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
     if (tap.current.wasUp) { window.clearTimeout(idle.current); setUp(false) } else wake()
   }
   const skip = (by: number) => {
+    if (booting) return
     controller.skip(by)
     const dir = by < 0 ? -1 : 1
     setHop((h) => ({ dir, n: (h?.n ?? 0) + 1, total: h && !h.done && h.dir === dir ? h.total + Math.abs(by) : Math.abs(by) }))
@@ -302,8 +310,8 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
       hudTimer.current = window.setTimeout(() => setHud(undefined), TALLY_FADE_MS)
     }, 1200)
   }
-  const nudge = (by: number) => { controller.setVolume(controller.volume + by); if (by > 0 && muted) controller.setMuted(false); showHud(controller.volume, muted && by <= 0) }
-  const mute = (fromKey?: boolean) => { const off = !muted; controller.setMuted(off); ping('mute'); if (fromKey) showHud(controller.volume, off) }
+  const nudge = (by: number) => { if (booting) return; controller.setVolume(controller.volume + by); if (by > 0 && muted) controller.setMuted(false); showHud(controller.volume, muted && by <= 0) }
+  const mute = (fromKey?: boolean) => { if (booting) return; const off = !muted; controller.setMuted(off); ping('mute'); if (fromKey) showHud(controller.volume, off) }
   const fullscreen = () => {
     ping('full')
     if (document.fullscreenElement) void document.exitFullscreen(); else enterFullscreen(root.current, video.current) }
@@ -358,6 +366,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
       lateTimer.current = window.setTimeout(() => setLate(false), LATE_MS)
     }
     const openControl = (label: string, unavailable: string) => {
+      if (!initial) return // the tracks are not known yet
       const button = root.current?.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
       if (!button) { setToast(unavailable); return }
       button.focus()
@@ -371,7 +380,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
       a: () => openControl('Audio', 'No other audio tracks for this title'),
       s: () => openControl('Subtitles', 'No subtitles for this title'),
       v: () => openControl('Video quality', 'Video quality is unavailable'),
-      i: minimize, c: () => { if (cast.can) cast.open(); else setToast('AirPlay / Cast is unavailable') },
+      i: minimize, c: () => { if (booting) return; if (cast.can) cast.open(); else setToast('AirPlay / Cast is unavailable') },
     }
     const act = map[e.key]
     if (act) { e.preventDefault(); act() }
@@ -383,7 +392,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
 
   return (
     // eslint-disable-next-line jsx-a11y/no-static-element-interactions -- it holds the controls and is not one itself: the handlers wake them, take the shortcuts and drag the corner card
-    <div ref={root} className="pl" data-mode={full ? 'full' : 'mini'} data-up={!!failed || up || !playing || (opening && opening !== 'gone') || undefined} data-opening={opening || undefined} data-locked={locked || undefined} data-hush={hush || undefined} data-late={late || undefined} data-boot={started && !intro ? undefined : ''} data-pour={pouring ? '' : undefined} data-failed={failed ? '' : undefined}
+    <div ref={root} className="pl" data-mode={full ? 'full' : 'mini'} data-up={!!failed || up || !playing || (opening && opening !== 'gone') || undefined} data-opening={opening || undefined} data-locked={locked || undefined} data-hush={hush || undefined} data-late={late || undefined} data-boot={booting ? '' : undefined} data-pour={pouring ? '' : undefined} data-failed={failed ? '' : undefined}
       style={full ? undefined : mini.style} onPointerDown={full ? undefined : mini.start}
       onPointerMove={full ? (e) => { if (e.pointerType === 'mouse') wake() } : undefined} onKeyDown={full ? key : undefined} onKeyUp={full ? spaceUp : undefined} tabIndex={-1} aria-label="Player">
       {/* eslint-disable-next-line jsx-a11y/media-has-caption -- the page draws the subtitles in its own layer */}
@@ -427,7 +436,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
             {driven && lounge?.room && <MemberStrip members={lounge.members} room={lounge.room} />}
             {/* At phone width the cast button sits at the top right, on the row of Back and the title (as Plex). It is
                 drawn only when a screen is found. */}
-            {phone && cast.can && <Btn label={cast.airplay ? 'AirPlay' : 'Cast'} className="pl-cast" on={cast.wireless} onClick={cast.open}><CastIcon /></Btn>}
+            {phone && cast.can && <Btn label={cast.airplay ? 'AirPlay' : 'Cast'} className="pl-cast" disabled={bootOff} on={cast.wireless} onClick={cast.open}><CastIcon /></Btn>}
           </div>
           {driven && <PlayerLounge upNextNote={snap.next && sameId(lounge?.room?.up_next?.item_id, snap.next.id) ? nextUp?.note : undefined} />}
           {snap.phase === 'upnext' && nextUp && <UpNextPrompt key={nextUp.id} next={nextUp} onPlay={playNext} onCancel={() => controller.declineNext()} />}
@@ -446,35 +455,35 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
           {toast && <div className="kow-glass kow-glass--toast pl-toast" data-material="toast" role="status">{toast}</div>}
 
           <div className="pl-mid">
-            <Btn disabled={hostOnly} label={`Back ${SKIP} seconds`} onClick={() => skip(-SKIP)}><span key={hop?.dir === -1 ? hop.n : 0} className="pl-hop" data-dir={hop?.dir === -1 ? -1 : undefined}><SkipBackIcon /></span></Btn>
-            <Btn disabled={hostOnly} label={playing && !opening ? 'Pause' : 'Play'} onClick={toggle} className="pl-big"><span className="pl-swap" data-icon={playing && !opening ? 'pause' : 'play'}><PlayIcon /><PauseIcon /></span></Btn>
-            <Btn disabled={hostOnly} label={`Forward ${SKIP} seconds`} onClick={() => skip(SKIP)}><span key={hop?.dir === 1 ? hop.n : 0} className="pl-hop" data-dir={hop?.dir === 1 ? 1 : undefined}><SkipForwardIcon /></span></Btn>
+            <Btn disabled={hostOff} label={`Back ${SKIP} seconds`} onClick={() => skip(-SKIP)}><span key={hop?.dir === -1 ? hop.n : 0} className="pl-hop" data-dir={hop?.dir === -1 ? -1 : undefined}><SkipBackIcon /></span></Btn>
+            <Btn disabled={hostOff} label={playing && !opening ? 'Pause' : 'Play'} onClick={toggle} className="pl-big"><span className="pl-swap" data-icon={playing && !opening ? 'pause' : 'play'}><PlayIcon /><PauseIcon /></span></Btn>
+            <Btn disabled={hostOff} label={`Forward ${SKIP} seconds`} onClick={() => skip(SKIP)}><span key={hop?.dir === 1 ? hop.n : 0} className="pl-hop" data-dir={hop?.dir === 1 ? 1 : undefined}><SkipForwardIcon /></span></Btn>
             {hop && <div className="pl-tally" data-dir={hop.dir} data-done={hop.done || undefined} aria-hidden="true"><span key={hop.n}>{hop.dir < 0 ? '−' : '+'}{hop.total}s</span></div>}
           </div>
 
           <div className="pl-foot">
-            <SeekBar controller={controller} hostOnly={hostOnly} room={driven} />
+            <SeekBar controller={controller} disabled={hostOff || bootOff} room={driven} />
             <div className="pl-tools">
               <Btn label="Minimise to a small window" onClick={minimize}><MiniPlayerIcon /></Btn>
               {/* In a Lounge Room the room owns the speed (small changes keep the devices in sync). */}
-              {!(driven && lounge?.room) && <Btn label="Playback speed" onClick={() => { const s = nextSpeed(speed); setSpeed(s); controller.setRate(s) }} className="pl-text">{speed}×</Btn>}
+              {!(driven && lounge?.room) && <Btn label="Playback speed" disabled={bootOff} onClick={() => { const s = nextSpeed(speed); setSpeed(s); controller.setRate(s) }} className="pl-text">{speed}×</Btn>}
               <div className="pl-vol">
-                <Btn label={muted ? 'Unmute' : 'Mute'} onClick={() => mute()} ping={pings.mute ?? 0}><span className="pl-swap" data-icon={muted ? 'muted' : 'volume'}><VolumeIcon /><MutedIcon /></span></Btn>
-                <input type="range" min={0} max={1} step={0.01} aria-label="Volume" value={muted ? 0 : snap.volume} style={{ '--v': `${(muted ? 0 : snap.volume) * 100}%` } as CSSProperties}
+                <Btn label={muted ? 'Unmute' : 'Mute'} disabled={bootOff} onClick={() => mute()} ping={pings.mute ?? 0}><span className="pl-swap" data-icon={muted ? 'muted' : 'volume'}><VolumeIcon /><MutedIcon /></span></Btn>
+                <input type="range" min={0} max={1} step={0.01} aria-label="Volume" disabled={booting} value={muted ? 0 : snap.volume} style={{ '--v': `${(muted ? 0 : snap.volume) * 100}%` } as CSSProperties}
                   onChange={(e) => { const x = Number(e.target.value); controller.setVolume(x); if (x > 0 && muted) controller.setMuted(false) }} />
               </div>
               <span className="pl-sp" />
               <LoungeWidget variant="player" />
-              {!phone && cast.can && <Btn label="Cast to a screen" on={cast.wireless} onClick={cast.open}><CastIcon /></Btn>}
+              {!phone && cast.can && <Btn label="Cast to a screen" disabled={bootOff} on={cast.wireless} onClick={cast.open}><CastIcon /></Btn>}
               <Menu label="Video quality" triggerLabel="Video quality" triggerClassName="kow-glass kow-glass--control pl-btn" triggerMaterial="control" selection="single" container={root} allowOutsideClick focusSelectedOnKeyboardOpen onOpenChange={menuOpen}
                 items={[{ group: 'Video quality' }, ...qualities.map((q) => ({ label: q.label, checked: q.id === shownQuality, onSelect: () => pickQuality(q.id) }))]} footer={videoNote}><QualityIcon /></Menu>
               {audios.length > 1 && (
-                <Menu label="Audio" triggerLabel="Audio" triggerClassName="kow-glass kow-glass--control pl-btn" triggerMaterial="control" selection="single" container={root} allowOutsideClick focusSelectedOnKeyboardOpen onOpenChange={menuOpen}
+                <Menu label="Audio" disabled={!initial} triggerLabel="Audio" triggerClassName="kow-glass kow-glass--control pl-btn" triggerMaterial="control" selection="single" container={root} allowOutsideClick focusSelectedOnKeyboardOpen onOpenChange={menuOpen}
                   items={[{ group: 'Audio' }, { label: 'Use series or account default', onSelect: useDefaultAudio }, 'separator', ...audios.map((a) => ({ label: a.label, checked: a.number === activeAudio, onSelect: () => pickAudio(a) }))]} footer={audioNote}><AudioIcon /></Menu>
               )}
               {choices.length === 0
-                ? <Btn label="Subtitles" onClick={() => setToast('No subtitles for this title')}><SubtitlesIcon /></Btn>
-                : <Menu label="Subtitles" triggerLabel="Subtitles" triggerClassName={`kow-glass kow-glass--control pl-btn${activeSub ? ' pl-on' : ''}`} triggerMaterial="control" selection="single" container={root} allowOutsideClick focusSelectedOnKeyboardOpen onOpenChange={menuOpen}
+                ? <Btn label="Subtitles" disabled={bootOff} onClick={() => setToast('No subtitles for this title')}><SubtitlesIcon /></Btn>
+                : <Menu label="Subtitles" disabled={!initial} triggerLabel="Subtitles" triggerClassName={`kow-glass kow-glass--control pl-btn${activeSub ? ' pl-on' : ''}`} triggerMaterial="control" selection="single" container={root} allowOutsideClick focusSelectedOnKeyboardOpen onOpenChange={menuOpen}
                     items={[{ group: 'Subtitles' }, { label: 'Use series or account default', onSelect: useDefaultSubtitle }, 'separator', { label: 'Off', checked: activeSub === 0, onSelect: () => pickSub('off') },
                       ...choices.map((c) => ({ label: c.picture ? `${c.label} · burned in` : c.label, checked: activeSub === c.number, onSelect: () => pickSub(c) }))]}><SubtitlesIcon /></Menu>}
               <Btn label="Fullscreen" onClick={fullscreen} ping={pings.full ?? 0}><FullscreenIcon /></Btn>

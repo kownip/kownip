@@ -587,16 +587,4 @@ impl Client {
             .first()
             .map_or(0, |e| e.pool.downloads().available_permits())
     }
-
-    /// The request slots the current providers share.
-    #[cfg(test)]
-    pub(crate) fn downloads(&self) -> Arc<Downloads> {
-        self.snapshot()[0].pool.downloads()
-    }
-
-    /// Runs `f` on the circuit breaker of provider `index`.
-    #[cfg(test)]
-    pub(crate) fn with_breaker<T>(&self, index: usize, f: impl FnOnce(&Breaker) -> T) -> T {
-        f(&self.snapshot()[index].breaker)
-    }
 }

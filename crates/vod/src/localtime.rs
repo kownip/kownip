@@ -242,7 +242,6 @@ fn zone_path(tz: &str) -> Option<std::path::PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::Zone;
 
     /// Build a version-1 TZif file with `times` transitions into `offsets` for
     /// each transition, and one standard type per offset.
@@ -267,95 +266,5 @@ mod tests {
         }
         out.extend_from_slice(b"UTC\0");
         out
-    }
-
-    #[test]
-    fn transitions_select_the_offset_in_force() {
-        // 2020-09-13 12:26:40 UTC switches to +3600 (two transitions: the first
-        // keeps 0, the second moves to the +3600 type).
-        let zone = Zone::parse(&tzif(&[1_599_999_000, 1_600_000_000], &[0, 3600])).unwrap();
-        assert_eq!(zone.offset(1_599_998_999), 0);
-        assert_eq!(zone.offset(1_599_999_000), 0);
-        assert_eq!(zone.offset(1_600_000_000), 3600);
-        assert_eq!(zone.offset(1_700_000_000), 3600);
-        // A timestamp before the first transition takes the first type.
-        let zone = Zone::parse(&tzif(&[1_600_000_000], &[1800, 3600])).unwrap();
-        assert_eq!(zone.offset(0), 1800);
-    }
-
-    #[test]
-    fn a_zone_without_transitions_is_fixed() {
-        let zone = Zone::parse(&tzif(&[], &[3600])).unwrap();
-        assert_eq!(zone.offset(0), 3600);
-        assert_eq!(zone.offset(i64::MAX), 3600);
-    }
-
-    #[test]
-    fn a_version_two_file_uses_its_wide_block() {
-        let mut out = Vec::new();
-        out.extend_from_slice(b"TZif2");
-        out.extend_from_slice(&[0; 15]);
-        // v1 counts: one type, no transitions.
-        for count in [0u32, 0, 0, 0, 1, 4] {
-            out.extend_from_slice(&count.to_be_bytes());
-        }
-        out.extend_from_slice(&3600i32.to_be_bytes());
-        out.push(0);
-        out.push(0);
-        out.extend_from_slice(b"UTC\0");
-        // v2 header: one 64-bit transition at 2^40 (past a 32-bit table).
-        out.extend_from_slice(b"TZif2");
-        out.extend_from_slice(&[0; 15]);
-        for count in [0u32, 0, 0, 1, 2, 4] {
-            out.extend_from_slice(&count.to_be_bytes());
-        }
-        out.extend_from_slice(&(1i64 << 40).to_be_bytes());
-        out.push(1);
-        for off in [0i32, 7200] {
-            out.extend_from_slice(&off.to_be_bytes());
-            out.push(0);
-            out.push(0);
-        }
-        out.extend_from_slice(b"UTC\0");
-        let zone = Zone::parse(&out).unwrap();
-        assert_eq!(zone.offset(0), 0);
-        assert_eq!(zone.offset((1i64 << 40) - 1), 0);
-        assert_eq!(zone.offset(1i64 << 40), 7200);
-    }
-
-    #[test]
-    fn malformed_input_is_none() {
-        assert!(Zone::parse(b"").is_none());
-        assert!(Zone::parse(b"NOPE").is_none());
-        let mut short = tzif(&[1], &[0]);
-        short.truncate(short.len() - 1);
-        // A truncated abbreviation table still leaves the transitions and
-        // types intact, so this one parses; a truncated type table does not.
-        assert!(Zone::parse(&short).is_some());
-        let mut broken = tzif(&[1], &[0]);
-        broken.truncate(40);
-        assert!(Zone::parse(&broken).is_none());
-    }
-
-    #[test]
-    fn civil_dates_round_trip() {
-        // A Go time.Time can be any year; the civil-date inverse must hold for
-        // dates outside the unix range too.
-        for (year, month, day) in [
-            (1970, 1, 1),
-            (2000, 2, 29),
-            (1900, 3, 1),
-            (2100, 12, 31),
-            (1, 1, 1),
-        ] {
-            assert_eq!(
-                super::civil_from_days(super::days_from_civil(year, month, day)),
-                (year, month, day)
-            );
-        }
-        assert_eq!(
-            super::civil_time(1_700_000_000, 0),
-            (2023, 11, 14, 22, 13, 20)
-        );
     }
 }

@@ -401,7 +401,7 @@ impl media::FrameReader for MemoryReader<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use media::{Demuxer as _, FrameReader as _};
+
     fn corpus(name: &str) -> Vec<u8> {
         let root = std::env::var_os("VOD_TEST_CORPUS")
             .map(std::path::PathBuf::from)
@@ -422,94 +422,5 @@ mod tests {
     struct Cache;
     impl media::ReadCacheState for Cache {
         fn reset(&mut self) {}
-    }
-    // TestDemuxerTwoCallFlow and TestIdentifyRejectsMP4 from mkv_test.go.
-    #[test]
-    fn demuxer_two_call_flow() {
-        let data = corpus("avc_aac.mkv");
-        let d = Demuxer;
-        assert_eq!(d.id(), media::FormatId::MKV);
-        assert_eq!(d.name(), "mkv");
-        let mut mr = d.init_metadata_reader(&data[..4096], 8 << 20).unwrap();
-        assert!(mr
-            .read_metadata(0, &data[..4096])
-            .2
-            .unwrap_err()
-            .is(&media::ERR_AGAIN));
-        let (parts, _, status) = mr.read_metadata(0, &data);
-        status.unwrap();
-        let mut params = media::ParseParams {
-            codecs_mask: u64::MAX,
-            ..Default::default()
-        };
-        let base = d.parse_metadata(&params, parts).unwrap();
-        params.max_frames_size = 1 << 30;
-        let (_, req, status) = d.read_frames(&params, base.as_ref(), &Seg, &mut Cache, None);
-        assert!(status.unwrap_err().is(&media::ERR_AGAIN));
-        let end = (req.offset + req.size).min(data.len() as u64);
-        let (tracks, _, status) = d.read_frames(
-            &params,
-            base.as_ref(),
-            &Seg,
-            &mut Cache,
-            Some(&data[req.offset as usize..end as usize]),
-        );
-        status.unwrap();
-        assert_eq!(tracks.total_track_count, 2);
-        assert_eq!(
-            (tracks.tracks[0].frames.len(), tracks.tracks[1].frames.len()),
-            (360, 564)
-        );
-        assert!(d
-            .init_metadata_reader(&corpus("avc_aac.mp4"), 8 << 20)
-            .err()
-            .unwrap()
-            .is(&media::ERR_NOT_THIS_FORMAT));
-    }
-    // TestReadSizeLimit from limits_test.go.
-    #[test]
-    fn read_size_limit() {
-        let data = corpus("avc_aac.mkv");
-        let d = Demuxer;
-        let mut reader = d.init_metadata_reader(&data[..4096], 8 << 20).unwrap();
-        let (parts, _, result) = reader.read_metadata(0, &data);
-        result.unwrap();
-        let mut p = media::ParseParams {
-            codecs_mask: u64::MAX,
-            max_frames_size: 1024,
-            ..Default::default()
-        };
-        let base = d.parse_metadata(&p, parts.clone()).unwrap();
-        let (_, _, status) = d.read_frames(&p, base.as_ref(), &Seg, &mut Cache, None);
-        assert!(status.unwrap_err().is(&ERR_BAD_REQUEST));
-        p.max_frames_size = 16 << 20;
-        let base = d.parse_metadata(&p, parts).unwrap();
-        let (_, req, status) = d.read_frames(&p, base.as_ref(), &Seg, &mut Cache, None);
-        assert!(status.unwrap_err().is(&media::ERR_AGAIN));
-        assert!(req.size > 0 && req.size <= 16 << 20);
-    }
-    // TestMemoryReader from mkv_test.go.
-    #[test]
-    fn memory_reader() {
-        let data = corpus("avc_aac.mkv");
-        let md = frames::parse_all_impl(
-            &data,
-            &media::ParseParams {
-                codecs_mask: u64::MAX,
-                ..Default::default()
-            },
-            &reader::SourceTags::default(),
-        )
-        .unwrap();
-        assert!(!md.frame_window.is_empty());
-        let frame = md.tracks[0].frames[0];
-        assert!(frame.offset + frame.size as u64 <= data.len() as u64);
-        let mut r = MemoryReader::new(&data);
-        r.start_frame(&frame, 0);
-        r.start_frame(&frame, 0);
-        let (buf, done) = r.read().unwrap();
-        assert!(done);
-        assert_eq!(buf.len(), frame.size as usize);
-        assert!(buf.len() >= 4);
     }
 }

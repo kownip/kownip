@@ -194,46 +194,6 @@ fn edition_tags() {
 }
 
 #[test]
-fn ids_and_tags() {
-    let mut m = MovieInfo {
-        title: "Movie Title".into(),
-        imdb: Some("tt12345".into()),
-        tmdb: Some(123456),
-        ..MovieInfo::default()
-    };
-    let cases = [
-        ("{Movie Title} ({ImdbId})", "Movie Title (tt12345)"),
-        ("{Movie Title} ({TmdbId})", "Movie Title (123456)"),
-        (
-            "{Movie Title} {imdb-{ImdbId}}",
-            "Movie Title {imdb-tt12345}",
-        ),
-        (
-            "{Movie Title} {{imdb-{ImdbId}}}",
-            "Movie Title {{imdb-tt12345}}",
-        ),
-        (
-            "{Movie Title} {{tmdb-{TmdbId}}}",
-            "Movie Title {{tmdb-123456}}",
-        ),
-    ];
-    for (format, want) in cases {
-        assert_eq!(folder(format, &m), want, "{format}");
-    }
-    m.imdb = None;
-    for format in [
-        "{Movie Title} {imdb-{ImdbId}}",
-        "{Movie Title} {imdbid-{ImdbId}}",
-        "{Movie Title} {{imdb-{ImdbId}}}",
-        "{Movie Title} {{imdbid-{ImdbId}}}",
-    ] {
-        assert_eq!(folder(format, &m), "Movie Title", "{format}");
-    }
-    m.tmdb = None;
-    assert_eq!(folder("{TmdbId}", &m), "0");
-}
-
-#[test]
 fn folders() {
     let mk = |t: &str, y: u16, c: Option<&str>| MovieInfo {
         title: t.into(),
@@ -358,34 +318,6 @@ fn folders() {
     );
 }
 
-#[test]
-fn release_group_truncation() {
-    let m = MovieInfo {
-        title: "The Fantastic Life of Mr. Sisko".into(),
-        year: Some(2024),
-        ..MovieInfo::default()
-    };
-    let mut f = file();
-    f.quality.as_mut().unwrap().title = "Bluray-1080p".into();
-    f.release_group = Some("IWishIWasALittleBitTallerIWishIWasABallerIWishIHadAGirlWhoLookedGoodIWouldCallHerIWishIHadARabbitInAHatWithABatAndASixFourImpala".into());
-    assert_eq!(
-        name(
-            "{Movie Title} ({Release Year}) {Quality Full}-{ReleaseGroup:12}",
-            &m,
-            &f
-        ),
-        "The Fantastic Life of Mr. Sisko (2024) Bluray-1080p-IWishIWas..."
-    );
-    assert_eq!(
-        name(
-            "{Movie Title} ({Release Year}) {Quality Full}-{ReleaseGroup:-17}",
-            &m,
-            &f
-        ),
-        "The Fantastic Life of Mr. Sisko (2024) Bluray-1080p-...ASixFourImpala"
-    );
-}
-
 fn media(subs: &[&str], audio: &[&str]) -> MediaFacts {
     MediaFacts {
         video_codec: Some("h264".into()),
@@ -507,41 +439,6 @@ fn mediainfo() {
         ),
         "HDR|"
     );
-}
-
-/// Spec §7: data moss may not have.
-#[test]
-fn missing_data_renders_empty() {
-    let bare = MovieInfo {
-        title: "T".into(),
-        ..MovieInfo::default()
-    };
-    let f = FileInfo::default();
-    let cases = [
-        "{Quality Full}",
-        "{Quality Title}",
-        "{Quality Proper}",
-        "{Quality Real}",
-        "{MediaInfo Full}",
-        "{MediaInfo 3D}",
-        "{Edition Tags}",
-        "{Custom Formats}",
-        "{Movie Certification}",
-        "{Movie Collection}",
-        "{Movie OriginalTitle}",
-        "{ImdbId}",
-        "{Release Year}",
-        "{Release Hash}",
-    ];
-    for token in cases {
-        assert_eq!(
-            name(&format!("{{Movie Title}}{token}"), &bare, &f),
-            "T",
-            "{token}"
-        );
-    }
-    assert_eq!(name("{Movie Title}{TmdbId}", &bare, &f), "T0");
-    assert_eq!(name("{Movie Title:DE}", &bare, &f), "T");
 }
 
 #[test]

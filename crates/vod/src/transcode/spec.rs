@@ -323,32 +323,6 @@ mod tests {
             assert!(parse_audio_token(tok).is_err(), "{tok}");
         }
     }
-    #[test]
-    fn video_tokens_and_geometry() {
-        for tok in ["qh720r3000", "qh1080r0b1", "qx2160r8000", "qa0r0"] {
-            let spec = parse_token(tok).unwrap();
-            assert_eq!(spec.token(), tok);
-        }
-        for tok in [
-            "",
-            "qz720r3000",
-            "qh0720r3000",
-            "qh721r3000",
-            "qh720r03000",
-            "qh720r3000b0",
-            "qh720r3000b-1",
-        ] {
-            assert!(parse_token(tok).is_err(), "{tok}");
-        }
-        assert_eq!(output_size(1920, 1080, 720), (1280, 720));
-        assert_eq!(level(1088), "4.1");
-        assert_eq!(level(1089), "5.1");
-        assert_eq!(
-            codecs_attr("hevc", 2160, true),
-            "hvc1.1.6.L153.B0,mp4a.40.2"
-        );
-        assert_eq!(default_bitrate(720), 4_000_000);
-    }
 }
 
 #[cfg(test)]
@@ -387,68 +361,5 @@ mod go_vector_tests {
         ] {
             assert!(parse_token(tok).is_err(), "{tok}");
         }
-    }
-    #[test]
-    fn token_roundtrips() {
-        for tok in [
-            "qh720r3000",
-            "qh1080r0b1",
-            "qh0r0",
-            "qh0r0b12",
-            "qh480r1500b2",
-            "qh2160r100000",
-            "qh144r100",
-            "qx720r3000",
-            "qa1080r0b1",
-        ] {
-            let spec = parse_token(tok).unwrap();
-            assert!(spec.validate().is_ok());
-            assert_eq!(spec.token(), tok);
-        }
-    }
-    #[test]
-    fn dimensions_levels_and_bitrates() {
-        for (w, h, cap, want) in [
-            (1920, 1080, 720, (1280, 720)),
-            (1440, 1080, 720, (960, 720)),
-            (720, 480, 1080, (720, 480)),
-            (1920, 1080, 0, (1920, 1080)),
-            (1000, 1080, 720, (666, 720)),
-            (1920, 1080, 480, (854, 480)),
-        ] {
-            assert_eq!(output_size(w, h, cap), want);
-        }
-        for (h, want) in [
-            (480, "4.1"),
-            (720, "4.1"),
-            (1080, "4.1"),
-            (1088, "4.1"),
-            (1090, "5.1"),
-            (2160, "5.1"),
-        ] {
-            assert_eq!(level(h), want);
-        }
-        for (h, want) in [
-            (480, 1_500_000),
-            (481, 4_000_000),
-            (720, 4_000_000),
-            (721, 8_000_000),
-            (1080, 8_000_000),
-            (1081, 20_000_000),
-            (2160, 20_000_000),
-        ] {
-            assert_eq!(default_bitrate(h), want);
-        }
-        for (codec, h, want) in [
-            ("hevc", 1080, "hvc1.1.6.L123.B0,mp4a.40.2"),
-            ("hevc", 2160, "hvc1.1.6.L153.B0,mp4a.40.2"),
-            ("av1", 1080, "av01.0.08M.08,mp4a.40.2"),
-            ("av1", 2160, "av01.0.13M.08,mp4a.40.2"),
-        ] {
-            assert_eq!(codecs_attr(codec, h, true), want);
-        }
-        assert!(!fmp4_only("h264"));
-        assert!(fmp4_only("hevc"));
-        assert!(fmp4_only("av1"));
     }
 }

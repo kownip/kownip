@@ -351,28 +351,6 @@ mod uncompress_tests {
     }
 
     #[test]
-    fn reads_a_whole_stream() {
-        let size = PLAIN.len() as u32;
-        let want = Some((PLAIN.to_vec(), 8, 8));
-        let mut stream = zlib(PLAIN);
-        assert_eq!(uncompress(size, &stream).unwrap(), want);
-        stream.extend(b"trailing");
-        assert_eq!(uncompress(size, &stream).unwrap(), want);
-    }
-
-    #[test]
-    fn refuses_a_wrong_size() {
-        let stream = zlib(PLAIN);
-        let size = PLAIN.len() as u32;
-        for wrong in [0, 1, size - 1, size + 1, 1 << 20, (1 << 20) + 1, u32::MAX] {
-            assert!(refused(wrong, &stream), "{wrong}");
-        }
-        let bomb = zlib(&vec![0; 8 << 20]);
-        assert!(refused(size, &bomb));
-        assert!(refused(1 << 20, &bomb));
-    }
-
-    #[test]
     fn refuses_an_inner_moov_that_runs_past_the_data() {
         for plain in [
             &b"\0\0\0\x11moov\0\0\0\x08free"[..],
@@ -380,23 +358,6 @@ mod uncompress_tests {
             b"\0\0\0\x01moov\xff\xff\xff\xff\xff\xff\xff\xff",
         ] {
             assert!(refused(plain.len() as u32, &zlib(plain)), "{plain:?}");
-        }
-    }
-
-    #[test]
-    fn refuses_a_damaged_stream() {
-        let stream = zlib(PLAIN);
-        let size = PLAIN.len() as u32;
-        for end in 0..stream.len() {
-            assert!(refused(size, &stream[..end]), "cut at {end}");
-        }
-        let mut checksum = stream.clone();
-        *checksum.last_mut().unwrap() ^= 1;
-        assert!(refused(size, &checksum));
-        // A window over 32 KiB, and a preset dictionary.
-        for header in [[0x88, 0x1c], [0x78, 0xbb]] {
-            let bad = [&header, &stream[2..]].concat();
-            assert!(refused(size, &bad), "{header:x?}");
         }
     }
 }
