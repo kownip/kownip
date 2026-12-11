@@ -497,7 +497,7 @@ GoAway(m) ==
 ComeHere(m) ==
     /\ ~watching[m]
     /\ watching' = [watching EXCEPT ![m] = TRUE]
-    /\ gate' = [gate EXCEPT ![m] = "joining"]
+    /\ gate' = [gate EXCEPT ![m] = IF phase = "waiting" THEN "normal" ELSE "joining"]
     /\ readyRev' = [readyRev EXCEPT ![m] = 0]
     /\ pendingPrompt' = IF phase = "playing" THEN (pendingPrompt \cup {m}) ELSE pendingPrompt
     /\ UNCHANGED <<host, phase, pos, rev, waitResume, changedBy, control, stallPolicy,
@@ -506,7 +506,7 @@ ComeHere(m) ==
                    clientRev, clientPos, clientHold, inFlightCmd,
                    inFlightCmdRev, inFlightReady, sameUserFreshDrop, holdClobbered, staleReadyAccepted, nonHostControlLeak>>
 
-\* Room::apply_item / Room::switch_item: resets CatchUp and long_stalls
+\* Room::apply_item / Room::switch_item: resets CatchUp, promotes watching Joining members to normal, and clears pendingPrompt
 SwitchToNewItem ==
     /\ rev < MaxRev
     /\ LET newR == NextRev(rev)
@@ -519,11 +519,15 @@ SwitchToNewItem ==
           /\ seekDebounce' = FALSE
           /\ toggleDebounce' = FALSE
           /\ waitedFor' = {}
+          /\ pendingPrompt' = {}
           /\ cantPlay' = [m \in Members |-> FALSE]
-          /\ gate' = [m \in Members |-> IF gate[m] = "catch_up" THEN "normal" ELSE gate[m]]
+          /\ gate' = [m \in Members |->
+                IF gate[m] = "catch_up" \/ (gate[m] = "joining" /\ watching[m])
+                THEN "normal"
+                ELSE gate[m]]
           /\ longStalls' = [m \in Members |-> 0]
           /\ UNCHANGED <<host, control, stallPolicy, lastTogglePlay, lastToggleMember, lastToggleRev,
-                         watching, pendingPrompt,
+                         watching,
                          clientRev, clientPos, clientHold, inFlightCmd,
                          inFlightCmdRev, inFlightReady, sameUserFreshDrop, holdClobbered, staleReadyAccepted, nonHostControlLeak>>
 
@@ -639,7 +643,9 @@ NoPlayingWithoutWatchers ==
     (phase = "playing") => HasPlayableWatcher
 
 NewItemResetsCatchUp ==
-    justSwitchedItem => (\A m \in Members : gate[m] # "catch_up")
+    justSwitchedItem =>
+        /\ (\A m \in Members : gate[m] # "catch_up")
+        /\ (\A m \in Members : watching[m] => (gate[m] = "normal" /\ m \in WaitingOn))
 
 ClientHoldNotClobbered ==
     ~holdClobbered

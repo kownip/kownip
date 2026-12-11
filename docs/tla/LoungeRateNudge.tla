@@ -1,10 +1,11 @@
 -------------------------- MODULE LoungeRateNudge --------------------------
 (***************************************************************************)
-(* Client playback-rate nudging, landing, re-landing, and drift prompt     *)
-(* state machine for kownip Lounge Rooms.                                  *)
+(* Client playback-rate nudging, landing, re-landing, solo-watcher drift   *)
+(* prevention, paused-player recovery, and drift prompt state machine for  *)
+(* kownip Lounge Rooms.                                                    *)
 (*                                                                         *)
-(* Models kow/apps/app/src/lounge/controller.ts (lines 123-375) and        *)
-(* kow/apps/app/src/lounge/driver.ts (lines 183-294, 504-528).             *)
+(* Models kow/apps/app/src/lounge/controller.ts (step, nudge, landing) and *)
+(* kow/apps/app/src/lounge/driver.ts (Driver.runStep, readStart, report).  *)
 (*                                                                         *)
 (* Drift units: 1 unit = 10ms.                                             *)
 (*   RATE_STOP = 2 (20ms), RATE_START = 10 (100ms), READY_TOL = 50 (500ms),*)
@@ -49,6 +50,7 @@ DesiredRate(d) ==
 VARIABLES
     roomPhase,      \* "playing" | "paused" | "waiting" | "ended"
     gate,           \* "normal" | "joining" | "catch_up"
+    solo,           \* BOOLEAN: this device is the sole playable watching member
     canRate,        \* BOOLEAN: rateOk && prefs.nudge && startCheck === null
     localPaused,    \* BOOLEAN
     rate,           \* "slow" | "normal" | "fast"
@@ -64,17 +66,21 @@ VARIABLES
     stayBase,       \* 0 | 250
     inSyncSent,     \* BOOLEAN
     keyEpoch,       \* 1..2 (models room key change)
-    steps           \* 0..8 (bounds model depth)
+    pausedMissed,   \* BOOLEAN: ControllerStep ran while playing+localPaused+no landing without recovering
+    rateFlipped,    \* BOOLEAN: rate jumped directly between "fast" and "slow" without passing "normal"
+    smallReland,    \* BOOLEAN: StartResidualCheck triggered a pause+seek landing for Abs(res) <= NUDGE_LIMIT (50)
+    steps           \* 0..7 (bounds model depth)
 
 vars == <<
-    roomPhase, gate, canRate, localPaused, rate, drift, landing, relanded,
+    roomPhase, gate, solo, canRate, localPaused, rate, drift, landing, relanded,
     relandCount, nudgeAvg, nudgeOver, nudgeResting, nudgeNow, promptOpen,
-    stayBase, inSyncSent, keyEpoch, steps
+    stayBase, inSyncSent, keyEpoch, pausedMissed, rateFlipped, smallReland, steps
 >>
 
 Init ==
     /\ roomPhase = "playing"
     /\ gate = "normal"
+    /\ solo = FALSE
     /\ canRate = TRUE
     /\ localPaused = FALSE
     /\ rate = "normal"
@@ -90,21 +96,26 @@ Init ==
     /\ stayBase = 0
     /\ inSyncSent = FALSE
     /\ keyEpoch = 1
+    /\ pausedMissed = FALSE
+    /\ rateFlipped = FALSE
+    /\ smallReland = FALSE
     /\ steps = 0
 
-\* Pure controller nudge() helper (controller.ts:166-194)
-\* Returns [rate', nudgeAvg', nudgeOver', nudgeResting', nudgeNow']
+\* Pure controller nudge() helper (controller.ts:175-210)
+\* Uses smoothed drift (nextAvg) for rate choice, holds one steady rate while nudging, and stops + rests when
+\* Abs(d) < RATE_STOP (2) OR drift crosses zero (preventing direct fast<->slow flip).
 NudgeUpdate(d, curRate, cRate, avg, over, resting, nowFlag) ==
     IF ~cRate
     THEN <<"normal", AvgNull, FALSE, FALSE, FALSE>>
     ELSE LET nextAvg == SmoothAvg(avg, d)
-             des == DesiredRate(d)
+             des == DesiredRate(nextAvg)
+             crossed == (curRate = "fast" /\ d <= 0) \/ (curRate = "slow" /\ d >= 0)
          IN IF curRate # "normal"
-            THEN IF Abs(d) < 2 \* RATE_STOP (20ms)
+            THEN IF Abs(d) < 2 \/ crossed \* RATE_STOP (20ms) or zero-crossing
                  THEN <<"normal", AvgNull, FALSE, TRUE, FALSE>>
-                 ELSE <<des, nextAvg, over, resting, nowFlag>>
+                 ELSE <<curRate, nextAvg, over, resting, nowFlag>> \* hold steady rate
             ELSE IF nowFlag
-                 THEN IF Abs(d) >= 2
+                 THEN IF Abs(d) >= 2 /\ des # "normal"
                       THEN <<des, nextAvg, over, resting, FALSE>>
                       ELSE <<curRate, nextAvg, over, resting, FALSE>>
                  ELSE IF Abs(nextAvg) <= 10 \* RATE_START (100ms)
@@ -115,9 +126,9 @@ NudgeUpdate(d, curRate, cRate, avg, over, resting, nowFlag) ==
                                 THEN <<curRate, nextAvg, over, resting, FALSE>>
                                 ELSE <<des, nextAvg, FALSE, resting, FALSE>>
 
-\* Controller step() (controller.ts:134-375)
+\* Controller step() (controller.ts)
 ControllerStep ==
-    /\ steps < 8
+    /\ steps < 7
     /\ steps' = steps + 1
     /\ IF roomPhase # "playing"
        THEN /\ landing' = "none"
@@ -129,28 +140,29 @@ ControllerStep ==
             /\ nudgeResting' = FALSE
             /\ nudgeNow' = FALSE
             /\ promptOpen' = FALSE
-            /\ UNCHANGED <<roomPhase, gate, canRate, relanded, relandCount, stayBase, inSyncSent, keyEpoch>>
+            /\ UNCHANGED <<roomPhase, gate, solo, canRate, relanded, relandCount, stayBase,
+                           inSyncSent, keyEpoch, pausedMissed, rateFlipped, smallReland>>
        ELSE IF landing # "none"
             THEN IF landing = "played"
                  THEN IF ~localPaused
                       THEN /\ landing' = "none"
-                           /\ UNCHANGED <<roomPhase, gate, canRate, localPaused, rate, drift, relanded,
+                           /\ UNCHANGED <<roomPhase, gate, solo, canRate, localPaused, rate, drift, relanded,
                                           relandCount, nudgeAvg, nudgeOver, nudgeResting, nudgeNow,
-                                          promptOpen, stayBase, inSyncSent, keyEpoch>>
+                                          promptOpen, stayBase, inSyncSent, keyEpoch, pausedMissed, rateFlipped, smallReland>>
                       ELSE \* PLAY_GRACE fallback: re-seek with doubled lead
                            /\ landing' = "seeking"
                            /\ rate' = "normal"
-                           /\ UNCHANGED <<roomPhase, gate, canRate, localPaused, drift, relanded,
+                           /\ UNCHANGED <<roomPhase, gate, solo, canRate, localPaused, drift, relanded,
                                           relandCount, nudgeAvg, nudgeOver, nudgeResting, nudgeNow,
-                                          promptOpen, stayBase, inSyncSent, keyEpoch>>
+                                          promptOpen, stayBase, inSyncSent, keyEpoch, pausedMissed, rateFlipped, smallReland>>
                  ELSE \* landing = "seeking" -> ready to playAt
                       /\ landing' = "played"
                       /\ localPaused' = FALSE
                       /\ drift' \in {-60, -15, 0, 15, 60}
-                      /\ UNCHANGED <<roomPhase, gate, canRate, rate, relanded,
+                      /\ UNCHANGED <<roomPhase, gate, solo, canRate, rate, relanded,
                                      relandCount, nudgeAvg, nudgeOver, nudgeResting, nudgeNow,
-                                     promptOpen, stayBase, inSyncSent, keyEpoch>>
-            ELSE \* Normal playing step (lines 303-374)
+                                     promptOpen, stayBase, inSyncSent, keyEpoch, pausedMissed, rateFlipped, smallReland>>
+            ELSE \* Normal playing step
                  LET absD == Abs(drift)
                  IN CASE gate = "joining" ->
                          IF localPaused \/ absD > 50
@@ -161,19 +173,41 @@ ControllerStep ==
                               /\ nudgeOver' = FALSE
                               /\ nudgeResting' = FALSE
                               /\ nudgeNow' = FALSE
-                              /\ UNCHANGED <<roomPhase, gate, canRate, drift, relanded, relandCount,
-                                             promptOpen, stayBase, inSyncSent, keyEpoch>>
+                              /\ UNCHANGED <<roomPhase, gate, solo, canRate, drift, relanded, relandCount,
+                                             promptOpen, stayBase, inSyncSent, keyEpoch, pausedMissed, rateFlipped, smallReland>>
                          ELSE LET res == NudgeUpdate(drift, rate, canRate, nudgeAvg, nudgeOver, nudgeResting, nudgeNow)
+                                  flipped == (rate = "fast" /\ res[1] = "slow") \/ (rate = "slow" /\ res[1] = "fast")
                               IN /\ rate' = res[1]
+                                 /\ rateFlipped' = (rateFlipped \/ flipped)
                                  /\ nudgeAvg' = res[2]
                                  /\ nudgeOver' = res[3]
                                  /\ nudgeResting' = res[4]
                                  /\ nudgeNow' = res[5]
                                  /\ inSyncSent' = TRUE
-                                 /\ UNCHANGED <<roomPhase, gate, canRate, localPaused, drift, landing,
-                                                relanded, relandCount, promptOpen, stayBase, keyEpoch>>
+                                 /\ UNCHANGED <<roomPhase, gate, solo, canRate, localPaused, drift, landing,
+                                                relanded, relandCount, promptOpen, stayBase, keyEpoch, pausedMissed, smallReland>>
                       [] gate = "catch_up" ->
-                         IF absD >= 200
+                         IF localPaused
+                         THEN IF absD <= 50
+                              THEN \* Already within READY_TOL: reset rate and immediate playAt without landing seek
+                                   /\ localPaused' = FALSE
+                                   /\ rate' = "normal"
+                                   /\ nudgeAvg' = AvgNull
+                                   /\ nudgeOver' = FALSE
+                                   /\ nudgeResting' = FALSE
+                                   /\ nudgeNow' = FALSE
+                                   /\ UNCHANGED <<roomPhase, gate, solo, canRate, drift, landing, relanded,
+                                                  relandCount, promptOpen, stayBase, inSyncSent, keyEpoch, pausedMissed, rateFlipped, smallReland>>
+                              ELSE /\ landing' = "seeking"
+                                   /\ localPaused' = TRUE
+                                   /\ rate' = "normal"
+                                   /\ nudgeAvg' = AvgNull
+                                   /\ nudgeOver' = FALSE
+                                   /\ nudgeResting' = FALSE
+                                   /\ nudgeNow' = FALSE
+                                   /\ UNCHANGED <<roomPhase, gate, solo, canRate, drift, relanded, relandCount,
+                                                  promptOpen, stayBase, inSyncSent, keyEpoch, pausedMissed, rateFlipped, smallReland>>
+                         ELSE IF absD >= 200
                          THEN /\ landing' = "seeking"
                               /\ localPaused' = TRUE
                               /\ rate' = "normal"
@@ -181,124 +215,234 @@ ControllerStep ==
                               /\ nudgeOver' = FALSE
                               /\ nudgeResting' = FALSE
                               /\ nudgeNow' = FALSE
-                              /\ UNCHANGED <<roomPhase, gate, canRate, drift, relanded, relandCount,
-                                             promptOpen, stayBase, inSyncSent, keyEpoch>>
+                              /\ UNCHANGED <<roomPhase, gate, solo, canRate, drift, relanded, relandCount,
+                                             promptOpen, stayBase, inSyncSent, keyEpoch, pausedMissed, rateFlipped, smallReland>>
                          ELSE LET res == NudgeUpdate(drift, rate, canRate, nudgeAvg, nudgeOver, nudgeResting, nudgeNow)
+                                  flipped == (rate = "fast" /\ res[1] = "slow") \/ (rate = "slow" /\ res[1] = "fast")
                               IN /\ rate' = res[1]
+                                 /\ rateFlipped' = (rateFlipped \/ flipped)
                                  /\ nudgeAvg' = res[2]
                                  /\ nudgeOver' = res[3]
                                  /\ nudgeResting' = res[4]
                                  /\ nudgeNow' = res[5]
-                                 /\ UNCHANGED <<roomPhase, gate, canRate, localPaused, drift, landing,
-                                                relanded, relandCount, promptOpen, stayBase, inSyncSent, keyEpoch>>
+                                 /\ pausedMissed' = (pausedMissed \/ localPaused)
+                                 /\ UNCHANGED <<roomPhase, gate, solo, canRate, localPaused, drift, landing,
+                                                relanded, relandCount, promptOpen, stayBase, inSyncSent, keyEpoch, smallReland>>
                       [] OTHER -> \* gate = "normal"
-                         IF promptOpen
+                         IF localPaused
+                         THEN IF absD <= 50
+                              THEN \* Already within READY_TOL: reset rate and immediate playAt without landing seek
+                                   /\ localPaused' = FALSE
+                                   /\ rate' = "normal"
+                                   /\ nudgeAvg' = AvgNull
+                                   /\ nudgeOver' = FALSE
+                                   /\ nudgeResting' = FALSE
+                                   /\ nudgeNow' = FALSE
+                                   /\ UNCHANGED <<roomPhase, gate, solo, canRate, drift, landing, relanded,
+                                                  relandCount, promptOpen, stayBase, inSyncSent, keyEpoch, pausedMissed, rateFlipped, smallReland>>
+                              ELSE /\ landing' = "seeking"
+                                   /\ localPaused' = TRUE
+                                   /\ rate' = "normal"
+                                   /\ promptOpen' = FALSE
+                                   /\ nudgeAvg' = AvgNull
+                                   /\ nudgeOver' = FALSE
+                                   /\ nudgeResting' = FALSE
+                                   /\ nudgeNow' = FALSE
+                                   /\ UNCHANGED <<roomPhase, gate, solo, canRate, drift, relanded, relandCount,
+                                                  stayBase, inSyncSent, keyEpoch, pausedMissed, rateFlipped, smallReland>>
+                         ELSE IF solo
+                         THEN \* Sole watching member: never rate-nudge, never re-land, never prompt; moss re-anchors via report.
+                              /\ rate' = "normal"
+                              /\ promptOpen' = FALSE
+                              /\ stayBase' = 0
+                              /\ nudgeAvg' = AvgNull
+                              /\ nudgeOver' = FALSE
+                              /\ nudgeResting' = FALSE
+                              /\ nudgeNow' = FALSE
+                              /\ UNCHANGED <<roomPhase, gate, solo, canRate, localPaused, drift, landing,
+                                             relanded, relandCount, inSyncSent, keyEpoch, pausedMissed, rateFlipped, smallReland>>
+                         ELSE IF promptOpen
                          THEN IF absD < 200
                               THEN /\ promptOpen' = FALSE
                                    /\ stayBase' = 0
-                                   /\ UNCHANGED <<roomPhase, gate, canRate, localPaused, rate, drift, landing,
+                                   /\ UNCHANGED <<roomPhase, gate, solo, canRate, localPaused, rate, drift, landing,
                                                   relanded, relandCount, nudgeAvg, nudgeOver, nudgeResting,
-                                                  nudgeNow, inSyncSent, keyEpoch>>
-                              ELSE \* Either user answers "sync"/timeout -> landing, or "stay" -> stayBase
-                                   \/ ( /\ promptOpen' = FALSE
+                                                  nudgeNow, inSyncSent, keyEpoch, pausedMissed, rateFlipped, smallReland>>
+                              ELSE \/ ( /\ promptOpen' = FALSE
                                         /\ landing' = "seeking"
                                         /\ localPaused' = TRUE
                                         /\ rate' = "normal"
-                                        /\ UNCHANGED <<roomPhase, gate, canRate, drift, relanded, relandCount,
+                                        /\ UNCHANGED <<roomPhase, gate, solo, canRate, drift, relanded, relandCount,
                                                        nudgeAvg, nudgeOver, nudgeResting, nudgeNow,
-                                                       stayBase, inSyncSent, keyEpoch>>)
+                                                       stayBase, inSyncSent, keyEpoch, pausedMissed, rateFlipped, smallReland>>)
                                    \/ ( /\ promptOpen' = FALSE
                                         /\ stayBase' = absD
-                                        /\ UNCHANGED <<roomPhase, gate, canRate, localPaused, rate, drift, landing,
+                                        /\ UNCHANGED <<roomPhase, gate, solo, canRate, localPaused, rate, drift, landing,
                                                        relanded, relandCount, nudgeAvg, nudgeOver, nudgeResting,
-                                                       nudgeNow, inSyncSent, keyEpoch>>)
+                                                       nudgeNow, inSyncSent, keyEpoch, pausedMissed, rateFlipped, smallReland>>)
                          ELSE IF absD < 200
                               THEN LET res == NudgeUpdate(drift, rate, canRate, nudgeAvg, nudgeOver, nudgeResting, nudgeNow)
+                                       flipped == (rate = "fast" /\ res[1] = "slow") \/ (rate = "slow" /\ res[1] = "fast")
                                    IN /\ rate' = res[1]
+                                      /\ rateFlipped' = (rateFlipped \/ flipped)
                                       /\ nudgeAvg' = res[2]
                                       /\ nudgeOver' = res[3]
                                       /\ nudgeResting' = res[4]
                                       /\ nudgeNow' = res[5]
                                       /\ stayBase' = 0
-                                      /\ UNCHANGED <<roomPhase, gate, canRate, localPaused, drift, landing,
-                                                     relanded, relandCount, promptOpen, inSyncSent, keyEpoch>>
+                                      /\ pausedMissed' = (pausedMissed \/ localPaused)
+                                      /\ UNCHANGED <<roomPhase, gate, solo, canRate, localPaused, drift, landing,
+                                                     relanded, relandCount, promptOpen, inSyncSent, keyEpoch, smallReland>>
                               ELSE IF relanded /\ stayBase = 0
                                    THEN /\ landing' = "seeking"
                                         /\ localPaused' = TRUE
                                         /\ rate' = "normal"
                                         /\ relanded' = TRUE
-                                        /\ UNCHANGED <<roomPhase, gate, canRate, drift, relandCount,
+                                        /\ UNCHANGED <<roomPhase, gate, solo, canRate, drift, relandCount,
                                                        nudgeAvg, nudgeOver, nudgeResting, nudgeNow,
-                                                       promptOpen, stayBase, inSyncSent, keyEpoch>>
+                                                       promptOpen, stayBase, inSyncSent, keyEpoch, pausedMissed, rateFlipped, smallReland>>
                                    ELSE IF stayBase # 0 /\ absD <= stayBase
                                         THEN /\ rate' = "normal"
-                                             /\ UNCHANGED <<roomPhase, gate, canRate, localPaused, drift, landing,
+                                             /\ UNCHANGED <<roomPhase, gate, solo, canRate, localPaused, drift, landing,
                                                             relanded, relandCount, nudgeAvg, nudgeOver, nudgeResting,
-                                                            nudgeNow, promptOpen, stayBase, inSyncSent, keyEpoch>>
+                                                            nudgeNow, promptOpen, stayBase, inSyncSent, keyEpoch, pausedMissed, rateFlipped, smallReland>>
                                         ELSE /\ rate' = "normal"
                                              /\ promptOpen' = TRUE
-                                             /\ UNCHANGED <<roomPhase, gate, canRate, localPaused, drift, landing,
+                                             /\ UNCHANGED <<roomPhase, gate, solo, canRate, localPaused, drift, landing,
                                                             relanded, relandCount, nudgeAvg, nudgeOver, nudgeResting,
-                                                            nudgeNow, stayBase, inSyncSent, keyEpoch>>
+                                                            nudgeNow, stayBase, inSyncSent, keyEpoch, pausedMissed, rateFlipped, smallReland>>
 
-\* Start residual check after playAt (controller.ts:290-301)
+\* Start residual check after playAt (controller.ts:317-333)
+\* Only errors > NUDGE_LIMIT (50) trigger a pause+seek re-land; smaller errors (<= 50) nudge when canRate else accept.
 StartResidualCheck(res) ==
-    /\ steps < 8
+    /\ steps < 7
     /\ steps' = steps + 1
     /\ roomPhase = "playing"
     /\ landing = "none"
     /\ ~localPaused
-    /\ IF ~relanded /\ Abs(res) > 10 /\ ~(canRate /\ Abs(res) <= 50)
+    /\ ~(solo /\ gate = "normal")
+    /\ IF ~relanded /\ Abs(res) > 50
        THEN /\ landing' = "seeking"
             /\ localPaused' = TRUE
             /\ rate' = "normal"
             /\ relanded' = TRUE
             /\ relandCount' = IF relandCount < 2 THEN relandCount + 1 ELSE 2
-            /\ UNCHANGED <<roomPhase, gate, canRate, drift, nudgeAvg, nudgeOver, nudgeResting,
-                           nudgeNow, promptOpen, stayBase, inSyncSent, keyEpoch>>
-       ELSE IF Abs(res) > 10
+            /\ promptOpen' = FALSE
+            /\ smallReland' = (smallReland \/ Abs(res) <= 50)
+            /\ UNCHANGED <<roomPhase, gate, solo, canRate, drift, nudgeAvg, nudgeOver, nudgeResting,
+                           nudgeNow, stayBase, inSyncSent, keyEpoch, pausedMissed, rateFlipped>>
+       ELSE IF canRate /\ Abs(res) > 10
             THEN /\ nudgeNow' = TRUE
                  /\ drift' = res
-                 /\ UNCHANGED <<roomPhase, gate, canRate, localPaused, rate, landing, relanded,
+                 /\ UNCHANGED <<roomPhase, gate, solo, canRate, localPaused, rate, landing, relanded,
                                 relandCount, nudgeAvg, nudgeOver, nudgeResting, promptOpen,
-                                stayBase, inSyncSent, keyEpoch>>
-            ELSE UNCHANGED <<roomPhase, gate, canRate, localPaused, rate, drift, landing, relanded,
+                                stayBase, inSyncSent, keyEpoch, pausedMissed, rateFlipped, smallReland>>
+            ELSE UNCHANGED <<roomPhase, gate, solo, canRate, localPaused, rate, drift, landing, relanded,
                              relandCount, nudgeAvg, nudgeOver, nudgeResting, nudgeNow, promptOpen,
-                             stayBase, inSyncSent, keyEpoch>>
+                             stayBase, inSyncSent, keyEpoch, pausedMissed, rateFlipped, smallReland>>
+
+\* Driver.checkRateJump (driver.ts:583-601): engine clock jumped >= 150ms on playbackRate change -> disables rateOk.
+RateJumpDetected ==
+    /\ steps < 7
+    /\ steps' = steps + 1
+    /\ roomPhase = "playing"
+    /\ ~localPaused
+    /\ landing = "none"
+    /\ canRate
+    /\ rate # "normal"
+    /\ canRate' = FALSE
+    /\ rate' = "normal"
+    /\ drift' = 60
+    /\ UNCHANGED <<roomPhase, gate, solo, localPaused, landing, relanded, relandCount,
+                   nudgeAvg, nudgeOver, nudgeResting, nudgeNow, promptOpen, stayBase,
+                   inSyncSent, keyEpoch, pausedMissed, rateFlipped, smallReland>>
 
 \* Physical playback effect of active nudge rate (moves drift toward 0)
 RateProgress ==
-    /\ steps < 8
+    /\ steps < 7
     /\ steps' = steps + 1
     /\ roomPhase = "playing"
     /\ ~localPaused
     /\ rate # "normal"
     /\ drift' = StepTowardZero(drift)
-    /\ UNCHANGED <<roomPhase, gate, canRate, localPaused, rate, landing, relanded, relandCount,
-                   nudgeAvg, nudgeOver, nudgeResting, nudgeNow, promptOpen, stayBase, inSyncSent, keyEpoch>>
+    /\ UNCHANGED <<roomPhase, gate, solo, canRate, localPaused, rate, landing, relanded, relandCount,
+                   nudgeAvg, nudgeOver, nudgeResting, nudgeNow, promptOpen, stayBase, inSyncSent,
+                   keyEpoch, pausedMissed, rateFlipped, smallReland>>
 
-\* Network stall or external drift spike
+\* Solo watcher sends report -> moss re-anchors room timeline to solo watcher (drift -> 0)
+SoloReportReanchor ==
+    /\ steps < 7
+    /\ steps' = steps + 1
+    /\ roomPhase = "playing"
+    /\ gate = "normal"
+    /\ solo
+    /\ ~localPaused
+    /\ landing = "none"
+    /\ drift # 0
+    /\ drift' = 0
+    /\ UNCHANGED <<roomPhase, gate, solo, canRate, localPaused, rate, landing, relanded, relandCount,
+                   nudgeAvg, nudgeOver, nudgeResting, nudgeNow, promptOpen, stayBase, inSyncSent,
+                   keyEpoch, pausedMissed, rateFlipped, smallReland>>
+
+\* External pause (e.g., missed anchor during seek, or browser paused element)
+ExternalPause ==
+    /\ steps < 7
+    /\ steps' = steps + 1
+    /\ roomPhase = "playing"
+    /\ landing = "none"
+    /\ ~localPaused
+    /\ localPaused' = TRUE
+    /\ UNCHANGED <<roomPhase, gate, solo, canRate, rate, drift, landing, relanded, relandCount,
+                   nudgeAvg, nudgeOver, nudgeResting, nudgeNow, promptOpen, stayBase, inSyncSent,
+                   keyEpoch, pausedMissed, rateFlipped, smallReland>>
+
+\* Network stall or external drift spike (including zero-crossing overshoot spike)
 DriftSpike(d) ==
-    /\ steps < 8
+    /\ steps < 7
     /\ steps' = steps + 1
     /\ roomPhase = "playing"
     /\ landing = "none"
     /\ drift # d
     /\ drift' = d
-    /\ UNCHANGED <<roomPhase, gate, canRate, localPaused, rate, landing, relanded, relandCount,
-                   nudgeAvg, nudgeOver, nudgeResting, nudgeNow, promptOpen, stayBase, inSyncSent, keyEpoch>>
+    /\ UNCHANGED <<roomPhase, gate, solo, canRate, localPaused, rate, landing, relanded, relandCount,
+                   nudgeAvg, nudgeOver, nudgeResting, nudgeNow, promptOpen, stayBase, inSyncSent,
+                   keyEpoch, pausedMissed, rateFlipped, smallReland>>
 
-\* User toggles "Speed up or slow down to catch up" pref (RoomSettings.tsx:95)
+\* User toggles "Smooth catch-up" pref (RoomSettings.tsx)
 ToggleNudgePref ==
-    /\ steps < 8
+    /\ steps < 7
     /\ steps' = steps + 1
     /\ canRate' = ~canRate
-    /\ UNCHANGED <<roomPhase, gate, localPaused, rate, drift, landing, relanded, relandCount,
-                   nudgeAvg, nudgeOver, nudgeResting, nudgeNow, promptOpen, stayBase, inSyncSent, keyEpoch>>
+    /\ UNCHANGED <<roomPhase, gate, solo, localPaused, rate, drift, landing, relanded, relandCount,
+                   nudgeAvg, nudgeOver, nudgeResting, nudgeNow, promptOpen, stayBase, inSyncSent,
+                   keyEpoch, pausedMissed, rateFlipped, smallReland>>
+
+\* A second watcher joins or leaves (Driver.handle('members') updates solo and runs step synchronously)
+ToggleSolo ==
+    /\ steps < 7
+    /\ steps' = steps + 1
+    /\ solo' = ~solo
+    /\ IF ~solo
+       THEN /\ promptOpen' = FALSE
+            /\ IF gate = "normal" /\ roomPhase = "playing" /\ ~localPaused /\ landing = "none"
+               THEN /\ rate' = "normal"
+                    /\ stayBase' = 0
+                    /\ nudgeAvg' = AvgNull
+                    /\ nudgeOver' = FALSE
+                    /\ nudgeResting' = FALSE
+                    /\ nudgeNow' = FALSE
+                    /\ UNCHANGED <<roomPhase, gate, canRate, localPaused, drift, landing, relanded, relandCount,
+                                   inSyncSent, keyEpoch, pausedMissed, rateFlipped, smallReland>>
+               ELSE UNCHANGED <<roomPhase, gate, canRate, localPaused, rate, drift, landing, relanded, relandCount,
+                                nudgeAvg, nudgeOver, nudgeResting, nudgeNow, stayBase, inSyncSent,
+                                keyEpoch, pausedMissed, rateFlipped, smallReland>>
+       ELSE UNCHANGED <<roomPhase, gate, canRate, localPaused, rate, drift, landing, relanded, relandCount,
+                       nudgeAvg, nudgeOver, nudgeResting, nudgeNow, promptOpen, stayBase, inSyncSent,
+                       keyEpoch, pausedMissed, rateFlipped, smallReland>>
 
 \* Room pauses or seeks (new keyEpoch resets relanded, prompt, nudge, landing, inSyncSent)
 RoomChangeKey(newP) ==
-    /\ steps < 8
+    /\ steps < 7
     /\ steps' = steps + 1
     /\ keyEpoch < 2
     /\ keyEpoch' = keyEpoch + 1
@@ -313,40 +457,45 @@ RoomChangeKey(newP) ==
     /\ nudgeOver' = FALSE
     /\ nudgeResting' = FALSE
     /\ nudgeNow' = FALSE
-    /\ UNCHANGED <<gate, canRate, localPaused, rate, drift>>
+    /\ UNCHANGED <<gate, solo, canRate, localPaused, rate, drift, pausedMissed, rateFlipped, smallReland>>
 
 \* Nudge rest timer expires
 RestExpire ==
-    /\ steps < 8
+    /\ steps < 7
     /\ steps' = steps + 1
     /\ nudgeResting
     /\ nudgeResting' = FALSE
-    /\ UNCHANGED <<roomPhase, gate, canRate, localPaused, rate, drift, landing, relanded,
+    /\ UNCHANGED <<roomPhase, gate, solo, canRate, localPaused, rate, drift, landing, relanded,
                    relandCount, nudgeAvg, nudgeOver, nudgeNow, promptOpen, stayBase,
-                   inSyncSent, keyEpoch>>
+                   inSyncSent, keyEpoch, pausedMissed, rateFlipped, smallReland>>
 
-\* Gate changes between normal, joining, catch_up (Driver.handle runs step synchronously -> closes DriftPrompt)
+\* Gate changes between normal, joining, catch_up (Driver.handle runs step synchronously -> closes DriftPrompt, resets solo rate)
 ChangeGate(g) ==
-    /\ steps < 8
+    /\ steps < 7
     /\ steps' = steps + 1
     /\ gate # g
     /\ gate' = g
     /\ inSyncSent' = IF g # "joining" THEN FALSE ELSE inSyncSent
     /\ promptOpen' = IF g # "normal" THEN FALSE ELSE promptOpen
-    /\ UNCHANGED <<roomPhase, canRate, localPaused, rate, drift, landing, relanded,
+    /\ rate' = IF g = "normal" /\ solo /\ roomPhase = "playing" /\ ~localPaused /\ landing = "none" THEN "normal" ELSE rate
+    /\ UNCHANGED <<roomPhase, solo, canRate, localPaused, drift, landing, relanded,
                    relandCount, nudgeAvg, nudgeOver, nudgeResting, nudgeNow,
-                   stayBase, keyEpoch>>
+                   stayBase, keyEpoch, pausedMissed, rateFlipped, smallReland>>
 
 Done ==
-    /\ steps = 8
+    /\ steps = 7
     /\ UNCHANGED vars
 
 Next ==
     \/ ControllerStep
     \/ StartResidualCheck(15) \/ StartResidualCheck(60) \/ StartResidualCheck(-60)
+    \/ RateJumpDetected
     \/ RateProgress
+    \/ SoloReportReanchor
+    \/ ExternalPause
     \/ DriftSpike(15) \/ DriftSpike(-15) \/ DriftSpike(250) \/ DriftSpike(0)
     \/ ToggleNudgePref
+    \/ ToggleSolo
     \/ RoomChangeKey("paused") \/ RoomChangeKey("playing")
     \/ RestExpire
     \/ ChangeGate("normal") \/ ChangeGate("joining") \/ ChangeGate("catch_up")
@@ -359,6 +508,7 @@ Spec == Init /\ [][Next]_vars
 TypeOK ==
     /\ roomPhase \in {"playing", "paused", "waiting", "ended"}
     /\ gate \in {"normal", "joining", "catch_up"}
+    /\ solo \in BOOLEAN
     /\ canRate \in BOOLEAN
     /\ rate \in {"slow", "normal", "fast"}
     /\ drift \in DriftValues
@@ -373,12 +523,29 @@ NoDoubleReland ==
 RateNormalDuringLanding ==
     (landing # "none") => (rate = "normal")
 
-\* 3. A DriftPrompt only opens in normal gate while playing.
+\* 3. A DriftPrompt only opens in normal gate while playing and NOT solo.
 PromptOnlyInNormalPlaying ==
-    promptOpen => (gate = "normal" /\ roomPhase = "playing")
+    promptOpen => (gate = "normal" /\ roomPhase = "playing" /\ ~solo)
 
 \* 4. A room key change resets inSyncSent for joining clients so they can re-sync if an earlier in_sync missed Playing.
 InSyncResetsOnRoomChange ==
     (gate = "joining" /\ roomPhase # "playing") => ~inSyncSent
+
+\* 5. A solo watching member in normal gate while playing never runs a skewed playback rate or drift prompt.
+SoloNeverNudgesOrPrompts ==
+    (solo /\ gate = "normal" /\ roomPhase = "playing" /\ ~localPaused /\ landing = "none")
+        => (rate = "normal" /\ ~promptOpen)
+
+\* 6. Playback rate never flips directly from fast to slow (or slow to fast) across zero without stopping at normal.
+NoRateFlipWithoutNormal ==
+    ~rateFlipped
+
+\* 7. A local paused player while roomPhase = "playing" is always recovered by ControllerStep (never left paused).
+PausedPlayerRecoversOnStep ==
+    ~pausedMissed
+
+\* 8. Start residuals <= NUDGE_LIMIT (500ms) never trigger a disruptive pause+seek re-land (even when canRate = FALSE).
+NoSmallStartReland ==
+    ~smallReland
 
 =============================================================================

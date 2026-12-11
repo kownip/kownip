@@ -49,6 +49,7 @@ check_spec() {
 check_spec LoungeMembership
 check_spec LoungeSyncGate
 check_spec LoungeRateNudge
+check_spec LoungePlayerSession
 
 echo
 echo "Summary: failures=$failures"
