@@ -3,22 +3,23 @@ import { existsSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-export const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
+/** The kow folder. */
+export const KOW = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 
-/** Walks up from the repo until `rel` exists, so the same default works in the main checkout and in a worktree. */
+/** Walks up from kow until `rel` exists, so the same default works in the main checkout and in a worktree. */
 function findUp(rel: string): string | undefined {
-  for (let dir = REPO; ; dir = dirname(dir)) {
+  for (let dir = KOW; ; dir = dirname(dir)) {
     const candidate = join(dir, rel)
     if (existsSync(candidate)) return candidate
     if (dirname(dir) === dir) return undefined
   }
 }
 
-/** The moss binary. Default: `moss/target/debug/moss` next to this repo. */
+/** The moss binary. Default: `target/debug/moss` in the repo root. */
 export function mossBinary(): string {
-  const bin = process.env.E2E_MOSS_BIN ?? findUp('moss/target/debug/moss')
+  const bin = process.env.E2E_MOSS_BIN ?? findUp('target/debug/moss')
   if (!bin || !existsSync(bin)) {
-    throw new Error('Cannot find the moss binary. Build it (cargo build -p moss --bin moss in moss/) or set E2E_MOSS_BIN to its path.')
+    throw new Error('Cannot find the moss binary. Build it (cargo build -p moss --bin moss in the repo root) or set E2E_MOSS_BIN to its path.')
   }
   return bin
 }
@@ -51,7 +52,7 @@ export interface Servers {
   pids: number[]
 }
 
-export const STATE_FILE = join(REPO, 'e2e', '.state', 'servers.json')
+export const STATE_FILE = join(KOW, 'e2e', '.state', 'servers.json')
 
 export function servers(): Servers {
   const url = process.env.E2E_APP_URL

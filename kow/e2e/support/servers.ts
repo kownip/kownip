@@ -5,7 +5,7 @@ import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { REPO, RESERVED_PORTS, STATE_FILE, dataSource, mossBinary, type Servers } from './env'
+import { KOW, RESERVED_PORTS, STATE_FILE, dataSource, mossBinary, type Servers } from './env'
 
 export async function freePort(): Promise<number> {
   for (let i = 0; i < 50; i++) {
@@ -58,7 +58,7 @@ export async function startServers(): Promise<Servers> {
   const root = mkdtempSync(join(tmpdir(), 'kownip-e2e-'))
   const dataDir = join(root, 'data')
   copyData(source, dataDir) // like `./dev clean`: the real data is never touched
-  const logs = join(REPO, 'e2e', '.state')
+  const logs = join(KOW, 'e2e', '.state')
   mkdirSync(logs, { recursive: true })
 
   const mossPort = await freePort()
@@ -73,9 +73,9 @@ export async function startServers(): Promise<Servers> {
   save()
   try {
     await waitFor(`${mossUrl}/healthz`, 'moss', 90_000, moss)
-    const vite = join(REPO, 'node_modules', '.bin', 'vite')
+    const vite = join(KOW, 'node_modules', '.bin', 'vite')
     const kow = launch(vite, ['--host', '127.0.0.1', '--port', String(appPort), '--strictPort'],
-      { KOW_API_TARGET: mossUrl, FORCE_COLOR: '0' }, join(REPO, 'apps', 'app'), join(logs, 'kow.log'))
+      { KOW_API_TARGET: mossUrl, FORCE_COLOR: '0' }, join(KOW, 'apps', 'app'), join(logs, 'kow.log'))
     pids.push(kow.pid!)
     save()
     await waitFor(`${appUrl}/app/`, 'the kow dev server', 60_000, kow)

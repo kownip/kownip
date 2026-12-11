@@ -48,4 +48,4 @@ No journey yet. Write `journeys/search-request.mjs` with these steps:
 - Online results depend on TMDB and change over time. Pick the title at run time.
 - One request per title and user: a second run in the same `launch` finds it already requested. Run
   `stop` and `launch` for a clean state.
-- The routes come from `apps/app/src/search/requests.ts` (`loadMyRequests`, `createRequest`). The shape of a request's state text is in `requestStateText` there.
+- The routes come from `kow/apps/app/src/search/requests.ts` (`loadMyRequests`, `createRequest`). The shape of a request's state text is in `requestStateText` there.

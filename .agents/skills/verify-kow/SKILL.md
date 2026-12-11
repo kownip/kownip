@@ -8,7 +8,7 @@ description: Drive the real kownip web app (kow on a private moss) in a browser 
 This skill starts a private moss and kow dev server for one run, drives them with Playwright as a signed-in user,
 and saves evidence. The feature map in `features/` says what to drive and what result proves each feature.
 
-All commands run from the kow repo root. `V` is the helper:
+All commands run from the repo root. `V` is the helper:
 
 ```sh
 V=".agents/skills/verify-kow/bin/verify-kow.mjs"
@@ -22,8 +22,8 @@ node --no-warnings $V stop      # stop this run, delete its data copy, keep the 
 
 ## Launch
 
-Needs: `npm install` done in kow, and a moss binary at `moss/target/debug/moss` above this repo
-(`cargo build -p moss --bin moss` in moss, or `VERIFY_MOSS_BIN`). Chrome is used when installed, else Playwright's
+Needs: `npm install` done in `kow/`, and a moss binary at `target/debug/moss` in the repo root
+(`cargo build -p moss --bin moss`, or set `VERIFY_MOSS_BIN`). Chrome is used when installed, else Playwright's
 Chromium.
 
 `launch` does this, and fails (after it stops what it started) if any step fails:
@@ -41,15 +41,16 @@ Chromium.
    (`admin` / `password12341234`, or `VERIFY_ADMIN_USER`, `VERIFY_ADMIN_PASSWORD`). The admin API shows no download
    clients and no indexers. A new viewer exists with access to every library, and moss search finds a library by
    its name for that viewer.
-5. Prints the run id, both URLs, the evidence folder and the two user names. The passwords are only in the state
+5. Prints the run id, both URLs, the moss binary, the evidence folder and the two user names. The passwords are only in the state
    file.
 
 Only one run at a time: `launch` refuses while a run is up. The run's state is
-`e2e/.state/verify-kow/state.json` (git-ignored).
+`kow/e2e/.state/verify-kow/state.json` (git-ignored).
 
 To verify a branch, set `VERIFY_KOW_DIR=<worktree>/kow` on every command of the run (`launch`, `doctor`, `drive`, `stop`).
-The run then serves that checkout's kow, and its state and evidence go to that checkout's `e2e/.state/verify-kow/`. The
-worktree needs `npm install`. The skill files can stay in the main checkout.
+The run then serves that checkout's kow, and its state and evidence go to that folder's `e2e/.state/verify-kow/`. The
+worktree needs `npm install` in its `kow/`. If it has no moss build above it, the run uses the moss of the checkout that the
+skill files are in: check `mossBin` in the output of `launch`.
 
 ## Doctor
 
@@ -58,7 +59,7 @@ way you did not expect. Every line must say `ok`. It checks these items:
 
 - Both process groups are alive, and each port is held by this run's process group, not by another server.
 - moss health and the kow page answer.
-- The moss binary did not change after launch, and it is newer than the last moss commit. A stale binary tests
+- The moss binary did not change after launch, and it is newer than the last commit that changed moss's own files. A stale binary tests
   old code: rebuild, then `stop` and `launch`.
 - The admin and the viewer can sign in.
 - There are no download clients and no indexers.
@@ -96,7 +97,7 @@ Existing journeys are in `journeys/`. Each one names its feature file.
 
 ## Evidence
 
-Everything for run `<run>` is in `e2e/.state/verify-kow/evidence/<run>/`:
+Everything for run `<run>` is in `kow/e2e/.state/verify-kow/evidence/<run>/`:
 
 - `moss.log` and `kow.log`: the server logs.
 - `<journey>[-phone]/steps.log`: each step with its time, then `PASS` or `FAIL` and the stack.
@@ -122,7 +123,7 @@ the state file. It never touches the evidence folder, another server, or `.data`
 name.
 
 Run `stop` after the last drive, and after a failed `launch` if `doctor` shows anything left. To delete old
-evidence, delete `e2e/.state/verify-kow/evidence/<run>/` by hand.
+evidence, delete `kow/e2e/.state/verify-kow/evidence/<run>/` by hand.
 
 ## Feature map
 

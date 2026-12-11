@@ -9,14 +9,15 @@
 // Read SKILL.md next to this folder before you use it.
 import { spawn, execFileSync } from 'node:child_process'
 import { closeSync, cpSync, createWriteStream, openSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const SKILL = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-// The kow checkout to serve: this skill's own repo, or VERIFY_KOW_DIR (a worktree's kow, to verify a branch).
-const KOW = process.env.VERIFY_KOW_DIR ? resolve(process.env.VERIFY_KOW_DIR) : resolve(SKILL, '..', '..', '..')
+// The kow folder to serve: the one in this skill's own checkout, or VERIFY_KOW_DIR (a worktree's kow, to verify a branch).
+const KOW = process.env.VERIFY_KOW_DIR ? resolve(process.env.VERIFY_KOW_DIR) : resolve(SKILL, '..', '..', '..', 'kow')
 const STATE_DIR = join(KOW, 'e2e', '.state', 'verify-kow')
 const STATE_FILE = join(STATE_DIR, 'state.json')
 const ROOT_PREFIX = 'kownip-verify-'
@@ -25,12 +26,14 @@ const RESERVED = new Set([8080, 5174, 4174, 5175, 18080, 18090, 23976])
 const ADMIN = { username: process.env.VERIFY_ADMIN_USER ?? 'admin', password: process.env.VERIFY_ADMIN_PASSWORD ?? 'password12341234' }
 // The data that moss needs to show the catalog. Not copied: backups, logs, the Usenet cache, transcode output.
 const COPIED = ['settings.toml', 'oidc', 'segments', 'images']
+// What the moss binary is built from, from the repo root. A commit that changes nothing here needs no rebuild.
+const MOSS_SOURCES = ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'src', 'crates', 'infinidysk', 'vendor', 'migrations', 'api']
 
 function die(msg) { console.error(`verify-kow: ${msg}`); process.exit(1) }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-/** Walks up from the served kow checkout, then from this skill's own checkout, until `rel` exists. A worktree often
-    has no moss or `.data` above it; the skill's checkout (the main one) does. */
+/** Walks up from the served kow folder, then from this skill's own checkout, until `rel` exists. A worktree often has
+    no moss build and no `.data` above it; the skill's checkout (the main one) does. */
 function findUp(rel) {
   for (const start of [KOW, resolve(SKILL, '..', '..', '..')]) {
     for (let dir = start; ; dir = dirname(dir)) {
@@ -40,7 +43,7 @@ function findUp(rel) {
   }
   return undefined
 }
-const mossBinary = () => process.env.VERIFY_MOSS_BIN ?? findUp('moss/target/debug/moss') ?? die('no moss binary: run `cargo build -p moss --bin moss` in moss/, or set VERIFY_MOSS_BIN')
+const mossBinary = () => process.env.VERIFY_MOSS_BIN ?? findUp('target/debug/moss') ?? die('no moss binary: run `cargo build -p moss --bin moss` in the repo root, or set VERIFY_MOSS_BIN')
 const dataSource = () => process.env.VERIFY_DATA_SRC ?? findUp('.data/moss.db')?.replace(/\/moss\.db$/, '') ?? die('no data folder with moss.db: set VERIFY_DATA_SRC')
 
 const readState = () => (existsSync(STATE_FILE) ? JSON.parse(readFileSync(STATE_FILE, 'utf8')) : null)
@@ -173,7 +176,7 @@ async function launch() {
     await stop({ quiet: true })
     process.exit(1)
   }
-  console.log(JSON.stringify({ run, appUrl: state.appUrl, mossUrl: state.mossUrl, evidence, viewer: state.viewer.username, admin: ADMIN.username }, null, 2))
+  console.log(JSON.stringify({ run, appUrl: state.appUrl, mossUrl: state.mossUrl, mossBin: bin, evidence, viewer: state.viewer.username, admin: ADMIN.username }, null, 2))
 }
 
 async function doctor() {
@@ -200,7 +203,8 @@ async function doctor() {
   })
   await check('moss build is newer than the last moss commit', () => {
     const repo = resolve(dirname(s.mossBin), '..', '..')
-    const committed = Number(execFileSync('git', ['-C', repo, 'log', '-1', '--format=%ct'], { encoding: 'utf8' }).trim()) * 1000
+    // --first-parent: a merge counts by its own date, not by the older dates of the commits it brings in.
+    const committed = Number(execFileSync('git', ['-C', repo, 'log', '-1', '--first-parent', '--format=%ct', '--', ...MOSS_SOURCES], { encoding: 'utf8' }).trim()) * 1000
     if (s.mossBinMtime < committed) throw new Error(`moss has commits after this build: run \`cargo build -p moss --bin moss\` in ${repo}, then stop and launch`)
   })
   await check('admin and viewer sign-in', async () => { await session(s.mossUrl, s.admin); await session(s.mossUrl, s.viewer) })
@@ -225,7 +229,8 @@ async function drive(name, phone) {
   if (!name) die('name a journey (a file in journeys/) or a path to a .mjs journey')
   const file = name.endsWith('.mjs') ? (isAbsolute(name) ? name : resolve(name)) : join(SKILL, 'journeys', `${name}.mjs`)
   if (!existsSync(file)) die(`no journey at ${file}`)
-  const { chromium, expect } = await import('@playwright/test')
+  // Playwright is installed in kow, and this file is outside kow: resolve it from there.
+  const { chromium, expect } = createRequire(join(KOW, 'package.json'))('@playwright/test')
   const out = join(s.evidence, `${basename(file, '.mjs')}${phone ? '-phone' : ''}`)
   rmSync(out, { recursive: true, force: true }) // a new drive of a journey replaces its old evidence, never mixes with it
   mkdirSync(out, { recursive: true })

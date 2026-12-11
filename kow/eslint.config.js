@@ -22,7 +22,7 @@ const mossCalls = {
 const appCalls = { name: '@kow/shared', ...mossCalls }
 
 export default tseslint.config(
-  { ignores: ['**/dist', 'packages/shared/src/api/schema.d.ts', 'e2e/.state', 'playwright-report', '.claude'] },
+  { ignores: ['**/dist', 'packages/shared/src/api/schema.d.ts', 'e2e/.state', 'playwright-report'] },
   {
     files: ['**/*.{ts,tsx}'],
     extends: [

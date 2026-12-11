@@ -15,3 +15,9 @@
 # the vendored crate's license notes and patch description ship with it
 !vendor/nfsserve/README.md
 !vendor/nfsserve/KOWNIP-PATCH.md
+# kow's docs and the agent skills are tracked
+!/kow/**/*.md
+!/.agents/**/*.md
+/.claude/settings.local.json
+/.claude/worktrees/
+/.taste-skill/
