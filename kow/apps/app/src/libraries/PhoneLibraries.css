@@ -1,0 +1,23 @@
+/* The Library tab at phone width (PhoneLibraries.tsx): a grouped inset list on the `panel` role, rows divided by a
+   hairline that starts after the icon. */
+.plb { display: grid; gap: 18px; }
+.plb-title { margin: 4px 4px 0; font-size: var(--fs-title); line-height: 1.15; font-weight: 600; letter-spacing: -0.01em; }
+.plb-group { display: grid; gap: 8px; }
+.plb-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; margin: 0 16px; color: var(--muted); font-size: var(--fs-xs); font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; }
+.plb-host { overflow: hidden; color: var(--faint); font-weight: 400; letter-spacing: 0; text-transform: none; white-space: nowrap; text-overflow: ellipsis; }
+.plb-list { list-style: none; margin: 0; padding: 0; overflow: hidden; }
+.plb-item { position: relative; display: flex; align-items: center; }
+.plb-item + .plb-item::before { content: ''; position: absolute; top: 0; left: 56px; right: 0; height: 1px; background: var(--surface-line); }
+.plb-row { display: flex; align-items: center; gap: 14px; flex: 1; min-width: 0; min-height: 60px; padding: 8px 6px 8px 16px; color: var(--text); text-decoration: none; -webkit-tap-highlight-color: transparent; transition: background-color var(--dur-fast) var(--ease-soft); }
+.plb-row:active { background: var(--active); }
+.plb-row:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: -2px; --focus-ring-start: -8px; border-radius: var(--radius-panel); }
+.plb-icon { display: grid; place-items: center; flex: none; width: 26px; height: 26px; color: var(--muted); }
+.plb-icon svg, .plb-chevron, .plb-pinned { width: var(--icon); height: var(--icon); fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.plb-text { display: grid; gap: 1px; flex: 1; min-width: 0; }
+.plb-text b { overflow: hidden; font-size: var(--fs-md); font-weight: 500; white-space: nowrap; text-overflow: ellipsis; }
+.plb-text span { overflow: hidden; color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; text-overflow: ellipsis; }
+.plb-pinned { flex: none; width: 16px; height: 16px; color: var(--faint); }
+.plb-chevron { flex: none; color: var(--faint); }
+.plb-item .menu-wrap { flex: none; margin-right: 4px; }
+.plb-more { width: 40px; height: 40px; margin: 0; }
+@media (prefers-reduced-motion: reduce) { .plb-row { transition: none; } }

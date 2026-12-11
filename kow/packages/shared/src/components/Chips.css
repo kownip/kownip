@@ -1,0 +1,32 @@
+/* Chips (Chips.tsx): small pills in one row that scrolls sideways, out to the screen's edges. `--chips-bleed` is the
+   container's side padding that the row runs through (the page gap by default); `--chip-pad` is set by the component
+   so the last chip in view is cut about in half. Block padding keeps the focus ring clear of the scroller's clip. */
+.kow-chips, .kow-chips-bar { --chips-bleed: var(--gap); }
+.kow-chips { display: flex; gap: 6px; margin: -6px calc(-1 * var(--chips-bleed)) 0; padding: 6px var(--chips-bleed) 8px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+.kow-chips::-webkit-scrollbar { display: none; }
+/* The end padding of a scroller is lost in some engines; a spacer keeps the last chip off the edge when scrolled. */
+.kow-chips::after { content: ''; flex: none; width: 1px; margin-left: calc(var(--chips-bleed) - 1px - 6px); }
+.kow-chip { flex: none; height: 32px; padding: 0 var(--chip-pad, 14px); border: 1px solid transparent; border-radius: 999px; color: var(--muted); font: inherit; font-size: var(--fs-sm); font-weight: 500; white-space: nowrap; cursor: pointer; transition: background-color var(--dur-base) var(--ease-soft), color var(--dur-base) var(--ease-soft); }
+/* At rest a chip shows no glass; the control material shows on hover and focus. Not `.quiet`: its rule in TitleDetail.css
+   would also clear the chosen chip's fill. */
+.kow-chip:not([aria-selected='true']):not(:hover):not(:focus-visible:where([data-input-mode="keyboard"] *)) { background: none; -webkit-backdrop-filter: none; backdrop-filter: none; border-color: transparent; box-shadow: none; }
+.kow-chip:not([aria-selected='true']):is(:hover, :focus-visible:where([data-input-mode="keyboard"] *)) { color: var(--text); }
+.kow-chip[aria-selected='true'] { background: var(--text); color: var(--ground); border-color: var(--text); }
+.kow-chip:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 3px; }
+@media (prefers-reduced-motion: reduce) { .kow-chip { transition: none; } }
+
+/* Sticky (the admin phone pages): the row sits in `.kow-chips-bar`, which takes the bleed, a hairline under the row and
+   the space to the page body. Scrolled to the top it sticks at `--chips-top` (set in Shell.css: under the top bar, or
+   at the safe area while the bar is tucked away). It has no fill: while stuck the row moves to `.kow-chips-float`, a
+   fixed layer at the same place (`--chips-at`), and the scroller hides its content above the hairline (Shell.css), so
+   the page goes out of view under the divider. The bar left in the page keeps the row's height. `.kow-chips-mark` is a
+   0-height marker just after the bar: where the bar ends at rest. Both span every column when the page lays its head
+   out in a grid. */
+.kow-chips-mark { display: flow-root; height: 0; grid-column: 1 / -1; }
+.kow-chips-bar { position: sticky; top: var(--chips-top, 0px); z-index: 5; grid-column: 1 / -1; box-sizing: border-box; margin: 0 calc(-1 * var(--chips-bleed)) calc(var(--gap) + var(--space-2xs)); border-bottom: 1px solid var(--mat-bar-line); }
+.kow-chips-bar > .kow-chips { margin: 0; --chips-bleed: inherit; }
+.kow-chips-float { position: fixed; top: var(--chips-at, 0px); left: 0; right: 0; z-index: 25; box-sizing: border-box; height: var(--chips-h); border-bottom: 1px solid var(--mat-bar-line); transition: top var(--dur-slow) var(--ease-in-out); }
+.kow-chips-float > .kow-chips { --chips-bleed: 16px; margin: 0; }
+/* The page's own wrapper around the row would end the sticking where it ends; it steps aside. */
+:has(> .kow-chips-bar) { display: contents !important; } /* beats a page wrapper's own display */
+@media (prefers-reduced-motion: reduce) { .kow-chips-float { transition: none; } }

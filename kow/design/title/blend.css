@@ -1,0 +1,156 @@
+/* A + C blend. Builds on title.css (tokens, buttons, chips, facts). Mock-up only. */
+@property --ft { syntax: '<length>'; inherits: false; initial-value: 0px }
+@property --fb { syntax: '<length>'; inherits: false; initial-value: 0px }
+
+.hero { position: relative; display: flex; align-items: flex-end; min-height: 470px }
+.hero > .art { position: absolute; inset: 0 }
+.hero::after { content: ''; position: absolute; inset: 0; background: linear-gradient(0deg, var(--ground) 2%, rgba(0,0,0,.55) 48%, rgba(0,0,0,.25)), linear-gradient(90deg, rgba(0,0,0,.7), transparent 62%) }
+.hero-in { position: relative; z-index: 1; width: 100%; padding: 0 40px 34px; display: grid; gap: 28px; align-items: end }
+.hero-copy { display: grid; gap: 12px; max-width: 640px }
+.hero h1 { font-size: 50px; line-height: 1.05; letter-spacing: -.02em }
+.body { padding: 0 40px 40px }
+
+/* ---- the current-episode card, four styles ---- */
+.now { display: grid; gap: 12px; padding: 14px; border: 1px solid var(--surface-line); border-radius: var(--radius-panel); background: rgba(0,0,0,.62) }
+.now .th { position: relative; aspect-ratio: 16/9; border-radius: var(--radius-tile); overflow: hidden }
+.now .th .bar, .chip .th .bar { position: absolute; left: 0; right: 0; bottom: 0; border-radius: 0 }
+.now .tag { color: var(--accent); font-size: var(--fs-xs); font-weight: 600; letter-spacing: .05em; text-transform: uppercase }
+.now b { font-size: var(--fs-lg); font-weight: 600 }
+.now .d { color: var(--muted); font-size: var(--fs-sm) }
+.now .left { color: var(--accent); font-size: var(--fs-sm) }
+.now .acts { display: flex; gap: 8px; align-items: center }
+
+/* 1 Beside: card sits in the hero, right of the copy */
+.v1 .hero-in { grid-template-columns: 1fr 360px }
+.v1 .hero { min-height: 560px; padding-top: 150px }
+/* 2 Strip: wide card overlapping the hero's lower edge, as in C */
+.v2 .now { grid-template-columns: 300px 1fr auto; align-items: center; gap: 22px; margin: -34px 40px 0; position: relative; z-index: 2; background: var(--surface); padding: 16px }
+.v2 .hero { min-height: 430px }
+.v2 .hero-in { padding-bottom: 64px }
+/* 3 Resume chip: the card folds into the primary action */
+.chip { display: inline-flex; align-items: center; gap: 14px; padding: 8px 22px 8px 8px; border-radius: 999px; background: var(--text); color: var(--ground); text-align: left }
+.chip .th { position: relative; width: 84px; aspect-ratio: 16/9; border-radius: 999px; overflow: hidden }
+.chip b { display: block; font-size: var(--fs-md); font-weight: 600; line-height: 1.2 }
+.chip span { display: block; font-size: var(--fs-xs); color: #3a3a3a }
+.chip svg { width: 20px; height: 20px; fill: currentColor; stroke: none }
+/* 4 In-list: the current row is the card, expanded inside the list */
+/* ---- season chips directly above the list ---- */
+.lhead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin-bottom: 8px }
+.lhead h2 { font-size: var(--fs-lg); font-weight: 600 }
+.lhead .meta { color: var(--muted); font-size: var(--fs-sm) }
+
+/* ---- the scroller: fades before the top and the bottom edge ---- */
+.scroll { position: relative; --ft: 0px; --fb: 0px; max-height: 780px; overflow-y: auto; scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 var(--ft), #000 calc(100% - var(--fb)), transparent 100%);
+  mask-image: linear-gradient(180deg, transparent 0, #000 var(--ft), #000 calc(100% - var(--fb)), transparent 100%);
+  transition: --ft var(--dur-fast) var(--ease-out), --fb var(--dur-fast) var(--ease-out) }
+.scroll::-webkit-scrollbar { display: none }
+.scroll[data-top] { --ft: 22px }
+.scroll[data-end] { --fb: 22px }
+
+/* ---- an episode row; the selected one opens to hold more ---- */
+.er { display: grid; grid-template-columns: 28px 168px 1fr auto 36px; gap: 16px; align-items: center; padding: 12px 10px; border-top: 1px solid var(--rule); border-radius: var(--radius-item); cursor: pointer;
+  transition: grid-template-columns var(--dur-slow) var(--ease-in-out), background-color var(--dur-base) var(--ease-soft), padding var(--dur-base) var(--ease-soft) }
+.er:hover { background: var(--active) }
+.er.sel { grid-template-columns: 28px 360px 1fr auto 36px; align-items: start; padding: 16px 10px 18px; background: var(--active); border-top-color: transparent; border-radius: var(--radius-panel); box-shadow: inset 0 0 0 1px var(--surface-line) }
+.er.sel + .er { border-top-color: transparent }
+.er .n { color: var(--faint); text-align: right; font-variant-numeric: tabular-nums }
+.er.sel .m, .er.sel .kebab { margin-top: 2px }
+
+.er .th { position: relative; display: block; width: 100%; aspect-ratio: 16/9; padding: 0; border: 0; border-radius: var(--radius-tile); overflow: hidden; cursor: pointer }
+.er .th .bar { position: absolute; left: 0; right: 0; bottom: 0; border-radius: 0; z-index: 1 }
+.er.watched .th { opacity: .5 }
+.er.watched .n::after { content: '✓'; display: block; color: var(--accent); font-size: var(--fs-xs) }
+/* the glass play disc: fades in on hover or keyboard focus, and always shows where there is no hover */
+.glass-play { position: absolute; left: 50%; top: 50%; z-index: 1; width: 52px; height: 52px; margin: -26px 0 0 -26px; display: grid; place-items: center; border-radius: 999px; opacity: 0; scale: .92; pointer-events: none;
+  transition: opacity var(--dur-fast) var(--ease-soft), scale var(--dur-base) var(--ease-out) }
+.glass-play svg { width: 22px; height: 22px; margin-left: 3px; fill: var(--text); stroke: none }
+.er.sel .glass-play { width: 64px; height: 64px; margin: -32px 0 0 -32px }
+.er .th:hover .glass-play, .er .th:focus-visible .glass-play { opacity: 1; scale: 1 }
+.er .th:focus-visible { outline: 2px solid var(--text); outline-offset: 2px }
+@media (hover: none) { .glass-play { opacity: .9; scale: 1 } }
+
+.txt { min-width: 0 }
+.pick { display: block; width: 100%; padding: 0; text-align: left; cursor: pointer }
+.er b { font-weight: 600 }
+.er.sel b { font-size: var(--fs-lg) }
+.er .d { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--muted); font-size: var(--fs-sm) }
+.er.sel .d { -webkit-line-clamp: unset; font-size: var(--fs-md); color: var(--meta); margin-top: 4px }
+.more { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows var(--dur-slow) var(--ease-in-out), opacity var(--dur-base) var(--ease-soft) }
+.er.sel .more { grid-template-rows: 1fr; opacity: 1 }
+.more-in { overflow: hidden; display: grid; gap: 12px; align-content: start }
+.er.sel .more-in { padding-top: 14px }
+.er .m { color: var(--muted); font-size: var(--fs-sm); white-space: nowrap; text-align: right }
+.er .m em { display: block; font-style: normal; color: var(--accent) }
+.er.sel .m { visibility: hidden; max-width: 0; overflow: hidden }
+.kebab { width: 36px; height: 36px; border-radius: 999px; display: grid; place-items: center; color: var(--muted); cursor: pointer }
+
+.toast { position: fixed; z-index: 95; left: 50%; bottom: 28px; translate: -50% 0; padding: 12px 20px; border-radius: 999px; font-size: var(--fs-sm) }
+.toast[hidden] { display: none }
+
+/* ---- dropdown (navigation layer: glass is allowed here) ---- */
+.menu { position: fixed; z-index: 90; min-width: 232px; padding: 6px; border-radius: var(--radius-panel); background: var(--glass-menu); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur); border: 1px solid var(--glass-line); box-shadow: inset 0 1px 0 var(--glass-edge), var(--shadow-float) }
+.menu[hidden] { display: none }
+.menu button { display: flex; align-items: center; gap: 12px; width: 100%; height: 38px; padding: 0 12px; border-radius: var(--radius-item); text-align: left; font-size: var(--fs-sm) }
+.menu button:hover, .menu button:focus-visible { background: rgba(255,255,255,.12); outline: none }
+.menu hr { border: 0; border-top: 1px solid var(--glass-line); margin: 6px 4px }
+.menu .ic { width: 18px; height: 18px; color: var(--muted) }
+.menu small { margin-left: auto; color: var(--faint); font-size: var(--fs-xs) }
+
+dialog { width: min(520px, calc(100vw - 32px)); padding: 22px; border: 1px solid var(--glass-line); border-radius: var(--radius-panel); background: var(--glass-heavy); color: var(--text); backdrop-filter: var(--glass-heavy-blur); -webkit-backdrop-filter: var(--glass-heavy-blur); box-shadow: var(--shadow-float) }
+dialog::backdrop { background: var(--scrim) }
+dialog h3 { font-size: var(--fs-lg); margin-bottom: 4px }
+dialog .sub { color: var(--muted); font-size: var(--fs-sm); margin-bottom: 16px }
+dialog .kv { margin-bottom: 18px }
+dialog .kv dd { overflow-wrap: anywhere }
+
+@media (max-width: 820px) {
+  .hero-in, .body { padding-left: 18px; padding-right: 18px } .hero h1 { font-size: 36px } .hero { min-height: 400px }
+  .v1 .hero-in { grid-template-columns: 1fr }
+  .v2 .now { grid-template-columns: 1fr; margin: -30px 18px 0 }
+  .er { grid-template-columns: 112px 1fr 36px } .er.sel { grid-template-columns: 1fr 36px } .er.sel .th, .er.sel .txt { grid-column: 1 / -1 } .er.sel .kebab { grid-column: 2; grid-row: 1 } .er .n, .er .m { display: none }
+  .chip { max-width: 100% } .chip .th { width: 64px }
+  .scroll { max-height: 660px }
+}
+
+/* ---- the selected card: one copy of each fact, icon actions with hover tips ---- */
+.thc { min-width: 0; display: grid; gap: 10px }
+.under { display: none }
+.er.sel .under { display: block }
+.under .btn { width: 100%; justify-content: center }
+.pick .eyebrow { display: none; margin: 0 0 4px; color: var(--muted); font-size: var(--fs-xs); font-weight: 500; letter-spacing: .04em; text-transform: uppercase }
+.er.sel .pick .eyebrow { display: block }
+.btn .left { margin-left: 4px; padding-left: 10px; border-left: 1px solid rgba(0,0,0,.25); font-weight: 400; opacity: .72 }
+.acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px }
+.grp { display: inline-flex; align-items: center; gap: 10px }
+.ibtn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 36px; height: 36px; padding: 0; color: var(--muted); cursor: pointer }
+.quiet:hover, .quiet:focus-visible, .quiet[aria-expanded=true] { color: var(--text); outline: none }
+/* at rest the control material is switched off; hover, focus and an open menu bring it back */
+.quiet:not(:hover):not(:focus-visible):not([aria-expanded=true]):not([aria-pressed=true]) { background: none; -webkit-backdrop-filter: none; backdrop-filter: none; border-color: transparent; box-shadow: none }
+.ibtn.subs { padding: 0 12px 0 10px } .ibtn.subs span { font-size: var(--fs-xs); font-weight: 600; letter-spacing: .04em }
+.specs { margin: 0; color: var(--faint); font-size: var(--fs-xs) }
+.foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 2px; padding-top: 10px; border-top: 1px solid var(--surface-line) }
+.txt { position: relative }
+.tools { display: none }
+.er.sel .tools { display: flex; gap: 2px; position: absolute; top: -6px; right: 0 }
+.er.sel.c2 .pick, .er.sel.c4 .pick { padding-right: 168px }
+.tip { position: fixed; z-index: 99; padding: 5px 10px; font-size: var(--fs-xs); white-space: nowrap; pointer-events: none }
+.tip[hidden] { display: none }
+.seglab { display: grid; place-items: center; padding: 0 8px 0 12px; color: var(--faint); font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: .05em }
+@media (max-width: 820px) { .er.sel.c2 .pick, .er.sel.c4 .pick { padding-right: 0 } .er.sel .tools { position: static; margin-bottom: 6px } }
+
+/* ---- primary button options (mock only; the recipe would own the chosen one) ---- */
+html[data-prim="1"] :is(.btn.primary, .chip), html[data-prim="2"] :is(.btn.primary, .chip), html[data-prim="3"] :is(.btn.primary, .chip) { -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); }
+html[data-prim="1"] :is(.btn.primary, .chip), html[data-prim="3"] :is(.btn.primary, .chip) { transition: background-color var(--dur-fast) var(--ease-out) }
+html[data-prim="1"] :is(.btn.primary, .chip) { background: color-mix(in srgb, var(--accent) 34%, transparent); color: var(--text); border-color: color-mix(in srgb, var(--accent) 55%, transparent); box-shadow: inset 0 1px 0 color-mix(in srgb, var(--accent) 60%, white 20%) }
+html[data-prim="1"] :is(.btn.primary, .chip):hover { background: color-mix(in srgb, var(--accent) 46%, transparent) }
+html[data-prim="2"] :is(.btn.primary, .chip) { -webkit-backdrop-filter: blur(16px) saturate(1.6) brightness(1.6); backdrop-filter: blur(16px) saturate(1.6) brightness(1.6); background-image: linear-gradient(180deg, rgba(255,255,255,.95), rgba(255,255,255,.8)); background-color: rgba(255,255,255,0); transition: background-color var(--dur-fast) var(--ease-out); color: #000; border-color: rgba(255,255,255,.95); box-shadow: inset 0 1px 0 #fff, inset 0 -1px 0 rgba(255,255,255,.5), 0 0 24px rgba(255,255,255,.18), 0 2px 8px rgba(0,0,0,.3) }
+html[data-prim="2"] :is(.btn.primary, .chip):hover { background-color: #fff }
+html[data-prim="3"] :is(.btn.primary, .chip) { background: var(--glass); color: var(--text); border-color: var(--glass-line); box-shadow: inset 0 1px 0 var(--glass-edge) }
+html[data-prim="3"] :is(.btn.primary, .chip):hover { background: color-mix(in srgb, var(--text) 16%, transparent) }
+html[data-prim="1"] .btn .left, html[data-prim="3"] .btn .left { border-left-color: rgba(255,255,255,.3) }
+html[data-prim="1"] .chip span, html[data-prim="3"] .chip span { color: var(--muted) }
+html[data-prim="4"] :is(.btn.primary, .chip) { -webkit-backdrop-filter: blur(18px) saturate(1.5); backdrop-filter: blur(18px) saturate(1.5); background: linear-gradient(180deg, rgba(255,255,255,.34), rgba(255,255,255,.18)); color: #fff; border-color: rgba(255,255,255,.42); box-shadow: inset 0 1px 0 rgba(255,255,255,.55), 0 1px 10px rgba(0,0,0,.25); text-shadow: 0 1px 2px rgba(0,0,0,.35); }
+html[data-prim="4"] :is(.btn.primary, .chip):hover { background: linear-gradient(180deg, rgba(255,255,255,.46), rgba(255,255,255,.28)) }
+html[data-prim="4"] .btn .left { border-left-color: rgba(255,255,255,.4) }
+html[data-prim="4"] .chip span { color: rgba(255,255,255,.8) }

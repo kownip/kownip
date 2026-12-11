@@ -1,0 +1,139 @@
+import { withImageWidth } from './images'
+import { api, type ApiAnswer } from './client'
+import type { components } from './schema'
+import { clearStored, defineKey, readStored, writeStored } from '../storage'
+import { STORAGE_KEYS } from '../storageKeys'
+
+/* moss search (spec 0.27.0, moss docs/search.md); the shapes come from the pinned spec. */
+
+/** The kinds moss searches today. moss may add more; a client skips hits of kinds it does not know. */
+export type SearchKind = 'movie' | 'series' | 'episode' | 'library' | 'setting'
+
+export type SearchHit = components['schemas']['SearchHit']
+export type AdminSearchHit = components['schemas']['AdminSearchHit']
+
+export interface SearchParams {
+  q: string
+  kinds?: SearchKind[]
+  libraryId?: string
+  /** 1 to 50; moss defaults to 20. */
+  limit?: number
+  cursor?: string
+}
+
+/** One page of search hits, best first. moss filters them to what the signed-in user may see. */
+export const searchCatalog = ({ q, kinds, libraryId, limit, cursor }: SearchParams) =>
+  // The kinds go in one value (`movie,series`).
+  api.get('/api/v1/search', { query: { q, kind: kinds?.length ? [kinds.join(',')] : undefined, library_id: libraryId || undefined, limit: limit || undefined, cursor: cursor || undefined } })
+
+/** A poster URL a page can load: moss paths get the API base, provider URLs (discovery hits) stay as they are. With
+    `width`, a moss picture is asked for at that width (see images.ts). */
+export function posterSrc(url: string | undefined, apiBase: string, width?: number): string | undefined {
+  if (!url) return undefined
+  const src = /^https?:\/\//.test(url) ? url : `${apiBase}${url}`
+  return width ? withImageWidth(src, width) : src
+}
+
+/** Asks moss to search the metadata providers (TMDB) for `q`. moss stores what they return, so later type-ahead
+    finds it too. Answers 429 `rate_limited` (with `retryAfter`) and 403 `online_search_disabled` per its policy. */
+export const searchOnline = ({ q, kinds, year }: { q: string; kinds?: ('movie' | 'series')[]; year?: number }) =>
+  api.get('/api/v1/search/online', { query: { q, kind: kinds, year: year || undefined } })
+
+export const getTitleMetadata = (id: string) => api.get('/api/v1/metadata/{id}', { path: { id } })
+
+export type SettingArea = ApiAnswer<'get', '/api/v1/search/areas'>['items'][number]
+type SettingAreaKey = SettingArea['keys'][number]
+
+/** The settings areas and keys the signed-in user may search, for suggestions. */
+export const listSettingAreas = () => api.get('/api/v1/search/areas')
+
+/** Completions for a query typed in the dotted form (`playback.`, `user.play`). A bare `.`, `user.` or `admin.`
+    suggests areas; `<area>.` and `<area>.<start>` suggest keys of that area (`playback.audio_language`). Nothing
+    for a query without a dot. At most `max`. */
+export function settingSuggestions(areas: SettingArea[], query: string, max = 5): string[] {
+  const q = query.trim().toLowerCase()
+  if (!q.includes('.')) return []
+  const parts = q.split('.')
+  let scope: 'user' | 'admin' | undefined
+  if (parts.length > 1 && (parts[0] === 'user' || parts[0] === 'admin')) scope = parts.shift() as 'user' | 'admin'
+  if (parts[0] === 'settings' && parts.length > 1) parts.shift()
+  const [area = '', ...rest] = parts
+  const start = rest.join(' ').trim()
+  const inScope = (k: SettingAreaKey) => !scope || k.scope === scope
+  const prefix = scope ? `${scope}.` : ''
+  if (parts.length === 1 || area === '') {
+    // Still typing the area (`.`, `user.`, `admin.` or `user.play`).
+    return areas.filter((a) => a.area.startsWith(area) && a.keys.some(inScope)).map((a) => `${prefix}${a.area}.`).slice(0, max)
+  }
+  const found = areas.find((a) => a.area === area) ?? areas.find((a) => a.area.startsWith(area))
+  if (!found) return []
+  const words = start.split(/\s+/).filter(Boolean)
+  return found.keys
+    .filter(inScope)
+    .filter((k) => words.every((w) => k.key.replace(/_/g, ' ').split(' ').some((x) => x.startsWith(w)) || k.label.toLowerCase().includes(w)))
+    .map((k) => `${prefix}${found.area}.${k.key}`)
+    .slice(0, max)
+}
+
+export const adminSearch = (q: string, limit = 5) => api.get('/api/v1/admin/search', { query: { q, limit } })
+
+/** Recent searches: newest first, de-duplicated, capped. They follow the user (moss key `recent-searches`). */
+export const RECENT_MAX = 8
+export const RECENT_SEARCHES = defineKey<string[]>(STORAGE_KEYS.recentSearches, [], (raw) =>
+  Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string').slice(0, RECENT_MAX) : undefined)
+
+export const recentSearches = (): string[] => readStored(RECENT_SEARCHES)
+
+export function rememberSearch(q: string): string[] {
+  const query = q.trim()
+  if (!query) return recentSearches()
+  const next = [query, ...recentSearches().filter((r) => r.toLowerCase() !== query.toLowerCase())].slice(0, RECENT_MAX)
+  writeStored(RECENT_SEARCHES, next)
+  return next
+}
+
+/** The person clears the list. An empty list, not a removed key: it is a value, and it follows the user to other devices. */
+export function clearRecentSearches() {
+  writeStored(RECENT_SEARCHES, [])
+}
+
+/** Drops the list from this browser only, when a session ends: it is not sent to moss, so the person's list there stays. */
+export function forgetRecentSearches() {
+  clearStored(RECENT_SEARCHES)
+}
+
+/** Where each user setting is edited: the preferences section, its tab and the row to highlight. */
+const USER_SETTING_ROWS: Record<string, string> = {
+  'user.settings.playback.audio_language': '/preferences/player?tab=audio&setting=audio-lang',
+  'user.settings.playback.subtitle_language': '/preferences/player?tab=subtitles&setting=sub-lang',
+  'user.settings.playback.autoplay_next_episode': '/preferences/player?tab=video&setting=autoplay-next',
+  'user.settings.subtitles.style': '/preferences/player?tab=subtitles&setting=sub-style',
+  'user.settings.appearance.scheme': '/preferences/appearance?tab=theme&setting=accent',
+}
+
+/** Where a settings hit opens. A server setting (`admin.settings.*`) opens the admin settings page, which finds
+    its tab and row from `setting`. A user setting opens its preferences row; one this client has no row for
+    opens the preferences page. */
+export function settingHitPath(id: string): string {
+  if (id.startsWith('admin.')) return `/admin/settings?${new URLSearchParams({ setting: id })}`
+  return USER_SETTING_ROWS[id] ?? '/preferences'
+}
+
+/** Where a hit opens in the client, built from its kind and ids (moss returns no URLs). Undefined for a kind
+    this client does not know. */
+export function searchHitPath(hit: SearchHit): string | undefined {
+  if (hit.discovery) return `/discover/${hit.id}`
+  switch (hit.kind) {
+    case 'movie':
+    case 'series':
+      return `/title/${hit.id}`
+    case 'episode':
+      return hit.parent ? `/title/${hit.parent.id}?episode=${hit.id}` : undefined
+    case 'library':
+      return `/library/${hit.id}`
+    case 'setting':
+      return settingHitPath(hit.id)
+    default:
+      return undefined
+  }
+}

@@ -1,0 +1,147 @@
+.menu-wrap { position: relative; }
+
+/* Fixed to the viewport, anchored to the trigger in JS: a menu inside the table's horizontal
+   scroller must not be clipped by it. Chrome, not content: the `menu` role (materials.css) paints
+   the dark glass, its tight radius and hairline. Width follows the longest label but is clamped to
+   the viewport; long labels truncate. */
+.menu {
+  position: fixed;
+  top: 0;
+  left: 0;
+  /* The panel is a popover in the top layer. Undo the browser's popover box (centred, bordered, system colours);
+     JS sets top and left. */
+  right: auto;
+  bottom: auto;
+  margin: 0;
+  color: var(--text);
+  /* Only used without the Popover API: above a Drawer or Preview (51), so a menu opened inside one is not hidden behind it. */
+  z-index: 52;
+  width: max-content;
+  min-width: 232px;
+  max-width: min(400px, calc(100vw - 24px));
+  max-height: min(72vh, 560px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px;
+  /* Rows are spaced, not flush, so a checklist with every entry on reads as separate rows rather
+     than one block of colour. */
+  display: grid;
+  gap: 2px;
+  align-content: start;
+  animation: menu-pop var(--dur-fast) var(--ease-out);
+  transform-origin: top right;
+  scrollbar-width: thin;
+  scrollbar-color: var(--control) transparent;
+}
+.menu[data-drop="up"] { transform-origin: bottom right; animation-name: menu-pop-up; }
+.menu.menu-phone-start { transform-origin: top left; }
+.menu.menu-phone-start[data-drop="up"] { transform-origin: bottom left; }
+
+@keyframes menu-pop { from { opacity: 0; transform: translateY(-4px); } }
+@keyframes menu-pop-up { from { opacity: 0; transform: translateY(4px); } }
+
+/* One row height and one radius for every entry: dense, quiet, and no stock menu metrics. */
+.menu [role="menuitem"],
+.menu [role="menuitemradio"],
+.menu [role="menuitemcheckbox"] {
+  display: block;
+  width: 100%;
+  height: 38px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-item);
+  background: none;
+  color: var(--text);
+  font-size: var(--fs-sm);
+  line-height: 38px;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-soft), color var(--dur-fast) var(--ease-soft);
+}
+
+/* An action that removes or ends something. */
+.menu [role="menuitem"][data-tone="danger"], .menu [role="menuitem"][data-tone="danger"]:hover, .menu [role="menuitem"][data-tone="danger"]:focus-visible:where([data-input-mode="keyboard"] *) { color: var(--negative); }
+/* A busy entry (Sign out while it signs out): dimmed, and the pointer says to wait. */
+.menu button:disabled { opacity: 0.6; cursor: progress; }
+.menu .has-icon { display: flex; align-items: center; gap: 12px; }
+.menu .has-icon svg { width: 18px; height: 18px; flex: none; color: var(--muted); }
+/* A setting in a menu of actions (Download overview): a check mark at the end while it is on, no wash. */
+.menu .is-toggle .menu-check { margin-left: auto; color: var(--text); opacity: 0; transition: opacity var(--dur-fast) var(--ease-soft); }
+.menu .is-toggle .menu-check[data-on] { opacity: 1; }
+.menu [role="menuitemcheckbox"].is-toggle:not(.selected) { color: var(--text); }
+.menu .menu-shortcut { margin-left: auto; padding-left: 12px; color: var(--muted); font-size: var(--fs-xs); }
+.menu [role="menuitem"]:hover,
+.menu [role="menuitemradio"]:hover,
+.menu [role="menuitemcheckbox"]:hover {
+  background: color-mix(in srgb, var(--text) 12%, transparent);
+  color: var(--text);
+}
+
+/* The keys land on the same row as the pointer, so they share one focus treatment. */
+.menu [role="menuitem"]:focus-visible:where([data-input-mode="keyboard"] *),
+.menu [role="menuitemradio"]:focus-visible:where([data-input-mode="keyboard"] *),
+.menu [role="menuitemcheckbox"]:focus-visible:where([data-input-mode="keyboard"] *) {
+  outline: 0;
+  background: color-mix(in srgb, var(--text) 12%, transparent);
+  box-shadow: inset 0 0 0 2px var(--text);
+  color: var(--text);
+}
+
+/* A selected entry is the menu's standard on-state: a neutral white wash plus full-strength ink,
+   a step stronger than the hover. An unselected checklist entry drops back to muted ink. It applies to radio choices and checklists alike, and stays
+   quiet enough that a checklist with every box on does not turn into a block of colour. */
+.menu [role="menuitemradio"].selected,
+.menu [role="menuitemcheckbox"].selected {
+  background: color-mix(in srgb, var(--text) 16%, transparent);
+  color: var(--text);
+}
+.menu [role="menuitemradio"].selected:hover,
+.menu [role="menuitemcheckbox"].selected:hover,
+.menu [role="menuitemradio"].selected:focus-visible:where([data-input-mode="keyboard"] *),
+.menu [role="menuitemcheckbox"].selected:focus-visible:where([data-input-mode="keyboard"] *) {
+  background: color-mix(in srgb, var(--text) 20%, transparent);
+}
+
+.menu .menu-foot {
+  padding: 8px 14px 6px;
+  color: var(--faint);
+  font-size: var(--fs-xs);
+  line-height: 18px;
+}
+
+.menu .menu-group {
+  padding: 8px 14px 6px;
+  color: var(--faint);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.menu .sep { height: 1px; margin: 6px 4px; background: var(--glass-line); }
+
+.menu .who { display: grid; gap: 2px; padding: 10px 10px 8px; font-weight: 500; white-space: nowrap; }
+.menu .who .role { color: var(--muted); font-size: var(--fs-xs); font-weight: 400; }
+
+/* A menu trigger that shows only an icon reads as one control everywhere on the page: flat fill on
+   hover, a stronger fill while open, no blur borrowed from the header. */
+.icon-btn.menu-trigger:hover,
+.icon-btn.menu-trigger[aria-expanded="true"] {
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 0 0 1px var(--mat-control-line);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  color: var(--text);
+}
+.icon-btn.menu-trigger[aria-expanded="true"] { background: rgba(255, 255, 255, 0.12); }
+
+@media (max-width: 860px) {
+  .menu { max-width: calc(100vw - 16px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .menu { animation: none; }
+}

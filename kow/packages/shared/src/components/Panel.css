@@ -1,0 +1,7 @@
+/* Panel layout on top of Surface. */
+
+.kow-panel { padding: var(--pad); }
+.kow-panel-title { margin: 0 0 12px; font-size: var(--fs-lg); font-weight: 600; }
+
+/* full-width panel inside the two-column dashboard grid */
+.kow-panel.wide { grid-column: 1 / -1; }

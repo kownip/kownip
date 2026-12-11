@@ -1,0 +1,218 @@
+import type { ServerSetting, SettingValue } from '../api/queries/settings'
+
+/** moss lists its settings and grows the list, so KOW reads the list and only decides where a key is
+    shown. A server key (name, address, data) is shown under General. A key it does not know lands in `maintenance`, with a label made from its name. */
+export type SettingArea = 'general' | 'signin' | 'defaults' | 'playback' | 'metadata' | 'naming' | 'requests' | 'strm' | 'webdav' | 'mount' | 'tasks' | 'transcoding' | 'logs' | 'segments' | 'maintenance'
+
+/** The areas shown on the Playback page rather than under Settings. */
+export const PLAYBACK_AREAS: SettingArea[] = ['playback', 'transcoding']
+export const LIBRARY_AREAS: readonly SettingArea[] = ['defaults', 'metadata', 'naming']
+export const JOBS_AREAS: readonly SettingArea[] = ['tasks']
+/** The skip segment settings, on the Segments page's settings view. */
+export const SEGMENTS_AREAS: readonly SettingArea[] = ['segments']
+
+/** Areas shown on another page, not under Settings: the request settings are on Requests, the .strm export, the
+    WebDAV share and the local mount on their pages under Apps. */
+export const OTHER_PAGE_AREAS: readonly SettingArea[] = ['requests', 'strm', 'webdav', 'mount']
+
+export const AREAS: { id: SettingArea; title: string; about: string }[] = [
+  { id: 'general', title: 'General', about: 'How these pages behave in this browser, then the server\'s own name and where it keeps things.' },
+  { id: 'signin', title: 'Sign-in', about: 'How people sign in. Passkeys and signing in to other apps need a public URL with a host name: https, or localhost. A change applies at once.' },
+  { id: 'defaults', title: 'General', about: 'How kownip reads and organises your libraries.' },
+  { id: 'playback', title: 'Playback', about: 'Limits on streams and viewers, and how long a playback link stays valid.' },
+  { id: 'requests', title: 'Requests', about: 'Whether a request waits for an administrator.' },
+  { id: 'strm', title: '.strm export', about: 'A folder of .strm files that other apps read the library through.' },
+  { id: 'webdav', title: 'WebDAV', about: 'The library as a read-only WebDAV share.' },
+  { id: 'mount', title: 'Local mount', about: 'The library as a read-only folder on the server, and the NFS export it uses on macOS.' },
+  { id: 'metadata', title: 'Metadata', about: 'Where kownip looks up titles, and the keys it uses. Secrets are never sent to kownip; it only says whether one is configured.' },
+  { id: 'naming', title: 'Naming', about: 'How kownip names movie and episode files and their folders. A library is renamed from its menu on the Library page.' },
+  { id: 'tasks', title: 'Tasks', about: 'How many background tasks run at once, how long finished jobs and their logs are kept, and how fast kownip may ask TMDB.' },
+  { id: 'transcoding', title: 'Transcoding', about: 'How kownip runs FFmpeg and cuts segments.' },
+  { id: 'logs', title: 'Logs', about: 'How big the server log may grow, how long it keeps each kind of line, and debug logging. Job logs have their own limits under Tasks. The log itself is on the Logs page.' },
+  { id: 'segments', title: 'Detection', about: 'How kownip finds intros, recaps and credits in the files themselves. It reads files in the quiet hours, and never while someone watches.' },
+  { id: 'maintenance', title: 'Maintenance', about: 'Other settings this version of kownip does not yet recognise.' },
+]
+
+const RENAMED: [RegExp, string][] = [
+  [/^LIBRARY_/, 'LIBRARIES_DEFAULT_'],
+  [/^(TASK|JOB)_/, 'JOBS_'],
+  [/^(T[MV]DB)_/, 'METADATA_$1_'],
+  [/^(SUBTITLE|AUDIO|RESUME)_/, 'PLAYBACK_$1_'],
+  [/^HWACCEL/, 'TRANSCODE_HWACCEL'],
+  [/^(SEGMENT|FFMPEG)_/, 'TRANSCODE_$1_'],
+  [/^(HTTP|DATA|DB|WEB|LOG)_/, 'SERVER_$1_'],
+  [/^(SESSION|COOKIE|SETUP)_/, 'ACCOUNTS_$1_'],
+  [/^SIGNING_/, 'PLAYBACK_SIGNING_'],
+]
+
+/** Use the current spelling to group and label settings from either server version. */
+export function settingsKey(key: string): string {
+  if (!key.startsWith('MOSS_')) return key
+  const name = key.slice('MOSS_'.length)
+  for (const [from, to] of RENAMED) {
+    if (from.test(name)) return `KOWNIP_${name.replace(from, to)}`
+  }
+  return `KOWNIP_${name}`
+}
+
+/** The registry name of a setting, shown as its key: `KOWNIP_PLAYBACK_LINK_TTL` is `admin.settings.playback.link_ttl`.
+    The first word is the settings page; the rest keeps its underscores. */
+export function dotKeyOf(key: string): string {
+  const [page, ...rest] = settingsKey(key).replace(/^KOWNIP_/, '').toLowerCase().split('_')
+  return ['admin.settings', page, rest.join('_')].filter(Boolean).join('.')
+}
+
+/** Which tab a moss key is shown in. `KOWNIP_` is stripped first; the first word left is moss's settings page. An unknown key goes to `maintenance`. */
+export function areaOf(setting: Pick<ServerSetting, 'key'>): SettingArea {
+  const name = settingsKey(setting.key).replace(/^KOWNIP_/, '')
+  if (name === 'SERVER_PUBLIC_URL' || name === 'ACCOUNTS_SIGNIN_METHODS' || name.startsWith('SIGNIN_')) return 'signin'
+  if (name.startsWith('LIBRARIES_') || name === 'MEDIA_DIR') return 'defaults'
+  if (name.startsWith('ACQUISITION_')) return 'requests'
+  if (name.startsWith('EXPORT_WEBDAV_')) return 'webdav'
+  if (name.startsWith('EXPORT_STRM_')) return 'strm'
+  if (name.startsWith('EXPORT_NFS_') || name.startsWith('EXPORT_MOUNT_')) return 'mount'
+  if (/^(PLAYBACK_SIGNING_|ACCOUNTS_COOKIE_|ACCOUNTS_SETUP_)/.test(name) || name === 'METRICS_TOKEN') return 'general'
+  if (/^(TRANSCODE_MAX_STREAMS|TRANSCODE_WORK_DIR)$/.test(name) || /^(PLAYBACK_|ACCOUNTS_SESSION_)/.test(name)) return 'playback'
+  if (/^METADATA_TMDB_(RATE|BURST|TASK_SHARE)$/.test(name) || name.startsWith('JOBS_')) return 'tasks'
+  if (/^(METADATA_|SEARCH_)/.test(name)) return 'metadata'
+  if (name.startsWith('TRANSCODE_')) return 'transcoding'
+  if (name.startsWith('LOGS_')) return 'logs'
+  if (name.startsWith('SEGMENTS_')) return 'segments'
+  if (name.startsWith('SERVER_')) return 'general'
+  return 'maintenance'
+}
+
+/** Keys shown when the Advanced switch is off. Everything else, including an unknown key, is advanced. */
+export const BASIC_KEYS: ReadonlySet<string> = new Set(['KOWNIP_METADATA_PROVIDER', 'KOWNIP_METADATA_TMDB_API_KEY', 'KOWNIP_METADATA_TVDB_API_KEY', 'KOWNIP_TRANSCODE_WORK_DIR', 'KOWNIP_TRANSCODE_MAX_STREAMS'])
+
+/** moss's `advanced` flag wins when it sends one; otherwise a key is advanced unless it is in BASIC_KEYS. */
+export const isAdvanced = (setting: Pick<ServerSetting, 'key'> & { advanced?: boolean }): boolean =>
+  setting.advanced ?? !BASIC_KEYS.has(settingsKey(setting.key))
+
+const WORDS: Record<string, string> = {
+  TTL: 'TTL', DB: 'database', DSN: 'DSN', HTTP: 'HTTP', TMDB: 'TMDB', TVDB: 'TVDB', API: 'API', FFMPEG: 'FFmpeg',
+  MS: '(ms)', ADDR: 'address', DIR: 'folder', DRIVER: 'driver',
+}
+
+/** The page word at the start of a key, dropped from a label made from the key when the page name adds nothing
+    ("Data Folder", not "Server Data Folder"). `SERVER_NAME` keeps it. */
+const PAGE_WORD = /^(SERVER_(?!NAME$)|ACCOUNTS_|METADATA_(?=T[MV]DB_)|PLAYBACK_(?=AUDIO_|SUBTITLE_|RESUME_))/
+
+/** Settings whose key does not read well as a sentence. Everything else is made from its key. */
+const LABELS: Record<string, string> = {
+  KOWNIP_METADATA_PROVIDER: 'Metadata Server',
+  KOWNIP_SERVER_PUBLIC_URL: 'Public URL',
+  KOWNIP_ACCOUNTS_SIGNIN_METHODS: 'Sign-in Methods',
+  KOWNIP_SIGNIN_ARTWORK: 'Sign-in Artwork',
+  KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE: 'Library Scan Schedule',
+  KOWNIP_SERVER_TIMEZONE: 'Time Zone',
+  KOWNIP_SERVER_TLS: 'HTTPS',
+  KOWNIP_SERVER_TLS_PORT: 'HTTPS Port',
+  KOWNIP_SERVER_TLS_CERT: 'Certificate File',
+  KOWNIP_SERVER_TLS_KEY: 'Private Key File',
+  KOWNIP_SERVER_TLS_REDIRECT: 'Redirect HTTP to HTTPS',
+  KOWNIP_JOBS_WORKERS: 'Background Workers',
+  KOWNIP_JOBS_DISK_SLOTS: 'Disk Tasks at Once',
+  KOWNIP_JOBS_CPU_SLOTS: 'CPU Tasks at Once',
+  KOWNIP_JOBS_TMDB_SLOTS: 'TMDB Tasks at Once',
+  KOWNIP_JOBS_AGE_AFTER: 'Raise Waiting Background Tasks After',
+  KOWNIP_JOBS_KEEP: 'Finished Jobs Kept',
+  KOWNIP_JOBS_MAX_AGE: 'Keep Finished Jobs For',
+  KOWNIP_JOBS_LOG_MAX_AGE: 'Keep Job Logs For',
+  KOWNIP_TRANSCODE_HWACCEL: 'Hardware Encoder',
+  KOWNIP_TRANSCODE_HWACCEL_DEVICE: 'Hardware Device',
+  KOWNIP_TRANSCODE_HWACCEL_DECODE: 'Hardware Decode',
+  KOWNIP_TRANSCODE_HWACCEL_MAX_SESSIONS: 'Hardware Sessions',
+  KOWNIP_TRANSCODE_HWACCEL_PREFER: 'Prefer',
+  KOWNIP_METADATA_CHANGES_SCHEDULE: 'Metadata Change Check Schedule',
+  KOWNIP_METADATA_SWEEP_SCHEDULE: 'Stored Title Data Sweep Schedule',
+  KOWNIP_METADATA_STILLS: 'Full-size Episode Stills',
+  KOWNIP_METADATA_STILLS_MAX_SIZE: 'Episode Still Size Limit (GB)',
+  KOWNIP_METADATA_STILLS_MAX_AGE: 'Episode Still Age Limit',
+  KOWNIP_JOBS_PRUNE_SCHEDULE: 'Job History Prune Schedule',
+  KOWNIP_METADATA_TMDB_RATE: 'TMDB Requests per Second',
+  KOWNIP_METADATA_TMDB_BURST: 'TMDB Burst Size',
+  KOWNIP_METADATA_TMDB_TASK_SHARE: 'TMDB Share for Background Lookups (%)',
+  KOWNIP_SEGMENTS_DETECT: 'Intro and Credits Detection',
+  KOWNIP_SEGMENTS_QUIET_HOURS: 'Quiet Hours',
+  KOWNIP_SEGMENTS_SCHEDULE: 'Detection Schedule',
+  KOWNIP_SEGMENTS_NEW_ANYTIME: 'Read New Episodes at Once',
+  KOWNIP_SEGMENTS_CREDITS_MODEL: 'Credits Model File',
+  KOWNIP_SEGMENTS_INTRODB: 'IntroDB',
+  KOWNIP_SEGMENTS_THEINTRODB: 'TheIntroDB',
+  KOWNIP_SEGMENTS_ANISKIP: 'AniSkip',
+  KOWNIP_SEGMENTS_TRUST_COMMUNITY: 'Trust Community Times',
+}
+
+/** `KOWNIP_JOBS_WORKERS` becomes "Background Workers"; a key without a label is spelled out ("Job log entries"). */
+export function settingLabel(key: string): string {
+  key = settingsKey(key)
+  const known = LABELS[key]
+  if (known) return known
+  return titleCase(key.replace(/^KOWNIP_/, '').replace(PAGE_WORD, '').split('_').map((w) => WORDS[w] ?? w.toLowerCase()).join(' '))
+}
+
+const SMALL = new Set(['a', 'an', 'and', 'at', 'for', 'in', 'of', 'on', 'or', 'per', 'the', 'to'])
+
+/** Title case for a label: every word starts with a capital except short joining words, and a word that already
+    has a capital inside it ("FFmpeg", "TTL") or starts with punctuation ("(ms)") is left alone. */
+export function titleCase(text: string): string {
+  return text.split(' ').map((w, i) => (i > 0 && SMALL.has(w)) || !/^[a-z]/.test(w) ? w : w.charAt(0).toUpperCase() + w.slice(1)).join(' ')
+}
+
+const DURATION = /^(\d+(\.\d+)?(ns|us|µs|ms|s|m|h))+$/
+
+export type Parsed = { ok: true; value: SettingValue } | { ok: false; message: string }
+
+/** Read what was typed. moss still has the last word; this only catches what is plainly wrong. */
+export function parseDraft(setting: ServerSetting, draft: string): Parsed {
+  const text = draft.trim()
+  if (setting.type === 'integer') {
+    if (!/^\d+$/.test(text)) return { ok: false, message: 'Enter a whole number.' }
+    const n = Number(text)
+    if (setting.minimum !== undefined && n < setting.minimum) {
+      return { ok: false, message: `Must be at least ${setting.minimum}.` }
+    }
+    return { ok: true, value: n }
+  }
+  if (setting.type === 'duration') {
+    if (!DURATION.test(text)) return { ok: false, message: 'Use a duration such as 30m or 6h.' }
+    return { ok: true, value: text }
+  }
+  return { ok: true, value: text }
+}
+
+/** Text shown for an enum value that reads badly as it is stored. */
+export const OPTION_LABELS: Record<string, Record<string, string>> = {
+  KOWNIP_METADATA_PROVIDER: { tmdb: 'TMDB', tvdb: 'TVDB', hybrid: 'Hybrid' },
+  KOWNIP_ACCOUNTS_SIGNIN_METHODS: { both: 'Passkey or password', password: 'Password only', passkey: 'Passkey only' },
+  KOWNIP_SIGNIN_ARTWORK: { forest: 'Forest photo', posters: 'Library posters' },
+}
+
+/** Where a person gets their own key for a provider. */
+export const KEY_HELP: Record<string, { name: string; href: string }> = {
+  KOWNIP_METADATA_TMDB_API_KEY: { name: 'TMDB', href: 'https://www.themoviedb.org/settings/api' },
+  KOWNIP_METADATA_TVDB_API_KEY: { name: 'TVDB', href: 'https://thetvdb.com/api-information' },
+}
+
+/** Keys moss may ship its own value for: the choice is "use the provided key" or "bring your own". */
+export const PROVIDED_KEYS: ReadonlySet<string> = new Set(['KOWNIP_METADATA_TMDB_API_KEY'])
+
+/** Which metadata servers a key belongs to, so a key is only offered when the chosen server (or Hybrid) uses it. */
+export const KEY_SERVERS: Record<string, string> = { KOWNIP_METADATA_TMDB_API_KEY: 'tmdb', KOWNIP_METADATA_TVDB_API_KEY: 'tvdb' }
+
+/** Whether a key row is shown for the chosen server: its own server, or Hybrid, which uses both. An unknown value shows both. */
+export const keyShownFor = (key: string, provider: string): boolean =>
+  provider === 'hybrid' || !(provider in { tmdb: 1, tvdb: 1 }) || KEY_SERVERS[key] === provider
+
+/** A secret's state in words: a key already in the environment or built into moss is "Default", one saved here is "Configured". */
+export function secretState(setting: Pick<ServerSetting, 'set' | 'source'>): { label: string; tone: 'positive' | 'neutral'; title?: string } {
+  if (!setting.set) return { label: 'Not set', tone: 'neutral' }
+  if (setting.source === 'stored') return { label: 'Configured', tone: 'positive' }
+  return { label: 'Default', tone: 'positive', title: setting.source === 'env' ? 'Set in the environment when kownip started' : 'The key that comes with kownip' }
+}
+
+export const draftOf = (setting: ServerSetting) => String(setting.value ?? '')
+
+/** Where the value in effect comes from, in words. */
+export const SOURCE_LABEL = { file: '', stored: '', env: 'From environment', default: '' } as const

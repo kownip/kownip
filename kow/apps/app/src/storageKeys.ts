@@ -1,0 +1,38 @@
+import { defineKey } from '@kow/shared'
+
+/** The viewer's localStorage keys, as they have always been written (a saved setting survives only if its key string
+    and its shape stay as they are). The shared package's keys are in `@kow/shared` (`STORAGE_KEYS`), the portal's in
+    `admin/storageKeys.ts`. */
+
+/** Library ids pinned to Browse. */
+export const PINS = defineKey<string[]>('kow.pins', [], (raw) =>
+  Array.isArray(raw) ? raw.filter((id): id is string => typeof id === 'string') : undefined)
+
+/** How the search results show: a list or cards. */
+export const SEARCH_VIEW = defineKey<'list' | 'cards'>('kow.search.view', 'list', (raw) => (raw === 'list' || raw === 'cards' ? raw : undefined))
+
+/** The width of the libraries page's server pane, in px. */
+export const LIBRARIES_PANE = defineKey<number>('kow.libraries.pane', 240, (raw) => (typeof raw === 'number' && Number.isFinite(raw) ? raw : undefined))
+
+/** The keys whose check needs a type of their own module: each is defined there, from this string. A key with an id in it
+    (a user, a kind of stream) is a prefix. */
+export const APP_KEYS = {
+  cardSize: 'kow-card-size',
+  swipeActions: 'kow-swipe-actions',
+  slashTip: 'kow.tip.slash',
+  titleOverviewPrefix: 'kownip.title.overview.',
+  keyboardTipSeenPrefix: 'kow.keyboardTip.seen.',
+  /** Home's one saved copy of its rows, one key for each server and user. */
+  homeCopyPrefix: 'kow.home.copy:',
+  /** What Home saved before the copy was one document: one key for each server and user. Deleted once, when the copy is first written. */
+  legacyHomeRowsPrefix: 'kow.home.rows.v1:',
+  /** The moss keys that this browser has already moved to moss for a user (one key for each user id). Device only. */
+  prefsSeededPrefix: 'kow.prefs.seeded.',
+  /** The user id whose settings the followed local keys hold (the last person who signed in or changed one here). Device only. */
+  prefsOwner: 'kow.prefs.owner',
+  loungePrefs: 'kownip.lounge.prefs',
+  loungeEnabledPrefix: 'kownip.lounge.enabled.',
+  loungePlacePrefix: 'kownip.lounge.place.',
+  loungeDevice: 'kow.lounge.device',
+  loungeSeekPrefix: 'kownip.lounge.seekMs.',
+} as const

@@ -1,0 +1,90 @@
+:where(html[data-app="admin"]) {
+  .task-queue-page .queue-overview {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+    gap: 16px;
+    margin-block-end: 16px;
+  }
+  .task-queue-page .queue-panel { display: grid; align-content: start; gap: 16px; padding: 18px; }
+  .task-queue-page .queue-panel h2 { margin: 0; font-size: var(--fs-lg); font-weight: 600; }
+  .task-queue-page .queue-panel-heading, .task-queue-page .queue-priority-label {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 4px 12px;
+  }
+  .task-queue-page .queue-panel-heading > span {
+    color: var(--faint);
+    font-size: var(--fs-sm);
+    font-variant-numeric: tabular-nums;
+  }
+  .task-queue-page .queue-panel-heading strong { color: var(--text); }
+  .task-queue-page .queue-panel-heading [data-waiting] { color: var(--warning); }
+  .task-queue-page .queue-priorities { display: grid; gap: 8px; list-style: none; margin: 0; padding: 0; }
+  .task-queue-page .queue-priority-label { color: var(--faint); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+  .task-queue-page .queue-priority-label > :last-child { color: var(--text); }
+  .task-queue-page .queue-track { margin-block-start: 4px; background: var(--control); }
+  .task-queue-page .queue-track, .task-queue-page .queue-track span {
+    display: block;
+    block-size: 4px;
+    border-radius: var(--radius-control);
+  }
+  .task-queue-page .queue-track span { background: var(--accent); }
+
+  .task-queue-page .queue-activity { display: grid; gap: 16px; margin-block-end: 16px; }
+  @media (min-width: 861px) {
+    .task-queue-page .queue-activity[data-has-limits] { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+  }
+
+  .task-queue-page .queue-running { gap: 8px; }
+  .task-queue-page .running-list li {
+    grid-template-columns: minmax(0, 1fr) auto;
+    border-block-start: 1px solid var(--surface-line);
+  }
+  .task-queue-page .rt-identity { display: grid; gap: 4px; min-inline-size: 0; }
+  .task-queue-page .rt-kind { font-family: inherit; font-weight: 600; text-transform: capitalize; color: var(--text); }
+  .task-queue-page .rt-key { font-family: inherit; color: var(--faint); }
+  .task-queue-page .rt-actions .btn[aria-pressed="true"] { border-color: var(--faint); }
+  @media (max-width: 1100px) {
+    .task-queue-page .running-list li { grid-template-columns: minmax(0, 1fr); }
+    .task-queue-page .rt-actions { justify-content: flex-start; }
+  }
+
+  .task-queue-page .queue-lanes { display: grid; gap: 14px; list-style: none; margin: 0; padding: 0; }
+  .task-queue-page .queue-lane-label {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 4px 12px;
+    color: var(--faint);
+    font-size: var(--fs-sm);
+    font-variant-numeric: tabular-nums;
+  }
+  .task-queue-page .queue-lane-label strong { text-transform: capitalize; color: var(--text); }
+  .task-queue-page .queue-lanes .queue-track span { background: var(--faint); }
+  .task-queue-page .queue-lanes [data-full] .queue-track span { background: var(--warning); }
+  .task-queue-page .queue-limit-note { color: var(--warning); }
+  .task-queue-page .queue-panel .drawer-note { margin: 0; }
+  .task-queue-page .queue-lanes .drawer-note { margin-block-start: 6px; }
+
+  .task-queue-page .queue-log { min-inline-size: 0; scroll-margin-block-start: calc(var(--control-height) * 2); }
+  .task-queue-page .queue-log .job-section { padding: 0; border: 0; }
+  .task-queue-page .queue-log .live-log-heading { margin-block-end: 12px; }
+  .task-queue-page .queue-log .live-log-status { font-size: var(--fs-sm); }
+  .task-queue-page .queue-log .live-log-status[data-status="live"]::before {
+    content: "";
+    display: inline-block;
+    inline-size: 7px;
+    block-size: 7px;
+    margin-inline-end: 6px;
+    border-radius: var(--radius-control);
+    background: var(--accent);
+  }
+  .task-queue-page .queue-log .job-log { overflow-wrap: anywhere; }
+  .task-queue-page .queue-log .job-log .log-field { white-space: normal; }
+  @media (max-width: 560px) {
+    .task-queue-page .queue-log .live-log-scope { flex-basis: 100%; }
+    .task-queue-page .queue-log .job-log li { grid-template-columns: auto auto minmax(0, 1fr); gap: 8px; }
+  }
+}

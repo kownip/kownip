@@ -1,0 +1,76 @@
+:where(html[data-app="admin"]) {
+/* The Apps section's pages for apps that read the library (OtherApps.tsx). The rows come from Settings.css
+   (.settings-page), the table, toolbar and pills from components/ and ListPage.css, the secret dialog from Apps.css. */
+
+/* Access keys: a revoked key stays listed, greyed, and has no actions. */
+.keys-table td.name .nm { font-weight: 500; }
+.keys-table td.dim { color: var(--muted); }
+.keys-table tr.is-revoked td { color: var(--faint); }
+.keys-table tr.is-revoked td.name .nm { font-weight: 400; color: var(--faint); }
+.keys-table tr.is-revoked .pill { color: var(--muted); }
+.key-form-modal { --modal-w: var(--modal-w-form); }
+/* Phone and tablet: the card layout. Name and menu first, then the user and the revoked pill, then when the key was
+   made and last used, each with its column's name. */
+@media (max-width: 1320px) {
+  .keys-table td.name { grid-column: 1; grid-row: 1; }
+  .keys-table td.act { grid-column: 2; grid-row: 1; justify-self: end; }
+  .keys-table td.user { grid-column: 1; grid-row: 2; }
+  .dt.keys-table tbody td.user { color: var(--muted); font-size: var(--fs-sm); }
+  .keys-table td.revoked { grid-column: 2; grid-row: 2; justify-self: end; }
+  .keys-table td.revoked:empty { display: none; }
+  .keys-table td.created { grid-column: 1; grid-row: 3; }
+  .keys-table td.used { grid-column: 2; grid-row: 3; justify-self: end; }
+  /* .dt.dt-flat tbody td sets the cell's size and wrapping, so these name the table the same way. */
+  .dt.keys-table tbody :is(td.created, td.used) { color: var(--faint); font-size: var(--fs-sm); white-space: nowrap; }
+  .dt.keys-table tbody td.created { text-align: left; }
+  .keys-table :is(td.user, td.created, td.used)::before { content: attr(data-label) ' '; }
+}
+
+/* The .strm export and WebDAV pages. */
+.other-apps-page .oa-loading { margin: 0; color: var(--muted); }
+.other-apps-page .kow-set-control .oa-text { width: 280px; text-align: left; }
+.other-apps-page .kow-set-control .oa-select { min-width: 220px; max-width: 320px; }
+.other-apps-page .oa-note { margin: 0; color: var(--faint); font-size: var(--fs-sm); line-height: 21px; }
+
+/* The last run of the export: its state, what it did, and Rebuild now. */
+.other-apps-page .oa-status-body { display: grid; gap: 12px; padding: 18px 22px; }
+.other-apps-page .oa-status-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.other-apps-page .oa-status-when { color: var(--muted); font-size: var(--fs-sm); }
+.other-apps-page .oa-status-message, .other-apps-page .oa-status-note { margin: 0; color: var(--muted); font-size: var(--fs-sm); line-height: 21px; }
+.other-apps-page .oa-status-note a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.other-apps-page .oa-run-counts { display: flex; flex-wrap: wrap; gap: 8px 32px; margin: 0; }
+.other-apps-page .oa-run-counts div { display: grid; gap: 2px; }
+.other-apps-page .oa-run-counts dt { color: var(--faint); font-size: var(--fs-xs); }
+.other-apps-page .oa-run-counts dd { margin: 0; font-size: var(--fs-lg); font-weight: 600; font-variant-numeric: tabular-nums; }
+.other-apps-page .oa-run-counts [data-tone="negative"] dd { color: var(--pill-negative-ink); }
+.other-apps-page .oa-run-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.other-apps-page .oa-run-hint { color: var(--faint); font-size: var(--fs-sm); }
+.other-apps-page .oa-run .kow-set-error { margin: 0; }
+
+/* WebDAV: how to connect. */
+.other-apps-page .oa-connect { display: grid; gap: 14px; padding: 18px 22px; }
+.other-apps-page .oa-facts { display: grid; gap: 12px; margin: 0; }
+.other-apps-page .oa-fact { display: grid; grid-template-columns: 120px minmax(0, 1fr); align-items: center; gap: 4px 16px; }
+.other-apps-page .oa-fact dt { color: var(--faint); font-size: var(--fs-sm); }
+.other-apps-page .oa-fact dd { margin: 0; min-width: 0; }
+.other-apps-page .oa-fact dd a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.other-apps-page .oa-url { display: flex; align-items: center; gap: 10px; }
+.other-apps-page .oa-url code { min-width: 0; overflow-wrap: break-word; font-size: var(--fs-sm); }
+.other-apps-page .oa-warning { margin: 0; padding: 10px 14px; border-radius: var(--radius-item); background: var(--pill-warning-bg); color: var(--pill-warning-ink); font-size: var(--fs-sm); line-height: 21px; }
+.other-apps-page .oa-warning a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+
+/* The local mount: the NFS listener under its switch, and the mount state's folder and error. */
+.other-apps-page .oa-listener { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 4px; }
+.other-apps-page .oa-listener-error { color: var(--pill-negative-ink); font-size: var(--fs-sm); }
+.other-apps-page .oa-path { overflow-wrap: anywhere; font-size: var(--fs-sm); color: var(--text); }
+.other-apps-page .oa-status-body .kow-set-error { margin: 0; }
+
+/* Phone: the fields take the row; a fact's name sits over its value. */
+@media (max-width: 860px) {
+  .other-apps-page .kow-set-control .oa-text { flex: 1 1 100%; width: auto; }
+  .other-apps-page .kow-set-control .oa-select { flex: 1 1 100%; max-width: none; }
+  .other-apps-page .oa-status-body, .other-apps-page .oa-connect { padding: 16px; }
+  .other-apps-page .oa-fact { grid-template-columns: minmax(0, 1fr); }
+  .other-apps-page .oa-url { align-items: flex-start; }
+}
+}

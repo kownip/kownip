@@ -1,0 +1,148 @@
+# Materials
+
+Every translucent surface in KOW is one material role. A component names a role; it carries no look
+of its own (no fill, blur, border or shadow). The roles and their properties are typed in
+`packages/shared/src/materials/materials.ts`; the recipe that paints them is
+`packages/shared/src/materials/materials.css`; a theme supplies the values once in
+`packages/shared/src/tokens/themes/<name>.css`.
+
+Glass is for the floating chrome layer only. Content is a quiet surface. Never glass on glass.
+
+## Roles
+
+| Role | Layer | Used by |
+|---|---|---|
+| `bar` | glass | `Header` (`.topbar`, painted on its `::before`) |
+| `side rail` | glass | `Sidebar` (`.side-rail`: the phone tab bar; the wide side rail is boxless and resets it) |
+| `menu` | glass | `Menu`; the confirmation dialog (`ConfirmDialog`) |
+| `sheet` | glass | `Drawer` |
+| `toast` | glass | `Toast` |
+| `tip` | glass | Tooltips in `Toolbar`, `Menu` and `Sidebar` |
+| `control` | glass | `Tabs` (the capsule), the title page's download progress button (`.acq-pbtn`). Its lit states — the tab and side rail capsules, lit icon buttons, the header search field and avatar — keep their own state washes, see below |
+| `panel` | content | `Surface` panel, `Panel`. Not lit: the sheen is for the controls inside it |
+| `tile` | content | `Surface` tile, `Tile` |
+| `pending` | content | `Surface` pending (the dashboard's "Not available yet" section) |
+| `well` | content | Nested rows: list-page stats, failed-file and job lists, `.nest` lists, the title page's download card (`.acq-card`) |
+| `edge` | none | A control that sits on a glass surface and must not add glass of its own: the chevron that unfolds the Metadata Server row, and the `Switch` track. No fill, blur, line or shadow, so it takes no theme tokens; only the lit edge from the sheen |
+
+`well` is in the contract because it is a distinct darker content material used in several places,
+not a variation of `panel`.
+
+**States stay with the component.** MATERIALS.md's contract covers the resting look. A hover or a
+selection is stronger than the role: a lit icon button, the side rail and tab capsules, the header search
+field and avatar, and the list pages' empty state each keep their own fill and their own `:hover`
+rule. Those rules read the role's tokens (`--mat-control-fill`, `--mat-control-blur`) instead of
+copying a fill, and the `control` role's lit state is the one place a component still declares a
+`backdrop-filter` — it says so with a `material-allow:` comment, which the test recognises.
+
+**ConfirmDialog.** The confirmation dialog maps to `sheet`: heavy glass, `blur(56px) saturate(1.6)` and
+`--radius-panel`. It used to map to `menu`, which is now the lighter dropdown glass below.
+
+**Menus.** The `menu` role is the dropdown styling from the title-page mock-ups: `--glass-menu` (18,18,18 at
+58%) with `--glass-blur`, no dim underneath, `--radius-panel` and `--shadow-float`. Rows are 38px at
+`--fs-sm` in full ink, hover is a white 12% wash, icons stay muted.
+
+**Tips.** The side rail tooltip's opaque `17,17,17` at 94% is the canonical `tip` fill, and every tip now
+uses it: the toolbar tip and the menu triggers gave up their menu glass over a menu dim (and their
+blur) for it. Those two fills are opaque enough that the change is a tone, not a shape.
+
+## Properties
+
+Every role defines all eight. Content roles set `blur` to `none`, so the contract is uniform.
+
+| Property | Meaning |
+|---|---|
+| `fill` | the translucent colour laid over the backdrop |
+| `base` | the dim layer under the fill, or `transparent` |
+| `blur` | the `backdrop-filter`, or `none` |
+| `line` | the hairline border colour |
+| `edge` | the brighter 1px top edge |
+| `shadow` | the outer shadow, or `none` (the edge is separate) |
+| `radius` | the role's canonical corner radius |
+| `fallback` | the opaque fill used without `backdrop-filter` or with reduced transparency |
+
+The eight properties are colours and lengths, not a box model, so the recipe paints them in three
+shapes, one per layer: chrome draws a real 1px border and an inset top hairline over its drop
+shadow; `panel` and `tile` draw the line as an inset ring and the edge as the `::before` hairline
+that fades at the corners (a border would take 2px of layout); `pending` is dashed and `well` has no
+line. A role whose `base` is `transparent` paints the fill alone, and one whose `edge` or `shadow`
+is `transparent`/`none` does not paint that layer.
+
+## Token naming
+
+`--mat-<role>-<property>`, for example `--mat-sheet-blur`. `materialToken(role, prop)` returns the
+name, and the role and property lists are typed, so a typo fails at compile time:
+
+```ts
+materialToken('sheet', 'blur') // '--mat-sheet-blur'
+```
+
+## How a component selects a role
+
+A React component selects a role; a plain element gets the same attribute. No component CSS paints
+the recipe.
+
+```tsx
+<Glass role="sheet">…</Glass>          // data-material="sheet", chrome only
+<Surface variant="panel">…</Surface>   // data-material="panel", content only
+<nav className="side-rail" data-material="side-rail">…</nav>
+```
+
+`Glass` takes a `role` (`GLASS_ROLES`); `Surface` takes a `variant` (`CONTENT_ROLES`: `panel`,
+`tile`, `pending`, `well`) so its existing call sites keep their props. Both keep their
+`kow-glass`/`kow-surface` class names for the box and the ink. `GLASS_ROLES` and `CONTENT_ROLES`
+together are `MATERIAL_ROLES`, in this file's order; a test checks the split.
+
+The component keeps its layout (position, size, spacing) and any shape a breakpoint changes: the
+phone bar's 34px/30px corners, the tab capsule's 999px, the drawer's frameless phone state. The
+phone's floating selection group is toast-like glass but not the toast recipe (its radius and
+tucked shadow differ), so it keeps its own recipe with a `material-allow:` comment until the
+contract grows a role for it.
+
+## Where the recipe lives, and the fallbacks
+
+`packages/shared/src/materials/materials.css`, imported from `packages/shared/src/styles.css`, which both apps import. It paints every role
+from the tokens and owns the fallbacks. The opaque switch is four flags on `:root`, each a pair where
+one is `initial` and the other empty: `--mat-chrome-live`/`--mat-chrome-solid` and
+`--mat-all-live`/`--mat-all-solid`, and a declaration reads
+`var(--mat-chrome-live, A) var(--mat-chrome-solid, B)`, which is `A` normally and `B` when the pair
+flips. They flip in three places: the unsupported-backdrop query (chrome only), 
+`prefers-reduced-transparency: reduce` unless `<html data-reduce-transparency="off">`, and
+`<html data-reduce-transparency="on">` (both flags). The chrome roles fall back to their opaque token
+when the browser has no `backdrop-filter`; every role does under reduced transparency. A component
+that needs a fallback uses the same pair form and never its own media query. A test fails if any
+other CSS under `packages/shared/src` and `apps/*/src` declares a `backdrop-filter`, unless the line is `none` or carries a
+`material-allow:` comment (the two scrub lenses, and `control`'s lit state).
+
+## Adding a theme
+
+1. Copy `packages/shared/src/tokens/themes/glass.css` to `.../themes/<name>.css`.
+2. Change the selector to `:root[data-theme="<name>"]` and set the values. Keep every token.
+3. Import it from `packages/shared/src/styles.css`, or ship it as the only theme if it replaces glass.
+4. Run `npm test` from the repo root: it reads every file under `packages/shared/src/tokens/themes/` and fails on a missing token
+   or a `--mat-*` name outside the contract.
+
+A theme is token values only. It does not target components.
+
+## Sheen
+
+The lit edges of every chrome and content role except tip, pending, well and panel (and `edge`, which is only a lit edge) brighten near the
+pointer, as if a light followed it. It is part of the recipe: `materials.css` paints a masked 1px ring on `::after`
+from `--sheen-rim` and `--sheen-radius` (tokens in `kow.css`), and `materials/sheen.ts`'s `installSheen()`,
+called once from each app's `main.tsx`, writes `--sheen-x`, `--sheen-y` and `--sheen-o` on each lit element. It
+is deliberately subtle, and a component never writes its own. It only runs for a mouse or trackpad
+(`hover: hover` and `pointer: fine`) and not under `prefers-reduced-motion`, so phones and TVs keep the static
+edge. A phone app can drive the same variables from the gyroscope instead. Large surfaces (tile, sheet) use the stronger `--sheen-*-large` tokens: a thin faint edge vanishes on a big card.
+To make a surface react,
+give it a role; there is nothing else to add.
+
+Under the pointer a clickable item's whole edge lights (`data-sheen-in`, set by `installSheen()`) to the same level as the
+spot's peak; the spot gives way to it so the edge never goes brighter than that. A tile inside a button or link counts
+the whole control, caption included. Things that are not clickable (the hero) only get the spot. A panel gets no sheen at
+all: it only holds controls, and the controls in it (segmented choices, switches) light on their own.
+
+**What the light says.** The shimmer (the spot of light moving along a glass edge) means the component can be
+interacted with. The whole edge lighting (`data-sheen-in`) means it can be clicked. A disabled control is neither,
+so it has no shimmer, no edge highlight and no hover wash: it turns the pointer off and drops the sheen
+(`.kow-segmented[data-disabled]`, `.kow-switch:disabled` and `.kow-check` in `Fields.css` are the pattern). Never leave the shimmer on
+something that does nothing.

@@ -1,0 +1,245 @@
+import type { ComponentType, ReactNode } from 'react'
+import { ColorScheme } from './ColorScheme'
+import { EmbeddedStyle } from './EmbeddedStyle'
+import { ReduceTransparencyControl, SurfaceStyle } from './Effects'
+import { PosterSize } from './PosterSize'
+import { AudioLanguage, SubtitleLanguage, SubtitleMode } from './SubtitleChoosing'
+import { SubtitleStyleControl } from './SubtitleDesign'
+
+/** One setting a person can change. A row with a `control` is built and works; every other row is planned: it
+    shows its default, cannot be changed, and says "Coming soon" until the feature behind it exists.
+    Planned values are only a record of the default, nothing reads or saves them. */
+/** `desc` may hold line breaks (`\n`), `**bold**` for a choice and `_italic_` for a side note. */
+export type Row = { id: string; name: string; desc: string } & (
+  | { control: ReactNode }
+  | { kind: 'choice'; options: string[]; value: string }
+  | { kind: 'switch'; value: boolean }
+)
+
+export interface Group { title?: string; rows: Row[] }
+/** `lead` sits above the groups and stays in view; `Provider` wraps lead and groups so they can share state. */
+export interface Tab {
+  id: string; label: string; about: string; groups: Group[]; lead?: ReactNode; Provider?: ComponentType<{ children: ReactNode }>
+  /** A tab with `sub` has no settings of its own: choosing it opens a second slider in the tab strip, one tab per sub. */
+  sub?: Tab[]
+}
+
+const choice = (id: string, name: string, desc: string, options: string[], value = options[0]!): Row =>
+  ({ id, name, desc, kind: 'choice', options, value })
+const toggle = (id: string, name: string, desc: string, value: boolean): Row =>
+  ({ id, name, desc, kind: 'switch', value })
+
+/** Where things sit on each page type: one tab per page. */
+export const LAYOUT: Tab[] = [
+  {
+    id: 'home',
+    label: 'Home',
+    about: 'What the Home screen shows and how its rows behave.',
+    groups: [
+      {
+        title: 'Rows',
+        rows: [
+          toggle('row-continue', 'Continue watching', 'Titles you have started and not finished.', true),
+          choice('row-order', 'Row order', 'Drag rows into the order you like. Until then, rows keep their default order.', ['Default', 'Custom']),
+        ],
+      },
+      {
+        title: 'Collections',
+        rows: [
+          toggle('col-recent', 'Just added', 'The newest titles across every library you can see.', true),
+          toggle('col-top', 'Top rated', 'The highest rated movies and shows you can see.', false),
+          toggle('col-franchise', 'Franchises', 'Titles that belong together, such as a film series, as a row each.', true),
+          choice('col-max', 'Collections on Home', 'How many collection rows Home shows before the rest move behind “See all”.', ['3', '5', '8', 'All'], '5'),
+        ],
+      },
+      {
+        title: 'Style',
+        rows: [
+          { id: 'poster-size', name: 'Poster size', desc: 'How large the posters on Home are.', control: <PosterSize /> },
+          toggle('hero', 'Hero banner', 'A large featured title at the top of Home.', true),
+          choice('scroll', 'Row scrolling', 'Move a row a page at a time, or scroll it freely.', ['Paged', 'Free']),
+          choice('row-length', 'Row length', 'How many titles a row holds before “See all”.', ['Short', 'Medium', 'Long'], 'Medium'),
+        ],
+      },
+    ],
+  },
+  {
+    id: 'library',
+    label: 'Library',
+    about: 'How a library lists its titles and how their posters look.',
+    groups: [
+      {
+        title: 'Posters',
+        rows: [
+          choice('aspect', 'Aspect ratio', 'The shape of each card.', ['Poster 2:3', 'Thumb 16:9', 'Square']),
+          choice('poster-radius', 'Poster corners', 'How round the corners of a poster are.', ['Sharp', 'Soft', 'Round'], 'Soft'),
+          choice('titles', 'Titles under posters', 'When a poster shows its name.', ['Always', 'On hover', 'Never']),
+          choice('fallback', 'Missing artwork', 'What a title shows when it has no poster.', ['Initials', 'Gradient', 'Icon']),
+        ],
+      },
+      {
+        title: 'Overlays and hover',
+        rows: [
+          toggle('badges', 'Badges', 'Show unwatched counts, quality and “new” on posters.', true),
+          toggle('progress', 'Watched and progress overlay', 'Mark finished titles and draw a bar on ones you have started.', true),
+          choice('hover', 'Hover effect', 'What a poster does when you point at it.', ['None', 'Lift', 'Zoom', 'Preview'], 'Lift'),
+        ],
+      },
+      {
+        title: 'Browsing',
+        rows: [
+          choice('view', 'Library view', 'How a library lists its titles.', ['Grid', 'List', 'Table']),
+          choice('per-row', 'Items per row', 'Fit as many as the screen allows, or keep a fixed count.', ['Auto', 'Fixed']),
+        ],
+      },
+    ],
+  },
+  {
+    id: 'title',
+    label: 'Title',
+    about: 'How a title’s own page looks: its artwork, episodes and the extras under them.',
+    groups: [
+      {
+        title: 'Page',
+        rows: [
+          toggle('backdrop', 'Backdrop artwork', 'The large picture behind the title’s details.', true),
+          toggle('logos', 'Prefer title logos', 'Show a title’s logo instead of plain text when it has one.', false),
+          choice('episodes', 'Episode list', 'How a series lists its episodes.', ['List', 'Grid']),
+        ],
+      },
+      {
+        title: 'Below the details',
+        rows: [
+          toggle('cast', 'Cast and crew', 'The people in front of and behind the camera.', true),
+          toggle('similar', 'Similar titles', 'A row of titles like this one, and the rest of its collection.', true),
+        ],
+      },
+    ],
+  },
+]
+
+/** How kownip looks outside the player: colors, text and effects. */
+export const APPEARANCE: Tab[] = [
+  {
+    id: 'theme',
+    label: 'Theme',
+    about: 'Colors, text and the overall look of kownip on this device.',
+    groups: [
+      {
+        title: 'Color',
+        rows: [
+          choice('mode', 'Mode', 'Light, dark, or whichever your device is using.', ['Light', 'Dark', 'System'], 'System'),
+          { id: 'accent', name: 'Color scheme', desc: 'The color of selections, links and progress, and the glow behind the glass.', control: <ColorScheme /> },
+          toggle('contrast', 'High contrast', 'Stronger text and borders so surfaces are easier to tell apart.', false),
+          choice('background', 'Background', 'What sits behind the glass.', ['Solid', 'Gradient', 'Artwork']),
+          choice('radius', 'Corner radius', 'How round buttons, panels and cards are.', ['Sharp', 'Soft', 'Round'], 'Soft'),
+        ],
+      },
+      {
+        title: 'Text',
+        rows: [
+          choice('font', 'Font', 'The typeface used across kownip.', ['System', 'Inter', 'Dyslexia-friendly'], 'Inter'),
+          choice('text-size', 'Text size', 'Scales all text in the app.', ['Small', 'Default', 'Large'], 'Default'),
+        ],
+      },
+    ],
+  },
+  {
+    id: 'effects',
+    label: 'Effects',
+    about: 'Glass, motion and light effects on this device.',
+    groups: [{ rows: [
+      { id: 'surface-style', name: 'Surface style', desc: 'How panels and menus look: **Glass** lets the backdrop show through. _Flat black and Original are coming._', control: <SurfaceStyle /> },
+      { id: 'reduce-transparency', name: 'Reduce transparency', desc: 'Swap glass for solid surfaces. **Follow system** uses your device setting.', control: <ReduceTransparencyControl /> },
+      choice('reduce-motion', 'Reduce motion', 'Turn off slides, fades and zooms. **Follow system** uses your device setting.', ['Follow system', 'On', 'Off']),
+      toggle('sheen', 'Edge sheen', 'A soft light on the edges of things you can use.', true),
+      choice('blur', 'Blur strength', 'How much the glass blurs what is behind it. Less blur is faster on older devices.', ['Low', 'Medium', 'High'], 'Medium'),
+    ] }],
+  },
+]
+
+/** The player's own settings. They are not appearance, so they get their own page in the side rail. */
+export const PLAYBACK: Tab[] = [
+  {
+    id: 'video',
+    label: 'Video',
+    about: 'How the picture and the player controls look and behave.',
+    groups: [
+      {
+        title: 'Picture',
+        rows: [
+          choice('quality', 'Preferred quality', 'The quality to start at when a title offers several.', ['Auto', '1080p', '720p', 'Data saver']),
+          choice('fit', 'Picture fit', 'How video fills the player when its shape differs from the screen.', ['Fit', 'Fill', 'Stretch']),
+          toggle('autoplay-next', 'Play next episode', 'Start the next episode when one ends.', true),
+          toggle('resume', 'Resume where you left off', 'Pick up a title from your last position.', true),
+        ],
+      },
+      {
+        title: 'Controls',
+        rows: [
+          choice('glass', 'Button style', 'The look of the player’s buttons.', ['Glass', 'Flat']),
+          choice('control-size', 'Control size', 'Buttons scale with the player; this nudges them up or down.', ['Small', 'Default', 'Large'], 'Default'),
+          choice('autohide', 'Hide controls after', 'How long the controls stay up when you stop moving.', ['2 s', '4 s', '8 s', 'Never'], '4 s'),
+          toggle('thumbs', 'Seek thumbnails', 'Preview frames when you hover the progress bar.', true),
+          toggle('skip-intro', 'Skip intro button', 'Offer a button to jump past a title’s intro.', true),
+        ],
+      },
+    ],
+  },
+  {
+    id: 'audio',
+    label: 'Audio',
+    about: 'Which sound track plays and how it is mixed.',
+    groups: [
+      {
+        rows: [
+          { id: 'audio-lang', name: 'Preferred language', desc: 'The audio language to prefer when a title has more than one. **None** leaves the choice to the server.', control: <AudioLanguage /> },
+          choice('audio-channels', 'Channels', 'Downmix surround sound if your speakers are stereo.', ['Auto', 'Stereo', 'Surround']),
+          toggle('night', 'Night mode', 'Even out loud and quiet parts so dialogue stays clear at low volume.', false),
+          toggle('normalize', 'Normalize volume', 'Keep different titles at a similar loudness.', false),
+          toggle('remember-volume', 'Remember volume', 'Start each title at the volume you last used.', true),
+        ],
+      },
+    ],
+  },
+  {
+    id: 'subtitles',
+    label: 'Subtitles',
+    about: 'Whether subtitles show, and how they are drawn.',
+    groups: [
+      {
+        title: 'Style',
+        rows: [
+          { id: 'sub-style', name: 'Subtitle style', desc: 'Font, size, color, edge and position. Pick a ready-made look or design your own, with a live preview.', control: <SubtitleStyleControl /> },
+        ],
+      },
+      {
+        title: 'Choosing',
+        rows: [
+          { id: 'sub-mode', name: 'Show subtitles', desc: 'When subtitles turn on by themselves. Saved to your account; until you choose, the server decides.', control: <SubtitleMode /> },
+          { id: 'sub-lang', name: 'Preferred language', desc: 'The subtitle language to prefer. Requires **Show subtitles** to be set to Foreign audio or Always.', control: <SubtitleLanguage /> },
+        ],
+      },
+      {
+        title: 'Embedded subtitles',
+        rows: [
+          {
+            id: 'sub-override', name: 'Override Embedded Styling',
+            desc: 'Some subtitle files (ASS and SSA) bring their own fonts, colors and positions.\n_Picture subtitles (PGS, VobSub) can’t be restyled._',
+            control: <EmbeddedStyle />,
+          },
+        ],
+      },
+      {
+        title: 'Rendering',
+        rows: [
+          choice(
+            'sub-burn', 'Burn subtitles into the video',
+            'The server draws the subtitles onto the picture, so they look the same on every device, whatever it can render.\nThe cost is on your server: the video is transcoded for that stream, which uses more CPU or hardware encoding and cannot play directly.\n**When needed** does this only if a device cannot draw your style exactly; a device that can will always draw it itself.',
+            ['Never', 'When needed', 'Always'], 'When needed',
+          ),
+        ],
+      },
+    ],
+  },
+]

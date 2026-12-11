@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 114 125.5" role="img" aria-label="kownip">
+  <title>kownip</title>
+  <defs><linearGradient id="g1" gradientUnits="userSpaceOnUse" x1="19.00" y1="18.00" x2="73.00" y2="102.00"><stop offset="0" stop-color="#8fca3c"/><stop offset="0.5" stop-color="#55a83a"/><stop offset="1" stop-color="#0f7f7b"/></linearGradient><linearGradient id="edge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".75"/><stop offset=".5" stop-color="#fff" stop-opacity=".1"/><stop offset="1" stop-color="#fff" stop-opacity=".2"/></linearGradient></defs>
+  <g transform="translate(-2.75 2.75)"><path d="M31.75 28.25L63.5 60L31.75 91.75" fill="none" stroke="url(#g1)" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/><rect x="80" y="18" width="16" height="84" rx="8" fill="#292929" stroke="url(#edge)" stroke-width="1.5"/></g>
+</svg>

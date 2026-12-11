@@ -1,0 +1,90 @@
+/* Manual Search (ReleaseSearch.tsx): a sortable table of releases in the modal panel. Tokens and material roles only.
+   At phone width the panel is a bottom sheet (Drawer) and the table scrolls sideways, with the Grab column held at
+   the end so it is always in reach. */
+
+.rs-state { display: grid; justify-items: start; gap: 12px; margin: 0; padding: 24px 0; color: var(--muted); font-size: var(--fs-sm); }
+.rs-state p { margin: 0; }
+.rs-state .btn svg { width: 16px; height: 16px; }
+
+.rs-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px; margin-bottom: 12px; }
+.rs-summary { margin: 0; color: var(--muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+
+.rs-failures { display: grid; gap: 4px; margin: 0 0 12px; padding: 10px 14px; border: 1px solid var(--notice-line); border-radius: var(--radius-item); background: var(--notice-tint); list-style: none; color: var(--text); font-size: var(--fs-xs); }
+
+.rs-scroll { overflow-x: auto; border-radius: var(--radius-item); overscroll-behavior-x: contain; }
+.rs-scroll:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--accent); --focus-ring-rest: 2px; }
+
+.rs-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.rs-table th, .rs-table td { padding: 8px 10px; border-bottom: 1px solid var(--surface-line); text-align: start; vertical-align: middle; white-space: nowrap; }
+.rs-table th { padding-block: 4px; color: var(--faint); font-size: var(--fs-xs); font-weight: 500; }
+.rs-table .rs-num { text-align: end; }
+.rs-table tbody tr[data-refused] td:not(.rs-verdict, .rs-grab-col) { color: var(--faint); }
+
+.rs-sort { display: inline-flex; align-items: center; gap: 4px; padding: 4px 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.rs-sort:hover, th[aria-sort] .rs-sort { color: var(--text); }
+.rs-num .rs-sort { flex-direction: row-reverse; }
+/* The sort arrow: a small chevron, up for ascending and down for descending; none until the column is sorted. */
+.rs-arrow { width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; opacity: 0; transform: rotate(45deg); transition: transform var(--dur-fast) var(--ease-soft), opacity var(--dur-fast) var(--ease-soft); }
+.rs-arrow[data-dir] { opacity: 1; }
+.rs-arrow[data-dir='ascending'] { transform: translateY(2px) rotate(-135deg); }
+
+.rs-title { min-width: 280px; max-width: 520px; white-space: normal !important; overflow-wrap: anywhere; color: var(--text); }
+.rs-title a { color: inherit; text-decoration: none; }
+.rs-title a:hover { text-decoration: underline; }
+
+.rs-source span { display: block; }
+.rs-dim { color: var(--faint); font-size: var(--fs-xs); }
+
+.rs-verdict { width: 1%; }
+.rs-verdict svg { display: block; width: 18px; height: 18px; }
+.rs-ok { display: inline-grid; color: var(--positive); }
+.rs-why { display: inline-grid; place-items: center; width: 28px; height: 28px; margin: -5px; padding: 0; border: 0; border-radius: var(--radius-control); background: none; color: var(--negative); cursor: pointer; }
+.rs-why:hover, .rs-why:focus-visible:where([data-input-mode="keyboard"] *) { background: var(--active); }
+
+/* The reasons for a refusal. Where the browser has anchor positioning it opens under its button (flipping to fit);
+   elsewhere it stays the default popover in the middle of the window. */
+.rs-pop { max-width: min(360px, calc(100vw - 32px)); margin: auto; padding: 12px 14px; border: 0; color: var(--text); font-size: var(--fs-xs); white-space: normal; }
+@supports (position-area: block-end) {
+  .rs-pop { inset: auto; margin: 4px 0; position-area: block-end span-inline-end; position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline; }
+}
+.rs-pop-head { margin: 0 0 6px; color: var(--faint); font-weight: 600; }
+.rs-pop ul, .rs-reasons { display: grid; gap: 4px; margin: 0; padding-inline-start: 18px; }
+.confirm-body .rs-reasons { margin-top: 8px; }
+
+/* The score opens the custom formats the release matches, each with its signed score. */
+.rs-cf { margin: -4px -6px; padding: 4px 6px; border: 0; border-radius: var(--radius-control); background: none; color: inherit; font: inherit; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
+.rs-cf:hover, .rs-cf:focus-visible:where([data-input-mode="keyboard"] *) { background: var(--active); }
+.rs-cf-pop { text-align: start; }
+.rs-pop.rs-cf-pop ul { padding-inline-start: 0; list-style: none; }
+.rs-cf-pop li { display: flex; justify-content: space-between; gap: 16px; }
+.rs-cf-score { font-variant-numeric: tabular-nums; }
+.rs-cf-none { margin: 0; color: var(--muted); }
+
+.rs-grab-col { width: 1%; text-align: end; }
+.rs-grab { height: var(--control-height-sm); padding: 0 12px; font-size: var(--fs-xs); }
+.rs-grab:disabled { cursor: default; opacity: 0.6; }
+tr[data-grabbed] .rs-grab { color: var(--positive); opacity: 1; }
+
+/* Narrow: the Grab column stays at the end of the scrolling table, on an opaque cell so the columns pass under it. */
+@media (max-width: 760px) { /* PHONE_QUERY */
+  .rs-table .rs-grab-col { position: sticky; inset-inline-end: 0; background: var(--surface); box-shadow: -1px 0 0 var(--surface-line); }
+  .rs-title { min-width: 220px; }
+}
+
+/* Search again, in the header before the close X, with the age of a cached answer beside it. */
+.rs-again { display: flex; align-items: center; gap: 10px; }
+.rs-again-btn { height: var(--control-height-sm); padding: 0 12px; font-size: var(--fs-xs); }
+.rs-again-btn svg { width: 14px; height: 14px; }
+.rs-again-btn[aria-busy] svg { animation: rs-spin var(--dur-loop) var(--ease-in-out) infinite; }
+.rs-again-btn:disabled { cursor: default; }
+.rs-cached { color: var(--faint); font-size: var(--fs-2xs); text-align: end; }
+@keyframes rs-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .rs-again-btn[aria-busy] svg { animation: none; } }
+@media (max-width: 520px) { .drawer-modal .rs-again { flex-direction: column-reverse; align-items: flex-end; gap: 2px; } }
+
+/* Bottom sheet: the name of the episode or film on its own line (two lines at most), Search again under it. */
+.rs-head { display: grid; gap: 10px; margin-bottom: 14px; }
+.rs-what { display: -webkit-box; margin: 0; overflow: hidden; color: var(--muted); font-size: var(--fs-sm); overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+.rs-head .rs-again { justify-content: space-between; }
+.rs-head .rs-again-btn { order: -1; }
+.rs-head .rs-cached { text-align: start; }

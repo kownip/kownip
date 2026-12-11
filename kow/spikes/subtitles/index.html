@@ -1,0 +1,19 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>subtitle spike</title>
+<style>
+  body { font: 14px system-ui; margin: 12px; background: #111; color: #ddd }
+  .stage { position: relative; max-width: 960px }
+  video { width: 100%; display: block; background: #000 }
+  button { margin: 4px 4px 4px 0 }
+  #log { white-space: pre-wrap; font: 12px monospace }
+</style>
+<div>
+  <button data-set="ass">ASS (video.mkv)</button>
+  <button data-set="pgs">PGS (video.mkv)</button>
+  <button data-set="anime">ASS + embedded fonts (anime)</button>
+  <button id="seek">seek +37s</button>
+</div>
+<div class="stage"><video id="v" controls muted></video></div>
+<div id="log"></div>
+<script type="module" src="./main.js"></script>

@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en" data-skin="tokens" data-theme="glass">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>KOW Home · tokens spec</title>
+<!-- Strictly the shipped tokens and materials: packages/shared styles.css (tokens, glass theme, base, material recipe, controls). -->
+<link rel="stylesheet" href="../../packages/shared/src/styles.css" />
+<link rel="stylesheet" href="../../packages/shared/src/components/Backdrop.css" />
+<link rel="stylesheet" href="home.css" />
+</head>
+<body>
+<div class="backdrop" aria-hidden="true"><i></i><i></i><i></i></div>
+<div id="app"></div>
+<div id="layer"></div>
+<div id="toasts"></div>
+<nav class="proto" aria-label="Prototype controls">
+  <a data-layout="a" href="?layout=a"><span class="short">A</span><span class="long"> Billboard</span></a><a data-layout="b" href="?layout=b"><span class="short">B</span><span class="long"> Spaces</span></a><a data-layout="c" href="?layout=c"><span class="short">C</span><span class="long"> Lean back</span></a>
+  <hr /><a href="#" id="gaps"><span class="long">Data gaps</span><span class="short">Gaps</span></a>
+</nav>
+<script src="data.js"></script>
+<script src="skin-tokens.js"></script>
+<script src="home.js"></script>
+<script src="proto.js"></script>
+</body>
+</html>

@@ -1,0 +1,5 @@
+/* Glass is only the chrome layer: the element's box and ink, nothing else. The look (fill, base,
+   blur, line, edge, shadow, radius and the fallbacks) comes from its material role in
+   materials/materials.css. Content panels and tiles use Surface instead. */
+
+.kow-glass { position: relative; min-width: 0; color: var(--text); }

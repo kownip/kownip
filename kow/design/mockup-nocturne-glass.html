@@ -1,0 +1,438 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KOW · Server overview (Nocturne Glassmorphism mockup)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com"></script>
+<script>
+  tailwind.config = {
+    theme: { extend: { opacity: { 6: '0.06', 8: '0.08', 12: '0.12', 22: '0.22' }, fontFamily: {
+      sans: ['"Hanken Grotesk"', 'ui-sans-serif', 'system-ui', 'sans-serif'],
+      mono: ['"JetBrains Mono"', 'ui-monospace', 'monospace'] } } }
+  }
+</script>
+<style type="text/tailwindcss">
+  @layer components {
+    .glass-card {
+      @apply relative overflow-hidden p-6 md:p-8 text-white
+        bg-white/8 backdrop-blur-[30px] md:backdrop-blur-[60px] backdrop-saturate-[180%]
+        border border-white/15 rounded-3xl
+        shadow-[0_8px_24px_rgba(3,7,18,0.45),inset_0_1px_0_rgba(255,255,255,0.18)]
+        md:shadow-[0_16px_40px_rgba(3,7,18,0.5),inset_0_1px_0_rgba(255,255,255,0.22),inset_0_-1px_0_rgba(2,6,16,0.35)]
+        [background-image:linear-gradient(to_bottom,rgba(255,255,255,0.12),transparent_50%)]
+        transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)];
+    }
+    .glass-lift {
+      @apply hover:border-white/30 hover:-translate-y-1
+        hover:shadow-[0_24px_64px_rgba(3,7,18,0.6),inset_0_1px_0_rgba(255,255,255,0.32),inset_0_-1px_0_rgba(2,6,16,0.35)];
+    }
+    .glass-btn {
+      @apply relative overflow-hidden inline-flex items-center justify-center gap-2 px-5 py-3 md:px-6 md:py-3.5
+        text-sm font-medium text-white
+        bg-white/10 backdrop-blur-[40px] backdrop-saturate-[180%]
+        border border-white/20 rounded-2xl
+        shadow-[0_4px_16px_rgba(3,7,18,0.45),inset_0_1px_0_rgba(255,255,255,0.25),inset_0_-1px_0_rgba(2,6,16,0.3)]
+        hover:bg-white/15 hover:border-white/35 hover:-translate-y-0.5
+        hover:shadow-[0_10px_32px_rgba(3,7,18,0.55),inset_0_1px_0_rgba(255,255,255,0.35)]
+        active:scale-[0.97]
+        transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)];
+    }
+    .champagne-btn {
+      @apply relative overflow-hidden inline-flex items-center justify-center gap-2 px-5 py-3 md:px-6 md:py-3.5
+        text-sm font-semibold text-[#F3DCA8]
+        bg-[#E4B863]/15 border border-[#E4B863]/40 rounded-2xl backdrop-blur-[40px] backdrop-saturate-[180%]
+        shadow-[0_4px_20px_rgba(228,184,99,0.15),inset_0_1px_0_rgba(243,220,168,0.35)]
+        hover:bg-[#E4B863]/22 hover:border-[#E4B863]/55 hover:-translate-y-0.5
+        active:scale-[0.97]
+        transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)];
+    }
+    .sweep {
+      @apply pointer-events-none absolute inset-0 -translate-x-[150%] skew-x-[-20deg]
+        bg-gradient-to-r from-transparent via-white/25 to-transparent
+        group-hover:translate-x-[150%] transition-transform duration-700 ease-out;
+    }
+    .glass-input {
+      @apply bg-white/6 backdrop-blur-[40px] backdrop-saturate-[180%]
+        border border-white/15 rounded-2xl text-white placeholder-white/35 text-sm px-4 py-2.5
+        shadow-[inset_0_1px_0_rgba(255,255,255,0.15),inset_0_-1px_0_rgba(2,6,16,0.3)]
+        focus:outline-none focus:border-white/35 focus:bg-white/10
+        focus:shadow-[0_0_0_3px_rgba(228,184,99,0.15),inset_0_1px_0_rgba(255,255,255,0.25)]
+        transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)];
+    }
+    .row-link {
+      @apply rounded-2xl hover:bg-white/8 transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)];
+    }
+    .navlink {
+      @apply rounded-2xl px-3.5 py-2 text-sm text-white/70 hover:bg-white/8 hover:text-white
+        transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)];
+    }
+    .navlink[aria-current="page"] { @apply bg-white/12 text-white border border-white/15; }
+    .num { @apply font-semibold text-[#E4B863] tabular-nums; }
+  }
+  :root, [data-theme="ink"] {
+    --base: #0B1322; --deep: #060A13; --moon: #7C9CC4;
+    --well1: rgba(124,156,196,0.28); --well2: rgba(51,81,122,0.35);
+  }
+  [data-theme="ember"] {
+    --base: #120D0A; --deep: #0A0705; --moon: #C98F4E;
+    --well1: rgba(201,143,78,0.22); --well2: rgba(92,58,30,0.35);
+  }
+  [data-theme="forest"] {
+    --base: #081210; --deep: #040A08; --moon: #7FB69E;
+    --well1: rgba(127,182,158,0.20); --well2: rgba(31,77,58,0.35);
+  }
+  .scene, .scene * { transition: background 0.8s ease; }
+  :focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(228,184,99,0.35); }
+  .grain {
+    position: fixed; inset: 0; z-index: 50; pointer-events: none; opacity: 0.025;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition-duration: 0.01ms !important; animation: none !important; transform: none !important; }
+    .sweep { display: none; }
+  }
+  @keyframes pulse-soft { 0%,100% { opacity: .55 } 50% { opacity: 1 } }
+  .live { animation: pulse-soft 2.4s ease-in-out infinite; }
+  .prose-w { max-width: 68ch; }
+</style>
+</head>
+<body data-theme="ink" class="font-sans bg-[var(--base)] text-white/80 min-h-screen antialiased">
+
+<!-- Night scene: deep ink base + light wells -->
+<div class="scene fixed inset-0 -z-10 overflow-hidden bg-[var(--base)]" aria-hidden="true">
+  <div class="absolute -top-32 -right-20 w-[560px] h-[560px] rounded-full"
+       style="background: radial-gradient(circle, var(--well1) 0%, transparent 65%)"></div>
+  <div class="absolute -bottom-36 -left-24 w-[520px] h-[520px] rounded-full"
+       style="background: radial-gradient(circle, var(--well2) 0%, transparent 65%)"></div>
+  <div class="absolute top-[42%] left-[38%] w-[480px] h-[480px] rounded-full"
+       style="background: radial-gradient(circle, rgba(228,184,99,0.12) 0%, transparent 60%)"></div>
+  <div class="absolute inset-x-0 bottom-0 h-64" style="background: linear-gradient(to top, var(--deep), transparent)"></div>
+</div>
+<div class="grain" aria-hidden="true"></div>
+
+<a href="#main" class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[60] group glass-btn">Skip to content</a>
+
+<!-- Top nav -->
+<header class="fixed top-0 inset-x-0 z-40 px-4 md:px-8 pt-4">
+  <nav aria-label="Primary"
+       class="max-w-6xl mx-auto flex items-center justify-between gap-4 px-4 md:px-6 py-3
+              bg-white/6 backdrop-blur-[30px] md:backdrop-blur-[60px] backdrop-saturate-[180%]
+              border border-white/15 rounded-3xl
+              shadow-[0_16px_40px_rgba(3,7,18,0.5),inset_0_1px_0_rgba(255,255,255,0.22),inset_0_-1px_0_rgba(2,6,16,0.35)]">
+    <a href="#" class="font-semibold text-white text-xl tracking-tight rounded-2xl px-2 py-1">KOW</a>
+    <div class="hidden lg:flex items-center gap-1" role="list">
+      <a class="navlink" href="#" data-tab="dashboard" aria-current="page">Dashboard</a>
+      <a class="navlink" href="#" data-tab="policy">Request policy</a>
+      <a class="navlink" href="#" data-tab="acq">Acquisition</a>
+      <a class="navlink" href="#" data-tab="library">Library</a>
+      <a class="navlink" href="#" data-tab="users">Users</a>
+      <a class="navlink" href="#" data-tab="inspector">Media inspector</a>
+    </div>
+    <div class="flex items-center gap-3">
+      <span class="hidden sm:inline-flex items-center gap-2 text-xs text-white/70 px-3 py-2 rounded-2xl border border-white/15 bg-white/6">
+        <svg class="live" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4" fill="var(--moon)"/></svg>
+        <span>moss <span class="font-mono text-white/85">0.1.0</span> · Healthy</span>
+      </span>
+      <div class="flex items-center gap-1 p-1 rounded-2xl border border-white/15 bg-white/6" role="group" aria-label="Night scene">
+        <button type="button" class="navlink !px-3 !py-1.5 text-xs" data-theme-btn="ink" aria-pressed="true">Ink</button>
+        <button type="button" class="navlink !px-3 !py-1.5 text-xs" data-theme-btn="ember" aria-pressed="false">Ember</button>
+        <button type="button" class="navlink !px-3 !py-1.5 text-xs" data-theme-btn="forest" aria-pressed="false">Forest</button>
+      </div>
+    </div>
+  </nav>
+</header>
+
+<main id="main" class="px-6 md:px-8 pt-28 md:pt-32 pb-16 md:pb-24">
+<div class="max-w-6xl mx-auto">
+
+<!-- ============ DASHBOARD ============ -->
+<section id="tab-dashboard" aria-labelledby="h-dash">
+  <div class="flex flex-col md:flex-row md:items-end md:justify-between gap-6">
+    <div>
+      <h1 id="h-dash" class="font-semibold text-white text-3xl md:text-5xl tracking-tight">Server overview</h1>
+      <p class="mt-3 text-sm md:text-base text-white/70 prose-w">
+        Read-only view of what moss is doing right now. Refreshed 4 seconds ago from
+        <span class="font-mono text-white/85">GET /api/v1/admin/dashboard</span>.
+      </p>
+    </div>
+    <div class="flex flex-wrap gap-3">
+      <button class="group glass-btn" type="button"><span class="sweep"></span>
+        <svg class="relative" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3"/></svg>
+        <span class="relative">Refresh</span></button>
+      <button class="group champagne-btn" type="button" data-tab="inspector"><span class="sweep"></span>
+        <span class="relative">Open media inspector</span></button>
+    </div>
+  </div>
+
+  <!-- Honest notice: jobs live in memory -->
+  <p class="mt-8 text-sm text-white/70 px-5 py-4 rounded-2xl border border-white/15 bg-white/6 prose-w" role="note">
+    <span class="font-semibold text-white">Jobs and activity were cleared at 08:12.</span>
+    Moss keeps them in memory, so an empty history after a restart does not mean nothing ran.
+  </p>
+
+  <!-- Stat cards -->
+  <div class="mt-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+    <article class="group glass-card glass-lift">
+      <span class="sweep"></span>
+      <div class="relative z-10">
+        <h2 class="text-sm text-white/70">Server health</h2>
+        <p class="mt-3 font-semibold text-white text-3xl">Healthy</p>
+        <p class="mt-2 text-xs text-white/60">Database reachable · <span class="font-mono">/healthz</span> 200</p>
+      </div>
+    </article>
+    <article class="group glass-card glass-lift">
+      <span class="sweep"></span>
+      <div class="relative z-10">
+        <h2 class="text-sm text-white/70">Files in libraries</h2>
+        <p class="mt-3 text-3xl num">18,204</p>
+        <p class="mt-2 text-xs text-white/60">3 libraries · counts proposed, not in moss yet</p>
+      </div>
+    </article>
+    <article class="group glass-card glass-lift">
+      <span class="sweep"></span>
+      <div class="relative z-10">
+        <h2 class="text-sm text-white/70">Needs attention</h2>
+        <p class="mt-3 text-3xl num">37</p>
+        <p class="mt-2 text-xs text-white/60">31 unmatched · 6 not yet probed</p>
+      </div>
+    </article>
+    <article class="group glass-card glass-lift">
+      <span class="sweep"></span>
+      <div class="relative z-10">
+        <h2 class="text-sm text-white/70">Disk free (data dir)</h2>
+        <p class="mt-3 font-semibold text-white text-3xl tabular-nums">1.8 <span class="text-lg text-white/70">TB</span></p>
+        <div class="mt-3 h-2 rounded-full bg-white/8 border border-white/10" role="img" aria-label="77 percent used">
+          <div class="h-full rounded-full bg-[var(--moon)]" style="width:77%"></div>
+        </div>
+        <p class="mt-2 text-xs text-white/60">77% of 8 TB used</p>
+      </div>
+    </article>
+  </div>
+
+  <!-- Chart + jobs -->
+  <div class="mt-6 grid grid-cols-1 lg:grid-cols-3 gap-6">
+    <article class="glass-card lg:col-span-2" aria-labelledby="h-chart">
+      <div class="relative z-10">
+        <div class="flex items-start justify-between gap-4">
+          <div>
+            <h2 id="h-chart" class="font-semibold text-white text-xl md:text-2xl">Files scanned per hour</h2>
+            <p class="mt-1 text-sm text-white/70">From <span class="font-mono text-white/85">moss_scan_files_total</span>, last 12 hours</p>
+          </div>
+          <p class="text-right"><span class="text-2xl num">2,410</span><span class="block text-xs text-white/60">peak, 21:00</span></p>
+        </div>
+        <svg viewBox="0 0 640 220" class="mt-6 w-full h-auto" role="img"
+             aria-label="Line chart of files scanned per hour. Low overnight, peaking at 2,410 at 21:00 and falling to 340 by 23:00.">
+          <g stroke="rgba(255,255,255,0.10)" stroke-width="1">
+            <line x1="40" y1="20" x2="630" y2="20"/><line x1="40" y1="80" x2="630" y2="80"/>
+            <line x1="40" y1="140" x2="630" y2="140"/><line x1="40" y1="200" x2="630" y2="200"/>
+          </g>
+          <g fill="rgba(255,255,255,0.6)" font-size="11" font-family="JetBrains Mono, monospace">
+            <text x="0" y="24">2.4k</text><text x="0" y="84">1.6k</text><text x="0" y="144">0.8k</text><text x="0" y="204">0</text>
+            <text x="40" y="216">12:00</text><text x="228" y="216">16:00</text><text x="424" y="216">20:00</text><text x="590" y="216">23:00</text>
+          </g>
+          <path d="M40 188 L89 180 L138 170 L187 150 L236 160 L285 120 L334 132 L383 96 L432 60 L481 20 L530 52 L579 150 L630 182 L630 200 L40 200 Z" fill="var(--moon)" fill-opacity="0.14"/>
+          <path d="M40 188 L89 180 L138 170 L187 150 L236 160 L285 120 L334 132 L383 96 L432 60 L481 20 L530 52 L579 150 L630 182"
+                fill="none" stroke="var(--moon)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+          <circle cx="481" cy="20" r="9" fill="rgba(228,184,99,0.18)"/>
+          <circle cx="481" cy="20" r="4.5" fill="#E4B863"/>
+        </svg>
+      </div>
+    </article>
+
+    <article class="glass-card" aria-labelledby="h-jobs">
+      <div class="relative z-10">
+        <h2 id="h-jobs" class="font-semibold text-white text-xl md:text-2xl">Jobs</h2>
+        <p class="mt-1 text-sm text-white/70">1 running · 3 recent</p>
+        <ul class="mt-5 -mx-3 space-y-1">
+          <li class="row-link px-3 py-3">
+            <div class="flex justify-between gap-3 text-sm"><span class="text-white">Scan · Movies</span><span class="text-white/70">Running</span></div>
+            <div class="mt-2 h-2 rounded-full bg-white/8 border border-white/10" role="progressbar" aria-valuenow="64" aria-valuemin="0" aria-valuemax="100" aria-label="Scan Movies progress">
+              <div class="h-full rounded-full bg-[var(--moon)]" style="width:64%"></div>
+            </div>
+            <p class="mt-2 text-xs text-white/60 font-mono">phase: walking · 1,184 / 1,850</p>
+          </li>
+          <li class="row-link px-3 py-3">
+            <div class="flex justify-between gap-3 text-sm"><span class="text-white">Metadata refresh</span><span class="text-white/70">Done 21:42</span></div>
+            <p class="mt-1 text-xs text-white/60 font-mono">412 of 412 matched</p>
+          </li>
+          <li class="row-link px-3 py-3">
+            <div class="flex justify-between gap-3 text-sm"><span class="text-white">Scan · Anime</span><span class="text-white/70">Done 20:05</span></div>
+            <p class="mt-1 text-xs text-white/60 font-mono">+14 added · 0 removed · 2 failed</p>
+          </li>
+          <li class="row-link px-3 py-3">
+            <div class="flex justify-between gap-3 text-sm"><span class="text-white">Scan · Series</span><span class="text-white/70">Failed 19:30</span></div>
+            <p class="mt-1 text-xs text-white/60">Failed: path not readable. Detail in Libraries.</p>
+          </li>
+        </ul>
+      </div>
+    </article>
+  </div>
+
+  <!-- Libraries + activity -->
+  <div class="mt-6 grid grid-cols-1 lg:grid-cols-5 gap-6">
+    <article class="glass-card lg:col-span-3" aria-labelledby="h-lib">
+      <div class="relative z-10">
+        <h2 id="h-lib" class="font-semibold text-white text-xl md:text-2xl">Libraries</h2>
+        <div class="mt-5 -mx-2 overflow-x-auto">
+          <table class="w-full min-w-[520px] text-sm text-left">
+            <caption class="sr-only">Libraries and their last scan</caption>
+            <thead class="text-white/70">
+              <tr><th scope="col" class="px-3 py-2 font-medium">Name</th><th scope="col" class="px-3 py-2 font-medium">Path</th>
+                  <th scope="col" class="px-3 py-2 font-medium">Interval</th><th scope="col" class="px-3 py-2 font-medium">Last scan</th></tr>
+            </thead>
+            <tbody>
+              <tr class="row-link"><td class="px-3 py-3 text-white">Movies <span class="text-white/60">· movie</span></td><td class="px-3 py-3 font-mono text-white/85">/media/movies</td><td class="px-3 py-3">6 h</td><td class="px-3 py-3">Running · 64%</td></tr>
+              <tr class="row-link"><td class="px-3 py-3 text-white">Series <span class="text-white/60">· series</span></td><td class="px-3 py-3 font-mono text-white/85">/media/series</td><td class="px-3 py-3">6 h</td><td class="px-3 py-3">19:30 · Failed</td></tr>
+              <tr class="row-link"><td class="px-3 py-3 text-white">Anime <span class="text-white/60">· series</span></td><td class="px-3 py-3 font-mono text-white/85">/media/anime</td><td class="px-3 py-3">12 h</td><td class="px-3 py-3">20:05 · +14 −0</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </article>
+
+    <article class="glass-card lg:col-span-2" aria-labelledby="h-act">
+      <div class="relative z-10">
+        <h2 id="h-act" class="font-semibold text-white text-xl md:text-2xl">Recent activity</h2>
+        <p class="mt-1 text-sm text-white/70">Last events, not live streams</p>
+        <ul class="mt-5 -mx-3 space-y-1 text-sm">
+          <li class="row-link px-3 py-2.5 flex gap-3"><span class="font-mono text-white/60 shrink-0">22:14</span><span>Load <span class="font-mono text-white/85">Dune.Part.Two.2024.mkv</span></span></li>
+          <li class="row-link px-3 py-2.5 flex gap-3"><span class="font-mono text-white/60 shrink-0">22:11</span><span>VOD request, 1080p H.264, user <span class="font-mono text-white/85">local</span></span></li>
+          <li class="row-link px-3 py-2.5 flex gap-3"><span class="font-mono text-white/60 shrink-0">21:58</span><span>VOD request, 2160p HEVC, user <span class="font-mono text-white/85">local</span></span></li>
+          <li class="row-link px-3 py-2.5 flex gap-3"><span class="font-mono text-white/60 shrink-0">21:42</span><span>Metadata refresh finished</span></li>
+        </ul>
+      </div>
+    </article>
+  </div>
+
+  <!-- Not available yet -->
+  <article class="glass-card mt-6" aria-labelledby="h-miss">
+    <div class="relative z-10 grid grid-cols-1 md:grid-cols-3 gap-6 md:gap-8">
+      <div>
+        <h2 id="h-miss" class="font-semibold text-white text-xl md:text-2xl">Not available from moss yet</h2>
+        <p class="mt-2 text-sm text-white/70">These tiles stay empty until the API provides them. KOW does not invent them.</p>
+      </div>
+      <ul class="md:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-1 text-sm -mx-3">
+        <li class="row-link px-3 py-2.5">Active streams <span class="text-white/60">· missing</span></li>
+        <li class="row-link px-3 py-2.5">CPU and memory <span class="text-white/60">· missing</span></li>
+        <li class="row-link px-3 py-2.5">Metadata provider state <span class="text-white/60">· missing</span></li>
+        <li class="row-link px-3 py-2.5">Server uptime <span class="text-white/60">· missing</span></li>
+      </ul>
+    </div>
+  </article>
+</section>
+
+<!-- ============ MEDIA INSPECTOR ============ -->
+<section id="tab-inspector" aria-labelledby="h-insp" hidden>
+  <h1 id="h-insp" class="font-semibold text-white text-3xl md:text-5xl tracking-tight">Media inspector</h1>
+  <p class="mt-3 text-sm md:text-base text-white/70 prose-w">Everything moss knows about one file. This is for checking a file, not for watching it.</p>
+
+  <form class="mt-8 flex flex-col sm:flex-row gap-3 max-w-2xl" onsubmit="return false">
+    <label class="sr-only" for="file">File path or title</label>
+    <input id="file" class="glass-input flex-1" value="/media/movies/Dune Part Two (2024)/Dune.Part.Two.2024.2160p.mkv">
+    <button class="group champagne-btn" type="submit"><span class="sweep"></span><span class="relative">Inspect</span></button>
+  </form>
+
+  <div class="mt-8 grid grid-cols-1 lg:grid-cols-3 gap-6">
+    <article class="glass-card lg:col-span-2" aria-labelledby="h-streams">
+      <div class="relative z-10">
+        <h2 id="h-streams" class="font-semibold text-white text-xl md:text-2xl">Streams</h2>
+        <p class="mt-1 text-sm text-white/70 font-mono">Matroska · 2h 46m · 41.2 GB · 33.1 Mb/s</p>
+        <div class="mt-5 -mx-2 overflow-x-auto">
+          <table class="w-full min-w-[520px] text-sm text-left">
+            <caption class="sr-only">Streams in the file</caption>
+            <thead class="text-white/70"><tr>
+              <th scope="col" class="px-3 py-2 font-medium">#</th><th scope="col" class="px-3 py-2 font-medium">Type</th>
+              <th scope="col" class="px-3 py-2 font-medium">Codec</th><th scope="col" class="px-3 py-2 font-medium">Detail</th>
+              <th scope="col" class="px-3 py-2 font-medium">Bitrate</th></tr></thead>
+            <tbody class="font-mono text-white/85">
+              <tr class="row-link"><td class="px-3 py-3">0</td><td class="px-3 py-3 font-sans text-white">Video</td><td class="px-3 py-3">HEVC Main 10</td><td class="px-3 py-3">3840×2160 · 23.976 fps · HDR10</td><td class="px-3 py-3">29.4 Mb/s</td></tr>
+              <tr class="row-link"><td class="px-3 py-3">1</td><td class="px-3 py-3 font-sans text-white">Audio</td><td class="px-3 py-3">TrueHD Atmos</td><td class="px-3 py-3">eng · 7.1</td><td class="px-3 py-3">3.6 Mb/s</td></tr>
+              <tr class="row-link"><td class="px-3 py-3">2</td><td class="px-3 py-3 font-sans text-white">Audio</td><td class="px-3 py-3">AC-3</td><td class="px-3 py-3">eng · 5.1</td><td class="px-3 py-3">640 kb/s</td></tr>
+              <tr class="row-link"><td class="px-3 py-3">3</td><td class="px-3 py-3 font-sans text-white">Subtitle</td><td class="px-3 py-3">PGS</td><td class="px-3 py-3">eng · forced</td><td class="px-3 py-3">n/a</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </article>
+
+    <div class="flex flex-col gap-6">
+      <article class="glass-card" aria-labelledby="h-meta">
+        <div class="relative z-10">
+          <h2 id="h-meta" class="font-semibold text-white text-xl md:text-2xl">Matched metadata</h2>
+          <dl class="mt-4 text-sm space-y-3">
+            <div><dt class="text-white/70">Title</dt><dd class="text-white">Dune: Part Two (2024)</dd></div>
+            <div><dt class="text-white/70">Source</dt><dd class="font-mono text-white/85">TMDB 693134</dd></div>
+            <div><dt class="text-white/70">Match confidence</dt><dd class="num">98%</dd></div>
+          </dl>
+          <button class="group glass-btn mt-5" type="button"><span class="sweep"></span><span class="relative">Correct match</span></button>
+        </div>
+      </article>
+      <article class="glass-card" aria-labelledby="h-play">
+        <div class="relative z-10">
+          <h2 id="h-play" class="font-semibold text-white text-xl md:text-2xl">Debug playback</h2>
+          <p class="mt-2 text-sm text-white/70">Opens a test stream to check this file plays. To watch it, open it in nip-web.</p>
+          <div class="mt-5 flex flex-wrap gap-3">
+            <button class="group glass-btn" type="button"><span class="sweep"></span><span class="relative">Test stream</span></button>
+            <button class="group glass-btn" type="button"><span class="sweep"></span><span class="relative">Open in nip-web</span></button>
+          </div>
+        </div>
+      </article>
+    </div>
+  </div>
+</section>
+
+<!-- ============ OTHER AREAS (stubs) ============ -->
+<section id="tab-stub" aria-labelledby="h-stub" hidden>
+  <h1 id="h-stub" class="font-semibold text-white text-3xl md:text-5xl tracking-tight">Not designed yet</h1>
+  <article class="glass-card mt-8 max-w-xl">
+    <p class="relative z-10 text-sm md:text-base text-white/80">
+      This area needs an API contract before it gets a screen. See the workflow in SPEC.md.
+    </p>
+  </article>
+</section>
+
+</div>
+</main>
+
+<footer class="px-6 md:px-8 pb-10">
+  <div class="max-w-6xl mx-auto px-6 py-6 rounded-3xl border border-white/15
+              bg-white/8 backdrop-blur-[30px] md:backdrop-blur-[60px] backdrop-saturate-[180%]
+              shadow-[0_16px_40px_rgba(3,7,18,0.5),inset_0_1px_0_rgba(255,255,255,0.22),inset_0_-1px_0_rgba(2,6,16,0.35)]
+              flex flex-col sm:flex-row justify-between gap-3 text-xs text-white/70">
+    <span>KOW · Kownip Operations Webportal · mockup with sample data</span>
+    <span class="font-mono">API 0.1.0 · no auth · localhost only</span>
+  </div>
+</footer>
+
+<script>
+  const tabs = { dashboard: 'tab-dashboard', inspector: 'tab-inspector' };
+  function show(name) {
+    const target = tabs[name] || 'tab-stub';
+    document.querySelectorAll('main section').forEach(s => s.hidden = s.id !== target);
+    document.querySelectorAll('.navlink[data-tab]').forEach(a =>
+      a.dataset.tab === name ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
+    window.scrollTo({ top: 0 });
+  }
+  function setTheme(t) {
+    document.body.dataset.theme = t;
+    document.documentElement.dataset.theme = t;
+    document.querySelectorAll('[data-theme-btn]').forEach(b => {
+      const on = b.dataset.themeBtn === t;
+      b.setAttribute('aria-pressed', on);
+      on ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current');
+    });
+  }
+  document.querySelectorAll('[data-theme-btn]').forEach(b =>
+    b.addEventListener('click', () => setTheme(b.dataset.themeBtn)));
+  setTheme(new URLSearchParams(location.search).get('theme') || 'ink');
+  document.addEventListener('click', e => {
+    const el = e.target.closest('[data-tab]');
+    if (el) { e.preventDefault(); show(el.dataset.tab); }
+  });
+</script>
+</body>
+</html>

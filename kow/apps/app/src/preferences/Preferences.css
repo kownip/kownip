@@ -1,0 +1,70 @@
+.pf-page[data-narrow] { max-width: 720px; }
+.pf-body { display: grid; gap: var(--gap); align-content: start; }
+.pf-hint { margin: 0 0 12px; color: var(--muted); font-size: var(--fs-sm); }
+.pf-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.pf-form { display: grid; gap: 14px; max-width: 420px; }
+.pf-form .btn { justify-self: start; }
+.pf-field { display: grid; gap: 6px; }
+.pf-field .pf-hint { margin: 0; }
+.pf-error { margin: 0; color: var(--pill-negative-ink); font-size: var(--fs-md); }
+
+/* The row already shows the setting's name; the switch keeps its label for screen readers only. */
+.pf-page .kow-set-control .kow-switch-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* Subtitle design: one card holding a pretend player beside its controls. The player is sticky only inside it. */
+.pf-design { container-type: inline-size; display: grid; gap: 14px; padding: 18px 22px; }
+.pf-design-actions { display: flex; gap: 12px; padding-top: 18px; border-top: 1px solid var(--surface-line); }
+.pf-design-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; align-items: start; }
+.pf-design-stage { position: sticky; top: calc(var(--header-h) + 12px); z-index: 1; }
+.pf-design-controls { display: grid; gap: 22px; min-width: 0; }
+.pf-sect { display: grid; gap: 16px; align-content: start; min-height: 200px; min-width: 0; }
+.pf-fld { display: grid; gap: 8px; min-width: 0; }
+.pf-fld-label { color: var(--muted); font-size: var(--fs-sm); font-weight: 500; }
+.pf-help { margin: 0; padding-inline: 6px; color: var(--faint); font-size: var(--fs-sm); line-height: 1.5; }
+.pf-preview { display: grid; gap: 10px; }
+.pf-preview-frame { position: relative; container-type: size; aspect-ratio: 16 / 9; overflow: hidden; border-radius: var(--radius-item); background: var(--pf-scene); }
+.pf-preview-frame[data-scene='bright'] { --pf-scene: linear-gradient(180deg, #cfe8ff 0%, #f6efe0 62%, #d9c8a0 100%); }
+.pf-preview-frame[data-scene='dark'] { --pf-scene: linear-gradient(180deg, #05060a 0%, #10131c 100%); }
+.pf-preview-frame[data-scene='busy'] { --pf-scene: repeating-linear-gradient(45deg, #e8e2d0 0 14px, #2b3a55 14px 28px, #c96a3a 28px 40px, #f4f4f4 40px 52px); }
+.pf-preview-picks { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px 24px; }
+.pf-preview-picks .pf-fld { width: max-content; max-width: 100%; }
+/* Wide card: the player beside its controls. Narrow card: the player on top, pinned while the controls scroll under it. */
+.pf-design-stage { padding: 10px; border-radius: var(--radius-panel); }
+@container (min-width: 760px) {
+  .pf-design-body { grid-template-columns: minmax(0, 1fr) 320px; gap: 24px; }
+}
+.pf-preview-picks .kow-segmented { max-width: 100%; }
+.pf-preview-picks .kow-segmented span { padding: 0 10px; white-space: nowrap; }
+/* A pill group that outgrows the narrow controls column wraps instead of pushing the page sideways. */
+.pf-design-controls .kow-segmented { flex-wrap: wrap; max-width: 100%; }
+.pf-design-controls .kow-segmented span { white-space: nowrap; }
+
+/* The editor (the tab strip and the fields under Custom) sits inset from the Style dropdown, so it reads as nested under it.
+   The tab strip fills the editor's width, its parts sharing it equally. */
+.pf-editor { display: grid; gap: 22px; min-width: 0; padding-inline: 6px; }
+.pf-editor > .kow-segmented { display: flex; width: 100%; }
+.pf-editor > .kow-segmented label { flex: 1 1 0; }
+.pf-editor > .kow-segmented span { justify-content: center; }
+.pf-design-actions .btn svg { flex: none; width: 16px; height: 16px; }
+.pf-style-now { color: var(--muted); font-size: var(--fs-sm); }
+.pf-page .kow-set-control:has(.pf-style-now) { gap: 12px; }
+.pf-preview-panel .pf-design { padding: 0; }
+.pf-preview-panel .pf-design-body { gap: 32px; }
+@container (min-width: 760px) { .pf-preview-panel .pf-design-body { grid-template-columns: minmax(0, 1fr) 360px; } }
+.pf-preview-panel .pf-design-stage { top: 0; }
+
+.pf-tip-control { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.pf-tip-control .pf-error { flex-basis: 100%; }
+.pf-tip-preview { width: 36px; height: 36px; display: grid; place-items: center; transition: scale var(--dur-fast) var(--ease-out); }
+.pf-tip-preview:active { scale: .94; }
+@media (prefers-reduced-motion: reduce) { .pf-tip-preview { transition: none; } .pf-tip-preview:active { scale: 1; } }
+.pf-tip-preview svg { width: var(--icon); height: var(--icon); }
+.pf-app { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.pf-app > div:not(.pf-row-actions) { display: grid; gap: 2px; min-width: 0; }
+.pf-app .pf-hint { margin: 0; }
+.pf-row-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.pf-rename { display: grid; gap: 8px; flex: 1; min-width: 0; }
+.pf-password-off { margin-top: 12px; justify-items: start; }
+.pf-link-actions { margin-top: 12px; }
+.pf-apps + .pf-form, .pf-error + .pf-form, .pf-list + .pf-error { margin-top: 12px; }
+@media (max-width: 480px) { .pf-app { flex-wrap: wrap; } }

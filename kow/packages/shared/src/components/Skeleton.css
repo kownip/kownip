@@ -1,0 +1,6 @@
+/* A flat bar standing in for a value that is still loading: the final layout at its real size, with a soft
+   light sweeping across it left to right on a loop (a transform, so it costs no layout). Shared by every page;
+   a page sizes it with its own class or an inline width. Reduced motion stops the sweep (base.css). */
+.sk { position: relative; display: inline-block; height: 12px; border-radius: 6px; background: var(--skeleton); vertical-align: middle; overflow: hidden; }
+.sk::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--text) 9%, transparent), transparent); translate: -100% 0; animation: sk-sweep var(--dur-loop) var(--ease-in-out) infinite; }
+@keyframes sk-sweep { to { translate: 100% 0; } }
