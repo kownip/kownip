@@ -1053,7 +1053,9 @@ impl Room {
                         self.share_decision(&member, user_id, allow)
                     }
                     Command::CantPlay { reason } => self.cant_play(now, &member, reason),
-                    Command::Report { position_ms, at } => self.report(now, &member, position_ms, at),
+                    Command::Report { position_ms, at } => {
+                        self.report(now, &member, position_ms, at)
+                    }
                 };
                 if author && self.rev != rev_before {
                     self.changed_by = Some(member);

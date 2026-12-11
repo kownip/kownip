@@ -956,7 +956,12 @@ fn solo_watcher_stall_pauses_at_stalled_position_instead_of_skipping_ahead() {
     let mut sim = Sim::playing_with(&["a"]);
     sim.advance(10_000);
     // Stalls at 10_000 ms; after STALL_GRACE (2_000 ms) the room pauses at 10_000 ms, not 12_000 ms.
-    sim.cmd("a", Command::Buffering { position_ms: 10_000 });
+    sim.cmd(
+        "a",
+        Command::Buffering {
+            position_ms: 10_000,
+        },
+    );
     sim.advance(STALL_GRACE);
     sim.event(Event::Tick);
     assert!(is_waiting_resume(&sim));
