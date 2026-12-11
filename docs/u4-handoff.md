@@ -1,0 +1,181 @@
+# U4 handoff: the in-house planner, the switch-over, and no more InfiniDysk
+
+Handoff from the orchestrator on machine `agent` (2026-12-11). Delete this file in the commit that removes U4
+from `TODO.md`.
+
+## State at handoff
+
+- Branch `feat/usenet-u4`, pushed to `origin`. It holds one commit on top of `main` (13cfcbcf): the U4 claim in
+  `TODO.md` (ce726ec1), plus this file.
+- **No code has changed.** The P1 worker was cancelled before its first edit. Every phase below is open, P1 included.
+- The `TODO.md` claim names the old worktree path. Replace it with your own branch and worktree when you start.
+- Nothing ran yet: no baseline `make check` is recorded. P1 records one first.
+- `docs/usenet-engine.md` (the design) was not on the old machine. If your machine has it, read sections 1, 9 and 11
+  and tell the owner where it disagrees with the decisions below. Otherwise this file carries what the design says.
+- Owner-run gates cannot run without the live provider account and `ssh starr`. Check whether your machine has them.
+- Overlap: `feat/optional-acquisition` (unmerged) changes `crates/acquisition/src/clients/store.rs` and
+  `api/openapi.yaml`. P5 touches the same area. Rebase on `main` after it merges.
+
+## Goal
+
+moss's built-in Usenet client runs only on `moss-usenet` (`crates/usenet/`), its own crate. `infinidysk/` is gone,
+`cargo tree` shows no infinidysk, and everything that works today still works. `TODO.md` item U4, with U4b merged in.
+
+## What exists
+
+- `crates/usenet` (moss-usenet, ~10k lines) already has: `nntp` (client with a multi-provider pool, priorities,
+  backups, `Client::replace`, `RepairLookup`), `yenc`, `nzb` (parse, decompress, reposts merged as alternates),
+  `layout` (versioned JSON `Layout`), `reader` (`SegmentReader`, `BlockingReader`, `Cache`, `Budget`, presets
+  `playback`/`probe`/`download`), `archive` (RAR, 7z header parsers, `Member`/`MemberReader`, `crypt`), and a
+  private `testkit` (loopback NNTP server). **Nothing outside the crate uses it yet.**
+- moss still runs on InfiniDysk. Users of `infinidysk_*` (all listed in `scripts/check-usenet-boundary.sh`):
+  - `crates/download/src/engine_usenet.rs` (1849 lines): `infinidysk_queue::import` planner, `nzb`, `vfs::Vfs`
+    reader, `stream::Cache/Budget`, an in-memory `infinidysk_db`, `core::FileMeta` blobs (base64) as layouts, one
+    engine per provider (`engine(server)`), statics for patches, folder, `on_settled`.
+  - `crates/download/src/fast_start/prefetch.rs` (`Vfs::open_meta_window`), test helpers `usenet_testkit.rs`,
+    `engine_usenet_tests.rs`, `engine_prefetch_tests.rs`.
+  - `crates/acquisition/src/usenet_check.rs`, `usenet_health.rs`, `usenet_repair.rs` (+ tests, `testing/`): an
+    `infinidysk_nntp::Client` taken from `UsenetEngine::client()`, `FileMeta` decode, `infinidysk_par2`.
+  - `crates/platform/src/logs/` (the `infinidysk` log target).
+- Marker: `crates/vodengine/src/storage/stream.rs`, `Marker::Usenet { server, layout, size, name, job }` with
+  `layout` = InfiniDysk's FileMeta blob.
+
+## Rules (from `AGENTS.md` and the git notes; the brief of every worker must carry them)
+
+- Gate before a phase is done: `make check`. Use `cargo check -p` / `cargo test -p` while working.
+- Commits: `type(scope): subject`, lowercase, imperative, header under 100 chars, last line
+  `Co-Authored-By: Claude <noreply@anthropic.com>`. No PR. Push to `main` only when the owner says so.
+- Pre-alpha: nothing migrates. Old markers and databases are not converted; `./dev reset` recreates them.
+- Boundary (`scripts/check-usenet-boundary.sh`, design section 1): only the download-client adapter in
+  moss-download names `moss_usenet`, and only through its public submodules. Other crates call the adapter's API,
+  which exposes moss-download's own types.
+- Credit: a file derived from InfiniDysk starts with
+  `// Derived from InfiniDysk (MIT), https://github.com/infinidysk/infinidysk <path> at <rev>. See LICENSES/infinidysk-MIT.txt.`
+  as the files in `crates/usenet/src/` do. `LICENSES/infinidysk-MIT.txt` stays.
+- No Go. `crates/mock` is not product code. `testing` features are turned on only from `[dev-dependencies]`.
+  `tests/fixtures/` is never regenerated.
+
+## Decisions (made by the old orchestrator; keep them unless a run proves one wrong)
+
+1. **par2 becomes its own crate**, `crates/par2` (package `moss-par2`), moved from `infinidysk/crates/par2` with
+   credit. It is a format library with no I/O, so acquisition's repair code depends on it directly and the
+   moss-usenet boundary is not involved. The planner uses it to read PAR2 indexes. U5 may swap it later.
+2. **Test server**: moss-usenet's `testkit` becomes public behind a `testing` feature. moss-download's `testing`
+   feature turns it on, and `crates/download/src/usenet_testkit.rs` wraps it for other crates' tests, as it wraps
+   `infinidysk_testkit` today.
+3. **The adapter may be a module tree**: `crates/download/src/engine_usenet.rs`, files under
+   `crates/download/src/engine_usenet/`, and `crates/download/src/usenet_testkit.rs` may name `moss_usenet`. Widen
+   the boundary script for exactly that, in its own commit, with the reason in its header; add `plan` and `testkit`
+   to its public list.
+4. **Planner data shape** (`moss_usenet::plan`):
+   ```rust
+   /// Where a playable file's bytes are. Serialized as JSON (`kind` tag; the layouts keep their `version` check)
+   /// in the marker and in the job file.
+   pub enum Source {
+       Plain { layout: Layout },                        // a posted file
+       Member { volumes: Vec<Layout>, member: Member }, // a stored RAR/7z member; crypt key stored as derived
+   }
+   pub struct PlannedFile { pub path: String /* '/'-joined path in the post */, pub source: Source }
+   pub struct ImportPlan { pub files: Vec<PlannedFile> /* plus the release record, see P2 */ }
+   pub async fn plan(client: &Client, nzb: &Nzb, release: &str, rules: &Rules, progress: &Progress)
+       -> Result<ImportPlan, PlanError>;
+   pub enum PlanError { Unavailable(..) /* providers down: the engine retries */,
+                        Refused(String) /* the post's fault: shown and blocklisted */ }
+   ```
+   `Source` has `len()`, an iterator over its segments (message-ids with alternates), and opens a reader
+   (`SegmentReader` for `Plain`, `MemberReader` for `Member`). A worker may rename a field or add a variant only
+   with a reason in its report.
+5. **Marker**: `Marker::Usenet { layout, size, name, job }`, with no `server` key. A marker names no provider;
+   reads go to the provider pool. `layout` is the `Source` JSON as a string, so vodengine stays ignorant of
+   moss-usenet. `version()` and `layout_key()` keep hashing that string.
+6. **One `UsenetRuntime`** in the adapter owns the process-wide state: one `moss_usenet::nntp::Client` whose
+   providers are every enabled `usenet` download client's provider (deduped by provider key, `Client::replace` on a
+   settings change), the segment cache, the reader budget, the repair-patches lookup, the job folder. Engines (one
+   per download client) keep jobs and per-client settings (category, folder, on-demand, verify) and use the
+   runtime's client. Marker and health reads use the runtime, not an engine picked by the marker's server. The
+   statics in `engine_usenet.rs` move into it.
+7. Reader presets stay as in `crates/usenet/src/reader/mod.rs`; probe stays strict. Window tuning is owner-run.
+8. Password-protected posts keep failing at import (U9 is parked). Compressed archives keep failing with a reason.
+
+## Phases (in order; each depends on the one before)
+
+Run them one at a time with a fresh worker each, and review each diff and its test output before the next starts.
+On the old machine (4 cores) parallel workers would have fought over one checkout and the CPU. With more cores,
+P5 could run beside P2 in its own worktree.
+
+### P1. Subtract and scaffold
+- [ ] Baseline `make check` at the start commit: pass/fail and wall time.
+- [ ] `crates/par2` (moss-par2) from `infinidysk/crates/par2` with its tests; acquisition's `usenet_repair.rs` and
+      its tests on `moss_par2`; `infinidysk-par2` out of the root manifest and the boundary lists. The `infinidysk/`
+      workspace stays and keeps building.
+- [ ] moss-usenet `testing` feature exposing its testkit, offering what tests use of `infinidysk_testkit` today
+      (`LoopbackServer` and `start`, impairments, `post`, `Article`, command counters, hold and stall). Not used by
+      other crates yet.
+- [ ] Boundary script widened per decision 3 (own commit).
+- Verification: `cargo test -p moss-par2`, `cargo test -p moss-acquisition usenet_repair`,
+  `cargo test -p moss-usenet --features testing`, `make check`.
+
+### P2. Planner (`moss_usenet::plan`)
+Port the behaviour moss uses of `infinidysk/crates/queue/src/import.rs` (with `import/inspect.rs` and `names.rs`)
+onto moss-usenet's client, nzb, archive and layout modules. Required: PAR2 names (file-desc packets, 16k hash match)
+with the 95-100 % size guard; name scoring and deobfuscation; layouts from yEnc part headers; split files (`.001`);
+RAR (v4, v5, multi-volume) and 7z (stored, split) members; refusals with reasons (compressed member, encrypted,
+only a nested NZB, nothing playable, missing articles); sample STAT per `Rules` (full = every segment of every
+playable file, sample = 5 %); `Progress` with the current step for the client items view; the release record (PAR2
+set, posted date) the engine stores today (`release_of`, `UsenetRelease`). Write `docs/u4-planner-parity.md`: every
+behaviour of the old planner, kept or dropped, with the reason for each drop.
+- [ ] Planner tests on the loopback server: obfuscated, PAR2-named, RAR, 7z, plain and split NZBs; each refusal.
+- [ ] Not wired into the engine yet.
+- Verification: `cargo test -p moss-usenet plan`, `make check`.
+
+### P3. Switch-over
+- [ ] `UsenetRuntime` (decision 6). `engine_usenet.rs` imports with `plan`, downloads through `Source` readers
+      (download preset), serves on-demand reads through the runtime. Job files store `Source` JSON.
+- [ ] Marker without `server` (decision 5); vodengine's `storage/stream.rs` and the importer follow.
+- [ ] Fast start (`crates/download/src/fast_start/`) on the new readers.
+- [ ] Acquisition's `usenet_check.rs`, `usenet_health.rs`, `usenet_repair.rs` and `src/bin/usenet-check.rs` on the
+      adapter API: no `moss_usenet` and no `infinidysk_*` names outside the adapter.
+- [ ] All tests on the moss-usenet test server. Nothing in moss names `infinidysk_*`.
+- [ ] New tests: an on-demand grab end to end on the loopback server (grab, import, marker, byte-exact read); a
+      marker imported through provider A reads byte-exact after client A is deleted and client B (a second
+      loopback server with the same articles) is added.
+- Verification: the new tests, `make check`.
+- One owner for the whole phase: the engine, the marker and acquisition change types together. Commit in units
+  (runtime and marker, engine, fast start, acquisition, tests).
+
+### P4. Delete InfiniDysk
+- [ ] Remove `infinidysk/`, its workspace deps, `make infinidysk-check` and `scripts/infinidysk-check.sh`, the fence
+      in `check-usenet-boundary.sh` and `scripts/check-usenet-manifests.py` (unless something in it is still
+      useful), the `infinidysk` log target (now `moss_usenet`), and `TODO.md` M-N6 (moot). The README or docs say
+      which moss-usenet and moss-par2 files derive from InfiniDysk; the MIT notice stays in `LICENSES/`.
+- Verification: `cargo tree --workspace | grep -i infinidysk` prints nothing; `grep -rn infinidysk` hits only
+  credits; `make check`.
+
+### P5. U4b: dependents for provider-free markers
+- [ ] The gone-source rule and the `dependents` count in `stream_sources.rs`, `client_redownload` and the spec text
+      (`api/openapi.yaml`): a Usenet file loses its source only when no Usenet provider is left. The torrent rule
+      stays. The dialog text is in `kow/TODO.md`.
+- Verification: tests that deleting one of two Usenet clients counts 0 dependents, deleting the last counts every
+  Usenet file, and changing the only client's provider counts 0; `make check`.
+
+### P6. The lever for the owner's live gates
+- [ ] A dev command (extend `src/bin/usenet-check.rs` or add one) that reads one catalog file's marker through the
+      runtime with the playback preset and prints JSON: MB/s for a straight read and first-byte time for N seeks.
+      A test runs it against the loopback server. It never prints the provider's host, user name or password.
+- Verification: the test; `make check`.
+
+## Owner-run gates (need the live provider account and `ssh starr`)
+- The Night of the Living Dead REMUX plays live.
+- On starr: one reader at 61 MB/s or more, a seek's first byte in under 0.3 s (P6's command); tune the reader windows.
+
+U4 stays in `TODO.md` until these pass.
+
+## Decision log (old machine)
+
+| when (UTC) | decision | why |
+|---|---|---|
+| 06:40 | Six phases, one at a time | The planner is the riskiest piece, so it lands alone and tested first; one checkout on 4 cores |
+| 06:40 | Keep the boundary; par2 in its own crate | The boundary script encodes design section 1; par2 has no I/O |
+| 06:40 | Live gates left to the owner | No provider secrets and no starr host on that machine |
+| 06:41 | P1 worker started (Sonnet 5.5, thinking high) | Moving code and adding a test feature is mostly mechanical |
+| handoff | P1 worker cancelled before its first edit | Work moves to another machine; one agent per phase |
