@@ -417,14 +417,14 @@ impl SegmentReader {
     /// Serves and keeps segments through `cache`, shared with other readers.
     #[must_use]
     pub fn with_cache(mut self, cache: Arc<Cache>) -> Self {
-        self.cache = Some(cache);
+        self.set_cache(cache);
         self
     }
 
     /// Tells `report` about every segment filled, padded or cut for a [`Fault`].
     #[must_use]
     pub fn with_report(mut self, report: Report) -> Self {
-        self.report = Some(report);
+        self.set_report(report);
         self
     }
 
@@ -432,8 +432,20 @@ impl SegmentReader {
     /// asking providers, and reads fail once [`Gaps`] says the damage is too much.
     #[must_use]
     pub fn with_gaps(mut self, gaps: Arc<Gaps>) -> Self {
-        self.gaps = Some(gaps);
+        self.set_gaps(gaps);
         self
+    }
+
+    pub(crate) fn set_cache(&mut self, cache: Arc<Cache>) {
+        self.cache = Some(cache);
+    }
+
+    pub(crate) fn set_report(&mut self, report: Report) {
+        self.report = Some(report);
+    }
+
+    pub(crate) fn set_gaps(&mut self, gaps: Arc<Gaps>) {
+        self.gaps = Some(gaps);
     }
 
     /// File size in bytes.

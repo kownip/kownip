@@ -1069,3 +1069,63 @@ async fn plain_source_serde_compressed_rar4_and_split_gap_refusal() {
     .unwrap_err();
     assert!(matches!(err_sg, PlanError::Refused(m) if m.contains("split file parts are missing")));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn member_source_reader_forwards_cache_and_report() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let vid = mkv(12_000, 7);
+    let rar = rar5_set("Mem.mkv", &vid, 1, true);
+    let arts = post("mc", "mem.rar", &rar[0], ARTICLE);
+    let server = LoopbackServer::start(arts.clone()).await.unwrap();
+    let cli = client(&[&server]);
+    let res = plan(
+        &cli,
+        &make_nzb(&[("mem.rar", 1_700_000_000, &arts)]),
+        "Mem",
+        &Rules::full(),
+        &Progress::new(),
+    )
+    .await
+    .unwrap();
+    let source = &res.files[0].source;
+    assert!(matches!(source, Source::Member { .. }));
+
+    // Cache forwarding: second reader hits the shared cache without extra NNTP requests.
+    let cache = Arc::new(Cache::new(4 * 1024 * 1024));
+    let budget = Budget::new(4 * 1024 * 1024);
+    let base_bodies = server.body_commands();
+    let mut r1 = source
+        .open(Arc::clone(&cli), ReaderOpts::playback(), budget.clone())
+        .unwrap()
+        .with_cache(Arc::clone(&cache));
+    let mut buf1 = Vec::new();
+    r1.read_to_end(&mut buf1).await.unwrap();
+    assert_eq!(buf1, vid);
+    let after_first = server.body_commands();
+    assert!(after_first > base_bodies);
+
+    let mut r2 = source
+        .open(Arc::clone(&cli), ReaderOpts::playback(), budget.clone())
+        .unwrap()
+        .with_cache(Arc::clone(&cache));
+    let mut buf2 = Vec::new();
+    r2.read_to_end(&mut buf2).await.unwrap();
+    assert_eq!(buf2, vid);
+    assert_eq!(server.body_commands(), after_first);
+
+    // Report forwarding: missing segment triggers report on playback MemberReader.
+    let empty_server = LoopbackServer::start(Vec::new()).await.unwrap();
+    let empty_cli = client(&[&empty_server]);
+    let misses = Arc::new(AtomicUsize::new(0));
+    let misses_cb = Arc::clone(&misses);
+    let mut r3 = source
+        .open(empty_cli, ReaderOpts::playback(), budget)
+        .unwrap()
+        .with_report(Arc::new(move |_, _| {
+            misses_cb.fetch_add(1, Ordering::SeqCst);
+        }));
+    let mut buf3 = vec![0u8; 64];
+    r3.read_exact(&mut buf3).await.unwrap();
+    assert!(misses.load(Ordering::SeqCst) > 0);
+}

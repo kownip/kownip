@@ -24,12 +24,12 @@ use crate::archive::{detect, Format, Member, MemberError, MemberReader};
 use crate::layout::{Layout, Segment};
 use crate::nntp::{self, Body, BodyOpts, Client, Workload};
 use crate::nzb::{self, Nzb};
-use crate::reader::{BlockingReader, Budget, Cache, ReaderOpts, SegmentReader};
+use crate::reader::{BlockingReader, Budget, Cache, Gaps, ReaderOpts, Report, SegmentReader};
 
 use archive::{nntp_to_plan_error, PlannedEntry, Volume};
 use names::{Kind, NameOrigin};
 
-pub use names::SAMPLE_PERCENT;
+pub use names::{is_checkable, SAMPLE_PERCENT};
 
 /// Requests in flight per plan call, across all steps.
 pub(crate) const CONCURRENCY: usize = 16;
@@ -215,6 +215,33 @@ impl SourceReader {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    /// Serves and keeps segments through `cache`, shared with other readers.
+    #[must_use]
+    pub fn with_cache(self, cache: Arc<Cache>) -> Self {
+        match self {
+            Self::Plain(r) => Self::Plain(Box::new(r.with_cache(cache))),
+            Self::Member(r) => Self::Member(r.with_cache(cache)),
+        }
+    }
+
+    /// Tells `report` about every segment filled, padded or cut for a fault.
+    #[must_use]
+    pub fn with_report(self, report: Report) -> Self {
+        match self {
+            Self::Plain(r) => Self::Plain(Box::new(r.with_report(report))),
+            Self::Member(r) => Self::Member(r.with_report(report)),
+        }
+    }
+
+    /// Shares the file's holes with its other readers.
+    #[must_use]
+    pub fn with_gaps(self, gaps: Arc<Gaps>) -> Self {
+        match self {
+            Self::Plain(r) => Self::Plain(Box::new(r.with_gaps(gaps))),
+            Self::Member(r) => Self::Member(r.with_gaps(gaps)),
+        }
     }
 
     /// Bounds read-ahead to `end`.
@@ -1191,7 +1218,8 @@ async fn check_ready(
                     ReaderOpts::probe(),
                     budget.clone(),
                 )
-                .map_err(|e| PlanError::Refused(format!("{name}: {e}")))?,
+                .map_err(|e| PlanError::Refused(format!("{name}: {e}")))?
+                .with_cache(Arc::clone(cache)),
             )
         }
     };

@@ -16,6 +16,8 @@ const AUDIO: &[&str] = &[
 
 const BOOK: &[&str] = &["epub", "kepub", "mobi", "azw", "azw3", "pdf"];
 
+const ARCHIVE: &[&str] = &["rar", "7z", "zip"];
+
 const SIDECAR: &[&str] = &[
     "srt", "sub", "idx", "ass", "ssa", "vtt", "sup", "smi", "nzb", "zip", "txt", "jpg", "jpeg",
     "png",
@@ -23,6 +25,21 @@ const SIDECAR: &[&str] = &[
 
 /// Default share of segments probed by STAT (`5%`).
 pub const SAMPLE_PERCENT: u8 = 5;
+
+/// Media worth health checks: video, audio, ebooks, archives and their volumes (`.r00`,
+/// `.001`). Subtitles, NFOs, images and other sidecars are not.
+#[must_use]
+pub fn is_checkable(name: &str) -> bool {
+    let volume = ext(name).is_some_and(|(_, e)| {
+        let digits = e.trim_start_matches(['r', 'R']);
+        e.len() == 3 && !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+    });
+    volume
+        || listed(name, VIDEO)
+        || listed(name, AUDIO)
+        || listed(name, BOOK)
+        || listed(name, ARCHIVE)
+}
 
 /// What kind of playable media a file name represents.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
