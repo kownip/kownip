@@ -1,6 +1,6 @@
 // Quality display names. Grabs, releases and history carry only the quality key (`webdl-1080p`); moss's quality list
 // holds the name to show (`WEBDL-1080p`, spelled as Sonarr spells it). One cached list serves every screen.
-import { useCallback } from 'react'
+import { useCallback, useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useAuth } from '@kow/shared'
 import { qualitiesQuery } from '../queries/qualities'
@@ -20,4 +20,12 @@ export function useQualityName(): (key: string | null | undefined) => string {
     if (!key) return ''
     return items?.find((q) => q.key === key)?.name ?? key
   }, [items])
+}
+
+/** A function from a quality key to its place in moss's list, which is worst first. A key the list does not hold, or a
+    list that has not loaded, is null (it sorts last). */
+export function useQualityRank(): (key: string) => number | null {
+  const items = useQualityList().data?.items
+  const ranks = useMemo(() => items && new Map(items.map((q, at) => [q.key, at])), [items])
+  return useCallback((key) => ranks?.get(key) ?? null, [ranks])
 }
