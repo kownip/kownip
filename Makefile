@@ -1,4 +1,12 @@
-.PHONY: build tmdb-stub check
+.PHONY: build tmdb-stub check vod-corpus vod-check
+
+# vod's test media is not in git. Its tests skip or fail without this variable.
+VOD_CORPUS := $(CURDIR)/crates/vod/tests/corpus/files
+
+TARGET := $(or $(CARGO_TARGET_DIR),$(CURDIR)/target)
+
+# The black-box vod suite, its own repository beside this one.
+VOD_TEST ?= $(CURDIR)/../vod-test
 
 build:
 	cargo build --locked --release
@@ -7,14 +15,30 @@ build:
 tmdb-stub:
 	cargo build --locked --features mock --bin tmdb-stub
 
-check:
+# Copies vod's pinned test media from ~/.cache/kownip-vod.
+vod-corpus:
+	$(MAKE) -C crates/vod/tests corpus-restore editlist-restore
+
+check: vod-corpus
 	cargo fmt -- --check
 	cargo clippy --locked --all-targets -- -D warnings
 	# tmdb-stub needs the `mock` feature, which no other target turns on (not
 	# --all-features: that also turns on fuse).
 	cargo clippy --locked --features mock --bin tmdb-stub -- -D warnings
-	cargo test --locked
+	VOD_TEST_CORPUS="$(VOD_CORPUS)" cargo test --locked
 	bash scripts/check-vod-boundary.sh
 	bash scripts/check-mock-boundary.sh
 	bash scripts/check-usenet-boundary.sh
 	bash scripts/check-cross-crate-recursion.sh
+
+# The heavy vod gate: run it for a change under crates/vod, besides `check`.
+# With VOD_TEST_POSTGRES_DSN set, vod's database tests also run on Postgres.
+vod-check: vod-corpus
+	@test -d "$(VOD_TEST)" || { echo "vod-check: no vod-test checkout at $(VOD_TEST); pass VOD_TEST=<path>"; exit 2; }
+	$(MAKE) -C crates/vod test-server
+	$(MAKE) -C crates/vod/tests check-oracle check-verifier
+	VOD_TEST_SERVER="$(TARGET)/release/vod-test-server" \
+		bash crates/vod/tests/with_server.sh $(MAKE) -C crates/vod/tests check-server
+	cd "$(VOD_TEST)" && uv run pytest regression \
+		--vod-src "$(CURDIR)/crates/vod" --vod-bin "$(TARGET)/release/vod-test-server"
+	VOD_TEST_CORPUS="$(VOD_CORPUS)" cargo test -p vod --locked --lib -- database:: indexstore

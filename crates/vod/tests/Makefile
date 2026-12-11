@@ -21,7 +21,8 @@
 #   make check-verifier       unit-test the verifier's init-segment gate
 #   make ci                   the whole reference-facing gate in one command
 #   make ci-server BASE=http://...  ... plus the vod sweep against a running test server
-#                             (`make test-server` in the repo root builds it)
+#                             (`make -C crates/vod test-server` builds it)
+#   make check-server BASE=http://...   only that sweep (no reference needed)
 #   make rust-test            run the cargo tests with the pinned corpus
 #   make check-subtitles      assert the served WebVTT manifests and payloads (H2)
 #   make check-webm           verify WebM timing against the ffmpeg oracle (H1)
@@ -56,11 +57,11 @@ MEDIA := avc_aac avc_aac_faststart avc_aac_allkey avc_aac_negcts avc_aac_vfr \
         check-differential-a check-differential-ref-vs-ffmpeg \
         record-http check-http check-http-mkv \
         reference reference-mkv check-reference check-reference-mkv \
-        ci ci-guard ci-server rust-test check-transcode check-transcode-hw \
+        ci ci-guard ci-server check-server rust-test check-transcode check-transcode-hw \
         scoreboard scoreboard-json scoreboard-baseline
 
 help:
-	@sed -n '3,32p' $(lastword $(MAKEFILE_LIST)) | sed 's/^# //'
+	@sed -n '3,33p' $(lastword $(MAKEFILE_LIST)) | sed 's/^# //'
 
 # The pinned bytes in tests/corpus/files.sha256 ARE the corpus: ffmpeg does not
 # reproduce them (see docs/backlog.md, "The corpus is not reproducible"). These
@@ -233,8 +234,8 @@ check-reference-mkv:
 # server stays a visible, explained result, never a green lie.
 #
 # `make ci-server BASE=http://127.0.0.1:<port>` adds the gates of vod itself,
-# against a running target/release/vod-test-server (`make test-server` in the
-# repo root builds it; start it with -ignore-edit-list): the
+# against a running vod-test-server (`make -C crates/vod test-server` builds it
+# into the workspace's target/release; start it with -ignore-edit-list): the
 # fixture sweep with the known-reference-defect list enabled, plus two grammar
 # checks. That is the acceptance gate for the port itself.
 # ---------------------------------------------------------------------------
@@ -252,17 +253,19 @@ ci-guard:
 			exit 2; }; \
 	done
 
-ci-server: ci
-	@test -n "$(BASE)" || { echo "ci-server: pass BASE=http://127.0.0.1:<port> (a running vod-test-server)"; exit 2; }
+ci-server: ci check-server
+
+check-server:
+	@test -n "$(BASE)" || { echo "check-server: pass BASE=http://127.0.0.1:<port> (a running vod-test-server)"; exit 2; }
 	@# No KNOWN_REFERENCE_DEFECTS here: that flag buckets the REFERENCE's defects.
 	@# vod is expected to PASS them, so any failure must stay a failure.
 	@REFERENCE_MKV=1 BASE=$(BASE) bash $(HERE)/run_reference.sh
 	@python3 $(HERE)/verifier/verify_grammar.py "$(BASE)/local/hls/content/avc_aac.mp4/index.m3u8"
 	@python3 $(HERE)/verifier/verify_grammar.py "$(BASE)/local/dash/content/avc_aac.mp4/manifest.mpd"
-	@echo "ci-server: vod-server gates passed"
+	@echo "check-server: vod-server gates passed"
 
 rust-test:
-	@cd $(HERE)/.. && VOD_TEST_CORPUS=$(CORPUS) cargo test --locked
+	@cd $(HERE)/.. && VOD_TEST_CORPUS=$(CORPUS) cargo test -p vod --locked
 
 # Transcode tests with a real ffmpeg on PATH. This target fails, and does not
 # skip, when ffmpeg is missing. The Go end-to-end gates TG2-TG11 were removed
@@ -270,7 +273,7 @@ rust-test:
 check-transcode:
 	@command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1 || { \
 		echo "check-transcode: ffmpeg and ffprobe must be on PATH; this gate does not skip"; exit 2; }
-	@cd $(HERE)/.. && VOD_TEST_CORPUS=$(CORPUS) cargo test --locked transcode
+	@cd $(HERE)/.. && VOD_TEST_CORPUS=$(CORPUS) cargo test -p vod --locked transcode
 
 # B8 hardware gate: the real-backend probe with HW=<backend> forced. The run
 # fails, and does not skip, when the backend is missing or fails its probe.
@@ -278,7 +281,7 @@ check-transcode-hw:
 	@test -n "$(HW)" || { echo "check-transcode-hw: set HW=<backend>, e.g. HW=videotoolbox"; exit 2; }
 	@command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1 || { \
 		echo "check-transcode-hw: ffmpeg and ffprobe must be on PATH; this gate does not skip"; exit 2; }
-	@cd $(HERE)/.. && VOD_HW=$(HW) cargo test --locked test_real_backend -- --nocapture
+	@cd $(HERE)/.. && VOD_HW=$(HW) cargo test -p vod --locked test_real_backend -- --nocapture
 
 # Subtitles (harness gap H2). The reference serves subtitles as SIDE-FILE assets:
 # a .vtt is segmentable like media (index.m3u8 with .vtt segments, and a DASH
