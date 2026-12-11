@@ -24,6 +24,9 @@ afterEach(() => {
   gone.clear()
   for (const key of Object.keys(localStorage)) if (key.startsWith('kow.home.')) localStorage.removeItem(key)
   rowGate = undefined
+  libraries = FILMS
+  noTitles = false
+  asAdmin = false
   rowDelay = 0
   heroGate = undefined
 })
@@ -38,6 +41,11 @@ const fetched: string[] = []
 const gone = new Set<string>()
 /** While set, moss does not answer for the libraries, the collections and the rows. */
 let rowGate: Promise<void> | undefined
+/** The libraries moss lists. */
+const FILMS = [{ id: 'l1', name: 'Films' }] as object[]
+let libraries: object[] | 'error' = FILMS
+/** Whether moss has no titles: its rows and Continue watching are empty. */
+let noTitles = false
 /** How long moss takes to answer each of those, in ms. */
 let rowDelay = 0
 /** While set, moss does not answer for the series Ashfall Tapes (the hero's detail). */
@@ -66,6 +74,7 @@ async function home(withPlayer = false, continueGate?: Promise<void>, backdrop =
     const path = String(url)
     fetched.push(`${init?.method ?? 'GET'} ${path}`)
     if (init?.method === 'DELETE') return deleteAnswer
+    if (noTitles && /\/api\/v1\/(continue-watching|collections|rows|libraries\/)/.test(path)) return json({ items: [], has_more: false })
     if (path.includes('/api/v1/fast-start')) return json(fastStart)
     if (path.includes('/warm?')) return new Response(null, { status: 202 })
     // Continue watching: an episode of Ashfall Tapes (S2 E4) and the movie Saltmarsh.
@@ -82,7 +91,7 @@ async function home(withPlayer = false, continueGate?: Promise<void>, backdrop =
     if (fixture) return fixture
     if (/\/api\/v1\/(libraries|collections|rows)/.test(path)) { await rowGate; if (rowDelay) await new Promise((resolve) => setTimeout(resolve, rowDelay)) }
     if (path.includes('/api/v1/libraries/l1/titles')) return json({ items: gone.has('t1') ? [] : [added], has_more: false })
-    if (path.includes('/api/v1/libraries')) return json({ items: [{ id: 'l1', name: 'Films' }] })
+    if (path.includes('/api/v1/libraries')) return libraries === 'error' ? new Response('{}', { status: 500 }) : json({ items: libraries })
     if (path.includes('/api/v1/collections')) return json({ items: [{ id: 'c1', library_id: 'l1', name: 'Slow-burn mysteries', item_count: 2 }] })
     if (path.includes('/api/v1/rows/just_added')) return json({ items: [...(gone.has('t1') ? [] : [added]), ...(withSeries ? [{ ...added, kind: 'series', id: 'series1', title: 'A series with a poster' }] : [])], has_more: false })
     if (path.includes('/api/v1/rows/')) return json({ items: [], has_more: false })
@@ -694,3 +703,39 @@ test('a card that moss no longer lists leaves with the answer, and the hero foll
   expect(screen.queryByRole('region', { name: 'Resume Finished Show' })).toBeNull()
 })
 
+
+test('with no library an admin is sent to add one', async () => {
+  asAdmin = true
+  noTitles = true
+  libraries = []
+  await home()
+  expect(await screen.findByRole('heading', { level: 1, name: 'Add your first library' })).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('link', { name: 'Add a library' }))
+  expect(where()).toBe('/admin/library?add')
+})
+
+test('with nothing to watch a viewer gets no admin link', async () => {
+  noTitles = true
+  libraries = []
+  await home()
+  expect(await screen.findByRole('heading', { level: 1, name: 'Nothing to watch yet' })).toBeInTheDocument()
+  expect(screen.queryByRole('link', { name: 'Add a library' })).not.toBeInTheDocument()
+})
+
+test('with libraries that hold no titles an admin is sent to the scans', async () => {
+  asAdmin = true
+  noTitles = true
+  libraries = [{ id: 'l1', name: 'Films', kind: 'movies', counts: { movies: 0, files: 0, unprobed: 0, unmatched: 0 } }]
+  await home()
+  expect(await screen.findByRole('heading', { level: 1, name: 'No titles yet' })).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: 'View scans' })).toHaveAttribute('href', '/admin/jobs')
+})
+
+test('a library list that fails to load is an error, not an empty Home', async () => {
+  asAdmin = true
+  noTitles = true
+  libraries = 'error'
+  await home()
+  expect(await screen.findByText("Couldn't load the libraries")).toBeInTheDocument()
+  expect(screen.queryByText('Add your first library')).not.toBeInTheDocument()
+})

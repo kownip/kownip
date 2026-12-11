@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { EmptyState, HeroActions, HeroButton, Hero, HeroTitle, InfoIcon, PlayIcon, isKeyboardInput, useAuth } from '@kow/shared'
+import { HeroActions, HeroButton, Hero, HeroTitle, InfoIcon, PlayIcon, isKeyboardInput, useAuth } from '@kow/shared'
 import { ChromeProvider, type Chrome } from './chrome'
 import { useHeroIntent } from './heroIntent'
 import { useContinueWatching, useDeferredRows, useHomeRows, type DeferredRow, type HomeRow } from './useHomeRows'
@@ -17,6 +17,7 @@ import { heroBackdropSrc, heroLogoSrc, heroPictures, heroReadyQuery, picturesOf,
 import { heroArtQuery } from '../queries/titles'
 import { PhoneHero } from './PhoneHero'
 import { useFastStart, warm } from '../fast-start/warm'
+import { HomeEmpty } from './HomeEmpty'
 import './HomePage.css'
 import '../phone/backdropScroll.css'
 import { ContinueShelf, DeferredShelf, HERO_HOVER_DWELL_MS, HeroLoading, HomeLoading, SAFARI_FOCUS_DWELL_MS, Shelf, usePlayTitle } from './page/shelves'
@@ -119,7 +120,7 @@ function useFirstShelfHeight(page: RefObject<HTMLElement | null>, active: boolea
 
 /** The body of a Home-style page: the hero, Continue watching and the shelves, from `data`. `top` is the bar above it
     (the front page's top bar; a library page has none). `hero` turns the billboard off. */
-export function HomeBody({ chrome, data, top, embedded, hero: showHero = true, emptyText = 'Nothing to show yet. Add a library in the admin portal.' }: { chrome: Chrome; data: HomeData; top?: ReactNode; embedded?: boolean; hero?: boolean; emptyText?: string }) {
+export function HomeBody({ chrome, data, top, embedded, hero: showHero = true }: { chrome: Chrome; data: HomeData; top?: ReactNode; embedded?: boolean; hero?: boolean }) {
   const skipHeroKeyboard = useBackdropHero(embedded)
   const returning = useRef(returningHero)
   const size = useCardSize()
@@ -298,7 +299,7 @@ export function HomeBody({ chrome, data, top, embedded, hero: showHero = true, e
   const phoneRow = at >= 0 ? heroRow : featured ? [featured] : []
   const shelves = (list: HomeRow[], heroSource = false) => list.map((row, index) => <Shelf key={row.id} name={row.name} items={row.items} all={row.to} heroTitle={heroSource && index === 0 ? featured : undefined} />)
   const loading = !resumeReady || !rowsReady
-  const empty = resumeReady && rowsReady && !featured && libraryRows.length === 0 && deferredRows.length === 0
+  const empty = !loading && [resuming, rows, collections, libraryRows].every((list) => list.length === 0)
   return (
     <ChromeProvider value={chrome}>
       <div ref={page} className={embedded ? 'hm hm--embedded' : 'hm'} data-size={size} data-skin={chrome.skin}>
@@ -311,8 +312,8 @@ export function HomeBody({ chrome, data, top, embedded, hero: showHero = true, e
           {shelves(rows, resuming.length === 0)}
           {shelves(collections)}
           {shelves(libraryRows)}
+          {empty && <HomeEmpty />}
           {deferredRows.map((row) => <DeferredShelf key={`${row.kind}:${row.id}`} row={row} scope={scope} />)}
-          {empty && <EmptyState>{emptyText}</EmptyState>}
         </Main>
       </div>
     </ChromeProvider>

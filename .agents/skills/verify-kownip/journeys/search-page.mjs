@@ -1,5 +1,5 @@
 // Feature map: features/search-page.md. The full search page (#/search), as a viewer.
-// Run: node <skill>/bin/verify-kow.mjs drive search-page
+// Run: node <skill>/bin/verify-kownip.mjs drive search-page
 const SERIES = "Frieren: Beyond Journey's End"
 const QUERY = 'Frieren'
 const MISS = 'qzxvykw'

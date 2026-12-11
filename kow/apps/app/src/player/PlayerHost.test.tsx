@@ -352,6 +352,66 @@ describe('PlayerHost', () => {
     expect(vi.mocked(attachPlayback).mock.calls.length).toBe(streams)
   })
 
+  it('while it loads, the controls that choose the stream are on and the ones that need it loaded are off', async () => {
+    await open()
+    const seek = () => screen.getByRole('slider', { name: 'Seek' })
+    const off = ['Playback speed', 'Mute'], on = ['Video quality', 'Fullscreen', 'Minimise to a small window']
+    for (const name of off) expect(screen.getByRole('button', { name })).toBeDisabled()
+    for (const name of on) expect(screen.getByRole('button', { name })).toBeEnabled()
+    expect(document.querySelector('.pl-vol input')).toBeDisabled()
+    expect(seek()).toHaveAttribute('aria-disabled', 'true')
+    key('m'); key('ArrowDown'); key('l')
+    expect([video().muted, video().volume, video().currentTime]).toEqual([false, 1, 0])
+    await fire(video(), 'loadeddata')
+    await advanceUntil(() => !root().hasAttribute('data-opening'), OPENING_MS)
+    for (const name of off) expect(screen.getByRole('button', { name })).toBeEnabled()
+    expect(seek()).not.toHaveAttribute('aria-disabled')
+  })
+
+  it('a quality picked while it loads is asked for, and the stream still resumes at its position', async () => {
+    await open('/watch/m1?t=95000&title=Movie')
+    fireEvent.click(screen.getByRole('button', { name: 'Video quality' }))
+    answerWith({ url: '/stream/b.m3u8', mode: 'transcode' })
+    await act(async () => { screen.getByRole('menuitemradio', { name: /720p/ }).click() })
+    await advance(0)
+    expect(vi.mocked(requestPlayback).mock.lastCall![1]).toMatchObject({ quality: '720p' })
+    expect(vi.mocked(attachPlayback).mock.lastCall![1]).toBe('/stream/b.m3u8')
+    fake(video()).duration = 600
+    await fire(video(), 'loadedmetadata')
+    expect(video().currentTime).toBe(95)
+  })
+
+  it('names what plays to the system (the AirPlay screen shows it), and takes the name back when it closes', async () => {
+    document.title = 'kownip'
+    const session: { metadata: unknown } = { metadata: null }
+    Object.defineProperty(navigator, 'mediaSession', { configurable: true, value: session })
+    vi.stubGlobal('MediaMetadata', class { constructor(init: object) { Object.assign(this, init) } })
+    try {
+      await open('/watch/e1?title=Pilot&sub=Show%20%C2%B7%20S1%20E1')
+      expect(session.metadata).toMatchObject({ title: 'Pilot', artist: 'Show · S1 E1' })
+      expect(document.title).toBe('Pilot · Show · S1 E1')
+      cleanup()
+      expect(session.metadata).toBeNull()
+      expect(document.title).toBe('kownip')
+    } finally { delete (navigator as unknown as { mediaSession?: unknown }).mediaSession }
+  })
+
+  describe('the cast button', () => {
+    const remote = { watchAvailability: vi.fn(), cancelWatchAvailability: vi.fn(() => Promise.resolve()), prompt: vi.fn(() => Promise.resolve()) }
+    const screens = (found: boolean) => remote.watchAvailability.mockImplementation((cb: (a: boolean) => void) => { cb(found); return Promise.resolve(1) })
+    beforeEach(() => { screens(true); Object.defineProperty(HTMLMediaElement.prototype, 'remote', { configurable: true, get: () => remote }) })
+    afterEach(() => { delete (HTMLMediaElement.prototype as unknown as { remote?: unknown }).remote })
+
+    it('at phone width is in the top row, not in the bottom row', async () => {
+      await open() // every media query matches here: a phone
+      expect(screen.getByRole('button', { name: 'Cast' })).toBeDisabled() // nothing to cast yet
+      cleanup()
+      await opened()
+      expect(within(root().querySelector<HTMLElement>('.pl-head')!).getByRole('button', { name: 'Cast' })).toBeInTheDocument()
+      expect(within(root().querySelector<HTMLElement>('.pl-foot')!).queryByRole('button', { name: /^Cast/ })).toBeNull()
+    })
+  })
+
   it('pauses on a click while the picture is loading', async () => {
     await opened()
     await fire(video(), 'waiting')

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { AuthProvider, ToastProvider, applyLook } from '@kow/shared'
@@ -61,6 +61,22 @@ test('a link from search opens the tab and points a Spotlight at the named row',
   expect(spot.querySelector('.spot-ring')).toBeNull()
 })
 
+test('General: each side has a preview that names what its swipes do, follows the choices and can be paused', async () => {
+  renderAt('/preferences/general')
+  const group = (title: string) => screen.getByRole('heading', { level: 3, name: title }).closest('div')!
+  const says = (title: string) => within(group(title)).getAllByRole('definition').map((d) => d.textContent)
+  expect(says('Swipe right')).toEqual(['Resume', 'From start'])
+  // Search is only for administrators, and nobody is signed in here.
+  expect(says('Swipe left')).toEqual(['Watched', 'Nothing (administrators only)'])
+  fireEvent.click(screen.getByRole('button', { name: 'Long swipe right: Play from beginning' }))
+  fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Nothing' }))
+  await waitFor(() => expect(says('Swipe right')).toEqual(['Resume', 'Resume, as the short swipe']))
+  const toggle = within(group('Swipe right')).getByRole('button', { name: /the swipe right preview/ })
+  const before = toggle.getAttribute('aria-label')
+  fireEvent.click(toggle)
+  expect(toggle.getAttribute('aria-label')).not.toBe(before)
+})
+
 test('Lounge Rooms is its own page: General has no switch for it, /preferences/lounge does', async () => {
   const { unmount } = renderAt('/preferences/general')
   expect(await screen.findByRole('heading', { name: 'Swipe actions' })).toBeInTheDocument()
@@ -68,4 +84,11 @@ test('Lounge Rooms is its own page: General has no switch for it, /preferences/l
   unmount()
   renderAt('/preferences/lounge')
   expect(await screen.findByRole('switch', { name: 'Lounge Rooms' })).toBeInTheDocument()
+})
+
+test('Player Video shows Controls as a section of its own', () => {
+  renderAt('/preferences/player')
+  const controls = screen.getByRole('heading', { level: 2, name: 'Controls' }).closest('section')!
+  expect(within(controls).getByText('Button style')).toBeInTheDocument()
+  expect(within(controls).queryByText('Picture fit')).not.toBeInTheDocument()
 })

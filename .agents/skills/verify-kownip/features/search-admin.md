@@ -16,7 +16,7 @@ never sees this filter or these results.
 
 - Open the Home search pane (search-pane.md) as an admin and type.
 
-## Driving it with verify-kow
+## Driving it with verify-kownip
 
 Preconditions:
 

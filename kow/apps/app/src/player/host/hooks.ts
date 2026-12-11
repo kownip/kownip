@@ -99,3 +99,19 @@ export function enterFullscreen(root: HTMLElement | null, video: HTMLVideoElemen
   const v = video as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null
   if (v && typeof v.webkitEnterFullscreen === 'function') v.webkitEnterFullscreen()
 }
+
+/** Names what plays to the system: the media session (lock screen, media keys, Now Playing) and the page's title. Safari
+    puts these on an AirPlay screen; without them it shows the app's name. The page's title comes back when the player closes. */
+export function useNowPlaying(title: string, sub: string) {
+  useEffect(() => {
+    if (!title) return
+    const before = document.title
+    document.title = sub ? `${title} · ${sub}` : title
+    const session = 'mediaSession' in navigator && typeof MediaMetadata !== 'undefined' ? navigator.mediaSession : undefined
+    if (session) session.metadata = new MediaMetadata({ title, artist: sub })
+    return () => {
+      document.title = before
+      if (session) session.metadata = null
+    }
+  }, [title, sub])
+}

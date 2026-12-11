@@ -791,7 +791,7 @@ change. The admin portal keeps its own frame.
   and no header row, only a round X over the content). Drag down by the grab bar, the header or the body at its top:
   past 30% of the height or a fast flick closes it, otherwise it springs back. Only a tap that starts and ends on the
   backdrop closes it (a drag does not). Focus goes back to the opener without a scroll.
-- **Empty states**: the shared `EmptyState` (centred muted text, an optional icon above and action below). At phone
+- **Empty states**: the shared `EmptyState` (centred muted text, an optional icon and `title` above and action below). At phone
   width it fills the free height under the content above it, down to the tab strip, and centres the message there
   with no scroll. Admin lists and the client's Home and Library use it (the admin keeps its wide-screen looks through
   the `empty`, `live-none` and `acq-empty` classes).

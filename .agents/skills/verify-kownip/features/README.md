@@ -1,6 +1,6 @@
-# kow verification map
+# kownip verification map
 
-This folder is the maintained list of what kow does for a user and what proves that it works. Read this index,
+This folder is the maintained list of what kownip does for a user and what proves that it works. Read this index,
 then use the feature file as the recipe. The first part of the map covers search. Add other features with the
 same shape.
 
@@ -32,7 +32,7 @@ same shape.
 ## Feature entry contract
 
 Each feature file starts with an H1 and one paragraph on what the user sees. Then four H2 sections in this order:
-`Sub-features`, `How to get to it (user POV)`, `Driving it with verify-kow` (starts with `Preconditions:`), and
+`Sub-features`, `How to get to it (user POV)`, `Driving it with verify-kownip` (starts with `Preconditions:`), and
 `Gotchas`.
 
 ## Features

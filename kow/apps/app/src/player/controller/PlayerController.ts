@@ -114,6 +114,7 @@ export class PlayerController implements EventListenerObject {
   private readonly listeners = new Set<() => void>()
   private off: AbortController | null = null
   private src: string | undefined
+  private placed = false // the loaded stream is at its position (its metadata came)
   private detachEngine: (() => void) | null = null
   private sync: RoomSync | null = null // the room that drives the element
   private handoff: { at: number; play: boolean } | null = null
@@ -212,6 +213,7 @@ export class PlayerController implements EventListenerObject {
     if (!el) return
     switch (e.type) {
       case 'loadedmetadata': {
+        this.placed = true
         this.setLine({ length: el.duration })
         this.findSegment()
         const h = this.handoff
@@ -374,13 +376,18 @@ export class PlayerController implements EventListenerObject {
   /** Plays `src`. `keepPlace`: a new stream of the same title, which goes on where the old one was. */
   private load(src: string, keepPlace: boolean): void {
     const el = this.el
-    if (keepPlace && el) this.handoff = { at: el.currentTime, play: !el.paused }
+    if (keepPlace && el) {
+      // A stream that is replaced before its metadata came has no position yet: the new one takes over where it would start.
+      if (this.placed) this.handoff = { at: el.currentTime, play: !el.paused }
+      else if (this.handoff) this.handoff.play ||= !el.paused
+    }
     this.src = src
     this.set({ failed: undefined })
     if (el) this.attach(src)
   }
 
   private attach(src: string): void {
+    this.placed = false
     this.detachEngine?.()
     this.detachEngine = attachPlayback(this.el!, src, (failed) => this.set({ failed }))
   }
@@ -500,7 +507,9 @@ export class PlayerController implements EventListenerObject {
   resume(held: () => void): void {
     const el = this.el
     if (!el || !el.paused || !this.resumeAfterHold) return
-    this.play('auto').then(() => { if (el.paused) held() }, () => {
+    this.play('auto').then(() => { if (el.paused) held() }, (err: unknown) => {
+      // A new stream (a quality picked at that moment) ends the play too, and starts by itself.
+      if (!(err instanceof DOMException) || err.name !== 'NotAllowedError') return
       this.setMuted(true)
       void this.play('auto').catch(() => {})
     })

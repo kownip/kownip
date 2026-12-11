@@ -4,7 +4,7 @@ import { type ServerSetting, type SettingValue } from '../../api/queries/setting
 import { ScheduleInput } from '../../components/ScheduleInput'
 import { DurationInput } from '../../components/DurationInput'
 import { durationSeconds } from '../durationModel'
-import { KEY_HELP, OPTION_LABELS, PROVIDED_KEYS, draftOf, dotKeyOf, parseDraft, settingLabel, SOURCE_LABEL, secretState, settingsKey } from '../settingsModel'
+import { KEY_HELP, OPTION_LABELS, PROVIDED_KEYS, draftOf, dotKeyOf, isSize, parseDraft, settingLabel, settingText, SOURCE_LABEL, secretState, settingsKey } from '../settingsModel'
 
 /** What moss's refusal means, chosen by `code` and never by the message (API.md). */
 export function refusal(error: unknown): string {
@@ -250,7 +250,7 @@ export function SettingRow({ setting, advanced, showKey, saving, saved, error, o
         aria-labelledby={labelId}
         aria-describedby={hintId}
         aria-invalid={error ? true : undefined}
-        inputMode={setting.type === 'integer' ? 'numeric' : undefined}
+        inputMode={setting.type === 'integer' && !isSize(setting) ? 'numeric' : undefined}
         spellCheck={false}
         autoComplete="off"
         value={draft}
@@ -286,7 +286,7 @@ export function SettingRow({ setting, advanced, showKey, saving, saved, error, o
         <>
           {showKey && <code>{dotKeyOf(setting.key)}</code>}
           {SOURCE_LABEL[setting.source] && <span className="set-source" data-source={setting.source}>{SOURCE_LABEL[setting.source]}</span>}
-          {setting.writable && hasDefault && setting.source !== 'default' && <span>Default {String(setting.default)}</span>}
+          {setting.writable && hasDefault && setting.source !== 'default' && <span>Default {settingText(setting, setting.default)}</span>}
           {setting.restart_required && <span>Restart needed</span>}
         </>
       )}
