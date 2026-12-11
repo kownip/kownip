@@ -176,8 +176,7 @@ html[data-reduced-motion] .pl-ring:not([data-closing]) .pl-ring-arc { stroke-das
   .pl-text { width: auto; }
 }
 
-/* Just after the loading screen only the play button is on the picture; it fades once the picture plays. */
-.pl[data-opening] :is(.pl-head, .pl-foot, .pl-fade, .pl-toast) { opacity: 0; pointer-events: none; }
+/* Just after the loading screen the center skip buttons wait for the opening play button to finish its animation. */
 .pl[data-opening] .pl-mid > :not(.pl-big) { opacity: 0; pointer-events: none; }
 
 /* It bounces in (the .pl-btn transition above) and, after a moment, bounces out: a small swell with a turn back, then it spins away and fades. */

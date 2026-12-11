@@ -187,6 +187,19 @@
   text-overflow: ellipsis;
 }
 
+.pm-opt-badge {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: var(--radius-control);
+  background: var(--pill-neutral-bg);
+  color: var(--pill-neutral-ink);
+  font-size: var(--fs-2xs);
+  font-weight: 500;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .pm-check {
   width: 15px;
   height: 15px;

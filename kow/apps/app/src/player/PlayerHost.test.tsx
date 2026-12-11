@@ -176,11 +176,13 @@ afterEach(() => {
 
 describe('PlayerHost', () => {
 
-  it('the menus that mount with the player do not count as a move', async () => {
+  it('keeps controls visible after buffering into the opening play button, and mounting menus does not hold them open past idle', async () => {
     reduce(false)
     await open()
     await fire(video(), 'loadeddata')
     await advanceUntil(() => !root().hasAttribute('data-opening'), OPENING_MS)
+    expect(root()).toHaveAttribute('data-up')
+    await advanceUntil(() => !root().hasAttribute('data-up'), IDLE_WAIT)
     expect(root()).not.toHaveAttribute('data-up')
   })
 
@@ -396,11 +398,11 @@ describe('PlayerHost', () => {
     expect(video().currentTime).toBe(95)
   })
 
-  it('combines Quality, Audio and Subtitles in one menu without series-default rows, and shortcuts open the matching tab', async () => {
-    const track = (type: string, number: number, language: string, codec = 'aac') => ({ type, number, language, codec, default: false, forced: false })
+  it('combines Quality, Audio and Subtitles in one menu with audio language and codec badge, and shortcuts open the matching tab', async () => {
+    const track = (type: string, number: number, language: string, codec = 'aac', title?: string) => ({ type, number, language, codec, title, default: false, forced: false, channels: 2 })
     vi.mocked(loadFiles).mockResolvedValue({
       kind: 'movie',
-      files: [{ id: 'f1', playable: true, tracks: [track('audio', 1, 'en'), track('audio', 2, 'ja'), track('subtitle', 1, 'en')] }],
+      files: [{ id: 'f1', playable: true, tracks: [track('audio', 1, 'en', 'aac', 'English 2.0'), track('audio', 2, 'ja', 'opus', 'Japanese 2.0'), track('subtitle', 1, 'en')] }],
     } as never)
     try {
       await opened()
@@ -408,7 +410,10 @@ describe('PlayerHost', () => {
       expect(screen.getByRole('dialog', { name: 'Playback settings' })).toBeInTheDocument()
       expect(screen.getByRole('tab', { name: 'Audio' })).toHaveAttribute('aria-selected', 'true')
       expect(screen.queryByRole('menuitemradio', { name: /series or account default/i })).toBeNull()
-      expect(screen.getByRole('menuitemradio', { name: /Japanese/ })).toBeInTheDocument()
+      const jaOption = screen.getByRole('menuitemradio', { name: /Japanese/ })
+      expect(jaOption.querySelector('.pm-opt-label')).toHaveTextContent('Japanese')
+      expect(jaOption.querySelector('.pm-opt-badge')).toHaveTextContent('Opus 2.0')
+      expect(jaOption).not.toHaveTextContent('Japanese 2.0')
 
       fireEvent.click(screen.getByRole('tab', { name: 'Subtitles' }))
       expect(screen.queryByRole('menuitemradio', { name: /series or account default/i })).toBeNull()
@@ -550,6 +555,7 @@ describe('PlayerHost', () => {
   it('double-tap when controls are up seeks and keeps controls up without a duplicate side tally', async () => {
     await opened()
     mockVideoRect()
+    await advanceUntil(() => !root().hasAttribute('data-up'), IDLE_WAIT)
     setTime(video(), 100)
     tapVideo('touch', 500)
     await advance(DOUBLE_TAP_MS + 10)

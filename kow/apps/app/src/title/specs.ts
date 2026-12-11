@@ -92,6 +92,10 @@ export interface AudioChoice {
   number: number
   /** Language code the playback request prefers, "en". */
   language: string
+  /** Language display name, e.g. "English". */
+  name: string
+  /** Codec and channel summary for a badge, e.g. "E-AC-3 5.1". */
+  badge?: string
   /** Menu label, "English · E-AC-3 5.1". */
   label: string
   /** The button's value, "English E-AC-3 5.1". */
@@ -102,8 +106,15 @@ export interface AudioChoice {
 export function audioChoices(file: VideoFile | undefined): AudioChoice[] {
   return (file?.tracks ?? []).filter((t) => t.type === 'audio' && t.language).map((t) => {
     const lang = names?.of(t.language!) ?? t.language!
-    const format = [t.codec && (AUDIO[t.codec] ?? t.codec.toUpperCase()), t.channels && (LAYOUT[t.channels] ?? `${t.channels}ch`)].filter(Boolean).join(' ')
-    return { number: t.number, language: t.language!, label: [lang, format, t.title && t.title !== lang ? t.title : undefined].filter(Boolean).join(' · '), short: [lang, format].filter(Boolean).join(' ') }
+    const format = [t.codec && (AUDIO[t.codec.toLowerCase()] ?? t.codec.toUpperCase()), t.channels && (LAYOUT[t.channels] ?? `${t.channels}ch`)].filter(Boolean).join(' ')
+    return {
+      number: t.number,
+      language: t.language!,
+      name: lang,
+      badge: format || undefined,
+      label: [lang, format].filter(Boolean).join(' · '),
+      short: [lang, format].filter(Boolean).join(' '),
+    }
   })
 }
 

@@ -20,6 +20,7 @@ export type PlaybackTab = 'quality' | 'audio' | 'subtitles'
 export interface PlaybackOption {
   key: string
   label: string
+  badge?: string
   checked: boolean
   onSelect: () => void
 }
@@ -139,7 +140,7 @@ export function PlaybackMenu({ ref, categories, container, onOpenChange }: Playb
   const showSearch = active.options.length > SEARCH_THRESHOLD
   const trimmed = query.trim().toLowerCase()
   const filtered = showSearch && trimmed
-    ? active.options.filter((opt) => opt.label.toLowerCase().includes(trimmed))
+    ? active.options.filter((opt) => [opt.label, opt.badge].some((part) => part?.toLowerCase().includes(trimmed)))
     : active.options
 
   const onRailKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -274,6 +275,7 @@ export function PlaybackMenu({ ref, categories, container, onOpenChange }: Playb
                   }}
                 >
                   <span className="pm-opt-label">{opt.label}</span>
+                  {opt.badge && <span className="pm-opt-badge">{opt.badge}</span>}
                   {opt.checked && <CheckIcon className="pm-check" />}
                 </button>
               ))}

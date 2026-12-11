@@ -229,7 +229,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
     if (opening === false || intro || !rolling) return
     const next = opening === 'in' ? 'out' : opening === 'out' ? 'gone' : false
     const ms = opening === 'in' ? HOLD_MS : opening === 'out' ? POP_MS : 100
-    const t = window.setTimeout(() => { if (opening === 'in') setUp(menuUp.current); setOpening(next) }, reducedMotion() ? 0 : ms)
+    const t = window.setTimeout(() => setOpening(next), reducedMotion() ? 0 : ms)
     return () => window.clearTimeout(t)
   }, [opening, intro, rolling])
 
@@ -247,11 +247,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   useEffect(() => { controller.scrim(shaded ? root.current : null) }, [controller, shaded])
   useZoomCompensation(root)
 
-  // Mouse, touch and keys bring the controls up, except while the page is opening: its play button has the screen to itself
-  // until it is gone, so a mouse that keeps moving cannot bring the controls in, out and in again.
-  // A move during the opening is kept: when the opening ends within IDLE_MS of it, the controls come up at once, so a
-  // pointer that moved then can press a button (hidden controls take no taps).
-  const movedAt = useRef(0)
+  // Mouse, touch and keys keep the controls up and refresh the idle hide timer across loading and opening.
   // A menu reports its first state when it mounts: only a change is the viewer's.
   const menuOpen = (open: boolean) => {
     if (open === menuUp.current) return
@@ -259,19 +255,17 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
     wake()
   }
   const wake = () => {
-    if (opening) { movedAt.current = Date.now(); return }
     setUp(true)
     window.clearTimeout(idle.current)
     idle.current = window.setTimeout(() => { if (!controller.paused && !menuUp.current) setUp(false) }, IDLE_MS)
   }
-  useEffect(() => { idle.current = window.setTimeout(() => setUp(false), IDLE_MS); return () => window.clearTimeout(idle.current) }, [])
-  const wakeNow = useEffectEvent(() => wake())
+  useEffect(() => () => window.clearTimeout(idle.current), [])
+  // Once the picture starts playing, keep controls visible for a full idle window before fading them out.
   useEffect(() => {
-    if (opening !== false || !movedAt.current) return
-    const since = Date.now() - movedAt.current
-    movedAt.current = 0
-    if (since < IDLE_MS) wakeNow()
-  }, [opening])
+    if (!playing) return
+    window.clearTimeout(idle.current)
+    idle.current = window.setTimeout(() => { if (!controller.paused && !menuUp.current) setUp(false) }, IDLE_MS)
+  }, [playing, controller])
 
   // Grace period: while the loading screen and the opening play button are still at it, a click or a space cannot pause
   // the picture that has just started (a click before it starts, when the browser held it back, still starts it).
@@ -503,7 +497,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
                     icon: <AudioIcon />,
                     disabled: !initial || audios.length <= 1,
                     unavailableNote: !initial ? 'Loading audio tracks' : audios.length <= 1 ? 'No other audio tracks for this title' : undefined,
-                    options: audios.map((a) => ({ key: String(a.number), label: a.label, checked: a.number === activeAudio, onSelect: () => pickAudio(a) })),
+                    options: audios.map((a) => ({ key: String(a.number), label: a.name, badge: a.badge, checked: a.number === activeAudio, onSelect: () => pickAudio(a) })),
                     footer: audioNote,
                   },
                   {

@@ -29,8 +29,8 @@ function makeCategories(subCount = 3, onPick = vi.fn()): PlaybackCategory[] {
       label: 'Audio',
       icon: <AudioIcon />,
       options: [
-        { key: 'ja', label: 'Japanese · AAC 2.0', checked: true, onSelect: () => onPick('ja') },
-        { key: 'en', label: 'English · AAC 2.0', checked: false, onSelect: () => onPick('en') },
+        { key: 'ja', label: 'Japanese', badge: 'AAC 2.0', checked: true, onSelect: () => onPick('ja') },
+        { key: 'en', label: 'English', badge: 'Opus 2.0', checked: false, onSelect: () => onPick('en') },
       ],
       footer: 'Transcoding audio',
     },
@@ -56,7 +56,9 @@ describe('PlaybackMenu', () => {
 
     fireEvent.click(screen.getByRole('tab', { name: 'Audio' }))
     expect(screen.getByText('Transcoding audio')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'English · AAC 2.0' }))
+    const enRow = screen.getByRole('menuitemradio', { name: /English/ })
+    expect(enRow.querySelector('.pm-opt-badge')).toHaveTextContent('Opus 2.0')
+    fireEvent.click(enRow)
     expect(onPick).toHaveBeenCalledWith('en')
     expect(screen.queryByRole('dialog', { name: 'Playback settings' })).toBeNull()
     expect(onOpenChange).toHaveBeenLastCalledWith(false)
