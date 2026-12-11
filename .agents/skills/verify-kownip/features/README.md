@@ -1,7 +1,7 @@
 # kownip verification map
 
 This folder is the maintained list of what kownip does for a user and what proves that it works. Read this index,
-then use the feature file as the recipe. The first part of the map covers search. Add other features with the
+then use the feature file as the recipe. The map covers search and the Reduce motion preference. Add other features with the
 same shape.
 
 ## Baseline preconditions
@@ -10,7 +10,8 @@ same shape.
 - The copied data has the libraries `Anime`, `Documentaries` and `Silver Screen`, the series
   `Frieren: Beyond Journey's End` (in `Anime`) and the movie `The Biggest Little Farm: The Return` (in
   `Documentaries`). If `.data` changes and one of these is gone, the journey fails at the first step that needs it.
-  Then choose a new title and change the journey and this list together.
+  Then choose a new title and change the journey and this list together. These names are for the search journeys:
+  `reduce-motion` needs no title by name, only a Home hero with two titles and a shelf of posters.
 - The viewer from `launch` can see every library. The admin is `admin`.
 - The real TMDB key is in `~/.config/moss-tmdb-key` for online search.
 
@@ -44,4 +45,5 @@ Each feature file starts with an H1 and one paragraph on what the user sees. The
 | A title no library has: the request card | [search-request.md](./search-request.md) | none yet | not driven |
 | System results for an admin | [search-admin.md](./search-admin.md) | none yet | not driven |
 | Search at phone width | [search-phone.md](./search-phone.md) | none yet | not driven |
+| Reduce motion: only fades, desktop and phone | [reduce-motion.md](./reduce-motion.md) | `reduce-motion`, and `reduce-motion --phone` | passes (2026-12-11) |
 | Player seek interval and all seek methods | [player-seek.md](./player-seek.md) | `player-seek` | passes on desktop; `--phone` fails at `seek-mini` (2026-12-11 app bug) |

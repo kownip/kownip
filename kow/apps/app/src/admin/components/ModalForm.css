@@ -95,6 +95,8 @@
     .mform-aside, .mform-head { order: 0; }
     .mform-nav { flex-direction: column; gap: 2px; overflow: visible; padding-top: 0; }
     .mform-panel[aria-hidden] { display: block; visibility: hidden; }
+    /* Reduced motion fades `visibility` too. Here the controls of the old section would show over the new one. */
+    &[data-reduced-motion] .mform-panel[aria-hidden] * { transition-duration: 0s; }
   }
   .mform-panel .mform-group { gap: 20px; padding: var(--space-md) 0 0; border-top: 0; }
   .mform-panel .mform-title { font-size: var(--fs-lg); line-height: 26px; letter-spacing: -0.01em; }

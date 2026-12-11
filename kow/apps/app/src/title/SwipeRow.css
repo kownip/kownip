@@ -13,7 +13,7 @@
 .sw-under[data-tone="accent"] { --sw-tone: var(--accent); }
 .sw-under[data-tone="positive"] { --sw-tone: var(--positive); }
 .sw-under[data-tone="warning"] { --sw-tone: var(--warning); }
-.sw-act { display: grid; justify-items: center; gap: 6px; flex: none; width: 88px; animation: sw-pop var(--dur-base) var(--ease-overshoot); }
+.sw-act { display: grid; justify-items: center; gap: 6px; flex: none; width: 88px; animation: sw-pop var(--dur-base) var(--ease-overshoot); --reduced-animation: var(--reduced-fade); }
 .sw-disc { display: grid; place-items: center; width: var(--phone-action); height: var(--phone-action); border-radius: 50%; color: var(--muted); scale: 0.82; opacity: 0.7; transition: scale var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-soft), color var(--dur-fast) var(--ease-soft), background-color var(--dur-fast) var(--ease-soft), border-color var(--dur-fast) var(--ease-soft); }
 .sw-disc svg { width: 20px; height: 20px; }
 .sw-name { max-width: 84px; overflow: hidden; color: var(--muted); font-size: var(--fs-2xs); font-weight: 600; line-height: 1.2; white-space: nowrap; text-overflow: ellipsis; transition: color var(--dur-fast) var(--ease-soft); }
@@ -21,7 +21,3 @@
 .sw-under:not([data-stage="0"]) .sw-name { color: var(--sw-tone); }
 .sw-under[data-stage="2"] .sw-disc { scale: 1.08; background-color: color-mix(in srgb, var(--sw-tone) 28%, transparent); }
 @keyframes sw-pop { from { scale: 0.8; } }
-@media (prefers-reduced-motion: reduce) {
-  .sw-over, .sw-disc, .sw-name { transition: none; }
-  .sw-act { animation: none; }
-}

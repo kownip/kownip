@@ -4,6 +4,7 @@ import type { IconProps } from '../icons/Icon'
 import { Chips } from './Chips'
 import { flushSync } from 'react-dom'
 import { useMagnifier } from '../hooks/useMagnifier'
+import { reducedMotion } from '../motion/reducedMotion'
 import './Tabs.css'
 
 export interface TabItem { id: string; label: string; icon?: ComponentType<IconProps> }
@@ -97,7 +98,7 @@ export function Tabs({ label, tabs, value, onChange, onPreview, bare, phoneMenu 
     const width = bar.offsetWidth
     const flight: Animation[] = []
     let leaving: typeof ghosts = []
-    const calm = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const calm = reducedMotion()
     const ease = { duration: GLIDE_MS, easing: 'cubic-bezier(0.25, 0.8, 0.25, 1)', fill: 'backwards' as const }
     for (const el of els) {
       const id = el.dataset.tab ?? ''

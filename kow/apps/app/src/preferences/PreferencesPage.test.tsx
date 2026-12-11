@@ -24,14 +24,20 @@ const renderAt = (path: string) => render(
   </QueryClientProvider>,
 )
 
-test('Effects: reduce transparency applies and is kept in this browser; planned effects are disabled', () => {
+test('Effects: reduce transparency and reduce motion apply and are kept in this browser; planned effects are disabled', () => {
   renderAt('/preferences/appearance?tab=effects')
   const group = screen.getByRole('radiogroup', { name: 'Reduce transparency' })
   fireEvent.click(within(group).getByRole('radio', { name: 'On' }))
   expect(document.documentElement.getAttribute('data-reduce-transparency')).toBe('on')
-  expect(localStorage.getItem('kow-look')).toBe('{"theme":"glass","reduceTransparency":"on"}')
   const motion = screen.getByRole('radiogroup', { name: 'Reduce motion' })
-  expect(within(motion).getByRole('radio', { name: 'On' })).toBeDisabled()
+  expect(within(motion).getByRole('radio', { name: 'Follow system' })).toBeChecked()
+  fireEvent.click(within(motion).getByRole('radio', { name: 'On' }))
+  expect(document.documentElement).toHaveAttribute('data-reduced-motion')
+  expect(localStorage.getItem('kow-look')).toBe('{"theme":"glass","reduceTransparency":"on","reduceMotion":"on"}')
+  fireEvent.click(within(motion).getByRole('radio', { name: 'Off' }))
+  expect(document.documentElement).not.toHaveAttribute('data-reduced-motion')
+  const blur = screen.getByRole('radiogroup', { name: 'Blur strength' })
+  expect(within(blur).getByRole('radio', { name: 'Low' })).toBeDisabled()
   expect(screen.getAllByText('Coming soon').length).toBeGreaterThan(0)
 })
 

@@ -27,5 +27,4 @@
   .kow-tabs { width: 100%; }
   .kow-tabs [role='tab'] { flex: 1 0 auto; padding: 0 14px; }
 }
-@media (prefers-reduced-motion: reduce) { .kow-tabs .kow-tab-pill { transition: none !important; } }
 

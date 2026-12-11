@@ -4,6 +4,7 @@
    true to the target: only the fill is smoothed, never the numbers. Key the component by job id
    from the caller so a new job starts from zero. */
 
+import { reducedMotion } from '@kow/shared'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import './ProgressBar.css'
 
@@ -14,12 +15,6 @@ const MAX_STEP_MS = 64
 
 const clampPct = (value: number) => Math.min(100, Math.max(0, value))
 const num = (n: number) => n.toLocaleString('en-GB')
-
-/** jsdom has no matchMedia, and a browser without it is treated as full motion. */
-const reducedMotion = () =>
-  typeof window !== 'undefined' &&
-  typeof window.matchMedia === 'function' &&
-  window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
 export interface ProgressBarProps {
   done: number

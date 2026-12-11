@@ -1,7 +1,7 @@
 import type { ComponentType, ReactNode } from 'react'
 import { ColorScheme } from './ColorScheme'
 import { EmbeddedStyle } from './EmbeddedStyle'
-import { ReduceTransparencyControl, SurfaceStyle } from './Effects'
+import { ReduceMotionControl, ReduceTransparencyControl, SurfaceStyle } from './Effects'
 import { PosterSize } from './PosterSize'
 import { SeekSecondsControl } from './SeekSeconds'
 import { AudioLanguage, SubtitleLanguage, SubtitleMode } from './SubtitleChoosing'
@@ -153,7 +153,7 @@ export const APPEARANCE: Tab[] = [
     groups: [{ rows: [
       { id: 'surface-style', name: 'Surface style', desc: 'How panels and menus look: **Glass** lets the backdrop show through. _Flat black and Original are coming._', control: <SurfaceStyle /> },
       { id: 'reduce-transparency', name: 'Reduce transparency', desc: 'Swap glass for solid surfaces. **Follow system** uses your device setting.', control: <ReduceTransparencyControl /> },
-      choice('reduce-motion', 'Reduce motion', 'Turn off slides, fades and zooms. **Follow system** uses your device setting.', ['Follow system', 'On', 'Off']),
+      { id: 'reduce-motion', name: 'Reduce motion', desc: 'Swap slides and zooms for quick fades. **Follow system** uses your device setting.', control: <ReduceMotionControl /> },
       toggle('sheen', 'Edge sheen', 'A soft light on the edges of things you can use.', true),
       choice('blur', 'Blur strength', 'How much the glass blurs what is behind it. Less blur is faster on older devices.', ['Low', 'Medium', 'High'], 'Medium'),
     ] }],

@@ -1,4 +1,8 @@
 import '@testing-library/jest-dom/vitest'
+import { afterEach } from 'vitest'
+
+// Reduced motion is an attribute on <html>, which outlives a test.
+afterEach(() => { if (typeof document !== 'undefined') document.documentElement.removeAttribute('data-reduced-motion') })
 
 // jsdom has no `HTMLImageElement.decode`; the title prefetch waits for it.
 if (typeof HTMLImageElement !== 'undefined') HTMLImageElement.prototype.decode ??= () => Promise.resolve()

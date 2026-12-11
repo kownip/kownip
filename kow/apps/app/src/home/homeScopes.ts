@@ -1,5 +1,5 @@
 import { useEffect, type RefObject } from 'react'
-import { isKeyboardFocus, isKeyboardInput } from '@kow/shared'
+import { isKeyboardFocus, isKeyboardInput, scrollBehavior } from '@kow/shared'
 
 const focusables = (root: Element, selector: string) => Array.from(root.querySelectorAll<HTMLElement>(selector)).filter(
   (el) => !el.hasAttribute('disabled') && !el.closest('[inert], [hidden], [role="menu"], .hm-pop-panel'),
@@ -76,7 +76,7 @@ export function useHomeScopes(ref: RefObject<HTMLElement | null>, skipHero = fal
       pointerMode = false
       target.focus({ preventScroll: true })
       bounce(target)
-      target.scrollIntoView?.({ behavior: 'smooth', block: 'nearest', inline: 'nearest' })
+      target.scrollIntoView?.({ behavior: scrollBehavior(), block: 'nearest', inline: 'nearest' })
     }
     const keys = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.key === 'Tab') return
@@ -109,7 +109,7 @@ export function useHomeScopes(ref: RefObject<HTMLElement | null>, skipHero = fal
         to.focus({ preventScroll: true })
         delete to.dataset.keyboardNavigation
         bounce(to)
-        if (scroll && !to.matches('.td-pick')) to.scrollIntoView?.({ behavior: 'smooth', block: 'nearest', inline: 'nearest' })
+        if (scroll && !to.matches('.td-pick')) to.scrollIntoView?.({ behavior: scrollBehavior(), block: 'nearest', inline: 'nearest' })
       }
       const rowIndex = rows.findIndex((row) => row.includes(at))
       const firstEpisode = episodeRow && episodes[0] === episodeRow.querySelector('.td-pick')
@@ -123,8 +123,8 @@ export function useHomeScopes(ref: RefObject<HTMLElement | null>, skipHero = fal
           (!backwards && at.closest('.hero') ? next.find((item) => item.closest('[data-hero-current]')) : undefined) ?? next[0]!
         const enteringRows = rows.some((row) => row.includes(target))
         go(target, !enteringRows && !target.matches('.td-chip'))
-        if (enteringRows) target.scrollIntoView?.({ behavior: 'smooth', block: 'center', inline: 'nearest' })
-        if (target === hero || (backwards && target.closest('.hero-actions, .td-back, .td-hero-toggle, .hm-bar'))) window.scrollTo({ top: 0, behavior: 'smooth' })
+        if (enteringRows) target.scrollIntoView?.({ behavior: scrollBehavior(), block: 'center', inline: 'nearest' })
+        if (target === hero || (backwards && target.closest('.hero-actions, .td-back, .td-hero-toggle, .hm-bar'))) window.scrollTo({ top: 0, behavior: scrollBehavior() })
         return
       }
       if (at === hero && (e.key === 'Enter' || e.key === ' ')) {
@@ -159,7 +159,7 @@ export function useHomeScopes(ref: RefObject<HTMLElement | null>, skipHero = fal
           const other = rows[rowIndex + (e.key === 'ArrowDown' ? 1 : -1)]
           const target = other?.[Math.min(col, other.length - 1)]
           go(target, false)
-          target?.scrollIntoView?.({ behavior: 'smooth', block: 'center', inline: 'nearest' })
+          target?.scrollIntoView?.({ behavior: scrollBehavior(), block: 'center', inline: 'nearest' })
           return
         }
         return go(row[col + (e.key === 'ArrowRight' ? 1 : -1)])
@@ -179,7 +179,7 @@ export function useHomeScopes(ref: RefObject<HTMLElement | null>, skipHero = fal
       const target = event.target as HTMLElement
       if (target.matches('.td-chip') && (isKeyboardInput() || target.hasAttribute('data-keyboard-navigation')) && !(event.relatedTarget instanceof Element && event.relatedTarget.closest('.td-chips'))) {
         const hero = root.querySelector<HTMLElement>('.hero')
-        if (hero) window.scrollTo({ top: Math.max(0, window.scrollY + hero.getBoundingClientRect().bottom), behavior: 'smooth' })
+        if (hero) window.scrollTo({ top: Math.max(0, window.scrollY + hero.getBoundingClientRect().bottom), behavior: scrollBehavior() })
       }
       if (!root.classList.contains('td') && target.closest('.hero-actions')) {
         if (!(event.relatedTarget instanceof Element && event.relatedTarget.closest('.hero-actions'))) {

@@ -147,7 +147,8 @@ export function sheetTakesDrag(fromGrab: boolean, bodyTop: number, dy: number): 
 }
 
 /** The bottom sheet's drag. The sheet follows the finger down (an upward pull is damped); a release past 30% of its height
-    or on a fast flick slides it out and closes it, otherwise it springs back. Under reduced motion it closes at once. */
+    or on a fast flick slides it out and closes it, otherwise it springs back. Under reduced motion it does not slide out: it closes
+    at once. */
 function useSheetDrag(panel: RefObject<HTMLDivElement | null>, onClose: () => void, on: boolean) {
   const close = useRef(onClose)
   useEffect(() => { close.current = onClose })
@@ -196,7 +197,6 @@ function useSheetDrag(panel: RefObject<HTMLDivElement | null>, onClose: () => vo
       const still = t - last.t > 80
       if (cancelled || !sheetCloses(dy, el.offsetHeight, still ? 0 : v)) { set(null); return }
       el.removeAttribute('data-dragging')
-      if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) { close.current(); return }
       el.setAttribute('data-closing', '')
       cancelClose()
       cancelClose = afterTransition(el, 'transform', () => close.current())

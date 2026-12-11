@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { HeroButton, HeroIconButton, InfoIcon, PlayIcon } from '@kow/shared'
+import { HeroButton, HeroIconButton, InfoIcon, PlayIcon, reducedMotion } from '@kow/shared'
 import { art, type Title } from './model'
 import { heroBackdropSrc, heroLogoSrc, heroReadyQuery } from './heroReady'
 import { useHeroSwipe } from './heroSwipe'
@@ -14,8 +14,6 @@ import './PhoneHero.css'
 
 /** How long a page shows before the next one turns in (ms). */
 export const HERO_AUTO_MS = 8000
-
-const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
 
 /** The pages the track holds around `index`: the neighbours, and the first page after the last one (for the
     auto-advance, which wraps; a swipe stops at the ends). Each title is in the list once. */
@@ -70,8 +68,9 @@ export function PhoneHero({ row, index, sectionRef, onIndex, onPlay }: {
 
   // The auto-advance: the same track and the same slide as a swipe. Off while a finger is down and under reduced motion.
   useEffect(() => {
-    if (!swipeable || held || reading || reducedMotion()) return
+    if (!swipeable || held || reading) return
     const timer = window.setTimeout(() => {
+      if (reducedMotion()) return
       const direction = autoDirection(row.length, index)
       if (direction === 1 && index === row.length - 1) sectionRef.current?.setAttribute('data-wrapping', '')
       turn(direction)

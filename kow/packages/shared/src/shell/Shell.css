@@ -19,7 +19,7 @@
   .canvas { padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px)); }
 }
 
-.page { animation: page-in var(--dur-base) var(--ease-out); }
+.page { animation: page-in var(--dur-base) var(--ease-out); --reduced-animation: var(--reduced-fade); }
 
 
 /* boxless: items sit on the backdrop; the current page and the hovered item get a small glass box */
@@ -163,7 +163,6 @@
   .side-rail { transition: opacity var(--dur-base) var(--ease-soft), visibility 0s; }
   .app[data-header="hidden"] .side-rail:not(:focus-within) { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity var(--dur-base) var(--ease-soft), visibility 0s var(--dur-base); }
 }
-@media (max-width: 860px) and (prefers-reduced-motion: reduce) { .side-rail { transition: none !important; } }
 
 /* A real phone: the same bar a step smaller. Wider mobile widths keep the sizes above. It sits low, part way into the
    home indicator's safe area (as the system tab bar does): 22px from the edge on an iPhone, 10px where there is none. */
@@ -183,11 +182,6 @@
   .side-rail-pill { top: 4px; }
   .side-rail-list svg { width: 20px; height: 20px; }
   .side-rail-list .lbl, .app[data-side-rail="open"] .side-rail-list .lbl { font-size: 10.5px; letter-spacing: -0.01em; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .side-rail-pill { transition: none !important; }
-  .side-rail-toggle svg, .side-rail-toggle .hint { transition: none !important; }
 }
 
 /* Wide side rail: click a tab under the pointer and its hover box clears first (a quick fade); the capsule then waits
@@ -226,8 +220,8 @@
   .brand { padding: 0 4px; }
   .topbar { position: fixed; top: var(--gap); left: 16px; right: 16px; transition: transform var(--dur-slow) var(--ease-in-out), opacity var(--dur-base) var(--ease-soft); }
   .app[data-header="hidden"] .topbar:not(:focus-within) { transform: translateY(calc(-100% - 16px)); opacity: 0; pointer-events: none; }
+  &[data-reduced-motion] .app .topbar.topbar { transform: none; }
 }
-@media (max-width: 860px) and (prefers-reduced-motion: reduce) { .topbar { transition: none; } }
 
 /* The client's phone chrome (the `phone` prop) takes over at 760px and below: its own flush top bar and bottom tab
    strip replace the header and the side rail, and the canvas leaves room for both. */
@@ -250,7 +244,6 @@
      either. The cut moves with the top bar. */
   .app[data-chips-stuck] > .canvas { -webkit-mask-image: linear-gradient(#0000 var(--chips-cut), #000 var(--chips-cut)); mask-image: linear-gradient(#0000 var(--chips-cut), #000 var(--chips-cut)); }
 }
-@media (max-width: 760px) and (prefers-reduced-motion: reduce) { .app[data-phone-chrome], .app[data-phone-bar] { transition: none; } }
 @property --chips-cut { syntax: '<length>'; inherits: true; initial-value: 0px; }
 }
 

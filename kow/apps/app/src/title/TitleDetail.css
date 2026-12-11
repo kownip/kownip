@@ -36,10 +36,6 @@
   .td-hero-toggle:hover .td-hero-toggle-glass { opacity: 1; }
   .td-hero-toggle:hover:active .td-hero-toggle-glass { scale: 0.92; }
 }
-@media (prefers-reduced-motion: reduce) {
-  .td-hero-toggle-glass { transition: none; }
-  .td-hero-toggle:hover:active .td-hero-toggle-glass { scale: 1; }
-}
 .td-hero-summary { display: grid; flex: none; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; margin: 0 var(--td-row-inset) var(--gap); padding-block: calc(var(--gap) * 1.5) var(--gap); }
 .td-hero-summary-heading { display: flex; align-items: center; gap: var(--gap); }
 .td-hero-summary .td-hero-toggle { grid-column: 2; }
@@ -145,7 +141,6 @@ html:has(.td:not([data-hero-collapsed]):not(.td--phone) .td-list) { scroll-snap-
 .td-chip-slot[data-on] .td-chip-info:hover { opacity: 0.7; }
 /* The button clips its overflow, so the ring sits inside it and pulses inward. */
 .td-chip-info:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--ground); --focus-ring-rest: -2px; --focus-ring-start: -6px; }
-@media (prefers-reduced-motion: reduce) { .td-chip, .td-chip[aria-pressed='true'], .td-chip-info, .td-chip-slot::before, .td-chip-slot[data-on]::before { transition: none; } }
 .td-count { flex: none; color: var(--muted); font-size: var(--fs-sm); }
 /* Beside the count, the strip keeps its gap on the right (no bleed there) and fades out over its last 48px, so a chip
    cut off by the scroll fades away before the count instead of running into it. */
@@ -166,10 +161,9 @@ html:has(.td[data-hero-collapsed]) body { min-height: 0; }
   mask-image: linear-gradient(180deg, #000 0, #000 calc(100% - var(--fb)), transparent 100%);
   transition: --ft var(--dur-fast) var(--ease-out), --fb var(--dur-fast) var(--ease-out); }
 .td-scroll::-webkit-scrollbar { display: none; }
-.td-scroll[data-season-transition] { animation: td-season-in var(--dur-slow) var(--ease-out); }
+.td-scroll[data-season-transition] { animation: td-season-in var(--dur-slow) var(--ease-out); --reduced-animation: var(--reduced-fade); }
 .td-scroll[data-season-transition="backward"] { --season-slide-from: -12px; }
 @keyframes td-season-in { from { opacity: 0; transform: translateX(var(--season-slide-from, 12px)); } }
-@media (prefers-reduced-motion: reduce) { .td-scroll[data-season-transition] { animation: none; } }
 /* The fades stay on while using the keyboard: the scroll padding includes them, so a focused row (and its ring) is kept
    clear of them by scrollIntoView and by followFocused in TitleDetail.tsx. */
 .td-scroll[data-top] { --ft: 72px;
@@ -208,6 +202,7 @@ html:has(.td[data-hero-collapsed]) body { min-height: 0; }
 .td-th:hover .td-disc, .td-disc:focus-visible:where([data-input-mode="keyboard"] *) { opacity: 1; scale: 1; }
 /* Only the button plays, so it lights up under the pointer: the accent fill with dark ink says "this is the click". */
 .td-disc:hover, .td-disc:focus-visible:where([data-input-mode="keyboard"] *) { background: var(--accent); color: var(--ground); scale: 1.08; }
+html[data-reduced-motion] .td-disc { scale: none !important; }
 .td-disc:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 2px; }
 @media (hover: none) { .td-disc { opacity: 0.9; scale: 1; } }
 
@@ -326,7 +321,6 @@ html:has(.td[data-hero-collapsed]) body { min-height: 0; }
   .td-n, .td-m { display: none; }
   .td-th-n { display: block; }
 }
-@media (prefers-reduced-motion: reduce) { .td-ep .td-more-in { transition: none; } }
 
 /* Monitoring, for an administrator: a missing episode whose series, season or episode is not monitored (so it will
    not be fetched) is dimmed a little more than a missing one. An episode that is there stays at full strength: the
@@ -385,7 +379,7 @@ html:has(.td[data-hero-collapsed]) body { min-height: 0; }
   opacity: 0;
 }
 .td-season[style]::before { opacity: 1; }
-@media (prefers-reduced-motion: no-preference) { .td-season::before { transition: opacity var(--dur-slow) var(--ease-soft); } }
+.td-season::before { transition: opacity var(--dur-slow) var(--ease-soft); }
 .td-season-num {
   position: absolute; z-index: -1; top: calc(var(--td-hero-h) - 0.5em); right: -0.04em; pointer-events: none;
   font-size: clamp(150px, 40cqi, 300px); font-weight: 800; line-height: 1; letter-spacing: -0.06em; font-variant-numeric: tabular-nums;

@@ -1,4 +1,4 @@
-import { CheckIcon, DotsIcon, DownloadIcon, InfoIcon, Menu, PlayIcon, RefreshIcon, type MenuEntry } from '@kow/shared'
+import { CheckIcon, DotsIcon, DownloadIcon, InfoIcon, Menu, PlayIcon, RefreshIcon, scrollBehavior, type MenuEntry } from '@kow/shared'
 import { thumbSrc } from '../titleImages'
 import { isPartial, resumeAt, type Progress } from '../playback'
 import { needsTranscode, specLine, subtitleChoices } from '../specs'
@@ -164,9 +164,9 @@ export function MissingRow({ ep, selected, onSelect, onFocus, onDetails, monitor
     place (scrollIntoView would also scroll the window). */
 export function revealRow(row: HTMLElement) {
   const box = row.closest<HTMLElement>('.drawer-body')
-  if (!box) { row.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: 'smooth' }); return }
+  if (!box) { row.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: scrollBehavior() }); return }
   const r = row.getBoundingClientRect()
   const b = box.getBoundingClientRect()
   const by = r.top < b.top ? r.top - b.top : r.bottom > b.bottom ? r.bottom - b.bottom : 0
-  if (by) box.scrollBy?.({ top: by, behavior: 'smooth' })
+  if (by) box.scrollBy?.({ top: by, behavior: scrollBehavior() })
 }

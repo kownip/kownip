@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import type { NavigateFunction } from 'react-router'
-import { TITLE_ART, closeTitle, openTitle, restoreCardFocus } from './transition'
+import { TITLE_ART, arrivedByCard, closeTitle, openTitle, restoreCardFocus, toggleTitleHero } from './transition'
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); document.documentElement.removeAttribute('data-opening') })
 
@@ -9,6 +9,27 @@ const card = () => {
   el.innerHTML = '<span class="hm-art"></span>'
   return el
 }
+
+test('reduced motion opens immediately without a view transition', () => {
+  document.documentElement.setAttribute('data-reduced-motion', '')
+  const transition = vi.fn()
+  Object.defineProperty(document, 'startViewTransition', { configurable: true, value: transition })
+  try {
+    const navigate = vi.fn() as unknown as NavigateFunction
+    openTitle(navigate, card(), '/title/t1', { shelf: 'Just added', id: 't1' })
+    expect(navigate).toHaveBeenCalledWith('/title/t1')
+    expect(transition).not.toHaveBeenCalled()
+    expect(arrivedByCard()).toBe(true) // so nothing on the page fades in
+    expect(document.documentElement).not.toHaveAttribute('data-opening')
+    const toggle = vi.fn()
+    toggleTitleHero(toggle, true)
+    expect(toggle).toHaveBeenCalledOnce()
+    expect(transition).not.toHaveBeenCalled()
+    expect(document.documentElement).not.toHaveAttribute('data-title-folding')
+  } finally {
+    Reflect.deleteProperty(document, 'startViewTransition')
+  }
+})
 
 test('Back includes the hero in the page fade and preserves card focus', () => {
   const hero = document.createElement('section')
@@ -86,4 +107,27 @@ test('closing the title sheet photographs only the sheet: the root is marked unt
     layer.remove()
     Reflect.deleteProperty(document, 'startViewTransition')
   }
+})
+
+test('under reduced motion a wide screen opens on the finished page, and a later click or move wins over the wait', async () => {
+  document.documentElement.setAttribute('data-reduced-motion', '')
+  const navigate = vi.fn()
+  const open = (id: string, ready: Promise<unknown>) => openTitle(navigate as unknown as NavigateFunction, card(), `/title/${id}`, { shelf: 'Just added', id }, ready)
+  const waits = () => { let done!: () => void; const ready = new Promise<void>((r) => { done = r }); return { ready, done } }
+  const flush = () => new Promise((r) => setTimeout(r))
+  const first = waits()
+  open('t1', first.ready)
+  expect(navigate).not.toHaveBeenCalled()
+  const second = waits()
+  open('t2', second.ready)
+  first.done(); second.done()
+  await flush()
+  expect(navigate.mock.calls).toEqual([['/title/t2']])
+
+  const third = waits()
+  open('t3', third.ready)
+  history.pushState(null, '', '#/library')
+  third.done()
+  await flush()
+  expect(navigate).toHaveBeenCalledTimes(1)
 })

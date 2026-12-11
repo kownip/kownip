@@ -1,6 +1,8 @@
+import { reducedMotion, watchReducedMotion } from '../motion/reducedMotion'
+
 /** The pointer's light on lit edges. Call once at start-up; it returns a function that undoes it.
-    It does nothing without a mouse or trackpad (phones and TVs) and under reduced motion; a phone
-    app could feed the same two variables from the gyroscope instead. See MATERIALS.md, "Sheen". */
+    It does nothing without a mouse or trackpad (phones and TVs), and it goes off while motion is
+    reduced; a phone app could feed the same two variables from the gyroscope instead. See MATERIALS.md, "Sheen". */
 
 /** The roles that are lit. Tip, pending and well have no edge to light. `edge` has nothing but the lit edge. A panel is
     not lit: it only holds things, and the light means something can be used (the controls in it light on their own). */
@@ -10,12 +12,18 @@ const SELECTOR = LIT.map((role) => `[data-material="${role}"]`).join(',')
 const REACH = 520
 
 export function installSheen(): () => void {
-  const quiet = () =>
-    typeof matchMedia !== 'function' ||
-    !matchMedia('(hover: hover) and (pointer: fine)').matches ||
-    matchMedia('(prefers-reduced-motion: reduce)').matches
-  if (quiet()) return () => undefined
+  if (typeof matchMedia !== 'function' || !matchMedia('(hover: hover) and (pointer: fine)').matches) return () => undefined
+  let off: (() => void) | undefined
+  const follow = () => {
+    if (reducedMotion()) { off?.(); off = undefined }
+    else off ??= lightEdges()
+  }
+  follow()
+  const unwatch = watchReducedMotion(follow)
+  return () => { unwatch(); off?.() }
+}
 
+function lightEdges(): () => void {
   const root = document.documentElement
   root.setAttribute('data-sheen', '')
   let x = -1

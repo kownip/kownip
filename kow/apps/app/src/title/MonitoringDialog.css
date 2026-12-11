@@ -20,4 +20,3 @@
 .mon-ep-n { color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; }
 .mon-ep-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .mon-ep-date { color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
-@media (prefers-reduced-motion: reduce) { .mon-season-btn svg { transition: none; } }

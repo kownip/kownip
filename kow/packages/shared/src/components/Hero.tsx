@@ -140,7 +140,8 @@ export function Hero({ label, art, hue = 0, top, sectionRef, transitionName, sti
       void el.offsetWidth // restart the animation on repeated steps in the same direction
       el.classList.add('hero-sliding')
     }
-    const done = (event: AnimationEvent) => { if ((event.animationName === 'hero-slide' || event.animationName === 'hero-slide-art')) (event.currentTarget as HTMLElement).classList.remove('hero-sliding') }
+    // `reduced-fade` is the same step under reduced motion.
+    const done = (event: AnimationEvent) => { if (['hero-slide', 'hero-slide-art', 'reduced-fade'].includes(event.animationName)) (event.currentTarget as HTMLElement).classList.remove('hero-sliding') }
     elements.forEach((el) => el.addEventListener('animationend', done))
     return () => elements.forEach((el) => el.removeEventListener('animationend', done))
   }, [slide])

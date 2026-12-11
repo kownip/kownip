@@ -29,6 +29,7 @@
 :root:not([data-input-mode="keyboard"]) .lp-item:hover :is(.lp-art, .lp-card-more) { transform: translateY(-2px); }
 .lp-card:active .lp-art, .lp-item:has(.lp-card:active) .lp-card-more { transform: scale(0.97); transition-duration: var(--dur-fast); }
 .lp-card:not(:active) .lp-art, .lp-item:not(:has(.lp-card:active)) .lp-card-more { transition-timing-function: var(--ease-elastic); }
+html[data-reduced-motion] .lp-item :is(.lp-art, .lp-card-more) { transform: none !important; }
 .lp-ph { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 6px; padding: 16px; text-align: center; text-wrap: balance; }
 .lp-ph b { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; font-size: var(--fs-lg); font-weight: 600; line-height: 1.2; text-shadow: 0 1px 8px var(--scrim); }
 .lp-ph small { color: var(--meta); font-size: var(--fs-sm); }
@@ -52,7 +53,6 @@
   .lp-grid { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 16px 12px; }
   .lp-find input { width: 100%; }
 }
-@media (prefers-reduced-motion: reduce) { .lp-art, .lp-card-more { transition: none; } }
 
 /* Phone (760px and below): Back is in the top bar, so no crumb; the pin is in the … menu; one Sort and filter chip opens
    a bottom sheet; three posters a row, the title on one line under each. */

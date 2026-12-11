@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { PauseIcon, PlayIcon, useAuth } from '@kow/shared'
+import { PauseIcon, PlayIcon, reducedMotion, useAuth } from '@kow/shared'
 import { demoEpisodesQuery } from '../queries/demoEpisodes'
 import { PhoneEpisodeRow, episodeSwipe } from '../title/detail/PhoneEpisode'
 import { art, type EpisodeListItem } from '../title/detail/model'
@@ -25,7 +25,7 @@ const progressOf = (id: string, watched: boolean) => ({ item_id: id, position_ms
 
 const SHORT_PULL = 104
 const longPull = (width: number) => Math.max(150, width * 0.66)
-const calm = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? true
+const calm = reducedMotion
 const nothing = () => {}
 /** How a hand moves from one place to another: it starts and stops gently, and is fastest in the middle (minimum jerk). */
 const reachOut = (t: number) => t * t * t * (10 - 15 * t + 6 * t * t)

@@ -2,13 +2,13 @@
    (--text, --ground); the glass buttons are the `control` material. */
 
 .pl { position: fixed; z-index: 60; background: var(--ground); color: var(--text); overflow: hidden; outline: none; user-select: none; }
-.pl[data-mode="full"] { inset: 0; cursor: default; animation: pl-open var(--dur-base) var(--ease-out); }
+.pl[data-mode="full"] { inset: 0; cursor: default; animation: pl-open var(--dur-base) var(--ease-out); --reduced-animation: var(--reduced-fade); }
 @keyframes pl-open { from { opacity: 0; transform: scale(.985); } }
 .pl[data-mode="full"]:not([data-up]) { cursor: none; }
 .pl[data-mode="mini"] {
   right: max(16px, env(safe-area-inset-right)); bottom: max(16px, env(safe-area-inset-bottom));
   width: min(340px, calc(100vw - 32px)); aspect-ratio: 16 / 9; border-radius: var(--radius-panel); box-shadow: var(--shadow-float);
-  animation: pl-in var(--dur-base) var(--ease-out); container-type: inline-size; cursor: grab; touch-action: none;
+  animation: pl-in var(--dur-base) var(--ease-out); --reduced-animation: var(--reduced-fade); container-type: inline-size; cursor: grab; touch-action: none;
 }
 @keyframes pl-in { from { opacity: 0; transform: translateY(12px) scale(.96); } }
 
@@ -95,11 +95,12 @@
 .pl[data-mode="mini"] { --pl-big: 48px; }
 .pl-load { position: absolute; inset: 0; pointer-events: none; }
 .pl-ring { position: absolute; left: 50%; top: 50%; width: calc(var(--pl-big) * 48 / 46); height: calc(var(--pl-big) * 48 / 46); margin: calc(var(--pl-big) * -24 / 46); zoom: var(--pl-ui, 1); overflow: visible;
-  animation: pl-spin var(--dur-loop) var(--ease-in-out) infinite, pl-fade var(--dur-base) var(--ease-out) var(--dur-base) backwards; }
+  animation: pl-spin var(--dur-loop) var(--ease-in-out) infinite, pl-fade var(--dur-base) var(--ease-out) var(--dur-base) backwards; --reduced-animation: var(--reduced-pulse); }
 .pl-ring circle { fill: none; stroke-width: 2; stroke-linecap: round; }
 .pl-ring-track { stroke: color-mix(in srgb, var(--text) 22%, transparent); }
 .pl-ring-arc { stroke: var(--text); stroke-dasharray: 3 97; animation: pl-arc var(--dur-loop) var(--ease-in-out) infinite; transition: stroke-dasharray var(--dur-base) var(--ease-out), stroke-dashoffset var(--dur-base) var(--ease-out); }
-.pl-ring[data-closing] { animation: none; }
+html[data-reduced-motion] .pl-ring:not([data-closing]) .pl-ring-arc { stroke-dasharray: 25 75; } /* it does not turn or grow: a quarter that pulses */
+.pl-ring[data-closing] { animation: none; --reduced-animation: none; }
 .pl-ring[data-closing] .pl-ring-arc { animation: none; stroke-dasharray: 100 0; stroke-dashoffset: 0; }
 
 .pl-load-text { position: absolute; left: 0; right: 0; top: calc(50% + var(--pl-big) / 2 + 36px); text-align: center; padding: 0 24px; transition: opacity var(--dur-base) var(--ease-soft); }
@@ -108,7 +109,7 @@
    well apart and dimmer so it reads as the system talking and not as part of the name. */
 .pl-load-name span { display: block; margin-bottom: 4px; font-size: var(--fs-xs); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
 .pl-load-name b { display: block; font-size: var(--fs-lg); }
-.pl-load-note { font-size: var(--fs-xs); color: var(--muted); opacity: 0.7; margin: 28px 0 0; animation: pl-fade var(--dur-base) var(--ease-out) var(--dur-slow) both; }
+.pl-load-note { font-size: var(--fs-xs); color: var(--muted); opacity: 0.7; margin: 28px 0 0; animation: pl-fade var(--dur-base) var(--ease-out) var(--dur-slow) both; --reduced-animation: var(--reduced-fade); }
 /* A short window (a phone on its side) has no room for the name between the ring and the controls: it goes to the top. */
 @media (max-height: 480px) {
   .pl[data-mode="full"][data-boot]:not([data-pour]) .pl-name { visibility: visible; }
@@ -196,7 +197,7 @@
 .pl-hop[data-dir="-1"] { animation: pl-hop-back var(--dur-slow) var(--ease-overshoot); }
 .pl-hop[data-dir="1"] { animation: pl-hop-fwd var(--dur-slow) var(--ease-overshoot); }
 .pl-mid { --pl-gap: clamp(20px, 5vw, 44px); gap: var(--pl-gap); }
-.pl-mid > .pl-tally { position: absolute; top: calc(100% + 4px); width: auto; height: auto; pointer-events: none; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; font-weight: 600; text-shadow: 0 1px 8px color-mix(in srgb, var(--ground) 70%, transparent); transition: opacity var(--dur-base) var(--ease-soft); animation: pl-fade var(--dur-fast) var(--ease-out); }
+.pl-mid > .pl-tally { position: absolute; top: calc(100% + 4px); width: auto; height: auto; pointer-events: none; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; font-weight: 600; text-shadow: 0 1px 8px color-mix(in srgb, var(--ground) 70%, transparent); transition: opacity var(--dur-base) var(--ease-soft); animation: pl-fade var(--dur-fast) var(--ease-out); --reduced-animation: var(--reduced-fade); }
 .pl-tally[data-dir="-1"] { left: calc(50% - var(--pl-big) / 2 - var(--pl-gap) - 26px); transform: translateX(-50%); }
 .pl-tally[data-dir="1"] { left: calc(50% + var(--pl-big) / 2 + var(--pl-gap) + 26px); transform: translateX(-50%); }
 .pl-tally[data-done] { opacity: 0; }
@@ -206,7 +207,7 @@
 @keyframes pl-tally-pop { from { transform: translateY(6px) scale(.7); opacity: .4; } }
 
 /* A double-tap or double-click seek while controls are hidden shows the hop indicator on the tapped side. */
-.pl-side-hop { position: absolute; top: 50%; display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-radius: var(--radius-control); pointer-events: none; transform: translate(-50%, -50%); transition: opacity var(--dur-base) var(--ease-soft); animation: pl-side-in var(--dur-base) var(--ease-overshoot); }
+.pl-side-hop { position: absolute; top: 50%; display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-radius: var(--radius-control); pointer-events: none; transform: translate(-50%, -50%); transition: opacity var(--dur-base) var(--ease-soft); animation: pl-side-in var(--dur-base) var(--ease-overshoot); --reduced-animation: var(--reduced-fade); }
 .pl-side-hop[data-dir="-1"] { left: 25%; }
 .pl-side-hop[data-dir="1"] { left: 75%; }
 .pl-side-hop[data-done] { opacity: 0; }
@@ -220,7 +221,7 @@
 .pl-ping { display: grid; place-items: center; width: 100%; height: 100%; }
 .pl-ping[data-on] { animation: pl-ping var(--dur-slow) var(--ease-overshoot); }
 .pl-swap[data-icon="volume"] > svg:last-child, .pl-swap[data-icon="muted"] > svg:first-child { opacity: 0; transform: scale(.5) rotate(-45deg); }
-.pl-hud { position: absolute; top: 18%; left: 50%; display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-radius: var(--radius-control); pointer-events: none; transform: translateX(-50%); transition: opacity var(--dur-base) var(--ease-soft); animation: pl-hud-in var(--dur-base) var(--ease-overshoot); }
+.pl-hud { position: absolute; top: 18%; left: 50%; display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-radius: var(--radius-control); pointer-events: none; transform: translateX(-50%); transition: opacity var(--dur-base) var(--ease-soft); animation: pl-hud-in var(--dur-base) var(--ease-overshoot); --reduced-animation: var(--reduced-fade); }
 .pl-hud[data-done] { opacity: 0; }
 .pl-hud .pl-swap { width: 20px; height: 20px; }
 .pl-hud svg { stroke-width: 1.4px; }
@@ -265,7 +266,7 @@
    controls hide, and moves down to the edge then. */
 .pl-skip { position: absolute; z-index: 6; right: max(28px, env(safe-area-inset-right)); bottom: max(140px, calc(env(safe-area-inset-bottom) + 116px));
   height: 44px; padding: 0 20px; font-size: var(--fs-sm); font-weight: 600; zoom: var(--pl-ui, 1); translate: 0 0;
-  animation: pl-skip-in var(--dur-base) var(--ease-overshoot) backwards; }
+  animation: pl-skip-in var(--dur-base) var(--ease-overshoot) backwards; --reduced-animation: var(--reduced-fade); }
 .pl-skip[data-material="control"] { transition: --pl-scrim var(--dur-slow) var(--ease-soft), transform var(--dur-fast) var(--ease-elastic), scale var(--dur-base) var(--ease-overshoot), translate var(--dur-slow) var(--ease-in-out); }
 .pl[data-mode="full"]:not([data-up]) .pl-skip { translate: 0 calc(140px - max(24px, env(safe-area-inset-bottom))); }
 .pl[data-opening] .pl-skip { opacity: 0; pointer-events: none; }
@@ -273,3 +274,6 @@
 @media (max-width: 700px) {
   .pl-skip { height: 40px; padding: 0 16px; }
 }
+
+/* Reduced motion: a button comes and goes in its place. Without this it would jump to the size and the turn it hides with. */
+html[data-reduced-motion] .pl :is(.pl-btn, .pl-swap > svg) { transform: none !important; }

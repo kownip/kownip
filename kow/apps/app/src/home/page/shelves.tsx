@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronIcon, HeroActions, Hero, PlayIcon, SkeletonBar, PosterArt, getConfig, isKeyboardInput, imageSrcSet, imageWidthFor, posterSrc, useErrorToast, useToast } from '@kow/shared'
+import { ChevronIcon, HeroActions, Hero, PlayIcon, SkeletonBar, PosterArt, getConfig, isKeyboardInput, imageSrcSet, imageWidthFor, posterSrc, useErrorToast, useToast, scrollBehavior } from '@kow/shared'
 import { useHeroIntent } from '../heroIntent'
 import { deferredRowKey, fetchDeferredRow, DEFERRED_ROW_KEY, type DeferredRow } from '../useHomeRows'
 import { readHomeCopy } from '../homeCopy'
@@ -78,7 +78,7 @@ function Card({ t, wide, preview: hoverPreview, reveal, shelf, fade, heroCurrent
     if (poster && image?.complete && image.naturalWidth > 0) setImageState({ url: poster, status: 'shown' })
   }, [poster])
   // A phone keeps Home under the title sheet, at its own scroll: only the row moves the card into view.
-  const scrollToCard = useEffectEvent((shrink: boolean) => button.current?.scrollIntoView?.(phone ? { block: 'nearest', inline: 'nearest', behavior: 'instant' } : { block: 'center', inline: 'nearest', behavior: shrink ? 'instant' : 'smooth' }))
+  const scrollToCard = useEffectEvent((shrink: boolean) => button.current?.scrollIntoView?.(phone ? { block: 'nearest', inline: 'nearest', behavior: 'instant' } : { block: 'center', inline: 'nearest', behavior: shrink ? 'instant' : scrollBehavior() }))
   // Restore the source card when returning from the title or player. On a phone, Back from a title shrinks the title's
   // header into this card: it takes the shared name, and it is scrolled into place at once, before the browser's
   // "after" snapshot.
@@ -101,7 +101,7 @@ function Card({ t, wide, preview: hoverPreview, reveal, shelf, fade, heroCurrent
             {/* A loaded picture fades in over the skeleton, which fades out under it; then the skeleton goes. */}
             {status !== 'shown' && <span className="hm-image-loading sk" aria-hidden="true" />}
             <img key={poster} ref={imageRef} className="hm-image" src={posterSrc(t.poster, getConfig().apiBase, imageWidthFor(cssWidth))} srcSet={imageSrcSet(poster)} sizes={`${cssWidth}px`} alt="" loading={wide || heroCurrent ? 'eager' : 'lazy'} data-ready={status === 'loaded' || status === 'shown' ? status : undefined}
-              onLoad={() => setImageState((previous) => previous?.url === poster && previous.status === 'shown' ? previous : { url: poster, status: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'shown' : 'loaded' })}
+              onLoad={() => setImageState((previous) => previous?.url === poster && previous.status === 'shown' ? previous : { url: poster, status: 'loaded' })}
               onAnimationEnd={() => setImageState((previous) => previous?.url === poster && previous.status === 'loaded' ? { url: poster, status: 'shown' } : previous)}
               onError={() => setImageState({ url: poster, status: 'error' })} />
           </>}

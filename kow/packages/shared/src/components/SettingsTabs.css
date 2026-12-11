@@ -13,6 +13,8 @@
 .kow-set-tabstrip-sub { display: grid; grid-template-columns: 0fr; min-width: 0; overflow: hidden; transition: grid-template-columns var(--dur-slow) var(--ease-in-out); }
 .kow-set-tabstrip[data-open] .kow-set-tabstrip-sub { grid-template-columns: 1fr; }
 .kow-set-tabstrip[data-settled] .kow-set-tabstrip-sub { overflow: visible; }
+/* Reduced motion opens it at once, so it is never clipped while open. */
+html[data-reduced-motion] .kow-set-tabstrip[data-open] .kow-set-tabstrip-sub { overflow: visible; }
 .kow-set-tabstrip-in { display: flex; align-items: center; min-width: 0; }
 .kow-set-tabstrip-div { flex: none; align-self: stretch; width: 1px; margin: 12px 4px; background: var(--mat-control-edge); }
 @media (max-width: 860px) {
@@ -22,7 +24,6 @@
   .kow-set-tabstrip > .kow-tabs { width: auto; flex: none; }
   .kow-set-tabstrip .kow-set-tabstrip-sub .kow-tabs { width: auto; flex: 1 1 0; }
 }
-@media (prefers-reduced-motion: reduce) { .kow-set-tabstrip-sub { transition: none; overflow: visible; } }
 
 /* Phone, two levels: the main tabs take the full width, each an equal share, and the open tab's sub tabs are a row of
    chips under them (Chips, sticky: the bar steps aside so the row can stick, see Chips.css). */

@@ -76,7 +76,11 @@ function restoreMedia() {
   for (const [k, d] of Object.entries(saved)) { if (d) Object.defineProperty(proto, k, d); else delete (proto as unknown as Record<string, unknown>)[k] }
 }
 
-const reduce = (on: boolean) => vi.stubGlobal('matchMedia', (query: string) => ({ matches: on, media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, onchange: null, dispatchEvent: () => false }))
+/** Every media query answers `on` (so a phone), and reduced motion is the same. */
+const reduce = (on: boolean) => {
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: on, media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, onchange: null, dispatchEvent: () => false }))
+  document.documentElement.toggleAttribute('data-reduced-motion', on)
+}
 /**
  * Runs the clock `ms` ms forward, from timer to timer, and stops at exactly `ms`. React must render between two timers,
  * or a timer that an effect sets would start late. So each timer runs in an act of its own, and an act at the current

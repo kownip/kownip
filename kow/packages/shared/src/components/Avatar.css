@@ -9,6 +9,7 @@
 .account-chev { flex: none; width: 14px; height: 14px; color: var(--muted); rotate: 90deg; transition: rotate var(--dur-base) var(--ease-elastic); }
 .account-btn:hover, .account-btn[aria-expanded="true"] { background-image: linear-gradient(var(--glass-row-hover), var(--glass-row-hover)); }
 .account-btn:hover .avatar-disc, .account-btn[aria-expanded="true"] .avatar-disc { scale: 1.06; }
+html[data-reduced-motion] .account-btn .avatar-disc { scale: none !important; }
 .account-btn[aria-expanded="true"] .account-chev { rotate: -90deg; }
 .account-btn:active .avatar-disc { scale: 0.94; transition-duration: var(--dur-fast); }
 @media (max-width: 860px) {

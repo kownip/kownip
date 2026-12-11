@@ -2,8 +2,6 @@
 .kow-fold:hover { background: var(--glass-row-hover); }
 .kow-fold > svg { width: 16px; height: 16px; flex: none; color: var(--muted); transition: rotate var(--dur-fast) var(--ease-soft); }
 .kow-fold[aria-expanded="true"] > svg { rotate: 90deg; }
-@media (prefers-reduced-motion: reduce) { .kow-fold, .kow-fold > svg { transition: none; } }
 .kow-collapse { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows var(--dur-slow) var(--ease-in-out), opacity var(--dur-base) var(--ease-soft); }
 .kow-collapse[data-open] { grid-template-rows: 1fr; opacity: 1; }
 .kow-collapse > div { min-height: 0; overflow: hidden; }
-@media (prefers-reduced-motion: reduce) { .kow-collapse { transition: none; } }

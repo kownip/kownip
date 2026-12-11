@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import './Backdrop.css'
+import { tokenMs } from '../motion/time'
 import { paintBackdrop } from './backdropCanvas'
 
 /** Three fixed colour fields behind everything. Decorative only. */
@@ -34,9 +35,8 @@ export function Backdrop() {
       }
       stack = [keep]
     }
-    const reduced = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
     const fade = () => {
-      if (reduced() || typeof base.animate !== 'function') {
+      if (typeof base.animate !== 'function') {
         flatten()
         return paintBackdrop(top().el, doc)
       }
@@ -54,9 +54,8 @@ export function Backdrop() {
         under.run = undefined
         under.el.style.opacity = reached
       }
-      const style = getComputedStyle(doc)
-      const duration = parseFloat(style.getPropertyValue('--dur-wash')) || 0
-      const easing = style.getPropertyValue('--ease-soft').trim() || undefined
+      const duration = tokenMs('--dur-wash')
+      const easing = getComputedStyle(doc).getPropertyValue('--ease-soft').trim() || undefined
       paintBackdrop(free, doc)
       free.style.opacity = '1'
       free.style.zIndex = String(stack.length + 1)

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { InfoIcon, isKeyboardInput, useAuth } from '@kow/shared'
+import { InfoIcon, isKeyboardInput, useAuth, scrollBehavior, reducedMotion } from '@kow/shared'
 import { seriesEpisodesQuery, seriesResumeQuery } from '../../queries/titles'
 import { type Progress } from '../playback'
 import { useSeriesMonitoring } from '../Monitoring'
@@ -153,7 +153,7 @@ export function SeasonList({ series, progress, progressPending, play, onCurrent,
     const listBox = el.getBoundingClientRect()
     const rowBox = row.getBoundingClientRect()
     const pageDelta = rowBox.top < 0 ? Math.min(0, Math.max(rowBox.top, listBox.top)) : rowBox.bottom > window.innerHeight ? Math.max(0, Math.min(rowBox.bottom, listBox.bottom) - window.innerHeight) : 0
-    if (pageDelta) window.scrollBy({ top: pageDelta, behavior: 'smooth' })
+    if (pageDelta) window.scrollBy({ top: pageDelta, behavior: scrollBehavior() })
     follow(el, row, () => {
       // The list's scroll padding holds its edge fades plus a margin, so the row stops clear of the fades.
       const bounds = el.getBoundingClientRect()
@@ -162,7 +162,7 @@ export function SeasonList({ series, progress, progressPending, play, onCurrent,
       const top = bounds.top + (parseFloat(pad.scrollPaddingTop) || 0)
       const bottom = bounds.bottom - (parseFloat(pad.scrollPaddingBottom) || 0)
       return item.top < top ? item.top - top : item.bottom > bottom ? Math.min(item.bottom - bottom, item.top - top) : 0
-    })
+    }, reducedMotion())
   }
 
   const select = (id: string) => {
@@ -179,9 +179,9 @@ export function SeasonList({ series, progress, progressPending, play, onCurrent,
     const row = select(id)
     const el = scroller.current
     if (!row || !el) return
-    const instant = !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    const instant = reducedMotion()
     // With the hero folded the chips already rest there, and only the list scrolls.
-    el.closest('.td:not([data-hero-collapsed])')?.querySelector('.td-lhead')?.scrollIntoView?.({ block: 'start', behavior: instant ? 'instant' : 'smooth' })
+    el.closest('.td:not([data-hero-collapsed])')?.querySelector('.td-lhead')?.scrollIntoView?.({ block: 'start', behavior: scrollBehavior() })
     follow(el, row, () => Math.min(restTop(row), el.scrollHeight - el.clientHeight) - el.scrollTop, instant)
   }
 

@@ -1,7 +1,7 @@
 import { QueryClientProvider } from '@tanstack/react-query'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { HashRouter, Route, Routes, matchPath, useLocation, useNavigate, type Location } from 'react-router'
-import { AuthPending, AuthProvider, Backdrop, createQueryClient, ErrorBoundary, Login, onSessionEnd, PhoneBarActions, RequireAuth, ShellBar, ToastProvider, useAuth, useTrackOrigin, visibleRailLinks } from '@kow/shared'
+import { AuthPending, AuthProvider, Backdrop, createQueryClient, ErrorBoundary, Login, onSessionEnd, PhoneBarActions, RequireAuth, ShellBar, ToastProvider, useAuth, useTrackOrigin, visibleRailLinks, scrollBehavior } from '@kow/shared'
 import { AppLayout, SYSTEM_BAR } from './AppShell'
 import { HomePage } from './home/HomePage'
 import { PreferencesPage } from './preferences/PreferencesPage'
@@ -128,7 +128,7 @@ export function AppRoutes() {
       if (!target) return
       event.preventDefault()
       target.focus({ preventScroll: true })
-      target.scrollIntoView?.({ behavior: 'smooth', block: 'nearest', inline: 'nearest' })
+      target.scrollIntoView?.({ behavior: scrollBehavior(), block: 'nearest', inline: 'nearest' })
     }
     document.addEventListener('keydown', start)
     return () => document.removeEventListener('keydown', start)

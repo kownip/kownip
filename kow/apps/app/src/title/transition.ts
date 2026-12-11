@@ -1,3 +1,4 @@
+import { reducedMotion } from '@kow/shared'
 import { flushSync } from 'react-dom'
 import type { NavigateFunction } from 'react-router'
 
@@ -34,15 +35,18 @@ export function restoreCardFocus(shelf: string, id: string) {
 /** react-router's own `viewTransition` option is not available in a hash router, so these call the browser API.
     The router commits synchronously (`useTransitions={false}`) so the new page is in the DOM when the browser takes
     its "after" snapshot. Without the API they just navigate. */
-const canMorph = () => 'startViewTransition' in document && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+const canMorph = () => 'startViewTransition' in document && !reducedMotion()
 /** How long a click may wait for `ready` before the page opens as it is. */
 const READY_MS = 600
 const inTransition = (go: () => void, ready?: Promise<unknown>) => {
   const run = () => flushSync(go)
   if (!canMorph()) { run(); return undefined }
   // The browser keeps showing the old page until this promise settles, then snapshots the new one.
-  return document.startViewTransition(ready ? () => Promise.race([ready, new Promise((r) => setTimeout(r, READY_MS))]).then(run) : run)
+  return document.startViewTransition(ready ? () => settled(ready).then(run) : run)
 }
+const settled = (ready: Promise<unknown>) => Promise.race([ready, new Promise((r) => setTimeout(r, READY_MS))])
+/** Counts the clicks on cards, so that a click that still waits for `ready` gives way to a later one. */
+let clicks = 0
 
 let heroFold: ReturnType<typeof inTransition>
 
@@ -65,11 +69,13 @@ export function toggleTitleHero(go: () => void, animate: boolean) {
 
 /** Open a title from a card using either a picture morph or a page fade. On a wide screen `ready` holds navigation back
     (up to READY_MS) until the page's data and picture are in hand, so the transition arrives on the finished page. On a
-    phone the title sheet opens at once on its skeleton and fills in when the data arrives: a tap must answer at once. */
+    phone the title sheet opens at once on its skeleton and fills in when the data arrives: a tap must answer at once.
+    Under reduced motion the page simply appears: the same wait, then no morph and no fade. */
 export function openTitle(navigate: NavigateFunction, card: HTMLElement, to: string, origin: Origin, ready?: Promise<unknown>, mode: 'morph' | 'fade' = 'morph', seen?: Peek) {
   rememberCardFocus(origin)
   peek = seen ?? null
-  opened = mode === 'morph' && canMorph() ? origin : null
+  const reduced = reducedMotion()
+  opened = reduced || (mode === 'morph' && canMorph()) ? origin : null
   lastOpened = opened
   const art = card.querySelector<HTMLElement>('.hm-art')
   // Two elements with one name abort the whole transition, so clear any other card.
@@ -78,6 +84,14 @@ export function openTitle(navigate: NavigateFunction, card: HTMLElement, to: str
   // At phone width the page stays under the title sheet: the card gives the name up in the same update, so only the
   // sheet's picture holds it in the new state (two holders would cancel the transition).
   const phone = phoneWidth()
+  const click = ++clicks
+  if (reduced && ready && !phone) {
+    const from = location.href
+    // The page stays live while it waits, so the viewer may have gone somewhere else.
+    const go = () => { if (click === clicks && location.href === from) navigate(to) }
+    void settled(ready).then(go, go)
+    return
+  }
   const t = inTransition(() => { navigate(to); if (art && phone) art.style.viewTransitionName = '' }, phone ? undefined : ready)
   // Opening and going back style the pictures differently (see styles.css).
   if (t && mode === 'morph') {
@@ -137,7 +151,7 @@ function keepPageLive() {
   }
 }
 
-/** The title page was reached by a card growing into it: its hero must already be on screen when the browser takes
+/** The title page was reached by a card growing into it (or appears at once, under reduced motion): its hero must already be on screen when the browser takes
     the "after" snapshot (no fade-in from nothing). While the title loads it wears no picture: the card's poster
     would show as a giant crop of itself. */
 export const arrivedByCard = () => opened !== null

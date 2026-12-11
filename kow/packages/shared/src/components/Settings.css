@@ -4,7 +4,7 @@
 /* The area fades out and back in when the tab changes. Leaving is quicker and quieter than arriving. */
 .kow-set-fade { transition: opacity var(--dur-base) var(--ease-out), translate var(--dur-base) var(--ease-out); }
 .kow-set-fade[data-leaving] { opacity: 0; translate: 0 4px; transition-duration: var(--dur-fast); transition-timing-function: var(--ease-soft); }
-@media (prefers-reduced-motion: reduce) { .kow-set-fade { transition: none; } }
+html[data-reduced-motion] .kow-set-fade { translate: none; }
 .kow-set-area { display: grid; gap: 32px; padding: 20px 0 28px; }
 
 .kow-set-section { display: grid; grid-template-columns: minmax(0, 300px) minmax(0, 1fr); gap: 32px; }
@@ -41,8 +41,7 @@
 .kow-set-extra { grid-column: 1 / -1; display: grid; min-width: 0; }
 /* The stamp hangs under the control, out of the layout, so showing it moves nothing. */
 .kow-set-stamp { position: absolute; top: calc(100% + 4px); right: 0; color: var(--accent); font-size: var(--fs-xs); font-weight: 500; white-space: nowrap; pointer-events: none; }
-.kow-set-stamp:not(:empty) { animation: kow-set-stamp-in var(--dur-base) var(--ease-out); }
-@media (prefers-reduced-motion: reduce) { .kow-set-stamp:not(:empty) { animation: none; } }
+.kow-set-stamp:not(:empty) { animation: kow-set-stamp-in var(--dur-base) var(--ease-out); --reduced-animation: var(--reduced-fade); }
 
 @media (max-width: 1100px) {
   .kow-set-area { gap: 28px; padding: 24px 0; }

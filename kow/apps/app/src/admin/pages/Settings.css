@@ -33,7 +33,7 @@
 .settings-page .set-more-toggle[aria-expanded='true'] svg { rotate: 0deg; }
 .settings-page .set-more-toggle:hover svg { animation: set-chevron-bounce var(--dur-slow) var(--ease-elastic); }
 /* The line under a row where a key is typed in. */
-.settings-page .set-extra { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; animation: set-extra-in var(--dur-slow) var(--ease-out) both; }
+.settings-page .set-extra { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; animation: set-extra-in var(--dur-slow) var(--ease-out) both; --reduced-animation: var(--reduced-fade); }
 .settings-page .set-extra .set-secret { flex: 1 1 auto; justify-content: flex-start; }
 .settings-page .set-extra .set-secret .kow-input { flex: 1 1 220px; width: auto; max-width: 360px; }
 /* The Saved stamp moves left of the reset button. */
@@ -59,7 +59,6 @@
 @media (max-width: 760px) {
   .settings-page .kow-set-control:has(.set-reset) .kow-set-stamp { top: 16px; right: 16px; left: auto; }
 }
-@media (prefers-reduced-motion: reduce) { .settings-page .set-notice { animation: none; } }
 
 .settings-page .set-stack { display: grid; gap: 16px; align-content: start; min-width: 0; }
 /* The hardware settings open and close with the switch. The row's height follows its content through a grid track
@@ -75,7 +74,7 @@
 .settings-page .hw-note { margin: 10px 0 0; color: var(--muted); font-size: var(--fs-sm); line-height: 21px; }
 /* The suggestion: toast glass with a warning tint laid over it. The tint is a layer of its own, so the glass recipe stays
    untouched. It slides in from above when it appears. */
-.settings-page .set-notice { display: flex; align-items: flex-start; gap: 8px; margin-top: 28px; padding: 12px 8px 12px 14px; animation: set-notice-in var(--dur-slow) var(--ease-out) both; }
+.settings-page .set-notice { display: flex; align-items: flex-start; gap: 8px; margin-top: 28px; padding: 12px 8px 12px 14px; animation: set-notice-in var(--dur-slow) var(--ease-out) both; --reduced-animation: var(--reduced-fade); }
 .settings-page .set-notice::after { content: ''; position: absolute; inset: 0; border-radius: inherit; background: linear-gradient(135deg, var(--notice-tint-strong), var(--notice-tint) 70%); box-shadow: inset 0 0 0 1px var(--notice-line); pointer-events: none; }
 .settings-page .set-notice-body { position: relative; z-index: 1; display: grid; flex: 1; gap: 2px; min-width: 0; font-size: var(--fs-sm); line-height: 21px; }
 .settings-page .set-notice-body strong { font-weight: 600; color: var(--text); }

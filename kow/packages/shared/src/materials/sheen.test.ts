@@ -16,3 +16,22 @@ test('a mouse turns the sheen on, and undoing it turns it off', () => {
   off()
   expect(document.documentElement.hasAttribute('data-sheen')).toBe(false)
 })
+
+test('reduced motion leaves it off', () => {
+  media({ '(hover: hover) and (pointer: fine)': true })
+  document.documentElement.setAttribute('data-reduced-motion', '')
+  installSheen()
+  expect(document.documentElement.hasAttribute('data-sheen')).toBe(false)
+})
+
+test('it follows reduced motion while the app runs', async () => {
+  media({ '(hover: hover) and (pointer: fine)': true })
+  const root = document.documentElement
+  const off = installSheen()
+  root.setAttribute('data-reduced-motion', '')
+  await vi.waitFor(() => expect(root.hasAttribute('data-sheen')).toBe(false))
+  root.removeAttribute('data-reduced-motion')
+  await vi.waitFor(() => expect(root.hasAttribute('data-sheen')).toBe(true))
+  off()
+  expect(root.hasAttribute('data-sheen')).toBe(false)
+})

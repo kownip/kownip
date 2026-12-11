@@ -6,6 +6,7 @@ import { Keycap, shortcutModifier } from '../components/KeyboardShortcut'
 import { BackIcon } from '../icons/BackIcon'
 import { CollapseIcon } from '../icons/CollapseIcon'
 import { MoreIcon } from '../icons/MoreIcon'
+import { reducedMotion, scrollBehavior } from '../motion/reducedMotion'
 import { slideTo } from './slide'
 import { type ShellItem, type ShellProps, visibleRailLinks } from './railTypes'
 
@@ -59,9 +60,11 @@ function trackShortcutHold() {
 }
 
 /** A destination's own list, folded like an accordion. On a fresh mount it starts as it was on the last page and
-    settles to the right state after the first paint, so it opens or closes with the transition. */
+    settles to the right state after the first paint, so it opens or closes with the transition. Under reduced motion it is
+    in the right state at once. */
 function SubList({ item }: { item: ShellItem }) {
-  const [folded, setFolded] = useState((rebuilt() ? before.folded[item.to] : undefined) ?? item.folded)
+  const [settled, setFolded] = useState((rebuilt() ? before.folded[item.to] : undefined) ?? item.folded)
+  const folded = reducedMotion() ? item.folded : settled
   useEffect(() => {
     before.folded[item.to] = item.folded
     let second = 0
@@ -94,7 +97,7 @@ export function SideRail({ groups, exit, primary, morePath, open, onToggle }: Pi
     const bar = nav.current
     link.setAttribute('data-picked', '')
     link.addEventListener('pointerleave', () => link.removeAttribute('data-picked'), { once: true })
-    if (!bar || !wait) return
+    if (!bar || !wait || reducedMotion()) return
     bar.setAttribute('data-picked', '')
     window.clearTimeout(pickTimer.current)
     pickTimer.current = window.setTimeout(() => bar.removeAttribute('data-picked'), 700)
@@ -194,7 +197,7 @@ export function SideRail({ groups, exit, primary, morePath, open, onToggle }: Pi
           if (main) {
             event.preventDefault()
             ;(destination ?? main).focus({ preventScroll: true })
-            destination?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest', inline: 'nearest' })
+            destination?.scrollIntoView?.({ behavior: scrollBehavior(), block: 'nearest', inline: 'nearest' })
             return
           }
         }
@@ -308,7 +311,7 @@ export function SideRail({ groups, exit, primary, morePath, open, onToggle }: Pi
       }
       const to = current.dataset.to
       // A rebuilt side rail: the capsule starts on the item the last page had selected, then glides to this one.
-      const from = first.current && rebuilt() && before.current && before.current !== to
+      const from = !reducedMotion() && first.current && rebuilt() && before.current && before.current !== to
         ? Array.from(bar.querySelectorAll<HTMLElement>('a[data-to]')).find((el) => el.dataset.to === before.current && el.offsetWidth > 0)
         : undefined
       first.current = false

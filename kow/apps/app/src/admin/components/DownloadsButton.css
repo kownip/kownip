@@ -17,12 +17,8 @@
 .dl-ring[data-progress]::before { content: ''; position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(var(--accent) calc(var(--dl-p) * 1turn), var(--glass-line) 0); -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px)); mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px)); }
 .dl-pill[data-state="active"] .dl-ring svg { animation: dl-drop var(--dur-loop) var(--ease-in-out) infinite alternate; }
 .dl-txt { color: var(--text); font-size: var(--fs-xs); font-weight: 500; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.dl-fade { animation: dl-fade-in var(--dur-base) var(--ease-soft); }
+.dl-fade { animation: dl-fade-in var(--dur-base) var(--ease-soft); --reduced-animation: var(--reduced-fade); }
 .dl-dot { position: absolute; top: 4px; left: 4px; width: 8px; height: 8px; border-radius: 50%; background: var(--warning); box-shadow: 0 0 0 2px var(--ground); }
-@media (prefers-reduced-motion: reduce) {
-  .dl-pill { transition: none; }
-  .dl-pill[data-state="active"] .dl-ring svg { animation: none; }
-}
 .dl-note { margin: 8px 4px; color: var(--muted); font-size: var(--fs-sm); }
 .dl-list { list-style: none; margin: 4px 0 0; padding: 0 4px 0 14px; border-radius: var(--radius-panel); }
 .dl-row { display: flex; align-items: center; gap: 8px; padding: 10px 0; }

@@ -159,17 +159,6 @@ test('reveals Home artwork when it loads and falls back if it fails', async () =
   expect(card.querySelector('.hm-ph')).toHaveTextContent('Ashfall Tapes')
 })
 
-test('with reduced motion a loaded picture is shown at once and its skeleton goes', async () => {
-  vi.stubGlobal('matchMedia', (query: string) => ({ matches: /reduce|min-width/.test(query), media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }))
-  const shelf = await home()
-  await screen.findByRole('heading', { name: 'Continue watching' })
-  const card = await shelf('Continue watching').findByRole('button', { name: /^Ashfall Tapes/ })
-  const image = card.querySelector<HTMLImageElement>('.hm-image')!
-  fireEvent.load(image)
-  expect(image).toHaveAttribute('data-ready', 'shown')
-  expect(card.querySelector('.hm-image-loading')).not.toBeInTheDocument()
-})
-
 test('the shelf end card uses the poster frame and links to its library', async () => {
   const shelf = await home()
   await screen.findByRole('heading', { name: 'Films' })
@@ -602,7 +591,7 @@ test('the first time search opens, a tip spotlights the / shortcut once', async 
 })
 
 /** A 390px phone: every phone query matches, hover does not. */
-const phoneWidth = () => vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: query.includes('max-width') && !query.includes('prefers-reduced-motion'), media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
+const phoneWidth = () => vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: query.includes('max-width'), media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
 
 test('at phone width a poster tap opens its title at once, with no hero preview first', async () => {
   phoneWidth()

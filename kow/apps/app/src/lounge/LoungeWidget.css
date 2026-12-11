@@ -3,7 +3,7 @@
 
 .lg-btn { position: relative; }
 .lg-btn svg { width: var(--icon); height: var(--icon); }
-.lg-badge { position: absolute; top: 2px; right: 0; min-width: 16px; height: 16px; padding: 0 4px; border-radius: var(--radius-control); background: var(--accent); color: var(--ground); font-size: var(--fs-2xs); font-weight: 600; line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; animation: lg-pop-in var(--dur-base) var(--ease-overshoot); }
+.lg-badge { position: absolute; top: 2px; right: 0; min-width: 16px; height: 16px; padding: 0 4px; border-radius: var(--radius-control); background: var(--accent); color: var(--ground); font-size: var(--fs-2xs); font-weight: 600; line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; animation: lg-pop-in var(--dur-base) var(--ease-overshoot); --reduced-animation: var(--reduced-fade); }
 @keyframes lg-pop-in { from { transform: scale(0.5); opacity: 0; } }
 /* A prompt waits for this person: the button breathes until it is answered. */
 .lg-btn[data-pulse] svg { animation: lg-pulse var(--dur-loop) var(--ease-in-out) infinite alternate; }
@@ -29,7 +29,7 @@
 .lg-pill .lg-btn, .lg-pill .lg-btn:hover, .lg-pill .lg-btn[aria-expanded="true"] { position: static; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
 .lg-pill .lg-btn::before { content: ''; position: absolute; inset: 0; border-radius: inherit; }
 .lg-pill:has(.lg-btn:hover, .lg-btn[aria-expanded="true"]) { background-image: linear-gradient(var(--glass-row-hover), var(--glass-row-hover)); }
-.lg-fade { animation: lg-fade-in var(--dur-base) var(--ease-soft); }
+.lg-fade { animation: lg-fade-in var(--dur-base) var(--ease-soft); --reduced-animation: var(--reduced-fade); }
 @keyframes lg-fade-in { from { opacity: 0; } }
 .lg-fade:has(> svg) { display: grid; place-items: center; }
 
@@ -62,6 +62,10 @@
   100% { translate: 0; }
 }
 
+/* Reduced motion: the title does not travel. It is cut with an ellipsis (the full text is the tooltip). */
+html[data-reduced-motion] .lg-pill[data-marquee] .lg-txt { -webkit-mask-image: none; mask-image: none; }
+html[data-reduced-motion] .lg-marq { display: block; overflow: hidden; text-overflow: ellipsis; }
+
 .lg-avs { display: flex; align-items: center; flex: none; padding-left: 2px; }
 .lg-av { display: grid; border-radius: 50%; box-shadow: 0 0 0 2px var(--ground); }
 .lg-av + .lg-av { margin-left: -6px; }
@@ -78,19 +82,13 @@
   .lg-pill { height: 40px; }
   .lg-pill[data-material] { height: 38px; }
 }
-@media (prefers-reduced-motion: reduce) {
-  /* No travel: the title is cut with an ellipsis (the full text is the tooltip), and the pill changes size at once. */
-  .lg-pill { transition: none; }
-  .lg-pill[data-marquee] .lg-txt { -webkit-mask-image: none; mask-image: none; }
-  .lg-marq, .lg-pill[data-marquee] .lg-marq { display: block; overflow: hidden; text-overflow: ellipsis; animation: none; }
-}
 
 .lg-btn--player .lg-badge { top: -4px; right: -4px; }
 
 /* The open fade runs on the glass itself, not on .lg-pop. Opacity below 1 on an ancestor turns off the glass blur (the
    ancestor becomes the backdrop root), so the panel would show clear and then snap to frosted at the end of the fade. */
 .lg-pop { position: fixed; z-index: 52; width: min(380px, calc(100vw - 24px)); max-height: min(72vh, 560px); }
-.lg-glass { max-height: inherit; overflow-y: auto; overscroll-behavior: contain; padding: 10px; scrollbar-width: thin; scrollbar-color: var(--control) transparent; animation: lg-open var(--dur-fast) var(--ease-out); }
+.lg-glass { max-height: inherit; overflow-y: auto; overscroll-behavior: contain; padding: 10px; scrollbar-width: thin; scrollbar-color: var(--control) transparent; animation: lg-open var(--dur-fast) var(--ease-out); --reduced-animation: var(--reduced-fade); }
 @keyframes lg-open { from { opacity: 0; translate: 0 -4px; } }
 .lg-drawer .lg-view { padding: 0; }
 /* The phone sheet is the bottom Drawer: its grab bar on top, its close button at the top right. */
@@ -171,7 +169,7 @@
 /* The field grows out of the button that opened it (left half: join, right half: create); its buttons pop in after. */
 /* The swap between the two buttons and a field is one quick fade with a small rise. It runs on each child, not on the
    row: the glass buttons would lose their blur while a parent fades (see .lg-glass). */
-.lg-field-row[data-from] > *, .lg-pair[data-back] > * { animation: lg-swap-in var(--dur-base) var(--ease-out); }
+.lg-field-row[data-from] > *, .lg-pair[data-back] > * { animation: lg-swap-in var(--dur-base) var(--ease-out); --reduced-animation: var(--reduced-fade); }
 @keyframes lg-swap-in { from { opacity: 0; translate: 0 4px; } }
 
 /* Invite: the search field with its glass, the people under it, then the code to share. */
@@ -272,7 +270,7 @@
 .lg-ask-text { flex: 1; min-width: 0; padding-left: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); font-size: var(--fs-xs); font-weight: 500; }
 .btn.lg-ask-btn { flex: none; gap: 6px; height: var(--control-height-sm); padding: 0 12px; font-size: var(--fs-xs); white-space: nowrap; }
 .btn.lg-ask-btn svg { width: 1em; height: 1em; flex: none; }
-.lg-ask > *, .lg-bar[data-back] > * { animation: lg-swap-in var(--dur-base) var(--ease-out); }
+.lg-ask > *, .lg-bar[data-back] > * { animation: lg-swap-in var(--dur-base) var(--ease-out); --reduced-animation: var(--reduced-fade); }
 
 
 @keyframes lg-pop-in { from { opacity: 0; scale: 0.8; } }

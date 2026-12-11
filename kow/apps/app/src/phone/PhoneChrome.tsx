@@ -2,7 +2,7 @@
 // buttons at the right) and the bottom tab bar (Home, Library, and Lounge while Lounge Rooms is on and placed in the bottom bar). More opens from the avatar in the top bar. Home, a title, More and the Shell pages (Library, Search, Preferences) all use it.
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
-import { BrowseIcon, HomeIcon, LoungeIcon, PHONE_QUERY, PhoneTopBar, placeOn, usePhoneLayout, slideTo, useHideOnScroll, useMagnifier } from '@kow/shared'
+import { BrowseIcon, HomeIcon, LoungeIcon, PHONE_QUERY, PhoneTopBar, placeOn, usePhoneLayout, slideTo, useHideOnScroll, useMagnifier, scrollBehavior } from '@kow/shared'
 import { useLoungeEnabled, useLoungePlace } from '../lounge/enabled'
 import { useLounge } from '../lounge/useLounge'
 import { PhoneAccount } from './PhoneAccount'
@@ -39,10 +39,9 @@ const LOUNGE_TAB = { key: 'lounge', to: '/lounge', label: 'Lounge', icon: <Loung
 
 /** Scrolls the page back to the top: the Shell's canvas when there is one, else the window. */
 function scrollToTop() {
-  const smooth = !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
   const canvas = document.querySelector<HTMLElement>('.app > .canvas')
   const target: HTMLElement | Window = canvas ?? window
-  target.scrollTo?.({ top: 0, behavior: smooth ? 'smooth' : 'auto' })
+  target.scrollTo?.({ top: 0, behavior: scrollBehavior() })
 }
 
 const HOLD_MS = 200

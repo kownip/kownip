@@ -1,5 +1,6 @@
 // The phone backdrop's scroll effect (Home's hero and the Title page's header): as the page scrolls down, the backdrop
 // moves up more slowly than the page (it lags) and dims to half by the time half the hero has left the screen.
+import { reducedMotion } from '@kow/shared'
 import { useEffect, type RefObject } from 'react'
 import './backdropScroll.css'
 
@@ -31,7 +32,6 @@ export function useBackdropScroll(el: RefObject<HTMLElement | null>, on: boolean
     // Where the browser runs scroll-driven animations, the CSS does it on the compositor (backdropScroll.css): no script,
     // so the backdrop never lags a frame behind the page as a scroll listener does on iOS.
     if (scrollDriven()) return
-    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
     // Inside a sheet (a title page in a bottom sheet) the sheet's body scrolls, not the window.
     const box = node.closest<HTMLElement>('.drawer-body')
     const target: HTMLElement | Window = box ?? window
@@ -40,7 +40,7 @@ export function useBackdropScroll(el: RefObject<HTMLElement | null>, on: boolean
       frame = 0
       // While a sheet pins the page (useScrollLock), scrollY reads 0: keep the backdrop where it was.
       if (!box && document.documentElement.hasAttribute('data-scroll-locked')) return
-      const { y, opacity } = backdropStyle(box ? box.scrollTop : window.scrollY, node.offsetHeight, reduced)
+      const { y, opacity } = backdropStyle(box ? box.scrollTop : window.scrollY, node.offsetHeight, reducedMotion())
       node.style.setProperty('--bd-y', `${y.toFixed(1)}px`)
       node.style.setProperty('--bd-o', opacity.toFixed(3))
     }

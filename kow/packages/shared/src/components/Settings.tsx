@@ -9,11 +9,12 @@ import './Settings.css'
 /** How long the old body takes to fade out before the new one is drawn; keep in step with `--dur-fast`. */
 export const SETTINGS_FADE_MS = 150
 
-const calmMotion = () => typeof window.matchMedia !== 'function' || window.matchMedia('(prefers-reduced-motion: reduce)').matches
+/** Without `matchMedia` (jsdom) there is no animation to wait for. */
+const calmMotion = () => typeof window.matchMedia !== 'function'
 
 /** One tab's body. When `area` changes, the old body fades out, the new one is drawn while the area is clear, and it
-    fades in with a small rise. A newer choice before the swap restarts the wait. With reduced motion the swap is
-    instant. `children` draws the area it is given, which is the old one while it fades out. With `tab`, this is that
+    fades in with a small rise (reduced motion: only the fade). A newer choice before the swap restarts the wait.
+    `children` draws the area it is given, which is the old one while it fades out. With `tab`, this is that
     tab's tabpanel (see Tabs). */
 export function SettingsArea({ area, tab, children }: { area: string; tab?: string; children: (area: string) => ReactNode }) {
   const calm = calmMotion()

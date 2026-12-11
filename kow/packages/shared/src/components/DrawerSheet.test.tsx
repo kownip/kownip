@@ -17,7 +17,6 @@ test('a touch drag past the threshold closes the sheet; a short one springs back
   render(<Drawer variant="bottom" title="Pilot" onClose={onClose}><p>Body</p></Drawer>)
   const panel = document.querySelector<HTMLElement>('.drawer-bottom')!
   Object.defineProperty(panel, 'offsetHeight', { value: 400 })
-  vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }))) // reduced motion: closes at once
   const grab = panel.querySelector('.drawer-grab')!
   const drag = (to: number) => {
     fireEvent.touchStart(grab, { touches: [{ clientY: 100 }], timeStamp: 0 })
@@ -29,8 +28,7 @@ test('a touch drag past the threshold closes the sheet; a short one springs back
   expect(onClose).not.toHaveBeenCalled()
   expect(panel.style.getPropertyValue('--sheet-drag')).toBe('')
   drag(200)
-  expect(onClose).toHaveBeenCalled()
-  vi.unstubAllGlobals()
+  await vi.waitFor(() => expect(onClose).toHaveBeenCalled()) // no transition here, so it closes at once
 })
 
 /** Drags the sheet far enough to close it. jsdom has no style sheet, so the sheet gets its closing transition here. */

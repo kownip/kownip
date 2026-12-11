@@ -24,11 +24,9 @@
 
   /* The step that comes in slides from the side it is on: the settings from the right, the engines from the left. */
   .acq-step { container-type: inline-size; }
+  .acq-step[data-moved] { --reduced-animation: var(--reduced-fade); }
   .acq-step[data-moved="forward"] { animation: acq-step-forward var(--dur-slow) var(--ease-out); }
   .acq-step[data-moved="back"] { animation: acq-step-back var(--dur-slow) var(--ease-out); }
-  @media (prefers-reduced-motion: reduce) {
-    .acq-step[data-moved] { animation-name: acq-step-fade; animation-duration: var(--dur-base); }
-  }
 
   /* The app mark sits in a square tile. */
   .acq-logo { --logo-size: 28px; display: grid; flex: none; place-items: center; width: var(--logo-size); height: var(--logo-size); border-radius: var(--radius-item); background: var(--well); box-shadow: inset 0 0 0 1px var(--surface-line); color: var(--muted); }
@@ -135,4 +133,3 @@
 
 @keyframes acq-step-forward { from { opacity: 0; translate: 32px 0; } }
 @keyframes acq-step-back { from { opacity: 0; translate: -32px 0; } }
-@keyframes acq-step-fade { from { opacity: 0; } }

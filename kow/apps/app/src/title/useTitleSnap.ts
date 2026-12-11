@@ -1,3 +1,4 @@
+import { scrollBehavior } from '@kow/shared'
 import { useEffect } from 'react'
 
 /** Where the season chips rest: their top edge sits at the section's scroll-margin below the page top. */
@@ -19,7 +20,6 @@ const QUIET_MS = 160
 export function useTitleSnap(enabled: boolean) {
   useEffect(() => {
     if (!enabled) return
-    const reduce = !!matchMedia?.('(prefers-reduced-motion: reduce)').matches
     let animating = false
     let dest = 0
     let quiet: ReturnType<typeof setTimeout> | undefined
@@ -37,7 +37,7 @@ export function useTitleSnap(enabled: boolean) {
       dest = top
       clearTimeout(guard)
       guard = setTimeout(settle, 900) // never stay locked if the scroll is cut short
-      scrollTo({ top, behavior: reduce ? 'auto' : 'smooth' })
+      scrollTo({ top, behavior: scrollBehavior() })
     }
 
     const onWheel = (e: WheelEvent) => {

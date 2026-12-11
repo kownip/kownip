@@ -1,18 +1,16 @@
 /* The hero: Home's billboard and a title's header, one size. Tokens only. */
 .hero { --hero-inset: 40px; --hero-copy-pad: 40px; --hero-arrow-gap: 20px; --hero-btn-h: 52px; --hero-radius: 14px; position: relative; display: flex; align-items: flex-end; height: clamp(572px, 70.4vh, 792px); overflow: hidden; overflow-anchor: none; margin: var(--pad) 0 40px; border-radius: var(--radius-panel); }
-.hero-fill { position: absolute; inset: 0; animation: hero-in var(--dur-slow) var(--ease-soft); }
+.hero-fill { position: absolute; inset: 0; animation: hero-in var(--dur-slow) var(--ease-soft); --reduced-animation: var(--reduced-fade); }
 @keyframes hero-in { from { opacity: 0; } }
-.hero-fill[data-slid] { animation: none; }
-.hero .hero-sliding { animation: hero-slide var(--dur-slow) var(--ease-out); }
+.hero-fill[data-slid] { animation: none; --reduced-animation: none; }
+.hero .hero-sliding { animation: hero-slide var(--dur-slow) var(--ease-out); --reduced-animation: var(--reduced-fade); }
 .hero .hero-fill.hero-sliding { animation-name: hero-slide-art; }
 @keyframes hero-slide { from { transform: translateX(var(--hero-slide-from)); filter: blur(8px); } to { transform: translateX(0); filter: blur(0); } }
 @keyframes hero-slide-art {
   from { transform: translateX(var(--hero-art-slide-from)) scale(1.2); filter: blur(8px); }
   to { transform: translateX(0) scale(1); filter: blur(0); }
 }
-.hero-fill.is-still { animation: none; }
-@media (prefers-reduced-motion: reduce) { .hero-fill, .hero-fill[data-slid] { animation: none; }
-.hero .hero-sliding { animation: none; } }
+.hero-fill.is-still { animation: none; --reduced-animation: none; }
 .hero-art, .hero-scrim { position: absolute; inset: 0; }
 .hero-blur { filter: blur(36px); }
 .hero-wide-blur { display: none; }
@@ -58,9 +56,9 @@
   transition: opacity var(--dur-base) var(--ease-soft); }
 .hero-previous::before { padding: 2px 0 2px 3px; background: linear-gradient(90deg, var(--sheen-rim-large), transparent); }
 @media (hover: hover) and (pointer: fine) { :root:not([data-input-mode="keyboard"]) .hero-next:hover::before { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .hero-next::before { transition: none; } }
 .hero-next:focus-visible:where([data-input-mode="keyboard"] *) { outline: none; }
 .hero-next-disc { display: grid; place-items: center; width: var(--hero-btn-h); height: var(--hero-btn-h); border-radius: 50%; opacity: 0; scale: 0.9; transition: opacity var(--dur-base) var(--ease-soft), scale var(--dur-base) var(--ease-out); pointer-events: none; }
+html[data-reduced-motion] .hero-next-disc { scale: none !important; }
 .hero-next-disc svg { width: 22px; height: 22px; }
 :root:not([data-input-mode="keyboard"]) .hero-next:hover .hero-next-disc, .hero-next:focus-visible:where([data-input-mode="keyboard"] *) .hero-next-disc { opacity: 1; scale: 1; }
 .hero-next:active .hero-next-disc { scale: 0.94; transition-duration: var(--dur-fast); }

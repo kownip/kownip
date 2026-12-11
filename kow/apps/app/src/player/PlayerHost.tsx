@@ -2,7 +2,7 @@ import { trackNote } from './trackNote'
 import { useContext, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { matchPath, useLocation, useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { AudioIcon, BackIcon, CastIcon, FullscreenIcon, MiniPlayerIcon, MutedIcon, OpenPlayerIcon, PauseIcon, PlayIcon, ResizeIcon, SkipBackIcon, SkipForwardIcon, CloseIcon, Menu, Preview, QualityIcon, SubtitlesIcon, VolumeIcon, usePhoneLayout } from '@kow/shared'
+import { AudioIcon, BackIcon, CastIcon, FullscreenIcon, MiniPlayerIcon, MutedIcon, OpenPlayerIcon, PauseIcon, PlayIcon, ResizeIcon, SkipBackIcon, SkipForwardIcon, CloseIcon, Menu, Preview, QualityIcon, SubtitlesIcon, VolumeIcon, usePhoneLayout, reducedMotion } from '@kow/shared'
 import { KeyList } from '../help/KeyList'
 import { PROFILE, QUALITIES, requestPlayback, saveProgress, saveSubtitle, saveItemAudio, clearItemAudio, clearItemSubtitle, type Quality, type SubtitlePick } from '../title/playback'
 import { audioChoices, subtitleChoices } from '../title/specs'
@@ -205,8 +205,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   // (reduced motion) or one is cut short.
   useEffect(() => {
     if (!pouring) return
-    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    const t = window.setTimeout(() => setIntro(false), reduce ? 0 : CLOSE_MS + 300)
+    const t = window.setTimeout(() => setIntro(false), reducedMotion() ? 0 : CLOSE_MS + 300)
     return () => window.clearTimeout(t)
   }, [pouring])
   // A stream that was already playing (opened from the corner) is held behind the loading screen...
@@ -214,9 +213,8 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   // ...and once the screen is gone the picture fades in (`--dur-base` on .pl-video) and only then starts.
   useEffect(() => {
     if (intro || !started) return
-    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     const ts: number[] = []
-    const later = (fn: () => void, ms: number) => { ts.push(window.setTimeout(fn, reduce ? 0 : ms)) }
+    const later = (fn: () => void, ms: number) => { ts.push(window.setTimeout(fn, reducedMotion() ? 0 : ms)) }
     // Paused when it arrived (or the user paused during the fade): there is nothing to fade out, hand over the controls.
     if (!controller.resumes) later(() => setOpening(false), 0)
     // A Lounge Room that is paused resolves the play without starting the picture: the room decides, so hand over the controls.
@@ -226,10 +224,9 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   // The button bounces out only once the picture is really playing, HOLD_MS after the first frame moves.
   useEffect(() => {
     if (opening === false || intro || !rolling) return
-    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     const next = opening === 'in' ? 'out' : opening === 'out' ? 'gone' : false
     const ms = opening === 'in' ? HOLD_MS : opening === 'out' ? POP_MS : 100
-    const t = window.setTimeout(() => { if (opening === 'in') setUp(menuUp.current); setOpening(next) }, reduce ? 0 : ms)
+    const t = window.setTimeout(() => { if (opening === 'in') setUp(menuUp.current); setOpening(next) }, reducedMotion() ? 0 : ms)
     return () => window.clearTimeout(t)
   }, [opening, intro, rolling])
 

@@ -24,4 +24,4 @@
 .td-pep.is-missing .td-pep-txt > :not(.acq-pstatus) { opacity: var(--miss-dim); }
 /* An administrator's view of a missing episode that is not monitored: dimmed a little more (see TitleDetail.css). */
 .td-pep.is-unmonitored.is-missing { --miss-dim: 0.35; }
-@media (prefers-reduced-motion: reduce) { .td-pep-btn { transition: none; } }
+html[data-reduced-motion] .td-pep-btn { transition: none; }
