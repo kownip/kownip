@@ -655,7 +655,10 @@ impl Grabber {
     }
 
     /// Attaches the built-in Usenet runtime.
-    pub fn with_usenet(mut self, usenet: Arc<moss_download::engine_usenet::UsenetRuntime>) -> Grabber {
+    pub fn with_usenet(
+        mut self,
+        usenet: Arc<moss_download::engine_usenet::UsenetRuntime>,
+    ) -> Grabber {
         self.usenet = Some(usenet);
         self
     }

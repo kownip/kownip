@@ -15,7 +15,7 @@ use tower::ServiceExt as _;
 use super::Handler;
 use moss_acquisition::clients::model::{ClientSettings, FastStartFields};
 use moss_acquisition::clients::store::Store;
-use moss_download::engine_usenet::{self, Server};
+use moss_download::engine_usenet::{Server, UsenetRuntime};
 use moss_download::fast_start::{self, store_dir};
 use moss_platform::api;
 use moss_platform::db::dbtest;
@@ -31,14 +31,15 @@ const PIECE: u64 = 256 * KIB;
 
 struct Env {
     _db: dbtest::TestDb,
+    _folder: tempfile::TempDir,
+    usenet: Arc<UsenetRuntime>,
     store: Store,
     app: axum::Router,
 }
 
 async fn env() -> Env {
-    let folder: &'static tempfile::TempDir = Box::leak(Box::new(tempfile::tempdir().unwrap()));
-    // The first configure in the test binary wins; tests use `folder()`.
-    engine_usenet::configure(folder.path().to_path_buf());
+    let folder = tempfile::tempdir().unwrap();
+    let usenet = Arc::new(UsenetRuntime::new(folder.path().to_path_buf()));
     let db = dbtest::open_test_db().await;
     let mut mux = api::Mux::new();
     Handler::new(
@@ -46,10 +47,13 @@ async fn env() -> Env {
         moss_acquisition::quality::Store::new(db.db().clone()),
         moss_acquisition::poll::PollWaker::default(),
     )
+    .with_usenet(Arc::clone(&usenet))
     .routes(&mut mux);
     Env {
         store: Store::new(db.db().clone()),
         app: mux.router(),
+        usenet,
+        _folder: folder,
         _db: db,
     }
 }
@@ -135,14 +139,27 @@ impl Env {
         let (status, body) = self.call(Method::DELETE, &uri, Some(true)).await;
         assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
     }
+
+    fn dir_of(&self, s: &ClientSettings) -> PathBuf {
+        store_dir(self.usenet.folder(), &server(s).key())
+    }
+
+    /// Fills the store of `s` on disk with no engine running.
+    async fn fill_on_disk(&self, s: &ClientSettings) {
+        let dir = self.dir_of(s);
+        let store = fast_start::Store::open(dir.clone(), s.fast_start_settings()).unwrap();
+        put_two(&store);
+        drop(store);
+        // The writer handles the queue, writes the metas and ends.
+        until("metas written", || {
+            dir.join("aa01.meta").exists() && dir.join("bb02.meta").exists()
+        })
+        .await;
+    }
 }
 
 fn server(s: &ClientSettings) -> Server {
     Server::of(&s.connection(&Secret::new("p")))
-}
-
-fn dir_of(s: &ClientSettings) -> PathBuf {
-    store_dir(engine_usenet::folder().unwrap(), &server(s).key())
 }
 
 /// A whole small file and part of a big one, both download ahead.
@@ -166,19 +183,6 @@ fn files_in(dir: &Path) -> usize {
     std::fs::read_dir(dir).map_or(0, |r| r.count())
 }
 
-/// Fills the store of `s` on disk with no engine running.
-async fn fill_on_disk(s: &ClientSettings) {
-    let dir = dir_of(s);
-    let store = fast_start::Store::open(dir.clone(), s.fast_start_settings()).unwrap();
-    put_two(&store);
-    drop(store);
-    // The writer handles the queue, writes the metas and ends.
-    until("metas written", || {
-        dir.join("aa01.meta").exists() && dir.join("bb02.meta").exists()
-    })
-    .await;
-}
-
 fn assert_two(body: &Value) {
     assert_eq!(body["entries"], 2, "{body}");
     assert_eq!(body["full_entries"], 1, "{body}");
@@ -197,7 +201,7 @@ async fn stats_and_clear_with_a_running_engine() {
     let env = env().await;
     let s = settings("usenet", "fs-running.invalid");
     env.client("c", &s).await;
-    let engine = engine_usenet::engine(&server(&s)).await.unwrap();
+    let engine = env.usenet.engine(&server(&s)).await.unwrap();
     let store = Arc::clone(engine.fast_start().unwrap());
     put_two(&store);
     until("stored", || store.stats().bytes == SMALL + PIECE).await;
@@ -210,12 +214,12 @@ async fn stats_and_clear_with_a_running_engine() {
     let body = env.stats("c").await;
     assert_eq!(body["entries"], 0, "{body}");
     assert_eq!(body["bytes_used"], 0, "{body}");
-    let dir = dir_of(&s);
+    let dir = env.dir_of(&s);
     until("files deleted", || files_in(&dir) == 0).await;
     // The store fills again.
     put_two(&store);
     until("stored again", || store.stats().files == 2).await;
-    engine_usenet::stop(&server(&s).key()).await;
+    env.usenet.stop(&server(&s).key()).await;
 }
 
 #[tokio::test]
@@ -223,17 +227,17 @@ async fn stats_and_clear_without_an_engine_read_the_disk() {
     let env = env().await;
     let s = settings("usenet", "fs-disk.invalid");
     env.client("c", &s).await;
-    fill_on_disk(&s).await;
+    env.fill_on_disk(&s).await;
 
     let body = env.stats("c").await;
     assert_two(&body);
     assert_eq!(body["running"], false);
     assert_eq!(body["hits_bytes"], 0);
     let key = server(&s).key();
-    assert!(engine_usenet::running(&key).await.is_none(), "not started");
+    assert!(env.usenet.running(&key).await.is_none(), "not started");
 
     env.clear("c").await;
-    assert_eq!(files_in(&dir_of(&s)), 0);
+    assert_eq!(files_in(&env.dir_of(&s)), 0);
     assert_eq!(env.stats("c").await["entries"], 0);
-    assert!(engine_usenet::running(&key).await.is_none(), "not started");
+    assert!(env.usenet.running(&key).await.is_none(), "not started");
 }

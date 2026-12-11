@@ -2239,17 +2239,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "infinidysk-testkit"
-version = "0.0.0"
-dependencies = [
- "infinidysk-yenc",
- "rcgen",
- "rustls",
- "tokio",
- "tokio-rustls",
-]
-
-[[package]]
 name = "infinidysk-yenc"
 version = "0.0.0"
 dependencies = [
@@ -3182,7 +3171,6 @@ dependencies = [
  "futures-util",
  "http",
  "http-body-util",
- "infinidysk-testkit",
  "md-5",
  "moss-accounts",
  "moss-catalog",
@@ -3221,7 +3209,6 @@ dependencies = [
  "futures-util",
  "http",
  "http-body-util",
- "infinidysk-testkit",
  "moss-accounts",
  "moss-acquisition",
  "moss-catalog",
@@ -3298,8 +3285,8 @@ dependencies = [
  "futures-util",
  "hex",
  "http",
- "infinidysk-testkit",
  "librqbit",
+ "moss-download",
  "moss-mock",
  "moss-platform",
  "moss-release",

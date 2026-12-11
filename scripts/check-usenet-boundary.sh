@@ -102,19 +102,7 @@ done < <(grep -rn --include='*.rs' -E '(^|[^[:alnum:]_`])unsafe([^[:alnum:]_`]|$
 # The InfiniDysk fence (see the header). Text matches count too: log-target
 # strings (`"infinidysk_nntp::pool"`) name the crates as well.
 infinidysk_files=(
-    crates/download/src/engine_prefetch_tests.rs
-    crates/download/src/engine_usenet.rs
-    crates/download/src/engine_usenet_tests.rs
-    crates/download/src/fast_start/prefetch.rs
-    crates/download/src/usenet_testkit.rs
     crates/platform/src/logs/tests.rs
-    crates/acquisition/src/fast_start_tests.rs
-    crates/acquisition/src/usenet_check.rs
-    crates/acquisition/src/usenet_health.rs
-    crates/acquisition/src/usenet_health_tests.rs
-    crates/acquisition/src/usenet_repair.rs
-    crates/acquisition/src/usenet_repair_tests.rs
-    crates/acquisition/src/testing/usenet_health.rs
 )
 infinidysk_word='(^|[^[:alnum:]_])infinidysk_[a-z_]+'
 build_rs=()

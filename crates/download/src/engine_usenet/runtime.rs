@@ -126,7 +126,7 @@ impl Stream for Counted {
     }
 }
 
-/// A `moss_usenet` [`SourceReader`] adapted to [`Stream`].
+/// A [`moss_usenet::plan::SourceReader`] adapted to [`Stream`].
 pub(super) struct ReadAhead(pub(super) SourceReader);
 
 impl tokio::io::AsyncRead for ReadAhead {
@@ -326,18 +326,29 @@ impl UsenetRuntime {
 
     /// Stops serving the patches of `job`.
     pub fn forget_patches(&self, job: &str) {
-        self.patches.lock().expect("patches").retain(|_, (j, _)| j != job);
+        self.patches
+            .lock()
+            .expect("patches")
+            .retain(|_, (j, _)| j != job);
         self.patched_jobs.lock().expect("patched jobs").remove(job);
     }
 
     /// Whether a patch serves `message_id`.
     pub fn patched(&self, message_id: &str) -> bool {
-        self.patches.lock().expect("patches").contains_key(message_id)
+        self.patches
+            .lock()
+            .expect("patches")
+            .contains_key(message_id)
     }
 
     /// Reads the patch list of `job` from disk, once. A job without one is a no-op.
     pub fn load_patches(&self, job: &str) {
-        if self.patched_jobs.lock().expect("patched jobs").contains(job) {
+        if self
+            .patched_jobs
+            .lock()
+            .expect("patched jobs")
+            .contains(job)
+        {
             return;
         }
         let list = self.patches_dir().join(safe(job)).join(PATCH_LIST);
@@ -405,7 +416,10 @@ impl UsenetRuntime {
                 deduped.push(s);
             }
         }
-        let mut installed = self.installed_providers.lock().expect("installed providers");
+        let mut installed = self
+            .installed_providers
+            .lock()
+            .expect("installed providers");
         if installed.len() == deduped.len()
             && installed
                 .iter()
@@ -447,7 +461,10 @@ impl UsenetRuntime {
         Ok(())
     }
 
-    async fn sync_from_engines(&self, engines: &HashMap<String, Arc<UsenetEngine>>) -> Result<(), Error> {
+    async fn sync_from_engines(
+        &self,
+        engines: &HashMap<String, Arc<UsenetEngine>>,
+    ) -> Result<(), Error> {
         let is_synced = self
             .synced_providers
             .lock()
@@ -539,9 +556,10 @@ impl UsenetRuntime {
             return (stats, true);
         }
         let dir = crate::fast_start::store_dir(&self.folder, key);
-        let stats = tokio::task::spawn_blocking(move || crate::fast_start::disk_stats(&dir, &settings))
-            .await
-            .unwrap_or_default();
+        let stats =
+            tokio::task::spawn_blocking(move || crate::fast_start::disk_stats(&dir, &settings))
+                .await
+                .unwrap_or_default();
         drop(engines);
         (stats, false)
     }

@@ -34,7 +34,6 @@ tracing.workspace = true
 
 [dev-dependencies]
 http-body-util.workspace = true
-infinidysk-testkit.workspace = true
 moss-acquisition = { workspace = true, features = ["testing"] }
 moss-accounts = { workspace = true, features = ["testing"] }
 moss-catalog = { workspace = true, features = ["testing"] }

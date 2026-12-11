@@ -860,15 +860,7 @@ impl UsenetHealth {
         };
         let outcome = match self.repair_input(&target).await? {
             Ok((release, layout, name, job, action)) => {
-                let o = repair::repair(
-                    &self.usenet,
-                    &release,
-                    &layout,
-                    &name,
-                    &job,
-                    cancel,
-                )
-                .await;
+                let o = repair::repair(&self.usenet, &release, &layout, &name, &job, cancel).await;
                 (o, action, job)
             }
             Err(why) => {
@@ -937,7 +929,16 @@ impl UsenetHealth {
         &self,
         target: &Target,
     ) -> Result<
-        Result<(engine_usenet::UsenetRelease, String, String, String, OnUnhealthy), String>,
+        Result<
+            (
+                engine_usenet::UsenetRelease,
+                String,
+                String,
+                String,
+                OnUnhealthy,
+            ),
+            String,
+        >,
         db::Error,
     > {
         let (layout, name) = match read_marker(&target.root_path, &target.rel_path).await {
@@ -1400,11 +1401,6 @@ impl UsenetHealth {
     /// The repair queue.
     pub(crate) fn repairs(&self) -> &Arc<super::usenet_repair::Repairs> {
         &self.repairs
-    }
-
-    /// The shared Usenet runtime.
-    pub(crate) fn usenet(&self) -> &Arc<UsenetRuntime> {
-        &self.usenet
     }
 
     /// Sets the requests in flight per check (tests).

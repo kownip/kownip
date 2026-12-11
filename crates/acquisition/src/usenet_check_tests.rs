@@ -1,12 +1,10 @@
 //! The full article check and the `usenet-check` command, against
-//! InfiniDysk's loopback NNTP server.
-
-use infinidysk_testkit::LoopbackServer;
+//! the loopback NNTP server.
 
 use super::usenet_check::{run, Command, Input, Verdict};
 use crate::clients::model::ClientSettings;
 use crate::clients::store::Store;
-use moss_download::usenet_testkit::{release, UNSAMPLED};
+use moss_download::usenet_testkit::{release, LoopbackServer, UNSAMPLED};
 use moss_platform::db::dbtest;
 use moss_platform::secrets::Secret;
 use moss_platform::timestamp::Timestamp;

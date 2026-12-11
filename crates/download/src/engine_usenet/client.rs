@@ -204,9 +204,7 @@ fn map_nntp_error(e: &NntpError) -> ArticleError {
             ArticleError::Transient("the connection to the provider failed")
         }
         NntpError::Timeout => ArticleError::Transient("the provider did not answer in time"),
-        NntpError::AuthRejected { .. } => {
-            ArticleError::Transient("the provider refused the login")
-        }
+        NntpError::AuthRejected { .. } => ArticleError::Transient("the provider refused the login"),
         NntpError::Tls(_) => ArticleError::Transient("the TLS connection to the provider failed"),
         NntpError::Unavailable => ArticleError::Transient("the provider is unavailable"),
         _ => ArticleError::Transient("the provider answered with an error"),
@@ -250,12 +248,7 @@ impl UsenetClient {
     /// for any immediate connection/authentication error.
     pub async fn verify_connection(&self) -> Result<(), Error> {
         self.0.prewarm(1).await;
-        if let Some(err) = self
-            .0
-            .providers()
-            .into_iter()
-            .find_map(|p| p.connect_error)
-        {
+        if let Some(err) = self.0.providers().into_iter().find_map(|p| p.connect_error) {
             return Err(Error::Refused(err.to_string()));
         }
         Ok(())

@@ -14,7 +14,7 @@ use tower::ServiceExt as _;
 
 use moss_acquisition::client_redownload::Plan;
 use moss_acquisition::clients::store::Store as ClientStore;
-use moss_acquisition::testing::client_dependents::{self as fixture, key, settings, usenet_marker};
+use moss_acquisition::testing::client_dependents::{self as fixture, settings, usenet_marker};
 use moss_acquisition::usenet_health::Owner;
 use moss_catalog::{history, OWNER_MOVIE};
 use moss_platform::api;
@@ -90,28 +90,13 @@ async fn redownload_removes_the_files_writes_history_and_searches() {
     let watched = env.movie("Watched", true).await;
     let ignored = env.movie("Ignored", false).await;
     let one = env
-        .file(
-            OWNER_MOVIE,
-            &watched.id,
-            "w1",
-            Some(usenet_marker(&key(&a), "1.mkv")),
-        )
+        .file(OWNER_MOVIE, &watched.id, "w1", Some(usenet_marker("1.mkv")))
         .await;
     let two = env
-        .file(
-            OWNER_MOVIE,
-            &watched.id,
-            "w2",
-            Some(usenet_marker(&key(&a), "2.mkv")),
-        )
+        .file(OWNER_MOVIE, &watched.id, "w2", Some(usenet_marker("2.mkv")))
         .await;
     let three = env
-        .file(
-            OWNER_MOVIE,
-            &ignored.id,
-            "i1",
-            Some(usenet_marker(&key(&a), "3.mkv")),
-        )
+        .file(OWNER_MOVIE, &ignored.id, "i1", Some(usenet_marker("3.mkv")))
         .await;
 
     let (status, body) = env

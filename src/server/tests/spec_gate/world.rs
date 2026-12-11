@@ -121,7 +121,6 @@ impl World {
         let marker = films_dir.join(format!("Dune (2021)/Dune (2021){MARKER_EXTENSION}"));
         std::fs::create_dir_all(marker.parent().expect("parent")).expect("mkdir");
         let body = Marker::Usenet {
-            server: "127.0.0.1:1:nobody".into(),
             layout: "AAAA".into(),
             size: 40_000,
             name: "Dune.mkv".into(),

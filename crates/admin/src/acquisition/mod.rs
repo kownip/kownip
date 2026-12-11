@@ -761,8 +761,7 @@ impl Handler {
         };
         let still_used = clients.iter().any(|c| {
             c.settings.client_kind() == moss_download::ClientKind::BuiltinUsenet
-                && moss_download::engine_usenet::Server::of(&c.settings.connection(&c.secret))
-                    .key()
+                && moss_download::engine_usenet::Server::of(&c.settings.connection(&c.secret)).key()
                     == old_key
         });
         if !still_used {

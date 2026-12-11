@@ -915,7 +915,6 @@ fn an_app_opens_on_demand_files_on_its_own_runtime() {
             let env = new_env().await;
             let opener = Arc::clone(&env.app.opener);
             let marker = Marker::Usenet {
-                server: "127.0.0.1:1:nobody".into(),
                 layout: "AAAA".into(),
                 size: 1,
                 name: "a.mkv".into(),

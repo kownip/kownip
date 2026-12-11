@@ -6,7 +6,7 @@ license.workspace = true
 
 [features]
 # Test helpers for the tests of the crates above. Product builds leave it off.
-testing = ["dep:infinidysk-testkit", "moss-usenet/testing"]
+testing = ["moss-usenet/testing"]
 
 [dependencies]
 async-trait.workspace = true
@@ -16,7 +16,6 @@ bytes.workspace = true
 futures-util.workspace = true
 hex.workspace = true
 http.workspace = true
-infinidysk-testkit = { workspace = true, optional = true }
 librqbit.workspace = true
 moss-platform.workspace = true
 moss-release.workspace = true
@@ -37,7 +36,7 @@ tracing.workspace = true
 url.workspace = true
 
 [dev-dependencies]
-infinidysk-testkit.workspace = true
+moss-download = { path = ".", features = ["testing"] }
 moss-mock.workspace = true
 moss-platform = { workspace = true, features = ["testing"] }
 tempfile.workspace = true

@@ -7,25 +7,27 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use infinidysk_testkit::LoopbackServer;
 
 use super::blocklist::Blocklist;
 use super::grab::{state, GrabRecord, GrabStore};
 use super::import::{Importer, Libraries, LibraryRoot, Target};
 use super::poll::Poller;
-use super::streams::EngineStreams;
+use super::streams::{EngineOpener, EngineStreams};
+use super::usenet_health::sync_runtime;
 use super::usenet_release::UsenetReleases;
 use crate::clients::model::ClientSettings;
 use crate::clients::store::Store;
 use crate::naming::Store as NamingStore;
 use crate::quality::Store as QualityStore;
-use moss_download::usenet_testkit::{release, UNSAMPLED};
+use moss_download::usenet_testkit::{
+    mkv, release, LoopbackServer, ARTICLE, UNSAMPLED, VIDEO_SEGMENTS,
+};
 use moss_download::{engine_usenet, ClientKind, Grab, GrabSource, ItemStatus, Verify};
 use moss_platform::db::dbtest;
 use moss_platform::secrets::Secret;
 use moss_platform::timestamp::Timestamp;
 use moss_release::Protocol;
-use moss_vodengine::storage::stream::Marker;
+use moss_vodengine::storage::stream::{Marker, Opener as _};
 
 const TITLE: &str = "The.Movie.2021.1080p.WEB-DL.H.264-GRP";
 
@@ -77,19 +79,19 @@ struct Run {
     db: dbtest::TestDb,
     library: tempfile::TempDir,
     job: String,
+    _folder: tempfile::TempDir,
 }
 
-/// Grabs the test release with one unsampled segment gone, through a
+/// Grabs the test release (optionally missing some segment indices), through a
 /// `usenet` client with `verify`, and polls until the grab is done.
-async fn grab_and_poll(prefix: &str, verify: Option<Verify>) -> Run {
-    // The engines' folder is set once per process.
-    let folder: &'static tempfile::TempDir = Box::leak(Box::new(tempfile::tempdir().unwrap()));
-    engine_usenet::configure(folder.path().to_path_buf());
+async fn grab_and_poll_with(prefix: &str, verify: Option<Verify>, missing: &[usize]) -> Run {
+    let folder = tempfile::tempdir().unwrap();
+    let usenet = Arc::new(engine_usenet::UsenetRuntime::new(
+        folder.path().to_path_buf(),
+    ));
 
     let r = release(prefix);
-    let nntp = LoopbackServer::start(r.served(&[UNSAMPLED])).await.unwrap();
-    // The server lives as long as the test.
-    let nntp: &'static LoopbackServer = Box::leak(Box::new(nntp));
+    let nntp = LoopbackServer::start(r.served(missing)).await.unwrap();
     let db = dbtest::open_test_db().await;
     let settings = client(nntp.addr().port(), verify);
     let secret = Secret::new("");
@@ -98,10 +100,12 @@ async fn grab_and_poll(prefix: &str, verify: Option<Verify>) -> Run {
         .create_client("u0", &settings, &secret, Timestamp::now())
         .await
         .unwrap();
-    let adapter = moss_download::build(
+    sync_runtime(&db, &usenet).await.unwrap();
+    let adapter = moss_download::build_with(
         ClientKind::BuiltinUsenet,
         settings.connection(&secret),
         reqwest::Client::new(),
+        Some(&usenet),
     );
     let job = adapter
         .add(&Grab {
@@ -180,7 +184,7 @@ async fn grab_and_poll(prefix: &str, verify: Option<Verify>) -> Run {
         QualityStore::new(db.db().clone()),
         None,
     )
-    .with_streams(Arc::new(EngineStreams));
+    .with_streams(Arc::new(EngineStreams::new(Arc::clone(&usenet))));
     let blocklist = Blocklist::new(db.db().clone());
     let poller = Poller::new(
         grabs.clone(),
@@ -188,16 +192,23 @@ async fn grab_and_poll(prefix: &str, verify: Option<Verify>) -> Run {
         blocklist.clone(),
         importer,
         crate::poll::PollWaker::default(),
-    );
+    )
+    .with_usenet(Arc::clone(&usenet));
     let report = poller.poll_once().await;
     assert!(report.client_errors.is_empty(), "{report:?}");
+    drop(nntp);
     Run {
         grabs,
         blocklist,
         db,
         library,
         job,
+        _folder: folder,
     }
+}
+
+async fn grab_and_poll(prefix: &str, verify: Option<Verify>) -> Run {
+    grab_and_poll_with(prefix, verify, &[UNSAMPLED]).await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -257,4 +268,241 @@ async fn sample_verify_imports_the_post_and_stores_its_par2_set() {
         panic!("a Usenet marker")
     };
     assert_eq!(job.as_deref(), Some(run.job.as_str()));
+}
+
+async fn read_marker(
+    usenet: &Arc<engine_usenet::UsenetRuntime>,
+    db: &moss_platform::db::Db,
+    marker: Marker,
+) -> Vec<u8> {
+    use tokio::io::AsyncReadExt as _;
+    let opener = EngineOpener::new(tokio::runtime::Handle::current(), Arc::clone(usenet))
+        .with_clients(Store::new(db.clone()));
+    let (mut reader, _handle) = tokio::task::spawn_blocking(move || opener.open(&marker))
+        .await
+        .unwrap()
+        .unwrap();
+    let mut got = Vec::new();
+    reader.read_to_end(&mut got).await.unwrap();
+    got
+}
+
+fn find_only_marker(dir: &std::path::Path) -> String {
+    let mut markers = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(cur) = stack.pop() {
+        for e in std::fs::read_dir(&cur).unwrap().flatten() {
+            if e.path().is_dir() {
+                stack.push(e.path());
+            } else {
+                markers.push(e.path());
+            }
+        }
+    }
+    assert_eq!(markers.len(), 1, "{markers:?}");
+    std::fs::read_to_string(&markers[0]).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn end_to_end_on_demand_grab_writes_provider_free_marker_and_reads_byte_exact() {
+    let r = release("e2e");
+    let expected = mkv(VIDEO_SEGMENTS * ARTICLE);
+    let folder = tempfile::tempdir().unwrap();
+    let usenet = Arc::new(engine_usenet::UsenetRuntime::new(
+        folder.path().to_path_buf(),
+    ));
+    let nntp = LoopbackServer::start(r.served(&[])).await.unwrap();
+    let db = dbtest::open_test_db().await;
+    let settings = client(nntp.addr().port(), Some(Verify::Full));
+    let secret = Secret::new("");
+    let store = Store::new(db.db().clone());
+    store
+        .create_client("u0", &settings, &secret, Timestamp::now())
+        .await
+        .unwrap();
+    sync_runtime(&db, &usenet).await.unwrap();
+
+    let adapter = moss_download::build_with(
+        ClientKind::BuiltinUsenet,
+        settings.connection(&secret),
+        reqwest::Client::new(),
+        Some(&usenet),
+    );
+    let job = adapter
+        .add(&Grab {
+            name: TITLE.into(),
+            source: GrabSource::File {
+                file_name: format!("{TITLE}.nzb"),
+                bytes: r.nzb.clone(),
+            },
+            info_hash: None,
+        })
+        .await
+        .unwrap();
+    let now = Timestamp::now();
+    let grabs = GrabStore::new(db.db().clone());
+    grabs
+        .insert(&GrabRecord {
+            custom_formats: Vec::new(),
+            languages: Vec::new(),
+            id: "g1".into(),
+            client_id: Some("u0".into()),
+            client_name: "Usenet".into(),
+            client_item_id: job.clone(),
+            protocol: Protocol::Usenet,
+            indexer_id: Some("i1".into()),
+            release_title: TITLE.into(),
+            guid: TITLE.into(),
+            info_hash: None,
+            size: None,
+            quality: None,
+            target: Some(
+                serde_json::to_value(Target::Movie {
+                    title_id: None,
+                    library_id: "lm".into(),
+                    title: "The Movie".into(),
+                    year: Some(2021),
+                    imdb_id: None,
+                    tmdb_id: None,
+                    folder: None,
+                    tags: Vec::new(),
+                    client_id: None,
+                })
+                .unwrap(),
+            ),
+            state: state::GRABBED.into(),
+            message: None,
+            created_at: now,
+            updated_at: now,
+            request_id: None,
+        })
+        .await
+        .unwrap();
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        let items = adapter.items().await.unwrap();
+        let item = items.iter().find(|i| i.id == job).unwrap();
+        if matches!(item.status, ItemStatus::Completed | ItemStatus::Failed) {
+            assert_eq!(item.status, ItemStatus::Completed, "{:?}", item.message);
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+
+    let library = tempfile::tempdir().unwrap();
+    let importer = Importer::new(
+        Arc::new(Libs(library.path().to_str().unwrap().into())),
+        NamingStore::new(db.db().clone()),
+        QualityStore::new(db.db().clone()),
+        None,
+    )
+    .with_streams(Arc::new(EngineStreams::new(Arc::clone(&usenet))));
+    let blocklist = Blocklist::new(db.db().clone());
+    let poller = Poller::new(
+        grabs.clone(),
+        store,
+        blocklist,
+        importer,
+        crate::poll::PollWaker::default(),
+    )
+    .with_usenet(Arc::clone(&usenet));
+    let report = poller.poll_once().await;
+    assert!(report.client_errors.is_empty(), "{report:?}");
+    let grab = grabs.get("g1").await.unwrap().unwrap();
+    assert_eq!(grab.state, state::IMPORTED, "{:?}", grab.message);
+
+    // Marker JSON has NO `server` field and embeds a valid `Source` JSON `layout`.
+    let raw = find_only_marker(library.path());
+    let json: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(json["engine"], "usenet");
+    assert!(json.get("server").is_none(), "no server key: {raw}");
+    let layout_json: serde_json::Value =
+        serde_json::from_str(json["layout"].as_str().unwrap()).unwrap();
+    assert_eq!(layout_json["kind"], "plain");
+
+    // Read the marker byte-exact through EngineOpener + UsenetRuntime.
+    let marker: Marker = serde_json::from_str(&raw).unwrap();
+    let got = read_marker(&usenet, db.db(), marker).await;
+    assert!(got == expected, "marker read differs from posted bytes");
+    assert!(usenet.take_misses().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn marker_is_portable_across_client_replacement() {
+    let r = release("swap");
+    let expected = mkv(VIDEO_SEGMENTS * ARTICLE);
+    let folder = tempfile::tempdir().unwrap();
+    let usenet = Arc::new(engine_usenet::UsenetRuntime::new(
+        folder.path().to_path_buf(),
+    ));
+    let nntp_a = LoopbackServer::start(r.served(&[])).await.unwrap();
+    let db = dbtest::open_test_db().await;
+    let store = Store::new(db.db().clone());
+    let secret = Secret::new("");
+    let settings_a = client(nntp_a.addr().port(), Some(Verify::Full));
+    store
+        .create_client("ua", &settings_a, &secret, Timestamp::now())
+        .await
+        .unwrap();
+    sync_runtime(&db, &usenet).await.unwrap();
+
+    // Import via client A.
+    let adapter = moss_download::build_with(
+        ClientKind::BuiltinUsenet,
+        settings_a.connection(&secret),
+        reqwest::Client::new(),
+        Some(&usenet),
+    );
+    let job = adapter
+        .add(&Grab {
+            name: TITLE.into(),
+            source: GrabSource::File {
+                file_name: format!("{TITLE}.nzb"),
+                bytes: r.nzb.clone(),
+            },
+            info_hash: None,
+        })
+        .await
+        .unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        let items = adapter.items().await.unwrap();
+        let item = items.iter().find(|i| i.id == job).unwrap();
+        if matches!(item.status, ItemStatus::Completed | ItemStatus::Failed) {
+            assert_eq!(item.status, ItemStatus::Completed, "{:?}", item.message);
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let files = usenet
+        .engine(&engine_usenet::Server::of(&settings_a.connection(&secret)))
+        .await
+        .unwrap()
+        .files(&job)
+        .unwrap();
+    let marker = Marker::Usenet {
+        layout: files[0].2.clone(),
+        size: files[0].1,
+        name: files[0].0.clone(),
+        job: Some(job),
+    };
+
+    // Delete client A and shut down server A; add client B backed by server B.
+    drop(nntp_a);
+    store.delete_client("ua").await.unwrap();
+    let nntp_b = LoopbackServer::start(r.served(&[])).await.unwrap();
+    let settings_b = client(nntp_b.addr().port(), Some(Verify::Full));
+    store
+        .create_client("ub", &settings_b, &secret, Timestamp::now())
+        .await
+        .unwrap();
+    sync_runtime(&db, &usenet).await.unwrap();
+
+    // Reading the SAME marker now goes to server B and returns the exact bytes.
+    let got = read_marker(&usenet, db.db(), marker).await;
+    assert!(got == expected, "swapped provider bytes match posted");
+    assert!(usenet.take_misses().is_empty());
 }

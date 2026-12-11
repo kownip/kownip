@@ -25,41 +25,16 @@ async fn dependents_count_the_files_of_a_gone_source() {
         env.client("b", &b).await,
         env.client("s", &sab).await,
     ];
-    env.file(
-        OWNER_MOVIE,
-        "m1",
-        "m1-1",
-        Some(usenet_marker(&key(&a), "1.mkv")),
-    )
-    .await;
-    env.file(
-        OWNER_MOVIE,
-        "m1",
-        "m1-2",
-        Some(usenet_marker(&key(&a), "2.mkv")),
-    )
-    .await;
-    env.file(
-        OWNER_EPISODE,
-        "e1",
-        "e1",
-        Some(usenet_marker(&key(&a), "3.mkv")),
-    )
-    .await;
-    env.file(
-        OWNER_EPISODE,
-        "e2",
-        "e2",
-        Some(usenet_marker(&key(&a), "4.mkv")),
-    )
-    .await;
-    env.file(
-        OWNER_MOVIE,
-        "m2",
-        "m2",
-        Some(usenet_marker(&key(&b), "5.mkv")),
-    )
-    .await;
+    env.file(OWNER_MOVIE, "m1", "m1-1", Some(usenet_marker("1.mkv")))
+        .await;
+    env.file(OWNER_MOVIE, "m1", "m1-2", Some(usenet_marker("2.mkv")))
+        .await;
+    env.file(OWNER_EPISODE, "e1", "e1", Some(usenet_marker("3.mkv")))
+        .await;
+    env.file(OWNER_EPISODE, "e2", "e2", Some(usenet_marker("4.mkv")))
+        .await;
+    env.file(OWNER_MOVIE, "m2", "m2", Some(usenet_marker("5.mkv")))
+        .await;
     GrabStore::new(env.db.db().clone())
         .insert(&grab("g1", "a", grab_state::DOWNLOADING))
         .await
@@ -69,32 +44,40 @@ async fn dependents_count_the_files_of_a_gone_source() {
         .await
         .unwrap();
 
-    // Delete: A's provider goes.
-    let gone = stream_sources::gone_on_delete(&clients, "a");
-    assert_eq!(gone, Some(Source::Usenet(key(&a))));
+    // Delete A while another Usenet client B remains: Usenet source stays.
+    assert_eq!(stream_sources::gone_on_delete(&clients, "a"), None);
+
+    // Delete the sole remaining Usenet client B: the Usenet source goes.
+    let only_b_and_s = clients[1..].to_vec();
+    let gone = stream_sources::gone_on_delete(&only_b_and_s, "b");
+    assert_eq!(gone, Some(Source::Usenet));
     let counts = stream_sources::dependents(env.db.db(), "a", gone.as_ref(), NOW)
         .await
         .unwrap();
     assert_eq!(
         counts,
         Dependents {
-            files: 4,
+            files: 5,
             episodes: 2,
-            movies: 1,
+            movies: 2,
             open_grabs: 1
         }
     );
 
-    // Key change: A moves to another user name.
-    let mut after = clients[0].clone();
-    after.settings.username = "v".into();
-    let gone = stream_sources::gone_on_update(&clients, "a", &after);
-    assert_eq!(gone, Some(Source::Usenet(key(&a))));
-    // A change that keeps the key (name, connections) takes nothing.
-    let mut same = clients[0].clone();
-    same.settings.name = "A2".into();
+    // Changing the sole remaining Usenet client to another kind removes the Usenet source.
+    let mut after = only_b_and_s[0].clone();
+    after.settings.kind = "sabnzbd".into();
+    let gone = stream_sources::gone_on_update(&only_b_and_s, "b", &after);
+    assert_eq!(gone, Some(Source::Usenet));
+    // A change that keeps the kind (provider/name/connections) takes nothing.
+    let mut same = only_b_and_s[0].clone();
+    same.settings.username = "v".into();
+    same.settings.name = "B2".into();
     same.settings.connections = Some(20);
-    assert_eq!(stream_sources::gone_on_update(&clients, "a", &same), None);
+    assert_eq!(
+        stream_sources::gone_on_update(&only_b_and_s, "b", &same),
+        None
+    );
 
     // A non-built-in client takes nothing, not even open grabs.
     assert_eq!(stream_sources::gone_on_delete(&clients, "s"), None);

@@ -140,7 +140,9 @@ async fn source(
                 .map_err(|e| OpenError::Failed(format!("cannot read the download clients: {e}")))?;
             let servers: Vec<engine_usenet::Server> = list
                 .into_iter()
-                .filter(|c| c.settings.client_kind() == ClientKind::BuiltinUsenet && c.settings.enabled)
+                .filter(|c| {
+                    c.settings.client_kind() == ClientKind::BuiltinUsenet && c.settings.enabled
+                })
                 .map(|c| engine_usenet::Server::of(&c.settings.connection(&c.secret)))
                 .collect();
             if servers.is_empty() {

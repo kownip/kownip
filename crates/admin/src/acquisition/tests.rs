@@ -1542,19 +1542,30 @@ fn builtin(kind: &str, port: u16, category: &str, on_demand: bool) -> Value {
     })
 }
 
-/// Sets the Usenet engine's folder; the first call in the process wins.
-fn usenet_folder() {
-    let folder: &'static tempfile::TempDir = Box::leak(Box::new(tempfile::tempdir().unwrap()));
-    moss_download::engine_usenet::configure(folder.path().to_path_buf());
+/// An app wired with a fresh temporary Usenet runtime folder.
+async fn usenet_app() -> (axum::Router, dbtest::TestDb, tempfile::TempDir) {
+    let folder = tempfile::tempdir().unwrap();
+    let usenet = Arc::new(moss_download::engine_usenet::UsenetRuntime::new(
+        folder.path().to_path_buf(),
+    ));
+    let db = dbtest::open_test_db().await;
+    let mut mux = api::Mux::new();
+    Handler::new(
+        Store::new(db.db().clone()),
+        moss_acquisition::quality::Store::new(db.db().clone()),
+        moss_acquisition::poll::PollWaker::default(),
+    )
+    .with_usenet(usenet)
+    .routes(&mut mux);
+    (mux.router(), db, folder)
 }
 
 #[tokio::test]
 async fn a_builtin_usenet_test_creates_the_folder_it_reports() {
-    usenet_folder();
-    let nntp = infinidysk_testkit::LoopbackServer::start(Vec::new())
+    let nntp = moss_download::usenet_testkit::LoopbackServer::start(Vec::new())
         .await
         .unwrap();
-    let (app, _db) = app().await;
+    let (app, _db, _folder) = usenet_app().await;
     let (status, result) = call(
         &app,
         Method::POST,
@@ -1581,11 +1592,10 @@ async fn a_builtin_usenet_test_creates_the_folder_it_reports() {
 
 #[tokio::test]
 async fn an_on_demand_builtin_usenet_test_reports_no_folder() {
-    usenet_folder();
-    let nntp = infinidysk_testkit::LoopbackServer::start(Vec::new())
+    let nntp = moss_download::usenet_testkit::LoopbackServer::start(Vec::new())
         .await
         .unwrap();
-    let (app, _db) = app().await;
+    let (app, _db, _folder) = usenet_app().await;
     let (status, result) = call(
         &app,
         Method::POST,

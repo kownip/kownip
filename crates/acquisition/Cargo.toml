@@ -6,10 +6,9 @@ license.workspace = true
 
 [features]
 # Test fixtures for the tests of the crates above. Product builds leave it off.
-testing = ["dep:infinidysk-testkit", "dep:tempfile", "moss-download/testing", "moss-jobs/testing", "moss-platform/testing"]
+testing = ["dep:tempfile", "moss-download/testing", "moss-jobs/testing", "moss-platform/testing"]
 
 [dependencies]
-infinidysk-testkit = { workspace = true, optional = true }
 tempfile = { workspace = true, optional = true }
 async-trait.workspace = true
 axum.workspace = true
@@ -40,7 +39,6 @@ tracing.workspace = true
 
 [dev-dependencies]
 http-body-util.workspace = true
-infinidysk-testkit.workspace = true
 md-5.workspace = true
 moss-catalog = { workspace = true, features = ["testing"] }
 moss-download = { workspace = true, features = ["testing"] }

@@ -588,8 +588,9 @@ pub fn build_with(
             Box::new(blackhole::Blackhole::new(connection, Protocol::Torrent))
         }
         ClientKind::BuiltinTorrent => Box::new(engine_torrent::BuiltinTorrent::new(connection)),
-        ClientKind::BuiltinUsenet => {
-            Box::new(engine_usenet::BuiltinUsenet::new(connection, usenet.cloned()))
-        }
+        ClientKind::BuiltinUsenet => Box::new(engine_usenet::BuiltinUsenet::new(
+            connection,
+            usenet.cloned(),
+        )),
     }
 }

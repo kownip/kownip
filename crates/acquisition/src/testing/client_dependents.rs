@@ -214,9 +214,8 @@ impl Env {
     }
 }
 
-pub fn usenet_marker(server: &str, name: &str) -> Marker {
+pub fn usenet_marker(name: &str) -> Marker {
     Marker::Usenet {
-        server: server.into(),
         layout: "AAAA".into(),
         size: 10,
         name: name.into(),
