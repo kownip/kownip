@@ -28,7 +28,7 @@
   display: grid;
   gap: 2px;
   align-content: start;
-  animation: menu-pop var(--dur-fast) var(--ease-out);
+  animation: menu-pop var(--dur-fast) var(--ease-out); --reduced-animation: var(--reduced-fade);
   transform-origin: top right;
   scrollbar-width: thin;
   scrollbar-color: var(--control) transparent;
@@ -140,8 +140,4 @@
 
 @media (max-width: 860px) {
   .menu { max-width: calc(100vw - 16px); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .menu { animation: none; }
 }

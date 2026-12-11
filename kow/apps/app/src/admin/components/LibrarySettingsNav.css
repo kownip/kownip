@@ -17,5 +17,4 @@
 /* Settings: a chevron at the end that turns down while its tabs are unfolded. */
 .lib-sub-chevron { width: 0.85em; height: 0.85em; flex: none; margin-left: auto; color: var(--faint); transition: rotate var(--dur-fast) var(--ease-soft); }
 .lib-sub-fold[aria-expanded="true"] .lib-sub-chevron { rotate: 90deg; color: inherit; }
-@media (prefers-reduced-motion: reduce) { .lib-sub-chevron { transition: none; } }
 }

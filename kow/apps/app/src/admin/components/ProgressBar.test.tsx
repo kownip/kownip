@@ -53,16 +53,7 @@ test('the fill eases toward the true value while text and aria stay true', () =>
 })
 
 test('reduced motion snaps the fill to the target on the first render', () => {
-  vi.stubGlobal('matchMedia', (query: string) => ({
-    matches: query.includes('prefers-reduced-motion'),
-    media: query,
-    onchange: null,
-    addEventListener: () => {},
-    removeEventListener: () => {},
-    addListener: () => {},
-    removeListener: () => {},
-    dispatchEvent: () => false,
-  }))
+  document.documentElement.setAttribute('data-reduced-motion', '')
   const { container } = render(<ProgressBar done={4} total={10} label="Films scan progress" />)
   const fill = container.querySelector('.bar i') as HTMLElement
   const track = container.querySelector('[role="progressbar"]') as HTMLElement

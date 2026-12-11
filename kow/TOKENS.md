@@ -159,7 +159,7 @@ like the header, `--drawer-w` (460px) wide, `--radius-panel` corners, `--shadow-
 `h1`, with an optional `description` line under it (the dialog's accessible description). A `--surface-line` hairline
 shows under the header only while the body is scrolled (`data-scrolled`). The page behind it is dimmed by `--scrim` (black
 78%); `ConfirmDialog` uses the same scrim. Under 520px wide it fills the screen with no frame. Motion is a
-short slide and fade, off under `prefers-reduced-motion`. `actions` puts buttons in the header before the close X (the
+short slide and fade (only a fade under reduced motion). `actions` puts buttons in the header before the close X (the
 episode details' Previous and Next). The centred variant (`variant="modal"`) is `--modal-w` (1240px) wide; a panel sets
 `--drawer-w` or `--modal-w` on its own class to change the width (the episode details modal uses 1040px). A form dialog
 sets it to `--modal-w-form` (680px). A form with section tabs at the left (`FormSections`) uses `--modal-w-form-nav` (880px) and a fixed height, `--modal-h-form-nav` (940px, up to the window), so a choice in it never resizes it. Under 520px the centred variant fades in only, because its slide
@@ -174,7 +174,7 @@ match `dialog[open]` as well as `[role="dialog"]`.
 
 **Preview** (`Preview.tsx`) — the large sibling of `Drawer`, for content that needs room (a sample beside the controls that
 change it, an image). The same heavy-glass panel floating `--stage-inset-x` / `--stage-inset-y` (10vw / 10vh) from the edges, so it is 80% of the
-window each way and the page still shows around it, like an image preview, with a short scale-in (off under `prefers-reduced-motion`); under 520px it fills the
+window each way and the page still shows around it, like an image preview, with a short scale-in (a fade under reduced motion); under 520px it fills the
 screen. Escape, the close button and the backdrop close it; focus goes in and returns to the opener. `actions` puts
 controls (a switch, say) in the header's right end beside the close button. Used by the subtitle designer and the
 keyboard shortcuts preview.
@@ -359,7 +359,7 @@ surfaces with a hairline and a lit top edge, and chrome is glass, not 8px flat
   `MOTION.md`. No raw `ease`, `cubic-bezier()` or millisecond values in components.
 - Motion marks change: a value updating, a job moving state. Nothing animates at
   rest.
-- `prefers-reduced-motion`: no transitions except instant colour change.
+- Reduced motion (the person's choice, or the device's): only quick fades and colour changes. See `MOTION.md`.
 
 ## States (every screen)
 
@@ -569,7 +569,7 @@ name, tag, desc, meta, error, control, stamp, extra) and `kow-page-*` (title, le
 - Page head: the title is 32px / 38px (28px / 34px on a phone admin page head); the lead `--faint` at `--fs-md`, at
   most 62ch, keeps two lines (three between 760px and 1100px, none on a phone).
 - The area fade: out over `--dur-fast` with `--ease-soft` and a 4px drop; in over `--dur-base` with `--ease-out`.
-  The stamp fades in over `--dur-base`. Reduced motion turns both off.
+  The stamp fades in over `--dur-base`. Reduced motion keeps both fades, without the drop.
 - Breakpoints: sections stack at 1100px (Developer too, which used 860px); a row's control drops under its text at
   860px; at 760px the stamp moves onto the name row.
 

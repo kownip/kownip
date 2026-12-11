@@ -7,6 +7,8 @@
 .ph-track { position: absolute; inset: 0; display: flex; translate: calc(var(--ph-slot, 0) * -100% + var(--hero-drag, 0px)) 0; transition: translate var(--dur-slow) var(--ease-out); }
 .ph-hero[data-hero-dragging] .ph-track { transition: none; }
 .ph-page { position: relative; flex: 0 0 100%; height: 100%; }
+/* Reduced motion does not slide the track: the page that becomes current fades in. */
+.ph-page[data-current] { --reduced-animation: var(--reduced-fade); }
 /* The first page after the last one is there for the auto-advance only; a swipe at the end shows the rubber band. */
 .ph-page[data-wrap] { visibility: hidden; }
 .ph-hero[data-wrapping] .ph-page[data-wrap] { visibility: visible; }
@@ -44,4 +46,3 @@
 .ph-actions .hero-btn svg { width: 18px; height: 18px; }
 
 .ph-pages.hm-pages { position: absolute; left: var(--gap); bottom: 0; height: var(--phone-pages-h); margin: 0; }
-@media (prefers-reduced-motion: reduce) { .ph-track { transition: none; } }

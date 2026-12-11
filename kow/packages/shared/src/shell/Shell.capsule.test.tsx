@@ -82,3 +82,18 @@ test('a list folded by hand unfolds again when you come back to its page', async
   await waitFor(() => expect(screen.getByRole('link', { name: 'Download' })).toHaveAttribute('aria-current', 'page'))
   await waitFor(() => expect(sub()).not.toHaveAttribute('data-folded'))
 })
+
+test.each([
+  ['starts on the old page', false, '40px'],
+  ['under reduced motion is at the new page at once', true, '200px'],
+])('after a move that rebuilds the side rail, the capsule %s', (_, reduced, y) => {
+  // Here each destination knows its place from the first frame.
+  vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockImplementation(function (this: HTMLElement) {
+    return { '/download': 40, '/library': 200 }[this.dataset.to ?? ''] ?? Number(this.dataset.y ?? 0)
+  })
+  document.documentElement.toggleAttribute('data-reduced-motion', reduced)
+  renderAt('/download')
+  cleanup()
+  const rail = renderAt('/library')
+  expect(pillY(rail)).toBe(y)
+})

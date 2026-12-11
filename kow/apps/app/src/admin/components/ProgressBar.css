@@ -17,11 +17,8 @@
   animation: kow-bar-sweep var(--dur-loop-slow) var(--ease-in-out) infinite;
   pointer-events: none;
 }
+&[data-reduced-motion] .live-bar .bar[data-running] i::after { opacity: 0; }
 
-
-@media (prefers-reduced-motion: reduce) {
-  .live-bar .bar[data-running] i::after { animation: none; opacity: 0; }
-}
 }
 
 @keyframes kow-bar-sweep {

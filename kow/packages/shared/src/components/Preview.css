@@ -1,6 +1,6 @@
 /* A large glass panel over the page, like an image preview. Tokens only; content styles live with the page that fills it. */
-.preview-backdrop { position: fixed; inset: 0; z-index: 50; background: var(--scrim-stage); animation: preview-fade var(--dur-fast) var(--ease-out); }
-.preview { position: fixed; z-index: 51; inset: var(--stage-inset-y) var(--stage-inset-x); display: flex; flex-direction: column; overflow: hidden; animation: preview-in var(--dur-base) var(--ease-out); }
+.preview-backdrop { position: fixed; inset: 0; z-index: 50; background: var(--scrim-stage); animation: preview-fade var(--dur-fast) var(--ease-out); --reduced-animation: var(--reduced-fade); }
+.preview { position: fixed; z-index: 51; inset: var(--stage-inset-y) var(--stage-inset-x); display: flex; flex-direction: column; overflow: hidden; animation: preview-in var(--dur-base) var(--ease-out); --reduced-animation: var(--reduced-fade); }
 /* the sheet material, lightened for a surface this large (TOKENS.md, Preview) */
 .preview[data-material="sheet"] { --mat-sheet-fill: var(--glass-stage); --mat-sheet-base: var(--glass-stage-base); }
 /* Inside the preview the nested fills turn into lit glass: a translucent white, and a hairline ring,
@@ -25,4 +25,3 @@
 
 @keyframes preview-in { from { transform: scale(0.97); opacity: 0; } }
 @keyframes preview-fade { from { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .preview, .preview-backdrop { animation: none; } }

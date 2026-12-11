@@ -2,6 +2,7 @@ import { useState, type KeyboardEvent, type ReactNode } from 'react'
 import { usePhoneLayout } from '../hooks/usePhoneLayout'
 import { Chips } from './Chips'
 import { Tabs, tabPanelId, type TabItem } from './Tabs'
+import { scrollBehavior } from '../motion/reducedMotion'
 import './SettingsTabs.css'
 
 /** A tab of a settings page. A tab with `sub` has no body of its own: its sub tabs choose what shows. */
@@ -40,7 +41,7 @@ function navigateFromTabs(event: KeyboardEvent<HTMLDivElement>) {
   if (!next) return
   event.preventDefault()
   next.focus({ preventScroll: true })
-  next.scrollIntoView?.({ behavior: 'smooth', block: 'nearest', inline: 'nearest' })
+  next.scrollIntoView?.({ behavior: scrollBehavior(), block: 'nearest', inline: 'nearest' })
 }
 
 /** The tab bar of a settings page. It is controlled: the page keeps the open tab (in the address, see useQueryTabs, or

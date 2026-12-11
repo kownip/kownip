@@ -9,7 +9,7 @@ beforeEach(() => {
   style = { transitionProperty: 'opacity, translate', transitionDuration: '0.15s, 380ms', transitionDelay: '0s' }
   vi.spyOn(window, 'getComputedStyle').mockImplementation(() => style as CSSStyleDeclaration)
 })
-afterEach(() => { el.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers() })
+afterEach(() => { el.remove(); vi.restoreAllMocks(); vi.useRealTimers() })
 
 function end(target: HTMLElement, propertyName: string) {
   const event = new Event('transitionend', { bubbles: true })
@@ -55,19 +55,14 @@ test('the delay counts, a short list of times repeats, and `all` covers the prop
   expect(done).toHaveBeenCalledTimes(1)
 })
 
-test('with no transition on the property it is called in a microtask', async () => {
+test.each([
+  ['with no transition', { transitionProperty: 'none', transitionDuration: '0s', transitionDelay: '0s' }],
+  ['when only other properties change (reduced motion)', { transitionProperty: 'opacity, color', transitionDuration: '0.15s', transitionDelay: '0s' }],
+])('%s it is called in a microtask', async (_, computed) => {
   const done = vi.fn()
-  style = { transitionProperty: 'none', transitionDuration: '0s', transitionDelay: '0s' }
+  style = computed
   afterTransition(el, 'translate', done)
   expect(done).not.toHaveBeenCalled()
-  await Promise.resolve()
-  expect(done).toHaveBeenCalledTimes(1)
-})
-
-test('under reduced motion it is called in a microtask', async () => {
-  const done = vi.fn()
-  vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: true })))
-  afterTransition(el, 'translate', done)
   await Promise.resolve()
   expect(done).toHaveBeenCalledTimes(1)
 })

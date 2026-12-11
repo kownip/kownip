@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { InfoIcon, isKeyboardInput, useAuth } from '@kow/shared'
+import { InfoIcon, isKeyboardInput, useAuth, scrollBehavior, reducedMotion } from '@kow/shared'
 import { seriesEpisodesQuery, seriesResumeQuery } from '../../queries/titles'
 import { type Progress } from '../playback'
 import { useSeriesMonitoring } from '../Monitoring'
@@ -132,7 +132,7 @@ export function SeasonList({ series, progress, progressPending, play, onCurrent,
     const listBox = el.getBoundingClientRect()
     const rowBox = row.getBoundingClientRect()
     const pageDelta = rowBox.top < 0 ? Math.min(0, Math.max(rowBox.top, listBox.top)) : rowBox.bottom > window.innerHeight ? Math.max(0, Math.min(rowBox.bottom, listBox.bottom) - window.innerHeight) : 0
-    if (pageDelta) window.scrollBy({ top: pageDelta, behavior: 'smooth' })
+    if (pageDelta) window.scrollBy({ top: pageDelta, behavior: scrollBehavior() })
     const follow = (time: number) => {
       if (!row.isConnected || !el.contains(document.activeElement)) return stop()
       if (!started) { started = time; previous = time }
@@ -143,7 +143,7 @@ export function SeasonList({ series, progress, progressPending, play, onCurrent,
       const top = bounds.top + (parseFloat(pad.scrollPaddingTop) || 0)
       const bottom = bounds.bottom - (parseFloat(pad.scrollPaddingBottom) || 0)
       const delta = item.top < top ? item.top - top : item.bottom > bottom ? Math.min(item.bottom - bottom, item.top - top) : 0
-      const fraction = 1 - Math.exp(-Math.max(1, time - previous) / 85)
+      const fraction = reducedMotion() ? 1 : 1 - Math.exp(-Math.max(1, time - previous) / 85)
       previous = time
       if (Math.abs(delta) > 0.5) el.scrollTop += delta * fraction
       if (time - started < 500 || (Math.abs(delta) > 1 && time - started < 1500)) frame = requestAnimationFrame(follow)

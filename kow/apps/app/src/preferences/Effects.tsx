@@ -1,4 +1,4 @@
-import { ChoiceList, Segmented, useLook, type ReduceTransparency } from '@kow/shared'
+import { ChoiceList, Segmented, useLook, type SystemSwitch } from '@kow/shared'
 
 const SURFACES = [
   { value: 'glass', label: 'Glass' },
@@ -6,7 +6,7 @@ const SURFACES = [
   { value: 'original', label: 'Original', hint: 'Coming soon', disabled: true },
 ]
 
-const TRANSPARENCY: { label: string; value: ReduceTransparency }[] = [
+const SWITCH: { label: string; value: SystemSwitch }[] = [
   { label: 'Follow system', value: 'system' },
   { label: 'On', value: 'on' },
   { label: 'Off', value: 'off' },
@@ -25,19 +25,24 @@ export function SurfaceStyle() {
   )
 }
 
-/** Swap glass for solid surfaces, or follow the device setting. Saved in this browser and applied at once. */
-export function ReduceTransparencyControl() {
+/** Follow system, On or Off. Saved in this browser and applied at once. */
+function SystemSwitchControl({ label, setting }: { label: string; setting: 'reduceTransparency' | 'reduceMotion' }) {
   const [look, setLook] = useLook()
-  const label = TRANSPARENCY.find((option) => option.value === look.reduceTransparency)?.label ?? 'Follow system'
   return (
     <Segmented
-      label="Reduce transparency"
-      options={TRANSPARENCY.map((option) => option.label)}
-      value={label}
+      label={label}
+      options={SWITCH.map((option) => option.label)}
+      value={SWITCH.find((option) => option.value === look[setting])!.label}
       onChange={(next) => {
-        const option = TRANSPARENCY.find((item) => item.label === next)
-        if (option) setLook({ reduceTransparency: option.value })
+        const option = SWITCH.find((item) => item.label === next)
+        if (option) setLook({ [setting]: option.value })
       }}
     />
   )
 }
+
+/** Swap glass for solid surfaces, or follow the device setting. */
+export const ReduceTransparencyControl = () => <SystemSwitchControl label="Reduce transparency" setting="reduceTransparency" />
+
+/** Swap slides and zooms for quick fades, or follow the device setting. */
+export const ReduceMotionControl = () => <SystemSwitchControl label="Reduce motion" setting="reduceMotion" />

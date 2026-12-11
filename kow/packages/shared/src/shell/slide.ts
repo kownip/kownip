@@ -1,14 +1,15 @@
 import { flushSync } from 'react-dom'
 import type { NavigateFunction } from 'react-router'
+import { reducedMotion } from '../motion/reducedMotion'
+import { tokenMs } from '../motion/time'
 
 /** A move within one area: the page fades out, then the router swaps it and the new page's own fade-in plays. No view
     transition, so the side rail (and its glide) is never frozen under a snapshot, and nothing is photographed. */
 async function fadeOut() {
   const page = document.querySelector<HTMLElement>('.canvas > .page')
-  if (!page || typeof page.animate !== 'function' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
-  const css = getComputedStyle(document.documentElement)
-  const duration = parseFloat(css.getPropertyValue('--dur-fast')) || 150
-  const easing = css.getPropertyValue('--ease-soft').trim() || 'ease'
+  if (!page || typeof page.animate !== 'function') return
+  const duration = tokenMs('--dur-fast') || 150
+  const easing = getComputedStyle(document.documentElement).getPropertyValue('--ease-soft').trim() || 'ease'
   const fade = page.animate({ opacity: [1, 0] }, { duration, easing, fill: 'forwards' })
   // A hidden tab does not tick animations, so never wait on one for longer than it should take.
   await Promise.race([fade.finished.catch(() => undefined), new Promise((resolve) => window.setTimeout(resolve, duration + 100))])
@@ -32,15 +33,16 @@ function endOnInput(transition: ReturnType<Document['startViewTransition']>) {
     left, back pushes it right, while the page swipes in the same direction. The browser animates the
     side rail as a view transition, and `data-slide` on `<html>` picks the
     direction for the CSS in `Shell.css`. The router commits synchronously (`useTransitions={false}`) so the new page
-    is in the DOM for the browser's "after" snapshot. Without view transitions it just navigates. */
+    is in the DOM for the browser's "after" snapshot. Without view transitions it just navigates. Under
+    reduced motion every direction is a fade. */
 export async function slideTo(navigate: NavigateFunction, to: string | number, direction: 'forward' | 'back' | 'fade' | 'cross' = 'forward', preload?: () => Promise<unknown>) {
   // A lazy page must be loaded first, or the transition would capture its loading fallback.
   if (preload) await preload().catch(() => undefined)
   // A number steps through history, which the browser applies later: fade, since there is nothing to photograph.
   if (typeof to === 'number') { await fadeOut(); navigate(to); return }
   const go = () => flushSync(() => navigate(to))
-  if (direction === 'fade') { await fadeOut(); go(); return }
-  if (!('startViewTransition' in document) || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) { go(); return }
+  if (direction === 'fade' || reducedMotion()) { await fadeOut(); go(); return }
+  if (!('startViewTransition' in document)) { go(); return }
   const root = document.documentElement
   root.dataset.slide = direction
   const transition = document.startViewTransition(go)
@@ -52,7 +54,7 @@ export async function slideTo(navigate: NavigateFunction, to: string | number, d
     `.page`. `to` is a route, or a history step such as -1. Without view transitions, or with reduced motion, it just navigates. */
 export function revealFrom(navigate: NavigateFunction, to: string | number, mode: 'open' | 'close') {
   const go = () => (typeof to === 'number' ? navigate(to) : flushSync(() => navigate(to)))
-  if (!('startViewTransition' in document) || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) { go(); return }
+  if (!('startViewTransition' in document) || reducedMotion()) { go(); return }
   const root = document.documentElement
   root.dataset.reveal = mode
   const update = typeof to === 'number'
@@ -98,7 +100,7 @@ export function animateHistory(preload?: (hash: string) => Promise<unknown> | un
     if (replaying) return
     const a = areaOf(before)
     const b = areaOf(location.hash)
-    if (!a || !b || !('startViewTransition' in document) || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+    if (!a || !b || !('startViewTransition' in document)) return
     event.stopImmediatePropagation()
     const target = location.hash
     const direction = 'fade' as const

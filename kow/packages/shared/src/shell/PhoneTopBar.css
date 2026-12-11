@@ -32,7 +32,7 @@ button.ph-search:active { scale: 0.98; }
 /* Open search: the field takes the bar's width, and the mark and the buttons at the right step aside. Its X closes it. */
 .ph-bar[data-searching] .ph-brand { width: 0; margin-right: -10px; overflow: hidden; opacity: 0; pointer-events: none; }
 .ph-bar[data-searching] .ph-tools { grid-template-columns: 0fr; margin-left: -10px; overflow: hidden; opacity: 0; pointer-events: none; }
-.ph-clear { display: grid; place-items: center; flex: none; width: 24px; height: 24px; margin-right: -6px; padding: 0; border: 0; border-radius: 50%; background: var(--active); color: var(--muted); cursor: pointer; animation: ph-clear-in var(--dur-base) var(--ease-out); }
+.ph-clear { display: grid; place-items: center; flex: none; width: 24px; height: 24px; margin-right: -6px; padding: 0; border: 0; border-radius: 50%; background: var(--active); color: var(--muted); cursor: pointer; animation: ph-clear-in var(--dur-base) var(--ease-out); --reduced-animation: var(--reduced-fade); }
 .ph-clear svg { width: 14px; height: 14px; }
 .ph-search input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; display: none; }
 
@@ -41,8 +41,3 @@ button.ph-search:active { scale: 0.98; }
 
 /* The X arrives with the open field. */
 @keyframes ph-clear-in { from { opacity: 0; scale: 0.6; } }
-
-@media (prefers-reduced-motion: reduce) {
-  .ph-bar, .ph-search, .ph-brand, .ph-tools { transition: none !important; }
-  .ph-clear { animation: none; }
-}

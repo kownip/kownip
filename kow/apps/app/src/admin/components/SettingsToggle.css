@@ -16,9 +16,8 @@
 .btn.settings-toggle:not([data-material]) { border-color: transparent; }
 .settings-toggle { color: var(--text); transition: background-color var(--dur-fast) var(--ease-soft), color var(--dur-fast) var(--ease-soft), scale var(--dur-slow) var(--ease-overshoot); }
 .settings-toggle:active { transform: none; scale: 0.9; transition: background-color var(--dur-fast) var(--ease-soft), color var(--dur-fast) var(--ease-soft), scale var(--dur-fast) var(--ease-out); }
-@media (prefers-reduced-motion: reduce) { .settings-toggle, .settings-toggle:active { transition: none; scale: 1; } }
+&[data-reduced-motion] .settings-toggle:active { transform: none; }
 .settings-toggle[aria-pressed="true"] { color: var(--accent); }
-@media (prefers-reduced-motion: reduce) { .settings-toggle .knob { animation: none; } }
 }
 
 @keyframes knob-slide { from { translate: calc((1 - var(--on, 0)) * var(--by) * 1px) 0; } }

@@ -17,7 +17,7 @@
   -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); /* material-allow: the vignette blurs the page behind it, it is not a surface */
   -webkit-mask-image: radial-gradient(ellipse var(--rx) var(--ry) at var(--x) var(--y), transparent 0%, rgb(0 0 0 / 0.04) 10%, rgb(0 0 0 / 0.12) 22%, rgb(0 0 0 / 0.25) 36%, rgb(0 0 0 / 0.42) 52%, rgb(0 0 0 / 0.63) 68%, rgb(0 0 0 / 0.84) 84%, #000 100%);
   mask-image: radial-gradient(ellipse var(--rx) var(--ry) at var(--x) var(--y), transparent 0%, rgb(0 0 0 / 0.04) 10%, rgb(0 0 0 / 0.12) 22%, rgb(0 0 0 / 0.25) 36%, rgb(0 0 0 / 0.42) 52%, rgb(0 0 0 / 0.63) 68%, rgb(0 0 0 / 0.84) 84%, #000 100%);
-  animation: spot-fade var(--dur-slow) var(--ease-soft);
+  animation: spot-fade var(--dur-slow) var(--ease-soft); --reduced-animation: var(--reduced-fade);
 }
 
 /* The marked target wears the keyboard-focus outline (see base.css) while the tip shows. The outline sits inside the
@@ -29,10 +29,9 @@
   animation: spot-mark var(--dur-slow) var(--ease-elastic);
 }
 @keyframes spot-mark { from { outline-offset: 0; } to { outline-offset: -4px; } }
-@media (prefers-reduced-motion: reduce) { [data-spot-target] { animation: none; } }
 
-.spot-card { position: fixed; isolation: isolate; display: grid; gap: 8px; padding: 16px 18px 14px; font-size: var(--fs-sm); color: var(--text); animation: spot-rise var(--dur-base) var(--ease-out); }
-.spot-card[data-static] { animation: none; }
+.spot-card { position: fixed; isolation: isolate; display: grid; gap: 8px; padding: 16px 18px 14px; font-size: var(--fs-sm); color: var(--text); animation: spot-rise var(--dur-base) var(--ease-out); --reduced-animation: var(--reduced-fade); }
+.spot-card[data-static] { animation: none; --reduced-animation: none; }
 .spot-card[data-side="above"] { --rise: 6px; }
 .spot-card[data-side="below"] { --rise: -6px; }
 .spot-card b { font-size: var(--fs-md); font-weight: 600; }

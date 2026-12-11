@@ -36,7 +36,8 @@
 .lb-open:hover svg { translate: 2px 0; }
 .lb-open:active { transform: none; scale: 0.93; transition: background-color var(--dur-fast) var(--ease-soft), scale var(--dur-fast) var(--ease-out); }
 .lb-open:active svg { translate: 4px 0; transition: translate var(--dur-fast) var(--ease-out); }
-@media (prefers-reduced-motion: reduce) { .lb-open, .lb-open svg, .lb-open:active, .lb-open:active svg { transition: none; } .lb-open:active { scale: none; } .lb-open:hover svg, .lb-open:active svg { translate: none; } }
+html[data-reduced-motion] .lb-open svg { translate: none !important; }
+html[data-reduced-motion] .lb-open:active { transform: none !important; }
 .lb-actions .icon-btn { width: 32px; height: 32px; margin: 0; }
 .lb-actions .icon-btn[aria-pressed="true"] { color: var(--text); }
 .lb-actions .icon-btn[aria-pressed="true"] svg { fill: currentColor; }
@@ -82,5 +83,4 @@
 }
 
 /* A different scope fades in rather than swapping. */
-.lb-body { animation: page-in var(--dur-base) var(--ease-out); }
-@media (prefers-reduced-motion: reduce) { .lb-body { animation: none; } }
+.lb-body { animation: page-in var(--dur-base) var(--ease-out); --reduced-animation: var(--reduced-fade); }

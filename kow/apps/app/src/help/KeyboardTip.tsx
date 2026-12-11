@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Link, useLocation } from 'react-router'
-import { HelpIcon, Keycap, Preview, Spotlight, Switch, defineKeys, defineTextKey, readStored, useAuth, writeStored } from '@kow/shared'
+import { HelpIcon, Keycap, Preview, Spotlight, Switch, defineKeys, defineTextKey, readStored, useAuth, writeStored, reducedMotion } from '@kow/shared'
 import { APP_KEYS } from '../storageKeys'
 import { useHelpButton } from './helpButton'
 import { KEYS, KeyList } from './KeyList'
@@ -128,7 +128,7 @@ function KeyboardTipExample() {
   const [visible, setVisible] = useState(false)
   useEffect(() => {
     // Match Spotlight's --dur-slow entrance (MOTION.md); reduced motion starts immediately.
-    const delay = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 0 : 380
+    const delay = reducedMotion() ? 0 : 380
     const show = window.setTimeout(() => setVisible(true), delay)
     const hide = window.setTimeout(() => setVisible(false), delay + 2500)
     return () => { window.clearTimeout(show); window.clearTimeout(hide) }

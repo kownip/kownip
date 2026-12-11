@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { animateHistory } from './slide'
+import type { NavigateFunction } from 'react-router'
+import { animateHistory, slideTo } from './slide'
 
 const popped = () => new Promise<void>((resolve) => window.addEventListener('popstate', () => setTimeout(resolve, 0), { once: true }))
 
@@ -37,5 +38,25 @@ describe('animateHistory', () => {
     expect(start).not.toHaveBeenCalled()
     expect(router).toHaveBeenCalledTimes(1)
     window.removeEventListener('popstate', router)
+  })
+})
+
+describe('slideTo under reduced motion', () => {
+  afterEach(() => { delete (document as { startViewTransition?: unknown }).startViewTransition; document.body.replaceChildren() })
+
+  it.each(['forward', 'back', 'cross', 'fade'] as const)('%s fades the page out, then goes, and nothing slides', async (direction) => {
+    document.documentElement.setAttribute('data-reduced-motion', '')
+    const start = vi.fn()
+    Object.assign(document, { startViewTransition: start })
+    document.body.innerHTML = '<div class="canvas"><main class="page"></main></div>'
+    const order: string[] = []
+    document.querySelector<HTMLElement>('.page')!.animate = ((frames: Keyframe) => {
+      order.push(`fade ${Object.keys(frames).join()}`)
+      return { finished: Promise.resolve() }
+    }) as unknown as Element['animate']
+    await slideTo(((to: string) => { order.push(to) }) as unknown as NavigateFunction, '/admin', direction)
+    expect(order).toEqual(['fade opacity', '/admin'])
+    expect(start).not.toHaveBeenCalled()
+    expect(document.documentElement).not.toHaveAttribute('data-slide')
   })
 })

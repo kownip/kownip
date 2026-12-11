@@ -35,7 +35,7 @@ test('keeps the opening sequence active until the view transition finishes', asy
 })
 
 test('reduced motion opens immediately without a view transition', () => {
-  vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: true })))
+  document.documentElement.setAttribute('data-reduced-motion', '')
   const transition = vi.fn()
   Object.defineProperty(document, 'startViewTransition', { configurable: true, value: transition })
   try {
@@ -43,7 +43,7 @@ test('reduced motion opens immediately without a view transition', () => {
     openTitle(navigate, card(), '/title/t1', { shelf: 'Just added', id: 't1' })
     expect(navigate).toHaveBeenCalledWith('/title/t1')
     expect(transition).not.toHaveBeenCalled()
-    expect(arrivedByCard()).toBe(false)
+    expect(arrivedByCard()).toBe(true) // so nothing on the page fades in
     expect(document.documentElement).not.toHaveAttribute('data-opening')
     const toggle = vi.fn()
     toggleTitleHero(toggle, true)
@@ -149,6 +149,7 @@ test('phone: Back shrinks the title header into the card it was opened from, and
 
 test('under reduced motion a poster opens at once, with no shared name', () => {
   vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: true, media: query })))
+  document.documentElement.setAttribute('data-reduced-motion', '')
   Object.defineProperty(document, 'startViewTransition', { configurable: true, value: vi.fn() })
   const navigate = vi.fn() as unknown as NavigateFunction
   const el = card()
@@ -203,4 +204,27 @@ test('a phone opens the title sheet at once; a wide screen waits for the title (
   } finally {
     Reflect.deleteProperty(document, 'startViewTransition')
   }
+})
+
+test('under reduced motion a wide screen opens on the finished page, and a later click or move wins over the wait', async () => {
+  document.documentElement.setAttribute('data-reduced-motion', '')
+  const navigate = vi.fn()
+  const open = (id: string, ready: Promise<unknown>) => openTitle(navigate as unknown as NavigateFunction, card(), `/title/${id}`, { shelf: 'Just added', id }, ready)
+  const waits = () => { let done!: () => void; const ready = new Promise<void>((r) => { done = r }); return { ready, done } }
+  const flush = () => new Promise((r) => setTimeout(r))
+  const first = waits()
+  open('t1', first.ready)
+  expect(navigate).not.toHaveBeenCalled()
+  const second = waits()
+  open('t2', second.ready)
+  first.done(); second.done()
+  await flush()
+  expect(navigate.mock.calls).toEqual([['/title/t2']])
+
+  const third = waits()
+  open('t3', third.ready)
+  history.pushState(null, '', '#/library')
+  third.done()
+  await flush()
+  expect(navigate).toHaveBeenCalledTimes(1)
 })

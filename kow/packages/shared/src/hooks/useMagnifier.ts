@@ -1,4 +1,5 @@
 import { useEffect, useRef, type PointerEvent, type RefObject } from 'react'
+import { reducedMotion } from '../motion/reducedMotion'
 
 /** The magnifier: press and drag across a bar of items and its capsule becomes a lens that follows the pointer
     on an underdamped spring (a quick drag overshoots and stretches along its motion) while each item is
@@ -141,7 +142,7 @@ export function useMagnifier(ref: RefObject<HTMLElement | null>, options: Magnif
     state.raf = requestAnimationFrame(frame)
     const dt = Math.min((now - state.at) / 1000, 0.032)
     state.at = now
-    const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    const still = reducedMotion()
     if (still) {
       state.pos = state.target
       state.size = state.targetSize
@@ -163,7 +164,8 @@ export function useMagnifier(ref: RefObject<HTMLElement | null>, options: Magnif
       const length = v ? el.offsetHeight : el.offsetWidth
       const at = within(bar, el)
       const mid = (v ? at.top : at.left) + length / 2
-      const near = Math.max(0, 1 - Math.abs(mid - centre) / length)
+      // Reduced motion: the lens follows the pointer, but the items do not grow.
+      const near = still ? 0 : Math.max(0, 1 - Math.abs(mid - centre) / length)
       el.style.setProperty('--mag', (near * near * (3 - 2 * near)).toFixed(3))
     }
   }

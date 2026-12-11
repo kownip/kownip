@@ -5,7 +5,7 @@
 .acq-ring, .acq-spin { flex: none; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 .acq-ring-track { stroke: color-mix(in srgb, currentColor 28%, transparent); }
 .acq-ring-fill { transition: stroke-dasharray var(--dur-slow) var(--ease-out); }
-.acq-spin { animation: acq-turn var(--dur-loop) var(--ease-in-out) infinite; }
+.acq-spin { animation: acq-turn var(--dur-loop) var(--ease-in-out) infinite; --reduced-animation: var(--reduced-pulse); }
 @keyframes acq-turn { to { rotate: 360deg; } }
 .acq-icon { flex: none; width: 18px; height: 18px; }
 

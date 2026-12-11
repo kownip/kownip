@@ -171,17 +171,6 @@ test('reveals Home artwork when it loads and falls back if it fails', async () =
   expect(card.querySelector('.hm-ph')).toHaveTextContent('Ashfall Tapes')
 })
 
-test('with reduced motion a loaded picture is shown at once and its skeleton goes', async () => {
-  vi.stubGlobal('matchMedia', (query: string) => ({ matches: /reduce|min-width/.test(query), media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }))
-  const shelf = await home()
-  await screen.findByRole('heading', { name: 'Continue watching' })
-  const card = await shelf('Continue watching').findByRole('button', { name: /^Ashfall Tapes/ })
-  const image = card.querySelector<HTMLImageElement>('.hm-image')!
-  fireEvent.load(image)
-  expect(image).toHaveAttribute('data-ready', 'shown')
-  expect(card.querySelector('.hm-image-loading')).not.toBeInTheDocument()
-})
-
 test('a series poster has a play control even before its next episode is resolved', async () => {
   const shelf = await home(false, undefined, false, false, false, undefined, false, true)
   await screen.findByRole('heading', { name: 'Just added' })
@@ -1400,11 +1389,12 @@ test('a dotted query suggests the settings areas and then the keys, and a sugges
 })
 
 /** A 390px phone: every phone query matches, hover does not. */
-const phoneWidth = () => vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: query.includes('max-width') && !query.includes('prefers-reduced-motion'), media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
+const phoneWidth = () => vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: query.includes('max-width'), media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
 
 test.each([
   ['a wide screen', () => {}, { block: 'center', inline: 'nearest', behavior: 'smooth' }],
   ['a phone', phoneWidth, { block: 'nearest', inline: 'nearest', behavior: 'instant' }],
+  ['a wide screen with reduced motion', () => document.documentElement.setAttribute('data-reduced-motion', ''), { block: 'center', inline: 'nearest', behavior: 'instant' }],
 ] as const)('back on Home, the opened card takes focus and scrolls into view once, on %s', async (_, width, how) => {
   width()
   const scrolled: unknown[][] = []

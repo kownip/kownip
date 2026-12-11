@@ -28,5 +28,3 @@
 .kow-more-row[data-tone="danger"] .kow-more-icon { color: inherit; }
 .kow-more-row[data-tone="danger"] .kow-more-label { flex: none; }
 .kow-more-row:disabled { opacity: 0.6; cursor: progress; }
-
-@media (prefers-reduced-motion: reduce) { .kow-more-row { transition: none; } }

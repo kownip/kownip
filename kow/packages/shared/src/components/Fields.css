@@ -51,7 +51,6 @@
 :root[data-sheen] .kow-switch:disabled .kow-switch-track[data-material]::after { display: none; }
 .kow-switch-text { display: grid; gap: 2px; min-width: 0; text-align: left; }
 .kow-switch-hint { color: var(--faint); font-size: var(--fs-xs); font-weight: 400; line-height: 18px; }
-@media (prefers-reduced-motion: reduce) { .kow-switch-track, .kow-switch-thumb { transition: none; } }
 
 .kow-choices { display: grid; gap: 4px; }
 .kow-choice { position: relative; display: flex; align-items: center; gap: 10px; min-height: var(--control-height); padding: 0 12px; border-radius: var(--radius-control); color: var(--text); font-size: var(--fs-sm); font-weight: 500; cursor: pointer; }
@@ -75,12 +74,13 @@
 .kow-slider-input::-moz-range-thumb { width: var(--thumb); height: var(--thumb); border: 0; border-radius: var(--radius-control); background: var(--text); transition: scale var(--dur-fast) var(--ease-soft); }
 .kow-slider-input:hover::-webkit-slider-thumb { scale: 1.1; }
 .kow-slider-input:hover::-moz-range-thumb { scale: 1.1; }
+html[data-reduced-motion] .kow-slider-input::-webkit-slider-thumb { transition: none; scale: none; }
+html[data-reduced-motion] .kow-slider-input::-moz-range-thumb { transition: none; scale: none; }
 .kow-slider-input:focus-visible:where([data-input-mode="keyboard"] *) { outline: 0; }
 .kow-slider-input:focus-visible:where([data-input-mode="keyboard"] *)::-webkit-slider-thumb { box-shadow: 0 0 0 2px var(--ground), 0 0 0 4px var(--text); }
 .kow-slider-input:focus-visible:where([data-input-mode="keyboard"] *)::-moz-range-thumb { box-shadow: 0 0 0 2px var(--ground), 0 0 0 4px var(--text); }
 .kow-slider[data-disabled] { opacity: 0.5; }
 .kow-slider-input:disabled { cursor: default; }
-@media (prefers-reduced-motion: reduce) { .kow-slider-input::-webkit-slider-thumb, .kow-slider-input::-moz-range-thumb { transition: none; } }
 
 .kow-colors { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 .kow-colors-row { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -93,7 +93,6 @@
 .kow-swatch input:disabled { cursor: default; }
 .kow-swatch:has(input:disabled) { opacity: 0.5; }
 .kow-swatch-custom span:empty { background: conic-gradient(var(--negative), var(--warning), var(--positive), var(--accent), var(--negative)); }
-@media (prefers-reduced-motion: reduce) { .kow-swatch span { transition: none; } }
 
 /* The standard dropdown (Select): a hairline pill, key in --muted, value in ink, a chevron when it opens. */
 .kow-select { display: inline-flex; align-items: center; gap: 8px; height: var(--control-height); padding: 0 10px 0 14px; border-radius: var(--radius-control); color: var(--text); font: inherit; font-size: var(--fs-sm); white-space: nowrap; cursor: pointer; }
@@ -121,11 +120,11 @@
 .kow-dial-track { fill: none; stroke: var(--accent); stroke-width: 6; }
 .kow-dial-dot { fill: var(--text); stroke: none; transition: scale var(--dur-fast) var(--ease-soft); transform-box: fill-box; transform-origin: center; }
 .kow-dial:hover .kow-dial-dot { scale: 1.1; }
+html[data-reduced-motion] .kow-dial-dot { scale: none !important; }
 .kow-dial:focus-visible:where([data-input-mode="keyboard"] *) { outline: 0; }
 .kow-dial:focus-visible:where([data-input-mode="keyboard"] *) .kow-dial-dot { stroke: var(--ground); stroke-width: 2; paint-order: stroke; }
 .kow-dial-value { color: var(--text); font-size: var(--fs-md); font-weight: 500; font-variant-numeric: tabular-nums; pointer-events: none; }
 .kow-dial[data-disabled] { opacity: 0.5; cursor: default; }
-@media (prefers-reduced-motion: reduce) { .kow-dial-dot { transition: none; } }
 
 /* The checkbox: the native input sits invisibly over a drawn box, so the keyboard, forms and assistive tech get the real control. */
 .kow-check { position: relative; display: inline-grid; flex: none; width: 20px; height: 20px; }
@@ -145,7 +144,6 @@
 .kow-check input:disabled:checked + .kow-check-box { background: var(--faint); }
 .kow-check-row { display: inline-flex; align-items: center; gap: 10px; min-height: var(--control-height); color: var(--text); font-size: var(--fs-sm); font-weight: 500; cursor: pointer; }
 .kow-check-row:has(input:disabled) { color: var(--faint); cursor: default; }
-@media (prefers-reduced-motion: reduce) { .kow-check-box, .kow-check-tick, .kow-check-dash { transition: none; } }
 
 /* A disabled control is inert: no hover wash, no lens, and none of the material's pointer light on its edge. */
 .kow-segmented[data-disabled] { pointer-events: none; }

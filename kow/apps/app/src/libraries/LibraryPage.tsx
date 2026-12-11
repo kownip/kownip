@@ -1,7 +1,7 @@
 import { useMemo, useState, type CSSProperties } from 'react'
 import { Link, Navigate, useParams, useSearchParams } from 'react-router'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
-import { CheckIcon, DotsIcon, Drawer, Menu, ErrorPanel, SlidersIcon, Select, SkeletonBar, Surface, getConfig, imageWidthFor, posterSrc, type MenuEntry, type components } from '@kow/shared'
+import { CheckIcon, DotsIcon, Drawer, Menu, ErrorPanel, SlidersIcon, Select, SkeletonBar, Surface, getConfig, imageWidthFor, posterSrc, scrollBehavior, type MenuEntry, type components } from '@kow/shared'
 import { AppShell } from '../AppShell'
 import { allTitlesQuery, libraryCollectionsQuery, libraryGenresQuery, type TitleSort } from '../queries/libraries'
 import { titleQuery } from '../queries/titles'
@@ -120,7 +120,7 @@ function Titles({ lib, collections, params, setParams }: { lib: Library; collect
   const genreItems: MenuEntry[] = [{ label: 'All genres', checked: !genre, onSelect: () => set('genre', '') }, ...genres.map((g) => ({ label: g, checked: g === genre, onSelect: () => set('genre', g) }))]
   const collectionItems: MenuEntry[] = [{ label: 'All', checked: !collection, onSelect: () => set('collection', '') }, ...collections.map((c) => ({ label: c.name, checked: c.id === collection, onSelect: () => set('collection', c.id) }))]
   const letters = new Set(shown.map((t) => letterOf(t.title)))
-  const jump = (letter: string) => document.querySelector(`.lp-grid [data-letter="${letter}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  const jump = (letter: string) => document.querySelector(`.lp-grid [data-letter="${letter}"]`)?.scrollIntoView({ behavior: scrollBehavior(), block: 'start' })
   const sortLabel = options.find((s) => s.id === sort)!.label
   const filtered = [genre, collections.find((c) => c.id === collection)?.name].filter(Boolean).join(' · ')
   return (

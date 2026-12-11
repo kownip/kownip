@@ -20,4 +20,3 @@
 .plb-chevron { flex: none; color: var(--faint); }
 .plb-item .menu-wrap { flex: none; margin-right: 4px; }
 .plb-more { width: 40px; height: 40px; margin: 0; }
-@media (prefers-reduced-motion: reduce) { .plb-row { transition: none; } }

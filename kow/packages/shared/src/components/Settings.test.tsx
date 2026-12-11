@@ -8,9 +8,9 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-/** matchMedia that answers `reduce` for reduced motion and false for everything else. */
-const motion = (reduce: boolean) =>
-  vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: reduce && query.includes('reduce'), addEventListener: vi.fn(), removeEventListener: vi.fn() })))
+/** A browser: the fade runs only where there is matchMedia. */
+const browser = () =>
+  vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
 
 test('a row marks its setting, shows its tag and tone, and draws the control with a Saved stamp', () => {
   render(
@@ -84,7 +84,7 @@ test('an area with a tab is that tab\'s tabpanel', () => {
 })
 
 test('a new area: the old body fades out, then the new one is drawn; a newer choice restarts the wait', () => {
-  motion(false)
+  browser()
   vi.useFakeTimers()
   const draw = (area: string) => <SettingsArea area={area}>{(a) => <p>Body {a}</p>}</SettingsArea>
   const { rerender, container } = render(draw('a'))
@@ -103,8 +103,8 @@ test('a new area: the old body fades out, then the new one is drawn; a newer cho
   expect(fade).not.toHaveAttribute('data-leaving')
 })
 
-test('with reduced motion the new area is drawn at once', () => {
-  motion(true)
+test('where nothing animates the new area is drawn at once', () => {
+  vi.stubGlobal('matchMedia', undefined)
   const draw = (area: string) => <SettingsArea area={area}>{(a) => <p>Body {a}</p>}</SettingsArea>
   const { rerender, container } = render(draw('a'))
   rerender(draw('b'))

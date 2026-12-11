@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { EmptyState, HeroActions, HeroButton, Hero, HeroTitle, InfoIcon, PlayIcon, isKeyboardInput, useAuth } from '@kow/shared'
+import { EmptyState, HeroActions, HeroButton, Hero, HeroTitle, InfoIcon, PlayIcon, isKeyboardInput, useAuth, scrollBehavior } from '@kow/shared'
 import { ChromeProvider, type Chrome } from './chrome'
 import { useHeroIntent } from './heroIntent'
 import { useContinueWatching, useDeferredRows, useHomeRows, type DeferredRow, type HomeRow } from './useHomeRows'
@@ -153,7 +153,7 @@ export function HomeBody({ chrome, data, top, embedded, hero: showHero = true, e
     if (!returning.current || !hero.current || !readyHero) return
     const target = returning.current.target === 'hero' ? (skipHeroKeyboard ? page.current?.querySelector<HTMLElement>('.hm-row [data-hero-current] .hm-open, .hm-row .hm-open') : hero.current) : hero.current.querySelector<HTMLElement>('[data-hero-play]')
     target?.focus({ preventScroll: true })
-    target?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
+    target?.scrollIntoView?.({ behavior: scrollBehavior(), block: 'nearest' })
     returning.current = undefined
     returningHero = undefined
   }, [featured, readyHero, skipHeroKeyboard])
@@ -171,7 +171,7 @@ export function HomeBody({ chrome, data, top, embedded, hero: showHero = true, e
       const bounds = row.getBoundingClientRect()
       const selected = card.getBoundingClientRect()
       const delta = selected.left < bounds.left ? selected.left - bounds.left : selected.right > bounds.right ? selected.right - bounds.right : 0
-      if (delta) row.scrollBy({ left: delta, behavior: 'smooth' })
+      if (delta) row.scrollBy({ left: delta, behavior: scrollBehavior() })
     }
     showCurrent()
     const el = hero.current

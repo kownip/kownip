@@ -24,7 +24,7 @@
 .lib-sheet-body { padding: 0; gap: var(--space-sm); }
 .lib-sheet-id { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 0; color: var(--muted); font-size: var(--fs-xs); }
 .lib-sheet-tabs { display: grid; }
-.lib-sheet-panel { display: grid; align-content: start; gap: var(--space-md); min-height: 300px; animation: lib-panel-in var(--dur-base) var(--ease-out); }
+.lib-sheet-panel { display: grid; align-content: start; gap: var(--space-md); min-height: 300px; animation: lib-panel-in var(--dur-base) var(--ease-out); --reduced-animation: var(--reduced-fade); }
 .lib-sheet-bar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; width: 100%; }
 .lib-sheet-bar .btn { justify-content: center; min-width: 0; white-space: nowrap; }
 .lib-sheet-bar .btn svg { width: var(--icon); height: var(--icon); flex: none; }
@@ -48,4 +48,3 @@
 }
 
 @keyframes lib-panel-in { from { opacity: 0; translate: 0 4px; } }
-@media (prefers-reduced-motion: reduce) { :where(html[data-app="admin"]) .lib-sheet-panel { animation: none; } }

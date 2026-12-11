@@ -1,7 +1,8 @@
+import { ms } from './time'
+
 /** How long past the computed end to wait for a `transitionend` that does not come. */
 const MARGIN_MS = 50
 
-const ms = (time: string) => parseFloat(time) * (time.trim().endsWith('ms') ? 1 : 1000) || 0
 const list = (value: string) => value.split(',').map((v) => v.trim())
 
 /** The time `property` takes to change on `el`, with its delay (ms); 0 when it does not animate. */
@@ -17,8 +18,8 @@ function transitionMs(el: HTMLElement, property: string): number {
 }
 
 /** Calls `done` once: when `property` ends its transition on `el`, or after the element's own computed
-    transition duration plus a margin, whichever is first. With no transition, or under reduced motion, it calls `done`
-    in a microtask. Call it after the change that starts the transition. Returns a cancel function. */
+    transition duration plus a margin, whichever is first. With no transition on `property` (reduced motion
+    leaves only fades and colours) it calls `done` in a microtask. Call it after the change that starts the transition. Returns a cancel function. */
 export function afterTransition(el: HTMLElement, property: string, done: () => void): () => void {
   let timer: number | undefined
   let over = false
@@ -34,8 +35,7 @@ export function afterTransition(el: HTMLElement, property: string, done: () => v
   }
   // A child's transition bubbles up to here too.
   const onEnd = (event: TransitionEvent) => { if (event.target === el && event.propertyName === property) finish() }
-  const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
-  const duration = reduced ? 0 : transitionMs(el, property)
+  const duration = transitionMs(el, property)
   if (duration > 0) {
     el.addEventListener('transitionend', onEnd)
     timer = window.setTimeout(finish, duration + MARGIN_MS)

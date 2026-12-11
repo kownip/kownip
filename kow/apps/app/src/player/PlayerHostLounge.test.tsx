@@ -71,6 +71,7 @@ beforeEach(() => {
   vi.useFakeTimers()
   installMedia()
   vi.stubGlobal('matchMedia', (query: string) => ({ matches: true, media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, onchange: null, dispatchEvent: () => false }))
+  document.documentElement.setAttribute('data-reduced-motion', '') // the opening ends at once
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
   vi.mocked(requestPlayback).mockClear()
   vi.mocked(saveProgress).mockClear()

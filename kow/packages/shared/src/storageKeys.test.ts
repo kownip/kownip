@@ -11,8 +11,8 @@ afterEach(() => localStorage.clear())
 // What the code before the storage module wrote must read back the same.
 
 test('look: a saved object, and a field that is wrong keeps its default', () => {
-  localStorage.setItem(STORAGE_KEYS.look, JSON.stringify({ theme: 'glass', reduceTransparency: 'on' }))
-  expect(getLook()).toEqual({ theme: 'glass', reduceTransparency: 'on' })
+  localStorage.setItem(STORAGE_KEYS.look, JSON.stringify({ theme: 'glass', reduceTransparency: 'on', reduceMotion: 'off' }))
+  expect(getLook()).toEqual({ theme: 'glass', reduceTransparency: 'on', reduceMotion: 'off' })
   localStorage.setItem(STORAGE_KEYS.look, JSON.stringify({ theme: 'neon', reduceTransparency: 'off' }))
   expect(getLook()).toEqual({ ...DEFAULT_LOOK, reduceTransparency: 'off' })
 })

@@ -48,6 +48,8 @@
    soon as its picture shows (from the start of a pass the ease-in keeps it still for seconds). */
 .auth-strip img[data-loaded], .auth-strip:nth-child(even) img[data-loaded] { clip-path: inset(0); transform: skewX(10deg); animation: auth-drift var(--dur-drift) var(--ease-drift) calc(var(--dur-drift) * -0.5) infinite alternate; }
 .auth-strip:nth-child(even) img[data-loaded] { animation-direction: alternate-reverse; }
+/* Reduced motion: the pictures fade in where they are, all at once. */
+html[data-reduced-motion] .auth-art img { transition-delay: 0s; }
 /* The drift: `translate` is in the strip's own (skewed) space, so a vertical move runs along the slant. Odd strips
    start low and rise, even strips start high and sink. 3% of the picture stays inside its 6% overhang. */
 @keyframes auth-drift { from { translate: 0 3%; } to { translate: 0 -3%; } }
@@ -56,8 +58,4 @@
   .auth { grid-template-columns: minmax(420px, 1fr) minmax(0, 1.25fr); gap: var(--inset-art); }
   .auth-art { position: sticky; inset: auto; z-index: auto; top: var(--inset-art); height: calc(100dvh - 2 * var(--inset-art)); border-radius: var(--radius-art); background: var(--ground); }
   .auth-art::after { content: none; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .auth-art img { transition-property: opacity; transition-delay: 0s; }
-  .auth-strip img[data-loaded], .auth-strip:nth-child(even) img[data-loaded] { animation: none; }
 }

@@ -8,10 +8,10 @@
 .pl-more { min-width: 28px; height: 28px; padding: 0 6px; border-radius: var(--radius-control); background: var(--control); font-variant-numeric: tabular-nums; }
 .pl-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-.pl-notice { position: absolute; z-index: 6; top: 64px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 24px); padding: 8px 14px; font-size: var(--fs-sm); animation: pl-notice-in var(--dur-base) var(--ease-out); }
+.pl-notice { position: absolute; z-index: 6; top: 64px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 24px); padding: 8px 14px; font-size: var(--fs-sm); animation: pl-notice-in var(--dur-base) var(--ease-out); --reduced-animation: var(--reduced-fade); }
 @keyframes pl-notice-in { from { opacity: 0; transform: translate(-50%, -6px); } }
 
-.pl-prompt, .pl-waiting { position: absolute; z-index: 7; left: 50%; bottom: 120px; transform: translateX(-50%); display: grid; gap: 10px; width: min(420px, calc(100% - 24px)); padding: 14px; color: var(--text); font-size: var(--fs-sm); animation: pl-notice-in var(--dur-base) var(--ease-out); }
+.pl-prompt, .pl-waiting { position: absolute; z-index: 7; left: 50%; bottom: 120px; transform: translateX(-50%); display: grid; gap: 10px; width: min(420px, calc(100% - 24px)); padding: 14px; color: var(--text); font-size: var(--fs-sm); animation: pl-notice-in var(--dur-base) var(--ease-out); --reduced-animation: var(--reduced-fade); }
 .pl-waiting { top: 50%; bottom: auto; transform: translate(-50%, -50%); text-align: center; justify-items: center; }
 .pl-prompt p, .pl-waiting p { margin: 0; }
 .pl-prompt-row { display: flex; flex-wrap: wrap; gap: 8px; }

@@ -1,3 +1,4 @@
+import { scrollBehavior } from '@kow/shared'
 import type { KeyboardEvent } from 'react'
 
 const controls = 'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), li.poster-card[tabindex="0"], [tabindex]:not([tabindex="-1"])'
@@ -39,5 +40,5 @@ export function libraryArrowNavigation(event: KeyboardEvent<HTMLDivElement>) {
   if (!next) return
   event.preventDefault()
   next.focus({ preventScroll: true })
-  next.scrollIntoView?.({ behavior: 'smooth', block: 'nearest', inline: 'nearest' })
+  next.scrollIntoView?.({ behavior: scrollBehavior(), block: 'nearest', inline: 'nearest' })
 }

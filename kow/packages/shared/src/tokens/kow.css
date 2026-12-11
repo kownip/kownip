@@ -142,6 +142,11 @@
   --dur-loop-slow: 1800ms; /* one pass of a slow sweep across a bar that fills (with --ease-in-out) */
   --dur-instant: 70ms;     /* a hover box clearing before something else moves (the side rail, after a click) */
   --stagger-step: 120ms;   /* the delay between rows of a loading list that pulse one after another */
+  /* Reduced motion (styles/base.css): the one time of every change, and the animations that can replace a component's own. */
+  --dur-reduced: 150ms;
+  --reduced-fade: reduced-fade var(--dur-reduced) var(--ease-soft);              /* fade in */
+  --reduced-fade-out: reduced-fade-out var(--dur-reduced) var(--ease-soft) forwards;
+  --reduced-pulse: reduced-pulse var(--dur-loop-slow) var(--ease-drift) infinite; /* a spinner: something is awaited */
   --control-height: 36px;
   --control-height-sm: 28px; /* a small text button in a dense row (the Lounge Settings button) */
   --field-h: 40px;           /* a text field or select in a form panel (ModalForm): a little taller than a control, for calm */
