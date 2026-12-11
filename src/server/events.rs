@@ -17,8 +17,9 @@
 //!
 //! What a user hears is decided here, per change ([`moss_platform::changes::Audience`]):
 //! an administrator hears every change, anyone else only the changes of rows
-//! they own (their own requests). The admin flag is read once, at the
-//! upgrade; a demotion ends the session, and so the socket.
+//! they own (their own requests) and of the libraries they may see. The admin
+//! flag is read once, at the upgrade; a demotion ends the session, and so the
+//! socket. The visible libraries are read again after they may have changed.
 //!
 //! The client sends nothing but Pong and Close; any data frame closes the
 //! socket with 1003.
@@ -41,9 +42,9 @@ use moss_accounts::ws::{
     SESSION_RECHECK, TOO_BIG, UNSUPPORTED,
 };
 use moss_platform::api::{self, Failure, Level};
-use moss_platform::changes::{Batch, Bus, Kind};
+use moss_platform::changes::{Audience, Batch, Bus, Change, Kind};
 use moss_platform::http::origin::origin_allowed;
-use moss_platform::identity::{self, CurrentUser};
+use moss_platform::identity::{self, CurrentUser, LibraryFilter, User};
 
 /// The largest frame a client may send (it sends none but control frames).
 const MAX_MESSAGE: usize = 1024;
@@ -91,36 +92,64 @@ pub enum Next {
 /// One recipient's view of the bus: the changes they may hear, merged.
 pub struct Feed {
     rx: broadcast::Receiver<Batch>,
-    user_id: String,
-    is_admin: bool,
+    user: User,
+    access: Option<Arc<dyn identity::Access>>,
+    /// Batches taken from the bus and not handed on yet.
+    waiting: Vec<Batch>,
+    /// Which libraries the user may see; `None` until it is needed, and after
+    /// it may have changed.
+    sees: Option<LibraryFilter>,
 }
 
 impl Feed {
-    /// Hears what `user_id` may hear of `bus`, from now on.
-    pub fn new(bus: &Bus, user_id: String, is_admin: bool) -> Feed {
+    /// Hears what `user` may hear of `bus`, from now on.
+    pub fn new(bus: &Bus, user: User, access: Option<Arc<dyn identity::Access>>) -> Feed {
         Feed {
             rx: bus.subscribe(),
-            user_id,
-            is_admin,
+            user,
+            access,
+            waiting: Vec::new(),
+            sees: None,
         }
     }
 
     /// Waits for changes this recipient may hear and returns them with
-    /// every other batch already waiting, merged per kind.
+    /// every other batch already waiting, merged per kind. A call that is
+    /// dropped before it returns loses nothing: the next one goes on.
     pub async fn next(&mut self) -> Next {
         loop {
-            let first = match self.rx.recv().await {
-                Ok(batch) => batch,
-                Err(RecvError::Lagged(_)) => return Next::Overflow,
-                Err(RecvError::Closed) => return Next::Closed,
-            };
-            let mut merged = Merged::default();
-            merged.add(&first, &self.user_id, self.is_admin);
+            if self.waiting.is_empty() {
+                match self.rx.recv().await {
+                    Ok(batch) => self.take(batch),
+                    Err(RecvError::Lagged(_)) => return self.overflow(),
+                    Err(RecvError::Closed) => return Next::Closed,
+                }
+            }
             loop {
                 match self.rx.try_recv() {
-                    Ok(batch) => merged.add(&batch, &self.user_id, self.is_admin),
-                    Err(TryRecvError::Lagged(_)) => return Next::Overflow,
+                    Ok(batch) => self.take(batch),
+                    Err(TryRecvError::Lagged(_)) => return self.overflow(),
                     Err(TryRecvError::Empty | TryRecvError::Closed) => break,
+                }
+            }
+            if self.sees.is_none() && self.waiting.iter().any(|b| b.iter().any(names_library)) {
+                let access = self.access.as_deref();
+                match identity::visible(Some(&self.user), access).await {
+                    Ok(sees) => self.sees = Some(sees),
+                    Err(error) => {
+                        tracing::warn!(%error, "event stream: cannot read the visible libraries");
+                        return self.overflow();
+                    }
+                }
+            }
+            let mut merged = Merged::default();
+            for change in self.waiting.drain(..).flat_map(|b| b.to_vec()) {
+                let sees = |id: &str| self.sees.as_ref().is_some_and(|sees| sees(id));
+                if change
+                    .audience
+                    .reaches(&self.user.id, self.user.is_admin, sees)
+                {
+                    merged.add(change);
                 }
             }
             if !merged.kinds.is_empty() {
@@ -128,6 +157,25 @@ impl Feed {
             }
         }
     }
+
+    fn take(&mut self, batch: Batch) {
+        if batch.iter().any(|c| c.kind == Kind::Access) {
+            self.sees = None;
+        }
+        self.waiting.push(batch);
+    }
+
+    /// Changes were lost: what waits is covered by the `reset`, and a change
+    /// of access may be among the lost ones.
+    fn overflow(&mut self) -> Next {
+        self.waiting.clear();
+        self.sees = None;
+        Next::Overflow
+    }
+}
+
+fn names_library(change: &Change) -> bool {
+    matches!(change.audience, Audience::Library(_))
 }
 
 /// Ids per kind, each once, in the order first seen.
@@ -137,15 +185,10 @@ struct Merged {
 }
 
 impl Merged {
-    fn add(&mut self, batch: &Batch, user_id: &str, is_admin: bool) {
-        for change in batch.iter() {
-            if !change.audience.reaches(user_id, is_admin) {
-                continue;
-            }
-            let (ids, seen) = self.kinds.entry(change.kind).or_default();
-            if seen.insert(change.id.clone()) {
-                ids.push(change.id.clone());
-            }
+    fn add(&mut self, change: Change) {
+        let (ids, seen) = self.kinds.entry(change.kind).or_default();
+        if seen.insert(change.id.clone()) {
+            ids.push(change.id);
         }
     }
 
@@ -162,12 +205,18 @@ impl Merged {
 pub struct Handler {
     bus: Bus,
     users: Arc<users::Service>,
+    access: Option<Arc<dyn identity::Access>>,
 }
 
 impl Handler {
-    /// The stream of `bus`, for sessions of `users`.
-    pub fn new(bus: Bus, users: Arc<users::Service>) -> Handler {
-        Handler { bus, users }
+    /// The stream of `bus`, for sessions of `users`, who see the libraries
+    /// `access` allows.
+    pub fn new(
+        bus: Bus,
+        users: Arc<users::Service>,
+        access: Option<Arc<dyn identity::Access>>,
+    ) -> Handler {
+        Handler { bus, users, access }
     }
 
     /// Registers the route.
@@ -195,7 +244,7 @@ async fn open(
     // Subscribe to the session's end and to the bus before the check, so
     // neither a sign-out nor a change in between is missed.
     let session = Session::watch(&h.users, session_id, user.id.clone());
-    let feed = Feed::new(&h.bus, user.id, user.is_admin);
+    let feed = Feed::new(&h.bus, user, h.access.clone());
     if !session.open().await {
         return Err(identity::sign_in_required());
     }

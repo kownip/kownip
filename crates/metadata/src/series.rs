@@ -13,6 +13,16 @@ use super::{
 use moss_catalog::TitleMetadata;
 use moss_catalog::{Episode, Season};
 
+/// What the second part of a series' refresh stores.
+pub(super) struct SeriesDetails {
+    /// The library row, after a merge.
+    pub id: String,
+    /// The linked title's row; empty when the store keeps no title metadata.
+    metadata_id: String,
+    /// The highest-priority provider's first.
+    infos: Vec<SeriesInfo>,
+}
+
 /// Names the series' titles_metadata row, under which season and episode rows
 /// are stored.
 pub(super) struct TitleParent {
@@ -111,51 +121,113 @@ impl GuideTarget<'_> {
 
 impl Service {
     /// Looks the series up at every configured series provider and, if any
-    /// match, applies the merged metadata and then the episodes of each stored
-    /// season. Go's `(Outcome, error)` pair: `Matched` with the error that
-    /// stopped it once the metadata is applied (handoff O15).
+    /// match, applies the merged metadata, downloads its artwork, and then
+    /// stores its credits and the episodes of each stored season. Go's
+    /// `(Outcome, error)` pair: `Matched` with the error that stopped it once
+    /// the metadata is applied (handoff O15).
     pub async fn refresh_series(
         &self,
         series_id: &str,
         cancel: &tokio_util::sync::CancellationToken,
     ) -> super::RefreshOutcome {
-        // Rejected up front: the id becomes a directory name under data_dir.
-        if !super::service::safe_id(series_id) {
-            return (
-                None,
-                Some(Error::message(format!(
-                    "metadata: invalid series id {series_id:?}"
-                ))),
-            );
-        }
-        let series = match self.store.get_series(series_id).await {
-            Ok(series) => series,
-            Err(e) => {
-                return (
-                    None,
-                    Some(Error::Catalog(e).context("metadata: get series")),
-                )
-            }
+        let (outcome, details) = self.identify_series(series_id, cancel).await;
+        let Some(details) = details else {
+            return outcome;
         };
-        if series.match_status == moss_catalog::MATCH_MANUAL {
-            return (Some(Outcome::Skipped), None);
+        let stored = self.store_series_details(&details, cancel).await;
+        (Some(Outcome::Matched), stored.err())
+    }
+
+    /// The first part of [`Service::refresh_series`], which shows the series:
+    /// its metadata, its link and its artwork. The details are what the second
+    /// part needs; `None` when there is nothing more to do.
+    pub(super) async fn identify_series(
+        &self,
+        series_id: &str,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> (super::RefreshOutcome, Option<SeriesDetails>) {
+        let (outcome, infos) = match self.find_series(series_id).await {
+            Ok(found) => found,
+            Err(e) => return ((None, Some(e)), None),
+        };
+        if infos.is_empty() {
+            return ((Some(outcome), None), None);
         }
-        let stored = match self
+        // From here the series is matched: Go reports that outcome together
+        // with any later failure.
+        match self.link_series(series_id, infos, cancel).await {
+            Ok(details) => ((Some(outcome), None), Some(details)),
+            Err(e) => ((Some(outcome), Some(e)), None),
+        }
+    }
+
+    /// The second part of [`Service::refresh_series`] on its own: asks the
+    /// providers again, by the ids the first part stored. A series that is no
+    /// longer matched is done.
+    pub(super) async fn refresh_series_details(
+        &self,
+        series_id: &str,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<()> {
+        let series = self
+            .store
+            .get_series(series_id)
+            .await
+            .map_err(|e| Error::Catalog(e).context("metadata: get series"))?;
+        if series.match_status != moss_catalog::MATCH_MATCHED {
+            return Ok(());
+        }
+        let stored = self
             .store
             .external_ids(moss_catalog::OWNER_SERIES, series_id)
             .await
-        {
-            Ok(stored) => stored,
-            Err(e) => {
-                return (
-                    None,
-                    Some(Error::Catalog(e).context("metadata: external ids")),
-                )
+            .map_err(|e| Error::Catalog(e).context("metadata: external ids"))?;
+        let mut infos = Vec::new();
+        for provider in self.providers.iter() {
+            if !self.routing.serves(provider.name(), super::Kind::Series) {
+                continue;
             }
+            let (Some(sp), Some(id)) = (provider.as_series(), stored.get(provider.name())) else {
+                continue;
+            };
+            match sp.series(id).await {
+                Ok(info) => infos.push(complete_series(info, provider.as_ref(), id)),
+                Err(e) if e.is_not_configured() || e.is_not_found() => {}
+                Err(e) => return Err(e.context(&format!("metadata: {}", provider.name()))),
+            }
+        }
+        let details = SeriesDetails {
+            id: series.id,
+            metadata_id: series.metadata_id,
+            infos,
         };
+        self.store_series_details(&details, cancel).await
+    }
+
+    /// Looks the series up and applies the merged metadata. The infos are
+    /// empty unless it matched.
+    async fn find_series(&self, series_id: &str) -> Result<(Outcome, Vec<SeriesInfo>)> {
+        // Rejected up front: the id becomes a directory name under data_dir.
+        if !super::service::safe_id(series_id) {
+            return Err(Error::message(format!(
+                "metadata: invalid series id {series_id:?}"
+            )));
+        }
+        let series = self
+            .store
+            .get_series(series_id)
+            .await
+            .map_err(|e| Error::Catalog(e).context("metadata: get series"))?;
+        if series.match_status == moss_catalog::MATCH_MANUAL {
+            return Ok((Outcome::Skipped, Vec::new()));
+        }
+        let stored = self
+            .store
+            .external_ids(moss_catalog::OWNER_SERIES, series_id)
+            .await
+            .map_err(|e| Error::Catalog(e).context("metadata: external ids"))?;
 
         let mut infos: Vec<SeriesInfo> = Vec::new();
-        let mut matches: Vec<(std::sync::Arc<dyn Provider>, SeriesInfo)> = Vec::new();
         let mut used = 0;
         for provider in self.providers.iter() {
             if !self.routing.serves(provider.name(), super::Kind::Series) {
@@ -164,93 +236,64 @@ impl Service {
             let Some(sp) = provider.as_series() else {
                 continue;
             };
-            let looked = self
+            let (info, configured) = self
                 .lookup_series(
                     provider.as_ref(),
                     sp,
                     &series,
                     stored.get(provider.name()).cloned(),
                 )
-                .await;
-            let (info, configured) = match looked {
-                Ok(value) => value,
-                Err(e) => {
-                    return (
-                        None,
-                        Some(e.context(&format!("metadata: {}", provider.name()))),
-                    )
-                }
-            };
+                .await
+                .map_err(|e| e.context(&format!("metadata: {}", provider.name())))?;
             if !configured {
                 continue;
             }
             used += 1;
-            if let Some(info) = info {
-                matches.push((std::sync::Arc::clone(provider), info.clone()));
-                infos.push(info);
-            }
+            infos.extend(info);
         }
         if used == 0 {
-            return (Some(Outcome::Skipped), None);
+            return Ok((Outcome::Skipped, infos));
         }
         if infos.is_empty() {
-            return (Some(Outcome::Unmatched), None);
+            return Ok((Outcome::Unmatched, infos));
         }
 
+        let update = build_series_update(&series, &merge_series_infos(&infos))
+            .map_err(|e| Error::Catalog(e).context("metadata: build update"))?;
+        self.store
+            .apply_series_metadata(series_id, &update)
+            .await
+            .map_err(|e| Error::Catalog(e).context("metadata: apply"))?;
+        Ok((Outcome::Matched, infos))
+    }
+
+    /// Stores the matched series' ids, links it to its title and downloads
+    /// the artwork.
+    async fn link_series(
+        &self,
+        series_id: &str,
+        infos: Vec<SeriesInfo>,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<SeriesDetails> {
         let merged = merge_series_infos(&infos);
-        let update = match build_series_update(&series, &merged) {
-            Ok(update) => update,
-            Err(e) => {
-                return (
-                    None,
-                    Some(Error::Catalog(e).context("metadata: build update")),
-                )
-            }
-        };
-        if let Err(e) = self.store.apply_series_metadata(series_id, &update).await {
-            return (None, Some(Error::Catalog(e).context("metadata: apply")));
-        }
-
-        // From here the series is matched: Go reports that outcome together
-        // with any later failure.
         for (name, value) in &merged.other_ids {
-            if let Err(e) = self
-                .store
+            self.store
                 .set_external_id(moss_catalog::OWNER_SERIES, series_id, name, value)
                 .await
-            {
-                return (
-                    Some(Outcome::Matched),
-                    Some(Error::Catalog(e).context(&format!("metadata: set external id {name}"))),
-                );
-            }
+                .map_err(|e| {
+                    Error::Catalog(e).context(&format!("metadata: set external id {name}"))
+                })?;
         }
         // The linked title's own id is stored with the link.
-        let title = matches.first().map(|(_, first)| series_title(first));
+        let title = series_title(&infos[0]);
         let with_link = |info: &SeriesInfo| {
             self.store.titles().is_some()
-                && title.as_ref().is_some_and(|t| {
-                    info.provider == t.provider && info.external_id == t.provider_id
-                })
+                && info.provider == title.provider
+                && info.external_id == title.provider_id
         };
         for info in &infos {
-            if let Some(credits) = &info.credits {
-                if let Err(e) = self
-                    .store_credits(
-                        moss_catalog::OWNER_SERIES,
-                        series_id,
-                        &info.provider,
-                        credits,
-                        cancel,
-                    )
-                    .await
-                {
-                    return (Some(Outcome::Matched), Some(e));
-                }
-            }
             if !with_link(info) {
-                if let Err(e) = self
-                    .store
+                self.store
                     .set_external_id(
                         moss_catalog::OWNER_SERIES,
                         series_id,
@@ -258,46 +301,26 @@ impl Service {
                         &info.external_id,
                     )
                     .await
-                {
-                    return (
-                        Some(Outcome::Matched),
-                        Some(
-                            Error::Catalog(e)
-                                .context(&format!("metadata: set external id {}", info.provider)),
-                        ),
-                    );
-                }
+                    .map_err(|e| {
+                        Error::Catalog(e)
+                            .context(&format!("metadata: set external id {}", info.provider))
+                    })?;
             }
             if !info.raw.is_empty() {
-                if let Err(e) = self
-                    .store
+                self.store
                     .save_series_provider_data(series_id, &info.provider, (self.now)(), &info.raw)
                     .await
-                {
-                    return (
-                        Some(Outcome::Matched),
-                        Some(
-                            Error::Catalog(e).context(&format!(
-                                "metadata: save provider data {}",
-                                info.provider
-                            )),
-                        ),
-                    );
-                }
+                    .map_err(|e| {
+                        Error::Catalog(e)
+                            .context(&format!("metadata: save provider data {}", info.provider))
+                    })?;
             }
         }
 
-        let (Some((provider, first)), Some(title)) = (matches.first(), title) else {
-            return (Some(Outcome::Matched), None);
-        };
         // The series may have merged into an older row of its library: the
-        // guide and the art go on that one.
+        // art, the credits and the guide go on that one.
         let (series_meta, series_id) =
-            match link_title(self, moss_catalog::OWNER_SERIES, series_id, title).await {
-                Ok(linked) => linked,
-                Err(e) => return (Some(Outcome::Matched), Some(e)),
-            };
-        let series_id = series_id.as_str();
+            link_title(self, moss_catalog::OWNER_SERIES, series_id, title).await?;
         // The guide row keeps the other providers' ids too, so a request for
         // the show can search by its TVDB or IMDb id.
         super::titles::keep_title_ids(
@@ -307,56 +330,81 @@ impl Service {
             &merged.other_ids,
         )
         .await;
-        // Seasons and episodes come from the highest-priority provider that
-        // matched, because a season's episodes belong to one numbering.
-        let Some(sp) = provider.as_series() else {
-            return (Some(Outcome::Matched), None);
-        };
-        if let Err(e) = self
-            .refresh_seasons(series_id, &series_meta, sp, first, cancel)
-            .await
-        {
-            return (Some(Outcome::Matched), Some(e));
-        }
         // The art goes on the title's metadata row, shared by every library
         // that holds the show.
         let (art_kind, art_id) = moss_catalog::image_owner::art_owner(
             moss_catalog::OWNER_SERIES,
-            series_id,
+            &series_id,
             Some(&series_meta),
         );
-        if let Err(e) = self
-            .refresh_images_for(
-                art_kind,
-                &art_id,
-                vec![
-                    super::images::ImageKinds {
-                        kind: moss_catalog::IMAGE_POSTER.to_string(),
-                        refs: merged.posters.clone(),
-                    },
-                    super::images::ImageKinds {
-                        kind: moss_catalog::IMAGE_BACKDROP.to_string(),
-                        refs: merged.backdrops.clone(),
-                    },
-                    super::images::ImageKinds {
-                        kind: moss_catalog::IMAGE_LOGO.to_string(),
-                        refs: merged.logos.clone(),
-                    },
-                ],
-                cancel,
-            )
-            .await
-        {
-            return (Some(Outcome::Matched), Some(e));
-        }
+        self.refresh_images_for(
+            art_kind,
+            &art_id,
+            vec![
+                super::images::ImageKinds {
+                    kind: moss_catalog::IMAGE_POSTER.to_string(),
+                    refs: merged.posters,
+                },
+                super::images::ImageKinds {
+                    kind: moss_catalog::IMAGE_BACKDROP.to_string(),
+                    refs: merged.backdrops,
+                },
+                super::images::ImageKinds {
+                    kind: moss_catalog::IMAGE_LOGO.to_string(),
+                    refs: merged.logos,
+                },
+            ],
+            cancel,
+        )
+        .await?;
         // Downloads fail quietly on cancel; surface it so callers stop.
-        let error = cancel.is_cancelled().then_some(Error::Canceled);
-        if error.is_none() {
-            if let Err(error) = self.clean_stills().await {
-                tracing::warn!(%error, "metadata: still cleanup failed");
+        if cancel.is_cancelled() {
+            return Err(Error::Canceled);
+        }
+        Ok(SeriesDetails {
+            id: series_id,
+            metadata_id: series_meta,
+            infos,
+        })
+    }
+
+    /// Stores the series' credits, seasons and episodes.
+    async fn store_series_details(
+        &self,
+        details: &SeriesDetails,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<()> {
+        for info in &details.infos {
+            if let Some(credits) = &info.credits {
+                self.store_credits(
+                    moss_catalog::OWNER_SERIES,
+                    &details.id,
+                    &info.provider,
+                    credits,
+                    cancel,
+                )
+                .await?;
             }
         }
-        (Some(Outcome::Matched), error)
+        // Seasons and episodes come from the highest-priority provider that
+        // matched, because a season's episodes belong to one numbering.
+        let Some(first) = details.infos.first() else {
+            return Ok(());
+        };
+        let provider = self.providers.iter().find(|p| p.name() == first.provider);
+        let Some(sp) = provider.and_then(|p| p.as_series()) else {
+            return Ok(());
+        };
+        self.refresh_seasons(&details.id, &details.metadata_id, sp, first, cancel)
+            .await?;
+        // Downloads fail quietly on cancel; surface it so callers stop.
+        if cancel.is_cancelled() {
+            return Err(Error::Canceled);
+        }
+        if let Err(error) = self.clean_stills().await {
+            tracing::warn!(%error, "metadata: still cleanup failed");
+        }
+        Ok(())
     }
 
     /// Finds the series at one provider.

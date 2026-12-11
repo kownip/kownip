@@ -4,8 +4,8 @@ import type { components } from '@kow/shared'
 export type EventFrame = components['schemas']['EventFrame']
 export type ChangeKind = Extract<EventFrame, { t: 'change' }>['kind']
 
-/** The kinds of change that make queries old (admin pages and the user's own requests). */
-export const QUERY_KINDS: readonly ChangeKind[] = ['job', 'grab', 'request']
+/** The kinds of change that make queries old (admin pages, the user's own requests, and the titles on the viewer's pages). */
+export const QUERY_KINDS: readonly ChangeKind[] = ['job', 'grab', 'request', 'library']
 /** Every kind of the spec. `preference` is not a query: it makes kow read a preference document again (`preferences/follow/`). */
 export const CHANGE_KINDS: readonly ChangeKind[] = [...QUERY_KINDS, 'preference']
 
@@ -30,5 +30,6 @@ export function parseFrame(text: string): EventFrame | null {
 }
 
 /** Who hears a kind (the spec): `job` and `grab` reach administrators only; `request` also reaches the user who made it;
-    `preference` reaches the signed-in user only (an administrator hears the preferences of their own account). */
-export const hearsKind = (kind: ChangeKind, isAdmin: boolean): boolean => kind === 'request' || kind === 'preference' || isAdmin
+    `preference` reaches the signed-in user only (an administrator hears the preferences of their own account); `library`
+    reaches everyone who may see that library. */
+export const hearsKind = (kind: ChangeKind, isAdmin: boolean): boolean => isAdmin || (kind !== 'job' && kind !== 'grab')

@@ -473,6 +473,10 @@ pub struct Kind {
     pub handle: Handler,
     /// The lanes the task holds besides the implicit `workers` lane.
     pub lanes: Vec<String>,
+    /// Kinds this one lets go first, in every job: its tasks start only when
+    /// no task of those kinds runs, and none is ready to run at the same or a
+    /// higher priority.
+    pub after: Vec<String>,
     /// Interrupted and requeued when its job is paused (and for a requested
     /// task that needs its lane).
     pub preemptible: bool,
@@ -518,6 +522,7 @@ impl Kind {
             name: name.to_string(),
             handle: Arc::new(handle),
             lanes: Vec::new(),
+            after: Vec::new(),
             preemptible: false,
             skip_if_failed: false,
             max_attempts: 0,

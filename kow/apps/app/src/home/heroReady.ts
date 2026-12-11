@@ -6,15 +6,15 @@ import { heroArtQuery } from '../queries/titles'
 import { readHomeCopy, type SavedHero } from './homeCopy'
 import type { HeroDetail, Title } from './model'
 
-/** The hero's text, the art as a CSS background, and the clear art; `backdrop` and `logo` are the pictures' addresses with
+/** The hero's text, the art as a CSS background (left out when there is no backdrop), and the clear art; `backdrop` and `logo` are the pictures' addresses with
     no width (what the saved copy keeps), loaded and decoded at the widths `heroBackdropSrc` and `heroLogoSrc` give. */
-export type ReadyHero = { detail?: { tagline?: string; overview?: string }; art: string; logo?: string; backdrop?: string }
+export type ReadyHero = { detail?: { tagline?: string; overview?: string }; art?: string; logo?: string; backdrop?: string }
 
 /** The backdrop and the clear art of a title, asked of moss at the width this window draws them. */
 export const heroBackdropSrc = (url?: string) => withImageWidth(url, backdropImageWidth())
 export const heroLogoSrc = (url?: string) => withImageWidth(url, imageWidthFor(640))
 
-const artOf = (backdrop?: string) => backdrop ? `url("${heroBackdropSrc(backdrop)}") center / cover` : 'var(--ground)'
+const artOf = (backdrop?: string) => backdrop ? `url("${heroBackdropSrc(backdrop)}") center / cover` : undefined
 
 export const heroReadyKey = (kind: Title['kind'] | undefined, id: string | undefined) => ['home-hero-ready', kind, id] as const
 

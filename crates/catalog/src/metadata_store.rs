@@ -474,6 +474,8 @@ impl Store {
             .execute_tx(&mut tx)
             .await?;
         }
+        self.touch_owner_libraries(&mut tx, owner_kind, owner_id)
+            .await?;
         tx.commit().await?;
         Ok(())
     }
@@ -657,6 +659,10 @@ impl Store {
             .bind(c.episode_count)
             .execute_tx(&mut tx)
             .await?;
+        }
+        // Only a title's own page shows these; an episode's come one by one.
+        if matches!(kind, OWNER_MOVIE | OWNER_SERIES) {
+            self.touch_owner_libraries(&mut tx, kind, id).await?;
         }
         tx.commit().await?;
         Ok(people)

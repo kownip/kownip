@@ -1,5 +1,5 @@
 //! Metadata as scheduler tasks: the `metadata.movie`, `metadata.series`,
-//! `metadata.title_art` and `metadata.changes` kinds, the scan's hand-off, and the timed feed refresh.
+//! their `_details`, `metadata.title_art` and `metadata.changes` kinds, the scan's hand-off, and the timed feed refresh.
 //! Port of `internal/catalog/metadata/tasks.go`.
 
 use std::sync::Arc;
@@ -20,10 +20,16 @@ type PlanHook = Arc<dyn Fn(Timestamp) + Send + Sync>;
 
 /// The library's metadata job; its key is the library id.
 pub const JOB_KIND: &str = "metadata";
-/// One movie; its key is the movie id.
+/// One movie's metadata and artwork; its key is the movie id. In a job it
+/// queues the movie's [`KIND_MOVIE_DETAILS`]; on its own it does that work too.
 pub const KIND_MOVIE: &str = "metadata.movie";
-/// One series with its seasons and episodes; its key is the series id.
+/// One series' metadata and artwork; its key is the series id. In a job it
+/// queues the series' [`KIND_SERIES_DETAILS`]; on its own it does that work too.
 pub const KIND_SERIES: &str = "metadata.series";
+/// One movie's credits; its key is the movie id.
+pub const KIND_MOVIE_DETAILS: &str = "metadata.movie_details";
+/// One series' credits, seasons and episodes; its key is the series id.
+pub const KIND_SERIES_DETAILS: &str = "metadata.series_details";
 /// The poster, backdrop and logo of a requested title, stored on its
 /// metadata row; its key is the `titles_metadata` id.
 pub const KIND_TITLE_ART: &str = "metadata.title_art";
@@ -112,29 +118,41 @@ pub fn register(scheduler: &Arc<Scheduler>, svc: Arc<Service>, deps: Deps) -> Ar
                 let service = Arc::clone(&service);
                 Box::pin(async move {
                     let cancel = rt.cancel_token();
+                    // A library job shows every title first and leaves the
+                    // details, which take long, to a task of their own. A
+                    // title refreshed by itself gets both at once.
+                    let split = !task.job_id.is_empty();
                     // Go marks the whole refresh as task traffic and passes the
                     // task's context to the provider.
-                    let (outcome, error) = super::with_cancel(
+                    let ((outcome, error), details) = super::with_cancel(
                         cancel.clone(),
                         super::task_traffic(async {
-                            if series {
-                                service.refresh_series(&task.key, &cancel).await
-                            } else {
-                                service.refresh_movie(&task.key, &cancel).await
+                            match (split, series) {
+                                (true, true) => {
+                                    let (o, d) = service.identify_series(&task.key, &cancel).await;
+                                    (o, d.map(|d| NewTask::new(KIND_SERIES_DETAILS, &d.id)))
+                                }
+                                (true, false) => {
+                                    let (o, d) = service.identify_movie(&task.key, &cancel).await;
+                                    (o, d.map(|d| NewTask::new(KIND_MOVIE_DETAILS, &d.id)))
+                                }
+                                (false, true) => {
+                                    (service.refresh_series(&task.key, &cancel).await, None)
+                                }
+                                (false, false) => {
+                                    (service.refresh_movie(&task.key, &cancel).await, None)
+                                }
                             }
                         }),
                     )
                     .await;
                     if let Some(e) = error {
-                        if rt.cancel_token().is_cancelled() {
-                            // The worker reads the cancel cause.
-                            return Err(TaskFailure::plain(e.to_string()));
-                        }
-                        // A title that no longer exists is done.
-                        if e.is_not_found() {
-                            return Ok(());
-                        }
-                        return Err(classify(e, &rt));
+                        return title_error(e, &rt);
+                    }
+                    if let Some(details) = details {
+                        rt.enqueue(vec![details])
+                            .await
+                            .map_err(|e| TaskFailure::plain(e.to_string()))?;
                     }
                     if let Some(outcome) = outcome {
                         add_counts(&rt, outcome).await;
@@ -144,6 +162,33 @@ pub fn register(scheduler: &Arc<Scheduler>, svc: Arc<Service>, deps: Deps) -> Ar
             })
         };
         let _ = scheduler.register(kind);
+    }
+    for (name, series) in [(KIND_MOVIE_DETAILS, false), (KIND_SERIES_DETAILS, true)] {
+        let service = Arc::clone(&svc);
+        let _ = scheduler.register(Kind {
+            lanes: vec![tasks::LANE_TMDB_DETAILS.to_string()],
+            after: vec![KIND_MOVIE.to_string(), KIND_SERIES.to_string()],
+            timeout: TASK_TIMEOUT,
+            backoff: Some(metadata_backoff()),
+            ..Kind::new(name, move |task, rt| {
+                let service = Arc::clone(&service);
+                Box::pin(async move {
+                    let cancel = rt.cancel_token();
+                    let stored = super::with_cancel(
+                        cancel.clone(),
+                        super::task_traffic(async {
+                            if series {
+                                service.refresh_series_details(&task.key, &cancel).await
+                            } else {
+                                service.refresh_movie_details(&task.key, &cancel).await
+                            }
+                        }),
+                    )
+                    .await;
+                    stored.or_else(|e| title_error(e, &rt))
+                })
+            })
+        });
     }
     // One attempt: a title whose art cannot be fetched shows none, and the
     // next request of it (or the library refresh, once it is added) tries
@@ -216,6 +261,16 @@ async fn add_counts(rt: &Runtime, outcome: Outcome) {
         tasks::to_raw(&counts)
     })
     .await;
+}
+
+/// How a title's task ends after `error`.
+fn title_error(error: Error, rt: &Runtime) -> std::result::Result<(), TaskFailure> {
+    // A title that no longer exists is done. After a cancel, the worker reads
+    // the cancel cause.
+    if error.is_not_found() && !rt.cancel_token().is_cancelled() {
+        return Ok(());
+    }
+    Err(classify(error, rt))
 }
 
 /// Maps a service error to the scheduler's outcomes: a provider outage pauses

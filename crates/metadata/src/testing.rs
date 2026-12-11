@@ -538,6 +538,7 @@ pub struct MediaServer {
     /// `http://127.0.0.1:<port>`.
     pub url: String,
     hits: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    asked: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
     handle: tokio::task::JoinHandle<()>,
 }
 
@@ -601,6 +602,14 @@ impl MediaServer {
             .route("/missing", get(missing))
             .route("/big", get(big))
             .with_state(std::sync::Arc::clone(&hits));
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = std::sync::Arc::clone(&asked);
+        let app = app.layer(axum::middleware::map_request(
+            move |request: axum::extract::Request| {
+                log.lock().expect("log").push(request.uri().to_string());
+                std::future::ready(request)
+            },
+        ));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("listener");
@@ -611,8 +620,14 @@ impl MediaServer {
         MediaServer {
             url: format!("http://{addr}"),
             hits,
+            asked,
             handle,
         }
+    }
+
+    /// The path and query of every request, in order.
+    pub fn asked(&self) -> Vec<String> {
+        self.asked.lock().expect("log").clone()
     }
 
     pub fn hits(&self) -> usize {

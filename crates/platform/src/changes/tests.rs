@@ -1,5 +1,14 @@
 use super::*;
 
+#[test]
+fn a_library_reaches_who_may_see_it_and_every_administrator() {
+    let change = Change::library("films");
+    assert_eq!(change.kind.name(), "library");
+    assert!(change.audience.reaches("u1", false, |id| id == "films"));
+    assert!(!change.audience.reaches("u1", false, |id| id == "shows"));
+    assert!(change.audience.reaches("root", true, |_| false));
+}
+
 /// A listener on `kinds` that counts its runs and wakes `ran` on each.
 fn counting(
     bus: &Bus,

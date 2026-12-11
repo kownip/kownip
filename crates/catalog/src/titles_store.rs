@@ -429,6 +429,8 @@ impl Store {
             }
         }
         self.reindex(&mut tx, &refs).await?;
+        self.touch_owner_libraries(&mut tx, owner_kind, owner_id)
+            .await?;
         tx.commit().await?;
         if merged {
             self.merged();

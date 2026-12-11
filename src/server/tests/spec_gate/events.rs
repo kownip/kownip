@@ -39,6 +39,9 @@ pub(super) async fn run() -> Report {
         request["kind"], "request",
         "the viewer hears only their request"
     );
+    g.env.app.db.announce(vec![Change::library("films")]);
+    let library = frame(&mut admin, "change").await;
+    g.check_schema("a change frame", "EventFrame", &library);
     g.env
         .app
         .users

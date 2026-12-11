@@ -28,6 +28,23 @@ async fn library(db: &Db, id: &str) {
     .expect("insert library");
 }
 
+/// The access change comes first and in the same batch, so a listener knows
+/// the new grants when it decides who hears of the library.
+#[tokio::test]
+async fn new_grants_announce_the_access_then_the_library() {
+    let (service, _users, db) = setup().await;
+    library(db.db(), "films").await;
+    let mut rx = db.db().changes().subscribe();
+    service
+        .set_library_access("films", &[], &[])
+        .await
+        .expect("grants");
+    assert_eq!(
+        rx.try_recv().expect("a batch").to_vec(),
+        [Change::access(), Change::library("films")]
+    );
+}
+
 #[tokio::test]
 async fn role_crud_and_membership() {
     let (service, users, _db) = setup().await;

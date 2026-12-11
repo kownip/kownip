@@ -27,6 +27,7 @@ afterEach(() => {
   rowGate = undefined
   libraries = FILMS
   noTitles = false
+  justAdded = undefined
   asAdmin = false
   rowDelay = 0
   heroGate = undefined
@@ -47,6 +48,8 @@ const FILMS = [{ id: 'l1', name: 'Films' }] as object[]
 let libraries: object[] | 'error' = FILMS
 /** Whether moss has no titles: its rows and Continue watching are empty. */
 let noTitles = false
+/** While set, the titles of Just added, with nothing to resume. */
+let justAdded: object[] | undefined
 /** How long moss takes to answer each of those, in ms. */
 let rowDelay = 0
 /** While set, moss does not answer for the series Ashfall Tapes (the hero's detail). */
@@ -75,6 +78,8 @@ async function home(withPlayer = false, continueGate?: Promise<void>, backdrop =
     const path = String(url)
     fetched.push(`${init?.method ?? 'GET'} ${path}`)
     if (init?.method === 'DELETE') return deleteAnswer
+    if (justAdded && path.includes('/api/v1/rows/just_added')) return json({ items: justAdded, has_more: false })
+    if (justAdded && path.includes('/api/v1/continue-watching')) return json({ items: [] })
     if (noTitles && /\/api\/v1\/(continue-watching|collections|rows|libraries\/)/.test(path)) return json({ items: [], has_more: false })
     if (path.includes('/api/v1/fast-start')) return json(fastStart)
     if (path.includes('/warm?')) return new Response(null, { status: 202 })
@@ -166,6 +171,53 @@ test('Continue watching opens a series at the episode on its card', async () => 
   const card = await shelf('Continue watching').findByRole('button', { name: /^Ashfall Tapes/ })
   fireEvent.click(card)
   await waitFor(() => expect(where()).toBe('/title/t1?episode=e1'))
+})
+
+test('Home with no metadata looks finished, and fills in when the row is read again', async () => {
+  const bare = (id: string, title: string) => ({ kind: 'movie', id, library_id: 'l1', title, genres: [], playable: true, added_at: '2026-11-01T00:00:00Z' })
+  justAdded = [bare('b1', 'Look Back'), bare('b2', 'Saltmarsh')]
+  const shelf = await home()
+  const hero = await screen.findByRole('region', { name: 'Featured Look Back' })
+  expect(hero.querySelector('.hero-meta')).toBeNull()
+  const card = await waitFor(() => shelf('Just added').getByRole('button', { name: 'Saltmarsh' }))
+  expect(card.querySelector('.hm-d')).toBeEmptyDOMElement()
+  expect(card.querySelector('.hm-ph')).toHaveTextContent('Saltmarsh')
+  expect(card.querySelector('.hm-image, .sk')).toBeNull()
+
+  justAdded = [bare('b0', 'A new one'), justAdded[0]!, { ...justAdded[1], year: 2023, genres: ['Thriller'], poster_url: '/api/v1/images/b2' }]
+  card.focus()
+  await act(() => lastClient.invalidateQueries({ queryKey: ['row'] }))
+  await waitFor(() => expect(card.querySelector('.hm-d')).toHaveTextContent('2023 · Thriller'))
+  // The same card, in a row that grew at its front.
+  expect(shelf('Just added').getByRole('button', { name: 'A new one' })).toBeInTheDocument()
+  expect(card).toHaveFocus()
+  // The placeholder stays under the picture until it has faded in.
+  const image = card.querySelector('.hm-image')!
+  expect(card.querySelector('.hm-ph')).toBeInTheDocument()
+  expect(card.querySelector('.sk')).toBeNull()
+  fireEvent.load(image)
+  expect(card.querySelector('.hm-ph')).toBeInTheDocument()
+  fireEvent(image, new Event('webkitAnimationEnd', { bubbles: true }))
+  expect(card.querySelector('.hm-ph')).toBeNull()
+})
+
+test('a featured title with no poster gives way once to one that has it, with no loading hero between', async () => {
+  const bare = (id: string, title: string, poster_url?: string) => ({ kind: 'movie', id, library_id: 'l1', title, genres: [], playable: true, poster_url, added_at: '2026-11-01T00:00:00Z' })
+  justAdded = [bare('b1', 'Look Back'), bare('b2', 'Saltmarsh')]
+  await home()
+  await screen.findByRole('region', { name: 'Featured Look Back' })
+  justAdded = [bare('b1', 'Look Back'), bare('b2', 'Saltmarsh', '/api/v1/images/b2')]
+  let loading = false
+  const watch = new MutationObserver(() => { loading ||= !!document.querySelector('.hero[aria-label="Loading"]') })
+  watch.observe(document.body, { childList: true, subtree: true })
+  await act(() => lastClient.invalidateQueries({ queryKey: ['row'] }))
+  expect(await screen.findByRole('region', { name: 'Featured Saltmarsh' })).toBeInTheDocument()
+  justAdded = [bare('b1', 'Look Back', '/api/v1/images/b1'), justAdded[1]!]
+  await act(() => lastClient.invalidateQueries({ queryKey: ['row'] }))
+  await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+  expect(screen.getByRole('region', { name: 'Featured Saltmarsh' })).toBeInTheDocument()
+  watch.disconnect()
+  expect(loading).toBe(false)
 })
 
 test('the shelf end card uses the poster frame and links to its library', async () => {

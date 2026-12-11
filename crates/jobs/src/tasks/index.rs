@@ -187,25 +187,48 @@ impl Index {
             .min()
     }
 
+    /// The highest priority among the ready entries of `kinds`.
+    pub fn ready_priority(&self, kinds: &[String], now: Timestamp) -> Option<Priority> {
+        self.by_id
+            .values()
+            .filter(|e| e.loc == Loc::Ready && kinds.contains(&e.pending.kind))
+            .map(|e| self.effective_at(e, now))
+            .max()
+    }
+
     /// Removes and returns the best ready entry whose lanes have room, or
-    /// `None`. An entry named in `first` that is ready and has room goes before
+    /// `None`. `held` gives the highest priority at which a kind may not
+    /// start now (see [`super::Kind::after`]). An entry named in `first` that is ready and has room goes before
     /// any other: it is the preemptor a freed slot was made for.
-    pub fn pick<F>(&mut self, now: Timestamp, first: &[String], room: F) -> Option<PendingTask>
+    pub fn pick<F>(
+        &mut self,
+        now: Timestamp,
+        first: &[String],
+        held: &std::collections::BTreeMap<String, Priority>,
+        room: F,
+    ) -> Option<PendingTask>
     where
         F: Fn(&[String]) -> bool,
     {
         self.age(now);
+        let can_start = |e: &Entry| {
+            e.loc == Loc::Ready
+                && room(&e.lanes)
+                && held
+                    .get(&e.pending.kind)
+                    .is_none_or(|held| self.effective_at(e, now) > *held)
+        };
         for id in first {
             let Some(e) = self.by_id.get(id) else {
                 continue;
             };
-            if e.loc == Loc::Ready && room(&e.lanes) {
+            if can_start(e) {
                 return self.by_id.remove(id).map(|e| e.pending);
             }
         }
         let mut best: Option<String> = None;
         for (id, e) in &self.by_id {
-            if e.loc != Loc::Ready || !room(&e.lanes) {
+            if !can_start(e) {
                 continue;
             }
             match best.as_ref().and_then(|b| self.by_id.get(b)) {

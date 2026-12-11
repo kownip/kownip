@@ -1241,6 +1241,199 @@ async fn title_etag_changes_when_a_library_changes() {
     );
 }
 
+fn poster(path: &str) -> Image {
+    Image {
+        file_path: path.to_string(),
+        ..Image::default()
+    }
+}
+
+/// The libraries the changes since the last call name, each once.
+fn announced(
+    rx: &mut tokio::sync::broadcast::Receiver<moss_platform::changes::Batch>,
+) -> std::collections::BTreeSet<String> {
+    let mut out = std::collections::BTreeSet::new();
+    while let Ok(batch) = rx.try_recv() {
+        for change in batch.iter() {
+            if change.kind == moss_platform::changes::Kind::Library {
+                out.insert(change.id.clone());
+            }
+        }
+    }
+    out
+}
+
+/// A list fetched between a title's metadata and its poster must not
+/// validate any more once the poster is stored, in every library that holds
+/// the title.
+#[tokio::test]
+async fn a_stored_poster_reaches_the_lists_of_every_library_that_shows_it() {
+    let env = env().await;
+    let films = films(&env.store).await;
+    let films_b = library_named(&env.store, "Films B", KIND_MOVIES).await;
+    let other = library_named(&env.store, "Films C", KIND_MOVIES).await;
+    let shows = shows(&env.store).await;
+    let mut title = crate::TitleMetadata {
+        kind: TITLE_MOVIE.to_string(),
+        provider: "tmdb".to_string(),
+        provider_id: "1".to_string(),
+        title: "Alpha".to_string(),
+        ..crate::TitleMetadata::default()
+    };
+    env.store.upsert_title_metadata(&mut title).await.unwrap();
+    for library in [&films, &films_b] {
+        let movie = super::movie(&env.store, library, "Alpha", 0).await;
+        super::file(&env.store, library, &movie, "Alpha.mkv").await;
+        env.store
+            .link_metadata(OWNER_MOVIE, &movie.id, &title.id, &[])
+            .await
+            .expect("link");
+    }
+    let targets = [
+        "/api/v1/rows/just_added".to_string(),
+        format!("/api/v1/libraries/{}/titles", films.id),
+        format!("/api/v1/libraries/{}/titles", films_b.id),
+    ];
+    let mut etags = Vec::new();
+    for target in &targets {
+        etags.push(etag_of(&env, "", target).await);
+    }
+    let unrelated = format!("/api/v1/libraries/{}/titles", other.id);
+    let unrelated_etag = etag_of(&env, "", &unrelated).await;
+
+    let mut rx = env.db.db().changes().subscribe();
+    env.store
+        .replace_images(OWNER_METADATA, &title.id, IMAGE_POSTER, &[poster("a.jpg")])
+        .await
+        .expect("poster");
+    assert_eq!(
+        announced(&mut rx),
+        [films.id.clone(), films_b.id.clone()].into()
+    );
+    for (target, etag) in targets.iter().zip(&etags) {
+        let reply = conditional(&env, "", target, etag).await;
+        assert_eq!(reply.status, 200, "{target}");
+        let url = reply.json()["items"][0]["poster_url"].clone();
+        assert!(
+            url.as_str().is_some_and(|url| url.ends_with("/poster")),
+            "{target}: {url}"
+        );
+    }
+    let reply = conditional(&env, "", &unrelated, &unrelated_etag).await;
+    assert_eq!(reply.status, 304, "a library without the title");
+
+    // A season's and an episode's art count for the library of the show; its
+    // metadata row stands under the show's.
+    let series = playable_series(&env.store, &shows, "Delta").await;
+    let mut show = crate::TitleMetadata {
+        kind: TITLE_SERIES.to_string(),
+        provider_id: "2".to_string(),
+        id: String::new(),
+        ..title.clone()
+    };
+    env.store.upsert_title_metadata(&mut show).await.unwrap();
+    let mut season = crate::TitleMetadata {
+        kind: crate::TITLE_SEASON.to_string(),
+        provider_id: "2/s1".to_string(),
+        parent_id: show.id.clone(),
+        id: String::new(),
+        ..title.clone()
+    };
+    env.store.upsert_title_metadata(&mut season).await.unwrap();
+    announced(&mut rx);
+    let linked = env
+        .store
+        .link_metadata(OWNER_SERIES, &series.id, &show.id, &[])
+        .await
+        .expect("link");
+    assert_eq!(announced(&mut rx), [shows.id.clone()].into(), "a link");
+    let stored = env.store.list_seasons(&linked).await.unwrap();
+    for (kind, id) in [
+        (OWNER_METADATA, &show.id),
+        (OWNER_METADATA, &season.id),
+        (OWNER_SEASON, &stored[0].id),
+        (OWNER_SERIES, &linked),
+    ] {
+        env.store
+            .replace_images(kind, id, IMAGE_POSTER, &[poster("b.jpg")])
+            .await
+            .expect("image");
+        assert_eq!(announced(&mut rx), [shows.id.clone()].into(), "{kind}");
+    }
+    env.store
+        .replace_images(OWNER_PERSON, "p1", crate::IMAGE_PROFILE, &[poster("p.jpg")])
+        .await
+        .expect("photo");
+    assert!(announced(&mut rx).is_empty(), "a person is in no library");
+}
+
+/// A link changes what a list shows: the title's id and shared artwork.
+#[tokio::test]
+async fn a_link_to_stored_artwork_changes_the_etag() {
+    let env = env().await;
+    let (films, _, _) = seed_titles(&env).await;
+    let mut title = crate::TitleMetadata {
+        kind: TITLE_MOVIE.to_string(),
+        provider: "tmdb".to_string(),
+        provider_id: "1".to_string(),
+        title: "Alpha".to_string(),
+        ..crate::TitleMetadata::default()
+    };
+    env.store.upsert_title_metadata(&mut title).await.unwrap();
+    env.store
+        .replace_images(OWNER_METADATA, &title.id, IMAGE_POSTER, &[poster("a.jpg")])
+        .await
+        .expect("poster");
+    let target = format!("/api/v1/libraries/{}/titles", films.id);
+    let before = etag_of(&env, "", &target).await;
+    let alpha = env.store.find_movie(&films.id, "Alpha", 0).await.unwrap();
+    env.store
+        .link_metadata(OWNER_MOVIE, &alpha.id, &title.id, &[])
+        .await
+        .expect("link");
+    let reply = conditional(&env, "", &target, &before).await;
+    assert_eq!(reply.status, 200);
+    let items = reply.json()["items"].clone();
+    assert_eq!(items[0]["metadata_id"], title.id);
+    assert!(items[0]["poster_url"]
+        .as_str()
+        .is_some_and(|u| !u.is_empty()));
+}
+
+/// Every committed write to a library's titles names the library.
+#[tokio::test]
+async fn a_write_to_a_title_announces_its_library() {
+    let env = env().await;
+    let films = films(&env.store).await;
+    library_named(&env.store, "Films B", KIND_MOVIES).await;
+    let want = std::collections::BTreeSet::from([films.id.clone()]);
+    let mut rx = env.db.db().changes().subscribe();
+
+    let movie = super::movie(&env.store, &films, "Alpha", 0).await;
+    assert_eq!(announced(&mut rx), want, "a new title");
+    let file = super::file(&env.store, &films, &movie, "Alpha.mkv").await;
+    assert_eq!(announced(&mut rx), want, "a new file");
+    env.store
+        .apply_movie_metadata(&movie.id, &crate::MovieUpdate::default())
+        .await
+        .expect("metadata");
+    assert_eq!(announced(&mut rx), want, "its metadata");
+    env.store
+        .replace_credits(OWNER_MOVIE, &movie.id, "tmdb", &[])
+        .await
+        .expect("credits");
+    assert_eq!(announced(&mut rx), want, "its credits");
+    env.store
+        .mark_file_removed(&file.id, Timestamp::now())
+        .await
+        .expect("remove");
+    assert_eq!(announced(&mut rx), want, "a removed file");
+    env.store
+        .delete_movie(&movie.id, &[])
+        .await
+        .expect("delete");
+    assert_eq!(announced(&mut rx), want, "a deleted title");
+}
 /// Fetches `target` and returns its ETag, checking the caching headers.
 async fn etag_of(env: &Env, user: &str, target: &str) -> String {
     let reply = if user.is_empty() {

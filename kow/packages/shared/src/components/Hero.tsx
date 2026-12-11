@@ -151,7 +151,8 @@ export function Hero({ label, art, hue = 0, top, sectionRef, transitionName, sti
     if (!el) return
     setFoot(el.offsetHeight)
     const watch = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => setFoot(el.offsetHeight))
-    watch?.observe(el)
+    // The border box: on Home the block's padding follows the first shelf's height, which arrives after the text.
+    watch?.observe(el, { box: 'border-box' })
     return () => watch?.disconnect()
   }, [])
   return (

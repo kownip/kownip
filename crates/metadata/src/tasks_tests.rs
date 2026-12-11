@@ -10,14 +10,14 @@ use tokio_util::sync::CancellationToken;
 
 use super::store::Store as MetadataStore;
 use super::*;
-use crate::testing::{Failure, ScriptedProvider};
+use crate::testing::{Failure, MediaServer, ScriptedProvider};
 use moss_catalog::{Library, Movie, Series};
 use moss_jobs::tasks::clock::FakeClock;
 use moss_jobs::tasks::{
     self, Clock, Job, JobSpec, JobState, NewTask, Priority, Scheduler, TaskState,
 };
 use moss_platform::db::dbtest;
-use moss_platform::timestamp::{Duration, Timestamp, HOUR, MILLISECOND};
+use moss_platform::timestamp::{Duration, Timestamp, HOUR, MILLISECOND, MINUTE};
 
 const WAIT: StdDuration = StdDuration::from_secs(5);
 
@@ -101,8 +101,54 @@ struct Tfx {
     runs: Mutex<Vec<(CancellationToken, tokio::task::JoinHandle<()>)>>,
 }
 
+/// A provider that knows one film and one series, with nothing but a title.
+fn matrix_and_thrones() -> ScriptedProvider {
+    ScriptedProvider {
+        name: "tmdb".to_string(),
+        search: vec![Candidate {
+            external_id: "603".into(),
+            title: "The Matrix".into(),
+            year: 1999,
+            popularity: 1.0,
+            ..Candidate::default()
+        }],
+        infos: std::collections::BTreeMap::from([(
+            "603".to_string(),
+            MovieInfo {
+                provider: "tmdb".into(),
+                external_id: "603".into(),
+                title: "The Matrix".into(),
+                year: 1999,
+                ..MovieInfo::default()
+            },
+        )]),
+        series_search: vec![Candidate {
+            external_id: "1399".into(),
+            title: "Game of Thrones".into(),
+            year: 2011,
+            popularity: 1.0,
+            ..Candidate::default()
+        }],
+        series: std::collections::BTreeMap::from([(
+            "1399".to_string(),
+            SeriesInfo {
+                provider: "tmdb".into(),
+                external_id: "1399".into(),
+                title: "Game of Thrones".into(),
+                year: 2011,
+                ..SeriesInfo::default()
+            },
+        )]),
+        ..ScriptedProvider::default()
+    }
+}
+
 impl Tfx {
     async fn new() -> Tfx {
+        Tfx::with(matrix_and_thrones()).await
+    }
+
+    async fn with(prov: ScriptedProvider) -> Tfx {
         let db = dbtest::open_test_db().await;
         let cat = Arc::new(moss_catalog::Store::new(db.db().clone()));
         let mut lib = Library {
@@ -118,44 +164,7 @@ impl Tfx {
         };
         cat.create_library(&mut lib).await.expect("library");
 
-        let prov = Arc::new(ScriptedProvider {
-            name: "tmdb".to_string(),
-            search: vec![Candidate {
-                external_id: "603".into(),
-                title: "The Matrix".into(),
-                year: 1999,
-                popularity: 1.0,
-                ..Candidate::default()
-            }],
-            infos: std::collections::BTreeMap::from([(
-                "603".to_string(),
-                MovieInfo {
-                    provider: "tmdb".into(),
-                    external_id: "603".into(),
-                    title: "The Matrix".into(),
-                    year: 1999,
-                    ..MovieInfo::default()
-                },
-            )]),
-            series_search: vec![Candidate {
-                external_id: "1399".into(),
-                title: "Game of Thrones".into(),
-                year: 2011,
-                popularity: 1.0,
-                ..Candidate::default()
-            }],
-            series: std::collections::BTreeMap::from([(
-                "1399".to_string(),
-                SeriesInfo {
-                    provider: "tmdb".into(),
-                    external_id: "1399".into(),
-                    title: "Game of Thrones".into(),
-                    year: 2011,
-                    ..SeriesInfo::default()
-                },
-            )]),
-            ..ScriptedProvider::default()
-        });
+        let prov = Arc::new(prov);
         let feed = Arc::new(FakeFeed {
             window: Mutex::new(Duration(14 * 24 * HOUR.0)),
             ..FakeFeed::default()
@@ -294,6 +303,37 @@ impl Tfx {
             tasks.len() == 1 && tasks[0].attempts == n
         })
         .await;
+    }
+
+    async fn q20_timeline(&self, job_id: &str, count: impl Fn() -> usize) {
+        wait_async("the first attempt", || async { count() >= 1 }).await;
+        self.wait_attempts(job_id, 1).await;
+        self.fc.advance(Duration(4 * MINUTE.0));
+        tokio::time::sleep(StdDuration::from_millis(40)).await;
+        assert_eq!(count(), 1, "attempt ran before the 5 minute backoff");
+        self.fc.advance(Duration(MINUTE.0));
+        wait_async("the second attempt", || async { count() >= 2 }).await;
+        self.wait_attempts(job_id, 2).await;
+        self.fc.advance(Duration(59 * MINUTE.0));
+        tokio::time::sleep(StdDuration::from_millis(40)).await;
+        assert_eq!(count(), 2, "attempt ran before the 1 hour backoff");
+        self.fc.advance(Duration(HOUR.0));
+        wait_async("the third attempt", || async { count() >= 3 }).await;
+    }
+
+    async fn wait_task_failed_q20(&self, job_id: &str) {
+        self.wait_job(&format!("job {job_id} to fail its task"), job_id, |job| {
+            job.tasks_failed == 1
+        })
+        .await;
+        let failed = self
+            .sched
+            .store()
+            .job_tasks(job_id, TaskState::Failed, 10)
+            .await
+            .expect("failed tasks");
+        assert_eq!(failed.len(), 1, "one failed task");
+        assert_eq!(failed[0].attempts, 3, "all attempts used");
     }
 
     async fn wait_armed(&self, d: Duration) {
@@ -475,5 +515,263 @@ async fn run_timed_starts_refresh_now_and_every_tick() {
     .await;
     cancel.cancel();
     let _ = tokio::time::timeout(WAIT, handle).await;
+    f.stop().await;
+}
+// --- the details tasks -----------------------------------------------------
+
+/// The films "Film 1" and "Film 2" and the series "Game of Thrones" with one
+/// season, each with a poster and one cast photo on `server`.
+fn illustrated(server: &MediaServer) -> ScriptedProvider {
+    let image = |path: &str| {
+        vec![ImageRef {
+            url: format!("{}/{path}", server.url),
+            ..ImageRef::default()
+        }]
+    };
+    let cast = |id: &str| {
+        Some(vec![moss_catalog::Credit {
+            provider: "tmdb".into(),
+            provider_id: id.into(),
+            name: format!("Person {id}"),
+            kind: "cast".into(),
+            profile_url: format!("{}/png?cast-{id}", server.url),
+            ..moss_catalog::Credit::default()
+        }])
+    };
+    let mut prov = matrix_and_thrones();
+    for id in ["1", "2"] {
+        prov.infos.insert(
+            id.to_string(),
+            MovieInfo {
+                external_id: id.into(),
+                title: format!("Film {id}"),
+                year: 1999,
+                posters: image(&format!("poster?{id}")),
+                credits: cast(id),
+                ..MovieInfo::default()
+            },
+        );
+    }
+    let show = prov.series.get_mut("1399").expect("series");
+    show.posters = image("poster?1399");
+    show.credits = cast("1399");
+    show.seasons = vec![SeasonInfo {
+        number: 1,
+        ..SeasonInfo::default()
+    }];
+    prov.seasons.insert(
+        ("1399".to_string(), 1),
+        SeasonInfo {
+            number: 1,
+            posters: image("poster?season"),
+            ..SeasonInfo::default()
+        },
+    );
+    prov
+}
+
+impl Tfx {
+    /// An unmatched film that `illustrated` knows by its stored id.
+    async fn film(&self, id: &str) -> Movie {
+        let movie = self
+            .movie(&format!("row {id}"), moss_catalog::MATCH_UNMATCHED)
+            .await;
+        self.cat
+            .set_external_id(moss_catalog::OWNER_MOVIE, &movie.id, "tmdb", id)
+            .await
+            .expect("external id");
+        movie
+    }
+
+    /// The unmatched series `illustrated` knows, holding season 1.
+    async fn thrones(&self) -> Series {
+        let series = self
+            .series(
+                &self.lib.id,
+                "game of thrones",
+                moss_catalog::MATCH_UNMATCHED,
+            )
+            .await;
+        moss_catalog::testing::season(&self.cat, &series, 1).await;
+        series
+    }
+
+    async fn metadata_job(&self, key: &str, seed: Vec<NewTask>) -> Job {
+        let spec = JobSpec {
+            kind: JOB_KIND.to_string(),
+            key: key.to_string(),
+            subject: None,
+            priority: Priority::Normal,
+            created_by: String::new(),
+            params: None,
+        };
+        self.sched.start_job(&spec, seed).await.expect("start").0
+    }
+
+    async fn cast(&self, owner_kind: &str, id: &str) -> usize {
+        self.cat
+            .list_credits(owner_kind, id, "cast", 10)
+            .await
+            .expect("credits")
+            .len()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_jobs_posters_come_before_any_cast_or_season() {
+    let server = MediaServer::start().await;
+    let f = Tfx::with(illustrated(&server)).await;
+    let (one, two) = (f.film("1").await, f.film("2").await);
+    let show = f.thrones().await;
+
+    // Hold the lane until both jobs wait.
+    f.prov.set_fail(Some(Failure::Unavailable));
+    let films = f
+        .metadata_job(
+            "films",
+            vec![
+                NewTask::new(KIND_MOVIE, &one.id),
+                NewTask::new(KIND_MOVIE, &two.id),
+            ],
+        )
+        .await;
+    let shows = f
+        .metadata_job("shows", vec![NewTask::new(KIND_SERIES, &show.id)])
+        .await;
+    wait_async("the outage", || async {
+        let pending = f.sched.store().list_pending().await.unwrap_or_default();
+        f.prov.calls() >= 1 && pending.len() == 3
+    })
+    .await;
+    f.prov.set_fail(None);
+    f.fc.advance(Duration(2 * tasks::DEFAULT_LANE_PAUSE.0));
+
+    let films = f.done(&films.id).await;
+    let shows = f.done(&shows.id).await;
+    let asked = server.asked();
+    let (mut posters, mut rest) = (asked[..3].to_vec(), asked[3..].to_vec());
+    posters.sort();
+    rest.sort();
+    assert_eq!(posters, ["/poster?1", "/poster?1399", "/poster?2"]);
+    assert_eq!(
+        rest,
+        [
+            "/png?cast-1",
+            "/png?cast-1399",
+            "/png?cast-2",
+            "/poster?season"
+        ]
+    );
+
+    // The jobs end with the details stored, and count each title once.
+    for (job, titles) in [(&films, 2), (&shows, 1)] {
+        assert_eq!(job.state, JobState::Completed, "{}", job.error);
+        assert_eq!((job.tasks_done, job.tasks_failed), (2 * titles, 0));
+        let want = Counts {
+            matched: titles,
+            ..Counts::default()
+        };
+        assert_eq!(counts(job), want);
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_job_is_not_complete_until_its_details_ran() {
+    let server = MediaServer::start().await;
+    let f = Tfx::with(illustrated(&server)).await;
+    let show = f.thrones().await;
+    let job = f
+        .metadata_job("shows", vec![NewTask::new(KIND_SERIES, &show.id)])
+        .await;
+    f.done(&job.id).await;
+    assert_eq!(f.cast(moss_catalog::OWNER_SERIES, &show.id).await, 1);
+    assert!(server.asked().contains(&"/poster?season".to_string()));
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_details_failure_is_retried_and_reported() {
+    let server = MediaServer::start().await;
+    let mut prov = illustrated(&server);
+    prov.season_fail = Some(Failure::Other);
+    let f = Tfx::with(prov).await;
+    let show = f.thrones().await;
+    let job = f
+        .metadata_job("shows", vec![NewTask::new(KIND_SERIES, &show.id)])
+        .await;
+    f.q20_timeline(&job.id, || f.prov.season_fetches.lock().expect("log").len())
+        .await;
+    f.wait_task_failed_q20(&job.id).await;
+    let job = f.done(&job.id).await;
+    assert_eq!(counts(&job).matched, 1, "the title itself matched, once");
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn details_go_to_the_row_a_title_merged_into() {
+    let server = MediaServer::start().await;
+    let f = Tfx::with(illustrated(&server)).await;
+    let older = f.film("1").await;
+    let first = f
+        .metadata_job("first", vec![NewTask::new(KIND_MOVIE, &older.id)])
+        .await;
+    f.done(&first.id).await;
+    f.cat
+        .replace_credits(moss_catalog::OWNER_MOVIE, &older.id, "tmdb", &[])
+        .await
+        .expect("clear");
+
+    let newer = f.film("1").await;
+    let job = f
+        .metadata_job("second", vec![NewTask::new(KIND_MOVIE, &newer.id)])
+        .await;
+    let job = f.done(&job.id).await;
+    assert_eq!((job.state, job.tasks_failed), (JobState::Completed, 0));
+    assert!(f.cat.get_movie(&newer.id).await.is_err(), "not merged");
+    assert_eq!(f.cast(moss_catalog::OWNER_MOVIE, &older.id).await, 1);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_title_refreshed_by_itself_gets_its_details() {
+    let server = MediaServer::start().await;
+    let f = Tfx::with(illustrated(&server)).await;
+    let film = f.film("1").await;
+    f.m.refresh_title(&TitleRef {
+        kind: moss_catalog::OWNER_MOVIE.to_string(),
+        id: film.id.clone(),
+    })
+    .await
+    .expect("refresh");
+    wait_async("the cast", || async {
+        f.cast(moss_catalog::OWNER_MOVIE, &film.id).await == 1
+    })
+    .await;
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn details_of_a_title_gone_manual_or_unmatched_are_done() {
+    let f = Tfx::new().await;
+    let manual = f.movie("picked", moss_catalog::MATCH_MANUAL).await;
+    let unmatched = f.film("603").await;
+    let job = f
+        .metadata_job(
+            "k",
+            ["gone", &manual.id, &unmatched.id]
+                .iter()
+                .flat_map(|id| {
+                    [
+                        NewTask::new(KIND_MOVIE_DETAILS, id),
+                        NewTask::new(KIND_SERIES_DETAILS, id),
+                    ]
+                })
+                .collect(),
+        )
+        .await;
+    let job = f.done(&job.id).await;
+    assert_eq!((job.tasks_done, job.tasks_failed), (6, 0));
+    assert_eq!(f.prov.calls(), 0, "the provider was asked");
     f.stop().await;
 }

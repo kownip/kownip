@@ -10,6 +10,7 @@ use thiserror::Error;
 
 use crate::oidc::refresh as oidc_refresh;
 use crate::users;
+use moss_platform::changes::Change;
 use moss_platform::db::{self, Db};
 use moss_platform::identity;
 use moss_platform::timestamp::Timestamp;
@@ -90,8 +91,7 @@ impl Store {
     /// role deleted, a user's roles replaced, a library's grants replaced.
     /// The exports listen for it.
     fn changed(&self) {
-        self.db
-            .announce(vec![moss_platform::changes::Change::access()]);
+        self.db.announce(vec![Change::access()]);
     }
 
     /// Inserts `role`. A taken name reports [`Error::NameTaken`].
@@ -324,8 +324,11 @@ impl Store {
             .bind(library_id.to_string()),
         )
         .await?;
+        // One batch, so a listener reads the new grants before it decides who
+        // hears of the library.
+        tx.announce(Change::access());
+        tx.announce(Change::library(library_id));
         tx.commit().await?;
-        self.changed();
         Ok(())
     }
 

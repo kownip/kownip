@@ -550,7 +550,8 @@ impl Scheduler {
                             }
                         })
                     };
-                    let picked = inner.ix.pick(now, &expedite, room);
+                    let held = Self::held(&inner, now);
+                    let picked = inner.ix.pick(now, &expedite, &held, room);
                     match picked {
                         None => {
                             inner.expedite = expedite;
@@ -612,6 +613,27 @@ impl Scheduler {
                 }
             }
         }
+    }
+
+    /// The kinds that must wait for another kind now ([`Kind::after`]), with
+    /// the highest priority that waits.
+    fn held(inner: &Inner, now: Timestamp) -> BTreeMap<String, Priority> {
+        let mut held = BTreeMap::new();
+        for kind in inner.kinds.values().filter(|k| !k.after.is_empty()) {
+            let runs = inner
+                .running
+                .values()
+                .any(|run| kind.after.contains(&run.task.kind));
+            let until = if runs {
+                Some(Priority::Requested)
+            } else {
+                inner.ix.ready_priority(&kind.after, now)
+            };
+            if let Some(until) = until {
+                held.insert(kind.name.clone(), until);
+            }
+        }
+        held
     }
 
     pub(super) fn capacities(&self) -> BTreeMap<String, i64> {
@@ -966,6 +988,8 @@ impl Scheduler {
                 }
             }
         }
+        // A task of another job may have waited for a held one ([`Kind::after`]).
+        self.wake();
         Ok(())
     }
 

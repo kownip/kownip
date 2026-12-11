@@ -6,7 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProp
 import { Link, useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { HeroButton, HeroIconButton, InfoIcon, PlayIcon, reducedMotion } from '@kow/shared'
-import { art, type Title } from './model'
+import { wash, type Title } from './model'
 import { heroBackdropSrc, heroLogoSrc, heroReadyQuery } from './heroReady'
 import { useHeroSwipe } from './heroSwipe'
 import { useBackdropScroll } from '../phone/backdropScroll'
@@ -102,7 +102,7 @@ function Page({ t, current, wrap, onPlay, onReading }: { t: Title; current: bool
   const overview = ready?.detail?.overview
   const [logoFailed, setLogoFailed] = useState(false)
   const logo = ready?.logo && !logoFailed ? heroLogoSrc(ready.logo) : undefined
-  const backdrop = ready?.backdrop ? `url("${heroBackdropSrc(ready.backdrop)}")` : art()
+  const backdrop = ready && (ready.backdrop ? `url("${heroBackdropSrc(ready.backdrop)}")` : wash(t.hue))
   // A neighbour is hidden from screen readers and out of the tab order, but not inert: some browsers draw inert content
   // dimmed, and the page coming in must look and work as it will once it is current. The heading stays one element, so
   // the clear art is not mounted again when the page becomes current.

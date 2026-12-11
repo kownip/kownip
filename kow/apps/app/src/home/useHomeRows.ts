@@ -29,7 +29,7 @@ export function toCard(t: components['schemas']['Title']): Title {
   return {
     id: t.id,
     title: t.title,
-    year: t.year ?? 0,
+    year: t.year,
     kind: t.kind,
     genres: t.genres,
     hue,
@@ -115,7 +115,7 @@ export function resumeCard(c: ContinueItem): Title {
   return {
     id: episode && c.series_id ? c.series_id : c.item_id,
     title: c.title,
-    year: c.year,
+    year: c.year || undefined,
     kind: episode ? 'series' : 'movie',
     genres: c.genres,
     hue: hueOf(c.title),

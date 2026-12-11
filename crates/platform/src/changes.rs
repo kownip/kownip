@@ -51,6 +51,10 @@ pub enum Kind {
     /// preference key. Only that user hears of it (not administrators), so
     /// their other devices refetch.
     Preference,
+    /// The titles of a library changed: added, removed, or their metadata or
+    /// artwork changed. The id is the library. Announced with every move of
+    /// the library's stamp (`libraries.updated_at`).
+    Library,
 }
 
 impl Kind {
@@ -65,6 +69,7 @@ impl Kind {
             Kind::KeyRevoked => "key_revoked",
             Kind::Scanned => "scanned",
             Kind::Preference => "preference",
+            Kind::Library => "library",
         }
     }
 }
@@ -78,17 +83,21 @@ pub enum Audience {
     Owner(String),
     /// Only this user, not administrators: what belongs to them alone.
     User(String),
+    /// Every user who may see this library, administrators always.
+    Library(String),
     /// No client: only listeners inside the server ([`listen`]).
     Server,
 }
 
 impl Audience {
-    /// Whether a user (`user_id`, administrator or not) may hear of it.
-    pub fn reaches(&self, user_id: &str, is_admin: bool) -> bool {
+    /// Whether a user (`user_id`, administrator or not, who may see the
+    /// libraries `sees` accepts) may hear of it.
+    pub fn reaches(&self, user_id: &str, is_admin: bool, sees: impl Fn(&str) -> bool) -> bool {
         match self {
             Audience::Admins => is_admin,
             Audience::Owner(owner) => is_admin || owner == user_id,
             Audience::User(owner) => owner == user_id,
+            Audience::Library(id) => is_admin || sees(id),
             Audience::Server => false,
         }
     }
@@ -141,6 +150,16 @@ impl Change {
             kind: Kind::Preference,
             id: key.into(),
             audience: Audience::User(user_id.into()),
+        }
+    }
+
+    /// The titles of library `id`; every user who may see it.
+    pub fn library(id: impl Into<String>) -> Change {
+        let id = id.into();
+        Change {
+            kind: Kind::Library,
+            id: id.clone(),
+            audience: Audience::Library(id),
         }
     }
 
