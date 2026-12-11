@@ -9,7 +9,8 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 use super::engine_usenet::{
-    Patch, Server, UsenetEngine, UsenetRuntime, DEFAULT_CONNECTIONS, STREAM_PREFIX,
+    safe, Patch, Server, UsenetEngine, UsenetRuntime, DEFAULT_CONNECTIONS, STREAM_PREFIX,
+    WAITING_STEP,
 };
 use super::usenet_testkit::{plain_layout, post, Article, Impairment, LoopbackServer};
 use super::ItemStatus;
@@ -180,6 +181,7 @@ async fn jobs_survive_a_restart() {
     assert!(!folder
         .path()
         .join(".jobs")
+        .join(safe(second.key()))
         .join(format!("{id}.json"))
         .exists());
 }
@@ -373,4 +375,193 @@ async fn two_usenet_runtimes_are_isolated_in_the_same_process() {
     let mut strict_b = rt_b.open_window(&layout_a, 1).unwrap();
     let mut strict_buf = vec![0u8; 64];
     assert!(strict_b.read_exact(&mut strict_buf).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn second_engine_on_same_runtime_does_not_resume_first_engines_jobs() {
+    let data = mkv(ARTICLE * 8);
+    let articles = post("shared-rt", "movie.mkv", &data, ARTICLE);
+    let xml = nzb("movie.mkv", &articles, data.len());
+    let nntp_a = LoopbackServer::start(articles.clone()).await.unwrap();
+    let nntp_b = LoopbackServer::start(Vec::new()).await.unwrap();
+    let srv_a = server(nntp_a.addr().port());
+    let srv_b = server(nntp_b.addr().port());
+
+    let folder = tempfile::tempdir().unwrap();
+    let runtime = Arc::new(UsenetRuntime::new(folder.path().to_path_buf()));
+    let settled = Arc::new(AtomicUsize::new(0));
+    {
+        let c = Arc::clone(&settled);
+        runtime.on_settled(move || {
+            c.fetch_add(1, Ordering::SeqCst);
+        });
+    }
+    runtime
+        .sync_providers(vec![srv_a.clone(), srv_b.clone()])
+        .await
+        .unwrap();
+
+    // Start Engine A and pause its download mid-flight after `<id>.json` is saved.
+    let eng_a = runtime.engine(&srv_a).await.unwrap();
+    let (arrived, release) = nntp_a.hold_article(&articles[5].message_id);
+    let id = eng_a
+        .add(&xml, "Scoped.Job", "kownip", false, Verify::Full)
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(10), arrived)
+        .await
+        .expect("download reaches held middle segment")
+        .unwrap();
+
+    assert!(folder
+        .path()
+        .join(".jobs")
+        .join(safe(eng_a.key()))
+        .join(format!("{id}.json"))
+        .exists());
+
+    // Starting Engine B on the same runtime must NOT load or run Engine A's job.
+    let eng_b = runtime.engine(&srv_b).await.unwrap();
+    assert!(eng_b.items("kownip").is_empty());
+    assert_eq!(
+        runtime.with_job(&id).await.map(|e| e.key().to_string()),
+        Some(eng_a.key().to_string())
+    );
+
+    let _ = release.send(());
+    let item = wait_done(&eng_a, &id).await;
+    assert_eq!(item.status, ItemStatus::Completed, "{:?}", item.message);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(settled.load(Ordering::SeqCst), 1);
+    assert!(eng_b.items("kownip").is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn remove_active_download_cancels_task_and_deletes_state_and_files() {
+    let data = mkv(ARTICLE * 8);
+    let articles = post("cancel-dl", "movie.mkv", &data, ARTICLE);
+    let xml = nzb("movie.mkv", &articles, data.len());
+    let nntp = LoopbackServer::start(articles.clone()).await.unwrap();
+    let srv = server(nntp.addr().port());
+    let folder = tempfile::tempdir().unwrap();
+    let (_rt, engine) = start_runtime(&srv, folder.path().to_path_buf()).await;
+
+    let (arrived, release) = nntp.hold_article(&articles[5].message_id);
+    let id = engine
+        .add(&xml, "Cancel.Download", "kownip", false, Verify::Full)
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(10), arrived)
+        .await
+        .expect("download reaches held middle segment")
+        .unwrap();
+
+    let job_dir = folder.path().join("kownip").join("Cancel.Download");
+    let partial = job_dir.join("Cancel.Download.kownip-partial");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !partial.exists() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "partial download never created partial file"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    tokio::time::timeout(Duration::from_secs(5), engine.remove(&id, true))
+        .await
+        .expect("remove cancels active download promptly")
+        .unwrap();
+
+    // Releasing the held article after removal must not resurrect files or JSON.
+    let _ = release.send(());
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let job_file = folder
+        .path()
+        .join(".jobs")
+        .join(safe(engine.key()))
+        .join(format!("{id}.json"));
+    assert!(!job_file.exists(), "job json must stay deleted");
+    assert!(!job_file.with_extension("json.tmp").exists());
+    assert!(!job_dir.exists(), "job dir must stay deleted");
+
+    let (_rt2, fresh) = start_runtime(&srv, folder.path().to_path_buf()).await;
+    assert!(fresh.items("kownip").is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn remove_importing_job_mid_plan_or_retry_wait_never_resurrects_json() {
+    // 1. Mid-plan cancellation when first article is held on NNTP.
+    let data = mkv(ARTICLE);
+    let articles = post("cancel-plan", "movie.mkv", &data, ARTICLE);
+    let xml = nzb("movie.mkv", &articles, data.len());
+    let nntp = LoopbackServer::start(articles.clone()).await.unwrap();
+    let srv = server(nntp.addr().port());
+    let folder = tempfile::tempdir().unwrap();
+    let (_rt, engine) = start_runtime(&srv, folder.path().to_path_buf()).await;
+
+    let (arrived, release) = nntp.hold_article(&articles[0].message_id);
+    let id = engine
+        .add(&xml, "Cancel.Plan", "kownip", false, Verify::Full)
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(10), arrived)
+        .await
+        .expect("plan requests first article")
+        .unwrap();
+
+    tokio::time::timeout(Duration::from_secs(5), engine.remove(&id, true))
+        .await
+        .expect("remove cancels mid-plan promptly")
+        .unwrap();
+    let _ = release.send(());
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let job_file = folder
+        .path()
+        .join(".jobs")
+        .join(safe(engine.key()))
+        .join(format!("{id}.json"));
+    assert!(!job_file.exists(), "mid-plan job json must not resurrect");
+
+    // 2. Mid-retry-wait cancellation when providers are unavailable.
+    let closed_port = {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        l.local_addr().unwrap().port()
+    };
+    let offline = server(closed_port);
+    let folder2 = tempfile::tempdir().unwrap();
+    let (_rt2, engine2) = start_runtime(&offline, folder2.path().to_path_buf()).await;
+    engine2.set_retry_delays(vec![Duration::from_secs(30)]);
+    let id2 = engine2
+        .add(&xml, "Cancel.RetryWait", "kownip", false, Verify::Full)
+        .unwrap();
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        if engine2
+            .items("kownip")
+            .into_iter()
+            .any(|i| i.id == id2 && i.step.as_deref() == Some(WAITING_STEP))
+        {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "job never entered retry wait"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    tokio::time::timeout(Duration::from_secs(5), engine2.remove(&id2, true))
+        .await
+        .expect("remove cancels retry wait promptly")
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let job_file2 = folder2
+        .path()
+        .join(".jobs")
+        .join(safe(engine2.key()))
+        .join(format!("{id2}.json"));
+    assert!(
+        !job_file2.exists(),
+        "retry-wait job json must not resurrect"
+    );
 }

@@ -20,7 +20,7 @@
 //! The import also keeps the PAR2 set and the posted date
 //! ([`UsenetRelease`]); the poller stores them for later checks and repair.
 //!
-//! Jobs are saved under `<folder>/.jobs/` (state, `Source` JSON layouts, the NZB):
+//! Jobs are saved under `<folder>/.jobs/<key>/` (state, `Source` JSON layouts, the NZB):
 //! after a restart an unfinished job starts again where it can (a known
 //! layout skips the import). On-demand files survive anyway: their markers
 //! hold the `Source` JSON.
@@ -36,6 +36,8 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use base64::Engine as _;
+use futures_util::future::{BoxFuture, Shared};
+use futures_util::FutureExt as _;
 use tokio::io::AsyncWriteExt;
 
 use moss_usenet::nntp::Client;
@@ -165,7 +167,7 @@ enum State {
 }
 
 /// One NZB.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 struct Job {
     name: String,
     category: String,
@@ -197,9 +199,13 @@ struct Job {
     /// A failed job that failed because the providers stayed unavailable
     /// through every retry, not for a fault of the post.
     retryable: bool,
+    /// Cancels this job's background `run()` task on removal or engine halt.
+    cancel: tokio_util::sync::CancellationToken,
+    /// Resolves once the spawned `run()` task (if any) has exited.
+    task: Option<Shared<BoxFuture<'static, ()>>>,
 }
 
-/// A job as saved in `<folder>/.jobs/<id>.json`.
+/// A job as saved in `<folder>/.jobs/<key>/<id>.json`.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Saved {
     name: String,
@@ -235,6 +241,8 @@ pub struct UsenetEngine {
     budget: Budget,
     folder: PathBuf,
     jobs: Mutex<BTreeMap<String, Job>>,
+    /// Serializes `<id>.json` writes and deletes (`disk_lock` -> `jobs`, never reverse).
+    disk_lock: Mutex<()>,
     applied: Mutex<Server>,
     retry_delays: Mutex<Vec<Duration>>,
     stopped: tokio_util::sync::CancellationToken,
@@ -326,6 +334,12 @@ impl StepClock {
     }
 }
 
+impl Drop for StepClock {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
 impl Drop for UsenetEngine {
     fn drop(&mut self) {
         self.stopped.cancel();
@@ -366,6 +380,7 @@ impl UsenetEngine {
             budget,
             folder,
             jobs: Mutex::new(BTreeMap::new()),
+            disk_lock: Mutex::new(()),
             applied: Mutex::new(server.clone()),
             retry_delays: Mutex::new(PROVIDER_RETRY_DELAYS.to_vec()),
             stopped: tokio_util::sync::CancellationToken::new(),
@@ -473,6 +488,8 @@ impl UsenetEngine {
                 retry_attempt: 0,
                 retry_at: None,
                 retryable: false,
+                cancel: self.stopped.child_token(),
+                task: None,
             },
         );
         self.save(&id);
@@ -481,15 +498,26 @@ impl UsenetEngine {
     }
 
     fn spawn_run(self: &Arc<Self>, id: &str) {
+        let mut jobs = self.jobs.lock().expect("jobs");
+        let Some(job) = jobs.get_mut(id) else {
+            return;
+        };
+        let cancel = job.cancel.clone();
         let engine = Arc::clone(self);
         let job_id = id.to_string();
-        let stopped = self.stopped.clone();
-        tokio::spawn(async move {
-            stopped.run_until_cancelled(engine.run(job_id)).await;
+        let handle = tokio::spawn(async move {
+            engine.run(job_id, cancel).await;
         });
+        job.task = Some(
+            async move {
+                let _ = handle.await;
+            }
+            .boxed()
+            .shared(),
+        );
     }
 
-    async fn run(self: Arc<Self>, job_id: String) {
+    async fn run(self: Arc<Self>, job_id: String, cancel: tokio_util::sync::CancellationToken) {
         let engine = self;
         let Some(job) = engine.jobs.lock().expect("jobs").get(&job_id).cloned() else {
             return;
@@ -518,10 +546,16 @@ impl UsenetEngine {
                 let Some(wait) = engine.retry_wait(&job_id) else {
                     return;
                 };
-                if !wait.is_zero() {
-                    tokio::time::sleep(wait).await;
+                if !wait.is_zero()
+                    && cancel
+                        .run_until_cancelled(tokio::time::sleep(wait))
+                        .await
+                        .is_none()
+                {
+                    return;
                 }
-                if !engine.jobs.lock().expect("jobs").contains_key(&job_id) {
+                if cancel.is_cancelled() || !engine.jobs.lock().expect("jobs").contains_key(&job_id)
+                {
                     return;
                 }
                 let progress = Arc::new(Progress::new());
@@ -531,14 +565,18 @@ impl UsenetEngine {
                 }
                 let started = Instant::now();
                 let clock = StepClock::start(Arc::clone(&progress));
-                let result = plan(
-                    &engine.client,
-                    &parsed,
-                    &job.name,
-                    &rules(job.verify),
-                    &progress,
-                )
-                .await;
+                let Some(result) = cancel
+                    .run_until_cancelled(plan(
+                        &engine.client,
+                        &parsed,
+                        &job.name,
+                        &rules(job.verify),
+                        &progress,
+                    ))
+                    .await
+                else {
+                    return;
+                };
                 let checked = Instant::now();
                 let steps = clock.finish(checked);
                 if let Err(PlanError::Unavailable(e)) = &result {
@@ -609,22 +647,27 @@ impl UsenetEngine {
         } else {
             job.files.clone()
         };
+        if cancel.is_cancelled() {
+            return;
+        }
         if job.on_demand {
             engine.set(&job_id, State::Completed);
             return;
         }
         engine.set(&job_id, State::Downloading { done: 0 });
-        match engine.download(&job_id, &files).await {
+        match engine.download(&job_id, &files, &cancel).await {
             Ok(()) => engine.set(&job_id, State::Completed),
+            Err(_) if cancel.is_cancelled() => {}
             Err(e) => engine.set(&job_id, State::Failed(e.to_string())),
         }
     }
 
     fn jobs_dir(&self) -> PathBuf {
-        self.folder.join(".jobs")
+        self.folder.join(".jobs").join(safe(&self.key))
     }
 
     fn save(&self, id: &str) {
+        let _disk = self.disk_lock.lock().expect("disk lock");
         let saved = {
             let jobs = self.jobs.lock().expect("jobs");
             let Some(j) = jobs.get(id) else { return };
@@ -728,6 +771,8 @@ impl UsenetEngine {
                     retry_attempt: saved.retry_attempt,
                     retry_at: saved.retry_at,
                     retryable: saved.retryable,
+                    cancel: self.stopped.child_token(),
+                    task: None,
                 },
             );
         }
@@ -761,7 +806,30 @@ impl UsenetEngine {
         }
     }
 
-    async fn download(&self, id: &str, files: &[(String, Source)]) -> Result<(), Error> {
+    async fn download(
+        &self,
+        id: &str,
+        files: &[(String, Source)],
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<(), Error> {
+        struct PartialGuard {
+            path: Option<PathBuf>,
+        }
+
+        impl PartialGuard {
+            fn disarm(&mut self) {
+                self.path = None;
+            }
+        }
+
+        impl Drop for PartialGuard {
+            fn drop(&mut self) {
+                if let Some(path) = self.path.take() {
+                    let _ = std::fs::remove_file(path);
+                }
+            }
+        }
+
         let dir = self
             .jobs
             .lock()
@@ -771,12 +839,18 @@ impl UsenetEngine {
             .ok_or_else(|| err("the job is gone"))?;
         let mut done = 0u64;
         for (path, source) in files {
+            if cancel.is_cancelled() {
+                return Err(err("cancelled"));
+            }
             let mut target = dir.clone();
             for part in path.split('/') {
                 target.push(safe(part));
             }
             if let Some(parent) = target.parent() {
                 tokio::fs::create_dir_all(parent).await.map_err(err)?;
+            }
+            if cancel.is_cancelled() {
+                return Err(err("cancelled"));
             }
             let _activity = self.activity();
             let mut reader = source
@@ -787,22 +861,42 @@ impl UsenetEngine {
                 )
                 .map_err(err)?;
             let tmp = target.with_extension("kownip-partial");
+            let mut partial = PartialGuard {
+                path: Some(tmp.clone()),
+            };
             let mut out = tokio::fs::File::create(&tmp).await.map_err(err)?;
             let mut buf = vec![0u8; 1024 * 1024];
             loop {
-                let n = tokio::io::AsyncReadExt::read(&mut reader, &mut buf)
+                let Some(read) = cancel
+                    .run_until_cancelled(tokio::io::AsyncReadExt::read(&mut reader, &mut buf))
                     .await
-                    .map_err(err)?;
+                else {
+                    drop(out);
+                    return Err(err("cancelled"));
+                };
+                let n = read.map_err(err)?;
                 if n == 0 {
                     break;
+                }
+                if cancel.is_cancelled() {
+                    drop(out);
+                    return Err(err("cancelled"));
                 }
                 out.write_all(&buf[..n]).await.map_err(err)?;
                 done += n as u64;
                 self.set(id, State::Downloading { done });
             }
+            if cancel.is_cancelled() {
+                drop(out);
+                return Err(err("cancelled"));
+            }
             out.flush().await.map_err(err)?;
             drop(out);
+            if cancel.is_cancelled() {
+                return Err(err("cancelled"));
+            }
             tokio::fs::rename(&tmp, &target).await.map_err(err)?;
+            partial.disarm();
         }
         Ok(())
     }
@@ -919,10 +1013,21 @@ impl UsenetEngine {
         )
     }
 
-    /// Forgets a job, and deletes its folder when `delete_files`.
+    /// Forgets a job, cancels any active work, and deletes its folder when `delete_files`.
     pub async fn remove(&self, id: &str, delete_files: bool) -> Result<(), Error> {
         let job = self.jobs.lock().expect("jobs").remove(id);
-        let _ = tokio::fs::remove_file(self.jobs_dir().join(format!("{id}.json"))).await;
+        if let Some(job) = &job {
+            job.cancel.cancel();
+            if let Some(task) = job.task.clone() {
+                task.await;
+            }
+        }
+        {
+            let _disk = self.disk_lock.lock().expect("disk lock");
+            let dir = self.jobs_dir();
+            let _ = std::fs::remove_file(dir.join(format!("{id}.json")));
+            let _ = std::fs::remove_file(dir.join(format!("{id}.json.tmp")));
+        }
         if let (Some(job), true) = (job, delete_files) {
             if !job.on_demand && job.dir.starts_with(&self.folder) {
                 let _ = tokio::fs::remove_dir_all(&job.dir).await;
