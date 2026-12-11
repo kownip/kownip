@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Avatar, Collapse, FoldToggle, SkeletonBar, getConfig, posterSrc, type components } from '@kow/shared'
-import { episodeCredits, type Person } from './episodeCredits'
+import { episodeCredits, type EpisodeCredits, type Person } from './episodeCredits'
 import { clock } from './playback'
 import { needsTranscode } from './specs'
 import './EpisodeFacts.css'
@@ -53,7 +53,7 @@ function Strip({ title, people }: { title: string; people: Person[] }) {
 }
 
 /** A folded section: one row with the name and a short summary (a count, or the file's size), and the content under it. */
-function Fold({ title, summary, children }: { title: string; summary: string; children: ReactNode }) {
+export function Fold({ title, summary, children }: { title: string; summary: string; children: ReactNode }) {
   const [open, setOpen] = useState(false)
   return (
     <section className="ef-sec ef-foldsec" aria-label={title}>
@@ -73,13 +73,40 @@ function PeopleGrid({ people }: { people: Person[] }) {
   )
 }
 
+/** The whole crew, folded, by department. */
+function CrewFold({ groups }: { groups: EpisodeCredits['crew'] }) {
+  const count = groups.reduce((n, g) => n + g.people.length, 0)
+  return (
+    <Fold title="Crew" summary={String(count)}>
+      <div className="ef-crew-groups">
+        {groups.map((g) => (
+          <section key={g.department} className="ef-crew" aria-label={g.department}>
+            <h5>{g.department}<span>{g.people.length}</span></h5>
+            <ul>
+              {g.people.map((p) => <li key={p.id}><b>{p.name}</b><span>{p.role}</span></li>)}
+            </ul>
+          </section>
+        ))}
+      </div>
+    </Fold>
+  )
+}
+
+/** The folded crew of `credits`, on its own (for a layout that shows it apart from the cast); nothing when there is none. */
+export function CrewFolds({ credits }: { credits?: { crew?: Credit[] } }) {
+  const groups = episodeCredits([], credits?.crew).crew
+  return groups.length ? <div className="ef-folds"><CrewFold groups={groups} /></div> : null
+}
+
 /** What the episode details show under the overview: who made it, the guest stars (the regulars when there are no
     guests) in a row, then the rest of the cast, the crew and the file folded, and links out. `credits` holds the cast and
     crew from moss: the full episode's (undefined for an episode the server does not hold), or the season's (the series'
-    for a season only the guide lists). `what` names the thing in the empty and loading text. `failed` says that the
-    credits could not be loaded. */
-export function EpisodeFacts({ credits: from, what = 'episode', pending, failed, file, links }: {
-  credits?: { cast?: Credit[]; crew?: Credit[] }; what?: string; pending: boolean; failed?: boolean; file?: VideoFile; links: { label: string; href: string }[]
+    for a season only the guide lists), or a film's or series' credits. `what` names the thing in the empty and loading
+    text. A series lists no directors and writers on top: it has too many, and the crew holds them. `failed` says that
+    the credits could not be loaded. `makers` false leaves the directors and writers out (the caller shows them); `crew` false
+    leaves the crew fold out (the caller shows it with CrewFolds). */
+export function EpisodeFacts({ credits: from, what = 'episode', pending, failed, file, links, makers = what !== 'series', crew = true }: {
+  credits?: { cast?: Credit[]; crew?: Credit[] }; what?: string; pending: boolean; failed?: boolean; file?: VideoFile; links: { label: string; href: string }[]; makers?: boolean; crew?: boolean
 }) {
   if (pending) {
     return (
@@ -89,7 +116,8 @@ export function EpisodeFacts({ credits: from, what = 'episode', pending, failed,
     )
   }
   const credits = episodeCredits(from?.cast, from?.crew)
-  const made: [string, string[]][] = ([['Directed by', credits.directors], ['Written by', credits.writers]] as [string, string[]][]).filter(([, names]) => names.length)
+  const named: [string, string[]][] = !makers ? [] : [['Directed by', credits.directors], ['Written by', credits.writers]]
+  const made = named.filter(([, names]) => names.length)
   const crewCount = credits.crew.reduce((n, g) => n + g.people.length, 0)
   const strip = credits.guests.length ? { title: 'Guest stars', people: credits.guests } : { title: 'Cast', people: credits.cast }
   const castFolded = credits.guests.length > 0 && credits.cast.length > 0
@@ -100,23 +128,10 @@ export function EpisodeFacts({ credits: from, what = 'episode', pending, failed,
       {strip.people.length > 0 && <Strip title={strip.title} people={strip.people} />}
       {failed && <p className="ef-none" role="alert">The cast and crew could not be loaded.</p>}
       {from && empty && <p className="ef-none">No cast or crew is known for this {what}.</p>}
-      {(castFolded || crewCount > 0 || file) && (
+      {(castFolded || (crew && crewCount > 0) || file) && (
         <div className="ef-folds">
           {castFolded && <Fold title="Cast" summary={String(credits.cast.length)}><PeopleGrid people={credits.cast} /></Fold>}
-          {crewCount > 0 && (
-            <Fold title="Crew" summary={String(crewCount)}>
-              <div className="ef-crew-groups">
-                {credits.crew.map((g) => (
-                  <section key={g.department} className="ef-crew" aria-label={g.department}>
-                    <h5>{g.department}<span>{g.people.length}</span></h5>
-                    <ul>
-                      {g.people.map((p) => <li key={p.id}><b>{p.name}</b><span>{p.role}</span></li>)}
-                    </ul>
-                  </section>
-                ))}
-              </div>
-            </Fold>
-          )}
+          {crew && crewCount > 0 && <CrewFold groups={credits.crew} />}
           {file && (
             <Fold title="File" summary={[file.container, file.size ? `${(file.size / 1e9).toFixed(2)} GB` : ''].filter(Boolean).join(' · ')}>
               <dl className="ef-kv">

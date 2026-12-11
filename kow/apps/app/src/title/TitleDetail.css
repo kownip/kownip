@@ -534,3 +534,5 @@ html:has(.td[data-hero-collapsed]) body { min-height: 0; }
 /* Round actions: Watched, Subtitles, More; one look (the disc), one component. */
 /* The modal's body padding narrows on a phone-width window (Drawer.css); the hero's bleed follows it. */
 @media (max-width: 520px) { .td-details-panel { --td-pad: 20px; } }
+/* As a bottom sheet (the season details, the request card), the body's padding is --gap. */
+.td-details-panel.drawer-bottom { --td-pad: var(--gap); }

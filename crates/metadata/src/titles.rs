@@ -3,9 +3,9 @@
 //! `internal/catalog/metadata/titles.go`.
 
 use super::images::ImageKinds;
-use super::{Alias, Error, ImageRef, MovieInfo, Result, SeriesInfo, Service};
+use super::{Alias, Error, ImageRef, MovieInfo, Result, SeasonInfo, SeriesInfo, Service};
 use moss_catalog::{
-    TitleAlias, TitleMetadata, IMAGE_BACKDROP, IMAGE_LOGO, IMAGE_POSTER, OWNER_METADATA,
+    Credit, TitleAlias, TitleMetadata, IMAGE_BACKDROP, IMAGE_LOGO, IMAGE_POSTER, OWNER_METADATA,
 };
 use moss_platform::timestamp::{Duration, DAY};
 
@@ -24,13 +24,36 @@ pub struct SweepResult {
     pub failed: i64,
 }
 
-/// What the provider says about one title row: its description, ids and
-/// art candidates.
+/// What the provider says about one title row: its description, art
+/// candidates and the details the row does not hold.
 struct Described {
     owner_kind: &'static str,
     title: TitleMetadata,
-    ids: std::collections::BTreeMap<String, String>,
     images: Vec<ImageKinds>,
+    details: TitleDetails,
+}
+
+/// What a title's provider says that its `titles_metadata` row does not hold.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TitleDetails {
+    /// The provider's absolute URL of the best backdrop; empty when it has
+    /// none.
+    pub backdrop_url: String,
+    /// The cast and crew, as the provider orders them.
+    pub credits: Vec<Credit>,
+    /// The title's ids, by provider name.
+    pub external_ids: std::collections::BTreeMap<String, String>,
+    /// The seasons of a series, without episodes; empty for a film.
+    pub seasons: Vec<SeasonInfo>,
+}
+
+/// The ids of the title `row` names: `others` and the row's own, which wins.
+fn ids_of(
+    row: &TitleMetadata,
+    mut others: std::collections::BTreeMap<String, String>,
+) -> std::collections::BTreeMap<String, String> {
+    others.insert(row.provider.clone(), row.provider_id.clone());
+    others
 }
 
 /// The `titles_metadata` part of the catalog, when it has one.
@@ -189,15 +212,17 @@ impl Service {
     /// `meta_id` (typically one only seen in a search) and stores it as a
     /// detailed row, with the title's ids in external_ids under the row, so
     /// a request can search indexers by IMDb or TVDB id and knows the
-    /// runtime. The row keeps its id. Images and credits are not fetched.
-    pub async fn fetch_title_details(&self, meta_id: &str) -> Result<()> {
+    /// runtime. The row keeps its id. Answers what the row does not hold;
+    /// no image is downloaded.
+    pub async fn fetch_title_details(&self, meta_id: &str) -> Result<TitleDetails> {
         let titles = self.title_store()?;
         let row = titles
             .get_title_metadata(meta_id)
             .await
             .map_err(|e| Error::Catalog(e).context("metadata: get title metadata"))?;
         let fetched = self.describe(&row).await?;
-        self.store_details(&row, fetched).await
+        self.store_details(&row, &fetched).await?;
+        Ok(fetched.details)
     }
 
     /// Downloads the poster, backdrop and logo of the title row `meta_id`
@@ -237,7 +262,7 @@ impl Service {
             .cloned()
             .collect();
         if !row.detailed {
-            self.store_details(&row, fetched).await?;
+            self.store_details(&row, &fetched).await?;
         }
         self.refresh_images_for(OWNER_METADATA, meta_id, kinds, cancel)
             .await
@@ -256,7 +281,12 @@ impl Service {
             .iter()
             .find(|p| p.name() == row.provider)
             .ok_or_else(|| Error::message(format!("metadata: no provider {:?}", row.provider)))?;
-        let ctx = |e: Error| e.context(&format!("metadata: {}", row.provider));
+        // `context` turns NotConfigured into a message; keep it, so a caller
+        // can tell it from a failure.
+        let ctx = |e: Error| match e {
+            Error::NotConfigured => e,
+            e => e.context(&format!("metadata: {}", row.provider)),
+        };
         let art = |posters: &[ImageRef], backdrops: &[ImageRef], logos: &[ImageRef]| {
             vec![
                 ImageKinds {
@@ -281,7 +311,12 @@ impl Service {
                     owner_kind: moss_catalog::OWNER_MOVIE,
                     title: movie_title(&info),
                     images: art(&info.posters, &info.backdrops, &info.logos),
-                    ids: info.other_ids,
+                    details: TitleDetails {
+                        backdrop_url: first_url(&info.backdrops),
+                        credits: info.credits.unwrap_or_default(),
+                        external_ids: ids_of(row, info.other_ids),
+                        seasons: Vec::new(),
+                    },
                 })
             }
             moss_catalog::TITLE_SERIES => {
@@ -295,7 +330,12 @@ impl Service {
                     owner_kind: moss_catalog::OWNER_SERIES,
                     title: series_title(&info),
                     images: art(&info.posters, &info.backdrops, &info.logos),
-                    ids: info.other_ids,
+                    details: TitleDetails {
+                        backdrop_url: first_url(&info.backdrops),
+                        credits: info.credits.unwrap_or_default(),
+                        external_ids: ids_of(row, info.other_ids),
+                        seasons: info.seasons,
+                    },
                 })
             }
             other => Err(Error::message(format!(
@@ -306,14 +346,9 @@ impl Service {
 
     /// Stores `fetched` as the detailed description of `row`, in place, and
     /// the title's ids under it.
-    async fn store_details(&self, row: &TitleMetadata, fetched: Described) -> Result<()> {
+    async fn store_details(&self, row: &TitleMetadata, fetched: &Described) -> Result<()> {
         let titles = self.title_store()?;
-        let Described {
-            owner_kind,
-            title: mut t,
-            mut ids,
-            ..
-        } = fetched;
+        let mut t = fetched.title.clone();
         // The row's own key, so the upsert updates it in place.
         t.provider = row.provider.clone();
         t.provider_id = row.provider_id.clone();
@@ -323,9 +358,13 @@ impl Service {
             .upsert_title_metadata(&mut t)
             .await
             .map_err(|e| Error::Catalog(e).context("metadata: store title metadata"))?;
-        // The provider's own id last, so it wins over an other_ids entry.
-        ids.insert(row.provider.clone(), row.provider_id.clone());
-        keep_title_ids(self, owner_kind, &t.id, &ids).await;
+        keep_title_ids(
+            self,
+            fetched.owner_kind,
+            &t.id,
+            &fetched.details.external_ids,
+        )
+        .await;
         Ok(())
     }
 

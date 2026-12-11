@@ -1,5 +1,5 @@
 .sr-page { display: grid; gap: var(--gap); align-content: start; }
-/* Inputs, hints and the Discover page stay in a reading column; result panels (.sr-wide) use the full width. */
+/* Inputs and hints stay in a reading column; result panels (.sr-wide) use the full width. */
 .sr-page > * { width: 100%; max-width: 820px; }
 .sr-page > .sr-wide { max-width: none; }
 .sr-page h1 { margin: 8px 0 4px; font-size: 32px; line-height: 38px; font-weight: 600; letter-spacing: -0.01em; }
@@ -25,15 +25,6 @@
 /* Why a hit matched when its title did not: moss's excerpt, the matched words in --text. */
 .sr-text .sr-snippet { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .sr-snippet mark { background: none; color: var(--text); font-weight: 600; }
-.sr-detail { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 20px; align-items: start; }
-.sr-detail p { margin: 0 0 10px; }
-.sr-cover { width: 160px; border-radius: var(--radius-item); background: var(--raised); }
-.sr-meta { color: var(--muted); font-size: var(--fs-sm); }
-
-@media (max-width: 600px) {
-  .sr-detail { grid-template-columns: minmax(0, 1fr); }
-  .sr-cover { width: 120px; }
-}
 .sr-adv { display: grid; gap: 16px; }
 .sr-group { display: grid; gap: 6px; border: 0; margin: 0; padding: 0; min-width: 0; }
 .sr-group legend, .sr-legend { padding: 0; color: var(--muted); font-size: var(--fs-xs); }

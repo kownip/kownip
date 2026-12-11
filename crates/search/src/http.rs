@@ -10,12 +10,14 @@ use base64::Engine as _;
 use http::StatusCode;
 use serde::Serialize;
 
-use super::online::{search_online, Online};
+use super::online::{refusal, search_online, Online};
 use super::{
     fold, snippet, words, Cursor, Hit, Index, Query, Scope, Segment, KIND_EPISODE, KIND_LIBRARY,
     KIND_MOVIE, KIND_SERIES, TIER_EXACT, TIER_TITLE_PREFIX, TIER_WORD_PREFIX,
 };
+use moss_catalog::browse::{provider_credits, CreditJson};
 use moss_catalog::{Store, TitleLink, TitleMetadata};
+use moss_metadata::{SeasonInfo, TitleDetails};
 use moss_platform::api::{self, Failure, Level, Query as QueryString};
 use moss_platform::identity::{self, CurrentUser};
 use moss_platform::registry;
@@ -98,7 +100,8 @@ impl Handler {
         }
     }
 
-    /// Serves `GET /api/v1/search/online` from `online`.
+    /// Serves `GET /api/v1/search/online` from `online`, and
+    /// `GET /api/v1/metadata/{id}/details` when it has a details provider.
     pub fn with_online(self, online: Arc<Online>) -> Handler {
         Handler {
             online: Some(online),
@@ -140,8 +143,15 @@ impl Handler {
         if self.titles.is_some() {
             routes.add("GET /api/v1/metadata/{id}", Level::User, get_title);
         }
-        if self.online.is_some() {
+        if let Some(online) = &self.online {
             routes.add("GET /api/v1/search/online", Level::User, search_online);
+            if self.titles.is_some() && online.details.is_some() {
+                routes.add(
+                    "GET /api/v1/metadata/{id}/details",
+                    Level::User,
+                    get_title_details,
+                );
+            }
         }
     }
 }
@@ -470,68 +480,113 @@ async fn get_title(
     CurrentUser(user): CurrentUser,
     Path(id): Path<String>,
 ) -> Result<Response, Failure> {
-    let Some(titles) = &h.titles else {
+    let row = h.title_row(&id).await?;
+    let out = h.title_json(&user, row).await?;
+    Ok(api::write_json(StatusCode::OK, &out))
+}
+
+async fn get_title_details(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    let Some(online) = &h.online else {
         return Err(api::no_endpoint().into());
     };
-    let t = match titles.get_title_metadata(&id).await {
-        Ok(t) => t,
-        Err(moss_catalog::Error::NotFound) => {
-            return Err(api::not_found("title", &id, "title not found").into())
-        }
-        Err(e) => return Err(Failure::internal(e)),
-    };
-    let links = titles.title_links(&t.id).await.map_err(Failure::internal)?;
-    let (all, ids) = identity::visible_libraries(Some(&user), h.access.as_deref())
+    let row = h.title_row(&id).await?;
+    if row.kind != KIND_MOVIE && row.kind != KIND_SERIES {
+        return Err(api::not_found("title", &id, "no details for a season or an episode").into());
+    }
+    let details = online
+        .details(&user, &row.id)
         .await
-        .map_err(Failure::Internal)?;
-    let visible: std::collections::HashSet<String> = ids.into_iter().collect();
-    let mut out = TitleJson {
-        id: t.id.clone(),
-        kind: t.kind.clone(),
-        provider: t.provider.clone(),
-        provider_id: t.provider_id.clone(),
-        parent_id: t.parent_id.clone(),
-        title: t.title.clone(),
-        original_title: t.original_title.clone(),
-        original_language: t.original_language.clone(),
-        year: t.year,
-        date: t.date.clone(),
-        runtime_s: t.runtime_s,
-        status: t.status.clone(),
-        overview: t.overview.clone(),
-        tagline: t.tagline.clone(),
-        content_rating: t.content_rating.clone(),
-        genres: t.genres.clone(),
-        keywords: t.keywords.clone(),
-        production_companies: t.production_companies.clone(),
-        networks: t.networks.clone(),
-        collection_name: t.collection_name.clone(),
-        season_number: t.season_number,
-        episode_number: t.episode_number,
-        poster_url: t.poster_url.clone(),
-        detailed: t.detailed,
-        fetched_at: t.fetched_at,
-        aliases: Vec::new(),
-        library_items: Vec::new(),
-    };
-    for a in &t.aliases {
-        out.aliases.push(AliasJson {
-            language: a.language.clone(),
-            country: a.country.clone(),
-            r#type: a.r#type.clone(),
-            text: a.text.clone(),
-        });
-    }
-    for l in &links {
-        if all || visible.contains(&l.library_id) {
-            out.library_items.push(LinkJson {
-                kind: l.owner_kind.clone(),
-                id: l.owner_id.clone(),
-                library_id: l.library_id.clone(),
-            });
+        .map_err(|error| refusal(&error))?;
+    // The provider's answer is stored in the row: read it again.
+    let row = h.title_row(&id).await?;
+    let title = h.title_json(&user, row).await?;
+    Ok(api::write_json(
+        StatusCode::OK,
+        &DetailsJson::new(title, &details),
+    ))
+}
+
+impl Handler {
+    /// The stored row `id`, or a 404.
+    async fn title_row(&self, id: &str) -> Result<TitleMetadata, Failure> {
+        let Some(titles) = &self.titles else {
+            return Err(api::no_endpoint().into());
+        };
+        match titles.get_title_metadata(id).await {
+            Ok(row) => Ok(row),
+            Err(moss_catalog::Error::NotFound) => {
+                Err(api::not_found("title", id, "title not found").into())
+            }
+            Err(e) => Err(Failure::internal(e)),
         }
     }
-    Ok(api::write_json(StatusCode::OK, &out))
+
+    /// `t` as the API answers it to `user`: the library items linked to it
+    /// only in the libraries they can see.
+    async fn title_json(
+        &self,
+        user: &identity::User,
+        t: TitleMetadata,
+    ) -> Result<TitleJson, Failure> {
+        let links = match &self.titles {
+            Some(titles) => titles.title_links(&t.id).await.map_err(Failure::internal)?,
+            None => Vec::new(),
+        };
+        let (all, ids) = identity::visible_libraries(Some(user), self.access.as_deref())
+            .await
+            .map_err(Failure::Internal)?;
+        let visible: std::collections::HashSet<String> = ids.into_iter().collect();
+        Ok(TitleJson {
+            id: t.id,
+            kind: t.kind,
+            provider: t.provider,
+            provider_id: t.provider_id,
+            parent_id: t.parent_id,
+            title: t.title,
+            original_title: t.original_title,
+            original_language: t.original_language,
+            year: t.year,
+            date: t.date,
+            runtime_s: t.runtime_s,
+            status: t.status,
+            overview: t.overview,
+            tagline: t.tagline,
+            content_rating: t.content_rating,
+            genres: t.genres,
+            keywords: t.keywords,
+            production_companies: t.production_companies,
+            networks: t.networks,
+            collection_name: t.collection_name,
+            season_number: t.season_number,
+            episode_number: t.episode_number,
+            poster_url: t.poster_url,
+            detailed: t.detailed,
+            fetched_at: t.fetched_at,
+            aliases: t
+                .aliases
+                .into_iter()
+                .map(|a| AliasJson {
+                    language: a.language,
+                    country: a.country,
+                    r#type: a.r#type,
+                    text: a.text,
+                })
+                .collect(),
+            library_items: links
+                .into_iter()
+                .filter(|l| all || visible.contains(&l.library_id))
+                .map(|l| LinkJson {
+                    kind: l.owner_kind,
+                    id: l.owner_id,
+                    library_id: l.library_id,
+                })
+                .collect(),
+        })
+    }
 }
 
 fn title_case(s: &str) -> String {
@@ -655,6 +710,61 @@ impl Serialize for TitleJson {
         map.serialize_entry("aliases", &self.aliases)?;
         map.serialize_entry("library_items", &self.library_items)?;
         map.end()
+    }
+}
+
+/// One stored title with what its provider says beyond the row, as
+/// `GET /api/v1/metadata/{id}/details` answers it.
+#[derive(Serialize)]
+struct DetailsJson {
+    #[serde(flatten)]
+    title: TitleJson,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    backdrop_url: String,
+    cast: Vec<CreditJson>,
+    crew: Vec<CreditJson>,
+    external_ids: std::collections::BTreeMap<String, String>,
+    /// A series only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    seasons: Option<Vec<SeasonJson>>,
+}
+
+impl DetailsJson {
+    fn new(title: TitleJson, details: &TitleDetails) -> DetailsJson {
+        DetailsJson {
+            backdrop_url: details.backdrop_url.clone(),
+            cast: provider_credits(&details.credits, "cast"),
+            crew: provider_credits(&details.credits, "crew"),
+            external_ids: details.external_ids.clone(),
+            seasons: (title.kind == KIND_SERIES)
+                .then(|| details.seasons.iter().map(SeasonJson::from).collect()),
+            title,
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct SeasonJson {
+    number: i64,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    name: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    overview: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    air_date: String,
+    #[serde(skip_serializing_if = "is_zero")]
+    episode_count: i64,
+}
+
+impl From<&SeasonInfo> for SeasonJson {
+    fn from(season: &SeasonInfo) -> SeasonJson {
+        SeasonJson {
+            number: season.number,
+            name: season.title.clone(),
+            overview: season.overview.clone(),
+            air_date: season.air_date.clone(),
+            episode_count: season.episode_count,
+        }
     }
 }
 

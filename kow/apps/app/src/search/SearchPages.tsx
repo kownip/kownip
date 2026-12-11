@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
+import { useNavigate, useParams, useSearchParams } from 'react-router'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ApiError, Drawer, ErrorPanel, SlidersIcon, describeError, Panel, PosterGrid, SearchIcon, Segmented, ViewCardsIcon, ViewListIcon, getConfig,
@@ -8,13 +8,14 @@ import {
 } from '@kow/shared'
 import { useLibraries } from '../home/useHomeRows'
 import { AppShell } from '../AppShell'
-import { RequestActions, RequestCard } from './RequestCard'
+import { RequestCard } from './RequestCard'
+import { requestable } from './requests'
 import { onlineSearchQuery, searchKeys, searchPageQuery } from '../queries/search'
 import { SEARCH_VIEW } from '../storageKeys'
 import { PHONE_QUERY, usePhoneLayout } from '../phone/PhoneChrome'
 import './SearchPages.css'
 
-/** The pages search opens: online results and a discovery title, in the client's browse frame (the left side rail). */
+/** The pages search opens, in the client's browse frame (the left side rail). */
 export function Frame({ title, children }: { title: string; children: ReactNode }) {
   return (
     <AppShell>
@@ -136,9 +137,8 @@ export function SearchPage() {
   const notInLibrary = unique([...onlineItems, ...catalogHits]).filter((h) => h.discovery)
   const places = catalogHits.filter((h) => !h.discovery && !TITLE_KINDS.includes(h.kind))
   const retried = online?.data?.retried_query
-  // A film or series that no library holds opens the quick info card (to request it); any other hit opens its page.
+  // A film or series that no library holds opens the request card; any other hit opens its page.
   const [card, setCard] = useState<SearchHit | null>(null)
-  const requestable = (h: SearchHit) => !!h.discovery && (h.kind === 'movie' || h.kind === 'series')
   const open = (h: SearchHit) => {
     if (requestable(h)) { setCard(h); return }
     const path = searchHitPath(h)
@@ -223,31 +223,19 @@ export function SearchPage() {
   )
 }
 
-/** `#/discover/:id`: a title no library the user can see holds, as its provider describes it. */
+/** `#/discover/:id`: a link to a title that no library holds. Its request card, over the search page. */
 export function DiscoverPage() {
   const { id = '' } = useParams()
+  const navigate = useNavigate()
   const res = useQuery(titleMetadataQuery(id))
   const t = res.data
-  const poster = posterSrc(t?.poster_url, getConfig().apiBase, imageWidthFor(160))
+  // Back to the page that led here, when it is one of the app's.
+  const close = () => void ((window.history.state?.idx ?? 0) > 0 ? navigate(-1) : navigate('/search', { replace: true }))
+  if (t ? t.kind !== 'movie' && t.kind !== 'series' : res.isError) return <Frame title="Title"><p className="sr-error" role="alert">This title could not be found.</p></Frame>
   return (
-    <Frame title={t?.title ?? 'Title'}>
-      {res.isError && <p className="sr-error" role="alert">This title could not be found.</p>}
-      {t && (
-        <Panel title="About">
-          <div className="sr-detail">
-            {poster && <img className="sr-cover" src={poster} alt="" />}
-            <div>
-              <p className="sr-meta">{[t.year, t.kind === 'series' ? 'Series' : 'Movie', t.genres.join(', ')].filter(Boolean).join(' · ')}</p>
-              {t.original_title && t.original_title !== t.title && <p className="sr-hint">Original title: {t.original_title}</p>}
-              {t.overview && <p>{t.overview}</p>}
-              <p className="sr-hint">{t.library_items.length > 0 ? 'In one of your libraries.' : 'Not in your libraries.'} From {t.provider}.</p>
-              {t.library_items.filter((i) => i.kind !== 'episode').slice(0, 1).map((i) => <Link key={i.id} className="btn" to={`/title/${i.id}`}>Open in your library</Link>)}
-              {t.library_items.length === 0 && (t.kind === 'movie' || t.kind === 'series') && <RequestActions metadataId={t.id} title={t.title} />}
-              {t.aliases.length > 0 && <p className="sr-hint">Also known as {t.aliases.map((a) => a.text).join(', ')}.</p>}
-            </div>
-          </div>
-        </Panel>
-      )}
-    </Frame>
+    <>
+      <SearchPage />
+      {t && <RequestCard key={id} hit={t} onClose={close} />}
+    </>
   )
 }

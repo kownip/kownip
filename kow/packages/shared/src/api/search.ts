@@ -41,6 +41,10 @@ export const searchOnline = ({ q, kinds, year }: { q: string; kinds?: ('movie' |
 
 export const getTitleMetadata = (id: string) => api.get('/api/v1/metadata/{id}', { path: { id } })
 
+/** A film's or series' stored record with what its provider says now: a backdrop, the cast and crew, the ids and the
+    seasons. moss asks the provider, so it can be slow or fail. */
+export const getTitleDetails = (id: string) => api.get('/api/v1/metadata/{id}/details', { path: { id } })
+
 export type SettingArea = ApiAnswer<'get', '/api/v1/search/areas'>['items'][number]
 type SettingAreaKey = SettingArea['keys'][number]
 

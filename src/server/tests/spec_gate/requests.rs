@@ -38,6 +38,10 @@ pub(super) async fn run() -> Report {
 
     g.send(get("/api/v1/metadata/{id}").p("id", &show), 200)
         .await;
+    for title in [&film, &show] {
+        g.send(get("/api/v1/metadata/{id}/details").p("id", title), 200)
+            .await;
+    }
     g.send(post("/api/v1/metadata/{id}/refresh").p("id", &show), 409)
         .await;
     let tagged = super::market::indexer("Tagged", &s.market);
@@ -139,5 +143,7 @@ pub(super) async fn run() -> Report {
     g.send(patch("/api/v1/admin/config").json(off), 200).await;
     g.send(get("/api/v1/search/online").q("q=dune").viewer(), 403)
         .await;
+    let details = get("/api/v1/metadata/{id}/details").p("id", &show);
+    g.send(details.viewer(), 403).await;
     s.w.g.report()
 }

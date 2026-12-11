@@ -758,14 +758,18 @@ change. The admin portal keeps its own frame.
   Mark failed, file delete and the path move ask first (`ConfirmDialog`). In Manage files a Usenet stream file has a
   health line: a `Pill` with its state in words (`HEALTH_LABEL`), the last check time and Check now. Check now stays
   busy until moss answers (it can take minutes).
-- **Request card and Request dialog** (`search/RequestCard.tsx`, `search/RequestDialog.tsx`, in `TitleDialog`): on the
-  Search page a film or series that no library holds opens a quick info card (poster, facts, genres, overview, and
-  its state: in your library with Open, requested with the status, or not requested with Quick request and
-  Request…). Quick request sends only `metadata_id`. Request… replaces the card with the Request dialog: Server
+- **Request card** (`search/RequestCard.tsx`): a film or series that no library holds opens it, from the Search page or
+  the header's search, with no change of page. It has the layout of the episode details (art, title, facts and actions
+  at the top, then the overview, facts, seasons, cast, crew and links) in a narrower panel: a modal, or a bottom sheet
+  on a phone. The stored row (`GET /metadata/{id}`) shows at once. The backdrop, cast and seasons come from
+  `GET /metadata/{id}/details`, which asks the provider; when that fails the card says so and stays usable. The
+  actions follow the state: in your library (Open), requested (the status), or not requested (Quick request and
+  Request…). Quick request sends only `metadata_id`. `#/discover/:id` is a link to the card: it opens over the Search
+  page, and closing it goes back, or to Search when there is no page to go back to.
+- **Request dialog** (`search/RequestDialog.tsx`, in `TitleDialog`): Request… replaces the card with it: Server
   (disabled, kow knows one server), Library and, for a series, the seasons with their episode counts; with
   `request_advanced` also profile, client, the series options or minimum availability, tags (`TagField` with the
   tags from `GET /requests/options`), folder name and Search now. The body has only what differs from the defaults.
-  The Discover page has the same two actions (`RequestActions`).
 - **Download status on the title page** (`title/acquisition.ts`, `title/AcquisitionStatus.tsx`): kow reads
   `GET /titles/{id}/acquisition` (every 5 s while anything is on the way, else on focus and after any action) and maps
   each episode to one state: requested, searching, queued, downloading, paused, stalled, failed or importing

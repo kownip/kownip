@@ -10,8 +10,8 @@ import { LibraryTree } from './libraries/LibraryTree'
 import { PhoneChrome } from './phone/PhoneChrome'
 
 /** The client's browse frame: the left side rail (Back to home, then Search, Browse with its libraries underneath, and below a
-    divider Preferences and System) under the same top nav as Home. Search results, a discovered title and the library
-    pages all sit in it. The account menu lists the same items. */
+    divider Preferences and System) under the same top nav as Home. Search and the library pages sit in it.
+    The account menu lists the same items. */
 /** The header the admin portal gets through `ShellBar`: the same top nav (Home, Browse, Search; `/` opens Search) and the same Lounge button as the app. No item is marked as the current page. */
 export const SYSTEM_BAR = {
   middle: <ChromeProvider value={tokensChrome}><TopNav current={null} /></ChromeProvider>,
@@ -37,7 +37,7 @@ function AppFrame({ children }: { children: ReactNode }) {
   const { pathname } = useLocation()
   // Browse's libraries show while Browse is where you are (its list or a library) and fold away on Search.
   const browsing = pathname.startsWith('/library')
-  const current = browsing ? 'browse' : pathname.startsWith('/search') ? 'search' : null
+  const current = browsing ? 'browse' : pathname.startsWith('/search') || pathname.startsWith('/discover') ? 'search' : null
   const { state } = useAuth()
   const admin = state.status === 'signedIn' && state.user.is_admin
   // Fetch the system chunk while the page is idle, so the swipe into System never waits on the network.
