@@ -211,9 +211,12 @@ export function SeasonList({ series, progress, progressPending, play, onCurrent,
       placed.current = season?.number
       el.scrollTop = row ? restTop(row) : 0
     }
-    if (reveal && row && !revealed.current) {
+    if (reveal && focus && row && !revealed.current) {
       revealed.current = true
-      requestAnimationFrame(() => revealRow(row))
+      requestAnimationFrame(() => {
+        el.closest('.td:not([data-hero-collapsed])')?.querySelector('.td-lhead')?.scrollIntoView?.({ block: 'start', behavior: scrollBehavior() })
+        el.scrollTop = restTop(row)
+      })
     }
     const set = () => {
       const first = el.querySelector<HTMLElement>('[data-ep]')
@@ -225,7 +228,7 @@ export function SeasonList({ series, progress, progressPending, play, onCurrent,
     const watch = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(set)
     watch?.observe(el)
     return () => { watch?.disconnect(); el.removeEventListener('scroll', set) }
-  }, [settled, season?.number, selectedId, reveal, series.id])
+  }, [settled, season?.number, selectedId, reveal, focus, series.id])
 
   if (!season) return null
   const chooseSeason = (n: number) => {

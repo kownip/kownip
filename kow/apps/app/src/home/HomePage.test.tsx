@@ -160,6 +160,14 @@ test('reveals Home artwork when it loads and falls back if it fails', async () =
   expect(card.querySelector('.hm-ph')).toHaveTextContent('Ashfall Tapes')
 })
 
+test('Continue watching opens a series at the episode on its card', async () => {
+  const shelf = await home()
+  await screen.findByRole('heading', { name: 'Continue watching' })
+  const card = await shelf('Continue watching').findByRole('button', { name: /^Ashfall Tapes/ })
+  fireEvent.click(card)
+  await waitFor(() => expect(where()).toBe('/title/t1?episode=e1'))
+})
+
 test('the shelf end card uses the poster frame and links to its library', async () => {
   const shelf = await home()
   await screen.findByRole('heading', { name: 'Films' })

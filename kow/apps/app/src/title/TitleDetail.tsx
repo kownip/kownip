@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { useTitleSnap } from './useTitleSnap'
 import { useNavigate, useSearchParams } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
 import { CheckIcon, DotsIcon, HeroActions, HeroButton, HeroDivider, HeroIconButton, HeroMenu, PlayIcon, RefreshIcon, useAuth, useOriginName } from '@kow/shared'
@@ -36,7 +35,6 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
   // A phone has no hero to collapse: one page that scrolls, header first.
   const heroCollapsed = collapsedState && !phone
   useHomeScopes(page)
-  useTitleSnap(title.kind === 'series' && !heroCollapsed && !phone)
   useOriginName(title.kind === 'movie' ? 'Movie' : 'Show')
   const info = title.kind === 'movie' ? title.movie : title.series
   const toggleWatched = useWatchedToggle()
@@ -134,7 +132,6 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
   return (
     <ChromeProvider value={tokensChrome}>
       <div ref={page} className={`hm td${phone ? ' td--phone' : ''}${inSheet ? ' td--sheet' : ''}`} data-skin="tokens" data-hero-collapsed={heroCollapsed || undefined}>
-        {title.kind === 'series' && !heroCollapsed && !phone && <span className="td-snap" aria-hidden />}
         {!inSheet && <TopBar onBack={() => closeTitle(navigate)} />}
         <main>
           {phone ? (
