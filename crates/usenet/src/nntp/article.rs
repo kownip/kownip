@@ -18,6 +18,8 @@ pub struct Body {
     pub part: Option<u32>,
     /// Number of parts the file was posted in, from `=ybegin total=`.
     pub total: Option<u32>,
+    /// File name from `=ybegin name=`.
+    pub name: Option<String>,
 }
 
 /// Value of `key=` in a `=y…` header line. Stops at `name=`, which is always last and
@@ -37,4 +39,14 @@ pub fn field<T: FromStr>(line: &[u8], key: &[u8]) -> Option<T> {
 
 pub fn crc_field(line: &[u8], key: &[u8]) -> Option<u32> {
     u32::from_str_radix(raw_field(line, key)?, 16).ok()
+}
+
+/// Value of `name=` in a `=ybegin` line (always the last field, may contain spaces).
+pub fn name_field(line: &[u8]) -> Option<String> {
+    let trimmed = line.trim_ascii_end();
+    let needle = b" name=";
+    let pos = trimmed.windows(needle.len()).position(|w| w == needle)?;
+    let raw = &trimmed[pos + needle.len()..];
+    let name = String::from_utf8_lossy(raw).trim().to_owned();
+    (!name.is_empty()).then_some(name)
 }

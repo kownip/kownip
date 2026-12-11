@@ -13,7 +13,7 @@ use tokio::time::timeout;
 use tokio_rustls::TlsConnector;
 use tokio_util::either::Either;
 
-use super::article::{crc_field, field, Body, MAX_DECODED_LEN};
+use super::article::{crc_field, field, name_field, Body, MAX_DECODED_LEN};
 use super::{resolve, tls, Error, Provider, Secret};
 use crate::yenc::{crc32, decode_incremental, DecodeEnd, DecoderState};
 
@@ -362,7 +362,7 @@ impl Connection {
             code => return Err(self.unexpected(code)),
         }
 
-        let (file_size, part, total) = loop {
+        let (file_size, part, total, name) = loop {
             self.read_line().await?;
             if is_terminator(&self.line) {
                 return Err(Error::Yenc("missing =ybegin"));
@@ -372,6 +372,7 @@ impl Connection {
                     field::<u64>(&self.line, b"size"),
                     field::<u32>(&self.line, b"part"),
                     field::<u32>(&self.line, b"total"),
+                    name_field(&self.line),
                 );
             }
         };
@@ -494,6 +495,7 @@ impl Connection {
             file_size,
             part,
             total,
+            name,
         })
     }
 

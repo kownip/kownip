@@ -40,6 +40,7 @@ async fn repaired_bodies_and_stat_use_no_provider_or_request_slot() {
                     file_size: 200,
                     part: Some(2),
                     total: Some(3),
+                    name: None,
                 }))
             }) as crate::nntp::RepairFuture<'_>
         })
