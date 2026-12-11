@@ -1,7 +1,7 @@
 // Binds the sync controller to one video element and one lounge socket.
 // The driver is the only code that changes play state or position inside a room.
 import type { Clock } from './clock'
-import { END_MARGIN, LAND_BUFFER, READY_TOL, expectedPosition, initialState, step, type Effect, type LocalPlayer, type State } from './controller'
+import { END_MARGIN, LAND_BUFFER, NUDGE_LIMIT, READY_TOL, expectedPosition, initialState, step, type Effect, type LocalPlayer, type State } from './controller'
 import type { ClientMsg, GateState, Id, Member, Room, ServerMsg } from './protocol'
 import { mediaFailure } from '../player/mediaError'
 import { writeStored } from '@kow/shared'
@@ -9,7 +9,7 @@ import { loungePrefs } from './prefs'
 import { seekTo } from '../player/time'
 import { elementMs, hasTimelineOffset, roomMs, timelineOffsetMs } from '../player/timelineOffset'
 import { Average, EVENTS, type FrameMeta, type Probe, type StreamKind, type VideoFrameElement, hidden, seekAverage, seekKey, takesRate } from './driverSupport'
-import { EARLY_MS, EXPECT_MS, FIRST_START_TOL, HAVE_CURRENT_DATA, HAVE_FUTURE_DATA, HAVE_METADATA, HLSJS_PLAY_DELAY, HOLD_MS, IDLE_MS, LEARNED_START_TOL, MAX_DISPLAY_LEAD, MAX_PLAY_DELAY, MEDIAN, MIN_PLAY_DELAY, NATIVE_PLAY_DELAY, PROBE_PLAY, PROBE_SETTLE, PROBE_TIMEOUT, PROBE_VOLUME, REPORT_MS, RESIDUAL_WAIT, STALL_MS, STEP_MS, STUCK_MS, STUCK_PROBE_TIMEOUT } from './driverTiming'
+import { EARLY_MS, EXPECT_MS, FIRST_START_TOL, HAVE_CURRENT_DATA, HAVE_FUTURE_DATA, HAVE_METADATA, HLSJS_PLAY_DELAY, HOLD_MS, IDLE_MS, LEARNED_START_TOL, MAX_DISPLAY_LEAD, MAX_PLAY_DELAY, MEDIAN, MIN_PLAY_DELAY, NATIVE_PLAY_DELAY, PROBE_PLAY, PROBE_SETTLE, PROBE_TIMEOUT, PROBE_VOLUME, RATE_JUMP_MS, RATE_JUMP_WAIT_MS, REPORT_MS, RESIDUAL_WAIT, SAMPLE_STALE_MS, SOLO_REPORT_COOLDOWN_MS, SOLO_REPORT_DRIFT_MS, STALL_MS, STEP_MS, STUCK_MS, STUCK_PROBE_TIMEOUT } from './driverTiming'
 
 export interface DriverSocket {
   send(msg: ClientMsg): boolean
@@ -39,8 +39,9 @@ export class Driver implements EventListenerObject {
   private el: VideoFrameElement | null = null
   private state: State = initialState
   private answer: 'sync' | 'stay' | undefined
-  private samples: number[] = [] // media position minus client time, ms
+  private samples: { mediaMs: number; at: number }[] = [] // frame media position at client time
   private rvfc: number | null = null
+  private lastSoloReportAt = -Infinity
   private marks: Record<string, number> = {}
   private holdUntil = 0
   private stepTimer: ReturnType<typeof setInterval> | null = null
@@ -81,6 +82,8 @@ export class Driver implements EventListenerObject {
   private staleEl: HTMLVideoElement | null = null // the element of the title the room has left: it answers nothing
   private inPlace: boolean | null = null // the last value told to onInPlace
   private rateOk = false // the element takes a playback rate; without it drift is corrected by landing only
+  // Watches for engines (Safari native HLS AVPlayer) whose clock jumps backward by ~300-500 ms on playbackRate changes.
+  private rateCheck: { pos: number; at: number; rate: number } | null = null
 
   constructor(private readonly socket: DriverSocket, private readonly clock: Clock) {
     this.stepTimer = setInterval(() => this.run(), STEP_MS)
@@ -113,7 +116,14 @@ export class Driver implements EventListenerObject {
   }
 
   get gate(): GateState {
-    return this.members.find((m) => m.id === this.memberId)?.gate ?? 'normal'
+    return this.members.find((m) => String(m.id) === String(this.memberId))?.gate ?? 'normal'
+  }
+
+  /** True when this device is the sole connected, watching, playable member in the room. */
+  private isSolo(): boolean {
+    const me = this.members.find((m) => String(m.id) === String(this.memberId))
+    if (!me || !me.connected || !me.watching || me.cant_play) return false
+    return this.members.filter((m) => m.connected && m.watching && !m.cant_play).length === 1
   }
 
   /** True when this member may send play, pause and seek. */
@@ -198,6 +208,7 @@ export class Driver implements EventListenerObject {
     if (this.disposed || !el || !room || !this.clock.ready || el === this.staleEl) return
     this.measure()
     this.readStart(el)
+    this.checkRateJump(el)
     this.checkStall()
     if (this.clock.now() < this.holdUntil) return
     if (this.probing) return // the warm-up owns the element until it has paused and sought back
@@ -211,27 +222,50 @@ export class Driver implements EventListenerObject {
     this.startResidual = undefined
     const startTolMs = this.startTol
     this.startTol = undefined
+    const durationMs = Number.isFinite(el.duration) ? roomMs(el.duration * 1000, timelineOffsetMs(el)) : undefined
+    const serverNow = this.clock.serverNow()
+    const expectedMs = room.phase === 'playing' ? expectedPosition(room, serverNow, durationMs) : undefined
+    const solo = this.isSolo()
     const out = step(
       this.state,
       {
         room,
         gate: this.gate,
-        serverNow: this.clock.serverNow(),
-        local: this.local(el),
+        serverNow,
+        local: this.local(el, expectedMs),
         seekEstimateMs: this.seekEstimateMs,
         extraLeadMs: this.extraLeadMs,
-        durationMs: Number.isFinite(el.duration) ? roomMs(el.duration * 1000, timelineOffsetMs(el)) : undefined,
+        durationMs,
         answer,
         startResidualMs,
         startTolMs,
         // No nudge while a start error is measured: it would change the error.
         // The person can turn the nudge off for this device.
         canRate: this.rateOk && loungePrefs().nudge && this.startCheck === null,
+        solo,
       },
       this.clock.now(),
     )
     this.state = out.state
     for (const e of out.effects) this.apply(el, e)
+    // Re-anchor moss promptly when a solo watcher drifts (e.g. after a brief buffer hiccup or clock skew).
+    if (
+      solo &&
+      this.gate === 'normal' &&
+      room.phase === 'playing' &&
+      !el.paused &&
+      !el.seeking &&
+      this.state.landing === null &&
+      this.startCheck === null &&
+      this.clock.serverNow() >= room.anchor
+    ) {
+      const now = this.clock.now()
+      const drift = Math.abs(expectedPosition(room, this.clock.serverNow(), durationMs) - this.position(el))
+      if (drift > SOLO_REPORT_DRIFT_MS && now - this.lastSoloReportAt >= SOLO_REPORT_COOLDOWN_MS) {
+        this.lastSoloReportAt = now
+        this.report()
+      }
+    }
   }
 
   // True when the element shows what the room shows. The player keeps its loading screen until then, so a joiner does
@@ -267,24 +301,32 @@ export class Driver implements EventListenerObject {
       case 'pause':
         this.cancelPlay()
         this.dropStart()
+        this.rateCheck = null
         this.mark('pause')
         el.pause()
         this.samples = []
         break
       case 'seek':
+        this.rateCheck = null
         this.seekTo(el, e.toMs)
         break
       case 'playAt':
         this.schedulePlay(e.serverMs, e.positionMs)
         break
-      case 'rate':
+      case 'rate': {
+        const before = !el.paused && !el.seeking ? this.position(el) : null
         el.playbackRate = e.rate
+        this.samples = [] // previous samples were captured at the old playback rate
         // A player that stops taking the rate: put it back to 1 and do not ask again for this element.
         if (Math.abs(el.playbackRate - e.rate) > 0.001) {
           this.rateOk = false
+          this.rateCheck = null
           el.playbackRate = 1
+        } else if (before !== null) {
+          this.rateCheck = { pos: before, at: this.clock.now(), rate: e.rate }
         }
         break
+      }
       case 'wake':
         if (this.wakeTimer) clearTimeout(this.wakeTimer)
         this.wakeTimer = setTimeout(() => { this.wakeTimer = null; this.run() }, e.afterMs)
@@ -316,31 +358,38 @@ export class Driver implements EventListenerObject {
   // Local sampling. Positions in the room are on the stream's timeline; the element's own time is
   // that plus the engine's offset (0 in native HLS, a little less than 0 in hls.js).
 
-  private local(el: HTMLVideoElement): LocalPlayer {
+  private local(el: HTMLVideoElement, expectedMs?: number): LocalPlayer {
     const t = el.currentTime * 1000
+    const off = timelineOffsetMs(el)
     return {
       positionMs: this.position(el),
       paused: el.paused,
       canPlay: el.readyState >= HAVE_FUTURE_DATA,
       bufferedAheadMs: this.bufferedAhead(el, t),
+      expectedBufferedAheadMs: expectedMs !== undefined ? this.bufferedAhead(el, elementMs(expectedMs, off)) : undefined,
       seeking: el.seeking,
       rate: el.playbackRate,
     }
   }
 
-  // Median of the last samples, each carried forward to now. A paused or seeking element reports its own time.
+  // Median of the last samples, each carried forward at the current playback rate to now.
+  // A paused, seeking, or stalled element reports its own time directly instead of extrapolating.
   position(el: HTMLVideoElement): number {
     const off = timelineOffsetMs(el)
-    if (el.paused || el.seeking) return roomMs(el.currentTime * 1000, off)
-    if (!this.el?.requestVideoFrameCallback || hidden()) this.sample(el.currentTime * 1000) // no frame callbacks in a hidden tab
+    if (el.paused || el.seeking || el.readyState < HAVE_FUTURE_DATA) return roomMs(el.currentTime * 1000, off)
+    const now = this.clock.now()
+    const hasRvfc = !!this.el?.requestVideoFrameCallback && !hidden()
+    if (!hasRvfc) this.sample(el.currentTime * 1000, now) // no frame callbacks in a hidden tab
+    else this.samples = this.samples.filter((s) => now - s.at <= SAMPLE_STALE_MS)
     if (this.samples.length === 0) return roomMs(el.currentTime * 1000, off)
-    const s = this.samples.toSorted((a, b) => a - b)
-    return roomMs(this.clock.now() + s[Math.floor(s.length / 2)]!, off)
+    const rate = el.playbackRate || 1
+    const projected = this.samples.map((s) => s.mediaMs + (now - s.at) * rate).toSorted((a, b) => a - b)
+    return roomMs(projected[Math.floor(projected.length / 2)]!, off)
   }
 
   /** Records that the frame at `mediaMs` is on screen at client time `at`. */
   private sample(mediaMs: number, at = this.clock.now()): void {
-    this.samples.push(mediaMs - at)
+    this.samples.push({ mediaMs, at })
     if (this.samples.length > MEDIAN) this.samples.shift()
   }
 
@@ -398,6 +447,7 @@ export class Driver implements EventListenerObject {
     this.idleSince = null
     this.noDataSince = null
     this.samples = []
+    this.rateCheck = null
     this.rateOk = !!el && takesRate(el)
     if (el) {
       for (const t of EVENTS) el.addEventListener(t, this)
@@ -445,6 +495,8 @@ export class Driver implements EventListenerObject {
         break
       }
       case 'waiting':
+        this.samples = [] // drop pre-stall frame samples so position() never fabricates forward motion
+        this.rateCheck = null
         if (this.stallSince === null) this.stallSince = now
         if (this.stallTimer) clearTimeout(this.stallTimer)
         this.stallTimer = setTimeout(() => this.checkStall(), STALL_MS + 1)
@@ -522,10 +574,9 @@ export class Driver implements EventListenerObject {
     const expected = c.positionMs + (this.clock.serverNow() - c.serverMs)
     const residual = expected - this.position(el)
     this.startCheck = null
-    // The first start on an element is cold (decoder set-up, not repeated after a pause or seek), so an
-    // error above the first-start tolerance says little about the next start: the controller re-lands
-    // and that start is the one to learn from. (Learning it gave a delay 60 ms too long: the re-land came early.)
-    if (c.timed && (this.warm || Math.abs(residual) <= FIRST_START_TOL)) {
+    // A large cold-start spike (> NUDGE_LIMIT) triggers a re-land and that warm start teaches the delay instead;
+    // smaller starts (<= NUDGE_LIMIT) do not re-land, so learn from them directly so future starts land tighter.
+    if (c.timed && (this.warm || Math.abs(residual) <= NUDGE_LIMIT)) {
       this.playDelay.add(Math.min(MAX_PLAY_DELAY, Math.max(MIN_PLAY_DELAY, c.leadMs + residual)))
       this.delayLearned = true
     }
@@ -537,6 +588,27 @@ export class Driver implements EventListenerObject {
   // A pause or seek ends the check: the start no longer says anything about the play delay.
   private dropStart(): void {
     this.startCheck = null
+  }
+
+  // Detects engines (e.g. Safari native HLS AVPlayer) whose media clock jumps by hundreds of ms whenever
+  // playbackRate changes, which would otherwise cause an endless catch-up -> reset -> jump-back sawtooth.
+  private checkRateJump(el: HTMLVideoElement): void {
+    const rc = this.rateCheck
+    if (!rc) return
+    if (el.paused || el.seeking || el.readyState < HAVE_FUTURE_DATA || this.state.landing !== null) {
+      this.rateCheck = null
+      return
+    }
+    const elapsed = this.clock.now() - rc.at
+    if (elapsed < RATE_JUMP_WAIT_MS) return
+    this.rateCheck = null
+    const expectedAdvance = elapsed * rc.rate
+    const actualAdvance = this.position(el) - rc.pos
+    if (Math.abs(actualAdvance - expectedAdvance) >= RATE_JUMP_MS) {
+      this.rateOk = false
+      el.playbackRate = 1
+      this.samples = []
+    }
   }
 
   // Warm-up. The first play() of an element is slow (decoder set-up that a pause or seek does not undo),
@@ -712,7 +784,21 @@ export class Driver implements EventListenerObject {
 
   private report(): void {
     const el = this.el
-    if (!el || !this.room || this.room.phase !== 'playing' || el.paused) return
+    if (
+      this.disposed ||
+      !el ||
+      !this.room ||
+      !this.clock.ready ||
+      el === this.staleEl ||
+      this.room.phase !== 'playing' ||
+      el.paused ||
+      el.seeking ||
+      this.probing ||
+      this.state.landing !== null ||
+      this.startCheck !== null ||
+      this.clock.now() < this.holdUntil ||
+      this.clock.serverNow() < this.room.anchor
+    ) return
     this.socket.send({
       t: 'report',
       position_ms: Math.round(this.position(el)),
@@ -835,6 +921,16 @@ export class Driver implements EventListenerObject {
     // A waiting room (a new title, or a member who is still loading) starts when every member is ready. A local
     // play now ran only until the room's answer, which paused it again until the start.
     if (this.room!.phase === 'waiting') return Promise.resolve()
+    // When another member is watching, moss replies with a coordinated future anchor (now + lead_ms). Starting locally
+    // before that reply plays past position_ms during the RTT, causing a pause + seek backward + forward landing seek.
+    // Unlock audio/autoplay inside the tap gesture only if needed, then let the coordinated playAt start cleanly.
+    const othersWatching = this.members.some((m) => String(m.id) !== String(this.memberId) && m.connected && m.watching && !m.cant_play)
+    if (othersWatching) {
+      const el = this.element()
+      if (el && (this.cannotSync || this.mutedFallback)) return this.userGesture()
+      this.holdUntil = this.clock.now() + HOLD_MS
+      return Promise.resolve()
+    }
     this.holdUntil = this.clock.now() + HOLD_MS
     return this.startPlay()
   }
@@ -872,14 +968,14 @@ export class Driver implements EventListenerObject {
     return to
   }
 
-  /** Debug: the room's time and this device's time now, in ms on the stream's timeline. Null with no element or no
-      title. */
-  syncSample(): { roomMs: number; localMs: number } | null {
+  /** Debug: the room's time, this device's time (ms on the stream's timeline), and playback rate now. Null with no
+      element or no title. */
+  syncSample(): { roomMs: number; localMs: number; rate: number } | null {
     const el = this.el
     const room = this.room
     if (!el || !room || room.item_id === null || el === this.staleEl) return null
     const duration = Number.isFinite(el.duration) ? roomMs(el.duration * 1000, timelineOffsetMs(el)) : undefined
-    return { roomMs: expectedPosition(room, this.clock.serverNow(), duration), localMs: this.position(el) }
+    return { roomMs: expectedPosition(room, this.clock.serverNow(), duration), localMs: this.position(el), rate: el.playbackRate || 1 }
   }
 
   /** A failure before the element plays (for example /playback refused). */

@@ -11,8 +11,8 @@ import { SettingsView } from './views/RoomSettings'
 import { InviteView } from './views/Invite'
 import { Joining, useSheetHead } from './views/sheetHead'
 import { Browse } from './views/Browse'
-import { type ExitAsk, ExitConfirm, RoomExit, useExit } from './views/Exit'
-import { IconAct, RoomNow } from './views/NowPlaying'
+import { ExitConfirm, RoomExit, useExit } from './views/Exit'
+import { IconAct, NowPlaying } from './views/NowPlaying'
 import { MemberList } from './views/Members'
 
 type View = 'main' | 'settings' | 'invite'
@@ -45,26 +45,37 @@ function RoomView({ onView, onClose, variant }: { onView: (v: View) => void; onC
   // In the phone drawer the room's name and Settings go in the drawer's header.
   // Every member opens Settings: the device's own settings are there (the room's are read-only for a guest).
   const inSheet = useSheetHead({ title: room.name, settings: openSettings })
-  // End and Leave ask in the bottom row. `back` marks the row that comes back after Cancel.
+  // Leave asks in the bottom row (with Cancel, Leave, and End room for the host). `back` marks returning focus after Cancel.
   const exit = useExit(onClose)
-  const [ask, setAsk] = useState<ExitAsk | null>(null)
-  const [back, setBack] = useState<ExitAsk>()
+  const [asking, setAsking] = useState(false)
+  const [back, setBack] = useState(false)
+  const empty = noTitle(room)
+  const showNow = !empty && !watchingRoomItem
 
   return (
     <section className="lg-view" aria-label={room.name}>
-      {!watchingRoomItem && <RoomNow onOpen={variant === 'header' ? openPlayer : undefined} />}
+      {showNow ? (
+        <NowPlaying onOpen={variant === 'header' ? openPlayer : undefined} />
+      ) : !inSheet ? (
+        <div className="lg-room-header">
+          <h2 className="lg-room-name">{room.name}</h2>
+          {empty && lounge.stoppedBy && <span className="lg-note-small" role="status">{lounge.stoppedBy} stopped the video</span>}
+        </div>
+      ) : empty && lounge.stoppedBy ? (
+        <p className="lg-note" role="status">{lounge.stoppedBy} stopped the video</p>
+      ) : null}
       <RoomClock place="menu" />
       <MemberList />
-      {ask ? (
-        <ExitConfirm ask={ask} heir={exit.heir?.name} onCancel={() => { setBack(ask); setAsk(null) }} onConfirm={ask === 'end' ? exit.end : exit.leave} />
+      {asking ? (
+        <ExitConfirm imHost={exit.imHost} heir={exit.heir?.name} onCancel={() => { setBack(true); setAsking(false) }} onLeave={exit.leave} onEnd={exit.end} />
       ) : (
-        <div className="lg-bar" data-back={back}>
+        <div className="lg-bar" data-back={back || undefined}>
           <span className="lg-bar-side">
             <IconAct label="Invite" onClick={() => onView('invite')}><InviteIcon /></IconAct>
           </span>
           {!inSheet && <button type="button" className="btn lg-bar-settings" onClick={openSettings}><SlidersIcon />Settings</button>}
           <span className="lg-bar-side lg-bar-end">
-            <RoomExit done={onClose} form="icons" onAsk={setAsk} focus={back} />
+            <RoomExit done={onClose} form="icons" onAsk={() => { setBack(false); setAsking(true) }} focus={back} />
           </span>
         </div>
       )}

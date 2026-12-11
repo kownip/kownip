@@ -127,12 +127,11 @@ html[data-reduced-motion] .lg-marq { display: block; overflow: hidden; text-over
 .lg-main b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lg-main span { color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-/* A room to join: the picture of its title, three lines of text, the round Join button. A locked room's code form opens
-   under the row, inside the same card. */
-.lg-room { display: grid; gap: 10px; padding: 8px; border-radius: var(--radius-nested); color: var(--text); transition: background-color var(--dur-fast) var(--ease-soft); }
+/* A room to join: the picture of its title, the name and title, the Join button, and the faces row underneath. A locked
+   room's code form opens under the row, inside the same card. */
+.lg-room { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: 12px; row-gap: 10px; padding: 8px; border-radius: var(--radius-nested); color: var(--text); transition: background-color var(--dur-fast) var(--ease-soft); }
 .lg-room:has(.lg-room-join:hover:not(:disabled)) { background-image: linear-gradient(var(--glass-row-hover), var(--glass-row-hover)); }
-.lg-room[data-full] .lg-room-art, .lg-room[data-full] .lg-main { opacity: 0.6; }
-.lg-room-row { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.lg-room[data-full] .lg-room-art, .lg-room[data-full] .lg-main, .lg-room[data-full] .lg-room-meta { opacity: 0.6; }
 .lg-room-art { display: grid; place-items: center; flex: none; width: 120px; aspect-ratio: 16 / 9; overflow: hidden; border-radius: var(--radius-item); background: var(--well); color: var(--muted); }
 .lg-room-art img { width: 100%; height: 100%; object-fit: cover; }
 .lg-room-art svg { width: var(--icon); height: var(--icon); }
@@ -146,7 +145,7 @@ html[data-reduced-motion] .lg-marq { display: block; overflow: hidden; text-over
 .lg-main .lg-room-title { color: var(--text); font-size: var(--fs-sm); }
 .lg-main .lg-room-title[data-none] { color: var(--faint); font-style: italic; }
 /* A rule splits what plays (above) from who is in the room (below). The top padding leaves room for the host crown. */
-.lg-room-meta { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 14px 4px 2px; border-top: 1px solid var(--surface-line); color: var(--muted); }
+.lg-room-meta { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; min-width: 0; padding: 14px 4px 2px; border-top: 1px solid var(--surface-line); color: var(--muted); }
 /* Faces: the host in front with a crown, up to 3 members behind it, each cut out of the one behind by a dark ring. */
 /* The crown hangs above the faces (out of flow), so the faces stay centred on the text. The row's top padding makes room for it. */
 .lg-faces { display: flex; flex: none; isolation: isolate; }
@@ -165,7 +164,7 @@ html[data-reduced-motion] .lg-marq { display: block; overflow: hidden; text-over
 .lg-room-who { flex: 1; min-width: 0; overflow: hidden; font-size: var(--fs-xs); text-overflow: ellipsis; white-space: nowrap; }
 .lg-room-tag { display: inline-flex; align-items: center; gap: 3px; flex: none; padding: 1px 6px; border-radius: var(--radius-control); background: var(--pill-neutral-bg); color: var(--pill-neutral-ink); font-size: var(--fs-2xs); }
 .lg-room-tag svg { width: 11px; height: 11px; }
-.lg-room-code { padding: 0 0 2px; }
+.lg-room-code { grid-column: 1 / -1; padding: 0 0 2px; }
 
 /* The round Join (and Invite) button: lit glass, so it reads as the row's one action. */
 .icon-btn.lg-join { width: var(--control-height); height: var(--control-height); margin: 0; border-radius: var(--radius-control); color: var(--text); }
@@ -225,10 +224,12 @@ html[data-reduced-motion] .lg-marq { display: block; overflow: hidden; text-over
 .lg-code b { flex: 1; font-family: var(--mono); font-weight: 600; letter-spacing: 0.06em; }
 .lg-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
-/* The room's settings: the shared grouped list (SettingList). The name field sits on the right of its row. */
+/* The room's settings: the shared grouped list (SettingList). The name field fills the rest of its row, right-aligned. */
 .lg-settings { display: flex; flex-direction: column; }
 .lg-settings .lg-hint { margin-bottom: var(--space-md); }
-.lg-name-input { width: 60%; max-width: 220px; text-align: end; }
+.lg-settings .kow-srow:has(.lg-name-input) .kow-srow-label { flex: none; }
+.lg-settings .kow-srow:has(.lg-name-input) .kow-srow-end { flex: 1; min-width: 0; }
+.lg-name-input { width: 100%; max-width: none; text-align: end; }
 
 /* The name field of the start dialog. */
 
@@ -237,7 +238,11 @@ html[data-reduced-motion] .lg-marq { display: block; overflow: hidden; text-over
 .lg-join h2 { margin: 0; font-size: var(--fs-md); }
 /* Above the player (z-index 60): after a reload on the watch page the card must still be reachable. */
 
-/* The in-room panel: the Now Playing card (or the empty frame), the members, then the icon row. */
+/* Room title header when nothing is playing (replaces the empty placeholder box in the dropdown). */
+.lg-room-header { display: grid; gap: 2px; padding: 4px 4px 10px; border-bottom: 1px solid var(--surface-line); }
+.lg-room-name { margin: 0; font-size: var(--fs-lg); font-weight: 600; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* The in-room panel: the Now Playing card (or the room title), the members, then the icon row. */
 .lg-now { display: grid; grid-template-columns: 112px minmax(0, 1fr) auto; column-gap: 12px; row-gap: 10px; align-items: center; padding: 10px; border-radius: var(--radius-nested); }
 .lg-now[data-open] { cursor: pointer; transition: background-color var(--dur-fast) var(--ease-soft); }
 .lg-now[data-open]:hover { background: var(--glass-row-hover); }
@@ -283,10 +288,13 @@ html[data-reduced-motion] .lg-marq { display: block; overflow: hidden; text-over
 /* The icon is as tall as the text: 1em of the button's font size. */
 .lg-bar-settings svg { width: 1em; height: 1em; flex: none; }
 .lg-code .lg-act { flex: none; }
-/* End or Leave asks in the bottom row: the question at the left, Cancel and the red button at the right. The swap in and
-   back out is the same fade and rise as "Join with code" (on the children, so the glass keeps its blur). */
-.lg-bar.lg-ask { display: flex; gap: 8px; }
+/* Leaving asks in the bottom row: Cancel and Leave for a guest; Cancel, Leave, and End room for the host. The swap in
+   and back out is the same fade and rise as "Join with code" (on the children, so the glass keeps its blur). */
+.lg-bar.lg-ask { display: flex; align-items: center; gap: 8px; }
+.lg-bar.lg-ask--host { flex-direction: column; align-items: stretch; gap: 8px; }
 .lg-ask-text { flex: 1; min-width: 0; padding-left: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); font-size: var(--fs-xs); font-weight: 500; }
+.lg-ask--host .lg-ask-text { white-space: normal; }
+.lg-ask-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex: none; }
 .btn.lg-ask-btn { flex: none; gap: 6px; height: var(--control-height-sm); padding: 0 12px; font-size: var(--fs-xs); white-space: nowrap; }
 .btn.lg-ask-btn svg { width: 1em; height: 1em; flex: none; }
 .lg-ask > *, .lg-bar[data-back] > * { animation: lg-swap-in var(--dur-base) var(--ease-out); --reduced-animation: var(--reduced-fade); }
@@ -294,5 +302,105 @@ html[data-reduced-motion] .lg-marq { display: block; overflow: hidden; text-over
 
 @keyframes lg-pop-in { from { opacity: 0; scale: 0.8; } }
 
-/* On a phone the art gives room back to the room name. */
-@media (max-width: 860px) { .lg-room-art { width: 96px; } }
+/* On a phone, simplify the room card to room name + profile icons on the left and a large icon-only Join button on the right. */
+@media (max-width: 860px) {
+  .lg-room { grid-template-columns: minmax(0, 1fr) auto; row-gap: 8px; padding: 12px 12px 12px 14px; }
+  .lg-room-art, .lg-main .lg-room-title, .lg-room-who, .lg-room-join-label { display: none; }
+  .lg-room .lg-main { grid-column: 1; grid-row: 1; }
+  .lg-room-meta { grid-column: 1; grid-row: 2; padding: 8px 0 0; border-top: 0; }
+  .btn.lg-room-join { grid-column: 2; grid-row: 1 / span 2; gap: 0; width: 48px; height: 48px; padding: 0; }
+  .btn.lg-room-join svg { width: 22px; height: 22px; }
+  .lg-room-code { grid-column: 1 / -1; grid-row: 3; }
+}
+
+/* Rail-tabbed Room settings view, matching PlaybackMenu's left icon rail + scrollable body layout. */
+.lg-glass:has(> .lg-set-panel) { padding: 0; overflow: hidden; }
+.lg-set-panel {
+  display: grid;
+  grid-template-columns: 54px minmax(0, 1fr);
+  height: min(360px, 68vh);
+  min-height: 260px;
+  color: var(--text);
+  font-size: var(--fs-sm);
+}
+.lg-set-panel[data-sheet] {
+  height: min(420px, 62vh);
+  border-radius: var(--radius-nested);
+  overflow: hidden;
+  border: 1px solid var(--surface-line);
+}
+.lg-set-rail {
+  padding: 8px 6px;
+  border-right: 1px solid var(--glass-line);
+  background: color-mix(in srgb, var(--ground) 22%, transparent);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.lg-set-tabs {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.lg-set-rule {
+  width: 24px;
+  height: 1px;
+  background: var(--glass-line);
+  margin: 2px 0;
+}
+.lg-set-tab {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-item);
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-soft), color var(--dur-fast) var(--ease-soft);
+}
+.lg-set-tab svg { width: 19px; height: 19px; }
+.lg-set-tab:hover { background: color-mix(in srgb, var(--text) 10%, transparent); color: var(--text); }
+.lg-set-tab[aria-selected="true"] { background: color-mix(in srgb, var(--text) 16%, transparent); color: var(--text); }
+.lg-set-tab:focus-visible:where([data-input-mode="keyboard"] *) {
+  outline: 0;
+  box-shadow: inset 0 0 0 2px var(--text);
+}
+.lg-set-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.lg-set-head {
+  display: flex;
+  align-items: center;
+  min-height: 56px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--glass-line);
+  flex: none;
+}
+.lg-set-panel[data-sheet] .lg-set-head { min-height: 46px; }
+.lg-set-title {
+  color: var(--text);
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  line-height: 1.2;
+}
+.lg-set-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 12px 10px 10px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--control) transparent;
+}
+/* Compact setting rows inside the popover panel. */
+.lg-set-panel .kow-sgroup + .kow-sgroup { margin-top: 14px; }
+.lg-set-panel .lg-hint { margin-bottom: 10px; }

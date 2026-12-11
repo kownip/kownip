@@ -70,6 +70,7 @@ export const elementMs = (roomPositionMs: number, offsetMs: number): number => r
 export function trackHlsOffset(hls: HlsLike, events: HlsEvents): TimelineOffset {
   const playlistStart = new Map<string, number>()
   let offsetMs = 0
+  let latchedLevel: number | undefined
   hls.on(events.LEVEL_LOADED, (_e, data) => {
     for (const f of data.details?.fragments ?? []) {
       const key = `${f.level ?? data.level}/${f.sn}`
@@ -82,6 +83,9 @@ export function trackHlsOffset(hls: HlsLike, events: HlsEvents): TimelineOffset 
     if (!f || (f.type && f.type !== 'main') || typeof video !== 'number' || !Number.isFinite(video)) return
     const start = playlistStart.get(`${f.level}/${f.sn}`)
     if (start === undefined) return
+    // Latch once per quality level so cumulative #EXTINF rounding across later fragments cannot shift the clock mid-play.
+    if (latchedLevel === f.level) return
+    latchedLevel = f.level
     offsetMs = (start - video) * 1000
   })
   return () => offsetMs

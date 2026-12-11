@@ -8,12 +8,45 @@
 .pl-more { min-width: 28px; height: 28px; padding: 0 6px; border-radius: var(--radius-control); background: var(--control); font-variant-numeric: tabular-nums; }
 .pl-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-.pl-notice { position: absolute; z-index: 6; top: 64px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 24px); padding: 8px 14px; font-size: var(--fs-sm); animation: pl-notice-in var(--dur-base) var(--ease-out); --reduced-animation: var(--reduced-fade); }
-@keyframes pl-notice-in { from { opacity: 0; transform: translate(-50%, -6px); } }
+/* Standardised Lounge notification stack: drops down from the top-right Lounge pill rather than floating in mid-frame. */
+.pl-lounge-stack {
+  position: absolute;
+  z-index: 7;
+  top: 66px;
+  right: 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  width: min(340px, calc(100% - 24px));
+  pointer-events: none;
+}
+.pl-lounge-stack > * {
+  pointer-events: auto;
+  transform-origin: top right;
+  animation: pl-lounge-drop var(--dur-base) var(--ease-out);
+  --reduced-animation: var(--reduced-fade);
+}
+@keyframes pl-lounge-drop { from { opacity: 0; translate: 0 -6px; } }
 
-.pl-prompt, .pl-waiting { position: absolute; z-index: 7; left: 50%; bottom: 120px; transform: translateX(-50%); display: grid; gap: 10px; width: min(420px, calc(100% - 24px)); padding: 14px; color: var(--text); font-size: var(--fs-sm); animation: pl-notice-in var(--dur-base) var(--ease-out); --reduced-animation: var(--reduced-fade); }
-.pl-waiting { top: 50%; bottom: auto; transform: translate(-50%, -50%); text-align: center; justify-items: center; }
+.pl-notice { max-width: 100%; padding: 8px 14px; color: var(--text); font-size: var(--fs-sm); text-align: left; }
+.pl-prompt, .pl-waiting { display: grid; gap: 10px; width: 100%; padding: 12px 14px; color: var(--text); font-size: var(--fs-sm); }
 .pl-prompt p, .pl-waiting p { margin: 0; }
 .pl-prompt-row { display: flex; flex-wrap: wrap; gap: 8px; }
-.pl-tap { position: absolute; z-index: 7; top: 64px; right: 12px; padding: 8px 14px; border: 0; color: var(--text); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
+.pl-tap { padding: 8px 14px; border: 0; color: var(--text); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
 .pl-btn:disabled { opacity: 0.4; cursor: default; }
+
+/* On mobile, centre notifications in the upper middle of the player instead of hanging them off the right chip. */
+@media (max-width: 860px) {
+  .pl-lounge-stack {
+    top: 62px;
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    align-items: center;
+    width: min(320px, calc(100% - 24px));
+  }
+  .pl-lounge-stack > * { transform-origin: top center; text-align: center; }
+  .pl-notice { text-align: center; }
+  .pl-prompt-row { justify-content: center; }
+}

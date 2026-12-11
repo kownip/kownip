@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { OpenItemContext, PlayContext, type PlayFn } from '../player/context'
 import { LoungeBridge, useJoinNotice } from './LoungeBridge'
@@ -13,7 +13,7 @@ vi.mock('../queries/lounges', async (importOriginal) => ({
   currentLounge: vi.fn(() => new Promise((r) => { resolveCurrent = r })),
 }))
 
-afterEach(() => { cleanup() })
+afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const host = makeMember({ id: 'u1:d1', user_id: 'u1', name: 'Alex' })
 const guest = makeMember({ id: 'u2:d2', user_id: 'u2', name: 'Sam' })
@@ -83,4 +83,58 @@ test('a room entered by itself (a reload) opens no player for its title, also fo
   render(tree(host))
   await act(async () => { resolveCurrent({ id: 'r1', item: { id: '42', title: 'Dune' } }) })
   expect(play).not.toHaveBeenCalled()
+})
+
+test('when the room title is already open (e.g. reload on /watch/:id), opens nothing and shows no Join notice', async () => {
+  const play = vi.fn<PlayFn>()
+  const client = new QueryClient()
+  const session: LoungeSession = { entered: { id: 'r1', auto: true }, enter: vi.fn(), claim: vi.fn(), exit: vi.fn(), farewell: null, clearFarewell: vi.fn() }
+  render(
+    <QueryClientProvider client={client}>
+      <PlayContext.Provider value={play}>
+        <OpenItemContext.Provider value="42">
+          <SessionContext.Provider value={session}>
+            <LoungeContext.Provider value={roomOf('42', host)}><LoungeBridge><Probe /></LoungeBridge></LoungeContext.Provider>
+          </SessionContext.Provider>
+        </OpenItemContext.Provider>
+      </PlayContext.Provider>
+    </QueryClientProvider>,
+  )
+  await act(async () => { resolveCurrent({ id: 'r1', item: { id: '42', title: 'Dune' } }) })
+  expect(play).not.toHaveBeenCalled()
+  expect(screen.getByText('no notice')).toBeTruthy()
+})
+
+test('on mobile, starting playback in the room pops up a Join notification banner with Join and Dismiss', async () => {
+  vi.stubGlobal('matchMedia', vi.fn((query: string) => ({
+    matches: query.includes('max-width: 860px'),
+    media: query,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  })))
+  const play = vi.fn<PlayFn>()
+  const tree = setup(play)
+  const { rerender } = render(tree(roomOf(null)))
+  // Playback starts while the mobile user is in the idle room.
+  rerender(tree(roomOf('42')))
+  await act(async () => { resolveCurrent({ id: 'r1', item: { id: '42', title: 'SPY x FAMILY S01E01 - Operation Strix' } }) })
+  const banner = document.querySelector('.lg-mob-notice') as HTMLElement
+  expect(banner).toBeTruthy()
+  expect(banner.textContent).toContain('Alex started playing')
+  expect(banner.textContent).toContain('SPY x FAMILY · S1 E1')
+
+  // Swiping the banner horizontally dismisses it without opening the player.
+  fireEvent.pointerDown(banner, { pointerId: 1, clientX: 200, clientY: 80 })
+  fireEvent.pointerMove(banner, { pointerId: 1, clientX: 90, clientY: 82 })
+  fireEvent.pointerUp(banner, { pointerId: 1, clientX: 90, clientY: 82 })
+  expect(document.querySelector('.lg-mob-notice')).toBeNull()
+  expect(play).not.toHaveBeenCalled()
+
+  // A new title starting brings the notification back; Join opens the player.
+  rerender(tree(roomOf('43')))
+  await act(async () => { resolveCurrent({ id: 'r1', item: { id: '43', title: 'Arrival' } }) })
+  expect(document.querySelector('.lg-mob-notice')).toBeTruthy()
+  fireEvent.click(document.querySelector('.lg-mob-notice-join')!)
+  expect(play).toHaveBeenCalledWith({ id: '43', title: 'Arrival' })
+  expect(document.querySelector('.lg-mob-notice')).toBeNull()
 })

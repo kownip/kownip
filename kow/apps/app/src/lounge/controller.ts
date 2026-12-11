@@ -6,13 +6,15 @@ export const DRIFT_CONFIRM = 3000
 export const DRIFT_PROMPT = 5000
 export const STAY_STEP = 5000
 export const LAND_BUFFER = 5000
+export const BUFFERED_LEAD = 600 // short landing lead when the room's target position is already buffered locally
 export const MIN_LEAD = 1000
 // The lead covers the seek estimate (seek to enough buffer, learned on this device) times this, plus the margin.
 export const LEAD_FACTOR = 1.25
 export const LEAD_MARGIN = 250
 export const MAX_LEAD = 30_000
 export const READY_TOL = 500
-export const SETTLE = 40
+// At least two frames of 23.976 fps video (41.7 ms/frame), so a paused seek landing one frame off still settles.
+export const SETTLE = 100
 /** After the room pauses from play, the wait before a device seeks to the room's position. A quick pause and play
     seeks nothing, and the correction comes after the picture stops, not with the press. */
 export const PAUSE_SETTLE = 300
@@ -32,6 +34,8 @@ export const RATE_START = 100
 export const RATE_STOP = 20
 export const NUDGE_CONFIRM = 1000
 export const NUDGE_REST = 10_000
+/** Minimum playback-rate step while already nudging so the audio time-stretcher is not reset every 500 ms. */
+export const RATE_STEP = 0.01
 /** The weight of a new drift reading in the smoothed drift (one reading each step). */
 export const DRIFT_SMOOTH = 0.3
 // A start error up to this is nudged away on a device that can change the rate, instead of a re-land (pause and seek).
@@ -42,6 +46,8 @@ export interface LocalPlayer {
   paused: boolean
   canPlay: boolean // readyState >= HAVE_FUTURE_DATA
   bufferedAheadMs: number
+  /** Buffered ms ahead of the room's expected position (when known); lets a buffered catch-up seek use BUFFERED_LEAD. */
+  expectedBufferedAheadMs?: number
   seeking: boolean
   rate?: number // the element's playback rate; 1 when unset
 }
@@ -58,6 +64,7 @@ export interface Input {
   startResidualMs?: number // set once per start: expected room position minus local, after a playAt start
   startTolMs?: number // the residual that is too large to keep; START_TOL when unset
   canRate?: boolean // the element follows a playback rate, and no start error is being measured now
+  solo?: boolean // this device is the sole playable watching member in the room
 }
 
 export type Effect =
@@ -150,7 +157,7 @@ export function step(
     s.prompt = null
   }
   if (input.gate !== 'joining') s.inSyncSent = false
-  if (input.gate !== 'normal' && s.prompt) {
+  if ((input.gate !== 'normal' || input.solo) && s.prompt) {
     effects.push({ kind: 'closePrompt' })
     s.prompt = null
     s.driftSince = null
@@ -177,13 +184,19 @@ export function step(
     const n = { ...s.nudge }
     n.avg = n.avg === null ? drift : n.avg + DRIFT_SMOOTH * (drift - n.avg)
     s.nudge = n
-    const rate = Math.round((1 + Math.max(-MAX_NUDGE, Math.min(MAX_NUDGE, drift / RATE_WINDOW))) * 1000) / 1000
+    // Compute the rate from smoothed drift so frame-clock jitter (e.g. iOS native HLS) cannot overcompensate.
+    const rate = Math.round((1 + Math.max(-MAX_NUDGE, Math.min(MAX_NUDGE, n.avg / RATE_WINDOW))) * 1000) / 1000
     if (localRate !== 1) {
-      // Nudging: the rate follows the drift until it is below RATE_STOP, then rests.
-      if (Math.abs(drift) < RATE_STOP) {
+      // Hold one steady nudge rate until drift reaches RATE_STOP or crosses zero instead of stepping 1.05 -> 1.04 -> ... -> 1.01 -> 1.00,
+      // which avoids repeated audio-pipeline resets while catching up. Only step up if drift grew much worse.
+      const crossed = (localRate > 1 && drift <= 0) || (localRate < 1 && drift >= 0)
+      const stronger = (localRate > 1 && rate > localRate) || (localRate < 1 && rate < localRate)
+      if (Math.abs(drift) < RATE_STOP || crossed) {
         s.nudge = { ...NO_NUDGE, restUntil: now + NUDGE_REST }
         setRate(1)
-      } else setRate(rate)
+      } else if (stronger && Math.abs(rate - localRate) >= RATE_STEP) {
+        setRate(rate)
+      }
       return
     }
     if (n.now) {
@@ -244,13 +257,24 @@ export function step(
     input.durationMs === undefined ? ms : Math.max(Math.min(expected, input.durationMs), Math.min(ms, input.durationMs - END_MARGIN))
 
   const startLanding = (factor: number, relanding = false): void => {
-    const leadMs = landingLead(input.seekEstimateMs, input.extraLeadMs, factor)
+    const needBuf = input.durationMs === undefined
+      ? LAND_BUFFER
+      : Math.min(LAND_BUFFER, Math.max(0, input.durationMs - expected - BUFFERED_LEAD - END_MARGIN))
+    const bufferedTarget = factor === 1 && local.expectedBufferedAheadMs !== undefined && local.expectedBufferedAheadMs >= BUFFERED_LEAD + needBuf
+    const leadMs = bufferedTarget
+      ? Math.max(BUFFERED_LEAD, input.extraLeadMs)
+      : landingLead(input.seekEstimateMs, input.extraLeadMs, factor)
     const targetMs = clampTarget(expected + leadMs)
     setRate(1)
+    if (s.prompt) {
+      effects.push({ kind: 'closePrompt' })
+      s.prompt = null
+    }
     effects.push({ kind: 'pause' }, { kind: 'seek', toMs: targetMs })
     s.landing = { targetMs, leadMs, played: false }
     s.driftSince = null
     s.syncSince = null
+    s.nudge = NO_NUDGE
     s.relanded = relanding
   }
 
@@ -290,19 +314,22 @@ export function step(
     }
   }
 
-  // A start that came late or early: land once more, alone, with the delay the driver has now learned.
-  // A device that can change the rate nudges a small one away instead.
-  if (
-    input.startResidualMs !== undefined &&
-    !s.relanded &&
-    Math.abs(input.startResidualMs) > (input.startTolMs ?? START_TOL) &&
-    !(input.canRate && Math.abs(input.startResidualMs) <= NUDGE_LIMIT)
-  ) {
-    startLanding(1, true)
-    return { state: s, effects }
-  }
-  if (input.startResidualMs !== undefined && Math.abs(input.startResidualMs) > (input.startTolMs ?? START_TOL)) {
-    s.nudge = { ...NO_NUDGE, now: true } // a small start error: nudge it away now, with no wait and no rest
+  // A start that came far late or early (> NUDGE_LIMIT): land once more, alone, with the delay the driver has now
+  // learned. Smaller start errors (<= NUDGE_LIMIT) never trigger a disruptive pause-and-seek re-land: devices that
+  // can change the rate nudge them away silently, and devices without rate control accept them and learn the play
+  // delay for the next start. A sole watcher does neither: moss re-anchors to it.
+  if (!(input.solo && input.gate === 'normal')) {
+    if (
+      input.startResidualMs !== undefined &&
+      !s.relanded &&
+      Math.abs(input.startResidualMs) > NUDGE_LIMIT
+    ) {
+      startLanding(1, true)
+      return { state: s, effects }
+    }
+    if (input.canRate && input.startResidualMs !== undefined && Math.abs(input.startResidualMs) > (input.startTolMs ?? START_TOL)) {
+      s.nudge = { ...NO_NUDGE, now: true } // a small start error: nudge it away now, with no wait and no rest
+    }
   }
 
   const drift = expected - local.positionMs
@@ -323,12 +350,48 @@ export function step(
   }
 
   if (input.gate === 'catch_up') {
-    if (abs >= HARD_SEEK) startLanding(1)
-    else nudge(drift)
+    if (local.paused) {
+      if (s.playAtRev === room.rev && serverNow < room.anchor + PLAY_GRACE) return { state: s, effects }
+      if (abs <= READY_TOL && local.canPlay && !local.seeking) {
+        setRate(1)
+        s.nudge = NO_NUDGE
+        effects.push({ kind: 'playAt', serverMs: serverNow, positionMs: expected })
+        s.playAtRev = room.rev
+      } else {
+        startLanding(1)
+      }
+    } else if (abs >= HARD_SEEK) {
+      startLanding(1)
+    } else {
+      nudge(drift)
+    }
     return { state: s, effects }
   }
 
   // Normal gate, already playing.
+  // Never leave a paused element stranded while the room plays past anchor (e.g. after a seek missed anchor).
+  // If already paused and buffered within READY_TOL of expected, start immediately instead of seeking seconds ahead.
+  if (local.paused) {
+    if (s.playAtRev === room.rev && serverNow < room.anchor + PLAY_GRACE) return { state: s, effects }
+    if (abs <= READY_TOL && local.canPlay && !local.seeking) {
+      setRate(1)
+      s.nudge = NO_NUDGE
+      effects.push({ kind: 'playAt', serverMs: serverNow, positionMs: expected })
+      s.playAtRev = room.rev
+      return { state: s, effects }
+    }
+    startLanding(1)
+    return { state: s, effects }
+  }
+  if (s.playAtRev === room.rev) s.playAtRev = null
+  // Sole watching member: never rate-nudge or prompt against an empty room; moss re-anchors via report.
+  if (input.solo) {
+    setRate(1)
+    s.driftSince = null
+    s.stayBase = null
+    s.nudge = NO_NUDGE
+    return { state: s, effects }
+  }
   if (s.prompt) {
     const p = s.prompt
     if (abs < HARD_SEEK) {

@@ -16,24 +16,23 @@ function access(e: LoungeListEntry): { text: string; lock?: boolean } | undefine
   return undefined
 }
 
-/** One room to join: a picture of its title, the name, the title, the host and the size, and a Join button. A locked
-    room asks for its code under the card. */
+/** One room to join: a picture of its title, the name, the title, the host and the size, and a Join button. On a phone
+    it simplifies to the room name, member faces, and a large icon-only Join button. A locked room asks for its code
+    under the card. */
 function RoomCard({ e, asking, onJoin, children }: { e: LoungeListEntry; asking: boolean; onJoin: () => void; children?: ReactNode }) {
   const art = useRoomItem(e.item?.id ?? null, e.item?.kind, null).data
   const title = e.item ? shortTitle(titleParts(e.item.title)) : undefined
   const how = access(e)
   return (
     <li className="lg-room" data-material="well" data-full={e.full || undefined}>
-      <div className="lg-room-row">
-        <Still srcs={art?.stills} className="lg-room-art" />
-        <span className="lg-main">
-          <b>{e.name}</b>
-          <span className="lg-room-title" data-none={title ? undefined : ''}>{title ?? 'No title yet'}</span>
-        </span>
-        <button type="button" className="btn lg-room-join" data-material="control" disabled={e.full} onClick={onJoin}
-          aria-label={`Join ${e.name}${how ? ` (${how.text})` : ''}`} title={e.full ? 'This room is full' : undefined}
-          aria-expanded={e.join === 'locked' ? asking : undefined}><JoinIcon />Join</button>
-      </div>
+      <Still srcs={art?.stills} className="lg-room-art" />
+      <span className="lg-main">
+        <b>{e.name}</b>
+        <span className="lg-room-title" data-none={title ? undefined : ''}>{title ?? 'No title yet'}</span>
+      </span>
+      <button type="button" className="btn lg-room-join" data-material="control" disabled={e.full} onClick={onJoin}
+        aria-label={`Join ${e.name}${how ? ` (${how.text})` : ''}`} title={e.full ? 'This room is full' : undefined}
+        aria-expanded={e.join === 'locked' ? asking : undefined}><JoinIcon /><span className="lg-room-join-label">Join</span></button>
       <div className="lg-room-meta">
         <Faces e={e} />
         <span className="lg-room-who">{e.host.name} · {e.member_count} {e.member_count === 1 ? 'member' : 'members'}</span>

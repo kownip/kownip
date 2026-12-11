@@ -1,6 +1,6 @@
 // What the room adds to the full player: who is here, what changed, the questions moss asks, and the waiting screen.
-import { useEffect, useState } from 'react'
-import { Avatar, useCountdown } from '@kow/shared'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { Avatar, useCountdown, usePhone } from '@kow/shared'
 import { useItemTitle } from '../queries/lounges'
 import { UP_NEXT_SECS, UpNextPill } from '../player/UpNextPrompt'
 import type { EpisodeTarget } from '../player/upNext'
@@ -210,29 +210,65 @@ export function PromptQueue({ lounge, upNextNote, upNextTarget }: { lounge: Loun
   return null
 }
 
-/** Shown while the room waits: who it waits for, and a way for the host to go on. */
+/** Shown while the room waits on other members: who it waits for, and a way for the host to go on.
+    Skipped when the room is only waiting on this device (the local buffering spinner already shows it). */
 function WaitingScreen({ lounge }: { lounge: Lounge }) {
   const room = lounge.room!
   const me = findMe(lounge.members, lounge.memberId)
-  const who = namesOf(room.waiting_on, lounge.members)
   const self = room.waiting_on.some((id) => sameId(id, lounge.memberId))
+  if (self) return null
+  const who = namesOf(room.waiting_on, lounge.members)
   return (
     <div className="kow-glass kow-glass--sheet pl-waiting" data-material="sheet" role="status">
-      <p>{self ? 'The room is waiting for you.' : who.length ? `Waiting for ${joinNames(who)}…` : 'Waiting…'}</p>
-      {isHostLike(room, me) && !self && <button type="button" className="btn primary" onClick={() => lounge.send({ t: 'resume_now' })}>Resume now</button>}
+      <p>{who.length ? `Waiting for ${joinNames(who)}…` : 'Waiting…'}</p>
+      {isHostLike(room, me) && <button type="button" className="btn primary" onClick={() => lounge.send({ t: 'resume_now' })}>Resume now</button>}
     </div>
   )
 }
 
-/** Everything the room puts over the picture. Renders nothing when there is no room. */
+/** Everything the room puts over the picture: anchored beneath the Lounge pill on desktop, and centred in the upper
+    middle of the screen on mobile so it never clips off the edge. Renders nothing when there is no room. */
 /** `upNextNote`: which episodes before the room's next one are not in the library, from the stream's answer. */
 export function PlayerLounge({ upNextNote, upNextTarget }: { upNextNote?: string; upNextTarget?: EpisodeTarget }) {
   const lounge = useLounge()
+  const phone = usePhone()
+  const stack = useRef<HTMLDivElement>(null)
+  const [at, setAt] = useState<CSSProperties>()
+
+  useLayoutEffect(() => {
+    if (phone) return
+    const place = () => {
+      const host = stack.current?.closest('.pl')
+      const pill = host?.querySelector<HTMLElement>('.pl-head .lg-btn--player')
+      if (!host || !pill) return
+      const hr = host.getBoundingClientRect()
+      const pr = pill.getBoundingClientRect()
+      if (!hr.width || !pr.width) return
+      const right = Math.max(12, Math.round(hr.right - pr.right))
+      const maxWidth = Math.max(200, Math.round(hr.width - right - 12))
+      setAt({
+        top: Math.max(58, Math.round(pr.bottom - hr.top + 8)),
+        right,
+        maxWidth: Math.min(340, maxWidth),
+      })
+    }
+    place()
+    window.addEventListener('resize', place)
+    return () => window.removeEventListener('resize', place)
+  }, [phone, lounge?.room, lounge?.pending])
+
   if (!lounge) return null
-  if (lounge.pending) return <div className="kow-glass kow-glass--sheet pl-waiting" data-material="sheet" role="status"><p>Waiting for the host to share this title with you.</p></div>
+  const stackStyle = phone ? undefined : at
+  if (lounge.pending) {
+    return (
+      <div ref={stack} className="pl-lounge-stack" style={stackStyle}>
+        <div className="kow-glass kow-glass--sheet pl-waiting" data-material="sheet" role="status"><p>Waiting for the host to share this title with you.</p></div>
+      </div>
+    )
+  }
   if (!lounge.room) return null
   return (
-    <>
+    <div ref={stack} className="pl-lounge-stack" style={stackStyle}>
       <Notices />
       {lounge.room.phase === 'waiting' && <WaitingScreen lounge={lounge} />}
       <PromptQueue lounge={lounge} upNextNote={upNextNote} upNextTarget={upNextTarget} />
@@ -241,6 +277,6 @@ export function PlayerLounge({ upNextNote, upNextTarget }: { upNextNote?: string
           {lounge.cannotSync ? 'Tap to sync with the room' : 'Tap to unmute'}
         </button>
       )}
-    </>
+    </div>
   )
 }

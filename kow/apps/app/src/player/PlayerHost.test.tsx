@@ -16,10 +16,18 @@ import { DOUBLE_TAP_MS, EP_HOVER_MS, TALLY_MS } from './host/constants'
 
 const NO_SEGMENTS: PlaybackSegment[] = []
 
-const farewellState = vi.hoisted(() => ({ text: null as string | null }))
+const farewellState = vi.hoisted(() => ({ text: null as string | null, auto: false, claim: vi.fn() }))
 vi.mock('../lounge/session', async (importOriginal) => {
   const real = await importOriginal<typeof import('../lounge/session')>()
-  return { ...real, useLoungeSession: () => ({ ...real.useLoungeSession(), farewell: farewellState.text }) }
+  return {
+    ...real,
+    useLoungeSession: () => ({
+      ...real.useLoungeSession(),
+      entered: farewellState.auto ? { id: 'r1', auto: true } : null,
+      claim: farewellState.claim,
+      farewell: farewellState.text,
+    }),
+  }
 })
 vi.mock('./engine', async (importOriginal) => ({ ...(await importOriginal<typeof import('./engine')>()), attachPlayback: vi.fn(() => () => {}) }))
 vi.mock('../queries/titleCalls', () => ({
@@ -847,5 +855,55 @@ describe('previous and next episode controls', () => {
     await opened('/watch/e2?title=Middle', hostRoom)
     fireEvent.click(screen.getByRole('button', { name: 'Next episode: S1 E3 · Finale' }))
     expect(send).toHaveBeenCalledWith({ t: 'set_item', item_id: 'e3' })
+  })
+
+  it('reloading on /watch/:id for the room item auto-claims, sends here, and sends clear_item when host closes', async () => {
+    const send = vi.fn()
+    farewellState.auto = true
+    farewellState.claim.mockClear()
+    try {
+      const hostRoom = makeLounge({
+        room: makeRoom({ item_id: 'e2', host: 'u1' }),
+        memberId: 'u1:d1',
+        members: [makeMember({ id: 'u1:d1', user_id: 'u1', name: 'Admin' })],
+        send,
+      })
+      await opened('/watch/e2?title=Middle', hostRoom, ['/'])
+      expect(farewellState.claim).toHaveBeenCalled()
+      expect(send).toHaveBeenCalledWith({ t: 'here' })
+      expect(send).not.toHaveBeenCalledWith({ t: 'away' })
+      // Closing as host must clear the room item instead of leaving a ghost title.
+      vi.spyOn(window.history, 'length', 'get').mockReturnValue(2)
+      fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+      await advance(10)
+      expect(send).toHaveBeenCalledWith({ t: 'clear_item' })
+      expect(screen.getByTestId('where')).toHaveTextContent('/')
+    } finally {
+      farewellState.auto = false
+    }
+  })
+
+  it('exits stacked /watch/* history entries in a single stop', async () => {
+    await opened('/watch/m1?title=Movie', null, ['/', '/watch/m1?title=Movie', '/watch/m1?title=Movie'])
+    vi.spyOn(window.history, 'length', 'get').mockReturnValue(4)
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await advance(0)
+    expect(screen.getByTestId('where')).toHaveTextContent('/')
+  })
+
+  it('prevents viewport touchmove and wheel rubber-banding on the player picture while allowing menus and sliders to scroll', async () => {
+    await opened('/watch/m1?title=Movie')
+    const onVideo = new Event('touchmove', { bubbles: true, cancelable: true })
+    video().dispatchEvent(onVideo)
+    expect(onVideo.defaultPrevented).toBe(true)
+
+    const onWheel = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 40 })
+    video().dispatchEvent(onWheel)
+    expect(onWheel.defaultPrevented).toBe(true)
+
+    const slider = screen.getByRole('slider', { name: 'Volume' })
+    const onSlider = new Event('touchmove', { bubbles: true, cancelable: true })
+    slider.dispatchEvent(onSlider)
+    expect(onSlider.defaultPrevented).toBe(false)
   })
 })

@@ -75,12 +75,13 @@ export function SeekBar({ controller, disabled, room }: { controller: PlayerCont
   const css = { '--played': `${length ? (shown / length) * 100 : 0}%`, '--loaded': `${length ? (buffered / length) * 100 : 0}%` } as CSSProperties
   return (
     <>
+      {room && <RoomClock place="player" />}
       <div ref={bar} className="pl-track" style={css} role="slider" tabIndex={0} aria-label="Seek" aria-disabled={!!disabled || undefined} title={disabled || undefined} aria-valuemin={0} aria-valuemax={Math.round(length)} aria-valuenow={Math.round(shown)}
         aria-valuetext={`${stamp(shown)} of ${stamp(length)}`}
         onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); drag(e) }} onPointerMove={(e) => { if (scrub !== undefined) drag(e) }} onPointerUp={drag}>
         <i className="pl-loaded" /><i className="pl-played" /><em />
       </div>
-      <div className="pl-times"><span>{stamp(shown)}</span>{room && <RoomClock place="player" />}<span>−{stamp(Math.max(0, length - shown))}</span></div>
+      <div className="pl-times"><span>{stamp(shown)}</span><span>−{stamp(Math.max(0, length - shown))}</span></div>
     </>
   )
 }

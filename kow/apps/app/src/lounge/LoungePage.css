@@ -1,5 +1,8 @@
 /* `#/lounge` (LoungePage.tsx): the Lounge pieces of the widget (LoungeWidget.css) as grouped sections on one page. */
 .lgp-main { display: grid; gap: 22px; max-width: 560px; margin: 0 auto; padding-top: 4px; }
+:root:is([data-slide='forward'], [data-slide='back']) .lgp-main { view-transition-name: shell-page; }
+.lgp-subhead { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.lgp-back { flex: none; }
 .lgp-title { margin: 4px 4px 0; overflow: hidden; font-size: var(--fs-title); line-height: 1.15; font-weight: 600; letter-spacing: -0.01em; white-space: nowrap; text-overflow: ellipsis; }
 .lgp-section { display: grid; gap: 8px; }
 .lgp-head { margin: 0 16px; color: var(--muted); font-size: var(--fs-xs); font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; }

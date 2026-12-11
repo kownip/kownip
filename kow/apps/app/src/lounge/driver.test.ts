@@ -143,6 +143,7 @@ describe('Driver effects', () => {
 // A video whose play() takes a while to show the first frame, as a slow device does.
 class SlowVideo extends FakeVideo {
   delays: number[] = [100]
+  rateJumpSec = 0
   private base = 0
   private since: number | null = null
   private r = 1
@@ -157,7 +158,8 @@ class SlowVideo extends FakeVideo {
       get: () => this.r,
       set: (v: number) => {
         if (this.fixedRate) return
-        this.base = this.currentTime
+        const prev = this.r
+        this.base = this.currentTime + (this.since !== null && v !== prev ? this.rateJumpSec : 0)
         if (this.since !== null) this.since = Date.now()
         this.r = v
       },
@@ -178,9 +180,10 @@ class SlowVideo extends FakeVideo {
 }
 
 describe('Driver start error', () => {
+  const peer = member({ id: 2, user_id: 8, name: 'b' })
   // These are the re-land rules of a player that cannot change its rate; nudging has its own tests.
   const start = (delays: number[], canRate = false) => {
-    setup()
+    setup([member(), peer])
     const v = new SlowVideo()
     v.delays = delays
     v.fixedRate = !canRate
@@ -192,11 +195,12 @@ describe('Driver start error', () => {
     return anchor
   }
 
-  it('learns the real start error: the next playAt calls play() earlier', () => {
+  it('learns the real start error without re-landing for small delays: the next playAt calls play() earlier', () => {
     const anchor = start([200])
-    vi.advanceTimersByTime(2000 + 20_000) // the cold start, its re-land, and the warm start that is learned from
+    vi.advanceTimersByTime(2000 + 8000)
     expect(vid.playCalls[0]! - anchor).toBeGreaterThanOrEqual(-5)
-    expect(vid.play).toHaveBeenCalledTimes(2)
+    expect(vid.play).toHaveBeenCalledTimes(1)
+    expect(vid.pause).not.toHaveBeenCalled()
     expect(driver.playDelayMs).toBeGreaterThan(150)
     expect(driver.playDelayMs).toBeLessThan(260)
     state(room({ rev: 5, phase: 'paused', position_ms: 10_000 }))
@@ -209,25 +213,18 @@ describe('Driver start error', () => {
     expect(next - last).toBeLessThan(260)
   })
 
-  it('re-lands once when the start was more than 100 ms off', () => {
-    start([300])
+  it('re-lands once when the start was more than NUDGE_LIMIT (500 ms) off', () => {
+    start([600])
     vi.advanceTimersByTime(2000 + 12_000)
     expect(vid.pause).toHaveBeenCalled()
     expect(vid.play).toHaveBeenCalledTimes(2)
   })
 
-  it('does not re-land when the first start was under 30 ms off', () => {
-    start([0])
+  it('does not re-land when the first start was within NUDGE_LIMIT (e.g. 0 to 100 ms off)', () => {
+    start([70])
     vi.advanceTimersByTime(2000 + 12_000)
     expect(vid.play).toHaveBeenCalledTimes(1)
     expect(vid.pause).not.toHaveBeenCalled()
-  })
-
-  it('re-lands a first start that was 30 to 100 ms off', () => {
-    start([70])
-    vi.advanceTimersByTime(2000 + 12_000)
-    expect(vid.pause).toHaveBeenCalled()
-    expect(vid.play).toHaveBeenCalledTimes(2)
   })
 
   it('does not re-land a later start that was 30 to 100 ms off', () => {
@@ -239,7 +236,7 @@ describe('Driver start error', () => {
     state(room({ rev: 6, phase: 'playing', position_ms: 10_000, anchor: Date.now() + 2000 }))
     vi.advanceTimersByTime(2500 + 8000)
     expect(vid.play).toHaveBeenCalledTimes(2)
-    expect(driver.playDelayMs).toBeGreaterThan(40)
+    expect(driver.playDelayMs).toBeGreaterThan(20)
   })
 
   it('starts with the native play delay, which is negative: play() comes after the start instant', () => {
@@ -250,7 +247,7 @@ describe('Driver start error', () => {
   })
 
   it('starts with the hls.js play delay when the element has an engine offset', () => {
-    setup()
+    setup([member(), peer])
     const v = new SlowVideo()
     v.delays = [HLSJS_PLAY_DELAY]
     vid = v
@@ -265,7 +262,7 @@ describe('Driver start error', () => {
   })
 
   it('does not re-land a second time', () => {
-    start([300, 700, 700, 700])
+    start([650, 700, 700, 700])
     vi.advanceTimersByTime(2000 + 40_000)
     expect(vid.play).toHaveBeenCalledTimes(2)
   })
@@ -287,9 +284,9 @@ describe('Driver start error', () => {
     expect(Math.abs(expected - vid.currentTime * 1000)).toBeLessThan(25)
   })
 
-  it('with the nudge turned off on this device, a player that can change its rate lands as before', () => {
+  it('with the nudge turned off on this device, a player that can change its rate only lands for large (> 500 ms) errors', () => {
     setLoungePrefs({ nudge: false })
-    start([300], true)
+    start([600], true)
     const rates: number[] = []
     for (let i = 0; i < 56; i++) {
       vi.advanceTimersByTime(250)
@@ -301,25 +298,25 @@ describe('Driver start error', () => {
 })
 
 describe('Driver tap start', () => {
-  // A playing element 450 ms behind the room (iOS after "Tap to unmute"): the tap must check it again. The player
+  // A playing element 600 ms behind the room (iOS after "Tap to unmute"): the tap must check it again. The player
   // cannot change its rate (a nudge would close the gap before the tap).
   const playingBehind = (rev: number) => {
-    setup()
+    setup([member(), member({ id: 2, user_id: 8, name: 'b' })])
     const v = new SlowVideo()
     v.delays = [0]
     v.fixedRate = true
     vid = v
     driver.attach(() => vid as unknown as HTMLVideoElement)
-    vid.currentTime = 9.55
+    vid.currentTime = 9.4
     void vid.play()
     vi.advanceTimersByTime(5)
     welcome(room({ phase: 'playing', position_ms: 10_000, anchor: Date.now(), rev }))
   }
 
-  it('lands once more when the offset after the tap is over START_TOL', async () => {
+  it('lands once more when the offset after the tap is over NUDGE_LIMIT', async () => {
     playingBehind(4)
     vi.advanceTimersByTime(4000)
-    expect(vid.pause).not.toHaveBeenCalled() // 450 ms is no drift
+    expect(vid.pause).not.toHaveBeenCalled() // 600 ms is below HARD_SEEK
     await driver.userGesture()
     vi.advanceTimersByTime(4000)
     expect(vid.pause).toHaveBeenCalled()
@@ -347,16 +344,16 @@ describe('Driver tap start', () => {
 })
 
 describe('Driver cold start learning', () => {
-  it('does not learn a cold start that was over 30 ms off: the re-land teaches', () => {
-    setup()
+  it('does not learn a large cold start spike (> NUDGE_LIMIT): the re-land teaches', () => {
+    setup([member(), member({ id: 2, user_id: 8, name: 'b' })])
     const v = new SlowVideo()
-    v.delays = [60, 70]
+    v.delays = [650, 70]
     v.fixedRate = true
     vid = v
     driver.attach(() => vid as unknown as HTMLVideoElement)
     vid.currentTime = 10
     welcome(room({ phase: 'playing', anchor: Date.now() + 2000, rev: 4 }))
-    vi.advanceTimersByTime(2000 + 3400) // the cold start has been read, the re-land has not played yet
+    vi.advanceTimersByTime(2000 + 2100) // the cold start has been read, the re-land has not played yet
     expect(vid.pause).toHaveBeenCalled()
     expect(driver.playDelayMs).toBeLessThan(0) // still the native seed
   })
@@ -821,5 +818,76 @@ describe('the player in a room', () => {
     // A server error (e.g. not_allowed) clears holdUntil so the player snaps back.
     driver.handle({ t: 'error', code: 'not_allowed' })
     expect(vid.currentTime).toBe(15)
+  })
+
+  it('a sole watching member never rate-nudges or opens a drift prompt and reports drift to re-anchor', () => {
+    setup([member()])
+    const v = new SlowVideo()
+    v.delays = [0]
+    vid = v
+    driver.attach(() => vid as unknown as HTMLVideoElement)
+    const prompts: (number | null)[] = []
+    driver.listeners.onPrompt = (d) => prompts.push(d)
+    vid.currentTime = 10
+    vid.paused = false
+    welcome(room({ phase: 'playing', position_ms: 13_000, anchor: Date.now() }))
+    vi.advanceTimersByTime(6000)
+    expect(vid.playbackRate).toBe(1)
+    expect(vid.pause).not.toHaveBeenCalled()
+    expect(prompts.filter((p) => p !== null)).toHaveLength(0)
+    expect(sock.of('report').length).toBeGreaterThan(0)
+  })
+
+  it('waiting event drops stale frame samples so position() does not extrapolate forward during a stall', () => {
+    setup([member(), member({ id: 2, user_id: 8, name: 'b' })])
+    vid.paused = false
+    vid.currentTime = 10
+    expect(driver.position(vid as unknown as HTMLVideoElement)).toBeCloseTo(10_000)
+    vid.readyState = 1
+    vid.dispatchEvent(new Event('waiting'))
+    vi.advanceTimersByTime(2000)
+    // Video stayed at 10s while buffering: position must remain 10s, not 12s.
+    expect(driver.position(vid as unknown as HTMLVideoElement)).toBeCloseTo(10_000)
+  })
+
+  it('multi-user userPlay waits for the coordinated anchor instead of playing ahead and seeking back', async () => {
+    setup([member(), member({ id: 2, user_id: 8, name: 'b' })])
+    welcome(room({ rev: 2, phase: 'paused', position_ms: 10_000, anchor: 0 }))
+    vid.currentTime = 10
+    vid.paused = true
+    vid.play.mockClear()
+    await driver.userPlay()
+    // Sent play to moss, stayed cleanly paused at 10s without premature play before server anchor.
+    expect(sock.of('play')).toHaveLength(1)
+    expect(vid.play).not.toHaveBeenCalled()
+    expect(vid.currentTime).toBe(10)
+
+    // Server replies with coordinated future anchor: starts once at anchor with zero seeks.
+    const anchor = Date.now() + 250
+    state(room({ rev: 3, phase: 'playing', position_ms: 10_000, anchor, changed_by: 1 }))
+    expect(vid.currentTime).toBe(10)
+    vi.advanceTimersByTime(300)
+    expect(vid.play).toHaveBeenCalledTimes(1)
+  })
+
+  it('disables rate nudging when changing playbackRate causes a media clock jump (Safari native HLS)', () => {
+    const v = new SlowVideo()
+    v.delays = [0]
+    v.rateJumpSec = -0.5 // simulate Safari AVPlayer flushing its pipeline and jumping backward 500 ms on rate change
+    setup([member(), member({ id: 2, user_id: 8, name: 'b' })])
+    vid = v
+    driver.attach(() => vid as unknown as HTMLVideoElement)
+    v.currentTime = 9.7
+    void v.play()
+    vi.advanceTimersByTime(10)
+    welcome(room({ rev: 2, phase: 'playing', position_ms: 10_000, anchor: Date.now() }))
+    const rates: number[] = []
+    for (let i = 0; i < 40; i++) {
+      vi.advanceTimersByTime(500)
+      rates.push(v.playbackRate)
+    }
+    // Rate nudging engaged once, triggered the -500 ms jump, and driver immediately disabled rate nudging for the rest of the session.
+    expect(rates.some((r) => r > 1)).toBe(true)
+    expect(rates.slice(-10).every((r) => r === 1)).toBe(true)
   })
 })

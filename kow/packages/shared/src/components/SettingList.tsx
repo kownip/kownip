@@ -6,11 +6,11 @@ import { Menu } from './Menu'
 import { Switch } from './Fields'
 import './SettingList.css'
 
-/** One group: a header, the rows in an inset box, and a footer that says what the current choice does. */
-export function SettingGroup({ title, footer, children }: { title: string; footer?: ReactNode; children: ReactNode }) {
+/** One group: an optional header, the rows in an inset box, and a footer that says what the current choice does. */
+export function SettingGroup({ title, footer, children }: { title?: string; footer?: ReactNode; children: ReactNode }) {
   return (
     <section className="kow-sgroup" aria-label={title}>
-      <h3 className="kow-sgroup-head">{title}</h3>
+      {title && <h3 className="kow-sgroup-head">{title}</h3>}
       <div className="kow-sgroup-rows" data-material="well">{children}</div>
       {footer && <p className="kow-sgroup-foot">{footer}</p>}
     </section>

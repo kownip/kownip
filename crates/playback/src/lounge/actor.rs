@@ -493,7 +493,14 @@ impl Actor {
             Msg::Event(Event::Command {
                 member,
                 command: Command::Report { position_ms, at },
-            }) => self.record_drift(&member, position_ms, at),
+            }) => {
+                self.record_drift(&member, position_ms, at);
+                self.process(Work::Event(Event::Command {
+                    member,
+                    command: Command::Report { position_ms, at },
+                }))
+                .await;
+            }
             Msg::Event(Event::Command {
                 member,
                 command: Command::SetItem { item_id, file_id },

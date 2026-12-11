@@ -24,7 +24,7 @@ import { LogoutPage } from './oidc/LogoutPage'
 import { SignedOutPage } from './oidc/SignedOutPage'
 import { KeyboardTip } from './help/KeyboardTip'
 import { MorePage, MorePreferencesPage, MoreSystemPage } from './phone/MorePage'
-import { LoungePage } from './lounge/LoungePage'
+import { LoungeInvitePage, LoungePage, LoungeSettingsPage, LoungeSettingsSectionPage } from './lounge/LoungePage'
 import { TitleSheet } from './title/TitleSheet'
 import { closeTitle } from './title/transition'
 import { forgetHomeCopies } from './home/homeCopy'
@@ -87,7 +87,7 @@ export function AppRoutes() {
       } else if (key === 'l' && pathname === '/' && !document.querySelector('[role="dialog"], [role="menu"], dialog[open], .pl[data-mode="full"]')) {
         event.preventDefault()
         void navigate('/library')
-      } else if (key === 'g') {
+      } else if (key === 'g' && !document.querySelector('.pl[data-mode="full"]')) {
         event.preventDefault()
         waiting = true
         document.documentElement.dataset.goHints = ''
@@ -105,6 +105,7 @@ export function AppRoutes() {
       const target = event.target instanceof Element ? event.target : null
       if (event.defaultPrevented || event.repeat || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
           (event.key !== ',' && event.key !== '.') ||
+          document.querySelector('.pl[data-mode="full"]') ||
           target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return
       if (event.key === '.') {
         if (!state.user.is_admin) return
@@ -155,6 +156,9 @@ export function AppRoutes() {
       </Route>
       <Route path="title/:id" element={<RequireAuth><ToastProvider><TitlePage /></ToastProvider></RequireAuth>} />
       <Route path="lounge" element={<RequireAuth><ToastProvider><LoungeGate><LoungePage /></LoungeGate></ToastProvider></RequireAuth>} />
+      <Route path="lounge/invite" element={<RequireAuth><ToastProvider><LoungeGate><LoungeInvitePage /></LoungeGate></ToastProvider></RequireAuth>} />
+      <Route path="lounge/settings" element={<RequireAuth><ToastProvider><LoungeGate><LoungeSettingsPage /></LoungeGate></ToastProvider></RequireAuth>} />
+      <Route path="lounge/settings/:section" element={<RequireAuth><ToastProvider><LoungeGate><LoungeSettingsSectionPage /></LoungeGate></ToastProvider></RequireAuth>} />
       <Route path="more" element={<RequireAuth><ToastProvider><MorePage /></ToastProvider></RequireAuth>} />
       <Route path="more/preferences" element={<RequireAuth><MorePreferencesPage /></RequireAuth>} />
       <Route path="more/system" element={<RequireAuth><MoreSystemPage /></RequireAuth>} />

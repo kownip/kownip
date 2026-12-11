@@ -231,6 +231,9 @@ fn a_second_host_device_keeps_the_host_present() {
     sim.join_as("a2", "u-host", true);
     sim.advance(10);
     sim.join("b");
+    for m in ["a", "a2", "b"] {
+        sim.ready(m);
+    }
     sim.drop_member("a");
     sim.advance(60_000);
     assert!(sim.event(Event::Tick).is_empty());
@@ -901,4 +904,103 @@ fn acting_host_loses_role_when_new_title_leaves_it_without_own_access() {
     );
     assert_eq!(sim.snap().item_id.as_deref(), Some("item2"));
     assert_eq!(sim.acting().as_deref(), Some("c"));
+}
+
+#[test]
+fn solo_watcher_plays_with_zero_lead_and_reanchors_on_report() {
+    let mut sim = Sim::paused_with(&["a"]);
+    let t0 = sim.now;
+    sim.play("a");
+    assert_eq!(sim.snap().phase, Phase::Playing);
+    // Solo watcher gets 0 ms lead (no future anchor that forces a local pause-and-restart).
+    assert_eq!(sim.snap().anchor, t0);
+
+    sim.advance(5_000);
+    let rev_before = sim.rev();
+    // Solo watcher reports actual position 600 ms behind server wall clock: room re-anchors cleanly without bumping rev.
+    let outs = sim.cmd(
+        "a",
+        Command::Report {
+            position_ms: 4_400,
+            at: sim.now,
+        },
+    );
+    assert_eq!(states(&outs), 1);
+    assert_eq!(sim.rev(), rev_before);
+    assert_eq!(sim.pos(), 4_400);
+
+    // Once a second watcher joins, lead_ms returns to >= MIN_LEAD and reports no longer re-anchor.
+    sim.join("b");
+    sim.cmd(
+        "b",
+        Command::InSync {
+            position_ms: 4_400,
+            at: sim.now,
+        },
+    );
+    sim.advance(2_000);
+    let outs2 = sim.cmd(
+        "a",
+        Command::Report {
+            position_ms: 5_000,
+            at: sim.now,
+        },
+    );
+    assert_eq!(states(&outs2), 0);
+    assert_eq!(sim.pos(), 4_400);
+    assert_eq!(sim.room.position_at(sim.now), 6_400);
+}
+
+#[test]
+fn solo_watcher_stall_pauses_at_stalled_position_instead_of_skipping_ahead() {
+    let mut sim = Sim::playing_with(&["a"]);
+    sim.advance(10_000);
+    // Stalls at 10_000 ms; after STALL_GRACE (2_000 ms) the room pauses at 10_000 ms, not 12_000 ms.
+    sim.cmd("a", Command::Buffering { position_ms: 10_000 });
+    sim.advance(STALL_GRACE);
+    sim.event(Event::Tick);
+    assert!(is_waiting_resume(&sim));
+    assert_eq!(sim.snap().position_ms, 10_000);
+}
+
+#[test]
+fn next_episode_waits_for_every_watching_member_including_joining_and_here_during_wait() {
+    // Member b joined mid-episode (Gate::Joining) and is watching alongside a.
+    let mut sim = Sim::playing_with(&["a"]);
+    sim.join("b");
+    assert_eq!(sim.gate_of("b"), Gate::Joining);
+
+    // Host clicks Next episode (set_item while Playing): room waits for BOTH a and b, then plays.
+    sim.set_item("a", next_item(&[], true));
+    assert!(is_waiting_resume(&sim));
+    assert_eq!(sim.gate_of("b"), Gate::Normal);
+    assert_eq!(
+        sim.snap().waiting_on,
+        vec!["a".to_string(), "b".to_string()]
+    );
+    sim.ready("a");
+    // Must stay Waiting until b is ready too.
+    assert!(is_waiting_resume(&sim));
+    assert_eq!(sim.snap().waiting_on, vec!["b".to_string()]);
+    sim.ready("b");
+    assert_eq!(sim.snap().phase, Phase::Playing);
+
+    // A member who was idle (watching = false) and opens the player while the room is Waiting for
+    // the next episode joins the gate as Normal and is waited on before playback starts.
+    sim.join_only("c");
+    assert!(!sim.room.member("c").unwrap().watching);
+    sim.advance(DURATION);
+    sim.event(Event::Tick);
+    sim.candidate(next_item(&[], true));
+    sim.cmd("a", Command::NextNow);
+    assert!(is_waiting_resume(&sim));
+    sim.cmd("c", Command::Here);
+    assert_eq!(sim.gate_of("c"), Gate::Normal);
+    assert!(sim.snap().waiting_on.contains(&"c".to_string()));
+    sim.ready("a");
+    sim.ready("b");
+    assert!(is_waiting_resume(&sim));
+    assert_eq!(sim.snap().waiting_on, vec!["c".to_string()]);
+    sim.ready("c");
+    assert_eq!(sim.snap().phase, Phase::Playing);
 }

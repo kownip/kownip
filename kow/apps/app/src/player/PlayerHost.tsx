@@ -66,9 +66,11 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const lounge = useLounge()
   // The room drives only the player of its own title. Any other title plays on its own: the room's device is away, as when
   // the room's mini player is closed (the driver never attaches to this element).
-  // A room the page entered by itself (a reload, a sign-in) drives no player until the person joins (`claim`).
+  // A room the page entered by itself (a reload, a sign-in) drives no player until the person joins (`claim`), except
+  // when the page loaded directly on `#/watch/:id` for the room's own title (a reload while watching).
   const roomSession = useLoungeSession()
-  const driven = !lounge?.room || (sameId(lounge.room.item_id, session.id) && !roomSession.entered?.auto)
+  const autoClaim = full && !!lounge?.room && sameId(lounge.room.item_id, session.id)
+  const driven = !lounge?.room || (sameId(lounge.room.item_id, session.id) && (!roomSession.entered?.auto || autoClaim))
   const sync = driven ? roomSync : null
   const [toast, setToast] = useState<string | undefined>(() => (session.start > 1000 ? `Resuming at ${stamp(session.start / 1000)}` : undefined))
   const [controller] = useState(() => new PlayerController({
@@ -253,6 +255,24 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const mini = useMiniBox(root, !full)
   // Entering the player page puts focus on the player, so the keys work without a click first.
   useEffect(() => { if (full) root.current?.focus({ preventScroll: true }) }, [full])
+  // Block Safari/iOS pull-to-refresh and viewport rubber-banding (touch swipe and trackpad wheel) while allowing menus/sliders to scroll.
+  useEffect(() => {
+    if (!full) return
+    const el = root.current
+    if (!el) return
+    const scrollable = '.pm-scroll, .lg-glass, .lg-set-scroll, .lg-list, .lg-people, .preview-body, .drawer-body, input[type="range"]'
+    const block = (e: Event) => {
+      const target = e.target as Element | null
+      if (target?.closest(scrollable)) return
+      e.preventDefault()
+    }
+    el.addEventListener('touchmove', block, { passive: false })
+    el.addEventListener('wheel', block, { passive: false })
+    return () => {
+      el.removeEventListener('touchmove', block)
+      el.removeEventListener('wheel', block)
+    }
+  }, [full])
   // The panes behind the buttons follow the picture while the controls show.
   const shaded = full && (up || !playing)
   useEffect(() => { controller.scrim(shaded ? root.current : null) }, [controller, shaded])
@@ -612,15 +632,22 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
     `?t=` starts at a position in ms, and `?title=` and `?sub=` say what it is. `usePlay` starts something: with a
     stream already in the corner it swaps that stream and leaves the card where it is. */
 export function PlayerProvider({ children }: { children: ReactNode }) {
-  const { pathname, search } = useLocation()
+  const { pathname, search, key: locationKey } = useLocation()
   const navigate = useNavigate()
   const [session, setSession] = useState<Session | null>(null)
-  const [stopped, setStopped] = useState<string | null>(null) // stopped on a watch route that is still showing
+  const [stopped, setStopped] = useState<{ key: string } | null>(null) // stopped on a watch route that is still leaving
   const [loadingId, setLoadingId] = useState<string | null>(null)
+  const returnTo = useRef('/')
+  const watchPending = useRef(false)
 
   const watch = matchPath('/watch/:id', pathname)
+  useEffect(() => {
+    watchPending.current = false
+    if (!watch) returnTo.current = `${pathname}${search}`
+  }, [pathname, search, watch])
+
   const q = new URLSearchParams(search)
-  if (watch?.params.id && watch.params.id !== session?.id && watch.params.id !== stopped) {
+  if (watch?.params.id && watch.params.id !== session?.id && !stopped) {
     const value = q.get('subtitle')
     const match = /^(track|burn):(\d+)$/.exec(value ?? '')
     const subtitle: SubtitlePick | undefined = value === 'off' ? { off: true } : match ? (match[1] === 'burn' ? { burn: Number(match[2]) } : { track: Number(match[2]) }) : undefined
@@ -630,6 +657,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }
   if (stopped && !watch) setStopped(null)
 
+  // If leaving the player via history(-1) landed on another stacked /watch/* entry, replace straight to the last non-watch page.
+  useEffect(() => {
+    if (stopped && watch && locationKey !== stopped.key) void navigate(returnTo.current, { replace: true })
+  }, [stopped, watch, locationKey, navigate])
+
   const open = (s: Session) => {
     const params = new URLSearchParams({ t: String(Math.round(s.start)), title: s.title, sub: s.sub })
     if (s.subtitle) {
@@ -637,16 +669,34 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       else if ('track' in s.subtitle) params.set('subtitle', `track:${s.subtitle.track}`)
       else if ('burn' in s.subtitle) params.set('subtitle', `burn:${s.subtitle.burn}`)
     }
-    // From the player page (the next episode, a room's new title) the new title takes this page's place in the history:
-    // Back and Esc leave the player in one step, not through every episode watched.
-    return navigate(`/watch/${encodeURIComponent(s.id)}?${params}`, { replace: !!watch })
+    // From the player page (the next episode, a room's new title, or a concurrent open before navigation commits)
+    // replace the current entry so Back and Esc always leave the player in one step.
+    const replace = !!watch || watchPending.current
+    watchPending.current = true
+    return navigate(`/watch/${encodeURIComponent(s.id)}?${params}`, { replace })
   }
   const loungeSession = useLoungeSession()
   const lounge = useLounge()
+  // Reloading directly on `#/watch/:id` for the room's active title claims the auto-entered room so this tab stays
+  // watching instead of falling back to Idle.
+  const watchId = watch?.params.id
+  const autoEntered = !!loungeSession.entered?.auto
+  const roomItemId = lounge?.room?.item_id
+  const claimRoom = loungeSession.claim
+  useEffect(() => {
+    if (watchId && autoEntered && sameId(roomItemId, watchId)) claimRoom()
+  }, [watchId, autoEntered, roomItemId, claimRoom])
+
   const play: PlayFn = ({ id, title, sub = '', startMs = 0, onNavigate, subtitle }) => {
     // Opening the room's title is a join: a room the page entered by itself now drives this player.
     if (loungeSession.entered?.auto && lounge?.room && sameId(lounge.room.item_id, id)) loungeSession.claim()
     const next = { id, title, sub, start: startMs, subtitle }
+    // Already showing this title full-screen: keep the active player and history entry as-is.
+    if (watch && session?.id === id) {
+      if (subtitle) setSession({ ...session, subtitle })
+      onNavigate?.()
+      return
+    }
     // In the corner a different title replaces the stream there; the same one opens the page.
     if (session && !watch && session.id !== id) setSession(next)
     else {
@@ -655,8 +705,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }
   }
 
-  const leave = () => { if (history.length > 1) void navigate(-1); else void navigate('/') }
-  const stop = () => { if (!session) return; setSession(null); if (watch) { setStopped(session.id); leave() } }
+  const leave = () => { if (history.length > 1) void navigate(-1); else void navigate(returnTo.current, { replace: true }) }
+  const stop = () => { if (!session) return; setSession(null); if (watch) { setStopped({ key: locationKey }); leave() } }
 
   // A room that goes idle (its host stopped the video) closes the player of the title it had.
   const roomItem = lounge?.room ? (lounge.room.item_id === null ? null : String(lounge.room.item_id)) : undefined
@@ -672,14 +722,14 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     <PlayContext.Provider value={play}>
       <OpenItemContext.Provider value={session?.id ?? null}>
         <PlayLoadingContext.Provider value={loadingId}>{children}</PlayLoadingContext.Provider>
+        {session && (
+          <Player key={session.id} session={session} full={!!watch}
+            onMinimize={leave}
+            onLoading={(on) => setLoadingId(on ? session.id : null)}
+            onStop={stop}
+            onExpand={(at) => void open({ ...session, start: at })} />
+        )}
       </OpenItemContext.Provider>
-      {session && (
-        <Player key={session.id} session={session} full={!!watch}
-          onMinimize={leave}
-          onLoading={(on) => setLoadingId(on ? session.id : null)}
-          onStop={stop}
-          onExpand={(at) => void open({ ...session, start: at })} />
-      )}
     </PlayContext.Provider>
   )
 }

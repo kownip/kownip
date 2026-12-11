@@ -8,6 +8,8 @@ import { SessionContext, type LoungeSession } from './session'
 import { expectWire, makeLounge, makeMember, makeRoom } from './testing'
 import { NoticeContext } from './LoungeBridge'
 import { OpenItemContext } from '../player/context'
+import { loungePrefs, setLoungePrefs } from './prefs'
+import { RoomClock, rateState, syncMeterOffset, syncZone } from './RoomClock'
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
@@ -78,11 +80,13 @@ test('not in a room: Join with code opens the code field in focus; Esc or Cancel
 
 const idle = { item_id: null, file_id: null, phase: 'idle' } as const
 
-test('after the host stopped the video, the panel says who did it', async () => {
+test('after the host stopped the video, the panel shows the room title and who stopped it without the empty placeholder', async () => {
   api({ '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night' } })
   mount(<LoungeWidget />, { lounge: inRoom({ ...idle, host: 'u2' }, {}, { stoppedBy: 'Sam' }), session: { entered: { id: 'r1' } } })
   open()
-  expect(await screen.findByText('Sam stopped the video')).toBeTruthy()
+  expect(await screen.findByRole('heading', { level: 2, name: 'Movie night' })).toBeTruthy()
+  expect(screen.getByText('Sam stopped the video')).toBeTruthy()
+  expect(screen.queryByText('No title yet')).toBeNull()
 })
 
 test('a locked room asks for the code before it joins', async () => {
@@ -126,17 +130,21 @@ test('a member row shows Idle with a grey dot, and a member being waited for has
   expect(rows[0]!.querySelector('.lg-dot')!.getAttribute('data-dot')).toBe('sync')
 })
 
-test('leave sends leave and exits; the host is told who takes over', async () => {
+test('leave sends leave and exits; the host gets Cancel, Leave, and End room from the single Leave icon', async () => {
   api({ '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night', item: ref } })
   const lounge = inRoom()
   const send = vi.fn(expectWire)
   lounge.send = send
   const session = mount(<LoungeWidget />, { lounge })
   open()
+  expect(screen.queryByRole('button', { name: 'End room' })).toBeNull()
   fireEvent.click(await screen.findByRole('button', { name: 'Leave room' }))
-  expect(within(screen.getByRole('group', { name: 'Leave the room' })).getByText("Leave? Sam becomes host.")).toBeTruthy()
+  const group = screen.getByRole('group', { name: 'Leave the room' })
+  expect(within(group).getByText('Sam becomes host if you leave.')).toBeTruthy()
+  expect(within(group).getByRole('button', { name: 'Cancel' })).toBeTruthy()
+  expect(within(group).getByRole('button', { name: 'End room' })).toBeTruthy()
   expect(send).not.toHaveBeenCalled()
-  fireEvent.click(screen.getByRole('button', { name: 'Leave' }))
+  fireEvent.click(within(group).getByRole('button', { name: 'Leave' }))
   expect(send).toHaveBeenCalledWith({ t: 'leave' })
   expect(session.exit).toHaveBeenCalled()
 })
@@ -214,10 +222,7 @@ test('every setting sends a flat set_settings with only its own field: value men
     fireEvent.click(screen.getByRole('button', { name: row }))
     fireEvent.click(screen.getByRole('menuitemradio', { name: item }))
   }
-  choose(/^Who controls playback: Everyone$/, 'Host only')
-  expect(send).toHaveBeenLastCalledWith({ t: 'set_settings', control: 'host' })
-  choose(/^When someone stalls: Pause once$/, 'Never pause')
-  expect(send).toHaveBeenLastCalledWith({ t: 'set_settings', stall_policy: 'never' })
+  // Room tab is active by default (Room name, Who can join, Member limit).
   choose(/^Who can join: Open$/, 'Hidden')
   expect(send).toHaveBeenLastCalledWith({ t: 'set_settings', access: 'hidden' })
   const name = screen.getByRole('textbox', { name: 'Name' })
@@ -229,11 +234,63 @@ test('every setting sends a flat set_settings with only its own field: value men
   fireEvent.click(within(limit).getByRole('button', { name: 'Increase member limit' }))
   expect(limit).toHaveTextContent('10')
   await waitFor(() => expect(send).toHaveBeenLastCalledWith({ t: 'set_settings', max_members: 10 }))
+  // Room tab does not repeat the "Room" heading inside the body; Joining keeps its subheading.
+  expect(screen.queryByRole('heading', { name: 'Room' })).toBeNull()
+  expect(screen.getByRole('region', { name: 'Joining' })).toHaveTextContent('Anyone with access can join.')
+
+  // Switch to Playback tab on the left icon rail (no duplicate "Playback" heading).
+  fireEvent.click(screen.getByRole('tab', { name: 'Playback' }))
+  expect(screen.queryByRole('heading', { name: 'Playback' })).toBeNull()
+  choose(/^Who controls playback: Everyone$/, 'Host only')
+  expect(send).toHaveBeenLastCalledWith({ t: 'set_settings', control: 'host' })
+  choose(/^When someone stalls: Pause once$/, 'Never pause')
+  expect(send).toHaveBeenLastCalledWith({ t: 'set_settings', stall_policy: 'never' })
+
+  // Sync tab holds Waiting (room-wide) and Smooth catch-up (this device).
+  fireEvent.click(screen.getByRole('tab', { name: 'Sync' }))
   choose(/^Wait for slow members: 10 s$/, '20 s')
   expect(send).toHaveBeenLastCalledWith({ t: 'set_settings', gate_timeout_ms: 20_000 })
   for (const [frame] of send.mock.calls) expect(frame).not.toHaveProperty('settings')
-  // Each group says what its choice does.
-  expect(screen.getByRole('region', { name: 'Joining' })).toHaveTextContent('Anyone with access can join.')
+  fireEvent.click(screen.getByRole('switch', { name: 'Smooth catch-up' }))
+  expect(loungePrefs().nudge).toBe(false)
+  setLoungePrefs({ nudge: true })
+
+  // Keyboard arrow moves from Sync to Debug tab.
+  const tablist = screen.getByRole('tablist', { name: 'Room settings sections' })
+  fireEvent.keyDown(tablist, { key: 'ArrowDown' })
+  expect(screen.getByRole('tab', { name: 'Debug' })).toHaveAttribute('aria-selected', 'true')
+  expect(screen.queryByRole('heading', { name: 'Debug' })).toBeNull()
+  fireEvent.click(screen.getByRole('switch', { name: 'Show sync meter' }))
+  expect(loungePrefs().showSyncMeter).toBe(true)
+  setLoungePrefs({ showSyncMeter: false })
+})
+
+test('RoomClock sync meter encodes dragging/rushing thresholds and speed-up/slow-down rate', () => {
+  expect(syncMeterOffset(0)).toBe(0)
+  expect(syncMeterOffset(-100)).toBeCloseTo(-0.45)
+  expect(syncMeterOffset(100)).toBeCloseTo(0.45)
+  expect(syncMeterOffset(-2000)).toBe(-1)
+  expect(syncMeterOffset(5000)).toBe(1)
+  expect(syncZone(20, 1)).toBe('sync')
+  expect(syncZone(-150, 1)).toBe('nudge')
+  expect(syncZone(10, 1.04)).toBe('nudge')
+  expect(syncZone(2000, 1)).toBe('hard')
+  expect(rateState(1.04)).toBe('fast')
+  expect(rateState(0.96)).toBe('slow')
+  expect(rateState(1)).toBe('normal')
+
+  setLoungePrefs({ showRoomTime: true, showSyncMeter: true, showDelta: true, timePlace: 'player' })
+  try {
+    const lounge = inRoom({}, {}, { syncSample: () => ({ roomMs: 96_000, localMs: 95_800, rate: 1.04 }) })
+    mount(<RoomClock place="player" />, { lounge })
+    expect(document.querySelector('.lg-sync')?.getAttribute('data-zone')).toBe('nudge')
+    expect(document.querySelector('.lg-sync-rate')?.getAttribute('data-rate')).toBe('fast')
+    expect(document.querySelector('.lg-sync-rate')?.textContent).toBe('▲1.04×')
+    expect(document.querySelector('.lg-clock-room')?.textContent).toBe('Room 1:36')
+    expect(document.querySelector('.lg-clock-delta')?.textContent).toBe('−200 ms')
+  } finally {
+    setLoungePrefs({ showRoomTime: false, showSyncMeter: false, showDelta: false, timePlace: 'player' })
+  }
 })
 
 test('the acting host hands the acting role on from the member row, and cannot remove or replace the host', async () => {
@@ -258,25 +315,31 @@ test('the acting host hands the acting role on from the member row, and cannot r
   expect(screen.queryByRole('button', { name: /^Sam, .*Actions$/ })).toBeNull() // no Remove for the host
 })
 
-test('cancelling the End room question sends nothing', async () => {
+test('host can cancel exit or end the entire room from the Leave prompt', async () => {
   api({ '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night', item: ref } })
   const lounge = inRoom()
-  lounge.send = vi.fn(expectWire)
+  const send = vi.fn(expectWire)
+  lounge.send = send
   mount(<LoungeWidget />, { lounge })
   open()
-  fireEvent.click(await screen.findByRole('button', { name: 'End room' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Leave room' }))
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-  expect(lounge.send).not.toHaveBeenCalled()
-  expect(screen.queryByRole('group', { name: 'End the room' })).toBeNull()
-  // Focus goes back to the End room button.
-  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'End room' }))
+  expect(send).not.toHaveBeenCalled()
+  expect(screen.queryByRole('group', { name: 'Leave the room' })).toBeNull()
+  // Focus goes back to the Leave room button.
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Leave room' }))
 
   // Esc goes back too, and keeps the panel open.
-  fireEvent.click(screen.getByRole('button', { name: 'End room' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Leave room' }))
   fireEvent.keyDown(screen.getByRole('button', { name: 'Cancel' }), { key: 'Escape' })
-  expect(screen.queryByRole('group', { name: 'End the room' })).toBeNull()
+  expect(screen.queryByRole('group', { name: 'Leave the room' })).toBeNull()
   expect(screen.getByRole('button', { name: 'Invite' })).toBeTruthy()
-  expect(lounge.send).not.toHaveBeenCalled()
+  expect(send).not.toHaveBeenCalled()
+
+  // Choosing End room sends end for everyone.
+  fireEvent.click(screen.getByRole('button', { name: 'Leave room' }))
+  fireEvent.click(screen.getByRole('button', { name: 'End room' }))
+  expect(send).toHaveBeenCalledWith({ t: 'end' })
 })
 
 /* ---- the pill ---- */

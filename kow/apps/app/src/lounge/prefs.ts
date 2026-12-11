@@ -9,11 +9,13 @@ export interface LoungePrefs {
   showRoomTime: boolean
   /** Debug: show this device's gap to the room time (+ ahead, − behind). */
   showDelta: boolean
-  /** Debug: where the two show: in the player next to the current time, or in the Lounge menu. */
+  /** Debug: show the rushing/dragging sync meter and live playback-rate nudge readout. */
+  showSyncMeter: boolean
+  /** Debug: where the debug readouts show: in the player next to the current time, or in the Lounge menu. */
   timePlace: 'player' | 'menu'
 }
 
-const DEFAULTS: LoungePrefs = { nudge: true, showRoomTime: false, showDelta: false, timePlace: 'player' }
+const DEFAULTS: LoungePrefs = { nudge: true, showRoomTime: false, showDelta: false, showSyncMeter: false, timePlace: 'player' }
 
 /** Field by field: anything invalid is replaced by its default. */
 const LOUNGE_PREFS = defineKey<LoungePrefs>(APP_KEYS.loungePrefs, DEFAULTS, (value) => {
@@ -22,6 +24,7 @@ const LOUNGE_PREFS = defineKey<LoungePrefs>(APP_KEYS.loungePrefs, DEFAULTS, (val
     nudge: typeof raw.nudge === 'boolean' ? raw.nudge : DEFAULTS.nudge,
     showRoomTime: raw.showRoomTime === true,
     showDelta: raw.showDelta === true,
+    showSyncMeter: raw.showSyncMeter === true,
     timePlace: raw.timePlace === 'menu' ? 'menu' : 'player',
   }
 })

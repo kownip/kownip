@@ -18,27 +18,24 @@ export function useExit(done: () => void) {
   return { imHost, heir, leave, end }
 }
 
-/** Leave and End (host only). `form` is the panel's icon buttons or the page's full-width buttons. The page asks in a
-    dialog (Leave only when someone else becomes host). The panel calls `onAsk`, and its bottom row changes to the
-    question (ExitConfirm). `focus` puts focus back on the
-    button that asked, after Cancel. */
-export function RoomExit({ done, form, onAsk, focus }: { done: () => void; form: 'icons' | 'buttons'; onAsk?: (ask: ExitAsk) => void; focus?: ExitAsk }) {
+/** Leave and End (host only). `form` is the panel's single Leave icon button (whose confirmation lets a host cancel,
+    leave, or end the room) or the page's full-width buttons. The page asks in a dialog (Leave only when someone else
+    becomes host). The panel calls `onAsk`, and its bottom row changes to `ExitConfirm`. `focus` puts focus back on the
+    Leave button after Cancel. */
+export function RoomExit({ done, form, onAsk, focus }: { done: () => void; form: 'icons' | 'buttons'; onAsk?: () => void; focus?: boolean }) {
   const { imHost, heir, leave, end } = useExit(done)
   const [confirm, setConfirm] = useState(false)
   const [confirmEnd, setConfirmEnd] = useState(false)
   const leaveRef = useRef<HTMLButtonElement>(null)
   const endRef = useRef<HTMLButtonElement>(null)
-  useEffect(() => { (focus === 'end' ? endRef : focus === 'leave' ? leaveRef : null)?.current?.focus() }, [focus])
+  useEffect(() => { if (focus) leaveRef.current?.focus() }, [focus])
   // The panel asks everyone before leaving. The page asks only the host who hands over the room.
-  const askLeave = () => (onAsk ? onAsk('leave') : heir ? setConfirm(true) : leave())
-  const askEnd = () => (onAsk ? onAsk('end') : setConfirmEnd(true))
+  const askLeave = () => (onAsk ? onAsk() : heir ? setConfirm(true) : leave())
+  const askEnd = () => setConfirmEnd(true)
   return (
     <>
       {form === 'icons' ? (
-        <>
-          <IconAct ref={leaveRef} label="Leave room" onClick={askLeave}><SignOutIcon /></IconAct>
-          {imHost && <IconAct ref={endRef} label="End room" tone="danger" onClick={askEnd}><PowerIcon /></IconAct>}
-        </>
+        <IconAct ref={leaveRef} label="Leave room" onClick={askLeave}><SignOutIcon /></IconAct>
       ) : (
         <div className="lgp-exit">
           <button ref={leaveRef} type="button" className="btn lgp-wide" data-material="control" onClick={askLeave}><SignOutIcon />Leave room</button>
@@ -61,9 +58,9 @@ export function RoomExit({ done, form, onAsk, focus }: { done: () => void; form:
   )
 }
 
-/** The panel's bottom row while it asks to end or leave: the question, Cancel and the red confirm button, in place of the
-    row's buttons (the same swap as "Join with code"). Focus starts on Cancel. Esc or Cancel goes back. */
-export function ExitConfirm({ ask, heir, onCancel, onConfirm }: { ask: ExitAsk; heir?: string; onCancel: () => void; onConfirm: () => void }) {
+/** The panel's bottom row while confirming exit: for a guest, Cancel or Leave; for the host, Cancel, Leave, or End room.
+    Focus starts on Cancel. Esc or Cancel goes back. */
+export function ExitConfirm({ imHost, heir, onCancel, onLeave, onEnd }: { imHost: boolean; heir?: string; onCancel: () => void; onLeave: () => void; onEnd: () => void }) {
   const row = useRef<HTMLDivElement>(null)
   const cancel = useRef<HTMLButtonElement>(null)
   const latest = useRef(onCancel)
@@ -75,12 +72,20 @@ export function ExitConfirm({ ask, heir, onCancel, onConfirm }: { ask: ExitAsk; 
     el?.addEventListener('keydown', esc)
     return () => el?.removeEventListener('keydown', esc)
   }, [])
-  const end = ask === 'end'
   return (
-    <div ref={row} className="lg-bar lg-ask" role="group" aria-label={end ? 'End the room' : 'Leave the room'} data-own-escape="">
-      <span className="lg-ask-text">{end ? 'End for everyone?' : heir ? `Leave? ${heir} becomes host.` : 'Leave the room?'}</span>
-      <button ref={cancel} type="button" className="btn lg-ask-btn" data-material="control" onClick={onCancel}>Cancel</button>
-      <button type="button" className="btn danger lg-ask-btn" onClick={onConfirm}>{end ? <><PowerIcon />End room</> : <><SignOutIcon />Leave</>}</button>
+    <div ref={row} className={imHost ? 'lg-bar lg-ask lg-ask--host' : 'lg-bar lg-ask'} role="group" aria-label="Leave the room" data-own-escape="">
+      <span className="lg-ask-text">{imHost ? (heir ? `${heir} becomes host if you leave.` : 'Leave or end the room?') : 'Leave the room?'}</span>
+      <div className="lg-ask-actions">
+        <button ref={cancel} type="button" className="btn lg-ask-btn" data-material="control" onClick={onCancel}>Cancel</button>
+        {imHost ? (
+          <>
+            <button type="button" className="btn lg-ask-btn" data-material="control" onClick={onLeave}><SignOutIcon />Leave</button>
+            <button type="button" className="btn danger lg-ask-btn" onClick={onEnd}><PowerIcon />End room</button>
+          </>
+        ) : (
+          <button type="button" className="btn danger lg-ask-btn" onClick={onLeave}><SignOutIcon />Leave</button>
+        )}
+      </div>
     </div>
   )
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  DRIFT_CONFIRM, HARD_SEEK, MAX_LEAD, PLAY_GRACE, RELAND_CONFIRM, START_TOL,
+  BUFFERED_LEAD, DRIFT_CONFIRM, HARD_SEEK, MAX_LEAD, NUDGE_LIMIT, PLAY_GRACE, RELAND_CONFIRM, START_TOL,
   expectedPosition, initialState, step,
   type Effect, type Input, type State,
 } from './controller'
@@ -126,51 +126,51 @@ describe('joining', () => {
 describe('start residual', () => {
   const playing = { positionMs: 30_000, paused: false }
   const late = (ms: number) => input({ gate: 'normal', startResidualMs: ms, local: playing })
-  it('lands once more when the start was over START_TOL off, from a room start', () => {
+  it('lands once more when the start was over NUDGE_LIMIT off, from a room start', () => {
     const r = new Run()
     const sched = room({ anchor: 5000 })
     r.step(input({ room: sched, serverNow: 4000, local: { positionMs: 10_000, paused: true } }), 0)
-    const e = r.step(input({ room: sched, serverNow: 5800, startResidualMs: START_TOL + 1, local: { positionMs: 10_700, paused: false } }), 800)
+    const e = r.step(input({ room: sched, serverNow: 5800, startResidualMs: NUDGE_LIMIT + 1, local: { positionMs: 10_200, paused: false } }), 800)
     expect(kinds(e)).toEqual(['pause', 'seek'])
     expect(r.state.relanded).toBe(true)
     expect(r.state.landing).not.toBeNull()
   })
-  it('uses startTolMs instead of START_TOL when it is set', () => {
-    const r = new Run()
-    expect(r.step(input({ gate: 'normal', startResidualMs: 60, startTolMs: 30, local: playing }), 0).map((e) => e.kind)).toEqual(['pause', 'seek'])
-    const q = new Run()
-    expect(q.step(input({ gate: 'normal', startResidualMs: 60, local: playing }), 0)).toEqual([])
-    expect(new Run().step(input({ gate: 'normal', startResidualMs: -40, startTolMs: 30, local: playing }), 0).map((e) => e.kind)).toEqual(['pause', 'seek'])
+  it('never re-lands for a small start residual (<= NUDGE_LIMIT) without rate control, and nudges immediately with rate control', () => {
+    expect(new Run().step(input({ gate: 'normal', startResidualMs: 60, startTolMs: 30, local: playing }), 0)).toEqual([])
+    expect(new Run().step(input({ gate: 'normal', startResidualMs: 150, local: playing }), 0)).toEqual([])
+    expect(new Run().step(input({ gate: 'normal', startResidualMs: -450, local: playing }), 0)).toEqual([])
+    expect(new Run().step(input({ gate: 'normal', canRate: true, startResidualMs: 60, startTolMs: 30, local: { ...playing, positionMs: 29_940 } }), 0)).toEqual([{ kind: 'rate', rate: 1.015 }])
   })
-  it('lands once more for a joining guest', () => {
+  it('lands once more for a joining guest when far off (> NUDGE_LIMIT)', () => {
     const r = new Run()
-    const e = r.step(input({ gate: 'joining', startResidualMs: 150, local: playing }), 0)
+    const e = r.step(input({ gate: 'joining', startResidualMs: NUDGE_LIMIT + 100, local: playing }), 0)
     expect(kinds(e)).toEqual(['pause', 'seek'])
   })
-  it('does nothing when the residual is under START_TOL', () => {
+  it('does nothing when the residual is within NUDGE_LIMIT', () => {
     const r = new Run()
     expect(r.step(late(START_TOL), 0)).toEqual([])
     expect(r.step(late(-60), 100)).toEqual([])
+    expect(r.step(late(NUDGE_LIMIT), 200)).toEqual([])
     expect(r.state.landing).toBeNull()
   })
-  it('re-lands when the local player is ahead by more than START_TOL', () => {
-    expect(kinds(new Run().step(late(-150), 0))).toEqual(['pause', 'seek'])
+  it('re-lands when the local player is ahead by more than NUDGE_LIMIT', () => {
+    expect(kinds(new Run().step(late(-(NUDGE_LIMIT + 50)), 0))).toEqual(['pause', 'seek'])
   })
   it('does not re-land a second time for the same landing', () => {
     const r = new Run()
-    r.step(late(300), 0)
+    r.step(late(NUDGE_LIMIT + 100), 0)
     // the re-landing plays, then reports another large residual
     const l = r.state.landing!
     const at = { positionMs: l.targetMs, paused: true, bufferedAheadMs: 9000 }
     expect(kinds(r.step(input({ serverNow: 21_000, local: at }), 100))).toEqual(['playAt'])
-    r.step(input({ serverNow: 21_000 + l.leadMs, startResidualMs: 400, local: playing }), 200)
+    r.step(input({ serverNow: 21_000 + l.leadMs, startResidualMs: NUDGE_LIMIT + 200, local: playing }), 200)
     expect(r.state.relanded).toBe(true)
-    expect(kinds(r.step(late(400), 300))).toEqual([])
+    expect(kinds(r.step(late(NUDGE_LIMIT + 200), 300))).toEqual([])
   })
   // A re-land whose play() did not take effect, and one that ends far from the room: both must end.
   const relandAndPlay = () => {
     const r = new Run()
-    r.step(late(300), 0) // T = 30000 + LEAD, played after the next step
+    r.step(late(NUDGE_LIMIT + 100), 0) // T = 30000 + LEAD, played after the next step
     const l = r.state.landing!
     const at = { positionMs: l.targetMs, paused: true, bufferedAheadMs: 9000 }
     expect(kinds(r.step(input({ serverNow: 21_000, local: at }), 100))).toEqual(['playAt'])
@@ -206,5 +206,53 @@ describe('start residual', () => {
     const r = new Run()
     expect(r.step(input({ local: withDrift(4000) }), 0)).toEqual([])
     expect(kinds(r.step(input({ local: withDrift(4000) }), DRIFT_CONFIRM))).toEqual(['prompt'])
+  })
+})
+
+describe('drift hardening', () => {
+  it('recovers immediately when local is paused in normal or catch_up gate after anchor', () => {
+    // Already near expected: starts playing immediately without a disruptive multi-second landing seek.
+    const r = new Run()
+    expect(kinds(r.step(input({ gate: 'normal', local: { paused: true, positionMs: 30_000 } }), 0))).toEqual(['playAt'])
+    const c = new Run()
+    expect(kinds(c.step(input({ gate: 'catch_up', local: { paused: true, positionMs: 30_000 } }), 0))).toEqual(['playAt'])
+    // Far behind expected: falls back to a full landing (pause + seek).
+    const far = new Run()
+    expect(kinds(far.step(input({ gate: 'normal', local: { paused: true, positionMs: 10_000 } }), 0))).toEqual(['pause', 'seek'])
+  })
+
+  it('stops nudging and rests when drift crosses zero instead of flipping fast to slow', () => {
+    const r = new Run()
+    const e = r.step(input({ canRate: true, local: { ...withDrift(-150), rate: 1.04 } }), 1000)
+    expect(e).toEqual([{ kind: 'rate', rate: 1 }])
+    expect(r.state.nudge.restUntil).toBeGreaterThan(1000)
+  })
+
+  it('solo watcher in normal gate resets rate, closes open prompt, and never nudges or prompts', () => {
+    const r = new Run()
+    r.step(input({ local: withDrift(2500) }), 0)
+    r.step(input({ local: withDrift(2500) }), DRIFT_CONFIRM)
+    expect(r.state.prompt).not.toBeNull()
+    const e = r.step(input({ solo: true, canRate: true, local: { ...withDrift(2500), rate: 1.05 } }), DRIFT_CONFIRM + 500)
+    expect(e).toEqual([{ kind: 'closePrompt' }, { kind: 'rate', rate: 1 }])
+    expect(r.state.prompt).toBeNull()
+  })
+
+  it('uses short BUFFERED_LEAD instead of multi-second seekEstimate when the target is already buffered', () => {
+    const r = new Run()
+    const e = r.step(input({
+      gate: 'catch_up',
+      seekEstimateMs: 8000,
+      local: { positionMs: 25_000, paused: false, expectedBufferedAheadMs: 15_000 },
+    }), 0)
+    expect(e).toEqual([{ kind: 'pause' }, { kind: 'seek', toMs: 30_000 + BUFFERED_LEAD }])
+  })
+
+  it('holds one steady nudge rate as drift shrinks instead of stepping down every 500 ms', () => {
+    const r = new Run()
+    // Already nudging at 1.05x while drift drops from 200ms -> 120ms -> 60ms: stays steady at 1.05x until < RATE_STOP.
+    expect(r.step(input({ canRate: true, local: { ...withDrift(140), rate: 1.05 } }), 500)).toEqual([])
+    expect(r.step(input({ canRate: true, local: { ...withDrift(80), rate: 1.05 } }), 1000)).toEqual([])
+    expect(r.step(input({ canRate: true, local: { ...withDrift(15), rate: 1.05 } }), 1500)).toEqual([{ kind: 'rate', rate: 1 }])
   })
 })

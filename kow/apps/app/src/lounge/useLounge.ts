@@ -36,8 +36,8 @@ export interface Lounge {
   /** Call inside a tap: retries play and unmutes. */
   userGesture(): void
   reportFailure(reason: string): void
-  /** Debug: the room's time and this device's time now (ms). Null with no player or no title. */
-  syncSample(): { roomMs: number; localMs: number } | null
+  /** Debug: the room's time, this device's time (ms), and playback rate now. Null with no player or no title. */
+  syncSample(): { roomMs: number; localMs: number; rate: number } | null
   /** The moss clock now, in epoch ms (for the deadline of a gate). */
   serverNow(): number
 }

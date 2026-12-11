@@ -20,6 +20,10 @@ pub const READY_TOLERANCE_MS: i64 = 500;
 pub const MIN_LEAD: i64 = 300;
 /// The largest start lead when the room begins playing, in ms.
 pub const MAX_LEAD: i64 = 1500;
+/// Minimum drift (ms) before a solo watcher's `report` re-anchors the room.
+pub const SOLO_REANCHOR_TOLERANCE_MS: i64 = 50;
+/// Maximum age/skew (ms) accepted on a solo watcher's `report` timestamp.
+const SOLO_REPORT_MAX_AGE_MS: i64 = 10_000;
 /// Seeks closer together than this (ms) merge into one wait.
 pub const SEEK_DEBOUNCE: i64 = 250;
 /// A play/pause that reverses the previous one within this (ms) may be dropped.
@@ -286,6 +290,8 @@ pub struct Member {
     pub cant_play: Option<String>,
     /// When the member's current stall started.
     pub stalled_since: Option<Timestamp>,
+    /// The position the member reported when the current stall started.
+    stalled_pos: Option<i64>,
     /// The current stall already reached `STALL_GRACE` and was handled.
     stall_counted: bool,
     /// When recent stalls reached `STALL_GRACE`.
@@ -1003,10 +1009,11 @@ impl Room {
                     Command::Seek { position_ms } => {
                         self.controlled(&member, |r| r.seek(now, position_ms))
                     }
-                    Command::Buffering { .. } => self.buffering(now, &member),
+                    Command::Buffering { position_ms } => self.buffering(now, &member, position_ms),
                     Command::Buffered { .. } => {
                         if let Some(m) = self.members.get_mut(&member) {
                             m.stalled_since = None;
+                            m.stalled_pos = None;
                         }
                         Vec::new()
                     }
@@ -1046,7 +1053,7 @@ impl Room {
                         self.share_decision(&member, user_id, allow)
                     }
                     Command::CantPlay { reason } => self.cant_play(now, &member, reason),
-                    Command::Report { .. } => Vec::new(),
+                    Command::Report { position_ms, at } => self.report(now, &member, position_ms, at),
                 };
                 if author && self.rev != rev_before {
                     self.changed_by = Some(member);
@@ -1151,6 +1158,7 @@ impl Room {
                     own_access,
                     cant_play: None,
                     stalled_since: None,
+                    stalled_pos: None,
                     stall_counted: false,
                     long_stalls: Vec::new(),
                 };
@@ -1474,6 +1482,11 @@ impl Room {
     }
 
     fn lead_ms(&self) -> i64 {
+        // A solo watcher has nobody else to coordinate a future start instant with;
+        // starting immediately avoids pausing and restarting the local player.
+        if self.gate_members().count() <= 1 {
+            return 0;
+        }
         let max = self.gate_members().map(|m| ms(m.rtt)).max().unwrap_or(0);
         max.clamp(MIN_LEAD, MAX_LEAD)
     }
@@ -1491,6 +1504,7 @@ impl Room {
         // reports again.
         for m in self.members.values_mut() {
             m.stalled_since = None;
+            m.stalled_pos = None;
         }
         for m in self.members.values_mut() {
             m.ready_rev = if keep_ready && m.ready_rev == Some(old) {
@@ -1635,6 +1649,7 @@ impl Room {
                 m.caps = caps;
                 m.own_access = own_access;
                 m.stalled_since = None;
+                m.stalled_pos = None;
             }
             None => {
                 self.members.insert(
@@ -1654,6 +1669,7 @@ impl Room {
                         own_access,
                         cant_play: None,
                         stalled_since: None,
+                        stalled_pos: None,
                         stall_counted: false,
                         long_stalls: Vec::new(),
                     },
@@ -1668,9 +1684,12 @@ impl Room {
         Vec::new()
     }
 
-    /// The device starts watching. With a title it joins as a late joiner.
+    /// The device starts watching. During an Idle room or an active Waiting gate
+    /// it joins the gate as Normal so everyone starting together waits for each
+    /// other; during Playing/Paused/Ended it joins as a late joiner.
     fn here(&mut self, now: Timestamp, id: &str) -> Vec<Out> {
         let idle = self.phase == Phase::Idle;
+        let waiting = matches!(self.phase, Phase::Waiting { .. });
         let Some(m) = self.members.get_mut(id) else {
             return Vec::new();
         };
@@ -1682,10 +1701,10 @@ impl Room {
         if idle {
             return Vec::new();
         }
-        m.gate = Gate::Joining;
+        m.gate = if waiting { Gate::Normal } else { Gate::Joining };
         m.ready_rev = None;
         m.stalled_since = None;
-        if !quiet {
+        if !waiting && !quiet {
             self.add_prompt(now, id);
         }
         Vec::new()
@@ -2164,10 +2183,11 @@ impl Room {
         outs
     }
 
-    fn buffering(&mut self, now: Timestamp, id: &str) -> Vec<Out> {
+    fn buffering(&mut self, now: Timestamp, id: &str, position_ms: i64) -> Vec<Out> {
         if self.phase != Phase::Playing {
             return Vec::new();
         }
+        let ceiling = self.position_at(now);
         if let Some(m) = self.members.get_mut(id) {
             if m.is_watching()
                 && m.gate == Gate::Normal
@@ -2175,9 +2195,42 @@ impl Room {
                 && m.stalled_since.is_none()
             {
                 m.stalled_since = Some(now);
+                m.stalled_pos = Some(position_ms.clamp(0, ceiling));
                 m.stall_counted = false;
             }
         }
+        Vec::new()
+    }
+
+    /// Re-anchors the room timeline to the sole playable watching member so a
+    /// user watching alone never drifts against an empty wall-clock room.
+    fn report(&mut self, now: Timestamp, id: &str, position_ms: i64, at: Timestamp) -> Vec<Out> {
+        if self.phase != Phase::Playing || at < self.anchor {
+            return Vec::new();
+        }
+        if (at.0 - now.0).abs() > SOLO_REPORT_MAX_AGE_MS {
+            return Vec::new();
+        }
+        let playable_watchers = self
+            .members
+            .values()
+            .filter(|m| m.is_watching() && m.cant_play.is_none())
+            .count();
+        if playable_watchers != 1 {
+            return Vec::new();
+        }
+        let Some(m) = self.members.get(id) else {
+            return Vec::new();
+        };
+        if !m.is_watching() || m.cant_play.is_some() || m.gate != Gate::Normal {
+            return Vec::new();
+        }
+        let clamped = position_ms.clamp(0, self.duration_ms.max(0));
+        if (clamped - self.position_at(at)).abs() <= SOLO_REANCHOR_TOLERANCE_MS {
+            return Vec::new();
+        }
+        self.position_ms = clamped;
+        self.anchor = at;
         Vec::new()
     }
 
@@ -2186,7 +2239,14 @@ impl Room {
             return;
         }
         let policy = self.settings.stall_policy;
+        let solo = self
+            .members
+            .values()
+            .filter(|m| m.is_watching() && m.cant_play.is_none())
+            .count()
+            == 1;
         let mut pause = false;
+        let mut solo_pause_pos: Option<i64> = None;
         for m in self.members.values_mut() {
             let due =
                 m.stall_pending() && m.stalled_since.is_some_and(|t| now.0 - t.0 >= STALL_GRACE);
@@ -2198,16 +2258,27 @@ impl Room {
             m.long_stalls.push(now);
             match policy {
                 StallPolicy::Never => {}
-                StallPolicy::Always => pause = true,
+                StallPolicy::Always => {
+                    pause = true;
+                    if solo {
+                        solo_pause_pos = m.stalled_pos;
+                    }
+                }
                 StallPolicy::PauseOnce if m.long_stalls.len() >= REPEAT_STALLS => {
                     m.gate = Gate::CatchUp;
                     m.stalled_since = None;
+                    m.stalled_pos = None;
                 }
-                StallPolicy::PauseOnce => pause = true,
+                StallPolicy::PauseOnce => {
+                    pause = true;
+                    if solo {
+                        solo_pause_pos = m.stalled_pos;
+                    }
+                }
             }
         }
         if pause {
-            self.position_ms = self.position_at(now);
+            self.position_ms = solo_pause_pos.unwrap_or_else(|| self.position_at(now));
             self.phase = Phase::Waiting {
                 resume: true,
                 deadline: Timestamp(now.0 + self.gate_timeout_ms()),
@@ -2433,22 +2504,31 @@ impl Room {
             .map(|p| (p.by, p.item.item_id, p.item.file_id))
     }
 
-    /// Moves the room to `item` at 0, in a gate that holds. The room's old
-    /// passes end; `passes` are the users who get one for the new item.
+    /// Moves the room to `item` at 0, in a gate that waits for every watching
+    /// member. Resumes into playback when switching from an active/ended item
+    /// (e.g. clicking Next episode), and holds paused when starting from Idle
+    /// or Paused. The room's old passes end; `passes` are the users who get
+    /// one for the new item.
     fn apply_item(&mut self, now: Timestamp, by: &str, item: NextItem, passes: BTreeSet<UserId>) {
         let was_idle = self.phase == Phase::Idle;
+        let resume = matches!(
+            self.phase,
+            Phase::Playing | Phase::Ended | Phase::Waiting { resume: true, .. }
+        );
         for m in self.members.values_mut() {
             m.own_access = !item.no_access.contains(&m.user_id);
             m.cant_play = None;
             m.stall_counted = false;
             m.long_stalls.clear();
-            // Joiners of an Idle room have nothing to load yet, and CatchUp
-            // members get a fresh start on the new title.
-            if m.gate == Gate::CatchUp || (was_idle && m.gate == Gate::Joining) {
+            // Everyone starting a new item together (CatchUp, Idle joiners, or
+            // watching Joining members) enters the gate as Normal so the room
+            // waits for all of them before playback starts.
+            if m.gate == Gate::CatchUp || (m.gate == Gate::Joining && (was_idle || m.watching)) {
                 m.gate = Gate::Normal;
             }
         }
         self.pending_item = None;
+        self.pending_prompt.clear();
         self.up_next = None;
         self.next_passes.clear();
         self.item_id = Some(item.item_id);
@@ -2458,7 +2538,7 @@ impl Room {
         self.position_ms = 0;
         self.anchor = now;
         self.phase = Phase::Waiting {
-            resume: false,
+            resume,
             deadline: Timestamp(now.0 + self.gate_timeout_ms()),
         };
         self.last_seek = None;
@@ -2482,7 +2562,8 @@ impl Room {
         Vec::new()
     }
 
-    /// Moves the room to the up-next item, in a gate that resumes.
+    /// Moves the room to the up-next item, in a gate that resumes once every
+    /// watching member is ready.
     fn switch_item(&mut self, now: Timestamp) {
         let Some(up) = self.up_next.take() else {
             return;
@@ -2493,11 +2574,12 @@ impl Room {
             m.cant_play = None;
             m.stall_counted = false;
             m.long_stalls.clear();
-            if m.gate == Gate::CatchUp {
+            if m.gate == Gate::CatchUp || (m.gate == Gate::Joining && m.watching) {
                 m.gate = Gate::Normal;
             }
         }
         self.pending_item = None;
+        self.pending_prompt.clear();
         self.item_id = Some(item.item_id);
         self.file_id = Some(item.file_id);
         self.duration_ms = item.duration_ms;

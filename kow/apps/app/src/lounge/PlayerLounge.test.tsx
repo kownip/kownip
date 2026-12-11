@@ -73,13 +73,16 @@ test('the drift prompt: sync now answers once, also after the countdown would ha
   expect(l.answerPrompt).toHaveBeenCalledWith('sync')
 })
 
-test('waiting screen names who the room waits for; the host can resume now', () => {
+test('waiting screen names who the room waits for; the host can resume now; hides self-waiting banner', () => {
   const l = room({}, { phase: 'waiting', waiting_on: ['u2:d2'] })
   l.send = vi.fn(expectWire)
   show(l)
   expect(screen.getByText('Waiting for Sam…')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Resume now' }))
   expect(l.send).toHaveBeenCalledWith({ t: 'resume_now' })
+  cleanup()
+  show(room({}, { phase: 'waiting', waiting_on: ['u1:d1'] }))
+  expect(screen.queryByText(/waiting for you/i)).toBeNull()
 })
 
 test('member strip: four faces, the rest as +N, and marks in the label', () => {
