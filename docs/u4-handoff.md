@@ -129,17 +129,17 @@ behaviour of the old planner, kept or dropped, with the reason for each drop.
 - Verification: `cargo test -p moss-usenet plan` (13 pass), `make check` (1090 pass in 56.04 s).
 
 ### P3. Switch-over
-- [ ] `UsenetRuntime` (decision 6). `engine_usenet.rs` imports with `plan`, downloads through `Source` readers
+- [x] `UsenetRuntime` (decision 6). `engine_usenet.rs` imports with `plan`, downloads through `Source` readers
       (download preset), serves on-demand reads through the runtime. Job files store `Source` JSON.
-- [ ] Marker without `server` (decision 5); vodengine's `storage/stream.rs` and the importer follow.
-- [ ] Fast start (`crates/download/src/fast_start/`) on the new readers.
-- [ ] Acquisition's `usenet_check.rs`, `usenet_health.rs`, `usenet_repair.rs` and `src/bin/usenet-check.rs` on the
+- [x] Marker without `server` (decision 5); vodengine's `storage/stream.rs` and the importer follow.
+- [x] Fast start (`crates/download/src/fast_start/`) on the new readers.
+- [x] Acquisition's `usenet_check.rs`, `usenet_health.rs`, `usenet_repair.rs` and `src/bin/usenet-check.rs` on the
       adapter API: no `moss_usenet` and no `infinidysk_*` names outside the adapter.
-- [ ] All tests on the moss-usenet test server. Nothing in moss names `infinidysk_*`.
-- [ ] New tests: an on-demand grab end to end on the loopback server (grab, import, marker, byte-exact read); a
+- [x] All tests on the moss-usenet test server. Nothing in moss names `infinidysk_*` (only `crates/platform/src/logs/` remains for P4).
+- [x] New tests: an on-demand grab end to end on the loopback server (grab, import, marker, byte-exact read); a
       marker imported through provider A reads byte-exact after client A is deleted and client B (a second
-      loopback server with the same articles) is added.
-- Verification: the new tests, `make check`.
+      loopback server with the same articles) is added; plus `UsenetRuntime` isolation test.
+- Verification: the new tests (all 3 pass), `make check` (1095 pass in 55.53 s).
 - One owner for the whole phase: the engine, the marker and acquisition change types together. Commit in units
   (runtime and marker, engine, fast start, acquisition, tests).
 
@@ -182,3 +182,4 @@ U4 stays in `TODO.md` until these pass.
 | 06:53 | Takeover on local Mac; workers on Gemini 4 Hydrogen | Owner asked to spawn Hydrogen instead of Sonnet; live provider (`newshosting`) and `ssh starr` are both available here |
 | 07:10 | P1 verified & pushed (`f58e1621`); kept Handoff Decisions 1, 3, 5 over pre-split `usenet-engine.md` §1 | Scout reran all P1 checks (green); noted §11 extra starr targets for P6 |
 | 07:25 | P2 verified & pushed (`c9a3a849`); `plan` takes `&Arc<Client>`, `SourceReader::Plain(Box<SegmentReader>)` | Readers require `Arc<Client>`; boxing satisfies `clippy::large_enum_variant`; 95–100 % PAR2 guard compares decoded yEnc `file_size` |
+| 08:00 | P3 verified & pushed (`b6b7b85b`); `MemberReader`/`SourceReader` forward cache/report/gaps; empty provider pool supported | Keeps cache & miss reporting uniform across Plain & Member streams; `UsenetRuntime` starts cleanly with 0 providers |
