@@ -6,13 +6,13 @@ import { PlayerProvider } from './PlayerHost'
 import { attachPlayback } from './engine'
 import { loadItemAudio, loadSubtitle, requestPlayback } from '../title/playback'
 import { useLoadingId } from './context'
-import { loadFiles } from '../queries/titleCalls'
+import { loadEpisode, loadFiles, loadSeriesEpisodes } from '../queries/titleCalls'
 import { ApiError, serverInfoKeys } from '@kow/shared'
 import { SyncContext, type RoomSync } from './transport'
 import { LoungeContext, type Lounge } from '../lounge/useLounge'
 import { makeLounge, makeMember, makeRoom } from '../lounge/testing'
 import type { PlaybackSegment } from './segments'
-import { DOUBLE_TAP_MS, TALLY_MS } from './host/constants'
+import { DOUBLE_TAP_MS, EP_HOVER_MS, TALLY_MS } from './host/constants'
 
 const NO_SEGMENTS: PlaybackSegment[] = []
 
@@ -22,7 +22,12 @@ vi.mock('../lounge/session', async (importOriginal) => {
   return { ...real, useLoungeSession: () => ({ ...real.useLoungeSession(), farewell: farewellState.text }) }
 })
 vi.mock('./engine', async (importOriginal) => ({ ...(await importOriginal<typeof import('./engine')>()), attachPlayback: vi.fn(() => () => {}) }))
-vi.mock('../queries/titleCalls', () => ({ loadFiles: vi.fn(async () => ({ files: [] })), loadSeries: vi.fn(async () => ({ title: 'Show' })) }))
+vi.mock('../queries/titleCalls', () => ({
+  loadFiles: vi.fn(async () => ({ files: [] })),
+  loadSeries: vi.fn(async () => ({ title: 'Show' })),
+  loadEpisode: vi.fn(async () => ({ id: 'e1', series_id: 's1', season_id: 'z1', season_number: 1, number: 1, title: 'One', files: [] })),
+  loadSeriesEpisodes: vi.fn(async () => ({ seasons: [], items: [] })),
+}))
 vi.mock('../title/playback', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../title/playback')>()),
   requestPlayback: vi.fn(async () => ({ url: '/stream/a.m3u8', mode: 'remux', segments: NO_SEGMENTS, tracks: { audio: 1 }, next_episode: null, next_missing: null })),
@@ -498,6 +503,23 @@ describe('PlayerHost', () => {
       expect(within(root().querySelector<HTMLElement>('.pl-head')!).getByRole('button', { name: 'Cast' })).toBeInTheDocument()
       expect(within(root().querySelector<HTMLElement>('.pl-foot')!).queryByRole('button', { name: /^Cast/ })).toBeNull()
     })
+
+    it('on desktop stays in the top row to the right of the Lounge pill', async () => {
+      vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false, media: '', addEventListener: vi.fn(), removeEventListener: vi.fn() })))
+      try {
+        const lounge = makeLounge({
+          room: makeRoom({ item_id: 'm1' }),
+          memberId: 'u1:d1',
+          members: [makeMember(), makeMember({ id: 'u2:d2', user_id: 'u2', name: 'Sam' })],
+        })
+        await opened('/watch/m1?title=Movie', lounge)
+        const head = root().querySelector<HTMLElement>('.pl-head')!
+        const loungeBtn = within(head).getByRole('button', { name: /^Lounge Room/ })
+        const castBtn = within(head).getByRole('button', { name: 'Cast' })
+        expect(loungeBtn.compareDocumentPosition(castBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+        expect(within(root().querySelector<HTMLElement>('.pl-foot')!).queryByRole('button', { name: /^Cast|Lounge/ })).toBeNull()
+      } finally { vi.unstubAllGlobals() }
+    })
   })
 
   it('pauses on a click while the picture is loading', async () => {
@@ -744,5 +766,83 @@ describe('a room that only the host controls', () => {
     tapVideo('touch', 800)
     await advance(DOUBLE_TAP_MS + 10)
     expect(video().currentTime).toBe(100)
+  })
+})
+
+describe('previous and next episode controls', () => {
+  const guide = {
+    seasons: [{ number: 1, title: 'Season 1', episode_count: 3, available_count: 3 }],
+    items: [
+      { id: 'e1', series_id: 's1', season_id: 'z1', season_number: 1, number: 1, title: 'Pilot', availability: 'available', playable: true, thumb_url: '/api/v1/images/t1', files: [] },
+      { id: 'e2', series_id: 's1', season_id: 'z1', season_number: 1, number: 2, title: 'Middle', availability: 'available', playable: true, thumb_url: '/api/v1/images/t2', files: [] },
+      { id: 'e3', series_id: 's1', season_id: 'z1', season_number: 1, number: 3, title: 'Finale', availability: 'available', playable: true, thumb_url: '/api/v1/images/t3', files: [] },
+    ],
+  }
+  beforeEach(() => {
+    vi.mocked(loadFiles).mockResolvedValue({ kind: 'episode', files: [] } as never)
+    vi.mocked(loadEpisode).mockResolvedValue({ id: 'e2', series_id: 's1', season_id: 'z1', season_number: 1, number: 2, title: 'Middle', files: [] } as never)
+    vi.mocked(loadSeriesEpisodes).mockResolvedValue(guide as never)
+  })
+  afterEach(() => {
+    vi.mocked(loadFiles).mockReset().mockImplementation(async () => ({ kind: 'movie', files: [] }))
+    vi.mocked(loadEpisode).mockReset().mockResolvedValue({ id: 'e1', series_id: 's1', season_id: 'z1', season_number: 1, number: 1, title: 'One', files: [] } as never)
+    vi.mocked(loadSeriesEpisodes).mockReset().mockResolvedValue({ seasons: [], items: [] } as never)
+  })
+
+  it('shows disabled bounds at first/last episode, steps via click or Shift+N/P, and opens a hover card after 900ms', async () => {
+    await opened('/watch/e2?title=Middle')
+    const prevBtn = screen.getByRole('button', { name: 'Previous episode: S1 E1 · Pilot' })
+    const nextBtn = screen.getByRole('button', { name: 'Next episode: S1 E3 · Finale' })
+    expect(prevBtn).toBeEnabled()
+    expect(nextBtn).toBeEnabled()
+
+    // Hovering Next for EP_HOVER_MS reveals the episode preview card with thumbnail and Season X · Episode Y.
+    fireEvent.pointerEnter(nextBtn, { pointerType: 'mouse' })
+    expect(root().querySelector('.pl-ep-card')).toBeNull()
+    await advance(EP_HOVER_MS)
+    const card = root().querySelector<HTMLElement>('.pl-ep-card')!
+    expect(card).toBeInTheDocument()
+    expect(card).toHaveTextContent('Season 1 · Episode 3')
+    expect(card).toHaveTextContent('Finale')
+    expect(card.querySelector('img')?.getAttribute('src')).toContain('/api/v1/images/t3')
+    fireEvent.pointerLeave(nextBtn)
+    expect(root().querySelector('.pl-ep-card')).toBeNull()
+
+    // Clicking Next navigates to e3 where Next is disabled as Last episode.
+    fireEvent.click(nextBtn)
+    await advance(0)
+    expect(screen.getByTestId('where')).toHaveTextContent('/watch/e3')
+    await fire(video(), 'loadeddata')
+    await advance(0)
+    expect(screen.getByRole('button', { name: 'Next episode' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Previous episode: S1 E2 · Middle' })).toBeEnabled()
+
+    // Shift+P navigates back to e2.
+    fireEvent.keyDown(root(), { key: 'P', shiftKey: true })
+    await advance(0)
+    expect(screen.getByTestId('where')).toHaveTextContent('/watch/e2')
+  })
+
+  it('in a Lounge room sends set_item for the host and disables episode stepping for guests', async () => {
+    const guestRoom = makeLounge({
+      room: makeRoom({ item_id: 'e2', host: 'u1' }),
+      memberId: 'u2:d2',
+      members: [makeMember(), makeMember({ id: 'u2:d2', user_id: 'u2', name: 'Sam' })],
+    })
+    await opened('/watch/e2?title=Middle', guestRoom)
+    expect(screen.getByRole('button', { name: /Previous episode/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /Next episode/ })).toBeDisabled()
+    cleanup()
+
+    const send = vi.fn()
+    const hostRoom = makeLounge({
+      room: makeRoom({ item_id: 'e2', host: 'u1' }),
+      memberId: 'u1:d1',
+      members: [makeMember(), makeMember({ id: 'u2:d2', user_id: 'u2', name: 'Sam' })],
+      send,
+    })
+    await opened('/watch/e2?title=Middle', hostRoom)
+    fireEvent.click(screen.getByRole('button', { name: 'Next episode: S1 E3 · Finale' }))
+    expect(send).toHaveBeenCalledWith({ t: 'set_item', item_id: 'e3' })
   })
 })

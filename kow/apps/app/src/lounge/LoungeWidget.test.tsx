@@ -7,6 +7,7 @@ import { LoungeContext, type Lounge } from './useLounge'
 import { SessionContext, type LoungeSession } from './session'
 import { expectWire, makeLounge, makeMember, makeRoom } from './testing'
 import { NoticeContext } from './LoungeBridge'
+import { OpenItemContext } from '../player/context'
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
@@ -24,14 +25,16 @@ function api(routes: Record<string, unknown>) {
   return fetchMock
 }
 
-function mount(ui: ReactNode, o: { lounge?: Lounge | null; session?: Partial<LoungeSession> } = {}) {
+function mount(ui: ReactNode, o: { lounge?: Lounge | null; session?: Partial<LoungeSession>; openItem?: string | null } = {}) {
   const session: LoungeSession = { entered: null, enter: vi.fn(), claim: vi.fn(), exit: vi.fn(), farewell: null, clearFarewell: vi.fn(), ...o.session }
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={client}>
-      <SessionContext.Provider value={session}>
-        <LoungeContext.Provider value={o.lounge ?? null}>{ui}</LoungeContext.Provider>
-      </SessionContext.Provider>
+      <OpenItemContext.Provider value={o.openItem ?? null}>
+        <SessionContext.Provider value={session}>
+          <LoungeContext.Provider value={o.lounge ?? null}>{ui}</LoungeContext.Provider>
+        </SessionContext.Provider>
+      </OpenItemContext.Provider>
     </QueryClientProvider>,
   )
   return session
@@ -337,4 +340,43 @@ test('on a phone the panel is a bottom drawer: it has a grab bar, and the close 
   fireEvent.pointerDown(backdrop)
   fireEvent.click(backdrop)
   await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Lounge Rooms' })).toBeNull())
+})
+
+test('host crown sits next to host name and state text marks sync vs behind', async () => {
+  api({ '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night', item: ref } })
+  const lounge = makeLounge({
+    room: makeRoom({ host: 'u1' }),
+    memberId: 'u1:d1',
+    members: [makeMember({ id: 'u1:d1', user_id: 'u1', name: 'Admin' }), makeMember({ id: 'u2:d2', user_id: 'u2', name: 'Sam', stalled: true })],
+  })
+  mount(<LoungeWidget />, { lounge })
+  open()
+  const rows = [...(await screen.findByRole('list', { name: 'Members' })).querySelectorAll('li')]
+  const nameWrap = rows[0]!.querySelector('.lg-name-wrap')!
+  expect(nameWrap).toHaveTextContent('Admin')
+  expect(within(nameWrap as HTMLElement).getByRole('img', { name: 'Host' })).toBeTruthy()
+  expect(rows[0]!.querySelector('.lg-state-text')!.getAttribute('data-mark')).toBe('sync')
+  expect(rows[1]!.querySelector('.lg-state-text')!.getAttribute('data-mark')).toBe('behind')
+})
+
+test('player variant: renders member faces pill and hides now-playing card when watching the room item', async () => {
+  api({ '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night', item: ref } })
+  const lounge = inRoom()
+  mount(<LoungeWidget variant="player" />, { lounge, openItem: 'm1' })
+  const trigger = screen.getByRole('button', { name: /^Lounge Room/ })
+  expect(trigger.classList.contains('lg-player-pill')).toBe(true)
+  expect(trigger.querySelectorAll('.pl-member')).toHaveLength(2)
+  fireEvent.click(trigger)
+  await screen.findByRole('list', { name: 'Members' })
+  expect(document.querySelector('.lg-now')).toBeNull()
+
+  cleanup()
+  mount(<LoungeWidget variant="player" />, { lounge, openItem: 'other-movie' })
+  fireEvent.click(screen.getByRole('button', { name: /^Lounge Room/ }))
+  expect(await screen.findByText('Dune', { selector: '.lg-now-show' })).toBeTruthy()
+
+  cleanup()
+  mount(<LoungeWidget variant="player" />)
+  const iconBtn = screen.getByRole('button', { name: 'Lounge Rooms' })
+  expect(iconBtn.classList.contains('lg-player-pill')).toBe(false)
 })

@@ -10,6 +10,23 @@
 .lg-btn[data-pulse]::after { content: ''; position: absolute; top: 4px; left: 4px; width: 8px; height: 8px; border-radius: 50%; background: var(--warning); }
 @keyframes lg-pulse { to { transform: scale(1.18); } }
 .lg-btn--player { width: 40px; height: 40px; }
+.pl-btn.lg-player-pill { width: auto; height: 40px; padding: 0 12px 0 6px; display: inline-flex; align-items: center; gap: 8px; flex: none; border-color: color-mix(in srgb, var(--accent) 75%, transparent); }
+.pl-btn.lg-player-pill[data-material="control"] { box-shadow: inset 0 1px 0 color-mix(in srgb, var(--accent) 32%, rgba(255, 255, 255, 0.3)), 0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent), 0 8px 24px rgba(0, 0, 0, 0.35); }
+.pl-btn.lg-player-pill[data-needs] { background-image: linear-gradient(var(--notice-tint), var(--notice-tint)); border-color: var(--notice-line); }
+.lg-player-faces { display: inline-flex; align-items: center; flex: none; }
+.lg-player-faces .pl-member { margin-left: -6px; }
+.lg-player-faces .pl-member:first-child { margin-left: 0; }
+.lg-player-faces .pl-member[data-mark]::after { width: 9px; height: 9px; border: 1.5px solid var(--ground); z-index: 2; }
+.lg-player-faces .avatar-disc { width: 28px; height: 28px; font-size: var(--fs-2xs); box-shadow: 0 0 0 2px var(--ground); }
+.lg-player-faces .pl-more { margin-left: 4px; display: inline-grid; place-items: center; min-width: 28px; height: 28px; padding: 0 6px; border-radius: 999px; font-size: var(--fs-2xs); font-weight: 600; box-shadow: 0 0 0 2px var(--ground); }
+.pl-btn.lg-player-pill .lg-player-chev { width: 12px; height: 12px; rotate: 90deg; transition: rotate var(--dur-base) var(--ease-out); opacity: 0.78; flex: none; }
+.pl-btn.lg-player-pill[aria-expanded="true"] .lg-player-chev { rotate: -90deg; }
+@media (max-width: 700px) {
+  .lg-btn--player { width: 38px; height: 38px; }
+  .pl-btn.lg-player-pill { width: auto; height: 38px; padding: 0 10px 0 5px; gap: 6px; }
+  .lg-player-faces .avatar-disc { width: 24px; height: 24px; }
+  .lg-player-faces .pl-more { min-width: 24px; height: 24px; }
+}
 
 /* The header pill. Out of a room it is the round icon button. In a room the same button grows into a pill: still, status,
    title, avatars, and a Join button when a title waits for this person. The width eases to the measured content
@@ -193,7 +210,8 @@ html[data-reduced-motion] .lg-marq { display: block; overflow: hidden; text-over
 .lg-member { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 6px 4px; }
 .lg-member[data-offline] .lg-avatar, .lg-member[data-offline] .lg-name { opacity: 0.55; }
 .lg-avatar .avatar-disc { width: 28px; height: 28px; font-size: var(--fs-2xs); }
-.lg-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lg-name-wrap { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
+.lg-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lg-crown { display: inline-grid; color: var(--warning); }
 .lg-crown svg { width: 16px; height: 16px; }
 /* A row the host or acting host may act on is one button the width of the row; it opens the member's menu. */
@@ -254,7 +272,8 @@ html[data-reduced-motion] .lg-marq { display: block; overflow: hidden; text-over
 .lg-dot[data-dot="quiet"] { background: var(--control); }
 .lg-dot[data-dot="warn"] { background: var(--warning); }
 .lg-state-text { flex: none; color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
-.lg-state-text[data-mark="cant_play"], .lg-state-text[data-mark="waited"], .lg-state-text[data-mark="behind"] { color: var(--warning); }
+.lg-state-text[data-mark="sync"] { color: var(--positive); }
+.lg-state-text[data-mark="cant_play"] { color: var(--warning); }
 
 /* Invite at the left, Settings in the middle, Leave and End at the right. */
 .lg-bar { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 4px; padding-top: 6px; border-top: 1px solid var(--surface-line); }

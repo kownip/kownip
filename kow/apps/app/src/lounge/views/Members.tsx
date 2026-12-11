@@ -24,8 +24,10 @@ export function MemberRow({ m, children, plain, actions }: { m: Member; children
   const body = (
     <>
       <span className="lg-avatar"><Avatar name={m.name} />{!plain && <i className="lg-dot" data-dot={dotOf(kind)} aria-hidden="true" />}</span>
-      <span className="lg-name">{m.name}</span>
-      {host && <span className="lg-crown" role="img" aria-label="Host"><CrownIcon /></span>}
+      <span className="lg-name-wrap">
+        <span className="lg-name">{m.name}</span>
+        {host && <span className="lg-crown" role="img" aria-label="Host"><CrownIcon /></span>}
+      </span>
       {acting && <span className="lg-mark">Acting host</span>}
       {plain ? kind !== 'sync' && <MarkText kind={kind} /> : <span className="lg-state-text" data-mark={kind}>{MARK_LABEL[kind]}</span>}
     </>

@@ -1,10 +1,11 @@
 // The Lounge button and its panel: the rooms to join, or the room this user is in. In a room the header button grows into a
 // pill that shows what the room plays.
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
-import { Avatar, Drawer, Glass, SlidersIcon, LoungeIcon, PauseIcon, usePhone, usePhoneLayout } from '@kow/shared'
+import { Avatar, ChevronIcon, Drawer, Glass, SlidersIcon, LoungeIcon, PauseIcon, usePhone, usePhoneLayout } from '@kow/shared'
 import { useJoinNotice } from './LoungeBridge'
 import { LoungePanel } from './LoungeViews'
+import { MemberFaces } from './PlayerLounge'
 import { SheetHeadContext, type SheetHead } from './views/sheetHead'
 import { useRoomTitle, Still } from './roomTitle'
 import { findMe, markOf, needsAttention, sameId, shortTitle, titleParts } from './roster'
@@ -14,19 +15,21 @@ import { useLoungeSession } from './session'
 import { useLounge } from './useLounge'
 import './LoungeWidget.css'
 
-/** `header` is the button beside the account menu (a pill in a room; a bottom sheet on a phone); `player` is the glass button
-    in the player's tools row, whose panel opens upward inside the player so it stays visible in fullscreen. On a phone
+/** `header` is the button beside the account menu (a pill in a room; a bottom sheet on a phone); `player` is the glass pill
+    in the player's top bar, whose panel opens downward inside the player so it stays visible in fullscreen. On a phone
     both open the bottom sheet. Nothing while this user has Lounge Rooms off (enabled.ts). */
-export function LoungeWidget({ variant = 'header' }: { variant?: 'header' | 'player' }) {
-  return useLoungeEnabled() ? <Widget variant={variant} /> : null
+export function LoungeWidget({ variant = 'header', onOpenChange }: { variant?: 'header' | 'player'; onOpenChange?: (open: boolean) => void }) {
+  return useLoungeEnabled() ? <Widget variant={variant} onOpenChange={onOpenChange} /> : null
 }
 
-function Widget({ variant }: { variant: 'header' | 'player' }) {
+function Widget({ variant, onOpenChange }: { variant: 'header' | 'player'; onOpenChange?: (open: boolean) => void }) {
   const lounge = useLounge()
   const session = useLoungeSession()
   const phone = usePhone()
   const join = useJoinNotice()
   const [open, setOpen] = useState(false)
+  const openChanged = useEffectEvent((next: boolean) => { onOpenChange?.(next) })
+  useEffect(() => { openChanged(open) }, [open])
   const [at, setAt] = useState<CSSProperties>()
   const [host, setHost] = useState<Element | null>(null)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -54,7 +57,7 @@ function Widget({ variant }: { variant: 'header' | 'player' }) {
       // Right-aligned to the button, but never past the left edge: the panel is as wide as .lg-pop allows.
       const edge = Math.min(Math.max(12, innerWidth - r.right), innerWidth - Math.min(380, innerWidth - 24) - 12)
       setHost(variant === 'player' ? trigger.current?.closest('.pl') ?? document.body : document.body)
-      setAt(variant === 'player' ? { right: edge, bottom: innerHeight - r.top + 8 } : { right: edge, top: r.bottom + 8 })
+      setAt({ right: edge, top: r.bottom + 8 })
     }
     place()
     window.addEventListener('resize', place)
@@ -100,15 +103,26 @@ function Widget({ variant }: { variant: 'header' | 'player' }) {
     : host && createPortal(pop, host)
 
   if (variant === 'player') {
-    // In the player the button shows in a room and while joining.
-    if (!lounge && !session.entered) return null
+    // In the player the pill shows member faces in a room, and the round Lounge icon button otherwise.
+    const room = lounge?.room
+    const playing = room?.phase === 'playing'
     return (
       <>
-        <button ref={trigger} type="button" className="kow-glass kow-glass--control pl-btn lg-btn lg-btn--player" data-material="control" aria-label={label} aria-expanded={open} aria-haspopup="dialog"
-          data-pulse={prompt || needsYou || undefined} onClick={() => setOpen(!open)}>
-          <LoungeIcon />
-          {inRoom && count > 0 && <span className="lg-badge" aria-hidden="true">{count}</span>}
-        </button>
+        {room ? (
+          <button ref={trigger} type="button" className="kow-glass kow-glass--control pl-btn lg-btn lg-btn--player lg-player-pill"
+            data-material="control" data-needs={prompt || needsYou || undefined} aria-label={label} title={label}
+            aria-expanded={open} aria-haspopup="dialog" data-pulse={prompt || needsYou || undefined} onClick={() => setOpen(!open)}>
+            <MemberFaces members={lounge.members} room={room} />
+            {playing && <span className="lg-bars" aria-hidden="true"><i /><i /><i /></span>}
+            <ChevronIcon className="lg-player-chev" />
+          </button>
+        ) : (
+          <button ref={trigger} type="button" className="kow-glass kow-glass--control pl-btn lg-btn lg-btn--player" data-material="control"
+            aria-label={label} title={label} aria-expanded={open} aria-haspopup="dialog"
+            data-pulse={prompt || needsYou || undefined} onClick={() => setOpen(!open)}>
+            <LoungeIcon />
+          </button>
+        )}
         {body}
       </>
     )

@@ -11,6 +11,25 @@ const SHOWN = 4
 const NOTICE_MS = 4000
 const DRIFT_COUNTDOWN_S = 5
 
+/** Decorative faces for the interactive Lounge button in the player header. */
+export function MemberFaces({ members, room }: { members: Member[]; room: NonNullable<Lounge['room']> }) {
+  const shown = members.slice(0, SHOWN)
+  const more = members.length - shown.length
+  return (
+    <span className="lg-player-faces" aria-hidden="true">
+      {shown.map((m) => {
+        const mark = markOf(m, room)
+        return (
+          <span key={String(m.id)} className="pl-member" data-mark={mark === 'sync' ? undefined : mark}>
+            <Avatar name={m.name} />
+          </span>
+        )
+      })}
+      {more > 0 && <span className="pl-member pl-more">+{more}</span>}
+    </span>
+  )
+}
+
 /** The members in a row: four faces, then "+N". A mark shows as a dot with the reason in the label. */
 export function MemberStrip({ members, room }: { members: Member[]; room: NonNullable<Lounge['room']> }) {
   const shown = members.slice(0, SHOWN)

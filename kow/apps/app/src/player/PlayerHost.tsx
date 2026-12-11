@@ -2,12 +2,12 @@ import { trackNote } from './trackNote'
 import { useContext, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { matchPath, useLocation, useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { AudioIcon, BackIcon, CastIcon, FullscreenIcon, MiniPlayerIcon, MutedIcon, OpenPlayerIcon, PauseIcon, PlayIcon, ResizeIcon, SkipBackIcon, SkipForwardIcon, CloseIcon, ConfirmDialog, Preview, QualityIcon, SubtitlesIcon, VolumeIcon, serverInfoQuery, usePhoneLayout, reducedMotion } from '@kow/shared'
+import { AudioIcon, BackIcon, CastIcon, FullscreenIcon, MiniPlayerIcon, MutedIcon, NextEpisodeIcon, OpenPlayerIcon, PauseIcon, PlayIcon, PrevEpisodeIcon, ResizeIcon, SkipBackIcon, SkipForwardIcon, CloseIcon, ConfirmDialog, Preview, QualityIcon, SubtitlesIcon, VolumeIcon, serverInfoQuery, reducedMotion } from '@kow/shared'
 import { KeyList } from '../help/KeyList'
 import { PROFILE, QUALITIES, requestPlayback, saveProgress, saveSubtitle, saveItemAudio, type Quality, type SubtitlePick } from '../title/playback'
 import { audioChoices, subtitleChoices } from '../title/specs'
 import { OpenItemContext, PlayContext, PlayLoadingContext, useRawPlay, type PlayFn } from './context'
-import { nextUpOf } from './upNext'
+import { adjacentEpisodes, nextUpOf, targetFromNext, type EpisodeTarget } from './upNext'
 import { watchChanged } from '../changed'
 import { MissingNextPrompt, UpNextPrompt } from './UpNextPrompt'
 import { PlayerController } from './controller/PlayerController'
@@ -20,17 +20,17 @@ import { SyncContext } from './transport'
 import { useLounge } from '../lounge/useLounge'
 import { useLoungeSession } from '../lounge/session'
 import { LoungeWidget } from '../lounge/LoungeWidget'
-import { canControl, findMe, sameId } from '../lounge/roster'
-import { MemberStrip, PlayerLounge } from '../lounge/PlayerLounge'
+import { canControl, findMe, isHostLike, sameId } from '../lounge/roster'
+import { PlayerLounge } from '../lounge/PlayerLounge'
 import { useRoomPresence } from '../lounge/presence'
-import { filesQuery, itemAudioKeys, itemAudioQuery, itemSubtitleKeys, itemSubtitleQuery, progressKeys, seriesProgressKeys, seriesQuery } from '../queries/titles'
+import { episodeQuery, filesQuery, itemAudioKeys, itemAudioQuery, itemSubtitleKeys, itemSubtitleQuery, progressKeys, seriesEpisodesQuery, seriesProgressKeys, seriesQuery } from '../queries/titles'
 import { playbackDocQuery } from '../preferences/playbackDoc'
 import './PlayerHost.css'
 import { enterFullscreen, useCast, useNativeFullscreen, useNowPlaying, useStreamSubtitles, useZoomCompensation } from './host/hooks'
 import { CLOSE_MS, FADE_MS, HOLD_MS, IDLE_MS, LATE_MS, POP_MS, ROOM_HOLD_MAX, SHORTCUTS, SKIP, TALLY_FADE_MS, TALLY_MS, TURN_MS, isTextEntry, playerKeys } from './host/constants'
 import { useMiniBox } from './host/useMiniBox'
 import { usePictureTap } from './host/usePictureTap'
-import { Btn, CornerLine, SeekBar } from './host/controls'
+import { Btn, CornerLine, EpisodeStepBtn, SeekBar } from './host/controls'
 import { PlaybackMenu, type PlaybackMenuHandle, type PlaybackTab } from './host/PlaybackMenu'
 
 /** What is playing. The id is moss's item id; the rest is what the page says about it. */
@@ -62,7 +62,6 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   useNowPlaying(session.title, session.sub)
   const menuUp = useRef(false) // a menu is open: the controls stay, or the button it hangs from would vanish under it
   const cast = useCast(video)
-  const phone = usePhoneLayout()
   const roomSync = useContext(SyncContext)
   const lounge = useLounge()
   // The room drives only the player of its own title. Any other title plays on its own: the room's device is away, as when
@@ -99,7 +98,19 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   // Outside a Lounge Room an episode that ends offers the next one (in a room, moss runs Up Next).
   const playTitle = useRawPlay()
   const solo = !(driven && lounge?.room)
-  const series = useQuery(seriesQuery(solo ? snap.next?.series_id : undefined))
+  const files = useQuery(filesQuery(session.id))
+  const isEpisode = files.data?.kind === 'episode'
+  const episodeDetail = useQuery({ ...episodeQuery(isEpisode ? session.id : undefined), retry: false })
+  const seriesId = snap.next?.series_id ?? episodeDetail.data?.series_id
+  const series = useQuery(seriesQuery(seriesId))
+  const seriesEpisodes = useQuery({ ...seriesEpisodesQuery(seriesId), retry: false })
+  const adjacent = useMemo(
+    () => (seriesEpisodes.data?.items ? adjacentEpisodes(seriesEpisodes.data.items, session.id, series.data?.title) : {}),
+    [seriesEpisodes.data, session.id, series.data],
+  )
+  const prevTarget = adjacent.prev
+  const nextTarget = adjacent.next ?? (snap.next ? targetFromNext(snap.next, series.data?.title) : undefined)
+  const showEpisodeNav = isEpisode || !!prevTarget || !!nextTarget
   const nextUp = snap.next ? nextUpOf(snap.next, series.data?.title) : undefined
   const saving = !lounge?.passOnly
   const reportFailure = lounge?.reportFailure
@@ -139,7 +150,6 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const booting = !started || intro
   const bootOff = booting && 'Available when the video has loaded'
   const [speed, setSpeed] = useState(1)
-  const files = useQuery(filesQuery(session.id))
   const choices = subtitleChoices(files.data?.files.find((f) => f.playable) ?? files.data?.files[0])
   // No retry, as for the files: the stream waits for both, and it starts without a saved choice.
   const savedSubtitle = useQuery({ ...itemSubtitleQuery(session.id), retry: false })
@@ -282,8 +292,17 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
     setPeek(true)
   }
   // In a room where only the host controls playback, the play, skip and seek controls are off for everyone else.
-  const hostOnly = driven && !!lounge?.room && !canControl(lounge.room, findMe(lounge.members, lounge.memberId))
+  const me = lounge?.room ? findMe(lounge.members, lounge.memberId) : undefined
+  const hostOnly = driven && !!lounge?.room && !canControl(lounge.room, me)
   const hostOff = hostOnly && 'Only the host can do this'
+  const roomStepOnly = driven && !!lounge?.room && !isHostLike(lounge.room, me)
+  const roomStepOff = roomStepOnly && 'Only the host can do this'
+  const stepEpisode = (target: EpisodeTarget | undefined) => {
+    if (!target || roomStepOnly) return
+    if (driven && lounge?.room) { lounge.send({ t: 'set_item', item_id: target.id }); return }
+    controller.save()
+    playTitle({ id: target.id, title: target.title, sub: target.sub })
+  }
   const toggle = () => { if (!locked) controller.toggle() }
   const skipLabel = snap.segment && started && !intro && !hostOnly && snap.phase !== 'upnext' ? SKIP_LABELS[snap.segment.kind] : undefined
   const skip = (by: number) => {
@@ -380,6 +399,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
       s: () => openTab('subtitles', choices.length === 0 ? 'No subtitles for this title' : undefined),
       v: () => playbackMenu.current?.openTab('quality'),
       i: minimize, c: () => { if (booting) return; if (cast.can) cast.open(); else setToast('AirPlay / Cast is unavailable') },
+      P: () => stepEpisode(prevTarget), N: () => stepEpisode(nextTarget),
     }
     const act = map[e.key]
     if (act) { e.preventDefault(); pictureTap.cancel(); act() }
@@ -432,10 +452,8 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
           <div className="pl-head">
             <Btn label="Back" tip onClick={stop}><BackIcon /></Btn>
             <div className="pl-name"><b>{session.title || 'Playing'}</b>{session.sub && <span>{session.sub}</span>}</div>
-            {driven && lounge?.room && <MemberStrip members={lounge.members} room={lounge.room} />}
-            {/* At phone width the cast button sits at the top right, on the row of Back and the title (as Plex). It is
-                drawn only when a screen is found. */}
-            {phone && cast.can && <Btn label={cast.airplay ? 'AirPlay' : 'Cast'} className="pl-cast" disabled={bootOff} on={cast.wireless} onClick={cast.open}><CastIcon /></Btn>}
+            <LoungeWidget variant="player" onOpenChange={menuOpen} />
+            {cast.can && <Btn label={cast.airplay ? 'AirPlay' : 'Cast'} className="pl-cast" disabled={bootOff} on={cast.wireless} onClick={cast.open}><CastIcon /></Btn>}
           </div>
           {driven && <PlayerLounge upNextNote={snap.next && sameId(lounge?.room?.up_next?.item_id, snap.next.id) ? nextUp?.note : undefined} />}
           {snap.phase === 'upnext' && nextUp && <UpNextPrompt key={nextUp.id} next={nextUp} onPlay={playNext} onCancel={() => controller.declineNext()} />}
@@ -478,8 +496,27 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
                   onChange={(e) => { const x = Number(e.target.value); controller.setVolume(x); if (x > 0 && muted) controller.setMuted(false) }} />
               </div>
               <span className="pl-sp" />
-              <LoungeWidget variant="player" />
-              {!phone && cast.can && <Btn label="Cast to a screen" disabled={bootOff} on={cast.wireless} onClick={cast.open}><CastIcon /></Btn>}
+              {showEpisodeNav && (
+                <>
+                  <EpisodeStepBtn
+                    label={prevTarget ? `Previous episode: ${prevTarget.place} · ${prevTarget.title}` : 'Previous episode'}
+                    disabled={roomStepOff || (!prevTarget && 'First episode')}
+                    target={prevTarget}
+                    onClick={() => stepEpisode(prevTarget)}
+                  >
+                    <PrevEpisodeIcon />
+                  </EpisodeStepBtn>
+                  <EpisodeStepBtn
+                    label={nextTarget ? `Next episode: ${nextTarget.place} · ${nextTarget.title}` : 'Next episode'}
+                    className="pl-text pl-next-pill"
+                    disabled={roomStepOff || (!nextTarget && 'Last episode')}
+                    target={nextTarget}
+                    onClick={() => stepEpisode(nextTarget)}
+                  >
+                    <NextEpisodeIcon /><span className="pl-next-label">Next</span>
+                  </EpisodeStepBtn>
+                </>
+              )}
               <PlaybackMenu
                 ref={playbackMenu}
                 container={root}

@@ -1,7 +1,11 @@
-import { useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { MovieIcon } from '@kow/shared'
 import { PlayerController } from '../controller/PlayerController'
 import { fraction, stamp } from '../time'
+import type { EpisodeTarget } from '../upNext'
+import { thumbSrc } from '../../title/titleImages'
 import { RoomClock } from '../../lounge/RoomClock'
+import { EP_HOVER_MS } from './constants'
 
 /** `disabled`: why the button is off; its tooltip says it. */
 export function Btn({ label, onClick, className = '', ping, tip, disabled, on, children }: { label: string; onClick: () => void; className?: string; ping?: number; tip?: boolean; disabled?: string | false; on?: boolean; children: ReactNode }) {
@@ -12,6 +16,42 @@ export function Btn({ label, onClick, className = '', ping, tip, disabled, on, c
       {/* `tip`: the name in a tooltip of our own, below the button, shown at once on hover or keyboard focus. */}
       {tip && <span className="pl-tip" aria-hidden="true" data-material="tip">{label}</span>}
     </button>
+  )
+}
+
+/** Previous / Next episode button with a delayed hover card showing the target episode's thumbnail and number. */
+export function EpisodeStepBtn({ label, onClick, className = '', disabled, target, children }: {
+  label: string; onClick: () => void; className?: string; disabled?: string | false; target?: EpisodeTarget; children: ReactNode
+}) {
+  const [preview, setPreview] = useState(false)
+  const timer = useRef<number>(0)
+  const clear = () => { window.clearTimeout(timer.current); timer.current = 0; setPreview(false) }
+  useEffect(() => () => window.clearTimeout(timer.current), [])
+  const onEnter = (e: ReactPointerEvent<HTMLSpanElement>) => {
+    if (e.pointerType === 'touch' || disabled || !target) return
+    window.clearTimeout(timer.current)
+    timer.current = window.setTimeout(() => setPreview(true), EP_HOVER_MS)
+  }
+  const show = preview && !disabled && !!target
+  return (
+    <span className="pl-ep-wrap" onPointerEnter={onEnter} onPointerLeave={clear}>
+      <button type="button" className={`kow-glass kow-glass--control pl-btn ${className}`} data-material="control"
+        aria-label={label} title={disabled || (show ? undefined : label)} disabled={!!disabled}
+        onClick={() => { clear(); onClick() }}>
+        {children}
+      </button>
+      {show && (
+        <div className="kow-glass kow-glass--menu pl-ep-card" data-material="menu" aria-hidden="true">
+          <div className="pl-ep-thumb">
+            {target.thumbUrl ? <img src={thumbSrc(target.thumbUrl)} alt="" /> : <MovieIcon />}
+          </div>
+          <div className="pl-ep-meta">
+            <span>{target.placeLong}</span>
+            <b>{target.title}</b>
+          </div>
+        </div>
+      )}
+    </span>
   )
 }
 

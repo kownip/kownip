@@ -1,8 +1,9 @@
 // The Lounge widget's panel and the room view. The other views (rooms to join, members, settings, invite) are in views/.
 import { useCallback, useState } from 'react'
 import { InviteIcon, SlidersIcon } from '@kow/shared'
-import { useRawPlay } from '../player/context'
+import { useOpenItem, useRawPlay } from '../player/context'
 import { useCurrentLounge } from '../queries/lounges'
+import { noTitle, sameId } from './roster'
 import { useLoungeSession } from './session'
 import { useLounge } from './useLounge'
 import { RoomClock } from './RoomClock'
@@ -32,8 +33,10 @@ export function LoungePanel({ onClose, variant }: { onClose: () => void; variant
 function RoomView({ onView, onClose, variant }: { onView: (v: View) => void; onClose: () => void; variant: 'header' | 'player' }) {
   const lounge = useLounge()!
   const play = useRawPlay()
+  const openItem = useOpenItem()
   const current = useCurrentLounge()
   const room = lounge.room!
+  const watchingRoomItem = variant === 'player' && !noTitle(room) && sameId(room.item_id, openItem)
   const openPlayer = () => {
     play({ id: String(room.item_id), title: current.data?.item?.title ?? '' })
     onClose()
@@ -49,7 +52,7 @@ function RoomView({ onView, onClose, variant }: { onView: (v: View) => void; onC
 
   return (
     <section className="lg-view" aria-label={room.name}>
-      <RoomNow onOpen={variant === 'header' ? openPlayer : undefined} />
+      {!watchingRoomItem && <RoomNow onOpen={variant === 'header' ? openPlayer : undefined} />}
       <RoomClock place="menu" />
       <MemberList />
       {ask ? (
