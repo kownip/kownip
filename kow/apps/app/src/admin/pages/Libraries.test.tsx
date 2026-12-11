@@ -1655,9 +1655,40 @@ test('importing a folder of libraries sends the chosen ones, renamed, and starts
   next(dialog)
   next(dialog)
   fireEvent.click(within(dialog).getByRole('button', { name: 'Add 1 library' }))
-  await within(dialog).findByText('Added 1 library')
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(await screen.findByText('Added 1 library. Scans started.')).toBeInTheDocument()
   expect(body).toEqual({ scan_schedule: '6h', items: [{ name: 'TV Shows', kind: 'shows', root_path: '/mnt/media/tv' }] })
   await waitFor(() => expect(scanned).toBe(true))
+})
+
+test('an import that could not add a folder stays open and says which one', async () => {
+  stub(
+    {
+      '/api/v1/admin/fs': fsAt('/mnt/media'),
+      [PREVIEW]: detection('collection', { path: '/mnt/media', name: 'media' }),
+      '/api/v1/libraries': () => json({ items: [] }),
+      '/api/v1/jobs': () => json({ items: [] }),
+    },
+    {
+      'POST /api/v1/libraries/import': () =>
+        json({ results: [
+          { name: 'tv', root_path: '/mnt/media/tv', status: 'created', library: lib('n0', 'tv') },
+          { name: 'movies', root_path: '/mnt/media/movies', status: 'failed', error: { code: 'permission_denied', message: 'Cannot read that folder.' } },
+        ] }),
+      'POST /api/v1/libraries/n0/scan': () => json({ id: 'job', kind: 'scan', state: 'queued' }, 202),
+    },
+  )
+  renderLibraries()
+  const dialog = await openAddForm()
+  await chooseFolder(dialog)
+  next(dialog)
+  next(dialog)
+  fireEvent.click(within(dialog).getByRole('button', { name: /^Add \d+ libraries$/ }))
+  expect(await screen.findByRole('heading', { name: 'Added 1 library' })).toBeInTheDocument()
+  expect(screen.getByText('Cannot read that folder.')).toBeInTheDocument()
+  expect(screen.getByText(/1 could not be added/)).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 })
 
 test('a folder that has no video yet still asks for a name and type', async () => {

@@ -34,7 +34,9 @@ import { PHONE_BAR_ACTIONS, usePhoneLayout } from './phone/PhoneChrome'
     page transition into it loads it first) it renders at once; otherwise it suspends until it arrives. */
 const AdminLazy = lazy(() => loadAdmin().then((component) => ({ default: component })))
 function AdminEntry() {
-  return AdminRoutes ? <AdminRoutes /> : <Suspense fallback={<AuthPending />}><AdminLazy /></Suspense>
+  // Chosen once: if it changed when the chunk arrives, the next route change would mount the whole portal again.
+  const [Loaded] = useState(() => AdminRoutes)
+  return Loaded ? <Loaded /> : <Suspense fallback={<AuthPending />}><AdminLazy /></Suspense>
 }
 
 /** The sign-in page sits outside the gate; everything else needs a signed-in user, admin or not. The admin

@@ -141,6 +141,11 @@
    Content sits on the glass with tone steps (--active, --well) and space, no outlines. */
 .lib-preview .wiz { display: grid; gap: 40px; align-items: stretch; min-height: 100%; }
 @media (min-width: 860px) { .lib-preview .wiz { grid-template-columns: 260px minmax(0, 1fr); } }
+/* after the import, when a folder was not added: what happened, in the middle of the panel */
+.lib-preview .wiz-result { display: grid; grid-template-columns: minmax(0, 560px); place-content: center; gap: 16px; min-height: 100%; text-align: center; }
+.lib-preview .wiz-result :is(h3, p, ul) { margin: 0; }
+.lib-preview .wiz-result h3 { font-size: 26px; line-height: 32px; font-weight: 600; letter-spacing: -0.015em; }
+.lib-preview .wiz-result .btn { justify-self: center; }
 .lib-preview .wiz-steps ol { list-style: none; display: grid; padding: 0; margin: 0; }
 .lib-preview .wiz-steps li { position: relative; }
 .lib-preview .wiz-steps li:not(:last-child)::after { content: ""; position: absolute; left: 25px; top: 52px; bottom: -4px; width: 2px; border-radius: 1px; background: var(--active); }

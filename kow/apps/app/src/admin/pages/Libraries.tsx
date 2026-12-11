@@ -610,7 +610,10 @@ export function Libraries() {
       {adding && (
         <CreateLibraryWizard
           onClose={() => setAdding(false)}
-          onImported={(n) => toast(`Added ${n} ${n === 1 ? 'library' : 'libraries'}.`)}
+          onImported={(n, scanning) => {
+            setAdding(false)
+            toast(`Added ${n} ${n === 1 ? 'library' : 'libraries'}.${scanning ? ' Scans started.' : ''}`)
+          }}
           onCreated={(lib: Library) => {
             setAdding(false)
             toast(`Added ${lib.name}.`)
