@@ -37,10 +37,11 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 
 - [ ] Default port 23976, after moss DP1 is committed: run `npm run gen:api`; change the example address in `StrmExport.tsx`, the sample addresses in `OtherApps.test.tsx` and `PhoneLibraries.test.tsx`, the `vite.config.ts` comment, the README, and `RESERVED_PORTS` in `e2e/support/env.ts`. The SABnzbd and qBittorrent 8080 defaults stay. Gate: tests for the changed components, lint and typecheck.
 
-- [ ] Mobile view work (scope set with the user as it goes). Gate: tests for changed components, lint and typecheck; check 390px on a real phone and desktop. Branch: feat/mobile-view, worktree: /Users/littlerandom/development/kownip-worktrees/mobile-view/kow
-- [ ] Assorted UI fixes and updates, asked by the user one at a time in one session (scope set as it goes). Gate: tests for changed components, lint and typecheck; desktop and 390px check of each change. Branch: feat/ui-polish, worktree: /Users/littlerandom/development/kownip-worktrees/ui-polish/kow
+- [ ] Mobile view work (scope set with the user as it goes). Gate: tests for changed components, lint and typecheck; check 390px on a real phone and desktop.
+- [ ] Assorted UI fixes and updates, asked by the user one at a time in one session (scope set as it goes). Gate: tests for changed components, lint and typecheck; desktop and 390px check of each change.
   - [ ] Episode row actions (title page, selected episode): keep Continue, Restart, Watched, Details and Subtitles on one row. When space runs short, labels collapse to icons in order: Details first, then Subtitles, then Play (Continue).
   - [ ] Episode row spec line ("1080p · HEVC · … · Transcodes to play") is missing until an episode is played: moss leaves `.kownip-stream` files unprobed until first play (investigating the cause).
+- [ ] Home while metadata fills in (kow and moss): posters first, live updates over the event stream (kind `library`), better cards and hero without art, the Previous arrow off the text. Gate: moss tests for the event, the ETag and the art order; kow tests for the changed parts; a real fill-in seen in the browser at desktop and 390px with no reload. Branch: feat/live-home, worktree: /Users/littlerandom/development/kownip-worktrees/live-home/kownip
 - [ ] **Home search pane has no accessible name.** (Found 2026-12-09 by `verify-kownip`.) `Glass` takes `role` as a material name, so
   the pane's `aria-label="Search"` is on an element with no role and is ignored. Give the pane a real role and name. Gate: a test that
   finds the pane by role and name; change `.hm-finder` to that role in `verify-kownip` (journey `search-pane`, map `search-pane.md`).
@@ -200,7 +201,6 @@ UI change also needs a browser check at 390px and desktop. Each item also gets i
   `player/PlayerHost.test.tsx` in one full app run with 4 workers under load; the file passed 50 of 50 alone, and the next full run
   passed. The failure text was not kept. Not accepted as "load": 45 failures in one file means shared state or a setup that breaks.
   Next full run keeps the output in the scratchpad. Gate: the cause is known and fixed; no retry and no longer timeout.
-  Branch: perf/player-tests (goes back into perf/optimization-high), worktree: /Users/littlerandom/development/kownip-worktrees/player-tests/kow
   Status (2026-12-09): cause found and fixed in the test (`8814bdf`): `advance` ran one `act()` per fake ms, so one test did about
   10,000 acts; under load it passed vitest's 5 s timeout, vitest does not stop a timed-out body, and its acts overlapped the next
   tests' (5 passed, 1 timed out, 45 failed). Now one act per timer: slowest test 330 to 55 ms. Reproduced before and gone after with

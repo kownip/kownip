@@ -133,13 +133,11 @@ then vod stays its own repo. Do not add features for stand-alone use.
   commits, when the moss worktree is free. Plan: `docs/vod-engine-library.md` and the agent's report. Pin the version string and the
   transcode cache keys with tests first (a wrong zero time would re-index every file). vod's log lines go through `tracing`, like
   moss's own, so `localtime` can go. Gate: the gate of each step in the report; playback gate.
-  Branch: perf/vod-test-server (goes back into perf/optimization-high), worktree: /Users/littlerandom/development/kownip-worktrees/vod-test-server/vod
 - [ ] **Cues playlist skips a segment for mkvmerge-muxed raw HEVC** (found 2026-12-09 with the open-GOP fix, not investigated). Keys
   at 0, 4, 8 and 12 s: the whole-file playlist makes seg-1 8 s long and has no seg-2; the same content muxed by ffmpeg is cut every
   4 s. Find whether this is the reference's key alignment or a grid bug. Gate: a test on both muxes; compare with nginx-vod-module.
 - [ ] **V-T1. vod-test q13 counted one encoder run too many once** (found 2026-12-09). `test_q13_failed_encode_is_502_and_memoised_for_ten_seconds`
   counted 7 runs instead of 6 in one run at load 36; it passed 3 of 3 alone. Gate: the cause is known; no retry, no longer limit.
-  Branch: perf/vod-test-server (goes back into perf/optimization-high), worktree: /Users/littlerandom/development/kownip-worktrees/vod-test-server/vod
   Status (2026-12-09): done (vod-test `3b37f6c`): the test counted vod's six background ffmpeg probes as encoder runs; it now counts only
   runs on the loopback `/in/<token>` input. q7 and q10, which failed every time for the same reason, pass too.
 - [ ] **V-S2 (rest). MKV FRAME-RATE follow-ups** (Sonnet). (1) The vod-test part (`6a2d218`) is not merged into vod-test main

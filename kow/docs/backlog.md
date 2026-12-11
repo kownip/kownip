@@ -115,3 +115,26 @@ Gate: the full `npm test` passes five runs in a row on a loaded machine; each fi
 ## Dashboard test fixtures
 
 - Some Dashboard test fixtures are untyped. Type them against the spec.
+
+## Random exploration with Bombadil, and a TLA+ model of lounge sync
+
+Parked by the user on 2026-12-10, after a trial. Two separate ideas:
+
+- **Bombadil** (`@antithesishq/bombadil`, tried at 0.8.1) clicks through the real app at random and checks rules
+  that must always hold. Use it for a few minutes on a new page before a merge, and each night on the admin portal.
+  Keep it out of `make check`, because its runs are random. It does not replace Playwright: it drives one Chrome, with
+  no touch, Safari or Firefox. It found that a `db.backup` job shows as "undefined · Removed library" on the
+  Dashboard and Jobs pages. The kind is not in `api/openapi.yaml`, and `KIND_WORD` in `jobsModel.ts` has no word for it.
+  - Setup that worked: a production build on the private moss of the `verify-kownip` skill, `--cookie` for the
+    sign-in, a list of routes to jump to, and more clicks than reloads. The defaults on the dev server found nothing.
+  - Rules to start with: no uncaught error, no sideways scroll, no blank page, loading ends, no `undefined` or `NaN` on
+    screen. Ignore the release format named "ATMOS (undefined)".
+  - Safety: the trial refused all writes. Before a run that can write, use a disposable copy with no real media
+    folder, because random clicks can delete files.
+  - Not tried: title pages and the player (the library was empty), and saving.
+  - Gate: with the `db.backup` label missing, a run fails on it; with the label added, a 4 minute run on the admin
+    portal is clean at 1280 and 390 px. Remove the tool if it finds nothing new in a month.
+- **TLA+ for lounge sync.** Model a host, two guests and delayed messages, with play, pause, seek, leave and
+  reconnect. It tries every order of events in the model, so it checks the design and not the code.
+  Gate: TLC passes the rule "once messages stop, every connected guest who follows the host has the host's latest
+  state", and fails when the model's check for old messages is removed.

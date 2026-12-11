@@ -97,17 +97,22 @@ Do not remove a worktree whose merge failed or whose verification did not pass.
 
 ## Who does the commit, merge and push
 
-When the user asks you to commit, merge or push, do not do it yourself. Spawn one
-subagent on **Sonnet** (`model: "sonnet"`) and give it the whole job: the full test
-and lint run, the commit, the merge into the target branch, the push to `main` if
-asked, the `TODO.md` item removal, and the worktree and branch cleanup.
+When the user asks you to commit, merge or push, spawn one subagent on **Sonnet**
+(`model: "sonnet"`) and give it the whole job: the full test and lint run, the
+commit, the merge into the target branch, the push to `main` if asked, the `TODO.md`
+item removal, and the worktree and branch cleanup. If Sonnet is unavailable or the
+subagent cannot complete the job, inspect the current git state and finish the
+requested work yourself. Continue from the state the subagent left; do not repeat
+completed steps.
 
 - The brief carries: the project path, the branch and worktree, exactly what the
   user asked for (commit only, commit and merge, or push), and the rules in this
   file (commit format and its `Co-Authored-By` line, no PR).
 - The subagent reports back: commit hashes, test and lint result, merge and push
-  result. If verification or the merge fails, it stops, changes nothing further,
-  and reports the output. Do not remove the worktree in that case.
+  result. If verification or the merge fails, it stops and reports the output. The
+  parent then inspects the state and completes the user's request, or reports a
+  blocker that prevents completion. Do not remove the worktree before the merge and
+  verification pass.
 - You review the report and tell the user the outcome. Do not repeat the work.
 - Use only the user's own ask as the trigger. Never start this on your own.
 
