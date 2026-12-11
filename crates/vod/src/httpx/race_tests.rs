@@ -141,7 +141,7 @@ fn concurrent_ranged_requests() {
                             .map_err(|error| format!("worker {worker} {uri}: {error}"))?
                             .0
                     };
-                    if Sha256::digest(&body).as_slice() != base_sum.as_slice() {
+                    if Sha256::digest(&body)[..] != base_sum[..] {
                         return Err(format!("worker {worker} {uri}: body mismatch vs baseline"));
                     }
                 }

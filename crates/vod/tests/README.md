@@ -65,7 +65,7 @@ make -C tests check-oracle
 
 # vod itself. The reference ignores edit lists, so vod must do so here too.
 make test-server
-target/release/vod-test-server -root tests/corpus/files -listen 127.0.0.1:8004 -ignore-edit-list &
+../../target/release/vod-test-server -root tests/corpus/files -listen 127.0.0.1:8004 -ignore-edit-list &
 make -C tests ci-server BASE=http://127.0.0.1:8004
 make -C tests check-parity BASE=http://127.0.0.1:8004
 ```

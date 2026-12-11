@@ -31,13 +31,6 @@ __pycache__/
 .venv/
 venv/
 
-# --- go -------------------------------------------------------------------
-/bin/
-*.test
-*.out
-coverage.*
-/vod
-
 # --- credentials (never commit) -------------------------------------------
 auth.json
 *.pem
@@ -47,6 +40,11 @@ credentials*.json
 secrets*.json
 .env
 .env.*
+
+# --- docs ------------------------------------------------------------------
+# The root .gitignore hides every *.md; vod's are tracked, except the agent
+# files below.
+!*.md
 
 # --- ai-agent working files (local only, never commit) ------------------------
 # Agent context, plans, and scratch live alongside the code but are not part
@@ -65,9 +63,6 @@ docs/plans/
 *.swp
 /tmp/
 /scratch/
-
-# --- rust -----------------------------------------------------------------
-/target/
 
 # cargo-fuzz builds in its own workspace; these are generated.
 /fuzz/target/

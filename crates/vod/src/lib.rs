@@ -1,8 +1,9 @@
 //! vod: a video-on-demand engine that serves HLS and DASH from MP4, MKV and
 //! WebM files by remuxing. Rust port of the Go implementation.
-// The test helpers need `unsafe` (libc calls); product code never does.
+// The test helpers need `unsafe` (libc calls); product code never does, so a
+// product build does not even let a module allow it.
+#![deny(unsafe_code)]
 #![cfg_attr(not(any(test, feature = "test-support")), forbid(unsafe_code))]
-#![cfg_attr(any(test, feature = "test-support"), deny(unsafe_code))]
 // Go parity for the ported surface: Go identifiers keep their spelling
 // (`VOD_...`, `TrackArray`), and exported Go API is ported even where this
 // crate has no caller for it yet.

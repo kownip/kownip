@@ -8,18 +8,18 @@ crate: the moss media server embeds it, and there is no stand-alone server.
 
 vod began as a port of nginx-vod-module (pinned in `reference/` for reading).
 Since 2026-12-09 it is developed on its own terms; its goldens are snapshots of
-its own output. The original Go implementation was removed; it lives at git tag
-`go-final`.
+its own output. The original Go implementation was removed; it lives at the git
+tag `go-final` of the old vod repository.
 
 ## Try it
 
 `vod-test-server` (`src/bin/vod-test-server.rs`) is a small HTTP server for the
 tests. It makes the same engine call as moss. Install the toolchain pinned by
-`rust-toolchain.toml`, then:
+the repository's `rust-toolchain.toml`, then, in this folder (`crates/vod`):
 
 ```bash
 make test-server
-target/release/vod-test-server -root tests/corpus/files -listen 127.0.0.1:8000
+../../target/release/vod-test-server -root tests/corpus/files -listen 127.0.0.1:8000
 ```
 
 Ask for what a player asks for:
@@ -43,15 +43,16 @@ Transcoding is off unless `-ffmpeg` names a binary. With it on, an HLS URL
 carrying the `-q` token is encoded on demand:
 
 ```bash
-target/release/vod-test-server -root tests/corpus/files -listen 127.0.0.1:8000 -ffmpeg ffmpeg
+../../target/release/vod-test-server -root tests/corpus/files -listen 127.0.0.1:8000 -ffmpeg ffmpeg
 curl -s http://127.0.0.1:8000/hls/avc_aac.mp4/master-v1-a1-qh480r1000.m3u8
 ```
 
 ## Embed it
 
-Add `vod = { path = "../vod" }` (moss does this) and build an engine from the
-library crate; `src/api` holds the embedding surface and
-`src/bin/vod-test-server.rs` is a complete example.
+vod is a member of moss's Cargo workspace, and only `moss-vodengine` depends on
+it (`scripts/check-vod-boundary.sh`). Build an engine from the library crate;
+`src/api` holds the embedding surface and `src/bin/vod-test-server.rs` is a
+complete example.
 
 ## Test
 
@@ -59,6 +60,9 @@ library crate; `src/api` holds the embedding surface and
 make rust-check     # corpus verify, fmt, clippy, cargo test
 make -C tests help  # reference, golden and corpus gates
 ```
+
+At the repository root, `make check` runs these tests with the rest of the
+workspace, and `make vod-check` runs the heavy gate.
 
 `tests/README.md` describes the harness. The pinned media corpus is local; it
 is not available in CI. Work to do is in `TODO.md`; deferred work in

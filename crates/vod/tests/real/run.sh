@@ -22,6 +22,8 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
+# Cargo builds into the workspace's target folder, two levels above this crate.
+TARGET="${CARGO_TARGET_DIR:-$(cd "$ROOT/../.." && pwd)/target}"
 PORT="${VOD_PORT:-18093}"
 BASE="${BASE:-http://127.0.0.1:$PORT}"
 STRICT="${STRICT:-0}"
@@ -67,8 +69,8 @@ fi
 STARTED=0
 if ! curl -sf -o /dev/null --max-time 2 "$BASE/local/hls/content/$FIXTURE/master.m3u8"; then
   echo "building the vod server..."
-  GOBIN="$ROOT/target/release/vod-test-server"
-  if ! (cd "$ROOT" && cargo build --release --locked --features test-server --bin vod-test-server); then
+  GOBIN="$TARGET/release/vod-test-server"
+  if ! (cd "$ROOT" && cargo build -p vod --release --locked --features test-server --bin vod-test-server); then
     echo "real: cargo build failed" >&2
     exit 2
   fi

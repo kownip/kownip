@@ -98,25 +98,7 @@ fn golden_fixtures() {
 #[test]
 fn init_segment_reference_bytes() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".");
-    let corpus = std::env::var_os("VOD_TEST_CORPUS")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            let local = root.join("tests/corpus/files");
-            if local.is_dir() {
-                return local;
-            }
-            let dotgit = std::fs::read_to_string(root.join(".git"))
-                .expect("worktree .git file or VOD_TEST_CORPUS");
-            let gitdir = PathBuf::from(dotgit.trim().strip_prefix("gitdir: ").expect("gitdir"));
-            gitdir
-                .parent()
-                .unwrap()
-                .parent()
-                .unwrap()
-                .parent()
-                .unwrap()
-                .join("tests/corpus/files")
-        });
+    let corpus = test_corpus();
     for (fixture, mode, version, pick, duration, reference) in [
         (
             "avc_aac.mp4",
@@ -233,24 +215,7 @@ fn init_segment_reference_bytes() {
 #[test]
 fn single_track_fragment_headers_reference_bytes() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".");
-    let corpus = std::env::var_os("VOD_TEST_CORPUS")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            let local = root.join("tests/corpus/files");
-            if local.is_dir() {
-                return local;
-            }
-            let dotgit = std::fs::read_to_string(root.join(".git"))
-                .expect("worktree .git file or VOD_TEST_CORPUS");
-            PathBuf::from(dotgit.trim().strip_prefix("gitdir: ").unwrap())
-                .parent()
-                .unwrap()
-                .parent()
-                .unwrap()
-                .parent()
-                .unwrap()
-                .join("tests/corpus/files")
-        });
+    let corpus = test_corpus();
     use crate::media::{rescale_time, MediaType};
     for (fixture, mt, idx, raw_delay, refname, patch) in [
         (
@@ -401,24 +366,7 @@ fn single_track_fragment_headers_reference_bytes() {
 #[test]
 fn multi_track_seg0_byte_identical() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".");
-    let corpus = std::env::var_os("VOD_TEST_CORPUS")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            let local = root.join("tests/corpus/files");
-            if local.is_dir() {
-                return local;
-            }
-            let dotgit = std::fs::read_to_string(root.join(".git"))
-                .expect("worktree .git file or VOD_TEST_CORPUS");
-            PathBuf::from(dotgit.trim().strip_prefix("gitdir: ").unwrap())
-                .parent()
-                .unwrap()
-                .parent()
-                .unwrap()
-                .parent()
-                .unwrap()
-                .join("tests/corpus/files")
-        });
+    let corpus = test_corpus();
     let data = std::fs::read(corpus.join("avc_aac.mp4")).unwrap();
     let parsed = parse_file(&data, reference_options()).unwrap();
     let mut tracks = Vec::new();
@@ -465,25 +413,10 @@ fn multi_track_seg0_byte_identical() {
 }
 
 fn test_corpus() -> PathBuf {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".");
-    std::env::var_os("VOD_TEST_CORPUS")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            let local = root.join("tests/corpus/files");
-            if local.is_dir() {
-                return local;
-            }
-            let dotgit = std::fs::read_to_string(root.join(".git"))
-                .expect("worktree .git file or VOD_TEST_CORPUS");
-            PathBuf::from(dotgit.trim().strip_prefix("gitdir: ").unwrap())
-                .parent()
-                .unwrap()
-                .parent()
-                .unwrap()
-                .parent()
-                .unwrap()
-                .join("tests/corpus/files")
-        })
+    std::env::var_os("VOD_TEST_CORPUS").map_or_else(
+        || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/corpus/files"),
+        PathBuf::from,
+    )
 }
 fn synth_track(fixture: &str, ty: crate::media::MediaType) -> crate::media::Track {
     let bytes = std::fs::read(test_corpus().join(fixture)).unwrap();

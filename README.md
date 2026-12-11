@@ -10,12 +10,13 @@ and is kept at the git tag `go-final`.
 ## Requirements and build
 
 Use the Rust toolchain pinned in `rust-toolchain.toml`, including rustfmt and
-clippy. The package depends on the sibling `../vod` checkout (`vod` crate, by
-path), so check out `vod` next to this repository before building.
+clippy. `make check` also needs ffmpeg and vod's test media, which it copies
+from `~/.cache/kownip-vod` (`crates/vod/tests/README.md`).
 
 ```bash
 cargo build --locked --release      # target/release/moss
 make check                          # fmt, clippy, tests, boundary checks
+make vod-check                      # the heavy vod gate; needs vod-test (VOD_TEST=<path>)
 ```
 
 Run `target/release/moss --help` for the command-line options.
@@ -146,10 +147,10 @@ docs/               notes; the code is the source of truth
 (`cargo test --lib spec_gate`) sends a request for every operation of
 `api/openapi.yaml` through the router and checks each answer against it.
 `app::contract_tests` need `KOWNIP_TEST_CORPUS` pointing at the absolute
-`vod/tests/corpus/files` directory of the sibling vod checkout:
+`crates/vod/tests/corpus/files` directory:
 
 ```bash
-KOWNIP_TEST_CORPUS=/absolute/path/to/vod/tests/corpus/files cargo test --lib app::contract_tests
+KOWNIP_TEST_CORPUS="$PWD/crates/vod/tests/corpus/files" cargo test --lib app::contract_tests
 ```
 
 Postgres tests are separate: start a disposable Postgres database and set

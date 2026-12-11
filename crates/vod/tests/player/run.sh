@@ -15,6 +15,8 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
+# Cargo builds into the workspace's target folder, two levels above this crate.
+TARGET="${CARGO_TARGET_DIR:-$(cd "$ROOT/../.." && pwd)/target}"
 ORACLE="${ORACLE:-http://127.0.0.1:18080}"
 REF="${REF:-http://127.0.0.1:8001}"
 VOD_PORT="${VOD_PORT:-18091}"
@@ -24,11 +26,11 @@ PYTHON="${PYTHON:-python3}"
 FILE="avc_aac.mp4"
 
 echo "building the vod server..."
-if ! (cd "$ROOT" && cargo build --release --locked --features test-server --bin vod-test-server); then
+if ! (cd "$ROOT" && cargo build -p vod --release --locked --features test-server --bin vod-test-server); then
   echo "cargo build failed" >&2
   exit 2
 fi
-GO_BIN="$ROOT/target/release/vod-test-server"
+GO_BIN="$TARGET/release/vod-test-server"
 
 echo "starting the vod server on $GO..."
 # -ignore-edit-list: the reference runs vod_ignore_edit_list on (tests/reference/nginx.conf).

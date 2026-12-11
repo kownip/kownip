@@ -14,8 +14,8 @@
 # Environment:
 #   VOD_CORPUS_CACHE   cache directory (default: ~/.cache/kownip-vod/corpus)
 #
-# The pins are repo-relative (tests/corpus/files/<name>) and verification runs
-# from the repository root, so the same file works from any worktree.
+# The pins are relative to the vod crate (tests/corpus/files/<name>) and
+# verification runs from there, so the same file works from any worktree.
 set -u -o pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -36,7 +36,7 @@ fi
 
 is_user_supplied() { [ "${1##*/}" = "bunny_qt.mov" ]; }
 
-# One line per pinned file: "<sha256> <repo-relative path>".
+# One line per pinned file: "<sha256> <crate-relative path>".
 # Returns 1 (and prints one line per problem) if anything is missing or wrong.
 verify_corpus() {
 	local want="" rel="" target have
