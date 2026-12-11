@@ -2295,22 +2295,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "infinidysk-stream"
-version = "0.0.0"
-dependencies = [
- "bytes",
- "crc32fast",
- "futures-util",
- "infinidysk-core",
- "infinidysk-nntp",
- "nix 0.31.4",
- "quick_cache",
- "sha2 0.11.1",
- "tokio",
- "tracing",
-]
-
-[[package]]
 name = "infinidysk-testkit"
 version = "0.0.0"
 dependencies = [
@@ -2319,20 +2303,6 @@ dependencies = [
  "rustls",
  "tokio",
  "tokio-rustls",
-]
-
-[[package]]
-name = "infinidysk-vfs"
-version = "0.0.0"
-dependencies = [
- "infinidysk-core",
- "infinidysk-db",
- "infinidysk-nntp",
- "infinidysk-stream",
- "quick_cache",
- "thiserror 2.0.21",
- "tokio",
- "uuid",
 ]
 
 [[package]]
@@ -3387,13 +3357,7 @@ dependencies = [
  "futures-util",
  "hex",
  "http",
- "infinidysk-core",
- "infinidysk-db",
- "infinidysk-nntp",
- "infinidysk-queue",
- "infinidysk-stream",
  "infinidysk-testkit",
- "infinidysk-vfs",
  "librqbit",
  "moss-mock",
  "moss-platform",

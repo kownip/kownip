@@ -920,8 +920,8 @@ async fn measure(
     if short {
         return Err(lacks(name));
     }
-    let bodies: Vec<Result<Option<Body>, PlanError>> = stream::iter(nzb_segments)
-        .map(|seg| fetch_segment(client, cache, progress, seg, None))
+    let bodies: Vec<Result<Option<Body>, PlanError>> = stream::iter(0..nzb_segments.len())
+        .map(|i| fetch_segment(client, cache, progress, &nzb_segments[i], None))
         .buffered(CONCURRENCY)
         .collect()
         .await;
@@ -1179,8 +1179,8 @@ async fn verify_ready(
         .collect();
     progress.enter(Step::Verifying, 2 * media_entries.len());
 
-    let checks: Vec<Result<(), PlanError>> = stream::iter(media_entries)
-        .map(|entry| check_ready(client, cache, budget, progress, entry))
+    let checks: Vec<Result<(), PlanError>> = stream::iter(0..media_entries.len())
+        .map(|i| check_ready(client, cache, budget, progress, media_entries[i]))
         .buffered(CONCURRENCY)
         .collect()
         .await;
@@ -1308,8 +1308,9 @@ pub async fn plan(
         );
 
     progress.enter(Step::Headers, nzb.files.len() + est_rest);
-    let firsts: Vec<Result<Option<Body>, PlanError>> = stream::iter(&nzb.files)
-        .map(|file| {
+    let firsts: Vec<Result<Option<Body>, PlanError>> = stream::iter(0..nzb.files.len())
+        .map(|i| {
+            let file = &nzb.files[i];
             let client = Arc::clone(client);
             let cache = Arc::clone(&cache);
             async move {
@@ -1405,8 +1406,9 @@ pub async fn plan(
     );
 
     let cache_ref = &cache;
-    let layout_results: Vec<Result<Arc<Layout>, PlanError>> = stream::iter(&wanted)
-        .map(|&i| {
+    let layout_results: Vec<Result<Arc<Layout>, PlanError>> = stream::iter(0..wanted.len())
+        .map(|idx| {
+            let i = wanted[idx];
             let input = &inputs[i];
             let gap = nzb.files[i].gap;
             let is_archive = matches!(input.kind, Kind::Rar { .. });

@@ -333,7 +333,7 @@ impl Drop for UsenetEngine {
 }
 
 impl UsenetEngine {
-    pub(super) async fn start_on(
+    async fn start_on(
         server: &Server,
         folder: PathBuf,
         client: Arc<Client>,
@@ -917,16 +917,6 @@ impl UsenetEngine {
             name,
             self.fast_start.clone(),
         )
-    }
-
-    /// Opens a strict bounded-window reader over `layout` (`Source` JSON) for
-    /// fast-start prefetching.
-    pub(crate) fn open_window(
-        &self,
-        layout: &str,
-        connections: usize,
-    ) -> Result<Pin<Box<dyn Stream>>, Error> {
-        runtime::open_window_with(&self.client, &self.cache, &self.budget, layout, connections)
     }
 
     /// Forgets a job, and deletes its folder when `delete_files`.

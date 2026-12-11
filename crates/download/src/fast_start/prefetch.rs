@@ -1,21 +1,21 @@
 //! Download ahead: fills the store's head and tail of one file before anyone
 //! plays it, with a bounded number of articles in flight.
 //!
-//! The reads are strict ([`infinidysk_vfs::Vfs::open_meta_window`]): a
-//! missing article fails the fill instead of becoming filler, so only real
-//! bytes reach the store. The writes wait for queue space ([`Store::put`]) and
-//! never change when the file was last played.
+//! The reads are strict (`UsenetRuntime::open_window`): a missing article fails
+//! the fill instead of becoming filler, so only real bytes reach the store.
+//! The writes wait for queue space ([`Store::put`]) and never change when the
+//! file was last played.
 
 use std::collections::HashSet;
 use std::io::SeekFrom;
 use std::sync::Arc;
 
-use base64::Engine as _;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::sync::CancellationToken;
 
 use super::store::CHUNK;
 use super::{Store, Wanted};
+use crate::engine_usenet::{source_size, UsenetRuntime};
 use crate::Error;
 
 /// How a fill ended.
@@ -33,11 +33,11 @@ pub enum Filled {
     Filled { bytes: u64 },
     /// Stopped by the cancel token.
     Cancelled,
-    /// A fill of the same file is running on this engine.
+    /// A fill of the same file is running on this runtime.
     InProgress,
 }
 
-/// One fill at a time per engine, so download ahead never has more than
+/// One fill at a time per runtime, so download ahead never has more than
 /// one fill's `connections` articles in flight, whatever lane started it.
 /// A fill of a file that is already filling or waiting returns
 /// [`Filled::InProgress`] at once.
@@ -65,12 +65,12 @@ impl Gate {
     pub async fn fill(
         &self,
         store: &Arc<Store>,
-        vfs: &infinidysk_vfs::Vfs,
-        blob: &str,
+        runtime: &UsenetRuntime,
+        layout: &str,
         connections: usize,
         cancel: &CancellationToken,
     ) -> Result<Filled, Error> {
-        let key = moss_vodengine::storage::stream::layout_key(blob);
+        let key = moss_vodengine::storage::stream::layout_key(layout);
         if !self.files.lock().expect("fill keys").insert(key.clone()) {
             return Ok(Filled::InProgress);
         }
@@ -80,26 +80,22 @@ impl Gate {
             () = cancel.cancelled() => return Ok(Filled::Cancelled),
             turn = self.turn.lock() => turn,
         };
-        fill(store, vfs, blob, connections, cancel).await
+        fill(store, runtime, layout, connections, cancel).await
     }
 }
 
-/// Reads the bytes in scope that `store` lacks of the file in `blob` (an
-/// engine stream blob) through `vfs`, `connections` articles at a time, and
+/// Reads the bytes in scope that `store` lacks of the file in `layout`
+/// (`Source` JSON) through `runtime`, `connections` articles at a time, and
 /// writes them to the store.
 pub async fn fill(
     store: &Arc<Store>,
-    vfs: &infinidysk_vfs::Vfs,
-    blob: &str,
+    runtime: &UsenetRuntime,
+    layout: &str,
     connections: usize,
     cancel: &CancellationToken,
 ) -> Result<Filled, Error> {
-    let raw = base64::engine::general_purpose::STANDARD
-        .decode(blob)
-        .map_err(err)?;
-    let meta = infinidysk_core::blob::decode_meta(&raw).map_err(err)?;
-    let key = moss_vodengine::storage::stream::layout_key(blob);
-    let size = meta.size();
+    let size = source_size(layout)?;
+    let key = moss_vodengine::storage::stream::layout_key(layout);
     let ranges = match store.wanted(&key, size) {
         Wanted::Off => return Ok(Filled::Off),
         Wanted::Poisoned => return Ok(Filled::Poisoned),
@@ -109,8 +105,8 @@ pub async fn fill(
     };
     let mut bytes = 0;
     for (a, b) in ranges {
-        let mut reader = vfs.open_meta_window(&meta, connections).map_err(err)?;
-        reader.set_end(b);
+        let mut reader = runtime.open_window(layout, connections)?;
+        reader.as_mut().set_end(b);
         reader.seek(SeekFrom::Start(a)).await.map_err(err)?;
         let mut at = a;
         while at < b {
