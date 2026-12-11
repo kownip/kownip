@@ -142,8 +142,8 @@ export function ReleaseSearch({ what, queryKey, load, target, onClose }: Release
     refreshNext.current = true
     void search.refetch()
   }
-  // The table opens by quality, best first: moss's list is worst first, so its highest place comes first.
-  const [sort, setSort] = useState<Sort | null>({ key: 'quality', dir: 'descending' })
+  // The table opens by custom format score, best first: a release the profile likes more is higher.
+  const [sort, setSort] = useState<Sort | null>({ key: 'score', dir: 'descending' })
   const [filter, setFilter] = useState<Filter>('all')
   const [grabbed, setGrabbed] = useState<ReadonlySet<string>>(() => new Set())
   const [pending, setPending] = useState<string>()

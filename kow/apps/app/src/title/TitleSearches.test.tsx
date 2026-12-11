@@ -205,32 +205,43 @@ test('Manual Search: a row reads as Sonarr does: Age first, the verdict last, ba
   expect(refused[8]!.querySelector('button')).toHaveAttribute('aria-label', 'Refused: 1 reason')
 })
 
-test('Manual Search: the Quality column sorts best first by default', async () => {
+test('Manual Search: the table opens sorted by Score, best first', async () => {
+  server(true, qualityList)
+  mountModal()
+  await screen.findByRole('table')
+  expect(screen.getByRole('button', { name: 'Score' }).closest('th')).toHaveAttribute('aria-sort', 'descending')
+  expect(screen.getByRole('button', { name: 'Quality' }).closest('th')).not.toHaveAttribute('aria-sort')
+  const scores = () => screen.getAllByRole('row').slice(1).map((row) => within(within(row).getAllByRole('cell')[5]!).getByRole('button').textContent)
+  expect(scores()).toEqual(['5', '0', '0'])
+  fireEvent.click(screen.getByRole('button', { name: 'Score' }))
+  expect(scores()).toEqual(['0', '0', '5'])
+})
+
+test('Manual Search: the Quality column sorts by its place in moss\'s list', async () => {
   server(true, qualityList)
   mountModal()
   await screen.findByRole('table')
   const qualities = () => screen.getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('cell')[3]!.textContent)
-  const header = screen.getByRole('button', { name: 'Quality' }).closest('th')
-  expect(header).toHaveAttribute('aria-sort', 'descending')
-  // Moss's list is worst first, so descending puts the best quality on top.
-  await waitFor(() => expect(qualities()).toEqual(['WEBDL-1080p', 'WEBDL-1080p', 'HDTV-720p']))
-  fireEvent.click(screen.getByRole('button', { name: 'Quality' }))
-  expect(header).toHaveAttribute('aria-sort', 'ascending')
+  const column = screen.getByRole('button', { name: 'Quality' })
+  await waitFor(() => expect(within(screen.getAllByRole('row')[1]!).getAllByRole('cell')[3]!.textContent).toBe('WEBDL-1080p'))
+  // The list is worst first, so ascending puts the worst quality on top.
+  fireEvent.click(column)
+  expect(column.closest('th')).toHaveAttribute('aria-sort', 'ascending')
   expect(qualities()).toEqual(['HDTV-720p', 'WEBDL-1080p', 'WEBDL-1080p'])
-  fireEvent.click(screen.getByRole('button', { name: 'Quality' }))
+  fireEvent.click(column)
+  expect(column.closest('th')).toHaveAttribute('aria-sort', 'descending')
   expect(qualities()).toEqual(['WEBDL-1080p', 'WEBDL-1080p', 'HDTV-720p'])
 })
 
 test('Manual Search: the Languages column lists the languages of each release and sorts by them', async () => {
-  server(true, qualityList)
+  server(true)
   mountModal()
   await screen.findByRole('table')
   const languages = () => screen.getAllByRole('row').slice(1).map((row) => {
     const cell = within(row).getAllByRole('cell')[4]!
     return Array.from(cell.querySelectorAll('.rs-tag')).map((tag) => tag.textContent).join(', ') || '—'
   })
-  // The default quality sort puts the two WEB-DL releases first, then the HDTV one.
-  await waitFor(() => expect(languages()).toEqual(['German, English', '—', 'French']))
+  expect(languages()).toEqual(['German, English', 'French', '—'])
   const column = screen.getByRole('button', { name: 'Languages' })
   fireEvent.click(column)
   expect(column.closest('th')).toHaveAttribute('aria-sort', 'ascending')
