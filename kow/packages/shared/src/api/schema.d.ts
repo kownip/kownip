@@ -4539,6 +4539,12 @@ export interface paths {
          *     - `preference` (the signed-in user only, not administrators): the user
          *       saved or cleared a preference, from any device. The id is the key
          *       (`getPreference`); refetch it.
+         *     - `library` (every user who may see that library, and
+         *       administrators): titles were added to or removed from the library,
+         *       or their metadata or artwork changed. The id is the library. Refetch
+         *       its titles (`listTitles`), the Home rows (`getRow`) and the open
+         *       title's details. While a library's metadata is fetched it comes
+         *       often, so a client may wait a moment and refetch once.
          *
          *     The client sends no data: a text or binary frame closes the socket
          *     with 1003, and more than 1 KiB closes it with 1009. The server sends
@@ -7536,10 +7542,10 @@ export interface components {
             /** @enum {string} */
             t: "change";
             /**
-             * @description `job` and `grab` reach administrators only; `request` reaches administrators and the user who made it; `preference` reaches only the user it belongs to.
+             * @description `job` and `grab` reach administrators only; `request` reaches administrators and the user who made it; `preference` reaches only the user it belongs to; `library` (the ids are libraries whose titles changed) reaches every user who may see that library.
              * @enum {string}
              */
-            kind: "job" | "grab" | "request" | "preference";
+            kind: "job" | "grab" | "request" | "preference" | "library";
             /** @description The changed rows, each once. */
             ids: string[];
         } | {

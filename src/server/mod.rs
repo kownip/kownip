@@ -417,7 +417,9 @@ impl Server {
         }
 
         // The event stream: which rows changed, for every signed-in user.
-        events::Handler::new(deps.db.changes().clone(), Arc::clone(&deps.users)).routes(&mut mux);
+        let access = deps.access.clone().map(|a| a as Arc<dyn identity::Access>);
+        events::Handler::new(deps.db.changes().clone(), Arc::clone(&deps.users), access)
+            .routes(&mut mux);
 
         // The Lounge Rooms routes.
         if let (Some(lounges), Some(store), Some(access)) = (

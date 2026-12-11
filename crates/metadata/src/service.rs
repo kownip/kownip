@@ -21,6 +21,13 @@ pub struct Config {
     pub now: Option<Arc<dyn Fn() -> Timestamp + Send + Sync>>,
 }
 
+/// What the second part of a movie's refresh stores.
+pub(super) struct MovieDetails {
+    /// The library row, after a merge.
+    pub id: String,
+    infos: Vec<MovieInfo>,
+}
+
 /// Matches movies and series to provider results and applies them.
 pub struct Service {
     pub(super) still_policy: Arc<moss_platform::live::Live<super::StillPolicy>>,
@@ -117,7 +124,8 @@ impl Service {
     }
 
     /// Looks the movie up at every configured provider and, if any match,
-    /// applies the merged metadata and downloads artwork.
+    /// applies the merged metadata, then downloads its artwork and stores its
+    /// credits.
     ///
     /// Returns Go's `(Outcome, error)` pair: a refresh that has already applied
     /// the metadata reports `Matched` together with the error that stopped it
@@ -127,35 +135,101 @@ impl Service {
         movie_id: &str,
         cancel: &tokio_util::sync::CancellationToken,
     ) -> super::RefreshOutcome {
-        // Rejected up front: the id becomes a directory name under data_dir.
-        if !safe_id(movie_id) {
-            return (
-                None,
-                Some(Error::message(format!(
-                    "metadata: invalid movie id {movie_id:?}"
-                ))),
-            );
-        }
-        let movie = match self.store.get_movie(movie_id).await {
-            Ok(movie) => movie,
-            Err(e) => return (None, Some(Error::Catalog(e).context("metadata: get movie"))),
+        let (outcome, details) = self.identify_movie(movie_id, cancel).await;
+        let Some(details) = details else {
+            return outcome;
         };
-        if movie.match_status == moss_catalog::MATCH_MANUAL {
-            return (Some(Outcome::Skipped), None);
+        let stored = self.store_movie_details(&details, cancel).await;
+        (Some(Outcome::Matched), stored.err())
+    }
+
+    /// The first part of [`Service::refresh_movie`], which shows the film: its
+    /// metadata, its link and its artwork. The details are what the second
+    /// part needs; `None` when there is nothing more to do.
+    pub(super) async fn identify_movie(
+        &self,
+        movie_id: &str,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> (super::RefreshOutcome, Option<MovieDetails>) {
+        let (outcome, infos) = match self.find_movie(movie_id).await {
+            Ok(found) => found,
+            Err(e) => return ((None, Some(e)), None),
+        };
+        if infos.is_empty() {
+            return ((Some(outcome), None), None);
         }
-        let stored = match self
+        // From here the movie is matched: Go reports that outcome together
+        // with any later failure.
+        match self.link_movie(movie_id, infos, cancel).await {
+            Ok(details) => ((Some(outcome), None), Some(details)),
+            Err(e) => ((Some(outcome), Some(e)), None),
+        }
+    }
+
+    /// The second part of [`Service::refresh_movie`] on its own: asks the
+    /// providers again, by the ids the first part stored. A movie that is no
+    /// longer matched is done.
+    pub(super) async fn refresh_movie_details(
+        &self,
+        movie_id: &str,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<()> {
+        let movie = self
+            .store
+            .get_movie(movie_id)
+            .await
+            .map_err(|e| Error::Catalog(e).context("metadata: get movie"))?;
+        if movie.match_status != moss_catalog::MATCH_MATCHED {
+            return Ok(());
+        }
+        let stored = self
             .store
             .external_ids(moss_catalog::OWNER_MOVIE, movie_id)
             .await
-        {
-            Ok(stored) => stored,
-            Err(e) => {
-                return (
-                    None,
-                    Some(Error::Catalog(e).context("metadata: external ids")),
-                )
+            .map_err(|e| Error::Catalog(e).context("metadata: external ids"))?;
+        let mut infos = Vec::new();
+        for provider in self.providers.iter() {
+            if !self.routing.serves(provider.name(), super::Kind::Movie) {
+                continue;
             }
+            let Some(id) = stored.get(provider.name()) else {
+                continue;
+            };
+            match provider.movie(id).await {
+                Ok(info) => infos.push(complete(info, provider.as_ref(), id)),
+                Err(e) if e.is_not_configured() || e.is_not_found() => {}
+                Err(e) => return Err(e.context(&format!("metadata: {}", provider.name()))),
+            }
+        }
+        let details = MovieDetails {
+            id: movie.id,
+            infos,
         };
+        self.store_movie_details(&details, cancel).await
+    }
+
+    /// Looks the movie up and applies the merged metadata. The infos are empty
+    /// unless it matched.
+    async fn find_movie(&self, movie_id: &str) -> Result<(Outcome, Vec<MovieInfo>)> {
+        // Rejected up front: the id becomes a directory name under data_dir.
+        if !safe_id(movie_id) {
+            return Err(Error::message(format!(
+                "metadata: invalid movie id {movie_id:?}"
+            )));
+        }
+        let movie = self
+            .store
+            .get_movie(movie_id)
+            .await
+            .map_err(|e| Error::Catalog(e).context("metadata: get movie"))?;
+        if movie.match_status == moss_catalog::MATCH_MANUAL {
+            return Ok((Outcome::Skipped, Vec::new()));
+        }
+        let stored = self
+            .store
+            .external_ids(moss_catalog::OWNER_MOVIE, movie_id)
+            .await
+            .map_err(|e| Error::Catalog(e).context("metadata: external ids"))?;
 
         let mut infos: Vec<MovieInfo> = Vec::new();
         let mut used = 0;
@@ -163,64 +237,52 @@ impl Service {
             if !self.routing.serves(provider.name(), super::Kind::Movie) {
                 continue;
             }
-            let looked = self
+            let (info, configured) = self
                 .lookup(
                     provider.as_ref(),
                     &movie,
                     stored.get(provider.name()).cloned(),
                 )
-                .await;
-            let (info, configured) = match looked {
-                Ok(value) => value,
-                Err(e) => {
-                    return (
-                        None,
-                        Some(e.context(&format!("metadata: {}", provider.name()))),
-                    )
-                }
-            };
+                .await
+                .map_err(|e| e.context(&format!("metadata: {}", provider.name())))?;
             if !configured {
                 continue;
             }
             used += 1;
-            if let Some(info) = info {
-                infos.push(info);
-            }
+            infos.extend(info);
         }
         if used == 0 {
-            return (Some(Outcome::Skipped), None);
+            return Ok((Outcome::Skipped, infos));
         }
         if infos.is_empty() {
-            return (Some(Outcome::Unmatched), None);
+            return Ok((Outcome::Unmatched, infos));
         }
 
+        let update = build_update(&movie, &merge_infos(&infos))
+            .map_err(|e| Error::Catalog(e).context("metadata: build update"))?;
+        self.store
+            .apply_movie_metadata(movie_id, &update)
+            .await
+            .map_err(|e| Error::Catalog(e).context("metadata: apply"))?;
+        Ok((Outcome::Matched, infos))
+    }
+
+    /// Stores the matched movie's ids, links it to its title and downloads
+    /// the artwork.
+    async fn link_movie(
+        &self,
+        movie_id: &str,
+        infos: Vec<MovieInfo>,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<MovieDetails> {
         let merged = merge_infos(&infos);
-        let update = match build_update(&movie, &merged) {
-            Ok(update) => update,
-            Err(e) => {
-                return (
-                    None,
-                    Some(Error::Catalog(e).context("metadata: build update")),
-                )
-            }
-        };
-        if let Err(e) = self.store.apply_movie_metadata(movie_id, &update).await {
-            return (None, Some(Error::Catalog(e).context("metadata: apply")));
-        }
-
-        // From here the movie is matched: Go reports that outcome together
-        // with any later failure.
         for (name, value) in &merged.other_ids {
-            if let Err(e) = self
-                .store
+            self.store
                 .set_external_id(moss_catalog::OWNER_MOVIE, movie_id, name, value)
                 .await
-            {
-                return (
-                    Some(Outcome::Matched),
-                    Some(Error::Catalog(e).context(&format!("metadata: set external id {name}"))),
-                );
-            }
+                .map_err(|e| {
+                    Error::Catalog(e).context(&format!("metadata: set external id {name}"))
+                })?;
         }
         // Provider ids last so they win over an other_ids entry of the same
         // name. The linked title's own id is stored with the link.
@@ -231,23 +293,8 @@ impl Service {
                 && info.external_id == title.provider_id
         };
         for info in &infos {
-            if let Some(credits) = &info.credits {
-                if let Err(e) = self
-                    .store_credits(
-                        moss_catalog::OWNER_MOVIE,
-                        movie_id,
-                        &info.provider,
-                        credits,
-                        cancel,
-                    )
-                    .await
-                {
-                    return (Some(Outcome::Matched), Some(e));
-                }
-            }
             if !with_link(info) {
-                if let Err(e) = self
-                    .store
+                self.store
                     .set_external_id(
                         moss_catalog::OWNER_MOVIE,
                         movie_id,
@@ -255,58 +302,66 @@ impl Service {
                         &info.external_id,
                     )
                     .await
-                {
-                    return (
-                        Some(Outcome::Matched),
-                        Some(
-                            Error::Catalog(e)
-                                .context(&format!("metadata: set external id {}", info.provider)),
-                        ),
-                    );
-                }
+                    .map_err(|e| {
+                        Error::Catalog(e)
+                            .context(&format!("metadata: set external id {}", info.provider))
+                    })?;
             }
             if !info.raw.is_empty() {
-                if let Err(e) = self
-                    .store
+                self.store
                     .save_provider_data(movie_id, &info.provider, (self.now)(), &info.raw)
                     .await
-                {
-                    return (
-                        Some(Outcome::Matched),
-                        Some(
-                            Error::Catalog(e).context(&format!(
-                                "metadata: save provider data {}",
-                                info.provider
-                            )),
-                        ),
-                    );
-                }
+                    .map_err(|e| {
+                        Error::Catalog(e)
+                            .context(&format!("metadata: save provider data {}", info.provider))
+                    })?;
             }
         }
 
         // The film may have merged into an older row of its library.
         let (meta, movie_id) =
-            match super::titles::link_title(self, moss_catalog::OWNER_MOVIE, movie_id, title).await
-            {
-                Ok(linked) => linked,
-                Err(e) => return (Some(Outcome::Matched), Some(e)),
-            };
-        let movie_id = movie_id.as_str();
+            super::titles::link_title(self, moss_catalog::OWNER_MOVIE, movie_id, title).await?;
         super::titles::keep_title_ids(self, moss_catalog::OWNER_MOVIE, &meta, &merged.other_ids)
             .await;
         // The art goes on the title's metadata row, shared by every library
         // that holds the film.
         let (owner_kind, owner_id) =
-            moss_catalog::image_owner::art_owner(moss_catalog::OWNER_MOVIE, movie_id, Some(&meta));
-        if let Err(e) = self
-            .refresh_images(owner_kind, &owner_id, &merged, cancel)
-            .await
-        {
-            return (Some(Outcome::Matched), Some(e));
+            moss_catalog::image_owner::art_owner(moss_catalog::OWNER_MOVIE, &movie_id, Some(&meta));
+        self.refresh_images(owner_kind, &owner_id, &merged, cancel)
+            .await?;
+        // Downloads fail quietly on cancel; surface it so callers stop.
+        if cancel.is_cancelled() {
+            return Err(Error::Canceled);
+        }
+        Ok(MovieDetails {
+            id: movie_id,
+            infos,
+        })
+    }
+
+    /// Stores the movie's credits, with every person's photo.
+    async fn store_movie_details(
+        &self,
+        details: &MovieDetails,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<()> {
+        for info in &details.infos {
+            if let Some(credits) = &info.credits {
+                self.store_credits(
+                    moss_catalog::OWNER_MOVIE,
+                    &details.id,
+                    &info.provider,
+                    credits,
+                    cancel,
+                )
+                .await?;
+            }
         }
         // Downloads fail quietly on cancel; surface it so callers stop.
-        let error = cancel.is_cancelled().then_some(Error::Canceled);
-        (Some(Outcome::Matched), error)
+        if cancel.is_cancelled() {
+            return Err(Error::Canceled);
+        }
+        Ok(())
     }
 
     /// Finds the movie at one provider. `configured` is false when the provider

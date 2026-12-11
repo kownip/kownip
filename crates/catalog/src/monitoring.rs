@@ -105,6 +105,10 @@ impl Store {
     ) -> Result<bool> {
         let mut tx = self.db.begin().await?;
         let found = monitor_wanted_tx(&mut tx, metadata_id, library_id, wanted).await?;
+        if found {
+            // A library's list also holds its monitored titles.
+            self.touch_library(&mut tx, library_id).await?;
+        }
         tx.commit().await?;
         Ok(found)
     }

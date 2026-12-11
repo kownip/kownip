@@ -170,16 +170,24 @@ impl Store {
         Ok(())
     }
 
+    /// Moves the stamp of library `library_id`, so cached title lists
+    /// revalidate, and announces that its titles changed.
     pub(crate) async fn touch_library(&self, tx: &mut Tx, library_id: &str) -> Result<()> {
-        const TOUCH: &str = "updated_at = CASE WHEN updated_at >= ? THEN updated_at + 1 ELSE ? END";
         let now = self.now();
-        tx.execute(
-            tx.query(&format!("UPDATE libraries SET {TOUCH} WHERE id = ?"))
+        let moved = tx
+            .execute(
+                tx.query(
+                    "UPDATE libraries SET updated_at = \
+                     CASE WHEN updated_at >= ? THEN updated_at + 1 ELSE ? END WHERE id = ?",
+                )
                 .bind(now)
                 .bind(now)
                 .bind(library_id.to_string()),
-        )
-        .await?;
+            )
+            .await?;
+        if moved > 0 {
+            tx.announce(moss_platform::changes::Change::library(library_id));
+        }
         Ok(())
     }
 
@@ -190,18 +198,52 @@ impl Store {
         table: LibraryRowTable,
         id: &str,
     ) -> Result<()> {
-        const TOUCH: &str = "updated_at = CASE WHEN updated_at >= ? THEN updated_at + 1 ELSE ? END";
-        let now = self.now();
-        tx.execute(
-            tx.query(&format!(
-                "UPDATE libraries SET {TOUCH} WHERE id = (SELECT library_id FROM {} WHERE id = ?)",
-                table.as_sql()
-            ))
-            .bind(now)
-            .bind(now)
-            .bind(id.to_string()),
-        )
-        .await?;
+        let query = format!("SELECT library_id FROM {} WHERE id = ?", table.as_sql());
+        let row = tx
+            .fetch_optional(tx.query(&query).bind(id.to_string()))
+            .await?;
+        match row {
+            Some(row) => {
+                self.touch_library(tx, &row.get::<String>("library_id")?)
+                    .await
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// Moves the stamp of every library that shows a title `(owner_kind,
+    /// owner_id)` is, or is part of. A `titles_metadata` row (a title's, or a
+    /// season's or episode's under it) counts for each library that holds the
+    /// title; a person for none.
+    pub(crate) async fn touch_owner_libraries(
+        &self,
+        tx: &mut Tx,
+        owner_kind: &str,
+        owner_id: &str,
+    ) -> Result<()> {
+        let (query, binds) = if owner_kind == OWNER_METADATA {
+            (
+                "SELECT library_id FROM movies WHERE metadata_id = ? \
+                 UNION SELECT library_id FROM series WHERE metadata_id = ? \
+                 UNION SELECT s.library_id FROM titles_metadata t \
+                 JOIN series s ON s.metadata_id = t.parent_id WHERE t.id = ? \
+                 ORDER BY library_id",
+                3,
+            )
+        } else {
+            match owner_library_sql(owner_kind) {
+                Some(query) => (query, 1),
+                None => return Ok(()),
+            }
+        };
+        let mut query = tx.query(query);
+        for _ in 0..binds {
+            query = query.bind(owner_id.to_string());
+        }
+        for row in &tx.fetch_all(query).await? {
+            self.touch_library(tx, &row.get::<String>("library_id")?)
+                .await?;
+        }
         Ok(())
     }
 
@@ -608,17 +650,7 @@ impl Store {
         owner_kind: &str,
         owner_id: &str,
     ) -> Result<String> {
-        let query = match owner_kind {
-            OWNER_MOVIE => "SELECT library_id FROM movies WHERE id = ?",
-            OWNER_SERIES => "SELECT library_id FROM series WHERE id = ?",
-            OWNER_SEASON => {
-                "SELECT s.library_id FROM seasons n JOIN series s ON s.id = n.series_id WHERE n.id = ?"
-            }
-            OWNER_EPISODE => {
-                "SELECT s.library_id FROM episodes e JOIN series s ON s.id = e.series_id WHERE e.id = ?"
-            }
-            _ => return Err(Error::NotFound),
-        };
+        let query = owner_library_sql(owner_kind).ok_or(Error::NotFound)?;
         let row = db
             .query(query)
             .bind(owner_id.to_string())
@@ -2466,6 +2498,22 @@ fn scan_season(row: &db::Row) -> Result<Season> {
         air_date: nullable(row, "air_date")?,
         added_at: Timestamp(row.get("added_at")?),
         updated_at: Timestamp(row.get("updated_at")?),
+    })
+}
+
+/// The query for the library that holds the movie, series, season or episode
+/// bound to it; `None` for another owner kind.
+fn owner_library_sql(owner_kind: &str) -> Option<&'static str> {
+    Some(match owner_kind {
+        OWNER_MOVIE => "SELECT library_id FROM movies WHERE id = ?",
+        OWNER_SERIES => "SELECT library_id FROM series WHERE id = ?",
+        OWNER_SEASON => {
+            "SELECT s.library_id FROM seasons n JOIN series s ON s.id = n.series_id WHERE n.id = ?"
+        }
+        OWNER_EPISODE => {
+            "SELECT s.library_id FROM episodes e JOIN series s ON s.id = e.series_id WHERE e.id = ?"
+        }
+        _ => return None,
     })
 }
 

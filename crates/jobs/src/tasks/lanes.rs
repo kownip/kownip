@@ -9,6 +9,10 @@ pub const LANE_DISK: &str = "disk";
 pub const LANE_CPU: &str = "cpu";
 /// Metadata tasks.
 pub const LANE_TMDB: &str = "tmdb";
+/// The lane of a title's details (cast, seasons, episodes), which take long:
+/// apart from [`LANE_TMDB`], so a new title's poster never waits for another
+/// title's details. The size of [`LANE_TMDB`].
+pub const LANE_TMDB_DETAILS: &str = "tmdb_details";
 /// Intro and credits detection reads (`segments.extract`). Its size is fixed;
 /// the governor closes it outside quiet hours and while streams transcode.
 pub const LANE_SEGMENTS: &str = "segments";
@@ -40,7 +44,8 @@ pub struct LaneSizes {
 
 impl LaneSizes {
     /// Applies the defaults for `procs` (`runtime.GOMAXPROCS`): workers
-    /// `max(4, procs)`, disk 4, cpu `max(1, procs/2)`, tmdb 1, segments and
+    /// `max(4, procs)`, disk 4, cpu `max(1, procs/2)`, tmdb and
+    /// tmdb_details 1, segments and
     /// segments_now [`SEGMENTS_LANE_SIZE`], prefetch and prefetch_now 1 (not
     /// configurable).
     /// A lane absent
@@ -52,6 +57,7 @@ impl LaneSizes {
         out.insert(LANE_DISK.to_string(), or(self.disk, 4));
         out.insert(LANE_CPU.to_string(), or(self.cpu, (procs / 2).max(1)));
         out.insert(LANE_TMDB.to_string(), or(self.tmdb, 1));
+        out.insert(LANE_TMDB_DETAILS.to_string(), or(self.tmdb, 1));
         out.insert(LANE_SEGMENTS.to_string(), SEGMENTS_LANE_SIZE);
         out.insert(LANE_SEGMENTS_NOW.to_string(), SEGMENTS_LANE_SIZE);
         out.insert(LANE_PREFETCH.to_string(), 1);

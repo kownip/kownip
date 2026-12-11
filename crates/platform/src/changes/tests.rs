@@ -11,11 +11,11 @@ fn ids(batch: &Batch) -> Vec<(Kind, &str)> {
 fn an_admin_hears_everything_and_a_user_only_their_own() {
     let admins = Audience::Admins;
     let owner = Audience::Owner("u1".to_string());
-    assert!(admins.reaches("a", true));
-    assert!(owner.reaches("a", true));
-    assert!(!admins.reaches("u1", false));
-    assert!(owner.reaches("u1", false));
-    assert!(!owner.reaches("u2", false));
+    assert!(admins.reaches("a", true, |_| false));
+    assert!(owner.reaches("a", true, |_| false));
+    assert!(!admins.reaches("u1", false, |_| false));
+    assert!(owner.reaches("u1", false, |_| false));
+    assert!(!owner.reaches("u2", false, |_| false));
 }
 
 #[test]
@@ -25,11 +25,20 @@ fn a_preference_reaches_its_user_and_nobody_else() {
         (change.kind, change.id.as_str()),
         (Kind::Preference, "appearance")
     );
-    assert!(change.audience.reaches("u1", false));
-    assert!(change.audience.reaches("u1", true));
+    assert!(change.audience.reaches("u1", false, |_| false));
+    assert!(change.audience.reaches("u1", true, |_| false));
     // Not another user, and not an administrator who is another user.
-    assert!(!change.audience.reaches("u2", false));
-    assert!(!change.audience.reaches("a", true));
+    assert!(!change.audience.reaches("u2", false, |_| false));
+    assert!(!change.audience.reaches("a", true, |_| false));
+}
+
+#[test]
+fn a_library_reaches_who_may_see_it_and_every_administrator() {
+    let change = Change::library("films");
+    assert_eq!(change.kind.name(), "library");
+    assert!(change.audience.reaches("u1", false, |id| id == "films"));
+    assert!(!change.audience.reaches("u1", false, |id| id == "shows"));
+    assert!(change.audience.reaches("root", true, |_| false));
 }
 
 #[test]
@@ -106,8 +115,14 @@ fn server_kinds_reach_no_client() {
         Change::key_revoked("k1"),
         Change::scanned("lib1"),
     ] {
-        assert!(!change.audience.reaches("root", true), "{change:?}");
-        assert!(!change.audience.reaches("u1", false), "{change:?}");
+        assert!(
+            !change.audience.reaches("root", true, |_| false),
+            "{change:?}"
+        );
+        assert!(
+            !change.audience.reaches("u1", false, |_| false),
+            "{change:?}"
+        );
     }
 }
 

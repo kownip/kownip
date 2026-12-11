@@ -3276,6 +3276,91 @@ async fn profile_of(cat: &moss_catalog::Store, person_id: &str) -> Option<moss_c
         .find(|i| i.kind == moss_catalog::IMAGE_PROFILE)
 }
 
+/// Home shows a title's poster, so it must not wait for the cast photos or
+/// the seasons of the title.
+#[tokio::test]
+async fn a_title_gets_its_art_before_its_cast_and_seasons() {
+    use moss_platform::db::dbtest;
+    let server = crate::testing::MediaServer::start().await;
+    let db = dbtest::open_test_db().await;
+    let cat = Arc::new(moss_catalog::Store::new(db.db().clone()));
+    let shows = moss_catalog::testing::show_library(&cat).await;
+    let series = moss_catalog::testing::series(&cat, &shows, "Lacking", 2020).await;
+    moss_catalog::testing::season(&cat, &series, 1).await;
+    let films = moss_catalog::testing::library(&cat).await;
+    let movie = moss_catalog::testing::movie(&cat, &films, "Dune", 2021).await;
+
+    let image = |path: &str| {
+        vec![ImageRef {
+            url: format!("{}/{path}", server.url),
+            ..ImageRef::default()
+        }]
+    };
+    let cast = |id: &str| {
+        Some(vec![person_credit(
+            id,
+            &format!("{}/png?cast{id}", server.url),
+            "Lead",
+        )])
+    };
+    let mut p = tmdb_series_provider(
+        SeriesInfo {
+            provider: "tmdb".into(),
+            external_id: "77".into(),
+            title: "Lacking".into(),
+            year: 2020,
+            posters: image("poster?show"),
+            credits: cast("1"),
+            seasons: vec![SeasonInfo {
+                number: 1,
+                ..SeasonInfo::default()
+            }],
+            ..SeriesInfo::default()
+        },
+        vec![(
+            1,
+            SeasonInfo {
+                number: 1,
+                posters: image("poster?season"),
+                ..SeasonInfo::default()
+            },
+        )],
+    );
+    let dune = tmdb_provider(vec![MovieInfo {
+        external_id: "1".into(),
+        title: "Dune".into(),
+        year: 2021,
+        posters: image("poster?film"),
+        credits: cast("2"),
+        ..MovieInfo::default()
+    }]);
+    (p.search, p.infos) = (dune.search, dune.infos);
+    let data_dir = tempfile::tempdir().expect("data dir").keep();
+    let service = Service::new(
+        Arc::clone(&cat) as Arc<dyn MetadataStore>,
+        vec![provider(p)],
+        super::ServiceConfig {
+            data_dir: data_dir.to_string_lossy().into_owned(),
+            now: Some(Arc::new(fixed_now)),
+            ..super::ServiceConfig::default()
+        },
+    )
+    .expect("service");
+
+    refresh_series(&service, &series.id).await.expect("series");
+    refresh(&service, &movie.id).await.expect("film");
+    assert_eq!(
+        server.asked(),
+        [
+            "/poster?show",
+            "/png?cast1",
+            "/poster?season",
+            "/poster?film",
+            "/png?cast2"
+        ]
+    );
+}
+
 #[tokio::test]
 async fn credits_store_each_photo_once_and_drop_a_cleared_one() {
     use moss_platform::db::dbtest;

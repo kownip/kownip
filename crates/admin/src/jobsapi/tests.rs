@@ -466,6 +466,7 @@ async fn queue_reports_lanes_pending_and_running_tasks() {
             "segments",
             "segments_now",
             "tmdb",
+            "tmdb_details",
             "workers"
         ]
     );

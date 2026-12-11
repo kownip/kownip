@@ -551,6 +551,90 @@ async fn ordering() {
     h.stop().await;
 }
 
+/// A "late" kind that waits for "early" tasks, each on a lane of its own;
+/// "other" shares the lane of "early".
+async fn early_and_late() -> (Harness, Gate) {
+    let gate = Gate::new();
+    let h = Harness::new(
+        LaneSizes {
+            tmdb: 1,
+            ..LaneSizes::default()
+        },
+        vec![
+            Kind {
+                lanes: vec![LANE_TMDB.to_string()],
+                ..owned_kind("early", gate.handler())
+            },
+            Kind {
+                lanes: vec![LANE_TMDB.to_string()],
+                ..owned_kind("other", gate.handler())
+            },
+            Kind {
+                lanes: vec![LANE_TMDB_DETAILS.to_string()],
+                after: vec!["early".to_string()],
+                ..owned_kind("late", gate.handler())
+            },
+        ],
+    )
+    .await;
+    (h, gate)
+}
+
+#[tokio::test]
+async fn a_kind_waits_for_another_kinds_ready_and_running_tasks() {
+    let (h, gate) = early_and_late().await;
+    let seed = vec![nt("late", "late-a"), nt("early", "early-a")];
+    h.start_job("j", "a", Priority::Normal, seed).await;
+    h.start_job("j", "b", Priority::Normal, vec![nt("early", "early-b")])
+        .await;
+    // A retry that is not due and a lower priority hold nothing back.
+    let due = NewTask {
+        run_after: h.now().add(HOUR),
+        ..nt("early", "early-retry")
+    };
+    h.enqueue(Priority::Normal, vec![due]).await;
+    h.enqueue(Priority::Idle, vec![nt("early", "early-idle")])
+        .await;
+    h.run();
+    for _ in 0..2 {
+        assert!(gate.next().await.starts_with("early-"));
+        gate.expect_quiet().await;
+        gate.release();
+    }
+    gate.expect_start(&["late-a", "early-idle"]).await;
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn a_started_task_does_not_hold_back_the_kind_it_waited_for() {
+    let (h, gate) = early_and_late().await;
+    h.run();
+    h.enqueue(Priority::Normal, vec![nt("late", "late-a")])
+        .await;
+    gate.expect_start(&["late-a"]).await;
+    h.enqueue(Priority::Normal, vec![nt("early", "early-a")])
+        .await;
+    gate.expect_start(&["early-a"]).await;
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn pausing_a_job_frees_the_tasks_that_waited_for_it() {
+    let (h, gate) = early_and_late().await;
+    h.run();
+    h.enqueue(Priority::Normal, vec![nt("other", "other-a")])
+        .await;
+    gate.expect_start(&["other-a"]).await;
+    let seed = vec![nt("early", "early-a")];
+    let job = h.start_job("j", "a", Priority::Normal, seed).await;
+    h.enqueue(Priority::Normal, vec![nt("late", "late-a")])
+        .await;
+    gate.expect_quiet().await;
+    h.scheduler.pause_job(&job.id).await.expect("pause");
+    gate.expect_start(&["late-a"]).await;
+    h.stop().await;
+}
+
 #[tokio::test]
 async fn boost_sorts_first_at_its_level() {
     let rec = Arc::new(Recorder::default());

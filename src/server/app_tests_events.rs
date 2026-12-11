@@ -350,3 +350,54 @@ async fn a_saved_preference_reaches_that_users_devices_and_nobody_else() {
     marker(&fx.env, &mut bob, &fx.bob_id).await;
     marker(&fx.env, &mut admin, "anyone").await;
 }
+
+/// A poster stored in a library reaches the stream of everyone who may see
+/// it, and follows a change of who that is.
+#[tokio::test]
+async fn stored_artwork_reaches_everyone_who_may_see_the_library() {
+    let fx = fixture().await;
+    let library = fx.env.create_library("Films", "movies").await;
+    let store = &fx.env.app.store;
+    let films = store.get_library(&library).await.expect("library");
+    let film = moss_catalog::testing::movie(store, &films, "Alpha", 2000).await;
+    moss_catalog::testing::file(store, &films, &film, "Alpha.mkv").await;
+    let access = format!("/api/v1/admin/libraries/{library}/access");
+    let grant = |users: Vec<String>| {
+        let body = json!({"role_ids": [], "user_ids": users});
+        fx.env.call(http::Method::PUT, &access, Some(body))
+    };
+    let poster = || async {
+        let image = moss_catalog::Image {
+            file_path: "images/a.jpg".to_string(),
+            ..moss_catalog::Image::default()
+        };
+        store
+            .replace_images(
+                moss_catalog::OWNER_MOVIE,
+                &film.id,
+                moss_catalog::IMAGE_POSTER,
+                &[image],
+            )
+            .await
+            .expect("poster");
+    };
+    let heard = json!({"t": "change", "kind": "library", "ids": [library]});
+
+    let mut admin = open(fx.addr, &fx.env.token).await;
+    let mut alice = open(fx.addr, &fx.alice).await;
+    let mut bob = open(fx.addr, &fx.bob).await;
+    // The grant itself tells alice: titles came into her view.
+    assert_eq!(grant(vec![fx.alice_id.clone()]).await.0, 200);
+    assert_eq!(recv(&mut admin).await, heard);
+    assert_eq!(recv(&mut alice).await, heard);
+    poster().await;
+    assert_eq!(recv(&mut admin).await, heard);
+    assert_eq!(recv(&mut alice).await, heard);
+
+    // The grant moves from alice to bob.
+    assert_eq!(grant(vec![fx.bob_id.clone()]).await.0, 200);
+    assert_eq!(recv(&mut bob).await, heard, "bob's first frame");
+    poster().await;
+    assert_eq!(recv(&mut bob).await, heard);
+    marker(&fx.env, &mut alice, &fx.alice_id).await;
+}

@@ -1501,6 +1501,7 @@ fn lane_sizes_resolve() {
     assert_eq!(sizes[LANE_DISK], 4);
     assert_eq!(sizes[LANE_CPU], 4);
     assert_eq!(sizes[LANE_TMDB], 1);
+    assert_eq!(sizes[LANE_TMDB_DETAILS], 1);
     assert_eq!(sizes[LANE_PREFETCH], 1);
     assert_eq!(sizes[LANE_PREFETCH_NOW], 1);
 
@@ -1520,9 +1521,10 @@ fn lane_sizes_resolve() {
             configured[LANE_WORKERS],
             configured[LANE_DISK],
             configured[LANE_CPU],
-            configured[LANE_TMDB]
+            configured[LANE_TMDB],
+            configured[LANE_TMDB_DETAILS]
         ),
-        (2, 1, 3, 5)
+        (2, 1, 3, 5, 5)
     );
 }
 
