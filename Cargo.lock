@@ -3398,6 +3398,7 @@ dependencies = [
  "moss-mock",
  "moss-platform",
  "moss-release",
+ "moss-usenet",
  "moss-vodengine",
  "percent-encoding",
  "reqwest 0.12.28",

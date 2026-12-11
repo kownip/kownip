@@ -41,9 +41,7 @@ pub enum Marker {
     },
     /// A file of a post, read through the built-in Usenet engine.
     Usenet {
-        /// The provider's key (host, port, user name; no password).
-        server: String,
-        /// The file's layout (InfiniDysk's metadata blob, base64).
+        /// The file's layout (serialized Usenet source JSON).
         layout: String,
         /// The file's size in bytes.
         size: u64,
@@ -301,7 +299,7 @@ pub type Reopen = Arc<dyn Fn() -> Result<Pin<Box<dyn Stream>>, String> + Send + 
 ///
 /// vod shares one open file per asset, so every request for the asset reads
 /// through the same [`BlockingReader`]. A stream keeps one read-ahead window
-/// (InfiniDysk's `SegmentReader` cancels its fetches on a far seek), so two
+/// (`SegmentReader` cancels its fetches on a far seek), so two
 /// segment builds at different places would reset each other's window on
 /// every read. With a pool each build keeps its own stream. The engines share
 /// one download budget, so more streams do not mean more memory in flight.

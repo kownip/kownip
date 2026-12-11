@@ -1,0 +1,678 @@
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::Duration;
+
+use tokio_util::sync::CancellationToken;
+
+use moss_usenet::nntp::{Body, Client, ClientOptions, NoMetrics, RepairLookup, Workload};
+use moss_usenet::plan::{Source, SourceReader};
+use moss_usenet::reader::{Budget, Cache, Filler, ReaderOpts, Report};
+use moss_vodengine::storage::stream::Stream;
+
+use super::client::{to_provider, Server, UsenetClient, IDLE_TIMEOUT};
+use super::{err, safe, UsenetEngine};
+use crate::Error;
+
+/// Memory readers may hold for articles fetched ahead.
+pub(super) const BUDGET_BYTES: usize = 256 * 1024 * 1024;
+
+/// Memory for decoded articles shared by every reader on a runtime.
+const SEGMENT_CACHE_BYTES: u64 = 256 * 1024 * 1024;
+
+/// The name of a job's patch list in its patch folder.
+pub const PATCH_LIST: &str = "patches.json";
+
+/// One rebuilt article, written by the PAR2 repair
+/// (`acquisition::usenet_repair`). A read of `message_id` gets these bytes.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Patch {
+    /// The message id, without angle brackets.
+    pub message_id: String,
+    /// The file with the decoded bytes, relative to the runtime's patches folder.
+    pub path: String,
+    /// Where the article starts in its posted file.
+    pub offset: u64,
+    /// The decoded length.
+    pub length: u64,
+    /// The size of the posted file.
+    pub file_size: u64,
+}
+
+/// Called when a job completes or fails (see [`UsenetRuntime::on_settled`]).
+pub(super) type Settled = Arc<dyn Fn() + Send + Sync>;
+
+/// What the readers and downloads of a runtime tell background work
+/// on Usenet (health checks, repairs, fast start), which gives way to them.
+#[derive(Default)]
+pub(super) struct Signals {
+    /// Readers open for playback, plus downloads running.
+    open: AtomicUsize,
+    /// Notified when `open` drops to 0.
+    idle: tokio::sync::Notify,
+    /// Layout keys ([`moss_vodengine::storage::stream::layout_key`]) of files a
+    /// reader zero-filled an article for, since the health check last took
+    /// them.
+    misses: Mutex<HashSet<String>>,
+}
+
+impl Signals {
+    /// Notes that a read zero-filled an article of the file with layout key
+    /// `key`.
+    pub(super) fn note_miss(&self, key: &str) {
+        let mut misses = self.misses.lock().expect("misses");
+        if !misses.contains(key) {
+            misses.insert(key.to_string());
+        }
+    }
+}
+
+/// Counts one open stream or running download while it lives.
+pub struct Activity(Arc<Signals>);
+
+impl Activity {
+    pub(super) fn start(signals: &Arc<Signals>) -> Activity {
+        signals.open.fetch_add(1, Ordering::SeqCst);
+        Activity(Arc::clone(signals))
+    }
+}
+
+impl Drop for Activity {
+    fn drop(&mut self) {
+        if self.0.open.fetch_sub(1, Ordering::SeqCst) == 1 {
+            self.0.idle.notify_waiters();
+        }
+    }
+}
+
+/// A stream that counts as [`Activity`] while open.
+struct Counted {
+    inner: Pin<Box<dyn Stream>>,
+    _activity: Activity,
+}
+
+impl tokio::io::AsyncRead for Counted {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        self.inner.as_mut().poll_read(cx, buf)
+    }
+}
+
+impl tokio::io::AsyncSeek for Counted {
+    fn start_seek(mut self: Pin<&mut Self>, position: std::io::SeekFrom) -> std::io::Result<()> {
+        self.inner.as_mut().start_seek(position)
+    }
+
+    fn poll_complete(
+        mut self: Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<u64>> {
+        self.inner.as_mut().poll_complete(cx)
+    }
+}
+
+impl Stream for Counted {
+    fn set_end(mut self: Pin<&mut Self>, end: u64) {
+        self.inner.as_mut().set_end(end);
+    }
+}
+
+/// A `moss_usenet` [`SourceReader`] adapted to [`Stream`].
+pub(super) struct ReadAhead(pub(super) SourceReader);
+
+impl tokio::io::AsyncRead for ReadAhead {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        Pin::new(&mut self.0).poll_read(cx, buf)
+    }
+}
+
+impl tokio::io::AsyncSeek for ReadAhead {
+    fn start_seek(mut self: Pin<&mut Self>, position: std::io::SeekFrom) -> std::io::Result<()> {
+        Pin::new(&mut self.0).start_seek(position)
+    }
+
+    fn poll_complete(
+        mut self: Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<u64>> {
+        Pin::new(&mut self.0).poll_complete(cx)
+    }
+}
+
+impl Stream for ReadAhead {
+    fn set_end(self: Pin<&mut Self>, end: u64) {
+        self.get_mut().0.set_end(end);
+    }
+}
+
+type PatchMap = Arc<Mutex<HashMap<String, (String, Patch)>>>;
+
+fn repair_lookup(patches: PatchMap, dir: PathBuf) -> RepairLookup {
+    Box::new(move |id| {
+        let (_, patch) = patches.lock().expect("patches").get(id)?.clone();
+        let dir = dir.clone();
+        Some(Box::pin(async move {
+            match tokio::fs::read(dir.join(&patch.path)).await {
+                Ok(data) if data.len() as u64 == patch.length => Ok(Some(Body {
+                    data: data.into(),
+                    offset: patch.offset,
+                    file_size: patch.file_size,
+                    part: None,
+                    total: None,
+                    name: None,
+                })),
+                _ => {
+                    tracing::warn!("usenet engine: a patch file cannot be read");
+                    Ok(None)
+                }
+            }
+        }))
+    })
+}
+
+/// Process-local runtime owning the Usenet NNTP client, segment cache, reader
+/// budget, repair patches, job folder, and per-client engines.
+pub struct UsenetRuntime {
+    folder: PathBuf,
+    client: Arc<Client>,
+    cache: Arc<Cache>,
+    budget: Budget,
+    idle_timeout: Duration,
+    /// Present once `sync_providers` has been called (authoritative provider list).
+    synced_providers: Mutex<Option<Vec<Server>>>,
+    /// Last providers installed into `client`, to avoid no-op `Client::replace`.
+    installed_providers: Mutex<Vec<Server>>,
+    engines: tokio::sync::Mutex<HashMap<String, Arc<UsenetEngine>>>,
+    signals: Arc<Signals>,
+    patches: PatchMap,
+    patched_jobs: Mutex<HashSet<String>>,
+    on_settled: Arc<RwLock<Option<Settled>>>,
+    rewarm: Arc<tokio::sync::Notify>,
+    stopped: CancellationToken,
+    fill_gate: crate::fast_start::Gate,
+}
+
+impl Drop for UsenetRuntime {
+    fn drop(&mut self) {
+        self.stopped.cancel();
+        let _ = self.client.replace(std::iter::empty());
+    }
+}
+
+impl UsenetRuntime {
+    /// Starts a Usenet runtime rooted at `folder` (`.jobs`, `patches`, `fast-start`).
+    pub fn new(folder: PathBuf) -> Self {
+        Self::with_idle_timeout(folder, IDLE_TIMEOUT)
+    }
+
+    /// [`new`](Self::new) with idle connections closing after `idle_timeout` (for tests).
+    pub fn with_idle_timeout(folder: PathBuf, idle_timeout: Duration) -> Self {
+        let options = ClientOptions {
+            pipeline_depth: 4,
+            timeout: Duration::from_secs(30),
+            idle_timeout,
+        };
+        let client = Arc::new(
+            Client::new(std::iter::empty(), options, Arc::new(NoMetrics))
+                .expect("empty provider pool is valid"),
+        );
+        let cache = Arc::new(Cache::new(SEGMENT_CACHE_BYTES));
+        let sink_cache = Arc::clone(&cache);
+        client.set_sink(Box::new(move |id, workload, body, drained| {
+            if drained && workload == Workload::Stream {
+                sink_cache.insert(id, body.data.clone());
+            }
+        }));
+        let patches: PatchMap = Arc::new(Mutex::new(HashMap::new()));
+        let patches_dir = folder.join("patches");
+        client.set_repairs(repair_lookup(Arc::clone(&patches), patches_dir));
+
+        let runtime = Self {
+            folder,
+            client,
+            cache,
+            budget: Budget::new(BUDGET_BYTES),
+            idle_timeout,
+            synced_providers: Mutex::new(None),
+            installed_providers: Mutex::new(Vec::new()),
+            engines: tokio::sync::Mutex::new(HashMap::new()),
+            signals: Arc::default(),
+            patches,
+            patched_jobs: Mutex::new(HashSet::new()),
+            on_settled: Arc::new(RwLock::new(None)),
+            rewarm: Arc::new(tokio::sync::Notify::new()),
+            stopped: CancellationToken::new(),
+            fill_gate: crate::fast_start::Gate::default(),
+        };
+        runtime.load_all_patches();
+        runtime.spawn_warm();
+        runtime
+    }
+
+    fn spawn_warm(&self) {
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let client = Arc::clone(&self.client);
+        let rewarm = Arc::clone(&self.rewarm);
+        let period = (self.idle_timeout / 2).max(Duration::from_millis(10));
+        let stopped = self.stopped.clone();
+        handle.spawn(async move {
+            stopped
+                .run_until_cancelled(async move {
+                    let mut ticks = tokio::time::interval(period);
+                    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                    loop {
+                        tokio::select! {
+                            _ = ticks.tick() => {}
+                            () = rewarm.notified() => {}
+                        }
+                        client.warm().await;
+                    }
+                })
+                .await;
+        });
+    }
+
+    /// Root folder for jobs, patches, and fast-start stores.
+    pub fn folder(&self) -> &Path {
+        &self.folder
+    }
+
+    /// Where PAR2 repair writes patches: `<folder>/patches`.
+    pub fn patches_dir(&self) -> PathBuf {
+        self.folder.join("patches")
+    }
+
+    /// The shared NNTP client.
+    pub fn client(&self) -> UsenetClient {
+        UsenetClient(Arc::clone(&self.client))
+    }
+
+    /// Whether any NNTP provider is currently configured in the runtime client.
+    pub fn has_providers(&self) -> bool {
+        !self.client.providers().is_empty()
+    }
+
+    /// Calls `f` each time a job on any engine in this runtime completes or fails.
+    pub fn on_settled(&self, f: impl Fn() + Send + Sync + 'static) {
+        *self.on_settled.write().expect("settled hook") = Some(Arc::new(f));
+    }
+
+    /// Serves `patches` of `job` from now on.
+    pub fn add_patches(&self, job: &str, patches: Vec<Patch>) {
+        let mut map = self.patches.lock().expect("patches");
+        for p in patches {
+            map.insert(p.message_id.clone(), (job.to_string(), p));
+        }
+        self.patched_jobs
+            .lock()
+            .expect("patched jobs")
+            .insert(job.to_string());
+    }
+
+    /// Stops serving the patches of `job`.
+    pub fn forget_patches(&self, job: &str) {
+        self.patches.lock().expect("patches").retain(|_, (j, _)| j != job);
+        self.patched_jobs.lock().expect("patched jobs").remove(job);
+    }
+
+    /// Whether a patch serves `message_id`.
+    pub fn patched(&self, message_id: &str) -> bool {
+        self.patches.lock().expect("patches").contains_key(message_id)
+    }
+
+    /// Reads the patch list of `job` from disk, once. A job without one is a no-op.
+    pub fn load_patches(&self, job: &str) {
+        if self.patched_jobs.lock().expect("patched jobs").contains(job) {
+            return;
+        }
+        let list = self.patches_dir().join(safe(job)).join(PATCH_LIST);
+        let patches = match std::fs::read(&list) {
+            Ok(raw) => match serde_json::from_slice::<Vec<Patch>>(&raw) {
+                Ok(p) => p,
+                Err(e) => {
+                    tracing::warn!(job, error = %e, "usenet engine: a patch list is not valid");
+                    return;
+                }
+            },
+            Err(_) => return,
+        };
+        self.add_patches(job, patches);
+    }
+
+    fn load_all_patches(&self) {
+        let dir = self.patches_dir();
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            if let Some(job) = entry.file_name().to_str() {
+                self.load_patches(job);
+            }
+        }
+    }
+
+    /// Counts one more open stream or running download on this runtime while held.
+    pub fn activity(&self) -> Activity {
+        Activity::start(&self.signals)
+    }
+
+    /// Whether any stream is open or any download runs on this runtime.
+    pub fn busy(&self) -> bool {
+        self.signals.open.load(Ordering::SeqCst) > 0
+    }
+
+    /// Returns once no stream is open and no download runs on this runtime.
+    pub async fn wait_idle(&self) {
+        loop {
+            let notified = self.signals.idle.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if !self.busy() {
+                return;
+            }
+            notified.await;
+        }
+    }
+
+    /// Takes the layout keys of files whose playback read zero-filled an article
+    /// since the last call.
+    pub fn take_misses(&self) -> Vec<String> {
+        std::mem::take(&mut *self.signals.misses.lock().expect("misses"))
+            .into_iter()
+            .collect()
+    }
+
+    fn install_providers(&self, servers: Vec<Server>) -> Result<(), Error> {
+        let mut deduped = Vec::with_capacity(servers.len());
+        let mut seen = HashSet::new();
+        for s in servers {
+            if seen.insert(s.key()) {
+                deduped.push(s);
+            }
+        }
+        let mut installed = self.installed_providers.lock().expect("installed providers");
+        if installed.len() == deduped.len()
+            && installed
+                .iter()
+                .zip(deduped.iter())
+                .all(|(a, b)| a.same_provider(b))
+        {
+            return Ok(());
+        }
+        let providers: Vec<_> = deduped
+            .iter()
+            .enumerate()
+            .map(|(i, s)| to_provider(s, i as u32))
+            .collect();
+        self.client.replace(providers).map_err(err)?;
+        *installed = deduped;
+        self.rewarm.notify_one();
+        Ok(())
+    }
+
+    /// Replaces the runtime NNTP client's providers with `servers` (all enabled
+    /// `usenet` download clients, deduped by provider key). Also updates any
+    /// matching running engine's settings.
+    pub async fn sync_providers(&self, servers: Vec<Server>) -> Result<(), Error> {
+        let mut deduped = Vec::with_capacity(servers.len());
+        let mut seen = HashSet::new();
+        for s in servers {
+            if seen.insert(s.key()) {
+                deduped.push(s);
+            }
+        }
+        *self.synced_providers.lock().expect("synced providers") = Some(deduped.clone());
+        self.install_providers(deduped.clone())?;
+        let engines = self.engines.lock().await;
+        for server in &deduped {
+            if let Some(engine) = engines.get(&server.key()) {
+                engine.apply(server)?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn sync_from_engines(&self, engines: &HashMap<String, Arc<UsenetEngine>>) -> Result<(), Error> {
+        let is_synced = self
+            .synced_providers
+            .lock()
+            .expect("synced providers")
+            .is_some();
+        if is_synced {
+            return Ok(());
+        }
+        let servers: Vec<Server> = engines.values().map(|e| e.applied()).collect();
+        self.install_providers(servers)
+    }
+
+    /// Starts or updates the engine for `server` on this runtime.
+    pub async fn engine(&self, server: &Server) -> Result<Arc<UsenetEngine>, Error> {
+        let mut engines = self.engines.lock().await;
+        if let Some(e) = engines.get(&server.key()) {
+            e.apply(server)?;
+            self.sync_from_engines(&engines).await?;
+            return Ok(Arc::clone(e));
+        }
+        let e = UsenetEngine::start_on(
+            server,
+            self.folder.clone(),
+            Arc::clone(&self.client),
+            Arc::clone(&self.cache),
+            self.budget.clone(),
+            Arc::clone(&self.signals),
+            Arc::clone(&self.on_settled),
+        )
+        .await?;
+        engines.insert(server.key(), Arc::clone(&e));
+        self.sync_from_engines(&engines).await?;
+        Ok(e)
+    }
+
+    /// Every engine currently running on this runtime.
+    pub async fn all_running(&self) -> Vec<Arc<UsenetEngine>> {
+        self.engines.lock().await.values().cloned().collect()
+    }
+
+    /// The running engine that owns job `id`, if any.
+    pub async fn with_job(&self, id: &str) -> Option<Arc<UsenetEngine>> {
+        let engines = self.engines.lock().await;
+        engines
+            .values()
+            .find(|e| e.jobs.lock().expect("jobs").contains_key(id))
+            .cloned()
+    }
+
+    /// The running engine for provider `key`, if any.
+    pub async fn running(&self, key: &str) -> Option<Arc<UsenetEngine>> {
+        self.engines.lock().await.get(key).cloned()
+    }
+
+    /// Stops the engine for provider `key` (when no download client uses it any
+    /// more), deletes its fast-start store, and updates providers if standalone.
+    pub async fn stop(&self, key: &str) -> bool {
+        let mut engines = self.engines.lock().await;
+        let engine = engines.remove(key);
+        let Some(engine) = engine else {
+            let dir = crate::fast_start::store_dir(&self.folder, key);
+            super::remove_store_dir(dir).await;
+            return false;
+        };
+        engine.halt();
+        match engine.fast_start() {
+            Some(store) => {
+                let _ = store.remove().await;
+            }
+            None => {
+                super::remove_store_dir(crate::fast_start::store_dir(&self.folder, key)).await;
+            }
+        }
+        let _ = self.sync_from_engines(&engines).await;
+        drop(engines);
+        tracing::info!("usenet engine: stopped, no download client uses the provider any more");
+        true
+    }
+
+    /// The fast-start store stats of provider `key`.
+    pub async fn fast_start_stats(
+        &self,
+        key: &str,
+        settings: crate::fast_start::Settings,
+    ) -> (crate::fast_start::Stats, bool) {
+        let engines = self.engines.lock().await;
+        if let Some(engine) = engines.get(key) {
+            let stats = engine.fast_start().map(|s| s.stats()).unwrap_or_default();
+            return (stats, true);
+        }
+        let dir = crate::fast_start::store_dir(&self.folder, key);
+        let stats = tokio::task::spawn_blocking(move || crate::fast_start::disk_stats(&dir, &settings))
+            .await
+            .unwrap_or_default();
+        drop(engines);
+        (stats, false)
+    }
+
+    /// Empties the fast-start store of provider `key`.
+    pub async fn clear_fast_start(&self, key: &str) -> Result<(), Error> {
+        let engines = self.engines.lock().await;
+        if let Some(engine) = engines.get(key) {
+            if let Some(store) = engine.fast_start() {
+                store.clear();
+            }
+            return Ok(());
+        }
+        let dir = crate::fast_start::store_dir(&self.folder, key);
+        let done = tokio::task::spawn_blocking(move || crate::fast_start::clear_dir(&dir))
+            .await
+            .map_err(err)?;
+        drop(engines);
+        done.map_err(err)
+    }
+
+    async fn primary_fast_start(&self) -> Option<Arc<crate::fast_start::Store>> {
+        let primary = self
+            .synced_providers
+            .lock()
+            .expect("synced providers")
+            .as_ref()
+            .and_then(|list| list.first().cloned());
+        if let Some(server) = primary {
+            if !server.fast_start.fast_start {
+                return None;
+            }
+            if let Ok(engine) = self.engine(&server).await {
+                return engine.fast_start().filter(|s| s.enabled()).cloned();
+            }
+        }
+        let engines = self.engines.lock().await;
+        engines
+            .values()
+            .find_map(|e| e.fast_start().filter(|s| s.enabled()).cloned())
+    }
+
+    /// Opens an on-demand playback stream for a marker (`layout` is `Source` JSON),
+    /// loading `job`'s PAR2 repair patches first if provided.
+    pub async fn open_marker(
+        &self,
+        layout: &str,
+        name: &str,
+        job: Option<&str>,
+    ) -> Result<Pin<Box<dyn Stream>>, Error> {
+        let store = self.primary_fast_start().await;
+        self.open_source_with(layout, name, job, store)
+    }
+
+    /// Opens a playback stream over `layout` (`Source` JSON) using this runtime's
+    /// shared NNTP client, cache, budget, and miss/activity tracking.
+    pub fn open_source_with(
+        &self,
+        layout: &str,
+        name: &str,
+        job: Option<&str>,
+        store: Option<Arc<crate::fast_start::Store>>,
+    ) -> Result<Pin<Box<dyn Stream>>, Error> {
+        if let Some(job) = job {
+            self.load_patches(job);
+        }
+        let source = Source::from_json(layout).map_err(err)?;
+        let key = moss_vodengine::storage::stream::layout_key(layout);
+        let store = store.filter(|s| s.enabled());
+        let report_key = key.clone();
+        let report_store = store.clone();
+        let signals = Arc::clone(&self.signals);
+        let report: Report = Arc::new(move |_, _| {
+            signals.note_miss(&report_key);
+            if let Some(store) = &report_store {
+                store.poison(&report_key);
+            }
+        });
+        let filler = Filler::for_name(name);
+        let opts = ReaderOpts::playback().with_filler(filler);
+        let reader = source
+            .open(Arc::clone(&self.client), opts, self.budget.clone())
+            .map_err(err)?
+            .with_cache(Arc::clone(&self.cache))
+            .with_report(report);
+        let reader = ReadAhead(reader);
+        let Some(store) = store else {
+            return Ok(Box::pin(Counted {
+                inner: Box::pin(reader),
+                _activity: self.activity(),
+            }));
+        };
+        Ok(Box::pin(crate::fast_start::FastStart::new(
+            store,
+            key,
+            source.len(),
+            Box::pin(reader),
+            {
+                let signals = Arc::clone(&self.signals);
+                Box::new(move || Box::new(Activity::start(&signals)))
+            },
+        )))
+    }
+
+    /// Opens a strict bounded-window reader over `layout` (`Source` JSON) for
+    /// fast-start prefetching.
+    pub fn open_window(
+        &self,
+        layout: &str,
+        connections: usize,
+    ) -> Result<Pin<Box<dyn Stream>>, Error> {
+        let source = Source::from_json(layout).map_err(err)?;
+        let opts = ReaderOpts::probe().with_window(connections);
+        let reader = source
+            .open(Arc::clone(&self.client), opts, self.budget.clone())
+            .map_err(err)?
+            .with_cache(Arc::clone(&self.cache));
+        Ok(Box::pin(ReadAhead(reader)))
+    }
+
+    /// Download ahead: fills `server`'s fast-start store with the head and tail of
+    /// `layout` (`Source` JSON), `connections` articles at a time.
+    pub async fn prefetch(
+        &self,
+        server: &Server,
+        layout: &str,
+        connections: usize,
+        cancel: &CancellationToken,
+    ) -> Result<crate::fast_start::Filled, Error> {
+        let engine = self.engine(server).await?;
+        let Some(store) = engine.fast_start().cloned() else {
+            return Ok(crate::fast_start::Filled::Off);
+        };
+        self.fill_gate
+            .fill(&store, self, layout, connections, cancel)
+            .await
+    }
+}

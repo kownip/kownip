@@ -109,6 +109,7 @@ rusty-chromaprint = "0.3"
 tower-http = { version = "0.6", default-features = false, features = ["fs", "timeout"] }
 
 # The in-house Usenet engine (crates/usenet, docs/usenet-engine.md).
+moss-usenet = { path = "crates/usenet" }
 aes = "0.9"
 bytes = "1.12"
 crc32fast = "1.5"
