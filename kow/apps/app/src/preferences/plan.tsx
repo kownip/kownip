@@ -3,6 +3,7 @@ import { ColorScheme } from './ColorScheme'
 import { EmbeddedStyle } from './EmbeddedStyle'
 import { ReduceMotionControl, ReduceTransparencyControl, SurfaceStyle } from './Effects'
 import { PosterSize } from './PosterSize'
+import { SeekSecondsControl } from './SeekSeconds'
 import { AudioLanguage, SubtitleLanguage, SubtitleMode } from './SubtitleChoosing'
 import { SubtitleStyleControl } from './SubtitleDesign'
 
@@ -182,6 +183,7 @@ export const PLAYBACK: Tab[] = [
           choice('glass', 'Button style', 'The look of the player’s buttons.', ['Glass', 'Flat']),
           choice('control-size', 'Control size', 'Buttons scale with the player; this nudges them up or down.', ['Small', 'Default', 'Large'], 'Default'),
           choice('autohide', 'Hide controls after', 'How long the controls stay up when you stop moving.', ['2 s', '4 s', '8 s', 'Never'], '4 s'),
+          { id: 'seek-seconds', name: 'Seek interval', desc: 'How many seconds the skip buttons and double-tap jump.', control: <SeekSecondsControl /> },
           toggle('thumbs', 'Seek thumbnails', 'Preview frames when you hover the progress bar.', true),
           toggle('skip-intro', 'Skip intro button', 'Offer a button to jump past a title’s intro.', true),
         ],

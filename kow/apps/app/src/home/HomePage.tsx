@@ -43,7 +43,7 @@ function Billboard({ t, sectionRef, next, previous, onNext, onPrevious, slide, r
         {t.playable !== false && <HeroButton primary data-hero-play onClick={() => {
           const target = document.activeElement === sectionRef.current ? 'hero' : 'play'
           void playTitle(t, undefined, () => { returningHero = { title: t, target } })
-        }}><PlayIcon />{r ? `Resume${r.label ? ` ${r.label}` : ''}` : 'Play'}</HeroButton>}
+        }}><PlayIcon filled />{r ? `Resume${r.label ? ` ${r.label}` : ''}` : 'Play'}</HeroButton>}
         <HeroButton data-hero-details aria-label="Details" onClick={() => navigate(`/title/${t.id}`)}><InfoIcon /><span>Details</span></HeroButton>
       </HeroActions>
     </Hero>

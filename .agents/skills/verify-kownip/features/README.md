@@ -46,3 +46,4 @@ Each feature file starts with an H1 and one paragraph on what the user sees. The
 | System results for an admin | [search-admin.md](./search-admin.md) | none yet | not driven |
 | Search at phone width | [search-phone.md](./search-phone.md) | none yet | not driven |
 | Reduce motion: only fades, desktop and phone | [reduce-motion.md](./reduce-motion.md) | `reduce-motion`, and `reduce-motion --phone` | passes (2026-12-11) |
+| Player seek interval and all seek methods | [player-seek.md](./player-seek.md) | `player-seek` | passes on desktop; `--phone` fails at `seek-mini` (2026-12-11 app bug) |

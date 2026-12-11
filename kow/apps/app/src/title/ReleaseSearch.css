@@ -32,8 +32,14 @@
 .rs-title a { color: inherit; text-decoration: none; }
 .rs-title a:hover { text-decoration: underline; }
 
-.rs-source span { display: block; }
-.rs-dim { color: var(--faint); font-size: var(--fs-xs); }
+/* The attributes of a release as badges: the protocol (`nzb` for a Usenet release), the quality name, each language. */
+.rs-tag { display: inline-flex; align-items: center; max-width: 100%; padding: 1px 9px; border-radius: var(--radius-control); background: var(--pill-neutral-bg); color: var(--pill-neutral-ink); font-size: var(--fs-xs); font-weight: 500; white-space: nowrap; }
+/* The badges of one cell sit on one line, as a column nowrap table keeps them. */
+.rs-tags { display: flex; align-items: center; gap: 4px; }
+/* A refused release stays readable but quiet, its badges too. */
+.rs-table tbody tr[data-refused] .rs-tag { opacity: 0.6; }
+
+.rs-dim { display: block; color: var(--faint); font-size: var(--fs-xs); }
 
 .rs-verdict { width: 1%; }
 .rs-verdict svg { display: block; width: 18px; height: 18px; }

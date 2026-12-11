@@ -2,7 +2,7 @@
    --space-2xs between an icon and its label, --space-lg under the icon row. */
 .la-play { display: flex; align-items: center; gap: 8px; width: 100%; margin-top: var(--space-md); }
 .la-play > .btn.primary { flex: 1; justify-content: center; height: var(--phone-action); padding: 0 16px; }
-.la-play > .btn.primary svg { width: 18px; height: 18px; fill: currentColor; stroke: none; }
+.la-play > .btn.primary svg { width: 18px; height: 18px; }
 .la-play > .btn.primary { min-width: 0; white-space: nowrap; }
 .la-play > .btn.primary .td-play-label { overflow: hidden; text-overflow: ellipsis; }
 /* Resume's progress, in the button's own ink: a dim track, the watched part full, the time left in regular weight. */

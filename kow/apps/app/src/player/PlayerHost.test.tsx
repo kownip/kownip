@@ -12,6 +12,7 @@ import { SyncContext, type RoomSync } from './transport'
 import { LoungeContext, type Lounge } from '../lounge/useLounge'
 import { makeLounge, makeMember, makeRoom } from '../lounge/testing'
 import type { PlaybackSegment } from './segments'
+import { DOUBLE_TAP_MS, TALLY_MS } from './host/constants'
 
 const NO_SEGMENTS: PlaybackSegment[] = []
 
@@ -120,6 +121,13 @@ const fire = (el: Element, type: string) => act(() => { el.dispatchEvent(new Eve
 const setTime = (el: HTMLMediaElement, t: number, duration = 600) => { fake(el).duration = duration; el.currentTime = t }
 const root = () => screen.getByLabelText('Player')
 const key = (k: string) => fireEvent.keyDown(root(), { key: k })
+const mockVideoRect = () => {
+  video().getBoundingClientRect = () => ({ left: 0, width: 1000, top: 0, right: 1000, bottom: 500, height: 500, x: 0, y: 0, toJSON() {} })
+}
+const tapVideo = (pointerType: 'mouse' | 'touch', clientX: number) => {
+  fireEvent.pointerDown(video(), { pointerType, pointerId: pointerType === 'touch' ? 2 : 1, clientX })
+  fireEvent.click(video(), { clientX })
+}
 
 /** Shows the route, so a test can see where the player went. */
 function Where() { const l = useLocation(); return <><output data-testid="where">{l.pathname}</output><output data-testid="loading">{useLoadingId()}</output></> }
@@ -424,6 +432,153 @@ describe('PlayerHost', () => {
     expect(pauseMock).toHaveBeenCalledTimes(1)
     expect(playMock).not.toHaveBeenCalled()
   })
+
+  it('desktop double-click on right or left seeks by 10s every two clicks, supports slower 300ms double-clicks, and single click in center pauses immediately', async () => {
+    await opened()
+    mockVideoRect()
+    setTime(video(), 100)
+    playMock.mockClear(); pauseMock.mockClear()
+    tapVideo('mouse', 800)
+    await advance(300)
+    tapVideo('mouse', 800)
+    expect(video().currentTime).toBe(110)
+    expect(pauseMock).not.toHaveBeenCalled()
+    expect(playMock).not.toHaveBeenCalled()
+    await advance(50)
+    tapVideo('mouse', 800)
+    expect(video().currentTime).toBe(110)
+    await advance(50)
+    tapVideo('mouse', 800)
+    expect(video().currentTime).toBe(120)
+    expect(pauseMock).not.toHaveBeenCalled()
+    await advance(TALLY_MS + 10)
+    tapVideo('mouse', 200)
+    await advance(50)
+    tapVideo('mouse', 200)
+    expect(video().currentTime).toBe(110)
+    expect(pauseMock).not.toHaveBeenCalled()
+    await advance(TALLY_MS + 10)
+    tapVideo('mouse', 800)
+    await advance(DOUBLE_TAP_MS - 50)
+    expect(pauseMock).not.toHaveBeenCalled()
+    await advance(60)
+    expect(pauseMock).toHaveBeenCalledTimes(1)
+    // Center strip (middle 20%) pauses/plays immediately without waiting for DOUBLE_TAP_MS.
+    tapVideo('mouse', 500)
+    expect(playMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('mobile double-tap with controls hidden seeks every two taps, keeps controls hidden, shows side tally, and single tap toggles controls after DOUBLE_TAP_MS', async () => {
+    await opened()
+    mockVideoRect()
+    await advanceUntil(() => !root().hasAttribute('data-up'), IDLE_WAIT)
+    expect(root()).not.toHaveAttribute('data-up')
+    setTime(video(), 100)
+    playMock.mockClear(); pauseMock.mockClear()
+    tapVideo('touch', 800)
+    await advance(50)
+    tapVideo('touch', 800)
+    expect(video().currentTime).toBe(110)
+    expect(root()).not.toHaveAttribute('data-up')
+    expect(document.querySelector('.pl-side-hop')).toHaveTextContent('+10s')
+    expect(document.querySelector('.pl-side-hop')).toHaveAttribute('data-dir', '1')
+    await advance(50)
+    tapVideo('touch', 800)
+    expect(video().currentTime).toBe(110)
+    await advance(50)
+    tapVideo('touch', 800)
+    expect(video().currentTime).toBe(120)
+    expect(document.querySelector('.pl-side-hop')).toHaveTextContent('+20s')
+    await advance(TALLY_MS + 300)
+    tapVideo('touch', 200)
+    await advance(50)
+    tapVideo('touch', 200)
+    expect(video().currentTime).toBe(110)
+    expect(document.querySelector('.pl-side-hop')).toHaveTextContent('−10s')
+    expect(document.querySelector('.pl-side-hop')).toHaveAttribute('data-dir', '-1')
+    await advance(TALLY_MS + 300)
+    tapVideo('touch', 800)
+    await advance(DOUBLE_TAP_MS - 50)
+    expect(root()).not.toHaveAttribute('data-up')
+    await advance(60)
+    expect(root()).toHaveAttribute('data-up')
+    tapVideo('touch', 800)
+    await advance(DOUBLE_TAP_MS + 10)
+    expect(root()).not.toHaveAttribute('data-up')
+    expect(pauseMock).not.toHaveBeenCalled()
+    expect(playMock).not.toHaveBeenCalled()
+  })
+
+  it('double-tap when controls are up seeks and keeps controls up without a duplicate side tally', async () => {
+    await opened()
+    mockVideoRect()
+    setTime(video(), 100)
+    tapVideo('touch', 500)
+    await advance(DOUBLE_TAP_MS + 10)
+    expect(root()).toHaveAttribute('data-up')
+    tapVideo('touch', 800)
+    await advance(50)
+    tapVideo('touch', 800)
+    expect(video().currentTime).toBe(110)
+    expect(root()).toHaveAttribute('data-up')
+    expect(document.querySelector('.pl-side-hop')).toBeNull()
+    expect(document.querySelector('.pl-tally')).toHaveTextContent('+10s')
+  })
+
+  it('tapping left then right once each does not seek', async () => {
+    await opened()
+    mockVideoRect()
+    setTime(video(), 100)
+    tapVideo('touch', 200)
+    await advance(50)
+    tapVideo('touch', 800)
+    await advance(DOUBLE_TAP_MS + 10)
+    expect(video().currentTime).toBe(100)
+  })
+
+  it('uses playback preference seek_seconds for buttons, J/L and arrow shortcuts, key list, and double-tap', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/v1/me/preferences/playback') {
+        return new Response(JSON.stringify({ value: { version: 1, seek_seconds: 30 }, updated_at: '2026-01-01T00:00:00Z' }), { status: 200 })
+      }
+      return new Response(JSON.stringify({ error: { code: 'not_found', message: 'not found' } }), { status: 404 })
+    }))
+    await opened()
+    await advance(0)
+    mockVideoRect()
+    setTime(video(), 100)
+    const forward = screen.getByRole('button', { name: 'Forward 30 seconds' })
+    expect(screen.getByRole('button', { name: 'Back 30 seconds' })).toBeInTheDocument()
+
+    fireEvent.click(forward)
+    expect(video().currentTime).toBe(130)
+
+    key('j')
+    expect(video().currentTime).toBe(100)
+    key('l')
+    expect(video().currentTime).toBe(130)
+    key('ArrowLeft')
+    expect(video().currentTime).toBe(100)
+    key('ArrowRight')
+    expect(video().currentTime).toBe(130)
+
+    await advance(TALLY_MS + 300)
+    tapVideo('touch', 800)
+    await advance(50)
+    tapVideo('touch', 800)
+    expect(video().currentTime).toBe(160)
+    expect(document.querySelector('.pl-tally')).toHaveTextContent('+30s')
+
+    await advance(TALLY_MS + 300)
+    tapVideo('touch', 200)
+    await advance(50)
+    tapVideo('touch', 200)
+    expect(video().currentTime).toBe(130)
+    expect(document.querySelector('.pl-tally')).toHaveTextContent('−30s')
+
+    key('?')
+    expect(screen.getAllByText('Back or forward 30 seconds')).toHaveLength(2)
+  })
 })
 
 describe('a file that moss is still preparing', () => {
@@ -496,5 +651,16 @@ describe('a room that only the host controls', () => {
     // The keys are blocked in the lounge transport (driver.test.ts).
     // Volume stays the member's own.
     expect(screen.getByRole('button', { name: /mute/i })).toBeEnabled()
+  })
+
+  it('a member cannot seek by double-tapping', async () => {
+    await opened('/watch/m1?title=Movie', inRoom('u2:d2'))
+    mockVideoRect()
+    setTime(video(), 100)
+    tapVideo('touch', 800)
+    await advance(50)
+    tapVideo('touch', 800)
+    await advance(DOUBLE_TAP_MS + 10)
+    expect(video().currentTime).toBe(100)
   })
 })

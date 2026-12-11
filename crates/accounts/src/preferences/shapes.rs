@@ -42,6 +42,7 @@ const SWIPE_ACTIONS: &[&str] = &["none", "play", "restart", "watched", "search"]
 const FONTS: &[&str] = &["sans", "serif", "rounded", "mono", "dyslexia"];
 const EDGES: &[&str] = &["none", "outline", "outline-shadow", "shadow", "raised"];
 const REFRESH_SECONDS: &[i64] = &[0, 5, 15, 60];
+const SEEK_SECONDS: &[i64] = &[5, 10, 15, 30];
 
 impl Shape {
     /// Checks `object` against the shape.
@@ -138,6 +139,26 @@ fn one_of(
             crate::codes::INVALID_PREFERENCE,
             format!("{field} is not one of its allowed values"),
         ))
+}
+
+fn one_of_i64(
+    map: &Map<String, Value>,
+    path: &str,
+    name: &'static str,
+    allowed: &'static [i64],
+    allowed_labels: &'static [&'static str],
+    message: &'static str,
+) -> Check {
+    let Some(value) = map.get(name) else {
+        return Ok(());
+    };
+    if value.as_i64().is_some_and(|n| allowed.contains(&n)) {
+        return Ok(());
+    }
+    let field = join(path, name);
+    Err(Invalid::new(field, Expected::OneOf, Got::Unknown)
+        .allowed(allowed_labels.iter().copied())
+        .error(crate::codes::INVALID_PREFERENCE, message))
 }
 
 fn boolean(map: &Map<String, Value>, path: &str, name: &str) -> Check {
@@ -356,7 +377,15 @@ fn subtitle_style(map: &Map<String, Value>) -> Check {
 }
 
 fn playback(map: &Map<String, Value>) -> Check {
-    top(map, &["audio", "subtitles", "autoplay_next_episode"])?;
+    top(
+        map,
+        &[
+            "audio",
+            "subtitles",
+            "autoplay_next_episode",
+            "seek_seconds",
+        ],
+    )?;
     if let Some(audio) = sub(map, "", "audio", &["language"])? {
         language(audio, "audio", "language")?;
     }
@@ -364,7 +393,15 @@ fn playback(map: &Map<String, Value>) -> Check {
         one_of(subtitles, "subtitles", "mode", SUBTITLE_MODES)?;
         language(subtitles, "subtitles", "language")?;
     }
-    boolean(map, "", "autoplay_next_episode")
+    boolean(map, "", "autoplay_next_episode")?;
+    one_of_i64(
+        map,
+        "",
+        "seek_seconds",
+        SEEK_SECONDS,
+        &["5", "10", "15", "30"],
+        "seek_seconds must be 5, 10, 15 or 30",
+    )
 }
 
 /// `audio-language` and `subtitle-language`.
@@ -502,18 +539,12 @@ fn recent_searches(map: &Map<String, Value>) -> Check {
 fn admin_portal(map: &Map<String, Value>) -> Check {
     top(map, &["refreshSeconds", "showAdvancedSettings"])?;
     boolean(map, "", "showAdvancedSettings")?;
-    let Some(value) = map.get("refreshSeconds") else {
-        return Ok(());
-    };
-    if value.as_i64().is_some_and(|n| REFRESH_SECONDS.contains(&n)) {
-        return Ok(());
-    }
-    Err(
-        Invalid::new("refreshSeconds", Expected::OneOf, Got::Unknown)
-            .allowed(["0", "5", "15", "60"])
-            .error(
-                crate::codes::INVALID_PREFERENCE,
-                "refreshSeconds must be 0, 5, 15 or 60",
-            ),
+    one_of_i64(
+        map,
+        "",
+        "refreshSeconds",
+        REFRESH_SECONDS,
+        &["0", "5", "15", "60"],
+        "refreshSeconds must be 0, 5, 15 or 60",
     )
 }

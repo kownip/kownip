@@ -106,7 +106,7 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
     {playable && itemId && (
       <HeroButton primary aria-label={title.kind === 'series' ? label : undefined} title={title.kind === 'series' ? label : undefined}
         onClick={() => playFrom(resumeAt(progress ?? null))}>
-        <PlayIcon /><span className="td-play-label">{label}</span>{title.kind === 'movie' && isPartial(progress) && <span className="td-left">{left(progress)}</span>}
+        <PlayIcon filled /><span className="td-play-label">{label}</span>{title.kind === 'movie' && isPartial(progress) && <span className="td-left">{left(progress)}</span>}
       </HeroButton>
     )}
     {itemId && <HeroIconButton label={watchedLabel} tip aria-pressed={watched} onClick={() => toggleWatched(itemId, progress, durationMs, title.kind === 'series' ? title.series.id : undefined)}><CheckIcon /></HeroIconButton>}
@@ -118,7 +118,7 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
     {playable && itemId && (
       <PlayRow>
         <button type="button" className="btn primary td-ph-play" onClick={() => playFrom(resumeAt(progress ?? null))}>
-          <PlayIcon /><span className="td-play-label">{title.kind === 'movie' && isPartial(progress) ? 'Resume' : label}</span>{isPartial(progress) && <>{' '}<PlayLeft share={share(progress)} left={left(progress)} /></>}
+          <PlayIcon filled /><span className="td-play-label">{title.kind === 'movie' && isPartial(progress) ? 'Resume' : label}</span>{isPartial(progress) && <>{' '}<PlayLeft share={share(progress)} left={left(progress)} /></>}
         </button>
         {isPartial(progress) && <PlaySide label="Play from beginning" icon={<RefreshIcon />} onClick={() => playFrom(0)} />}
       </PlayRow>

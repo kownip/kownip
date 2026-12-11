@@ -8177,7 +8177,7 @@ paths:
           |---|---|---|
           | `appearance` | yes | `scheme`, `cardSize`, `keyboardHelpButton`, `keyboardTipsDisabled` |
           | `subtitle-style` | yes (the account layer; a device's own layer stays on the device) | `preset`, `account` |
-          | `playback` | yes | `audio.language`, `subtitles.mode`, `subtitles.language`, `autoplay_next_episode` |
+          | `playback` | yes | `audio.language`, `subtitles.mode`, `subtitles.language`, `autoplay_next_episode`, `seek_seconds` |
           | `audio-language`, `subtitle-language` | yes (older than `playback`) | `language` |
           | `item-subtitle-{item_id}` | yes | `pick`, `fileId`, `audioLanguage` |
           | `series-playback-{series_id}` | yes | `audioLanguage`, `subtitleLanguage` |
@@ -8227,6 +8227,7 @@ paths:
                 - user.settings.playback.audio_language
                 - user.settings.playback.subtitle_language
                 - user.settings.playback.autoplay_next_episode
+                - user.settings.playback.seek_seconds
                 - user.settings.appearance.scheme
             - { type: string, pattern: "^item-subtitle-[A-Za-z0-9_-]{1,128}$" }
             - { type: string, pattern: "^series-playback-[A-Za-z0-9_-]{1,128}$" }
@@ -15479,7 +15480,7 @@ components:
         account: { $ref: "#/components/schemas/SubtitleStyleOverrides" }
     PlaybackPreference:
       type: object
-      description: Key `playback`. Playback reads `audio.language`, `subtitles.mode` and `subtitles.language`; clients read `autoplay_next_episode`.
+      description: Key `playback`. Playback reads `audio.language`, `subtitles.mode` and `subtitles.language`; clients read `autoplay_next_episode` and `seek_seconds`.
       additionalProperties: false
       required: [version]
       properties:
@@ -15496,6 +15497,7 @@ components:
             mode: { type: string, enum: [off, foreign_only, always] }
             language: { $ref: "#/components/schemas/PreferenceLanguage" }
         autoplay_next_episode: { type: boolean }
+        seek_seconds: { type: integer, enum: [5, 10, 15, 30] }
     LanguagePreference:
       type: object
       description: Keys `audio-language` and `subtitle-language`.

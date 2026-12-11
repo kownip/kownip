@@ -5,8 +5,6 @@ import './SwipeRow.css'
 /** One thing a swipe does: its name and icon (shown in the strip the row uncovers), its colour, and the work. */
 export interface SwipeChoice {
   label: string; icon: ReactNode; tone: 'accent' | 'positive' | 'warning'; run: () => void
-  /** A solid icon (Play) rather than a line one. */
-  filled?: boolean
 }
 export interface SwipeChoices { leftShort?: SwipeChoice; leftLong?: SwipeChoice; rightShort?: SwipeChoice; rightLong?: SwipeChoice }
 
@@ -153,7 +151,7 @@ export function SwipeRow({ className, choices, hand, children, ...rest }: { clas
     <li ref={row} className={['sw', className].filter(Boolean).join(' ')} {...rest}>
       {view && shown && (
         <div className="sw-under" aria-hidden="true" data-side={view.dir} data-stage={view.stage} data-tone={shown.tone}>
-          <span key={`${view.stage}-${shown.label}`} className="sw-act" data-filled={shown.filled || undefined}>
+          <span key={`${view.stage}-${shown.label}`} className="sw-act">
             <span className="sw-disc" data-material="control">{shown.icon}</span>
             <span className="sw-name">{shown.label}</span>
           </span>

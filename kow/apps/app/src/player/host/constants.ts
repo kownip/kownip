@@ -17,15 +17,17 @@ export const HOLD_MS = 300 // how long the play button stays over the picture on
 export const POP_MS = 380 // the bounce out (`--dur-slow`)
 export const TALLY_MS = 900 // taps closer together than this add up in the skipped total
 export const TALLY_FADE_MS = 220 // the total's fade-out (`--dur-base`)
+export const DOUBLE_TAP_MS = 400 // taps within this window count as a double-tap or double-click to seek; single taps in the side zones wait this long so slower double-clicks do not pause playback
 export const LATE_MS = 700 // how long a shortcut's animations wait for the controls to come up (`--dur-base`), plus their own time
 
 /** A round glass button: its own pane floating over the picture, never inside another glass. */
 /** Keys that answer with an animation on the controls. */
 export const SHORTCUTS: Record<string, true> = { ' ': true, k: true, j: true, l: true, ArrowLeft: true, ArrowRight: true, m: true, f: true }
-export const PLAYER_KEYS: [string, string][] = [
-  ['?', 'Show keyboard shortcuts'], ['Space / K', 'Play or pause'], ['J / L', 'Back or forward 10 seconds'],
-  ['← / →', 'Back or forward 5 seconds'], ['↑ / ↓', 'Adjust volume'], ['M', 'Mute or unmute'],
+export const playerKeys = (skip: number): [string, string][] => [
+  ['?', 'Show keyboard shortcuts'], ['Space / K', 'Play or pause'], ['J / L', `Back or forward ${skip} seconds`],
+  ['← / →', `Back or forward ${skip} seconds`], ['↑ / ↓', 'Adjust volume'], ['M', 'Mute or unmute'],
   ['F', 'Fullscreen'], ['A', 'Audio'], ['S', 'Subtitles'], ['V', 'Video quality'],
   ['I', 'Miniplayer'], ['C', 'AirPlay / Cast'], ['⇧P', 'Previous episode · Coming soon'],
   ['⇧N', 'Next episode · Coming soon'], ['Esc', 'Close a menu or stop playback'],
 ]
+export const PLAYER_KEYS = playerKeys(SKIP)

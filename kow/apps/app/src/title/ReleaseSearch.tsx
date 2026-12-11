@@ -8,30 +8,32 @@ import { ApiError, CheckIcon, ConfirmDialog, Drawer, ErrorIcon, RefreshIcon, Seg
 import { sendGrab } from './searches'
 import { indexerErrorText, skippedText, type FoundRelease, type GrabTarget, type ReleaseSearchResult } from '../queries/releases'
 import { refreshAcquisition } from './acquisition'
-import { useQualityName } from './qualityNames'
+import { useQualityName, useQualityRank } from './qualityNames'
 import './ReleaseSearch.css'
 
 type SortKey = 'verdict' | 'source' | 'title' | 'quality' | 'languages' | 'score' | 'size' | 'age' | 'peers'
 type Sort = { key: SortKey; dir: 'ascending' | 'descending' }
 type Filter = 'all' | 'accepted'
 
+/** The columns in order: age at the far left; the verdict at the right, beside the grab, as Sonarr has it. */
 const COLUMNS: Array<{ key: SortKey; label: string; numeric?: boolean }> = [
-  { key: 'verdict', label: 'Verdict' },
+  { key: 'age', label: 'Age', numeric: true },
   { key: 'source', label: 'Source' },
   { key: 'title', label: 'Release' },
   { key: 'quality', label: 'Quality' },
   { key: 'languages', label: 'Languages' },
   { key: 'score', label: 'Score', numeric: true },
   { key: 'size', label: 'Size', numeric: true },
-  { key: 'age', label: 'Age', numeric: true },
   { key: 'peers', label: 'Peers', numeric: true },
+  { key: 'verdict', label: 'Verdict' },
 ]
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
 /** A score with its sign: +10, -5, 0. */
 const signed = new Intl.NumberFormat(undefined, { signDisplay: 'exceptZero' })
 const languageList = (r: FoundRelease) => r.languages.join(', ')
-const protocolName = (p: FoundRelease['protocol']) => (p === 'torrent' ? 'Torrent' : 'Usenet')
+/** The badge in the Source column: the protocol as Sonarr names it, `nzb` for a Usenet release. */
+const protocolTag = (p: FoundRelease['protocol']) => (p === 'torrent' ? 'torrent' : 'nzb')
 
 /** The release's age in minutes: moss gives it for usenet, and a publish date for both. */
 export function ageMinutes(r: FoundRelease, now = Date.now()): number | null {
@@ -55,13 +57,14 @@ export function formatSize(bytes: number | null): string {
   return `${Math.max(1, Math.round(bytes / 1e6))} MB`
 }
 
-/** What a column sorts by. A missing value is null and goes last whichever way the column sorts. */
-function sortValue(r: FoundRelease, key: SortKey): string | number | null {
+/** What a column sorts by. A missing value is null and goes last whichever way the column sorts. Quality sorts by its
+    place in moss's list, worst first. */
+function sortValue(r: FoundRelease, key: SortKey, qualityRank: (key: string) => number | null): string | number | null {
   switch (key) {
     case 'verdict': return r.accepted ? (r.rank ?? 0) : Number.MAX_SAFE_INTEGER
     case 'source': return `${r.protocol} ${r.indexer_name}`
     case 'title': return r.title
-    case 'quality': return r.quality
+    case 'quality': return qualityRank(r.quality)
     case 'languages': return languageList(r) || null
     case 'score': return r.score
     case 'size': return r.size
@@ -71,12 +74,12 @@ function sortValue(r: FoundRelease, key: SortKey): string | number | null {
 }
 
 /** The releases in the order asked for; with no sort, moss's order (best first). */
-export function sortReleases(releases: FoundRelease[], sort: Sort | null): FoundRelease[] {
+export function sortReleases(releases: FoundRelease[], sort: Sort | null, qualityRank: (key: string) => number | null): FoundRelease[] {
   if (!sort) return releases
   const sign = sort.dir === 'ascending' ? 1 : -1
   return releases.toSorted((a, b) => {
-    const x = sortValue(a, sort.key)
-    const y = sortValue(b, sort.key)
+    const x = sortValue(a, sort.key, qualityRank)
+    const y = sortValue(b, sort.key, qualityRank)
     if (x == null || y == null) return x == null ? (y == null ? 0 : 1) : -1
     return sign * (typeof x === 'number' && typeof y === 'number' ? x - y : collator.compare(String(x), String(y)))
   })
@@ -122,6 +125,7 @@ interface ReleaseSearchProps {
 
 export function ReleaseSearch({ what, queryKey, load, target, onClose }: ReleaseSearchProps) {
   const qualityName = useQualityName()
+  const qualityRank = useQualityRank()
   // The next run skips moss's cache: Search again and Try again set this, the first open does not.
   const refreshNext = useRef(false)
   useEscapeClosesPopover()
@@ -138,7 +142,8 @@ export function ReleaseSearch({ what, queryKey, load, target, onClose }: Release
     refreshNext.current = true
     void search.refetch()
   }
-  const [sort, setSort] = useState<Sort | null>(null)
+  // The table opens by custom format score, best first: a release the profile likes more is higher.
+  const [sort, setSort] = useState<Sort | null>({ key: 'score', dir: 'descending' })
   const [filter, setFilter] = useState<Filter>('all')
   const [grabbed, setGrabbed] = useState<ReadonlySet<string>>(() => new Set())
   const [pending, setPending] = useState<string>()
@@ -172,7 +177,7 @@ export function ReleaseSearch({ what, queryKey, load, target, onClose }: Release
   const result = search.data
   const all = result?.releases ?? []
   const accepted = all.filter((r) => r.accepted).length
-  const shown = sortReleases(filter === 'accepted' ? all.filter((r) => r.accepted) : all, sort)
+  const shown = sortReleases(filter === 'accepted' ? all.filter((r) => r.accepted) : all, sort, qualityRank)
   const summary = result && `${all.length} ${all.length === 1 ? 'release' : 'releases'} from ${result.indexers_asked} ${result.indexers_asked === 1 ? 'indexer' : 'indexers'} · ${accepted} accepted`
 
   const cached = result ? cachedMinutes(result) : null
@@ -248,21 +253,20 @@ export function ReleaseSearch({ what, queryKey, load, target, onClose }: Release
                     const cfCount = r.custom_formats.length
                     return (
                       <tr key={key} data-refused={!r.accepted || undefined} data-grabbed={done || undefined}>
-                        <td className="rs-verdict">
-                          {r.accepted
-                            ? <span className="rs-ok" role="img" aria-label={r.rank ? `Accepted, rank ${r.rank}` : 'Accepted'}><CheckIcon /></span>
-                            : <>
-                                <button type="button" className="rs-why" popoverTarget={pop} aria-label={`Refused: ${r.rejections.length} ${r.rejections.length === 1 ? 'reason' : 'reasons'}`} style={anchor}><ErrorIcon /></button>
-                                <div id={pop} popover="auto" className="rs-pop" data-material="menu" style={anchored}>
-                                  <p className="rs-pop-head">Refused</p>
-                                  <ul>{r.rejections.map((x) => <li key={x.code + x.text}>{x.text}</li>)}</ul>
-                                </div>
-                              </>}
+                        <td className="rs-num">{formatAge(ageMinutes(r))}</td>
+                        <td className="rs-source">
+                          <span className="rs-tag">{protocolTag(r.protocol)}</span>
+                          <span className="rs-dim">{r.indexer_name}</span>
                         </td>
-                        <td className="rs-source"><span>{protocolName(r.protocol)}</span><span className="rs-dim">{r.indexer_name}</span></td>
                         <td className="rs-title">{r.info_url ? <a href={r.info_url} target="_blank" rel="noreferrer noopener">{r.title}</a> : r.title}</td>
-                        <td>{qualityName(r.quality)}</td>
-                        <td>{languageList(r) || '—'}</td>
+                        <td><span className="rs-tag">{qualityName(r.quality)}</span></td>
+                        <td>
+                          <span className="rs-tags">
+                            {r.languages.length
+                              ? r.languages.map((l) => <span key={l} className="rs-tag">{l}</span>)
+                              : '—'}
+                          </span>
+                        </td>
                         <td className="rs-num">
                           <button type="button" className="rs-cf" popoverTarget={cfPop} style={cfAnchor}
                             aria-label={`Score ${signed.format(r.score)}: ${cfCount} custom ${cfCount === 1 ? 'format' : 'formats'}`}>{r.score}</button>
@@ -274,8 +278,18 @@ export function ReleaseSearch({ what, queryKey, load, target, onClose }: Release
                           </div>
                         </td>
                         <td className="rs-num">{formatSize(r.size)}</td>
-                        <td className="rs-num">{formatAge(ageMinutes(r))}</td>
                         <td className="rs-num">{r.protocol === 'torrent' ? `${r.seeders ?? '—'} / ${r.peers ?? '—'}` : '—'}</td>
+                        <td className="rs-verdict">
+                          {r.accepted
+                            ? <span className="rs-ok" role="img" aria-label={r.rank ? `Accepted, rank ${r.rank}` : 'Accepted'}><CheckIcon /></span>
+                            : <>
+                                <button type="button" className="rs-why" popoverTarget={pop} aria-label={`Refused: ${r.rejections.length} ${r.rejections.length === 1 ? 'reason' : 'reasons'}`} style={anchor}><ErrorIcon /></button>
+                                <div id={pop} popover="auto" className="rs-pop" data-material="menu" style={anchored}>
+                                  <p className="rs-pop-head">Refused</p>
+                                  <ul>{r.rejections.map((x) => <li key={x.code + x.text}>{x.text}</li>)}</ul>
+                                </div>
+                              </>}
+                        </td>
                         <td className="rs-grab-col">
                           <button type="button" className="btn rs-grab" data-material="control" disabled={done || pending === key}
                             aria-label={done ? `Grabbed ${r.title}` : `Grab ${r.title}`}

@@ -154,7 +154,7 @@ const found: ReleaseSearchResult = {
   indexers_asked: 2, indexers_cached: [],
   releases: [
     release({ guid: 'a', title: 'Ashfall.S01E02.1080p.WEB', size: 2e9, rank: 1, languages: ['German', 'English'], score: 5, custom_formats: [{ name: 'Repack', score: 10 }, { name: 'Bad group', score: -5 }] }),
-    release({ guid: 'b', title: 'Ashfall.S01E02.720p.HDTV', size: 8e8, rank: 2, languages: ['French'], indexer_id: 'i2', indexer_name: 'Beta', protocol: 'usenet', download_url: 'https://beta/nzb', info_hash: null, seeders: null, peers: null }),
+    release({ guid: 'b', title: 'Ashfall.S01E02.720p.HDTV', size: 8e8, rank: 2, languages: ['French'], quality: 'hdtv-720p', indexer_id: 'i2', indexer_name: 'Beta', protocol: 'usenet', download_url: 'https://beta/nzb', info_hash: null, seeders: null, peers: null }),
     release({ guid: 'c', title: 'Ashfall.S01E02.CAM', size: 5e9, accepted: false, rank: null, rejections: [{ code: 'quality_not_allowed', text: 'Quality not wanted' }] }),
   ],
   indexer_errors: [{ indexer_id: 'i3', indexer_name: 'Gamma', code: 'connect', message: 'timed out' }],
@@ -165,18 +165,82 @@ const target: GrabTarget = { kind: 'episode', library_id: 'l1', title: 'Ashfall'
 function mountModal(load: (refresh: boolean) => Promise<ReleaseSearchResult> = vi.fn(async () => found)) {
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <ToastProvider>
-        <ReleaseSearch what="Ashfall · S1 E2" queryKey={['episode', 'e2']} load={load} target={target} onClose={vi.fn()} />
-      </ToastProvider>
+      <AuthProvider>
+        <MemoryRouter>
+          <ToastProvider>
+            <ReleaseSearch what="Ashfall · S1 E2" queryKey={['episode', 'e2']} load={load} target={target} onClose={vi.fn()} />
+          </ToastProvider>
+        </MemoryRouter>
+      </AuthProvider>
     </QueryClientProvider>,
   )
 }
+
+const qualityList: Record<string, Answer> = { 'GET /api/v1/admin/qualities': [200, { items: [
+  { key: 'cam', name: 'CAM' }, { key: 'hdtv-720p', name: 'HDTV-720p' }, { key: 'webdl-1080p', name: 'WEBDL-1080p' },
+] }] }
+
+test('Manual Search: a row reads as Sonarr does: Age first, the verdict last, badges for the source, quality and languages', async () => {
+  server(true, qualityList)
+  mountModal()
+  const table = await screen.findByRole('table')
+  expect(within(table).getAllByRole('columnheader').map((th) => th.textContent))
+    .toEqual(['Age', 'Source', 'Release', 'Quality', 'Languages', 'Score', 'Size', 'Peers', 'Verdict', 'Grab'])
+  const cells = (title: string) => within(within(table).getByText(title).closest('tr')!).getAllByRole('cell')
+  const torrent = cells('Ashfall.S01E02.1080p.WEB')
+  const usenet = cells('Ashfall.S01E02.720p.HDTV')
+  const refused = cells('Ashfall.S01E02.CAM')
+  // Age is the first cell, and the source is a badge in the second: `torrent`, or `nzb` for a Usenet release.
+  expect(torrent[0]).toHaveTextContent('—')
+  expect(torrent[1]).toHaveTextContent('torrent')
+  expect(torrent[1]).toHaveTextContent('Alpha')
+  expect(usenet[1]).toHaveTextContent('nzb')
+  expect(usenet[1]).toHaveTextContent('Beta')
+  // Quality is the list's name, as Sonarr spells it, in a badge of its own.
+  await waitFor(() => expect(torrent[3]!.textContent).toBe('WEBDL-1080p'))
+  expect(usenet[3]!.textContent).toBe('HDTV-720p')
+  // Each language is a badge of its own.
+  expect(within(torrent[4]!).getAllByText(/^(German|English)$/).map((b) => b.textContent)).toEqual(['German', 'English'])
+  // The verdict is the last cell before Grab.
+  expect(refused[8]!.querySelector('button')).toHaveAttribute('aria-label', 'Refused: 1 reason')
+})
+
+test('Manual Search: the table opens sorted by Score, best first', async () => {
+  server(true, qualityList)
+  mountModal()
+  await screen.findByRole('table')
+  expect(screen.getByRole('button', { name: 'Score' }).closest('th')).toHaveAttribute('aria-sort', 'descending')
+  expect(screen.getByRole('button', { name: 'Quality' }).closest('th')).not.toHaveAttribute('aria-sort')
+  const scores = () => screen.getAllByRole('row').slice(1).map((row) => within(within(row).getAllByRole('cell')[5]!).getByRole('button').textContent)
+  expect(scores()).toEqual(['5', '0', '0'])
+  fireEvent.click(screen.getByRole('button', { name: 'Score' }))
+  expect(scores()).toEqual(['0', '0', '5'])
+})
+
+test('Manual Search: the Quality column sorts by its place in moss\'s list', async () => {
+  server(true, qualityList)
+  mountModal()
+  await screen.findByRole('table')
+  const qualities = () => screen.getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('cell')[3]!.textContent)
+  const column = screen.getByRole('button', { name: 'Quality' })
+  await waitFor(() => expect(within(screen.getAllByRole('row')[1]!).getAllByRole('cell')[3]!.textContent).toBe('WEBDL-1080p'))
+  // The list is worst first, so ascending puts the worst quality on top.
+  fireEvent.click(column)
+  expect(column.closest('th')).toHaveAttribute('aria-sort', 'ascending')
+  expect(qualities()).toEqual(['HDTV-720p', 'WEBDL-1080p', 'WEBDL-1080p'])
+  fireEvent.click(column)
+  expect(column.closest('th')).toHaveAttribute('aria-sort', 'descending')
+  expect(qualities()).toEqual(['WEBDL-1080p', 'WEBDL-1080p', 'HDTV-720p'])
+})
 
 test('Manual Search: the Languages column lists the languages of each release and sorts by them', async () => {
   server(true)
   mountModal()
   await screen.findByRole('table')
-  const languages = () => screen.getAllByRole('row').slice(1).map((r) => within(r).getAllByRole('cell')[4]!.textContent)
+  const languages = () => screen.getAllByRole('row').slice(1).map((row) => {
+    const cell = within(row).getAllByRole('cell')[4]!
+    return Array.from(cell.querySelectorAll('.rs-tag')).map((tag) => tag.textContent).join(', ') || '—'
+  })
   expect(languages()).toEqual(['German, English', 'French', '—'])
   const column = screen.getByRole('button', { name: 'Languages' })
   fireEvent.click(column)

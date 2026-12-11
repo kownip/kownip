@@ -72,7 +72,7 @@ export function EpisodeDetails({ items, current, onStep, series, season, progres
             <HeroActions className="td-hero-acts">
               {ep.playable && (
                 <HeroButton primary onClick={() => start(resumeAt(p ?? null))}>
-                  <PlayIcon />{partial ? 'Resume' : 'Play'}{partial && p && <span className="td-left">{left(p)}</span>}
+                  <PlayIcon filled />{partial ? 'Resume' : 'Play'}{partial && p && <span className="td-left">{left(p)}</span>}
                 </HeroButton>
               )}
               <HeroButton aria-pressed={watched} onClick={toggle}><CheckIcon />{watched ? 'Watched' : 'Mark watched'}</HeroButton>
@@ -166,7 +166,7 @@ export function SeasonDetails({ series, seasons, number, episodes, progress, pla
           {current?.playable && (
             <HeroActions className="td-hero-acts">
               <HeroButton primary onClick={start}>
-                <PlayIcon />{partial ? 'Resume' : 'Play'} {episodePlace(season, current.number)}{partial && p && <span className="td-left">{left(p)}</span>}
+                <PlayIcon filled />{partial ? 'Resume' : 'Play'} {episodePlace(season, current.number)}{partial && p && <span className="td-left">{left(p)}</span>}
               </HeroButton>
             </HeroActions>
           )}

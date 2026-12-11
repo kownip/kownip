@@ -24,10 +24,12 @@ import { canControl, findMe, sameId } from '../lounge/roster'
 import { MemberStrip, PlayerLounge } from '../lounge/PlayerLounge'
 import { useRoomPresence } from '../lounge/presence'
 import { filesQuery, itemAudioKeys, itemAudioQuery, itemSubtitleKeys, itemSubtitleQuery, progressKeys, seriesProgressKeys, seriesQuery } from '../queries/titles'
+import { playbackDocQuery } from '../preferences/playbackDoc'
 import './PlayerHost.css'
 import { enterFullscreen, useCast, useNativeFullscreen, useNowPlaying, useStreamSubtitles, useZoomCompensation } from './host/hooks'
-import { CLOSE_MS, FADE_MS, HOLD_MS, IDLE_MS, LATE_MS, PLAYER_KEYS, POP_MS, ROOM_HOLD_MAX, SHORTCUTS, SKIP, TALLY_FADE_MS, TALLY_MS, TURN_MS, isTextEntry } from './host/constants'
+import { CLOSE_MS, FADE_MS, HOLD_MS, IDLE_MS, LATE_MS, POP_MS, ROOM_HOLD_MAX, SHORTCUTS, SKIP, TALLY_FADE_MS, TALLY_MS, TURN_MS, isTextEntry, playerKeys } from './host/constants'
 import { useMiniBox } from './host/useMiniBox'
+import { usePictureTap } from './host/usePictureTap'
 import { Btn, CornerLine, SeekBar } from './host/controls'
 
 /** What is playing. The id is moss's item id; the rest is what the page says about it. */
@@ -138,6 +140,8 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   // No retry, as for the files: the stream waits for both, and it starts without a saved choice.
   const savedSubtitle = useQuery({ ...itemSubtitleQuery(session.id), retry: false })
   const savedAudio = useQuery({ ...itemAudioQuery(session.id), retry: false })
+  const playbackPref = useQuery({ ...playbackDocQuery(), retry: false })
+  const skipSeconds = playbackPref.data?.seek_seconds ?? SKIP
   // Once, when both saved choices and the current file have loaded, the first stream is asked for.
   const [initial, setInitial] = useState<{ audio?: string; subtitle?: SubtitlePick }>()
   if (!initial && !savedSubtitle.isPending && !savedAudio.isPending && !files.isPending) {
@@ -284,15 +288,9 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const hostOff = hostOnly && 'Only the host can do this'
   const toggle = () => { if (!locked) controller.toggle() }
   const skipLabel = snap.segment && started && !intro && !hostOnly && snap.phase !== 'upnext' ? SKIP_LABELS[snap.segment.kind] : undefined
-  // A touch (or pen) tap on the picture only shows or hides the controls; play and pause stay on the play button. A mouse
-  // click still plays or pauses. Whether the controls were up is read when the finger goes down.
-  const tap = useRef<{ touch: boolean; wasUp: boolean }>({ touch: false, wasUp: false })
-  const onPicture = () => {
-    if (!tap.current.touch) { if (hush) pauseLoading(); else toggle(); return }
-    if (tap.current.wasUp) { window.clearTimeout(idle.current); setUp(false) } else wake()
-  }
   const skip = (by: number) => {
-    if (booting) return
+    if (booting || hostOnly) return
+    pictureTap.cancel()
     controller.skip(by)
     const dir = by < 0 ? -1 : 1
     setHop((h) => ({ dir, n: (h?.n ?? 0) + 1, total: h && !h.done && h.dir === dir ? h.total + Math.abs(by) : Math.abs(by) }))
@@ -302,6 +300,19 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
       tally.current = window.setTimeout(() => setHop(undefined), TALLY_FADE_MS)
     }, TALLY_MS)
   }
+  const pictureTap = usePictureTap({
+    enabled: full,
+    canSeek: !booting && !locked && !hostOnly && !failed,
+    up,
+    onSingle: (touch, wasUp) => {
+      if (!touch) { if (hush) pauseLoading(); else toggle(); return }
+      if (wasUp) { window.clearTimeout(idle.current); setUp(false) } else wake()
+    },
+    onSeek: (side) => {
+      skip(side === 'left' ? -skipSeconds : skipSeconds)
+      if (up) wake()
+    },
+  })
   const showHud = (level: number, off: boolean) => {
     setHud((h) => ({ n: (h?.n ?? 0) + 1, level, off }))
     window.clearTimeout(hudTimer.current)
@@ -373,7 +384,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
       button.click()
     }
     const map: Record<string, () => void> = {
-      ' ': toggle, k: toggle, j: () => skip(-SKIP), l: () => skip(SKIP), ArrowLeft: () => skip(-5), ArrowRight: () => skip(5),
+      ' ': toggle, k: toggle, j: () => skip(-skipSeconds), l: () => skip(skipSeconds), ArrowLeft: () => skip(-skipSeconds), ArrowRight: () => skip(skipSeconds),
       ArrowUp: () => nudge(0.1), ArrowDown: () => nudge(-0.1),
       m: () => mute(true), f: fullscreen, Escape: stop, // in browser fullscreen, Esc only leaves fullscreen first
       '?': () => setHelpOpen(true),
@@ -383,7 +394,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
       i: minimize, c: () => { if (booting) return; if (cast.can) cast.open(); else setToast('AirPlay / Cast is unavailable') },
     }
     const act = map[e.key]
-    if (act) { e.preventDefault(); act() }
+    if (act) { e.preventDefault(); pictureTap.cancel(); act() }
     wake()
   }
 
@@ -397,8 +408,8 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
       onPointerMove={full ? (e) => { if (e.pointerType === 'mouse') wake() } : undefined} onKeyDown={full ? key : undefined} onKeyUp={full ? spaceUp : undefined} tabIndex={-1} aria-label="Player">
       {/* eslint-disable-next-line jsx-a11y/media-has-caption -- the page draws the subtitles in its own layer */}
       <video ref={video} className="pl-video" playsInline preload="auto"
-        onPointerDown={full ? (e) => { tap.current = { touch: e.pointerType === 'touch' || e.pointerType === 'pen', wasUp: up } } : undefined}
-        onClick={full ? onPicture : () => { if (!mini.moved.current) onExpand(controller.timeline().time * 1000) }} />
+        onPointerDown={full ? pictureTap.onPointerDown : undefined}
+        onClick={full ? pictureTap.onClick : () => { if (!mini.moved.current) onExpand(controller.timeline().time * 1000) }} />
 
       <ManifestSubtitles video={video} segments={subtitle?.format === 'vtt' ? subtitle.segments : undefined} away={away}
         onFail={() => setToast("Couldn't load the subtitles")} />
@@ -453,11 +464,17 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
             </div>
           )}
           {toast && <div className="kow-glass kow-glass--toast pl-toast" data-material="toast" role="status">{toast}</div>}
+          {hop && !shaded && (
+            <div key={hop.dir} className="kow-glass kow-glass--toast pl-side-hop" data-material="toast" data-dir={hop.dir} data-done={hop.done || undefined} aria-hidden="true">
+              <span key={hop.n} className="pl-hop" data-dir={hop.dir}>{hop.dir < 0 ? <SkipBackIcon seconds={skipSeconds} /> : <SkipForwardIcon seconds={skipSeconds} />}</span>
+              <b key={`t-${hop.n}`}>{hop.dir < 0 ? '−' : '+'}{hop.total}s</b>
+            </div>
+          )}
 
           <div className="pl-mid">
-            <Btn disabled={hostOff} label={`Back ${SKIP} seconds`} onClick={() => skip(-SKIP)}><span key={hop?.dir === -1 ? hop.n : 0} className="pl-hop" data-dir={hop?.dir === -1 ? -1 : undefined}><SkipBackIcon /></span></Btn>
+            <Btn disabled={hostOff} label={`Back ${skipSeconds} seconds`} onClick={() => skip(-skipSeconds)}><span key={hop?.dir === -1 ? hop.n : 0} className="pl-hop" data-dir={hop?.dir === -1 ? -1 : undefined}><SkipBackIcon seconds={skipSeconds} /></span></Btn>
             <Btn disabled={hostOff} label={playing && !opening ? 'Pause' : 'Play'} onClick={toggle} className="pl-big"><span className="pl-swap" data-icon={playing && !opening ? 'pause' : 'play'}><PlayIcon /><PauseIcon /></span></Btn>
-            <Btn disabled={hostOff} label={`Forward ${SKIP} seconds`} onClick={() => skip(SKIP)}><span key={hop?.dir === 1 ? hop.n : 0} className="pl-hop" data-dir={hop?.dir === 1 ? 1 : undefined}><SkipForwardIcon /></span></Btn>
+            <Btn disabled={hostOff} label={`Forward ${skipSeconds} seconds`} onClick={() => skip(skipSeconds)}><span key={hop?.dir === 1 ? hop.n : 0} className="pl-hop" data-dir={hop?.dir === 1 ? 1 : undefined}><SkipForwardIcon seconds={skipSeconds} /></span></Btn>
             {hop && <div className="pl-tally" data-dir={hop.dir} data-done={hop.done || undefined} aria-hidden="true"><span key={hop.n}>{hop.dir < 0 ? '−' : '+'}{hop.total}s</span></div>}
           </div>
 
@@ -498,9 +515,9 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
             <Btn label="Close" onClick={stop}><CloseIcon /></Btn>
           </div>
           <div className="pl-corner-mid">
-            <Btn label={`Back ${SKIP} seconds`} onClick={() => skip(-SKIP)} className="pl-more"><SkipBackIcon /></Btn>
+            <Btn label={`Back ${skipSeconds} seconds`} onClick={() => skip(-skipSeconds)} className="pl-more"><SkipBackIcon seconds={skipSeconds} /></Btn>
             <Btn label={playing && !opening ? 'Pause' : 'Play'} onClick={toggle} className="pl-play">{playing && !opening ? <PauseIcon /> : <PlayIcon />}</Btn>
-            <Btn label={`Forward ${SKIP} seconds`} onClick={() => skip(SKIP)} className="pl-more"><SkipForwardIcon /></Btn>
+            <Btn label={`Forward ${skipSeconds} seconds`} onClick={() => skip(skipSeconds)} className="pl-more"><SkipForwardIcon seconds={skipSeconds} /></Btn>
           </div>
           <div className="pl-corner-title">{session.title}</div>
           <div className="pl-corner-open"><Btn label="Open player" onClick={() => onExpand(controller.timeline().time * 1000)}><OpenPlayerIcon /></Btn></div>
@@ -508,7 +525,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
         </div>
       )}
 
-      {full && helpOpen && <Preview title="Keyboard shortcuts" container={root} onClose={() => setHelpOpen(false)}><KeyList keys={PLAYER_KEYS} /></Preview>}
+      {full && helpOpen && <Preview title="Keyboard shortcuts" container={root} onClose={() => setHelpOpen(false)}><KeyList keys={playerKeys(skipSeconds)} /></Preview>}
       {failed && (
         <div className="pl-error" role="alert">
           <div><h2>Can't play this</h2><p>{failed.message}</p>

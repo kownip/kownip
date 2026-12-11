@@ -1,0 +1,56 @@
+# Player seek interval and all seek methods
+
+Users can set their seek interval (`5 s`, `10 s`, `15 s`, `30 s`; default `10 s`) under Player -> Video -> Controls (or reach it from search), and every skip control in the player uses that interval: the full and mini Back/Forward buttons, `ArrowLeft`/`ArrowRight` and `J`/`L` keyboard shortcuts, and left/right double-click or double-tap seeking. Clicking just above or anywhere underneath the seek bar does not pause playback.
+
+## Sub-features
+
+- `seek-pref-set` searching `seek` links to `/preferences/player?tab=video&setting=seek-seconds` with a Spotlight on `Seek interval`; choosing `15 s` sends `PUT /api/v1/me/preferences/playback` with `seek_seconds: 15` and keeps `15 s` checked after reload.
+- `seek-buttons` opening the player shows `Back <N> seconds` and `Forward <N> seconds` buttons that jump by `<N>` seconds.
+- `seek-foot-shield` clicking or tapping 6 px above the `Seek` slider or near the bottom edge underneath it does not pause playback (`Pause` remains visible and `[data-up]` stays set).
+- `seek-double-right` double-clicking (desktop) or double-tapping (phone) the right seek area (`> 60%` width) while controls are hidden seeks forward by `<N>` seconds every two clicks/taps (2 = `+<N>s`, 3 = stays `+<N>s`, 4 = `+2*<N>s`), leaves `[data-up]` absent, and shows `.pl-side-hop`.
+- `seek-double-left` double-clicking or double-tapping the left seek area (`< 40%` width) while controls are hidden seeks back by `<N>` seconds, leaves `[data-up]` absent, and shows `.pl-side-hop` (`−<N>s`).
+- `seek-keyboard` on desktop, `ArrowRight`/`ArrowLeft` and `l`/`j` seek by `<N>` seconds, wake controls with `.pl-tally`, and `?` opens the `Keyboard shortcuts` dialog listing `Back or forward <N> seconds` for both `J / L` and `← / →`.
+- `seek-mini` minimising to the corner card (`[data-mode="mini"]`) shows `Back <N> seconds` and `Forward <N> seconds` (at width >= 300 px) that seek by `<N>` seconds.
+- `seek-pref-restore` restoring `Seek interval` back to `10 s` saves `seek_seconds: 10` on `playback`.
+
+## How to get to it (user POV)
+
+- Open Preferences from the user menu (desktop) or More -> Preferences (phone), choose `Player`, and find `Seek interval` under `Video` -> `Controls`.
+- Or search `seek` in the search pane / page and follow `Seek interval` to `/preferences/player?tab=video&setting=seek-seconds`.
+- Open any movie or episode, start playback, and use the skip buttons, `ArrowLeft`/`ArrowRight`/`J`/`L`, or double-click/double-tap the outer 40% left/right picture zones.
+
+## Driving it with verify-kownip
+
+Preconditions:
+
+- `doctor` is all `ok`, and `target/debug/moss` was built after any change to `crates/accounts/src/preferences/`.
+- The movie `The Biggest Little Farm: The Return` (in `Documentaries`) has a playable media file in `.content`.
+
+Run both viewports:
+
+```sh
+V=".agents/skills/verify-kownip/bin/verify-kownip.mjs"
+node --no-warnings $V drive player-seek
+node --no-warnings $V drive player-seek --phone
+```
+
+The steps:
+
+- **Search and set preference (`seek-pref-set`).** Go to `app('/search?q=seek')`, open `Seek interval` in results, verify URL matches `#/preferences/player?tab=video&setting=seek-seconds`, dialog `Setting: Seek interval` and `[data-setting="seek-seconds"]` are visible, and dismiss the Spotlight with `Escape`. Wait for `10 s` in radiogroup `Seek interval` to be enabled and checked, click `getByRole('radio', { name: '15 s' }).click({ force: true })`, wait for `PUT /api/v1/me/preferences/playback` (200, `seek_seconds: 15`), save `seek-pref-set.playback.json`, capture `seek-pref-set`, then `page.reload()` and confirm `15 s` remains checked.
+- **Skip buttons & footer shield (`seek-buttons`, `seek-foot-shield`).** Open `The Biggest Little Farm: The Return`, click `Play`/`Resume`/`Continue`, wait for `[data-boot]` and `[data-opening]` to clear. Verify `Back 15 seconds` and `Forward 15 seconds` buttons exist, position playback in `[15, 28]` s and verify clicking `Forward 15 seconds` then `Back 15 seconds` moves `video.currentTime` by ~15 s each way. Click/tap 6 px above the `Seek` slider and 8 px above the bottom edge; assert `Pause` and `[data-up]` remain active.
+- **Right & left double-tap/double-click (`seek-double-right`, `seek-double-left`).** Park the desktop cursor at `0.78 * width, 0.5 * height` and wait for `[data-up]` to clear. Perform 2 parked clicks (`mouse.down`/`up`) or touch taps 60 ms apart: verify `.pl-side-hop[data-dir="1"]` shows `+15s` with `[data-up]` absent, capture `seek-double-right`; then perform a 3rd (stays `+15s`) and 4th click/tap within 400 ms and verify `+30s` and `currentTime` +~30 s. Wait for `.pl-side-hop` to hide; on desktop wake controls, move cursor to `0.22 * width, 0.5 * height`, and wait for `[data-up]` to clear; then perform 2 parked clicks or touch taps 60 ms apart, verify `.pl-side-hop[data-dir="-1"]` shows `−15s` with `[data-up]` absent and `currentTime` −~15 s, and capture `seek-double-left`.
+- **Keyboard seek & shortcuts dialog (`seek-keyboard`, desktop).** Wait for `.pl-side-hop` to hide. Press `ArrowRight` (`+15s`, `currentTime` +~15 s), wait for `.pl-tally` to hide, press `ArrowLeft` (`−15s`, `currentTime` −~15 s), capture `seek-keyboard`, then verify `l` (+15 s) and `j` (−15 s). Press `?`, assert dialog `Keyboard shortcuts` shows `Back or forward 15 seconds` twice, and close with `?`.
+- **Miniplayer skip buttons (`seek-mini`).** Click `Minimise to a small window`, verify `[data-mode="mini"]`, hover `.pl-corner` on desktop, click `Back 15 seconds` inside `[data-mode="mini"]`, verify `currentTime` drops by ~15 s, capture `seek-mini`, then click `Open player`.
+- **Restore preference (`seek-pref-restore`).** Click `Back` (exact), go to `app('/preferences/player')`, select `10 s` via `click({ force: true })`, wait for `PUT /api/v1/me/preferences/playback` (`seek_seconds: 10`), save `seek-pref-restore.playback.json`, and capture `seek-pref-restore`.
+- **Proof.** `seek-pref-set.png`, `seek-double-right.png`, `seek-double-left.png`, `seek-keyboard.png` (desktop), `seek-mini.png`, `seek-pref-restore.png`, their `.aria.txt` snapshots, `seek-pref-set.playback.json`, `seek-pref-restore.playback.json`, and `PASS` in `steps.log` for both desktop and `-phone`.
+
+## Gotchas
+
+- **App bug (2026-12-11), `seek-mini` on `--phone`.** Minimising the player on a phone returns to the `TitleSheet` (`#/title/:id`), which renders inside a native top-layer `<dialog open class="modal-layer drawer-layer">` (`showModal()`). Because browser top-layer dialogs sit above `z-index: 60`, `.pl[data-mode="mini"]` is covered behind the sheet and cannot be seen or clicked (`<main>...</main> from <dialog ...>` intercepts pointer events). Keep `seek-mini` in `player-seek.mjs` so `--phone` stays failing until fixed.
+- Opening `/preferences/player?tab=video&setting=seek-seconds` opens a modal Spotlight (`Setting: Seek interval`) whose backdrop intercepts clicks until dismissed with `Escape` or a click. Dismiss it before clicking `Seek interval`.
+- `Segmented` places an invisible `<input type="radio">` (`inset: 0`) over each `<span>` label text, and `Seek interval` is controlled by an async `PUT` mutation (`disabled` while saving). Use `getByRole('radio', { name: '15 s' }).click({ force: true })` paired with `Promise.all([waitForResponse(...), ...])` rather than `.check()`, because `.check()` expects the radio to become checked synchronously before the `PUT` finishes.
+- On desktop, mouse `pointermove` triggers `wake()`, setting `data-up` and switching skip feedback from `.pl-side-hop` to `.pl-tally`. When testing hidden-control double-clicks on desktop, position the cursor over the target zone *before* `[data-up]` clears and use `page.mouse.down()`/`page.mouse.up()` instead of `page.mouse.click()`.
+- On `--phone`, use `page.touchscreen.tap` so `pointerType` is `'touch'` (verifying touch-tap behavior where single taps toggle controls and double-taps seek).
+- The `<video>` element must sit in `[15, 28]` s before `seek-double-right` / `seek-double-left` so forward seeks do not hit the end of the ~63 s sample clip and back seeks do not clamp at `0`.
+- In miniplayer mode, `Open player` contains the substring `Player`, so match the player container with `getByLabel('Player', { exact: true })`.
+- Remember `verify-kownip`'s `doctor` only checks `git log` timestamps for moss staleness; if `crates/accounts/src/preferences/` has uncommitted edits, rebuild `cargo build -p moss --bin moss` before `launch`.

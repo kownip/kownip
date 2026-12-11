@@ -98,3 +98,45 @@ test('Player Video shows Controls as a section of its own', () => {
   expect(within(controls).getByText('Button style')).toBeInTheDocument()
   expect(within(controls).queryByText('Picture fit')).not.toBeInTheDocument()
 })
+
+test('Seek interval: defaults to 10 s, loads stored seek_seconds, and saves PUT on change', async () => {
+  let stored: Record<string, unknown> | undefined
+  const puts: unknown[] = []
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    const method = init?.method ?? 'GET'
+    if (url === '/api/v1/me/preferences/playback') {
+      if (method === 'PUT') {
+        const body = JSON.parse(String(init?.body)) as { value: Record<string, unknown> }
+        puts.push(body)
+        stored = body.value
+        return new Response(JSON.stringify({ value: stored, updated_at: '2026-01-01T00:00:00Z' }), { status: 200 })
+      }
+      if (!stored) return new Response(JSON.stringify({ error: { code: 'no_preference', message: 'not found' } }), { status: 404 })
+      return new Response(JSON.stringify({ value: stored, updated_at: '2026-01-01T00:00:00Z' }), { status: 200 })
+    }
+    return new Response(JSON.stringify({ error: { code: 'not_found', message: 'not found' } }), { status: 404 })
+  }))
+
+  const first = renderAt('/preferences/player')
+  const group = screen.getByRole('radiogroup', { name: 'Seek interval' })
+  await waitFor(() => expect(within(group).getByRole('radio', { name: '10 s' })).toBeEnabled())
+  expect(within(group).getByRole('radio', { name: '10 s' })).toBeChecked()
+
+  fireEvent.click(within(group).getByRole('radio', { name: '15 s' }))
+  await waitFor(() => expect(puts).toEqual([{ value: { version: 1, seek_seconds: 15 } }]))
+  await waitFor(() => expect(within(group).getByRole('radio', { name: '15 s' })).toBeChecked())
+
+  first.unmount()
+  stored = { version: 1, seek_seconds: 30 }
+  renderAt('/preferences/player')
+  const reloaded = screen.getByRole('radiogroup', { name: 'Seek interval' })
+  await waitFor(() => expect(within(reloaded).getByRole('radio', { name: '30 s' })).toBeChecked())
+})
+
+test('search link for seek_seconds spotlights Seek interval on Player Video', async () => {
+  Element.prototype.scrollIntoView = vi.fn()
+  renderAt('/preferences/player?tab=video&setting=seek-seconds')
+  const spot = await screen.findByRole('dialog', { name: 'Setting: Seek interval' })
+  expect(spot.textContent).toContain('skip buttons and double-tap jump')
+  expect(document.querySelector('[data-setting="seek-seconds"][data-spot-target]')).toBeTruthy()
+})

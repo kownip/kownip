@@ -50,7 +50,7 @@ export function PlayBtn({ label, progress, onClick }: { label: string; progress?
   // The name is set on the button, so it still says what it plays when a narrow row folds the words away.
   return (
     <button type="button" className="btn primary td-primary" aria-label={remaining ? `${label}, ${remaining}` : label} onClick={onClick}>
-      <PlayIcon /><span className="td-plbl">{label}</span>{remaining && <span className="td-left">{remaining}</span>}
+      <PlayIcon filled /><span className="td-plbl">{label}</span>{remaining && <span className="td-left">{remaining}</span>}
     </button>
   )
 }

@@ -111,6 +111,7 @@ const USER_SETTING_ROWS: Record<string, string> = {
   'user.settings.playback.audio_language': '/preferences/player?tab=audio&setting=audio-lang',
   'user.settings.playback.subtitle_language': '/preferences/player?tab=subtitles&setting=sub-lang',
   'user.settings.playback.autoplay_next_episode': '/preferences/player?tab=video&setting=autoplay-next',
+  'user.settings.playback.seek_seconds': '/preferences/player?tab=video&setting=seek-seconds',
   'user.settings.subtitles.style': '/preferences/player?tab=subtitles&setting=sub-style',
   'user.settings.appearance.scheme': '/preferences/appearance?tab=theme&setting=accent',
 }
