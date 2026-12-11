@@ -577,6 +577,21 @@ describe('PlayerHost', () => {
     expect(vi.mocked(attachPlayback).mock.calls.length).toBe(streams)
   })
 
+  it('names what plays to the system (the AirPlay screen shows it), and takes the name back when it closes', async () => {
+    document.title = 'kownip'
+    const session: { metadata: unknown } = { metadata: null }
+    Object.defineProperty(navigator, 'mediaSession', { configurable: true, value: session })
+    vi.stubGlobal('MediaMetadata', class { constructor(init: object) { Object.assign(this, init) } })
+    try {
+      await open('/watch/e1?title=Pilot&sub=Show%20%C2%B7%20S1%20E1')
+      expect(session.metadata).toMatchObject({ title: 'Pilot', artist: 'Show · S1 E1' })
+      expect(document.title).toBe('Pilot · Show · S1 E1')
+      cleanup()
+      expect(session.metadata).toBeNull()
+      expect(document.title).toBe('kownip')
+    } finally { delete (navigator as unknown as { mediaSession?: unknown }).mediaSession }
+  })
+
   describe('the cast button', () => {
     const remote = { watchAvailability: vi.fn(), cancelWatchAvailability: vi.fn(() => Promise.resolve()), prompt: vi.fn(() => Promise.resolve()) }
     const screens = (found: boolean) => remote.watchAvailability.mockImplementation((cb: (a: boolean) => void) => { cb(found); return Promise.resolve(1) })

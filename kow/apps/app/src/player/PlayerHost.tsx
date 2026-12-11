@@ -25,7 +25,7 @@ import { MemberStrip, PlayerLounge } from '../lounge/PlayerLounge'
 import { useRoomPresence } from '../lounge/presence'
 import { filesQuery, itemAudioKeys, itemAudioQuery, itemSubtitleKeys, itemSubtitleQuery, progressKeys, seriesProgressKeys, seriesQuery } from '../queries/titles'
 import './PlayerHost.css'
-import { enterFullscreen, useCast, useNativeFullscreen, useStreamSubtitles, useZoomCompensation } from './host/hooks'
+import { enterFullscreen, useCast, useNativeFullscreen, useNowPlaying, useStreamSubtitles, useZoomCompensation } from './host/hooks'
 import { CLOSE_MS, FADE_MS, HOLD_MS, IDLE_MS, LATE_MS, PLAYER_KEYS, POP_MS, ROOM_HOLD_MAX, SHORTCUTS, SKIP, TALLY_FADE_MS, TALLY_MS, TURN_MS, isTextEntry } from './host/constants'
 import { useMiniBox } from './host/useMiniBox'
 import { Btn, CornerLine, SeekBar } from './host/controls'
@@ -54,6 +54,8 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const video = useRef<HTMLVideoElement>(null)
   const root = useRef<HTMLDivElement>(null)
   const idle = useRef<number>(0)
+  // Before the effect that loads the stream, so the stream starts with its name.
+  useNowPlaying(session.title, session.sub)
   const cast = useCast(video)
   const phone = usePhoneLayout()
   const roomSync = useContext(SyncContext)
