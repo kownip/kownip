@@ -57,7 +57,8 @@ function Card({ t, wide, preview: hoverPreview, reveal, shelf, fade, heroCurrent
   const navigate = useNavigate()
   const client = useQueryClient()
   const { play: playTitle, loading } = usePlayTitle()
-  const to = `/title/${t.id}${reveal && t.resume && t.kind === 'series' ? '?resume' : ''}`
+  const revealEpisode = reveal && t.resume && t.kind === 'series' ? t.playId : undefined
+  const to = `/title/${t.id}${revealEpisode ? `?episode=${encodeURIComponent(revealEpisode)}` : reveal && t.resume && t.kind === 'series' ? '?resume' : ''}`
   const button = useRef<HTMLButtonElement>(null)
   const pointerPreview = useRef(false)
   const imageRef = useRef<HTMLImageElement>(null)
