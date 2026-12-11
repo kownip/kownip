@@ -67,6 +67,7 @@ export function areaOf(setting: Pick<ServerSetting, 'key'>): SettingArea {
   const name = settingsKey(setting.key).replace(/^KOWNIP_/, '')
   if (name === 'SERVER_PUBLIC_URL' || name === 'ACCOUNTS_SIGNIN_METHODS' || name.startsWith('SIGNIN_')) return 'signin'
   if (name.startsWith('LIBRARIES_') || name === 'MEDIA_DIR') return 'defaults'
+  if (name === 'ACQUISITION_ENABLED') return 'general'
   if (name.startsWith('ACQUISITION_')) return 'requests'
   if (name.startsWith('EXPORT_WEBDAV_')) return 'webdav'
   if (name.startsWith('EXPORT_STRM_')) return 'strm'
@@ -81,6 +82,17 @@ export function areaOf(setting: Pick<ServerSetting, 'key'>): SettingArea {
   if (name.startsWith('SERVER_')) return 'general'
   return 'maintenance'
 }
+
+/** The settings of other pages that have an effect only with acquisition on. moss leaves the same ones out of its search
+    (`ONLY_SETTINGS` in `src/app/acquisition.rs`). */
+const ACQUISITION_ONLY: ReadonlySet<string> = new Set([
+  'KOWNIP_SEARCH_ONLINE_FOR_USERS', 'KOWNIP_SEARCH_ONLINE_PER_MINUTE', 'KOWNIP_SEARCH_METADATA_MAX_SIZE',
+  'KOWNIP_METADATA_EPISODES_WITHOUT_FILES', 'KOWNIP_EXPORT_STRM_FILES',
+])
+
+/** A setting that has an effect only with acquisition on. The switch itself is not one. */
+export const isAcquisitionOnly = (setting: Pick<ServerSetting, 'key'>): boolean =>
+  areaOf(setting) === 'requests' || ACQUISITION_ONLY.has(settingsKey(setting.key))
 
 /** Keys shown when the Advanced switch is off. Everything else, including an unknown key, is advanced. */
 export const BASIC_KEYS: ReadonlySet<string> = new Set(['KOWNIP_METADATA_PROVIDER', 'KOWNIP_METADATA_TMDB_API_KEY', 'KOWNIP_METADATA_TVDB_API_KEY', 'KOWNIP_TRANSCODE_WORK_DIR', 'KOWNIP_TRANSCODE_MAX_STREAMS'])
@@ -104,6 +116,7 @@ const LABELS: Record<string, string> = {
   KOWNIP_SERVER_PUBLIC_URL: 'Public URL',
   KOWNIP_ACCOUNTS_SIGNIN_METHODS: 'Sign-in Methods',
   KOWNIP_SIGNIN_ARTWORK: 'Sign-in Artwork',
+  KOWNIP_ACQUISITION_ENABLED: 'Find and Download Media',
   KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE: 'Library Scan Schedule',
   KOWNIP_SERVER_TIMEZONE: 'Time Zone',
   KOWNIP_SERVER_TLS: 'HTTPS',

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { Spotlight, Switch, Panel, SettingsTabs, ErrorPanel, PageHeader, SettingsArea, SettingsEmpty, SettingsGroup, SettingsRow, SettingsSection, ConfirmDialog, useSettingSpotlight, useStored } from '@kow/shared'
+import { Spotlight, Switch, Panel, SettingsTabs, ErrorPanel, PageHeader, SettingsArea, SettingsEmpty, SettingsGroup, SettingsRow, SettingsSection, ConfirmDialog, useAcquisition, useSettingSpotlight, useStored } from '@kow/shared'
 import { type ServerSetting, type SettingValue, usePatchSettings, useSettings, useTranscodeHardware } from '../api/queries/settings'
 import { SETTINGS_ADVANCED } from '../storageKeys'
 import { useParams, useSearchParams } from 'react-router'
@@ -11,7 +11,7 @@ import { SettingsToggle } from '../components/SettingsToggle'
 import { APPS_PATH, JOBS_PATH, JOBS_SETTINGS, LIBRARY_PATH, LIBRARY_SETTINGS, REQUESTS_SETTINGS, SEGMENTS_PATH, SEGMENTS_SETTINGS } from '../components/navItems'
 import { Attributions } from '../components/Attributions'
 import { SegmentLibraryScopes } from './SegmentScopes'
-import { AREAS, areaOf, JOBS_AREAS, LIBRARY_AREAS, OTHER_PAGE_AREAS, keyShownFor, PLAYBACK_AREAS, SEGMENTS_AREAS, type SettingArea, isAdvanced, settingLabel, settingsKey } from './settingsModel'
+import { AREAS, areaOf, JOBS_AREAS, LIBRARY_AREAS, OTHER_PAGE_AREAS, keyShownFor, PLAYBACK_AREAS, SEGMENTS_AREAS, type SettingArea, isAcquisitionOnly, isAdvanced, settingLabel, settingsKey } from './settingsModel'
 import { SettingsGeneral } from './SettingsGeneral'
 import { SignInStatus } from './SignInStatus'
 import { SignInProviders } from './SignInProviders'
@@ -24,7 +24,7 @@ import { advise, backendChoices, defaultBackend, hardwareOn, usableBackends } fr
 import './pages.css'
 import './Settings.css'
 import { PAGE_LEADS } from '../components/PageLead'
-import { isApiKey, isCommunity, isHardware, isHttps, isHttpsSwitch, isProvider, isProxy, isResume, isSearch, isStartup, isStills, isTracks } from './settings/matchers'
+import { isAcquisition, isApiKey, isCommunity, isHardware, isHttps, isHttpsSwitch, isProvider, isProxy, isResume, isSearch, isStartup, isStills, isTracks } from './settings/matchers'
 import { PROXY_ABOUT, ProxyNotice, SettingRow, refusal } from './settings/SettingRow'
 
 const HTTPS_ABOUT = 'kownip can serve HTTPS and HTTP/2 on a port of its own. The HTTP port stays on. Use a certificate that browsers trust: passkeys and signing in to other apps need one. These settings apply after a restart; the status shows what the running server does.'
@@ -129,7 +129,10 @@ function SettingsPage({ title, areas, library = false, titleAction, gearPage }: 
     return () => window.clearTimeout(gone)
   }, [savedKey])
 
-  const items = settingsQ.data?.items
+  // Without acquisition, the settings that only it uses are not here.
+  const acquisition = useAcquisition()
+  const all = settingsQ.data?.items
+  const items = useMemo(() => (acquisition ? all : all?.filter((s) => !isAcquisitionOnly(s))), [acquisition, all])
   const [advanced, setAdvanced] = useStored(SETTINGS_ADVANCED)
   const sections = useMemo(
     () => AREAS.filter((a) => areas.includes(a.id)).map((area) => ({
@@ -141,7 +144,9 @@ function SettingsPage({ title, areas, library = false, titleAction, gearPage }: 
   // A link from search names a setting (`?setting=admin.settings.playback.link_ttl`). Its tab opens, Advanced
   // goes on when the setting is one, a setting of the other page moves there, and the row is tinted for a moment.
   const targetName = params.get('setting')
-  const target = targetName ? items?.find((s) => settingsKey(s.key) === envKeyOf(targetName)) : undefined
+  const named = targetName ? all?.find((s) => settingsKey(s.key) === envKeyOf(targetName)) : undefined
+  // A link to a setting that is hidden without acquisition opens the switch that brings it back.
+  const target = named && !acquisition && isAcquisitionOnly(named) ? items?.find(isAcquisition) : named
   useEffect(() => {
     if (!target) return
     const area = areaOf(target)
@@ -388,13 +393,18 @@ function SettingsPage({ title, areas, library = false, titleAction, gearPage }: 
           </SettingsSection>
         )}
         {open.id === 'metadata' && open.rows.some(isSearch) && (
-          <SettingsSection title="Search" about="Control online searches, metadata retention, and which translated titles are searchable.">
+          <SettingsSection title="Search" about={acquisition ? 'Control online searches, metadata retention, and which translated titles are searchable.' : 'Control metadata retention and which translated titles are searchable.'}>
             {rowsPanel(open.rows.filter(isSearch))}
           </SettingsSection>
         )}
-        {open.id === 'general' && open.rows.some((r) => !isStartup(r) && !isProxy(r) && !isHttps(r)) && (
+        {open.id === 'general' && open.rows.some((r) => !isStartup(r) && !isProxy(r) && !isHttps(r) && !isAcquisition(r)) && (
           <SettingsSection title="Server" about="The server's name, address, where kownip keeps its data, and who may read its metrics.">
-            {rowsPanel(open.rows.filter((r) => !isStartup(r) && !isProxy(r) && !isHttps(r)))}
+            {rowsPanel(open.rows.filter((r) => !isStartup(r) && !isProxy(r) && !isHttps(r) && !isAcquisition(r)))}
+          </SettingsSection>
+        )}
+        {open.id === 'general' && open.rows.some(isAcquisition) && (
+          <SettingsSection title="Acquisition" about="kownip can also find and download new media, with requests, releases and downloads. While this is off, it only serves the libraries you have. A change applies after a restart.">
+            {rowsPanel(open.rows.filter(isAcquisition))}
           </SettingsSection>
         )}
         {open.id === 'general' && open.rows.some(isHttps) && (

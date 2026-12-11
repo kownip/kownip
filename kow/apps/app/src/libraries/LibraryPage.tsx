@@ -1,7 +1,7 @@
 import { useMemo, useState, type CSSProperties } from 'react'
 import { Link, Navigate, useParams, useSearchParams } from 'react-router'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
-import { CheckIcon, DotsIcon, Drawer, Menu, ErrorPanel, SlidersIcon, Select, SkeletonBar, Surface, getConfig, imageWidthFor, posterSrc, type MenuEntry, type components } from '@kow/shared'
+import { CheckIcon, DotsIcon, Drawer, Menu, ErrorPanel, SlidersIcon, Select, SkeletonBar, Surface, getConfig, imageWidthFor, posterSrc, useAcquisition, type MenuEntry, type components } from '@kow/shared'
 import { AppShell } from '../AppShell'
 import { allTitlesQuery, libraryCollectionsQuery, libraryGenresQuery, type TitleSort } from '../queries/libraries'
 import { titleQuery } from '../queries/titles'
@@ -103,10 +103,11 @@ function Titles({ lib, collections, params, setParams }: { lib: Library; collect
   const [find, setFind] = useState('')
   const phone = usePhoneLayout()
   const [sheet, setSheet] = useState(false)
-  const query = useInfiniteQuery(allTitlesQuery({ id: lib.id, sort, genre, collection }))
+  const requested = useAcquisition()
+  const query = useInfiniteQuery(allTitlesQuery({ id: lib.id, sort, genre, collection, requested }))
   const loaded = useMemo(() => query.data?.pages.flatMap((p) => p.items) ?? [], [query.data])
   // moss has no list of a library's genres, so the menu offers those on the first page of its titles.
-  const seen = useQuery(libraryGenresQuery(lib.id))
+  const seen = useQuery(libraryGenresQuery(lib.id, requested))
   const genres = useMemo(() => [...new Set((seen.data?.items ?? []).flatMap((t) => t.genres))].sort(), [seen.data])
   const needle = find.trim().toLowerCase()
   const shown = needle ? loaded.filter((t) => t.title.toLowerCase().includes(needle)) : loaded

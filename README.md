@@ -52,8 +52,8 @@ settings API):
   never shown again.
 - **Start-up settings** (web dir, segment duration, metadata language and
   country, ffmpeg path, cache size, media cache size, session TTL, max age,
-  secure cookie and HTTPS) are read once at start. After a change the API reports `restart_required` until
-  kownip restarts.
+  secure cookie, HTTPS and acquisition) are read once at start. After a change
+  the API reports `restart_required` until kownip restarts.
 
 `KOWNIP_PLAYBACK_MEDIA_CACHE_BYTES` (default 1 GiB) caps the memory that
 parsed media files keep between requests. The files used least recently go
@@ -62,6 +62,30 @@ A 24-hour file can need several hundred MB.
 
 On the first start after an upgrade, kownip moves plain settings it finds in the
 database rows into the settings file and keeps the secrets in the database.
+
+### Acquisition
+
+kownip is a media server for the libraries you have. It can also find and
+download new media: requests, indexers, download clients and monitoring. This
+is off by default.
+
+To turn it on, set `KOWNIP_ACQUISITION_ENABLED=true`, or change the setting in
+the admin portal. Then restart kownip.
+
+While it is off:
+
+- None of it runs, and its API routes answer 404. `GET /api/v1/server` says
+  `acquisition: false`.
+- kownip keeps your requests, indexers, download clients and history. They are
+  there again when you turn it on.
+- The app shows only the titles and episodes that kownip has. It does not search
+  the metadata providers for others.
+- A `.strm` export holds all files.
+- Files that stream on demand from Usenet or torrents do not play.
+
+On the first start after an upgrade, kownip turns acquisition on if the database
+has an indexer or a download client and you made no choice. It saves this in the
+settings file. An explicit `false` stays off.
 
 ### HTTPS
 

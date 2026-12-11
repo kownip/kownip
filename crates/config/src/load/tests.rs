@@ -766,6 +766,32 @@ fn community_sources_are_off_unless_set_true() {
     assert!(!Config::default().segments_introdb);
 }
 
+/// The three states are told apart: an upgrade may turn acquisition on only
+/// when nobody chose.
+#[test]
+fn acquisition_is_off_and_not_chosen_until_set() {
+    let home = TempDir::new().unwrap();
+    let load = |value: &str| {
+        load_with(&test_env(
+            &[("KOWNIP_ACQUISITION_ENABLED", value)],
+            home.path(),
+        ))
+        .map(|cfg| cfg.acquisition_enabled)
+    };
+    assert_eq!(load("").unwrap(), None);
+    assert_eq!(load("true").unwrap(), Some(true));
+    assert_eq!(load("false").unwrap(), Some(false));
+    assert!(load("maybe").is_err());
+
+    let off = Config {
+        acquisition_enabled: Some(false),
+        ..Config::default()
+    };
+    let stored = HashMap::from([("KOWNIP_ACQUISITION_ENABLED".to_string(), "true".to_string())]);
+    let cfg = crate::registry::apply_stored(&off, &stored).unwrap();
+    assert_eq!(cfg.acquisition_enabled, Some(true));
+}
+
 #[test]
 fn config_does_not_leak_secrets() {
     let home = TempDir::new().unwrap();

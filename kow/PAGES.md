@@ -137,7 +137,12 @@ for approval, and the last check failure in plain words. With no public URL a wa
 
 ## Requests, Releases and Download
 
-Three pages that find and fetch releases. Settings are for how a page behaves; the things a page manages (profiles,
+Three pages that find and fetch releases. They exist only on a server with acquisition on (`useAcquisition()` in
+`@kow/shared`, from `GET /server`; the switch is in Settings, General, Acquisition). Every menu, route, button and
+query that needs it asks that hook. Without acquisition the app shows no title, season or episode that the server does not
+hold (search, `useSeriesGuide`), and Settings hides what only acquisition uses (`isAcquisitionOnly`). A side rail page says so with `acquisition: true` on its `NavItem` (`systemNav.ts`).
+
+Settings are for how a page behaves; the things a page manages (profiles,
 formats, sizes, indexers, clients) are pages of their own, not settings. Requests keeps a **Settings** button on the
 title row, as Library does (`components/SettingsToggle.tsx`; the button is lit on the settings view and goes back).
 Releases and Download have no settings view yet.

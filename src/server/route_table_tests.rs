@@ -98,6 +98,18 @@ async fn route_table_with_features_off_only_removes_routes() {
         "the web app routes are in the full table only"
     );
 
+    let env = new_env_with(|cfg| cfg.acquisition_enabled = None).await;
+    let no_acquisition = lines(&from_app(&env.app).await);
+    let extra = diff(&full, &no_acquisition);
+    assert!(
+        !extra.lines().any(|l| l.starts_with("  + ")),
+        "acquisition off added routes:\n{extra}"
+    );
+    assert!(
+        no_acquisition.len() < no_web.len(),
+        "acquisition off removed no route"
+    );
+
     let fixture = test_deps().await;
     let reduced = lines(&Server::new(fixture.deps));
     let extra = diff(&full, &reduced);

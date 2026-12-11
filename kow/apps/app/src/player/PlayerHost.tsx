@@ -2,7 +2,7 @@ import { trackNote } from './trackNote'
 import { useContext, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { matchPath, useLocation, useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { AudioIcon, BackIcon, CastIcon, FullscreenIcon, MiniPlayerIcon, MutedIcon, OpenPlayerIcon, PauseIcon, PlayIcon, ResizeIcon, SkipBackIcon, SkipForwardIcon, CloseIcon, Menu, Preview, QualityIcon, SubtitlesIcon, VolumeIcon, usePhoneLayout } from '@kow/shared'
+import { AudioIcon, BackIcon, CastIcon, FullscreenIcon, MiniPlayerIcon, MutedIcon, OpenPlayerIcon, PauseIcon, PlayIcon, ResizeIcon, SkipBackIcon, SkipForwardIcon, CloseIcon, Menu, Preview, QualityIcon, SubtitlesIcon, VolumeIcon, serverInfoQuery, usePhoneLayout } from '@kow/shared'
 import { KeyList } from '../help/KeyList'
 import { PROFILE, QUALITIES, requestPlayback, saveProgress, saveSubtitle, saveItemAudio, clearItemAudio, clearItemSubtitle, type Quality, type SubtitlePick } from '../title/playback'
 import { audioChoices, subtitleChoices } from '../title/specs'
@@ -70,6 +70,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
     subtitle: session.subtitle,
     fetch: (choice) => requestPlayback(session.id, choice),
     kindOf: () => queryClient.fetchQuery(filesQuery(session.id)).then((f) => f.kind, () => undefined),
+    onDemandOff: () => queryClient.getQueryData(serverInfoQuery().queryKey)?.acquisition === false,
     notify: setToast,
     save: (positionMs, durationMs) => void saveProgress(session.id, positionMs, durationMs).then(() => {
       void queryClient.invalidateQueries({ queryKey: progressKeys.item(session.id) })

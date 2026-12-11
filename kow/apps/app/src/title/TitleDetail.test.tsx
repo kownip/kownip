@@ -11,6 +11,7 @@ import { TitleDetail } from './TitleDetail'
 import { episodeMenu } from './detail/EpisodeRow'
 import { type LoadedTitle, loadEpisode, loadSeason, loadSeriesEpisodes, loadSeriesProgress } from '../queries/titleCalls'
 import { resetWarmed } from '../fast-start/warm'
+import { acquisitionClient } from '../testAcquisition'
 
 vi.mock('../queries/titleCalls', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../queries/titleCalls')>()),
@@ -42,10 +43,11 @@ const series = { kind: 'series', series: { id: 's1', library_id: 'l1', title: 'A
 const sam = makeMember({ id: 'u2:d2', user_id: 'u2', name: 'Sam' })
 const inRoom = (room = {}, me = makeMember()) => makeLounge({ room: makeRoom(room), memberId: me.id, members: [me, sam], send: vi.fn(expectWire) })
 
-function mount(title: LoadedTitle, lounge: Lounge | null, play: PlayFn = vi.fn(), { startCollapsed = false, path = '/' } = {}) {
+const noRetry = { defaultOptions: { queries: { retry: false } } }
+function mount(title: LoadedTitle, lounge: Lounge | null, play: PlayFn = vi.fn(), { startCollapsed = false, path = '/', acquisition = true } = {}) {
   const session: LoungeSession = { entered: lounge ? { id: 'r1' } : null, enter: vi.fn(), claim: vi.fn(), exit: vi.fn(), farewell: null, clearFarewell: vi.fn() }
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={acquisition ? acquisitionClient(noRetry) : new QueryClient(noRetry)}>
       <AuthProvider>
         <MemoryRouter initialEntries={[path]}>
           <ToastProvider>
@@ -448,6 +450,32 @@ test('wide: a missing episode fetches its full details, shows the air date and N
   expect(within(panel).queryByRole('button', { name: /Mark watched|Play/ })).toBeNull()
 })
 
+test('without acquisition a series page lists only the seasons and episodes that the server holds', async () => {
+  signedInAs(false)
+  vi.mocked(loadSeriesEpisodes).mockResolvedValue({
+    seasons: [
+      { number: 1, title: 'Season 1', episode_count: 4, available_count: 2 },
+      { number: 2, title: 'Season 2', episode_count: 8, available_count: 0 },
+    ],
+    items: [
+      ...guide.items.filter((e) => e.season_number === 1),
+      { id: 'e9', series_id: 's1', season_number: 1, number: 9, title: 'Lost', availability: 'missing', files: [] },
+      { series_id: 's1', season_number: 1, number: 10, title: 'Later', air_date: '2099-01-01', availability: 'unaired', files: [] },
+      { series_id: 's1', season_number: 2, number: 1, title: 'Return', availability: 'missing', files: [] },
+    ],
+  } as never)
+  const held = { ...series, series: { ...(series as { series: object }).series, seasons: [{ id: 'se1', number: 1, available_count: 2 }, { id: 'se2', number: 2, available_count: 0 }] } } as unknown as LoadedTitle
+  mount(held, null, undefined, { acquisition: false })
+  expect(await screen.findByRole('button', { name: 'Play Second' })).toBeInTheDocument()
+  expect(screen.getByText('2 episodes')).toBeInTheDocument()
+  expect(screen.getByText('1 season')).toBeInTheDocument()
+  for (const name of ['Lost', 'Later', 'Not downloaded', 'Season 2']) expect(screen.queryByText(name)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'About Season 1' }))
+  const panel = await screen.findByRole('dialog', { name: 'Ashfall · Season 1' })
+  expect(panel).toHaveTextContent('2 episodes')
+  expect(panel).not.toHaveTextContent(/downloaded/)
+})
+
 test('wide: the episode menu opens the details too', async () => {
   vi.mocked(loadSeriesEpisodes).mockResolvedValue(guide as never)
   mount(twoSeasons, null)
@@ -544,6 +572,28 @@ test('monitoring: a film gets no toggles', async () => {
   await waitFor(() => expect(server.calls.some((c) => c.path.endsWith('/auth/me'))).toBe(true))
   expect(itemLabels(await openDesktopMore())).toContain('Monitoring')
   expect(screen.queryByRole('button', { name: TOGGLE })).toBeNull()
+})
+
+test('without acquisition a title has no search and no monitoring, and moss is asked for nothing about its downloads', async () => {
+  const server = monitoringServer()
+  vi.mocked(loadSeriesEpisodes).mockResolvedValue(guide as never)
+  mount(movie, null, undefined, { acquisition: false })
+  await waitFor(() => expect(server.calls.some((c) => c.path.endsWith('/auth/me'))).toBe(true))
+  let menu = await openDesktopMore()
+  await waitFor(() => expect(itemLabels(menu).slice(0, 4)).toEqual(['Manage Files', 'History', 'Edit', 'Delete']))
+  for (const name of ['Search Movie', 'Manual Search…', 'Monitoring']) expect(itemLabels(menu)).not.toContain(name)
+  expect(menu.firstElementChild).not.toHaveAttribute('role', 'separator')
+  expect(within(menu).queryByRole('menuitemcheckbox', { name: 'Download overview' })).toBeNull()
+  cleanup()
+  mount(twoSeasons, null, undefined, { acquisition: false })
+  await screen.findByRole('button', { name: 'Play Pilot' })
+  menu = await openDesktopMore()
+  await waitFor(() => expect(itemLabels(menu)).toEqual(['Manage Episodes', 'History', 'Edit', 'Delete']))
+  // The series has no general items without acquisition, so no divider closes the menu.
+  expect(menu.firstElementChild).not.toHaveAttribute('role', 'separator')
+  expect(menu.lastElementChild).not.toHaveAttribute('role', 'separator')
+  expect(document.querySelector('.is-unmonitored')).toBeNull()
+  expect(server.calls.map((c) => c.path).filter((path) => /acquisition|fast-start|warm|monitoring|wanted/.test(path))).toEqual([])
 })
 
 /* ---- the title actions in the phone's More menu ---- */

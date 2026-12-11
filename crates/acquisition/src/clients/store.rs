@@ -461,6 +461,12 @@ impl Store {
             .collect()
     }
 
+    /// Whether an indexer or a download client is saved, readable or not.
+    pub async fn in_use(&self) -> Result<bool, Error> {
+        Ok(!self.rows(Table::Indexers).await?.is_empty()
+            || !self.rows(Table::Clients).await?.is_empty())
+    }
+
     /// One download client.
     pub async fn get_client(&self, id: &str) -> Result<Stored<ClientSettings>, Error> {
         let key = self.db.sealing_key();

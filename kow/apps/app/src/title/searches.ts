@@ -3,7 +3,7 @@
 // (ReleaseSearch.tsx). See docs/title-management.md, section 6.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ApiError, POLL, jobQuery, pollActiveJob, useAuth, useErrorToast, useToast, type JobStarted, type components } from '@kow/shared'
+import { ApiError, POLL, jobQuery, pollActiveJob, useAcquisition, useAuth, useErrorToast, useToast, type JobStarted, type components } from '@kow/shared'
 import { createGrab, searchEpisode, searchTitle, type EpisodeSearchResult, type FoundRelease, type GrabInput, type GrabTarget } from '../queries/releases'
 import { seriesEpisodesQuery } from '../queries/titles'
 import { isWanted } from './Monitoring'
@@ -219,11 +219,12 @@ export function movieTarget(movie: Movie): GrabTarget {
 
 /** How many episodes Search Monitored would look for: the aired ones the server does not hold whose series, season and
     episode are monitored. It reads the episode list and the monitoring the page already loads, and is undefined until
-    both are there (and for anyone but an administrator). It does not count episodes held below the profile's cutoff,
+    both are there (and for anyone but an administrator, and without acquisition). It does not count episodes held below the profile's cutoff,
     which moss may also search for. */
 export function useWantedCount(seriesId: string | undefined): number | undefined {
   const { state } = useAuth()
-  const on = !!seriesId && state.status === 'signedIn' && state.user.is_admin
+  const acquisition = useAcquisition()
+  const on = acquisition && !!seriesId && state.status === 'signedIn' && state.user.is_admin
   const guide = useQuery({ ...seriesEpisodesQuery(seriesId), enabled: on })
   const flags = useQuery({ ...monitoringQuery(seriesId), enabled: on })
   if (!on || !guide.data || !flags.data) return undefined

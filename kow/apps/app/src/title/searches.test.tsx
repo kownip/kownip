@@ -4,6 +4,7 @@ import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { jobKeys } from '@kow/shared'
 import { searchTiming, useTitleSearch } from './searches'
+import { acquisitionClient } from '../testAcquisition'
 
 const toast = vi.fn()
 const showError = vi.fn()
@@ -26,7 +27,7 @@ beforeEach(() => {
   readCount = 0
   toast.mockClear()
   showError.mockClear()
-  client = new QueryClient({ defaultOptions: { queries: { retry: 1, retryDelay: 1 } } })
+  client = acquisitionClient({ defaultOptions: { queries: { retry: 1, retryDelay: 1 } } })
   vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
     const [status, body] = init?.method === 'POST' ? [202, { ...job('queued'), promoted: false }] : reads[Math.min(readCount++, reads.length - 1)]!
     return new Response(JSON.stringify(body), { status })

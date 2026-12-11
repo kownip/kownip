@@ -1,10 +1,11 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import { cleanup, render, renderHook, waitFor } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { AuthProvider, ToastProvider } from '@kow/shared'
 import { LibraryPage } from './LibraryPage'
 import { useRecentTitles, type Library } from './model'
+import { acquisitionClient } from '../testAcquisition'
 
 const libs = [{ id: 'l1', name: 'Films', kind: 'movies', counts: { movies: 3 } }] as unknown as Library[]
 const items = [
@@ -12,7 +13,7 @@ const items = [
   { id: 't2', kind: 'movie', title: 'Arrival', year: 2016, genres: [], available: false },
   { id: 't3', kind: 'movie', title: 'Heat', year: 1995, genres: [] },
 ]
-const client = () => new QueryClient({ defaultOptions: { queries: { retry: false } } })
+const client = () => acquisitionClient({ defaultOptions: { queries: { retry: false } } })
 
 function stubFetch() {
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {

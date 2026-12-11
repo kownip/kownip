@@ -688,33 +688,34 @@ pub(crate) async fn test_deps() -> DepsFixture {
             db.db().clone(),
             None,
         ))),
-        download_clients_changed: None,
-        fast_start: Some(Arc::new(moss_acquisition::fast_start_http::Handler::new(
-            Arc::new(moss_acquisition::fast_start::FastStart::new(
+        acquisition: Some(AcquisitionDeps {
+            requests: Some(Arc::new(moss_acquisition::requests::Requests::from_db(
                 db.db().clone(),
-                Arc::clone(&progress_store),
                 Arc::clone(&store),
-                Some(Arc::clone(&access_trait)),
-                Arc::clone(&thresholds),
+                moss_platform::background::Background::new(),
+                moss_acquisition::poll::PollWaker::default(),
+            ))),
+            usenet_health: Some(Arc::new(
+                moss_acquisition::usenet_health::UsenetHealth::new(
+                    db.db().clone(),
+                    Arc::clone(&store),
+                    None,
+                    &moss_platform::background::Background::new(),
+                ),
             )),
-            Arc::clone(&scheduler_holder),
-        ))),
-        poll_waker: moss_acquisition::poll::PollWaker::default(),
+            fast_start: Some(Arc::new(moss_acquisition::fast_start_http::Handler::new(
+                Arc::new(moss_acquisition::fast_start::FastStart::new(
+                    db.db().clone(),
+                    Arc::clone(&progress_store),
+                    Arc::clone(&store),
+                    Some(Arc::clone(&access_trait)),
+                    Arc::clone(&thresholds),
+                )),
+                Arc::clone(&scheduler_holder),
+            ))),
+            ..AcquisitionDeps::default()
+        }),
         background: moss_platform::background::Background::new(),
-        usenet_health: Some(Arc::new(
-            moss_acquisition::usenet_health::UsenetHealth::new(
-                db.db().clone(),
-                Arc::clone(&store),
-                None,
-                &moss_platform::background::Background::new(),
-            ),
-        )),
-        requests: Some(Arc::new(moss_acquisition::requests::Requests::from_db(
-            db.db().clone(),
-            Arc::clone(&store),
-            moss_platform::background::Background::new(),
-            moss_acquisition::poll::PollWaker::default(),
-        ))),
         issues: Some(Arc::new(moss_admin::issues::Service::new(
             moss_admin::issues::Store::new(db.db().clone()),
             Arc::clone(&diagnostics),
@@ -891,11 +892,7 @@ fn test_server_logging_to(
         diagnostics: None,
         segments: None,
         attributions: Vec::new(),
-        download_clients_changed: None,
-        fast_start: None,
-        requests: None,
-        usenet_health: None,
-        poll_waker: moss_acquisition::poll::PollWaker::default(),
+        acquisition: Some(AcquisitionDeps::default()),
         background: moss_platform::background::Background::new(),
         issues: None,
         version: "test".to_string(),
@@ -1529,8 +1526,8 @@ async fn server_info_needs_no_sign_in() {
     assert_eq!(info.json()["oidc_provider"], false);
     assert_eq!(
         info.json().as_object().expect("object").len(),
-        6,
-        "want exactly name, version, spec_version, signin, oidc_provider and attributions: {}",
+        7,
+        "want exactly name, version, spec_version, signin, oidc_provider, acquisition and attributions: {}",
         String::from_utf8_lossy(&info.body)
     );
 }

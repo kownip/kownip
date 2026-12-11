@@ -1219,6 +1219,16 @@ static REGISTRY: LazyLock<Vec<Entry>> = LazyLock::new(|| {
         .default_value("US")
         .writable(|c, v| c.search_alias_countries = v),
         flag(
+            "admin.settings.acquisition.enabled",
+            "Find and download media",
+            "acquisition",
+            "Whether kownip finds and downloads new media, or only serves the libraries it has. Applies after a restart.",
+            |c| c.acquisition_enabled.unwrap_or(false),
+        )
+        .default_value("false")
+        .startup()
+        .writable(|c, v| c.acquisition_enabled = Some(v)),
+        flag(
             "admin.settings.acquisition.require_approval",
             "Requests need approval",
             "acquisition",
@@ -1636,6 +1646,7 @@ mod tests {
             "KOWNIP_SEARCH_METADATA_MAX_SIZE",
             "KOWNIP_SEARCH_ALIAS_LANGUAGES",
             "KOWNIP_SEARCH_ALIAS_COUNTRIES",
+            "KOWNIP_ACQUISITION_ENABLED",
             "KOWNIP_ACQUISITION_REQUIRE_APPROVAL",
             "KOWNIP_EXPORT_STRM_ENABLED",
             "KOWNIP_EXPORT_STRM_DIR",
@@ -1691,6 +1702,7 @@ mod tests {
             "KOWNIP_SERVER_TLS_REDIRECT",
             "KOWNIP_PLAYBACK_MEDIA_CACHE_BYTES",
             "KOWNIP_METRICS_TOKEN",
+            "KOWNIP_ACQUISITION_ENABLED",
             "KOWNIP_EXPORT_STRM_ENABLED",
             "KOWNIP_EXPORT_STRM_DIR",
             "KOWNIP_EXPORT_STRM_KEY",
@@ -1920,8 +1932,8 @@ mod tests {
         }
         // The public URL applies live, so it is not a start-up setting. The
         // intro and credits settings (detection, new episodes and the three community
-        // sources) are read at start, and so is the media cache size.
-        assert_eq!(settings().iter().filter(|s| s.startup).count(), 24);
+        // sources) are read at start, and so are the media cache size and acquisition.
+        assert_eq!(settings().iter().filter(|s| s.startup).count(), 25);
     }
 
     #[test]

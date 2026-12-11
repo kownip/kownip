@@ -2,7 +2,7 @@
 // download can be marked failed: moss blocks the release and searches again.
 import { useState } from 'react'
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query'
-import { ConfirmDialog } from '@kow/shared'
+import { ConfirmDialog, useAcquisition } from '@kow/shared'
 import { TitleDialog } from './TitleDialog'
 import { refreshAcquisition } from './acquisition'
 import { episodeCode, refusalText } from './titleAdmin'
@@ -29,6 +29,7 @@ const when = (iso: string) => new Date(iso).toLocaleString(undefined, { month: '
 
 export function HistoryDialog({ title, onClose }: { title: TitleRef; onClose: () => void }) {
   const client = useQueryClient()
+  const acquisition = useAcquisition()
   const query = titleHistoryQuery(title)
   const history = useInfiniteQuery(query)
   const [asking, setAsking] = useState<HistoryEntry | null>(null)
@@ -66,10 +67,10 @@ export function HistoryDialog({ title, onClose }: { title: TitleRef; onClose: ()
             <time className="tdh-when" dateTime={e.created_at}>{when(e.created_at)}</time>
           </div>
           {e.source_title && <p className="tdh-source">{e.source_title}</p>}
-          {(e.quality || canMarkFailed(e)) && (
+          {(e.quality || (acquisition && canMarkFailed(e))) && (
             <div className="tdh-foot">
               {e.quality && <span className="tdh-quality">{e.quality_name ?? e.quality}</span>}
-              {canMarkFailed(e) && <button type="button" className="btn tdh-fail" onClick={() => { setRefusal(null); setAsking(e) }}>Mark failed</button>}
+              {acquisition && canMarkFailed(e) && <button type="button" className="btn tdh-fail" onClick={() => { setRefusal(null); setAsking(e) }}>Mark failed</button>}
             </div>
           )}
         </li>

@@ -701,7 +701,7 @@ async fn server_info_needs_no_sign_in() {
         json!([]),
         "no community data by default"
     );
-    assert_eq!(body.as_object().map(|o| o.len()), Some(6));
+    assert_eq!(body.as_object().map(|o| o.len()), Some(7));
 }
 
 /// Passkey-only sign-in refuses passwords once passkeys work; login codes

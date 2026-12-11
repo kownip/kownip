@@ -12,6 +12,7 @@ import { EditTitleDialog, settingsPatch } from './EditTitleDialog'
 import { DeleteTitleDialog } from './DeleteTitleDialog'
 import { tagProblem } from './titleAdmin'
 import type { TitleRef } from '../queries/titleAdmin'
+import { acquisitionClient } from '../testAcquisition'
 
 beforeEach(() => { vi.stubGlobal('scrollTo', vi.fn()) })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
@@ -71,9 +72,9 @@ const refuse = (code: string, message: string, details?: unknown): Answer => [co
 
 const phoneWidth = () => vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: query.includes('max-width'), media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
 
-function mount(node: ReactNode) {
+function mount(node: ReactNode, newClient = acquisitionClient) {
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={newClient({ defaultOptions: { queries: { retry: false } } })}>
       <AuthProvider><MemoryRouter><ToastProvider>{node}</ToastProvider></MemoryRouter></AuthProvider>
     </QueryClientProvider>,
   )
@@ -305,7 +306,7 @@ test('edit: a series sends the changed profile, type, new-season rule and tags',
 
 test('edit: episode numbering shows the saved order, sends a change and reloads the seasons', async () => {
   const moss = server({ 'GET /api/v1/admin/series/s1/settings': [200, { ...SERIES_SETTINGS, episode_order: 'absolute' }] })
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const client = acquisitionClient({ defaultOptions: { queries: { retry: false } } })
   const reload = vi.spyOn(client, 'invalidateQueries')
   const onClose = vi.fn()
   render(
@@ -327,7 +328,7 @@ test('edit: episode numbering shows the saved order, sends a change and reloads 
 
 test('edit: other changes do not reload the seasons', async () => {
   server()
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const client = acquisitionClient({ defaultOptions: { queries: { retry: false } } })
   const reload = vi.spyOn(client, 'invalidateQueries')
   const onClose = vi.fn()
   render(
@@ -478,4 +479,26 @@ test.each(DIALOGS)('%s is a centred modal on a wide screen and a bottom drawer w
   expect(sheet).toHaveClass('drawer-bottom')
   expect(sheet).not.toHaveClass('drawer-modal')
   expect(sheet.querySelector('.drawer-grab')).toBeTruthy()
+})
+
+test('without acquisition Edit keeps the fields about the files, History marks nothing as failed, and files show no Usenet health', async () => {
+  const moss = server({ 'GET /api/v1/admin/movies/m1/files': [200, { items: [streamed(health('healthy'))] }] })
+  const plain = () => new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  mount(<EditTitleDialog title={SERIES} onClose={vi.fn()} />, plain)
+  expect(await screen.findByRole('button', { name: /^Episode numbering/ })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /^Series type/ })).toBeNull()
+  expect(screen.queryByRole('switch', { name: 'Monitored' })).toBeNull()
+  expect(screen.queryByRole('button', { name: /^(Quality profile|Monitor new seasons)/ })).toBeNull()
+  expect(screen.queryByLabelText('Tags')).toBeNull()
+  cleanup()
+  mount(<HistoryDialog title={SERIES} onClose={vi.fn()} />, plain)
+  expect(await screen.findByText('Ashfall.S01E01.1080p-GRP')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Mark failed' })).toBeNull()
+  cleanup()
+  mount(<ManageFilesDialog title={MOVIE} onClose={vi.fn()} />, plain)
+  expect(await screen.findByRole('button', { name: /^Edit/ })).toBeInTheDocument()
+  expect(screen.queryByText('Healthy')).toBeNull()
+  expect(screen.queryByText(/Score/)).toBeNull()
+  expect(screen.queryByRole('button', { name: /^Check now/ })).toBeNull()
+  expect(moss.calls.map((c) => c.path).filter((path) => /tags|quality-profiles|acquisition/.test(path))).toEqual([])
 })

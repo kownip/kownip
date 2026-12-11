@@ -1,4 +1,4 @@
-import { type components } from '@kow/shared'
+import { type ApiAnswer, type components } from '@kow/shared'
 import { clock, type Progress } from '../playback'
 
 export type Movie = components['schemas']['Movie']
@@ -15,6 +15,19 @@ export type EpisodeListItem = components['schemas']['SeriesEpisodeItem']
 export type OwnedEpisode = EpisodeListItem & { id: string }
 
 export const isOwned = (e: EpisodeListItem): e is OwnedEpisode => e.availability === 'available' && !!e.id
+
+/** A season with at least one episode that the server holds. */
+export const isHeldSeason = (s: Pick<Season, 'available_count'>) => s.available_count > 0
+
+/** The seasons and episodes of a series, as moss answers. */
+type Guide = ApiAnswer<'get', '/api/v1/series/{id}/episodes'>
+
+/** A guide without the episodes that the server does not hold, and without the seasons that this leaves empty. */
+export const heldOnly = (guide: Guide): Guide => ({
+  ...guide,
+  seasons: guide.seasons.filter(isHeldSeason).map((s) => ({ ...s, episode_count: s.available_count })),
+  items: guide.items.filter(isOwned),
+})
 
 export type Episode = components['schemas']['Episode']
 

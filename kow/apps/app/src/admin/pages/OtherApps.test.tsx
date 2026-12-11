@@ -29,10 +29,12 @@ let rebuildAnswer: () => Response
 let strmStatus: unknown
 let nfsListener: unknown
 let mountStatus: unknown
+let acquisition: boolean
 
 beforeEach(() => {
   localStorage.clear()
   calls = []
+  acquisition = true
   createAnswer = undefined
   patchAnswer = undefined
   rebuildAnswer = () => json(202, { id: 'j1', kind: 'export_strm', promoted: false })
@@ -62,7 +64,7 @@ beforeEach(() => {
     const body = init?.body ? JSON.parse(String(init.body)) : undefined
     calls.push({ key: `${method} ${path}`, body })
     if (path === '/api/v1/auth/me') return json(200, { id: 'u-ada', username: 'ada', display_name: 'Ada', is_admin: true, disabled: false, created_at: '', updated_at: '' })
-    if (path === '/api/v1/server') return json(200, { name: '', version: 'dev', spec_version: '1', signin: { methods: ['password'], artwork: 'forest' }, oidc_provider: true })
+    if (path === '/api/v1/server') return json(200, { name: '', version: 'dev', spec_version: '1', signin: { methods: ['password'], artwork: 'forest' }, oidc_provider: true, acquisition })
     if (path === '/api/v1/admin/users') {
       return json(200, { items: [
         { id: 'u-linus', username: 'linus', display_name: 'Linus', is_admin: false, disabled: false, created_at: '', updated_at: '' },
@@ -215,6 +217,15 @@ test('shows the export settings, the last run, and Rebuild now off while the exp
   expect(screen.getByText(/to probe it and make\s+thumbnails/)).toBeTruthy()
   expect((screen.getByRole('button', { name: 'Rebuild now' }) as HTMLButtonElement).disabled).toBe(true)
   expect(within(rowNamed('Access key')).getByRole('link', { name: 'Make an access key' }).getAttribute('href')).toContain('/apps/keys')
+})
+
+test('without acquisition there is no choice of files: the export holds all of them', async () => {
+  acquisition = false
+  renderAt('/apps/strm')
+  expect(await screen.findByText('Wrote 12 files.')).toBeTruthy()
+  expect(screen.queryByRole('radiogroup', { name: 'Files' })).toBeNull()
+  expect(screen.queryByRole('radio', { name: 'Only on-demand' })).toBeNull()
+  expect(document.body.textContent).not.toMatch(/Usenet|torrent|provider/)
 })
 
 test('saves the folder on Enter and stamps the row', async () => {

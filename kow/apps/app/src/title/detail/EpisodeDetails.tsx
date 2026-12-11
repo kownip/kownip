@@ -1,5 +1,5 @@
 import { type CSSProperties } from 'react'
-import { CheckIcon, ChevronIcon, DotsIcon, Drawer, HeroActions, HeroButton, HeroMenu, DownloadIcon, PlayIcon, RefreshIcon, type MenuEntry } from '@kow/shared'
+import { CheckIcon, ChevronIcon, DotsIcon, Drawer, HeroActions, HeroButton, HeroMenu, DownloadIcon, PlayIcon, RefreshIcon, useAcquisition, type MenuEntry } from '@kow/shared'
 import { heroSrc } from '../titleImages'
 import { usePosterTint } from '../posterTint'
 import { clock, isPartial, resumeAt, type Progress } from '../playback'
@@ -122,9 +122,10 @@ export function SeasonDetails({ series, seasons, number, episodes, progress, pla
   const name = seasonName(season)
   const aired = items.filter((e) => e.availability !== 'unaired')
   const total = season.episode_count
+  const acquisition = useAcquisition()
   const held = season.available_count
   const year = season.air_date ? season.air_date.slice(0, 4) : ''
-  const meta = [year, `${total} ${total === 1 ? 'episode' : 'episodes'}`, total ? (held === total ? 'All downloaded' : `${held} downloaded`) : ''].filter(Boolean).join(' · ')
+  const meta = [year, `${total} ${total === 1 ? 'episode' : 'episodes'}`, acquisition && total ? (held === total ? 'All downloaded' : `${held} downloaded`) : ''].filter(Boolean).join(' · ')
   const start = () => {
     if (!current?.playable) return
     onClose()

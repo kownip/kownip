@@ -2,12 +2,15 @@
 //! them to whatever serves them. Nothing else constructs another package's
 //! dependencies. Port of `internal/app`.
 
+pub mod acquisition;
 mod live_settings;
 pub mod metrics;
 pub mod starters;
 pub mod tasksettings;
 pub mod upkeep;
 
+#[cfg(test)]
+mod acquisition_tests;
 #[cfg(test)]
 mod contract_tests;
 #[cfg(test)]
@@ -204,8 +207,6 @@ pub struct App {
     pub signer: Arc<signedlink::Signer>,
     /// The watch-progress store.
     pub progress: Arc<progress::Store>,
-    /// Download ahead (the warm routes queue through it).
-    pub fast_start: Arc<moss_acquisition::fast_start::FastStart>,
     /// The resume thresholds, changed live.
     pub thresholds: Arc<progress::Thresholds>,
     /// The playback track defaults, changed live.
@@ -256,12 +257,8 @@ pub struct App {
     metadata_max_age: Arc<AtomicI64>,
     /// The dashboard's process memory figures.
     pub memory: Arc<dyn moss_admin::dashboard::MemoryStats>,
-    /// Title requests: search, grab and follow (docs/downloaders.md).
-    pub requests: Arc<moss_acquisition::requests::Requests>,
-    /// Wakes the download poller.
-    pub poll_waker: moss_acquisition::poll::PollWaker,
-    /// The Usenet stream health checks (the job and the check-now route).
-    pub usenet_health: Arc<moss_acquisition::usenet_health::UsenetHealth>,
+    /// Finding and downloading new media; `None` when it is off.
+    pub acquisition: Option<acquisition::Acquisition>,
     /// The timers, loops and one-off tasks the services run in the
     /// background; [`App::close`] stops them and waits for them.
     background: Background,
@@ -298,15 +295,6 @@ impl App {
         // sealed now.
         if let Err(e) =
             moss_platform::sealed::install(&database, std::path::Path::new(&cfg.data_dir)).await
-        {
-            database.close().await;
-            return Err(format!("app: {e}").into());
-        }
-        // Indexers saved by an older moss: decide once whether each base URL
-        // is on the local network (the indexer outbound rule).
-        if let Err(e) = moss_acquisition::clients::store::Store::new(database.clone())
-            .settle_base_local(&moss_download::indexer::Outbound::new())
-            .await
         {
             database.close().await;
             return Err(format!("app: {e}").into());
@@ -360,7 +348,7 @@ impl App {
                 return Err(e);
             }
         };
-        let cfg = match moss_config::apply_stored(&cfg, &stored) {
+        let mut cfg = match moss_config::apply_stored(&cfg, &stored) {
             Ok(cfg) => cfg,
             Err(e) => {
                 database.close().await;
@@ -370,6 +358,12 @@ impl App {
         if let Err(e) = cfg.validate() {
             database.close().await;
             return Err(e.into());
+        }
+        if let Err(e) =
+            acquisition::keep_after_upgrade(&mut cfg, &database, &*settings_store, &*log).await
+        {
+            database.close().await;
+            return Err(format!("app: {e}").into());
         }
 
         // 6. the log level, live.
@@ -795,44 +789,8 @@ impl App {
         } else {
             None
         };
-        // New grabs and finished built-in Usenet jobs wake the download
-        // poller, so their state and import follow at once.
-        let poll_waker = moss_acquisition::poll::PollWaker::default();
-        let title_search = Arc::new(moss_acquisition::titles::TitleSearch::from_db(
-            database.clone(),
-            poll_waker.clone(),
-        ));
-        if let Err(e) = moss_acquisition::titles::register(&scheduler, &title_search) {
-            return Err(fail_engine(
-                e.to_string(),
-                &engine,
-                owns_engine,
-                &recorder,
-                &database,
-                &background,
-            )
-            .await);
-        }
-        if let Err(e) = moss_acquisition::wanted::register(
-            &scheduler,
-            &Arc::new(moss_acquisition::wanted::Wanted::new(Arc::clone(
-                &title_search,
-            ))),
-        ) {
-            return Err(fail_engine(
-                e.to_string(),
-                &engine,
-                owns_engine,
-                &recorder,
-                &database,
-                &background,
-            )
-            .await);
-        }
-
-        // Download ahead of the files users will likely play next; a saved
-        // position wakes it. It shares the resume thresholds and the
-        // progress store with the routes.
+        // The resume thresholds and the watch progress. A saved position
+        // wakes the download ahead.
         let resume_max = if cfg.resume_max_percent == 0 {
             progress::DEFAULT_RESUME_MAX_PERCENT
         } else {
@@ -843,48 +801,6 @@ impl App {
         let progress_store = Arc::new(
             progress::Store::new(database.clone(), None).with_saved(Arc::clone(&prefetch_wake)),
         );
-        let fast_start = Arc::new(moss_acquisition::fast_start::FastStart::new(
-            database.clone(),
-            Arc::clone(&progress_store),
-            Arc::clone(&store),
-            Some(Arc::clone(&access_service) as Arc<dyn moss_platform::identity::Access>),
-            Arc::clone(&thresholds),
-        ));
-        if let Err(e) = moss_acquisition::fast_start::register(&scheduler, &fast_start) {
-            return Err(fail_engine(
-                e.to_string(),
-                &engine,
-                owns_engine,
-                &recorder,
-                &database,
-                &background,
-            )
-            .await);
-        }
-
-        // Usenet stream health checks; a scan wakes the seeding.
-        let usenet_health = Arc::new(
-            moss_acquisition::usenet_health::UsenetHealth::new(
-                database.clone(),
-                Arc::clone(&store),
-                Some(Arc::new(EngineInvalidator {
-                    engine: Arc::clone(&engine),
-                })),
-                &background,
-            )
-            .with_research(Arc::clone(&title_search) as _),
-        );
-        if let Err(e) = moss_acquisition::usenet_health::register(&scheduler, &usenet_health) {
-            return Err(fail_engine(
-                e.to_string(),
-                &engine,
-                owns_engine,
-                &recorder,
-                &database,
-                &background,
-            )
-            .await);
-        }
         // The .strm export; a catalog tree change, a scan or an access
         // change wakes it.
         let export_strm = Arc::new(
@@ -956,40 +872,6 @@ impl App {
             )
             .await);
         }
-        // Removing the files of a download client's gone source
-        // (`dependents=redownload`).
-        if let Err(e) = moss_acquisition::client_redownload::register(
-            &scheduler,
-            Arc::new(moss_acquisition::client_redownload::Redownload::new(
-                Arc::clone(&store),
-                Some(Arc::new(EngineInvalidator {
-                    engine: Arc::clone(&engine),
-                })),
-                Some(Arc::clone(&title_search) as _),
-            )),
-        ) {
-            return Err(fail_engine(
-                e.to_string(),
-                &engine,
-                owns_engine,
-                &recorder,
-                &database,
-                &background,
-            )
-            .await);
-        }
-        let health_wake = Arc::new(tokio::sync::Notify::new());
-        {
-            let wake = Arc::clone(&health_wake);
-            changes::listen(
-                database.changes(),
-                &[changes::Kind::Scanned],
-                &background,
-                "usenet.health.scanned",
-                Arc::new(move || wake.notify_one()),
-            );
-        }
-
         if let Err(e) = moss_admin::titles::moving::register(
             &scheduler,
             Arc::new(moss_admin::titles::moving::Mover::new(
@@ -1119,112 +1001,42 @@ impl App {
         scan_timer.zone = Arc::clone(&server_zone);
         Arc::new(scan_timer).start(&background);
 
-        // 23b. the download poller: follows grabs, imports finished
-        // downloads, blocklists failed ones (docs/downloaders.md).
-        let requests = Arc::new(
-            moss_acquisition::requests::Requests::from_db(
-                database.clone(),
-                Arc::clone(&store),
-                background.clone(),
-                poll_waker.clone(),
-            )
-            .with_title_details(
-                Arc::clone(&service) as Arc<dyn moss_acquisition::requests::TitleDetails>
-            )
-            .with_title_art(
-                Arc::clone(&metadata_tasks) as Arc<dyn moss_acquisition::requests::TitleArt>
-            )
-            .with_access(Arc::clone(&access_service) as Arc<dyn moss_platform::identity::Access>)
-            .with_jobs(Arc::clone(&scheduler)),
-        );
-        if let Err(e) = requests.register_jobs() {
-            return Err(fail_engine(
-                e.to_string(),
-                &engine,
-                owns_engine,
-                &recorder,
-                &database,
-                &background,
-            )
-            .await);
-        }
-        requests.set_approval(!cfg.acquisition_approval_off);
-        // The built-in torrent engine starts on first use; on-demand files
-        // read through it.
-        moss_download::engine_torrent::configure(moss_download::engine_torrent::EngineOptions {
-            folder: std::path::Path::new(&cfg.data_dir).join("torrents"),
-            listen_port: Some(0),
-            dht: true,
-            trackers: true,
-            persistence: true,
-            initial_peers: Vec::new(),
-        });
-        moss_download::engine_usenet::configure(std::path::Path::new(&cfg.data_dir).join("usenet"));
-        {
-            use moss_acquisition::{blocklist, grab, import, poll};
-            let clients = moss_acquisition::clients::store::Store::new(database.clone());
-            let importer = import::Importer::new(
-                Arc::clone(&store) as Arc<dyn import::Libraries>,
-                moss_acquisition::naming::Store::new(database.clone()),
-                moss_acquisition::quality::Store::new(database.clone()),
-                Some(Arc::clone(&scans) as Arc<dyn import::ScanTrigger>),
-            )
-            .with_streams(Arc::new(moss_acquisition::streams::EngineStreams))
-            .with_marks(database.clone());
-            let poller = Arc::new(
-                poll::Poller::new(
-                    grab::GrabStore::new(database.clone()),
-                    clients,
-                    blocklist::Blocklist::new(database.clone()),
-                    importer,
-                    poll_waker.clone(),
-                )
-                .with_events(moss_acquisition::redownload::events(
-                    Arc::clone(&requests),
-                    Arc::clone(&title_search),
-                    background.clone(),
-                )),
-            );
-            let waker = poller.waker();
-            moss_download::engine_usenet::on_settled(move || waker.wake());
-            let registered = poller
-                .register(&scheduler)
-                .and_then(|()| requests.register_sweep(&scheduler));
-            if let Err(e) = registered {
-                return Err(fail_engine(
-                    e.to_string(),
-                    &engine,
-                    owns_engine,
-                    &recorder,
-                    &database,
-                    &background,
-                )
-                .await);
+        // 23b. acquisition, when it is on.
+        let acquisition = if cfg.acquisition_enabled == Some(true) {
+            let started = acquisition::start(acquisition::Parts {
+                cfg: &cfg,
+                db: &database,
+                store: &store,
+                access: &access_service,
+                engine: &engine,
+                metadata: &service,
+                metadata_tasks: &metadata_tasks,
+                progress: &progress_store,
+                progress_saved: prefetch_wake,
+                thresholds: &thresholds,
+                scheduler: &scheduler,
+                schedules: &schedules,
+                scans: &scans,
+                background: &background,
+            })
+            .await;
+            match started {
+                Ok(acquisition) => Some(acquisition),
+                Err(e) => {
+                    return Err(fail_engine(
+                        e.to_string(),
+                        &engine,
+                        owns_engine,
+                        &recorder,
+                        &database,
+                        &background,
+                    )
+                    .await)
+                }
             }
-            poller.start(Arc::clone(&scheduler), Arc::clone(&schedules), &background);
-        }
-        Arc::clone(&requests).start_sweep(Arc::clone(&scheduler), Arc::clone(&schedules));
-        // The wanted engine's timers (missing, cutoff, RSS sync).
-        moss_acquisition::wanted::start_timers(
-            Arc::clone(&scheduler),
-            Arc::clone(&schedules),
-            &background,
-        );
-        moss_acquisition::usenet_health::start_timer(
-            Arc::clone(&scheduler),
-            Arc::clone(&schedules),
-            Arc::clone(&usenet_health),
-            health_wake,
-            &background,
-        );
-        moss_acquisition::fast_start::start_timer(
-            Arc::clone(&fast_start),
-            Arc::clone(&scheduler),
-            Arc::clone(&schedules),
-            prefetch_wake,
-            moss_acquisition::fast_start::Timing::default(),
-            &background,
-        );
+        } else {
+            None
+        };
         moss_files::jobs::strm::start_timer(
             Arc::clone(&export_strm),
             Arc::clone(&scheduler),
@@ -1352,7 +1164,7 @@ impl App {
             tmdb: Arc::clone(&provider),
             tvdb: Arc::clone(&tvdb_client),
             routing: Arc::clone(&routing),
-            requests: Arc::clone(&requests),
+            requests: acquisition.as_ref().map(|a| Arc::clone(&a.requests)),
             export_strm: Arc::clone(&export_strm),
             webdav: Arc::clone(&webdav),
             nfs: Arc::clone(&nfs),
@@ -1502,7 +1314,6 @@ impl App {
             tasks: scheduler,
             signer,
             progress: progress_store,
-            fast_start,
             thresholds,
             playback_defaults,
             preferences: Arc::new(preferences::Store::new(preferences_db, None)),
@@ -1531,9 +1342,7 @@ impl App {
                 .memory
                 .clone()
                 .unwrap_or_else(|| Arc::new(moss_admin::dashboard::NoMemory)),
-            requests,
-            usenet_health: Arc::clone(&usenet_health),
-            poll_waker,
+            acquisition,
             export_strm,
             webdav,
             nfs,
@@ -1707,7 +1516,8 @@ struct SettingsApplier {
     tmdb: Arc<tmdb::Client>,
     tvdb: Arc<moss_metadata::tvdb::Client>,
     routing: Arc<moss_metadata::Routing>,
-    requests: Arc<moss_acquisition::requests::Requests>,
+    /// `None` while acquisition is off.
+    requests: Option<Arc<moss_acquisition::requests::Requests>>,
     export_strm: Arc<moss_files::jobs::strm::Export>,
     webdav: Arc<moss_files::serve::dav::Switch>,
     nfs: Arc<moss_files::serve::nfs::Nfs>,
@@ -1720,6 +1530,10 @@ impl live_settings::Components for SettingsApplier {
     }
 
     fn set_export_setting(&self, key: &str, value: &SettingValue) {
+        // With acquisition off the export holds all files (`strm_settings`).
+        if key == moss_files::jobs::strm::FILES_KEY && self.requests.is_none() {
+            return;
+        }
         self.export_strm.set_setting(key, value.text());
     }
 
@@ -1728,7 +1542,9 @@ impl live_settings::Components for SettingsApplier {
     }
 
     fn set_requests_need_approval(&self, on: bool) {
-        self.requests.set_approval(on);
+        if let Some(requests) = &self.requests {
+            requests.set_approval(on);
+        }
     }
 
     fn set_signin_setting(&self, key: &str, value: &SettingValue) {
@@ -1969,7 +1785,13 @@ fn strm_settings(cfg: &Config) -> moss_files::jobs::strm::Settings {
         key: cfg.export_strm_key.clone(),
         base_url: cfg.export_strm_base_url.clone(),
         public_url: cfg.public_url.clone(),
-        files: moss_files::jobs::strm::Files::parse(&cfg.export_strm_files),
+        // With acquisition off no file is on demand, so that choice would
+        // export nothing.
+        files: if cfg.acquisition_enabled == Some(true) {
+            moss_files::jobs::strm::Files::parse(&cfg.export_strm_files)
+        } else {
+            moss_files::jobs::strm::Files::All
+        },
     }
 }
 

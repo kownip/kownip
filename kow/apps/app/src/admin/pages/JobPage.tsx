@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router'
 import { AppLink, Link, libraryPath } from '../router'
-import { ApiError, BackIcon, ErrorPanel, isActiveState, Surface, useNow, useServerInfo } from '@kow/shared'
+import { ApiError, BackIcon, ErrorPanel, isActiveState, Surface, useAcquisition, useNow, useServerInfo } from '@kow/shared'
 import { JobReportActions } from '../components/JobReportActions'
 import { useCancelJob, useJob, useJobLogs, useJobTasks, usePromoteJob, useSchedulerQueue, useRetryTask } from '../api/queries/jobs'
 import { useLibraries } from '../api/queries/libraries'
@@ -208,6 +208,7 @@ function JobResult({ result }: { result: JobRow['job']['result'] }) {
 
 /** Every search in order, season packs first: what it was for and how it ended. A grab links to its download. */
 function SearchList({ result }: { result: SearchResult }) {
+  const acquisition = useAcquisition()
   if (result.searches.length === 0) return <p className="drawer-note">Nothing was searched.</p>
   return (
     <ul className="failed-list search-list">
@@ -215,7 +216,7 @@ function SearchList({ result }: { result: SearchResult }) {
         <li key={`${index}-${s.kind}-${s.id ?? s.season ?? ''}`} data-outcome={s.outcome}>
           <span className="search-what">{searchLabel(s)}</span>
           <span className="m search-outcome">
-            {s.outcome === 'grabbed' && s.grab_id ? <Link to={grabDownloadsPath(s.grab_id)}>{searchOutcome(s)}</Link> : searchOutcome(s)}
+            {acquisition && s.outcome === 'grabbed' && s.grab_id ? <Link to={grabDownloadsPath(s.grab_id)}>{searchOutcome(s)}</Link> : searchOutcome(s)}
           </span>
         </li>
       ))}

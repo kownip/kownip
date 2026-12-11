@@ -7,7 +7,7 @@ import { attachPlayback } from './engine'
 import { loadItemAudio, loadSubtitle, requestPlayback } from '../title/playback'
 import { useLoadingId } from './context'
 import { loadFiles } from '../queries/titleCalls'
-import { ApiError } from '@kow/shared'
+import { ApiError, serverInfoKeys } from '@kow/shared'
 import { SyncContext, type RoomSync } from './transport'
 import { LoungeContext, type Lounge } from '../lounge/useLounge'
 import { makeLounge, makeMember, makeRoom } from '../lounge/testing'
@@ -119,8 +119,9 @@ const key = (k: string) => fireEvent.keyDown(root(), { key: k })
 
 /** Shows the route, so a test can see where the player went. */
 function Where() { const l = useLocation(); return <><output data-testid="where">{l.pathname}</output><output data-testid="loading">{useLoadingId()}</output></> }
-async function open(path = '/watch/m1?title=Movie', sync: RoomSync | null = null, lounge: Lounge | null = null, before: string[] = []) {
+async function open(path = '/watch/m1?title=Movie', sync: RoomSync | null = null, lounge: Lounge | null = null, before: string[] = [], acquisition?: boolean) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  if (acquisition !== undefined) client.setQueryData(serverInfoKeys.all, { acquisition })
   render(
     <QueryClientProvider client={client}>
       <LoungeContext.Provider value={lounge}>
@@ -691,6 +692,12 @@ describe('a file whose source is not available', () => {
     await open()
     expect(screen.getByText(text)).toBeInTheDocument()
     expect(screen.queryByText(/Failed to probe/)).toBeNull()
+  })
+
+  it('names no download client or engine on a server without acquisition', async () => {
+    vi.mocked(requestPlayback).mockRejectedValue(unavailable('provider_removed'))
+    await open(undefined, null, null, [], false)
+    expect(screen.getByText('This film streams on demand, which is turned off on this server.')).toBeInTheDocument()
   })
 
   it('says "file" when the kind is not known', async () => {

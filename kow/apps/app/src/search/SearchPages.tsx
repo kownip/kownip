@@ -1,9 +1,9 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ApiError, Drawer, ErrorPanel, SlidersIcon, describeError, Panel, PosterGrid, SearchIcon, Segmented, ViewCardsIcon, ViewListIcon, getConfig,
-  imageWidthFor, posterSrc, titleMetadataQuery, rememberSearch, searchHitPath, useStored,
+  imageWidthFor, posterSrc, titleMetadataQuery, rememberSearch, searchHitPath, useAcquisition, useServerInfo, useStored,
   type SearchHit, type SearchKind,
 } from '@kow/shared'
 import { useLibraries } from '../home/useHomeRows'
@@ -87,7 +87,8 @@ function unique(hits: SearchHit[]): SearchHit[] {
 }
 
 /** The full search page searches the catalog and, when applicable, the metadata providers. It shows the results
-    of both as one set, in two sections: titles a library holds and titles no library holds. */
+    of both as one set, in two sections: titles a library holds and titles no library holds. Without acquisition nobody
+    can request a title, so it searches the catalog only. */
 export function SearchPage() {
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
@@ -95,7 +96,8 @@ export function SearchPage() {
   const q = params.get('q')?.trim() ?? ''
   const kinds = (params.get('kind') ?? '').split(',').filter(Boolean)
   const libraryId = params.get('library') ?? ''
-  const year = Number(params.get('year')) || undefined
+  const acquisition = useAcquisition()
+  const year = (acquisition && Number(params.get('year'))) || undefined
   const [draft, setDraft] = useState(q)
   // Open at the start when a filter is set, but not on a phone, where Advanced is a sheet the gear opens.
   const [advanced, setAdvanced] = useState(() => (kinds.length > 0 || !!libraryId || !!year) && !window.matchMedia?.(PHONE_QUERY).matches)
@@ -119,7 +121,7 @@ export function SearchPage() {
 
   const owned = useInfiniteQuery({ ...searchPageQuery(q, kinds as SearchKind[], libraryId), enabled: q !== '' })
   const onlineKinds = kinds.filter((k) => ONLINE_KINDS.includes(k)) as ('movie' | 'series')[]
-  const searchProviders = !libraryId && (kinds.length === 0 || onlineKinds.length > 0)
+  const searchProviders = acquisition && !libraryId && (kinds.length === 0 || onlineKinds.length > 0)
   const res = useQuery({ ...onlineSearchQuery(q, onlineKinds, year), enabled: q !== '' && searchProviders })
   // moss stored what the providers returned, so cached type-ahead answers are out of date.
   const client = useQueryClient()
@@ -133,10 +135,10 @@ export function SearchPage() {
   const onlineItems = online?.data?.items ?? []
   // The catalog and the providers give one set of results, split by whether a library holds the title.
   const inLibrary = unique([...catalogHits, ...onlineItems]).filter((h) => !h.discovery && TITLE_KINDS.includes(h.kind))
-  const notInLibrary = unique([...onlineItems, ...catalogHits]).filter((h) => h.discovery)
+  const notInLibrary = acquisition ? unique([...onlineItems, ...catalogHits]).filter((h) => h.discovery) : []
   const places = catalogHits.filter((h) => !h.discovery && !TITLE_KINDS.includes(h.kind))
   const retried = online?.data?.retried_query
-  // A film or series that no library holds opens the quick info card (to request it); any other hit opens its page.
+  // A film or series that no library holds opens the quick info card (RequestCard); any other hit opens its page.
   const [card, setCard] = useState<SearchHit | null>(null)
   const requestable = (h: SearchHit) => !!h.discovery && (h.kind === 'movie' || h.kind === 'series')
   const open = (h: SearchHit) => {
@@ -171,11 +173,13 @@ export function SearchPage() {
           {libraries.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
         </select>
       </label>
-      <label className="sr-group">
-        <span className="sr-legend">Year</span>
-        <input type="number" inputMode="numeric" min={1870} max={2100} placeholder="Any" value={year ?? ''} onChange={(e) => patch({ year: e.target.value || undefined })} />
-        <span className="sr-hint">Online results only.</span>
-      </label>
+      {acquisition && (
+        <label className="sr-group">
+          <span className="sr-legend">Year</span>
+          <input type="number" inputMode="numeric" min={1870} max={2100} placeholder="Any" value={year ?? ''} onChange={(e) => patch({ year: e.target.value || undefined })} />
+          <span className="sr-hint">Online results only.</span>
+        </label>
+      )}
     </div>
   )
   return (
@@ -223,10 +227,13 @@ export function SearchPage() {
   )
 }
 
-/** `#/discover/:id`: a title no library the user can see holds, as its provider describes it. */
+/** `#/discover/:id`: a title no library the user can see holds, as its provider describes it. Without acquisition
+    nothing links here, and an old link opens Home. */
 export function DiscoverPage() {
   const { id = '' } = useParams()
+  const server = useServerInfo()
   const res = useQuery(titleMetadataQuery(id))
+  if (server.data?.acquisition === false) return <Navigate to="/" replace />
   const t = res.data
   const poster = posterSrc(t?.poster_url, getConfig().apiBase, imageWidthFor(160))
   return (

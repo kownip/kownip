@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { AuthProvider, ToastProvider } from '@kow/shared'
 import { LibraryPage } from './LibraryPage'
+import { acquisitionClient } from '../testAcquisition'
 
 vi.mock('../adminChunk', () => ({ loadAdmin: () => Promise.resolve() }))
 
@@ -17,7 +18,7 @@ function Where() {
 }
 
 /** The library page for a signed-in user. Returns the fetch mock, to read what was sent. */
-function page(admin: boolean) {
+function page(admin: boolean, newClient = acquisitionClient) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
@@ -30,7 +31,7 @@ function page(admin: boolean) {
   })
   vi.stubGlobal('fetch', fetchMock)
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={newClient({ defaultOptions: { queries: { retry: false } } })}>
       <AuthProvider><MemoryRouter initialEntries={['/library/l1']}><ToastProvider>
         <Routes><Route path="library/:id" element={<LibraryPage />} /><Route path="*" element={null} /></Routes>
         <Where />
@@ -75,4 +76,13 @@ test("a poster's ⋯ holds the title page's More: the admin actions first, then 
   expect(labels[0]).toBe('Search Movie')
   expect(labels[1]).toBe('Manual Search…')
   expect(labels.slice(-2)).toEqual(['File info…', 'Download'])
+})
+
+test("without acquisition a poster's ⋯ has no search and no monitoring, and the list asks for no requested titles", async () => {
+  const fetchMock = page(true, (config) => new QueryClient(config))
+  const more = await screen.findByRole('button', { name: 'More actions for Dune' })
+  fireEvent.pointerEnter(more.closest('.lp-item')!)
+  fireEvent.click(more)
+  await waitFor(() => expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Manage Files', 'History', 'Edit', 'Delete', 'File info…', 'Download']))
+  expect(fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => /requested=true|acquisition|monitoring|release/.test(url))).toEqual([])
 })

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { InfoIcon, isKeyboardInput, useAuth } from '@kow/shared'
-import { seriesEpisodesQuery, seriesResumeQuery } from '../../queries/titles'
+import { seriesResumeQuery } from '../../queries/titles'
 import { type Progress } from '../playback'
 import { useSeriesMonitoring } from '../Monitoring'
 import { episodeActivity, useAcquisitionActions, useImportRefresh, useTitleAcquisition } from '../acquisition'
@@ -11,7 +11,7 @@ import { type SwipeChoices } from '../SwipeRow'
 import { useSwipes, type SwipeSlot } from '../swipeActions'
 import { type Episode, type EpisodeListItem, type OwnedEpisode, type Play, type RowMonitor, type Season, type Series, episodeEyebrow, episodeKey, isOwned, seasonName } from './model'
 import { useEpisodeSearches } from './episodeSearches'
-import { useWatchedToggle } from './hooks'
+import { useListedSeasons, useSeriesGuide, useWatchedToggle } from './hooks'
 import { EpisodeDetails, SeasonDetails, episodeLinks, seasonCurrent } from './EpisodeDetails'
 import { EpisodeSheet, PhoneEpisodeRow, SWIPE_KEYS, episodeSwipe } from './PhoneEpisode'
 import { EpisodeRow, MissingRow, revealRow } from './EpisodeRow'
@@ -29,7 +29,8 @@ export function SeasonList({ series, progress, progressPending, play, onCurrent,
   /** The Download overview strip under the chips: shown or not, and the switch (its × turns it off). */
   overview?: { shown: boolean; setShown: (on: boolean) => void }
 }) {
-  const guide = useQuery(seriesEpisodesQuery(series.id))
+  const guide = useSeriesGuide(series.id)
+  const listed = useListedSeasons(series)
   const { state: auth } = useAuth()
   const admin = auth.status === 'signedIn' && auth.user.is_admin
   const acquisition = useTitleAcquisition(series.id)
@@ -52,7 +53,7 @@ export function SeasonList({ series, progress, progressPending, play, onCurrent,
   const monitorOf = (e: EpisodeListItem): RowMonitor | undefined =>
     monitoring.on ? { unmonitored: !monitoring.wanted(e.season_number, e.number) } : undefined
   // Until the guide arrives the chips come from the seasons the series itself lists; specials go last, as moss orders them.
-  const seasons: Season[] = guide.data?.seasons ?? series.seasons.toSorted((a, b) => (a.number || Infinity) - (b.number || Infinity))
+  const seasons: Season[] = guide.data?.seasons ?? listed.toSorted((a, b) => (a.number || Infinity) - (b.number || Infinity))
   const resume = useQuery(seriesResumeQuery(series.id))
   const numberOf = (seasonId: string | undefined) => series.seasons.find((s) => s.id === seasonId)?.number
   const resumeSeason = numberOf(resume.data?.items.find((i) => i.next_episode?.series_id === series.id)?.next_episode?.season_id)

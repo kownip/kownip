@@ -2,7 +2,7 @@
 // Search, and Manual Search (the release table and its grabs).
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
 import { AuthProvider, ToastProvider } from '@kow/shared'
 import { PlayContext } from '../player/context'
@@ -13,6 +13,7 @@ import { type LoadedTitle, loadSeriesEpisodes } from '../queries/titleCalls'
 import { ReleaseSearch } from './ReleaseSearch'
 import { searchTiming } from './searches'
 import type { FoundRelease, GrabTarget, ReleaseSearchResult } from '../queries/releases'
+import { acquisitionClient } from '../testAcquisition'
 
 vi.mock('../queries/titleCalls', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../queries/titleCalls')>()),
@@ -78,7 +79,7 @@ function server(is_admin: boolean, routes: Record<string, Reply | Reply[]> = {})
 function mount(title: LoadedTitle) {
   const session: LoungeSession = { entered: null, enter: vi.fn(), claim: vi.fn(), exit: vi.fn(), farewell: null, clearFarewell: vi.fn() }
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={acquisitionClient({ defaultOptions: { queries: { retry: false } } })}>
       <AuthProvider>
         <MemoryRouter>
           <ToastProvider>
@@ -309,7 +310,7 @@ const target: GrabTarget = { kind: 'episode', library_id: 'l1', title: 'Ashfall'
 
 function mountModal(load: (refresh: boolean) => Promise<ReleaseSearchResult> = vi.fn(async () => found)) {
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={acquisitionClient({ defaultOptions: { queries: { retry: false } } })}>
       <ToastProvider>
         <ReleaseSearch what="Ashfall · S1 E2" queryKey={['episode', 'e2']} load={load} target={target} onClose={vi.fn()} />
       </ToastProvider>

@@ -2,13 +2,14 @@
 // the single-server dropdown, the advanced fields only with `request_advanced`, and moss's refusals.
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
 import { AuthProvider, ToastProvider, type SearchHit } from '@kow/shared'
 import { RequestActions, RequestCard } from './RequestCard'
 import { RequestDialog } from './RequestDialog'
 import { draftFrom, folderProblem, requestBody, requestStateText } from './requests'
 import type { RequestOptions, TitleRequest } from '../queries/requests'
+import { acquisitionClient } from '../testAcquisition'
 
 beforeEach(() => { vi.stubGlobal('scrollTo', vi.fn()) })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
@@ -87,7 +88,7 @@ const refuse = (status: number, code: string, message: string, details?: unknown
 
 function mount(node: React.ReactNode) {
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={acquisitionClient({ defaultOptions: { queries: { retry: false } } })}>
       <AuthProvider><MemoryRouter><ToastProvider>{node}</ToastProvider></MemoryRouter></AuthProvider>
     </QueryClientProvider>,
   )

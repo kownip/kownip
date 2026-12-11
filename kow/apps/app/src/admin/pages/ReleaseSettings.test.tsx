@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
 import { AuthProvider } from '@kow/shared'
 import { PagesMount } from '../testMount'
 import { adminPath } from '../router'
+import { acquisitionClient } from '../../testAcquisition'
 
 type Limits = { min: number; preferred: number | null; max: number | null }
 interface FakeQuality { key: string; name: string; title: string; limits: Limits; defaults: Limits; customized: boolean }
@@ -124,7 +125,7 @@ afterEach(() => {
 })
 
 function renderPage(area?: string) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const client = acquisitionClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={client}>
       <AuthProvider>

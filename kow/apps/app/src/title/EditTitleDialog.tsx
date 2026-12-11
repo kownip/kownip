@@ -1,9 +1,10 @@
 // The Edit dialog of a title, as Sonarr's and Radarr's: monitored, quality profile, tags, the series options (series
 // type, monitor new seasons, episode numbering) or the film's minimum availability, and the folder. Save sends only the changed fields.
-// A new folder moves the files, so Save asks first.
+// A new folder moves the files, so Save asks first. Without acquisition only the episode numbering and the
+// folder show.
 import { useId, useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { ConfirmDialog, Select, Switch, TextInput, useToast } from '@kow/shared'
+import { ConfirmDialog, Select, Switch, TextInput, useAcquisition, useToast } from '@kow/shared'
 import { TitleDialog } from './TitleDialog'
 import { TagField } from './TagField'
 import { continueKeys, seriesEpisodesKeys, seriesProgressKeys, titleKeys } from '../queries/titles'
@@ -89,7 +90,8 @@ export function EditTitleDialog({ title, onClose }: { title: TitleRef; onClose: 
   const toast = useToast()
   const uid = useId()
   const settings = useQuery(titleSettingsQuery(title))
-  const profiles = useQuery(qualityProfilesQuery())
+  const acquisition = useAcquisition()
+  const profiles = useQuery({ ...qualityProfilesQuery(), enabled: acquisition })
   const [edits, setEdits] = useState<Draft | null>(null)
   const [tagText, setTagText] = useState('')
   const [askMove, setAskMove] = useState(false)
@@ -151,28 +153,32 @@ export function EditTitleDialog({ title, onClose }: { title: TitleRef; onClose: 
     const profileName = draft.profile_id === null ? 'Library default' : profiles.data?.items.find((p) => p.id === draft.profile_id)?.name ?? (profiles.isPending ? 'Loading…' : 'Unknown profile')
     body = (
       <div className="tdf">
-        <Switch label="Monitored" hint={title.kind === 'series' ? 'While this is off, search skips every episode.' : 'While this is off, search skips this movie.'}
-          checked={draft.monitored} onChange={(monitored) => set({ monitored })} />
-        <Row label="Quality profile">
-          <Select field name="Quality profile" value={profileName} items={profileItems} />
-        </Row>
+        {acquisition && <>
+          <Switch label="Monitored" hint={title.kind === 'series' ? 'While this is off, search skips every episode.' : 'While this is off, search skips this movie.'}
+            checked={draft.monitored} onChange={(monitored) => set({ monitored })} />
+          <Row label="Quality profile">
+            <Select field name="Quality profile" value={profileName} items={profileItems} />
+          </Row>
+        </>}
         {title.kind === 'series' ? <>
-          <Row label="Series type" hint="How episodes are numbered in release names.">
-            <Select field name="Series type" value={SERIES_TYPES.find((o) => o.value === draft.series_type)?.label ?? ''} items={choose(SERIES_TYPES, draft.series_type, (series_type) => set({ series_type }))} />
-          </Row>
-          <Row label="Monitor new seasons" hint="Whether a season that is added later is monitored.">
-            <Select field name="Monitor new seasons" value={NEW_SEASONS.find((o) => o.value === draft.monitor_new_seasons)?.label ?? ''} items={choose(NEW_SEASONS, draft.monitor_new_seasons, (monitor_new_seasons) => set({ monitor_new_seasons }))} />
-          </Row>
+          {acquisition && <>
+            <Row label="Series type" hint="How episodes are numbered in release names.">
+              <Select field name="Series type" value={SERIES_TYPES.find((o) => o.value === draft.series_type)?.label ?? ''} items={choose(SERIES_TYPES, draft.series_type, (series_type) => set({ series_type }))} />
+            </Row>
+            <Row label="Monitor new seasons" hint="Whether a season that is added later is monitored.">
+              <Select field name="Monitor new seasons" value={NEW_SEASONS.find((o) => o.value === draft.monitor_new_seasons)?.label ?? ''} items={choose(NEW_SEASONS, draft.monitor_new_seasons, (monitor_new_seasons) => set({ monitor_new_seasons }))} />
+            </Row>
+          </>}
           <Row label="Episode numbering" hint="Absolute puts all episodes in season 1, numbered 1, 2, 3 and on. Files keep their names.">
             <Select field name="Episode numbering" value={EPISODE_ORDERS.find((o) => o.value === draft.episode_order)?.label ?? ''} items={choose(EPISODE_ORDERS, draft.episode_order, (episode_order) => set({ episode_order }))} />
           </Row>
-        </> : (
+        </> : acquisition && (
           <Row label="Minimum availability" hint="When search starts to look for the movie.">
             <Select field name="Minimum availability" value={AVAILABILITY.find((o) => o.value === draft.minimum_availability)?.label ?? ''} items={choose(AVAILABILITY, draft.minimum_availability, (minimum_availability) => set({ minimum_availability }))} />
           </Row>
         )}
-        <TagField label="Tags" value={draft.tags} onChange={(tags) => set({ tags })} text={tagText} onText={(t) => { setTagText(t); if (refusal?.field === 'tags') setRefusal(null) }}
-          error={refusal?.field === 'tags' ? refusal.text : undefined} />
+        {acquisition && <TagField label="Tags" value={draft.tags} onChange={(tags) => set({ tags })} text={tagText} onText={(t) => { setTagText(t); if (refusal?.field === 'tags') setRefusal(null) }}
+          error={refusal?.field === 'tags' ? refusal.text : undefined} />}
         <div className="tdf-field">
           <label htmlFor={`${uid}-path`}>Path</label>
           <span id={`${uid}-path-hint`} className="tdf-hint">

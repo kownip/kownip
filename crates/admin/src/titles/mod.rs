@@ -215,6 +215,7 @@ pub struct Handler {
     mover: Option<Arc<moss_jobs::tasks::Scheduler>>,
     health: Option<Arc<moss_acquisition::usenet_health::UsenetHealth>>,
     regroup: Option<Arc<dyn Regroup>>,
+    library_only: bool,
 }
 
 impl Handler {
@@ -236,7 +237,15 @@ impl Handler {
             mover: None,
             health: None,
             regroup: None,
+            library_only: false,
         }
+    }
+
+    /// Serves only what manages the library: settings, files and history. Not
+    /// searches, health checks, monitoring and tags.
+    pub fn library_only(mut self) -> Handler {
+        self.library_only = true;
+        self
     }
 
     /// Regroups a series' episodes with `regroup` when its episode order
@@ -293,7 +302,8 @@ impl Handler {
     pub fn routes(self, mux: &mut api::Mux) {
         type H = State<Arc<Handler>>;
         type Id = Path<String>;
-        let (catalog, health, search) = (
+        let (library_only, catalog, health, search) = (
+            self.library_only,
             self.catalog.is_some(),
             self.health.is_some(),
             self.search.is_some(),
@@ -325,6 +335,43 @@ impl Handler {
                 },
             )
             .add(
+                "GET /api/v1/admin/series/{id}/history",
+                Level::Admin,
+                |h: H, id: Id, r: Request| files::list_history(h, id, r, Kind::Series),
+            )
+            .add(
+                "GET /api/v1/admin/movies/{id}/history",
+                Level::Admin,
+                |h: H, id: Id, r: Request| files::list_history(h, id, r, Kind::Movie),
+            );
+        if catalog {
+            routes
+                .add(
+                    "GET /api/v1/admin/series/{id}/files",
+                    Level::Admin,
+                    |h: H, id: Id| files::list_files(h, id, Kind::Series),
+                )
+                .add(
+                    "GET /api/v1/admin/movies/{id}/files",
+                    Level::Admin,
+                    |h: H, id: Id| files::list_files(h, id, Kind::Movie),
+                )
+                .add(
+                    "PATCH /api/v1/admin/files/{id}",
+                    Level::Admin,
+                    files::patch_file,
+                )
+                .add(
+                    "POST /api/v1/admin/files/delete",
+                    Level::Admin,
+                    files::delete_files,
+                );
+        }
+        if library_only {
+            return;
+        }
+        routes
+            .add(
                 "GET /api/v1/admin/series/{id}/monitoring",
                 Level::Admin,
                 get_monitoring,
@@ -351,43 +398,10 @@ impl Handler {
             )
             .add("GET /api/v1/admin/tags", Level::Admin, tags::list_tags)
             .add(
-                "GET /api/v1/admin/series/{id}/history",
-                Level::Admin,
-                |h: H, id: Id, r: Request| files::list_history(h, id, r, Kind::Series),
-            )
-            .add(
-                "GET /api/v1/admin/movies/{id}/history",
-                Level::Admin,
-                |h: H, id: Id, r: Request| files::list_history(h, id, r, Kind::Movie),
-            )
-            .add(
                 "POST /api/v1/admin/history/{id}/failed",
                 Level::Admin,
                 files::mark_failed,
             );
-        if catalog {
-            routes
-                .add(
-                    "GET /api/v1/admin/series/{id}/files",
-                    Level::Admin,
-                    |h: H, id: Id| files::list_files(h, id, Kind::Series),
-                )
-                .add(
-                    "GET /api/v1/admin/movies/{id}/files",
-                    Level::Admin,
-                    |h: H, id: Id| files::list_files(h, id, Kind::Movie),
-                )
-                .add(
-                    "PATCH /api/v1/admin/files/{id}",
-                    Level::Admin,
-                    files::patch_file,
-                )
-                .add(
-                    "POST /api/v1/admin/files/delete",
-                    Level::Admin,
-                    files::delete_files,
-                );
-        }
         if health {
             routes.add(
                 "POST /api/v1/admin/files/{id}/health-check",

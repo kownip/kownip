@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { useAuth } from '@kow/shared'
+import { useAcquisition, useAuth } from '@kow/shared'
 import { monitoringQuery, type SeriesMonitoring } from '../queries/titleAdmin'
 
 /** moss's rule: search wants an episode only when the series, its season and the episode are all monitored. */
@@ -9,11 +9,12 @@ export function isWanted(data: SeriesMonitoring, seasonNumber: number, number: n
   return data.monitored && (!s || s.monitored) && (!e || e.monitored)
 }
 
-/** The monitored flags of a series, to dim the rows that search does not want. For an administrator only: for anyone
-    else `on` is false and nothing is loaded. The Monitoring dialog (MonitoringDialog.tsx) changes the flags. */
+/** The monitored flags of a series, to dim the rows that search does not want. For an administrator of a server with
+    acquisition only: for anyone else `on` is false and nothing is loaded. The Monitoring dialog (MonitoringDialog.tsx) changes the flags. */
 export function useSeriesMonitoring(seriesId: string) {
   const { state } = useAuth()
-  const on = state.status === 'signedIn' && state.user.is_admin
+  const acquisition = useAcquisition()
+  const on = acquisition && state.status === 'signedIn' && state.user.is_admin
   const query = useQuery({ ...monitoringQuery(seriesId), enabled: on })
   const data = on ? query.data : undefined
 

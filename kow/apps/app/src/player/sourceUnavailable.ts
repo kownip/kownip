@@ -6,10 +6,12 @@ export type ItemKind = 'movie' | 'episode' | undefined
 const nounOf = (kind: ItemKind) => (kind === 'episode' ? 'episode' : kind === 'movie' ? 'film' : 'file')
 
 /** The text for moss's 503 `source_unavailable` by `details.reason`. An unknown reason shows moss's own message.
-    The player does not retry this answer by itself: the source stays away until someone acts (unlike `preparing`). */
-export function sourceUnavailableText(err: ApiError, kind: ItemKind): string {
+    The player does not retry this answer by itself: the source stays away until someone acts (unlike `preparing`).
+    `onDemandOff`: the server has no acquisition, so no engine streams the file. */
+export function sourceUnavailableText(err: ApiError, kind: ItemKind, onDemandOff = false): string {
   const reason = (err.details as { reason?: unknown } | undefined)?.reason
   const noun = nounOf(kind)
+  if (onDemandOff) return `This ${noun} streams on demand, which is turned off on this server.`
   switch (reason) {
     case 'provider_removed':
       return `This ${noun} streams from a Usenet provider that's no longer set up. An admin can add it back under Download clients, or download it again.`

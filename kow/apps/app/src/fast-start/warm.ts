@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import type { components } from '@kow/shared'
+import { useAcquisition, type components } from '@kow/shared'
 import { fastStartQuery, warmItem, type WarmReason } from '../queries/playback'
 
 /* Download ahead: moss fetches the start and end of the file Play would start (Usenet only), so it plays at once.
@@ -8,8 +8,9 @@ import { fastStartQuery, warmItem, type WarmReason } from '../queries/playback'
 export type FastStartClient = components['schemas']['FastStartClient']
 export type { WarmReason }
 
-/** When to warm. Off until moss answers, and off when it cannot. `on` false skips the request and keeps it off. */
-export function useFastStart(on = true): FastStartClient | undefined {
+/** When to warm. Off until moss answers, and off when it cannot. Without acquisition nothing is asked. */
+export function useFastStart(): FastStartClient | undefined {
+  const on = useAcquisition()
   const { data } = useQuery({ ...fastStartQuery(), enabled: on })
   // A disabled query still returns a cached answer.
   return on ? data : undefined

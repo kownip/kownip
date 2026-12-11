@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { act, cleanup, render, renderHook, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
-import { AuthProvider, installScheme, readStored, saveScheme, writeStored } from '@kow/shared'
+import { AuthProvider, installScheme, readStored, saveScheme, serverInfoKeys, writeStored } from '@kow/shared'
 import { CARD_SIZE, useCardSize } from '../cardSize'
 import type { WebSocketLike } from '../lounge/socket'
 import { FakeMoss } from '../preferences/follow/fakeMoss'
@@ -165,4 +165,13 @@ test('a signed-out browser reads nothing', async () => {
   await act(async () => {})
   expect(moss.requests).toEqual([])
   expect(sockets).toEqual([])
+})
+
+test('when the stream connects again, kow reads what the server says about itself again', async () => {
+  const { client } = await openDevice()
+  client.setQueryData(serverInfoKeys.all, { acquisition: false })
+  push({ t: 'reset', reason: 'overflow' })
+  expect(client.getQueryState(serverInfoKeys.all)?.isInvalidated).toBe(false)
+  push({ t: 'reset', reason: 'connected' })
+  expect(client.getQueryState(serverInfoKeys.all)?.isInvalidated).toBe(true)
 })

@@ -21,7 +21,7 @@ const stored = (hit: Hit) => ({
 })
 
 /** A fake moss. moss stores what the providers return, so a title from the online search also has a metadata record. */
-function serve(online: () => Response, catalogItems: object[] = []) {
+function serve(online: () => Response, catalogItems: object[] = [], acquisition = true) {
   let found: Hit[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input)
@@ -44,6 +44,8 @@ function serve(online: () => Response, catalogItems: object[] = []) {
     if (url.endsWith('/api/v1/libraries')) {
       return new Response(JSON.stringify({ items: [{ id: 'l', name: 'Films' }] }), { status: 200, headers: { 'Content-Type': 'application/json' } })
     }
+    if (url.endsWith('/api/v1/server')) return new Response(JSON.stringify({ name: '', acquisition }), { status: 200 })
+    if (url.includes('/api/v1/requests')) return new Response(JSON.stringify({ items: [] }), { status: 200 })
     if (url.includes('/api/v1/auth/me')) {
       return new Response(JSON.stringify({ id: 'u', username: 'bob', display_name: '', is_admin: false }), { status: 200 })
     }
@@ -272,4 +274,47 @@ test('the page of a title no library holds asks for its cover at the width it is
   )
   const cover = await waitFor(() => { const img = document.querySelector('img.sr-cover'); if (!img) throw new Error('no cover yet'); return img })
   expect(cover.getAttribute('src')).toBe('/images/movies/d1/poster?w=640') // 160px at 3 times
+})
+
+test('a film that no library holds can be requested', async () => {
+  serve(() => json({
+    items: [{ kind: 'movie', id: 'd1', title: 'Dune: Part Two', subtitle: '2024', tier: 'other', matched: 'title', discovery: true }],
+    providers: [{ name: 'tmdb', ok: true, cached: false, results: 1 }],
+  }))
+  page('dune')
+  fireEvent.click(await screen.findByText('Dune: Part Two'))
+  const card = within(await screen.findByRole('dialog'))
+  expect(await card.findByText(/^Not in your library\./)).toBeInTheDocument()
+  await waitFor(() => expect(card.getByRole('button', { name: 'Quick request' })).toBeEnabled())
+})
+
+describe('without acquisition', () => {
+  const owned = { kind: 'movie', id: 'm1', title: 'Dune', subtitle: '2021 · Films', library_id: 'l', library_name: 'Films' }
+
+  test('search shows only what the libraries hold, and does not search online', async () => {
+    serve(() => json({ items: [], providers: [] }), [owned], false)
+    page('dune&year=2021')
+    const mine = within((await screen.findByRole('heading', { name: 'In your library' })).closest('section')!)
+    expect(mine.getByText('In Films')).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Not in your library' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Advanced' }))
+    expect(await screen.findByRole('combobox')).toBeInTheDocument()
+    expect(screen.queryByText('Year')).toBeNull()
+    expect(screen.queryByText(/online/i)).toBeNull()
+    expect(vi.mocked(fetch).mock.calls.map(([url]) => String(url)).filter((url) => /online|\/requests/.test(url))).toEqual([])
+  })
+
+  test('an old link to a title that no library holds opens Home', async () => {
+    serve(() => json({ items: [], providers: [] }), [], false)
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <AuthProvider>
+          <MemoryRouter initialEntries={['/discover/d1']}>
+            <ToastProvider><Routes><Route path="discover/:id" element={<DiscoverPage />} /><Route path="/" element={<p>The home page</p>} /></Routes></ToastProvider>
+          </MemoryRouter>
+        </AuthProvider>
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByText('The home page')).toBeInTheDocument()
+  })
 })
