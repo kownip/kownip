@@ -105,7 +105,7 @@ fn packet(set: &[u8; 16], kind: &[u8; 16], body: &[u8]) -> Vec<u8> {
 /// The index file and one volume per entry of `blocks` (named
 /// `<name>.volNN+MM.par2`), protecting `data` named `name`.
 fn par2_files(name: &str, data: &[u8], blocks: &[u32]) -> Vec<(String, Vec<u8>)> {
-    let hash_16k = infinidysk_par2::hash_16k(data);
+    let hash_16k = moss_par2::hash_16k(data);
     let mut id_in = hash_16k.to_vec();
     id_in.extend_from_slice(&(data.len() as u64).to_le_bytes());
     id_in.extend_from_slice(name.as_bytes());
@@ -124,7 +124,7 @@ fn par2_files(name: &str, data: &[u8], blocks: &[u32]) -> Vec<(String, Vec<u8>)>
     }
     let mut ifsc = file_id.to_vec();
     for chunk in data.chunks(SLICE) {
-        let c = infinidysk_par2::Slice::checksum(SLICE as u64, chunk).unwrap();
+        let c = moss_par2::Slice::checksum(SLICE as u64, chunk).unwrap();
         ifsc.extend_from_slice(&c.md5);
         ifsc.extend_from_slice(&c.crc32.to_le_bytes());
     }

@@ -33,6 +33,7 @@ moss-playback = { path = "crates/playback" }
 moss-scan = { path = "crates/scan" }
 moss-mock = { path = "crates/mock" }
 moss-vodengine = { path = "crates/vodengine" }
+moss-par2 = { path = "crates/par2" }
 vod = { path = "crates/vod" }
 argon2 = { version = "0.5", default-features = false, features = ["alloc"] }
 async-trait = "0.1"
@@ -101,7 +102,6 @@ librqbit = { version = "9.1.0", default-features = false, features = ["rust-tls"
 infinidysk-core = { path = "infinidysk/crates/core" }
 infinidysk-db = { path = "infinidysk/crates/db" }
 infinidysk-nntp = { path = "infinidysk/crates/nntp" }
-infinidysk-par2 = { path = "infinidysk/crates/par2" }
 infinidysk-queue = { path = "infinidysk/crates/queue" }
 infinidysk-stream = { path = "infinidysk/crates/stream" }
 infinidysk-vfs = { path = "infinidysk/crates/vfs" }

@@ -7,8 +7,8 @@
 //!    the MD5 of the first 16 KiB) and STAT their articles;
 //! 2. read the index and as many recovery volumes as the missing slices
 //!    need, in memory (at most [`PAR2_BYTES`]);
-//! 3. stream every other needed article once through InfiniDysk's RS
-//!    decoder (`infinidysk_par2::Repair`), never keeping the release;
+//! 3. stream every other needed article once through the RS decoder
+//!    (`moss_par2::Repair`), never keeping the release;
 //! 4. cut the rebuilt slices into the missing articles and write each as a
 //!    patch under `<data dir>/usenet/patches/<job>/`, listed in
 //!    `patches.json` there. The engine's clients serve them in place of
@@ -26,7 +26,7 @@ use std::time::Duration;
 use futures_util::StreamExt as _;
 use infinidysk_core::FileMeta;
 use infinidysk_nntp::{Body, Client, Workload};
-use infinidysk_par2::{Id, Rank, Reader, Repair};
+use moss_par2::{Id, Rank, Reader, Repair};
 use tokio_util::sync::CancellationToken;
 
 use super::usenet_health::{error_text, segment_ids, Providers};
@@ -88,9 +88,9 @@ impl From<Stop> for Fail {
     }
 }
 
-fn par2(e: infinidysk_par2::Error) -> Fail {
+fn par2(e: moss_par2::Error) -> Fail {
     match e {
-        infinidysk_par2::Error::Cancelled => Fail::Cancelled,
+        moss_par2::Error::Cancelled => Fail::Cancelled,
         e => Fail::Unrepairable(format!("PAR2: {e}")),
     }
 }
@@ -343,7 +343,7 @@ async fn heads(
                     file_size: Some(b.file_size),
                     part: Some(b.data.len() as u64),
                     hash_16k: (b.data.len() >= 16 << 10 || b.data.len() as u64 == b.file_size)
-                        .then(|| infinidysk_par2::hash_16k(&b.data)),
+                        .then(|| moss_par2::hash_16k(&b.data)),
                 }),
                 Err(Stop::Gone) => match p.ids.get(1) {
                     Some(second) => match body(link, second, cancel).await {
@@ -449,7 +449,7 @@ async fn read_volume(
 /// The posted file of each PAR2 source: by name, then by size, then by the
 /// MD5 of the first 16 KiB. `None` where nothing matches.
 fn map_sources(
-    rs: &infinidysk_par2::RepairSet<'_>,
+    rs: &moss_par2::RepairSet<'_>,
     posted: &[Posted],
     heads: &[Head],
 ) -> Vec<Option<usize>> {
@@ -750,7 +750,7 @@ impl SliceBuf {
                     if off + take as u64 == slice_end {
                         match decoder.feed(s.first + local, &self.buf, || cancel.is_cancelled()) {
                             Ok(()) => {}
-                            Err(infinidysk_par2::Error::Slice { .. }) => bad.push(local),
+                            Err(moss_par2::Error::Slice { .. }) => bad.push(local),
                             Err(e) => return Err(par2(e)),
                         }
                         self.at = None;

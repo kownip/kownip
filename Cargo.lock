@@ -3270,7 +3270,6 @@ dependencies = [
  "http-body-util",
  "infinidysk-core",
  "infinidysk-nntp",
- "infinidysk-par2",
  "infinidysk-queue",
  "infinidysk-testkit",
  "md-5",
@@ -3280,6 +3279,7 @@ dependencies = [
  "moss-jobs",
  "moss-metadata",
  "moss-mock",
+ "moss-par2",
  "moss-platform",
  "moss-playback",
  "moss-release",
@@ -3514,6 +3514,15 @@ dependencies = [
  "tokio",
  "tokio-util",
  "url",
+]
+
+[[package]]
+name = "moss-par2"
+version = "0.1.0"
+dependencies = [
+ "crc32fast",
+ "md-5",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
