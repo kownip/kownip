@@ -565,3 +565,44 @@ async fn remove_importing_job_mid_plan_or_retry_wait_never_resurrects_json() {
         "retry-wait job json must not resurrect"
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_sync_providers_and_engine_calls_converge_to_synced() {
+    let srv1 = server(11191);
+    let srv2 = server(11192);
+    let srv3 = server(11193);
+
+    for _ in 0..8 {
+        let folder = tempfile::tempdir().unwrap();
+        let runtime = Arc::new(UsenetRuntime::new(folder.path().to_path_buf()));
+
+        let mut tasks = tokio::task::JoinSet::new();
+        for round in 0..6 {
+            let rt = Arc::clone(&runtime);
+            let s1 = srv1.clone();
+            let s2 = srv2.clone();
+            tasks.spawn(async move {
+                let list = match round % 3 {
+                    0 => vec![s1],
+                    1 => vec![s2],
+                    _ => vec![s1, s2],
+                };
+                rt.sync_providers(list).await.unwrap();
+            });
+        }
+        for s in [&srv1, &srv3] {
+            let rt = Arc::clone(&runtime);
+            let srv = s.clone();
+            tasks.spawn(async move {
+                let _ = rt.engine(&srv).await.unwrap();
+            });
+        }
+        while let Some(res) = tasks.join_next().await {
+            res.unwrap();
+        }
+
+        let synced = runtime.synced_provider_keys().expect("sync_providers ran");
+        assert_eq!(runtime.provider_keys(), synced);
+        assert_eq!(runtime.client_provider_keys(), synced);
+    }
+}

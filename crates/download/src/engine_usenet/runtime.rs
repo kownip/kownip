@@ -183,6 +183,14 @@ fn repair_lookup(patches: PatchMap, dir: PathBuf) -> RepairLookup {
     })
 }
 
+#[derive(Default)]
+struct ProviderSync {
+    /// Present once `sync_providers` has been called (authoritative provider list).
+    synced: Option<Vec<Server>>,
+    /// Last providers installed into `client`, to avoid no-op `Client::replace`.
+    installed: Vec<Server>,
+}
+
 /// Process-local runtime owning the Usenet NNTP client, segment cache, reader
 /// budget, repair patches, job folder, and per-client engines.
 pub struct UsenetRuntime {
@@ -191,10 +199,7 @@ pub struct UsenetRuntime {
     cache: Arc<Cache>,
     budget: Budget,
     idle_timeout: Duration,
-    /// Present once `sync_providers` has been called (authoritative provider list).
-    synced_providers: Mutex<Option<Vec<Server>>>,
-    /// Last providers installed into `client`, to avoid no-op `Client::replace`.
-    installed_providers: Mutex<Vec<Server>>,
+    providers: Mutex<ProviderSync>,
     engines: tokio::sync::Mutex<HashMap<String, Arc<UsenetEngine>>>,
     signals: Arc<Signals>,
     patches: PatchMap,
@@ -246,8 +251,7 @@ impl UsenetRuntime {
             cache,
             budget: Budget::new(BUDGET_BYTES),
             idle_timeout,
-            synced_providers: Mutex::new(None),
-            installed_providers: Mutex::new(Vec::new()),
+            providers: Mutex::new(ProviderSync::default()),
             engines: tokio::sync::Mutex::new(HashMap::new()),
             signals: Arc::default(),
             patches,
@@ -310,12 +314,28 @@ impl UsenetRuntime {
     /// Keys (`host:port:username`) of the NNTP providers currently installed in
     /// the runtime client.
     pub fn provider_keys(&self) -> Vec<String> {
-        self.installed_providers
+        self.providers
             .lock()
-            .expect("installed providers")
+            .expect("providers")
+            .installed
             .iter()
             .map(Server::key)
             .collect()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn synced_provider_keys(&self) -> Option<Vec<String>> {
+        self.providers
+            .lock()
+            .expect("providers")
+            .synced
+            .as_ref()
+            .map(|list| list.iter().map(Server::key).collect())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn client_provider_keys(&self) -> Vec<String> {
+        self.client.providers().into_iter().map(|p| p.key).collect()
     }
 
     /// Calls `f` each time a job on any engine in this runtime completes or fails.
@@ -419,7 +439,7 @@ impl UsenetRuntime {
             .collect()
     }
 
-    fn install_providers(&self, servers: Vec<Server>) -> Result<(), Error> {
+    fn dedup_servers(servers: Vec<Server>) -> Vec<Server> {
         let mut deduped = Vec::with_capacity(servers.len());
         let mut seen = HashSet::new();
         for s in servers {
@@ -427,10 +447,16 @@ impl UsenetRuntime {
                 deduped.push(s);
             }
         }
-        let mut installed = self
-            .installed_providers
-            .lock()
-            .expect("installed providers");
+        deduped
+    }
+
+    fn install_locked(
+        client: &Client,
+        rewarm: &tokio::sync::Notify,
+        installed: &mut Vec<Server>,
+        servers: Vec<Server>,
+    ) -> Result<(), Error> {
+        let deduped = Self::dedup_servers(servers);
         if installed.len() == deduped.len()
             && installed
                 .iter()
@@ -444,9 +470,9 @@ impl UsenetRuntime {
             .enumerate()
             .map(|(i, s)| to_provider(s, i as u32))
             .collect();
-        self.client.replace(providers).map_err(err)?;
+        client.replace(providers).map_err(err)?;
         *installed = deduped;
-        self.rewarm.notify_one();
+        rewarm.notify_one();
         Ok(())
     }
 
@@ -454,15 +480,17 @@ impl UsenetRuntime {
     /// `usenet` download clients, deduped by provider key). Also updates any
     /// matching running engine's settings.
     pub async fn sync_providers(&self, servers: Vec<Server>) -> Result<(), Error> {
-        let mut deduped = Vec::with_capacity(servers.len());
-        let mut seen = HashSet::new();
-        for s in servers {
-            if seen.insert(s.key()) {
-                deduped.push(s);
-            }
+        let deduped = Self::dedup_servers(servers);
+        {
+            let mut state = self.providers.lock().expect("providers");
+            Self::install_locked(
+                &self.client,
+                &self.rewarm,
+                &mut state.installed,
+                deduped.clone(),
+            )?;
+            state.synced = Some(deduped.clone());
         }
-        *self.synced_providers.lock().expect("synced providers") = Some(deduped.clone());
-        self.install_providers(deduped.clone())?;
         let engines = self.engines.lock().await;
         for server in &deduped {
             if let Some(engine) = engines.get(&server.key()) {
@@ -472,20 +500,13 @@ impl UsenetRuntime {
         Ok(())
     }
 
-    async fn sync_from_engines(
-        &self,
-        engines: &HashMap<String, Arc<UsenetEngine>>,
-    ) -> Result<(), Error> {
-        let is_synced = self
-            .synced_providers
-            .lock()
-            .expect("synced providers")
-            .is_some();
-        if is_synced {
+    fn sync_from_engines(&self, engines: &HashMap<String, Arc<UsenetEngine>>) -> Result<(), Error> {
+        let mut state = self.providers.lock().expect("providers");
+        if state.synced.is_some() {
             return Ok(());
         }
         let servers: Vec<Server> = engines.values().map(|e| e.applied()).collect();
-        self.install_providers(servers)
+        Self::install_locked(&self.client, &self.rewarm, &mut state.installed, servers)
     }
 
     /// Starts or updates the engine for `server` on this runtime.
@@ -493,7 +514,7 @@ impl UsenetRuntime {
         let mut engines = self.engines.lock().await;
         if let Some(e) = engines.get(&server.key()) {
             e.apply(server)?;
-            self.sync_from_engines(&engines).await?;
+            self.sync_from_engines(&engines)?;
             return Ok(Arc::clone(e));
         }
         let e = UsenetEngine::start_on(
@@ -507,7 +528,7 @@ impl UsenetRuntime {
         )
         .await?;
         engines.insert(server.key(), Arc::clone(&e));
-        self.sync_from_engines(&engines).await?;
+        self.sync_from_engines(&engines)?;
         Ok(e)
     }
 
@@ -549,7 +570,7 @@ impl UsenetRuntime {
                 super::remove_store_dir(crate::fast_start::store_dir(&self.folder, key)).await;
             }
         }
-        let _ = self.sync_from_engines(&engines).await;
+        let _ = self.sync_from_engines(&engines);
         drop(engines);
         tracing::info!("usenet engine: stopped, no download client uses the provider any more");
         true
@@ -594,9 +615,10 @@ impl UsenetRuntime {
 
     async fn primary_fast_start(&self) -> Option<Arc<crate::fast_start::Store>> {
         let primary = self
-            .synced_providers
+            .providers
             .lock()
-            .expect("synced providers")
+            .expect("providers")
+            .synced
             .as_ref()
             .and_then(|list| list.first().cloned());
         if let Some(server) = primary {
