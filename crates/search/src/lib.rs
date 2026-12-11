@@ -11,6 +11,7 @@
 
 pub mod categories;
 pub mod codes;
+pub mod details;
 pub mod http;
 pub mod normalize;
 pub mod online;
@@ -37,6 +38,7 @@ use thiserror::Error;
 use moss_catalog::IndexRef;
 use moss_platform::db::{self, Db, Row, Tx, Value};
 
+pub use details::DetailsProvider;
 pub use http::Handler;
 pub use http::{Titles, DEFAULT_LIMIT, KIND_SETTING, MAX_LIMIT, MAX_QUERY_LEN, SETTINGS_GROUP};
 pub use normalize::{compact, fold, title_text, words};

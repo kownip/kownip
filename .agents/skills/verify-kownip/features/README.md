@@ -41,6 +41,6 @@ Each feature file starts with an H1 and one paragraph on what the user sees. The
 |---|---|---|---|
 | Search pane on Home | [search-pane.md](./search-pane.md) | `search-pane` | passes |
 | Search page | [search-page.md](./search-page.md) | `search-page` | passes |
-| A title no library has: request card and Discover page | [search-request.md](./search-request.md) | none yet | not driven |
+| A title no library has: the request card | [search-request.md](./search-request.md) | none yet | not driven |
 | System results for an admin | [search-admin.md](./search-admin.md) | none yet | not driven |
 | Search at phone width | [search-phone.md](./search-phone.md) | none yet | not driven |

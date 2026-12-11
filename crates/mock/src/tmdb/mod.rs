@@ -75,6 +75,10 @@ pub struct Title {
     pub aliases: Vec<Alias>,
     /// The seasons, for a series.
     pub seasons: BTreeMap<i64, Vec<Episode>>,
+    /// The names of the actors, for a series.
+    pub cast: Vec<String>,
+    /// The names of the directors, for a series.
+    pub directors: Vec<String>,
 }
 
 #[derive(Default)]
@@ -475,6 +479,25 @@ async fn tv_details(State(state): State<Arc<Mutex<State_>>>, Path(id): Path<i64>
         "alternative_titles": {"results": aliases},
         "seasons": seasons,
     });
+    let mut body = body;
+    if !title.cast.is_empty() || !title.directors.is_empty() {
+        let cast: Vec<Value> = (1i64..)
+            .zip(&title.cast)
+            .map(|(n, name)| {
+                json!({"id": title.id * 100 + n, "name": name, "order": n - 1,
+                    "roles": [{"credit_id": format!("cast{n}"), "character": format!("Character {n}"),
+                        "episode_count": 1}]})
+            })
+            .collect();
+        let crew: Vec<Value> = (51i64..)
+            .zip(&title.directors)
+            .map(|(n, name)| {
+                json!({"id": title.id * 100 + n, "name": name, "department": "Directing",
+                    "jobs": [{"credit_id": format!("crew{n}"), "job": "Director", "episode_count": 1}]})
+            })
+            .collect();
+        body["aggregate_credits"] = json!({"cast": cast, "crew": crew});
+    }
     Json(body).into_response()
 }
 
@@ -807,6 +830,8 @@ pub fn default_catalogue() -> Vec<Title> {
                     air_date: "2011-04-17".into(),
                 }],
             )]),
+            cast: vec!["Sean Bean".into(), "Lena Headey".into()],
+            directors: vec!["Tim Van Patten".into()],
             ..Title::default()
         },
         // A long title that is easy to misremember ("was" for "got"): online

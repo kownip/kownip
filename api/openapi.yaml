@@ -6976,6 +6976,57 @@ paths:
               schema: { $ref: "#/components/schemas/TitleMetadata" }
         "404":
           $ref: "#/components/responses/NotFound"
+  /api/v1/metadata/{id}/details:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: getTitleDetails
+      summary: Get a movie's or series' details from its provider
+      description: |
+        The row of `getTitleMetadata`, with what the provider says beyond it:
+        a backdrop, the cast and crew, the title's ids and a series' seasons.
+        moss asks the provider, stores the row detailed, and reuses the answer
+        for 10 minutes. The online search permission applies. Each user has the
+        same limit per minute as for online searches, counted apart from them;
+        a reused answer does not count. A season or an episode has no details
+        (404).
+      tags: [user, admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "200":
+          description: The row and its details.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TitleDetails" }
+        "403":
+          description: Online search is turned off for users (`online_search_disabled`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          description: The per-user limit is reached (`rate_limited`); wait `Retry-After` seconds.
+          headers:
+            Retry-After:
+              schema: { type: integer }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "502":
+          description: The provider did not answer (`provider_error`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "503":
+          description: The title's provider is not configured (`no_providers`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /api/v1/me/settings:
     get:
       operationId: listUserSettings
@@ -14315,6 +14366,35 @@ components:
               kind: { type: string, enum: [movie, series, episode] }
               id: { type: string }
               library_id: { type: string }
+    TitleDetails:
+      description: A title's row, with what its provider says beyond it.
+      allOf:
+        - $ref: "#/components/schemas/TitleMetadata"
+        - type: object
+          required: [cast, crew, external_ids]
+          properties:
+            backdrop_url: { type: string, description: "The provider's absolute image URL." }
+            cast:
+              type: array
+              description: At most 50, first billed first. `profile_url` is the provider's absolute image URL.
+              items: { $ref: "#/components/schemas/Credit" }
+            crew:
+              type: array
+              description: At most 50, directors and writers first. `profile_url` is the provider's absolute image URL.
+              items: { $ref: "#/components/schemas/Credit" }
+            external_ids: { $ref: "#/components/schemas/ExternalIds" }
+            seasons:
+              type: array
+              description: A series only. Season 0 is the specials.
+              items:
+                type: object
+                required: [number]
+                properties:
+                  number: { type: integer }
+                  name: { type: string }
+                  overview: { type: string }
+                  air_date: { type: string, description: "The first air date, `YYYY-MM-DD`." }
+                  episode_count: { type: integer, description: "Absent when the provider does not say." }
     UserSetting:
       type: object
       required: [name, key, label, description, page, set]

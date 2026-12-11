@@ -442,9 +442,10 @@ impl Client {
                 title: season.name.clone(),
                 overview: season.overview.clone(),
                 air_date: season.air_date.clone(),
+                episode_count: season.episode_count,
                 ..SeasonInfo::default()
             });
-            let _ = (&season.poster_path, season.episode_count);
+            let _ = &season.poster_path;
         }
 
         let mut ids = BTreeMap::new();

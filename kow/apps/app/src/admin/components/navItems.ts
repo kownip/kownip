@@ -1,6 +1,6 @@
 import type { ComponentType } from 'react'
 import {
-  AppsIcon, DriveIcon, FolderIcon, JobsIcon, KeyIcon, LinkIcon, SkipForwardIcon,
+  AppsIcon, JobsIcon, KeyIcon, SkipForwardIcon,
   BlocklistIcon, DownloadIcon, HistoryIcon, LibrariesIcon, RequestsIcon, SettingsIcon, LayersIcon, RadarIcon, RosetteIcon, RulerIcon, SearchIcon, ServerIcon, type IconProps,
 } from '@kow/shared'
 
@@ -57,14 +57,11 @@ export const DOWNLOAD_VIEWS: SettingsTab[] = [
   { id: 'clients', label: 'Download Clients', icon: ServerIcon },
 ]
 
-/** The Apps page: the apps that sign in with kownip. Its other pages (`/apps/<id>`), under one tab strip, let other
-    apps read the library: the access keys they use, the .strm export, the WebDAV share and the local mount. */
+/** The Apps page: the apps that sign in with kownip. Its other page (`/apps/keys`) holds the access keys that let other
+    apps read the library. */
 export const APPS_PATH = '/apps'
 export const APPS_VIEWS: SettingsTab[] = [
   { id: 'keys', label: 'Access keys', icon: KeyIcon },
-  { id: 'strm', label: '.strm export', icon: LinkIcon },
-  { id: 'webdav', label: 'WebDAV', icon: FolderIcon },
-  { id: 'mount', label: 'Local mount', icon: DriveIcon },
 ]
 export const ACCESS_KEYS_PATH = `${APPS_PATH}/keys`
 

@@ -10,10 +10,11 @@ import { ErrorPanel, SettingsGroup, SettingsSection, Surface, Switch, useNow } f
 import { useSettings } from '../api/queries/settings'
 import { scheduleKeys, MOUNT_TIMER, NFS_TIMER, useSchedule, type ListenerStatus, type MountStatus } from '../api/queries/otherApps'
 import { ago } from '../../title/acquisition'
-import { MOUNT_KEYS, plainReason, type TabPanelProps } from './otherAppsModel'
+import { MOUNT_KEYS, plainReason } from './otherAppsModel'
 import { parseDraft } from './settingsModel'
 import { AccessKeyRow, OptionRow, settingText, TextSetting } from './settingRows'
 import { useSettingSaver } from './useSettingSaver'
+import './OtherApps.css'
 
 const FIELDS: ReadonlySet<string> = new Set(Object.values(MOUNT_KEYS))
 
@@ -74,12 +75,8 @@ function MountState() {
   )
 }
 
-/** The page in its tab panel element. */
-export function LocalMountPanel({ panel }: { panel: TabPanelProps }) {
-  return <div {...panel}><LocalMount /></div>
-}
-
-function LocalMount() {
+/** The local mount sections of the Sharing tab. */
+export function LocalMount() {
   const queryClient = useQueryClient()
   const settingsQ = useSettings()
   const nfsQ = useSchedule(NFS_TIMER)
@@ -109,7 +106,7 @@ function LocalMount() {
 
   return (
     <div className="set-stack">
-      <SettingsSection title="Mount" about="Apps on the computer that runs kownip read the folder as files.">
+      <SettingsSection title="Local mount" about="A read-only folder on the computer that runs kownip. Plex, Jellyfin or a file manager there reads it as files. Sonarr and Radarr cannot use it as a root folder, because they cannot write to it.">
         <div className="set-stack">
           <SettingsGroup>
             <AccessKeyRow
@@ -122,6 +119,7 @@ function LocalMount() {
               locked={locked(MOUNT_KEYS.key)}
             />
             <OptionRow
+              id={MOUNT_KEYS.path}
               name="Mount the library at"
               nameId={ids.path}
               desc="A full path on the server, such as /Users/you/kownip on a Mac or /home/you/kownip on Linux (not ~). Use an empty or new folder that belongs to the user kownip runs as. Clear the field to stop mounting."
@@ -145,6 +143,7 @@ function LocalMount() {
       <SettingsSection title="NFS export" about="On macOS, kownip mounts the library through this export, so it must be on. Linux does not use it.">
         <SettingsGroup>
           <OptionRow
+            id={MOUNT_KEYS.nfs}
             name="NFS export"
             desc="Serve the library over NFS, read-only, on 127.0.0.1 only. Turning it off unmounts the folder on macOS."
             error={saver.errors[MOUNT_KEYS.nfs]}
@@ -154,6 +153,7 @@ function LocalMount() {
             <Switch label={nfsOn ? 'On' : 'Off'} checked={nfsOn} disabled={locked(MOUNT_KEYS.nfs)} onChange={(on) => saver.save(MOUNT_KEYS.nfs, on ? 'true' : 'false')} />
           </OptionRow>
           <OptionRow
+            id={MOUNT_KEYS.port}
             name="Port"
             nameId={ids.port}
             desc="The port on 127.0.0.1 for NFS and the mount protocol. Empty uses the default."

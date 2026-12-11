@@ -145,6 +145,7 @@ GET /api/v1/me/settings user
 GET /api/v1/me/shortcuts user
 GET /api/v1/me/sign-in-links user
 GET /api/v1/metadata/{id} user
+GET /api/v1/metadata/{id}/details user
 GET /api/v1/movies/{id} user
 GET /api/v1/oidc/interactions/{id} public
 GET /api/v1/oidc/logouts/{id} user

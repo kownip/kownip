@@ -6,19 +6,16 @@ import { useSettings } from '../api/queries/settings'
 import { CopyButton } from '../components/CopyButton'
 import { ACCESS_KEYS_PATH } from '../components/navItems'
 import { Link } from '../router'
-import { davUrl, isHttps, PUBLIC_URL_KEY, WEBDAV_KEY, type TabPanelProps } from './otherAppsModel'
+import { davUrl, isHttps, PUBLIC_URL_KEY, WEBDAV_KEY } from './otherAppsModel'
 import { OptionRow } from './settingRows'
 import { useSettingSaver } from './useSettingSaver'
+import './OtherApps.css'
 
 /** The address with a line-break chance after each slash, so a narrow screen wraps it between path parts. */
 const breakAtSlashes = (url: string) => url.split(/(?<=\/)/).map((part, i) => <Fragment key={i}>{part}<wbr /></Fragment>)
 
-/** The page in its tab panel element. */
-export function WebDavPanel({ panel }: { panel: TabPanelProps }) {
-  return <div {...panel}><WebDav /></div>
-}
-
-function WebDav() {
+/** The WebDAV sections of the Sharing tab. */
+export function WebDav() {
   const settingsQ = useSettings()
   const saver = useSettingSaver()
   const items = settingsQ.data?.items
@@ -34,9 +31,9 @@ function WebDav() {
 
   return (
     <div className="set-stack">
-      <SettingsSection title="Share" about="Off, the share does not exist: every request to it gets “not found”.">
+      <SettingsSection title="WebDAV" about="A read-only share that players and file managers (Infuse, VLC, Kodi, Finder) open. Off, the share does not exist: every request to it gets “not found”.">
         <SettingsGroup>
-          <OptionRow name="WebDAV" desc="Share the library over WebDAV." error={saver.errors[WEBDAV_KEY]} saved={saver.savedKey === WEBDAV_KEY}>
+          <OptionRow id={WEBDAV_KEY} name="WebDAV" desc="Share the library over WebDAV." error={saver.errors[WEBDAV_KEY]} saved={saver.savedKey === WEBDAV_KEY}>
             <Switch label={on ? 'On' : 'Off'} checked={on} disabled={saver.saving || setting?.writable === false} onChange={(next) => saver.save(WEBDAV_KEY, next ? 'true' : 'false')} />
           </OptionRow>
         </SettingsGroup>

@@ -15,6 +15,7 @@ use http::StatusCode;
 use serde::Serialize;
 use thiserror::Error as ThisError;
 
+use super::details::{Cache, DetailsProvider};
 use super::http::{to_hit_json, HitJson};
 use super::{fold, Handler, Index, KIND_MOVIE, KIND_SERIES, MAX_QUERY_LEN};
 use moss_catalog::{Store, TitleMetadata};
@@ -255,10 +256,14 @@ pub struct Online {
     store: Arc<dyn OnlineStore>,
     providers: Vec<Arc<dyn OnlineProvider>>,
     policy: Box<dyn Fn() -> OnlinePolicy + Send + Sync>,
-    now: ratelimit::Clock,
+    pub(super) now: ratelimit::Clock,
     state: Mutex<State>,
     /// Searches that reached a provider, per user.
     sent: SlidingWindow<String>,
+    pub(super) details: Option<Arc<dyn DetailsProvider>>,
+    pub(super) details_cache: Cache,
+    /// Details requests that reached a provider, per user.
+    details_sent: SlidingWindow<String>,
 }
 
 impl std::fmt::Debug for Online {
@@ -286,6 +291,17 @@ impl Online {
             now: Arc::new(Timestamp::now),
             state: Mutex::new(State::default()),
             sent: SlidingWindow::new(SENT_WINDOW, SENT_MAX_USERS),
+            details: None,
+            details_cache: Cache::default(),
+            details_sent: SlidingWindow::new(SENT_WINDOW, SENT_MAX_USERS),
+        }
+    }
+
+    /// Serves [`details`](Online::details) from `provider`.
+    pub fn with_details(self, provider: Arc<dyn DetailsProvider>) -> Online {
+        Online {
+            details: Some(provider),
+            ..self
         }
     }
 
@@ -293,6 +309,8 @@ impl Online {
     pub fn with_clock(mut self, now: Box<dyn Fn() -> Timestamp + Send + Sync>) -> Online {
         let now: ratelimit::Clock = Arc::from(now);
         self.sent = SlidingWindow::with_clock(SENT_WINDOW, SENT_MAX_USERS, Arc::clone(&now));
+        self.details_sent =
+            SlidingWindow::with_clock(SENT_WINDOW, SENT_MAX_USERS, Arc::clone(&now));
         self.now = now;
         self
     }
@@ -344,13 +362,15 @@ impl Online {
         kinds: &[String],
         year: i64,
     ) -> OnlineAnswer {
-        let policy = (self.policy)();
-        if !user.is_admin && !policy.users_allowed {
-            return OnlineAnswer {
-                error: Some(OnlineError::Forbidden),
-                ..OnlineAnswer::default()
-            };
-        }
+        let policy = match self.policy_for(user) {
+            Ok(policy) => policy,
+            Err(error) => {
+                return OnlineAnswer {
+                    error: Some(error),
+                    ..OnlineAnswer::default()
+                }
+            }
+        };
         let folded = fold(query);
         let mut jobs = Vec::new();
         {
@@ -389,12 +409,10 @@ impl Online {
                     jobs.push((provider, SearchBatch::Single(kind), key));
                 }
             }
-            if misses > 0 && policy.per_minute > 0 {
-                let limit = usize::try_from(policy.per_minute).unwrap_or(usize::MAX);
-                if let Err(wait) = self.sent.take(&user.id, limit) {
-                    let wait = i64::try_from(wait.as_millis()).unwrap_or(i64::MAX);
+            if misses > 0 {
+                if let Err(error) = take(&self.sent, user, &policy) {
                     return OnlineAnswer {
-                        error: Some(OnlineError::RateLimited(wait)),
+                        error: Some(error),
                         ..OnlineAnswer::default()
                     };
                 }
@@ -507,6 +525,24 @@ impl Online {
         answer
     }
 
+    /// The policy now, when it lets `user` ask the providers.
+    pub(super) fn policy_for(&self, user: &identity::User) -> Result<OnlinePolicy, OnlineError> {
+        let policy = (self.policy)();
+        if !user.is_admin && !policy.users_allowed {
+            return Err(OnlineError::Forbidden);
+        }
+        Ok(policy)
+    }
+
+    /// Counts a details request of `user` against `policy`'s limit.
+    pub(super) fn take_details(
+        &self,
+        user: &identity::User,
+        policy: &OnlinePolicy,
+    ) -> Result<(), OnlineError> {
+        take(&self.details_sent, user, policy)
+    }
+
     /// Upserts results as `titles_metadata` rows (search results never
     /// overwrite a row filled from a details call) and returns their ids.
     async fn store_results(
@@ -538,6 +574,44 @@ impl Online {
             ids.push(t.id);
         }
         Ok(ids)
+    }
+}
+
+/// Counts one request of `user` in `sent` against `policy`'s limit.
+fn take(
+    sent: &SlidingWindow<String>,
+    user: &identity::User,
+    policy: &OnlinePolicy,
+) -> Result<(), OnlineError> {
+    if policy.per_minute <= 0 {
+        return Ok(());
+    }
+    let limit = usize::try_from(policy.per_minute).unwrap_or(usize::MAX);
+    sent.take(&user.id, limit).map_err(|wait| {
+        OnlineError::RateLimited(i64::try_from(wait.as_millis()).unwrap_or(i64::MAX))
+    })
+}
+
+/// How the API answers `error`.
+pub(super) fn refusal(error: &OnlineError) -> api::Error {
+    match error {
+        OnlineError::RateLimited(wait) => api::error(
+            api::codes::RATE_LIMITED,
+            "too many online requests; try again later",
+        )
+        .with_retry_after(wait / 1000 + 1),
+        OnlineError::Forbidden => api::error(
+            crate::codes::ONLINE_SEARCH_DISABLED,
+            "online search is turned off for users",
+        ),
+        OnlineError::NoProviders => api::error(
+            crate::codes::NO_PROVIDERS,
+            "no metadata provider is configured",
+        ),
+        OnlineError::AllFailed => api::error(
+            crate::codes::PROVIDER_ERROR,
+            "no metadata provider answered",
+        ),
     }
 }
 
@@ -712,38 +786,12 @@ pub(super) async fn search_online(
     }
 
     let answer = online.search(&user, &text, &kinds, year).await;
-    match &answer.error {
-        Some(OnlineError::RateLimited(wait)) => {
-            return Err(api::error(
-                api::codes::RATE_LIMITED,
-                "too many online searches; try again later",
-            )
-            .with_retry_after(wait / 1000 + 1)
-            .into())
+    if let Some(error) = &answer.error {
+        let mut refused = refusal(error);
+        if *error == OnlineError::AllFailed {
+            refused = refused.with_details(&answer.providers);
         }
-        Some(OnlineError::Forbidden) => {
-            return Err(api::error(
-                crate::codes::ONLINE_SEARCH_DISABLED,
-                "online search is turned off for users",
-            )
-            .into())
-        }
-        Some(OnlineError::NoProviders) => {
-            return Err(api::error(
-                crate::codes::NO_PROVIDERS,
-                "no metadata provider is configured",
-            )
-            .into())
-        }
-        Some(OnlineError::AllFailed) => {
-            return Err(api::error(
-                crate::codes::PROVIDER_ERROR,
-                "no metadata provider answered",
-            )
-            .with_details(&answer.providers)
-            .into());
-        }
-        None => {}
+        return Err(refused.into());
     }
     let (all, libraries) = identity::visible_libraries(Some(&user), h.access.as_deref())
         .await

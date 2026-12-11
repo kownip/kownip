@@ -9,7 +9,7 @@ import { TitleDialog } from '../title/TitleDialog'
 import { TagField } from '../title/TagField'
 import { AVAILABILITY, NEW_SEASONS, Row, SERIES_TYPES } from '../title/EditTitleDialog'
 import { normalizeTag, refusedField, tagProblem } from '../title/titleAdmin'
-import { MONITORS, draftFrom, folderProblem, isRequestExists, knownServers, libraryProfile, librarySeasons, requestBody, requestRefusal, seasonsForLibrary, useCreateRequest, useRequestInFlight, type RequestDraft } from './requests'
+import { MONITORS, draftFrom, folderProblem, isRequestExists, knownServers, libraryProfile, librarySeasons, requestBody, requestRefusal, seasonFacts, seasonName, seasonsForLibrary, useCreateRequest, useRequestInFlight, type RequestDraft } from './requests'
 import { requestOptionsQuery, type RequestOptions, type TitleRequestCreated } from '../queries/requests'
 import './RequestDialog.css'
 
@@ -17,7 +17,6 @@ const choose = <T extends string>(options: Array<{ value: T; label: string }>, v
   options.map((o) => ({ label: o.label, checked: o.value === value, onSelect: () => set(o.value) }))
 const labelOf = <T extends string>(options: Array<{ value: T; label: string }>, value: T) => options.find((o) => o.value === value)?.label ?? value
 
-const seasonName = (n: number) => (n === 0 ? 'Specials' : `Season ${n}`)
 const PROTOCOL: Record<string, string> = { usenet: 'Usenet', torrent: 'Torrent' }
 
 /** The fields a refusal is shown under. Any other refusal shows in the footer. */
@@ -33,7 +32,7 @@ export function RequestDialog({ metadataId, title, onClose, onDone }: {
 }) {
   const options = useQuery(requestOptionsQuery(metadataId))
   const create = useCreateRequest(metadataId)
-  // A request for this title from any component (the card, the Discover row) blocks this one too.
+  // A request for this title from any component (the card) blocks this one too.
   const sending = useRequestInFlight(metadataId)
   const [refusal, setRefusal] = useState<{ field?: string; text: string } | null>(null)
   const [draft, setDraft] = useState<RequestDraft | null>(null)
@@ -145,11 +144,9 @@ function RequestForm({ o, form, set, tagText, setTagText, refusal, folderError, 
                 {seasons.map((s) => (
                   <li key={s.number} className="rqd-season" data-material="well">
                     <label className="rqd-season-row">
-                      <Checkbox aria-label={seasonName(s.number)} checked={picked.has(s.number)} onChange={(e) => toggleSeason(s.number, e.currentTarget.checked)} />
-                      <span className="rqd-season-name">{s.name || seasonName(s.number)}</span>
-                      <span className="rqd-season-facts">
-                        {s.episode_count === 1 ? '1 episode' : `${s.episode_count} episodes`}{s.air_date ? ` · ${s.air_date.slice(0, 4)}` : ''}
-                      </span>
+                      <Checkbox aria-label={seasonName({ number: s.number })} checked={picked.has(s.number)} onChange={(e) => toggleSeason(s.number, e.currentTarget.checked)} />
+                      <span className="rqd-season-name">{seasonName(s)}</span>
+                      <span className="rqd-season-facts">{seasonFacts(s)}</span>
                     </label>
                   </li>
                 ))}

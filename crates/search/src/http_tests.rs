@@ -899,3 +899,266 @@ fn a_cursor_keeps_its_scores_exactly() {
         assert_eq!(back, Some(cursor));
     }
 }
+
+/// A cursor from before moss wrote plain `serde_json`: whole scores without a
+/// fraction, and `&` as an escape.
+#[test]
+fn an_old_cursor_still_decodes() {
+    use base64::Engine as _;
+    let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(
+        r#"{"g":0,"t":1,"d":0,"w":0,"y":0,"r":-7,"p":0,"s":"fast \u0026 furious","k":"movie","i":"m1"}"#,
+    );
+    let cursor = super::http::decode_cursor(&raw).expect("cursor");
+    assert_eq!(cursor.rank, -7.0);
+    assert_eq!(cursor.sort_title, "fast & furious");
+}
+
+// --- GET /api/v1/metadata/{id}/details ---------------------------------------
+
+/// A provider that describes one series ("1396") and one film ("438631").
+fn details_provider() -> moss_metadata::testing::FakeProvider {
+    use moss_metadata::{ImageRef, MovieInfo, SeasonInfo, SeriesInfo};
+    let credit =
+        |kind: &str, name: &str, department: &str, order: Option<i64>| moss_catalog::Credit {
+            provider: s("tmdb"),
+            provider_id: s(name),
+            name: s(name),
+            kind: s(kind),
+            department: s(department),
+            order,
+            profile_url: s("https://img.example/face.jpg"),
+            ..moss_catalog::Credit::default()
+        };
+    let series = SeriesInfo {
+        title: s("Breaking Bad"),
+        overview: s("A chemistry teacher turns to crime."),
+        genres: vec![s("Drama")],
+        networks: vec![s("AMC")],
+        other_ids: [(s("imdb"), s("tt0903747"))].into(),
+        backdrops: vec![ImageRef {
+            url: s("https://img.example/backdrop.jpg"),
+            ..ImageRef::default()
+        }],
+        credits: Some(vec![
+            credit("cast", "Aaron Paul", "Acting", Some(1)),
+            credit("cast", "Bryan Cranston", "Acting", Some(0)),
+            credit("crew", "Dave Porter", "Sound", None),
+            credit("crew", "Vince Gilligan", "Directing", None),
+        ]),
+        seasons: vec![SeasonInfo {
+            number: 1,
+            title: s("Season 1"),
+            air_date: s("2008-01-20"),
+            episode_count: 7,
+            ..SeasonInfo::default()
+        }],
+        ..SeriesInfo::default()
+    };
+    let film = MovieInfo {
+        title: s("Dune"),
+        runtime_s: 9360,
+        ..MovieInfo::default()
+    };
+    moss_metadata::testing::FakeProvider {
+        name: s("tmdb"),
+        series: [(s("1396"), series)].into(),
+        movies: [(s("438631"), film)].into(),
+        ..moss_metadata::testing::FakeProvider::default()
+    }
+}
+
+/// A row as a search stores it: not detailed.
+async fn search_row(h: &HttpEnv, kind: &str, provider_id: &str, title: &str) -> String {
+    let mut row = TitleMetadata {
+        kind: s(kind),
+        provider: s("tmdb"),
+        provider_id: s(provider_id),
+        title: s(title),
+        ..TitleMetadata::default()
+    };
+    let store = &h.env.store;
+    store.upsert_title_metadata(&mut row).await.expect("row");
+    row.id
+}
+
+/// Serves details from `provider` through the real metadata service.
+fn serve_details(
+    h: &mut HttpEnv,
+    provider: moss_metadata::testing::FakeProvider,
+    policy: &Arc<Mutex<OnlinePolicy>>,
+    now: &Arc<Mutex<Timestamp>>,
+) {
+    let service = moss_metadata::Service::new(
+        Arc::clone(&h.env.store) as Arc<dyn moss_metadata::Store>,
+        vec![Arc::new(provider) as Arc<dyn moss_metadata::Provider>],
+        moss_metadata::ServiceConfig::default(),
+    )
+    .expect("service");
+    let (policy, now) = (Arc::clone(policy), Arc::clone(now));
+    let online = Online::new(
+        Arc::clone(&h.env.index),
+        Arc::clone(&h.env.store) as Arc<dyn OnlineStore>,
+        vec![Arc::new(FakeProvider::new(&[])) as Arc<dyn OnlineProvider>],
+        Some(Box::new(move || policy.lock().expect("policy").clone())),
+    )
+    .with_clock(Box::new(move || *now.lock().expect("now")))
+    .with_details(Arc::new(service));
+    h.rebuild(Some(Arc::new(online)));
+}
+
+async fn details(h: &HttpEnv, id: &str, user: (&str, bool)) -> Reply {
+    let target = format!("/api/v1/metadata/{id}/details");
+    h.do_request(Method::GET, &target, Some(user)).await
+}
+
+#[tokio::test]
+async fn title_details_ask_the_provider_and_fill_the_row() {
+    let mut h = new_http_env(Arc::new(Grants::default())).await;
+    let policy = Arc::new(Mutex::new(DEFAULT_ONLINE_POLICY));
+    let now = Arc::new(Mutex::new(Timestamp::now()));
+    let provider = details_provider();
+    let fetches = Arc::clone(&provider.fetches);
+    serve_details(&mut h, provider, &policy, &now);
+    let show = search_row(&h, KIND_SERIES, "1396", "Breaking Bad").await;
+    let film = search_row(&h, KIND_MOVIE, "438631", "Dune").await;
+    let admin = ("admin", true);
+
+    let reply = details(&h, &show, admin).await;
+    let body = reply.json();
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert_eq!(body["id"], show);
+    assert_eq!(body["detailed"], true);
+    assert_eq!(body["overview"], "A chemistry teacher turns to crime.");
+    assert_eq!(body["genres"], serde_json::json!(["Drama"]));
+    assert_eq!(body["backdrop_url"], "https://img.example/backdrop.jpg");
+    assert_eq!(body["cast"][0]["name"], "Bryan Cranston");
+    assert_eq!(
+        body["cast"][0]["profile_url"],
+        "https://img.example/face.jpg"
+    );
+    assert_eq!(body["cast"][1]["name"], "Aaron Paul");
+    assert_eq!(body["crew"][0]["name"], "Vince Gilligan");
+    assert_eq!(
+        body["external_ids"],
+        serde_json::json!({"imdb": "tt0903747", "tmdb": "1396"})
+    );
+    assert_eq!(
+        body["seasons"],
+        serde_json::json!([{"number": 1, "name": "Season 1", "air_date": "2008-01-20", "episode_count": 7}])
+    );
+
+    // The stored row is detailed now, so the plain read has it too.
+    let target = format!("/api/v1/metadata/{show}");
+    let stored = h.do_request(Method::GET, &target, Some(admin)).await.json();
+    assert_eq!(stored["overview"], body["overview"]);
+    assert_eq!(stored["detailed"], true);
+
+    let reply = details(&h, &film, admin).await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert_eq!(reply.json()["runtime_s"], 9360);
+    assert_eq!(reply.json()["cast"], serde_json::json!([]));
+    assert!(reply.json().get("seasons").is_none(), "{}", reply.text());
+
+    // The answer is reused for 10 minutes.
+    assert_eq!(*fetches.lock().expect("fetches"), ["1396", "438631"]);
+    let again = details(&h, &show, admin).await.json();
+    assert_eq!(again["cast"], body["cast"]);
+    assert_eq!(fetches.lock().expect("fetches").len(), 2);
+    let later = now.lock().expect("now").add(Duration(11 * HOUR.0 / 60));
+    *now.lock().expect("now") = later;
+    assert_eq!(details(&h, &show, admin).await.status, 200);
+    assert_eq!(fetches.lock().expect("fetches").len(), 3);
+}
+
+#[tokio::test]
+async fn title_details_name_no_hidden_library() {
+    let grants = Arc::new(Grants::default());
+    grants.set("bob", Some(Vec::new()));
+    let mut h = new_http_env(grants).await;
+    let policy = Arc::new(Mutex::new(DEFAULT_ONLINE_POLICY));
+    let now = Arc::new(Mutex::new(Timestamp::now()));
+    serve_details(&mut h, details_provider(), &policy, &now);
+    let hidden = h.library("Hidden", KIND_MOVIES).await;
+    let owned = h.movie(&hidden, "Dune", 2021, MovieUpdate::default()).await;
+    let film = search_row(&h, KIND_MOVIE, "438631", "Dune").await;
+    h.link(OWNER_MOVIE, &owned.id, &film).await;
+
+    // The administrator's answer is cached; what it links to is not.
+    let seen = details(&h, &film, ("admin", true)).await;
+    assert_eq!(seen.json()["library_items"][0]["library_id"], hidden.id);
+    let reply = details(&h, &film, ("bob", false)).await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert_eq!(reply.json()["library_items"], serde_json::json!([]));
+    assert!(!reply.text().contains(&hidden.id), "{}", reply.text());
+    assert!(!reply.text().contains(&owned.id), "{}", reply.text());
+}
+
+#[tokio::test]
+async fn title_details_report_a_provider_failure() {
+    let mut h = new_http_env(Arc::new(Grants::default())).await;
+    let policy = Arc::new(Mutex::new(DEFAULT_ONLINE_POLICY));
+    let now = Arc::new(Mutex::new(Timestamp::now()));
+    let film = search_row(&h, KIND_MOVIE, "438631", "Dune").await;
+    let season = search_row(&h, "season", "1396/s1", "Season 1").await;
+    let admin = ("admin", true);
+
+    let mut provider = details_provider();
+    provider.unavailable = true;
+    serve_details(&mut h, provider, &policy, &now);
+    let reply = details(&h, &film, admin).await;
+    assert_eq!(reply.status, 502, "{}", reply.text());
+    assert_eq!(reply.error_code(), "provider_error");
+    let target = format!("/api/v1/metadata/{film}");
+    let stored = h.do_request(Method::GET, &target, Some(admin)).await;
+    assert_eq!(stored.json()["detailed"], false, "{}", stored.text());
+
+    let mut provider = details_provider();
+    provider.not_configured = true;
+    serve_details(&mut h, provider, &policy, &now);
+    let reply = details(&h, &film, admin).await;
+    assert_eq!(reply.status, 503, "{}", reply.text());
+    assert_eq!(reply.error_code(), "no_providers");
+
+    // A season has no details of its own, and the failures were not kept.
+    let provider = details_provider();
+    let fetches = Arc::clone(&provider.fetches);
+    serve_details(&mut h, provider, &policy, &now);
+    for id in [season.as_str(), "missing"] {
+        assert_eq!(details(&h, id, admin).await.status, 404, "{id}");
+    }
+    assert!(fetches.lock().expect("fetches").is_empty());
+    assert_eq!(details(&h, &film, admin).await.status, 200);
+}
+
+#[tokio::test]
+async fn title_details_follow_the_online_search_policy() {
+    let grants = Arc::new(Grants::default());
+    grants.set("bob", Some(Vec::new()));
+    let mut h = new_http_env(grants).await;
+    let policy = Arc::new(Mutex::new(OnlinePolicy {
+        users_allowed: true,
+        per_minute: 1,
+    }));
+    let now = Arc::new(Mutex::new(Timestamp::now()));
+    serve_details(&mut h, details_provider(), &policy, &now);
+    let show = search_row(&h, KIND_SERIES, "1396", "Breaking Bad").await;
+    let film = search_row(&h, KIND_MOVIE, "438631", "Dune").await;
+    let bob = ("bob", false);
+
+    assert_eq!(details(&h, &show, bob).await.status, 200);
+    let limited = details(&h, &film, bob).await;
+    assert_eq!(limited.status, 429, "{}", limited.text());
+    assert_eq!(limited.error_code(), "rate_limited");
+    assert!(!limited.header("Retry-After").is_empty());
+    assert_eq!(details(&h, &show, bob).await.status, 200, "cached");
+    // Details do not use up the searches.
+    let search = "/api/v1/search/online?q=dune";
+    let reply = h.do_request(Method::GET, search, Some(bob)).await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
+
+    policy.lock().expect("policy").users_allowed = false;
+    let refused = details(&h, &show, bob).await;
+    assert_eq!(refused.status, 403, "{}", refused.text());
+    assert_eq!(refused.error_code(), "online_search_disabled");
+    assert_eq!(details(&h, &show, ("admin", true)).await.status, 200);
+}

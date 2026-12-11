@@ -685,6 +685,7 @@ impl TitleDetails for moss_metadata::Service {
     async fn fetch_details(&self, id: &str) -> Result<(), String> {
         self.fetch_title_details(id)
             .await
+            .map(drop)
             .map_err(|e| e.to_string())
     }
 

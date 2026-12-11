@@ -1,97 +1,216 @@
-// The quick info card a search result opens for a title that no library holds: poster, title, year, rating, runtime,
-// genres, a short overview, and whether it is in a library or already requested. A title that is not requested has
-// two actions: Quick request (only `metadata_id`, so moss takes every default and searches now) and Request…, which
-// opens the Request dialog. The Discover page has the same two actions (RequestActions).
-import { useState } from 'react'
+// The card of a film or series that no library holds: from a search result, the header's Search or `#/discover/:id`.
+// It is laid out as a request site's title page: the backdrop behind the top, the poster with the title, the seasons
+// and genres and the request buttons beside it; under them the overview, the key crew, the cast and the seasons, and a
+// table of facts with links out at the side. The panel takes the poster's colour. The stored row
+// shows at once; what the provider says beyond it (the backdrop, the cast, the seasons) fills in when it arrives. A
+// title that is not requested has two actions: Quick request (only `metadata_id`, so moss takes every default and
+// searches now) and Request…, which opens the Request dialog. Neither waits for the provider.
+import { useEffect, useState, type CSSProperties } from 'react'
 import { Link } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
-import { getConfig, imageWidthFor, posterSrc, titleMetadataQuery, type SearchHit } from '@kow/shared'
-import { TitleDialog } from '../title/TitleDialog'
+import { Drawer, HeroActions, HeroButton, getConfig, imageWidthFor, posterSrc, titleDetailsQuery, titleMetadataQuery, usePhoneLayout, type SearchHit, type components } from '@kow/shared'
+import { CrewFolds, EpisodeFacts, Fold } from '../title/EpisodeFacts'
+import { heroSrc } from '../title/titleImages'
+import { usePosterTint } from '../title/posterTint'
 import { RequestDialog } from './RequestDialog'
-import { openRequest, requestRefusal, requestStateText, useCreateRequest, useRequestInFlight } from './requests'
-import './RequestDialog.css'
+import { openRequest, requestRefusal, requestStateText, seasonFacts, seasonName, useCreateRequest, useRequestInFlight } from './requests'
 import { myRequestsQuery } from '../queries/requests'
+// The hero's own CSS (TitleDetail.css) is always loaded: App.tsx imports the title page.
+import './RequestCard.css'
 
-/** The caller's open request for the title, the quick request (only `metadata_id`), and whether any request for the
-    title is in flight (from this component or another one). */
-function useRequestFlow(metadataId: string) {
-  const mine = useQuery(myRequestsQuery())
-  const quick = useCreateRequest(metadataId)
-  const inFlight = useRequestInFlight(metadataId)
-  return { open: openRequest(mine.data?.items, metadataId), loading: mine.isPending, quick, inFlight }
-}
+type Title = components['schemas']['TitleMetadata']
+type Credit = components['schemas']['Credit']
+type Season = NonNullable<components['schemas']['TitleDetails']['seasons']>[number]
+
+/** The most other names the facts list; a title with more lists none. */
+const MAX_NAMES = 4
+/** The most seasons that show at once; more are folded. */
+const MAX_SEASONS = 12
+/** The poster's widest drawn width (px): 168 on a desktop. */
+const POSTER_W = 168
+/** The most people the key crew names. */
+const MAX_CREW = 6
+/** The jobs the key crew shows, the first first. */
+const KEY_JOBS = ['Creator', 'Director', 'Screenplay', 'Writer', 'Novel', 'Story', 'Producer', 'Executive Producer', 'Original Music Composer']
 
 /** "2h 15m", or "48m". */
-export function formatRuntime(seconds: number | undefined): string | undefined {
+function formatRuntime(seconds: number | undefined): string | undefined {
   if (!seconds) return undefined
   const m = Math.round(seconds / 60)
   return m >= 60 ? `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ''}` : `${m}m`
 }
 
-export function RequestCard({ hit, onClose }: { hit: SearchHit; onClose: () => void }) {
+/** A language code ("ja") as its English name, or the code when the browser does not know it. */
+function languageName(code: string | undefined): string | undefined {
+  if (!code) return undefined
+  try { return new Intl.DisplayNames(['en'], { type: 'language' }).of(code) ?? code } catch { return code }
+}
+
+/** "February 18, 2017" from an ISO date, or the text as it is. */
+function longDate(iso: string | undefined): string | undefined {
+  if (!iso) return undefined
+  const d = new Date(`${iso.slice(0, 10)}T00:00:00Z`)
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' })
+}
+
+/** The facts table beside the overview, as label and value. What is not known is left out. */
+function titleFacts(t: Title): [string, string][] {
+  const series = t.kind === 'series'
+  const makers = series ? t.networks : t.production_companies
+  const maker = series ? 'Network' : 'Studio'
+  const names = [...new Set(t.aliases.map((a) => a.text))].filter((a) => a !== t.title && a !== t.original_title)
+  const rows: [string, string | undefined][] = [
+    ['Original title', t.original_title === t.title ? undefined : t.original_title],
+    ['Status', t.status],
+    [series ? 'First air date' : 'Release date', longDate(t.date)],
+    [series ? 'Episode runtime' : 'Runtime', formatRuntime(t.runtime_s)],
+    ['Original language', languageName(t.original_language)],
+    [makers.length > 1 ? `${maker}s` : maker, makers.slice(0, 3).join(', ')],
+    ['Other names', names.length > MAX_NAMES ? undefined : names.join(', ')],
+  ]
+  return rows.filter((row): row is [string, string] => !!row[1])
+}
+
+/** The key crew, as job and names: the creators, directors and writers first, at most MAX_CREW jobs. */
+function keyCrew(crew: Credit[] = []): [string, string][] {
+  const jobs = new Map<string, string[]>()
+  for (const job of KEY_JOBS) {
+    const names = [...new Set(crew.filter((c) => c.job === job).map((c) => c.name))]
+    if (names.length) jobs.set(job === 'Writer' && names.length > 1 ? 'Writers' : job, names.slice(0, 2))
+  }
+  return [...jobs].slice(0, MAX_CREW).map(([job, names]) => [job, names.join(', ')])
+}
+
+/** The last address given whose picture has loaded, so the art never goes blank while the next one loads. */
+function useLoaded(src: string | undefined): string | undefined {
+  const [loaded, setLoaded] = useState<string>()
+  useEffect(() => {
+    if (!src) return
+    const img = new Image()
+    img.onload = () => setLoaded(src)
+    img.src = src
+    return () => { img.onload = null }
+  }, [src])
+  return loaded
+}
+
+function Seasons({ seasons }: { seasons: Season[] }) {
+  const list = (
+    <ul className="rqc-seasons">
+      {seasons.map((s) => <li key={s.number}><b>{seasonName(s)}</b><span>{seasonFacts(s)}</span></li>)}
+    </ul>
+  )
+  if (seasons.length > MAX_SEASONS) return <div className="ef-folds"><Fold title="Seasons" summary={String(seasons.length)}>{list}</Fold></div>
+  return <section className="rqc-sec" aria-label="Seasons"><h4>Seasons</h4>{list}</section>
+}
+
+export function RequestCard({ hit, onClose }: { hit: Pick<SearchHit, 'id' | 'kind' | 'title' | 'year' | 'poster_url'>; onClose: () => void }) {
+  const phone = usePhoneLayout()
   const meta = useQuery(titleMetadataQuery(hit.id))
-  const flow = useRequestFlow(hit.id)
+  const details = useQuery(titleDetailsQuery(hit.id))
+  const mine = useQuery(myRequestsQuery())
+  const quick = useCreateRequest(hit.id)
+  const inFlight = useRequestInFlight(hit.id)
   const [granular, setGranular] = useState(false)
-  const t = meta.data
+  const t: Title | undefined = details.data ?? meta.data
+  const posterUrl = posterSrc(t?.poster_url ?? hit.poster_url, getConfig().apiBase, imageWidthFor(POSTER_W))
+  const poster = useLoaded(posterUrl)
+  const tint = usePosterTint(poster)
+  const backdrop = useLoaded(heroSrc(details.data?.backdrop_url))
   const name = t?.title ?? hit.title
-  const kind = t?.kind ?? hit.kind
-  const owned = t?.library_items.find((i) => i.kind !== 'episode')
-  const state = owned ? 'available' : flow.open ? 'requested' : 'none'
-  const poster = posterSrc(t?.poster_url ?? hit.poster_url, getConfig().apiBase, imageWidthFor(120))
 
   if (granular) return <RequestDialog metadataId={hit.id} title={name} onClose={() => setGranular(false)} />
 
-  const facts = [t?.year ?? hit.year, kind === 'series' ? 'Series' : 'Movie', t?.content_rating, formatRuntime(t?.runtime_s)].filter(Boolean)
-  const stateText = state === 'available' ? 'In your library.' : flow.open ? requestStateText(flow.open) : 'Not in your library. Not requested.'
-  const busy = meta.isPending || flow.loading || flow.inFlight
+  const series = (t?.kind ?? hit.kind) === 'series'
+  // The stored row says who holds the title: a request reads it again (recordCreated), the details stay as they are.
+  const owned = meta.data?.library_items.find((i) => i.kind !== 'episode')
+  const request = openRequest(mine.data?.items, hit.id)
+  const state = owned ? 'available' : request ? 'requested' : 'none'
+  const loading = meta.isPending || mine.isPending
+  const stateText = owned ? 'In your library.' : request ? requestStateText(request) : loading ? 'Checking your library…' : 'Not in your library. Not requested.'
 
-  const footer = state === 'available' ? (
-    <>
-      <button type="button" className="btn" onClick={onClose}>Close</button>
-      <Link className="btn primary" to={`/title/${owned!.id}`} onClick={onClose}>Open</Link>
-    </>
-  ) : state === 'requested' ? (
-    <button type="button" className="btn" onClick={onClose}>Close</button>
-  ) : (
-    <>
-      {flow.quick.isError && <p className="tdf-error drawer-foot-start" role="alert">{requestRefusal(flow.quick.error)}</p>}
-      <button type="button" className="btn" disabled={busy} onClick={() => setGranular(true)}>Request…</button>
-      <button type="button" className="btn primary" disabled={busy} onClick={() => flow.quick.mutate({ metadata_id: hit.id })}>
-        {flow.quick.isPending ? 'Requesting…' : 'Quick request'}
-      </button>
-    </>
-  )
+  const seasons = details.data?.seasons ?? []
+  const count = seasons.filter((s) => s.number > 0).length
+  const length = series ? (count ? `${count} ${count === 1 ? 'season' : 'seasons'}` : undefined) : formatRuntime(t?.runtime_s)
+  const year = t?.year ?? hit.year
+  const genres = t?.genres.slice(0, 4).join(', ')
+  const line = [t?.content_rating, length ?? (series ? 'Series' : 'Movie'), genres].filter(Boolean)
+  const facts = t ? titleFacts(t) : []
+  const crew = keyCrew(details.data?.crew)
+
+  const imdb = details.data?.external_ids.imdb
+  const tmdb = details.data?.external_ids.tmdb ?? (t?.provider === 'tmdb' ? t.provider_id : undefined)
+  const links = [
+    ...(imdb ? [{ label: 'IMDb', href: `https://www.imdb.com/title/${encodeURIComponent(imdb)}/` }] : []),
+    ...(tmdb ? [{ label: 'TMDB', href: `https://www.themoviedb.org/${series ? 'tv' : 'movie'}/${encodeURIComponent(tmdb)}` }] : []),
+  ]
 
   return (
-    <TitleDialog title={name} footer={footer} onClose={onClose} className="rqd">
-      <div className="rqc">
-        {poster ? <img className="rqc-poster" src={poster} alt="" /> : <span className="rqc-poster" />}
-        <div className="rqc-text">
-          <p className="rqc-meta">{facts.join(' · ')}</p>
-          {t && t.genres.length > 0 && <p className="rqc-genres">{t.genres.join(', ')}</p>}
-          {meta.isError && <p className="tdf-note" role="alert">The details could not be loaded.</p>}
-          {t?.overview && <p className="rqc-overview">{t.overview}</p>}
-          <p className="rqc-state" data-state={state} role="status">{stateText}</p>
+    <Drawer variant={phone ? 'bottom' : 'modal'} head="float" title={name} onClose={onClose} className="td-details-panel rqc-panel">
+      <div className="rqc" style={tint ? { '--rqc-tint': tint } as CSSProperties : undefined}>
+        {/* The backdrop behind the top of the card, fading into it; until it comes (or when the provider has none) the
+            poster, blurred. */}
+        <div className="rqc-art" aria-hidden="true">
+          {backdrop
+            ? <div className="rqc-backdrop" style={{ backgroundImage: `url("${backdrop}")` }} />
+            : poster && <div className="rqc-ambient" style={{ backgroundImage: `url("${poster}")` }} />}
+        </div>
+        <div className="rqc-head" data-drawer-grab={phone || undefined}>
+          <div className="rqc-poster">
+            {poster ? <img src={poster} alt="" /> : <span aria-hidden="true">{name}</span>}
+          </div>
+          <div className="rqc-head-txt">
+            <h3 className="rqc-title">{name}{year ? <>{' '}<span className="rqc-year">({year})</span></> : null}</h3>
+            {line.length > 0 && <p className="rqc-line">{line.map((part, i) => <span key={i}>{part}</span>)}</p>}
+          </div>
+          <div className="rqc-acts-row">
+            {owned ? (
+              <HeroActions className="td-hero-acts">
+                <Link className="btn hero-btn primary" to={`/title/${owned.id}`}>Open</Link>
+              </HeroActions>
+            ) : !request && (
+              <HeroActions className="td-hero-acts rqc-acts">
+                <HeroButton disabled={loading || inFlight} onClick={() => setGranular(true)}>Request…</HeroButton>
+                <HeroButton primary disabled={loading || inFlight} onClick={() => quick.mutate({ metadata_id: hit.id })}>
+                  {quick.isPending ? 'Requesting…' : 'Quick request'}
+                </HeroButton>
+              </HeroActions>
+            )}
+            {state === 'none' && quick.isError && <p className="tdf-error rqc-error" role="alert">{requestRefusal(quick.error)}</p>}
+            <p className="rqc-state" data-state={state} role="status">{stateText}</p>
+          </div>
+        </div>
+        {/* Two columns when the panel is wide: the overview, the crew and the seasons, the facts beside them; the cast under
+            both, across the whole width. One column on a phone, the facts under the overview. */}
+        <div className="rqc-body">
+          <div className="rqc-about">
+            {(t?.tagline || t?.overview) && <h4 className="rqc-h">Overview</h4>}
+            {t?.tagline && <p className="rqc-tagline">{t.tagline}</p>}
+            {t?.overview && <p className="rqc-overview">{t.overview}</p>}
+            {details.isError && <p className="ef-none rqc-error" role="alert">More details could not be loaded.</p>}
+            {crew.length > 0 && (
+              <dl className="rqc-crew" aria-label="Key crew">
+                {crew.map(([job, names]) => <div key={job}><dt>{job}</dt><dd>{names}</dd></div>)}
+              </dl>
+            )}
+            <CrewFolds credits={details.data} />
+            {seasons.length > 0 && <Seasons seasons={seasons} />}
+          </div>
+          {(facts.length > 0 || links.length > 0) && (
+            <div className="rqc-side">
+              <div className="rqc-facts" data-material="well">
+                {facts.length > 0 && <dl>{facts.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>}
+                {links.length > 0 && (
+                  <p className="rqc-links">{links.map((l) => <a key={l.label} href={l.href} target="_blank" rel="noreferrer">{l.label} <span aria-hidden="true">↗</span></a>)}</p>
+                )}
+              </div>
+            </div>
+          )}
+          <div className="rqc-people">
+            <EpisodeFacts credits={details.data} what={series ? 'series' : 'movie'} pending={details.isPending} links={[]} makers={false} crew={false} />
+          </div>
         </div>
       </div>
-    </TitleDialog>
-  )
-}
-
-/** The request actions of the Discover page: the open request's state, or Quick request and Request…. */
-export function RequestActions({ metadataId, title }: { metadataId: string; title: string }) {
-  const flow = useRequestFlow(metadataId)
-  const [granular, setGranular] = useState(false)
-  if (flow.loading) return null
-  if (flow.open) return <p className="sr-hint" role="status">{requestStateText(flow.open)}</p>
-  return (
-    <div className="rqa">
-      <button type="button" className="btn primary" disabled={flow.inFlight} onClick={() => flow.quick.mutate({ metadata_id: metadataId })}>
-        {flow.quick.isPending ? 'Requesting…' : 'Quick request'}
-      </button>
-      <button type="button" className="btn" disabled={flow.inFlight} onClick={() => setGranular(true)}>Request…</button>
-      {flow.quick.isError && <p className="sr-error" role="alert">{requestRefusal(flow.quick.error)}</p>}
-      {granular && <RequestDialog metadataId={metadataId} title={title} onClose={() => setGranular(false)} />}
-    </div>
+    </Drawer>
   )
 }
