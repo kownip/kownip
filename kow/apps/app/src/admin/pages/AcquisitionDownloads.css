@@ -1,0 +1,161 @@
+:where(html[data-app="admin"]) {
+  /* The Requests, Releases and Download pages and their settings views. */
+  .acquisition-page {
+    .acq-help, .acq-empty { margin: 0; color: var(--faint); font-size: var(--fs-md); }
+    .acq-mappings { display: grid; gap: var(--gap); margin-top: var(--gap); padding: var(--gap); }
+    .acq-mappings h2 { margin: 0; font-size: var(--fs-lg); }
+    .acq-mapping-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+    .acq-mapping-list li { display: flex; align-items: center; justify-content: space-between; gap: var(--gap); overflow-wrap: anywhere; }
+    .acq-mapping-form { display: flex; flex-wrap: wrap; gap: 8px; }
+    .acq-mapping-form input {
+      flex: 1 1 140px; min-width: 0; height: var(--control-height); padding: 0 12px;
+      border-radius: 10px; border: 1px solid var(--control); background: var(--surface); color: var(--text);
+    }
+    /* Release search: one panel. The kind and the profile on top, then one tall row: the title field leads, the
+       short detail fields and the Search button follow. */
+    .acq-search-panel { display: grid; gap: var(--space-md); padding: var(--pad); }
+    .acq-search-form { display: grid; gap: var(--space-md); }
+    .acq-search-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+    .acq-search-row { display: flex; flex-wrap: wrap; gap: 10px; }
+    .acq-search-row .kow-input { height: var(--field-h); }
+    .acq-search-query { position: relative; display: flex; flex: 1 1 280px; min-width: 0; }
+    .acq-search-query svg { position: absolute; top: 50%; left: 16px; width: var(--icon); height: var(--icon); translate: 0 -50%; color: var(--faint); pointer-events: none; transition: color var(--dur-fast) var(--ease-soft); }
+    .acq-search-query:focus-within svg { color: var(--text); }
+    .acq-search-query .kow-input { flex: 1; padding-left: 46px; font-size: var(--fs-base); }
+    .acq-search-short { flex: 0 1 108px; }
+    .acq-search-id { flex: 0 1 160px; }
+    .acq-search-go { height: var(--field-h); padding-inline: 26px; }
+    .acq-search-note {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0; padding-top: var(--space-md);
+      border-top: 1px solid var(--surface-faint); color: var(--muted); font-size: var(--fs-sm);
+    }
+    .acq-search-note svg { flex: none; width: var(--icon); height: var(--icon); color: var(--warning); }
+    .acq-search-note span { flex: 1 1 240px; }
+    .acq-search-note a { color: var(--accent); font-weight: 600; text-decoration: none; }
+    .acq-search-note a:hover { text-decoration: underline; }
+    @media (max-width: 760px) {
+      .acq-search-panel { padding: var(--gap); }
+      .acq-search-query { flex-basis: 100%; }
+      .acq-search-short, .acq-search-id { flex: 1 1 0; }
+      .acq-search-go { flex: 1 1 100%; }
+    }
+    .acq-search, .acq-requests { display: grid; gap: var(--gap); }
+    .acq-refused { color: var(--faint); }
+    .acq-row-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+    .acq-card-error { color: var(--pill-negative-ink); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+    .acq-cached { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+    .acq-view { display: grid; gap: var(--gap); }
+    .acq-more { justify-self: center; }
+    /* Some downloads a link names: a chip with the subject, and × back to the whole queue. A long title wraps. */
+    .acq-focus { display: flex; margin: 0; min-width: 0; }
+    .acq-focus-chip {
+      display: inline-flex; align-items: center; gap: 4px; max-width: 100%; min-width: 0;
+      padding: 4px 4px 4px 12px; border: 1px solid var(--control); border-radius: var(--radius-item);
+      background: var(--well); color: var(--text); font-size: var(--fs-sm);
+    }
+    .acq-focus-text { min-width: 0; overflow-wrap: anywhere; }
+    .acq-focus-clear {
+      display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: var(--radius-item);
+      color: var(--muted); font-size: var(--fs-lg); line-height: 1; text-decoration: none;
+      transition: color var(--dur-fast) var(--ease-soft), background-color var(--dur-fast) var(--ease-soft);
+    }
+    .acq-focus-clear:hover { color: var(--text); background: var(--active); }
+    .acq-focus-clear:focus-visible:where([data-input-mode="keyboard"] *) { outline: 0; box-shadow: 0 0 0 2px var(--text); }
+    /* The Download page's queue, history and one request's downloads: a summary line, then a dt-flat table
+       (dl-table) of tall rows. A cell has a title line (dl-t1) and a faint line under it (dl-t2); the status
+       cell has its word and percent, a bar, and a detail line (dl-t3). Tone classes set --tone. */
+    .tone-positive { --tone: var(--pill-positive-ink); }
+    .tone-warning { --tone: var(--pill-warning-ink); }
+    .tone-negative { --tone: var(--pill-negative-ink); }
+    .tone-muted { --tone: var(--muted); }
+    /* Each part has a rule in the gap before it. The rule of a part that starts a line falls outside the box and is
+       clipped, so a wrapped line does not start with a rule. */
+    .dl-summary {
+      display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs) var(--space-lg); margin: 0; overflow: hidden;
+      color: var(--faint); font-size: var(--fs-sm);
+    }
+    .dl-part { position: relative; }
+    .dl-part b { color: var(--tone, var(--text)); font-weight: 600; font-variant-numeric: tabular-nums; }
+    .dl-part::before {
+      content: ""; position: absolute; top: 50%; left: -12px; width: 1px; height: 14px; translate: 0 -50%;
+      background: var(--surface-line);
+    }
+    .dt.dl-table {
+      thead th { padding-inline: var(--gap); }
+      tbody td { height: var(--row-h-tall); padding: var(--space-md) var(--gap); vertical-align: middle; }
+      .dl-t1, .dl-t2, .dl-t3 { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .dl-t1 { color: var(--text); font-weight: 600; }
+      .dl-t2 { margin-top: 4px; color: var(--faint); font-size: var(--fs-xs); }
+      .dl-ep, .dl-date { font-weight: 500; font-variant-numeric: tabular-nums; }
+      .dl-abs { color: var(--muted); font-weight: 400; }
+      :is(.dl-quality, .dl-result) .pill { max-width: 100%; }
+      a.dl-link { text-decoration: none; }
+      a.dl-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+      a.dl-link:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 2px; border-radius: var(--radius-item); }
+      .dl-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+      :is(.dl-cf, .dl-lang) {
+        display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: 24px; padding: 0 10px;
+        overflow: hidden; border-radius: var(--radius-control); font-size: var(--fs-xs); white-space: nowrap; text-overflow: ellipsis;
+      }
+      .dl-cf { background: var(--pill-positive-bg); color: var(--pill-positive-ink); }
+      .dl-cf-score { font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; opacity: .75; }
+      .dl-lang { border: 1px solid var(--surface-line); color: var(--muted); }
+      .dl-st { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2xs); font-size: var(--fs-sm); }
+      .dl-word { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--tone); font-weight: 500; }
+      .dl-pct { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
+      .dl-bar { display: block; height: 6px; margin-top: 8px; overflow: hidden; border-radius: var(--radius-control); background: var(--surface-line); }
+      .dl-bar > span { display: block; height: 100%; border-radius: inherit; background: var(--tone); transition: width var(--dur-base) var(--ease-soft); }
+      .dl-t3 { margin-top: 6px; color: var(--faint); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+      .dl-t3.dl-error { color: var(--pill-negative-ink); }
+      td.dl-act { text-align: right; }
+      .dl-acts { display: inline-flex; align-items: center; justify-content: flex-end; gap: 2px; }
+      .dl-ib { width: var(--control-height); height: var(--control-height); margin: 0; }
+      .dl-retry { white-space: nowrap; }
+    }
+    /* With a pointer at table width, the icon buttons show on the row under it or with focus in it. Retry import
+       always shows. */
+    @media (hover: hover) and (min-width: 1321px) {
+      .dt.dl-table .dl-ib {
+        opacity: 0;
+        transition: opacity var(--dur-fast) var(--ease-soft), background-color var(--dur-fast) var(--ease-soft), color var(--dur-fast) var(--ease-soft);
+      }
+      .dt.dl-table tbody tr:is(:hover, :focus-within) .dl-ib { opacity: 1; }
+    }
+    /* The card layout: the title with the actions beside it, then the episode on one line, the quality, the status
+       (or the result) and when it was grabbed, each a full-width row in table order. Empty cells take no row. */
+    @media (max-width: 1320px) {
+      .dt.dl-table {
+        tbody tr { row-gap: var(--space-2xs); }
+        tbody td { height: auto; padding: 0; }
+        tbody td:empty { display: none; }
+        td.dl-title { grid-column: 1; grid-row: 1; align-self: center; }
+        /* The title wraps, a release name with no spaces too. The phone card has no release-name line. */
+        td.dl-title .dl-t1 { font-size: var(--fs-base); white-space: normal; overflow-wrap: anywhere; }
+        td.dl-title .dl-t2 { display: none; }
+        td.dl-act { grid-column: 2; grid-row: 1; align-self: start; }
+        td:is(.dl-episode, .dl-quality, .dl-formats, .dl-status, .dl-result, .dl-when) { grid-column: 1 / -1; }
+        /* The episode and the grab date read as one line: `3x12 (60) · Episode title`. */
+        :is(td.dl-episode, td.dl-when) :is(.dl-t1, .dl-t2) { display: inline; }
+        :is(td.dl-episode, td.dl-when) .dl-t2 { margin: 0; font-size: var(--fs-sm); }
+        :is(td.dl-episode, td.dl-when) .dl-t2::before { content: " · "; }
+        td.dl-status { padding-top: var(--space-2xs); }
+      }
+    }
+    .acq-request-settings { display: grid; gap: var(--gap); max-width: 720px; }
+    .acq-settings-panel { display: grid; gap: 12px; padding: var(--gap); }
+    .acq-settings-panel h2 { margin: 0; font-size: var(--fs-lg); }
+    .acq-default-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+    .acq-default-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px var(--gap); }
+    .acq-default-list label { overflow-wrap: anywhere; }
+    .acq-default-list select {
+      flex: 0 1 260px; min-width: 0; height: var(--control-height); padding: 0 12px;
+      border-radius: 10px; border: 1px solid var(--control); background: var(--surface); color: var(--text);
+    }
+  }
+  .acq-queue { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
+  .acq-queue li { display: grid; gap: 2px; overflow-wrap: anywhere; }
+  .acq-queue-line { color: var(--faint); font-size: var(--fs-sm); }
+
+  /* The decline dialog's reason (useRequestActions): a text field, so its hint does not take a checkbox's indent. */
+  .confirm-option .field-hint.rq-decline-hint { padding-left: 0; }
+}

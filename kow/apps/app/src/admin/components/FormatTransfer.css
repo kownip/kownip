@@ -1,0 +1,5 @@
+:where(html[data-app="admin"]) {
+/* Export and Import show a format as JSON in one tall box. */
+.format-json { display: block; width: 100%; height: auto; min-height: 240px; padding: 10px 14px; font-family: var(--mono); font-size: var(--fs-sm); resize: vertical; }
+.drawer-foot .btn svg { width: 14px; height: 14px; margin-right: 6px; }
+}

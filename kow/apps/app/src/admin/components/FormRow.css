@@ -1,0 +1,20 @@
+:where(html[data-app="admin"]) {
+/* An editor row: label column, then the control, hint and error. */
+.form-row { display: grid; grid-template-columns: minmax(0, 11rem) minmax(0, 1fr); gap: 8px 20px; align-items: start; }
+.list-page .form-row .form-row-label { display: block; padding-top: 8px; text-align: right; color: var(--text); font-size: var(--fs-md); font-weight: 600; line-height: 20px; }
+.form-row-body { display: grid; gap: 6px; min-width: 0; }
+.form-row-body > .kow-select { width: 100%; }
+.form-row-hint { margin: 0; color: var(--faint); font-size: var(--fs-sm); line-height: 21px; }
+.form-row-body .form-error { margin: 0; }
+
+/* Stacked (a dialog form): the label above the control, closer to it than rows are to each other. */
+.form-row--stacked { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.list-page .form-row--stacked .form-row-label { padding-top: 0; text-align: left; font-size: var(--fs-sm); font-weight: 500; }
+.form-row--stacked .form-row-hint { font-size: var(--fs-xs); line-height: 18px; }
+
+/* Narrow: the label sits above the control and reads left to right. */
+@media (max-width: 760px) {
+  .form-row { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .list-page .form-row .form-row-label { padding-top: 0; text-align: left; }
+}
+}

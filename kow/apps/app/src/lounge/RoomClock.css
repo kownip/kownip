@@ -1,0 +1,5 @@
+/* Debug readout: small, tabular, in its own hues so it never reads as the player's time. */
+.lg-clock { display: inline-flex; gap: 8px; font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none; }
+.lg-clock-room { color: var(--debug-room); }
+.lg-clock-delta { color: var(--debug-delta); }
+.lg-clock[data-place="menu"] { display: flex; justify-content: space-between; padding: 0 4px; }

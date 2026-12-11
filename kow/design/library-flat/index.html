@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Libraries · KOW</title>
+<link rel="preload" href="fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="flat.css">
+</head>
+<body>
+<header class="top">
+  <div class="top-in">
+    <a class="logo" href="#" aria-label="KOW home">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 4v16M18 4 8.5 12.5M11.5 10.5 18 20"/></svg>
+      <span>KOW</span>
+    </a>
+    <button class="menu-btn" id="menu-btn" type="button" aria-expanded="false" aria-controls="nav">Menu</button>
+    <nav class="links" id="nav" aria-label="Main"></nav>
+    <span class="who" title="moss has no sign-in yet; every request is the user local">local</span>
+  </div>
+</header>
+<main class="col">
+  <div id="banner"></div>
+  <div class="title-row">
+    <div>
+      <h1>Libraries</h1>
+      <p class="sub" id="finding"></p>
+    </div>
+    <div class="stamp-group">
+      <span class="stamp" id="stamp"></span>
+      <button class="btn primary" id="refresh" type="button">Refresh</button>
+    </div>
+  </div>
+  <div class="tabs" role="tablist" aria-label="Libraries by state" id="tabs"></div>
+  <div class="toolbar">
+    <label class="search"><span class="sr">Search libraries</span><input class="input" id="search" type="search" placeholder="Search libraries" autocomplete="off"></label>
+    <span class="legend" id="legend"></span>
+    <span class="count" id="count"></span>
+  </div>
+  <section id="table-block" aria-label="Libraries"></section>
+  <div class="lower">
+    <section class="card failed" id="failed" aria-labelledby="failed-h"></section>
+    <section class="card jobs" id="jobs" aria-labelledby="jobs-h"></section>
+  </div>
+</main>
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

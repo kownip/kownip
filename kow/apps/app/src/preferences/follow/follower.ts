@@ -1,0 +1,158 @@
+import { ApiError, defineKey, readStored, subscribeStored, writeStored } from '@kow/shared'
+import { APP_KEYS } from '../../storageKeys'
+import type { FollowedDoc, StoredDoc } from './followDoc'
+
+/** Makes the settings of `FOLLOWED` follow the user. localStorage is the first answer and the cache: kow reads it first and
+    never waits for moss. This class reads each document from moss (at sign-in, on a `preference` change of the event
+    stream, and on a `reset`), writes what moss holds into localStorage, and writes a setting that changed on this device to
+    moss. moss wins a conflict. */
+export class PreferenceFollower {
+  /** Every pull and every write of one key waits for the one before it, so a write reads the document that the pull before it saved. */
+  private readonly queues = new Map<string, Promise<unknown>>()
+  /** The fields of each document as this device held them at the last look, as JSON by field name. */
+  private readonly seen = new Map<string, Map<string, string>>()
+  /** Fields changed on this device since the pull of their key began: the answer of moss is older than them, so it does not replace them. */
+  private readonly changedSince = new Map<string, Set<string>>()
+  private readonly lastPull = new Map<string, number>()
+  private counter = 0
+  private connectedAt = 0
+  private applying = false
+  private stopped = false
+  private unsubscribe: (() => void)[] = []
+  /** Which keys this browser has already moved to moss for this user: not repeated after a key is cleared elsewhere. */
+  private readonly seededKey
+  /** Documents whose local keys were put back to the defaults for this user: what they hold now is nobody's choice, so it is not uploaded. A change made here ends that. */
+  private readonly forgotten = new Set<string>()
+  private readonly ownerKey = defineKey<string | null>(APP_KEYS.prefsOwner, null, (raw) => (typeof raw === 'string' ? raw : undefined))
+
+  constructor(private readonly docs: readonly FollowedDoc[], private readonly userId: string, private readonly log: (message: string, error: unknown) => void = (message, error) => console.warn(message, error)) {
+    this.seededKey = defineKey<string[]>(`${APP_KEYS.prefsSeededPrefix}${userId}`, [], (raw) => (Array.isArray(raw) ? raw.filter((k): k is string => typeof k === 'string') : undefined))
+  }
+
+  /** Starts to watch the local keys. A change of one is written to moss. */
+  start(): void {
+    // The local keys are not per user. When they hold the settings of someone else, they go back to the defaults before
+    // anything is read or sent: moss's values for this user then replace them, and none of them is uploaded as this user's.
+    const owner = readStored(this.ownerKey)
+    if (owner !== null && owner !== this.userId) {
+      for (const doc of this.docs) { doc.forget(); this.forgotten.add(doc.key) }
+    }
+    this.claim()
+    for (const doc of this.docs) {
+      this.seen.set(doc.key, snapshot(doc))
+      for (const local of doc.locals) this.unsubscribe.push(subscribeStored(local, () => this.localChanged(doc)))
+    }
+  }
+
+  stop(): void {
+    this.stopped = true
+    this.unsubscribe.forEach((fn) => fn())
+    this.unsubscribe = []
+  }
+
+  /** The event socket is about to open. Its `reset {connected}` covers the documents pulled before now. */
+  connecting(): void {
+    this.connectedAt = this.counter
+  }
+
+  /** `reset`: after `connected`, the documents pulled since `connecting` are not read again; after `overflow` all are. */
+  reset(reason: 'connected' | 'overflow'): void {
+    for (const doc of this.docs) {
+      if (reason === 'connected' && (this.lastPull.get(doc.key) ?? 0) > this.connectedAt) continue
+      this.pull(doc)
+    }
+  }
+
+  /** `change` of kind `preference`: the keys in `ids`. A key that kow does not follow is not read. */
+  changed(ids: readonly string[]): void {
+    for (const doc of this.docs) if (ids.includes(doc.key)) this.pull(doc)
+  }
+
+  /** Reads every followed document. */
+  pullAll(): void {
+    for (const doc of this.docs) this.pull(doc)
+  }
+
+  private pull(doc: FollowedDoc): void {
+    this.enqueue(doc.key, async () => {
+      this.lastPull.set(doc.key, ++this.counter)
+      this.changedSince.set(doc.key, new Set())
+      let stored: StoredDoc | undefined
+      try {
+        stored = await doc.pull(
+          () => { this.applying = true; return this.changedSince.get(doc.key) ?? new Set() },
+          () => { this.applying = false },
+        )
+      } catch (error) {
+        this.log(`kow could not read the preference ${doc.key}; it keeps the value of this device`, error)
+        return
+      }
+      this.seen.set(doc.key, snapshot(doc))
+      await this.seed(doc, stored)
+    })
+  }
+
+  /** The first time this browser meets a key, the local fields that moss does not have go to moss (all of them when moss has no
+      document). What moss holds wins. Once only per browser and user, and never values of another user (those are forgotten). */
+  private async seed(doc: FollowedDoc, stored: StoredDoc | undefined): Promise<void> {
+    if (readStored(this.seededKey).includes(doc.key)) return
+    if (this.forgotten.has(doc.key)) {
+      // What this browser holds is nobody's choice, so nothing goes up; a document that moss has needs no further look.
+      if (stored !== undefined) this.markSeeded(doc.key)
+      return
+    }
+    try {
+      await doc.upload(stored)
+    } catch (error) {
+      this.log(`kow could not save the preference ${doc.key} to moss; it keeps the value of this device`, error)
+      return
+    }
+    this.markSeeded(doc.key)
+  }
+
+  /** The followed local keys hold this user's settings from now on. */
+  private claim(): void {
+    if (readStored(this.ownerKey) !== this.userId) writeStored(this.ownerKey, this.userId)
+  }
+
+  private markSeeded(key: string): void {
+    const known = readStored(this.seededKey)
+    if (!known.includes(key)) writeStored(this.seededKey, [...known, key])
+  }
+
+  private localChanged(doc: FollowedDoc): void {
+    if (this.applying || this.stopped) return
+    this.claim()
+    this.forgotten.delete(doc.key)
+    const before = this.seen.get(doc.key) ?? new Map<string, string>()
+    const now = snapshot(doc)
+    this.seen.set(doc.key, now)
+    const names = new Set([...now.keys()].filter((name) => now.get(name) !== before.get(name)))
+    if (names.size === 0) return
+    const dirty = this.changedSince.get(doc.key)
+    names.forEach((name) => dirty?.add(name))
+    this.enqueue(doc.key, async () => {
+      try {
+        await doc.patch(names)
+      } catch (error) {
+        // A refusal (400 `invalid_preference`) is a bug of this client, and a lost connection is not the person's concern: the value stays on this device.
+        const refused = error instanceof ApiError && error.status === 400
+        this.log(refused ? `moss refused the preference ${doc.key}; kow keeps the value of this device` : `kow could not save the preference ${doc.key} to moss; it keeps the value of this device`, error)
+      }
+    })
+  }
+
+  private enqueue(key: string, job: () => Promise<void>): void {
+    const run = (this.queues.get(key) ?? Promise.resolve()).then(() => (this.stopped ? undefined : job()))
+    this.queues.set(key, run)
+    void run.finally(() => { if (this.queues.get(key) === run) this.queues.delete(key) })
+  }
+
+  /** Resolves when the work queued so far has ended. For tests. */
+  idle(): Promise<unknown> {
+    return Promise.all([...this.queues.values()])
+  }
+}
+
+const snapshot = (doc: FollowedDoc): Map<string, string> =>
+  new Map(Object.entries(doc.read()).map(([name, value]) => [name, JSON.stringify(value)]))

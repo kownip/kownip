@@ -1,0 +1,8 @@
+/* Stat tiles on the dashboard. */
+
+.kow-tile { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 18px var(--pad); }
+.kow-tile-label { font-size: var(--fs-xs); color: var(--muted); }
+.kow-tile-value { font-size: var(--fs-title); font-weight: 600; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.kow-tile-note { font-size: var(--fs-xs); color: var(--muted); }
+.kow-tile--positive .kow-tile-value { color: var(--pill-positive-ink); }
+.kow-tile--negative .kow-tile-value { color: var(--pill-negative-ink); }

@@ -1,0 +1,112 @@
+:where(html[data-app="admin"]) {
+  /* A form in a centred dialog (ModalForm.tsx). Groups sit apart with a hairline between them; inside a group a
+     label is closer to its field (8px) than fields are to each other (20px), so each pair reads as one. */
+  .mform { display: grid; }
+  .mform-group { display: grid; gap: var(--space-md); min-width: 0; margin: 0; padding: var(--space-lg) 0; border: 0; border-top: 1px solid var(--surface-line); }
+  .mform-group:first-child, .mform-notice + .mform-group { padding-top: var(--space-md); border-top: 0; }
+  .mform-group:last-child { padding-bottom: 0; }
+  /* A legend does not take part in the fieldset's grid; float lets it, so the gap applies under it. */
+  .mform-title { float: left; width: 100%; padding: 0; color: var(--text); font-size: var(--fs-md); font-weight: 600; line-height: 22px; }
+  .mform-title + * { clear: both; }
+  .mform-title .kow-fold { margin-left: -2px; font-weight: 600; }
+  .mform-group[data-folded] { padding-bottom: 0; }
+  .mform-group[data-folded] .mform-title { margin-bottom: calc(-1 * var(--space-md)); }
+  .mform-fold { padding-top: 4px; }
+  /* The grid asks this box for its width, so a group in a narrow column of a wide dialog gets one column. */
+  .mform-body { display: grid; gap: var(--space-md); min-width: 0; container-type: inline-size; }
+  .mform-lead { margin: -6px 0 0; color: var(--faint); font-size: var(--fs-sm); line-height: 21px; max-width: 60ch; }
+
+  .mform-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px 16px; align-items: start; }
+  @container (min-width: 480px) {
+    .mform-grid { grid-template-columns: repeat(var(--mform-cols, 2), minmax(0, 1fr)); }
+  }
+  .mform-wide { grid-column: 1 / -1; }
+
+  .mform-field { display: grid; gap: 8px; min-width: 0; }
+  .mform-field > label, .mform-label { color: var(--text); font-size: var(--fs-sm); font-weight: 500; line-height: 20px; }
+  /* A control that names itself (a Segmented radio group) keeps its own width under the label. */
+  .mform-field > .kow-segmented { justify-self: start; }
+  .mform-hint { margin-top: -2px; color: var(--faint); font-size: var(--fs-xs); line-height: 18px; }
+  .mform-error { color: var(--pill-negative-ink); font-size: var(--fs-sm); line-height: 20px; }
+
+  .mform-field :is(input, select, textarea) { width: 100%; min-width: 0; height: var(--field-h); padding: 0 14px; border: 1px solid var(--control); border-radius: var(--radius-item); background: var(--well); color: var(--text); font: inherit; font-size: var(--fs-md); transition: border-color var(--dur-fast) var(--ease-soft), box-shadow var(--dur-fast) var(--ease-soft); }
+  .mform-field :is(input, select, textarea):hover:not(:disabled) { border-color: var(--glass-edge-hover); }
+  .mform-field :is(input, select):disabled { color: var(--faint); border-style: dashed; cursor: default; }
+  .mform-field:has(> :is(input, select):disabled) > label { color: var(--faint); }
+  .mform-field input:focus-visible, .mform-field textarea:focus-visible { outline: 0; border-color: var(--glass-edge); box-shadow: 0 0 0 2px var(--text); }
+  .mform-field select:focus-visible:where([data-input-mode="keyboard"] *) { outline: 0; border-color: var(--glass-edge); box-shadow: 0 0 0 2px var(--text); }
+  .mform-field :is(input, select, textarea)[aria-invalid="true"] { border-color: var(--pill-negative-ink); }
+  .mform-field :is(input, textarea)::placeholder { color: var(--faint); }
+  /* The native select keeps its keyboard and picker; only its arrow is ours, drawn in the text colour. */
+  .mform-field select { appearance: none; padding-right: 38px; cursor: pointer;
+    background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+    background-position: right 19px center, right 14px center; background-size: 5px 5px, 5px 5px; background-repeat: no-repeat; }
+  .mform-field input[type="number"] { font-variant-numeric: tabular-nums; }
+  /* A text area grows downward only. `data-mono` sets it in the monospace font (a certificate, a key). */
+  .mform-field textarea { height: auto; min-height: calc(var(--field-h) * 2); padding: 10px 14px; line-height: 20px; resize: vertical; }
+  .mform-field textarea[data-mono] { font-family: var(--mono); font-size: var(--fs-sm); }
+  /* A stacked FormRow in a dialog form gets the same field box, so every field in the dialog matches. */
+  .mform .form-row--stacked .form-row-body > .menu-wrap { width: 100%; }
+  .mform .form-row--stacked .form-row-body > input, .mform .form-row--stacked .form-row-body > .menu-wrap > .kow-select { width: 100%; height: var(--field-h); padding-left: 14px; border: 1px solid var(--control); border-radius: var(--radius-item); background: var(--well); color: var(--text); font-size: var(--fs-md); }
+  .mform .form-row--stacked .form-row-body > input:focus-visible { outline: 0; border-color: var(--glass-edge); box-shadow: 0 0 0 2px var(--text); }
+
+  /* On/off settings: one inset list, a hairline between rows, the switch at the right of each row. */
+  .mform-toggles { display: grid; border-radius: var(--radius-nested); background: var(--well); box-shadow: inset 0 0 0 1px var(--surface-line); }
+  .mform-toggle + .mform-toggle { box-shadow: 0 -1px 0 var(--surface-line); }
+  .mform-toggle .kow-switch { display: flex; flex-direction: row-reverse; justify-content: space-between; gap: var(--space-md); width: 100%; height: auto; min-height: var(--setting-row-h); padding: 12px 16px; color: var(--text); font-size: var(--fs-md); border-radius: var(--radius-nested); }
+  .mform-toggle .kow-switch:hover:not(:disabled) { color: var(--text); background: var(--glass-row-hover); }
+  /* Values that cannot change here (FactList): the same inset list, the name at the left, the value after it. */
+  .mform-facts { display: grid; margin: 0; border-radius: var(--radius-nested); background: var(--well); box-shadow: inset 0 0 0 1px var(--surface-line); }
+  .mform-fact { display: grid; grid-template-columns: 112px minmax(0, 1fr); align-items: baseline; gap: var(--space-md); min-height: var(--setting-row-h); padding: 12px 16px; align-content: center; }
+  .mform-fact + .mform-fact { box-shadow: 0 -1px 0 var(--surface-line); }
+  .mform-fact dt { color: var(--muted); font-size: var(--fs-sm); line-height: 20px; }
+  .mform-fact dd { margin: 0; min-width: 0; color: var(--text); font-size: var(--fs-md); line-height: 22px; overflow-wrap: anywhere; }
+  /* A path wraps only at the breaks FactRow puts after each slash; a segment too long for the row breaks anywhere. */
+  .mform-fact dd[data-path] { font-family: var(--mono); font-size: var(--fs-sm); overflow-wrap: break-word; }
+  @container (max-width: 359px) {
+    .mform-fact { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  }
+  .mform-toggle .kow-switch-hint { font-size: var(--fs-sm); line-height: 20px; }
+
+  /* A form split into sections (FormSections). On a phone the sections are a row of tabs over the body that scrolls
+     sideways; where the body is at least 720px wide they are a list at the left that stays put. Only the chosen
+     section shows. On a wide dialog the others keep their space, so the body has the height of the tallest.
+     On a phone the side and main columns let go of their boxes, so the order is aside, head, tabs, body. */
+  .mform-frame { container-type: inline-size; }
+  .mform-layout { display: grid; gap: var(--space-md); }
+  .mform-side, .mform-main { display: contents; }
+  .mform-aside { order: -2; min-width: 0; }
+  .mform-head { order: -1; min-width: 0; }
+  .mform-nav { display: flex; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; padding-top: 4px; }
+  .mform-nav button { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; border: 0; border-radius: var(--radius-item); background: none; color: var(--muted); font: inherit; font-size: var(--fs-md); font-weight: 500; line-height: 22px; text-align: left; white-space: nowrap; cursor: pointer; transition: background-color var(--dur-fast) var(--ease-soft), color var(--dur-fast) var(--ease-soft); }
+  .mform-nav button:hover { background: var(--glass-row-hover); color: var(--text); }
+  .mform-nav button[aria-selected="true"] { background: var(--glass-select); color: var(--text); box-shadow: inset 0 0 0 1px var(--glass-edge-hover); }
+  .mform-nav button:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: -2px; --focus-ring-start: -8px; }
+  .mform-nav button[data-invalid]::after { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--pill-negative-ink); }
+  .mform-panels { display: grid; min-width: 0; }
+  .mform-panel { grid-area: 1 / 1; min-width: 0; }
+  .mform-panel[aria-hidden] { display: none; }
+  @container (min-width: 720px) {
+    .mform-layout { grid-template-columns: 176px minmax(0, 1fr); gap: 0 40px; }
+    /* An aside (a card) needs more room than the names of the sections. */
+    .mform-layout:has(.mform-aside) { grid-template-columns: 224px minmax(0, 1fr); }
+    .mform-side { display: grid; gap: var(--space-lg); align-content: start; position: sticky; top: 0; align-self: start; min-width: 0; padding-top: 12px; }
+    .mform-main { display: grid; gap: var(--space-md); align-content: start; min-width: 0; }
+    .mform-aside, .mform-head { order: 0; }
+    .mform-nav { flex-direction: column; gap: 2px; overflow: visible; padding-top: 0; }
+    .mform-panel[aria-hidden] { display: block; visibility: hidden; }
+  }
+  .mform-panel .mform-group { gap: 20px; padding: var(--space-md) 0 0; border-top: 0; }
+  .mform-panel .mform-title { font-size: var(--fs-lg); line-height: 26px; letter-spacing: -0.01em; }
+  .mform-panel .mform-body { gap: 20px; }
+  .mform-panel .mform-lead { margin-top: -16px; font-size: var(--fs-md); line-height: 22px; }
+
+  /* A status line: a test result, a pause, a refusal. In the dialog footer it takes the whole first row. */
+  .mform-notice { display: grid; gap: 6px; margin: 0; padding: 12px 16px; border-radius: var(--radius-nested); font-size: var(--fs-sm); line-height: 21px; overflow-wrap: anywhere; }
+  .mform-notice[data-tone="positive"] { background: var(--pill-positive-bg); color: var(--pill-positive-ink); }
+  .mform-notice[data-tone="negative"] { background: var(--pill-negative-bg); color: var(--pill-negative-ink); }
+  .mform-notice[data-tone="warning"] { background: var(--pill-warning-bg); color: var(--pill-warning-ink); }
+  .mform-notice ul { margin: 0; padding-left: 18px; }
+  .drawer-foot .mform-notice { flex: 1 0 100%; max-height: 30vh; overflow-y: auto; }
+  .drawer-foot:has(.mform-notice) { flex-wrap: wrap; }
+}

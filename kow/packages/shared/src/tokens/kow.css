@@ -1,0 +1,174 @@
+/* KOW design tokens: glass chrome, quiet content surfaces, dark. Values taken from
+   design/library-glass/glass.css (the approved prototype), with the content layer moved off glass.
+   Tokens only: no selectors for components. Contrast numbers are in TOKENS.md. A theme is a block that
+   overrides these under [data-theme="..."]; only dark exists. */
+
+:root, :root[data-theme="dark"] {
+  /* ground and surfaces: elevation by lightness */
+  --ground: #000;
+  --surface: #111;
+  --raised: #2a2a2a;
+  --skeleton: #25282d; /* loading blocks: a touch cool, because a neutral grey over the warm backdrop wash reads brown */
+  --active: rgba(255, 255, 255, 0.06);
+  --border: #1a1a1a;
+  --rule: #161616;
+  --control: #444;
+
+  /* text */
+  --text: #fff;
+  --muted: #cdcdcd;
+  --faint: #c1c1c1;
+
+  /* data colour: one data hue (--accent), set by the colour scheme in schemes.css; colour appears only on data and on
+     failure */
+  --positive: #9fd35c;
+  --negative: #e5484d;
+  --warning: #e5a93b;
+  --meta: #e6e6e6;
+  --fail: #e5566f;
+  /* Lounge debug readout (opt-in, per device): the room's time and this device's gap to it, in hues that are not the
+     player's own white time */
+  --debug-room: #6cc7e8;
+  --debug-delta: #c9a2ff;
+  --pill-positive-bg: #1b260e; --pill-positive-ink: #9fd35c;
+  --pill-negative-bg: #2c1a20; --pill-negative-ink: #e5566f;
+  --pill-warning-bg: #2b2414;  --pill-warning-ink: #e5a93b;
+  --pill-neutral-bg: #222;     --pill-neutral-ink: #fff;
+  /* a notice: glass tinted with the warning hue, so it reads as a message and not as another card */
+  --notice-tint: color-mix(in srgb, var(--warning) 12%, transparent);
+  --notice-tint-strong: color-mix(in srgb, var(--warning) 30%, transparent);
+  --notice-line: color-mix(in srgb, var(--warning) 55%, transparent);
+
+  /* One material base under every translucent surface, content and chrome. The 9% white fill
+     sits over the backdrop and this base is composited over it. Defined once so a component
+     cannot drift; --surface-base and --glass-dim are aliases, not values of their own.
+     25% is the lightest base that keeps faint text above AA, and only together with --faint
+     at #c1c1c1; see TOKENS.md, "The material base". */
+  --material-base: rgba(0, 0, 0, 0.25);
+
+  /* contents: a quiet surface, no blur. A low white fill over the material base keeps muted and
+     faint text at their measured ratios on the brightest backdrop (see TOKENS.md), and the crisp
+     top edge is a lit hairline, not interior shading. */
+  --surface-fill: rgba(255, 255, 255, 0.09);   /* the lit fill over the backdrop */
+  --surface-base: var(--material-base);        /* dark base under the fill; carries contrast without blur */
+  --surface-line: rgba(255, 255, 255, 0.12);   /* hairline border and row rule */
+  --surface-faint: rgba(255, 255, 255, 0.06);  /* ghost gridlines; quieter than a border */
+  --surface-edge: rgba(255, 255, 255, 0.26);   /* crisp 1px specular top edge */
+
+  /* glass: the navigation-layer material only (header, side rail, menus, drawers, toasts):
+     translucent fill, bright top edge, soft outline, blur */
+  --glass: rgba(255, 255, 255, 0.09);
+  --glass-edge: rgba(255, 255, 255, 0.36);
+  --sheen-rim: rgba(255, 255, 255, 0.34);     /* the pointer's light on a lit edge (materials/sheen.ts); kept subtle */
+  --sheen-radius: 200px;                      /* how far the light reaches from the pointer */
+  --glass-row-hover: rgba(255, 255, 255, 0.07);     /* the pane under the pointer on an unpicked list row */
+  --sheen-rim-row: rgba(255, 255, 255, 0.28);   /* the brightest rim on a list row: dimmer than a large surface, so a stack of rows stays calm */
+  --sheen-rim-large: rgba(255, 255, 255, 0.45); /* same, on large surfaces (tile, panel, sheet), where a thin faint edge goes unseen */
+  --sheen-rim-poster: rgba(255, 255, 255, 0.72); /* a clearer edge against bright poster art */
+  --sheen-radius-large: 480px;
+  --sheen-radius-item: 160px;  /* reach on an artwork tile (poster, card, episode still): small, so the spot stays near the pointer */
+  --sheen-edge-large: 2px;
+  --glass-line: rgba(255, 255, 255, 0.16);
+  --grabber: rgba(255, 255, 255, 0.5);  /* a grab pill over content (the title sheet), like the phone's home indicator */
+  --glass-blur: blur(36px) saturate(1.5);
+  --glass-bar: rgba(0, 0, 0, 0.55);   /* the floating header */
+  --glass-menu: rgba(18, 18, 18, 0.58); /* menus and toasts: glass, not a solid panel */
+  --glass-menu-base: rgba(0, 0, 0, 0.62); /* the dim under the menu fill, so a menu over glass is not glass on glass */
+  /* heavy glass: menus and drawers. A mostly opaque fill under a strong blur, so the backdrop only
+     tints it and text never sits on a bright patch. The dim goes under the fill. */
+  --glass-heavy: rgba(18, 18, 18, 0.8);
+  --glass-heavy-base: rgba(0, 0, 0, 0.72);
+  --glass-heavy-blur: blur(56px) saturate(1.6);
+  /* the Preview is 80% of the window, so the drawer's near-black reads as a hole: lighter fill and dim, same blur */
+  --glass-stage: rgba(58, 58, 58, 0.36);
+  --glass-stage-base: rgba(0, 0, 0, 0.06);
+  /* Fills for components inside a stage panel (Preview): lit, see-through glass instead of dark wells. */
+  --stage-fill: rgba(255, 255, 255, 0.07);
+  --stage-fill-hover: rgba(255, 255, 255, 0.13);
+  --glass-select: rgba(255, 255, 255, 0.14);        /* a picked piece of glass inside a stage panel */
+  --glass-select-hover: rgba(255, 255, 255, 0.17);
+  --glass-edge-hover: rgba(255, 255, 255, 0.34);    /* the filled edge of glass that can be clicked */
+  --stage-well: rgba(255, 255, 255, 0.04);
+  --stage-ring: inset 0 0 0 1px rgba(255, 255, 255, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  --scrim-stage: rgba(0, 0, 0, 0.4);
+  --scrim: rgba(0, 0, 0, 0.78);       /* the dim behind a drawer or a dialog: the page stays a shape, not a distraction */
+  --shadow-float: 0 24px 64px rgba(0, 0, 0, 0.6);  /* a panel floating over the scrim */
+  --well: rgba(0, 0, 0, 0.4);         /* nested row inside glass */
+  --glass-fallback: #111;             /* no backdrop-filter, or reduced transparency */
+  --glass-bar-fallback: #0a0a0a;
+
+  /* the glass tile's optional dark layer (Glass only); same base as content */
+  --glass-dim: var(--material-base);
+
+  /* backdrop fields (--backdrop-1/2/3): flat ellipses, blurred by ~40% of the short side (see glass.css for sizes); set
+     by the colour scheme in schemes.css */
+
+  /* type */
+  --font: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display: "Open Sauce Sans", var(--font); /* big titles on the pre-app screens; the logo's face, bold only */
+  --fs-display: clamp(34px, 3vw, 44px);           /* the sign-in title */
+  --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  --fs-2xs: 11px; --fs-xs: 13px; --fs-sm: 14.5px; --fs-md: 15.5px; --fs-base: 16.5px; --fs-lg: 18.5px; --fs-title: 26.5px;
+  --fs-input-touch: 16px;                         /* the smallest text in a field on a touch screen: iOS Safari zooms the page into a smaller one */
+  --lh-base: 24px;
+
+  /* shape and size */
+  --radius-card: 20px;       /* panels (superseded by --radius-panel for surfaces) */
+  --radius-panel: 16px;      /* content panels and glass panels (panels, tables) */
+  --radius-tile: 12px;       /* smaller content tiles */
+  --radius-nested: 14px;     /* wells, selected row */
+  --radius-chrome: 12px;     /* floating header, nav items, icon buttons */
+  --radius-item: 8px;        /* menu rows: chrome, but denser than a nav item */
+  --radius-control: 999px;   /* pills, buttons, search */
+  --radius-art: 28px;        /* the picture panel beside the sign-in form */
+  --inset-art: 12px;         /* the gap between that panel and the window edge */
+
+  /* Motion. Curves are in the easingwizard.com families; see MOTION.md for which to use when. */
+  --ease-drift: cubic-bezier(0.45, 0, 0.55, 1);      /* symmetric, for motion that turns back: the backdrop drift */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);        /* default: things arriving, fades, panels in */
+  --ease-in-out: cubic-bezier(0.32, 0.72, 0, 1);     /* things travelling between two places */
+  --ease-soft: cubic-bezier(0.33, 1, 0.68, 1);       /* gentle settle, small hover and exit changes */
+  --ease-overshoot: cubic-bezier(0.34, 1.56, 0.64, 1); /* a little pop past the target, then back */
+  --ease-elastic: cubic-bezier(0.32, 1.4, 0.5, 1);   /* lively scale and lens effects */
+  --ease-spring: linear(0, 0.009, 0.035 2.1%, 0.141 4.4%, 0.723 12.9%, 0.938 16.7%, 1.017 19.9%, 1.077 22.7%, 1.121 25.5%, 1.149 28.5%, 1.159 31.8%, 1.15 35.2%, 1.043 49%, 1.002 56.7%, 0.992 64.6%, 0.998 80%, 1); /* true spring with several settles; sparing use */
+  --dur-fast: 150ms;   /* colour, opacity, hover */
+  --dur-stagger: 30ms; /* the delay between items of a row that unfolds one by one (the title actions) */
+  --dur-base: 220ms;   /* small movement, tips, toggles */
+  --dur-slow: 380ms;   /* travelling pills, layout shifts */
+  --dur-drift: 40s;    /* one slow pass of the sign-in posters along their strip; they go back and forth */
+  --dur-morph: 700ms;  /* a picture travelling between two layouts: a card growing into a hero and back */
+  --dur-wash: 900ms;   /* a colour change across the whole screen: the backdrop moving to a new scheme */
+  --dur-loop: 1100ms;  /* one turn of a loading indicator, which loops while something is awaited (with --ease-in-out) */
+  --dur-loop-slow: 1800ms; /* one pass of a slow sweep across a bar that fills (with --ease-in-out) */
+  --dur-instant: 70ms;     /* a hover box clearing before something else moves (the side rail, after a click) */
+  --stagger-step: 120ms;   /* the delay between rows of a loading list that pulse one after another */
+  --control-height: 36px;
+  --control-height-sm: 28px; /* a small text button in a dense row (the Lounge Settings button) */
+  --field-h: 40px;           /* a text field or select in a form panel (ModalForm): a little taller than a control, for calm */
+  --drawer-w: 460px;
+  --modal-w-form: 680px;            /* a centred form panel (Drawer variant="modal"): two columns of fields where they fit */
+  --modal-w-form-nav: 880px;        /* a form panel with section tabs (FormSections) at the left */
+  --modal-h-form-nav: 940px;        /* its fixed height (up to the window), so a choice in it never resizes it */
+  --stage-inset-x: 10vw;     /* a stage panel (Preview) is 80% of the window wide and tall, so the page still shows around it */
+  --stage-inset-y: 10vh;
+  --drawer-inset: 10px;      /* the drawer floats this far from the window edge, like the header */
+  --header-h: 68px;
+  --phone-bar-h: 52px;       /* the phone's flush top bar, without the top safe area */
+  --phone-tabs-h: 70px;      /* the room the phone's floating tab bar takes at the bottom (60px bar, 10px margin), without the safe area */
+  --phone-btn-h: 40px;       /* a compact phone action (the Home hero's Play and its round icon buttons) */
+  --phone-action: 44px;      /* a round phone action with a label under it (LabelledActions) */
+  --phone-logo-h: 56px;      /* the box of the Home hero's clear art (or its title text) on a phone */
+  --phone-pages-h: 20px;     /* the row of the Home hero's page bars */
+  --setting-row-h: 50px;     /* a row of a grouped settings list (SettingList) */
+  --space-2xs: 6px;          /* an icon and its label under it */
+  --space-md: 16px;          /* between stacked blocks: a title line and its button rows */
+  --space-lg: 24px;          /* between groups: settings groups, a button row and the text under it */
+  --side-rail-w: 80px;            /* collapsed; 268px expanded */
+  --side-rail-w-open: 268px;
+  --icon: 20px;
+  --gap: 14px;
+  --pad: 24px;
+  --row-h: 64px;             /* table row */
+  --row-h-tall: 84px;        /* a table row of two or three lines (the Download page's queue and history) */
+  --head-h: 48px;            /* table header row */
+}

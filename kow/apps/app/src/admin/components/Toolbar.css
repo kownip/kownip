@@ -1,0 +1,156 @@
+:where(html[data-app="admin"]) {
+/* The shared page toolbar (Toolbar.tsx): a lead on the left (count, note), icon-only tools at the right
+   end. Groups are tight (8px between icons) and a divider, not a gap, separates them. Every icon
+   button inside is one control-height square, whatever its page. */
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 4px; min-height: 36px; }
+/* The count and the note are one item, so a narrow toolbar never lets the note slip below the icons. */
+.toolbar-lead { display: flex; align-items: baseline; gap: 16px; min-width: 0; flex: 1 1 auto; }
+.toolbar-tools { display: flex; align-items: center; gap: 10px; margin-left: auto; }
+.tool-group { display: flex; align-items: center; gap: 8px; min-width: 0; flex: none; }
+/* A quiet hairline between groups: 17px tall so it reads as a separator, not a border on the icons. */
+.tool-divider { width: 1px; height: 17px; flex: none; background: var(--glass-line); }
+/* Every icon is its own stacking context once it shows its tip: the tip must paint above the page
+   content below the toolbar (a poster wall's cards are positioned), and z-index on the tip alone
+   cannot escape the button. The menu panel is fixed at z-index 40, above this. */
+.toolbar .icon-btn { position: relative; z-index: 1; width: var(--control-height); height: var(--control-height); margin: 0; flex: none; }
+/* Bulk icons share the flat fill of the menu triggers: no blur borrowed from the header. */
+.toolbar .bulk .icon-btn:hover,
+.toolbar .bulk .icon-btn[aria-pressed="true"] {
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 0 0 1px var(--mat-control-line);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  color: var(--text);
+}
+.toolbar .bulk .icon-btn[aria-pressed="true"] { background: rgba(255, 255, 255, 0.12); }
+.toolbar .bulk .icon-btn[disabled] { opacity: 0.45; cursor: default; background: none; box-shadow: none; }
+.toolbar .bulk .icon-btn[disabled]:hover { background: none; }
+.sel-count { color: var(--faint); font-size: var(--fs-sm); white-space: nowrap; padding: 0 2px; }
+.toolbar .count { flex: none; color: var(--faint); font-size: var(--fs-md); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* Page arrows beside the count: small, quiet, and the left one faces left. */
+.toolbar .lead-pager { display: inline-flex; align-items: center; gap: 2px; margin-left: 10px; }
+.toolbar .lead-pager .icon-btn { width: 28px; height: 28px; }
+.toolbar .lead-pager .icon-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.toolbar .lead-prev svg { transform: scaleX(-1); }
+.toolbar .lead-pager .icon-btn:disabled { opacity: 0.35; }
+.toolbar .lead-where { min-width: 44px; text-align: center; color: var(--faint); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.toolbar .toolbar-note { color: var(--faint); font-size: var(--fs-sm); }
+/* A trigger carries a dot when its state is not the default (a filter applied, columns hidden). The
+   tooltip and accessible name say which. */
+.toolbar .icon-btn.on { color: #fff; }
+.toolbar .icon-btn.on::after { content: ""; position: absolute; top: 5px; right: 5px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+
+/* Tooltips: the side rail's quiet label, below the icon and centred. The tip is absolutely positioned and
+   never part of the row, so hover and focus cannot move the controls. The right-most controls align
+   their tip to the right edge, so a long label stays inside the viewport. */
+.toolbar .tip {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 30;
+  padding: 4px 8px;
+  color: var(--text);
+  font-size: var(--fs-sm);
+  line-height: 18px;
+  white-space: nowrap;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity var(--dur-fast) var(--ease-soft), visibility 0s var(--dur-fast);
+}
+.toolbar .tip.tip-end { left: auto; right: 0; transform: none; }
+.toolbar .icon-btn:hover .tip,
+.toolbar .icon-btn:focus-visible:where([data-input-mode="keyboard"] *) .tip { opacity: 1; visibility: visible; transition-delay: 0s; }
+/* While the pointer is on one control, only that control's tip shows. A keyboard-focused tip
+   elsewhere would otherwise sit under the hovered one, and the two labels would collide. */
+.toolbar:has(.icon-btn:hover) .icon-btn:not(:hover) .tip { opacity: 0; visibility: hidden; }
+/* An open menu sits in the same place as the tip; the panel is the only label shown then. */
+.toolbar .icon-btn[aria-expanded="true"] .tip { opacity: 0; visibility: hidden; }
+
+@media (max-width: 860px) {
+  .toolbar { min-height: 0; }
+  /* On a phone the right-hand cluster needs the room the "N selected" text took. The count is still
+     in the live region and in every action's accessible name, so nothing is lost to a screen reader. */
+  .sel-count { display: none; }
+  /* The cluster wraps by group at this width, so a divider that ends a line would be left hanging:
+     the space between groups carries the grouping instead, and the icons keep their 8px. */
+  .toolbar-tools { flex-wrap: wrap; justify-content: flex-end; column-gap: 14px; row-gap: 8px; }
+  .tool-divider { display: none; }
+  /* A tip cannot be placed over a phone layout usefully; every label stays in the accessible name. */
+  .toolbar .tip { display: none; }
+}
+
+/* Phone header (opt in with the page-head class on the page root): the title and the toolbar's
+   icons share one row. The toolbar's own box is dissolved so its lead (count and note) drops under
+   the title while its tools join the title's row. */
+@media (max-width: 860px) {
+  .page-head { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 12px; }
+  .page-head > * { grid-column: 1 / -1; }
+  .page-head > .kow-page-title { grid-column: 1; grid-row: 1; flex-direction: row; align-items: center; gap: 4px; margin-bottom: 0; padding-top: 0; }
+  .page-head > .kow-page-title h1 { white-space: nowrap; font-size: 28px; line-height: 34px; }
+  .page-head .toolbar { display: contents; }
+  .page-head .toolbar-tools { grid-column: 2; grid-row: 1; justify-self: end; margin-left: 0; column-gap: 2px; row-gap: 2px; }
+  .page-head .toolbar-lead { grid-column: 1 / -1; grid-row: 2; flex-wrap: wrap; gap: 2px 16px; margin: 4px 0 12px; font-size: var(--fs-sm); }
+  .page-head .toolbar .count, .page-head .toolbar-lead > * { font-size: var(--fs-sm); }
+  .page-head .toolbar .icon-btn { width: 34px; height: 34px; }
+  /* One gap between every pair of icons, inside a group or across two, so the selection's actions
+     sit as tight as the permanent tools. */
+  .page-head .tool-group { gap: 2px; }
+  /* The table is a card list on a phone, so there are no columns to choose. */
+  .page-head .menu-wrap:has(.table-settings-btn) { display: none; }
+}
+
+/* Narrow phones: the title steps down to the token's title size and the tools shrink a little, so
+   the title and all five tools stay on one row instead of wrapping. */
+@media (max-width: 360px) {
+  .page-head { column-gap: 8px; }
+  .page-head > .kow-page-title h1 { font-size: var(--fs-title); line-height: 32px; }
+  .page-head .toolbar .icon-btn { width: 32px; height: 32px; }
+}
+@media (max-width: 340px) {
+  .page-head .toolbar .icon-btn { width: 30px; height: 30px; }
+}
+
+/* Floating selection actions: on a phone the group marked `float` (the selection's actions, which only
+   exist while something is selected) is never part of the title row. It is a glass pill centred above the bottom
+   nav, dropping to the screen's bottom edge once the nav has faded away. Its icons are a size up, since they are the thing being reached for. */
+@media (max-width: 860px) {
+  /* The selection's floating group is toast-like glass but not the toast recipe: its radius is the
+     chrome one and its shadow is tucked (-20px spread), so the toast role cannot reproduce it without
+     a third visual change. It keeps its own recipe until the contract grows a role for it. */
+  .page-head .toolbar .tool-group.float {
+    position: fixed;
+    z-index: 9;
+    bottom: calc(92px + env(safe-area-inset-bottom, 0px));
+    left: 50%;
+    translate: -50% 0;
+    max-width: calc(100vw - 32px);
+    padding: 5px 8px;
+    border: 1px solid var(--glass-line);
+    border-radius: var(--radius-chrome);
+    background:
+      linear-gradient(var(--glass-menu-base, rgba(0, 0, 0, 0.62)), var(--glass-menu-base, rgba(0, 0, 0, 0.62))),
+      var(--glass-menu, rgba(18, 18, 18, 0.58));
+    -webkit-backdrop-filter: var(--glass-blur); /* material-allow: floating selection group, shape differs from the toast role */
+    backdrop-filter: var(--glass-blur); /* material-allow: floating selection group, shape differs from the toast role */
+    box-shadow: inset 0 1px 0 var(--glass-edge), 0 16px 40px -20px rgba(0, 0, 0, 0.6);
+    animation: tools-float var(--dur-base) var(--ease-out);
+    transition: bottom var(--dur-slow) var(--ease-in-out);
+  }
+  .app[data-header="hidden"] .page-head .toolbar .tool-group.float { bottom: calc(20px + env(safe-area-inset-bottom, 0px)); }
+  .page-head .toolbar .tool-group.float .icon-btn { width: 38px; height: 44px; }
+  .page-head .toolbar .tool-group.float .icon-btn svg { width: 24px; height: 24px; }
+  .page-head .toolbar .tool-group.float .sel-count { display: inline; padding: 0 6px 0 4px; font-size: var(--fs-md); color: var(--text); }
+}
+@media (max-width: 860px) and (prefers-reduced-motion: reduce) {
+  .page-head .toolbar .tool-group.float { animation: none; transition: none; }
+}
+@media (max-width: 860px) and (prefers-reduced-transparency: reduce) {
+  .page-head .toolbar .tool-group.float { background: var(--glass-bar-fallback); -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+}
+
+@keyframes tools-float { from { opacity: 0; } to { opacity: 1; } /* Phone (760px and below): no page arrows at the top; the pager under the table is the only one. */
+@media (max-width: 760px) { .toolbar .lead-pager { display: none; } }
+}

@@ -1,0 +1,5 @@
+/* Surface is the content layer: the element's box and ink, nothing else. The look (fill, base,
+   line, edge, radius) comes from its content material role in materials/materials.css. Chrome
+   (header, side rail, menus, drawers, toasts) uses Glass instead. */
+
+.kow-surface { position: relative; min-width: 0; color: var(--text); }

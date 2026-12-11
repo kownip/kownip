@@ -1,0 +1,119 @@
+:where(html[data-app="admin"]) {
+/* The job page's own content: a dense operational detail view, composed from the shared panels,
+   facts, stats and log. Content is a quiet Surface, never glass. */
+.job-page .title-stack { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; }
+.job-page .crumb { display: inline-flex; align-items: center; gap: 2px; margin-left: -4px; color: var(--faint); font-size: var(--fs-sm); text-decoration: none; }
+.job-page .crumb:hover { color: var(--text); }
+.job-page .crumb:focus-visible:where([data-input-mode="keyboard"] *) { outline: 0; border-radius: 6px; box-shadow: 0 0 0 2px var(--text); }
+.job-page .crumb svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+
+.job-page .job-body { display: grid; margin-top: 4px; }
+/* Sections are flat: a heading, the content, and a hairline before the next. No cards, no glass. */
+.job-page .job-section { padding: 32px 0; border-top: 1px solid var(--surface-line); }
+.job-page .job-section:first-child { border-top: 0; padding-top: 8px; }
+.job-page .job-section > h2 { margin: 0 0 14px; font-size: var(--fs-lg); font-weight: 600; }
+.job-page .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 48px; }
+.job-page .stats { background: none; border-radius: 0; overflow: visible; gap: 14px 24px; }
+.job-page .stats > div { padding: 0; }
+.job-page .stats .s-value { font-size: var(--fs-lg); }
+.job-page .failed-list { gap: 0; }
+.job-page .failed-list li { padding: 10px 0; }
+.job-page .failed-list li + li { border-top: 1px solid var(--surface-line); }
+
+/* The failed job's error and the cancel action sit under the facts. */
+.job-page .form-error { margin-top: 12px; }
+.job-page .job-report-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+
+/* A search's list: what each search was for, then how it ended. A long release title wraps. */
+.job-page .search-list li { grid-template-columns: minmax(6rem, auto) minmax(0, 1fr); align-items: baseline; gap: 2px 16px; }
+.job-page .search-list .search-what { font-weight: 600; font-variant-numeric: tabular-nums; }
+.job-page .search-list .search-outcome { min-width: 0; overflow-wrap: anywhere; }
+.job-page .search-list [data-outcome="grab_failed"] .search-outcome { color: var(--pill-negative-ink); }
+
+/* Scan results read as one dense strip of figures on wide screens. */
+.job-page .stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+
+/* The log is the wide, scrollable block; structured fields render as quiet key=value runs. */
+.job-page .job-log { max-height: 480px; }
+.job-page .job-log .fields { display: block; color: var(--faint); font-family: var(--mono); font-size: var(--fs-sm); }
+.job-page .job-log .log-field { white-space: nowrap; }
+.job-page .job-log .log-field + .log-field { margin-left: 8px; }
+.job-page .job-log .k { color: var(--muted); }
+
+.job-detail .kow-page-title { align-items: flex-end; flex-wrap: wrap; gap: 14px 24px; }
+.job-detail .job-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.job-detail .job-heading h1 { margin: 0; overflow-wrap: anywhere; }
+.job-detail .job-duration { margin: 0; color: var(--faint); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.job-detail .job-heading-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.job-detail .job-heading-actions .job-report-actions { margin: 0; gap: 8px; }
+
+.job-detail .job-overview {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(16rem, 1fr);
+  align-items: start;
+  gap: 16px;
+  margin-block-end: 16px;
+}
+.job-detail .job-summary, .job-detail .job-facts, .job-detail .job-detail-log { min-inline-size: 0; padding: 18px; }
+.job-detail .job-summary {
+  display: grid;
+  align-self: stretch;
+  align-content: start;
+  gap: 14px;
+}
+.job-detail .job-summary h2, .job-detail .job-facts h2 { margin: 0; font-size: var(--fs-lg); font-weight: 600; }
+.job-detail .job-summary .drawer-note { margin: 0; }
+.job-detail .job-task-stats { padding-block-start: 14px; border-block-start: 1px solid var(--surface-line); }
+.job-detail .job-facts .facts {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin-block-start: 14px;
+}
+.job-detail .job-facts .facts div { grid-template-columns: minmax(5rem, 2fr) minmax(0, 3fr); align-items: baseline; }
+
+.job-detail .job-body > .form-error { margin: 0 0 16px; }
+.job-detail .job-body > .job-section { padding-block: 20px; }
+.job-detail .running-list li { grid-template-columns: minmax(0, 1fr) auto; }
+.job-detail .rt-identity { display: grid; gap: 4px; min-inline-size: 0; }
+.job-detail .rt-kind { font-family: inherit; font-weight: 600; text-transform: capitalize; color: var(--text); }
+.job-detail .rt-key { color: var(--faint); }
+.job-detail .rt-actions .btn[aria-pressed="true"] { border-color: var(--faint); }
+
+.job-detail .job-detail-log {
+  position: relative;
+  scroll-margin-block-start: calc(var(--control-height) * 2);
+}
+.job-detail .job-detail-log .job-section { padding: 0; border: 0; }
+.job-detail .job-log-switch { position: absolute; inset-block-start: 18px; inset-inline-end: 18px; }
+.job-detail .job-log-switch + .job-section > h2,
+.job-detail .job-log-switch + .job-section > .live-log-heading {
+  min-block-size: var(--control-height);
+  padding-inline-end: 9rem;
+}
+.job-detail .job-detail-log .live-log-heading { justify-content: flex-start; align-items: center; margin-block-end: 12px; }
+.job-detail .live-log-heading h2 { margin: 0; font-size: var(--fs-lg); font-weight: 600; }
+.job-detail .job-detail-log .job-log { overflow-wrap: anywhere; }
+.job-detail .job-detail-log .log-field { white-space: normal; }
+
+@media (max-width: 860px) {
+  .job-page .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .job-page .facts { grid-template-columns: minmax(0, 1fr); }
+  .job-page .job-log { max-height: 360px; }
+}
+@media (max-width: 860px) {
+  .job-detail .kow-page-title { align-items: flex-start; }
+  /* The phone header keeps a title row's extra children at their full width (`flex: none`, one line), so three buttons ran past the
+     screen. These actions shrink to the row and wrap. */
+  .job-detail .kow-page-title:not(:has(.toolbar)) > .job-heading-actions { flex: 0 1 auto; flex-wrap: wrap; min-width: 0; }
+  .job-detail .job-overview { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 560px) {
+  .job-page .search-list li { grid-template-columns: minmax(0, 1fr); }
+  .job-detail .running-list li { grid-template-columns: minmax(0, 1fr); }
+  .job-detail .live-log-scope { flex-basis: 100%; }
+  .job-detail .job-log-switch { position: static; margin-block-end: 10px; }
+  .job-detail .job-log-switch + .job-section > h2,
+  .job-detail .job-log-switch + .job-section > .live-log-heading { min-block-size: auto; padding-inline-end: 0; }
+  .job-detail .job-detail-log .job-log li { grid-template-columns: auto auto minmax(0, 1fr); gap: 8px; }
+}
+}

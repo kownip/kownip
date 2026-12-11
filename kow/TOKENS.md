@@ -1,0 +1,595 @@
+# KOW design tokens (draft)
+
+## Current base: glass chrome, quiet content, dark
+
+Source of truth in code form: `packages/shared/src/tokens/kow.css`. Values come from the approved
+prototype `design/library-glass/glass.css`. The sections below this one are the
+earlier Linear-based draft, kept for the original theme (see `design/THEMES.md`).
+Nothing here is final until the real build passes the inspector.
+
+The compact floating form-label size is `--fs-2xs` (11px); ordinary small text uses `--fs-xs` (13px).
+
+Roles: `ground #000`, `surface #111`, `raised #2a2a2a`, `skeleton #25282d` (loading blocks, a touch cool so they do not read brown against the warm backdrop wash), text `#fff` / muted
+`#cdcdcd` / faint `#c1c1c1`, one data hue (moss `#9fd35c`), failure `#e5566f`,
+warning `#e5a93b`. The Lounge debug readout (opt-in on each device) shows the room's time in `--debug-room #6cc7e8` and the
+device's gap to it in `--debug-delta #c9a2ff`, so neither reads as the player's own time. The navigation layer is glass: white 9% over the backdrop, a
+1px top edge at 36%, a 1px outline at 16%, `blur(36px) saturate(1.5)`. The header
+is a darker glass (black 55%). Toasts are their own glass: an `18,18,18`
+fill at 58% over a 62% black dim (`--glass-menu`, `--glass-menu-base`); tooltips
+are opaque `17,17,17` at 94% (`tip`). Menus are
+heavier: an `18,18,18` fill at 80% over a 72% black dim with `blur(56px)
+saturate(1.6)` (the `menu` role in `packages/shared/src/tokens/themes/glass.css`), so the backdrop only tints them and the
+labels never sit on a bright patch; a menu over the glass header does not become
+glass on glass. This was a user request: menus are less see-through than toasts. Nested wells are black 40%.
+
+Content is a quiet surface instead: a white 9% fill with a black 25% base, a 1px
+`--surface-line` border at 12%, and a crisp 1px top edge at 26% that fades toward
+the corners. No blur, no vignette, no dim gradient over the fill. The base is a
+single token, `--material-base`, shared with the glass chrome (see "The material
+base" below). Apple's Liquid Glass guidance reserves the material for the
+navigation layer that floats above the content, and content (a table view) stays
+out of it so the hierarchy does not compete (WWDC25 session 219). `DESIGN.md` has
+the quote.
+
+Contrast, WCAG 2.x, computed here against the flat colours:
+
+| Pair | Ratio |
+|---|---|
+| `text` on `ground` | 21.0 |
+| `muted` on `ground` | 13.2 |
+| `faint` on `ground` | 11.7 |
+| `faint` on `surface` | 10.5 |
+| `faint` on `raised` | 8.0 |
+| moss on `ground` | 11.9 |
+| failure red on `ground` | 5.9 |
+| failure red on its pill (`#2c1a20`) | 4.6 |
+| moss on its pill, warning on its pill | 9.0, 7.4 |
+| `text` on neutral pill | 15.9 |
+
+The content surface sits on the backdrop without blur, so its worst case is the
+brightest point of the backdrop, not a blurred average. The three backdrop
+fields composited in DOM order over `ground` peak at `#30623b` (relative
+luminance 0.0968): that is the value used below.
+
+The surface is the white fill at 9% over that backdrop, with the black base at
+25% composited over it. WCAG 2.x relative luminance, computed with a small
+script:
+
+| Pair | Surface over brightest backdrop |
+|---|---|
+| composite colour | `#325439` (L 0.0733) |
+| `text` | 8.5 |
+| `muted` | 5.4 |
+| `faint` | 4.7 |
+| moss | 4.8 |
+
+That is a little below the prototype's glass measurement for content: white 10.7,
+muted 6.7, faint 5.6, moss 6.1 (measured by a subagent over ten viewport sizes;
+I checked it only as far as reading the report). All four still pass AA; the more
+see-through base, with a lighter `--faint` to pay for it, is what the eye
+preferred on the dashboard. Those glass figures still hold for the chrome, where
+the blur and the darker fill remain.
+
+The base and `--faint` are a pair: with the 9% fill, removing the base gives
+muted 3.6 and faint 3.0, both failing AA. At 25% the old `--faint` (#bcbcbc) is
+4.483, just under AA; at `#c1c1c1` it is 4.7. That pairing is the floor. Going
+lighter needs a lighter `--faint` too, so measure the two together; do not lower
+the fill, which is what makes the surface read as lit.
+
+Toasts and tooltips measure separately, because they can sit over the header and
+over the brightest backdrop field. `--glass-menu` is `18,18,18` at 58% and
+`--glass-menu-base` is black 62% under it. Over the brightest field (`#30623b`)
+the panel composites to about `#0c140d`: `muted` is 11.8:1 and `faint` is 10.3:1
+there. Menus are darker still (80% fill over a 72% dim), so they pass by a wider
+margin. If a fill is lowered again, darken the dim layer instead of raising the
+alpha.
+
+Open:
+- `control` `#444` on `ground` is 2.2:1. Controls and focus states need 3:1 for
+  non-text contrast (WCAG 1.4.11); outlines on glass are not measured at all.
+- The failure red on bare glass is 3.0:1. It is only used on its own dark pill or
+  as a graphic, never as text on glass. Keep that rule.
+- The type sizes carry half pixels (`14.5`, `15.5`, `16.5`, ...) because the whole
+  prototype was scaled up 10% mechanically. Round to a clean scale in the build.
+- Backdrop field sizes and the blur radii live in the prototype CSS, not in the
+  tokens file, since they depend on viewport width. Decide where they belong.
+- The `data-theme` switch and a second backdrop colour mixture are backlog items.
+
+## Glass for chrome, Surface for content
+
+The typed material contract — roles, token names and how to add a theme — is in `MATERIALS.md`.
+
+Two materials, split by layer, following Apple's Liquid Glass guidance: the
+material belongs to the navigation layer that floats above the content, and
+content (tables, panels, rows) stays off it. Both are defined in
+`packages/shared/src/tokens/kow.css` and shared components under `packages/shared/src/components/`.
+
+**Chrome: `Glass`** (`Glass.tsx`), kept for the navigation layer only: the
+header, side rail, menus, drawers, toasts, tooltips and the small lit controls inside
+them. It takes a `role` prop — `bar`, `side rail`, `menu`, `sheet`, `toast`, `tip` or
+`control` — and renders `data-material="<role>"`; the look comes from that role's
+recipe in `packages/shared/src/materials/materials.css`, and the values from the theme. Never
+put one glass element on another.
+
+**Content: `Surface`** (`Surface.tsx`), the quiet surface for everything on the
+page. Its `variant` is the content role:
+
+- `panel` — 16px radius (`--radius-panel`), used by `Panel` for dashboard and
+  table panels.
+- `tile` — 12px radius (`--radius-tile`), used by `Tile` for stat tiles.
+- `pending` — the "Not available yet" look: dashed `--surface-line`, transparent,
+  no top edge.
+- `well` — a nested row one step darker than its parent; the list pages' stats
+  cells, failed-file and job lists use it.
+
+A surface is a white 9% fill (`--surface-fill`) with a black 25% base
+(`--surface-base`, an alias of `--material-base`), a 1px `--surface-line` line
+at 12%, and a crisp 1px `--surface-edge` top edge at 26% that fades toward the
+corners. Ghost gridlines use `--surface-faint` (white 6%), one step quieter than
+a border. No blur, no vignette, no dim gradient over the fill: it is lit, not
+pillowy.
+
+**Where the recipe lives.** `packages/shared/src/materials/materials.css` paints every role
+once from the `--mat-<role>-<property>` tokens (`packages/shared/src/tokens/themes/<name>.css`), and
+is the only place the fallbacks for no `backdrop-filter` and reduced transparency
+live. A component names a role and owns only its layout, its hover and selected
+states, and the shapes a breakpoint changes (the phone bar's 34px/30px corners,
+the tab capsule's 999px). `Glass.css` and `Surface.css` are the box and ink only.
+See `MATERIALS.md`.
+
+**The material base (one standard).** Every component that uses the 9% white
+fill gets the same base under it: `--material-base`, black 25%, defined once in
+`packages/shared/src/tokens/kow.css`. `--surface-base` (content) and `--glass-dim` (chrome) are
+aliases, not values of their own. A new material component composes its fill over
+that base; it does not add a base token. The AA floor pairs this base with
+`--faint` at `#c1c1c1`; changing one means re-measuring the other.
+
+- `Surface` panel/tile: fill + base, no blur.
+- `Glass` chrome roles: their own fill, base and blur from the theme; the
+  header, menus, drawers and toasts stay darker than the side rail for legibility.
+  Drawers and dialogs (`sheet`) use the heavy glass: `--glass-heavy` (18,18,18 at 80%) over
+  `--glass-heavy-base` (black 72%) with `--glass-heavy-blur`. Menus use the lighter
+  `--glass-menu` with `--glass-blur` and no dim layer (see MATERIALS.md). `Preview`, `ConfirmDialog` and `Drawer` are the exception: at 80% of the window the heavy fill reads as a hole, so it lightens the sheet to `--glass-stage` over `--glass-stage-base` (36% grey 58 / 6% black) with the same blur, and dims the page with `--scrim-stage` (black 40%).
+  Components inside a `Preview` use the glass fills `--stage-fill`, `--stage-fill-hover` and `--stage-well` (translucent white, with the `--stage-ring` hairline); the rim of a hovered list row is `--sheen-rim-row` and its pane `--glass-row-hover`; a picked row or chip is `--glass-select` (`--glass-select-hover` on hover); `Preview.css` remaps `--active`, `--well` and `--control` to them.
+- The list pages' lower Activity and Jobs sections are not a panel material: they
+  sit on the page ground with a `--rule` hairline, by design.
+
+**Drawer** (`Drawer.tsx`) — heavy-glass chrome that floats `--drawer-inset` (10px) from the window edge
+like the header, `--drawer-w` (460px) wide, `--radius-panel` corners, `--shadow-float`. The title is the dialog's
+`h1`, with an optional `description` line under it (the dialog's accessible description). A `--surface-line` hairline
+shows under the header only while the body is scrolled (`data-scrolled`). The page behind it is dimmed by `--scrim` (black
+78%); `ConfirmDialog` uses the same scrim. Under 520px wide it fills the screen with no frame. Motion is a
+short slide and fade, off under `prefers-reduced-motion`. `actions` puts buttons in the header before the close X (the
+episode details' Previous and Next). The centred variant (`variant="modal"`) is `--modal-w` (1240px) wide; a panel sets
+`--drawer-w` or `--modal-w` on its own class to change the width (the episode details modal uses 1040px). A form dialog
+sets it to `--modal-w-form` (680px). A form with section tabs at the left (`FormSections`) uses `--modal-w-form-nav` (880px) and a fixed height, `--modal-h-form-nav` (940px, up to the window), so a choice in it never resizes it. Under 520px the centred variant fades in only, because its slide
+uses the centring offset. Behind a modal the page dims with `--scrim`, and the page does not scroll; behind a side drawer it dims with `--scrim-stage`. With `back` set, a side or centred panel shows a back arrow before the title and no close
+button; Escape and the backdrop still call `onClose`.
+
+`Drawer`, `Preview` and a page-level `ConfirmDialog` sit in `ModalLayer` (`ModalLayer.tsx`): a full-window, transparent
+native modal `<dialog>`. The browser makes the page behind inert and draws the layer above everything, so they need no
+z-index and no focus trap. A panel that portals out of its place (a `Menu`, a `Spotlight`) goes into the open modal
+dialog through `useOverlayRoot()`; outside it nobody can click it. Hotkey guards that skip while a dialog is open must
+match `dialog[open]` as well as `[role="dialog"]`.
+
+**Preview** (`Preview.tsx`) — the large sibling of `Drawer`, for content that needs room (a sample beside the controls that
+change it, an image). The same heavy-glass panel floating `--stage-inset-x` / `--stage-inset-y` (10vw / 10vh) from the edges, so it is 80% of the
+window each way and the page still shows around it, like an image preview, with a short scale-in (off under `prefers-reduced-motion`); under 520px it fills the
+screen. Escape, the close button and the backdrop close it; focus goes in and returns to the opener. `actions` puts
+controls (a switch, say) in the header's right end beside the close button. Used by the subtitle designer and the
+keyboard shortcuts preview.
+
+**Sheen** — the shimmer on a glass edge says "you can interact with this" and the whole edge lighting says "you can click it"; a disabled control shows neither (MATERIALS.md, Sheen). `--sheen-rim` (white 34%) is the colour of the pointer-lit edge and `--sheen-radius` (200px; 480px and a gentler fade for large surfaces) is how far
+the light reaches. Both are read by the recipe in `materials.css`; see MATERIALS.md, Sheen. The `-large` variants (`--sheen-rim-large`, `--sheen-radius-large`, `--sheen-edge-large`) apply to tile, panel and sheet.
+
+Components on top:
+
+- **`Panel`** (`Panel.tsx`) — a `Surface` panel with an optional `title` (an h2,
+  also the region name). The old `header` vignette and fading divider are gone;
+  a table panel draws one plain hairline under its header row instead.
+- **`Tile`** (`Tile.tsx`) — a `tile` surface with a label, value and optional note.
+  A "Not available yet" figure is a `Surface` with `variant="pending"`.
+- **`Hero`** (`Hero.tsx`, with `HeroActions`, `HeroButton`, `HeroIconButton`, `HeroMenu`,
+  `HeroSelector`, `HeroDivider`) — the billboard at the top of Home and of a movie's and a
+  series' page. One size on all three: `clamp(572px, 70.4vh, 792px)` tall (528px on a phone),
+  40px inset (24px on a phone), `--radius-panel`, a 640px measure for the text; the action row
+  may run wider. Actions are 52px tall at radius 14 (`HeroIconButton` is a 52px square);
+  selectors are 40px. The backdrop fits the hero height at the right, fading into a blurred
+  extension on the left. `HeroTitle` reserves a stable 120px heading area, displays optional title artwork and falls back
+  to text when artwork is unavailable. A page puts its own words in the hero (eyebrow, `h1`, meta, lede) and
+  never resizes it. Content under the hero lines up on `--td-inset`, which equals the hero's inset.
+  `onNext` (with `nextLabel`) adds a chevron strip down the picture's right edge: the chevron fades in when the pointer
+  is over the strip (always visible where there is no hover; above the text block on a phone) and the strip is a
+  button, for the page to step to the next item.
+- **`Toolbar`** (`Toolbar.tsx`, with `ToolGroup`, `ToolDivider` and `Tip`) — the
+  page toolbar: a lead (count, note) at the left and icon-only tools at the right.
+  Every icon button is one `--control-height` square; groups are 8px apart and a
+  1px `--glass-line` divider, 17px tall, separates two groups that both have
+  content. Tooltips are the side rail's label, below the icon. On a phone the dividers,
+  tips and the selection count go, and with `page-head` on the page root the tools
+  share the title's row.
+- **`Rows`** (`Rows.tsx`) — a hairline-separated list of `<li>` inside a panel.
+  It adds no material of its own (no surface inside a surface); the separators
+  use `--surface-line`.
+- **`Menu`** (`Menu.tsx`) — chrome at menu scale: the `menu` role (light frosted glass,
+  see above), a `--radius-panel` panel and 38px rows at
+  `--radius-item` (8px), a
+  token of its own because a menu row is denser than a nav item and must not
+  borrow the pill radius. The panel is portalled to `<body>`, so a table's scroller
+  can never clip it. A chosen entry is a neutral white 12% wash with full-strength ink
+  (never a check mark); hover is neutral white 12%. The one exception is a `toggle` entry in a menu of actions
+  (`role="menuitemcheckbox"`, the title page's Download overview): no wash, ink unchanged, and a `CheckIcon` at the
+  right while it is on, because a wash would read as the chosen value of a picker. Menus never nest. `triggerMaterial` puts a chrome
+  role on the trigger, for an icon trigger that is quiet at rest and glass on hover (the title page's `.quiet`
+  buttons: the `control` role with its fill, blur and edge switched off until hover, focus or open).
+  `container` (a ref) draws the panel into that element instead of `<body>`: the player passes its root, since a
+  fullscreen element draws nothing outside itself.
+- **AuthCard** (`AuthCard.tsx`): the pre-app card (login, admins only). Backdrop, mark, one `Surface` panel; no new tokens. See `PAGES.md`.
+- **Fields** (`Fields.tsx`): `TextInput` (one height, `--well` fill, `--control`
+  line), `Segmented` (a short row of exclusive choices in one pill, the chosen one
+  on `--accent` with `--ground` ink; the optional `labels` map shows other text for a stored value, e.g. `tmdb` as "TMDB"; with `icons` it shows icons only, in square 38px segments, so the
+  track is 44px tall like a search field, and each label becomes that option's name and tooltip; the icon version is a
+  `--radius-chrome` rounded square, not a pill, and its lens is a neutral `--text` wash (`--radius-item`) with `--text` ink, not the accent), `Checkbox` (a native checkbox under a drawn 20px box: `--well` with a `--control`
+  hairline, `--accent` with a `--ground` tick when on, a dash when mixed; the tick draws in with
+  `--dur-base`; pass `label` for a row, or `aria-label` for a bare box in a table or tile), `Switch` (a `role="switch"` button; the track
+  is `--well` with a `--control` hairline and turns `--accent` when on, the thumb
+  `--accent`-side `--ground`), and `ChoiceList` (a vertical radio list where a
+  choice can carry a hint, e.g. "Coming soon", or be disabled), and `Select` (the
+  standard dropdown: a hairline pill with a muted name, the current value and a
+  chevron, opening a single-choice `Menu`; `HeroSelector` is `Select` at hero size).
+- **Swatches** (`Swatches.tsx`): a radio group of round colour dots with a name under each, spread across the
+  row, for colour choices on a phone (more than `Segmented` holds there). Each dot is `[data-swatch="<id>"]` drawn
+  with that element's `--logo-1/2/3` gradient, so its colours come from the stylesheet (`schemes.css`), never the
+  component. The chosen dot has a `--text` ring and its name is `--text` at 600. Press and drag to preview, as in
+  `Segmented`.
+
+The old vignette recipe (radial header gradient plus a divider fading at both
+ends, `--glass-vignette`, `--glass-vignette-soft`, `--glass-divider`) is
+superseded and its tokens are removed. The older flat rules below are also
+superseded (see "Space, shape, density").
+
+---
+
+Status: leaning, nothing agreed. Values only, no stack, no class names (F3). The
+process and the reasons are in `DESIGN.md`. Base: StyleKit's Linear Style, with
+changes listed at the end. Contrast ratios were computed (WCAG 2.x relative
+luminance), not estimated.
+
+Naming: `DESIGN.md` says a token document would take that name and the plan move
+to `DESIGN-PLAN.md`. Not decided, so this file is `TOKENS.md` for now.
+
+## Colour roles
+
+Dark is the first theme. Light uses the same roles. Colour means status or
+action, never decoration. Status is always paired with text or an icon.
+
+| Role | Dark | Light | Use |
+|---|---|---|---|
+| `bg` | `#0a0a0b` | `#fafafa` | Page |
+| `surface` | `#111112` (white 3%) | `#ffffff` | Panels, table, inputs |
+| `surface-hover` | `#19191a` (white 6%) | `#f1f1f3` | Row and button hover |
+| `border` | white 10%, 1px | black 10%, 1px | All dividers and outlines |
+| `text` | `#ffffff` | `#09090b` | Primary |
+| `text-2` | `#a1a1aa` | `#52525b` | Secondary |
+| `text-3` | `#8a8a93` | `#6b6b74` | Muted, labels |
+| `accent` | `#5e6ad2` | `#4f5bc4` | Fills: primary button, selection |
+| `accent-text` | `#7c87e8` | `#4450b8` | Accent used as text or link |
+| `on-accent` | `#ffffff` | `#ffffff` | Text on an accent fill |
+| `success` | `#3fb67a` | `#15803d` | Healthy, succeeded |
+| `warning` | `#e5a53a` | `#8a5a00` | Stale, degraded, needs a look |
+| `danger` | `#f26d6d` | `#c62828` | Failed, unreachable |
+| `info` | `#5aa9e6` | `#1d5fa8` | Running, neutral notice |
+| `focus` | `#7c87e8` | `#4450b8` | 2px outline, 2px offset |
+
+Focus rings show in keyboard mode only. Write `:focus-visible:where([data-input-mode="keyboard"] *)` (no specificity cost)
+in every stylesheet. `installInputModality()` in `main.tsx` sets `data-input-mode` on `<html>`. Text fields (caret fields) keep the
+plain `:focus-visible`; `focusRing.test.ts` enforces the rule and lists those exceptions. In script use `isKeyboardFocus(el)`,
+not `el.matches(':focus-visible')`.
+
+The ring pulses its `outline-offset` from `--focus-ring-start` (default 10px) to `--focus-ring-rest` (default 2px). To move
+a ring, set these two variables, not `outline-offset`. If you set the offset directly, the pulse ends at one place and the ring
+then jumps to another. In a box that clips (a scroll list, a collapse), put both values inside the element, with a few px
+of room for the spring overshoot (for example `.hm-hit`: -9px to -3px). `focusRing.test.ts` checks this too.
+
+Contrast against `bg` (dark) and `bg` (light), AA needs 4.5 for text:
+
+| Pair | Dark | Light |
+|---|---|---|
+| `text` | 19.8 | 19.1 |
+| `text-2` | 7.7 | 7.4 |
+| `text-3` | 5.8 | 5.1 |
+| `accent-text` | 6.1 | 6.5 |
+| `on-accent` on `accent` | 4.7 | 5.8 |
+| `success` | 7.7 | 4.8 |
+| `warning` | 9.2 | 5.7 |
+| `danger` | 6.8 | 5.4 |
+| `info` | 7.8 | 6.2 |
+
+Rules:
+- A notice is panel glass with a gradient from `--notice-tint-strong` to `--notice-tint` and a ring of `--notice-line` (both the warning hue,
+  mixed from `--warning`) laid over it, so it reads as a message and not as another card.
+- One accent. Status colours are not used for buttons or branding.
+- A status never relies on colour alone: badge text says the state ("Failed",
+  "Running"), and an icon shape differs per state.
+- Not yet checked: text on `surface-hover` in both themes, and the focus ring
+  against both themes. The table above is against `bg`; against `surface` the
+  dark ratios drop by about 0.3 to 0.4 (`text-3` is 5.5) and the light ones rise.
+
+## Type
+
+- Sans: Inter, one family. Tracking slightly tight on headings only.
+- Mono: one monospace face, for data only (paths, ids, codecs, log lines,
+  durations). Never for labels or buttons. Face not chosen; use the system
+  monospace stack until it is.
+- Numbers in tables use tabular figures.
+
+| Role | Size / line | Weight |
+|---|---|---|
+| Page title | 20 / 28 | 600 |
+| Section title | 16 / 24 | 600 |
+| Body | 14 / 20 | 400 |
+| Table cell, dense | 13 / 20 | 400 |
+| Label, caption | 12 / 16 | 500 |
+| Data (mono) | 13 / 20 | 400 |
+
+- No hero size. KOW has no marketing page.
+- Labels are sentence case, not uppercase, and are not put above every section.
+- Line length of running text: 65 to 75 characters.
+
+## Space, shape, density
+
+Superseded by the surfaces above: content panels are now 16px-radius quiet
+surfaces with a hairline and a lit top edge, and chrome is glass, not 8px flat
+"no shadows". Kept here for the original theme only.
+
+- Grid: 4px. Scale: 4, 8, 12, 16, 24, 32.
+- Radius: 6px for controls and badges, 8px for panels. Nothing rounder, no pills
+  (status badges are 6px rectangles).
+- Border: 1px `border`. Hierarchy comes from borders and `surface`, not shadow.
+  No shadows.
+- Panels: padding 16px. No panel inside a panel.
+- Density levels (between Grafana and Sonarr): table row 32px by default, 28px
+  compact. Controls 32px tall. Page padding 16px on narrow screens, 24px above.
+- Content width: tables use the full width; forms and prose cap at 720px.
+
+## Motion
+
+- Smooth and slightly springy. Curves are `--ease-*` tokens and durations `--dur-*` tokens in
+  `packages/shared/src/tokens/kow.css`; the full rules, the table of which to use when, and the checklist are in
+  `MOTION.md`. No raw `ease`, `cubic-bezier()` or millisecond values in components.
+- Motion marks change: a value updating, a job moving state. Nothing animates at
+  rest.
+- `prefers-reduced-motion`: no transitions except instant colour change.
+
+## States (every screen)
+
+Defined from the checklist in `DESIGN.md`, with the roles above:
+
+| State | Treatment |
+|---|---|
+| Loading | Skeleton rows at real row height; no spinner over content |
+| Empty | One sentence of what is missing and the one action that fixes it |
+| Error | `danger` badge, the `error.code` in mono, what to do, a retry |
+| Stale | `warning` badge with the age of the data ("updated 2 min ago") |
+| Unreachable | Banner: moss address, last success time, retry; data kept, marked stale |
+| Partial | Section-level error for the failed part; the rest shows (see `unavailable` in `API.md`) |
+
+## Personality
+
+Linear is restrained, so personality cannot come from decoration. Suggested, not
+agreed: the accent, a wordmark for "KOW", and plain wording with a little voice
+in empty states and the first-run text. No mascot. Open: a name treatment and
+whether the accent stays `#5e6ad2`.
+
+## Changes from the Linear Style kit, and why
+
+- **Light theme added.** The kit forbids light backgrounds. You asked for both.
+  The light values here are new and have not been compared with a reference.
+- **`text-3` is `#8a8a93`, not the kit's zinc-500 `#71717a`.** The kit's value
+  is 4.1:1 on `bg`, which fails AA for text.
+- **`accent-text` added.** `#5e6ad2` as text on the dark `bg` is 4.2:1 and
+  fails. It stays valid as a fill with white text (4.7).
+- **Flat accent button, no gradient.** The kit's indigo-to-violet gradient is on
+  the slop list in `DESIGN.md`.
+- **Mono face allowed for data.** The kit bans it; paths and ids need alignment.
+- **Status colours added.** The kit defines none and bans pink, green and orange
+  utility colours. The four here are muted and contrast-checked.
+- **Smaller type, no hero.** Body 14px and 13px dense cells; the kit's 36px hero
+  is dropped. Uppercase tracked labels dropped (the kit's own checklist warns
+  about them).
+- **Radius 6 and 8, not 8 only.** Smaller controls read denser.
+- **Dropped:** the kit's navigation, hero, card-grid and footer templates, the
+  Tailwind class names, and its "refuse" wording, which is written for code
+  generators.
+- **Kept:** near-black base, 1px translucent borders, no shadows, one accent
+  used sparingly, 150ms transitions, Inter, `lg` radius at most.
+
+## Added with the shared tab bar
+
+`SettingsTabs` (`components/SettingsTabs.tsx`, see PAGES.md) and `useQueryTabs`. Classes: `.kow-set-tabs` (the bar and
+body as one block), `.kow-set-tabbar` (12px under it; `data-levels` 1 or 2) and `.kow-set-tabbar-end`, and the wide
+two-level strip `.kow-set-tabstrip` (`-sub`, `-in`, `-div`; the sub slider opens on `--dur-slow`/`--ease-in-out`).
+They replace `.pf-tab-strip*`, `.set-tabbar`, `.logs-tabbar` and `.acq-tabbar`. `Tabs` and `Chips` use manual
+activation (no `manual` prop).
+
+## Added with the Browse page
+
+`Pill` (`neutral|positive|negative|warning|running`, a word with a shape), `FoldToggle` (chevron that
+rotates on `--dur-fast`/`--ease-soft`), `PosterArt` (shared material-tile frame for poster images),
+`PosterStrip` (one scrolling row of poster cells),
+`Spotlight` (a vignette and a glass `sheet` card with an arrow pointing at one element, for a one-time tip; the
+caller owns whether it shows; `mark` gives the target the keyboard-focus outline), `useStored`
+(JSON in `localStorage`), `ShellItem.sub`, and
+the icons `PinIcon`, `ServerIcon`, `ViewSplitIcon`, `ViewShelvesIcon`, `ViewTableIcon`.
+
+## Added with search views
+
+`ViewListIcon` and `ViewCardsIcon` (the search page's List and Cards toggle, an icon `Segmented`). `PosterGrid` cards are links when the item has an `href` (buttons when it has `onOpen` instead), and a full `https://` poster URL (a
+provider poster) is used as it is, without the API base.
+
+## Added with Acquisition
+
+`FormSection` (admin, `components/FormSection.tsx`): a label column (title and a short line, sticky on
+desktop, above the content at 1100px and below) beside the content. It uses only `--fs-*`, `--faint`
+and `--header-h`. `ProfileDrawer`, `FormatDrawer` and `SizeRow` (`components/`, each with its own CSS) and the profile rows in `pages/Acquisition.css`
+and use the same tokens as Settings rows (`--surface-line`, `--muted`, `--faint`, `--accent` for the
+cutoff, the "Saved" stamp and a matching format, `--pill-negative-ink` for errors). `Checkbox` with a `label`
+prop now has a style (`.kow-check-row`, in `Fields.css`): box and label in one row.
+
+`SettingsCard`, `AddCard` and `TipChip` (admin, `components/SettingsCard.tsx` and `.css`): the card grid on Acquisition.
+A card is `--surface` with a `--surface-line` border; on hover the border is `--glass-edge` and the fill `--active`. The
+status dot is `--pill-positive-ink` (active) or `--faint`. A chip is outlined; the cutoff chip is filled with `--accent`
+and `--ground`; a required chip uses `--pill-positive-*` and a negated chip `--pill-negative-*`. The member tip of a group
+chip is `data-material="tip"`. `CloneIcon` (`packages/shared/src/icons/`) is the Clone button. The size slider's track is a
+curve (value to the power 1/1.1), and the size-per-hour tip under a size field is also `data-material="tip"`. The profile editor's size rows (`.psize-*`, in `ProfileSizeRow.css`) use `--control` borders, with `--accent` on a row that has its own limits. A "Not built yet" tag (`.acq-soon`, in `Acquisition.css`) uses `--pill-warning-*`.
+
+## Added with the title page download status
+
+`title/AcquisitionStatus.tsx` and `.css` (classes `acq-*`). The progress ring, the bars and the progress button fill use
+`--text` (white is "on the way"), with tracks in `color-mix` of `--text`; paused or stalled uses `--warning`, failed
+`--negative`, and `--accent` means only "in the library" (the chip and strip segments of held episodes, the complete
+check). The status lane and the card text use `--fs-*`, `--muted` and `--faint`. The progress button
+is a `--control-height` pill at `--radius-control` (44px in a row at 820px and below, the same as the row's other
+buttons; `--phone-action` in the phone sheet) on the `control` material, with its fill width in `--acq-fill`; the card is the `well` material. Bars are `--radius-control`. The season chip
+count is `--faint` on a chip at rest and a dark tint on the pressed (white) chip. Transitions use `--dur-*` and
+`--ease-*` only. New icons (`packages/shared/src/icons/`, 20px, stroke 1.5): `SwapIcon` (Try another release),
+`ClockIcon` (queued, requested) and `WarningIcon` (stalled, failed).
+
+## Added with the Lounge widget
+
+`LoungeWidget` (`apps/app/src/lounge/`, with `LoungeWidget.css`): no new tokens. The header button is the round `icon-btn`
+with a count badge (`--accent` on `--ground`) and a pulse (`--accent`, `--dur-loop`, `--ease-in-out`) when a prompt waits.
+The panel is a `Glass role="menu"` popover, or a `Drawer` on a phone; rows are `data-material="well"`. Marks use
+`--pill-neutral-*` and `--pill-warning-*`; errors `--pill-negative-ink`. New icons: `LoungeIcon` and `CrownIcon`
+(`packages/shared/src/icons/`, 20px, stroke 1.5).
+The player overlays (`PlayerLounge.css`) use `toast` and `sheet` materials; the member dot is `--warning`, the counter `--control`.
+The room's bottom row puts Invite at the left, a small Settings button (host only; the sliders icon at 1em, as tall as the text) in the middle, and Leave and End at the right. The Settings button uses `--control-height-sm` (`28px`), a small text button in a dense row, and `--fs-xs`.
+
+The header pill (also `LoungeWidget.css`): no new tokens. It is always `data-material="control"` glass: a circle out of a room, a pill with the room name in one. With no poster the icon sits right on the glass (no `--well` disc). Hover and open add the `--glass-row-hover` wash. In a room it keeps a
+`--glass-line` hairline; Needs you is `--notice-tint` with a `--notice-line` edge. The bars are `--accent`, the avatar
+ring `--warning`. The width eases with `--dur-slow` / `--ease-elastic`; parts cross-fade with `--dur-base` /
+`--ease-soft`; the bars loop on `--dur-loop` / `--ease-in-out`; the marquee lasts a multiple of `--dur-loop` (longer
+text, more turns). The join notice is the pill itself (it grows to show who started what, with a Join button); no card drops down. In the
+panel the Now Playing card is a `well`, the empty frame is `pending`, the status dots are `--positive`, `--control` and
+`--warning`, the progress fill `--accent` on `--surface-line`. New icons: `InviteIcon`, `LinkIcon`, `PowerIcon`.
+
+## Account button
+
+`AccountMenu` (`packages/shared/src/components/`, styles in `Avatar.css`): no new tokens. On desktop it is a
+`control` glass pill: a 32px `--accent` disc with `--surface` initials (`--fs-xs`), the first word of the display name
+(`--fs-sm`) and a `--muted` chevron. The chevron turns when the menu opens, and the disc grows a little on hover
+(`--dur-base` / `--ease-elastic`). Hover and open add the `--glass-row-hover` wash. At phone width (860px and less) it is
+a 44px glass circle with the initials right on the glass in `--text`, and no name or chevron. A photo fills 34px.
+
+## Added with the sign-in redesign
+
+- `--font-display`: Open Sauce Sans Bold (the logo's face, OFL, Latin subset in `assets/fonts/`), falling back to
+  `--font`. For the pre-app display title only; nothing else uses it.
+- `--phone-bar-h`: `52px`, the phone's flush top bar (`PhoneChrome.css`), without the top safe area.
+- `--phone-tabs-h`: `70px`, the room the phone's floating tab bar takes at the bottom (the 60px bar and its 10px
+  margin), without the bottom safe area. Pages pad their foot by it; the mini player and toasts sit above it.
+- `--fs-input-touch`: `16px`, the smallest text in a field on a touch screen (`base.css` applies it under `(hover: none) and (pointer: coarse)`). iOS Safari zooms the whole page into a focused field with smaller text. Do not block zoom in the viewport meta instead.
+- `--fs-display`: `clamp(34px, 3vw, 44px)`, the sign-in title. The one size above `--fs-title`.
+- `--radius-art`: 28px, the sign-in picture panel. `--inset-art`: 12px, its gap from the window edge.
+- `KownipMark` (`packages/shared/src/icons/KownipMark.tsx`): the chevron and glass bar alone, cut from `KownipLogo`
+  by hand. Keep them in step when the logo changes.
+- Motion: pictures fade in with `--dur-morph` / `--ease-out` and settle from 1.04 scale over `--dur-wash`; strips
+  are staggered by 0.6 × `--dur-fast`. Backdrops then drift along their slant, 3% of their height, back and forth
+  over `--dur-drift` (40s) with `--ease-drift`; alternate strips move in opposite directions. Reduced motion keeps
+  the fade only.
+- `KownipName` (`packages/shared/src/icons/KownipName.tsx`): the logo's "kownip." alone, one em tall, so it sits in a
+  line of `--font-display` text at the same size (`.auth-name`: `height: 1em; vertical-align: -0.2em`). The sign-in
+  title uses it when the server has no name.
+
+## Added with the phone sheets
+
+- `--phone-btn-h`: `40px`, a compact phone action: the Home hero's Play and its round Details and More buttons.
+- `--phone-action`: `44px`, a round phone action with a label under it (`LabelledActions`), and the Play row's height.
+- `--phone-logo-h`: `72px`, the height of the Home hero's clear-art box (the title text uses the same box).
+- `--phone-pages-h`: `20px`, the row of the Home hero's page bars.
+- `--setting-row-h`: `50px`, a row of the grouped settings list (`SettingList.tsx`: `SettingGroup`, `SettingRow`,
+  `SettingValueRow`, `SettingSwitchRow`, `SettingStepperRow`, `Stepper`). Groups are `well` boxes; header and footer
+  are `--fs-xs` in `--muted`.
+- `--field-h`: `40px`, a text field or select in a dialog form (`ModalForm.tsx`), and the button beside one.
+  Its box: `--well` fill, `--control` border, `--radius-item` corners; focus rings it in `--text`.
+- `--space-2xs` (6px), `--space-md` (16px), `--space-lg` (24px): vertical rhythm of the phone action rows and the
+  settings groups.
+- `EmptyState` (`packages/shared/src/components/EmptyState.tsx`): centred `--muted` text at `--fs-md`, the icon in
+  `--faint`. No new colours.
+- Menu rows take `tone: 'danger'` (`--negative`) for an action that removes or ends something.
+- `MinusIcon`: the bar of `AddIcon`, for a stepper's Decrease.
+- The title sheet's colour wash and the floating X use existing tokens (`--ground` for the dim, the `control`
+  material for the X).
+- `--grabber`: white 50%, the title sheet's grab pill over its picture (like the phone's home indicator). That sheet
+  has no top hairline.
+
+## Logo colours
+
+The logo (`KownipLogo` for sign-in, `KownipWordmark` for the nav bar, in
+`packages/shared/src/icons/KownipLogo.tsx`) takes its colours from the page, so it follows the colour scheme.
+
+- `--logo-1`, `--logo-2`, `--logo-3`: the accent gradient (light to deep) on the chevron, the k and the dot
+  on the i. Each scheme, moss included, sets its own in `schemes.css`. `--logo-2` equals the scheme's
+  `--accent`. The values come from `COLOURS` in `design/branding/build.py`: change both together.
+- White parts use `currentColor`. The desktop and phone nav bars and the sign-in name use `--text`.
+
+The file is generated by `design/branding/export_react.py` (as JSX, through `svg_jsx.py`). Do not edit it by hand.
+
+## Not yet done
+
+- Icon set: one set, not chosen.
+- Mono face and the Inter delivery (self-hosted, since KOW may run offline).
+- Contrast of the focus ring and of text on `surface-hover`.
+- Screenshots of the dashboard against the slop list (review gate in
+  `DESIGN.md`).
+
+## Added with the apps that read the library
+
+`OtherApps.css` (admin; Access keys, .strm export, WebDAV, Local mount): no new tokens. A revoked key's row is `--faint` (its pill
+`--muted`); card dates are `--faint` at `--fs-sm`. The last run's counts use `--fs-lg` and `--fs-xs`, with errors in
+`--pill-negative-ink`; run states use the shared pill tones. The not-https note is `--pill-warning-bg` and
+`--pill-warning-ink` at `--radius-item`. Links are `--accent`. `.list-page .pill` in `ListPage.css` now also colours
+`.positive`, `.negative` and `.warning` (it used to override them by load order). Icons reused: `KeyIcon`, `LinkIcon`,
+`FolderIcon`; new: `DriveIcon` (Local mount). The status block classes are `oa-status-*` (they were `oa-run-*`), for
+the export's last run and the mount state. The NFS listener pill sits in `.oa-listener`, its error in
+`--pill-negative-ink` at `--fs-sm`; the mounted folder (`.oa-path`) is `--text` at `--fs-sm` and breaks anywhere.
+
+## Shared settings parts
+
+`Settings.css` and `PageHeader.css` (shared, `packages/shared/src/components/`): the settings layout that Preferences
+and the admin settings pages share. No new tokens. Classes are `kow-set-*` (area, section, intro, group, rows, row,
+name, tag, desc, meta, error, control, stamp, extra) and `kow-page-*` (title, lead, leadrow); they replace the admin
+`set-*` layout rules, Preferences' `pf-section` and `pf-row-*` rules and Developer's `dev-*` row rules.
+
+- Rows: name `--fs-base` 500; description `--muted` at `--fs-sm`; the meta line `--faint` at `--fs-xs` with the key in
+  `--mono`; the error `--pill-negative-ink`; dividers `--surface-line`; the "Saved" stamp `--accent` at `--fs-xs`.
+- Tone: `planned` mutes the name to `--muted`; `advanced` sets it in `--fs-sm`, italic, `--faint`. The tag is
+  `--faint` at `--fs-xs` in a `--surface-line` ring at `--radius-item`.
+- Section intro: title `--fs-lg` 600, line `--faint` at `--fs-sm`, sticky at `--header-h` + 24px.
+- Page head: the title is 32px / 38px (28px / 34px on a phone admin page head); the lead `--faint` at `--fs-md`, at
+  most 62ch, keeps two lines (three between 760px and 1100px, none on a phone).
+- The area fade: out over `--dur-fast` with `--ease-soft` and a 4px drop; in over `--dur-base` with `--ease-out`.
+  The stamp fades in over `--dur-base`. Reduced motion turns both off.
+- Breakpoints: sections stack at 1100px (Developer too, which used 860px); a row's control drops under its text at
+  860px; at 760px the stamp moves onto the name row.
+
+## Added with the Download tables
+
+`AcquisitionDownloads.css` (admin; the Download page's Queue, History and one request's downloads), on a `dt-flat`
+DataTable with the `dl-table` class:
+
+- `--row-h-tall`: `84px`, a table row of two or three lines. Cells are padded `--space-md` by `--gap`.
+- Title and Grabbed: a `--text` line at weight 600, then a `--faint` line at `--fs-xs`. The anime number of an
+  episode is `--muted`. Quality is the neutral `.pill` (`--pill-neutral-bg` / `--pill-neutral-ink`); a result is a
+  toned `.pill`.
+- Status: the word at `--fs-sm` in its tone (`--pill-positive-ink`, `--pill-warning-ink`, `--pill-negative-ink` or
+  `--muted`, set as `--tone` by `.tone-*`), the percent `--muted` in tabular numbers; a 6px bar at
+  `--radius-control` with a `--surface-line` track and a `--tone` fill (its width moves over `--dur-base` with
+  `--ease-soft`); the detail line `--faint` at `--fs-xs`, or `--pill-negative-ink` for an error.
+- The summary line over a table: `--faint` at `--fs-sm`, the numbers `--text` at weight 600 (needs you in
+  `--pill-negative-ink`), the parts split by 1px `--surface-line` rules.
+- Formats: chips at `--radius-control` and `--fs-xs`. A custom format is `--pill-positive-bg` / `--pill-positive-ink`
+  with its score at `--fs-2xs`, opacity .75; a language has a `--surface-line` border and `--muted` text.
+- A linked title or episode underlines on hover; its focus ring is a 2px `--text` outline.
+- Pause, Resume and Remove are `.icon-btn` at `--control-height`. With a pointer at table width they fade in
+  (`--dur-fast`, `--ease-soft`) on the hovered or focused row.

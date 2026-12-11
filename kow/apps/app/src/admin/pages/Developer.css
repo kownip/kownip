@@ -1,0 +1,8 @@
+:where(html[data-app="admin"]) {
+/* Developer: the layout and the rows are the shared settings parts (Settings.tsx in shared), as on Settings. These are
+   the page's own pieces in a row's control. The buttons wrap when they do not fit. */
+.dev-page .kow-set-control { flex-wrap: wrap; }
+.dev-page .dev-error { color: var(--pill-negative-ink); font-size: var(--fs-sm); }
+.dev-page .btn svg { width: 16px; height: 16px; flex: none; }
+.dev-page .dev-needs { color: var(--faint); font-size: var(--fs-xs); }
+}

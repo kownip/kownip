@@ -1,0 +1,32 @@
+:where(html[data-app="admin"]) {
+/* Acquisition: the page's own pieces, laid out like Sonarr and Radarr. Profiles and formats are a grid of cards
+   (one card for each, then an Add card); sizes are a table. The editors are ProfileModal and FormatModal; a size row is SizeRow. */
+/* On a phone the Sizes tools (Reset all) sit in a row of their own; on a wide screen they are in the tab bar (SettingsTabs end). */
+.acquisition-page .acq-tools { display: flex; margin-bottom: 16px; }
+/* Keep title controls alongside the title so they share the same header row. */
+.acquisition-page > .kow-page-title { flex-direction: row; }
+.acquisition-page .acq-title-tools { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.acquisition-page .acq-reset-all { display: inline-flex; align-items: center; gap: 8px; }
+.acquisition-page .acq-reset-all svg { width: 14px; height: 14px; }
+.acquisition-page .acq-sizes-help { margin: 12px 4px 0; color: var(--faint); font-size: var(--fs-sm); }
+.acquisition-page .acq-sizes-help + .acq-sizes-help { margin-top: 6px; }
+
+.acquisition-page ul.acq-cards, .acquisition-page ul.acq-sizes { list-style: none; margin: 0; padding: 0; }
+.acquisition-page ul.acq-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; align-items: stretch; }
+.acquisition-page ul.acq-cards > li { display: grid; }
+
+/* Sizes: a header row, then one row for each quality, with the same columns. */
+.acquisition-page .size-head { display: grid; grid-template-columns: minmax(10rem, 14rem) minmax(0, 1fr) 7rem 7rem 7rem 28px; gap: 10px; padding: 12px 22px; border-bottom: 1px solid var(--surface-line); color: var(--text); font-size: var(--fs-md); font-weight: 600; }
+.acquisition-page .size-head span:nth-child(n + 3):nth-child(-n + 5) { text-align: right; padding-right: 12px; }
+.acquisition-page .size-head span:nth-child(2) { padding-left: 9px; font-weight: 400; color: var(--muted); }
+@media (max-width: 1180px) {
+  .acquisition-page .size-head { grid-template-columns: minmax(0, 1fr) 7rem 7rem 7rem 28px; }
+  .acquisition-page .size-head span:nth-child(2) { display: none; }
+}
+
+/* Phone: the header goes, each field shows its own label, and the cards take the full width. */
+@media (max-width: 860px) {
+  .acquisition-page .size-head { display: none; }
+  .acquisition-page ul.acq-cards { grid-template-columns: minmax(0, 1fr); }
+}
+}

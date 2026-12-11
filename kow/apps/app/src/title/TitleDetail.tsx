@@ -1,0 +1,178 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useTitleSnap } from './useTitleSnap'
+import { useNavigate, useSearchParams } from 'react-router'
+import { useQuery } from '@tanstack/react-query'
+import { CheckIcon, DotsIcon, HeroActions, HeroButton, HeroDivider, HeroIconButton, HeroMenu, PlayIcon, RefreshIcon, useAuth, useOriginName } from '@kow/shared'
+import { TopBar } from '../home/page/TopBar'
+import { useHomeScopes } from '../home/homeScopes'
+import { ChromeProvider } from '../home/chrome'
+import { tokensChrome } from '../home/TokensChrome'
+import { SetItemAnswers } from '../lounge/roomPlay'
+import { closeTitle, toggleTitleHero } from './transition'
+import { useInTitleSheet } from './TitleSheet'
+import { ActionRow, LabelledAction, LabelledMenu, PlayLeft, PlayRow, PlaySide } from './LabelledActions'
+import { type LoadedTitle } from '../queries/titleCalls'
+import { libraryQuery, seriesProgressQuery } from '../queries/titles'
+import { useFastStart, warm } from '../fast-start/warm'
+import { isPartial, resumeAt } from './playback'
+import { SeriesLanguages } from './SeriesLanguages'
+import { mainFile, useTitleMore } from './titleMore'
+import { activityLabel, episodeActivity, useAcquisitionActions, useImportRefresh, useOverviewSetting, useTitleAcquisition } from './acquisition'
+import { FilmAcquisition, FilmAcquisitionCard, SheetAcquisition, AcquisitionCard } from './AcquisitionStatus'
+import { usePhoneLayout } from '../phone/PhoneChrome'
+import './TitleDetail.css'
+import { useEpisode, usePlayer, useProgress, useWatchedToggle } from './detail/hooks'
+import { type OwnedEpisode, type Season, episodeEyebrow, left, share } from './detail/model'
+import { MovieMenus, MovieSelectors } from './detail/MovieMenus'
+import { MoreTitles, MovieDetails, PhoneTitleHeader, TitleHero } from './detail/TitleHeader'
+import { SeasonList } from './detail/SeasonList'
+import { Tip } from './detail/pieces'
+
+/** Play, My list, watched and more, then (for a movie) the Video, Audio and Subtitles choices on the same row. */
+export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; startCollapsed: boolean }) {
+  const page = useRef<HTMLDivElement>(null)
+  const phone = usePhoneLayout()
+  const [collapsedState, setHeroCollapsed] = useState(startCollapsed)
+  // A phone has no hero to collapse: one page that scrolls, header first.
+  const heroCollapsed = collapsedState && !phone
+  useHomeScopes(page)
+  useTitleSnap(title.kind === 'series' && !heroCollapsed && !phone)
+  useOriginName(title.kind === 'movie' ? 'Movie' : 'Show')
+  const info = title.kind === 'movie' ? title.movie : title.series
+  const toggleWatched = useWatchedToggle()
+  const { play, player, burn, setBurn, fileId, setFileId, audio, setAudio } = usePlayer(title.kind === 'movie' ? info.id : undefined)
+  const [search] = useSearchParams()
+  const focus = useEpisode(search.get('episode') ?? undefined).data
+  // Only a series has an episode to reveal: Continue watching scrolls a series down to it, and a movie opens at the top.
+  // A collapsed start shows the episode in the season list, so it does not scroll; a phone never starts collapsed.
+  const reveal = !(startCollapsed && !phone) && title.kind === 'series' && (search.has('resume') || search.has('episode'))
+  // Start at the top unless an expanded series needs to reveal a specific episode.
+  const inSheet = useInTitleSheet()
+  useLayoutEffect(() => { if (!reveal && !inSheet) window.scrollTo(0, 0) }, [info.id, reveal, inSheet])
+  const lib = useQuery(libraryQuery(info.library_id))
+  // Download ahead: opening the page warms the file Play would start.
+  const warmOnOpen = useFastStart()?.title_open
+  useEffect(() => { if (warmOnOpen) warm(info.id, 'title_open') }, [info.id, warmOnOpen])
+  const navigate = useNavigate()
+  // Escape leaves the page, which is Back. An open menu, dialog or text field can keep the key. The episode and
+  // hero toggles also use aria-expanded for their inline layout and should still allow Back.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return
+      if (e.target instanceof Element && e.target.closest('input, textarea, select, video, [contenteditable]')) return
+      if (document.querySelector('[aria-expanded="true"]:not(.td-pick, .td-hero-toggle), [role="menu"], [role="dialog"], dialog[open]')) return
+      closeTitle(navigate)
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [navigate])
+
+  // The hero's action follows the episode to watch in the season the page opened on, and stays there.
+  const [hero, setHero] = useState<{ ep: OwnedEpisode; season: Season }>()
+  const onCurrent = useCallback((ep: OwnedEpisode, season: Season) => setHero((h) => h ?? { ep, season }), [])
+  const itemId = title.kind === 'movie' ? title.movie.id : hero?.ep.id
+  const movieProgress = useProgress(title.kind === 'movie' ? itemId : undefined).data
+  const seriesProgress = useQuery(seriesProgressQuery(title.kind === 'series' ? title.series.id : undefined))
+  const progressById = new Map(seriesProgress.data?.items.map((entry) => [entry.episode_id, entry]) ?? [])
+  const progress = title.kind === 'movie' ? movieProgress : itemId ? progressById.get(itemId) : undefined
+  const movieFile = title.kind === 'movie' ? mainFile(title.movie.files) : undefined
+  // An un-probed file plays too: moss probes it when the stream starts.
+  const playable = title.kind === 'movie' ? !!movieFile : !!hero
+  // A film's download or request (a series shows one per episode, in SeasonList). When the grab goes, the film is
+  // read again and Play comes back.
+  const filmAcquisition = useTitleAcquisition(title.kind === 'movie' ? info.id : undefined)
+  useImportRefresh(info.id, filmAcquisition.data)
+  const acqActions = useAcquisitionActions(info.id)
+  const filmAcq = title.kind === 'movie' ? episodeActivity(filmAcquisition.data?.items ?? [], null, null, playable) : null
+  const code = hero ? `S${hero.season.number}·E${hero.ep.number}` : ''
+  const label = title.kind === 'movie' ? 'Play' : `${isPartial(progress) ? 'Resume' : 'Play'} ${code}`
+  const watched = !!progress?.watched
+  const durationMs = (title.kind === 'movie' ? title.movie.runtime_s : hero?.ep.runtime_s ?? 0) * 1000
+  const watchedLabel = title.kind === 'movie' ? (watched ? 'Mark unwatched' : 'Mark watched') : `${watched ? 'Mark unwatched' : 'Mark watched'} ${code}`.trim()
+  const { state: auth } = useAuth()
+  const admin = auth.status === 'signedIn' && auth.user.is_admin
+  const overview = useOverviewSetting()
+  // More: the admin title actions first, then the general items (titleMore.tsx). Download saves the version picked in
+  // the Version menu, else the one Play starts with.
+  const { more, dialogs } = useTitleMore({ kind: title.kind, id: info.id, name: info.title, title, fileId, onDeleted: () => closeTitle(navigate) })
+
+  const playFrom = (at: number) => {
+    if (!itemId) return
+    if (hero) play(itemId, at, hero.ep.title || `Episode ${hero.ep.number}`, episodeEyebrow(info.title, hero.season, hero.ep))
+    else play(itemId, at, info.title, info.year ? String(info.year) : undefined)
+  }
+  const actions = <>
+    {filmAcq && !playable && <FilmAcquisition a={filmAcq} admin={admin} actions={acqActions} />}
+    {playable && itemId && (
+      <HeroButton primary aria-label={title.kind === 'series' ? label : undefined} title={title.kind === 'series' ? label : undefined}
+        onClick={() => playFrom(resumeAt(progress ?? null))}>
+        <PlayIcon /><span className="td-play-label">{label}</span>{title.kind === 'movie' && isPartial(progress) && <span className="td-left">{left(progress)}</span>}
+      </HeroButton>
+    )}
+    {itemId && <HeroIconButton label={watchedLabel} tip aria-pressed={watched} onClick={() => toggleWatched(itemId, progress, durationMs, title.kind === 'series' ? title.series.id : undefined)}><CheckIcon /></HeroIconButton>}
+  </>
+  const moreAction = more.length > 0 ? <HeroMenu label="More actions" items={more}><DotsIcon /></HeroMenu> : null
+  // The phone's header: the Play row, then the labelled icon row (Watchlist, Watched, a movie's Subtitles and Audio, More).
+  const phoneActions = <>
+    {filmAcq && !playable && <SheetAcquisition a={filmAcq} admin={admin} actions={acqActions} />}
+    {playable && itemId && (
+      <PlayRow>
+        <button type="button" className="btn primary td-ph-play" onClick={() => playFrom(resumeAt(progress ?? null))}>
+          <PlayIcon /><span className="td-play-label">{title.kind === 'movie' && isPartial(progress) ? 'Resume' : label}</span>{isPartial(progress) && <>{' '}<PlayLeft share={share(progress)} left={left(progress)} /></>}
+        </button>
+        {isPartial(progress) && <PlaySide label="Play from beginning" icon={<RefreshIcon />} onClick={() => playFrom(0)} />}
+      </PlayRow>
+    )}
+    <ActionRow label="Title actions">
+      {itemId && <LabelledAction label={watched ? 'Unwatched' : 'Watched'} name={watchedLabel} icon={<CheckIcon />} pressed={watched} onClick={() => toggleWatched(itemId, progress, durationMs, title.kind === 'series' ? title.series.id : undefined)} />}
+      {title.kind === 'movie' && <MovieMenus movie={title.movie} fileId={fileId} onFile={setFileId} audio={audio} onAudio={setAudio} subtitle={burn} onSubtitle={setBurn} more={more} />}
+      {title.kind === 'series' && more.length > 0 && <LabelledMenu label="More" menuLabel="More actions" items={more} icon={<DotsIcon />} />}
+    </ActionRow>
+    {filmAcq && playable && <AcquisitionCard a={filmAcq} header={activityLabel(filmAcq)} compact />}
+  </>
+
+  return (
+    <ChromeProvider value={tokensChrome}>
+      <div ref={page} className={`hm td${phone ? ' td--phone' : ''}${inSheet ? ' td--sheet' : ''}`} data-skin="tokens" data-hero-collapsed={heroCollapsed || undefined}>
+        {title.kind === 'series' && !heroCollapsed && !phone && <span className="td-snap" aria-hidden />}
+        {!inSheet && <TopBar onBack={() => closeTitle(navigate)} />}
+        <main>
+          {phone ? (
+            <PhoneTitleHeader info={info} kind={title.kind}>{phoneActions}</PhoneTitleHeader>
+          ) : <TitleHero info={info} kind={title.kind} library={lib.data?.name} collapsed={heroCollapsed}
+            onToggle={(animate) => toggleTitleHero(() => setHeroCollapsed((value) => !value), animate)} more={more}>
+            {(collapse) => title.kind === 'series' ? (
+              <HeroActions className="td-series-actions">
+                <div className="td-series-buttons">{actions}</div>
+                {collapse}
+                <div className="td-series-trailing">
+                  {moreAction}
+                  <SeriesLanguages id={title.series.id} />
+                </div>
+              </HeroActions>
+            ) : (
+              <HeroActions>
+                {actions}
+                {moreAction}
+                <HeroDivider />
+                <MovieSelectors movie={title.movie} fileId={fileId} onFile={setFileId} audio={audio} onAudio={setAudio} subtitle={burn} onSubtitle={setBurn} />
+              </HeroActions>
+            )}
+          </TitleHero>}
+          {title.kind === 'movie' && (
+            <>
+              {filmAcq && !phone && <FilmAcquisitionCard a={filmAcq} />}
+              <MovieDetails movie={title.movie} />
+              <MoreTitles libraryId={info.library_id} selfId={info.id} library={lib.data?.name} />
+            </>
+          )}
+          {dialogs}
+          {title.kind === 'series' && <SeasonList series={title.series} progress={progressById} progressPending={seriesProgress.isPending} play={play} onCurrent={onCurrent} focus={focus} reveal={reveal} fillViewport={heroCollapsed} overview={overview} />}
+        </main>
+      </div>
+      {player}
+      <Tip />
+      <SetItemAnswers />
+    </ChromeProvider>
+  )
+}

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 90">
+  <defs>
+    <linearGradient id="moss" x2=".28" y2="1">
+      <stop stop-color="#d6f58a"/>
+      <stop offset=".5" stop-color="#9fd35c"/>
+      <stop offset="1" stop-color="#1e9a96"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(13 0) skewX(-14)">
+    <path d="M29 20 54 45 29 70" fill="none" stroke="url(#moss)" stroke-width="17" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="65" y="12" width="14" height="66" rx="6" fill="url(#moss)"/>
+  </g>
+</svg>

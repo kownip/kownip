@@ -1,0 +1,210 @@
+import { useEffect, useId, useRef, useState } from 'react'
+import {
+  ChevronIcon, Collapse, DotsIcon, Menu, MovieIcon, SeriesIcon, SkeletonBar, usePhoneLayout, type MenuEntry,
+} from '@kow/shared'
+import type { Job, LibraryCounts } from '../api/queries/jobs'
+import { Progress } from '../components/JobProgress'
+import { LibraryDetails, LibrarySheet } from './LibraryDetails'
+import { Dash, StatusPill } from './LibraryStatus'
+import type { LibraryRow } from './librariesModel'
+import { AppLink, libraryPath } from '../router'
+import './LibraryCards.css'
+
+export interface LibraryCardActions {
+  /** Open the library's page. */
+  onOpen: (id: string) => void
+  onEdit: (id: string) => void
+  onRemove: (id: string) => void
+  onScan: (id: string) => void
+  onRefreshMetadata: (id: string) => void
+  onCancel: (jobId: string) => void
+  /** Open the rename preview of the library's files. */
+  onRename: (id: string) => void
+}
+
+type Modifiers = { shift: boolean; meta: boolean; ctrl: boolean }
+
+interface CardProps {
+  row: LibraryRow
+  counts: LibraryCounts | undefined
+  jobs: Job[]
+  now: Date
+  open: boolean
+  selecting: boolean
+  selectedIds: ReadonlySet<string>
+  onToggle: () => void
+  onSelect: (id: string, modifiers: Modifiers) => void
+  onLongPress: (id: string) => void
+  actions: LibraryCardActions
+  // What a row's menu offers when its row is one of several selected: the actions that apply to all.
+  onScanSelected: () => void
+  onRefreshSelected: () => void
+  onRemoveSelected: () => void
+}
+
+function LibraryCard({ row, counts, jobs, now, open, selecting, selectedIds, onToggle, onSelect, onLongPress, actions, onScanSelected, onRefreshSelected, onRemoveSelected }: CardProps) {
+  const { lib, running } = row
+  const panelId = useId()
+  const nameId = useId()
+  const factsId = useId()
+  // A phone: a compact row; a tap opens the details in a bottom sheet instead of unfolding them.
+  const phone = usePhoneLayout()
+  const [visited, setVisited] = useState(open)
+  if (open && !visited) setVisited(true)
+
+  const hold = useRef<{ timer: number; x: number; y: number } | null>(null)
+  const swallowClick = useRef(false)
+  const cancelHold = () => {
+    if (hold.current) window.clearTimeout(hold.current.timer)
+    hold.current = null
+  }
+  useEffect(() => () => window.clearTimeout(hold.current?.timer), [])
+
+  const selected = selectedIds.has(lib.id)
+  const many = selectedIds.size > 1 && selectedIds.has(lib.id)
+  const items: MenuEntry[] = many ? [
+    { group: `${selectedIds.size} libraries selected` },
+    { label: 'Scan selected', onSelect: onScanSelected },
+    { label: 'Refresh metadata of selected', onSelect: onRefreshSelected },
+    'separator',
+    { label: 'Remove selected', onSelect: onRemoveSelected },
+  ] : [
+    { label: 'Open library', onSelect: () => actions.onOpen(lib.id) },
+    { label: 'Scan library', onSelect: () => actions.onScan(lib.id) },
+    { label: 'Refresh metadata', onSelect: () => actions.onRefreshMetadata(lib.id) },
+    { label: 'Rename files', onSelect: () => actions.onRename(lib.id) },
+    ...(running ? [{ label: 'Cancel job', onSelect: () => actions.onCancel(running.id) }] : []),
+    'separator',
+    { label: 'Edit library', onSelect: () => actions.onEdit(lib.id) },
+    { label: 'Remove library', onSelect: () => actions.onRemove(lib.id) },
+  ]
+
+  const movies = lib.kind === 'movies'
+  const count = movies ? counts?.movies : counts?.series
+  const unit = movies ? (count === 1 ? 'movie' : 'movies') : (count === 1 ? 'show' : 'shows')
+
+  return (
+    <li className="library-card" data-material="panel" data-selected={selected || undefined}>
+      {/* The toggle covers the whole header (its ::after), so a click anywhere on the row unfolds the details; the name
+          (a link to the library, on a wide screen outside select mode) and the menu sit above it. */}
+      <div className="library-card-header">
+        <button
+          type="button"
+          className="library-card-toggle"
+          aria-labelledby={nameId}
+          aria-describedby={factsId}
+          aria-expanded={phone ? undefined : open}
+          aria-controls={phone ? undefined : panelId}
+          aria-haspopup={phone ? 'dialog' : undefined}
+          aria-pressed={selecting || selected ? selected : undefined}
+          onPointerDown={(event) => {
+            swallowClick.current = false
+            if (document.querySelector('[role="menu"]')) return
+            if (event.pointerType !== 'touch' && !(event.button === 0 && window.matchMedia?.('(max-width: 860px)').matches)) return
+            cancelHold()
+            hold.current = {
+              x: event.clientX,
+              y: event.clientY,
+              timer: window.setTimeout(() => {
+                hold.current = null
+                swallowClick.current = true
+                navigator.vibrate?.(10)
+                onLongPress(lib.id)
+              }, 450),
+            }
+          }}
+          onPointerMove={(event) => {
+            const press = hold.current
+            if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 8) cancelHold()
+          }}
+          onPointerUp={cancelHold}
+          onPointerCancel={cancelHold}
+          onContextMenu={(event) => {
+            if (hold.current || swallowClick.current) event.preventDefault()
+          }}
+          onClick={(event) => {
+            if (swallowClick.current && event.detail > 0) {
+              swallowClick.current = false
+              return
+            }
+            if (event.detail > 1) return
+            if (selecting) onSelect(lib.id, { shift: event.shiftKey, meta: event.metaKey, ctrl: event.ctrlKey })
+            else onToggle()
+          }}
+          onKeyDown={(event) => {
+            if (selecting && event.key === 'Enter') {
+              event.preventDefault()
+              onToggle()
+            }
+          }}
+          onDoubleClick={() => {
+            if (!selecting || !window.matchMedia?.('(max-width: 860px)').matches) actions.onEdit(lib.id)
+          }}
+        >
+          <ChevronIcon className="library-card-chevron" />
+        </button>
+        <span className="library-card-glyph" data-material="well">
+          {movies ? <MovieIcon /> : <SeriesIcon />}
+        </span>
+        <span className="library-card-identity">
+          {phone || selecting
+            ? <span className="nm" id={nameId}>{lib.name}</span>
+            : <AppLink className="nm" id={nameId} to={libraryPath(lib.id)}>{lib.name}</AppLink>}
+        </span>
+        <span id={factsId} className="library-card-facts">
+          <span className="library-card-count">{count === undefined ? <Dash title="Counts are unavailable right now." /> : `${count.toLocaleString('en-GB')} ${unit}`}</span>
+          <span className="library-card-state"><StatusPill kind={row.kind} job={running} /></span>
+        </span>
+        <Menu
+          label={many ? `Actions for ${selectedIds.size} selected libraries` : `Actions for ${lib.name}`}
+          triggerClassName="icon-btn row-menu"
+          triggerLabel={`Actions for ${lib.name}`}
+          items={items}
+        >
+          <DotsIcon />
+        </Menu>
+      </div>
+      {running && <div className="library-card-progress"><Progress job={running} library={lib.name} /></div>}
+      {phone ? open && (
+        <LibrarySheet onClose={onToggle} row={row} counts={counts} jobs={jobs} now={now}
+          onOpen={actions.onOpen} onScan={actions.onScan} onRefreshMetadata={actions.onRefreshMetadata} onEdit={actions.onEdit}
+        />
+      ) : (
+        <div id={panelId} aria-hidden={!open || undefined}>
+          <Collapse open={open}>
+            {visited && <LibraryDetails row={row} counts={counts} jobs={jobs} now={now}
+              onOpen={actions.onOpen} onScan={actions.onScan} onRefreshMetadata={actions.onRefreshMetadata} onEdit={actions.onEdit}
+            />}
+          </Collapse>
+        </div>
+      )}
+    </li>
+  )
+}
+
+export function LibraryCards({ rows, counts, loading = false, ...props }: Omit<CardProps, 'row' | 'counts' | 'open' | 'onToggle'> & {
+  rows: LibraryRow[]
+  counts: Map<string, LibraryCounts>
+  loading?: boolean
+}) {
+  const [expandedId, setExpandedId] = useState<string | null>(null)
+  return (
+    <ul className="library-cards" aria-label="Libraries" aria-busy={loading || undefined}>
+      {loading && [0, 1, 2].map((index) => (
+        <li key={index} className="library-card library-card-skeleton" data-material="panel" aria-hidden="true">
+          <SkeletonBar width="60%" />
+        </li>
+      ))}
+      {rows.map((row) => (
+        <LibraryCard
+          key={row.lib.id}
+          row={row}
+          counts={counts.get(row.lib.id)}
+          open={expandedId === row.lib.id}
+          onToggle={() => setExpandedId((current) => current === row.lib.id ? null : row.lib.id)}
+          {...props}
+        />
+      ))}
+    </ul>
+  )
+}

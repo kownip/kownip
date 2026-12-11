@@ -1,0 +1,67 @@
+.sr-page { display: grid; gap: var(--gap); align-content: start; }
+/* Inputs, hints and the Discover page stay in a reading column; result panels (.sr-wide) use the full width. */
+.sr-page > * { width: 100%; max-width: 820px; }
+.sr-page > .sr-wide { max-width: none; }
+.sr-page h1 { margin: 8px 0 4px; font-size: 32px; line-height: 38px; font-weight: 600; letter-spacing: -0.01em; }
+.sr-bar { display: flex; gap: 12px; align-items: center; }
+.sr-bar .sr-form { flex: 0 1 820px; }
+.sr-form { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+/* The view toggle sits at the far right of the page, beside the search form. */
+.sr-views { display: flex; margin-left: auto; align-self: flex-start; }
+.sr-field { flex: 1 1 260px; display: flex; align-items: center; gap: 10px; padding: 0 14px; min-height: 44px; border: 1px solid var(--control); border-radius: var(--radius-item); color: var(--muted); }
+.sr-field svg { width: 18px; height: 18px; flex: none; }
+.sr-field input { flex: 1; min-width: 0; border: 0; background: none; color: var(--text); font: inherit; outline: none; }
+.sr-field:focus-within { border-color: var(--text); }
+.sr-hint { margin: 0; color: var(--muted); font-size: var(--fs-sm); }
+.sr-error { margin: 0; color: var(--pill-negative-ink); font-size: var(--fs-md); }
+.sr-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.sr-hit { display: flex; align-items: center; gap: 14px; width: 100%; padding: 8px; border: 0; border-radius: var(--radius-item); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.sr-hit:hover { background: var(--active); }
+.sr-poster { width: 80px; height: 120px; flex: none; border-radius: var(--radius-item); object-fit: cover; background: var(--raised); }
+.sr-text { display: grid; gap: 2px; min-width: 0; }
+.sr-text b { font-weight: 500; }
+.sr-text span { color: var(--muted); font-size: var(--fs-xs); }
+.sr-state.is-owned { color: var(--text); }
+/* Why a hit matched when its title did not: moss's excerpt, the matched words in --text. */
+.sr-text .sr-snippet { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.sr-snippet mark { background: none; color: var(--text); font-weight: 600; }
+.sr-detail { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 20px; align-items: start; }
+.sr-detail p { margin: 0 0 10px; }
+.sr-cover { width: 160px; border-radius: var(--radius-item); background: var(--raised); }
+.sr-meta { color: var(--muted); font-size: var(--fs-sm); }
+
+@media (max-width: 600px) {
+  .sr-detail { grid-template-columns: minmax(0, 1fr); }
+  .sr-cover { width: 120px; }
+}
+.sr-adv { display: grid; gap: 16px; }
+.sr-group { display: grid; gap: 6px; border: 0; margin: 0; padding: 0; min-width: 0; }
+.sr-group legend, .sr-legend { padding: 0; color: var(--muted); font-size: var(--fs-xs); }
+.sr-group select, .sr-group input[type='number'] { max-width: 260px; min-height: 40px; padding: 0 12px; border: 1px solid var(--control); border-radius: var(--radius-item); background: none; color: var(--text); font: inherit; }
+.sr-group select:disabled, .sr-group input:disabled { opacity: 0.5; }
+.sr-check { display: inline-flex; align-items: center; gap: 8px; margin-right: 16px; cursor: pointer; }
+.sr-check[data-off] { opacity: 0.5; cursor: default; }
+
+/* Phone: the top bar's field is the search field (PhoneChrome), so the page keeps only Advanced and the view toggle. */
+@media (max-width: 760px) {
+  .sr-form .sr-field, .sr-form button[type="submit"] { display: none; }
+}
+
+/* Phone: no List/Cards switch (always the list), Advanced is a gear at the end of the "Search" heading row (centred on it)
+   that opens a bottom sheet, and the
+   rows are compact. */
+@media (max-width: 760px) {
+  .sr-page { position: relative; }
+  .sr-page h1 { padding-right: 52px; }
+  .sr-bar { min-height: 0; }
+  .sr-gear { position: absolute; top: 5px; right: 0; width: 44px; height: 44px; margin: 0; border-radius: 50%; }
+  .sr-list { gap: 0; }
+  .sr-list li + li .sr-hit { border-top: 1px solid var(--surface-line); border-radius: 0; }
+  .sr-hit { gap: 12px; padding: 8px 0; }
+  .sr-poster { width: 48px; height: 72px; }
+  .sr-text b { overflow: hidden; font-size: var(--fs-sm); white-space: nowrap; text-overflow: ellipsis; }
+}
+.sr-gear { position: relative; }
+.sr-gear svg { width: 20px; height: 20px; }
+.sr-gear-dot { position: absolute; top: 8px; right: 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--ground); }
+.sr-adv-sheet .sr-adv { padding-top: 4px; }

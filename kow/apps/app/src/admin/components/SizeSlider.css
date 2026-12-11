@@ -1,0 +1,11 @@
+:where(html[data-app="admin"]) {
+/* The size slider: one track, three round thumbs. The bar between the minimum and the maximum is lit. */
+.size-slider { padding: 0 9px; min-width: 0; }
+.size-track { position: relative; height: 4px; border-radius: 2px; background: var(--control); }
+.size-fill { position: absolute; top: 0; bottom: 0; border-radius: 2px; background: var(--accent); opacity: 0.55; }
+.size-thumb { position: absolute; top: 50%; width: 18px; height: 18px; margin: -9px 0 0 -9px; border: 2px solid var(--accent); border-radius: 50%; background: var(--surface); cursor: grab; touch-action: none; transition: box-shadow var(--dur-fast) var(--ease-soft); }
+.size-thumb[data-thumb="preferred"] { background: var(--accent); }
+.size-thumb:hover { box-shadow: 0 0 0 4px var(--well); }
+.size-thumb:active { cursor: grabbing; }
+.size-thumb:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--accent); --focus-ring-rest: 3px; }
+}

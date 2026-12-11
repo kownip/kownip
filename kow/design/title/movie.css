@@ -1,0 +1,123 @@
+/* Movie title page mock-up. Tokens only; shared parts (.btn, .art, .facts, .chips, .row, .card) come from title.css.
+   Content is quiet surface, no glass. The one filled control is Play. */
+.gapsw { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; color: var(--muted); font-size: var(--fs-sm) }
+body.gaps [data-needs] { outline: 1px dashed var(--warning); outline-offset: 4px }
+body.gaps [data-needs]::before { content: attr(data-needs); display: block; margin-bottom: 6px; color: var(--warning); font-size: var(--fs-xs) }
+
+/* ---- hero (shared by every layout, and by the series page) ---- */
+.mh { position: relative; display: flex; align-items: flex-end; min-height: 520px }
+.mh .art { position: absolute; inset: 0 }
+.mh::after { content: ''; position: absolute; inset: 0; background: linear-gradient(0deg, var(--ground) 2%, rgba(0,0,0,.5) 42%, rgba(0,0,0,.2)), linear-gradient(90deg, rgba(0,0,0,.72), transparent 62%) }
+.mh-top { position: absolute; z-index: 2; top: var(--gap); left: var(--pad); display: flex; align-items: center; gap: 12px; font-size: var(--fs-sm) }
+.mh-top .back { padding: 6px 14px; font-weight: 500 }
+.mh-top .crumb { color: var(--muted) }
+.mh-copy { position: relative; z-index: 1; display: grid; gap: 14px; width: 100%; max-width: 760px; padding: 0 40px 32px }
+.mh-copy h1 { font-size: clamp(var(--fs-title), 6vw, 56px); line-height: 1.03; letter-spacing: -.02em }
+.mh-copy .actions { margin-top: 6px }
+.btn.ghost { background: none }
+.btn.ghost:hover, .btn.round:hover { background: var(--active) }
+.mh.split { align-items: flex-end; justify-content: space-between; gap: 40px; padding-right: 40px }
+
+/* ---- spec sheet pieces ---- */
+.sheet { padding: 8px 40px 56px }
+.sheet > section { padding-top: 36px }
+.sec-t { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 14px }
+.sec-t h2 { font-size: var(--fs-lg); font-weight: 600 }
+.sec-t span { color: var(--muted); font-size: var(--fs-sm) }
+.cols3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 }
+.col { min-width: 0; padding: 0 28px; border-left: 1px solid var(--rule) }
+.col:first-child { padding-left: 0; border-left: 0 }
+.col:last-child { padding-right: 0 }
+.big { font-size: 30px; font-weight: 600; letter-spacing: -.015em; line-height: 1.1 }
+.big small { font-size: var(--fs-md); font-weight: 400; color: var(--muted); letter-spacing: 0 }
+.sub { margin-top: 4px; color: var(--muted); font-size: var(--fs-sm) }
+.pick { list-style: none; margin: 14px 0 0; padding: 0 }
+.pick li { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 10px; align-items: baseline; padding: 9px 0; border-top: 1px solid var(--rule); cursor: pointer }
+.pick li:hover { color: var(--text) }
+.pick .dot { width: 14px; height: 14px; margin-top: 3px; border: 1.5px solid var(--faint); border-radius: 50% }
+.pick li[aria-checked=true] .dot { border-color: var(--text); background: radial-gradient(var(--text) 0 4px, transparent 5px) }
+.pick li[aria-checked=true] { color: var(--text) }
+.pick li { color: var(--meta) }
+.pick em { font-style: normal; color: var(--muted); font-size: var(--fs-sm); white-space: nowrap }
+.pick small { display: block; color: var(--muted); font-size: var(--fs-xs) }
+.kvs { display: grid; grid-template-columns: auto 1fr; gap: 6px 18px; margin: 16px 0 0; font-size: var(--fs-sm) }
+.kvs dt { color: var(--muted) } .kvs dd { margin: 0; text-align: left }
+.verdict { display: inline-flex; align-items: center; gap: 8px; color: var(--text); font-size: var(--fs-sm); font-weight: 500 }
+.verdict::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--accent) }
+.vers { display: flex; gap: 6px; flex-wrap: wrap }
+
+/* ---- track table (layout B) ---- */
+.tt { width: 100%; border-collapse: collapse; font-size: var(--fs-md) }
+.tt th { padding: 0 12px 8px 0; color: var(--muted); font-size: var(--fs-xs); font-weight: 500; letter-spacing: .04em; text-align: left; text-transform: uppercase }
+.tt td { padding: 10px 12px 10px 0; border-top: 1px solid var(--rule) }
+.tt tr.grp td { padding-top: 22px; border-top: 0; color: var(--muted); font-size: var(--fs-xs); font-weight: 500; letter-spacing: .04em; text-transform: uppercase }
+.tt td.r, .tt th.r { text-align: right; padding-right: 0 }
+.tt tr.on td { color: var(--text) } .tt tr td { color: var(--meta) }
+.tt tr.on td:first-child { box-shadow: inset 2px 0 0 var(--text); padding-left: 12px }
+.side { position: sticky; top: 24px; display: grid; gap: 18px; align-self: start }
+.two { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 48px }
+
+/* ---- panel beside the hero (layout C) ---- */
+.pane { position: relative; z-index: 1; align-self: end; width: 340px; margin-bottom: 32px; padding: 18px 20px; border: 1px solid var(--surface-line); border-radius: var(--radius-panel); background: var(--surface) }
+.pane h3 { font-size: var(--fs-xs); font-weight: 500; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); margin: 16px 0 0 }
+.pane h3:first-child { margin-top: 0 }
+.pane .pick { margin-top: 6px } .pane .pick li { padding: 7px 0 }
+.pane .vl { margin-top: 6px; font-size: var(--fs-md) }
+
+/* ---- people ---- */
+.people { display: grid; grid-auto-flow: column; grid-auto-columns: 118px; gap: 18px; overflow-x: auto; padding-bottom: 6px }
+.person { text-align: left } .person b { display: block; font-weight: 600; font-size: var(--fs-sm) } .person span { display: block; color: var(--muted); font-size: var(--fs-xs) }
+.avatar { display: grid; place-items: center; aspect-ratio: 1; margin-bottom: 8px; border-radius: 50%; font-weight: 600; font-size: var(--fs-lg); color: hsl(var(--h) 40% 86%); background: hsl(var(--h) 30% 20%) }
+.crew { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px 32px; margin: 0 }
+.crew dt { color: var(--muted); font-size: var(--fs-xs); font-weight: 500; letter-spacing: .04em; text-transform: uppercase }
+.crew dd { margin: 2px 0 0; font-size: var(--fs-md) }
+.credits { display: grid; grid-template-columns: 1fr 1fr; gap: 0 48px }
+.credits div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; padding: 9px 0; border-top: 1px solid var(--rule) }
+.credits span { color: var(--muted); font-size: var(--fs-sm); text-align: right }
+.det { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 18px 32px; margin: 0 }
+.det dt { color: var(--muted); font-size: var(--fs-xs); font-weight: 500; letter-spacing: .04em; text-transform: uppercase } .det dd { margin: 2px 0 0 }
+
+@media (max-width: 820px) {
+  .mh { min-height: 440px } .mh-copy { padding: 0 18px 24px } .mh.split { flex-direction: column; align-items: stretch; gap: 0; padding-right: 0 }
+  .sheet { padding: 4px 18px 40px }
+  .cols3 { grid-template-columns: 1fr } .col, .col:first-child, .col:last-child { padding: 18px 0; border-left: 0; border-top: 1px solid var(--rule) } .col:first-child { border-top: 0 }
+  .two { grid-template-columns: 1fr } .side { position: static }
+  .pane { width: auto; margin: 0 18px 24px }
+  .crew, .credits { grid-template-columns: 1fr }
+  .mh-copy .btn:not(.round):not(.primary) { padding: 0 16px }
+}
+.pane .pick li { grid-template-columns: 18px minmax(0, 1fr) auto }
+.pane .pick small { display: inline; margin-left: 8px }
+.pane .pick span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+
+/* ---- compact dropdowns ---- */
+.sels { display: flex; flex-wrap: wrap; gap: 8px }
+.dd { position: relative }
+.dd-b { height: 36px; padding: 0 12px 0 14px; gap: 8px; font-weight: 500; font-size: var(--fs-sm) }
+.dd-b .k { color: var(--muted); font-weight: 400 }
+.dd-b svg { width: 16px; height: 16px; color: var(--muted) }
+.dd.open .dd-b { background: var(--active) }
+.dd-l { position: absolute; z-index: 20; top: calc(100% + 6px); left: 0; min-width: 220px; margin: 0; padding: 6px; list-style: none; border: 1px solid var(--surface-line); border-radius: var(--radius-panel); background: var(--surface-solid, var(--ground)); box-shadow: 0 12px 32px rgba(0,0,0,.5) }
+.dd-l li { display: grid; grid-template-columns: 18px 1fr; gap: 8px; align-items: center; padding: 8px 10px; border-radius: var(--radius-item); color: var(--meta); font-size: var(--fs-sm); cursor: pointer; white-space: nowrap }
+.dd-l li:hover { background: var(--active); color: var(--text) }
+.dd-l li svg { width: 16px; height: 16px; opacity: 0 }
+.dd-l li[aria-selected=true] { color: var(--text) } .dd-l li[aria-selected=true] svg { opacity: 1 }
+.dd-l small { margin-left: 8px; color: var(--muted); font-size: var(--fs-xs) }
+.bar2 { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 0 4px }
+.mh-copy .sels { margin-top: 2px }
+.actions .vr { width: 1px; height: 24px; margin: 0 4px; background: var(--surface-line) }
+
+/* ---- chapters ---- */
+.chap { display: grid; grid-auto-flow: column; grid-auto-columns: 232px; gap: 14px; overflow-x: auto; padding-bottom: 10px; scrollbar-width: thin; scroll-snap-type: x proximity }
+.ch { scroll-snap-align: start; min-width: 0 }
+.ch .th { position: relative; aspect-ratio: 16 / 9; border-radius: var(--radius-tile); overflow: hidden; margin-bottom: 8px }
+.ch b { display: block; font-size: var(--fs-sm); font-weight: 500; color: var(--meta); white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.ch:hover b { color: var(--text) }
+.ch .at { position: absolute; left: 8px; bottom: 8px; padding: 2px 7px; border-radius: var(--radius-item); background: rgba(0,0,0,.62); font-size: var(--fs-xs); font-variant-numeric: tabular-nums }
+.ch .disc { position: absolute; inset: 0; display: grid; place-items: center; opacity: 0; transition: opacity var(--dur-fast) var(--ease-soft) }
+.ch .disc svg { width: 28px; height: 28px; fill: var(--text) }
+.ch:hover .disc, .ch:focus-visible .disc { opacity: 1 }
+.ch:hover .th::after { content: ''; position: absolute; inset: 0; background: rgba(0,0,0,.28) }
+.ch .disc { z-index: 1 }
+@media (max-width: 820px) { .chap { grid-auto-columns: 180px } }
+.mh-copy:has(.vr) { max-width: none } @media (max-width: 820px) { .actions .vr { display: none } }

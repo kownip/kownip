@@ -1,0 +1,827 @@
+# Building a page in KOW
+
+This is the recipe for admin pages (`apps/app/src/admin`). The client (`apps/app`) will get its own once its
+browse screens exist; it shares the tokens, materials and components in `@kow/shared`.
+
+The Libraries page is the reference, and Jobs (`apps/app/src/admin/pages/Jobs.tsx`) is the second page
+built the same way, so read both. Read `apps/app/src/admin/pages/Libraries.tsx` and
+`TOKENS.md` before starting a page. The rules below are what carried over from it.
+
+## Shape of a page
+
+1. **Title row**: `<div className="kow-page-title"><h1>…</h1></div>`, or `PageHeader` (shared) for a page with a lead
+   and no toolbar. The page root takes `page-head` so the phone layout puts the toolbar's icons beside the title.
+2. **Toolbar** (`components/Toolbar`): the count and a one-line note as the lead; icon-only
+   tools at the right. Order of tool groups: actions on a selection (count first, then the
+   actions, then clear), the select-mode/select-all button, create, then view tools (filter, table
+   settings) and the page's `⋯` menu. A divider sits between two groups only when both have content.
+3. **Table** (`components/DataTable`): the content sits on the page, not in a card.
+   Sortable and resizable columns, column visibility through `useTablePrefs`. Outside select mode a
+   click opens the row at any width; inside it a click selects instead, and shift and cmd/ctrl
+   extend the selection. The last column is the pinned **action column**: a row `⋯`
+   menu, no fill, the other cells fade out behind it.
+4. **Panels** (`Panel`, `Surface`) for anything below the table. Content is a quiet surface,
+   never glass.
+
+## Form pages (Settings)
+
+`apps/app/src/admin/pages/Settings.tsx` is the reference for a page that edits values instead of listing rows. It
+is not a table page, so it has no toolbar: `PageHeader`, then `SettingsTabs` (`components/SettingsTabs`, below), one
+tab per area, kept in the `?area=` query so a reload keeps it.
+
+**Shared parts.** Preferences (`apps/app/src/preferences`) and the admin settings pages (Settings, Developer, the Apps
+pages .strm export, WebDAV and Local mount) use one set of parts from `packages/shared/src/components/Settings.tsx`
+(classes `kow-set-*`) and `PageHeader.tsx` (classes `kow-page-*`). A page adds only its own pieces around them.
+
+- `PageHeader {title, lead?, summary?, actions?, phoneActions?, children?}`: the title row, then the lead. `lead` shows
+  on a wide screen and `summary` (one short sentence) on a phone. `actions` sit at the right of the title. `children`
+  (Settings' Advanced switch) sit at the right of the lead on a wide screen and move to the title row on a phone,
+  before `phoneActions`. The admin leads are data in `PAGE_LEADS` (`components/PageLead.tsx`, `pageLead(id)`);
+  Preferences keeps its leads with its sections.
+- `SettingsTabs {label, tabs, tab, sub?, onChange(tab, sub?), onPreview?, end?, children?(panel)}`: the tab bar of
+  every settings page (Preferences Appearance and Player, admin Settings, Developer, Logs, and the wide strips of
+  Download, Apps and Releases). It is controlled: the page keeps the open tab, mostly in the address with
+  `useQueryTabs(key, subKey?)` (writes with replace, keeps other params, drops the sub key when a main tab is chosen).
+  A tab with `sub` has sub tabs and no body of its own. `children` draws the body for a tab panel id (the previewed
+  tab, else the chosen one); put a `SettingsArea` in it. `end` sits at the far right of the bar (Releases' Reset all;
+  on a phone that page shows it in `.acq-tools` above the body). The bar and body are one block (`.kow-set-tabs`,
+  `min-width: 0`) so a grid page sees one item; the body starts 12px under the bar on every page.
+  - Wide screen: one glass strip; a tab with sub tabs opens a second slider after a divider and the strip widens.
+    Dragging over either level previews the body; letting go chooses.
+  - Phone (760px and below): with two levels, the main tabs take the full width in equal shares and the open tab's
+    sub tabs are a sticky row of `Chips` under them (a tab without sub tabs has no row). With one level the tabs are
+    the sticky chips.
+  - Keys (`Tabs` and `Chips`, everywhere): arrow keys, Home and End move the focus and do not choose; Enter or Space
+    chooses. At the ends there is no wrap: Arrow Left at the first tab goes to the current side rail item, Arrow Right
+    at the last main tab goes on to the sub tabs, and Arrow Down goes to the nearest control in the tab panel.
+- `SettingsArea {area, tab?}`: one tab's body. When `area` changes the old body fades out over `--dur-fast`, the new
+  one is drawn while the area is clear, and it fades in with a 4px rise. A newer choice restarts the wait; reduced
+  motion swaps at once. With `tab` it is that tab's `tabpanel`.
+- `SettingsSection {title, about, lead?, note?}`: a label column (title and a short line, sticky on desktop) beside
+  the content; at 1100px and below the label stacks above it. Each label sticks only within its own section. `lead`
+  spans both columns above them (the subtitle preview); `note` sits under the label (the hardware notice).
+- `SettingsGroup {title?, label?}`: an optional heading over one `Surface` panel of rows.
+- `SettingsRow`: the name, the description, more lines (`details`), a faint `meta` line (moss's key and where the
+  value comes from), the error, and the control on the right (under the text at 860px and below). `id` marks the row
+  (`data-setting`) for a link from search; `useSettingSpotlight` scrolls to it and a `Spotlight` points at it. `tag`
+  is a small label after the name; `tone="planned"` (a setting not built yet, tagged "Coming soon") mutes the name and
+  `tone="advanced"` makes it small, italic and `--faint`. `saved` reserves the "Saved" stamp; `extra` spans the row
+  under the text and the control.
+- `SettingsEmpty` is the line in place of a section's rows; `MarkedText` turns `**bold**` and `_italic_` in text
+  written in the app into `strong` and `em`.
+- Preferences: General is one area of sections (a list, so a new section is one more entry). Appearance and Player
+  are tabs of sections. Shortcuts and Security are pages of panels at a reading width (`narrow`, 720px).
+
+- The page reads moss's list and only decides where a key is shown (`settingsModel.ts`), so a new
+  setting appears without a release; an unknown key lands in Maintenance with a label made from its
+  name. Log level is managed on Developer under Diagnostics, so it is omitted here.
+- Related rows can have their own label column and panel within a tab, as with Search in Metadata and
+  Sign-in and setup in Server. Each label sticks only within its own section.
+- One save model: every control saves itself (a text field on blur or Enter, a `Segmented` choice on
+  pick), the row shows a quiet "Saved" that hangs under the control without moving it, and the reset icon
+  (not shown for a choice with one option) sends `null` for a value set in KOW. moss's refusal
+  reason shows under the row; a `loopback_only` refusal becomes a banner.
+- **Hardware Acceleration** (Transcoding): its own label column, then three panels: the On/Off switch, "Encoders
+  Found" (what the probe measured), and the hardware rows, which expand when the switch is on. Everything saves
+  at once and applies to new streams. A notice (panel glass tinted with `--notice-tint`, closable) sits under the
+  label when the saved choice is not the best one for this machine. It shows once per visit to the tab: the first
+  time the pointer enters the section, or on a touch screen when the section scrolls into view.
+- Controls come from `components/Fields` (`TextInput`, `Segmented`, `Switch`, `ChoiceList`). Read-only
+  and secret rows show the value or "Configured" and have no control.
+- **Settings** has **General**, **Sign-in**, and **Maintenance**. General includes browser preferences
+  and server settings. **Playback** has **Playback** and **Transcoding**. **Library settings** has
+  **General**, **Metadata** and **Naming** (the naming form, not setting rows), with routes under
+  `/library/settings/`. Library keeps all three tabs visible. Settings and Playback hide tabs with no visible rows. `settingsModel.ts` assigns keys
+  to tabs. Unknown keys go to Maintenance and count as advanced. `ACQUISITION_` keys are shown on the Requests
+  settings view. The **Tasks** area lives at `/jobs/settings`, without a tab strip. Open it from the Settings
+  button on the Jobs title row or from the Settings link under Jobs in the side rail.
+- **Advanced switch:** at the far right of the lead (on the title row on a phone), saved per browser.
+  Off, only basic rows show. On, all rows show, and each advanced row is marked: its label in the small size, italic, in `--faint`, with a
+  small "Advanced" tag so the signal is not colour alone. moss's own `advanced` flag decides (built in
+  moss, `GET /admin/config` items carry `advanced`); until the pin includes it, `settingsModel.ts` holds the list of basic keys.
+- **Theme** is a single-select row in General, Appearance. It sets `data-theme` on `<html>`. Only Glass
+  exists, so other themes are listed as "Coming soon" and disabled.
+- **Reduce transparency** sets `data-reduce-transparency` on `<html>`: "Follow system" removes the
+  attribute and leaves the device setting in charge, "On" and "Off" override it.
+- **Refresh interval** is how often the lists and the dashboard ask moss again; it does not touch a
+  running job's log, which keeps its own faster poll, or the settings list.
+- These preferences live in this browser only: `localStorage` under `kow.prefs`, handled by
+  `apps/app/src/admin/prefs.ts`; the Advanced switch is under `kow.settings.advanced`.
+
+### Sign-in providers (Settings → Sign-in)
+
+The Sign-in tab ends with a **Sign-in providers** section (`pages/SignInProviders.tsx`): the outside OpenID Connect
+providers (Pocket ID, Authelia, Authentik) as `SettingsCard`s in a `ul.settings-cards` grid, in button order, then an
+`AddCard`. A card shows On or Off, the issuer host, the new-account rule, the linked accounts, the accounts that wait
+for approval, and the last check failure in plain words. With no public URL a warning links to that setting.
+
+- The dialog (`components/SignInProviderModal.tsx`) is a centred `Drawer variant="modal"` with `ModalForm` groups:
+  Provider (label, issuer, On), Client (redirect URI with Copy, client ID, write-only client secret, scopes), New
+  accounts (Refuse, Wait for approval, Allow all, and roles for the accounts it makes), Connection security (Allow
+  plain http with its warning, CA certificate). A new provider is saved off first. The dialog then stays open on it,
+  so the redirect URI can be copied. Test connection uses the saved settings.
+- Refusals: `invalid_provider_field` on `details.field`, `provider_label_taken` on the label, `issuer_taken` and
+  `issuer_has_links` on the issuer, `public_url_required` and `signin_provider_unreachable` (with `details.class` in
+  words, `unreachableText`) above the buttons. Delete answers 409 `provider_has_dependents`: a second confirm offers
+  "Remove links too" (`?dependents=remove`).
+- Pure logic is in `signInProvidersModel.ts`.
+
+### Time and schedule inputs
+
+- A `duration` setting uses `DurationInput` (a whole number and a unit). A `schedule` setting, and a
+  library's scan schedule, use `ScheduleInput` (`components/`): a preset menu, or custom text that is a
+  duration (`6h`), a 5-field cron line or an alias (`@daily`).
+- `ScheduleInput` sends each text to `POST /api/v1/admin/schedules/check`. A bad text shows moss's
+  message under the field and is not saved; a good cron text shows the next runs in the server time
+  zone. Pass `allowManual` where `manual` (no automatic run) is an answer.
+
+## Requests, Releases and Download
+
+Three pages that find and fetch releases. Settings are for how a page behaves; the things a page manages (profiles,
+formats, sizes, indexers, clients) are pages of their own, not settings. Requests keeps a **Settings** button on the
+title row, as Library does (`components/SettingsToggle.tsx`; the button is lit on the settings view and goes back).
+Releases and Download have no settings view yet.
+While you are on one of these pages (or Library), a list unfolds under its side rail item
+(`components/SettingsNav.tsx`): first the page's other pages, then Settings when the page has one. The side rail
+item itself opens the page (the request sections; the search; the queue). Every item has an icon, sized from the label's text (0.95em; the chevron 0.85em): the other pages
+(`HistoryIcon`, `BlocklistIcon`, Profiles `LayersIcon`, Formats `RosetteIcon`, Sizes `RulerIcon`, Indexers
+`RadarIcon`, Download Clients `ServerIcon`), Settings (`SlidersIcon`, its chevron at the end) and each settings tab
+(General `SettingsIcon`, Metadata `MetadataIcon`, Naming `PencilIcon`). No two icons in the side rail are the same or look alike. The settings tabs line up under Settings' label. While its tabs are unfolded, Settings takes the current page's colour (`--accent`). Settings
+opens the settings view, and its tabs unfold under it (a chevron turns down, `Collapse`) while the view is open; a page
+tab folds them again. Requests' Settings is a plain link, as its settings view has no tabs. Pages that share a tab strip
+(History · Blocklist · Indexers · Download Clients; Profiles · Formats · Sizes) count as one page in `SystemShell`
+(`tabGroups`), so the strip's capsule slides between them. At phone width the tab strip is hidden and the page selector
+under the title (`SectionNav`) lists every page of the section.
+The panels are in `pages/AcquisitionDownloads.tsx`. The old `/acquisition?area=…` links open the page that has the tab
+now, and the old `/releases/settings/<tab>` and `/download/settings/<tab>` links open the matching page.
+
+- **Requests** (`pages/Requests.tsx`, `/requests`): four sections, each a heading with its count (the list's
+  `total`) and **See all**; one query per section, refetched every 30 s. **Waiting for approval**: backdrop cards (logo
+  or title on the art, scope, who asked) with Approve and Decline (a dialog with an optional reason the user sees).
+  **In progress** (`wanted`, `grabbed`): rows with the poster, an episode `ProgressBar`, the stage, Search now,
+  Downloads and Job. **Recently added**: a `PosterStrip`. **Closed** (declined, cancelled): one line that unfolds the
+  newest. An empty In progress (or Waiting) is one quiet line; with both empty, one "All caught up" panel takes their
+  place; with no request at all, the page's empty state. See all opens the full table for those states at
+  `/requests?state=…` (the chip × goes back); the old `?tab=all` opens the sections. The side rail shows the waiting
+  count as a badge (the same query as Waiting). Settings (`/requests/settings`, no tabs): the "Requests need approval"
+  switch (the server setting `KOWNIP_ACQUISITION_REQUIRE_APPROVAL`, kept off the Settings page) and a default quality
+  profile for each library.
+- **Releases** (`pages/Releases.tsx`, `/releases`): the release search. Every release shows its rank or why it was
+  refused, and Grab sends it to a client. **Profiles**, **Formats** and **Sizes** (`pages/ReleaseSettings.tsx`,
+  `ReleaseRules`, `/releases/profiles|formats|sizes`) are the rules moss uses to pick a release (below), under one tab
+  strip.
+- **Download** (`pages/Download.tsx`, `/download`): the queue, with no tab strip, polled every 10 seconds. A summary
+  line (`6 in the queue · 2 downloading · 1 needs you · 9.6 GB left`) is over a `dt-flat` table (`dl-table`, rows of
+  `--row-h-tall`): Title (the title, with a film's year, over the release name; a link to the title page with the hero
+  expanded when the grab names its title row), Episode (`3x12 (60)` over the episode's title, `2x01–10` over
+  `10 episodes`, or `Film`; a link to the title page with the hero collapsed, focused on the first episode), Quality (a
+  neutral pill), Formats (the custom formats the release matched, each with its score, then its languages), Status (the word in its tone
+  with the percent, a bar while the percent is known, then the sizes and time left, the check's step, or the error),
+  and the actions: Retry import on a failed import, Pause or Resume where the client can pause, Remove (asks first and
+  can add the release to the blocklist). With a pointer at table width the icon buttons show on the hovered row.
+  Below 1320px the rows are cards. `?request=` and `?grab=` show those downloads in the same columns plus Grabbed,
+  under a chip back to the whole queue. **History** (`/download/history`: imported, failed, lost and removed
+  downloads, newest first, in the same Title, Episode, Quality and Formats columns, then Result (a pill over the reason) and
+  Grabbed (a short date over the client), under a summary line of the loaded rows; "Show older downloads" loads the
+  next page), **Blocklist** (`/download/blocklist`), **Indexers** (`/download/indexers`) and
+  **Download Clients** (`/download/clients`, with remote path mappings) are pages of their own, under one tab strip.
+  Add and edit open a centred dialog (`IndexerModal`, `ClientModal`; `Drawer variant="modal"`,
+  `--modal-w-form` wide) with Delete at the left of the footer and Test, Cancel and Save at the right. The form is
+  titled groups (`ModalForm`). The indexer has Connection, Search (an on/off list) and Limits (folded). The client
+  dialog has two steps. First, choose Torrent or Usenet. Select an engine under **NATIVE**, **EXTERNAL TORRENT
+  ENGINES** or **EXTERNAL USENET ENGINES**. The details show its icon, features, setup requirements and website when
+  available. The icon and heading link to the client's homepage. Users install and run external clients themselves.
+  The details scroll inside the dialog. Next opens the first settings section. The Engine
+  card stays above the section list. Its gear returns to engine selection. The name field uses the engine name
+  as its default and placeholder. A custom name stays when the engine changes. Edit opens on the settings.
+  The settings list (`FormSections`) selects one section: Connection (Folders for a blackhole, absent for the
+  built-in torrent engine), Downloads or Cleanup. Below 720px of body width, the list becomes a row of tabs.
+  The dialog has a fixed size (880 by 940px, limited by the window), and the body scrolls when needed. A refusal
+  opens the section with the field error. A test result shows above the footer buttons. A client's queue opens
+  the same kind of dialog.
+- A page's other pages are only in the side rail (and the phone selector), not on the title row. Old `?tab=` links
+  open the page.
+
+The release rules (Profiles, Formats, Sizes) follow Sonarr and Radarr:
+
+- **Profiles**: a grid of `SettingsCard`s (`components/SettingsCard.tsx`), A to Z by name, then a dashed "Add profile"
+  card (`AddCard`). A card shows the name, a Clone button (`CloneIcon`), a status line (a dot, "Upgrades on" or "Upgrades
+  off", "Cutoff <quality>") and the allowed qualities as chips. The cutoff chip is filled. A group chip shows `+N`; on
+  hover or focus a tip (`TipChip`, `data-material="tip"`) lists its members. A card shows 6 chips, then "Show N more".
+  The whole card opens `ProfileModal` (the name button stretches over the card; Clone and the chips sit above it). Clone
+  opens the same dialog as a new profile named "<name> - Copy".
+  `ProfileModal` (`components/ProfileModal.tsx`) is a wide centred dialog (`Drawer variant="modal"`) with Cancel and Save pinned under
+  it, and Delete at the left when you edit. Its form is titled groups (`ModalForm`: General, Format scores, then the
+  formats and the qualities) of stacked `FormRow`s (`components/FormRow.tsx`, label above the control), with Upgrades
+  allowed as a `ToggleRow`. **Left column:** Name; Upgrades allowed (a
+  switch); Upgrade until (a `Select` of the allowed qualities, the cutoff); Minimum format score; Upgrade until format
+  score (0: never stop); Minimum format score increment (1 or more); then Custom formats (a table of Custom format and Score,
+  one number field for each format, empty: no score; the list re-sorts by score a second after you stop typing).
+  **Right column:** Qualities, best first: a bordered row for each
+  with a tick box, the name, the members of a group as tags, and at the right a drag handle and a "more" menu. Drag a row by its handle
+  to move it (a line shows where it lands); the handle also takes the Up and Down arrow keys. The menu does the same
+  without a drag: move up, move down, move out of the group, move into a group (`moveChoices()` and `applyMove()`).
+  "Edit groups" swaps the
+  tick boxes for group tools (as in Radarr): a single quality gets a "make group" button (`GroupIcon`); a group shows
+  its icon, a name field, an Ungroup button, and its qualities as dashed rows with their own handles. Drop a quality on
+  the middle of a group to put it in the group; drop it near the top or bottom edge of a group to put it before or after
+  the group. A group that becomes empty goes away. "Done editing groups" brings the tick boxes back. The cutoff is
+  always an allowed row; refusing the cutoff row moves it to the nearest allowed one. The drag logic is in
+  `moveTo()` and `moveMember()` in `acquisitionModel.ts`. A plain line from `summary()` in
+  `acquisitionModel.ts` sits under the columns. "Edit sizes" (next to "Edit groups"; the two exclude each other) swaps the
+  list for one `ProfileSizeRow` per quality, in item order: the name, "Default" or "Custom for this profile", a "Use the
+  default sizes" button, the size slider and three number fields. The profile keeps its own limits for a quality only when they
+  differ from the global ones (`setSize()`, `clearSize()`); they save with the profile, and a refusal from moss shows under
+  the row of the quality it names. Under 1000px the columns stack: settings, qualities, then the scores.
+  Deleting asks first and names the profile.
+- **Formats**: a grid of `SettingsCard`s, A to Z by name, then an "Add format" card. A card shows the name, Clone and
+  Export buttons, a status line (a dot, "N conditions") and a chip for each condition (its name, else its value, from
+  `conditionTitle()`; the full sentence from `describe()` is its tooltip). A required condition is green and a negated
+  one is red. The card opens `FormatModal` (`components/FormatModal.tsx`), the same kind of dialog. Clone opens it as a new
+  format named "<name> - Copy". Export (`ExportDialog`, `components/FormatTransfer.tsx`) shows the format as JSON with
+  Copy and Download. **Left:** Name, then Conditions as cards: the condition's name (else its value) as the card name,
+  chips for the type, the value when a name is set, Negated and Required, a Clone button, then an "Add condition" card. "Add condition" opens a list of types, then
+  `ConditionEditor`. The format's own form is two groups (General, with the rename switch; Conditions, with the rule line as its lead). Both views are inside the same dialog, not a second layer: the view replaces the dialog's body
+  and footer, a back arrow before its title (or Cancel, or Escape) returns to the format, and focus goes back to the
+  card that opened it. The editor has an optional Name (up to 100 characters; it changes no match), the type, the value (text or pattern, a pick, a number or a From/To range, by
+  type), Required and Negated. It changes the format only on Add or Save; Delete shows when you edit. A new format has
+  Import at the left of the footer: it takes pasted JSON (`ImportDialog`, `parseImport()` in `formatModel.ts`) and
+  replaces the name and conditions. A rule line says how the conditions combine: conditions of one type are
+  alternatives, and every type must hold. A refusal from moss names its condition above the list.
+  **Right:** "Try a release": moss parses a release name and says whether the unsaved format matches. Deleting asks
+  first and says the format's score leaves every profile.
+- **Sizes**: a table in one panel. A header row (Quality and title, Size per minute of runtime, Minimum, Preferred,
+  Maximum) sits over one `SizeRow` (`components/SizeRow.tsx`) for each quality, best first, in the same columns, in MB
+  per minute. A "Reset all" button (after a confirm) puts every changed quality back to its default. A line under the
+  table says each limit is per minute; a second line says a quality title is what the `{Quality Title}` and
+  `{Quality Full}` naming tokens show. Under each quality name is a Title field (the name is its placeholder; it saves
+  when focus leaves it; empty goes back to the name). The row's reset icon and "Reset all" change sizes only, never titles. Under each name are the size ranges for a 45-minute episode and a 110-minute film. A slider
+  (`SizeSlider`, `components/SizeSlider.tsx`) has three thumbs on one track, 0 to 2000 MB per minute, as on Radarr: Minimum,
+  Preferred and Maximum. The track is a curve, as on Radarr: a size sits at its value to the power 1/1.1, and sizes
+  round to 0.1. The thumbs keep their order. A Preferred or Maximum thumb at the end of the track means no
+  limit. Each thumb takes the arrow keys (one step along the track), Page Up and Down, Home and End. The three number fields show the same values and
+  work as before: a drag fills them, and typing moves the thumbs. Under each field a size per hour ("1.8 GB/h", or
+  "Unlimited") has a tip with the size at 60, 90 and 120 minutes. A drag saves when you let go; typing saves when focus
+  leaves the row. A quiet "Saved" shows; the reset icon is on when the row differs from its default. A wrong value stays
+  in its field with the reason, and nothing is sent. Under 1180px the slider moves to its own line under the name and
+  fields, and the slider column leaves the header. Under 860px the header goes and each field shows its own label.
+- **Naming** is a tab of the Library settings view (`/library/settings/naming`; Sonarr and Radarr keep it under Settings → Media Management): the moss file naming settings (`GET` and `PUT /admin/naming`) as one form with Save and "Discard changes" (both off until something changes). `components/NamingPanel.tsx`. Four `FormSection`s, each a `Surface` panel of
+  `FormRow`s: Characters (Replace illegal characters; Colon replacement, a `Select` with Sonarr's six choices, Custom adds
+  a text field), Movies (Standard movie format, Movie folder format), Episodes (standard, daily and anime episode formats,
+  Multi-episode style with an example, series, season and specials folder formats) and Release group (the text a bare
+  `{Release Group}` shows when a file has none). Format fields are monospace. Under a format, "Example" shows the name it
+  makes: 400 ms after the last change the unsaved config goes to `POST /admin/naming/test`. A refusal from the test or from
+  Save (`invalid_naming`) shows Sonarr's or Radarr's message under the field it names. A "Tokens" disclosure under a format
+  lists the tokens moss accepts for it (`tokens` in the settings); a chip puts `{token}` at the caret. The daily and anime
+  formats say they are kept for an import: kownip has no series types yet. Pure logic in `namingModel.ts`.
+- The profile list runs best first on screen and worst first on the wire; `acquisitionModel.ts` does the
+  reversing and the other pure logic (moves, groups, checks that repeat moss's, size reading, scores as typed).
+  `formatModel.ts` holds the same for custom formats (and export, import and clone).
+
+## Apps
+
+`apps/app/src/admin/pages/Apps.tsx` (route `/apps`, next to Users) manages the apps that sign in through moss's OpenID Connect
+provider. A list page: toolbar (add, then refresh, rotate signing key, table settings), `AppsTable`, and `AppDrawer` for
+add and edit.
+
+- Off state: when `/api/v1/server` says `oidc_provider: false` (or the list answers 404 resource `oidc`) the page shows one
+  panel that says the public URL must be https or localhost. No table. The public URL is the `KOWNIP_SERVER_PUBLIC_URL`
+  setting; there is no admin setting to link to yet.
+- Drawer form: name, redirect addresses (one per line), sign-out addresses, switches (Public app, Require PKCE, Skip the
+  consent screen, Allow plain http), two lifetimes (number and unit, sent as seconds) and allowed roles (none: everyone). A
+  public app forces PKCE on. `invalid_client_field` shows under the field `error.details.field` names. Below the form, for an
+  edit: Secrets (confidential apps), Claims preview, Setup help, Delete.
+- A secret is shown once, in `AppSecret` (a dialog with copy buttons), and only in the state of the opener. Lists show the
+  `prefix` only.
+- `components/CopyButton` copies a value (icon form for tables, labelled form for panels). Pure logic is in `appsModel.ts`.
+
+### Apps that read the library
+
+`pages/OtherApps.tsx` holds four more Apps views, one route each under one tab strip (`APPS_VIEWS` in
+`components/navItems.ts`; the phone uses the section selector): `/apps/keys` (Access keys), `/apps/strm` (.strm export),
+`/apps/webdav` (WebDAV) and `/apps/mount` (Local mount). `/apps` stays the sign-in apps page ("Sign-in apps" in the phone selector). Each panel renders its
+own tab panel element from the `panel` prop, so the Access keys toolbar is a direct child of the page: `page-head` needs
+that to put the tools on the title's row on a phone. Pure logic is in `otherAppsModel.ts`.
+
+- Access keys (`AccessKeys.tsx`): a list page on `/api/v1/admin/access-keys`. Columns name, user ("Acts as" on a card),
+  created, last used ("never") and a revoked pill. Create is a drawer form (name and a user picker from `useUserList`,
+  one request); `invalid_name` shows under the name. The secret shows once, in a dialog with a copy button. Revoke goes
+  through `ConfirmDialog`; a revoked key stays listed, greyed, with no menu. Revoking also refreshes the export status.
+- .strm export (`StrmExport.tsx`), WebDAV (`WebDav.tsx`) and Local mount (`LocalMount.tsx`) are setting rows on the
+  Settings layout. The shared rows are in `settingRows.tsx`: `OptionRow`, `TextSetting` (saves on blur or Enter; empty
+  resets the setting) and `AccessKeyRow`. Their keys are listed
+  once, in `OTHER_PAGE_AREAS` (`settingsModel.ts`), so Settings does not show them twice. `useSettingSaver` PATCHes one
+  key at a time; a 400 `invalid_value` with `{key, reason}` shows the reason under the field moss names (`refusedField`,
+  with setting names turned into words by `plainReason`).
+- The key picker (`AccessKeyRow`) shows keys by name and stores the id. It lists keys that are not revoked and always
+  has "No key"; with no usable key it says "No access keys yet". A revoked key that is still set stays in the
+  list, marked revoked, with a note to choose another. A link goes to Access keys. The base URL's placeholder is the
+  public URL.
+- The last run shows the state, when, the message and the counts (written, removed, errors; hidden when the export is
+  off), and Rebuild now (202; a 409 shows its reason). Rebuild is off while the export is off.
+- WebDAV: the address is the public URL, or this page's origin, plus `/dav/library/`, with a copy button and a break
+  chance after each slash. A note warns when the address is not https.
+- Local mount: the access key, "Mount the library at" (an absolute path; empty means not mounted), a plain-text setup
+  note (no URL yet), and the NFS export (switch with the listener pill, and the port). The API does not say which
+  platform the server runs on, so the NFS block shows everywhere and says that only macOS needs it. A refusal for a key
+  with no field on the page shows under the folder. The State block shows the mount state (Off, Mounting, Mounted,
+  Error, Not supported), since when, the folder, the error or note, and the last error after a recovery.
+- Status comes from the schedule list (`useSchedule(id)` in `api/otherApps.ts`: `export.strm`, `export.nfs`,
+  `export.mount`). It polls every 10 s, every 2 s while a mount is in progress; a saved mount setting refetches it.
+
+## A library's own page
+
+The Library page uses accordion cards. Each card shows a chevron, a library icon, the name,
+the path, an item count, and the scan state. Select a card or press Enter to expand its details.
+Only one card opens at a time. The
+details show library facts, counts, and status notes. Changes to scan interval and automatic
+metadata save immediately. The details also offer Scan library, Refresh metadata, Open library,
+and a pencil to edit the library. In select mode, a row click toggles selection.
+
+The row menu also has **Rename files** (`components/RenameDialog.tsx`, a `Drawer variant="modal"`). It asks moss for a
+rename preview (`POST /admin/libraries/{id}/rename-preview`) and lists each file that would change: a status tag (green
+Rename; amber Name taken, Too long, No name or Unsafe path, each with a tip), the path now and the new path in monospace
+with the folder faint, and the subtitle and `.nfo` files that move with it. Renames come first. A summary line counts
+renames and kept files. A tick box moves files into the folders the naming settings make (a new preview). "Rename N
+files" applies the plan; nothing changes before it. On success the dialog closes with a toast. If a file changed or
+failed, the dialog stays and lists those files with the reason. A busy library (409) or unwritable folder (403) shows the
+reason; an old plan (404) is previewed again.
+
+Open library in the details or row menu goes to the app's library page (`/library/:id`). Dashboard
+and job-page library links go there too. The old `/admin/libraries/:id` address redirects there.
+Use `AppLink` and `libraryPath` from `router.tsx` for these links.
+
+## Job pages
+
+`apps/app/src/admin/pages/JobPage.tsx` (route `/jobs/:id`) is the page for one job, replacing the old `JobDrawer`
+side drawer. Opening a job from the Jobs page (a click on a row, Enter, or the row menu's "Open job")
+navigates here.
+
+- Shape: a `crumb` back to Jobs above the `h1` (the job's kind · library), then `Panel`/`Surface`
+  sections — quiet surfaces, never glass — for the details, the running progress, the result and the
+  log.
+- The header shows the job state, duration and actions. A queued job can show “Run now”. A running
+  job has a “Cancel job” action. An unknown job ID shows a link back to Jobs.
+- Active jobs show the current phase, progress bar when available, and task counts. Finished jobs show
+  scan or metadata results and the task counts. Warnings, failed tasks and files, and tasks waiting
+  for a retry appear below the summary.
+- Job details stay visible beside the summary on desktop and below it on narrow screens. The details
+  include the library link, root path, priority, creator, timestamps and job ID.
+- Running now lists the active tasks for this job. “Task log” selects one task's stream.
+  “Show job task logs” returns to the job-wide stream.
+- Active jobs open on the live task log and can switch to the saved job log. Finished jobs show the
+  saved log. The saved log includes severity, timestamps, structured fields and a note when old
+  lines have been dropped. Per-task lines are available in the live stream.
+
+The queue page (`pages/Queue.tsx`, route `/queue`) opens with worker capacity and waiting tasks by
+priority. Each priority bar shows its share of the waiting tasks. The worker strip shows busy and
+available slots. Running tasks and shared limits sit beside each other on desktop and stack on narrow
+screens. A full lane shows “At limit”. A paused lane shows its resume time. The full-width log opens
+with all running tasks. Task log and Job log select a stream, mark the chosen action, and bring the
+log into view on phones.
+
+The Jobs page pairs a running-jobs card (`pages/RunningJobs.tsx`) with the task queue card
+(`pages/QueueCard.tsx`). Both queue views show worker capacity. The card also shows running and
+waiting task counts and lists the priorities that have waiting tasks. Dashes mark missing counts.
+The whole card opens the queue page.
+
+The row menu for a finished job can show “Re-run job” (`useRerunJob`). Scans and metadata jobs
+run against the original library when it still exists. Reindex jobs run against the search index.
+moss reports total worker occupancy. A per-worker view needs a worker ID on each running task
+(`MOSS-REQUESTS.md`).
+
+The Jobs page uses the same one-button select mode as Libraries: the button enters with nothing
+selected, then selects every visible job or clears that selection, and the close/× or Escape leaves
+the mode.
+
+## Users
+
+`apps/app/src/admin/pages/Users.tsx` is a table page: title row, toolbar, `DataTable`. It answers one question,
+who can sign in and what can they see, and states one finding in the toolbar's lead line: moss denies by
+default, so a new user sees nothing until given a role ("6 users · 2 admins · 1 sees nothing yet"). The same
+people carry a warning "No access" pill (`.pill.warn`, in `ListPage.css`).
+
+- **Toolbar:** add (+), then filter (All, Admins, Disabled, No access) and table settings. There is no select
+  mode: no bulk action is defined yet, and a select mode with nothing to do is noise. Add it with the first one.
+- **Columns:** User (display name over `@username` in mono; "You" marks the signed-in row), Access (Admin, up
+  to two role names then +n, or No access), Status (a Disabled pill, nothing when active), Last seen,
+  Created (ISO day), then the pinned row menu. Disabled rows stay but read as switched off (muted name).
+- **Row menu:** Edit, Reset password (opens the drawer in the password field), Make or Remove admin,
+  Disable or Enable. Disabling asks first and names the consequence; so does removing your own admin role.
+  Enabling and making someone admin do not ask.
+- **Drawer (`UserDrawer.tsx`):** one form for add and edit. Rules sit beside their field and are tied with
+  `aria-describedby`; moss's refusals (`username_taken`, `invalid_user`, `last_admin`) show beside the field
+  they name via `refusalFor` in `usersModel.ts`, which branches on `error.code`. An edit ends with a Disable
+  section that says what it does. An edit also lists the person's linked outside accounts (`UserSignInLinks.tsx`: provider,
+  account, linked, last used) with an admin Unlink after a confirm. moss does no last-method check there, so the
+  confirm says to give a sign-in link if it was their only way in.
+- **Accounts waiting for approval** (`SignInApprovals.tsx`): a provider set to "Wait for approval" makes a locked
+  account at a first outside sign-in. A panel above the table lists them, oldest first, with Approve and Refuse.
+  Refuse deletes the account (it was never used) after a confirm. The panel is absent when nobody waits. The Users
+  item in the side rail shows the count as a badge (`badge: 'approvals'`, the same query: asked once, and every 30 s only while the server info lists a provider).
+- **Phone:** the shared card layout, four lines: name and menu, username, last seen, access and status.
+  Created leaves the card and stays in table settings.
+- **Not built yet:** the Roles tab (roles, member counts, the libraries each unlocks; `Tabs` with a `?tab=`
+  query, as Settings does) and sign-in. Per-library access is edited from the Libraries drawer.
+- **Data:** real admin routes. `apps/app/src/admin/api/queries/users.ts` joins the server's separate lists (users, roles, each
+  user's roles, each library's access) into one `User` shape in a single shared `['directory']` query, so
+  `useUsers` and `useRoles` never disagree. Create and update make a second call for roles. "Last seen" shows a
+  dash until the server reports it (`MOSS-REQUESTS.md` item 15).
+
+## Errors on any page
+
+- A page that cannot load shows `ErrorPanel` (`@kow/shared`) with the react-query `error`, a title such as
+  "Couldn't load the jobs", and `onRetry`. It shows moss's message (or "Can't reach the server" for a network
+  failure, or "The server did not answer in time" after the request timeout), Retry and Details. An admin also
+  sees the code and the request id. `retryLabel` and `message` change the button label and the shown text.
+- A render error does not leave a blank page. `ErrorBoundary` (`@kow/shared`) wraps the app and the routes, and
+  shows `CrashPanel`: "This screen stopped working" with Reload and Details. The route boundary clears when the
+  route changes. A page needs no boundary of its own.
+- A failed action shows `useErrorToast()(err, "Couldn't save …")`: a toast with a "Details" button. The toast
+  stays while the pointer or focus is on it.
+- Work that is still running (a search job) shows `toast(text, { sticky: true })`: the toast stays until the next
+  toast replaces it, so the result toast must always follow.
+- Details opens `ErrorDialog`: code, status, request id (click to copy), time, "View report" (a preview with
+  Copy and Download; an admin's report adds the server log for the request) and "Send to admin" ("Save as
+  issue" for an admin). Send is off when the error has no request id.
+- Branch on `error.code`, never on the message. `describeError` turns any thrown value into the title and text.
+
+## Segments
+
+`apps/app/src/admin/pages/Segments*.tsx` (routes `/segments`, `/segments/settings`, `/segments/series/:id`,
+`/segments/items/:id`, `/segments/files/:id`) show and fix the intro, recap and credits times the player's
+skip buttons use. moss resolves the times; this page only shows them and sends hand edits.
+
+- **Segments:** a search for a series, movie or episode, and the series that have their own rule.
+- **Series:** the scheduled-detection rule (As the library, Always, Never), "Detect now", and per season a
+  bar per episode with a block per segment, chips per kind, and "Detect season".
+- **File:** a panel per kind with the spans in use, the source and how sure it is, and "What each source
+  found". Edit opens a modal (bottom drawer on a phone); saving locks the kind. Lock keeps the current times.
+  Reset drops the hand edit and the lock. "Resolve again" asks moss to choose again; locked kinds stay.
+- **Settings:** the detection switch and timing, each library's mode and daily budget, and the community
+  sources with the data licence line moss sends in `ServerInfo.attributions`.
+- **Colours:** fixed status hues per kind, never `--accent` (it follows the theme). Preview is hollow.
+- **Header actions:** text buttons on a title row go in `.kow-page-actions` (shared `PageHeader.css`): at the right
+  on a wide screen, on their own line under the title on a phone. Icon controls stay on the title line.
+
+## Issues
+
+`apps/app/src/admin/pages/Issues.tsx` (route `/issues`) lists the errors people sent to the admin. It is a
+table page: title row, toolbar (filter Open, Resolved, All; table settings), `DataTable`.
+
+- **Side rail:** Issues has a badge with the open count (`ShellItem.badge`), asked for every minute and on
+  each page change. The badge is the only notification.
+- **Columns:** Status (Open is a warning pill), Error (the title over the code in mono), Sent by, Sent, and
+  Request id (hidden by default), then the row menu (Open issue, Resolve or Reopen, Delete).
+- **Drawer (`IssueDrawer.tsx`):** the facts, "View in Logs" (filtered by the request id) and "Open job",
+  the reporter's note, and the stored report with Copy and Download. The report is a snapshot: it stays after
+  the log rows are purged. Resolve or Reopen in the footer; Delete asks first.
+
+## Logs
+
+`apps/app/src/admin/pages/Logs.tsx` (route `/logs`) is the server log, as Sonarr and Radarr show theirs.
+
+- A status panel: disk use of the cap, how long each kind of line is kept, the last clean-up, rows not
+  stored. While debug logging is on, a banner says until when and has Stop.
+- `SettingsTabs` (`?tab=files`): **Log** and **Files**.
+- **Log:** the toolbar filter (level, time range) and table settings; a find row (text, request id, job).
+  The filters live in the query (`?request_id=`, `?job=`, `?level=`, `?since=`, `?q=`), so an issue or a job
+  links here filtered. A text search without a range looks at the last 24 hours (moss needs a window). The
+  table shows time, level, the message over its fields, and the request id; a row opens a drawer with the
+  whole row and "Show this request". Pages are newest first with Previous and Next (cursor pages).
+- **Files:** `moss.log` and its rotated files, with View (the last 1000 lines) and Download.
+- Retention and debug logging are settings: Settings has a **Logs** tab for the `KOWNIP_LOGS_*` keys, and
+  Developer, Diagnostics has "Debug logging" (1 hour, 24 hours, Stop).
+- The job and task pages have "Download job report" and "View in Logs" (`components/JobReportActions`).
+
+## Pre-app screens (Login, Setup, Admins only)
+
+Screens shown before there is a signed-in person are not pages in the recipe above: no header, side rail, toolbar
+or title row. `AuthCard` (`components/AuthCard.tsx`) draws them as a split screen over the `Backdrop`:
+
+- Left column: the kownip tile (`KownipMark` in a 76px `--radius-card` surface tile), a display title
+  (`--font-display`, `--fs-display`), one lead line, then the form (max 400px, centred text, fields aligned to the
+  start). An optional `footer` sits at the bottom of the column: one quiet `.auth-link` button or a hint line.
+- Right, from 960px: `SigninArt`, a picture panel inset `--inset-art` from the window, `--radius-art`, sticky at full
+  height. It shows the forest photo (`assets/signin/forest.webp`, CC BY 3.0, credit in that folder's README) or, with the
+  Sign-in artwork setting on backdrops, 3 to 5 library backdrops in strips slanted 10 degrees off vertical, fading in
+  one after another as they load. A backdrop that fails puts the forest back. Below 960px there is no panel.
+
+Fields are `AuthField` (a `TextInput` under a visible label, with an optional hint line); the one error is a single
+`role="alert"` line; the action is a full-width `.btn.primary`.
+
+Login follows moss's `signin.methods` (`GET /api/v1/server`): with passkeys and passwords it shows a chooser (passkey
+button, password button), and the password form has "Other ways to sign in" in the footer to go back. Passwords only:
+the form at once. Passkeys only: the passkey button and "No passkey? Ask your admin for a sign-in link." Passkeys only
+in a browser with no passkeys: a message and no button. The title is "Sign in to <server name>"; with no name it ends in the logo's "kownip." (`KownipName`). Passkey
+autofill runs on the password form only. Outside sign-in providers (`signin.providers`) add one "Sign in with <label>"
+button each, in a group under the other ways to sign in, after a hairline (`.auth-providers`). A passkey-only server
+in a browser with no passkeys still shows them. A refused outside sign-in (`?signin_error=`) is the page's one error
+line. The behaviour contract (gate, `next`, 401 handling) is in `AUTH.md`.
+
+## Dashboard
+
+`apps/app/src/admin/pages/Dashboard.tsx` (route `/dashboard`) is the page for the server's state. It has no
+toolbar and no table: a title with the age of the data, one status band, then two columns. Its
+shape is read from `useDashboard` (`GET /api/v1/admin/dashboard`) only; every figure is moss's.
+
+- Title: `h1` "Dashboard" with "Updated <time>" at the right, the age in words ("3 min ago",
+  ticking through `useNow`), the full date in the tooltip. Two days old or more, the date.
+- Status band (`Surface`, full width): the database as a `pill` (positive or negative, never colour
+  alone), then moss's version, API spec and uptime as a short definition list.
+- Wide column (left, 1fr): **Needs attention** first, then **Running jobs** (the shared `ProgressBar`
+  per job, linking to `/jobs/:id`), **Libraries** (name, counts, last scan and the warning pills, each
+  name linking to `/libraries/:id`, six rows then "All N libraries"), and **Recent jobs** (five rows,
+  then "All jobs"). Rows link to where a thing is fixed.
+- Narrow column (340px, right): **Totals** (four `Tile`s: video files, not probed, not matched, running
+  jobs), **Recent activity** (eight events, then "N more events not shown here"; moss's dropped count
+  still shows below), and **Not available from moss yet**.
+- Attention rows come from the data only. A failed job, failed scan files, failed metadata lookups,
+  unprobed and unmatched items (each linking to its job or library), and an unhealthy database. A
+  section moss could not build is an attention row too, so "Nothing needs attention." is never said
+  about data KOW does not have. With nothing to attend to, it says so in one line.
+- Not available: one dashed `Surface` (`pending`) that names each gap and the MOSS-REQUESTS.md section
+  it waits on. No ghost chart or table.
+- States: a skeleton of the real shape while the first response comes (`role="status"`, not a bare
+  "Loading…"); a full error inside the page; partial failures in place (libraries missing, counts
+  missing, each named in attention and in its own panel); empty lists keep their panel and say what
+  is missing. An empty jobs list after a moss restart is "since moss last started", never "nothing ever ran".
+- Phone (860px and under): one column in this order: status, attention, totals, running jobs,
+  libraries, recent jobs, activity, not available. The side and main columns are `display: contents`
+  there, so the order is set on each section.
+- Page CSS: `Dashboard.css` (layout, status band, skeleton). The pills and the title row stay in
+  `pages.css`, which other pages share.
+
+## Side rail, tab bar and the magnifier
+
+Any bar of navigation items (the side rail, the phone tab bar, a page's tabs) uses the magnifier, so it behaves the
+same everywhere. Do not write another one: call `hooks/useMagnifier.ts`.
+
+**The effect.** Press and drag across the bar (a phone also takes a press and hold) and the current-item
+capsule becomes a lens, centred on the pointer. It follows on an underdamped spring, so a quick drag
+overshoots and stretches along its motion. Each item is magnified and tinted with `--accent` by how close the
+lens is (`--mag`, continuous, so the size never snaps between items). Letting go picks the item under the lens;
+a plain click or tap is untouched. Do not navigate while scrubbing.
+
+**Using it.**
+
+- `useMagnifier(ref, { items, current, gesture, prefix, stretchMax, onPick, onCancel })` returns the pointer
+  handlers to spread on the bar. `gesture` says how a pointer scrubs (axis, slop, optional hold) or `null` to ignore
+  it. `onPick` receives the item to open; the page decides what that means (navigate, change tab).
+- It writes `--p-x --p-y --p-w --p-h` (the capsule's box), `--p-sx --p-sy` (stretch, only while scrubbing), `--p-on`,
+  `data-scrub` on the bar, `data-pick` on the item under the lens and `--mag` on every item, with `p` the prefix.
+  `placeOn(bar, prefix, el)` rests the capsule on an item.
+- The bar's CSS owns the look. Position the capsule with the `translate` property, never `transform: translate`:
+  the scrub rule scales the capsule with `transform`, and `scale` runs after `translate`, so a translating
+  transform would multiply the offset and make the lens drift from the pointer. Measure items by
+  `offsetLeft`/`offsetWidth`, never `getBoundingClientRect`, because a magnified item is scaled.
+- Examples: `Shell` in `packages/shared/src/shell/` (the frame the admin portal and user preferences share; vertical on a wide screen, horizontal on a phone) and `components/Tabs.tsx`.
+
+**The side rail.** On a wide screen the current page is one capsule that slides down the side rail and its width comes
+from layout (the side rail minus its margins), so it follows the side rail as it widens. The side rail is wide by default and does not react to the pointer. The
+icon-only double-chevron toggle at the bottom collapses it to icons and expands it again: the chevrons point
+left while it is wide and turn half a turn to point right when it is narrow, and hovering it names the action: "Collapse" fades in beside the icon while the side rail is wide, an "Expand sidebar"
+tooltip shows while it is narrow (persisted as `kow.rail`).
+
+## Reuse, do not rebuild
+
+- Menus: `Menu`. The row menu on a multi-selection offers only what applies to every
+  selected row, with the selection count as its heading.
+- Tooltips: `Tip` inside an `icon-btn`.
+- Icons: `packages/shared/src/icons/`, one file per icon re-exported from its `index.ts`, drawn in the shared
+  `Icon` frame (20px viewBox, stroke 1.5, round caps and joins, no fill); pill state shapes use
+  `Shape`. Add a new icon there; a new icon next to the select-all or scan icons should
+  look like it was drawn by the same hand (same corner radius, same weight).
+- Pills, progress, rows, tiles: the components in `components/`.
+- Loading bars: `SkeletonBar` (`components/Skeleton.tsx`, styled by `Skeleton.css`). A page's loading
+  state keeps its real layout and puts one `SkeletonBar` per value or line; it does not add its own grey bar.
+- Quality profile editor, custom format editor, editor row, size row and settings card: `ProfileModal`, `ProfileSizeRow`, `FormatModal`, `FormRow`, `SizeRow`, `SettingsCard` (`components/`), used by Acquisition.
+- Form page sections: `FormSection` (`components/FormSection.tsx`), a title and a short line beside the content; the
+  settings pages draw the same layout with the shared `SettingsSection`.
+- Dialog forms: `ModalForm` (`components/ModalForm.tsx`; put `className="mform"` on the form). `FormGroup` is a
+  fieldset with its title as the legend, a hairline between groups, an optional `lead` line, `fold` to hide settings
+  most people leave alone, and a grid of `columns` (2 by default) that drops to one column when the group is under
+  480px wide (a container query). `Field` puts the label above the control and ties the hint and error to it
+  (`aria-describedby`, `aria-invalid`); `wide` spans every column. `ToggleList` and `ToggleRow` are on/off settings as one
+  inset list (`Switch` with its `hint`). A `textarea` in a `Field` gets the field box; `data-mono` sets it in the monospace font (a PEM certificate). `FactList` and `FactRow` show values that cannot change in the dialog (a kind or
+  root path fixed at creation) as the same inset list, a `dl` with the name before each value. Use them in place of a
+  read-only input. `path` sets a file path in the monospace font, and it wraps only after a slash. `FormNotice` is a status line (positive, negative, warning); in the footer it
+  takes a row above the buttons. A `FormRow` with `stacked` (label above) fits in a group and gets the same field box;
+  `wide` spans every column.
+- Drawers and confirmations: `Drawer` (`variant="modal"` makes it a wide centred dialog; `description` is a line under the `h1` title; `footer` pins buttons under the body; `back` puts a back arrow before the title in place of the close button). Admin forms use the centred dialog, not the side drawer, on the Requests, Releases, Download and Libraries (Edit library) pages, `ConfirmDialog` (page- or drawer-level; `tone="danger"` for a destructive confirm).
+- Changes that need a recent sign-in: moss answers 403 `recent_sign_in_required` and writes nothing. In admin, make
+  the mutation with `useGuardedMutation` (`admin/api/recentSignIn.tsx`), not `useMutation`. It shows the shared
+  `ConfirmItsYou` dialog, and after a confirm it sends the same request once more. If the person cancels, the mutation
+  goes back to idle and no callback runs, so the form keeps its values. Users, sign-in links, access keys, settings,
+  apps and their secrets, sign-in providers, approving and refusing a waiting account, and an admin unlink use it.
+- A list page's root takes `list-page`; its shared rules (states, banner, drawer facts and
+  stats, pills, progress cells) live in `components/ListPage.css`, so a new page imports
+  nothing from `Libraries.css`.
+- Tables: pass `className="dt-flat"` to `DataTable` for the flat table with hairline rows and
+  the card list at 1320px and below; page-specific cell rules go in the page's own CSS.
+- Phone rows: `DataTable` takes `onRowLongPress` (press and hold reports a row), `selecting` (the page is
+  in select mode) and `plainClickOpens` (a click opens the row at any width unless select mode is on,
+  when it toggles). Select mode is page state, entered by a long press or the toolbar's select-mode
+  button and left by the close/× control or Escape, so deselecting the last row does not leave it.
+  Library cards stack their count and state below the name and path on a phone. The
+  `ToolGroup float` selection actions sit above the bottom navigation.
+- Browse (`apps/app/src/libraries/`): `AppShell` is the client frame (Back to app, Search, Browse with its
+  library tree in `ShellItem.sub`, wide side rail only). A fold is `FoldToggle`, a state word is `Pill`, a row of
+  recent titles is `PosterStrip` (use `focusable` for keyboard navigation), and `PosterArt` is the shared
+  tile frame also used by Home. A per-browser setting (view, folds, pins) is `useStored`.
+- A one-time tip on an element: `Spotlight` (`components/Spotlight.tsx`). It takes a stable `target` finder, a title and a
+  body, and calls `onClose` (`mark` also gives the target the keyboard-focus outline); keep the "seen" flag in the caller (see `home/SlashTip.tsx`).
+- Hooks: `useRowSelection` (click, shift range, prune on filter), `useNow` (a ticking clock), `useMagnifier`
+  (the scrub lens for any bar of items, see above).
+
+## Tokens, not values
+
+Colours, radii, font sizes, glass recipes and the control height come from
+`packages/shared/src/tokens/kow.css` and the material roles in `MATERIALS.md`. No raw hex colours, no new radii, no
+new font sizes, and no fill or blur of your own: name a material role and let the recipe paint it.
+If a page needs a value that is not a token, add the token and document it in `TOKENS.md`.
+
+## Behaviour that must match
+
+- Phone (≤860px): the table becomes cards, the toolbar's tools join the title row, tooltips
+  and dividers are gone, every label stays in the accessible name.
+- Wide (≥1321px): columns can outgrow the table, which scrolls sideways inside itself.
+- Menus open in a portal and flip upward near the bottom edge.
+- Keyboard: toolbar buttons, menus (arrows, Home, End, Escape) and rows all work.
+- Every icon-only control has an accessible name.
+
+## The Lounge widget
+
+`LoungeWidget` sits in the Shell `actions` slot (and the Home top bar). Not in a room it lists rooms (a locked room asks for
+its code in place), takes a code, and says "Start a room from a title's page." On a phone the panel is a bottom sheet
+(`Drawer variant="bottom"`): each view hands its title, Back and Settings to the sheet's header (`SheetHeadContext`).
+Tests: `LoungeWidget.test.tsx`.
+
+In a room the header button grows into a pill (the same button; it opens the panel). It holds the round still (the
+episode still, else the show's backdrop or poster), the status (three moving bars while playing, a pause mark otherwise,
+nothing with no title), the short title (`SPY x FAMILY · S1 E4`, or the room name with no title) and up to two avatars,
+then "+N" (an amber ring on Can't play or Being waited for). It is at most 300px wide. Longer text scrolls slowly to its end
+and back with faded edges; under reduced motion it is cut with an ellipsis and the full text is the tooltip. A phone
+shows the still and the status only. The full player keeps the plain icon button.
+
+When the room starts a title that this device does not show, a join notice drops down from the pill: "<host> started
+<Title>", Join and Not now (`LoungeBridge`). The pill then has an amber edge, the same text and a Join button, until the
+person joins or the title changes. The player opens or switches by itself only for the host or acting host, for a device
+that already shows the room's player, and for the first title after a join or a resume.
+
+The panel in a room has no header. A Now Playing card comes first: the still, "Now playing · Paused", the show,
+"S1 · E4 · <episode title>", a progress bar with the time played and the time left, and Open player (the whole card
+opens it). With no title: an empty frame, "No title yet", and "<host> picks what to watch." (the host reads "Play any
+title to watch it here."), with "<name> stopped the video" after a stop. Then the members (a status dot on the avatar:
+green in sync, grey idle or offline, amber for attention; the mark on the right). For the host and the acting host
+each member they may act on is one button that opens a menu: Make host (the host), Make acting host (the acting host,
+not for the host) and Remove from room (danger colour, asks first; the acting host cannot remove the host). Other
+people's rows do nothing. Then an icon row: Invite on the left,
+Leave and End room (host only, in the danger colour) on the right. Settings (the shared `SlidersIcon`, as every settings
+button) is an icon at the top right of the card for the host and acting host. Room settings is a grouped list
+(`SettingGroup`, `SettingValueRow`, `SettingSwitchRow`, `SettingStepperRow` in shared): Room (the name), Playback (Who
+controls playback, When someone stalls, Play the next episode), Joining (Who can join, Member limit as a stepper, 2 to
+16) and Waiting (Wait for slow members: 3, 5, 10, 20 or 30 s), each group with a one-line footer that says what the
+choice does. No Members section. Every icon button has a tooltip and an accessible name. Invite holds "Copy invite link" (the
+absolute `#/lounge/<code>` address), the code with its own copy button, and, for the host or acting host, the people to
+invite. There are no playback buttons in the panel.
+
+In the player (`PlayerLounge.tsx`): a member strip in the head (four faces, "+N", a dot for a mark), short notices, one prompt at a
+time (share, join, then drift; the drift prompt counts down from 5 s and answers sync), a waiting screen that names who the room waits
+for ("Resume now" for the host), and play, skip and seek off for guests when control is host-only. A room is started only
+from the Lounge drawer or dropdown and the Lounge Rooms page ("Start a Lounge Room": a name, then create). It starts with
+no title; the host's next Play sets it (`useRoomPlay`, `set_item`). A title page has no Lounge action. `#/lounge/:code`
+previews a room and joins on one tap (`JoinPage`). The first title after a join (a code, an invite link, a room
+in the list) opens by itself; a room entered by itself never opens one. Invite lists people from `/lounges/{id}/invitable` (no access is marked; sharing asks first). A member of a room is
+in it: when the page loads or the user signs in and `/lounges/current` names a room, the page enters it by itself
+(`LoungeRoot`), connected as not watching, with no Resume step. Such a room drives no player and opens none: the join
+notice asks, and a player already open stays the person's own until they join (Join, Open player, or a Play of the
+room's title). After Leave or End the page does not enter that room again by itself. Notices name who paused, resumed or skipped (`changed_by`), and stay silent for your own change. The Edit library dialog has the switch "Allow sharing in Lounge Rooms" (`lounge_sharing`, sent only when changed).
+
+## Phone layout (760px and below)
+
+At 760px and below every client page has the phone chrome (`apps/app/src/phone/PhoneChrome.tsx`). Desktop does not
+change. The admin portal keeps its own frame.
+
+- **Top bar** (`PhoneTopBar`, the `bar` role): flush with the top edge, `--phone-bar-h` tall plus the top safe area. Left:
+  the kownip mark (it opens Home), or Back on a title, a library and Lounge Rooms. Middle: a search field. Right: the
+  Lounge button (`LoungeWidget`). It hides when the page scrolls down and comes back when it scrolls up; it stays while
+  something in it has focus. Off the Search page the field is a button that opens Search with the field focused. On
+  the Search page it is the live field (`?q=`) and the page hides its own field. Focus opens it to the full width; the
+  mark and the Lounge button step aside. One X at its right end clears the text ("Clear search", the focus stays),
+  or, when the field is empty, closes search and goes back ("Close search").
+- **Tab bar** (`PhoneTabs`): Home (`#/`), Library (`library/*`), More (`more` and `preferences/*`). It is the settings
+  pages' phone tab bar: the markup and CSS of the Shell's phone side rail (`Shell.css`, the `.ph-rail` box). The page
+  keeps `--phone-tabs-h` (plus the bottom safe area) free at the bottom. The mini player and toasts sit above it; the
+  full player hides it.
+- **Shell pages** (Library, Search, Shortcuts, Preferences) pass the chrome through `Shell`'s `phone` prop. The Shell then
+  hides its own header and side rail at 760px and below. Home, a title, More and Lounge Rooms render
+  `WindowPhoneChrome` through `TopBar`.
+- **More** (`#/more`, phone only; wider screens go to Home): a profile card, then the preference pages, System (admins),
+  Lounge Rooms (opens `#/lounge`), and Sign out last in the danger colour. The list, rows and card are the shared
+  `MoreScreen`, `ProfileCard` and `MoreGroup` (`packages/shared/src/components/MoreList.tsx`). The admin portal's More
+  uses them too.
+- **Home hero** (`home/PhoneHero.tsx`): as tall as the smaller of 66% of the screen and 1.6 times its width, under
+  the top bar. The backdrop runs 40% further down behind the first shelf and fades into the ground. One track holds the
+  previous, the current and the next page, each complete (backdrop, clear art, facts, buttons); it follows the finger
+  and slides as one piece, so nothing fades, mounts again or waits for data during a swipe or an auto-advance. Each page
+  reads its own details (`home/heroReady.ts`): the title text and the buttons show at once, the backdrop, the clear art
+  and the overview fill in where they are. The copy sits at the bottom left and takes at most 40% of the hero: the
+  clear art in a box at most 60% of the width (280px) and 72px tall (`object-fit: contain`; the title text in the same
+  box without it), the facts on one muted line, the overview in two lines (dropped on a short screen), then a compact
+  Play or Resume (40px, as wide as its label) and the round Details and More actions, 8px apart. Pages change by
+  swiping (`home/heroSwipe.ts`: a quarter of the width or a fast flick turns the page; a rubber band at the ends) and
+  turn by themselves every 8 seconds on the same track (paused while a finger is down, off under reduced motion, where
+  a turn is instant). A bar per page shows where you are. No arrows. A poster tap opens its title at once.
+- **Title page as a sheet** (`title/TitleSheet.tsx`): `#/title/:id` is a near full-height bottom sheet (`Drawer
+  variant="bottom" head="float"`) over the page it was opened from. That page keeps rendering underneath
+  (App.tsx renders the routes at the background location: the last page that was not a title in this visit), so
+  closing finds it at its scroll position. A direct load or a reload has Home underneath. The sheet covers the top bar
+  and the tab strip; its only chrome is a round X at the top left over the picture. It closes by the X, a swipe down
+  from the top of the content, the backdrop, Escape and Back. A poster grows into the sheet's picture (a view
+  transition; the sheet does not slide in as well) and shrinks back on close (the card takes the name in the same
+  update). The backdrop's scroll effect follows the sheet's body (`scroll(nearest)`; the script fallback listens to
+  the body). Behind the content a colour wash: the backdrop drawn small, blurred, scaled up and dimmed, fixed to the
+  sheet; the sharp picture fades into it with a mask over its lower part. Inside, no hero: a header (the picture, the
+  clear art, facts, the Play row and the labelled actions, the overview cut to three lines), then the season chips and
+  the episodes. An episode opens a tall bottom sheet (`EpisodeSheet`) over it, with every action of the wide screen's
+  episode menu (`episodeMenu`). A host's Play still goes through `useRoomPlay`.
+- **Labelled actions** (`title/LabelledActions.tsx`, the title header and the episode sheet): the Play row (Play or
+  Resume across the width; for Resume a round Play from beginning beside it, as tall), then round 44px actions in equal
+  columns, each with a short muted label under it (Watchlist, Watched, Subtitles, Audio, More). 16px above the Play
+  row and above the icon row, 6px between an icon and its label, 24px under the icon row.
+- **Title editing dialogs** (administrators; More… on a title): Manage files (`ManageFilesDialog`), History
+  (`HistoryDialog`), Monitoring (`MonitoringDialog`), Edit (`EditTitleDialog`) and Delete (`DeleteTitleDialog`), each
+  in `TitleDialog`: a centred modal on a wide screen, a bottom sheet at phone width. The title page has no monitor
+  toggles; series monitoring is edited only in Monitoring (preset plus the season and episode tree, saved together).
+  Edit sends only the changed fields; tags are chips with suggestions from `GET /admin/tags` and moss's rule
+  (`titleAdmin.ts`, `tagProblem`); a new path asks to move the files first. Delete stays off until the name is typed.
+  Mark failed, file delete and the path move ask first (`ConfirmDialog`). In Manage files a Usenet stream file has a
+  health line: a `Pill` with its state in words (`HEALTH_LABEL`), the last check time and Check now. Check now stays
+  busy until moss answers (it can take minutes).
+- **Request card and Request dialog** (`search/RequestCard.tsx`, `search/RequestDialog.tsx`, in `TitleDialog`): on the
+  Search page a film or series that no library holds opens a quick info card (poster, facts, genres, overview, and
+  its state: in your library with Open, requested with the status, or not requested with Quick request and
+  Request…). Quick request sends only `metadata_id`. Request… replaces the card with the Request dialog: Server
+  (disabled, kow knows one server), Library and, for a series, the seasons with their episode counts; with
+  `request_advanced` also profile, client, the series options or minimum availability, tags (`TagField` with the
+  tags from `GET /requests/options`), folder name and Search now. The body has only what differs from the defaults.
+  The Discover page has the same two actions (`RequestActions`).
+- **Download status on the title page** (`title/acquisition.ts`, `title/AcquisitionStatus.tsx`): kow reads
+  `GET /titles/{id}/acquisition` (every 5 s while anything is on the way, else on focus and after any action) and maps
+  each episode to one state: requested, searching, queued, downloading, paused, stalled, failed or importing
+  (`episodeActivity`; a grab wins over a request; an item with no episodes covers its season). Wide screen: a row that
+  is not selected shows a status lane in the length column (mark, label, time left, bar, size and speed). The selected
+  row shows the progress button in the place of Play (an administrator pauses or resumes it when the client can;
+  anyone else sees a `progressbar`), the actions (administrator: Try another release, Cancel download with a
+  confirmation, or Choose a release and Stop searching, or Decline; a requester: Cancel request for their own request),
+  Open in Downloads for administrators, and the card with the release, the source, the size and who asked. While
+  searching or requested, the button is Search now or Approve for an administrator and a disabled pill for others.
+  An owned episode with a grab is an upgrade: the lane and card, with "Upgrading 42%". When a grab goes away, kow reads
+  the episodes again, and the new row says "Added just now" for this session. Season chips show "held of aired" with a
+  small bar, and a check when the season is complete. More actions has a Download overview toggle (series, signed in;
+  kept per user in `localStorage` as `kownip.title.overview.<userId>`) that shows a strip of one segment per episode
+  above the episodes, with an × to hide it. Phone: the row has a status line and a bar, and a ring on the still while it
+  downloads or imports; the episode sheet has the progress button across the width, then the labelled actions (Other
+  release, Cancel, Downloads, More) and a compact card.
+- **Library tab**: the libraries as a grouped list (the servers first when there are several). A library page has a
+  three-column poster grid and one Sort and filter chip that opens a bottom sheet.
+- **Bottom sheets**: `Drawer variant="bottom"`, which always opens to just under the top safe area (every bottom sheet is as tall as the title sheet). A grab bar, then a header
+  with the X (or `back`) on the left, the title in the middle and `actions` on the right (`head="float"`: no grab bar
+  and no header row, only a round X over the content). Drag down by the grab bar, the header or the body at its top:
+  past 30% of the height or a fast flick closes it, otherwise it springs back. Only a tap that starts and ends on the
+  backdrop closes it (a drag does not). Focus goes back to the opener without a scroll.
+- **Empty states**: the shared `EmptyState` (centred muted text, an optional icon above and action below). At phone
+  width it fills the free height under the content above it, down to the tab strip, and centres the message there
+  with no scroll. Admin lists and the client's Home and Library use it (the admin keeps its wide-screen looks through
+  the `empty`, `live-none` and `acq-empty` classes).
+- **Lounge Rooms** (`#/lounge`): the page form of the Lounge panel, built from the same pieces in `LoungeViews.tsx`.
+- **Player at phone width**: the Lounge button opens the same bottom sheet as elsewhere, over the player. The cast
+  button (AirPlay on Safari, else Cast) sits at the top right on the row of Back and the title, only when a screen is
+  found, and shows and hides with the other controls; the bottom row does not have it. Full screen uses the element
+  Fullscreen API where it exists; on an iPhone (no such API) it opens Safari's own video player
+  (`webkitEnterFullscreen`), which shows the stream's WebVTT track while kow's own subtitle layer is hidden (no reload).
+- On a touch screen a tap on the player's picture shows or hides its controls; it does not play or pause.
+- On a phone or touch tablet the keyboard help button is not drawn.
+- **Search page**: no List/Cards switch (always the list, the saved choice stays for wide screens), compact rows, and
+  Advanced as a gear at the end of the heading row that opens a bottom sheet (a dot while a filter is set).
+- **Admin portal at phone width**: the header is the shared `PhoneTopBar` (`packages/shared/src/shell/PhoneTopBar.tsx`,
+  through `Shell`'s `phoneBar` prop): the mark goes back to the app, the field opens the app's Search, and the right slot
+  is the Downloads button (the download queue in a bottom sheet, with Remove and See all). The client fills the slot
+  with the Lounge button through `PhoneBarActions`. The tab bar is Dashboard and More; a page opened from More becomes a
+  middle tab until the portal is left. More is the shared More list built from `NAV_GROUPS`.
+- **Admin page headers at phone width**: header controls sit on the title row at the right; the section's settings
+  button (`SectionGear`, the same `SlidersIcon` as the wide Settings button) is last. A section's other pages are one
+  selector under the description (`SectionNav`), from `SECTION_PAGES` in `navItems.ts`, where `settings: true` marks
+  the settings view. Every tab strip given `phoneMenu` (`Tabs`) becomes a selector (a bottom sheet for more than six).
+  A page's lead is `PageHeader`'s (or `PageLead`'s where a page has its own title row): the full description on a wide
+  screen, the one-sentence `summary` from `PAGE_LEADS` on a phone. Shared leads reserve two lines, or three on intermediate widths, so the next row has a consistent starting
+  position. The lead can grow when text wraps further. On Settings the "Saved" stamp sits on the setting's title row at the right.
+
+## Checking a page
+
+1. Tests next to the page (`*.test.tsx`): toolbar order and dividers, selection and bulk
+   actions, row menu, empty, loading and error states. `Libraries.test.tsx` is the template.
+2. `npm run typecheck`, `npm run lint`, `npm test`.
+3. Look at it in a browser at desktop width (about 1400px) and phone width (390px): no
+   clipped menus, no overflow, the action column over the page, the phone header on one row.

@@ -1,0 +1,31 @@
+import type { ReactNode } from 'react'
+import { Navigate, useLocation } from 'react-router'
+import { useAuth } from '../api/auth'
+import { AuthCard, AuthPending } from './AuthCard'
+
+/** The gate: the app renders only for a signed-in user. With `admin`, only for an admin: KOW manages the
+    server, so a viewer account gets a short explanation and a way out rather than a portal where every
+    action would be refused. */
+export function RequireAuth({ admin = false, children }: { admin?: boolean; children: ReactNode }) {
+  const { state, signOut } = useAuth()
+  const { pathname, search } = useLocation()
+
+  if (state.status === 'loading') return <AuthPending />
+  if (state.status === 'signedOut') {
+    const next = pathname === '/' ? '' : `?next=${encodeURIComponent(pathname + search)}`
+    return <Navigate to={`/login${next}`} replace />
+  }
+  if (admin && !state.user.is_admin) {
+    return (
+      <AuthCard
+        title="Admins only"
+        lead={`${state.user.display_name || state.user.username} can't manage this server. The admin portal is for the person running the server; use a playback app to watch.`}
+      >
+        <div className="auth-form">
+          <button type="button" className="btn" onClick={() => void signOut()}>Sign out</button>
+        </div>
+      </AuthCard>
+    )
+  }
+  return <>{children}</>
+}

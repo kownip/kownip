@@ -1,0 +1,54 @@
+:where(html[data-app="admin"]) {
+/* The Apps page's own content: the id cell, the role pills, the secret dialog and the drawer's lists. The table,
+   toolbar, drawer form and pills come from components/ and ListPage.css. */
+.apps-table td.name .nm { font-weight: 500; }
+.apps-table td.dim { color: var(--muted); }
+.apps-table .cid-row { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.apps-table .cid-row code { overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-sm); }
+.apps-table .copy-btn { width: 28px; height: 28px; flex: none; }
+.apps-table .copy-btn svg { width: 16px; height: 16px; }
+.apps-table .app-pills { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+
+.apps-off { display: grid; gap: 10px; max-width: 640px; color: var(--muted); }
+.apps-off p { margin: 0; }
+
+.app-drawer textarea { min-height: var(--control-height); padding: 8px 12px; border-radius: 10px; border: 1px solid var(--control); background: var(--surface); color: var(--text); font-family: var(--mono); font-size: var(--fs-sm); resize: vertical; }
+.app-drawer textarea:focus-visible { border-color: var(--glass-edge); }
+.app-options { display: grid; gap: 10px; margin: 0; padding: 12px 0 0; border: 0; border-top: 1px solid var(--rule); }
+.app-options legend { padding: 0; margin-bottom: 2px; color: var(--faint); font-size: var(--fs-md); }
+.app-warn { color: var(--pill-warning-ink); }
+.ttl-field { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+
+.app-secret { display: grid; gap: 10px; }
+.app-secret p { margin: 0; }
+.app-secret-row { display: grid; grid-template-columns: 72px minmax(0, 1fr) auto; align-items: center; gap: 8px; }
+.app-secret-k { color: var(--faint); font-size: var(--fs-sm); }
+.app-secret-v { overflow-wrap: anywhere; font-size: var(--fs-sm); }
+
+.app-secrets { list-style: none; display: grid; gap: 8px; margin: 0; padding: 0; }
+.app-secrets li { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.app-secrets .field-hint { display: block; }
+
+.claims-group { display: grid; gap: 6px; }
+.claims-group h4 { margin: 0; color: var(--faint); font-size: var(--fs-md); font-weight: 500; }
+.facts.claims div, .facts.setup div { grid-template-columns: 120px minmax(0, 1fr); }
+.facts.claims dd, .facts.setup dd { font-size: var(--fs-sm); }
+.facts.setup dd { display: flex; align-items: center; gap: 8px; }
+.copy-btn-text { flex: none; white-space: nowrap; }
+.facts.setup .setup-v { min-width: 0; overflow-wrap: anywhere; }
+
+/* Phone and tablet: the card layout. Name and menu on the first line, the id under the name, type and roles last. */
+@media (max-width: 1320px) {
+  .apps-table td.name { grid-column: 1; grid-row: 1; }
+  .apps-table td.act { grid-column: 2; grid-row: 1; justify-self: end; }
+  .apps-table td.cid { grid-column: 1 / -1; grid-row: 2; }
+  .apps-table td.kind { grid-column: 1; grid-row: 3; }
+  .apps-table td.access { grid-column: 2; grid-row: 3; justify-self: end; }
+  .apps-table td.created { display: none; }
+}
+@media (max-width: 560px) {
+  .app-secret-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .app-secret-k { grid-column: 1 / -1; }
+  .facts.claims div, .facts.setup div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+}
+}

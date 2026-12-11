@@ -1,0 +1,3 @@
+.backdrop { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; contain: strict; background: var(--ground); display: var(--mat-chrome-live, block) var(--mat-chrome-solid, none); }
+/* The bitmap already holds the glows, the vignette and the dither. */
+.backdrop-canvas { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; }
