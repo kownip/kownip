@@ -1135,7 +1135,7 @@ impl moss_vodengine::storage::stream::Opener for SlowOpener {
     async fn check(
         &self,
         _marker: &moss_vodengine::storage::stream::Marker,
-    ) -> std::result::Result<(), moss_vodengine::storage::stream::Unavailable> {
+    ) -> std::result::Result<(), moss_vodengine::storage::stream::CheckError> {
         Ok(())
     }
 

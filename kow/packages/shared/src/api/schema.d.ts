@@ -917,29 +917,36 @@ export interface paths {
          *     port or user name changes makes its `suspect` and `inconclusive`
          *     stream files due for a health check now, with state `unknown`.
          *
-         *     A change that takes a source away from library files (a built-in
-         *     Usenet client moved to another host, port or user name that no
-         *     other client has, or a built-in client changed to another kind)
-         *     needs `dependents` while files stream from it or it has open grabs
-         *     (see `getDownloadClientDependents`); without it the answer is 409
-         *     `client_has_dependents` and nothing changes. A change that keeps
-         *     the source needs no `dependents`. The Usenet engine of a provider no
-         *     client has after the change stops. Creating or changing a client
-         *     lets files whose probe failed be probed again at once.
+         *     A change that takes a source away from library files (changing the
+         *     only enabled built-in `usenet` client to another kind or disabling
+         *     it, leaving no enabled built-in Usenet client, or changing the only
+         *     built-in `torrent` client to another kind) needs `dependents` while
+         *     files stream from that source or the client has open grabs (see
+         *     `getDownloadClientDependents`); without it the answer is 409
+         *     `client_has_dependents` and nothing changes. Moving a `usenet` client
+         *     to another provider keeps the Usenet source in the Usenet engine's
+         *     provider pool and needs no `dependents`. The Usenet engine and fast
+         *     start store of a provider no client has after the change stop and
+         *     are deleted. Creating or changing a client lets files whose probe
+         *     failed be probed again at once.
          */
         put: operations["replaceDownloadClient"];
         post?: never;
         /**
          * Delete a download client
          * @description Removes the client from moss; nothing is removed from the client.
-         *     While library files stream from a source only this client provides,
-         *     or the client has open grabs (see `getDownloadClientDependents`),
-         *     `dependents` is required; without it the answer is 409
-         *     `client_has_dependents` and nothing is deleted. The Usenet engine of
-         *     a provider no other client has stops, and its fast start store is
-         *     deleted. The built-in torrent engine
-         *     serves the whole server and keeps running until restart. Open grabs
-         *     of the client stay; they no longer name a client.
+         *     While library files stream from a source only this client provides
+         *     (the last enabled built-in `usenet` client, or the only built-in
+         *     `torrent` client), or the client has open grabs on that source (see
+         *     `getDownloadClientDependents`), `dependents` is required; without it
+         *     the answer is 409 `client_has_dependents` and nothing is deleted.
+         *     Deleting one of multiple enabled `usenet` clients (even with
+         *     different providers) leaves the Usenet engine's provider pool active
+         *     and requires no `dependents`. The Usenet engine of a provider no
+         *     other client has stops, and its fast start store is deleted. The
+         *     built-in torrent engine serves the whole server and keeps running
+         *     until restart. Open grabs of the client stay; they no longer name a
+         *     client.
          */
         delete: operations["deleteDownloadClient"];
         options?: never;
@@ -959,12 +966,13 @@ export interface paths {
         /**
          * What depends on a download client
          * @description The library files that would lose their source if the client were
-         *     deleted: the on-demand files on its Usenet provider when no other
-         *     client has that provider (same host, port and user name), or every
+         *     deleted: every on-demand Usenet stream file when it is the only
+         *     enabled built-in Usenet client (Usenet streams read from the Usenet
+         *     engine's provider pool, not a single client's provider), or every
          *     on-demand torrent file when it is the only built-in torrent client.
-         *     A client that serves no on-demand files, or whose provider another
-         *     client also has, has no dependents (all counts 0, also
-         *     `open_grabs`).
+         *     A client that serves no on-demand files, a disabled Usenet client, or
+         *     one whose source another client also provides has no dependents (all
+         *     counts 0, also `open_grabs`).
          */
         get: operations["getDownloadClientDependents"];
         put?: never;
@@ -2263,8 +2271,8 @@ export interface paths {
          *     file_id), `health_check_repaired` (its gone articles were
          *     rebuilt from PAR2; reason, segments, path, file_id) and
          *     `source_removed` (the download client the file streamed from was
-         *     deleted or moved with `dependents=redownload`; reason, removed,
-         *     path, file_id). A grab writes one row
+         *     deleted or changed so its source went away with
+         *     `dependents=redownload`; reason, removed, path, file_id). A grab writes one row
          *     per listed episode in the library, or one row with no episode for a
          *     whole season; a grab whose title is not in its library writes none.
          */
@@ -2305,8 +2313,8 @@ export interface paths {
          *     file_id), `health_check_repaired` (its gone articles were
          *     rebuilt from PAR2; reason, segments, path, file_id) and
          *     `source_removed` (the download client the file streamed from was
-         *     deleted or moved with `dependents=redownload`; reason, removed,
-         *     path, file_id). A grab writes one row
+         *     deleted or changed so its source went away with
+         *     `dependents=redownload`; reason, removed, path, file_id). A grab writes one row
          *     per listed episode in the library, or one row with no episode for a
          *     whole season; a grab whose title is not in its library writes none.
          */
@@ -7995,7 +8003,7 @@ export interface components {
          *     - `body_timeout` (408): The request body did not arrive in time.
          *     - `already_running` (409): The same job is already running.
          *     - `already_set_up` (409): An administrator already exists.
-         *     - `client_has_dependents` (409): Library files stream from the download client; choose `dependents=keep` or `dependents=redownload`. `details` has the counts.
+         *     - `client_has_dependents` (409): Library files stream from the source this download client provides; choose `dependents=keep` or `dependents=redownload`. `details` has the counts.
          *     - `client_is_public` (409): A public client has no secrets.
          *     - `detection_off` (409): Intro and credits detection is off, or ffmpeg is missing.
          *     - `download_client_name_taken` (409): Another download client has that name.
@@ -8047,6 +8055,7 @@ export interface components {
          *     - `unsupported_media_type` (415): The request body is not sent as application/json.
          *     - `bad_name` (422): The Lounge Room name is invalid.
          *     - `cannot_play` (422): No playback plan fits the file and client.
+         *     - `invalid_stream_marker` (422): The stream marker file is invalid or uses an older format.
          *     - `no_file` (422): The item has no playable file for a Lounge Room.
          *     - `probe_failed` (422): The file could not be probed.
          *     - `issues_full` (429): The issue list is full until an admin resolves or deletes issues.
@@ -8067,7 +8076,7 @@ export interface components {
          *     - `unhealthy` (503): The database is unreachable.
          * @enum {string}
          */
-        ErrorCode: "dotted_setting_name" | "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_field" | "invalid_client_name" | "invalid_collection_id" | "invalid_cursor" | "invalid_dependents" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_provider_field" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_reason" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_role" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_segments" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_width" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "dav_needs_https" | "files_not_writable" | "forbidden" | "forbidden_origin" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "public_url_mismatch" | "recent_sign_in_required" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "body_timeout" | "already_running" | "already_set_up" | "client_has_dependents" | "client_is_public" | "detection_off" | "download_client_name_taken" | "email_taken" | "export_off" | "folder_taken" | "format_name_taken" | "grab_closed" | "grab_exists" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "issuer_has_links" | "issuer_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "library_busy" | "library_exists" | "no_download_client" | "no_playable_file" | "no_profile" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_runnable" | "not_running" | "not_usenet_client" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "path_mapping_taken" | "pause_unsupported" | "profile_name_taken" | "provider_has_dependents" | "provider_label_taken" | "public_url_required" | "reauthentication_required" | "request_exists" | "request_state" | "role_name_taken" | "role_restricts_client" | "signin_provider_off" | "too_many_secrets" | "user_in_room" | "username_taken" | "body_too_large" | "unsupported_media_type" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "signin_provider_unreachable" | "no_providers" | "preparing" | "signin_busy" | "source_unavailable" | "transcode_busy" | "unhealthy";
+        ErrorCode: "dotted_setting_name" | "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_field" | "invalid_client_name" | "invalid_collection_id" | "invalid_cursor" | "invalid_dependents" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_provider_field" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_reason" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_role" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_segments" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_stream_marker" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_width" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "dav_needs_https" | "files_not_writable" | "forbidden" | "forbidden_origin" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "public_url_mismatch" | "recent_sign_in_required" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "body_timeout" | "already_running" | "already_set_up" | "client_has_dependents" | "client_is_public" | "detection_off" | "download_client_name_taken" | "email_taken" | "export_off" | "folder_taken" | "format_name_taken" | "grab_closed" | "grab_exists" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "issuer_has_links" | "issuer_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "library_busy" | "library_exists" | "no_download_client" | "no_playable_file" | "no_profile" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_runnable" | "not_running" | "not_usenet_client" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "path_mapping_taken" | "pause_unsupported" | "profile_name_taken" | "provider_has_dependents" | "provider_label_taken" | "public_url_required" | "reauthentication_required" | "request_exists" | "request_state" | "role_name_taken" | "role_restricts_client" | "signin_provider_off" | "too_many_secrets" | "user_in_room" | "username_taken" | "body_too_large" | "unsupported_media_type" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "signin_provider_unreachable" | "no_providers" | "preparing" | "signin_busy" | "source_unavailable" | "transcode_busy" | "unhealthy";
         User: {
             id: string;
             username: string;
@@ -11470,7 +11479,8 @@ export interface components {
          *     live library files; `episodes` and `movies` count the distinct
          *     titles they belong to; `open_grabs` are the client's grabs whose
          *     download is not over. All 0 when the source stays (another client
-         *     provides it, or the client serves no on-demand files).
+         *     provides it, e.g. another enabled Usenet client in the Usenet
+         *     engine's provider pool, or the client serves no on-demand files).
          */
         ClientDependents: {
             files: number;
@@ -14711,8 +14721,9 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             /**
-             * @description Library files stream from the client and `dependents` is not set
-             *     (`client_has_dependents`, `details` is a `ClientDependents`).
+             * @description Library files stream from the source only this client provides
+             *     and `dependents` is not set (`client_has_dependents`,
+             *     `details` is a `ClientDependents`).
              */
             409: {
                 headers: {
@@ -20346,7 +20357,9 @@ export interface operations {
             /**
              * @description The file could not be probed (`probe_failed`). A failed probe is
              *     remembered for 10 minutes, during which a request answers this at
-             *     once; after that the next request tries again. Or: nothing the
+             *     once; after that the next request tries again. Or the on-demand
+             *     stream marker file or its layout is invalid or from an older format
+             *     (`invalid_stream_marker`). Or: nothing the
              *     client can play (`cannot_play`).
              *     `details.reasons` is a list of `UnavailableTrack`. When the
              *     selected video or audio codec is outside the client's profile and
@@ -20377,8 +20390,8 @@ export interface operations {
              *     Or the file streams on demand from a source that is not
              *     available (`source_unavailable`, no `Retry-After`):
              *     `details.reason` is `engine_stopped` (the download engine is not
-             *     set up), `provider_removed` (no download client has the file's
-             *     Usenet provider), `torrent_removed` (no built-in torrent client,
+             *     set up), `provider_removed` (no enabled built-in Usenet client is
+             *     set up), `torrent_removed` (no built-in torrent client,
              *     or the engine no longer has the torrent) or
              *     `provider_unreachable` (the source did not answer in time). The
              *     check runs on every start, also for a file probed before; once

@@ -678,8 +678,15 @@ impl Tree {
         };
         if let Some(marker) = &marker {
             let opener = self.inner.shared.opener.as_ref();
-            if let Err(unavailable) = bytes::check_source(marker, opener).await {
-                tracing::debug!(reason = unavailable.reason(), file_id = %info.id, "export tree: source unavailable");
+            if let Err(err) = bytes::check_source(marker, opener).await {
+                match err {
+                    OpenFailure::Unavailable(unavailable) => {
+                        tracing::debug!(reason = unavailable.reason(), file_id = %info.id, "export tree: source unavailable");
+                    }
+                    OpenFailure::NotFound | OpenFailure::Failed(_) => {
+                        tracing::debug!(file_id = %info.id, "export tree: source check failed");
+                    }
+                }
                 self.inner.open.lock().expect("tree open").remove(&info.id);
                 return Err(Error::Io);
             }

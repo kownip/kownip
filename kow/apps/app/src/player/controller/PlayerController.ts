@@ -359,14 +359,18 @@ export class PlayerController implements EventListenerObject {
       this.choose({ quality: '1080p' })
       return
     }
-    const fail = (message: string) => {
-      this.set({ failed: { message } })
+    const fail = (message: string, details?: string) => {
+      this.set({ failed: details ? { message, details } : { message } })
       this.reportFailure?.(message)
     }
     // The file's source is gone or down: say why, as an episode or a film. No retry: the source comes back only when
     // someone acts.
     if (isSourceUnavailable(err)) {
       void this.options.kindOf().then((kind) => { if (!signal.aborted) fail(sourceUnavailableText(err, kind, this.options.onDemandOff?.())) })
+      return
+    }
+    if (err instanceof ApiError && code === 'invalid_stream_marker') {
+      fail("This stream file uses an invalid or older format and can't be played. Re-import or regenerate it to play.", code)
       return
     }
     fail(err instanceof PrepareTimeout ? err.message

@@ -751,6 +751,12 @@ impl UsenetRuntime {
     }
 }
 
+/// Validates a Usenet marker's serialized `Source` JSON without opening an
+/// NNTP reader or touching the network.
+pub fn validate_layout(layout: &str) -> Result<(), Error> {
+    Source::from_json(layout).map(|_| ()).map_err(err)
+}
+
 pub(super) fn open_source_reader(
     client: &Arc<Client>,
     cache: &Arc<Cache>,

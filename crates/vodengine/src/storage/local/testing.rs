@@ -3,7 +3,7 @@
 use std::pin::Pin;
 use std::sync::Arc;
 
-use crate::storage::stream::{Marker, OpenError, Opener, Stream, Unavailable};
+use crate::storage::stream::{CheckError, Marker, OpenError, Opener, Stream};
 
 /// Serves a marker for file 3 of a torrent from `data` in memory.
 pub struct CursorOpener {
@@ -13,7 +13,7 @@ pub struct CursorOpener {
 
 #[async_trait::async_trait]
 impl Opener for CursorOpener {
-    async fn check(&self, _marker: &Marker) -> Result<(), Unavailable> {
+    async fn check(&self, _marker: &Marker) -> Result<(), CheckError> {
         Ok(())
     }
 
@@ -81,7 +81,7 @@ pub struct SlowOpener {
 
 #[async_trait::async_trait]
 impl Opener for SlowOpener {
-    async fn check(&self, _marker: &Marker) -> Result<(), Unavailable> {
+    async fn check(&self, _marker: &Marker) -> Result<(), CheckError> {
         Ok(())
     }
 

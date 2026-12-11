@@ -277,15 +277,37 @@ impl<T: moss_vodengine::Engine> Engine for T {
 
 /// Tells whether a file's source can be read now. A start checks it for
 /// every file before it probes or plays, so a file whose download source is
-/// gone answers 503 `source_unavailable` with the reason at once. Files on
-/// disk always pass.
+/// gone answers 503 `source_unavailable` with the reason at once, and a broken
+/// or legacy marker answers 422 `invalid_stream_marker`. Files on disk always
+/// pass.
 #[async_trait]
 pub trait Sources: Send + Sync {
-    /// Checks the source of `file`.
+    /// Checks the source and marker format of `file`.
     async fn check(
         &self,
         file: &VideoFile,
-    ) -> Result<(), moss_vodengine::storage::stream::Unavailable>;
+    ) -> Result<(), moss_vodengine::storage::stream::CheckError>;
+}
+
+/// The answer to a source check failure (`503 source_unavailable` or
+/// `422 invalid_stream_marker`).
+fn source_check_failure(
+    file_id: &str,
+    why: moss_vodengine::storage::stream::CheckError,
+) -> Failure {
+    match why {
+        moss_vodengine::storage::stream::CheckError::Unavailable(why) => {
+            source_unavailable(file_id, why)
+        }
+        moss_vodengine::storage::stream::CheckError::InvalidMarker(reason) => {
+            tracing::warn!(file = %file_id, error = %reason, "playback: invalid stream marker");
+            api::error(
+                crate::codes::INVALID_STREAM_MARKER,
+                "This stream file uses an invalid or older format and cannot be played.",
+            )
+            .into()
+        }
+    }
 }
 
 /// The answer to a file whose source is not available.
@@ -1015,7 +1037,7 @@ async fn start(
         sources
             .check(&file)
             .await
-            .map_err(|why| source_unavailable(&file.id, why))?;
+            .map_err(|why| source_check_failure(&file.id, why))?;
     }
     if !probed(&file) {
         file = h.probe_now(&file).await?;

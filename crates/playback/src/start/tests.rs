@@ -1042,3 +1042,122 @@ async fn stream_lists_every_text_subtitle() {
 }
 
 // --- source checks ------------------------------------------------------
+
+struct FakeSources(Result<(), moss_vodengine::storage::stream::CheckError>);
+
+#[async_trait]
+impl Sources for FakeSources {
+    async fn check(
+        &self,
+        _file: &VideoFile,
+    ) -> Result<(), moss_vodengine::storage::stream::CheckError> {
+        self.0.clone()
+    }
+}
+
+#[tokio::test]
+async fn start_returns_422_invalid_stream_marker_when_source_reports_invalid_marker() {
+    let mut file = probed_file("f1", "", "a.kownip-stream");
+    file.media_info = test_media_info();
+    let handler = handler(
+        FakeItems {
+            files: BTreeMap::from([("m1".to_string(), vec![file])]),
+            ..FakeItems::default()
+        },
+        FakeEngine::default(),
+    )
+    .with_sources(Arc::new(FakeSources(Err(
+        moss_vodengine::storage::stream::CheckError::InvalidMarker("bad marker".to_string()),
+    ))));
+
+    let (status, body) = post(&Harness::new(Arc::new(handler)), "m1").await;
+    assert_eq!(status, 422, "{}", String::from_utf8_lossy(&body));
+    let json: Value = serde_json::from_slice(&body).expect("json");
+    assert_eq!(json["error"]["code"], "invalid_stream_marker");
+}
+
+#[tokio::test]
+async fn start_keeps_503_source_unavailable_for_missing_provider() {
+    let mut file = probed_file("f1", "", "a.kownip-stream");
+    file.media_info = test_media_info();
+    let handler = handler(
+        FakeItems {
+            files: BTreeMap::from([("m1".to_string(), vec![file])]),
+            ..FakeItems::default()
+        },
+        FakeEngine::default(),
+    )
+    .with_sources(Arc::new(FakeSources(Err(
+        moss_vodengine::storage::stream::Unavailable::ProviderRemoved.into(),
+    ))));
+
+    let (status, body) = post(&Harness::new(Arc::new(handler)), "m1").await;
+    assert_eq!(status, 503, "{}", String::from_utf8_lossy(&body));
+    let json: Value = serde_json::from_slice(&body).expect("json");
+    assert_eq!(json["error"]["code"], "source_unavailable");
+    assert_eq!(json["error"]["details"]["reason"], "provider_removed");
+}
+
+#[tokio::test]
+async fn stream_sources_flags_legacy_pre_u4_marker_file_as_invalid_marker() {
+    use moss_catalog::testing::{file_of, movie};
+    use moss_platform::db::dbtest;
+
+    let db = dbtest::open_test_db().await;
+    let store = Arc::new(moss_catalog::Store::new(db.db().clone()));
+    struct Cleanup(std::path::PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let dir = std::env::temp_dir().join(format!(
+        "kownip-playback-marker-test-{}",
+        moss_platform::timestamp::Timestamp::now().0
+    ));
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let _cleanup = Cleanup(dir.clone());
+    let mut library = moss_catalog::Library {
+        name: "Films".to_string(),
+        kind: moss_catalog::KIND_MOVIES.to_string(),
+        root_path: dir.to_string_lossy().into_owned(),
+        ..moss_catalog::Library::default()
+    };
+    store.create_library(&mut library).await.expect("library");
+    let film = movie(&store, &library, "Old Stream", 2024).await;
+    let rel = "Old Stream (2024).kownip-stream";
+    std::fs::write(
+        dir.join(rel),
+        r#"{"engine":"usenet","server":"news.example:563:user","layout":"SURC","size":10,"name":"a.mkv"}"#,
+    )
+    .expect("write legacy marker");
+    let mut file = file_of(
+        &store,
+        moss_catalog::OWNER_MOVIE,
+        &film.id,
+        &library,
+        rel,
+        false,
+    )
+    .await;
+    file.media_info = test_media_info();
+    file.probed_at = probed_at();
+    store
+        .save_video_file(&mut file, &mut [])
+        .await
+        .expect("save file");
+
+    let sources = Arc::new(crate::sources::StreamSources::new(Arc::clone(&store)));
+    let handler = Handler::new(
+        Arc::clone(&store) as Arc<dyn Items>,
+        Arc::new(FakeEngine::default()),
+        Arc::new(FakeSigner),
+        Duration(600 * 1_000_000_000),
+    )
+    .with_sources(sources);
+
+    let (status, body) = post(&Harness::new(Arc::new(handler)), &film.id).await;
+    assert_eq!(status, 422, "{}", String::from_utf8_lossy(&body));
+    let json: Value = serde_json::from_slice(&body).expect("json");
+    assert_eq!(json["error"]["code"], "invalid_stream_marker");
+}

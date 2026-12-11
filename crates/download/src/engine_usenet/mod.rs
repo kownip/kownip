@@ -52,7 +52,7 @@ pub use client::{
     client_for, client_for_servers, provider_key, ArticleBody, ArticleError, DataFile, Par2Segment,
     Par2Volume, Server, UsenetClient, UsenetRelease, Workload, DEFAULT_CONNECTIONS, IDLE_TIMEOUT,
 };
-pub use runtime::{Activity, Patch, UsenetRuntime, PATCH_LIST};
+pub use runtime::{validate_layout, Activity, Patch, UsenetRuntime, PATCH_LIST};
 
 use client::release_from_plan;
 use runtime::{open_source_reader, Settled, Signals};

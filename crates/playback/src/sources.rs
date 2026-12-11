@@ -9,7 +9,7 @@ use async_trait::async_trait;
 
 use crate::start;
 use moss_catalog::VideoFile;
-use moss_vodengine::storage::stream::{self, Marker, Opener, Unavailable};
+use moss_vodengine::storage::stream::{self, CheckError, Opener};
 
 /// Checks markers through the app's opener.
 pub struct StreamSources {
@@ -36,12 +36,13 @@ impl StreamSources {
 
 #[async_trait]
 impl start::Sources for StreamSources {
-    async fn check(&self, file: &VideoFile) -> Result<(), Unavailable> {
+    async fn check(&self, file: &VideoFile) -> Result<(), CheckError> {
         if !stream::is_marker(&file.rel_path) {
             return Ok(());
         }
-        // A marker that cannot be found or read is not a fact about its
-        // source: the probe or the play reports it as the file's error.
+        // A marker that cannot be found or read from disk falls through to open
+        // or probe; a marker on disk whose JSON or layout cannot be decoded is
+        // rejected at once as invalid_stream_marker.
         let library = match self.store.get_library(&file.library_id).await {
             Ok(library) => library,
             Err(e) => {
@@ -57,9 +58,8 @@ impl start::Sources for StreamSources {
         let Ok(text) = tokio::fs::read_to_string(&path).await else {
             return Ok(());
         };
-        let Ok(marker) = serde_json::from_str::<Marker>(&text) else {
-            return Ok(());
-        };
+        let marker = stream::parse_marker(&text)
+            .map_err(|e| CheckError::InvalidMarker(format!("bad marker: {e}")))?;
         stream::check(&marker, self.opener.as_ref()).await
     }
 }

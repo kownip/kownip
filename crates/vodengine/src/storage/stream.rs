@@ -109,11 +109,16 @@ pub fn recorded_size(path: &std::path::Path, meta: &std::fs::Metadata) -> u64 {
     read_marker(path).map_or(meta.len(), |marker| marker.size())
 }
 
+/// Parses a marker JSON document, rejecting unknown fields.
+pub fn parse_marker(text: &str) -> Result<Marker, serde_json::Error> {
+    serde_json::from_str(text)
+}
+
 /// The marker at `path`, or `None` when it cannot be read or parsed.
 /// Reads only the small marker file, never the stream.
 pub fn read_marker(path: &std::path::Path) -> Option<Marker> {
     let text = std::fs::read_to_string(path).ok()?;
-    serde_json::from_str(&text).ok()
+    parse_marker(&text).ok()
 }
 
 /// A seekable byte source an engine hands out (always used pinned).
@@ -210,6 +215,32 @@ impl std::fmt::Display for Unavailable {
 
 impl std::error::Error for Unavailable {}
 
+/// Why a marker's source or format cannot play now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CheckError {
+    /// The file's download source is not available (see [`Unavailable`]).
+    Unavailable(Unavailable),
+    /// The marker file or its stream layout cannot be read by this build.
+    InvalidMarker(String),
+}
+
+impl std::fmt::Display for CheckError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CheckError::Unavailable(u) => write!(f, "{}", u.message()),
+            CheckError::InvalidMarker(message) => f.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for CheckError {}
+
+impl From<Unavailable> for CheckError {
+    fn from(u: Unavailable) -> CheckError {
+        CheckError::Unavailable(u)
+    }
+}
+
 /// Why [`Opener::open`] gave no reader.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OpenError {
@@ -240,9 +271,10 @@ impl From<Unavailable> for OpenError {
 /// Opens readers for markers. The app installs one at start.
 #[async_trait::async_trait]
 pub trait Opener: Send + Sync {
-    /// Whether the marker's source is set up, without network: a provider
-    /// that is gone answers at once instead of after a failed open.
-    async fn check(&self, marker: &Marker) -> Result<(), Unavailable>;
+    /// Whether the marker's source is set up and its layout can be read,
+    /// without network: a provider that is gone or an invalid marker answers
+    /// at once instead of after a failed open.
+    async fn check(&self, marker: &Marker) -> Result<(), CheckError>;
 
     /// A reader over the marker's bytes, and the runtime to drive it on.
     /// It blocks the thread: never call it from an async task.
@@ -253,10 +285,10 @@ pub trait Opener: Send + Sync {
 }
 
 /// [`Opener::check`] on `opener`; no opener is [`Unavailable::EngineStopped`].
-pub async fn check(marker: &Marker, opener: Option<&Arc<dyn Opener>>) -> Result<(), Unavailable> {
+pub async fn check(marker: &Marker, opener: Option<&Arc<dyn Opener>>) -> Result<(), CheckError> {
     match opener {
         Some(opener) => opener.check(marker).await,
-        None => Err(Unavailable::EngineStopped),
+        None => Err(Unavailable::EngineStopped.into()),
     }
 }
 

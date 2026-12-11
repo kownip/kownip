@@ -32,7 +32,7 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 
 use moss_catalog::VideoFile;
 use moss_platform::timestamp::Timestamp;
-use moss_vodengine::storage::stream::{self, Marker, Opener, Unavailable};
+use moss_vodengine::storage::stream::{self, CheckError, Marker, Opener, Unavailable};
 use moss_vodengine::File;
 
 /// The header a 503 for an unavailable source names the reason in
@@ -288,9 +288,7 @@ pub(crate) async fn open(
         };
 
     if let Some(marker) = &described.marker {
-        check_source(marker, opener.as_ref())
-            .await
-            .map_err(OpenFailure::Unavailable)?;
+        check_source(marker, opener.as_ref()).await?;
     }
 
     let id = file_id.to_string();
@@ -318,13 +316,16 @@ pub(crate) async fn open(
     }
 }
 
-/// Whether the source of an on-demand file is set up, without network
-/// ([`stream::check`]).
+/// Whether the source of an on-demand file is set up and its layout can be
+/// read, without network ([`stream::check`]).
 pub(crate) async fn check_source(
     marker: &Marker,
     opener: Option<&Arc<dyn Opener>>,
-) -> Result<(), Unavailable> {
-    stream::check(marker, opener).await
+) -> Result<(), OpenFailure> {
+    stream::check(marker, opener).await.map_err(|e| match e {
+        CheckError::Unavailable(u) => OpenFailure::Unavailable(u),
+        CheckError::InvalidMarker(message) => OpenFailure::Failed(message),
+    })
 }
 
 /// Reads `want` bytes of `file` at `at` on a blocking thread, with

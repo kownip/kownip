@@ -11,7 +11,7 @@ use async_trait::async_trait;
 use super::import::{StreamFile, StreamFiles};
 use crate::clients::store::Store as ClientStore;
 use moss_download::{engine_torrent, engine_usenet, ClientKind, STREAM_PREFIX};
-use moss_vodengine::storage::stream::{Marker, OpenError, Opener, Stream, Unavailable};
+use moss_vodengine::storage::stream::{CheckError, Marker, OpenError, Opener, Stream, Unavailable};
 
 /// How long opening a stream may take (a torrent may need peers first).
 const OPEN_TIMEOUT: Duration = Duration::from_secs(60);
@@ -178,10 +178,17 @@ async fn source(
 
 #[async_trait]
 impl Opener for EngineOpener {
-    async fn check(&self, marker: &Marker) -> Result<(), Unavailable> {
+    async fn check(&self, marker: &Marker) -> Result<(), CheckError> {
         match source(self.clients.as_ref(), &self.usenet, marker).await {
-            Ok(_) => Ok(()),
-            Err(OpenError::Unavailable(u)) => Err(u),
+            Ok(Source::Usenet(_)) => {
+                if let Marker::Usenet { layout, .. } = marker {
+                    engine_usenet::validate_layout(layout)
+                        .map_err(|e| CheckError::InvalidMarker(format!("bad layout: {e}")))?;
+                }
+                Ok(())
+            }
+            Ok(Source::Torrent) => Ok(()),
+            Err(OpenError::Unavailable(u)) => Err(u.into()),
             // Not a fact about the source: the open reports it.
             Err(OpenError::Failed(e)) => {
                 tracing::warn!(error = %e, "stream: cannot check the file's source");
@@ -250,5 +257,60 @@ impl Opener for EngineOpener {
             }
         })??;
         Ok((stream, self.runtime.clone()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn runtime() -> (tempfile::TempDir, Arc<engine_usenet::UsenetRuntime>) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let rt = Arc::new(engine_usenet::UsenetRuntime::new(dir.path().to_path_buf()));
+        (dir, rt)
+    }
+
+    fn usenet_marker(layout: &str) -> Marker {
+        Marker::Usenet {
+            layout: layout.to_string(),
+            size: 10,
+            name: "a.mkv".to_string(),
+            job: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn check_rejects_invalid_usenet_layout_only_when_provider_is_present() {
+        let (_dir, usenet) = runtime();
+        let opener = EngineOpener::new(tokio::runtime::Handle::current(), Arc::clone(&usenet));
+
+        // Without any provider configured, availability wins over layout parsing.
+        assert_eq!(
+            opener.check(&usenet_marker("AAAA")).await,
+            Err(CheckError::Unavailable(Unavailable::ProviderRemoved))
+        );
+
+        usenet
+            .sync_providers(vec![engine_usenet::Server {
+                host: "news.example".to_string(),
+                port: 563,
+                tls: true,
+                username: String::new(),
+                password: String::new(),
+                connections: 2,
+                fast_start: Default::default(),
+            }])
+            .await
+            .expect("sync providers");
+
+        // Pre-U4 InfiniDysk base64 blobs fail layout validation as InvalidMarker.
+        assert!(matches!(
+            opener.check(&usenet_marker("SURCAQ==")).await,
+            Err(CheckError::InvalidMarker(_))
+        ));
+
+        // Current Source JSON layout passes check without hitting the network.
+        let valid_layout = r#"{"kind":"plain","layout":{"version":1,"segments":[{"message_id":"a@b","size":10}]}}"#;
+        assert_eq!(opener.check(&usenet_marker(valid_layout)).await, Ok(()));
     }
 }

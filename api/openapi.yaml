@@ -7908,7 +7908,9 @@ paths:
           description: |
             The file could not be probed (`probe_failed`). A failed probe is
             remembered for 10 minutes, during which a request answers this at
-            once; after that the next request tries again. Or: nothing the
+            once; after that the next request tries again. Or the on-demand
+            stream marker file or its layout is invalid or from an older format
+            (`invalid_stream_marker`). Or: nothing the
             client can play (`cannot_play`).
             `details.reasons` is a list of `UnavailableTrack`. When the
             selected video or audio codec is outside the client's profile and
@@ -12544,6 +12546,7 @@ components:
         - `unsupported_media_type` (415): The request body is not sent as application/json.
         - `bad_name` (422): The Lounge Room name is invalid.
         - `cannot_play` (422): No playback plan fits the file and client.
+        - `invalid_stream_marker` (422): The stream marker file is invalid or uses an older format.
         - `no_file` (422): The item has no playable file for a Lounge Room.
         - `probe_failed` (422): The file could not be probed.
         - `issues_full` (429): The issue list is full until an admin resolves or deletes issues.
@@ -12620,6 +12623,7 @@ components:
         - invalid_sort
         - invalid_state
         - invalid_step
+        - invalid_stream_marker
         - invalid_subtitle
         - invalid_tag
         - invalid_time

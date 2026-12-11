@@ -193,8 +193,8 @@ fn open_marker(
 ) -> Result<Box<dyn vod::source::File>> {
     let fail = |message: String| Error::new_bytes(format!("stream {id:?}: {message}"));
     let text = std::fs::read_to_string(path).map_err(|e| fail(e.to_string()))?;
-    let marker: super::stream::Marker =
-        serde_json::from_str(&text).map_err(|e| fail(format!("bad marker: {e}")))?;
+    let marker =
+        super::stream::parse_marker(&text).map_err(|e| fail(format!("bad marker: {e}")))?;
     // An unavailable source carries its reason (`Error::downcast_ref`), so
     // the probe and the playback start can answer with it.
     let unavailable =

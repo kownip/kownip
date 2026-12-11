@@ -23,7 +23,7 @@ use moss_platform::db::dbtest::TestDb;
 use moss_platform::identity;
 use moss_platform::timestamp::Timestamp;
 use moss_playback::mediabytes::Counter;
-use moss_vodengine::storage::stream::{Marker, OpenError, Opener, Stream, Unavailable};
+use moss_vodengine::storage::stream::{CheckError, Marker, OpenError, Opener, Stream, Unavailable};
 
 /// The catalog time of every file.
 const MTIME: Timestamp = Timestamp(1_700_000_000_000);
@@ -69,10 +69,10 @@ impl Source {
 
 #[async_trait::async_trait]
 impl Opener for Source {
-    async fn check(&self, _marker: &Marker) -> Result<(), Unavailable> {
+    async fn check(&self, _marker: &Marker) -> Result<(), CheckError> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         match *self.gone.lock().expect("gone") {
-            Some(reason) => Err(reason),
+            Some(reason) => Err(reason.into()),
             None => Ok(()),
         }
     }
