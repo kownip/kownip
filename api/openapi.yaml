@@ -1538,15 +1538,18 @@ paths:
         port or user name changes makes its `suspect` and `inconclusive`
         stream files due for a health check now, with state `unknown`.
 
-        A change that takes a source away from library files (a built-in
-        Usenet client moved to another host, port or user name that no
-        other client has, or a built-in client changed to another kind)
-        needs `dependents` while files stream from it or it has open grabs
-        (see `getDownloadClientDependents`); without it the answer is 409
-        `client_has_dependents` and nothing changes. A change that keeps
-        the source needs no `dependents`. The Usenet engine of a provider no
-        client has after the change stops. Creating or changing a client
-        lets files whose probe failed be probed again at once.
+        A change that takes a source away from library files (changing the
+        only enabled built-in `usenet` client to another kind or disabling
+        it, leaving no enabled built-in Usenet client, or changing the only
+        built-in `torrent` client to another kind) needs `dependents` while
+        files stream from that source or the client has open grabs (see
+        `getDownloadClientDependents`); without it the answer is 409
+        `client_has_dependents` and nothing changes. Moving a `usenet` client
+        to another provider keeps the Usenet source in the Usenet engine's
+        provider pool and needs no `dependents`. The Usenet engine and fast
+        start store of a provider no client has after the change stop and
+        are deleted. Creating or changing a client lets files whose probe
+        failed be probed again at once.
       tags: [admin]
       security:
         - bearerAuth: []
@@ -1586,14 +1589,18 @@ paths:
       summary: Delete a download client
       description: |
         Removes the client from moss; nothing is removed from the client.
-        While library files stream from a source only this client provides,
-        or the client has open grabs (see `getDownloadClientDependents`),
-        `dependents` is required; without it the answer is 409
-        `client_has_dependents` and nothing is deleted. The Usenet engine of
-        a provider no other client has stops, and its fast start store is
-        deleted. The built-in torrent engine
-        serves the whole server and keeps running until restart. Open grabs
-        of the client stay; they no longer name a client.
+        While library files stream from a source only this client provides
+        (the last enabled built-in `usenet` client, or the only built-in
+        `torrent` client), or the client has open grabs on that source (see
+        `getDownloadClientDependents`), `dependents` is required; without it
+        the answer is 409 `client_has_dependents` and nothing is deleted.
+        Deleting one of multiple enabled `usenet` clients (even with
+        different providers) leaves the Usenet engine's provider pool active
+        and requires no `dependents`. The Usenet engine of a provider no
+        other client has stops, and its fast start store is deleted. The
+        built-in torrent engine serves the whole server and keeps running
+        until restart. Open grabs of the client stay; they no longer name a
+        client.
       tags: [admin]
       security:
         - bearerAuth: []
@@ -1615,8 +1622,9 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           description: |
-            Library files stream from the client and `dependents` is not set
-            (`client_has_dependents`, `details` is a `ClientDependents`).
+            Library files stream from the source only this client provides
+            and `dependents` is not set (`client_has_dependents`,
+            `details` is a `ClientDependents`).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1628,12 +1636,13 @@ paths:
       summary: What depends on a download client
       description: |
         The library files that would lose their source if the client were
-        deleted: the on-demand files on its Usenet provider when no other
-        client has that provider (same host, port and user name), or every
+        deleted: every on-demand Usenet stream file when it is the only
+        enabled built-in Usenet client (Usenet streams read from the Usenet
+        engine's provider pool, not a single client's provider), or every
         on-demand torrent file when it is the only built-in torrent client.
-        A client that serves no on-demand files, or whose provider another
-        client also has, has no dependents (all counts 0, also
-        `open_grabs`).
+        A client that serves no on-demand files, a disabled Usenet client, or
+        one whose source another client also provides has no dependents (all
+        counts 0, also `open_grabs`).
       tags: [admin]
       security:
         - bearerAuth: []
@@ -3637,8 +3646,8 @@ paths:
         file_id), `health_check_repaired` (its gone articles were
         rebuilt from PAR2; reason, segments, path, file_id) and
         `source_removed` (the download client the file streamed from was
-        deleted or moved with `dependents=redownload`; reason, removed,
-        path, file_id). A grab writes one row
+        deleted or changed so its source went away with
+        `dependents=redownload`; reason, removed, path, file_id). A grab writes one row
         per listed episode in the library, or one row with no episode for a
         whole season; a grab whose title is not in its library writes none.
       tags: [admin]
@@ -3699,8 +3708,8 @@ paths:
         file_id), `health_check_repaired` (its gone articles were
         rebuilt from PAR2; reason, segments, path, file_id) and
         `source_removed` (the download client the file streamed from was
-        deleted or moved with `dependents=redownload`; reason, removed,
-        path, file_id). A grab writes one row
+        deleted or changed so its source went away with
+        `dependents=redownload`; reason, removed, path, file_id). A grab writes one row
         per listed episode in the library, or one row with no episode for a
         whole season; a grab whose title is not in its library writes none.
       tags: [admin]
@@ -7920,8 +7929,8 @@ paths:
             Or the file streams on demand from a source that is not
             available (`source_unavailable`, no `Retry-After`):
             `details.reason` is `engine_stopped` (the download engine is not
-            set up), `provider_removed` (no download client has the file's
-            Usenet provider), `torrent_removed` (no built-in torrent client,
+            set up), `provider_removed` (no enabled built-in Usenet client is
+            set up), `torrent_removed` (no built-in torrent client,
             or the engine no longer has the torrent) or
             `provider_unreachable` (the source did not answer in time). The
             check runs on every start, also for a file probed before; once
@@ -12477,7 +12486,7 @@ components:
         - `body_timeout` (408): The request body did not arrive in time.
         - `already_running` (409): The same job is already running.
         - `already_set_up` (409): An administrator already exists.
-        - `client_has_dependents` (409): Library files stream from the download client; choose `dependents=keep` or `dependents=redownload`. `details` has the counts.
+        - `client_has_dependents` (409): Library files stream from the source this download client provides; choose `dependents=keep` or `dependents=redownload`. `details` has the counts.
         - `client_is_public` (409): A public client has no secrets.
         - `detection_off` (409): Intro and credits detection is off, or ffmpeg is missing.
         - `download_client_name_taken` (409): Another download client has that name.
@@ -16538,7 +16547,8 @@ components:
         live library files; `episodes` and `movies` count the distinct
         titles they belong to; `open_grabs` are the client's grabs whose
         download is not over. All 0 when the source stays (another client
-        provides it, or the client serves no on-demand files).
+        provides it, e.g. another enabled Usenet client in the Usenet
+        engine's provider pool, or the client serves no on-demand files).
       required: [files, episodes, movies, open_grabs]
       properties:
         files: { type: integer, minimum: 0 }
