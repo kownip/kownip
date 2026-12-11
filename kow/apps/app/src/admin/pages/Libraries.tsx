@@ -96,7 +96,7 @@ export function Libraries() {
     },
   }))
   const [selection, setSelection] = useState<ReadonlySet<string>>(() => new Set())
-  // The edit drawer is in the URL (`?edit=<id>`), so a library's page can link straight to its settings.
+  // The edit drawer (`?edit=<id>`) and the add wizard (`?add`) are in the URL, so a library's page and Home can link to them.
   const [params, setParams] = useSearchParams()
   const editId = params.get('edit')
   const setEditId = useCallback(
@@ -110,7 +110,14 @@ export function Libraries() {
     [setParams],
   )
   const [renameId, setRenameId] = useState<string | null>(null)
-  const [adding, setAdding] = useState(false)
+  const adding = params.has('add')
+  const setAdding = (on: boolean) =>
+    setParams((previous) => {
+      const next = new URLSearchParams(previous)
+      if (on) next.set('add', '')
+      else next.delete('add')
+      return next
+    }, { replace: true })
   const [removeTargets, setRemoveTargets] = useState<string[]>([])
   const [removeScope, setRemoveScope] = useState<'one' | 'many'>('many')
   const [removeFailures, setRemoveFailures] = useState<BulkFailure[]>([])

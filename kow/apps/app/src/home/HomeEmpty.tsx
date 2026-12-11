@@ -1,0 +1,39 @@
+import { useQuery } from '@tanstack/react-query'
+import { Link } from 'react-router'
+import { AddIcon, EmptyState, ErrorPanel, JobsIcon, MovieIcon, PlayIcon, SeriesIcon, librariesQuery, useAuth } from '@kow/shared'
+import { titleCount } from '../libraries/model'
+import { HomeLoading } from './page/shelves'
+import './HomeEmpty.css'
+
+const ART = (
+  <span className="hm-empty-art">
+    <span className="hm-empty-poster" data-material="tile"><MovieIcon /></span>
+    <span className="hm-empty-poster" data-material="tile"><PlayIcon /></span>
+    <span className="hm-empty-poster" data-material="tile"><SeriesIcon /></span>
+  </span>
+)
+
+/** Home with no titles: what the person can do about it. Nothing when a library has titles (its shelf shows them). */
+export function HomeEmpty() {
+  const { state } = useAuth()
+  const libraries = useQuery({ ...librariesQuery(), staleTime: 60_000 })
+  if (libraries.isPending) return <HomeLoading />
+  if (libraries.isError) return <ErrorPanel error={libraries.error} title="Couldn't load the libraries" onRetry={() => void libraries.refetch()} />
+  const libs = libraries.data.items
+  if (libs.some((lib) => titleCount(lib) !== 0)) return null
+  if (!(state.status === 'signedIn' && state.user.is_admin)) return (
+    <EmptyState fill={false} className="hm-empty" icon={ART} title="Nothing to watch yet">
+      Titles appear here when an admin adds them. Ask your admin if you expected to see some.
+    </EmptyState>
+  )
+  if (libs.length > 0) return (
+    <EmptyState fill={false} className="hm-empty" icon={ART} title="No titles yet" action={<Link className="btn primary" to="/admin/jobs"><JobsIcon />View scans</Link>}>
+      Movies and series appear here when a scan finds them in your libraries.
+    </EmptyState>
+  )
+  return (
+    <EmptyState fill={false} className="hm-empty" icon={ART} title="Add your first library" action={<Link className="btn primary" to="/admin/library?add"><AddIcon />Add a library</Link>}>
+      Choose a folder of movies or series on your server. kownip finds the artwork and details.
+    </EmptyState>
+  )
+}
