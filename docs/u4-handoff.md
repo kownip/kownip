@@ -104,16 +104,16 @@ On the old machine (4 cores) parallel workers would have fought over one checkou
 P5 could run beside P2 in its own worktree.
 
 ### P1. Subtract and scaffold
-- [ ] Baseline `make check` at the start commit: pass/fail and wall time.
-- [ ] `crates/par2` (moss-par2) from `infinidysk/crates/par2` with its tests; acquisition's `usenet_repair.rs` and
+- [x] Baseline `make check` at the start commit (`d3959a49`): pass in 3:25.33.
+- [x] `crates/par2` (moss-par2) from `infinidysk/crates/par2` with its tests; acquisition's `usenet_repair.rs` and
       its tests on `moss_par2`; `infinidysk-par2` out of the root manifest and the boundary lists. The `infinidysk/`
       workspace stays and keeps building.
-- [ ] moss-usenet `testing` feature exposing its testkit, offering what tests use of `infinidysk_testkit` today
+- [x] moss-usenet `testing` feature exposing its testkit, offering what tests use of `infinidysk_testkit` today
       (`LoopbackServer` and `start`, impairments, `post`, `Article`, command counters, hold and stall). Not used by
       other crates yet.
-- [ ] Boundary script widened per decision 3 (own commit).
-- Verification: `cargo test -p moss-par2`, `cargo test -p moss-acquisition usenet_repair`,
-  `cargo test -p moss-usenet --features testing`, `make check`.
+- [x] Boundary script widened per decision 3 (own commit).
+- Verification: `cargo test -p moss-par2` (50 pass), `cargo test -p moss-acquisition usenet_repair` (3 pass),
+  `cargo test -p moss-usenet --features testing` (25 pass), `make check` (pass in 56.32 s).
 
 ### P2. Planner (`moss_usenet::plan`)
 Port the behaviour moss uses of `infinidysk/crates/queue/src/import.rs` (with `import/inspect.rs` and `names.rs`)
@@ -180,3 +180,4 @@ U4 stays in `TODO.md` until these pass.
 | 06:41 | P1 worker started (Sonnet 5.5, thinking high) | Moving code and adding a test feature is mostly mechanical |
 | handoff | P1 worker cancelled before its first edit | Work moves to another machine; one agent per phase |
 | 06:53 | Takeover on local Mac; workers on Gemini 4 Hydrogen | Owner asked to spawn Hydrogen instead of Sonnet; live provider (`newshosting`) and `ssh starr` are both available here |
+| 07:10 | P1 verified & pushed (`f58e1621`); kept Handoff Decisions 1, 3, 5 over pre-split `usenet-engine.md` §1 | Scout reran all P1 checks (green); noted §11 extra starr targets for P6 |
