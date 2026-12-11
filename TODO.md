@@ -15,10 +15,14 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
     home and public setup.
   - M-N2: the sealing tests of indexer and client secrets on Postgres.
 
-- [ ] **MR1. Own InfiniDysk: the ten crates moss uses move into `infinidysk/`** (owner, 2026-12-10). Unit U1 of
-  `kownip/docs/monorepo-plan.md` (local). Moves code and `Cargo.toml` paths only. Gate: `make check` in a worktree with no
-  `infinidysk` symlink; `Cargo.lock` unchanged; the crates' own tests run in `make check`; a title streams from Usenet.
-  Branch: feat/own-infinidysk, worktree: /Users/littlerandom/development/kownip-worktrees/own-infinidysk/moss
+- [ ] **MR. One repo for moss, vod and kow** (owner, 2026-12-10). Plan: `kownip/docs/monorepo-plan.md` (local). Full tests run
+  once, when the parts are joined. Worktrees are under `/Users/littlerandom/development/kownip-worktrees/`.
+  - [ ] MR1. The ten InfiniDysk crates moss uses move into `infinidysk/`. Branch: feat/own-infinidysk, worktree:
+    own-infinidysk/moss.
+  - [ ] MR3. vod moves into `crates/vod`: VM1 steps 0 to 3 (see VM1). Branch: feat/vod-import, worktree: vod-import/moss.
+  - [ ] MR4. kow moves into `kow/`, and `.agents` to the repo root. Branch: feat/kow-import, worktree: kow-import/moss.
+  - [ ] MR5. Join, test and merge; rename this folder to `kownip`; point `./dev public` at it. Gate: `make check`, the kow
+    checks, and a title plays on the live server.
 
 - [ ] **DP1. Default port 23976.** (Decided 2026-12-08: 23.976 fps; unassigned at IANA, and no app in the self-hosted
   catalogs uses it. 8080 is the default of qBittorrent and SABnzbd.) One port serves the API, video and the web app
@@ -389,7 +393,8 @@ Each item starts from `perf/optimization-high` on its own branch. One commit per
   own crate in moss's workspace, part of the moss project (same repo and CI, moss's runtime, settings, logs, jobs and caches).
   Research done 2026-12-10 (owner asked): `docs/vm1-vod-crate-report-opus.md`, `docs/vm1-vod-crate-report-fable.md`, merged plan
   in `docs/vm1-vod-crate-comparison.md` (local files). vod V-X2, V-X6 with M-X2's index part, V-X4 with M-X9, and V-X3 are
-  steps 7-11 here. M-L2 is done (2026-12-10), so this can start.
+  steps 7-11 here. M-L2 is done (2026-12-10), so this has started: steps 0 to 3 are MR3 of item MR, steps 4 to 12 follow it.
+  Rehearsed 2026-12-10: step 2 works before step 1's nginx clean-up, so that clean-up may come after the move.
   Owner answers 2026-12-10 to the comparison's questions: (1) the vod engine depends on moss's shared crates **directly**
   (Cargo dependency on moss-platform and the others it needs), not through injection; (2) vod may be two or three crates;
   (3) `make check` may require the 63 MB corpus cache and ffmpeg; (4) `tests/corpus/real` stays local only, never committed;
