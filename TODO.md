@@ -25,8 +25,8 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
   (`KOWNIP_SERVER_WEB_DIR`, `/app/`). (1) Replace the two `127.0.0.1:8080` defaults (`crates/config/src/load.rs`,
   `crates/config/src/registry.rs`) with one constant, `DEFAULT_HTTP_ADDR`; update the tests that expect the default and
   the comment in `export/nfs/mod.rs`. (2) `api/openapi.yaml`: the default host and the `kownip.lan` and `.strm`
-  examples; the same address in `docs/backlog.md`. (3) In the kownip folder (not a repo): `dev`,
-  `.dev/phone-preview.sh`, `.dev/slow-proxy.mjs`, `AGENTS.md`, `.agents/notes/`. A running `./dev` stays on 8080 until
+  examples; the same address in `docs/backlog.md`. (3) `dev` and `scripts/dev/`; in the parent
+  folder (not a repo): `AGENTS.md`, `.agents/notes/`. A running `./dev` stays on 8080 until
   it restarts. (4) The SABnzbd and qBittorrent 8080 defaults stay, and so does vod's own debug server. Not in this
   item: the default address is local only, so a Docker image or installer must set
   `KOWNIP_SERVER_HTTP_ADDR=0.0.0.0:23976`. Gate: config and settings tests; moss started with no address set answers
