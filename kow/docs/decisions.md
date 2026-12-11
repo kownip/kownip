@@ -1,6 +1,6 @@
 # Decisions that outlive the plans
 
-Kept from the old `PLAN.md` (full copy: `../../.dev/archive/kow-PLAN.md`). Code wins over this file.
+Kept from the old `PLAN.md` (full copy: `../../../.dev/archive/kow-PLAN.md`). Code wins over this file.
 
 - Shared is consumed as source, no build step: `exports` points at `src/index.ts` and each app's Vite compiles it.
   Admin is consumed the same way and loaded by the app with a dynamic `import()`, so a viewer never downloads it.

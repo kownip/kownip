@@ -22,7 +22,7 @@ React, TypeScript and Vite with plain CSS. Node 22 and npm.
 
 ### Install
 
-From the repo root: `npm install` (one install covers every workspace).
+From `kow/`: `npm install` (one install covers every workspace).
 
 ### Build, test, run
 
@@ -32,7 +32,7 @@ From the repo root: `npm install` (one install covers every workspace).
 - Test: `npm test`
 - Run: `npm run dev` (port 5174; the client is at `/`, the admin portal at `/#/admin`)
 
-All from the repo root. Lint is `npm run lint`; regenerate API types with `npm run gen:api`.
+All from `kow/`. Lint is `npm run lint`; regenerate API types with `npm run gen:api`.
 
 ## Browser tests
 
@@ -45,7 +45,7 @@ One-time setup:
 
 - `npx playwright install firefox`. Chromium runs as the system Chrome when it is installed, because the bundled
   Chromium cannot play H.264 or HEVC. Without Chrome, run `npx playwright install chromium` too.
-- Build moss: `cargo build -p moss --bin moss` in `../moss`.
+- Build moss: `cargo build -p moss --bin moss` in the repo root.
 
 The global setup copies the moss data folder without its download clients and indexers (like `./dev clean`; the
 original is never touched), starts moss
@@ -54,8 +54,8 @@ users through the admin API. The teardown stops both and deletes the copy. Logs 
 
 | Variable | Default |
 |---|---|
-| `E2E_MOSS_BIN` | `moss/target/debug/moss`, found above this repo |
-| `E2E_DATA_SRC` | the `.data` folder above this repo (it holds `moss.db`) |
+| `E2E_MOSS_BIN` | `target/debug/moss` in the repo root |
+| `E2E_DATA_SRC` | the `.data` folder above kow (it holds `moss.db`) |
 | `E2E_MOVIE` | `The Biggest Little Farm: The Return` (found through the search API) |
 | `E2E_ADMIN_USER`, `E2E_ADMIN_PASSWORD` | `admin`, `password12341234` |
 | `E2E_CHROMIUM_CHANNEL` | `chrome` when installed, else bundled Chromium |
@@ -71,7 +71,6 @@ mutes its elements. It is off by default because it hides the audio warm-up beha
 - `apps/app/`: the web app, served at `/app/`; it mounts the admin portal at `/app/#/admin/`
 - `apps/app/src/admin/`: the admin portal, loaded by the app as a separate chunk
 - `packages/shared/`: components, tokens, styles and sign-in shared by the app and the portal
-- `api/`: the pinned kownip OpenAPI spec
 - `design/`: approved prototypes
 
 ## Contributing
@@ -82,7 +81,7 @@ types and the rules for worktrees and subagents.
 
 ## Agent notes
 
-Coding agents working in this repo read [AGENTS.md](AGENTS.md). CLAUDE.md imports
+Coding agents working in kow read [AGENTS.md](AGENTS.md). CLAUDE.md imports
 it, so Claude Code picks up the same rules.
 
 ### Playback transport

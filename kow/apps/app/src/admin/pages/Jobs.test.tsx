@@ -319,7 +319,7 @@ test('a completed, queued, paused or unknown state still has a label, a filter a
   // Started sort, newest first: `completed` already reads as Succeeded; the unknown word is title-cased.
   expect(stateLabels()).toEqual(['Succeeded', 'Succeeded', 'Queued', 'Paused', 'Mystery State'])
 
-  // The pinned spec lags moss: `completed` counts and reads as Succeeded.
+  // The spec lags moss: `completed` counts and reads as Succeeded.
   fireEvent.click(within(toolbar()).getByRole('button', { name: 'Filter jobs' }))
   expect(await screen.findByRole('menuitemradio', { name: /^Succeeded \(2\)/ })).toBeInTheDocument()
   expect(screen.getByRole('menuitemradio', { name: /^Queued \(1\)/ })).toBeInTheDocument()

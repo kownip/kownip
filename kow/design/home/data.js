@@ -1,5 +1,5 @@
 /* Sample data for the client Home prototypes. Titles, libraries and watch progress follow moss's
-   shapes (Title / MovieListItem / SeriesListItem / ContinueItem in api/moss-openapi.yaml). Everything
+   shapes (Title / MovieListItem / SeriesListItem / ContinueItem in api/openapi.yaml). Everything
    under `needs` is NOT in moss today: it is what the Home design asks moss for. The prototypes outline
    those fields when "Show data gaps" is on. All titles and art are invented placeholders.
    Counts are computed from the rows, never typed in, so they reconcile. */

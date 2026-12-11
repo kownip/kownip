@@ -1,4 +1,4 @@
-// Mock-up only. Fixtures follow moss's Movie / VideoFile / Track (api/moss-openapi.yaml):
+// Mock-up only. Fixtures follow moss's Movie / VideoFile / Track (api/openapi.yaml):
 // a Track has type, codec, language, title, default, forced, channels, width, height. Nothing else.
 // Everything marked `needs` below is NOT in the API today: bitrate, frame rate, HDR, cast, crew.
 const ic = (d) => `<svg class="ic" viewBox="0 0 24 24">${d}</svg>`

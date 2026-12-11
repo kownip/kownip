@@ -1,6 +1,6 @@
 // The title page's searches, for an administrator: Search Monitored (a series) and Search Movie start a moss job and
 // follow it in a toast; an episode's Search waits for its answer; Manual Search lists releases to grab
-// (ReleaseSearch.tsx). See moss/docs/title-management.md, section 6.
+// (ReleaseSearch.tsx). See docs/title-management.md, section 6.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, POLL, jobQuery, pollActiveJob, useAuth, useErrorToast, useToast, type JobStarted, type components } from '@kow/shared'

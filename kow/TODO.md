@@ -14,7 +14,7 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
   - Space used by full-size stills: a real moss.
   - Every listed episode is a library episode: a real moss and a real room.
   - Skip buttons and admin segments screen: a real moss; Safari and iOS by hand. (kow has no About page: the IntroDB licence line
-    shows on the Dashboard and in Segments settings while moss lists it. After moss M-N4 changes the IntroDB default, re-pin.)
+    shows on the Dashboard and in Segments settings while moss lists it. After moss M-N4 changes the IntroDB default, run `npm run gen:api`.)
   - K-P1-1: look at each changed screen; the moss stop and start check (title page recovers with no reload).
   - K-P1-2: a real hidden tab and iOS Safari.
   - K-C1: press Play on a title with a real moss.
@@ -39,7 +39,7 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
   - K-P3-3: a passkey sign-in and a Lounge Room with two people against a real moss.
   - K-C6: the Lounge widget, the phone library page and an expanded row on admin Libraries.
 
-- [ ] Default port 23976, after moss DP1 is committed: run `api/sync.sh` and `npm run gen:api`; change the example address in `StrmExport.tsx`, the sample addresses in `OtherApps.test.tsx` and `PhoneLibraries.test.tsx`, the `vite.config.ts` comment, the README, and `RESERVED_PORTS` in `e2e/support/env.ts`. The SABnzbd and qBittorrent 8080 defaults stay. Gate: tests for the changed components, lint and typecheck.
+- [ ] Default port 23976, after moss DP1 is committed: run `npm run gen:api`; change the example address in `StrmExport.tsx`, the sample addresses in `OtherApps.test.tsx` and `PhoneLibraries.test.tsx`, the `vite.config.ts` comment, the README, and `RESERVED_PORTS` in `e2e/support/env.ts`. The SABnzbd and qBittorrent 8080 defaults stay. Gate: tests for the changed components, lint and typecheck.
 
 - [ ] Mobile view work (scope set with the user as it goes). Gate: tests for changed components, lint and typecheck; check 390px on a real phone and desktop. Branch: feat/mobile-view, worktree: /Users/littlerandom/development/kownip-worktrees/mobile-view/kow
 - [ ] Assorted UI fixes and updates, asked by the user one at a time in one session (scope set as it goes). Gate: tests for changed components, lint and typecheck; desktop and 390px check of each change. Branch: feat/ui-polish, worktree: /Users/littlerandom/development/kownip-worktrees/ui-polish/kow
@@ -138,7 +138,7 @@ Decided 2026-12-09 (night question 7): the centred Edit library modal replaces t
 ## 4. Acquisition follow-ups
 
 - [ ] **Accept Sonarr and Radarr custom format JSON** in the format import dialog (`FormatTransfer.tsx`), as
-  pasted from guides: `specifications` with `fields`. Wait for moss importer I6 (mapping table in `moss/docs/importer.md` 5.4). Gate: converter
+  pasted from guides: `specifications` with `fields`. Wait for moss importer I6 (mapping table in `docs/importer.md` at the repo root 5.4). Gate: converter
   tests with real exports, a report of dropped conditions in the dialog, lint and typecheck.
 - [ ] **Release profiles screen.** After moss importer I3: a Release profiles tab on Acquisition, as cards and a dialog
   (required and ignored terms, indexers, tags and excluded tags, an "Applies to" choice of movies, shows or both), with a test field. Gate: model and page tests, lint and
@@ -147,23 +147,23 @@ Decided 2026-12-09 (night question 7): the centred Edit library modal replaces t
 - [ ] **Acquisition settings, delay profiles, profile language and rename switch.** Screens for moss importer I1
   (retention, minimum age, maximum size, propers, paused; rename episodes and rename movies on Naming), I2 (the
   language field on a quality profile) and I4 (delay profiles as an ordered, draggable list with tags). After each
-  moss phase is committed and the spec re-pinned. Gate: model and page tests, lint and typecheck, a browser check at
+  moss phase is committed and the types regenerated. Gate: model and page tests, lint and typecheck, a browser check at
   desktop and 390px.
-- [ ] **U4b (kow). Download clients: delete warning for provider-free markers.** After moss U4b and a re-pinned spec. In
+- [ ] **U4b (kow). Download clients: delete warning for provider-free markers.** After moss U4b and regenerated types. In
   `ClientDependentsDialog.tsx` and `ClientModal.tsx`, warn about Usenet files only when no Usenet provider is left;
   deleting one of several, or changing the provider, gives no such warning. The torrent warning stays. Gate: tests
   for one of several, the last client and a provider change; lint and typecheck; a browser check at desktop and 390px.
 - [ ] **Import wizard (Admin → Settings → Import).** After moss importer I8. Steps: add sources (URL and key, or a
   backup zip; several instances), type masked secrets, review the plan (matched indexers and clients to confirm,
   clashes to decide, dropped items with reasons), apply, then the report with the Switch over step (I10). Titles
-  step after I9. Design: `moss/docs/importer.md` section 12. Gate: a test per step and its request body, error
+  step after I9. Design: `docs/importer.md` at the repo root section 12. Gate: a test per step and its request body, error
   states, lint and typecheck, a browser check at desktop and 390px.
 
 ## Lounge Rooms (synchronized group watching)
 
-Plan: `../moss/docs/lounge-rooms.md` (local only). L1 to L13 and the phone, presence and room UI work are merged; their gates are met (L8 Safari: 2026-11-23, medians 35, 7 and 15 ms).
+Plan: `../docs/lounge-rooms.md` (local only). L1 to L13 and the phone, presence and room UI work are merged; their gates are met (L8 Safari: 2026-11-23, medians 35, 7 and 15 ms).
 
-- [ ] **L14 (kow). Acknowledged Lounge commands.** After moss L14 and a re-pinned spec. The driver gives each
+- [ ] **L14 (kow). Acknowledged Lounge commands.** After moss L14 and regenerated types. The driver gives each
   command a `cid` and keeps it until moss answers. With no answer in time, or after a reconnect, it sends the command
   again, unless the room has moved past it (rev). The player stays as the user set it until the answer; a refusal or
   a command that cannot be delivered shows "Couldn't reach the room". Gate: unit tests (resend after a reconnect,

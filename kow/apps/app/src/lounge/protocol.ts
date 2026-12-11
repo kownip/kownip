@@ -1,9 +1,9 @@
-// Wire types for the lounge socket (moss docs/lounge-rooms.md, section 4.1).
+// Wire types for the lounge socket (docs/lounge-rooms.md, section 4.1).
 // Times are epoch ms of the moss clock. Positions are ms.
 
 import type { PlaybackEngine } from '../player/engine'
 
-/** moss sends ids as strings (the pinned spec). Numbers stay allowed so a fixture can use them. */
+/** moss sends ids as strings (the spec). Numbers stay allowed so a fixture can use them. */
 export type Id = string | number
 
 /** `idle`: the room has no title yet. */

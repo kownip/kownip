@@ -1,4 +1,4 @@
-# Notes for agents working in this repo
+# Notes for agents working in kow
 
 Also read `/Users/littlerandom/development/kownip/AGENTS.md`: it holds the rules shared by all kownip projects. It points to notes (delegation, git/worktrees/commits) to read when the task needs them.
 
@@ -16,7 +16,7 @@ design decisions that outlive a task.
 
 ## Layout
 
-An npm workspace rooted here (Node 22, npm). Install and run from the repo root.
+An npm workspace rooted in this folder, `kow/` (Node 22, npm). Install and run from here, not from the repo root.
 
 - `apps/app/` (`@kow/app`): React, TypeScript, Vite, plain CSS. Owns the entry point,
   `public/config.json` (runtime config: `apiBase`, default `""` for same origin), the sign-in
@@ -29,8 +29,8 @@ An npm workspace rooted here (Node 22, npm). Install and run from the repo root.
 - `packages/shared/` (`@kow/shared`): consumed as source. `src/index.ts` is the only public
   surface: tokens, material recipe, icons, fonts, base styles, primitive components, hooks,
   sign-in pieces and the typed moss client with generated `schema.d.ts`.
-- `api/`: the pinned moss OpenAPI spec. Never edit `moss-openapi.yaml`. Change moss, re-copy it
-  (see `PIN.md`), then run `npm run gen:api`.
+- The moss API spec is `api/openapi.yaml` at the repo root, and kow's types are generated from it. After a change to it, run
+  `npm run gen:api` and commit the new `schema.d.ts` with it.
 - `design/`: approved prototypes. The Inter font in `packages/shared/src/assets/fonts` is a copy
   of the one under `design/library-glass/fonts`.
 - `dist/`: build output, not committed.
@@ -59,12 +59,12 @@ api.patch('/api/v1/admin/files/{id}', { path: { id }, body: { quality } })
   Screens and components import from there. eslint refuses `api`, `apiUrl` and `request` in other files.
 - Do not write a type for an answer. Use `components['schemas'][...]`, `ApiAnswer`, `ApiQuery` or `ApiBody`.
 - `apiUrl` gives the typed address of a GET that is not JSON: an event stream, a socket, a text file, a download.
-- When the spec and moss differ, fix the spec in moss. Until then keep the smallest cast at the call, with a comment that
+- When the spec and moss differ, fix the spec. Until then keep the smallest cast at the call, with a comment that
   says "Spec gap" and names the field. A body field with a `default` in the spec has a required type: use `Defaulted`.
 
 ## Build, test, run
 
-Run from the repo root (`npm install` first). Each command fans out to every workspace that has the
+Run from `kow/` (`npm install` first). Each command fans out to every workspace that has the
 script; `-w @kow/app` (or `@kow/shared`) picks one.
 
 - Build: `npm run build` (`tsc -b && vite build`; output `dist/app/`, admin as a separate chunk)
@@ -73,7 +73,7 @@ script; `-w @kow/app` (or `@kow/shared`) picks one.
 - Typecheck: `npm run typecheck`
 - Dev server: `npm run dev` (app on port 5174; portal at `/#/admin`)
 - Local development sign-in: username `admin`, password `password12341234`.
-- Regenerate API types from the pinned spec: `npm run gen:api` (writes `packages/shared/src/api/schema.d.ts`)
+- Regenerate API types from the spec (`../api/openapi.yaml`): `npm run gen:api` (writes `packages/shared/src/api/schema.d.ts`)
 
 TypeScript is held at 6.0.x and eslint at 9.x because typescript-eslint and
 eslint-plugin-jsx-a11y do not yet support TypeScript 7 or eslint 10.
@@ -82,7 +82,7 @@ eslint-plugin-jsx-a11y do not yet support TypeScript 7 or eslint 10.
 
 - No playback features without asking the user.
 - Text for people (code comments, docs, UI labels, notes, errors, help) must be short, clear and
-  unambiguous. Use the `asd-ste100` skill (`/Users/littlerandom/development/kownip/.agents/skills/asd-ste100/SKILL.md`). Keep facts
+  unambiguous. Use the `asd-ste100` skill (`../.agents/skills/asd-ste100/SKILL.md`). Keep facts
   and caveats unchanged.
 
 The Libraries page defines how KOW pages look and behave. Before building or changing a

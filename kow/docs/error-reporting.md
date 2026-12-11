@@ -1,7 +1,7 @@
 # Error reporting (kow plan)
 
 Status: plan, revised after a review against the code. Not started. The moss half is in
-`moss/docs/error-reporting.md`. Depends on its step 1 (request id, `Error.request_id`) and
+`../../docs/error-reporting.md`. Depends on its step 1 (request id, `Error.request_id`) and
 step 4 (report endpoint).
 
 ## Goal
@@ -110,9 +110,8 @@ and the client info.
 - `JobPage` and `TaskPage`: "Download job report" and "View in Logs" (filtered by job).
   Reading the job log stays as it is (`getJobLogs`).
 
-### 6. API pin
-After moss step 1, step 4 and step 5: re-copy the spec (`api/PIN.md`), run `npm run gen:api`.
-Never edit `moss-openapi.yaml` in kow.
+### 6. API types
+After moss step 1, step 4 and step 5: run `npm run gen:api`.
 
 ## Later
 Admin pins (issues cover the "keep this" case), the critical quota and "keep critical rows"

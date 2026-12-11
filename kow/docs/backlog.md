@@ -37,7 +37,7 @@ Relates to "Adding multiple themes". Same blockers.
   the subtitle language; autoplay is read by KOW, not moss. Gate: a user with `audio.language: ja` and
   `subtitles.mode: foreign_only` gets English audio and no subtitles on an English film, and Japanese audio with English
   subtitles on a Japanese film.
-- **Player controls glass look** (H5). Prototype in `../liquid-glass-player/`; chosen look recorded in the player glass
+- **Player controls glass look** (H5). Prototype in `liquid-glass-player/` (the outer kownip folder); chosen look recorded in the player glass
   button spec. Open: shader cost versus a CSS `backdrop-filter` baseline (measured 2026-10-30 on an M1 Pro only, 75 fps;
   about 770 texture reads per pixel and 1.5 GB/s of texture upload windowed, so nothing is known for phones or
   integrated GPUs), button size on a phone, keyboard and focus styles, reduced-transparency fallback. Gate: measured on a
@@ -49,7 +49,7 @@ Relates to "Adding multiple themes". Same blockers.
   (pitch kept): full 10% while the drift is 0.5 s or more, then `rate = 1 + 0.2 × drift` below that, held at least
   3 s, released under 40 ms. Engines without reliable speed control (Safari native HLS) never use it. Without it, v1
   allows up to ±2 s of drift and fixes 2 s or more by buffering ahead and landing. Plan:
-  `../moss/docs/lounge-rooms.md` (5.3). Gate: two Chrome tabs, one slowed by 1.5 s, are back within 100 ms in 20 s
+  `../../docs/lounge-rooms.md` (5.3). Gate: two Chrome tabs, one slowed by 1.5 s, are back within 100 ms in 20 s
   with no audible pitch change, and a Safari member never changes speed.
 - **Lounge Rooms: "Tap to sync" lands at once** (found 2026-11-21). A browser that blocks all autoplay (Firefox
   "Block audio and video") shows "Tap to sync with the room". The tap plays from the paused position for about 2 s,
@@ -71,7 +71,7 @@ Relates to "Adding multiple themes". Same blockers.
   embedded mode. Design what a user can customise (rows, hero on or off, filters) before building.
 - **Continue watching per library or filter.** moss's `continue-watching` has only `limit`; ask for a `library_id`
   (and filter) parameter before shortcut pages need it.
-- **Admin-curated collections as a Home row.** Needs moss 14.4 (`../moss/docs/backlog.md`); decide audience and library
+- **Admin-curated collections as a Home row.** Needs moss 14.4 (`../../docs/backlog.md`); decide audience and library
   model there first.
 - **Library page genre menu and Find box** only see the first 50 loaded titles; ask moss for a genre list and text
   search if it matters.
@@ -112,7 +112,6 @@ retries to hide it).
 
 Gate: the full `npm test` passes five runs in a row on a loaded machine; each fix names its cause.
 
-## Spec pin tidy-ups (from the re-pin after moss M-X12, 2026-12-10)
+## Dashboard test fixtures
 
-- `api/PIN.md` and `api/sync.sh` still name a `web/` folder. Update both to the real layout.
 - Some Dashboard test fixtures are untyped. Type them against the spec.

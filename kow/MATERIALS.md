@@ -119,7 +119,7 @@ other CSS under `packages/shared/src` and `apps/*/src` declares a `backdrop-filt
 1. Copy `packages/shared/src/tokens/themes/glass.css` to `.../themes/<name>.css`.
 2. Change the selector to `:root[data-theme="<name>"]` and set the values. Keep every token.
 3. Import it from `packages/shared/src/styles.css`, or ship it as the only theme if it replaces glass.
-4. Run `npm test` from the repo root: it reads every file under `packages/shared/src/tokens/themes/` and fails on a missing token
+4. Run `npm test` from `kow/`: it reads every file under `packages/shared/src/tokens/themes/` and fails on a missing token
    or a `--mat-*` name outside the contract.
 
 A theme is token values only. It does not target components.

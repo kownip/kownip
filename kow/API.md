@@ -30,7 +30,7 @@ dashboard, see E4 in `DISCUSSION.md`) to the moss API contract.
 > in one call. The rest of this file was written against 0.1.0 and is not fully
 > re-checked.
 
-- Source: `api/openapi.yaml` in the moss repo, OpenAPI 3.1, hand-written.
+- Source: `api/openapi.yaml` at the repo root, OpenAPI 3.1, hand-written.
 - Version read for this document: `info.version` 0.1.0. Uncommitted in moss at
   the time of writing, and moss has no tags yet, so also record the moss commit
   once it is committed.
