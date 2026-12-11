@@ -170,3 +170,23 @@ KOWNIP_METADATA_TMDB_BASE_URL=http://127.0.0.1:18090/3 KOWNIP_METADATA_TMDB_API_
 
 From the workspace root, `./dev offline` starts the stub, kownip (on a throwaway
 copy of the data), and the web app together.
+
+## Credits / Third-party code
+
+- **InfiniDysk** (MIT, `LICENSES/infinidysk-MIT.txt`): parts of `moss-usenet` and
+  `moss-par2` are derived from InfiniDysk (each file carries its source path
+  and revision in its header):
+  - `crates/usenet/src/`: `nntp/` (`mod.rs`, `article.rs`, `breaker.rs`,
+    `client.rs`, `connection.rs`, `downloads.rs`, `metrics.rs`, `missing.rs`,
+    `pool.rs`, `resolve.rs`, `tls.rs`, and `tests/`), `nzb.rs`, `layout.rs`,
+    `reader/` (`mod.rs`, `cache.rs`, `gaps.rs`, `tests.rs`), `archive/`
+    (`mod.rs`, `crypt.rs`, `member.rs`, `rar.rs`, `sevenzip.rs`,
+    `tests/rar.rs`), `plan/` (`mod.rs`, `archive.rs`, `names.rs`), and
+    `testkit/` (`mod.rs`, `corpus.rs`, `server.rs`).
+  - `crates/par2/`: `src/` (`lib.rs`, `field.rs`, `plan.rs`, `repair.rs`,
+    `verify.rs`) and `tests/` (`par2.rs`, `plan.rs`, `repair.rs`, `verify.rs`).
+- **usenet-rs** (MIT, `LICENSES/usenet-rs-MIT.txt`): the yEnc SIMD kernels in
+  `crates/usenet/src/yenc/` (`simd.rs`, the SIMD data loop in `mod.rs`, and
+  the kernel agreement tests in `tests.rs`).
+- **SharpCompress** (MIT, `crates/usenet/src/archive/testdata/LICENSE-SharpCompress.txt`):
+  archive test fixtures in `crates/usenet/src/archive/testdata/`.

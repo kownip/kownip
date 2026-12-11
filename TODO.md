@@ -377,7 +377,6 @@ Each item starts from `perf/optimization-high` on its own branch. One commit per
 
 - [ ] **Race: `POST /api/v1/admin/schedules/export.strm/run` answers 500 "tasks: job is not active"** (seen once under load by the
   contract gate, 2026-12-09, from M-N5; find the race).
-- [ ] **M-N6 (rest). Check whether the infinidysk rev pin in Cargo.toml (f9fa64d) needs the fork fix ec0ec457, or whether the local path patch makes the pin moot.**
 
 - [ ] **M-N7. Error codes on indexer and client status** (found 2026-12-09 in the K-N2 review). `IndexerStatus.last_error` (RSS,
   health) and the pause notice are plain strings, so kow shows moss's technical text (e.g. a refused address). Add
