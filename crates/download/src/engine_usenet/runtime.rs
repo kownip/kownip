@@ -59,6 +59,10 @@ pub(super) struct Signals {
 }
 
 impl Signals {
+    pub(super) fn is_open(&self) -> bool {
+        self.open.load(Ordering::SeqCst) > 0
+    }
+
     /// Notes that a read zero-filled an article of the file with layout key
     /// `key`.
     pub(super) fn note_miss(&self, key: &str) {
@@ -604,42 +608,15 @@ impl UsenetRuntime {
         if let Some(job) = job {
             self.load_patches(job);
         }
-        let source = Source::from_json(layout).map_err(err)?;
-        let key = moss_vodengine::storage::stream::layout_key(layout);
-        let store = store.filter(|s| s.enabled());
-        let report_key = key.clone();
-        let report_store = store.clone();
-        let signals = Arc::clone(&self.signals);
-        let report: Report = Arc::new(move |_, _| {
-            signals.note_miss(&report_key);
-            if let Some(store) = &report_store {
-                store.poison(&report_key);
-            }
-        });
-        let filler = Filler::for_name(name);
-        let opts = ReaderOpts::playback().with_filler(filler);
-        let reader = source
-            .open(Arc::clone(&self.client), opts, self.budget.clone())
-            .map_err(err)?
-            .with_cache(Arc::clone(&self.cache))
-            .with_report(report);
-        let reader = ReadAhead(reader);
-        let Some(store) = store else {
-            return Ok(Box::pin(Counted {
-                inner: Box::pin(reader),
-                _activity: self.activity(),
-            }));
-        };
-        Ok(Box::pin(crate::fast_start::FastStart::new(
+        open_source_reader(
+            &self.client,
+            &self.cache,
+            &self.budget,
+            &self.signals,
+            layout,
+            name,
             store,
-            key,
-            source.len(),
-            Box::pin(reader),
-            {
-                let signals = Arc::clone(&self.signals);
-                Box::new(move || Box::new(Activity::start(&signals)))
-            },
-        )))
+        )
     }
 
     /// Opens a strict bounded-window reader over `layout` (`Source` JSON) for
@@ -649,13 +626,7 @@ impl UsenetRuntime {
         layout: &str,
         connections: usize,
     ) -> Result<Pin<Box<dyn Stream>>, Error> {
-        let source = Source::from_json(layout).map_err(err)?;
-        let opts = ReaderOpts::probe().with_window(connections);
-        let reader = source
-            .open(Arc::clone(&self.client), opts, self.budget.clone())
-            .map_err(err)?
-            .with_cache(Arc::clone(&self.cache));
-        Ok(Box::pin(ReadAhead(reader)))
+        open_window_with(&self.client, &self.cache, &self.budget, layout, connections)
     }
 
     /// Download ahead: fills `server`'s fast-start store with the head and tail of
@@ -675,4 +646,67 @@ impl UsenetRuntime {
             .fill(&store, self, layout, connections, cancel)
             .await
     }
+}
+
+pub(super) fn open_source_reader(
+    client: &Arc<Client>,
+    cache: &Arc<Cache>,
+    budget: &Budget,
+    signals: &Arc<Signals>,
+    layout: &str,
+    name: &str,
+    store: Option<Arc<crate::fast_start::Store>>,
+) -> Result<Pin<Box<dyn Stream>>, Error> {
+    let source = Source::from_json(layout).map_err(err)?;
+    let key = moss_vodengine::storage::stream::layout_key(layout);
+    let store = store.filter(|s| s.enabled());
+    let report_key = key.clone();
+    let report_store = store.clone();
+    let miss_signals = Arc::clone(signals);
+    let report: Report = Arc::new(move |_, _| {
+        miss_signals.note_miss(&report_key);
+        if let Some(store) = &report_store {
+            store.poison(&report_key);
+        }
+    });
+    let filler = Filler::for_name(name);
+    let opts = ReaderOpts::playback().with_filler(filler);
+    let reader = source
+        .open(Arc::clone(client), opts, budget.clone())
+        .map_err(err)?
+        .with_cache(Arc::clone(cache))
+        .with_report(report);
+    let reader = ReadAhead(reader);
+    let Some(store) = store else {
+        return Ok(Box::pin(Counted {
+            inner: Box::pin(reader),
+            _activity: Activity::start(signals),
+        }));
+    };
+    Ok(Box::pin(crate::fast_start::FastStart::new(
+        store,
+        key,
+        source.len(),
+        Box::pin(reader),
+        {
+            let signals = Arc::clone(signals);
+            Box::new(move || Box::new(Activity::start(&signals)))
+        },
+    )))
+}
+
+pub(super) fn open_window_with(
+    client: &Arc<Client>,
+    cache: &Arc<Cache>,
+    budget: &Budget,
+    layout: &str,
+    connections: usize,
+) -> Result<Pin<Box<dyn Stream>>, Error> {
+    let source = Source::from_json(layout).map_err(err)?;
+    let opts = ReaderOpts::probe().with_window(connections);
+    let reader = source
+        .open(Arc::clone(client), opts, budget.clone())
+        .map_err(err)?
+        .with_cache(Arc::clone(cache));
+    Ok(Box::pin(ReadAhead(reader)))
 }
