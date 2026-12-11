@@ -13,6 +13,7 @@ import { ConnectedApps } from './ConnectedApps'
 import { LinkedAccounts } from './LinkedAccounts'
 import { SettingPreview } from './SettingPreview'
 import { SwipeSetting } from './SwipeSettings'
+import { SwipeDemo } from './SwipeDemo'
 import { LoungePlaceSetting, LoungeRoomsSwitch } from './LoungeRooms'
 import { useLoungeEnabled } from '../lounge/enabled'
 import { useHelpButton } from '../help/helpButton'
@@ -87,11 +88,11 @@ function General() {
       label: 'Swipe actions',
       about: 'What a swipe across an episode does on a touch screen. A short swipe runs one action; pull further for the second. Saved on this device.',
       groups: [
-        { title: 'Swipe left', rows: [
+        { title: 'Swipe left', demo: <SwipeDemo dir="left" />, rows: [
           { id: 'swipe-left-short', name: 'Short swipe', desc: 'Pull an episode a little to the left.', control: <SwipeSetting slot="left-short" name="Short swipe left" /> },
           { id: 'swipe-left-long', name: 'Long swipe', desc: 'Pull an episode most of the way to the left.', control: <SwipeSetting slot="left-long" name="Long swipe left" /> },
         ] },
-        { title: 'Swipe right', rows: [
+        { title: 'Swipe right', demo: <SwipeDemo dir="right" />, rows: [
           { id: 'swipe-right-short', name: 'Short swipe', desc: 'Pull an episode a little to the right.', control: <SwipeSetting slot="right-short" name="Short swipe right" /> },
           { id: 'swipe-right-long', name: 'Long swipe', desc: 'Pull an episode most of the way to the right.', control: <SwipeSetting slot="right-long" name="Long swipe right" /> },
         ] },

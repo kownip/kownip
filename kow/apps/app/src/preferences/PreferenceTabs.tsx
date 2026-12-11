@@ -46,6 +46,7 @@ export function TabSection({ tab }: { tab: Tab }) {
       <SettingsSection title={tab.label} about={tab.about} lead={tab.lead}>
         {tab.groups.filter((g) => !g.about).map((group, i) => (
           <SettingsGroup key={group.title ?? i} title={group.title}>
+            {group.demo && <li className="kow-set-row">{group.demo}</li>}
             {group.rows.map((row) => <PlanRow key={row.id} row={row} />)}
           </SettingsGroup>
         ))}

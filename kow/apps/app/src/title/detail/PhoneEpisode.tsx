@@ -1,4 +1,4 @@
-import { useState, type CSSProperties, type ReactNode } from 'react'
+import { useState, type CSSProperties, type ReactNode, type Ref } from 'react'
 import { CheckIcon, DotsIcon, Drawer, PlayIcon, RefreshIcon, SearchIcon, SubtitlesIcon, type MenuEntry } from '@kow/shared'
 import { sheetStillSrc, thumbSrc } from '../titleImages'
 import { ActionRow, LabelledAction, LabelledMenu, PlayLeft, PlayRow, PlaySide } from '../LabelledActions'
@@ -7,13 +7,14 @@ import { mainFile, useDownload } from '../titleMore'
 import { type AcquisitionActions, type EpisodeActivity } from '../acquisition'
 import { PhoneStatus, SearchingPhoneStatus, SearchingStillRing, SheetAcquisition, StillRing, showsStillRing } from '../AcquisitionStatus'
 import { EpisodeFacts } from '../EpisodeFacts'
-import { SwipeRow, type SwipeChoice, type SwipeChoices } from '../SwipeRow'
+import { SwipeRow, type SwipeChoice, type SwipeChoices, type SwipeHand } from '../SwipeRow'
 import { type SwipeAction, type SwipeSlot } from '../swipeActions'
 import { type Episode, type EpisodeListItem, type Link, type OwnedEpisode, type Play, type RowMonitor, type Season, airDate, art, episodePlace, isOwned, left, share } from './model'
 import { useEpisode, useEpisodeSubtitle, useWatchedToggle } from './hooks'
 import { episodeMenu, episodeMeta } from './EpisodeRow'
 import { subtitleItems } from './MovieMenus'
 import { menuGroups } from './episodeSearches'
+import './PhoneEpisode.css'
 
 /** What one swipe setting does to an episode, or nothing when it cannot apply (Play on an episode that is not there,
     Search for anyone but an administrator). */
@@ -33,8 +34,10 @@ export const SWIPE_KEYS: Record<SwipeSlot, keyof SwipeChoices> = { 'left-short':
 /** One line per episode at phone width: the still on the left (badge, progress, watched mark), then the title, the air
     date and two lines of the overview. The whole row opens the episode's sheet; a swipe runs the actions set in
     Preferences (SwipeRow). */
-export function PhoneEpisodeRow({ ep, progress, onOpen, monitor, swipes = {}, acq, searching = false, justAdded }: {
+export function PhoneEpisodeRow({ ep, progress, onOpen, monitor, swipes = {}, hand, acq, searching = false, justAdded }: {
   ep: EpisodeListItem; progress?: Progress | null; onOpen: () => void; monitor?: RowMonitor; swipes?: SwipeChoices
+  /** Swipes the row by itself (the preview in Preferences). */
+  hand?: Ref<SwipeHand>
   /** What moss does to fetch (or upgrade) the episode: a status line with a bar, and a ring on the still while it downloads. */
   acq?: EpisodeActivity | null; justAdded?: boolean
   /** The episode's Search runs: a Searching line, and a turning arc on the still. */
@@ -48,7 +51,7 @@ export function PhoneEpisodeRow({ ep, progress, onOpen, monitor, swipes = {}, ac
   const key = owned ? ep.id : `${ep.season_number}-${ep.number}`
   const still = art(key, thumbSrc(ep.thumb_url))
   return (
-    <SwipeRow className={`td-pep${owned ? '' : ' is-missing'}${watched ? ' is-watched' : ''}${monitor?.unmonitored ? ' is-unmonitored' : ''}`} data-ep={key} choices={swipes}>
+    <SwipeRow className={`td-pep${owned ? '' : ' is-missing'}${watched ? ' is-watched' : ''}${monitor?.unmonitored ? ' is-unmonitored' : ''}`} data-ep={key} choices={swipes} hand={hand}>
       <button type="button" className="td-pep-btn" aria-haspopup="dialog" onClick={onOpen}>
         <span className="td-pep-th" data-material="tile" style={{ background: still, '--pep-still': still } as CSSProperties}>
           <span className="td-pep-badge">E{ep.number}</span>

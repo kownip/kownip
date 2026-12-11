@@ -16,7 +16,7 @@ Spring, Overshoot families), stored as tokens in `packages/shared/src/tokens/kow
    `top`, `left`, except where a component already does (grid columns in `AppShell`, pill width in
    `Tabs` and the Lounge header pill; the Home search panel eases its width, result height and poster size through registered custom properties).
 5. Motion marks change: something arriving, leaving, moving or being toggled. Nothing animates at
-   rest. Hover must not restyle, only expand (see `Magnifier`).
+   rest, except the swipe preview in Preferences (`SwipeDemo`): it repeats in view, and has a pause button. Hover must not restyle, only expand (see `Magnifier`).
 
 ## Tokens
 

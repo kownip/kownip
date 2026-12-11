@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
-import { SwipeRow, swipeStage, type SwipeChoices } from './SwipeRow'
+import { SwipeRow, swipeStage, type SwipeChoices, type SwipeHand } from './SwipeRow'
 
 afterEach(cleanup)
 
@@ -89,4 +89,17 @@ test('the strip stays until the row is home, and a row removed before that leave
   expect(vi.getTimerCount()).toBe(0)
   vi.restoreAllMocks()
   vi.useRealTimers()
+})
+
+test('a hand swipes the row as a finger does: release runs the action it reached, cancel runs none', () => {
+  const c = { leftShort: choice('Watched'), leftLong: choice('Search') }
+  const hand: { current: SwipeHand | null } = { current: null }
+  const { container } = render(<ul><SwipeRow choices={c} hand={hand}>Episode</SwipeRow></ul>)
+  Object.defineProperty(container.querySelector('li')!, 'offsetWidth', { value: 360 })
+  act(() => { hand.current!.pull(-100); hand.current!.cancel() })
+  expect(c.leftShort.run).not.toHaveBeenCalled()
+  act(() => { hand.current!.pull(-100); hand.current!.release() })
+  expect(c.leftShort.run).toHaveBeenCalledOnce()
+  act(() => { hand.current!.pull(-100); hand.current!.pull(-240); hand.current!.release() })
+  expect(c.leftLong.run).toHaveBeenCalledOnce()
 })

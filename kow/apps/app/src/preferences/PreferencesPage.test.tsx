@@ -196,6 +196,22 @@ test('General: the swipe actions show their defaults and a choice is saved on th
   expect(screen.getByRole('button', { name: 'Short swipe left: Nothing' })).toBeInTheDocument()
 })
 
+test('General: each side has a preview that names what its swipes do, follows the choices and can be paused', async () => {
+  renderAt('/preferences/general')
+  const group = (title: string) => screen.getByRole('heading', { level: 3, name: title }).closest('div')!
+  const says = (title: string) => within(group(title)).getAllByRole('definition').map((d) => d.textContent)
+  expect(says('Swipe right')).toEqual(['Resume', 'From start'])
+  // Search is only for administrators, and nobody is signed in here.
+  expect(says('Swipe left')).toEqual(['Watched', 'Nothing (administrators only)'])
+  fireEvent.click(screen.getByRole('button', { name: 'Long swipe right: Play from beginning' }))
+  fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Nothing' }))
+  await waitFor(() => expect(says('Swipe right')).toEqual(['Resume', 'Resume, as the short swipe']))
+  const toggle = within(group('Swipe right')).getByRole('button', { name: /the swipe right preview/ })
+  const before = toggle.getAttribute('aria-label')
+  fireEvent.click(toggle)
+  expect(toggle.getAttribute('aria-label')).not.toBe(before)
+})
+
 test('Lounge Rooms is its own page: General has no switch for it, /preferences/lounge does', async () => {
   const { unmount } = renderAt('/preferences/general')
   expect(await screen.findByRole('heading', { name: 'Swipe actions' })).toBeInTheDocument()

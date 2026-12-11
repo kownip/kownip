@@ -17,7 +17,8 @@ export type Row = { id: string; name: string; desc: string } & (
 )
 
 /** A group with `about` is a settings section of its own, with its title and `about` on the left, below the tab's section. */
-export type Group = { rows: Row[] } & ({ title?: string; about?: never } | { title: string; about: string })
+/** `demo` shows the settings of the group at work, above its rows. */
+export type Group = { rows: Row[]; demo?: ReactNode } & ({ title?: string; about?: never } | { title: string; about: string })
 /** `lead` sits above the groups and stays in view; `Provider` wraps lead and groups so they can share state. */
 export interface Tab {
   id: string; label: string; about: string; groups: Group[]; lead?: ReactNode; Provider?: ComponentType<{ children: ReactNode }>
