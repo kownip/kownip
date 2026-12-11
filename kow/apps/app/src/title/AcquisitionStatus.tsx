@@ -134,7 +134,7 @@ export function ProgressButton({ a, admin, actions, wide }: { a: EpisodeActivity
     <>
       <span className="acq-pfill" aria-hidden="true" />
       <span className="acq-picon" aria-hidden="true">
-        {resumable ? <PlayIcon className="acq-play" /> : <ActivityIcon a={a} />}
+        {resumable ? <PlayIcon filled /> : <ActivityIcon a={a} />}
         {pausable && <PauseIcon className="acq-pause" />}
       </span>
       <span id={described} className="acq-ptext"><span className="acq-plabel">{label}</span>

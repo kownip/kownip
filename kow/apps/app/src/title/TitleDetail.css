@@ -111,7 +111,7 @@
   backdrop-filter: blur(16px) saturate(1.6) brightness(1.6); /* material-allow: the frosted-white primary, this page's one filled action */
   background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0.8)); background-color: rgba(255, 255, 255, 0); box-shadow: inset 0 1px 0 #fff, inset 0 -1px 0 rgba(255, 255, 255, 0.5), 0 0 24px rgba(255, 255, 255, 0.18), 0 2px 8px rgba(0, 0, 0, 0.3); transition: background-color var(--dur-fast) var(--ease-out); }
 .btn.primary.td-primary:hover { background-color: #fff; background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0.8)); }
-.td-primary svg { width: 18px; height: 18px; fill: currentColor; stroke: none; }
+.td-primary svg { width: 18px; height: 18px; }
 .td-left { margin-left: 4px; padding-left: 10px; border-left: 1px solid rgba(0, 0, 0, 0.25); font-weight: 400; opacity: 0.72; }
 
 /* ---- season chips, directly above the list ---- */
@@ -203,7 +203,7 @@ html:has(.td[data-hero-collapsed]) body { min-height: 0; }
 .td-prog { position: absolute; left: 0; right: 0; bottom: 0; z-index: 1; display: block; height: 3px; background: rgba(255, 255, 255, 0.25); }
 .td-prog i { display: block; height: 100%; background: var(--accent); }
 .td-disc { position: absolute; left: 50%; top: 50%; z-index: 1; display: grid; place-items: center; width: 52px; height: 52px; margin: -26px 0 0 -26px; padding: 0; border: 0; border-radius: 50%; color: var(--text); cursor: pointer; opacity: 0; scale: 0.92; transition: opacity var(--dur-fast) var(--ease-soft), scale var(--dur-base) var(--ease-out), background-color var(--dur-fast) var(--ease-soft); }
-.td-disc svg { width: 22px; height: 22px; margin-left: 3px; fill: currentColor; stroke: none; }
+.td-disc svg { width: 22px; height: 22px; margin-left: 3px; }
 .td-ep.is-sel .td-disc { width: 56px; height: 56px; margin: -28px 0 0 -28px; }
 .td-th:hover .td-disc, .td-disc:focus-visible:where([data-input-mode="keyboard"] *) { opacity: 1; scale: 1; }
 /* Only the button plays, so it lights up under the pointer: the accent fill with dark ink says "this is the click". */

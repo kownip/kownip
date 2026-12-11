@@ -136,7 +136,7 @@ function Page({ t, current, wrap, onPlay, onReading }: { t: Title; current: bool
         <div className="ph-actions">
           {t.playable !== false && (
             <HeroButton primary data-hero-play tabIndex={skip} onClick={() => onPlay(t)}>
-              <PlayIcon />{r ? `Resume${r.label ? ` · ${r.label}` : ''}` : 'Play'}
+              <PlayIcon filled />{r ? `Resume${r.label ? ` · ${r.label}` : ''}` : 'Play'}
             </HeroButton>
           )}
           <HeroIconButton label="Details" data-hero-details tabIndex={skip} onClick={() => void navigate(`/title/${t.id}`)}><InfoIcon /></HeroIconButton>

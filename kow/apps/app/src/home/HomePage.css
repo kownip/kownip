@@ -238,7 +238,7 @@ button.hm-hit:hover, button.hm-hit:focus-visible:where([data-input-mode="keyboar
 .hm-disc-box { position: absolute; left: 0; right: 0; top: 0; display: grid; place-items: center; aspect-ratio: 2 / 3; pointer-events: none; }
 .hm-card--wide .hm-disc-box { aspect-ratio: 16 / 9; }
 .hm-disc { position: relative; display: grid; place-items: center; width: 52px; height: 52px; padding: 0; border: 0; border-radius: 50%; color: var(--text); cursor: pointer; pointer-events: auto; opacity: 0; transition: opacity var(--dur-fast) var(--ease-soft), scale var(--dur-base) var(--ease-out), background-color var(--dur-fast) var(--ease-soft); }
-.hm-disc svg { width: 22px; height: 22px; margin-left: 3px; fill: currentColor; stroke: none; }
+.hm-disc svg { width: 22px; height: 22px; margin-left: 3px; }
 :root:not([data-input-mode="keyboard"]) .hm-card:has(.hm-art:hover) .hm-disc, :root:not([data-input-mode="keyboard"]) .hm-disc:hover, .hm-disc:focus-visible:where([data-input-mode="keyboard"] *) { opacity: 1; }
 .hm-disc[aria-busy] { opacity: 1; cursor: progress; }
 /* The ring the player shows while it loads (its keyframes), on the disc's edge. */

@@ -157,7 +157,7 @@ export function SwipeDemo({ dir }: { dir: 'left' | 'right' }) {
           <PhoneEpisodeRow ep={next!} onOpen={nothing} />
         </ul>
         <div className="pf-swipe-play" data-on={starts || undefined} style={{ background: art(ep!.id!, sheetStillSrc(ep!.still_url ?? ep!.thumb_url)) }}>
-          <span className="pf-swipe-play-copy"><PlayIcon />{last?.action === 'restart' ? 'Playing from the beginning' : 'Resuming where you left off'}</span>
+          <span className="pf-swipe-play-copy"><PlayIcon filled />{last?.action === 'restart' ? 'Playing from the beginning' : 'Resuming where you left off'}</span>
           <i className="pf-swipe-bar"><i style={{ scale: `${last?.action === 'restart' ? 0.01 : PART} 1` }} /></i>
         </div>
         <span ref={finger} className="pf-swipe-finger" />

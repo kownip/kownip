@@ -48,3 +48,15 @@ describe('the glyphs', () => {
     }
   })
 })
+
+describe('the solid glyphs', () => {
+  /** Play is the one glyph a filled button draws solid, so the button's ink fills it instead of every icon it holds. */
+  test('PlayIcon fills only with filled, and is a line glyph otherwise', () => {
+    const PlayIcon = glyph('PlayIcon') as ComponentType<{ filled?: boolean }>
+    for (const [filled, fill, stroke] of [[false, 'none', 'currentColor'], [true, 'currentColor', 'none']] as const) {
+      const svg = draw(filled ? <PlayIcon filled /> : <PlayIcon />)
+      expect(svg).toHaveAttribute('fill', fill)
+      expect(svg).toHaveAttribute('stroke', stroke)
+    }
+  })
+})

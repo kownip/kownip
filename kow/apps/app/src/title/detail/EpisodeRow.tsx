@@ -60,7 +60,7 @@ export function EpisodeRow({ ep, progress, eyebrow, selected, onSelect, onFocus,
         {/* The number on the still, for the narrow layout, which has no number column (as the phone rows). */}
         <span className="td-th-n" aria-hidden="true">E{ep.number}</span>
         {partial && <i className="td-prog"><i style={{ width: `${(progress.position_ms / progress.duration_ms) * 100}%` }} /></i>}
-        <button type="button" className="td-disc" data-material="control" aria-label={`Play ${label}`} onClick={(e) => { e.stopPropagation(); playEp(from) }}><PlayIcon /></button>
+        <button type="button" className="td-disc" data-material="control" aria-label={`Play ${label}`} onClick={(e) => { e.stopPropagation(); playEp(from) }}><PlayIcon filled /></button>
       </div>
       <div className="td-txt">
         <button type="button" className="td-pick" aria-expanded={selected} onClick={onSelect} onFocus={onFocus} onKeyDown={(event) => {

@@ -21,7 +21,7 @@ import './PhoneEpisode.css'
 export function episodeSwipe(action: SwipeAction, ep: EpisodeListItem, progress: Progress | null | undefined, act: { start: (at: number) => void; toggleWatched: () => void; search?: () => void }): SwipeChoice | undefined {
   const owned = isOwned(ep)
   switch (action) {
-    case 'play': return owned ? { label: isPartial(progress) ? 'Resume' : 'Play', icon: <PlayIcon />, filled: true, tone: 'accent', run: () => act.start(resumeAt(progress ?? null)) } : undefined
+    case 'play': return owned ? { label: isPartial(progress) ? 'Resume' : 'Play', icon: <PlayIcon filled />, tone: 'accent', run: () => act.start(resumeAt(progress ?? null)) } : undefined
     case 'restart': return owned ? { label: 'From start', icon: <RefreshIcon />, tone: 'accent', run: () => act.start(0) } : undefined
     case 'watched': return owned ? { label: progress?.watched ? 'Unwatched' : 'Watched', icon: <CheckIcon />, tone: 'positive', run: act.toggleWatched } : undefined
     case 'search': return act.search && { label: 'Search', icon: <SearchIcon />, tone: 'warning', run: act.search }
@@ -149,7 +149,7 @@ function SheetActions({ ep, progress, title, eyebrow, play, onClose, rememberRet
     <>
       <PlayRow>
         <button type="button" className="btn primary td-sheet-play" data-autofocus onClick={() => start(resumeAt(progress ?? null))}>
-          <PlayIcon />{partial ? <><span className="td-play-label">Resume</span>{' '}<PlayLeft share={share(progress)} left={left(progress)} /></> : 'Play'}
+          <PlayIcon filled />{partial ? <><span className="td-play-label">Resume</span>{' '}<PlayLeft share={share(progress)} left={left(progress)} /></> : 'Play'}
         </button>
         {partial && <PlaySide label={fromStart!.label} icon={<RefreshIcon />} onClick={fromStart!.onSelect} />}
       </PlayRow>

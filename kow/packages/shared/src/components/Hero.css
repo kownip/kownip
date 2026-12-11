@@ -72,7 +72,6 @@
 .btn.hero-btn { height: var(--hero-btn-h); padding: 0 28px; gap: 10px; border-radius: var(--hero-radius); font-weight: 600; white-space: nowrap; }
 .hero-btn svg { width: 20px; height: 20px; }
 .btn.hero-btn.primary { border-color: transparent; color: var(--ground); }
-.btn.hero-btn.primary svg { fill: currentColor; stroke: none; }
 .btn.hero-icon { width: var(--hero-btn-h); min-width: var(--hero-btn-h); padding: 0; }
 .btn.hero-icon[aria-pressed='true'] { color: var(--accent); background: var(--raised); }
 .hero-vr { width: 1px; height: 24px; margin: 0 6px; background: var(--surface-line); }

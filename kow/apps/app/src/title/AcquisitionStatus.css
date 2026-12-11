@@ -37,7 +37,6 @@ button.acq-pbtn { cursor: pointer; }
 .acq-pbtn:is([data-kind="paused"], [data-kind="stalled"]) { color: var(--warning); }
 .acq-picon { position: relative; display: grid; flex: none; width: 18px; height: 18px; }
 .acq-picon > svg { grid-area: 1 / 1; width: 18px; height: 18px; transition: opacity var(--dur-fast) var(--ease-soft); }
-.acq-play { fill: currentColor; stroke: none; }
 .acq-pause { opacity: 0; }
 /* Hover or focus on a button that pauses: the ring gives way to the pause mark. */
 button.acq-pbtn:is(:hover, :focus-visible:where([data-input-mode="keyboard"] *)) .acq-picon > svg:first-child:not(:only-child) { opacity: 0; }

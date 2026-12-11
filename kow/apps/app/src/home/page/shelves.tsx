@@ -116,7 +116,7 @@ function Card({ t, wide, preview: hoverPreview, reveal, shelf, fade, heroCurrent
       </button>
       {/* Over the picture, not inside the open button: only the disc plays; the rest of the card opens the title. */}
       {!t.offline && t.playable !== false && <span className="hm-disc-box"><button type="button" className="hm-disc" data-material="control" aria-label={`Play ${t.title}`} aria-busy={loading(t) || undefined} onClick={() => { if (!loading(t)) void playTitle(t) }}>
-          <PlayIcon />
+          <PlayIcon filled />
           {loading(t) && <svg className="hm-ring" viewBox="0 0 48 48" aria-hidden="true"><circle className="hm-ring-track" cx="24" cy="24" r="23" pathLength="100" /><circle className="hm-ring-arc" cx="24" cy="24" r="23" pathLength="100" /></svg>}
         </button></span>}
     </div>
