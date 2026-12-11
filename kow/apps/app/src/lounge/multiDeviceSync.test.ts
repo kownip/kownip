@@ -440,6 +440,54 @@ describe('multi-account Lounge sync across heterogeneous speeds', () => {
     expect(Math.abs(hub.deltaMs('laptop'))).toBeLessThan(100)
   })
 
+  it.each([
+    { label: 'WiFi iPhone, fixed rate, 80 ms start', oneWayMs: 80, startDelayMs: 80, rateMode: 'fixed' as const, drift: 1 },
+    { label: 'slow 3G phone, fixed rate, 450 ms start', oneWayMs: 180, startDelayMs: 450, rateMode: 'fixed' as const, drift: 1 },
+    { label: 'phone with a fast clock (0.5% drift), fixed rate', oneWayMs: 80, startDelayMs: 100, rateMode: 'fixed' as const, drift: 1.005 },
+    { label: 'Safari AVPlayer rate jumps', oneWayMs: 80, startDelayMs: 100, rateMode: 'avplayer_jump' as const, drift: 1 },
+  ])('mobile ($label) stays put through repeated pause/wait/play cycles: no jumping once playing', ({ oneWayMs, startDelayMs, rateMode, drift }) => {
+    const room = new SimLoungeHub('u-laptop', { phase: 'playing', position_ms: 60_000, anchor: Date.now() })
+    hub = room
+    const laptop = hub.addAccount({
+      id: 'laptop', userId: 'u-laptop', name: 'Laptop',
+      oneWayMs: 15, startDelayMs: 20, bufferedSeekMs: 50, unbufferedSeekMs: 800, rateMode: 'smooth',
+    })
+    const mobile = hub.addAccount({
+      id: 'mobile', userId: 'u-family', name: 'Phone',
+      oneWayMs, startDelayMs, bufferedSeekMs: 100, unbufferedSeekMs: 1500, rateMode, clockDriftRatio: drift,
+    })
+    void laptop.video.play()
+    void mobile.video.play()
+    vi.advanceTimersByTime(100)
+    hub.connectAll()
+    vi.advanceTimersByTime(5_000)
+
+    // Pause lengths: shorter than, just past, and well past PAUSE_SETTLE; alternate who drives.
+    const pauses = [300, PAUSE_SETTLE + 500, 2_000, PAUSE_SETTLE + 5_000]
+    pauses.forEach((pauseMs, i) => {
+      const [pauser, player] = i % 2 === 0 ? [mobile, laptop] : [laptop, mobile]
+      pauser.driver.userPause()
+      vi.advanceTimersByTime(pauseMs)
+      void player.driver.userPlay()
+      // Allow the start (anchor lead + start latency + at most one catch-up seek) to settle.
+      vi.advanceTimersByTime(4_000)
+
+      // From here on the phone must be playing and steady: no seeks, no pauses.
+      expect(mobile.video.paused).toBe(false)
+      const seeks = mobile.video.seeks.length
+      const pauseCalls = mobile.video.pauseCalls
+      vi.advanceTimersByTime(10_000)
+      expect(mobile.video.seeks.length).toBe(seeks)
+      expect(mobile.video.pauseCalls).toBe(pauseCalls)
+      expect(room.room.phase).toBe('playing')
+      // Fixed-rate phones cannot nudge, so only a bounded offset is required; accounts that can nudge must converge.
+      expect(Math.abs(room.deltaMs('mobile'))).toBeLessThan(HARD_SEEK)
+    })
+
+    // Over the whole run the phone seeks at most once per cycle (never a seek storm).
+    expect(mobile.video.seeks.length).toBeLessThanOrEqual(pauses.length)
+  })
+
   it('3 accounts at different speeds (15 ms Fiber, 80 ms WiFi, 180 ms 3G): mobile Play waits for coordinated anchor with zero seek jerks', () => {
     hub = new SimLoungeHub('u-fiber', { phase: 'paused', position_ms: 120_000, anchor: Date.now() })
     const fiber = hub.addAccount({
