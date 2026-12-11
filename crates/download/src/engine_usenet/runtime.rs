@@ -648,6 +648,58 @@ impl UsenetRuntime {
         )
     }
 
+    /// Default `(initial_ahead, max_ahead)` segment window for the playback preset.
+    pub fn playback_window_defaults() -> (usize, usize) {
+        let opts = ReaderOpts::playback();
+        (opts.initial_ahead, opts.max_ahead)
+    }
+
+    /// Opens a playback stream over `layout` (`Source` JSON) using this runtime's
+    /// shared NNTP client, cache, budget, and miss/activity tracking, with optional
+    /// read-ahead window overrides (defaulting to [`ReaderOpts::playback`]).
+    pub fn open_playback_with_window(
+        &self,
+        layout: &str,
+        name: &str,
+        initial_ahead: Option<usize>,
+        max_ahead: Option<usize>,
+    ) -> Result<Pin<Box<dyn Stream>>, Error> {
+        open_source_reader_with_window(
+            &self.client,
+            &self.cache,
+            &self.budget,
+            &self.signals,
+            layout,
+            name,
+            None,
+            initial_ahead,
+            max_ahead,
+        )
+    }
+
+    /// Opens a playback stream over `layout` (`Source` JSON) with a fresh, cold
+    /// segment cache while sharing this runtime's NNTP client pool and budget.
+    pub fn open_cold_playback_with_window(
+        &self,
+        layout: &str,
+        name: &str,
+        initial_ahead: Option<usize>,
+        max_ahead: Option<usize>,
+    ) -> Result<Pin<Box<dyn Stream>>, Error> {
+        let cold_cache = Arc::new(Cache::new(SEGMENT_CACHE_BYTES));
+        open_source_reader_with_window(
+            &self.client,
+            &cold_cache,
+            &self.budget,
+            &self.signals,
+            layout,
+            name,
+            None,
+            initial_ahead,
+            max_ahead,
+        )
+    }
+
     /// Opens a strict bounded-window reader over `layout` (`Source` JSON) for
     /// fast-start prefetching.
     pub fn open_window(
@@ -686,6 +738,23 @@ pub(super) fn open_source_reader(
     name: &str,
     store: Option<Arc<crate::fast_start::Store>>,
 ) -> Result<Pin<Box<dyn Stream>>, Error> {
+    open_source_reader_with_window(
+        client, cache, budget, signals, layout, name, store, None, None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn open_source_reader_with_window(
+    client: &Arc<Client>,
+    cache: &Arc<Cache>,
+    budget: &Budget,
+    signals: &Arc<Signals>,
+    layout: &str,
+    name: &str,
+    store: Option<Arc<crate::fast_start::Store>>,
+    initial_ahead: Option<usize>,
+    max_ahead: Option<usize>,
+) -> Result<Pin<Box<dyn Stream>>, Error> {
     let source = Source::from_json(layout).map_err(err)?;
     let key = moss_vodengine::storage::stream::layout_key(layout);
     let store = store.filter(|s| s.enabled());
@@ -699,7 +768,14 @@ pub(super) fn open_source_reader(
         }
     });
     let filler = Filler::for_name(name);
-    let opts = ReaderOpts::playback().with_filler(filler);
+    let mut opts = ReaderOpts::playback().with_filler(filler);
+    if let Some(max) = max_ahead {
+        opts.max_ahead = max.max(1);
+    }
+    if let Some(initial) = initial_ahead {
+        opts.initial_ahead = initial.max(1);
+    }
+    opts.initial_ahead = opts.initial_ahead.min(opts.max_ahead);
     let reader = source
         .open(Arc::clone(client), opts, budget.clone())
         .map_err(err)?
