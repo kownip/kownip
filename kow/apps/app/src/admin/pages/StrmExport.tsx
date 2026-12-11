@@ -7,9 +7,10 @@ import { useSettings } from '../api/queries/settings'
 import { useRebuildStrm, useStrmTimer, type RunStatus } from '../api/queries/otherApps'
 import { Link } from '../router'
 import { ago } from '../../title/acquisition'
-import { PUBLIC_URL_KEY, STRM_KEYS, type TabPanelProps } from './otherAppsModel'
+import { PUBLIC_URL_KEY, STRM_KEYS } from './otherAppsModel'
 import { AccessKeyRow, OptionRow, settingText as text, TextSetting } from './settingRows'
 import { useSettingSaver } from './useSettingSaver'
+import './OtherApps.css'
 
 const RUN_STATE: Record<RunStatus['state'], { label: string; tone: string }> = {
   ok: { label: 'Done', tone: 'positive' },
@@ -78,12 +79,8 @@ function LastRun({ enabled }: { enabled: boolean }) {
   )
 }
 
-/** The page in its tab panel element. */
-export function StrmExportPanel({ panel }: { panel: TabPanelProps }) {
-  return <div {...panel}><StrmExport /></div>
-}
-
-function StrmExport() {
+/** The .strm export section of the Sharing tab. */
+export function StrmExport() {
   const settingsQ = useSettings()
   const saver = useSettingSaver()
   const ids = { dir: useId(), base: useId(), key: useId() }
@@ -105,10 +102,11 @@ function StrmExport() {
 
   return (
     <div className="set-stack">
-      <SettingsSection title="Export" about="Add the folder as a library in the other app. Each .strm file holds a link that plays the video from kownip.">
+      <SettingsSection title=".strm export" about="kownip writes a .strm file for each video into a folder. Add the folder as a library in the other app: each file holds a link that plays the video from kownip.">
         <div className="set-stack">
           <SettingsGroup>
             <OptionRow
+              id={STRM_KEYS.enabled}
               name="Export"
               desc="Write a .strm file for each video into the folder."
               error={saver.errors[STRM_KEYS.enabled]}
@@ -117,6 +115,7 @@ function StrmExport() {
               <Switch label={enabled ? 'On' : 'Off'} checked={enabled} disabled={locked(STRM_KEYS.enabled)} onChange={(on) => saver.save(STRM_KEYS.enabled, on ? 'true' : 'false')} />
             </OptionRow>
             <OptionRow
+              id={STRM_KEYS.dir}
               name="Folder"
               nameId={ids.dir}
               desc="A full path on the server, outside the libraries and the data folder. kownip only cleans a folder it made."
@@ -144,6 +143,7 @@ function StrmExport() {
               locked={locked(STRM_KEYS.key)}
             />
             <OptionRow
+              id={STRM_KEYS.baseUrl}
               name="Base URL"
               nameId={ids.base}
               desc="The address the links use, such as http://kownip:8080 for an app on the same network. Empty uses the public URL."
@@ -162,6 +162,7 @@ function StrmExport() {
               />
             </OptionRow>
             <OptionRow
+              id={STRM_KEYS.files}
               name="Files"
               desc="On-demand files (Usenet, torrents) are not on disk, so other apps can't read them any other way. That is why they are the default."
               error={saver.errors[STRM_KEYS.files]}

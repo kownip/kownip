@@ -60,11 +60,10 @@ const MORE = adminPath(MORE_PATH)
 /** A settings view's tabs are routes, but one page: moving between them slides the tab strip's capsule instead of remounting. */
 const settingsPrefixes = [LIBRARY_SETTINGS].map(adminPath)
 /** Pages that share one tab strip, one route per tab (History, Blocklist, Indexers and Download Clients; Profiles,
-    Formats and Sizes; Access keys, .strm export and WebDAV): kept as one page for the same reason. */
+    Formats and Sizes): kept as one page for the same reason. */
 const tabGroups = [
   DOWNLOAD_VIEWS.map((view) => adminPath(`${DOWNLOAD_PATH}/${view.id}`)),
   RELEASE_VIEWS.map((view) => adminPath(`${RELEASES_PATH}/${view.id}`)),
-  APPS_VIEWS.map((view) => adminPath(`${APPS_PATH}/${view.id}`)),
 ]
 const pageKey = (pathname: string) =>
   settingsPrefixes.find((prefix) => pathname.startsWith(`${prefix}/`)) ?? tabGroups.find((group) => group.includes(pathname))?.[0] ?? pathname

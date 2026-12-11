@@ -154,7 +154,7 @@ test('revokes a key after a confirm; the key stays listed, greyed', async () => 
 
 test('a refused base URL names the setting in words', async () => {
   patchAnswer = () => refuse(400, 'invalid_value', { key: 'KOWNIP_EXPORT_STRM_BASE_URL', reason: 'KOWNIP_EXPORT_STRM_BASE_URL must be an http or https URL' })
-  renderAt('/apps/strm')
+  renderAt('/library/settings/sharing')
   const input = within(await screen.findByText('Base URL', { selector: '.kow-set-name' }).then((n) => n.closest('li')!)).getByRole('textbox')
   fireEvent.change(input, { target: { value: 'kownip:8080' } })
   fireEvent.blur(input)
@@ -164,7 +164,7 @@ test('a refused base URL names the setting in words', async () => {
 
 test('Rebuild now starts a pass (202), and says the export is off on 409', async () => {
   settings = settings.map((s) => (s.key === 'KOWNIP_EXPORT_STRM_ENABLED' ? { ...s, value: 'true' } : s))
-  renderAt('/apps/strm')
+  renderAt('/library/settings/sharing')
   await screen.findByText('Wrote 12 files.')
   const button = screen.getByRole('button', { name: 'Rebuild now' }) as HTMLButtonElement
   expect(button.disabled).toBe(false)
@@ -178,7 +178,7 @@ test('Rebuild now starts a pass (202), and says the export is off on 409', async
 })
 
 test('the switch turns the share on', async () => {
-  renderAt('/apps/webdav')
+  renderAt('/library/settings/sharing')
   await screen.findByLabelText('WebDAV address')
   fireEvent.click(within(rowNamed('WebDAV')).getByRole('switch'))
   await waitFor(() => expect(sent('PATCH /api/v1/admin/config')).toHaveLength(1))
@@ -194,7 +194,7 @@ const withSetting = (k: string, value: string) => { settings = settings.map((s) 
 
 test('the NFS switch and the port save; a port that is not a number is not sent', async () => {
   withSetting('KOWNIP_EXPORT_MOUNT_KEY', 'k-jelly')
-  renderAt('/apps/mount')
+  renderAt('/library/settings/sharing')
   await screen.findByText('Off', { selector: '.oa-status-head .pill' })
   fireEvent.click(within(rowNamed('NFS export')).getByRole('switch'))
   await waitFor(() => expect(sent('PATCH /api/v1/admin/config')).toHaveLength(1))
@@ -217,7 +217,7 @@ test('a refused folder shows what is missing under the folder, in plain words', 
     key: MOUNT_PATH,
     reason: 'mounting the library needs the NFS export on (KOWNIP_EXPORT_NFS_ENABLED) and a mount key (KOWNIP_EXPORT_MOUNT_KEY)',
   })
-  renderAt('/apps/mount')
+  renderAt('/library/settings/sharing')
   await screen.findByText('Off', { selector: '.oa-status-head .pill' })
   fireEvent.change(pathField(), { target: { value: '/Users/ada/kownip' } })
   fireEvent.blur(pathField())
@@ -229,3 +229,11 @@ test('a refused folder shows what is missing under the folder, in plain words', 
 /* Changes that need a recent sign-in */
 
 
+
+/* Where the tabs live */
+
+test.each(['strm', 'webdav', 'mount'])('an old /apps/%s link opens the Sharing tab of the Library settings', async (id) => {
+  renderAt(`/apps/${id}`)
+  expect(await screen.findByRole('tab', { name: 'Sharing' })).toHaveAttribute('aria-selected', 'true')
+  expect(screen.getByRole('heading', { level: 1, name: 'Library' })).toBeTruthy()
+})

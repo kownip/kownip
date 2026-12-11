@@ -29,8 +29,8 @@ built the same way, so read both. Read `apps/app/src/admin/pages/Libraries.tsx` 
 is not a table page, so it has no toolbar: `PageHeader`, then `SettingsTabs` (`components/SettingsTabs`, below), one
 tab per area, kept in the `?area=` query so a reload keeps it.
 
-**Shared parts.** Preferences (`apps/app/src/preferences`) and the admin settings pages (Settings, Developer, the Apps
-pages .strm export, WebDAV and Local mount) use one set of parts from `packages/shared/src/components/Settings.tsx`
+**Shared parts.** Preferences (`apps/app/src/preferences`) and the admin settings pages (Settings, Developer, the Library
+settings Sharing tab) use one set of parts from `packages/shared/src/components/Settings.tsx`
 (classes `kow-set-*`) and `PageHeader.tsx` (classes `kow-page-*`). A page adds only its own pieces around them.
 
 - `PageHeader {title, lead?, summary?, actions?, phoneActions?, children?}`: the title row, then the lead. `lead` shows
@@ -90,8 +90,8 @@ pages .strm export, WebDAV and Local mount) use one set of parts from `packages/
   and secret rows show the value or "Configured" and have no control.
 - **Settings** has **General**, **Sign-in**, and **Maintenance**. General includes browser preferences
   and server settings. **Playback** has **Playback** and **Transcoding**. **Library settings** has
-  **General**, **Metadata** and **Naming** (the naming form, not setting rows), with routes under
-  `/library/settings/`. Library keeps all three tabs visible. Settings and Playback hide tabs with no visible rows. `settingsModel.ts` assigns keys
+  **General**, **Metadata**, **Naming** (the naming form, not setting rows) and **Sharing** (the .strm
+  export, WebDAV and Local mount), with routes under `/library/settings/`. Library keeps all four tabs visible. Settings and Playback hide tabs with no visible rows. `settingsModel.ts` assigns keys
   to tabs. Unknown keys go to Maintenance and count as advanced. `ACQUISITION_` keys are shown on the Requests
   settings view. The **Tasks** area lives at `/jobs/settings`, without a tab strip. Open it from the Settings
   button on the Jobs title row or from the Settings link under Jobs in the side rail.
@@ -297,11 +297,11 @@ add and edit.
 
 ### Apps that read the library
 
-`pages/OtherApps.tsx` holds four more Apps views, one route each under one tab strip (`APPS_VIEWS` in
-`components/navItems.ts`; the phone uses the section selector): `/apps/keys` (Access keys), `/apps/strm` (.strm export),
-`/apps/webdav` (WebDAV) and `/apps/mount` (Local mount). `/apps` stays the sign-in apps page ("Sign-in apps" in the phone selector). Each panel renders its
-own tab panel element from the `panel` prop, so the Access keys toolbar is a direct child of the page: `page-head` needs
-that to put the tools on the title's row on a phone. Pure logic is in `otherAppsModel.ts`.
+Access keys are a page of Apps (`/apps/keys`, `AccessKeys.tsx`; on a phone the section selector lists it beside "Sign-in
+apps"). The .strm export, WebDAV and Local mount are sections of one tab of the Library settings view, Sharing
+(`/library/settings/sharing`, `Sharing.tsx`; `OWN_PANELS` in `Settings.tsx`). The old `/apps/strm`, `/apps/webdav` and
+`/apps/mount` links go there. Pure
+logic is in `otherAppsModel.ts`.
 
 - Access keys (`AccessKeys.tsx`): a list page on `/api/v1/admin/access-keys`. Columns name, user ("Acts as" on a card),
   created, last used ("never") and a revoked pill. Create is a drawer form (name and a user picker from `useUserList`,
@@ -309,8 +309,7 @@ that to put the tools on the title's row on a phone. Pure logic is in `otherApps
   through `ConfirmDialog`; a revoked key stays listed, greyed, with no menu. Revoking also refreshes the export status.
 - .strm export (`StrmExport.tsx`), WebDAV (`WebDav.tsx`) and Local mount (`LocalMount.tsx`) are setting rows on the
   Settings layout. The shared rows are in `settingRows.tsx`: `OptionRow`, `TextSetting` (saves on blur or Enter; empty
-  resets the setting) and `AccessKeyRow`. Their keys are listed
-  once, in `OTHER_PAGE_AREAS` (`settingsModel.ts`), so Settings does not show them twice. `useSettingSaver` PATCHes one
+  resets the setting) and `AccessKeyRow`. The Advanced switch hides nothing on them. `useSettingSaver` PATCHes one
   key at a time; a 400 `invalid_value` with `{key, reason}` shows the reason under the field moss names (`refusedField`,
   with setting names turned into words by `plainReason`).
 - The key picker (`AccessKeyRow`) shows keys by name and stores the id. It lists keys that are not revoked and always

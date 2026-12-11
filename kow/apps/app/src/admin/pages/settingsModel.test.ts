@@ -27,13 +27,13 @@ test.each([
   ['KOWNIP_SERVER_PUBLIC_URL', 'signin'],
   ['KOWNIP_ACCOUNTS_SIGNIN_METHODS', 'signin'],
   ['KOWNIP_SIGNIN_ARTWORK', 'signin'],
-  ['KOWNIP_EXPORT_STRM_ENABLED', 'strm'],
-  ['KOWNIP_EXPORT_STRM_KEY', 'strm'],
-  ['KOWNIP_EXPORT_WEBDAV_ENABLED', 'webdav'],
-  ['KOWNIP_EXPORT_NFS_ENABLED', 'mount'],
-  ['KOWNIP_EXPORT_NFS_PORT', 'mount'],
-  ['KOWNIP_EXPORT_MOUNT_KEY', 'mount'],
-  ['KOWNIP_EXPORT_MOUNT_PATH', 'mount'],
+  ['KOWNIP_EXPORT_STRM_ENABLED', 'sharing'],
+  ['KOWNIP_EXPORT_STRM_KEY', 'sharing'],
+  ['KOWNIP_EXPORT_WEBDAV_ENABLED', 'sharing'],
+  ['KOWNIP_EXPORT_NFS_ENABLED', 'sharing'],
+  ['KOWNIP_EXPORT_NFS_PORT', 'sharing'],
+  ['KOWNIP_EXPORT_MOUNT_KEY', 'sharing'],
+  ['KOWNIP_EXPORT_MOUNT_PATH', 'sharing'],
 ])('%s is shown under %s', (key, area) => {
   expect(areaOf({ key })).toBe(area)
 })

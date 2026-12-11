@@ -2,9 +2,6 @@
 import { ApiError, describeError } from '@kow/shared'
 import type { AccessKey } from '../api/queries/otherApps'
 
-/** The tab panel element's props, which OtherApps hands to each panel. */
-export interface TabPanelProps { role: 'tabpanel'; id: string; 'aria-labelledby': string; className: string }
-
 export const PUBLIC_URL_KEY = 'KOWNIP_SERVER_PUBLIC_URL'
 export const STRM_KEYS = {
   enabled: 'KOWNIP_EXPORT_STRM_ENABLED',
