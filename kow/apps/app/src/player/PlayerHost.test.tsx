@@ -176,6 +176,35 @@ describe('PlayerHost', () => {
     expect(screen.queryByText(/Resuming/)).toBeNull()
   })
 
+  it('while it loads, the controls that choose the stream are on and the ones that need it loaded are off', async () => {
+    await open()
+    const seek = () => screen.getByRole('slider', { name: 'Seek' })
+    const off = ['Playback speed', 'Mute'], on = ['Video quality', 'Fullscreen', 'Minimise to a small window']
+    for (const name of off) expect(screen.getByRole('button', { name })).toBeDisabled()
+    for (const name of on) expect(screen.getByRole('button', { name })).toBeEnabled()
+    expect(document.querySelector('.pl-vol input')).toBeDisabled()
+    expect(seek()).toHaveAttribute('aria-disabled', 'true')
+    key('m'); key('ArrowDown'); key('l')
+    expect([video().muted, video().volume, video().currentTime]).toEqual([false, 1, 0])
+    await fire(video(), 'loadeddata')
+    await advanceUntil(() => !root().hasAttribute('data-opening'), OPENING_MS)
+    for (const name of off) expect(screen.getByRole('button', { name })).toBeEnabled()
+    expect(seek()).not.toHaveAttribute('aria-disabled')
+  })
+
+  it('a quality picked while it loads is asked for, and the stream still resumes at its position', async () => {
+    await open('/watch/m1?t=95000&title=Movie')
+    fireEvent.click(screen.getByRole('button', { name: 'Video quality' }))
+    answerWith({ url: '/stream/b.m3u8', mode: 'transcode' })
+    await act(async () => { screen.getByRole('menuitemradio', { name: /720p/ }).click() })
+    await advance(0)
+    expect(vi.mocked(requestPlayback).mock.lastCall![1]).toMatchObject({ quality: '720p' })
+    expect(vi.mocked(attachPlayback).mock.lastCall![1]).toBe('/stream/b.m3u8')
+    fake(video()).duration = 600
+    await fire(video(), 'loadedmetadata')
+    expect(video().currentTime).toBe(95)
+  })
+
   it('holds the picture behind the loading animation, then plays', async () => {
     reduce(false)
     await open()
@@ -321,6 +350,7 @@ describe('PlayerHost', () => {
     }
     it('keeps the position and plays on if it was playing', async () => {
       await opened()
+      await fire(video(), 'loadedmetadata')
       setTime(video(), 42)
       expect(vi.mocked(attachPlayback)).toHaveBeenCalledTimes(1)
       playMock.mockClear()
@@ -335,6 +365,7 @@ describe('PlayerHost', () => {
     it('stays paused if it was paused', async () => {
       await opened()
       video().pause()
+      await fire(video(), 'loadedmetadata')
       setTime(video(), 42)
       playMock.mockClear()
       await change()
@@ -599,7 +630,10 @@ describe('PlayerHost', () => {
     afterEach(() => { delete (HTMLMediaElement.prototype as unknown as { remote?: unknown }).remote })
 
     it('at phone width is in the top row, not in the bottom row', async () => {
-      await opened() // every media query matches here: a phone
+      await open() // every media query matches here: a phone
+      expect(screen.getByRole('button', { name: 'Cast' })).toBeDisabled() // nothing to cast yet
+      cleanup()
+      await opened()
       expect(within(root().querySelector<HTMLElement>('.pl-head')!).getByRole('button', { name: 'Cast' })).toBeInTheDocument()
       expect(within(root().querySelector<HTMLElement>('.pl-foot')!).queryByRole('button', { name: /^Cast/ })).toBeNull()
     })

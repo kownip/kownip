@@ -356,6 +356,7 @@ describe('the stream', () => {
   it('a new quality is a new stream that goes on where the old one was, and plays only if it played', async () => {
     await loaded()
     void controller.play('user')
+    vid.fire('loadedmetadata')
     vid.currentTime = 42
     fetch.mockResolvedValue(answer('/b.m3u8', { mode: 'transcode' }))
     controller.setQuality('720p')
