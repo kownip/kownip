@@ -667,10 +667,11 @@ async fn remove_failed_download(h: &Handler, grab: &moss_acquisition::grab::Grab
     if !stored.settings.remove_failed {
         return;
     }
-    let adapter = moss_download::build(
+    let adapter = moss_download::build_with(
         stored.settings.client_kind(),
         stored.settings.connection(&stored.secret),
         h.client_http.clone(),
+        h.usenet.as_ref(),
     );
     if let Err(e) = adapter.remove(&grab.client_item_id, true).await {
         tracing::warn!(grab = %grab.id, error = %e, "titles: cannot remove the failed download");

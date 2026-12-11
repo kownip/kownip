@@ -14,7 +14,7 @@ use serde::Serialize;
 
 use super::{lookup_error, no_content, ClientSettings, Handler, CLIENT_TAKEN};
 use moss_acquisition::clients::store::Stored;
-use moss_download::engine_usenet::{self, provider_key};
+use moss_download::engine_usenet::provider_key;
 use moss_download::{fast_start, ClientKind};
 use moss_platform::api::{self, Failure};
 
@@ -63,17 +63,16 @@ pub(super) async fn get_fast_start(
 ) -> Result<Response, Failure> {
     let (stored, key) = h.usenet_client(&id).await?;
     let settings = stored.settings.fast_start_settings();
-    let (stats, running) = engine_usenet::fast_start_stats(&key, settings)
-        .await
-        .unwrap_or_default();
-    let ceiling_bytes = match engine_usenet::folder() {
-        Some(folder) => {
-            let dir = fast_start::store_dir(folder, &key);
-            tokio::task::spawn_blocking(move || fast_start::ceiling(&dir))
+    let (stats, running, ceiling_bytes) = match &h.usenet {
+        Some(usenet) => {
+            let (stats, running) = usenet.fast_start_stats(&key, settings).await;
+            let dir = fast_start::store_dir(usenet.folder(), &key);
+            let ceiling_bytes = tokio::task::spawn_blocking(move || fast_start::ceiling(&dir))
                 .await
-                .map_err(Failure::internal)?
+                .map_err(Failure::internal)?;
+            (stats, running, ceiling_bytes)
         }
-        None => None,
+        None => (Default::default(), false, None),
     };
     let body = FastStartStats {
         enabled: settings.fast_start,
@@ -96,8 +95,11 @@ pub(super) async fn clear_fast_start(
     Path(id): Path<String>,
 ) -> Result<Response, Failure> {
     let (_, key) = h.usenet_client(&id).await?;
-    engine_usenet::clear_fast_start(&key)
-        .await
-        .map_err(Failure::internal)?;
+    if let Some(usenet) = &h.usenet {
+        usenet
+            .clear_fast_start(&key)
+            .await
+            .map_err(Failure::internal)?;
+    }
     Ok(no_content())
 }

@@ -2,7 +2,8 @@
 //!
 //! The `usenet-check` command uses it on an NZB or on the layout in a
 //! stream marker. Moss code can use it on a stored file too: take the
-//! engine's client ([`moss_download::engine_usenet::UsenetEngine::client`]), get the
+//! Moss code can use it on a stored file too: take the runtime's
+//! client ([`moss_download::engine_usenet::UsenetRuntime::client`]), get the
 //! ids with [`layout_segments`] from the marker's layout, then call
 //! [`check`].
 //!
@@ -10,14 +11,13 @@
 //! [`ATTEMPTS`] times; when it still fails, the segment counts as an error
 //! and the verdict is `inconclusive`, not `missing`.
 
-use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use base64::Engine as _;
 use futures_util::StreamExt as _;
-use infinidysk_core::FileMeta;
-use infinidysk_nntp::{Client, Workload};
+use moss_download::engine_usenet::{
+    self, client_for_servers, ArticleError, Server, UsenetClient, Workload,
+};
 
 /// Tries per segment for an error that is not a 430.
 pub const ATTEMPTS: usize = 3;
@@ -67,7 +67,7 @@ enum Answer {
 /// client's pool sets the connection limit. With `stop_at_first_miss`, the
 /// check stops when one segment is gone (the rest are not checked).
 pub async fn check(
-    client: &Client,
+    client: &UsenetClient,
     ids: &[String],
     concurrency: usize,
     stop_at_first_miss: bool,
@@ -82,9 +82,9 @@ pub async fn check(
                     return Answer::Skipped;
                 }
                 for attempt in 0..ATTEMPTS {
-                    match client.stat(id, Workload::Queue, None).await {
+                    match client.stat(id, Workload::Queue).await {
                         Ok(()) => return Answer::Found,
-                        Err(infinidysk_nntp::Error::NotFound) => {
+                        Err(ArticleError::NotFound) => {
                             if stop_at_first_miss {
                                 stop.store(true, Ordering::Relaxed);
                             }
@@ -141,35 +141,13 @@ pub async fn check(
 /// books, archives and their volumes; not PAR2, NFO or other sidecars), in
 /// NZB order. This is the set a `full` import checks.
 pub fn nzb_segments(nzb: &[u8]) -> Result<Vec<String>, String> {
-    let xml = infinidysk_queue::nzb::decompress(nzb).map_err(|e| e.to_string())?;
-    let parsed = infinidysk_queue::nzb::parse(&xml).map_err(|e| e.to_string())?;
-    let mut seen = HashSet::new();
-    Ok(parsed
-        .files
-        .iter()
-        .filter(|f| infinidysk_core::media::is_checkable(f.name()))
-        .flat_map(|f| f.segments.iter().map(|s| s.id.clone()))
-        .filter(|id| seen.insert(id.clone()))
-        .collect())
+    engine_usenet::nzb_segments(nzb)
 }
 
-/// The distinct segment ids of a stored layout (the base64 blob in a
+/// The distinct segment ids of a stored layout (the `Source` JSON in a
 /// stream marker), in file order.
-pub fn layout_segments(blob: &str) -> Result<Vec<String>, String> {
-    let raw = base64::engine::general_purpose::STANDARD
-        .decode(blob.trim())
-        .map_err(|e| e.to_string())?;
-    let meta = infinidysk_core::blob::decode_meta(&raw).map_err(|e| e.to_string())?;
-    let items: Vec<&infinidysk_core::Segment> = match &meta {
-        FileMeta::Nzb(f) => f.segments.items.iter().collect(),
-        FileMeta::Multipart(m) => m.parts.iter().flat_map(|p| &p.segments.items).collect(),
-    };
-    let mut seen = HashSet::new();
-    Ok(items
-        .into_iter()
-        .map(|s| s.id.clone())
-        .filter(|id| seen.insert(id.clone()))
-        .collect())
+pub fn layout_segments(layout: &str) -> Result<Vec<String>, String> {
+    engine_usenet::layout_segments(layout)
 }
 
 /// What the `usenet-check` command checks.
@@ -252,13 +230,12 @@ impl Command {
 /// Runs the command on an open database. Errors never hold the provider's
 /// host, user name or password.
 pub async fn run(cmd: &Command, db: &moss_platform::db::Db) -> Result<Report, String> {
-    use moss_download::engine_usenet::{client_for, Server};
     use moss_vodengine::storage::stream::Marker;
 
-    let (ids, marker_server) = match &cmd.input {
+    let ids = match &cmd.input {
         Input::Nzb(path) => {
             let bytes = std::fs::read(path).map_err(|e| format!("cannot read the NZB: {e}"))?;
-            (nzb_segments(&bytes)?, None)
+            nzb_segments(&bytes)?
         }
         Input::File(id) => {
             let row = db
@@ -276,9 +253,7 @@ pub async fn run(cmd: &Command, db: &moss_platform::db::Db) -> Result<Report, St
             let text = std::fs::read_to_string(std::path::Path::new(&root).join(&rel))
                 .map_err(|e| format!("cannot read the marker of file {id}: {e}"))?;
             match serde_json::from_str::<Marker>(&text) {
-                Ok(Marker::Usenet { layout, server, .. }) => {
-                    (layout_segments(&layout)?, Some(server))
-                }
+                Ok(Marker::Usenet { layout, .. }) => layout_segments(&layout)?,
                 Ok(_) => return Err(format!("file {id} is not a Usenet stream")),
                 Err(_) => return Err(format!("file {id} has no stream marker")),
             }
@@ -288,17 +263,20 @@ pub async fn run(cmd: &Command, db: &moss_platform::db::Db) -> Result<Report, St
         .list_clients()
         .await
         .map_err(|e| e.to_string())?;
-    let servers: Vec<Server> = clients
+    let mut servers: Vec<Server> = clients
         .iter()
         .filter(|c| c.settings.client_kind() == moss_download::ClientKind::BuiltinUsenet)
         .filter(|c| c.settings.enabled)
         .map(|c| Server::of(&c.settings.connection(&c.secret)))
         .collect();
-    let mut server = marker_server
-        .and_then(|key| servers.iter().find(|s| s.key() == key).cloned())
-        .or_else(|| servers.first().cloned())
-        .ok_or("no enabled usenet download client in the database")?;
-    server.connections = server.connections.min(cmd.connections).max(1);
-    let client = client_for(&server).map_err(|_| "cannot set up the provider".to_string())?;
-    Ok(check(&client, &ids, server.connections * 4, !cmd.all).await)
+    if servers.is_empty() {
+        return Err("no enabled usenet download client in the database".into());
+    }
+    for s in &mut servers {
+        s.connections = s.connections.min(cmd.connections).max(1);
+    }
+    let concurrency = servers.iter().map(|s| s.connections).sum::<usize>() * 4;
+    let client =
+        client_for_servers(&servers).map_err(|_| "cannot set up the provider".to_string())?;
+    Ok(check(&client, &ids, concurrency, !cmd.all).await)
 }

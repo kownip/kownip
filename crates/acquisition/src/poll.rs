@@ -157,6 +157,7 @@ pub struct Poller {
     events: Option<Arc<dyn GrabEvents>>,
     http: reqwest::Client,
     waker: PollWaker,
+    usenet: Option<Arc<moss_download::engine_usenet::UsenetRuntime>>,
 }
 
 impl Poller {
@@ -176,7 +177,17 @@ impl Poller {
             events: None,
             http: moss_download::http_client(),
             waker,
+            usenet: None,
         }
+    }
+
+    /// Uses `usenet` for built-in Usenet clients.
+    pub fn with_usenet(
+        mut self,
+        usenet: Arc<moss_download::engine_usenet::UsenetRuntime>,
+    ) -> Poller {
+        self.usenet = Some(usenet);
+        self
     }
 
     /// Tells `events` when a grab is imported or fails.
@@ -360,10 +371,11 @@ impl Poller {
                     continue;
                 }
             };
-            let adapter = moss_download::build(
+            let adapter = moss_download::build_with(
                 stored.settings.client_kind(),
                 stored.settings.connection(&stored.secret),
                 self.http.clone(),
+                self.usenet.as_ref(),
             );
             let items = match adapter.items().await {
                 Ok(items) => items,
@@ -510,7 +522,10 @@ impl Poller {
     /// the job (and its NZB) is removed. A failure is logged.
     async fn keep_usenet_release(&self, grab: &GrabRecord) {
         let id = &grab.client_item_id;
-        let Some(engine) = moss_download::engine_usenet::with_job(id).await else {
+        let Some(usenet) = &self.usenet else {
+            return;
+        };
+        let Some(engine) = usenet.with_job(id).await else {
             return;
         };
         let Some(release) = engine.release(id) else {

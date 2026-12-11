@@ -620,6 +620,7 @@ pub struct Grabber {
     /// go through the address rule (`indexer::outbound`). A redirect to a
     /// magnet link is not followed, so the link can be read.
     fetch_http: moss_download::indexer::Outbound,
+    usenet: Option<Arc<moss_download::engine_usenet::UsenetRuntime>>,
 }
 
 /// A file name for the release: its name with path and control characters
@@ -649,7 +650,19 @@ impl Grabber {
             waker,
             client_http: moss_download::http_client(),
             fetch_http: moss_download::indexer::Outbound::new(),
+            usenet: None,
         }
+    }
+
+    /// Attaches the built-in Usenet runtime.
+    pub fn with_usenet(mut self, usenet: Arc<moss_download::engine_usenet::UsenetRuntime>) -> Grabber {
+        self.usenet = Some(usenet);
+        self
+    }
+
+    /// The built-in Usenet runtime, when configured.
+    pub fn usenet(&self) -> Option<&Arc<moss_download::engine_usenet::UsenetRuntime>> {
+        self.usenet.as_ref()
     }
 
     /// The enabled client that takes `protocol`: the lowest priority number,
@@ -1041,10 +1054,11 @@ impl Grabber {
                 });
             }
         };
-        let adapter = moss_download::build(
+        let adapter = moss_download::build_with(
             client.settings.client_kind(),
             client.settings.connection(&client.secret),
             self.client_http.clone(),
+            self.usenet.as_ref(),
         );
         let grab = Grab {
             name: req.title.clone(),

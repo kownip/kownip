@@ -581,6 +581,15 @@ impl TitleSearch {
         }
     }
 
+    /// Attaches the built-in Usenet runtime to this search's grabber.
+    pub fn with_usenet(
+        mut self,
+        usenet: Arc<moss_download::engine_usenet::UsenetRuntime>,
+    ) -> TitleSearch {
+        self.grabber = self.grabber.with_usenet(usenet);
+        self
+    }
+
     /// The searcher, for the release search routes.
     pub fn searcher(&self) -> &Searcher {
         &self.searcher

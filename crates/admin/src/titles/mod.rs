@@ -215,6 +215,7 @@ pub struct Handler {
     mover: Option<Arc<moss_jobs::tasks::Scheduler>>,
     health: Option<Arc<moss_acquisition::usenet_health::UsenetHealth>>,
     regroup: Option<Arc<dyn Regroup>>,
+    usenet: Option<Arc<moss_download::engine_usenet::UsenetRuntime>>,
 }
 
 impl Handler {
@@ -236,7 +237,17 @@ impl Handler {
             mover: None,
             health: None,
             regroup: None,
+            usenet: None,
         }
+    }
+
+    /// Attaches the built-in Usenet runtime.
+    pub fn with_usenet(
+        mut self,
+        usenet: Arc<moss_download::engine_usenet::UsenetRuntime>,
+    ) -> Handler {
+        self.usenet = Some(usenet);
+        self
     }
 
     /// Regroups a series' episodes with `regroup` when its episode order

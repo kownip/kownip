@@ -1067,9 +1067,14 @@ async fn title_acquisition(
             .filter(|g| !done_with_client(g))
             .cloned()
             .collect();
-        let activity = Activity::ask(clients, &h.client_http, &in_client)
-            .await
-            .map_err(Failure::internal)?;
+        let activity = Activity::ask(
+            clients,
+            &h.client_http,
+            h.requests.grabber().usenet(),
+            &in_client,
+        )
+        .await
+        .map_err(Failure::internal)?;
         let indexers: std::collections::HashMap<String, String> = clients
             .list_indexers()
             .await

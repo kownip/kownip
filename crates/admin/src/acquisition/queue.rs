@@ -132,10 +132,11 @@ impl Handler {
                 kind.key()
             )));
         }
-        let adapter = moss_download::build(
+        let adapter = moss_download::build_with(
             kind,
             stored.settings.connection(&stored.secret),
             self.client_http.clone(),
+            self.usenet.as_ref(),
         );
         let done = match switch {
             Switch::Pause => adapter.pause(&grab.client_item_id).await,
@@ -222,7 +223,7 @@ pub(super) async fn list_grabs(
 
 pub(super) async fn queue(State(h): State<Arc<Handler>>) -> Result<Response, Failure> {
     let open = h.grab_store.active().await.map_err(Failure::internal)?;
-    let activity = Activity::ask(&h.store, &h.client_http, &open)
+    let activity = Activity::ask(&h.store, &h.client_http, h.usenet.as_ref(), &open)
         .await
         .map_err(Failure::internal)?;
     // Newest first, as the history.
@@ -381,10 +382,11 @@ pub(super) async fn delete_grab(
     // and what follows the remove (history, the request) still happens.
     let client_failure = match client {
         Some(stored) => {
-            let adapter = moss_download::build(
+            let adapter = moss_download::build_with(
                 stored.settings.client_kind(),
                 stored.settings.connection(&stored.secret),
                 h.client_http.clone(),
+                h.usenet.as_ref(),
             );
             adapter
                 .remove(&grab.client_item_id, delete_data)

@@ -25,10 +25,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use async_trait::async_trait;
-use base64::Engine as _;
 use futures_util::StreamExt as _;
-use infinidysk_core::FileMeta;
-use infinidysk_nntp::{Client, Workload};
 use serde::Serialize;
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
@@ -36,7 +33,9 @@ use tokio_util::sync::CancellationToken;
 use crate::clients::store::Store as ClientStore;
 use moss_catalog::history;
 use moss_catalog::libraries::{delete_catalog_file, Invalidator, Removed};
-use moss_download::engine_usenet::{self, Server, UsenetEngine};
+use moss_download::engine_usenet::{
+    self, ArticleError, Server, UsenetClient, UsenetRuntime, Workload,
+};
 use moss_download::{ClientKind, OnUnhealthy, Repair};
 use moss_jobs::tasks::{self, Kind, Priority, Scheduler, TaskFailure};
 use moss_platform::db::{self, Db};
@@ -171,14 +170,19 @@ pub(crate) async fn read_marker(root: &str, rel: &str) -> Result<Marker, String>
 /// Gives each live Usenet marker file without a row one, and drops the rows
 /// of files that left the catalog; then seeds `stream_sources` the same way.
 /// Returns how many `usenet_health` rows it added.
-async fn seed(db: &Db, not_usenet: &Mutex<HashSet<String>>, now: i64) -> Result<usize, db::Error> {
+async fn seed(
+    db: &Db,
+    not_usenet: &Mutex<HashSet<String>>,
+    usenet: Option<&UsenetRuntime>,
+    now: i64,
+) -> Result<usize, db::Error> {
     db.query(
         "DELETE FROM usenet_health WHERE file_id NOT IN \
          (SELECT id FROM video_files WHERE removed_at IS NULL)",
     )
     .execute(db)
     .await?;
-    super::usenet_repair::drop_orphans(db).await?;
+    super::usenet_repair::drop_orphans(db, usenet).await?;
     let rows = db
         .query(
             "SELECT v.id, v.rel_path, v.added_at, l.root_path FROM video_files v \
@@ -258,12 +262,10 @@ async fn seed(db: &Db, not_usenet: &Mutex<HashSet<String>>, now: i64) -> Result<
 }
 
 /// Makes due now the files a playback read zero-filled an article of
-/// ([`UsenetEngine::take_misses`]), on the providers set up in `db`. Their
-/// state stays.
-pub async fn drain_misses(db: &Db, now: i64) -> Result<u64, db::Error> {
-    let engines = Providers::of(db).await?.engines().await;
+/// ([`UsenetRuntime::take_misses`]). Their state stays.
+pub async fn drain_misses(db: &Db, usenet: &UsenetRuntime, now: i64) -> Result<u64, db::Error> {
     let mut n = 0;
-    for key in engines.iter().flat_map(|e| e.take_misses()) {
+    for key in usenet.take_misses() {
         n += db
             .query(
                 "UPDATE usenet_health SET next_check_at = ?, updated_at = ? \
@@ -321,15 +323,10 @@ pub enum Probe {
 }
 
 /// A provider error as a safe message (no reply text, host or user).
-pub(crate) fn error_text(e: &infinidysk_nntp::Error) -> &'static str {
-    use infinidysk_nntp::Error as E;
+pub(crate) fn error_text(e: &ArticleError) -> &'static str {
     match e {
-        E::Io(_) | E::Closed => "the connection to the provider failed",
-        E::Timeout => "the provider did not answer in time",
-        E::AuthRejected { .. } => "the provider refused the login",
-        E::Tls(_) => "the TLS connection to the provider failed",
-        E::Unavailable => "the provider is unavailable",
-        _ => "the provider answered with an error",
+        ArticleError::Transient(msg) => msg,
+        ArticleError::NotFound | ArticleError::Corrupt => "the provider answered with an error",
     }
 }
 
@@ -340,26 +337,16 @@ enum Answer {
     Skipped,
 }
 
-/// The segment ids of `meta`, in file order, without omitted ones.
-pub fn segment_ids(meta: &FileMeta) -> Vec<String> {
-    let items: Vec<&infinidysk_core::Segment> = match meta {
-        FileMeta::Nzb(f) => f.segments.items.iter().collect(),
-        FileMeta::Multipart(m) => m.parts.iter().flat_map(|p| &p.segments.items).collect(),
-    };
-    let mut seen = HashSet::new();
-    items
-        .into_iter()
-        .map(|s| s.id.clone())
-        .filter(|id| !id.is_empty() && seen.insert(id.clone()))
-        .collect()
+/// The segment ids of `layout` (`Source` JSON), in file order.
+pub fn segment_ids(layout: &str) -> Result<Vec<String>, String> {
+    engine_usenet::layout_segments(layout)
 }
 
-/// STATs every segment of `meta` and reads the bodies of the first and
+/// STATs every segment in `ids` and reads the bodies of the first and
 /// [`RANDOM_BODIES`] random others, with at most `in_flight` requests at
 /// once. A 430 or a damaged body is a miss; other errors make the check
 /// inconclusive unless something is gone.
-pub async fn probe(client: &Client, meta: &FileMeta, in_flight: usize) -> Probe {
-    let ids = segment_ids(meta);
+pub async fn probe(client: &UsenetClient, ids: &[String], in_flight: usize) -> Probe {
     if ids.is_empty() {
         return Probe::Healthy;
     }
@@ -374,7 +361,7 @@ pub async fn probe(client: &Client, meta: &FileMeta, in_flight: usize) -> Probe 
         }
     }
     let errors = std::sync::atomic::AtomicUsize::new(0);
-    let answers: Vec<Answer> = futures_util::stream::iter(ids.into_iter().enumerate())
+    let answers: Vec<Answer> = futures_util::stream::iter(ids.iter().cloned().enumerate())
         .map(|(i, id): (usize, String)| {
             let (errors, body) = (&errors, bodies.contains(&i));
             async move {
@@ -383,19 +370,13 @@ pub async fn probe(client: &Client, meta: &FileMeta, in_flight: usize) -> Probe 
                     return Answer::Skipped;
                 }
                 let result = if body {
-                    client
-                        .body_with(&id, Workload::Health, None, None, None)
-                        .await
-                        .map(|_| ())
+                    client.body(&id, Workload::Health).await.map(|_| ())
                 } else {
-                    client.stat(&id, Workload::Health, None).await
+                    client.stat(&id, Workload::Health).await
                 };
-                use infinidysk_nntp::Error as E;
                 match result {
                     Ok(()) => Answer::Found,
-                    Err(E::NotFound | E::Yenc(_) | E::CrcMismatch { .. } | E::TooLarge) => {
-                        Answer::Gone
-                    }
+                    Err(ArticleError::NotFound | ArticleError::Corrupt) => Answer::Gone,
                     Err(e) => {
                         errors.fetch_add(1, Ordering::Relaxed);
                         Answer::Failed(error_text(&e))
@@ -597,6 +578,8 @@ pub struct UsenetHealth {
     not_usenet: Arc<Mutex<HashSet<String>>>,
     /// The PAR2 repairs, one at a time.
     repairs: Arc<super::usenet_repair::Repairs>,
+    /// The shared Usenet runtime.
+    usenet: Arc<UsenetRuntime>,
 }
 
 impl UsenetHealth {
@@ -606,6 +589,7 @@ impl UsenetHealth {
         catalog: Arc<moss_catalog::Store>,
         invalidator: Option<Arc<dyn Invalidator>>,
         background: &moss_platform::background::Background,
+        usenet: Arc<UsenetRuntime>,
     ) -> UsenetHealth {
         UsenetHealth {
             db,
@@ -616,6 +600,7 @@ impl UsenetHealth {
             claims: Arc::default(),
             not_usenet: Arc::default(),
             repairs: Arc::new(super::usenet_repair::Repairs::new(background.clone())),
+            usenet,
         }
     }
 
@@ -623,7 +608,7 @@ impl UsenetHealth {
     /// the rows of files that left the catalog and seeds `stream_sources`;
     /// returns how many health rows it added.
     pub async fn seed(&self, now: i64) -> Result<usize, db::Error> {
-        seed(&self.db, &self.not_usenet, now).await
+        seed(&self.db, &self.not_usenet, Some(&self.usenet), now).await
     }
 
     /// Searches again with `research` after a `research` removal.
@@ -647,9 +632,8 @@ impl UsenetHealth {
     ) -> Result<TickResult, db::Error> {
         let started = Instant::now();
         let now = Timestamp::now().0;
-        drain_misses(&self.db, now).await?;
+        drain_misses(&self.db, &self.usenet, now).await?;
         self.seed(now).await?;
-        let providers = Providers::of(&self.db).await?;
         let ids = due(&self.db, now, 1000).await?;
         let mut result = TickResult::default();
         for (i, id) in ids.iter().enumerate() {
@@ -657,7 +641,7 @@ impl UsenetHealth {
                 result.left = ids.len() - i;
                 break;
             }
-            if providers.busy().await {
+            if self.usenet.busy() {
                 result.yielded = true;
                 result.left = ids.len() - i;
                 break;
@@ -721,7 +705,7 @@ impl UsenetHealth {
             return self.current(id).await;
         }
         let marker = match read_marker(&target.root_path, &target.rel_path).await {
-            Ok(Marker::Usenet { server, layout, .. }) => Some((server, layout)),
+            Ok(Marker::Usenet { layout, .. }) => Some(layout),
             Ok(Marker::Torrent { .. }) => {
                 self.drop_row(id).await?;
                 return Err(CheckError::NotFound);
@@ -731,17 +715,17 @@ impl UsenetHealth {
                 None
             }
         };
-        let Some((server, layout)) = marker else {
+        let Some(layout) = marker else {
             return self.current(id).await;
         };
-        let meta = match decode(&layout) {
-            Ok(m) => m,
+        let ids = match decode(&layout) {
+            Ok(ids) => ids,
             Err(e) => {
                 self.inconclusive(&target, &e).await?;
                 return self.current(id).await;
             }
         };
-        let (engine, action, repair) = match self.provider(&server).await {
+        let (action, repair) = match self.provider().await {
             Ok(p) => p,
             Err(e) => {
                 self.inconclusive(&target, &e).await?;
@@ -749,13 +733,13 @@ impl UsenetHealth {
             }
         };
         if let Some(job) = &target.job_id {
-            engine_usenet::load_patches(job);
+            self.usenet.load_patches(job);
         }
-        let result = probe(engine.client(), &meta, self.in_flight).await;
+        let result = probe(&self.usenet.client(), &ids, self.in_flight).await;
         let now = Timestamp::now().0;
         match result {
             Probe::Healthy => {
-                let patched = segment_ids(&meta).iter().any(|s| engine_usenet::patched(s));
+                let patched = ids.iter().any(|s| self.usenet.patched(s));
                 self.db
                     .query(
                         "UPDATE usenet_health SET state = ?, misses = 0, missing_count = 0, \
@@ -875,13 +859,11 @@ impl UsenetHealth {
             return Ok(());
         };
         let outcome = match self.repair_input(&target).await? {
-            Ok((engine, release, meta, name, job, action)) => {
-                let gives_way_to = Providers::of(&self.db).await?;
+            Ok((release, layout, name, job, action)) => {
                 let o = repair::repair(
-                    engine.client(),
-                    &gives_way_to,
+                    &self.usenet,
                     &release,
-                    &meta,
+                    &layout,
                     &name,
                     &job,
                     cancel,
@@ -951,38 +933,21 @@ impl UsenetHealth {
     }
 
     /// What a repair of `target` needs, or why it cannot start now.
-    #[allow(clippy::type_complexity)]
     async fn repair_input(
         &self,
         target: &Target,
     ) -> Result<
-        Result<
-            (
-                Arc<UsenetEngine>,
-                engine_usenet::UsenetRelease,
-                FileMeta,
-                String,
-                String,
-                OnUnhealthy,
-            ),
-            String,
-        >,
+        Result<(engine_usenet::UsenetRelease, String, String, String, OnUnhealthy), String>,
         db::Error,
     > {
-        let (server, layout, name) = match read_marker(&target.root_path, &target.rel_path).await {
-            Ok(Marker::Usenet {
-                server,
-                layout,
-                name,
-                ..
-            }) => (server, layout, name),
+        let (layout, name) = match read_marker(&target.root_path, &target.rel_path).await {
+            Ok(Marker::Usenet { layout, name, .. }) => (layout, name),
             Ok(Marker::Torrent { .. }) => return Ok(Err("not a Usenet file".into())),
             Err(e) => return Ok(Err(e)),
         };
-        let meta = match decode(&layout) {
-            Ok(m) => m,
-            Err(e) => return Ok(Err(e)),
-        };
+        if let Err(e) = decode(&layout) {
+            return Ok(Err(e));
+        }
         let Some(job) = target.job_id.clone() else {
             return Ok(Err("the file has no engine job".into()));
         };
@@ -992,11 +957,11 @@ impl UsenetHealth {
         else {
             return Ok(Err("the release is not stored".into()));
         };
-        let (engine, action, _) = match self.provider(&server).await {
+        let (action, _) = match self.provider().await {
             Ok(p) => p,
             Err(e) => return Ok(Err(e)),
         };
-        Ok(Ok((engine, stored.release, meta, name, job, action)))
+        Ok(Ok((stored.release, layout, name, job, action)))
     }
 
     /// The repair could not run now: stays `repairing`, due again in 30
@@ -1092,21 +1057,15 @@ impl UsenetHealth {
         }))
     }
 
-    /// The engine to check with and the action of its client: the enabled
-    /// `usenet` client whose provider made the marker, else the first
-    /// enabled one. The engine is the running one (shared client).
-    async fn provider(
-        &self,
-        marker_server: &str,
-    ) -> Result<(Arc<UsenetEngine>, OnUnhealthy, Repair), String> {
-        let clients = usenet_clients(&self.db).await?;
-        let (server, action, repair) = pick(&clients, marker_server)
-            .cloned()
-            .ok_or_else(|| "no Usenet provider is set up".to_string())?;
-        let engine = engine_usenet::engine(&server)
-            .await
-            .map_err(|_| "the Usenet engine cannot start".to_string())?;
-        Ok((engine, action, repair))
+    /// Syncs enabled Usenet clients into the shared runtime and returns the
+    /// primary client's unhealthy action and repair switch.
+    async fn provider(&self) -> Result<(OnUnhealthy, Repair), String> {
+        let clients = sync_runtime(&self.db, &self.usenet).await?;
+        clients
+            .into_iter()
+            .next()
+            .map(|(_, action, repair)| (action, repair))
+            .ok_or_else(|| "no Usenet provider is set up".to_string())
     }
 
     /// The file failed twice: blocklist, remove and search per `action`,
@@ -1152,7 +1111,7 @@ impl UsenetHealth {
                 Removed::Deleted | Removed::Missing => {
                     removed = true;
                     self.drop_row(&target.file_id).await?;
-                    super::usenet_repair::drop_orphans(&self.db).await?;
+                    super::usenet_repair::drop_orphans(&self.db, Some(&self.usenet)).await?;
                 }
             }
         }
@@ -1272,80 +1231,24 @@ pub(crate) async fn usenet_clients(db: &Db) -> Result<Vec<(Server, OnUnhealthy, 
         .collect())
 }
 
-/// The providers of the built-in Usenet clients set up in one database,
-/// enabled or not: playback reads through a disabled client's provider too.
-/// Background work on Usenet gives way to their streams and downloads and
-/// takes their misses. Their engines are looked up on each call: an engine
-/// starts on its first stream, so one that was not running a moment ago may
-/// be now.
-///
-/// An engine stopped while readers are open (its client was deleted or no
-/// longer uses the provider) is not found any more: its last streams, which
-/// end soon after, are not yielded to, and their misses are not taken.
-#[derive(Clone, Default)]
-pub(crate) struct Providers(Vec<String>);
-
-impl Providers {
-    /// The providers of the clients in `db`.
-    pub(crate) async fn of(db: &Db) -> Result<Providers, db::Error> {
-        let clients = ClientStore::new(db.clone())
-            .list_clients()
-            .await
-            .map_err(|e| db::Error::Query {
-                context: "usenet providers".into(),
-                detail: e.to_string(),
-            })?;
-        Ok(Providers(
-            clients
-                .iter()
-                .filter(|c| c.settings.client_kind() == ClientKind::BuiltinUsenet)
-                .map(|c| Server::of(&c.settings.connection(&c.secret)).key())
-                .collect(),
-        ))
-    }
-
-    /// The engines of these providers that run now.
-    pub(crate) async fn engines(&self) -> Vec<Arc<UsenetEngine>> {
-        let mut engines = Vec::with_capacity(self.0.len());
-        for key in &self.0 {
-            if let Some(engine) = engine_usenet::running(key).await {
-                engines.push(engine);
-            }
-        }
-        engines
-    }
-
-    /// Whether a stream is open or a download runs on one of these
-    /// providers.
-    pub(crate) async fn busy(&self) -> bool {
-        engine_usenet::busy(&self.engines().await)
-    }
-
-    /// Returns once no stream is open and no download runs on any of these
-    /// providers.
-    pub(crate) async fn wait_idle(&self) {
-        engine_usenet::wait_idle(|| self.engines()).await;
-    }
+/// Syncs all enabled built-in Usenet clients from `db` into `usenet` and
+/// returns them.
+pub async fn sync_runtime(
+    db: &Db,
+    usenet: &UsenetRuntime,
+) -> Result<Vec<(Server, OnUnhealthy, Repair)>, String> {
+    let clients = usenet_clients(db).await?;
+    let servers: Vec<Server> = clients.iter().map(|(s, _, _)| s.clone()).collect();
+    usenet
+        .sync_providers(servers)
+        .await
+        .map_err(|_| "the Usenet engine cannot start".to_string())?;
+    Ok(clients)
 }
 
-/// The client a marker of `server` reads through: the one with that key,
-/// else the first.
-pub(crate) fn pick<'a>(
-    clients: &'a [(Server, OnUnhealthy, Repair)],
-    server: &str,
-) -> Option<&'a (Server, OnUnhealthy, Repair)> {
-    clients
-        .iter()
-        .find(|(s, _, _)| s.key() == server)
-        .or(clients.first())
-}
-
-/// The layout in a marker (base64 blob).
-fn decode(layout: &str) -> Result<FileMeta, String> {
-    let raw = base64::engine::general_purpose::STANDARD
-        .decode(layout.trim())
-        .map_err(|_| "the stream marker's layout is not valid".to_string())?;
-    infinidysk_core::blob::decode_meta(&raw)
+/// The layout in a marker (`Source` JSON).
+fn decode(layout: &str) -> Result<Vec<String>, String> {
+    engine_usenet::layout_segments(layout)
         .map_err(|_| "the stream marker's layout is not valid".to_string())
 }
 
@@ -1479,7 +1382,7 @@ pub fn start_timer(
             next = Timestamp::now().add(EVERY);
             let now = Timestamp::now().0;
             let seeded = async {
-                drain_misses(health.db(), now).await?;
+                drain_misses(health.db(), &health.usenet, now).await?;
                 health.seed(now).await
             }
             .await;
@@ -1497,6 +1400,11 @@ impl UsenetHealth {
     /// The repair queue.
     pub(crate) fn repairs(&self) -> &Arc<super::usenet_repair::Repairs> {
         &self.repairs
+    }
+
+    /// The shared Usenet runtime.
+    pub(crate) fn usenet(&self) -> &Arc<UsenetRuntime> {
+        &self.usenet
     }
 
     /// Sets the requests in flight per check (tests).

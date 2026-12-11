@@ -2207,19 +2207,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "infinidysk-archive"
-version = "0.0.0"
-dependencies = [
- "hmac 0.13.0",
- "infinidysk-core",
- "infinidysk-yenc",
- "lzma-rs",
- "sha1 0.11.0",
- "sha2 0.11.1",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "infinidysk-core"
 version = "0.0.0"
 dependencies = [
@@ -2229,19 +2216,6 @@ dependencies = [
  "thiserror 2.0.21",
  "uuid",
  "zstd",
-]
-
-[[package]]
-name = "infinidysk-db"
-version = "0.0.0"
-dependencies = [
- "futures-util",
- "infinidysk-core",
- "sha2 0.11.1",
- "sqlx",
- "thiserror 2.0.21",
- "tokio",
- "uuid",
 ]
 
 [[package]]
@@ -2262,36 +2236,6 @@ dependencies = [
  "toml",
  "tracing",
  "webpki-roots",
-]
-
-[[package]]
-name = "infinidysk-par2"
-version = "0.0.0"
-dependencies = [
- "infinidysk-yenc",
- "md-5",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "infinidysk-queue"
-version = "0.0.0"
-dependencies = [
- "bytes",
- "flate2",
- "futures-util",
- "infinidysk-archive",
- "infinidysk-core",
- "infinidysk-db",
- "infinidysk-nntp",
- "infinidysk-par2",
- "quick-xml 0.42.0",
- "regex",
- "sha2 0.11.1",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "tracing",
 ]
 
 [[package]]
@@ -3238,9 +3182,6 @@ dependencies = [
  "futures-util",
  "http",
  "http-body-util",
- "infinidysk-core",
- "infinidysk-nntp",
- "infinidysk-queue",
  "infinidysk-testkit",
  "md-5",
  "moss-accounts",
@@ -5732,7 +5673,6 @@ dependencies = [
  "log",
  "memchr",
  "percent-encoding",
- "rustls",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -5742,8 +5682,6 @@ dependencies = [
  "tokio-stream",
  "tracing",
  "url",
- "uuid",
- "webpki-roots",
 ]
 
 [[package]]
@@ -5780,7 +5718,6 @@ dependencies = [
  "sqlx-postgres",
  "sqlx-sqlite",
  "syn 2.0.119",
- "thiserror 2.0.21",
  "tokio",
  "url",
 ]
@@ -5810,7 +5747,6 @@ dependencies = [
  "sqlx-core",
  "thiserror 2.0.21",
  "tracing",
- "uuid",
 ]
 
 [[package]]
@@ -5847,7 +5783,6 @@ dependencies = [
  "stringprep",
  "thiserror 2.0.21",
  "tracing",
- "uuid",
  "whoami",
 ]
 
@@ -5873,7 +5808,6 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "url",
- "uuid",
 ]
 
 [[package]]

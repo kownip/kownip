@@ -260,6 +260,8 @@ pub struct App {
     pub poll_waker: moss_acquisition::poll::PollWaker,
     /// The Usenet stream health checks (the job and the check-now route).
     pub usenet_health: Arc<moss_acquisition::usenet_health::UsenetHealth>,
+    /// The shared built-in Usenet runtime (NNTP pool, segment cache, jobs).
+    pub usenet_runtime: Arc<moss_download::engine_usenet::UsenetRuntime>,
     /// The timers, loops and one-off tasks the services run in the
     /// background; [`App::close`] stops them and waits for them.
     background: Background,
@@ -489,11 +491,22 @@ impl App {
 
         // 15. the vod engine, unless the caller injected one. It reads an
         // on-demand file through `opener`, as every other reader does.
+        let usenet_runtime = Arc::new(moss_download::engine_usenet::UsenetRuntime::new(
+            std::path::Path::new(&cfg.data_dir).join("usenet"),
+        ));
+        if let Err(error) =
+            moss_acquisition::usenet_health::sync_runtime(&database, &usenet_runtime).await
+        {
+            tracing::warn!(%error, "usenet: initial provider sync failed");
+        }
         let opener: Arc<dyn moss_vodengine::storage::stream::Opener> = Arc::new(
-            moss_acquisition::streams::EngineOpener::new(tokio::runtime::Handle::current())
-                .with_clients(moss_acquisition::clients::store::Store::new(
-                    database.clone(),
-                )),
+            moss_acquisition::streams::EngineOpener::new(
+                tokio::runtime::Handle::current(),
+                Arc::clone(&usenet_runtime),
+            )
+            .with_clients(moss_acquisition::clients::store::Store::new(
+                database.clone(),
+            )),
         );
         //
         // Building it is blocking work: it opens the index connection and runs
@@ -796,10 +809,10 @@ impl App {
         // New grabs and finished built-in Usenet jobs wake the download
         // poller, so their state and import follow at once.
         let poll_waker = moss_acquisition::poll::PollWaker::default();
-        let title_search = Arc::new(moss_acquisition::titles::TitleSearch::from_db(
-            database.clone(),
-            poll_waker.clone(),
-        ));
+        let title_search = Arc::new(
+            moss_acquisition::titles::TitleSearch::from_db(database.clone(), poll_waker.clone())
+                .with_usenet(Arc::clone(&usenet_runtime)),
+        );
         if let Err(e) = moss_acquisition::titles::register(&scheduler, &title_search) {
             return Err(fail_engine(
                 e.to_string(),
@@ -847,6 +860,7 @@ impl App {
             Arc::clone(&store),
             Some(Arc::clone(&access_service) as Arc<dyn moss_platform::identity::Access>),
             Arc::clone(&thresholds),
+            Arc::clone(&usenet_runtime),
         ));
         if let Err(e) = moss_acquisition::fast_start::register(&scheduler, &fast_start) {
             return Err(fail_engine(
@@ -869,6 +883,7 @@ impl App {
                     engine: Arc::clone(&engine),
                 })),
                 &background,
+                Arc::clone(&usenet_runtime),
             )
             .with_research(Arc::clone(&title_search) as _),
         );
@@ -1133,6 +1148,7 @@ impl App {
                 Arc::clone(&metadata_tasks) as Arc<dyn moss_acquisition::requests::TitleArt>
             )
             .with_access(Arc::clone(&access_service) as Arc<dyn moss_platform::identity::Access>)
+            .with_usenet(Arc::clone(&usenet_runtime))
             .with_jobs(Arc::clone(&scheduler)),
         );
         if let Err(e) = requests.register_jobs() {
@@ -1157,7 +1173,6 @@ impl App {
             persistence: true,
             initial_peers: Vec::new(),
         });
-        moss_download::engine_usenet::configure(std::path::Path::new(&cfg.data_dir).join("usenet"));
         {
             use moss_acquisition::{blocklist, grab, import, poll};
             let clients = moss_acquisition::clients::store::Store::new(database.clone());
@@ -1167,7 +1182,9 @@ impl App {
                 moss_acquisition::quality::Store::new(database.clone()),
                 Some(Arc::clone(&scans) as Arc<dyn import::ScanTrigger>),
             )
-            .with_streams(Arc::new(moss_acquisition::streams::EngineStreams))
+            .with_streams(Arc::new(moss_acquisition::streams::EngineStreams::new(
+                Arc::clone(&usenet_runtime),
+            )))
             .with_marks(database.clone());
             let poller = Arc::new(
                 poll::Poller::new(
@@ -1177,6 +1194,7 @@ impl App {
                     importer,
                     poll_waker.clone(),
                 )
+                .with_usenet(Arc::clone(&usenet_runtime))
                 .with_events(moss_acquisition::redownload::events(
                     Arc::clone(&requests),
                     Arc::clone(&title_search),
@@ -1184,7 +1202,7 @@ impl App {
                 )),
             );
             let waker = poller.waker();
-            moss_download::engine_usenet::on_settled(move || waker.wake());
+            usenet_runtime.on_settled(move || waker.wake());
             let registered = poller
                 .register(&scheduler)
                 .and_then(|()| requests.register_sweep(&scheduler));
@@ -1534,6 +1552,7 @@ impl App {
                 .unwrap_or_else(|| Arc::new(moss_admin::dashboard::NoMemory)),
             requests,
             usenet_health: Arc::clone(&usenet_health),
+            usenet_runtime,
             poll_waker,
             export_strm,
             webdav,

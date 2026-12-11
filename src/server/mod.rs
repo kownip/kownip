@@ -183,6 +183,8 @@ pub struct Deps {
     /// The Usenet health checks the check-now route runs (the app's, so a
     /// check by hand and the job share one set of claims and repairs).
     pub usenet_health: Option<Arc<moss_acquisition::usenet_health::UsenetHealth>>,
+    /// The shared built-in Usenet runtime (NNTP pool, segment cache, jobs).
+    pub usenet_runtime: Option<Arc<moss_download::engine_usenet::UsenetRuntime>>,
     /// Called after a download client is created or updated; the app makes
     /// the scanner forget remembered probe failures.
     pub download_clients_changed: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -515,20 +517,30 @@ impl Server {
             moss_acquisition::quality::Store::new(deps.db.clone()),
             deps.poll_waker.clone(),
         );
+        if let Some(usenet) = deps.usenet_runtime.clone() {
+            acquisition = acquisition.with_usenet(usenet);
+        }
         if let Some(scheduler) = deps.scheduler.clone() {
             acquisition = acquisition.with_scheduler(scheduler);
         }
         if let Some(changed) = deps.download_clients_changed.clone() {
             acquisition = acquisition.with_clients_changed(changed);
         }
+        let make_title_search = || {
+            let search = moss_acquisition::titles::TitleSearch::from_db(
+                deps.db.clone(),
+                deps.poll_waker.clone(),
+            );
+            Arc::new(match deps.usenet_runtime.clone() {
+                Some(usenet) => search.with_usenet(usenet),
+                None => search,
+            })
+        };
         match deps.requests.clone() {
             Some(requests) => acquisition
                 .with_events(moss_acquisition::redownload::events(
                     requests,
-                    Arc::new(moss_acquisition::titles::TitleSearch::from_db(
-                        deps.db.clone(),
-                        deps.poll_waker.clone(),
-                    )),
+                    make_title_search(),
                     deps.background.clone(),
                 ))
                 .routes(&mut mux),
@@ -553,6 +565,9 @@ impl Server {
             .with_busy(deps.libraries_busy.clone())
             // The `title-move` job kind is registered in `app` (step 20).
             .with_moves(deps.scheduler.clone());
+            if let Some(usenet) = deps.usenet_runtime.clone() {
+                titles = titles.with_usenet(usenet);
+            }
             if let Some(metadata) = deps.metadata.clone() {
                 titles = titles.with_regroup(metadata);
             }
@@ -565,20 +580,14 @@ impl Server {
             if let Some(requests) = deps.requests.clone() {
                 titles = titles.with_events(moss_acquisition::redownload::events(
                     requests,
-                    Arc::new(moss_acquisition::titles::TitleSearch::from_db(
-                        deps.db.clone(),
-                        deps.poll_waker.clone(),
-                    )),
+                    make_title_search(),
                     deps.background.clone(),
                 ));
             }
             // The `title-search` job kind is registered in `app` (step 20);
             // the routes only start jobs of it.
             titles = titles.with_search(
-                Arc::new(moss_acquisition::titles::TitleSearch::from_db(
-                    deps.db.clone(),
-                    deps.poll_waker.clone(),
-                )),
+                make_title_search(),
                 deps.scheduler
                     .clone()
                     .map(moss_acquisition::titles::Starter::new),
@@ -1184,6 +1193,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         diagnostics: Some(diagnostics),
         requests: Some(Arc::clone(&app.requests)),
         usenet_health: Some(Arc::clone(&app.usenet_health)),
+        usenet_runtime: Some(Arc::clone(&app.usenet_runtime)),
         poll_waker: app.poll_waker.clone(),
         background: app.background().clone(),
         fast_start: Some(Arc::new(moss_acquisition::fast_start_http::Handler::new(

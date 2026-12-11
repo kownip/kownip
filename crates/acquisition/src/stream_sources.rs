@@ -11,8 +11,8 @@
 //!   and before the dependents of a client are counted.
 //! - Readers of the rows (the export tree) never read a marker and never
 //!   write.
-//! - A client's *gone source* is what its removal or key change takes away:
-//!   a built-in Usenet client's provider key when no other client has it,
+//! - A client's *gone source* is what its removal or kind change takes away:
+//!   the Usenet source when no other built-in Usenet client remains,
 //!   or the torrent engine when the client is the only built-in torrent
 //!   client. Other clients serve no on-demand files and take nothing away.
 //! - [`dependents`] counts the live files on a gone source; [`files`] lists
@@ -23,7 +23,7 @@ use serde::Serialize;
 use crate::clients::model::ClientSettings;
 use crate::clients::store::Stored;
 use moss_catalog::{OWNER_EPISODE, OWNER_MOVIE};
-use moss_download::{engine_usenet, ClientKind};
+use moss_download::ClientKind;
 use moss_platform::db::{self, Db};
 use moss_vodengine::storage::stream::{self, Marker};
 use moss_vodengine::storage::stream_sources::{kind, source_key};
@@ -31,8 +31,8 @@ use moss_vodengine::storage::stream_sources::{kind, source_key};
 /// A source that on-demand files read their bytes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Source {
-    /// A Usenet provider, by key (`host:port:username`).
-    Usenet(String),
+    /// The built-in Usenet engine (all provider-free Usenet markers).
+    Usenet,
     /// The built-in torrent engine (all torrent files).
     Torrent,
 }
@@ -61,9 +61,7 @@ impl Dependents {
 /// serves none.
 pub fn source_of(client: &Stored<ClientSettings>) -> Option<Source> {
     match client.settings.client_kind() {
-        ClientKind::BuiltinUsenet => Some(Source::Usenet(
-            engine_usenet::Server::of(&client.settings.connection(&client.secret)).key(),
-        )),
+        ClientKind::BuiltinUsenet => Some(Source::Usenet),
         ClientKind::BuiltinTorrent => Some(Source::Torrent),
         _ => None,
     }
@@ -157,19 +155,17 @@ pub async fn drop_row(db: &Db, id: &str) -> Result<(), db::Error> {
     Ok(())
 }
 
-/// The `WHERE` part for `gone`: a Usenet provider matches its key; the
-/// torrent engine matches every torrent row. [`bind_source`] binds it.
+/// The `WHERE` part for `gone`. [`bind_source`] binds it.
 fn filter(gone: &Source) -> &'static str {
     match gone {
-        Source::Usenet(_) => "s.kind = ? AND s.source_key = ?",
-        Source::Torrent => "s.kind = ?",
+        Source::Usenet | Source::Torrent => "s.kind = ?",
     }
 }
 
 /// Binds the values of [`filter`] for `gone`.
 fn bind_source(query: db::Query, gone: &Source) -> db::Query {
     match gone {
-        Source::Usenet(key) => query.bind(kind::USENET).bind(key.as_str()),
+        Source::Usenet => query.bind(kind::USENET),
         Source::Torrent => query.bind(kind::TORRENT),
     }
 }

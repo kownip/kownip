@@ -300,6 +300,7 @@ pub struct Handler {
     client_http: reqwest::Client,
     scheduler: Option<Arc<moss_jobs::tasks::Scheduler>>,
     clients_changed: Option<Arc<dyn Fn() + Send + Sync>>,
+    usenet: Option<Arc<moss_download::engine_usenet::UsenetRuntime>>,
 }
 
 /// What `?dependents=` asks for the files of a client's gone source.
@@ -362,7 +363,19 @@ impl Handler {
             client_http: moss_download::http_client(),
             scheduler: None,
             clients_changed: None,
+            usenet: None,
         }
+    }
+
+    /// Attaches the built-in Usenet runtime for built-in Usenet clients,
+    /// fast-start stats, and live provider sync.
+    pub fn with_usenet(
+        mut self,
+        usenet: Arc<moss_download::engine_usenet::UsenetRuntime>,
+    ) -> Handler {
+        self.grabber = self.grabber.clone().with_usenet(Arc::clone(&usenet));
+        self.usenet = Some(usenet);
+        self
     }
 
     /// Starts `dependents=redownload` jobs on `scheduler`; without one such
@@ -703,8 +716,7 @@ impl Handler {
         }
     }
 
-    /// After client `id` lost source `gone`: stops the Usenet engine of a
-    /// provider no client has now, and starts the redownload job of `plan`.
+    /// After client `id` lost source `gone`: starts the redownload job of `plan`.
     /// The torrent engine serves the whole process and keeps running. The
     /// client change is saved by now, so a failure here is logged.
     async fn source_gone(
@@ -714,14 +726,8 @@ impl Handler {
         plan: Option<moss_acquisition::client_redownload::Plan>,
         created_by: &str,
     ) {
-        match &gone {
-            Some(stream_sources::Source::Usenet(key)) => {
-                moss_download::engine_usenet::stop(key).await;
-            }
-            Some(stream_sources::Source::Torrent) => {
-                tracing::info!(client = %id, "the last built-in torrent client is gone; the torrent engine keeps running until restart");
-            }
-            None => {}
+        if matches!(&gone, Some(stream_sources::Source::Torrent)) {
+            tracing::info!(client = %id, "the last built-in torrent client is gone; the torrent engine keeps running until restart");
         }
         if let (Some(plan), Some(scheduler)) = (plan, &self.scheduler) {
             if let Err(e) =
@@ -729,6 +735,38 @@ impl Handler {
             {
                 tracing::warn!(client = %id, error = %e, "cannot start the redownload of a removed source");
             }
+        }
+    }
+
+    async fn sync_usenet(&self) {
+        let Some(usenet) = &self.usenet else { return };
+        if let Err(e) =
+            moss_acquisition::usenet_health::sync_runtime(&self.store.db(), usenet).await
+        {
+            tracing::warn!(error = %e, "usenet engine: cannot sync download clients");
+        }
+    }
+
+    async fn stop_unused_usenet(&self, before: Option<&Stored<ClientSettings>>) {
+        let Some(usenet) = &self.usenet else { return };
+        let Some(before) = before else { return };
+        if before.settings.client_kind() != moss_download::ClientKind::BuiltinUsenet {
+            return;
+        }
+        let old_key =
+            moss_download::engine_usenet::Server::of(&before.settings.connection(&before.secret))
+                .key();
+        let Ok(clients) = self.store.list_clients().await else {
+            return;
+        };
+        let still_used = clients.iter().any(|c| {
+            c.settings.client_kind() == moss_download::ClientKind::BuiltinUsenet
+                && moss_download::engine_usenet::Server::of(&c.settings.connection(&c.secret))
+                    .key()
+                    == old_key
+        });
+        if !still_used {
+            usenet.stop(&old_key).await;
         }
     }
 
@@ -941,7 +979,7 @@ async fn create_client(
     request: Request,
 ) -> Result<Response, Failure> {
     let input: ClientInput = api::decode_json(request).await?;
-    let (settings, secret) = input.check()?;
+    let (settings, secret) = input.check_in(h.usenet.as_ref().map(|u| u.folder()))?;
     let stored = h
         .store
         .create_client(
@@ -952,6 +990,7 @@ async fn create_client(
         )
         .await
         .map_err(map_error(CLIENT_TAKEN))?;
+    h.sync_usenet().await;
     h.notify_clients_changed();
     Ok(api::write_json(StatusCode::CREATED, &client_body(&stored)))
 }
@@ -976,7 +1015,7 @@ async fn put_client(
 ) -> Result<Response, Failure> {
     let choice = Dependents::of(&request)?;
     let input: ClientInput = api::decode_json(request).await?;
-    let (settings, secret) = input.check()?;
+    let (settings, secret) = input.check_in(h.usenet.as_ref().map(|u| u.folder()))?;
     let clients = h
         .store
         .list_clients()
@@ -998,6 +1037,8 @@ async fn put_client(
         .update_client(&id, &settings, secret.as_ref(), Timestamp::now())
         .await
         .map_err(lookup_error("download client", &id, CLIENT_TAKEN))?;
+    h.sync_usenet().await;
+    h.stop_unused_usenet(before.as_ref()).await;
     h.source_gone(&id, gone, plan, &user.id).await;
     h.notify_clients_changed();
     // A new Usenet provider: suspect and inconclusive files start over.
@@ -1029,12 +1070,15 @@ async fn delete_client(
         .list_clients()
         .await
         .map_err(map_error(CLIENT_TAKEN))?;
+    let before = clients.iter().find(|c| c.id == id).cloned();
     let gone = stream_sources::gone_on_delete(&clients, &id);
     let plan = h.dependents_plan(&id, gone.as_ref(), choice).await?;
     h.store
         .delete_client(&id)
         .await
         .map_err(lookup_error("download client", &id, CLIENT_TAKEN))?;
+    h.sync_usenet().await;
+    h.stop_unused_usenet(before.as_ref()).await;
     h.source_gone(&id, gone, plan, &user.id).await;
     Ok(no_content())
 }
@@ -1069,10 +1113,11 @@ async fn client_items(
         &id,
         CLIENT_TAKEN,
     ))?;
-    let client = moss_download::build(
+    let client = moss_download::build_with(
         stored.settings.client_kind(),
         stored.settings.connection(&stored.secret),
         h.client_http.clone(),
+        h.usenet.as_ref(),
     );
     let items: Vec<DownloadItem> = client.items().await.map_err(|e| {
         let problem = client_problem(&e);
@@ -1109,7 +1154,7 @@ async fn client_items(
 
 async fn test_client(State(h): State<Arc<Handler>>, request: Request) -> Result<Response, Failure> {
     let input: ClientInput = api::decode_json(request).await?;
-    let (settings, secret) = input.check()?;
+    let (settings, secret) = input.check_in(h.usenet.as_ref().map(|u| u.folder()))?;
     let saved_secret: Option<Secret> = match input.id.as_deref() {
         Some(id) => Some(
             h.store
@@ -1121,10 +1166,11 @@ async fn test_client(State(h): State<Arc<Handler>>, request: Request) -> Result<
         None => None,
     };
     let secret = secret.or(saved_secret).unwrap_or_default();
-    let client = moss_download::build(
+    let client = moss_download::build_with(
         settings.client_kind(),
         settings.connection(&secret),
         h.client_http.clone(),
+        h.usenet.as_ref(),
     );
     let status = match client.test().await {
         Ok(status) => status,

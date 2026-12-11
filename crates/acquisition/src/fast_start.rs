@@ -29,10 +29,10 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
-use super::usenet_health::{pick, read_marker, usenet_clients, Providers};
+use super::usenet_health::{read_marker, sync_runtime, usenet_clients};
 use moss_accounts::users;
 use moss_catalog::VideoFile;
-use moss_download::engine_usenet::{self, Server};
+use moss_download::engine_usenet::{Server, UsenetRuntime};
 use moss_download::fast_start::{Filled, Settings, Store as FastStore, DEFAULT_HOVER_DWELL_MS};
 use moss_download::{OnUnhealthy, Repair};
 use moss_jobs::tasks::{
@@ -250,6 +250,7 @@ pub struct FastStart {
     /// `None`: every user sees every library (as the progress routes).
     access: Option<Arc<dyn identity::Access>>,
     thresholds: Arc<Thresholds>,
+    usenet: Arc<UsenetRuntime>,
 }
 
 type Clients = Vec<(Server, OnUnhealthy, Repair)>;
@@ -261,6 +262,7 @@ impl FastStart {
         catalog: Arc<moss_catalog::Store>,
         access: Option<Arc<dyn identity::Access>>,
         thresholds: Arc<Thresholds>,
+        usenet: Arc<UsenetRuntime>,
     ) -> FastStart {
         FastStart {
             db,
@@ -270,6 +272,7 @@ impl FastStart {
             owners: catalog,
             access,
             thresholds,
+            usenet,
         }
     }
 
@@ -402,15 +405,15 @@ impl FastStart {
             roots.insert(file.library_id.clone(), root);
         }
         let root = roots[&file.library_id].as_deref()?;
-        let (server, layout) = match read_marker(root, &file.rel_path).await {
-            Ok(Marker::Usenet { server, layout, .. }) => (server, layout),
+        let layout = match read_marker(root, &file.rel_path).await {
+            Ok(Marker::Usenet { layout, .. }) => layout,
             Ok(Marker::Torrent { .. }) => return None,
             Err(e) => {
                 tracing::debug!(file = %file.id, error = %e, "fast start: skipped a file");
                 return None;
             }
         };
-        let (s, _, _) = pick(clients, &server)?;
+        let (s, _, _) = clients.first()?;
         if !reason.on(&s.fast_start) {
             return None;
         }
@@ -608,37 +611,30 @@ impl FastStart {
         if !stream::is_marker(&rel) {
             return Ok(Outcome::NotUsenet);
         }
-        let (server, layout, job) = match read_marker(&root, &rel).await? {
-            Marker::Usenet {
-                server,
-                layout,
-                job,
-                ..
-            } => (server, layout, job),
+        let (layout, job) = match read_marker(&root, &rel).await? {
+            Marker::Usenet { layout, job, .. } => (layout, job),
             Marker::Torrent { .. } => return Ok(Outcome::NotUsenet),
         };
-        let clients = usenet_clients(&self.db).await?;
-        let Some((server, _, _)) = pick(&clients, &server).cloned() else {
+        let clients = sync_runtime(&self.db, &self.usenet).await?;
+        let Some((server, _, _)) = clients.first().cloned() else {
             return Ok(Outcome::NoProvider);
         };
         if !want.reason.on(&server.fast_start) {
             return Ok(Outcome::Off);
         }
         if want.reason.waits() {
-            let providers = Providers::of(&self.db).await.map_err(|e| e.to_string())?;
             tokio::select! {
                 () = cancel.cancelled() => return Ok(Outcome::Cancelled),
-                () = providers.wait_idle() => {}
+                () = self.usenet.wait_idle() => {}
             }
         }
         if let Some(job) = &job {
-            engine_usenet::load_patches(job);
+            self.usenet.load_patches(job);
         }
-        let engine = engine_usenet::engine(&server)
-            .await
-            .map_err(|_| "the Usenet engine cannot start".to_string())?;
-        let filled = engine
+        let filled = self
+            .usenet
             .prefetch(
+                &server,
                 &layout,
                 server.fast_start.prefetch_connections as usize,
                 cancel,
@@ -747,9 +743,10 @@ pub async fn sweep(db: &Db, stores: &[Arc<FastStore>]) -> Result<(), String> {
     Ok(())
 }
 
-/// The stores of the engines that run now.
-async fn running_stores() -> Vec<Arc<FastStore>> {
-    engine_usenet::all_running()
+/// The stores of the engines that run now on `usenet`.
+async fn running_stores(usenet: &UsenetRuntime) -> Vec<Arc<FastStore>> {
+    usenet
+        .all_running()
         .await
         .iter()
         .filter_map(|e| e.fast_start().cloned())
@@ -822,7 +819,7 @@ pub fn start_timer(
                 schedules.ran(SCHEDULE_ID);
             }
             if swept.is_none_or(|at| at.elapsed() >= timing.sweep_every) {
-                match sweep(&fast.db, &running_stores().await).await {
+                match sweep(&fast.db, &running_stores(&fast.usenet).await).await {
                     Ok(()) => swept = Some(tokio::time::Instant::now()),
                     Err(e) => tracing::warn!(error = %e, "fast start: skipped the orphan sweep"),
                 }
