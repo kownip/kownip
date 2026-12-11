@@ -26,22 +26,24 @@ export function UserSignInLinks({ user }: { user: User }) {
   }
 
   return (
-    <section className="drawer-section" aria-label="Linked accounts">
-      <h3>Linked accounts</h3>
-      {linksQ.isError && <p className="form-error" role="alert">{describeError(linksQ.error, '').message}</p>}
-      <ul className="user-links">
-        {links.map((link) => (
-          <li key={link.id} className="user-link">
-            <div>
-              <strong>{link.provider_label || 'A deleted provider'}</strong>
-              <span className="drawer-note">{accountName(link)}{link.email && link.username ? ` · ${link.email}` : ''}</span>
-              <span className="drawer-note">Linked {day(link.created_at)} · {link.last_used_at ? `Last used ${day(link.last_used_at)}` : 'Never used'}</span>
-            </div>
-            <button type="button" className="btn" aria-label={`Unlink ${link.provider_label} account ${accountName(link)}`} onClick={() => setAsking(link)}>Unlink</button>
-          </li>
-        ))}
-      </ul>
-      {error && <p className="form-error" role="alert">{error}</p>}
+    <section className="mform-group user-signin-group" aria-label="Linked accounts">
+      <h3 className="mform-title">Linked accounts</h3>
+      <div className="mform-body">
+        {linksQ.isError && <p className="mform-error" role="alert">{describeError(linksQ.error, '').message}</p>}
+        <ul className="user-links">
+          {links.map((link) => (
+            <li key={link.id} className="user-link">
+              <div>
+                <strong>{link.provider_label || 'A deleted provider'}</strong>
+                <span className="drawer-note">{accountName(link)}{link.email && link.username ? ` · ${link.email}` : ''}</span>
+                <span className="drawer-note">Linked {day(link.created_at)} · {link.last_used_at ? `Last used ${day(link.last_used_at)}` : 'Never used'}</span>
+              </div>
+              <button type="button" className="btn" aria-label={`Unlink ${link.provider_label} account ${accountName(link)}`} onClick={() => setAsking(link)}>Unlink</button>
+            </li>
+          ))}
+        </ul>
+        {error && <p className="mform-error" role="alert">{error}</p>}
+      </div>
       {asking && (
         <ConfirmDialog
           tone="danger"

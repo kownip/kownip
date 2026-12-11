@@ -3,7 +3,6 @@
 
 use serde_json::{Map, Value};
 
-use super::clients::Client;
 use crate::users;
 
 /// A scope a client can ask for.
@@ -15,8 +14,6 @@ pub enum Scope {
     Profile,
     /// `email`: the email address and whether it is verified.
     Email,
-    /// `groups`: the names of the user's roles.
-    Groups,
 }
 
 impl Scope {
@@ -26,12 +23,11 @@ impl Scope {
             Scope::OpenId => "openid",
             Scope::Profile => "profile",
             Scope::Email => "email",
-            Scope::Groups => "groups",
         }
     }
 
     fn from_name(name: &str) -> Option<Scope> {
-        [Scope::OpenId, Scope::Profile, Scope::Email, Scope::Groups]
+        [Scope::OpenId, Scope::Profile, Scope::Email]
             .into_iter()
             .find(|s| s.as_str() == name)
     }
@@ -51,11 +47,7 @@ impl Scope {
 
 /// The claims released to a client for `scopes`. `sub` is always there.
 /// `email` and `email_verified` appear only when the user has an email.
-pub fn user_claims(
-    user: &users::User,
-    role_names: &[String],
-    scopes: &[Scope],
-) -> Map<String, Value> {
+pub fn user_claims(user: &users::User, scopes: &[Scope]) -> Map<String, Value> {
     let mut claims = Map::new();
     claims.insert("sub".to_string(), Value::from(user.id.clone()));
     if scopes.contains(&Scope::Profile) {
@@ -78,19 +70,10 @@ pub fn user_claims(
             );
         }
     }
-    if scopes.contains(&Scope::Groups) {
-        let mut groups = role_names.to_vec();
-        groups.sort();
-        claims.insert("groups".to_string(), Value::from(groups));
-    }
     claims
 }
 
-/// Whether `user` may sign in to `client`: the account is enabled and the
-/// client lists no roles or one of the user's roles (`user_role_ids`).
-pub fn allowed(client: &Client, user: &users::User, user_role_ids: &[String]) -> bool {
-    if user.disabled {
-        return false;
-    }
-    client.role_ids.is_empty() || client.role_ids.iter().any(|r| user_role_ids.contains(r))
+/// Whether `user` may sign in to a client.
+pub fn allowed(user: &users::User) -> bool {
+    !user.disabled
 }

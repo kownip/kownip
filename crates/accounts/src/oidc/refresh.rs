@@ -258,7 +258,7 @@ impl Refresh {
                 .await?;
             if inserted != 1 {
                 // The family was revoked after the checks above (reuse of
-                // another token, a role change, or a revoke request).
+                // another token or a revoke request).
                 tx.rollback().await?;
                 return Err(RefreshError::Invalid("revoked"));
             }
@@ -329,41 +329,6 @@ impl Refresh {
             .execute(&self.db)
             .await
     }
-}
-
-/// Revokes, inside `tx`, the refresh tokens of every (user, client) pair that
-/// no longer passes the role check: the client lists at least one role and the
-/// user holds none of them. `user_id` and `client_id` narrow the pairs looked
-/// at. Call it after a role change.
-pub async fn revoke_unqualified(
-    tx: &mut db::Tx,
-    now_ms: i64,
-    user_id: Option<&str>,
-    client_id: Option<&str>,
-) -> Result<(), db::Error> {
-    let mut sql = String::from(
-        "UPDATE oidc_refresh_tokens SET revoked_at = ? WHERE revoked_at IS NULL \
-         AND client_id IN (SELECT client_id FROM oidc_client_roles) \
-         AND NOT EXISTS (SELECT 1 FROM oidc_client_roles cr \
-             JOIN user_roles ur ON ur.role_id = cr.role_id \
-             WHERE cr.client_id = oidc_refresh_tokens.client_id \
-             AND ur.user_id = oidc_refresh_tokens.user_id)",
-    );
-    if user_id.is_some() {
-        sql.push_str(" AND user_id = ?");
-    }
-    if client_id.is_some() {
-        sql.push_str(" AND client_id = ?");
-    }
-    let mut query = tx.query(&sql).bind(now_ms);
-    if let Some(user_id) = user_id {
-        query = query.bind(user_id.to_string());
-    }
-    if let Some(client_id) = client_id {
-        query = query.bind(client_id.to_string());
-    }
-    tx.execute(query).await?;
-    Ok(())
 }
 
 /// A user whose every moss session was revoked (a password change, sign out

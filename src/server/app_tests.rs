@@ -258,18 +258,6 @@ impl Env {
             .expect("create library");
         library.id
     }
-
-    pub(crate) async fn new_role(&self, name: &str) -> String {
-        let (status, body, _) = self
-            .call(
-                Method::POST,
-                "/api/v1/admin/roles",
-                Some(json!({ "name": name })),
-            )
-            .await;
-        assert_eq!(status, 201, "create role {name}: {body}");
-        str_at(&body, &["id"]).to_string()
-    }
 }
 
 /// `body["a"]["b"]` as a string.
@@ -414,14 +402,10 @@ async fn routes() {
         "POST /api/v1/auth/reauthenticate",
         "GET /api/v1/admin/users",
         "POST /api/v1/admin/users",
-        "GET /api/v1/admin/roles",
-        "POST /api/v1/admin/roles",
-        "PATCH /api/v1/admin/roles/{id}",
-        "DELETE /api/v1/admin/roles/{id}",
-        "GET /api/v1/admin/users/{id}/roles",
-        "PUT /api/v1/admin/users/{id}/roles",
         "GET /api/v1/admin/libraries/{id}/access",
         "PUT /api/v1/admin/libraries/{id}/access",
+        "GET /api/v1/admin/users/{id}/libraries",
+        "PUT /api/v1/admin/users/{id}/libraries",
         "GET /api/v1/admin/users/{id}",
         "PATCH /api/v1/admin/users/{id}",
         "GET /api/v1/activity",

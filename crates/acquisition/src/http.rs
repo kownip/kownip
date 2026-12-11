@@ -38,7 +38,7 @@ use super::titles::{MINIMUM_AVAILABILITY, MONITOR_NEW_SEASONS, SERIES_TYPES};
 use moss_accounts::permissions::{self, REQUEST_ADVANCED};
 use moss_catalog::tables::TitleTable;
 use moss_platform::api::{self, Expected, Failure, Got, Invalid, Level};
-use moss_platform::identity::{CurrentUser, User};
+use moss_platform::identity::{self, CurrentUser, User};
 use moss_platform::timestamp::Timestamp;
 
 /// The body of a new request.
@@ -455,6 +455,7 @@ fn item_order(a: &AcquisitionItem, b: &AcquisitionItem) -> std::cmp::Ordering {
 pub struct Handler {
     requests: Arc<Requests>,
     permissions: Option<permissions::Store>,
+    access: Option<Arc<dyn identity::Access>>,
     client_http: reqwest::Client,
     /// Serves the requested titles' art; `None` registers no image routes.
     images: Option<Arc<moss_catalog::browse::Handler>>,
@@ -467,9 +468,16 @@ impl Handler {
         Handler {
             requests,
             permissions: None,
+            access: None,
             client_http: moss_download::http_client(),
             images: None,
         }
+    }
+
+    /// Limits catalog-id resolution to libraries the caller may see.
+    pub fn with_access(mut self, access: Option<Arc<dyn identity::Access>>) -> Handler {
+        self.access = access;
+        self
     }
 
     /// Serves the request image routes from the images `images` reads.
@@ -606,47 +614,78 @@ impl Handler {
         }
     }
 
-    /// The catalog id `id` (a `movies` or `series` row, else a
-    /// `titles_metadata` row) as the requests' metadata id and the
-    /// provider ids. The ids come from the guide row, then from the catalog
-    /// row. `None` when no title has the id.
-    async fn resolve_title(&self, id: &str) -> Result<Option<(Option<String>, TitleIds)>, Failure> {
+    /// The catalog id `id` (a `movies` or `series` row in a visible library,
+    /// else a `titles_metadata` row) as the requests' metadata id and the
+    /// provider ids. Returns `None` when `id` names a catalog title in a
+    /// library `user` cannot see, or when no title has the id.
+    async fn resolve_title(
+        &self,
+        user: &User,
+        id: &str,
+    ) -> Result<Option<(Option<String>, TitleIds)>, Failure> {
         let db = self.requests.store().db();
         let tables = [
             (TitleTable::Movies, moss_catalog::OWNER_MOVIE, true),
             (TitleTable::Series, moss_catalog::OWNER_SERIES, false),
         ];
-        // The catalog row: by its own id, else by its guide row.
+        // Direct catalog ids must belong to a library the user may see;
+        // guide rows may resolve across visible links only.
         let mut catalog: Option<(String, &str, bool, Option<String>)> = None;
-        for by_guide_row in [false, true] {
+        for (table, owner, movie) in tables {
+            let sql = format!(
+                "SELECT id, library_id, metadata_id FROM {} WHERE id = ? ORDER BY id LIMIT 1",
+                table.as_sql()
+            );
+            let row = db
+                .query(&sql)
+                .bind(id)
+                .fetch_optional(&db)
+                .await
+                .map_err(Failure::internal)?;
+            if let Some(row) = row {
+                let row_id: String = row.get("id").map_err(Failure::internal)?;
+                let library_id: String = row.get("library_id").map_err(Failure::internal)?;
+                let allowed = identity::can_see(Some(user), self.access.as_deref(), &library_id)
+                    .await
+                    .map_err(Failure::Internal)?;
+                if !allowed {
+                    return Ok(None);
+                }
+                let metadata_id: Option<String> =
+                    row.get("metadata_id").map_err(Failure::internal)?;
+                catalog = Some((row_id, owner, movie, metadata_id));
+                break;
+            }
+        }
+        if catalog.is_none() {
+            let visible = identity::visible(Some(user), self.access.as_deref())
+                .await
+                .map_err(Failure::Internal)?;
             for (table, owner, movie) in tables {
-                let sql = if by_guide_row {
-                    format!(
-                        "SELECT id, metadata_id FROM {} WHERE metadata_id = ? ORDER BY id LIMIT 1",
-                        table.as_sql()
-                    )
-                } else {
-                    format!(
-                        "SELECT id, metadata_id FROM {} WHERE id = ? ORDER BY id LIMIT 1",
-                        table.as_sql()
-                    )
-                };
-                let row = db
+                let sql = format!(
+                    "SELECT id, library_id, metadata_id FROM {} WHERE metadata_id = ? ORDER BY id",
+                    table.as_sql()
+                );
+                let rows = db
                     .query(&sql)
                     .bind(id)
-                    .fetch_optional(&db)
+                    .fetch_all(&db)
                     .await
                     .map_err(Failure::internal)?;
-                if let Some(row) = row {
+                for row in rows {
+                    let library_id: String = row.get("library_id").map_err(Failure::internal)?;
+                    if !visible(&library_id) {
+                        continue;
+                    }
                     let row_id: String = row.get("id").map_err(Failure::internal)?;
                     let metadata_id: Option<String> =
                         row.get("metadata_id").map_err(Failure::internal)?;
                     catalog = Some((row_id, owner, movie, metadata_id));
                     break;
                 }
-            }
-            if catalog.is_some() {
-                break;
+                if catalog.is_some() {
+                    break;
+                }
             }
         }
         let metadata_id = match &catalog {
@@ -955,10 +994,19 @@ async fn title_acquisition(
     CurrentUser(user): CurrentUser,
     Path(id): Path<String>,
 ) -> Result<Response, Failure> {
-    let actor = actor(user);
-    let Some((metadata_id, ids)) = h.resolve_title(&id).await? else {
+    let Some((metadata_id, ids)) = h.resolve_title(&user, &id).await? else {
         return Err(api::not_found("title", &id, "title not found").into());
     };
+    let visible = if user.is_admin {
+        None
+    } else {
+        Some(
+            identity::visible(Some(&user), h.access.as_deref())
+                .await
+                .map_err(Failure::Internal)?,
+        )
+    };
+    let actor = actor(user);
     let store = h.requests.store();
     let mut records = match &metadata_id {
         Some(m) => store.open_for_title(m).await.map_err(Failure::internal)?,
@@ -1105,6 +1153,7 @@ async fn title_acquisition(
                     Target::Movie { .. } => None,
                 },
             )
+            .filter(|library| visible.as_ref().is_none_or(|sees| sees(library)))
             .collect();
         for library in libraries {
             for s in h

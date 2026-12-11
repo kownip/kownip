@@ -12,9 +12,8 @@ const PROVIDER: &str = "/api/v1/admin/sign-in-providers/{id}";
 const START: &str = "/api/v1/auth/external/{id}/start";
 const CALLBACK: &str = "/auth/external/{provider}/callback";
 
-fn provider(label: &str, issuer: &str, enabled: bool, unknown: &str, role: &str) -> Value {
+fn provider(label: &str, issuer: &str, enabled: bool, unknown: &str) -> Value {
     json!({
-        "role_ids": [role],
         "label": label,
         "issuer": issuer,
         "client_id": "moss",
@@ -79,41 +78,33 @@ pub(super) async fn run() -> Report {
     })
     .await;
 
-    let role = g
-        .send(
-            post("/api/v1/admin/roles").json(json!({"name": "family"})),
-            201,
-        )
-        .await
-        .s("id");
-
     // Administration.
     g.send(
-        post(PROVIDERS).json(provider("", &mock.issuer, false, "create", &role)),
+        post(PROVIDERS).json(provider("", &mock.issuer, false, "create")),
         400,
     )
     .await;
     let id = g
         .send(
-            post(PROVIDERS).json(provider("Home ID", &mock.issuer, false, "create", &role)),
+            post(PROVIDERS).json(provider("Home ID", &mock.issuer, false, "create")),
             201,
         )
         .await
         .s("id");
     g.send(
-        post(PROVIDERS).json(provider("Home ID", &other.issuer, false, "create", &role)),
+        post(PROVIDERS).json(provider("Home ID", &other.issuer, false, "create")),
         409,
     )
     .await;
     other.faults(|f| f.discovery_status = Some(503));
     g.send(
-        post(PROVIDERS).json(provider("Other", &other.issuer, true, "create", &role)),
+        post(PROVIDERS).json(provider("Other", &other.issuer, true, "create")),
         502,
     )
     .await;
     let other_id = g
         .send(
-            post(PROVIDERS).json(provider("Other", &other.issuer, false, "refuse", &role)),
+            post(PROVIDERS).json(provider("Other", &other.issuer, false, "refuse")),
             201,
         )
         .await
@@ -134,25 +125,21 @@ pub(super) async fn run() -> Report {
     g.send(
         put(PROVIDER)
             .p("id", &id)
-            .json(provider("Home ID", &mock.issuer, true, "create", &role)),
+            .json(provider("Home ID", &mock.issuer, true, "create")),
         200,
     )
     .await;
     g.send(
         put(PROVIDER)
             .p("id", &id)
-            .json(provider("Home ID", "not a url", true, "create", &role)),
+            .json(provider("Home ID", "not a url", true, "create")),
         400,
     )
     .await;
     g.send(
-        put(PROVIDER).p("id", &other_id).json(provider(
-            "Other",
-            &mock.issuer,
-            false,
-            "refuse",
-            &role,
-        )),
+        put(PROVIDER)
+            .p("id", &other_id)
+            .json(provider("Other", &mock.issuer, false, "refuse")),
         409,
     )
     .await;
@@ -209,7 +196,7 @@ pub(super) async fn run() -> Report {
     g.send(
         put(PROVIDER)
             .p("id", &id)
-            .json(provider("Home ID", &mock.issuer, true, "pending", &role)),
+            .json(provider("Home ID", &mock.issuer, true, "pending")),
         200,
     )
     .await;

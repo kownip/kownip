@@ -23,10 +23,10 @@ pub fn document(issuer: &str) -> Value {
         "revocation_endpoint_auth_methods_supported": ["client_secret_basic", "client_secret_post", "none"],
         "introspection_endpoint_auth_methods_supported": ["client_secret_basic", "client_secret_post"],
         "code_challenge_methods_supported": ["S256"],
-        "scopes_supported": ["openid", "profile", "email", "groups"],
+        "scopes_supported": ["openid", "profile", "email"],
         "claims_supported": [
             "sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "name",
-            "preferred_username", "updated_at", "email", "email_verified", "groups"
+            "preferred_username", "updated_at", "email", "email_verified"
         ],
         "claims_parameter_supported": false,
         "request_parameter_supported": false,

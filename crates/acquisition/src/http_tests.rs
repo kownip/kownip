@@ -601,3 +601,50 @@ async fn the_request_list_filters_by_state_and_counts_the_total() {
     let (_, body) = get(&s.app, "/api/v1/requests?state=pending", "u-admin", true).await;
     assert_eq!(body["total"], 0);
 }
+
+struct AllowFilmsOnly;
+
+#[async_trait::async_trait]
+impl moss_platform::identity::Access for AllowFilmsOnly {
+    async fn libraries(
+        &self,
+        _user_id: &str,
+    ) -> Result<Vec<String>, moss_platform::identity::Error> {
+        Ok(vec!["lm".to_string()])
+    }
+
+    async fn libraries_on(
+        &self,
+        _db: &mut moss_platform::db::DbRef<'_>,
+        _user_id: &str,
+    ) -> Result<Vec<String>, moss_platform::identity::Error> {
+        Ok(vec!["lm".to_string()])
+    }
+}
+
+#[tokio::test]
+async fn title_acquisition_hides_ungranted_catalog_titles() {
+    let s = setup().await;
+    let d = s.db.db().clone();
+    let catalog = Arc::new(moss_catalog::Store::new(d.clone()));
+    let requests = Arc::new(Requests::from_db(
+        d,
+        catalog,
+        moss_platform::background::Background::new(),
+        crate::poll::PollWaker::default(),
+    ));
+    let mut mux = api::Mux::new();
+    Handler::new(requests)
+        .with_access(Some(Arc::new(AllowFilmsOnly)))
+        .routes(&mut mux);
+    let app = mux.router();
+
+    // `mv1` is in `lm` (allowed), `sr1` is in `ls` (denied).
+    let (status, _) = get(&app, "/api/v1/titles/mv1/acquisition", "u-bob", false).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = get(&app, "/api/v1/titles/sr1/acquisition", "u-bob", false).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    // An admin still resolves any catalog title.
+    let (status, _) = get(&app, "/api/v1/titles/sr1/acquisition", "u-admin", true).await;
+    assert_eq!(status, StatusCode::OK);
+}

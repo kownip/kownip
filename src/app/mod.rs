@@ -172,7 +172,7 @@ pub struct App {
     pub users: Arc<users::Service>,
     /// The live sign-in settings: public URL, passkeys, OpenID Connect provider.
     pub signin: Arc<moss_accounts::signin::SignIn>,
-    /// Roles and library grants.
+    /// Library grants.
     pub access: Arc<access::Service>,
     /// Probes and packages media.
     pub engine: Arc<dyn moss_vodengine::Engine>,

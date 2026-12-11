@@ -1,7 +1,7 @@
 //! The admin search's behaviour: the six kinds, their order, the filters and
 //! the errors. Go has no package tests for `internal/admin/adminsearch` (the
 //! server's `TestAdminSearch` pins its route), so these cover what that test
-//! does not: files, roles, jobs, limits and the path helpers.
+//! does not: files, jobs, limits and the path helpers.
 
 use std::sync::Arc;
 
@@ -84,20 +84,6 @@ fn sources() -> Sources {
                     },
                 ]) as Result<Vec<User>, String>
             }) as BoxFuture<'static, Result<Vec<User>, String>>
-        })),
-        roles: Some(Arc::new(|| {
-            Box::pin(async {
-                Ok(vec![
-                    Role {
-                        id: "r1".to_string(),
-                        name: "Carers".to_string(),
-                    },
-                    Role {
-                        id: "r2".to_string(),
-                        name: "Viewers".to_string(),
-                    },
-                ]) as Result<Vec<Role>, String>
-            }) as BoxFuture<'static, Result<Vec<Role>, String>>
         })),
         jobs: Some(Arc::new(|| {
             vec![
@@ -183,10 +169,10 @@ async fn get(router: axum::routing::Router, target: &str) -> Reply {
 async fn kinds_come_grouped_in_order() {
     let reply = get(router(sources()), "/api/v1/admin/search?q=car&limit=50").await;
     assert_eq!(reply.status, 200, "admin search = {}", reply.json());
-    // "car": page (none), setting (none), user carol, role Carers.
+    // "car": page (none), setting (none), user carol.
     assert_eq!(
         reply.ids(),
-        vec!["u1".to_string(), "r1".to_string()],
+        vec!["u1".to_string()],
         "car = {}",
         reply.json()
     );
@@ -194,8 +180,6 @@ async fn kinds_come_grouped_in_order() {
     assert_eq!(items[0]["kind"], "user");
     assert_eq!(items[0]["title"], "carol");
     assert_eq!(items[0]["subtitle"], "Carol Danvers · Administrator · User");
-    assert_eq!(items[1]["kind"], "role");
-    assert_eq!(items[1]["subtitle"], "Role");
 
     // A user's subtitle names the flags it has, and nothing else.
     let reply = get(router(sources()), "/api/v1/admin/search?q=bob&kind=user").await;

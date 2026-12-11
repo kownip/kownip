@@ -7493,8 +7493,8 @@ paths:
         The admin site's search, separate from `search`. It finds admin pages
         and settings (name and label, then description, typos tolerated;
         values are never searched), files by their path in the library,
-        users, roles and jobs. Hits come grouped by kind in this order:
-        `page`, `setting`, `user`, `role`, `file`, `job`, at most `limit` of
+        users and jobs. Hits come grouped by kind in this order:
+        `page`, `setting`, `user`, `file`, `job`, at most `limit` of
         each. There is no cursor.
       tags: [admin]
       security:
@@ -7510,7 +7510,7 @@ paths:
           description: Only these kinds (repeat or comma separate); unknown kinds return nothing.
           style: form
           explode: true
-          schema: { type: array, items: { type: string, examples: [page, setting, user, role, file, job] } }
+          schema: { type: array, items: { type: string, examples: [page, setting, user, file, job] } }
         - name: limit
           in: query
           description: Hits per kind.
@@ -9145,131 +9145,10 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
-  /api/v1/admin/roles:
+  /api/v1/admin/users/{id}/libraries:
     get:
-      operationId: listRoles
-      summary: Roles
-      tags: [admin]
-      security:
-        - bearerAuth: []
-        - cookieAuth: []
-      responses:
-        "200":
-          description: Every role, ordered by name.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [items]
-                properties:
-                  items:
-                    type: array
-                    items: { $ref: "#/components/schemas/Role" }
-        "401":
-          $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-    post:
-      operationId: createRole
-      summary: Create a role
-      description: |
-        A name is 1-32 characters of `a-z`, `0-9`, dot, underscore or dash.
-        No role is built in; administrators do not need one.
-      tags: [admin]
-      security:
-        - bearerAuth: []
-        - cookieAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [name]
-              properties:
-                name: { type: string }
-      responses:
-        "201":
-          description: The new role.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Role" }
-        "400":
-          $ref: "#/components/responses/InvalidRole"
-        "401":
-          $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "409":
-          $ref: "#/components/responses/RoleNameTaken"
-  /api/v1/admin/roles/{id}:
-    patch:
-      operationId: renameRole
-      summary: Rename a role
-      tags: [admin]
-      security:
-        - bearerAuth: []
-        - cookieAuth: []
-      parameters:
-        - $ref: "#/components/parameters/Id"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [name]
-              properties:
-                name: { type: string }
-      responses:
-        "200":
-          description: The renamed role.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Role" }
-        "400":
-          $ref: "#/components/responses/InvalidRole"
-        "401":
-          $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "409":
-          $ref: "#/components/responses/RoleNameTaken"
-    delete:
-      operationId: deleteRole
-      summary: Delete a role
-      description: |
-        Also removes its memberships and library grants. Answers 409
-        `role_restricts_client` when the role is the only role an OpenID
-        Connect app lets sign in: deleting it would open the app to every user,
-        so remove the role from the app first. Members who only used an app
-        through this role lose that app's refresh tokens.
-      tags: [admin]
-      security:
-        - bearerAuth: []
-        - cookieAuth: []
-      parameters:
-        - $ref: "#/components/parameters/Id"
-      responses:
-        "204":
-          description: Deleted.
-        "401":
-          $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "409":
-          description: The role is the last role of an app (`role_restricts_client`).
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Error" }
-  /api/v1/admin/users/{id}/roles:
-    get:
-      operationId: getUserRoles
-      summary: A user's roles
+      operationId: getUserLibraries
+      summary: A user's libraries
       tags: [admin]
       security:
         - bearerAuth: []
@@ -9278,10 +9157,10 @@ paths:
         - $ref: "#/components/parameters/Id"
       responses:
         "200":
-          description: The roles the user holds.
+          description: The libraries granted to the user.
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/UserRoles" }
+              schema: { $ref: "#/components/schemas/UserLibraries" }
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -9289,11 +9168,11 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
     put:
-      operationId: setUserRoles
-      summary: Replace a user's roles
+      operationId: setUserLibraries
+      summary: Replace a user's libraries
       description: |
-        Replaces the whole set. An unknown user or role answers 404 and
-        changes nothing. `role_ids` is required.
+        Replaces the whole set. An unknown user or library answers 404 and
+        changes nothing. `library_ids` is required.
       tags: [admin]
       security:
         - bearerAuth: []
@@ -9304,13 +9183,13 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/UserRoles" }
+            schema: { $ref: "#/components/schemas/UserLibraries" }
       responses:
         "200":
-          description: The roles the user now holds.
+          description: The libraries granted to the user.
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/UserRoles" }
+              schema: { $ref: "#/components/schemas/UserLibraries" }
         "400":
           $ref: "#/components/responses/InvalidAccess"
         "401":
@@ -9324,7 +9203,7 @@ paths:
       operationId: getLibraryAccess
       summary: Who may see a library
       description: |
-        The roles and users granted this library. Administrators see every
+        The users granted this library. Administrators see every
         library without a grant.
       tags: [admin]
       security:
@@ -9348,8 +9227,8 @@ paths:
       operationId: setLibraryAccess
       summary: Replace who may see a library
       description: |
-        Replaces the whole set. An unknown library, role or user answers 404
-        and changes nothing. Both lists are required.
+        Replaces the whole set. An unknown library or user answers 404
+        and changes nothing. `user_ids` is required.
       tags: [admin]
       security:
         - bearerAuth: []
@@ -9722,7 +9601,7 @@ paths:
 
         Parameters: `client_id` and `redirect_uri` (required), `response_type`
         (must be `code`), `scope` (must include `openid`; the known scopes are
-        `openid`, `profile`, `email` and `groups`, others are dropped), `state`
+        `openid`, `profile` and `email`, others are dropped), `state`
         and `nonce` (at most 512 bytes each), `code_challenge` with
         `code_challenge_method=S256` (43 to 128 characters of `A-Z a-z 0-9 - . _ ~`;
         required when the client requires PKCE; `plain` is refused),
@@ -10099,8 +9978,8 @@ paths:
       operationId: oidcUserinfoGet
       summary: The signed-in user's claims
       description: |
-        The claims the access token's scopes release (`sub` always; `profile`,
-        `email` and `groups` as granted). Send the access token from `oidcToken`
+        The claims the access token's scopes release (`sub` always; `profile` and
+        `email` as granted). Send the access token from `oidcToken`
         as `Authorization: Bearer <token>`, which is not a moss session token,
         so `security` is empty. The token must be a current access token of this
         issuer; the client must still exist and the user must still exist, be
@@ -10425,7 +10304,7 @@ paths:
         https, http on localhost or a loopback address, a reverse-domain scheme for a
         native app (such as `com.example.app:/callback`), or any http only when
         `allow_http_redirects` is on. They are compared exactly. A public client
-        always requires PKCE. Empty `role_ids` means every user may sign in.
+        always requires PKCE.
         An app gets lasting tokens for users, so this needs a sign-in in the
         last 10 minutes, else 403 `recent_sign_in_required`.
       tags: [admin]
@@ -10630,8 +10509,7 @@ paths:
       summary: Preview the claims a user would release to a client
       description: |
         Shows what the client would receive if the user signed in with the scopes
-        `openid profile email groups`. `allowed` is false when the user is disabled or
-        the client lists roles and the user holds none of them. The tokens are a
+        `openid profile email`. `allowed` is false when the user is disabled. The tokens are a
         preview: they carry no `exp` or `iat`, and `iss` is null when this server is not
         an OpenID Connect provider.
       tags: [admin]
@@ -10795,8 +10673,8 @@ paths:
       operationId: deleteSignInProvider
       summary: Delete an outside sign-in provider
       description: |
-        Deletes the provider with every outside account linked through it,
-        its roles, and the accounts it made that still wait for approval.
+        Deletes the provider with every outside account linked through it
+        and the accounts it made that still wait for approval.
         Refused with `provider_has_dependents` (`details.count`) while
         someone could then sign in no other way, unless
         `?dependents=remove`: they keep their account and need a sign-in
@@ -10924,7 +10802,7 @@ paths:
       operationId: refuseSignIn
       summary: Refuse a waiting account
       description: |
-        Deletes the account, which never signed in, with its link and roles.
+        Deletes the account, which never signed in, with its link.
         Needs a sign-in in the last 10 minutes, else 403 `recent_sign_in_required` and nothing changes.
       tags: [admin]
       security:
@@ -11460,11 +11338,6 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
-    InvalidRole:
-      description: The role name is invalid (`invalid_role`).
-      content:
-        application/json:
-          schema: { $ref: "#/components/schemas/Error" }
     FormatNameTaken:
       description: Another custom format has that name (`format_name_taken`).
       content:
@@ -11525,11 +11398,6 @@ components:
       description: |
         The download client failed or could not be reached
         (`download_client_error`); `error.details.reason` says how.
-      content:
-        application/json:
-          schema: { $ref: "#/components/schemas/Error" }
-    RoleNameTaken:
-      description: Another role has that name (`role_name_taken`).
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -12450,7 +12318,6 @@ components:
         - `invalid_release_name` (400): The release name is empty or too long.
         - `invalid_report` (400): The report names neither a request nor a job.
         - `invalid_request` (400): The request for a title is invalid; `details.field` names the field.
-        - `invalid_role` (400): The role is invalid.
         - `invalid_root_path` (400): The library root path is invalid.
         - `invalid_scan_interval` (400): The scan interval is out of range.
         - `invalid_scan_schedule` (400): The library scan schedule is not a valid schedule.
@@ -12542,8 +12409,6 @@ components:
         - `reauthentication_required` (409): The app asked the user to sign in again; sign in and retry.
         - `request_exists` (409): The film already has an open request in that library; `details.request_id` names it.
         - `request_state` (409): The request is not in a state that allows this.
-        - `role_name_taken` (409): Another role has that name.
-        - `role_restricts_client` (409): The role is the last one an app lets sign in; remove it from the app first.
         - `signin_provider_off` (409): The sign-in provider is turned off.
         - `too_many_secrets` (409): The client keeps the most secrets allowed.
         - `user_in_room` (409): The user is already in a Lounge Room.
@@ -12617,7 +12482,6 @@ components:
         - invalid_release_name
         - invalid_report
         - invalid_request
-        - invalid_role
         - invalid_root_path
         - invalid_scan_interval
         - invalid_scan_schedule
@@ -12710,8 +12574,6 @@ components:
         - reauthentication_required
         - request_exists
         - request_state
-        - role_name_taken
-        - role_restricts_client
         - signin_provider_off
         - too_many_secrets
         - user_in_room
@@ -12752,12 +12614,11 @@ components:
       description: |
         A user as an administrator sees it. Never carries credentials.
         `last_seen_at` is the newest `last_seen_at` of the user's sessions
-        (revoked ones included), null if the user never signed in. `role_ids`
-        and `library_ids` are the direct grants: a role's libraries reach the
-        user through the role, not here. A user with no role and no grant sees
-        no library (default deny). `permissions` is what the user holds:
-        every one for an administrator.
-      required: [id, username, display_name, is_admin, disabled, created_at, updated_at, email, email_verified, last_seen_at, role_ids, library_ids, permissions]
+        (revoked ones included), null if the user never signed in. `library_ids`
+        are the direct grants. A non-admin user with no grant sees no library
+        (default deny). `permissions` is what the user holds: every one for an
+        administrator.
+      required: [id, username, display_name, is_admin, disabled, created_at, updated_at, email, email_verified, last_seen_at, library_ids, permissions]
       properties:
         id: { type: string }
         username: { type: string }
@@ -12769,16 +12630,14 @@ components:
         email: { type: [string, "null"], description: "The email address, or null. It goes into the `email` claim of OpenID Connect." }
         email_verified: { type: boolean, description: "Whether an administrator marked the email verified." }
         last_seen_at: { type: [string, "null"], format: date-time }
-        role_ids: { type: array, items: { type: string } }
         library_ids: { type: array, items: { type: string } }
         permissions: { type: array, items: { $ref: "#/components/schemas/Permission" } }
     OIDCClient:
       type: object
       description: |
         An app that signs in through this server. Redirect URIs are compared
-        exactly. A public client always requires PKCE and has no secrets. Empty
-        `role_ids` means every user may use the client.
-      required: [id, name, redirect_uris, post_logout_redirect_uris, is_public, require_pkce, skip_consent, allow_http_redirects, access_token_ttl_s, refresh_token_ttl_s, role_ids, created_at, updated_at]
+        exactly. A public client always requires PKCE and has no secrets.
+      required: [id, name, redirect_uris, post_logout_redirect_uris, is_public, require_pkce, skip_consent, allow_http_redirects, access_token_ttl_s, refresh_token_ttl_s, created_at, updated_at]
       properties:
         id: { type: string }
         name: { type: string }
@@ -12790,7 +12649,6 @@ components:
         allow_http_redirects: { type: boolean }
         access_token_ttl_s: { type: integer }
         refresh_token_ttl_s: { type: integer }
-        role_ids: { type: array, items: { type: string } }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     OIDCTokenResponse:
@@ -12890,8 +12748,7 @@ components:
         `com.example.app:/callback`; or http on any host when
         `allow_http_redirects` is true. Up to 20 each, no duplicates, and at
         least one redirect URI. They are matched exactly. `is_public` true
-        forces `require_pkce` true. Each role in `role_ids` must exist; empty
-        means every user.
+        forces `require_pkce` true.
       required: [name, redirect_uris]
       additionalProperties: false
       properties:
@@ -12904,7 +12761,6 @@ components:
         allow_http_redirects: { type: boolean, default: false }
         access_token_ttl_s: { type: integer, minimum: 60, maximum: 86400, default: 3600 }
         refresh_token_ttl_s: { type: integer, minimum: 3600, maximum: 31536000, default: 2592000 }
-        role_ids: { type: array, items: { type: string }, default: [] }
     OIDCClientSecret:
       type: object
       description: A client secret as listed. The secret text is shown once, when it is created, and is never returned again.
@@ -12914,28 +12770,15 @@ components:
         prefix: { type: string, description: "The first four characters of the secret, to tell secrets apart." }
         created_at: { type: string, format: date-time }
         last_used_at: { type: [string, "null"], format: date-time }
-    Role:
+    UserLibraries:
       type: object
-      description: |
-        A named group of users. `member_count` is the users holding the role;
-        `library_ids` are the libraries granted to it.
-      required: [id, name, created_at, member_count, library_ids]
+      required: [library_ids]
       properties:
-        id: { type: string }
-        name: { type: string }
-        created_at: { type: string, format: date-time }
-        member_count: { type: integer, minimum: 0 }
         library_ids: { type: array, items: { type: string } }
-    UserRoles:
-      type: object
-      required: [role_ids]
-      properties:
-        role_ids: { type: array, items: { type: string } }
     LibraryAccess:
       type: object
-      required: [role_ids, user_ids]
+      required: [user_ids]
       properties:
-        role_ids: { type: array, items: { type: string } }
         user_ids: { type: array, items: { type: string } }
     JWKS:
       type: object
@@ -14438,7 +14281,7 @@ components:
       type: object
       required: [kind, id, title, subtitle, matched]
       properties:
-        kind: { type: string, examples: [page, setting, user, role, file, job] }
+        kind: { type: string, examples: [page, setting, user, file, job] }
         id:
           type: string
           description: |
@@ -15320,7 +15163,7 @@ components:
         The client secret is never returned; `client_secret_set` says
         whether one is stored.
       required: [id, label, enabled, issuer, client_id, client_secret_set, scopes, unknown_users,
-                 role_ids, allow_http, ca_cert, redirect_uri, link_count, pending_count, status,
+                 allow_http, ca_cert, redirect_uri, link_count, pending_count, status,
                  position, created_at, updated_at]
       properties:
         id: { type: string }
@@ -15338,7 +15181,6 @@ components:
             `refuse` (they link an account they have), `pending` (a locked
             account waits for an admin; at most 50 per provider), `create`
             (an account at once). No account is ever matched by email.
-        role_ids: { type: array, items: { type: string }, description: "Roles of the accounts this provider makes." }
         allow_http: { type: boolean, description: "Plain http to the issuer's own host, only on a home-network address." }
         ca_cert: { type: [string, "null"], description: "Extra trusted CA certificates, PEM." }
         redirect_uri:
@@ -15369,7 +15211,6 @@ components:
         client_secret: { type: string }
         scopes: { type: string, default: "openid profile email" }
         unknown_users: { type: string, enum: [refuse, pending, create], default: refuse }
-        role_ids: { type: array, items: { type: string } }
         allow_http: { type: boolean, default: false }
         ca_cert: { type: [string, "null"] }
         position: { type: integer, minimum: 0 }

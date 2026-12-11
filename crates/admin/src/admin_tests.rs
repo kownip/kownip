@@ -43,7 +43,6 @@ async fn env() -> Env {
 struct Reply {
     status: StatusCode,
     body: Value,
-    raw: String,
 }
 
 impl Env {
@@ -73,11 +72,9 @@ impl Env {
             .await
             .expect("body")
             .to_bytes();
-        let raw = String::from_utf8_lossy(&bytes).into_owned();
         Reply {
             status,
             body: serde_json::from_slice(&bytes).unwrap_or(Value::Null),
-            raw,
         }
     }
 
@@ -95,10 +92,6 @@ impl Env {
 
     async fn put(&self, target: &str, body: Value) -> Reply {
         self.call(Method::PUT, target, Some(body)).await
-    }
-
-    async fn delete(&self, target: &str) -> Reply {
-        self.call(Method::DELETE, target, None).await
     }
 
     async fn library(&self, id: &str) {
@@ -152,7 +145,6 @@ async fn users_list_create_and_detail() {
     assert!(item["created_at"].is_string());
     assert!(item["updated_at"].is_string());
     assert!(item["last_seen_at"].is_null(), "a user who never signed in");
-    assert_eq!(item["role_ids"], json!([]));
     assert_eq!(item["library_ids"], json!([]));
     assert!(reply.body["next_cursor"].is_null());
 
@@ -168,7 +160,7 @@ async fn users_list_create_and_detail() {
     assert_eq!(reply.body["username"], "viewer");
     assert_eq!(reply.body["display_name"], "Viewer");
     assert_eq!(reply.body["is_admin"], false);
-    assert_eq!(reply.body["role_ids"], json!([]));
+    assert_eq!(reply.body["library_ids"], json!([]));
 
     // Duplicate: 409 username_taken.
     let reply = env
@@ -250,10 +242,10 @@ async fn users_list_create_and_detail() {
     assert_eq!(error_code(&reply), "not_found");
 }
 
-// --- roles and grants -------------------------------------------------
+// --- library grants ---------------------------------------------------
 
 #[tokio::test]
-async fn roles_and_grants() {
+async fn library_grants() {
     let env = env().await;
     let viewer = env
         .users
@@ -263,106 +255,55 @@ async fn roles_and_grants() {
     env.library("lib1").await;
     let unknown = "unknown";
 
-    // GET /api/v1/admin/roles: an empty list is [].
-    let reply = env.get("/api/v1/admin/roles").await;
-    assert_eq!(reply.status, StatusCode::OK);
-    assert_eq!(reply.body["items"], json!([]));
-
-    // POST /api/v1/admin/roles
-    let reply = env
-        .post("/api/v1/admin/roles", json!({"name": "viewers"}))
-        .await;
-    assert_eq!(reply.status, StatusCode::CREATED);
-    let role = reply.body["id"].as_str().expect("id").to_string();
-    assert_eq!(reply.body["name"], "viewers");
-    assert_eq!(reply.body["member_count"], 0);
-    assert_eq!(reply.body["library_ids"], json!([]));
-    assert!(reply.body["created_at"].is_string());
-
-    // Duplicate: 409 role_name_taken.
-    let reply = env
-        .post("/api/v1/admin/roles", json!({"name": "viewers"}))
-        .await;
-    assert_eq!(reply.status, StatusCode::CONFLICT);
-    assert_eq!(error_code(&reply), "role_name_taken");
-    assert_eq!(
-        reply.body["error"]["message"],
-        "that role name is already in use"
-    );
-
-    // An invalid name: 400 invalid_role with the field.
-    let reply = env
-        .post("/api/v1/admin/roles", json!({"name": "Not Valid"}))
-        .await;
-    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
-    assert_eq!(error_code(&reply), "invalid_role");
-    assert_eq!(reply.body["error"]["details"]["field"], "name");
-
-    // PATCH /api/v1/admin/roles/{id}
-    let reply = env
-        .patch(
-            &format!("/api/v1/admin/roles/{role}"),
-            json!({"name": "viewers-renamed"}),
-        )
-        .await;
-    assert_eq!(reply.status, StatusCode::OK);
-    assert_eq!(reply.body["name"], "viewers-renamed");
-
-    // GET /api/v1/admin/users/{id}/roles
-    let reply = env
-        .get(&format!("/api/v1/admin/users/{}/roles", viewer.id))
-        .await;
-    assert_eq!(reply.status, StatusCode::OK);
-    assert_eq!(reply.body["role_ids"], json!([]));
-
-    // PUT /api/v1/admin/users/{id}/roles
-    let reply = env
-        .put(
-            &format!("/api/v1/admin/users/{}/roles", viewer.id),
-            json!({"role_ids": [role]}),
-        )
-        .await;
-    assert_eq!(reply.status, StatusCode::OK);
-    assert_eq!(reply.body["role_ids"], json!([role]));
-
-    // The role now reports its member.
-    let reply = env.get("/api/v1/admin/roles").await;
-    assert_eq!(reply.body["items"][0]["member_count"], 1);
-
-    // An omitted list would wipe the grants, so it is refused.
-    let reply = env
-        .put(
-            &format!("/api/v1/admin/users/{}/roles", viewer.id),
-            json!({}),
-        )
-        .await;
-    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
-    assert_eq!(error_code(&reply), "invalid_access");
-    assert_eq!(reply.body["error"]["details"]["field"], "role_ids");
-
     // GET /api/v1/admin/libraries/{id}/access
     let reply = env.get("/api/v1/admin/libraries/lib1/access").await;
     assert_eq!(reply.status, StatusCode::OK);
-    assert_eq!(reply.body, json!({"role_ids": [], "user_ids": []}));
+    assert_eq!(reply.body, json!({"user_ids": []}));
 
     // PUT /api/v1/admin/libraries/{id}/access
     let reply = env
         .put(
             "/api/v1/admin/libraries/lib1/access",
-            json!({"role_ids": [role], "user_ids": []}),
+            json!({"user_ids": [viewer.id]}),
         )
         .await;
     assert_eq!(reply.status, StatusCode::OK);
-    assert_eq!(reply.body, json!({"role_ids": [role], "user_ids": []}));
+    assert_eq!(reply.body, json!({"user_ids": [viewer.id]}));
     let reply = env.get("/api/v1/admin/libraries/lib1/access").await;
-    assert_eq!(reply.body, json!({"role_ids": [role], "user_ids": []}));
+    assert_eq!(reply.body, json!({"user_ids": [viewer.id]}));
 
-    // Both lists are required.
+    // User view reflects the grant.
+    let reply = env
+        .get(&format!("/api/v1/admin/users/{}/libraries", viewer.id))
+        .await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(reply.body, json!({"library_ids": ["lib1"]}));
+
+    // PUT /api/v1/admin/users/{id}/libraries
     let reply = env
         .put(
-            "/api/v1/admin/libraries/lib1/access",
-            json!({"role_ids": []}),
+            &format!("/api/v1/admin/users/{}/libraries", viewer.id),
+            json!({"library_ids": []}),
         )
+        .await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(reply.body, json!({"library_ids": []}));
+    let reply = env.get("/api/v1/admin/libraries/lib1/access").await;
+    assert_eq!(reply.body, json!({"user_ids": []}));
+
+    // An omitted list would wipe the grants, so it is refused.
+    let reply = env
+        .put(
+            &format!("/api/v1/admin/users/{}/libraries", viewer.id),
+            json!({}),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    assert_eq!(error_code(&reply), "invalid_access");
+    assert_eq!(reply.body["error"]["details"]["field"], "library_ids");
+
+    let reply = env
+        .put("/api/v1/admin/libraries/lib1/access", json!({}))
         .await;
     assert_eq!(reply.status, StatusCode::BAD_REQUEST);
     assert_eq!(reply.body["error"]["details"]["field"], "user_ids");
@@ -377,18 +318,4 @@ async fn roles_and_grants() {
         reply.body["error"]["details"],
         json!({"resource": "library", "id": unknown})
     );
-
-    // DELETE /api/v1/admin/roles/{id} is 204, then 404.
-    let reply = env.delete(&format!("/api/v1/admin/roles/{role}")).await;
-    assert_eq!(reply.status, StatusCode::NO_CONTENT);
-    assert!(reply.raw.is_empty(), "a 204 carries no body");
-    let reply = env.delete(&format!("/api/v1/admin/roles/{role}")).await;
-    assert_eq!(reply.status, StatusCode::NOT_FOUND);
-    assert_eq!(error_code(&reply), "not_found");
-
-    // The user's role is gone with the role.
-    let reply = env
-        .get(&format!("/api/v1/admin/users/{}/roles", viewer.id))
-        .await;
-    assert_eq!(reply.body["role_ids"], json!([]));
 }

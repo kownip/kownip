@@ -1,4 +1,4 @@
-//! The administrator's role and library access endpoints. Port of
+//! The administrator's library access endpoints. Port of
 //! `internal/admin/accessadmin`.
 
 use std::sync::Arc;
@@ -6,16 +6,13 @@ use std::sync::Arc;
 use axum::extract::{Path, Request, State};
 use axum::response::Response;
 use http::StatusCode;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 use moss_accounts::access;
 use moss_platform::api::{self, Failure, Level};
-use moss_platform::timestamp::Timestamp;
 use moss_playback::lounge::registry::Registry;
 
-use super::useradmin::or_empty;
-
-/// Serves `/api/v1/admin/roles` and the per-user and per-library grants.
+/// Serves `/api/v1/admin/libraries/{id}/access` and `/api/v1/admin/users/{id}/libraries`.
 pub struct Handler {
     access: Arc<access::Service>,
     lounges: Option<Registry>,
@@ -45,20 +42,6 @@ impl Handler {
     /// Registers the endpoints on `mux`.
     pub fn routes(self, mux: &mut api::Mux) {
         api::routes(mux, Arc::new(self))
-            .add("GET /api/v1/admin/roles", Level::Admin, list_roles)
-            .add("POST /api/v1/admin/roles", Level::Admin, create_role)
-            .add("PATCH /api/v1/admin/roles/{id}", Level::Admin, rename_role)
-            .add("DELETE /api/v1/admin/roles/{id}", Level::Admin, delete_role)
-            .add(
-                "GET /api/v1/admin/users/{id}/roles",
-                Level::Admin,
-                get_user_roles,
-            )
-            .add(
-                "PUT /api/v1/admin/users/{id}/roles",
-                Level::Admin,
-                put_user_roles,
-            )
             .add(
                 "GET /api/v1/admin/libraries/{id}/access",
                 Level::Admin,
@@ -68,133 +51,31 @@ impl Handler {
                 "PUT /api/v1/admin/libraries/{id}/access",
                 Level::Admin,
                 put_library_access,
+            )
+            .add(
+                "GET /api/v1/admin/users/{id}/libraries",
+                Level::Admin,
+                get_user_libraries,
+            )
+            .add(
+                "PUT /api/v1/admin/users/{id}/libraries",
+                Level::Admin,
+                put_user_libraries,
             );
     }
-
-    /// The wire shape of `roles`, with their member counts and library grants
-    /// read in one pass over the grants.
-    async fn bodies(&self, roles: &[access::Role]) -> Result<Vec<RoleBody>, Failure> {
-        let grants = self.access.all_grants().await.map_err(Failure::internal)?;
-        let mut out = Vec::with_capacity(roles.len());
-        for role in roles {
-            out.push(RoleBody {
-                id: role.id.clone(),
-                name: role.name.clone(),
-                created_at: role.created_at,
-                member_count: grants
-                    .role_members
-                    .get(&role.id)
-                    .map(|members| members.len() as i64)
-                    .unwrap_or(0),
-                library_ids: or_empty(grants.role_libraries.get(&role.id)),
-            });
-        }
-        Ok(out)
-    }
-
-    /// The answer with one role in its wire shape.
-    async fn write_role(
-        &self,
-        role: &access::Role,
-        status: StatusCode,
-    ) -> Result<Response, Failure> {
-        let mut bodies = self.bodies(std::slice::from_ref(role)).await?;
-        Ok(api::write_json(status, &bodies.remove(0)))
-    }
-}
-
-async fn list_roles(State(h): State<Arc<Handler>>) -> Result<Response, Failure> {
-    let roles = h.access.list_roles().await.map_err(Failure::internal)?;
-    let items = h.bodies(&roles).await?;
-    Ok(api::write_json(
-        StatusCode::OK,
-        &serde_json::json!({ "items": items }),
-    ))
-}
-
-async fn create_role(State(h): State<Arc<Handler>>, request: Request) -> Result<Response, Failure> {
-    let body: NameRequest = api::decode_json(request).await?;
-    let role = match h.access.create_role(&body.name).await {
-        Ok(role) => role,
-        Err(e) => return Err(map_error(e)),
-    };
-    h.write_role(&role, StatusCode::CREATED).await
-}
-
-async fn rename_role(
-    State(h): State<Arc<Handler>>,
-    Path(id): Path<String>,
-    request: Request,
-) -> Result<Response, Failure> {
-    let body: NameRequest = api::decode_json(request).await?;
-    let role = match h.access.rename_role(&id, &body.name).await {
-        Ok(role) => role,
-        Err(e) => return Err(map_error(e)),
-    };
-    h.write_role(&role, StatusCode::OK).await
-}
-
-async fn delete_role(
-    State(h): State<Arc<Handler>>,
-    Path(id): Path<String>,
-) -> Result<Response, Failure> {
-    if let Err(e) = h.access.delete_role(&id).await {
-        return Err(map_error(e));
-    }
-    h.access_changed();
-    let mut response = Response::new(axum::body::Body::empty());
-    *response.status_mut() = StatusCode::NO_CONTENT;
-    Ok(response)
-}
-
-async fn get_user_roles(
-    State(h): State<Arc<Handler>>,
-    Path(id): Path<String>,
-) -> Result<Response, Failure> {
-    let ids = match h.access.user_roles(&id).await {
-        Ok(ids) => ids,
-        Err(e) => return Err(map_error(e)),
-    };
-    Ok(api::write_json(
-        StatusCode::OK,
-        &serde_json::json!({ "role_ids": ids }),
-    ))
-}
-
-async fn put_user_roles(
-    State(h): State<Arc<Handler>>,
-    Path(id): Path<String>,
-    request: Request,
-) -> Result<Response, Failure> {
-    let body: RolesBody = api::decode_json(request).await?;
-    let Some(role_ids) = body.role_ids else {
-        return Err(missing("role_ids"));
-    };
-    if let Err(e) = h.access.set_user_roles(&id, &role_ids).await {
-        return Err(map_error(e));
-    }
-    h.access_changed();
-    let ids = match h.access.user_roles(&id).await {
-        Ok(ids) => ids,
-        Err(e) => return Err(map_error(e)),
-    };
-    Ok(api::write_json(
-        StatusCode::OK,
-        &serde_json::json!({ "role_ids": ids }),
-    ))
 }
 
 async fn get_library_access(
     State(h): State<Arc<Handler>>,
     Path(id): Path<String>,
 ) -> Result<Response, Failure> {
-    let (roles, users) = match h.access.library_access(&id).await {
-        Ok(pair) => pair,
+    let users = match h.access.library_access(&id).await {
+        Ok(users) => users,
         Err(e) => return Err(map_error(e)),
     };
     Ok(api::write_json(
         StatusCode::OK,
-        &serde_json::json!({ "role_ids": roles, "user_ids": users }),
+        &serde_json::json!({ "user_ids": users }),
     ))
 }
 
@@ -204,57 +85,68 @@ async fn put_library_access(
     request: Request,
 ) -> Result<Response, Failure> {
     let body: LibraryAccessBody = api::decode_json(request).await?;
-    let Some(role_ids) = body.role_ids else {
-        return Err(missing("role_ids"));
-    };
     let Some(user_ids) = body.user_ids else {
         return Err(missing("user_ids"));
     };
-    if let Err(e) = h.access.set_library_access(&id, &role_ids, &user_ids).await {
+    if let Err(e) = h.access.set_library_access(&id, &user_ids).await {
         return Err(map_error(e));
     }
     h.access_changed();
-    let (roles, users) = match h.access.library_access(&id).await {
-        Ok(pair) => pair,
+    let users = match h.access.library_access(&id).await {
+        Ok(users) => users,
         Err(e) => return Err(map_error(e)),
     };
     Ok(api::write_json(
         StatusCode::OK,
-        &serde_json::json!({ "role_ids": roles, "user_ids": users }),
+        &serde_json::json!({ "user_ids": users }),
     ))
 }
 
-/// The wire shape of a role. `member_count` and `library_ids` are the users
-/// holding it and the libraries granted to it.
-#[derive(Debug, Clone, Default, Serialize)]
-pub struct RoleBody {
-    /// The role id.
-    pub id: String,
-    /// Its name.
-    pub name: String,
-    /// When it was created.
-    pub created_at: Timestamp,
-    /// How many users hold it.
-    pub member_count: i64,
-    /// The libraries granted to it.
-    pub library_ids: Vec<String>,
+async fn get_user_libraries(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    let libraries = match h.access.user_libraries(&id).await {
+        Ok(libraries) => libraries,
+        Err(e) => return Err(map_error(e)),
+    };
+    Ok(api::write_json(
+        StatusCode::OK,
+        &serde_json::json!({ "library_ids": libraries }),
+    ))
 }
 
-#[derive(Deserialize)]
-struct NameRequest {
-    #[serde(default)]
-    name: String,
-}
-
-#[derive(Deserialize)]
-struct RolesBody {
-    role_ids: Option<Vec<String>>,
+async fn put_user_libraries(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let body: UserLibrariesBody = api::decode_json(request).await?;
+    let Some(library_ids) = body.library_ids else {
+        return Err(missing("library_ids"));
+    };
+    if let Err(e) = h.access.set_user_libraries(&id, &library_ids).await {
+        return Err(map_error(e));
+    }
+    h.access_changed();
+    let libraries = match h.access.user_libraries(&id).await {
+        Ok(libraries) => libraries,
+        Err(e) => return Err(map_error(e)),
+    };
+    Ok(api::write_json(
+        StatusCode::OK,
+        &serde_json::json!({ "library_ids": libraries }),
+    ))
 }
 
 #[derive(Deserialize)]
 struct LibraryAccessBody {
-    role_ids: Option<Vec<String>>,
     user_ids: Option<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+struct UserLibrariesBody {
+    library_ids: Option<Vec<String>>,
 }
 
 /// Rejects a replace request that omits a list, so a typo cannot wipe the
@@ -271,21 +163,6 @@ fn map_error(error: access::Error) -> Failure {
         access::Error::NotFound { resource, id } => {
             // Go's message; `details` names the resource.
             api::not_found(resource, id, "not found").into()
-        }
-        access::Error::NameTaken => api::conflict(
-            crate::codes::ROLE_NAME_TAKEN,
-            "that role name is already in use",
-        )
-        .into(),
-        access::Error::RoleRestrictsClient => api::conflict(
-            crate::codes::ROLE_RESTRICTS_CLIENT,
-            "an app lets only this role sign in; remove the role from the app first",
-        )
-        .into(),
-        access::Error::InvalidName(message) => {
-            api::Invalid::new("name", api::Expected::String, api::Got::Invalid)
-                .error(crate::codes::INVALID_ROLE, message.clone())
-                .into()
         }
         _ => Failure::internal(error),
     }

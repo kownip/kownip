@@ -3,7 +3,6 @@ const WORDS: Record<string, string> = {
   openid: 'know who you are',
   profile: 'see your name and username',
   email: 'see your email address',
-  groups: 'see your roles',
 }
 
 /** The plain words for one scope. A scope kownip does not know shows as its own name. */

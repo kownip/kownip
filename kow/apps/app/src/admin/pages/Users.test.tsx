@@ -7,10 +7,27 @@ import { adminPath } from '../router'
 import { AuthProvider } from '@kow/shared'
 import { confirmItsMe, withRecentSignInCheck } from '../testRecentSignIn'
 
-interface FakeUser { id: string; username: string; display_name: string; is_admin: boolean; disabled: boolean; created_at: string; updated_at: string }
+interface FakeUser {
+  id: string
+  username: string
+  display_name: string
+  is_admin: boolean
+  disabled: boolean
+  library_ids: string[]
+  created_at: string
+  updated_at: string
+}
 
 const person = (id: string, username: string, display_name: string, extra: Partial<FakeUser> = {}): FakeUser => ({
-  id, username, display_name, is_admin: false, disabled: false, created_at: '2026-03-18T18:02:00Z', updated_at: '2026-03-18T18:02:00Z', ...extra,
+  id,
+  username,
+  display_name,
+  is_admin: false,
+  disabled: false,
+  library_ids: [],
+  created_at: '2026-03-18T18:02:00Z',
+  updated_at: '2026-03-18T18:02:00Z',
+  ...extra,
 })
 
 /** Accounts that an outside sign-in made, waiting for approval. Tests change it before the page loads. */
@@ -18,19 +35,18 @@ let approvals: { user_id: string; username: string; display_name: string; email:
 
 /** The server's admin routes, in memory, with the refusals the real ones make. */
 function fakeServer() {
-  const roles = [
-    { id: 'r-family', name: 'family', created_at: '2026-01-01T00:00:00Z' },
-    { id: 'r-normal', name: 'normal', created_at: '2026-01-01T00:00:00Z' },
+  const libraries = [
+    { id: 'movies', name: 'Movies', kind: 'movies', root_path: '/media/movies' },
+    { id: 'shows', name: 'Series', kind: 'shows', root_path: '/media/shows' },
   ]
   let users = [
     person('u-ada', 'ada', 'Ada Lovelace', { is_admin: true }),
     person('u-grace', 'grace', 'Grace Hopper', { is_admin: true }),
-    person('u-linus', 'linus', 'Linus'),
-    person('u-margaret', 'margaret.h', 'Margaret Hamilton'),
+    person('u-linus', 'linus', 'Linus', { library_ids: ['movies', 'shows'] }),
+    person('u-margaret', 'margaret.h', 'Margaret Hamilton', { library_ids: ['movies'] }),
     person('u-guest', 'guest', 'Guest'),
-    person('u-old', 'tim', 'Tim', { disabled: true }),
+    person('u-old', 'tim', 'Tim', { disabled: true, library_ids: ['movies'] }),
   ]
-  const held: Record<string, string[]> = { 'u-linus': ['r-family', 'r-normal'], 'u-margaret': ['r-family', 'r-normal'], 'u-old': ['r-normal'] }
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status })
   const refuse = (status: number, code: string, field?: string) =>
     json(status, { error: { code, message: code, ...(field ? { details: { field } } : {}) } })
@@ -48,9 +64,7 @@ function fakeServer() {
       return new Response(null, { status: 204 })
     }
     if (path === '/api/v1/admin/users' && method === 'GET') return json(200, { items: users, next_cursor: null })
-    if (path === '/api/v1/admin/roles') return json(200, { items: roles })
-    if (path === '/api/v1/libraries') return json(200, { items: [{ id: 'movies' }] })
-    if (path === '/api/v1/admin/libraries/movies/access') return json(200, { role_ids: ['r-family'], user_ids: [] })
+    if (path === '/api/v1/libraries' && method === 'GET') return json(200, { items: libraries })
     if (path === '/api/v1/admin/users' && method === 'POST') {
       if (!/^[a-z0-9._-]{3,32}$/.test(body.username)) return refuse(400, 'invalid_user', 'username')
       if (users.some((u) => u.username === body.username)) return refuse(409, 'username_taken')
@@ -58,11 +72,18 @@ function fakeServer() {
       users = [...users, user]
       return json(201, user)
     }
-    const roleRoute = path.match(/^\/api\/v1\/admin\/users\/([^/]+)\/roles$/)
-    if (roleRoute) {
-      if (method === 'PUT') held[roleRoute[1]!] = body.role_ids
-      return json(200, { role_ids: held[roleRoute[1]!] ?? [] })
+    const librariesRoute = path.match(/^\/api\/v1\/admin\/users\/([^/]+)\/libraries$/)
+    if (librariesRoute) {
+      const user = users.find((u) => u.id === librariesRoute[1])
+      if (!user) return refuse(404, 'not_found')
+      if (method === 'PUT') {
+        const library_ids: string[] = Array.isArray(body.library_ids) ? body.library_ids : []
+        users = users.map((u) => (u.id === user.id ? { ...u, library_ids } : u))
+        return json(200, { library_ids })
+      }
+      return json(200, { library_ids: user.library_ids })
     }
+    if (path.match(/^\/api\/v1\/admin\/users\/[^/]+\/sign-in-links$/)) return json(200, { items: [] })
     const userRoute = path.match(/^\/api\/v1\/admin\/users\/([^/]+)$/)
     if (userRoute) {
       const user = users.find((u) => u.id === userRoute[1])
@@ -115,33 +136,88 @@ test('adding a user checks the username before asking the server, then shows it 
   await screen.findByText('Linus')
 
   fireEvent.click(within(toolbar()).getByRole('button', { name: 'Add user' }))
-  const form = await screen.findByRole('form', { name: 'Add user' })
+  const dialog = await screen.findByRole('dialog', { name: 'Add user' })
+  const form = within(dialog).getByRole('form', { name: 'Add user' })
   fireEvent.change(within(form).getByLabelText('Username'), { target: { value: 'Bad Name' } })
   fireEvent.change(within(form).getByLabelText('Display name'), { target: { value: 'Someone' } })
   fireEvent.change(within(form).getByLabelText('Password'), { target: { value: 'correct horse battery' } })
-  fireEvent.click(within(form).getByRole('button', { name: 'Add user' }))
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Add user' }))
   expect((await within(form).findAllByRole('alert'))[0]!.textContent).toMatch(/3 to 32 characters/)
 
   fireEvent.change(within(form).getByLabelText('Username'), { target: { value: 'linus' } })
-  fireEvent.click(within(form).getByRole('button', { name: 'Add user' }))
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Add user' }))
   const taken = await within(form).findByText('That username is taken.')
   expect(within(form).getByLabelText('Username').getAttribute('aria-describedby')).toContain(taken.id)
 })
 
-test('removing your own admin role asks first and names the consequence', async () => {
+test('editing a user uses the modal side rail to manage library access', async () => {
+  renderUsers()
+  await screen.findByText('Guest')
+  expect(within(rowOf('Guest')).getByText('No access')).toBeInTheDocument()
+
+  openRowMenu('Guest')
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Edit' }))
+
+  const dialog = await screen.findByRole('dialog', { name: 'Edit Guest' })
+  const nav = within(dialog).getByRole('tablist', { name: 'User settings' })
+  expect(within(nav).getByRole('tab', { name: 'Account' })).toHaveAttribute('aria-selected', 'true')
+  expect(within(nav).getByRole('tab', { name: 'Library access' })).toBeInTheDocument()
+  expect(within(nav).getByRole('tab', { name: 'Sign-in' })).toBeInTheDocument()
+
+  fireEvent.click(within(nav).getByRole('tab', { name: 'Library access' }))
+  const panel = within(dialog).getByRole('tabpanel', { name: 'Library access' })
+  expect(within(panel).getByText('No libraries selected. This user sees nothing until you allow a library.')).toBeInTheDocument()
+
+  fireEvent.click(await within(panel).findByRole('switch', { name: /Movies/ }))
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit Guest' })).toBeNull())
+  expect(fetch).toHaveBeenCalledWith(
+    '/api/v1/admin/users/u-guest/libraries',
+    expect.objectContaining({ method: 'PUT', body: JSON.stringify({ library_ids: ['movies'] }) }),
+  )
+  await waitFor(() => expect(within(rowOf('Guest')).getByText('Movies')).toBeInTheDocument())
+})
+
+test('adding a user lets the admin choose libraries from the Library access tab', async () => {
+  renderUsers()
+  await screen.findByText('Linus')
+
+  fireEvent.click(within(toolbar()).getByRole('button', { name: 'Add user' }))
+  const dialog = await screen.findByRole('dialog', { name: 'Add user' })
+  const form = within(dialog).getByRole('form', { name: 'Add user' })
+  const nav = within(dialog).getByRole('tablist', { name: 'User settings' })
+  expect(within(nav).queryByRole('tab', { name: 'Sign-in' })).toBeNull()
+
+  fireEvent.change(within(form).getByLabelText('Username'), { target: { value: 'family' } })
+  fireEvent.change(within(form).getByLabelText('Display name'), { target: { value: 'Family' } })
+  fireEvent.change(within(form).getByLabelText('Password'), { target: { value: 'correct horse battery' } })
+
+  fireEvent.click(within(nav).getByRole('tab', { name: 'Library access' }))
+  const panel = within(dialog).getByRole('tabpanel', { name: 'Library access' })
+  fireEvent.click(await within(panel).findByRole('button', { name: 'Allow all' }))
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Add user' }))
+
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add user' })).toBeNull())
+  expect(fetch).toHaveBeenCalledWith(
+    '/api/v1/admin/users/u-family/libraries',
+    expect.objectContaining({ method: 'PUT', body: JSON.stringify({ library_ids: ['movies', 'shows'] }) }),
+  )
+  await waitFor(() => expect(within(rowOf('Family')).getByText('Movies')).toBeInTheDocument())
+})
+
+test('removing your own admin access asks first and names the consequence', async () => {
   renderUsers()
   await screen.findByText('Linus')
 
   openRowMenu('Ada Lovelace')
   fireEvent.click(screen.getByRole('menuitem', { name: 'Remove admin' }))
-  const dialog = await screen.findByRole('alertdialog', { name: 'Remove your own admin role?' })
-  expect(dialog.textContent).toMatch(/until another admin gives the role back/)
+  const dialog = await screen.findByRole('alertdialog', { name: 'Remove your own admin access?' })
+  expect(dialog.textContent).toMatch(/until another admin restores access/)
   fireEvent.click(within(dialog).getByRole('button', { name: 'Remove admin' }))
 
   await waitFor(() => expect(within(rowOf('Ada Lovelace')).queryByText('Admin')).toBeNull())
 })
-
-
 
 const waiting = (user_id: string, display_name: string) => ({
   user_id, username: user_id.replace('u-', ''), display_name, email: `${user_id}@example.com`, provider_id: 'p1', provider_label: 'Pocket ID', requested_at: '2026-12-01T10:00:00Z',

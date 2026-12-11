@@ -1,6 +1,6 @@
 /* Pure logic for the Apps page: the form draft, the checks that repeat moss's, the lifetimes and the refusals. */
 import { ApiError, describeError } from '@kow/shared'
-import type { OIDCClient, OIDCClientInput, Role } from '../api/queries/oidc'
+import type { OIDCClient, OIDCClientInput } from '../api/queries/oidc'
 
 export const ACCESS_MIN = 60
 export const ACCESS_MAX = 86_400
@@ -43,9 +43,8 @@ export type FieldName =
   | 'post_logout_redirect_uris'
   | 'access_token_ttl_s'
   | 'refresh_token_ttl_s'
-  | 'role_ids'
 
-const FIELDS: FieldName[] = ['name', 'redirect_uris', 'post_logout_redirect_uris', 'access_token_ttl_s', 'refresh_token_ttl_s', 'role_ids']
+const FIELDS: FieldName[] = ['name', 'redirect_uris', 'post_logout_redirect_uris', 'access_token_ttl_s', 'refresh_token_ttl_s']
 
 export interface Draft {
   name: string
@@ -58,7 +57,6 @@ export interface Draft {
   allowHttp: boolean
   access: Ttl
   refresh: Ttl
-  roleIds: string[]
 }
 
 export function draftOf(client?: OIDCClient): Draft {
@@ -72,7 +70,6 @@ export function draftOf(client?: OIDCClient): Draft {
     allowHttp: client?.allow_http_redirects ?? false,
     access: ttlOf(client?.access_token_ttl_s ?? ACCESS_DEFAULT),
     refresh: ttlOf(client?.refresh_token_ttl_s ?? REFRESH_DEFAULT),
-    roleIds: client?.role_ids ?? [],
   }
 }
 
@@ -110,7 +107,6 @@ export function inputOf(draft: Draft): { input: OIDCClientInput } | { refusal: R
       allow_http_redirects: draft.allowHttp,
       access_token_ttl_s: access,
       refresh_token_ttl_s: refresh,
-      role_ids: draft.roleIds,
     },
   }
 }
@@ -145,11 +141,6 @@ export function secretRefusal(error: unknown): string {
   return describeError(error, '').message
 }
 
-/** "Everyone", or the role names (an unknown id shows as is). */
-export function accessNames(client: OIDCClient, roles: Role[]): string[] {
-  return client.role_ids.map((id) => roles.find((r) => r.id === id)?.name ?? id)
-}
-
 export const day = (iso: string) => iso.slice(0, 10)
 
 /** Claims as rows: a value that is not text is written as JSON. */
@@ -157,14 +148,13 @@ export function claimRows(claims: Record<string, unknown>): { key: string; value
   return Object.entries(claims).map(([key, value]) => ({ key, value: typeof value === 'string' ? value : JSON.stringify(value) }))
 }
 
-export type SortKey = 'name' | 'type' | 'access' | 'created'
+export type SortKey = 'name' | 'type' | 'created'
 export const DEFAULT_SORT = { key: 'name' as SortKey, dir: 'asc' as const }
 
 export function sortValue(client: OIDCClient, key: SortKey): number | string {
   switch (key) {
     case 'name': return client.name.toLowerCase()
     case 'type': return client.is_public ? 0 : 1
-    case 'access': return client.role_ids.length
     case 'created': return client.created_at
   }
 }

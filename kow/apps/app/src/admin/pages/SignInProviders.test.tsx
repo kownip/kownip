@@ -14,7 +14,7 @@ type Provider = Record<string, unknown> & { id: string; label: string; issuer: s
 
 const stored = (id: string, extra: Partial<Provider> = {}): Provider => ({
   id, label: 'Pocket ID', enabled: false, issuer: 'https://id.home.example', client_id: 'kownip', client_secret_set: true,
-  scopes: 'openid profile email', unknown_users: 'refuse', role_ids: [], allow_http: false, ca_cert: null,
+  scopes: 'openid profile email', unknown_users: 'refuse', allow_http: false, ca_cert: null,
   redirect_uri: `https://media.example/auth/external/${id}/callback`, link_count: 0, pending_count: 0,
   status: { checked_at: null, error: null }, position: 0, created_at: '2026-12-01T00:00:00Z', updated_at: '2026-12-01T00:00:00Z', ...extra,
 })
@@ -32,7 +32,6 @@ function fakeMoss() {
     const fixed = answers[`${method} ${path}${query ? `?${query}` : ''}`] ?? answers[`${method} ${path}`]
     if (fixed) return fixed()
     if (path === '/api/v1/server') return json(200, { signin: { methods: ['password'], providers: [] } })
-    if (path === '/api/v1/admin/roles') return json(200, { items: [{ id: 'r-family', name: 'family', created_at: '2026-01-01T00:00:00Z' }] })
     if (path === '/api/v1/admin/sign-in-providers' && method === 'GET') return json(200, { items: providers })
     if (path === '/api/v1/admin/sign-in-providers' && method === 'POST') {
       const made = stored('p-new', body as Partial<Provider>)
@@ -74,24 +73,11 @@ const show = (publicUrlSet = true) => render(
 )
 
 const dialog = (name: RegExp | string) => screen.findByRole('dialog', { name })
-const sentTo = (method: string, path: string) => sent.filter((s) => s.method === method && s.path === path)
 
 test('a provider whose last check failed says why in plain words', async () => {
   providers = [stored('p1', { enabled: true, status: { checked_at: '2026-12-01T00:00:00Z', error: 'dns' } })]
   show()
   expect(await screen.findByText('kownip cannot find the host name of the issuer.')).toBeInTheDocument()
-})
-
-test('roles show only for Wait for approval and Allow all, and are sent with them', async () => {
-  show()
-  fireEvent.click(await screen.findByRole('button', { name: 'Edit Pocket ID' }))
-  const form = await dialog('Edit Pocket ID')
-  expect(within(form).queryByText('Roles for new accounts')).toBeNull()
-  fireEvent.click(within(form).getByRole('radio', { name: /Wait for approval/ }))
-  fireEvent.click(await within(form).findByRole('switch', { name: 'family' }))
-  fireEvent.click(within(form).getByRole('button', { name: 'Save' }))
-  await waitFor(() => expect(sentTo('PUT', '/api/v1/admin/sign-in-providers/p1')).toHaveLength(1))
-  expect(sentTo('PUT', '/api/v1/admin/sign-in-providers/p1')[0]!.body).toMatchObject({ unknown_users: 'pending', role_ids: ['r-family'] })
 })
 
 test.each([

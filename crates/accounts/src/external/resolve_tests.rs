@@ -22,17 +22,6 @@ fn signed_in(done: std::result::Result<Done, Refusal>) -> User {
     }
 }
 
-async fn roles_of(k: &Kit, user: &str) -> Vec<String> {
-    k.db.query("SELECT role_id FROM user_roles WHERE user_id = ?")
-        .bind(user.to_string())
-        .fetch_all(k.db.db())
-        .await
-        .unwrap()
-        .iter()
-        .map(|r| r.get::<String>("role_id").unwrap())
-        .collect()
-}
-
 #[tokio::test]
 async fn pending_waits_for_approval() {
     let k = kit(UnknownUsers::Pending).await;
@@ -78,7 +67,6 @@ async fn refusing_a_waiting_account_deletes_it() {
         k.users.by_id(&user_id).await,
         Err(users::Error::NotFound)
     ));
-    assert!(roles_of(&k, &user_id).await.is_empty());
     assert!(k
         .service
         .store()

@@ -14,10 +14,6 @@ async fn fixture(public_url: Option<&str>) -> Fixture {
         public_url.map(|u| PublicUrl::parse(u).unwrap()),
         None,
     ));
-    db.query("INSERT INTO roles (id, name, created_at) VALUES ('r1', 'Family', 1)")
-        .execute(&db)
-        .await
-        .unwrap();
     let users = Arc::new(crate::users::Service::new(crate::users::Store::new(
         db.db().clone(),
     )));
@@ -158,13 +154,6 @@ async fn provider_field_refusals() {
             "unknown_users",
             Input {
                 unknown_users: Some("everyone".into()),
-                ..ok.clone()
-            },
-        ),
-        (
-            "role_ids",
-            Input {
-                role_ids: vec!["nope".into()],
                 ..ok.clone()
             },
         ),

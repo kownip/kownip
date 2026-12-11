@@ -15,7 +15,6 @@ fn provider(id: &str, label: &str, issuer: &str) -> Provider {
         allow_http: false,
         ca_cert: None,
         position: 1,
-        role_ids: vec!["r1".to_string()],
         created_at: Timestamp(1000),
         updated_at: Timestamp(1000),
     }
@@ -37,7 +36,7 @@ fn link(id: &str, user: &str, provider: &str, issuer: &str, subject: &str) -> Li
 }
 
 #[tokio::test]
-async fn delete_refuses_dependents_unless_told_and_removes_links_and_roles() {
+async fn delete_refuses_dependents_unless_told_and_removes_links() {
     let db = open_test_db().await;
     let store = Store::new(db.db().clone());
     store
@@ -124,10 +123,7 @@ async fn delete_refuses_dependents_unless_told_and_removes_links_and_roles() {
         );
     }
     assert!(matches!(store.get("p1").await, Err(Error::NotFound)));
-    for (table, column) in [
-        ("signin_links", "provider_id"),
-        ("signin_provider_roles", "provider_id"),
-    ] {
+    for (table, column) in [("signin_links", "provider_id")] {
         let row = db
             .query(&format!(
                 "SELECT COUNT(*) AS n FROM {table} WHERE {column} = 'p1'"

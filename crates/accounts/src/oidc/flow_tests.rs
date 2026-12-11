@@ -128,7 +128,6 @@ fn dummy_client() -> Client {
         allow_http_redirects: false,
         access_token_ttl_s: 3600,
         refresh_token_ttl_s: 3600,
-        role_ids: vec![],
         created_at: Timestamp(0),
         updated_at: Timestamp(0),
     }
@@ -362,12 +361,7 @@ async fn max_age_counts_from_the_last_sign_in() {
     // Issued 20 s ago, confirmed 5 s ago: young enough.
     let out = h
         .flow
-        .decide(
-            &client,
-            &c,
-            Some(reauthenticated(&h, &user, 20_000, 5_000)),
-            &[],
-        )
+        .decide(&client, &c, Some(reauthenticated(&h, &user, 20_000, 5_000)))
         .await
         .unwrap();
     assert!(matches!(out, Outcome::Code(_)), "{out:?}");
@@ -378,7 +372,6 @@ async fn max_age_counts_from_the_last_sign_in() {
             &client,
             &c,
             Some(reauthenticated(&h, &user, 20_000, 11_000)),
-            &[],
         )
         .await
         .unwrap();
@@ -398,7 +391,6 @@ async fn max_age_is_not_met_by_a_sign_in_in_the_future() {
             &client,
             &c,
             Some(reauthenticated(&h, &user, 20_000, -3_600_000)),
-            &[],
         )
         .await
         .unwrap();
@@ -414,7 +406,7 @@ async fn a_reauthentication_satisfies_prompt_login_and_sets_auth_time() {
     let (_, old) = h.session(&user, 5_000);
     let Outcome::Interaction(id) = h
         .flow
-        .decide(&client, &c, Some((user.clone(), old.clone())), &[])
+        .decide(&client, &c, Some((user.clone(), old.clone())))
         .await
         .unwrap()
     else {
@@ -424,10 +416,7 @@ async fn a_reauthentication_satisfies_prompt_login_and_sets_auth_time() {
     // The same session, confirmed again after the app asked.
     let mut confirmed = old.clone();
     confirmed.signed_in_at = h.now();
-    h.flow
-        .complete(&id, &user, &confirmed, &[], true)
-        .await
-        .unwrap();
+    h.flow.complete(&id, &user, &confirmed, true).await.unwrap();
     let row =
         h.db.query("SELECT auth_time FROM oidc_auth_codes")
             .fetch_one(&h.db)
@@ -451,7 +440,7 @@ async fn a_sign_in_in_the_future_does_not_satisfy_prompt_login() {
     let (_, old) = h.session(&user, 5_000);
     let Outcome::Interaction(id) = h
         .flow
-        .decide(&client, &c, Some((user.clone(), old.clone())), &[])
+        .decide(&client, &c, Some((user.clone(), old.clone())))
         .await
         .unwrap()
     else {
@@ -459,7 +448,7 @@ async fn a_sign_in_in_the_future_does_not_satisfy_prompt_login() {
     };
     let mut ahead = old.clone();
     ahead.signed_in_at = Timestamp(h.now().0 + 3_600_000);
-    let refused = h.flow.complete(&id, &user, &ahead, &[], true).await;
+    let refused = h.flow.complete(&id, &user, &ahead, true).await;
     assert!(
         matches!(refused, Err(CompleteError::ReauthenticationRequired)),
         "{refused:?}"

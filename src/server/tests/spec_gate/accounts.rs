@@ -1,4 +1,4 @@
-//! Accounts: sign-in, passwords, users, roles, library access, access keys,
+//! Accounts: sign-in, passwords, users, library access, access keys,
 //! login codes and passkeys.
 
 use serde_json::json;
@@ -131,36 +131,6 @@ pub(super) async fn users_and_roles() -> Report {
     )
     .await;
 
-    let role = g
-        .send(
-            post("/api/v1/admin/roles").json(json!({"name": "family"})),
-            201,
-        )
-        .await
-        .s("id");
-    g.send(
-        post("/api/v1/admin/roles").json(json!({"name": "family"})),
-        409,
-    )
-    .await;
-    g.send(post("/api/v1/admin/roles").json(json!({"name": " "})), 400)
-        .await;
-    g.send(get("/api/v1/admin/roles"), 200).await;
-    g.send(
-        patch("/api/v1/admin/roles/{id}")
-            .p("id", &role)
-            .json(json!({"name": "relatives"})),
-        200,
-    )
-    .await;
-    g.env.new_role("guests").await;
-    g.send(
-        patch("/api/v1/admin/roles/{id}")
-            .p("id", &role)
-            .json(json!({"name": "guests"})),
-        409,
-    )
-    .await;
     g.send(
         patch("/api/v1/admin/users/{id}")
             .p("id", g.env.user_id("admin").await)
@@ -219,32 +189,16 @@ pub(super) async fn users_and_roles() -> Report {
         .await;
     assert_eq!(refused.json["error"]["code"], "recent_sign_in_required");
     g.send(
-        put("/api/v1/admin/users/{id}/roles")
-            .p("id", &dave)
-            .json(json!({"role_ids": [role]})),
-        200,
-    )
-    .await;
-    g.send(
-        put("/api/v1/admin/users/{id}/roles")
-            .p("id", &dave)
-            .json(json!({"role_ids": ["ghost"]})),
-        404,
-    )
-    .await;
-    g.send(get("/api/v1/admin/users/{id}/roles").p("id", &dave), 200)
-        .await;
-    g.send(
         put("/api/v1/admin/libraries/{id}/access")
             .p("id", &w.films)
-            .json(json!({"role_ids": [role], "user_ids": [dave]})),
+            .json(json!({"user_ids": [dave]})),
         200,
     )
     .await;
     g.send(
         put("/api/v1/admin/libraries/{id}/access")
             .p("id", &w.films)
-            .json(json!({"role_ids": ["ghost"], "user_ids": []})),
+            .json(json!({"user_ids": ["ghost"]})),
         404,
     )
     .await;
@@ -253,36 +207,34 @@ pub(super) async fn users_and_roles() -> Report {
         200,
     )
     .await;
+    g.send(
+        put("/api/v1/admin/users/{id}/libraries")
+            .p("id", &dave)
+            .json(json!({"library_ids": [&w.films]})),
+        200,
+    )
+    .await;
+    g.send(
+        get("/api/v1/admin/users/{id}/libraries").p("id", &dave),
+        200,
+    )
+    .await;
     g.send(get("/api/v1/admin/users/{id}").p("id", &dave), 200)
         .await;
-    g.send(get("/api/v1/admin/roles"), 200).await;
-    // The only role that an app lets in.
-    let app = json!({"name": "Grafana", "redirect_uris": ["https://app.example.com/cb"],
-                     "role_ids": [role]});
+    let app = json!({"name": "Grafana", "redirect_uris": ["https://app.example.com/cb"]});
     let app = g
         .send(post("/api/v1/admin/oidc/clients").json(app), 201)
-        .await;
-    g.send(delete("/api/v1/admin/roles/{id}").p("id", &role), 409)
         .await;
     let app = app.json["client"]["id"].as_str().expect("id").to_string();
     g.send(delete("/api/v1/admin/oidc/clients/{id}").p("id", app), 204)
         .await;
     g.send(
-        put("/api/v1/admin/users/{id}/roles")
-            .p("id", &dave)
-            .json(json!({"role_ids": []})),
-        200,
-    )
-    .await;
-    g.send(
         put("/api/v1/admin/libraries/{id}/access")
             .p("id", &w.films)
-            .json(json!({"role_ids": [], "user_ids": []})),
+            .json(json!({"user_ids": []})),
         200,
     )
     .await;
-    g.send(delete("/api/v1/admin/roles/{id}").p("id", &role), 204)
-        .await;
 
     g.send(
         post("/api/v1/admin/users/{id}/login-codes").p("id", &dave),

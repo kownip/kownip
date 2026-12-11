@@ -55,7 +55,7 @@ export function useDeleteProvider() {
       afterProviderChange(client),
       // The accounts it made that wait for approval go with it.
       client.invalidateQueries({ queryKey: signInKeys.approvals }),
-      client.invalidateQueries({ queryKey: userKeys.directory }),
+      client.invalidateQueries({ queryKey: userKeys.all }),
     ]),
   })
 }
@@ -84,7 +84,7 @@ function afterApproval(client: ReturnType<typeof useQueryClient>) {
   return Promise.all([
     client.invalidateQueries({ queryKey: signInKeys.approvals }),
     client.invalidateQueries({ queryKey: signInKeys.providers }),
-    client.invalidateQueries({ queryKey: userKeys.directory }),
+    client.invalidateQueries({ queryKey: userKeys.all }),
   ])
 }
 

@@ -146,23 +146,6 @@ async fn search_server(providers: Option<Vec<Arc<dyn OnlineProvider>>>) -> TestS
                     as adminsearch::BoxFuture<'static, Result<Vec<adminsearch::User>, String>>
             }
         })),
-        roles: Some(Arc::new({
-            let access = Arc::clone(&access_service);
-            move || {
-                let access = Arc::clone(&access);
-                Box::pin(async move {
-                    let list = access.list_roles().await.map_err(|e| e.to_string())?;
-                    Ok(list
-                        .into_iter()
-                        .map(|r| adminsearch::Role {
-                            id: r.id,
-                            name: r.name,
-                        })
-                        .collect())
-                })
-                    as adminsearch::BoxFuture<'static, Result<Vec<adminsearch::Role>, String>>
-            }
-        })),
         jobs: None,
         library_name: Some(Arc::new({
             let store = Arc::clone(&store);

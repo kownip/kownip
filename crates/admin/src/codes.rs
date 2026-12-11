@@ -16,7 +16,6 @@ moss_platform::error_codes! {
     INVALID_PRIORITY = "invalid_priority", BAD_REQUEST, "The priority is not one of the allowed values.";
     INVALID_RELEASE_NAME = "invalid_release_name", BAD_REQUEST, "The release name is empty or too long.";
     INVALID_REPORT = "invalid_report", BAD_REQUEST, "The report names neither a request nor a job.";
-    INVALID_ROLE = "invalid_role", BAD_REQUEST, "The role is invalid.";
     INVALID_SCHEDULE = "invalid_schedule", BAD_REQUEST, "The schedule is not a valid interval or cron pattern.";
     INVALID_SETTING = "invalid_setting", BAD_REQUEST, "The settings request is invalid.";
     DOTTED_SETTING_NAME = "dotted_setting_name", BAD_REQUEST, "A setting is named by its environment variable (`KOWNIP_*`), not by its dotted `admin.settings.*` name.";
@@ -51,8 +50,6 @@ moss_platform::error_codes! {
     PAUSE_UNSUPPORTED = "pause_unsupported", CONFLICT, "The download client cannot pause or resume the download, or it was deleted.";
     PATH_MAPPING_TAKEN = "path_mapping_taken", CONFLICT, "Another mapping has that host and remote folder.";
     PROFILE_NAME_TAKEN = "profile_name_taken", CONFLICT, "Another profile has that name.";
-    ROLE_NAME_TAKEN = "role_name_taken", CONFLICT, "Another role has that name.";
-    ROLE_RESTRICTS_CLIENT = "role_restricts_client", CONFLICT, "The role is the last one an app lets sign in; remove it from the app first.";
     USERNAME_TAKEN = "username_taken", CONFLICT, "Another user has that username.";
     // 429
     ISSUES_FULL = "issues_full", TOO_MANY_REQUESTS, "The issue list is full until an admin resolves or deletes issues.";

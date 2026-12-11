@@ -1,4 +1,4 @@
-//! Accounts: local users, their credentials, sign-in sessions, roles, grants and
+//! Accounts: local users, their credentials, sign-in sessions, grants and
 //! per-user preferences. Port of `internal/accounts`.
 #![deny(unsafe_code)]
 

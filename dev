@@ -406,17 +406,10 @@ async function makeUsers(port, seed) {
   const setup = await call('POST', '/auth/setup', { username: admin.username, display_name: admin.display_name, password: admin.password })
   token = setup.token
   const ids = new Map([[admin.username, setup.user.id]])
-  const roles = new Map()
-  for (const name of seed.roles) roles.set(name, (await call('POST', '/admin/roles', { name })).id)
   for (const u of seed.users) {
     if (u === admin) continue
     const made = await call('POST', '/admin/users', { username: u.username, display_name: u.display_name, password: u.password, is_admin: !!u.is_admin, permissions: u.permissions ?? [] })
     ids.set(u.username, made.id)
-  }
-  for (const u of seed.users) {
-    if (!u.roles?.length) continue
-    const roleIds = u.roles.map((r) => roles.get(r) ?? (() => { throw new Error(`reset: users.json gives ${u.username} the unknown role ${r}`) })())
-    await call('PUT', `/admin/users/${ids.get(u.username)}/roles`, { role_ids: roleIds })
   }
   return [...ids.keys()]
 }

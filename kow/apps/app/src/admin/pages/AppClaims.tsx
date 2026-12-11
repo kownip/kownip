@@ -48,7 +48,7 @@ export function AppClaims({ client }: { client: OIDCClient }) {
           <p role="status">
             <span className={`pill${preview.data.allowed ? '' : ' warn'}`}>{preview.data.allowed ? 'Allowed to sign in' : 'Not allowed to sign in'}</span>
           </p>
-          {!preview.data.allowed && <p className="drawer-note">This person is disabled, or has none of the allowed roles.</p>}
+          {!preview.data.allowed && <p className="drawer-note">This person is disabled.</p>}
           <Claims title="User info" claims={preview.data.userinfo} />
           <Claims title="ID token" claims={preview.data.id_token} />
           <Claims title="Access token" claims={preview.data.access_token} />

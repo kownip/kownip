@@ -1,6 +1,6 @@
 import { useId, useState, type FormEvent } from 'react'
 import { ConfirmDialog, Drawer, Select, Switch, TextInput } from '@kow/shared'
-import { useDeleteClient, useSaveClient, type OIDCClient, type Role } from '../api/queries/oidc'
+import { useDeleteClient, useSaveClient, type OIDCClient } from '../api/queries/oidc'
 import {
   ACCESS_MAX, ACCESS_MIN, REFRESH_MAX, REFRESH_MIN, TTL_UNITS, draftOf, inputOf, refusalFor, ttlText,
   type Draft, type FieldName, type Refusal, type Ttl,
@@ -13,7 +13,6 @@ import '../components/ListPage.css'
 interface AppDrawerProps {
   /** The app being edited; omit to add one. */
   client?: OIDCClient
-  roles: Role[]
   onClose: () => void
   /** `secret` is the first secret of a new confidential app, to show once. */
   onSaved: (client: OIDCClient, secret: string | null, created: boolean) => void
@@ -46,12 +45,12 @@ function TtlField({ id, label, value, describedBy, invalid, onChange }: {
 }
 
 /** Add or edit an app. A refusal of one field shows under that field; the rest show above the buttons. */
-export function AppDrawer({ client, roles, onClose, onSaved, onDeleted }: AppDrawerProps) {
+export function AppDrawer({ client, onClose, onSaved, onDeleted }: AppDrawerProps) {
   const save = useSaveClient()
   const del = useDeleteClient()
   const ids = {
     name: useId(), redirect_uris: useId(), post_logout_redirect_uris: useId(),
-    access_token_ttl_s: useId(), refresh_token_ttl_s: useId(), role_ids: useId(),
+    access_token_ttl_s: useId(), refresh_token_ttl_s: useId(),
   }
   const [draft, setDraft] = useState<Draft>(() => draftOf(client))
   const [refusal, setRefusal] = useState<Refusal>()
@@ -172,22 +171,6 @@ export function AppDrawer({ client, roles, onClose, onSaved, onDeleted }: AppDra
           <span className="field-hint" id={`${ids.refresh_token_ttl_s}-hint`}>From {ttlText(REFRESH_MIN)} to {ttlText(REFRESH_MAX)}.</span>
           {errorFor('refresh_token_ttl_s')}
         </div>
-
-        <fieldset className="app-options" aria-describedby={`${ids.role_ids}-hint`}>
-          <legend>Allowed roles</legend>
-          <span className="field-hint" id={`${ids.role_ids}-hint`}>
-            {draft.roleIds.length === 0 ? 'No role is picked, so everyone can sign in to this app.' : 'Only people with one of these roles can sign in to this app.'}
-          </span>
-          {roles.map((role) => (
-            <Switch
-              key={role.id}
-              label={role.name}
-              checked={draft.roleIds.includes(role.id)}
-              onChange={(on) => set({ roleIds: on ? [...draft.roleIds, role.id] : draft.roleIds.filter((r) => r !== role.id) })}
-            />
-          ))}
-          {errorFor('role_ids')}
-        </fieldset>
 
         {formError && <p className="form-error" role="alert">{formError}</p>}
         <div className="edit-actions">

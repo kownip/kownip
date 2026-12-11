@@ -1,6 +1,5 @@
 :where(html[data-app="admin"]) {
-/* The Users page's own content: the person cell, the access pills and the phone card. The table, the
-   toolbar, the drawer form and the pills come from components/ and ListPage.css. */
+/* The Users page's own content: the person cell, the access pills, the user modal and the phone card. */
 .users-table td.name .sub { display: block; margin-top: 1px; overflow: hidden; text-overflow: ellipsis; color: var(--faint); font-size: var(--fs-sm); }
 .users-table td.name .you { margin-left: 8px; color: var(--faint); font-size: var(--fs-xs); font-weight: 400; }
 .users-table td.dim { color: var(--muted); }
@@ -10,9 +9,18 @@
 .users-table tr.is-disabled td.name .nm { color: var(--muted); }
 .users-table tr.is-disabled td.access .pill { color: var(--faint); }
 
-/* Add and edit: access is one group, so the Admin switch and the role switches read together. */
-.user-access { display: grid; gap: 10px; margin: 0; padding: 12px 0 0; border: 0; border-top: 1px solid var(--rule); }
-.user-access legend { padding: 0; margin-bottom: 2px; color: var(--faint); font-size: var(--fs-md); }
+/* The user settings modal (`UserModal.tsx`): narrower than the default 1240px sheet so two columns and the side rail read tightly together. */
+.user-modal { --modal-w: 920px; }
+.user-modal .mform-panel > .mform-group + .mform-group,
+.user-modal .user-signin-stack > * + * { margin-top: var(--space-lg); padding-top: var(--space-lg); border-top: 1px solid var(--surface-line); }
+.user-modal .mform-lead { margin-top: -12px; }
+.user-lib-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px var(--space-md); }
+.user-lib-count { color: var(--muted); font-size: var(--fs-sm); }
+.user-lib-actions { display: flex; gap: 8px; }
+.user-lib-skeleton-row { padding: 14px 16px; }
+.user-lib-skeleton-row + .user-lib-skeleton-row { box-shadow: 0 -1px 0 var(--surface-line); }
+.user-signin-stack { display: grid; }
+.user-signin-group .mform-lead { margin-top: 0; }
 
 /* The outside accounts linked to a person, in the drawer: one row each, Unlink at the right. */
 .user-links { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
@@ -43,8 +51,8 @@
   .users-table td.created { display: none; }
 }
 
-/* The one-time sign-in link in the drawer. */
-.signin-link { display: grid; gap: 10px; }
+/* The one-time sign-in link in the modal. */
+.signin-link { display: grid; gap: 12px; }
 .signin-link .link-row { display: flex; gap: 8px; }
 .signin-link .link-row input { flex: 1; min-width: 0; }
 }

@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import {
   ConfirmDialog, ErrorPanel, Menu, Panel, useToast, AddIcon, GearIcon, KeyIcon, RefreshIcon, type MenuEntry, EmptyState, PageHeader
 } from '@kow/shared'
-import { isProviderOff, useDeleteClient, useOidcClients, useOidcRoles, useProviderOn, useRotateKey, type OIDCClient } from '../api/queries/oidc'
+import { isProviderOff, useDeleteClient, useOidcClients, useProviderOn, useRotateKey, type OIDCClient } from '../api/queries/oidc'
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
 import { ADMIN_TABLES } from '../storageKeys'
 import { APPS_PATH } from '../components/navItems'
@@ -42,7 +42,6 @@ export function Apps() {
   const toast = useToast()
   const provider = useProviderOn()
   const clientsQ = useOidcClients(provider.on)
-  const rolesQ = useOidcRoles()
   const rotate = useRotateKey()
   const del = useDeleteClient()
   const tablePrefs = useTablePrefs(TABLE_STORE, DEFAULT_HIDDEN)
@@ -53,15 +52,14 @@ export function Apps() {
   const [shown, setShown] = useState<{ client: OIDCClient; secret: string } | null>(null)
 
   const clients = useMemo(() => clientsQ.data ?? [], [clientsQ.data])
-  const roles = useMemo(() => rolesQ.data ?? [], [rolesQ.data])
   const off = provider.known && (!provider.on || isProviderOff(clientsQ.error))
   const rows = clients
-  const loading = !off && (!provider.known || clientsQ.isPending || rolesQ.isPending)
+  const loading = !off && (!provider.known || clientsQ.isPending)
   const failed = !off && !loading && clientsQ.isError
   const editing = open?.id ? clients.find((c) => c.id === open.id) : undefined
   const lead = off || loading || failed ? '' : `${plural(rows.length, 'app')} · ${rows.filter((c) => c.is_public).length} public`
 
-  const retry = () => { void clientsQ.refetch(); void rolesQ.refetch() }
+  const retry = () => { void clientsQ.refetch() }
 
   const columnChoices = APP_COLUMNS.filter((column) => column.hideable !== false)
   const columnItems: MenuEntry[] = [
@@ -135,7 +133,7 @@ export function Apps() {
       {off ? (
         <ProviderOff />
       ) : loading ? (
-        <AppsTable rows={[]} roles={roles} prefs={tablePrefs} loading onEdit={() => {}} onDelete={() => {}} />
+        <AppsTable rows={[]} prefs={tablePrefs} loading onEdit={() => {}} onDelete={() => {}} />
       ) : failed ? (
         <section aria-label="Apps">
           <ErrorPanel error={clientsQ.error} title="Couldn't load the apps" onRetry={retry} />
@@ -147,14 +145,13 @@ export function Apps() {
       ) : rows.length === 0 ? (
         <EmptyState className="live-none" role="status">No app matches this search.</EmptyState>
       ) : (
-        <AppsTable rows={rows} roles={roles} prefs={tablePrefs} onEdit={(id) => setOpen({ id })} onDelete={setDeleting} />
+        <AppsTable rows={rows} prefs={tablePrefs} onEdit={(id) => setOpen({ id })} onDelete={setDeleting} />
       )}
 
       {open && (open.id === undefined || editing) && (
         <AppDrawer
           key={open.id ?? 'new'}
           client={editing}
-          roles={roles}
           onClose={() => setOpen(null)}
           onSaved={(client, secret, created) => {
             setOpen(null)

@@ -144,7 +144,6 @@ struct ProviderBody {
     client_secret_set: bool,
     scopes: String,
     unknown_users: &'static str,
-    role_ids: Vec<String>,
     allow_http: bool,
     ca_cert: Option<String>,
     redirect_uri: Option<String>,
@@ -168,7 +167,6 @@ impl From<View> for ProviderBody {
             client_secret_set: p.secret.is_set(),
             scopes: p.scopes,
             unknown_users: p.unknown_users.as_str(),
-            role_ids: p.role_ids,
             allow_http: p.allow_http,
             ca_cert: p.ca_cert,
             redirect_uri: v.redirect_uri,
@@ -196,7 +194,6 @@ struct ProviderRequest {
     client_secret: Option<String>,
     scopes: Option<String>,
     unknown_users: Option<String>,
-    role_ids: Vec<String>,
     allow_http: bool,
     ca_cert: Option<String>,
     position: Option<i64>,
@@ -212,7 +209,6 @@ impl From<ProviderRequest> for Input {
             client_secret: r.client_secret.map(Secret::new),
             scopes: r.scopes,
             unknown_users: r.unknown_users,
-            role_ids: r.role_ids,
             allow_http: r.allow_http,
             ca_cert: r.ca_cert,
             position: r.position,
@@ -247,7 +243,6 @@ pub(super) fn failure(error: Error, id: &str) -> Failure {
         Error::NotFound => api::not_found("sign_in_provider", id, "no such sign-in provider"),
         Error::Invalid { field, message } => {
             let expected = match field {
-                "role_ids" => api::Expected::List,
                 "position" => api::Expected::Integer,
                 _ => api::Expected::String,
             };

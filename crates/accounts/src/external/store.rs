@@ -1,4 +1,4 @@
-//! The stored providers, their roles and the links of outside accounts to
+//! The stored providers and the links of outside accounts to
 //! users. The client secret is sealed with the server's secret key
 //! (`platform::sealed`), like an indexer key, so a copy of the database alone
 //! holds no usable secret.
@@ -75,8 +75,6 @@ pub struct Provider {
     pub ca_cert: Option<String>,
     /// The button order.
     pub position: i64,
-    /// The roles a user this provider makes gets.
-    pub role_ids: Vec<String>,
     /// When the provider was added.
     pub created_at: Timestamp,
     /// When it last changed; a flow started before a change fails.
@@ -181,7 +179,7 @@ impl Store {
         Ok(key.seal(&sealed::row_label(TABLE, id), secret))
     }
 
-    fn scan(&self, row: &Row, roles: &HashMap<String, Vec<String>>) -> Result<Provider> {
+    fn scan(&self, row: &Row) -> Result<Provider> {
         let id: String = row.get("id")?;
         let stored: String = row.get("secret")?;
         let label = sealed::row_label(TABLE, &id);
@@ -199,7 +197,6 @@ impl Store {
         };
         let unknown: String = row.get("unknown_users")?;
         Ok(Provider {
-            role_ids: roles.get(&id).cloned().unwrap_or_default(),
             id,
             label: row.get("label")?,
             enabled: row.get("enabled")?,
@@ -217,39 +214,8 @@ impl Store {
         })
     }
 
-    async fn roles(&self, provider_id: Option<&str>) -> Result<HashMap<String, Vec<String>>> {
-        let rows = match provider_id {
-            Some(id) => {
-                self.db
-                    .query(
-                        "SELECT provider_id, role_id FROM signin_provider_roles \
-                         WHERE provider_id = ? ORDER BY role_id",
-                    )
-                    .bind(id.to_string())
-                    .fetch_all(&self.db)
-                    .await?
-            }
-            None => {
-                self.db
-                    .query(
-                        "SELECT provider_id, role_id FROM signin_provider_roles ORDER BY role_id",
-                    )
-                    .fetch_all(&self.db)
-                    .await?
-            }
-        };
-        let mut out: HashMap<String, Vec<String>> = HashMap::new();
-        for row in rows {
-            out.entry(row.get("provider_id")?)
-                .or_default()
-                .push(row.get("role_id")?);
-        }
-        Ok(out)
-    }
-
     /// Every provider, in button order.
     pub async fn list(&self) -> Result<Vec<Provider>> {
-        let roles = self.roles(None).await?;
         let rows = self
             .db
             .query(&format!(
@@ -257,7 +223,7 @@ impl Store {
             ))
             .fetch_all(&self.db)
             .await?;
-        rows.iter().map(|row| self.scan(row, &roles)).collect()
+        rows.iter().map(|row| self.scan(row)).collect()
     }
 
     /// The provider `id`, or [`Error::NotFound`].
@@ -271,8 +237,7 @@ impl Store {
             .fetch_optional(&self.db)
             .await?
             .ok_or(Error::NotFound)?;
-        let roles = self.roles(Some(id)).await?;
-        self.scan(&row, &roles)
+        self.scan(&row)
     }
 
     /// The next free button position.
@@ -310,24 +275,7 @@ impl Store {
         Ok(())
     }
 
-    async fn write_roles(tx: &mut db::Tx, provider: &Provider) -> Result<()> {
-        tx.execute(
-            tx.query("DELETE FROM signin_provider_roles WHERE provider_id = ?")
-                .bind(provider.id.clone()),
-        )
-        .await?;
-        for role in &provider.role_ids {
-            tx.execute(
-                tx.query("INSERT INTO signin_provider_roles (provider_id, role_id) VALUES (?, ?)")
-                    .bind(provider.id.clone())
-                    .bind(role.clone()),
-            )
-            .await?;
-        }
-        Ok(())
-    }
-
-    /// Inserts `provider` with its roles.
+    /// Inserts `provider`.
     pub async fn insert(&self, provider: &Provider) -> Result<()> {
         let sealed = self.seal(&provider.id, &provider.secret)?;
         let mut tx = self.db.begin().await?;
@@ -356,7 +304,6 @@ impl Store {
             )
             .await;
         inserted.map_err(unique_error)?;
-        Store::write_roles(&mut tx, provider).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -414,12 +361,11 @@ impl Store {
             )
             .await;
         updated.map_err(unique_error)?;
-        Store::write_roles(&mut tx, provider).await?;
         tx.commit().await?;
         Ok(())
     }
 
-    /// Deletes the provider `id` with its links and role rows, and the
+    /// Deletes the provider `id` with its links, and the
     /// accounts it made that still wait for approval, in one transaction.
     /// Refused with [`Error::HasDependents`] when some user would be left
     /// with no way to sign in, unless `remove_dependents`. The sessions that
@@ -487,7 +433,6 @@ impl Store {
         let ended = crate::users::revoke_link_sessions_on(&mut tx, &links, at).await?;
         for sql in [
             "DELETE FROM signin_links WHERE provider_id = ?",
-            "DELETE FROM signin_provider_roles WHERE provider_id = ?",
             "DELETE FROM signin_providers WHERE id = ?",
         ] {
             tx.execute(tx.query(sql).bind(id.to_string())).await?;
@@ -651,7 +596,6 @@ pub(crate) async fn delete_pending_user_on(tx: &mut db::Tx, user_id: &str) -> Re
     // Tables with a foreign key to users cascade; these have none.
     for sql in [
         "DELETE FROM signin_links WHERE user_id = ?",
-        "DELETE FROM user_roles WHERE user_id = ?",
         "DELETE FROM access_grants WHERE principal_type = 'user' AND principal_id = ?",
         "DELETE FROM user_permissions WHERE user_id = ?",
         "DELETE FROM login_codes WHERE user_id = ?",

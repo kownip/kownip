@@ -463,13 +463,12 @@ impl Flow {
     }
 
     /// Decides what a checked request leads to. `session` is the signed-in
-    /// user and session, if any; `user_role_ids` are that user's roles.
+    /// user and session, if any.
     pub async fn decide(
         &self,
         client: &Client,
         checked: &Checked,
         session: Option<(users::User, users::AuthSession)>,
-        user_role_ids: &[String],
     ) -> Result<Outcome, db::Error> {
         let now = (self.now)();
         let session = session.filter(|(user, _)| !user.disabled);
@@ -487,7 +486,7 @@ impl Flow {
         }
         let mut needs_consent = false;
         if let Some((user, _)) = &session {
-            if !claims::allowed(client, user, user_role_ids) {
+            if !claims::allowed(user) {
                 return Ok(Outcome::Error(auth_error(
                     "access_denied",
                     "the user may not sign in to this app",
@@ -705,7 +704,6 @@ impl Flow {
         id: &str,
         user: &users::User,
         session: &users::AuthSession,
-        user_role_ids: &[String],
         approve: bool,
     ) -> Result<Completed, CompleteError> {
         let Some(i) = self.load_interaction(id).await? else {
@@ -734,7 +732,7 @@ impl Flow {
                 i.state.as_deref(),
             )
         };
-        if !claims::allowed(&client, user, user_role_ids) {
+        if !claims::allowed(user) {
             return Ok(denied("the user may not sign in to this app"));
         }
         if !approve {

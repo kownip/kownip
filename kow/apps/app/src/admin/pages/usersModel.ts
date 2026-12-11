@@ -1,18 +1,22 @@
 import { ApiError, describeError } from '@kow/shared'
-import { PASSWORD_HINT, type Role, type User } from '../api/queries/users'
+import type { Library } from '../api/queries/libraries'
+import { PASSWORD_HINT, type User } from '../api/queries/users'
 
-/** What a person can see: everything, some roles, or (moss denies by default) nothing yet. */
+/** What a person can see: everything, specific libraries, or (moss denies by default) nothing yet. */
 export type Access =
   | { kind: 'admin' }
-  | { kind: 'roles'; names: string[] }
+  | { kind: 'libraries'; names: string[]; count: number }
   | { kind: 'none' }
 
-export function accessOf(user: User, roles: Role[]): Access {
+export function accessOf(user: User, libraries: Pick<Library, 'id' | 'name'>[]): Access {
   if (user.is_admin) return { kind: 'admin' }
-  const names = roles.filter((r) => user.role_ids.includes(r.id)).map((r) => r.name)
-  if (names.length > 0) return { kind: 'roles', names }
-  // A direct library grant is still access, so the person is not "no access".
-  return user.library_ids.length > 0 ? { kind: 'roles', names: [] } : { kind: 'none' }
+  if (user.library_ids.length === 0) return { kind: 'none' }
+  const nameOf = new Map(libraries.map((lib) => [lib.id, lib.name]))
+  const names = user.library_ids.flatMap((id) => {
+    const name = nameOf.get(id)
+    return name ? [name] : []
+  })
+  return { kind: 'libraries', names, count: user.library_ids.length }
 }
 
 export type FilterId = 'all' | 'admins' | 'disabled' | 'none'
@@ -53,7 +57,7 @@ export function leadLine(rows: UserRow[]): string {
 
 export type SortKey = 'name' | 'access' | 'status' | 'created' | 'last'
 
-const ACCESS_RANK = { admin: 0, roles: 1, none: 2 } as const
+const ACCESS_RANK = { admin: 0, libraries: 1, none: 2 } as const
 
 export function userSortValue(row: UserRow, key: SortKey): number | string | undefined {
   switch (key) {

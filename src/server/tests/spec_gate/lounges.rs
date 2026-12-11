@@ -82,7 +82,7 @@ async fn join(g: &Gate, addr: SocketAddr, req: Req, device: &str) -> Socket {
 pub(super) async fn run() -> Report {
     let w = World::build().await;
     let g = &w.g;
-    let everyone = json!({"role_ids": [], "user_ids": [g.env.user_id("viewer").await]});
+    let everyone = json!({"user_ids": [g.env.user_id("viewer").await]});
     g.send(
         put("/api/v1/admin/libraries/{id}/access")
             .p("id", &w.films)

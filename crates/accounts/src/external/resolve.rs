@@ -9,9 +9,9 @@
 //!    an account and signs it in.
 //!
 //! No email is ever used to find, match or link a user: kownip has no email
-//! service to prove who owns an address. A made user is never an admin, has
-//! no password, and gets the provider's roles; a verified provider email
-//! fills its email only when no other user has that address.
+//! service to prove who owns an address. A made user is never an admin and has
+//! no password; a verified provider email fills its email only when no other
+//! user has that address.
 
 use super::callback::{Account, Checked, Refusal};
 use super::flow::Intent;
@@ -251,9 +251,9 @@ impl Service {
         })
     }
 
-    /// Makes a user for `account` with the provider's roles and the link, in
-    /// one transaction; locked and waiting for approval when `pending`.
-    /// Answers the user and the link id.
+    /// Makes a user for `account` with the link, in one transaction; locked
+    /// and waiting for approval when `pending`. Answers the user and the link
+    /// id.
     async fn make_user(
         &self,
         provider: &Provider,
@@ -330,15 +330,6 @@ impl Service {
                 n += 1;
             }
         };
-        for role in &provider.role_ids {
-            tx.execute(
-                tx.query("INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)")
-                    .bind(user.id.clone())
-                    .bind(role.clone()),
-            )
-            .await
-            .map_err(super::store::Error::from)?;
-        }
         let link = Link {
             id: random::hex(16),
             user_id: user.id.clone(),

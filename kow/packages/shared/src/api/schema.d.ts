@@ -4756,8 +4756,8 @@ export interface paths {
          * @description The admin site's search, separate from `search`. It finds admin pages
          *     and settings (name and label, then description, typos tolerated;
          *     values are never searched), files by their path in the library,
-         *     users, roles and jobs. Hits come grouped by kind in this order:
-         *     `page`, `setting`, `user`, `role`, `file`, `job`, at most `limit` of
+         *     users and jobs. Hits come grouped by kind in this order:
+         *     `page`, `setting`, `user`, `file`, `job`, at most `limit` of
          *     each. There is no cursor.
          */
         get: operations["adminSearch"];
@@ -6061,68 +6061,21 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/admin/roles": {
+    "/api/v1/admin/users/{id}/libraries": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Roles */
-        get: operations["listRoles"];
-        put?: never;
+        /** A user's libraries */
+        get: operations["getUserLibraries"];
         /**
-         * Create a role
-         * @description A name is 1-32 characters of `a-z`, `0-9`, dot, underscore or dash.
-         *     No role is built in; administrators do not need one.
+         * Replace a user's libraries
+         * @description Replaces the whole set. An unknown user or library answers 404 and
+         *     changes nothing. `library_ids` is required.
          */
-        post: operations["createRole"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/roles/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /**
-         * Delete a role
-         * @description Also removes its memberships and library grants. Answers 409
-         *     `role_restricts_client` when the role is the only role an OpenID
-         *     Connect app lets sign in: deleting it would open the app to every user,
-         *     so remove the role from the app first. Members who only used an app
-         *     through this role lose that app's refresh tokens.
-         */
-        delete: operations["deleteRole"];
-        options?: never;
-        head?: never;
-        /** Rename a role */
-        patch: operations["renameRole"];
-        trace?: never;
-    };
-    "/api/v1/admin/users/{id}/roles": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** A user's roles */
-        get: operations["getUserRoles"];
-        /**
-         * Replace a user's roles
-         * @description Replaces the whole set. An unknown user or role answers 404 and
-         *     changes nothing. `role_ids` is required.
-         */
-        put: operations["setUserRoles"];
+        put: operations["setUserLibraries"];
         post?: never;
         delete?: never;
         options?: never;
@@ -6139,14 +6092,14 @@ export interface paths {
         };
         /**
          * Who may see a library
-         * @description The roles and users granted this library. Administrators see every
+         * @description The users granted this library. Administrators see every
          *     library without a grant.
          */
         get: operations["getLibraryAccess"];
         /**
          * Replace who may see a library
-         * @description Replaces the whole set. An unknown library, role or user answers 404
-         *     and changes nothing. Both lists are required.
+         * @description Replaces the whole set. An unknown library or user answers 404
+         *     and changes nothing. `user_ids` is required.
          */
         put: operations["setLibraryAccess"];
         post?: never;
@@ -6418,7 +6371,7 @@ export interface paths {
          *
          *     Parameters: `client_id` and `redirect_uri` (required), `response_type`
          *     (must be `code`), `scope` (must include `openid`; the known scopes are
-         *     `openid`, `profile`, `email` and `groups`, others are dropped), `state`
+         *     `openid`, `profile` and `email`, others are dropped), `state`
          *     and `nonce` (at most 512 bytes each), `code_challenge` with
          *     `code_challenge_method=S256` (43 to 128 characters of `A-Z a-z 0-9 - . _ ~`;
          *     required when the client requires PKCE; `plain` is refused),
@@ -6659,8 +6612,8 @@ export interface paths {
         };
         /**
          * The signed-in user's claims
-         * @description The claims the access token's scopes release (`sub` always; `profile`,
-         *     `email` and `groups` as granted). Send the access token from `oidcToken`
+         * @description The claims the access token's scopes release (`sub` always; `profile` and
+         *     `email` as granted). Send the access token from `oidcToken`
          *     as `Authorization: Bearer <token>`, which is not a moss session token,
          *     so `security` is empty. The token must be a current access token of this
          *     issuer; the client must still exist and the user must still exist, be
@@ -6874,7 +6827,7 @@ export interface paths {
          *     https, http on localhost or a loopback address, a reverse-domain scheme for a
          *     native app (such as `com.example.app:/callback`), or any http only when
          *     `allow_http_redirects` is on. They are compared exactly. A public client
-         *     always requires PKCE. Empty `role_ids` means every user may sign in.
+         *     always requires PKCE.
          *     An app gets lasting tokens for users, so this needs a sign-in in the
          *     last 10 minutes, else 403 `recent_sign_in_required`.
          */
@@ -6964,8 +6917,7 @@ export interface paths {
         /**
          * Preview the claims a user would release to a client
          * @description Shows what the client would receive if the user signed in with the scopes
-         *     `openid profile email groups`. `allowed` is false when the user is disabled or
-         *     the client lists roles and the user holds none of them. The tokens are a
+         *     `openid profile email`. `allowed` is false when the user is disabled. The tokens are a
          *     preview: they carry no `exp` or `iat`, and `iss` is null when this server is not
          *     an OpenID Connect provider.
          */
@@ -7029,8 +6981,8 @@ export interface paths {
         post?: never;
         /**
          * Delete an outside sign-in provider
-         * @description Deletes the provider with every outside account linked through it,
-         *     its roles, and the accounts it made that still wait for approval.
+         * @description Deletes the provider with every outside account linked through it
+         *     and the accounts it made that still wait for approval.
          *     Refused with `provider_has_dependents` (`details.count`) while
          *     someone could then sign in no other way, unless
          *     `?dependents=remove`: they keep their account and need a sign-in
@@ -7122,7 +7074,7 @@ export interface paths {
         post?: never;
         /**
          * Refuse a waiting account
-         * @description Deletes the account, which never signed in, with its link and roles.
+         * @description Deletes the account, which never signed in, with its link.
          *     Needs a sign-in in the last 10 minutes, else 403 `recent_sign_in_required` and nothing changes.
          */
         delete: operations["refuseSignIn"];
@@ -7959,7 +7911,6 @@ export interface components {
          *     - `invalid_release_name` (400): The release name is empty or too long.
          *     - `invalid_report` (400): The report names neither a request nor a job.
          *     - `invalid_request` (400): The request for a title is invalid; `details.field` names the field.
-         *     - `invalid_role` (400): The role is invalid.
          *     - `invalid_root_path` (400): The library root path is invalid.
          *     - `invalid_scan_interval` (400): The scan interval is out of range.
          *     - `invalid_scan_schedule` (400): The library scan schedule is not a valid schedule.
@@ -8051,8 +8002,6 @@ export interface components {
          *     - `reauthentication_required` (409): The app asked the user to sign in again; sign in and retry.
          *     - `request_exists` (409): The film already has an open request in that library; `details.request_id` names it.
          *     - `request_state` (409): The request is not in a state that allows this.
-         *     - `role_name_taken` (409): Another role has that name.
-         *     - `role_restricts_client` (409): The role is the last one an app lets sign in; remove it from the app first.
          *     - `signin_provider_off` (409): The sign-in provider is turned off.
          *     - `too_many_secrets` (409): The client keeps the most secrets allowed.
          *     - `user_in_room` (409): The user is already in a Lounge Room.
@@ -8082,7 +8031,7 @@ export interface components {
          *     - `unhealthy` (503): The database is unreachable.
          * @enum {string}
          */
-        ErrorCode: "dotted_setting_name" | "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_field" | "invalid_client_name" | "invalid_collection_id" | "invalid_cursor" | "invalid_dependents" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_provider_field" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_reason" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_role" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_segments" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_stream_marker" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_width" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "dav_needs_https" | "files_not_writable" | "forbidden" | "forbidden_origin" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "public_url_mismatch" | "recent_sign_in_required" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "body_timeout" | "already_running" | "already_set_up" | "client_has_dependents" | "client_is_public" | "detection_off" | "download_client_name_taken" | "email_taken" | "export_off" | "folder_taken" | "format_name_taken" | "grab_closed" | "grab_exists" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "issuer_has_links" | "issuer_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "library_busy" | "library_exists" | "no_download_client" | "no_playable_file" | "no_profile" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_runnable" | "not_running" | "not_usenet_client" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "path_mapping_taken" | "pause_unsupported" | "profile_name_taken" | "provider_has_dependents" | "provider_label_taken" | "public_url_required" | "reauthentication_required" | "request_exists" | "request_state" | "role_name_taken" | "role_restricts_client" | "signin_provider_off" | "too_many_secrets" | "user_in_room" | "username_taken" | "body_too_large" | "unsupported_media_type" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "signin_provider_unreachable" | "no_providers" | "preparing" | "signin_busy" | "source_unavailable" | "transcode_busy" | "unhealthy";
+        ErrorCode: "dotted_setting_name" | "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_field" | "invalid_client_name" | "invalid_collection_id" | "invalid_cursor" | "invalid_dependents" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_provider_field" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_reason" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_segments" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_stream_marker" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_width" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "dav_needs_https" | "files_not_writable" | "forbidden" | "forbidden_origin" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "public_url_mismatch" | "recent_sign_in_required" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "body_timeout" | "already_running" | "already_set_up" | "client_has_dependents" | "client_is_public" | "detection_off" | "download_client_name_taken" | "email_taken" | "export_off" | "folder_taken" | "format_name_taken" | "grab_closed" | "grab_exists" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "issuer_has_links" | "issuer_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "library_busy" | "library_exists" | "no_download_client" | "no_playable_file" | "no_profile" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_runnable" | "not_running" | "not_usenet_client" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "path_mapping_taken" | "pause_unsupported" | "profile_name_taken" | "provider_has_dependents" | "provider_label_taken" | "public_url_required" | "reauthentication_required" | "request_exists" | "request_state" | "signin_provider_off" | "too_many_secrets" | "user_in_room" | "username_taken" | "body_too_large" | "unsupported_media_type" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "signin_provider_unreachable" | "no_providers" | "preparing" | "signin_busy" | "source_unavailable" | "transcode_busy" | "unhealthy";
         User: {
             id: string;
             username: string;
@@ -8092,11 +8041,10 @@ export interface components {
         /**
          * @description A user as an administrator sees it. Never carries credentials.
          *     `last_seen_at` is the newest `last_seen_at` of the user's sessions
-         *     (revoked ones included), null if the user never signed in. `role_ids`
-         *     and `library_ids` are the direct grants: a role's libraries reach the
-         *     user through the role, not here. A user with no role and no grant sees
-         *     no library (default deny). `permissions` is what the user holds:
-         *     every one for an administrator.
+         *     (revoked ones included), null if the user never signed in. `library_ids`
+         *     are the direct grants. A non-admin user with no grant sees no library
+         *     (default deny). `permissions` is what the user holds: every one for an
+         *     administrator.
          */
         AdminUser: {
             id: string;
@@ -8114,14 +8062,12 @@ export interface components {
             email_verified: boolean;
             /** Format: date-time */
             last_seen_at: string | null;
-            role_ids: string[];
             library_ids: string[];
             permissions: components["schemas"]["Permission"][];
         };
         /**
          * @description An app that signs in through this server. Redirect URIs are compared
-         *     exactly. A public client always requires PKCE and has no secrets. Empty
-         *     `role_ids` means every user may use the client.
+         *     exactly. A public client always requires PKCE and has no secrets.
          */
         OIDCClient: {
             id: string;
@@ -8134,7 +8080,6 @@ export interface components {
             allow_http_redirects: boolean;
             access_token_ttl_s: number;
             refresh_token_ttl_s: number;
-            role_ids: string[];
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -8233,8 +8178,7 @@ export interface components {
          *     `com.example.app:/callback`; or http on any host when
          *     `allow_http_redirects` is true. Up to 20 each, no duplicates, and at
          *     least one redirect URI. They are matched exactly. `is_public` true
-         *     forces `require_pkce` true. Each role in `role_ids` must exist; empty
-         *     means every user.
+         *     forces `require_pkce` true.
          */
         OIDCClientInput: {
             name: string;
@@ -8253,8 +8197,6 @@ export interface components {
             access_token_ttl_s?: number;
             /** @default 2592000 */
             refresh_token_ttl_s?: number;
-            /** @default [] */
-            role_ids?: string[];
         };
         /** @description A client secret as listed. The secret text is shown once, when it is created, and is never returned again. */
         OIDCClientSecret: {
@@ -8266,23 +8208,10 @@ export interface components {
             /** Format: date-time */
             last_used_at: string | null;
         };
-        /**
-         * @description A named group of users. `member_count` is the users holding the role;
-         *     `library_ids` are the libraries granted to it.
-         */
-        Role: {
-            id: string;
-            name: string;
-            /** Format: date-time */
-            created_at: string;
-            member_count: number;
+        UserLibraries: {
             library_ids: string[];
         };
-        UserRoles: {
-            role_ids: string[];
-        };
         LibraryAccess: {
-            role_ids: string[];
             user_ids: string[];
         };
         JWKS: {
@@ -9628,7 +9557,6 @@ export interface components {
              * @example page
              * @example setting
              * @example user
-             * @example role
              * @example file
              * @example job
              */
@@ -10347,8 +10275,6 @@ export interface components {
              * @enum {string}
              */
             unknown_users: "refuse" | "pending" | "create";
-            /** @description Roles of the accounts this provider makes. */
-            role_ids: string[];
             /** @description Plain http to the issuer's own host, only on a home-network address. */
             allow_http: boolean;
             /** @description Extra trusted CA certificates, PEM. */
@@ -10391,7 +10317,6 @@ export interface components {
              * @enum {string}
              */
             unknown_users?: "refuse" | "pending" | "create";
-            role_ids?: string[];
             /** @default false */
             allow_http?: boolean;
             ca_cert?: string | null;
@@ -13096,15 +13021,6 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description The role name is invalid (`invalid_role`). */
-        InvalidRole: {
-            headers: {
-                [name: string]: unknown;
-            };
-            content: {
-                "application/json": components["schemas"]["Error"];
-            };
-        };
         /** @description Another custom format has that name (`format_name_taken`). */
         FormatNameTaken: {
             headers: {
@@ -13205,15 +13121,6 @@ export interface components {
          *     (`download_client_error`); `error.details.reason` says how.
          */
         DownloadClientError: {
-            headers: {
-                [name: string]: unknown;
-            };
-            content: {
-                "application/json": components["schemas"]["Error"];
-            };
-        };
-        /** @description Another role has that name (`role_name_taken`). */
-        RoleNameTaken: {
             headers: {
                 [name: string]: unknown;
             };
@@ -21789,61 +21696,7 @@ export interface operations {
             };
         };
     };
-    listRoles: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Every role, ordered by name. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        items: components["schemas"]["Role"][];
-                    };
-                };
-            };
-            401: components["responses"]["Unauthenticated"];
-            403: components["responses"]["Forbidden"];
-        };
-    };
-    createRole: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    name: string;
-                };
-            };
-        };
-        responses: {
-            /** @description The new role. */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Role"];
-                };
-            };
-            400: components["responses"]["InvalidRole"];
-            401: components["responses"]["Unauthenticated"];
-            403: components["responses"]["Forbidden"];
-            409: components["responses"]["RoleNameTaken"];
-        };
-    };
-    deleteRole: {
+    getUserLibraries: {
         parameters: {
             query?: never;
             header?: never;
@@ -21854,28 +21707,21 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Deleted. */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            401: components["responses"]["Unauthenticated"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            /** @description The role is the last role of an app (`role_restricts_client`). */
-            409: {
+            /** @description The libraries granted to the user. */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Error"];
+                    "application/json": components["schemas"]["UserLibraries"];
                 };
             };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
-    renameRole: {
+    setUserLibraries: {
         parameters: {
             query?: never;
             header?: never;
@@ -21886,75 +21732,17 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    name: string;
-                };
+                "application/json": components["schemas"]["UserLibraries"];
             };
         };
         responses: {
-            /** @description The renamed role. */
+            /** @description The libraries granted to the user. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Role"];
-                };
-            };
-            400: components["responses"]["InvalidRole"];
-            401: components["responses"]["Unauthenticated"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            409: components["responses"]["RoleNameTaken"];
-        };
-    };
-    getUserRoles: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: components["parameters"]["Id"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The roles the user holds. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["UserRoles"];
-                };
-            };
-            401: components["responses"]["Unauthenticated"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-        };
-    };
-    setUserRoles: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: components["parameters"]["Id"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UserRoles"];
-            };
-        };
-        responses: {
-            /** @description The roles the user now holds. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["UserRoles"];
+                    "application/json": components["schemas"]["UserLibraries"];
                 };
             };
             400: components["responses"]["InvalidAccess"];

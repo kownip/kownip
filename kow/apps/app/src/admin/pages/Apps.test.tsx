@@ -8,13 +8,13 @@ import { AuthProvider } from '@kow/shared'
 
 interface Client {
   id: string; name: string; redirect_uris: string[]; post_logout_redirect_uris: string[]; is_public: boolean; require_pkce: boolean
-  skip_consent: boolean; allow_http_redirects: boolean; access_token_ttl_s: number; refresh_token_ttl_s: number; role_ids: string[]
+  skip_consent: boolean; allow_http_redirects: boolean; access_token_ttl_s: number; refresh_token_ttl_s: number
   created_at: string; updated_at: string
 }
 
 const made = (id: string, name: string, extra: Partial<Client> = {}): Client => ({
   id, name, redirect_uris: ['https://wiki.example.com/cb'], post_logout_redirect_uris: [], is_public: false, require_pkce: false,
-  skip_consent: false, allow_http_redirects: false, access_token_ttl_s: 3600, refresh_token_ttl_s: 2592000, role_ids: [],
+  skip_consent: false, allow_http_redirects: false, access_token_ttl_s: 3600, refresh_token_ttl_s: 2592000,
   created_at: '2026-03-18T18:02:00Z', updated_at: '2026-03-18T18:02:00Z', ...extra,
 })
 
@@ -33,7 +33,7 @@ beforeEach(() => {
   createRefusal = undefined
   calls = []
   clients = [
-    made('c-wiki', 'Wiki', { role_ids: ['r-family'] }),
+    made('c-wiki', 'Wiki'),
     made('c-phone', 'Phone app', { is_public: true, require_pkce: true }),
   ]
   secrets = [{ id: 's1', prefix: 'abcd', created_at: '2026-03-18T18:02:00Z', last_used_at: null }]
@@ -44,7 +44,6 @@ beforeEach(() => {
     calls.push({ key: `${method} ${path}`, body })
     if (path === '/api/v1/auth/me') return json(200, { id: 'u-ada', username: 'ada', display_name: 'Ada', is_admin: true, disabled: false, created_at: '', updated_at: '' })
     if (path === '/api/v1/server') return json(200, { name: '', version: 'dev', spec_version: '1', signin: { methods: ['passkey', 'password'], artwork: 'forest' }, oidc_provider: providerOn })
-    if (path === '/api/v1/admin/roles') return json(200, { items: [{ id: 'r-family', name: 'family', created_at: '', member_count: 1, library_ids: [] }, { id: 'r-kids', name: 'kids', created_at: '', member_count: 0, library_ids: [] }] })
     if (path === '/api/v1/admin/users') return json(200, { items: [{ id: 'u-linus', username: 'linus', display_name: 'Linus', is_admin: false, disabled: false, created_at: '', updated_at: '' }], next_cursor: null })
     if (path === '/.well-known/openid-configuration') return json(200, { issuer: 'https://kownip.example.com' })
     if (path === '/api/v1/admin/oidc/keys/rotate') return json(200, { kid: 'k2' })
@@ -56,7 +55,7 @@ beforeEach(() => {
       return json(201, { client: c, secret: body.is_public ? null : 'sekret-value-1' })
     }
     const preview = path.match(/^\/api\/v1\/admin\/oidc\/clients\/([^/]+)\/preview\/([^/]+)$/)
-    if (preview) return json(200, { allowed: true, id_token: { sub: 'u-linus', name: 'Linus' }, userinfo: { email: 'linus@example.com', groups: ['family'] }, access_token: { aud: preview[1] } })
+    if (preview) return json(200, { allowed: true, id_token: { sub: 'u-linus', name: 'Linus' }, userinfo: { email: 'linus@example.com' }, access_token: { aud: preview[1] } })
     const secretOne = path.match(/^\/api\/v1\/admin\/oidc\/clients\/([^/]+)\/secrets\/([^/]+)$/)
     if (secretOne && method === 'DELETE') { secrets = secrets.filter((s) => s.id !== secretOne[2]); return json(204) }
     if (path.endsWith('/secrets') && method === 'GET') return json(200, { items: secrets })
@@ -129,7 +128,7 @@ test('edits an app and sends every field in a PUT', async () => {
   await waitFor(() => expect(sent('PUT /api/v1/admin/oidc/clients/c-wiki')).toHaveLength(1))
   expect(sent('PUT /api/v1/admin/oidc/clients/c-wiki')[0]!.body).toEqual({
     name: 'Wiki 2', redirect_uris: ['https://wiki.example.com/cb'], post_logout_redirect_uris: [], is_public: false, require_pkce: false,
-    skip_consent: true, allow_http_redirects: false, access_token_ttl_s: 3600, refresh_token_ttl_s: 2592000, role_ids: ['r-family'],
+    skip_consent: true, allow_http_redirects: false, access_token_ttl_s: 3600, refresh_token_ttl_s: 2592000,
   })
 })
 
@@ -161,7 +160,6 @@ test('previews the claims of a person and shows the setup values', async () => {
   fireEvent.change(picker, { target: { value: 'u-linus' } })
   expect(await within(section).findByText('Allowed to sign in')).toBeTruthy()
   expect(within(section).getByText('linus@example.com')).toBeTruthy()
-  expect(within(section).getByText('["family"]')).toBeTruthy()
 
   const setup = screen.getByRole('region', { name: 'Setup help' })
   expect(await within(setup).findByText('https://kownip.example.com/.well-known/openid-configuration')).toBeTruthy()

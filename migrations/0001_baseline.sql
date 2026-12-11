@@ -90,13 +90,6 @@ CREATE TABLE signin_providers (
 	updated_at    BIGINT NOT NULL
 );
 
--- The roles a user made by a provider gets (like oidc_client_roles).
-CREATE TABLE signin_provider_roles (
-	provider_id TEXT NOT NULL,
-	role_id     TEXT NOT NULL,
-	PRIMARY KEY (provider_id, role_id)
-);
-
 -- Outside accounts that sign in as a user. (issuer, subject) is the outside
 -- account (OIDC Core 5.7); the issuer is copied so a provider row cannot move
 -- links to another issuer. A user may link any number of outside accounts,
@@ -117,32 +110,19 @@ CREATE TABLE signin_links (
 CREATE INDEX signin_links_provider ON signin_links (provider_id);
 CREATE INDEX signin_links_user ON signin_links (user_id);
 
--- Roles and library access. A role groups users; a grant says a role, or one
--- user directly, may see a library. No foreign keys: rows are cleaned up by the
--- code that deletes their owner, as with watch_progress.
-CREATE TABLE roles (
-	id         TEXT PRIMARY KEY,
-	name       TEXT NOT NULL UNIQUE,
-	created_at BIGINT NOT NULL
-);
-
-CREATE TABLE user_roles (
-	user_id TEXT NOT NULL,
-	role_id TEXT NOT NULL,
-	PRIMARY KEY (user_id, role_id)
-);
-
 -- A permission is a row per user; admins hold every permission without a
--- row. No foreign keys, as with user_roles: reads join on users, so rows of a
--- deleted user are ignored.
+-- row. No foreign keys: reads join on users, so rows of a deleted user are
+-- ignored.
 CREATE TABLE user_permissions (
 	user_id    TEXT NOT NULL,
 	permission TEXT NOT NULL,
 	PRIMARY KEY (user_id, permission)
 );
 
+-- Library access grants per user. No foreign keys: rows are cleaned up by the
+-- code that deletes their owner, as with watch_progress.
 CREATE TABLE access_grants (
-	principal_type TEXT NOT NULL CHECK (principal_type IN ('role', 'user')),
+	principal_type TEXT NOT NULL CHECK (principal_type IN ('user')),
 	principal_id   TEXT NOT NULL,
 	scope_type     TEXT NOT NULL CHECK (scope_type IN ('library')),
 	scope_id       TEXT NOT NULL,
@@ -1252,8 +1232,7 @@ CREATE TABLE oidc_signing_keys (
 	retired_at BIGINT
 );
 
--- Apps that sign in through moss (OIDC clients), their secrets (hashed) and
--- the roles allowed to use them (none listed = every user).
+-- Apps that sign in through moss (OIDC clients) and their secrets (hashed).
 CREATE TABLE oidc_clients (
 	id                        TEXT PRIMARY KEY,
 	name                      TEXT NOT NULL,
@@ -1278,12 +1257,6 @@ CREATE TABLE oidc_client_secrets (
 	last_used_at BIGINT
 );
 CREATE INDEX oidc_client_secrets_client_id ON oidc_client_secrets (client_id);
-
-CREATE TABLE oidc_client_roles (
-	client_id TEXT NOT NULL,
-	role_id   TEXT NOT NULL,
-	PRIMARY KEY (client_id, role_id)
-);
 
 -- The OIDC sign-in flow: pending authorize requests waiting for the web app
 -- (interactions), what each user agreed to share with each app (consents),

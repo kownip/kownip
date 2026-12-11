@@ -17,7 +17,6 @@ export const oidcKeys = {
 export type OIDCClient = components['schemas']['OIDCClient']
 export type OIDCClientInput = components['schemas']['OIDCClientInput']
 export type OIDCClientSecret = components['schemas']['OIDCClientSecret']
-export type Role = components['schemas']['Role']
 
 /** moss answers 404 `not_found` with resource `oidc` when it is not an OpenID Connect provider. */
 export function isProviderOff(error: unknown): boolean {
@@ -98,11 +97,6 @@ export function useClaimsPreview(id: string, userId: string | undefined) {
 
 export const useRotateKey = () =>
   useMutation({ mutationFn: () => api.post('/api/v1/admin/oidc/keys/rotate') })
-
-/** The roles for the allowed-roles picker. */
-export function useOidcRoles() {
-  return useQuery({ queryKey: ['oidc', 'roles'], queryFn: () => api.get('/api/v1/admin/roles').then((r) => r.items) })
-}
 
 /** The first page of users, for the preview picker. */
 export function useOidcUsers(enabled: boolean) {

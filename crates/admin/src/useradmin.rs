@@ -90,7 +90,11 @@ impl Handler {
     /// The wire shape of `us`, with their sign-in and grant summaries read in
     /// one pass over the sessions and grants tables.
     async fn bodies(&self, us: &[User]) -> Result<Vec<UserBody>, Failure> {
-        let grants = self.access.all_grants().await.map_err(Failure::internal)?;
+        let user_libraries = self
+            .access
+            .user_library_map()
+            .await
+            .map_err(Failure::internal)?;
         let seen = self.users.last_seen().await.map_err(Failure::internal)?;
         let mut held = match &self.permissions {
             Some(store) => store.all().await.map_err(Failure::internal)?,
@@ -98,7 +102,7 @@ impl Handler {
         };
         let mut out = Vec::with_capacity(us.len());
         for user in us {
-            let mut body = user_body(user, &grants, &seen);
+            let mut body = user_body(user, &user_libraries, &seen);
             body.permissions =
                 permissions::effective(user.is_admin, held.remove(&user.id).unwrap_or_default());
             out.push(body);
@@ -234,8 +238,8 @@ async fn patch(
 }
 
 /// The wire shape of a user. It carries no credential data. `last_seen_at` is
-/// null until the user signs in; `role_ids` and `library_ids` are the direct
-/// grants, so a user with neither sees nothing.
+/// null until the user signs in; `library_ids` are the direct grants, so a
+/// non-admin user with none sees nothing.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct UserBody {
     /// The user id.
@@ -258,8 +262,6 @@ pub struct UserBody {
     pub email_verified: bool,
     /// When the user last signed in, or null.
     pub last_seen_at: Option<Timestamp>,
-    /// The roles the user holds.
-    pub role_ids: Vec<String>,
     /// The libraries granted to the user directly.
     pub library_ids: Vec<String>,
     /// The permissions the user has; an administrator has them all.
@@ -268,7 +270,7 @@ pub struct UserBody {
 
 fn user_body(
     user: &User,
-    grants: &access::Grants,
+    user_libraries: &std::collections::HashMap<String, Vec<String>>,
     seen: &std::collections::HashMap<String, Timestamp>,
 ) -> UserBody {
     UserBody {
@@ -282,8 +284,7 @@ fn user_body(
         email: user.email.clone(),
         email_verified: user.email_verified,
         last_seen_at: seen.get(&user.id).copied(),
-        role_ids: or_empty(grants.user_roles.get(&user.id)),
-        library_ids: or_empty(grants.user_libraries.get(&user.id)),
+        library_ids: or_empty(user_libraries.get(&user.id)),
         permissions: Vec::new(),
     }
 }

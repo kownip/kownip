@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
-import { useMe, useRoles, useUpdateUser, useUsers, type UserPatch } from '../api/queries/users'
+import { useLibraries } from '../api/queries/libraries'
+import { useMe, useUpdateUser, useUsers, type UserPatch } from '../api/queries/users'
 import {
   ConfirmDialog,
   Menu,
@@ -13,7 +14,7 @@ import {
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
 import { ADMIN_TABLES } from '../storageKeys'
 import { Tip, Toolbar, ToolDivider, ToolGroup } from '../components/Toolbar'
-import { UserDrawer } from './UserDrawer'
+import { UserModal } from './UserModal'
 import { SignInApprovals } from './SignInApprovals'
 import { USER_COLUMNS, UsersTable } from './UsersTable'
 import {
@@ -44,7 +45,7 @@ export function Users() {
   const now = useNow()
   const me = useMe()
   const usersQ = useUsers()
-  const rolesQ = useRoles()
+  const librariesQ = useLibraries()
   const update = useUpdateUser()
   const tablePrefs = useTablePrefs(TABLE_STORE, DEFAULT_HIDDEN)
   const [filter, setFilter] = useState<FilterId>('all')
@@ -52,14 +53,13 @@ export function Users() {
   const [ask, setAsk] = useState<Ask>(null)
 
   const users = useMemo(() => usersQ.data ?? [], [usersQ.data])
-  const roles = useMemo(() => rolesQ.data ?? [], [rolesQ.data])
-  const rows: UserRow[] = users.map((user) => ({ user, access: accessOf(user, roles) }))
+  const libraries = useMemo(() => librariesQ.data?.items ?? [], [librariesQ.data])
+  const rows: UserRow[] = users.map((user) => ({ user, access: accessOf(user, libraries) }))
   const shown = rows.filter((r) => matchesFilter(r, filter))
 
-  // Access depends on the roles, so a table drawn before they arrive would call everyone "No access".
-  const loading = usersQ.isPending || rolesQ.isPending
-  const failed = (usersQ.isError && !usersQ.data) || (rolesQ.isError && !rolesQ.data)
-  const retry = () => { void usersQ.refetch(); void rolesQ.refetch() }
+  const loading = usersQ.isPending
+  const failed = usersQ.isError && !usersQ.data
+  const retry = () => { void usersQ.refetch() }
 
   const userOf = (id: string) => users.find((u) => u.id === id)
   const editing = open?.id ? userOf(open.id) : undefined
@@ -177,7 +177,7 @@ export function Users() {
         table([], true)
       ) : failed ? (
         <section aria-label="Users">
-          <ErrorPanel error={usersQ.error ?? rolesQ.error} title="Couldn't load the users" onRetry={retry} />
+          <ErrorPanel error={usersQ.error} title="Couldn't load the users" onRetry={retry} />
         </section>
       ) : rows.length === 0 ? (
         <section aria-label="Users">
@@ -190,10 +190,9 @@ export function Users() {
       )}
 
       {open && (open.id === undefined || editing) && (
-        <UserDrawer
+        <UserModal
           key={open.id ?? 'new'}
           user={editing}
-          roles={roles}
           focus={open.focus}
           onClose={() => setOpen(null)}
           onSaved={(message) => { setOpen(null); toast(message) }}
@@ -204,7 +203,7 @@ export function Users() {
         <ConfirmDialog
           layer="page"
           tone="danger"
-          title={ask.kind === 'disable' ? `Disable ${asked.display_name}?` : 'Remove your own admin role?'}
+          title={ask.kind === 'disable' ? `Disable ${asked.display_name}?` : 'Remove your own admin access?'}
           confirmLabel={ask.kind === 'disable' ? 'Disable' : 'Remove admin'}
           pendingLabel={ask.kind === 'disable' ? 'Disabling…' : 'Removing…'}
           pending={update.isPending}
@@ -213,7 +212,7 @@ export function Users() {
         >
           <p>
             {ask.kind === 'demote'
-              ? "You stop seeing this page and can't manage users until another admin gives the role back."
+              ? 'You stop seeing this page and cannot manage users until another admin restores access.'
               : asked.id === me.id
                 ? "This is you. You're signed out here and can't sign in again until another admin enables you."
                 : `${asked.display_name} is signed out everywhere and can't sign in until you enable them.`}

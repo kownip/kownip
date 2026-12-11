@@ -149,7 +149,7 @@ async fn fixture() -> Fx {
     let outsider_id = env.user_id("outsider").await;
     env.app
         .access
-        .set_library_access(&lib, &[], std::slice::from_ref(&guest_id))
+        .set_library_access(&lib, std::slice::from_ref(&guest_id))
         .await
         .expect("grant");
     let (status, made, _) = env

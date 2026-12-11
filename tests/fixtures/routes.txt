@@ -21,7 +21,6 @@ DELETE /api/v1/admin/oidc/clients/{id}/secrets/{secret_id} admin
 DELETE /api/v1/admin/qualities/{key} admin
 DELETE /api/v1/admin/quality-profiles/{id} admin
 DELETE /api/v1/admin/remote-path-mappings/{id} admin
-DELETE /api/v1/admin/roles/{id} admin
 DELETE /api/v1/admin/segments/files/{id}/{kind} admin
 DELETE /api/v1/admin/series/{id} admin
 DELETE /api/v1/admin/sign-in-approvals/{user_id} admin
@@ -89,7 +88,6 @@ GET /api/v1/admin/quality-profiles/{id} admin
 GET /api/v1/admin/queue admin
 GET /api/v1/admin/queue/logs/stream admin
 GET /api/v1/admin/remote-path-mappings admin
-GET /api/v1/admin/roles admin
 GET /api/v1/admin/schedules admin
 GET /api/v1/admin/search admin
 GET /api/v1/admin/segments/files/{id} admin
@@ -108,8 +106,8 @@ GET /api/v1/admin/tags admin
 GET /api/v1/admin/transcode/hardware admin
 GET /api/v1/admin/users admin
 GET /api/v1/admin/users/{id} admin
+GET /api/v1/admin/users/{id}/libraries admin
 GET /api/v1/admin/users/{id}/passkeys admin
-GET /api/v1/admin/users/{id}/roles admin
 GET /api/v1/admin/users/{id}/sign-in-links admin
 GET /api/v1/auth/me user
 GET /api/v1/auth/setup public
@@ -197,7 +195,6 @@ PATCH /api/v1/admin/episodes/{id} admin
 PATCH /api/v1/admin/files/{id} admin
 PATCH /api/v1/admin/issues/{id} admin
 PATCH /api/v1/admin/movies/{id}/settings admin
-PATCH /api/v1/admin/roles/{id} admin
 PATCH /api/v1/admin/seasons/{id} admin
 PATCH /api/v1/admin/series/{id}/settings admin
 PATCH /api/v1/admin/users/{id} admin
@@ -236,7 +233,6 @@ POST /api/v1/admin/remote-path-mappings admin
 POST /api/v1/admin/requests/{id}/approve admin
 POST /api/v1/admin/requests/{id}/decline admin
 POST /api/v1/admin/requests/{id}/search admin
-POST /api/v1/admin/roles admin
 POST /api/v1/admin/schedules/check admin
 POST /api/v1/admin/schedules/{id}/run admin
 POST /api/v1/admin/search/reindex admin
@@ -303,6 +299,6 @@ PUT /api/v1/admin/segments/files/{id}/{kind} admin
 PUT /api/v1/admin/segments/scope/libraries/{id} admin
 PUT /api/v1/admin/segments/scope/series/{id} admin
 PUT /api/v1/admin/sign-in-providers/{id} admin
-PUT /api/v1/admin/users/{id}/roles admin
+PUT /api/v1/admin/users/{id}/libraries admin
 PUT /api/v1/items/{id}/progress user
 PUT /api/v1/me/preferences/{key} user

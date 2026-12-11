@@ -19,7 +19,6 @@ pub(crate) fn provider_for(issuer: &str) -> Provider {
         allow_http: true,
         ca_cert: None,
         position: 1,
-        role_ids: Vec::new(),
         created_at: Timestamp(1),
         updated_at: Timestamp(1),
     }

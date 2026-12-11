@@ -30,27 +30,37 @@ export function SignInLink({ user }: { user: User }) {
   }
 
   return (
-    <section className="drawer-section" aria-label="Sign-in link">
-      <h3>Sign-in link</h3>
-      {made ? (
-        <div className="signin-link">
-          <p className="drawer-note">
-            Anyone with this link can sign in as {user.display_name} once, until {new Date(made.code.expires_at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}. Creating a new link cancels older ones.
-          </p>
-          <div className="link-row">
-            <input ref={field} readOnly aria-label="One-time link" value={made.link} onFocus={(e) => e.currentTarget.select()} />
-            <button className="btn" type="button" onClick={() => void copy()}>{copied ? 'Copied' : 'Copy'}</button>
+    <section className="mform-group user-signin-group" aria-label="Sign-in link">
+      <h3 className="mform-title">Sign-in link</h3>
+      <div className="mform-body">
+        {made ? (
+          <div className="signin-link">
+            <p className="mform-lead">
+              Anyone with this link can sign in as {user.display_name} once, until {new Date(made.code.expires_at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}. Creating a new link cancels older ones.
+            </p>
+            <div className="mform-field">
+              <div className="link-row">
+                <input ref={field} readOnly aria-label="One-time link" value={made.link} onFocus={(e) => e.currentTarget.select()} />
+                <button className="btn" type="button" onClick={() => void copy()}>{copied ? 'Copied' : 'Copy'}</button>
+              </div>
+            </div>
+            <div>
+              <button className="btn" type="button" onClick={() => setMade(null)}>Done</button>
+            </div>
           </div>
-          <button className="btn" type="button" onClick={() => setMade(null)}>Done</button>
-        </div>
-      ) : (
-        <>
-          <p className="drawer-note">Let {user.display_name} sign in once without a password, for example to add a passkey.</p>
-          <Segmented label="Link expires after" options={Object.keys(EXPIRY)} value={expiry} onChange={setExpiry} />
-          {error && <p className="form-error" role="alert">{error}</p>}
-          <button className="btn" type="button" disabled={pending} onClick={create}>{pending ? 'Creating…' : 'Create sign-in link'}</button>
-        </>
-      )}
+        ) : (
+          <div className="signin-link">
+            <p className="mform-lead">Let {user.display_name} sign in once without a password, for example to add a passkey.</p>
+            <div className="mform-field">
+              <Segmented label="Link expires after" options={Object.keys(EXPIRY)} value={expiry} onChange={setExpiry} />
+            </div>
+            {error && <p className="mform-error" role="alert">{error}</p>}
+            <div>
+              <button className="btn" type="button" disabled={pending} onClick={create}>{pending ? 'Creating…' : 'Create sign-in link'}</button>
+            </div>
+          </div>
+        )}
+      </div>
     </section>
   )
 }

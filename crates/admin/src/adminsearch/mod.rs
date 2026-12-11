@@ -3,8 +3,7 @@
 //!
 //! It is a separate endpoint from the in-app search and only administrators may
 //! call it. It finds admin settings and pages (by name and label, then
-//! description, with typos tolerated), files by raw path, users, roles and
-//! jobs.
+//! description, with typos tolerated), files by raw path, users and jobs.
 
 use std::sync::Arc;
 
@@ -25,7 +24,7 @@ pub const MAX_LIMIT: i64 = 50;
 pub const MAX_QUERY_LEN: usize = 200;
 
 /// The kinds the admin search returns, in response order.
-pub const KINDS: [&str; 6] = ["page", "setting", "user", "role", "file", "job"];
+pub const KINDS: [&str; 5] = ["page", "setting", "user", "file", "job"];
 
 /// A boxed sendable future a source answers with.
 pub type BoxFuture<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
@@ -36,9 +35,6 @@ pub type FilesSource =
 
 /// The users source: every user.
 pub type UsersSource = Arc<dyn Fn() -> BoxFuture<'static, Result<Vec<User>, String>> + Send + Sync>;
-
-/// The roles source: every role.
-pub type RolesSource = Arc<dyn Fn() -> BoxFuture<'static, Result<Vec<Role>, String>> + Send + Sync>;
 
 /// The jobs source: the jobs the scheduler knows.
 pub type JobsSource = Arc<dyn Fn() -> Vec<Job> + Send + Sync>;
@@ -80,15 +76,6 @@ pub struct User {
     pub disabled: bool,
 }
 
-/// A role the search found.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Role {
-    /// The role id.
-    pub id: String,
-    /// Its name.
-    pub name: String,
-}
-
 /// A job the search found.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Job {
@@ -116,8 +103,6 @@ pub struct Sources {
     pub files: Option<FilesSource>,
     /// Every user.
     pub users: Option<UsersSource>,
-    /// Every role.
-    pub roles: Option<RolesSource>,
     /// The jobs the scheduler knows.
     pub jobs: Option<JobsSource>,
     /// Names a library id, so a job reads "Scan · Films".
@@ -274,25 +259,6 @@ async fn search(State(h): State<Arc<Handler>>, request: Request) -> Result<Respo
                     matched: "name".to_string(),
                     ..Hit::default()
                 });
-            }
-            add(&mut items, hits);
-        }
-    }
-    if want.contains("role") {
-        if let Some(roles) = &h.src.roles {
-            let list = roles().await.map_err(internal)?;
-            let mut hits = Vec::new();
-            for ro in list {
-                if contains(&ro.name) {
-                    hits.push(Hit {
-                        kind: "role".to_string(),
-                        id: ro.id,
-                        title: ro.name,
-                        subtitle: "Role".to_string(),
-                        matched: "name".to_string(),
-                        ..Hit::default()
-                    });
-                }
             }
             add(&mut items, hits);
         }
@@ -497,13 +463,7 @@ pub fn pages() -> Vec<registry::Entry> {
             "admin.pages.users",
             "Users",
             "users",
-            "Accounts, passwords, administrators and disabled users.",
-        ),
-        entry(
-            "admin.pages.roles",
-            "Roles",
-            "roles",
-            "Roles and the libraries they grant.",
+            "Accounts, library access, passwords, administrators and disabled users.",
         ),
         entry(
             "admin.pages.settings",

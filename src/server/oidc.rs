@@ -15,7 +15,7 @@ use moss_accounts::oidc::claims::{self, Scope};
 use moss_accounts::oidc::clients::{Client, ClientError, Clients, Input, SecretInfo};
 use moss_accounts::oidc::Provider;
 use moss_accounts::signin::SignIn;
-use moss_accounts::{access, auth, users};
+use moss_accounts::{auth, users};
 use moss_platform::api::{self, Failure, Level};
 use moss_platform::identity;
 use moss_platform::timestamp::Timestamp;
@@ -49,7 +49,6 @@ pub(super) fn routes(mux: &mut api::Mux, deps: &Deps) {
 struct Ctx {
     clients: Arc<Clients>,
     users: Arc<users::Service>,
-    access: Option<Arc<access::Service>>,
     signin: Arc<SignIn>,
 }
 
@@ -58,7 +57,6 @@ fn client_routes(mux: &mut api::Mux, deps: &Deps) {
     let ctx = Ctx {
         clients: Arc::clone(&deps.oidc_clients),
         users: Arc::clone(&deps.users),
-        access: deps.access.clone(),
         signin: Arc::clone(&deps.signin),
     };
     api::routes(mux, ctx)
@@ -118,7 +116,6 @@ struct ClientBody {
     allow_http_redirects: bool,
     access_token_ttl_s: i64,
     refresh_token_ttl_s: i64,
-    role_ids: Vec<String>,
     created_at: Timestamp,
     updated_at: Timestamp,
 }
@@ -136,7 +133,6 @@ impl From<Client> for ClientBody {
             allow_http_redirects: c.allow_http_redirects,
             access_token_ttl_s: c.access_token_ttl_s,
             refresh_token_ttl_s: c.refresh_token_ttl_s,
-            role_ids: c.role_ids,
             created_at: c.created_at,
             updated_at: c.updated_at,
         }
@@ -184,7 +180,6 @@ struct ClientRequest {
     allow_http_redirects: bool,
     access_token_ttl_s: Option<i64>,
     refresh_token_ttl_s: Option<i64>,
-    role_ids: Vec<String>,
 }
 
 impl From<ClientRequest> for Input {
@@ -199,7 +194,6 @@ impl From<ClientRequest> for Input {
             allow_http_redirects: r.allow_http_redirects,
             access_token_ttl_s: r.access_token_ttl_s,
             refresh_token_ttl_s: r.refresh_token_ttl_s,
-            role_ids: r.role_ids,
         }
     }
 }
@@ -210,7 +204,7 @@ fn client_failure(error: ClientError, id: &str) -> Failure {
     match error {
         ClientError::Invalid { field, message } => {
             let expected = match field {
-                "redirect_uris" | "post_logout_redirect_uris" | "role_ids" => api::Expected::List,
+                "redirect_uris" | "post_logout_redirect_uris" => api::Expected::List,
                 "access_token_ttl_s" | "refresh_token_ttl_s" => api::Expected::Integer,
                 _ => api::Expected::String,
             };
@@ -350,7 +344,7 @@ async fn delete_secret(
 }
 
 /// The scopes the preview releases.
-const PREVIEW_SCOPES: &str = "openid profile email groups";
+const PREVIEW_SCOPES: &str = "openid profile email";
 
 #[derive(Deserialize)]
 struct ClientUser {
@@ -375,26 +369,8 @@ async fn preview(
         }
         Err(e) => return Err(Failure::internal(e)),
     };
-    let (role_ids, role_names) = match &ctx.access {
-        Some(access) => {
-            let ids = access
-                .user_roles(&user.id)
-                .await
-                .map_err(Failure::internal)?;
-            let names = access
-                .list_roles()
-                .await
-                .map_err(Failure::internal)?
-                .into_iter()
-                .filter(|r| ids.contains(&r.id))
-                .map(|r| r.name)
-                .collect::<Vec<_>>();
-            (ids, names)
-        }
-        None => (Vec::new(), Vec::new()),
-    };
     let scopes = Scope::parse_list(PREVIEW_SCOPES);
-    let userinfo = claims::user_claims(&user, &role_names, &scopes);
+    let userinfo = claims::user_claims(&user, &scopes);
     let issuer = ctx.signin.oidc().map(|p| p.issuer().to_string());
     let mut id_token = serde_json::Map::new();
     id_token.insert("iss".to_string(), json!(issuer));
@@ -410,7 +386,7 @@ async fn preview(
     Ok(api::write_json(
         StatusCode::OK,
         &json!({
-            "allowed": claims::allowed(&client, &user, &role_ids),
+            "allowed": claims::allowed(&user),
             "id_token": id_token,
             "userinfo": userinfo,
             "access_token": access_token,

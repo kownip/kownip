@@ -1,7 +1,6 @@
 import { useId, useState, type FormEvent } from 'react'
 import { ChoiceList, ConfirmDialog, Drawer, unreachableText } from '@kow/shared'
 import { useDeleteProvider, useSaveProvider, useTestProvider, type SignInProvider } from '../api/queries/signInProviders'
-import type { Role } from '../api/queries/oidc'
 import { Link } from '../router'
 import {
   DEFAULT_SCOPES, LABEL_MAX, PUBLIC_URL_LINK, UNKNOWN_CHOICES, changed, dependentsOf, draftOf, inputOf, plural, refusalFor, testFailText, testText,
@@ -16,7 +15,6 @@ interface SignInProviderModalProps {
   provider?: SignInProvider
   /** The provider was added a moment ago: the form says what to do next. */
   added?: boolean
-  roles: Role[]
   onClose: () => void
   /** `created` is true for the first save of a new provider. The dialog then stays open on it. */
   onSaved: (provider: SignInProvider, created: boolean) => void
@@ -28,7 +26,7 @@ type TestResult = { ok: true; text: string } | { ok: false; text: string }
 
 /** Add or edit an outside sign-in provider. A new provider is saved off first: then the redirect URI exists, to copy
     into the client settings of the provider. Test connection uses the saved settings. */
-export function SignInProviderModal({ provider, added = false, roles, onClose, onSaved, onDeleted }: SignInProviderModalProps) {
+export function SignInProviderModal({ provider, added = false, onClose, onSaved, onDeleted }: SignInProviderModalProps) {
   const save = useSaveProvider()
   const test = useTestProvider()
   const remove = useDeleteProvider()
@@ -79,7 +77,6 @@ export function SignInProviderModal({ provider, added = false, roles, onClose, o
   const title = provider ? `Edit ${provider.label}` : 'Add sign-in provider'
   // Identifiers: no capitals, corrections or spell check added by the keyboard.
   const plain = { autoCapitalize: 'none', autoCorrect: 'off', spellCheck: false } as const
-  const showRoles = draft.unknownUsers !== 'refuse'
   const lastError = provider?.status.error
 
   const notice = result
@@ -163,23 +160,6 @@ export function SignInProviderModal({ provider, added = false, roles, onClose, o
 
         <FormGroup title="New accounts" columns={1} lead="What happens when someone signs in with an account at this provider that no kownip account uses. kownip never matches accounts by email." error={errorOf('unknown_users')}>
           <ChoiceList label="New accounts" choices={UNKNOWN_CHOICES} value={draft.unknownUsers} onChange={(value) => set({ unknownUsers: value as Draft['unknownUsers'] })} />
-          {showRoles && (
-            <div className="mform-field">
-              <span className="mform-label">Roles for new accounts</span>
-              {roles.length === 0
-                ? <span className="mform-hint">There are no roles. A new account sees nothing until you give it a role on the Users page.</span>
-                : (
-                  <ToggleList>
-                    {roles.map((role) => (
-                      <ToggleRow key={role.id} label={role.name} checked={draft.roleIds.includes(role.id)}
-                        onChange={(on) => set({ roleIds: on ? [...draft.roleIds, role.id] : draft.roleIds.filter((r) => r !== role.id) })} />
-                    ))}
-                  </ToggleList>
-                )}
-              {roles.length > 0 && draft.roleIds.length === 0 && <span className="mform-hint">With no role, a new account sees nothing until you give it one.</span>}
-              {errorOf('role_ids') && <span className="mform-error" role="alert">{errorOf('role_ids')}</span>}
-            </div>
-          )}
         </FormGroup>
 
         <FormGroup title="Connection security" columns={1}>

@@ -99,6 +99,12 @@ pub struct Feed {
     /// Which libraries the user may see; `None` until it is needed, and after
     /// it may have changed.
     sees: Option<LibraryFilter>,
+    /// What the user could see before an in-flight `Kind::Access` change, so
+    /// revocation notifies them of the library whose access was just removed.
+    access_prev: Option<LibraryFilter>,
+    /// Number of `Kind::Access` batches in `waiting`; >1 means an HTTP read
+    /// between two rapid changes may have cached a transiently granted library.
+    access_batches: usize,
 }
 
 impl Feed {
@@ -110,6 +116,26 @@ impl Feed {
             access,
             waiting: Vec::new(),
             sees: None,
+            access_prev: None,
+            access_batches: 0,
+        }
+    }
+
+    /// Snapshots the initial library filter so a subsequent revocation knows
+    /// which libraries were previously visible.
+    pub async fn warm_access(&mut self) -> bool {
+        if self.sees.is_some() {
+            return true;
+        }
+        match identity::visible(Some(&self.user), self.access.as_deref()).await {
+            Ok(sees) => {
+                self.sees = Some(sees);
+                true
+            }
+            Err(error) => {
+                tracing::warn!(%error, "event stream: cannot read initial visible libraries");
+                false
+            }
         }
     }
 
@@ -132,7 +158,10 @@ impl Feed {
                     Err(TryRecvError::Empty | TryRecvError::Closed) => break,
                 }
             }
-            if self.sees.is_none() && self.waiting.iter().any(|b| b.iter().any(names_library)) {
+            if self.sees.is_none()
+                && (self.access_prev.is_some()
+                    || self.waiting.iter().any(|b| b.iter().any(names_library)))
+            {
                 let access = self.access.as_deref();
                 match identity::visible(Some(&self.user), access).await {
                     Ok(sees) => self.sees = Some(sees),
@@ -142,9 +171,16 @@ impl Feed {
                     }
                 }
             }
+            let prev = self.access_prev.take();
+            let multi_access = self.access_batches > 1;
+            self.access_batches = 0;
             let mut merged = Merged::default();
             for change in self.waiting.drain(..).flat_map(|b| b.to_vec()) {
-                let sees = |id: &str| self.sees.as_ref().is_some_and(|sees| sees(id));
+                let sees = |id: &str| {
+                    multi_access
+                        || self.sees.as_ref().is_some_and(|sees| sees(id))
+                        || prev.as_ref().is_some_and(|was| was(id))
+                };
                 if change
                     .audience
                     .reaches(&self.user.id, self.user.is_admin, sees)
@@ -159,8 +195,16 @@ impl Feed {
     }
 
     fn take(&mut self, batch: Batch) {
-        if batch.iter().any(|c| c.kind == Kind::Access) {
-            self.sees = None;
+        if batch
+            .iter()
+            .any(|c| c.kind == Kind::Access && (c.id.is_empty() || c.id == self.user.id))
+        {
+            self.access_batches += 1;
+            if self.access_prev.is_none() {
+                self.access_prev = self.sees.take();
+            } else {
+                self.sees = None;
+            }
         }
         self.waiting.push(batch);
     }
@@ -170,6 +214,8 @@ impl Feed {
     fn overflow(&mut self) -> Next {
         self.waiting.clear();
         self.sees = None;
+        self.access_prev = None;
+        self.access_batches = 0;
         Next::Overflow
     }
 }
@@ -294,6 +340,7 @@ async fn serve(socket: &mut WebSocket, mut feed: Feed, mut session: Session) -> 
     {
         return NORMAL;
     }
+    let _ = feed.warm_access().await;
     let mut ping = interval_at(Instant::now() + PING_EVERY, PING_EVERY);
     ping.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut last_alive = Instant::now();
@@ -349,5 +396,111 @@ async fn serve(socket: &mut WebSocket, mut feed: Feed, mut session: Session) -> 
                 Some(Ok(Message::Text(_) | Message::Binary(_))) => return UNSUPPORTED,
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use moss_accounts::{access, users};
+    use moss_platform::db::dbtest;
+
+    #[tokio::test]
+    async fn feed_notifies_both_granted_and_revoked_users_on_access_change() {
+        let db = dbtest::open_test_db().await;
+        let users = Arc::new(users::Service::new(users::Store::new(db.db().clone())));
+        let access = Arc::new(access::Service::new(
+            access::Store::new(db.db().clone()),
+            Arc::clone(&users),
+        ));
+        let family = users
+            .create("family", "Family", "correct horse", false)
+            .await
+            .expect("family");
+        let outsider = users
+            .create("outsider", "Outsider", "correct horse", false)
+            .await
+            .expect("outsider");
+        db.db()
+            .query("INSERT INTO libraries (id, name, kind, storage_type, root_path, created_at) VALUES ('films', 'Films', 'movies', 'local', '/films', 1)")
+            .execute(db.db())
+            .await
+            .expect("lib");
+
+        let mut family_feed = Feed::new(
+            db.db().changes(),
+            User {
+                id: family.id.clone(),
+                username: family.username.clone(),
+                display_name: family.display_name.clone(),
+                is_admin: false,
+            },
+            Some(Arc::clone(&access) as Arc<dyn identity::Access>),
+        );
+        let mut outsider_feed = Feed::new(
+            db.db().changes(),
+            User {
+                id: outsider.id.clone(),
+                username: outsider.username.clone(),
+                display_name: outsider.display_name.clone(),
+                is_admin: false,
+            },
+            Some(Arc::clone(&access) as Arc<dyn identity::Access>),
+        );
+        assert!(family_feed.warm_access().await);
+        assert!(outsider_feed.warm_access().await);
+
+        // Grant `films` to `family` -> `family` hears `library: ["films"]`.
+        access
+            .set_user_libraries(&family.id, &["films".to_string()])
+            .await
+            .expect("grant");
+        assert_eq!(
+            family_feed.next().await,
+            Next::Frames(vec![Frame::Change {
+                kind: Kind::Library,
+                ids: vec!["films".to_string()],
+            }])
+        );
+
+        // Revoke `films` from `family` -> `family` STILL hears `library: ["films"]`
+        // so the UI drops cached entries immediately; `outsider` hears nothing.
+        access
+            .set_user_libraries(&family.id, &[])
+            .await
+            .expect("revoke");
+        assert_eq!(
+            family_feed.next().await,
+            Next::Frames(vec![Frame::Change {
+                kind: Kind::Library,
+                ids: vec!["films".to_string()],
+            }])
+        );
+
+        // Subsequent library edits on `films` do not reach `family` or `outsider`.
+        let mut tx = db.db().begin().await.expect("tx");
+        tx.announce(Change::library("films"));
+        tx.commit().await.expect("commit");
+        tx = db.db().begin().await.expect("tx2");
+        tx.announce(Change::preference(&family.id, "theme"));
+        tx.commit().await.expect("commit2");
+        assert_eq!(
+            family_feed.next().await,
+            Next::Frames(vec![Frame::Change {
+                kind: Kind::Preference,
+                ids: vec!["theme".to_string()],
+            }])
+        );
+        // `outsider` never saw `films`, so none of those library events reach them.
+        tx = db.db().begin().await.expect("tx3");
+        tx.announce(Change::preference(&outsider.id, "theme"));
+        tx.commit().await.expect("commit3");
+        assert_eq!(
+            outsider_feed.next().await,
+            Next::Frames(vec![Frame::Change {
+                kind: Kind::Preference,
+                ids: vec!["theme".to_string()],
+            }])
+        );
     }
 }

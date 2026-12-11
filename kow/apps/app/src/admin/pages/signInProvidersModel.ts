@@ -18,7 +18,6 @@ export interface Draft {
   clientSecret: string
   scopes: string
   unknownUsers: NonNullable<UnknownUsers>
-  roleIds: string[]
   allowHttp: boolean
   caCert: string
   enabled: boolean
@@ -32,7 +31,6 @@ export function draftOf(provider?: SignInProvider): Draft {
     clientSecret: '',
     scopes: provider?.scopes ?? DEFAULT_SCOPES,
     unknownUsers: provider?.unknown_users ?? 'refuse',
-    roleIds: provider?.role_ids ?? [],
     allowHttp: provider?.allow_http ?? false,
     caCert: provider?.ca_cert ?? '',
     enabled: provider?.enabled ?? false,
@@ -42,12 +40,11 @@ export function draftOf(provider?: SignInProvider): Draft {
 /** Whether the form differs from the stored provider. A typed secret is a change. */
 export function changed(draft: Draft, provider?: SignInProvider): boolean {
   const stored = draftOf(provider)
-  return (Object.keys(draft) as (keyof Draft)[]).some((key) =>
-    key === 'roleIds' ? [...draft.roleIds].sort().join() !== [...stored.roleIds].sort().join() : draft[key] !== stored[key])
+  return (Object.keys(draft) as (keyof Draft)[]).some((key) => draft[key] !== stored[key])
 }
 
 /** The fields the form shows, by the name moss gives in `details.field`. */
-export type FieldName = 'label' | 'issuer' | 'client_id' | 'client_secret' | 'scopes' | 'unknown_users' | 'role_ids' | 'allow_http' | 'ca_cert'
+export type FieldName = 'label' | 'issuer' | 'client_id' | 'client_secret' | 'scopes' | 'unknown_users' | 'allow_http' | 'ca_cert'
 
 /** A refusal: under the field it names, else above the buttons. `publicUrl` adds a link to the public URL setting. */
 export interface Refusal { field?: FieldName; text: string; publicUrl?: boolean }
@@ -71,8 +68,6 @@ export function inputOf(draft: Draft, provider?: SignInProvider): { input: SignI
       ...(draft.clientSecret ? { client_secret: draft.clientSecret } : {}),
       scopes: draft.scopes.trim() || DEFAULT_SCOPES,
       unknown_users: unknownUsers,
-      // Roles apply only to the accounts the provider makes.
-      role_ids: unknownUsers === 'refuse' ? [] : draft.roleIds,
       allow_http: draft.allowHttp,
       ca_cert: draft.caCert.trim() || null,
       enabled: draft.enabled,
@@ -82,7 +77,7 @@ export function inputOf(draft: Draft, provider?: SignInProvider): { input: SignI
   }
 }
 
-const FIELDS: readonly string[] = ['label', 'issuer', 'client_id', 'client_secret', 'scopes', 'unknown_users', 'role_ids', 'allow_http', 'ca_cert']
+const FIELDS: readonly string[] = ['label', 'issuer', 'client_id', 'client_secret', 'scopes', 'unknown_users', 'allow_http', 'ca_cert']
 
 /** moss's refusal of a save, on the field it names. */
 export function refusalFor(error: unknown, label: string): Refusal {

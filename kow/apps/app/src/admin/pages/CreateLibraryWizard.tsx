@@ -46,17 +46,16 @@ function messageFor(error: unknown): string {
   return describeError(error, '').message
 }
 
-type StepId = 'folder' | 'details' | 'libraries' | 'access' | 'options'
+type StepId = 'folder' | 'details' | 'libraries' | 'options'
 type Mode = 'single' | 'multi'
 
 const LABELS: Record<StepId, string> = {
   folder: 'Folder',
   details: 'Name and type',
   libraries: 'Libraries',
-  access: 'Access',
   options: 'Options',
 }
-const stepsFor = (mode: Mode): StepId[] => ['folder', mode === 'multi' ? 'libraries' : 'details', 'access', 'options']
+const stepsFor = (mode: Mode): StepId[] => ['folder', mode === 'multi' ? 'libraries' : 'details', 'options']
 
 const KINDS: { value: Kind; label: string; hint: string }[] = [
   { value: 'movies', label: 'Movies', hint: 'One folder or file per film.' },
@@ -70,13 +69,6 @@ function detectedLine(d: LibraryImportPreview): string {
   return `are not sure, but it might be ${what}.`
 }
 const sentence = (text: string) => (/[.!?]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`)
-
-/** Placeholders for the roles that will gate a library; the real ones come from moss (`/admin/roles`). */
-const ROLE_PREVIEW = [
-  { name: 'Administrators', hint: 'Always able to see every library.', on: true },
-  { name: 'Members', hint: 'People with a regular account.', on: true },
-  { name: 'Guests', hint: 'Limited accounts, such as a shared login.', on: false },
-]
 const kindWord = (k: Kind) => (k === 'shows' ? 'Series' : 'Movies')
 
 interface CreateLibraryWizardProps {
@@ -245,7 +237,6 @@ export function CreateLibraryWizard({ onClose, onCreated, onImported }: CreateLi
     folder: folder || undefined,
     details: name.trim() ? `${name.trim()} · ${kindWord(kind)}` : undefined,
     libraries: rows.length ? `${chosen.length} of ${rows.length} folders` : undefined,
-    access: reached > steps.indexOf('access') ? 'Everyone' : undefined,
     options: describeSchedule(scanSchedule),
   }
 
@@ -483,27 +474,6 @@ export function CreateLibraryWizard({ onClose, onCreated, onImported }: CreateLi
                 </div>
                 </div>
               </div>
-            )}
-
-            {step === 'access' && (
-              <>
-                <header className="wiz-head">
-                  <h3>Who can see {mode === 'multi' ? 'them' : 'it'}?</h3>
-                  <p>Pick the roles that can browse and play {mode === 'multi' ? 'these libraries' : 'this library'}. Roles are not wired to libraries here yet, so this is a preview: for now everyone with an account sees {mode === 'multi' ? 'them' : 'it'}.</p>
-                </header>
-                <fieldset className="wiz-kinds" disabled>
-                  <legend>Roles</legend>
-                  <div className="wiz-kind-grid">
-                    {ROLE_PREVIEW.map((r) => (
-                      <label key={r.name} className="wiz-kind">
-                        <Checkbox defaultChecked={r.on} aria-label={r.name} />
-                        <strong>{r.name}</strong>
-                        <span className="field-hint">{r.hint}</span>
-                      </label>
-                    ))}
-                  </div>
-                </fieldset>
-              </>
             )}
 
             {step === 'options' && (

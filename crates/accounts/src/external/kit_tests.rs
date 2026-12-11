@@ -32,10 +32,6 @@ pub struct Kit {
 /// A kit whose provider has the rule `unknown` and is on.
 pub async fn kit(unknown: UnknownUsers) -> Kit {
     let db = open_test_db().await;
-    db.query("INSERT INTO roles (id, name, created_at) VALUES ('r1', 'Family', 1)")
-        .execute(db.db())
-        .await
-        .unwrap();
     let users = Arc::new(users::Service::new(users::Store::new(db.db().clone())));
     let signin = Arc::new(SignIn::fixed(Some(PublicUrl::parse(PUBLIC).unwrap()), None));
     let service = Service::new(
@@ -53,7 +49,6 @@ pub async fn kit(unknown: UnknownUsers) -> Kit {
             client_id: "moss".into(),
             client_secret: Some(Secret::new("s3cret")),
             unknown_users: Some(unknown.as_str().into()),
-            role_ids: vec!["r1".into()],
             allow_http: true,
             ..Input::default()
         })

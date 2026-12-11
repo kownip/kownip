@@ -402,35 +402,33 @@ the mode.
 
 `apps/app/src/admin/pages/Users.tsx` is a table page: title row, toolbar, `DataTable`. It answers one question,
 who can sign in and what can they see, and states one finding in the toolbar's lead line: moss denies by
-default, so a new user sees nothing until given a role ("6 users · 2 admins · 1 sees nothing yet"). The same
-people carry a warning "No access" pill (`.pill.warn`, in `ListPage.css`).
+default, so a new user sees nothing until allowed at least one library ("6 users · 2 admins · 1 sees nothing yet").
+The same people carry a warning "No access" pill (`.pill.warn`, in `ListPage.css`).
 
 - **Toolbar:** add (+), then filter (All, Admins, Disabled, No access) and table settings. There is no select
   mode: no bulk action is defined yet, and a select mode with nothing to do is noise. Add it with the first one.
 - **Columns:** User (display name over `@username` in mono; "You" marks the signed-in row), Access (Admin, up
-  to two role names then +n, or No access), Status (a Disabled pill, nothing when active), Last seen,
+  to two library names then +n, or No access), Status (a Disabled pill, nothing when active), Last seen,
   Created (ISO day), then the pinned row menu. Disabled rows stay but read as switched off (muted name).
-- **Row menu:** Edit, Reset password (opens the drawer in the password field), Make or Remove admin,
-  Disable or Enable. Disabling asks first and names the consequence; so does removing your own admin role.
-  Enabling and making someone admin do not ask.
-- **Drawer (`UserDrawer.tsx`):** one form for add and edit. Rules sit beside their field and are tied with
-  `aria-describedby`; moss's refusals (`username_taken`, `invalid_user`, `last_admin`) show beside the field
-  they name via `refusalFor` in `usersModel.ts`, which branches on `error.code`. An edit ends with a Disable
-  section that says what it does. An edit also lists the person's linked outside accounts (`UserSignInLinks.tsx`: provider,
-  account, linked, last used) with an admin Unlink after a confirm. moss does no last-method check there, so the
-  confirm says to give a sign-in link if it was their only way in.
+- **Row menu:** Edit, Reset password (opens the modal on the Account section with the password field focused),
+  Make or Remove admin, Disable or Enable. Disabling asks first and names the consequence; so does removing
+  your own admin access. Enabling and making someone admin do not ask.
+- **Modal (`UserModal.tsx`):** centered modal (`Drawer variant="modal"`) with a `FormSections` side rail:
+  `Account` (username, display name, password, and the Admin toggle; validation refusals switch back to
+  `Account` and mark the tab invalid), `Library access` (per-library switches with Allow all / Clear actions,
+  or an Admin notice when Admin is on), and on edit `Sign-in` (`SignInLink.tsx` and `UserSignInLinks.tsx`).
+  Footer puts Disable on `drawer-foot-start` for active users. Rules sit beside their field; moss's refusals
+  (`username_taken`, `invalid_user`, `last_admin`) show beside the field via `refusalFor` in `usersModel.ts`.
+  Unlinking an outside account asks first and warns to hand over a sign-in link if it was their only way in.
 - **Accounts waiting for approval** (`SignInApprovals.tsx`): a provider set to "Wait for approval" makes a locked
   account at a first outside sign-in. A panel above the table lists them, oldest first, with Approve and Refuse.
   Refuse deletes the account (it was never used) after a confirm. The panel is absent when nobody waits. The Users
   item in the side rail shows the count as a badge (`badge: 'approvals'`, the same query: asked once, and every 30 s only while the server info lists a provider).
 - **Phone:** the shared card layout, four lines: name and menu, username, last seen, access and status.
-  Created leaves the card and stays in table settings.
-- **Not built yet:** the Roles tab (roles, member counts, the libraries each unlocks; `Tabs` with a `?tab=`
-  query, as Settings does) and sign-in. Per-library access is edited from the Libraries drawer.
-- **Data:** real admin routes. `apps/app/src/admin/api/queries/users.ts` joins the server's separate lists (users, roles, each
-  user's roles, each library's access) into one `User` shape in a single shared `['directory']` query, so
-  `useUsers` and `useRoles` never disagree. Create and update make a second call for roles. "Last seen" shows a
-  dash until the server reports it (`MOSS-REQUESTS.md` item 15).
+  Created leaves the card and stays in table settings. `FormSections` collapses the side rail into horizontal tabs.
+- **Data:** real admin routes (`/api/v1/admin/users`, whose `AdminUser` payload already carries `library_ids`,
+  and `PUT /api/v1/admin/users/{id}/libraries`). Create and update save the user record and update library access.
+  "Last seen" shows a dash until the server reports it (`MOSS-REQUESTS.md` item 15).
 
 ## Errors on any page
 

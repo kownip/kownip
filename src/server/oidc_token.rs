@@ -19,7 +19,7 @@ use moss_accounts::oidc::flow::GrantError;
 use moss_accounts::oidc::refresh::RefreshError;
 use moss_accounts::oidc::{tokens, Provider};
 use moss_accounts::signin::SignIn;
-use moss_accounts::{access, users};
+use moss_accounts::users;
 use moss_platform::api::{self, Failure, Level};
 
 /// What the token and userinfo routes need.
@@ -28,7 +28,6 @@ struct Ctx {
     signin: Arc<SignIn>,
     clients: Arc<Clients>,
     users: Arc<users::Service>,
-    access: Option<Arc<access::Service>>,
 }
 
 /// Mounts the token and userinfo routes.
@@ -37,7 +36,6 @@ pub(super) fn routes(mux: &mut api::Mux, deps: &Deps) {
         signin: Arc::clone(&deps.signin),
         clients: Arc::clone(&deps.oidc_clients),
         users: Arc::clone(&deps.users),
-        access: deps.access.clone(),
     };
     api::routes(mux, ctx)
         .add("POST /oidc/token", Level::Public, token)
@@ -309,8 +307,7 @@ async fn authorization_code(
         Err(users::Error::NotFound) => return Ok(invalid_grant("the user is not available")),
         Err(e) => return Err(Failure::internal(e)),
     };
-    let (role_ids, role_names) = ctx.roles(&user).await?;
-    if user.disabled || !claims::allowed(client, &user, &role_ids) {
+    if user.disabled || !claims::allowed(&user) {
         return Ok(invalid_grant("the user is not available"));
     }
     let refresh = provider
@@ -332,7 +329,6 @@ async fn authorization_code(
         provider,
         client,
         &user,
-        &role_names,
         &Issued {
             scope: &redeemed.scope,
             family_id: &redeemed.family_id,
@@ -358,11 +354,10 @@ fn respond_with_tokens(
     provider: &Provider,
     client: &Client,
     user: &users::User,
-    role_names: &[String],
     issued: &Issued<'_>,
 ) -> Result<Response, Failure> {
     let scopes = Scope::parse_list(issued.scope);
-    let user_claims = claims::user_claims(user, role_names, &scopes);
+    let user_claims = claims::user_claims(user, &scopes);
     let (kid, key) = provider.keys().signer();
     let now_s = provider.flow().now().0 / 1000;
     let auth_time_s = issued.auth_time_ms / 1000;
@@ -459,15 +454,8 @@ async fn refresh_token(
         Err(users::Error::NotFound) => None,
         Err(e) => return Err(Failure::internal(e)),
     };
-    let available = match user {
-        Some(user) => {
-            let (role_ids, role_names) = ctx.roles(&user).await?;
-            (!user.disabled && claims::allowed(client, &user, &role_ids))
-                .then_some((user, role_names))
-        }
-        None => None,
-    };
-    let Some((user, role_names)) = available else {
+    let available = user.filter(|user| !user.disabled && claims::allowed(user));
+    let Some(user) = available else {
         refresh
             .revoke_family(&rotated.family_id)
             .await
@@ -483,7 +471,6 @@ async fn refresh_token(
         provider,
         client,
         &user,
-        &role_names,
         &Issued {
             scope: &scope,
             family_id: &rotated.family_id,
@@ -492,28 +479,6 @@ async fn refresh_token(
             refresh_token: rotated.token,
         },
     )
-}
-
-impl Ctx {
-    /// The user's role ids and role names.
-    async fn roles(&self, user: &users::User) -> Result<(Vec<String>, Vec<String>), Failure> {
-        let Some(access) = &self.access else {
-            return Ok((Vec::new(), Vec::new()));
-        };
-        let ids = access
-            .user_roles(&user.id)
-            .await
-            .map_err(Failure::internal)?;
-        let names = access
-            .list_roles()
-            .await
-            .map_err(Failure::internal)?
-            .into_iter()
-            .filter(|r| ids.contains(&r.id))
-            .map(|r| r.name)
-            .collect();
-        Ok((ids, names))
-    }
 }
 
 async fn revoke(State(ctx): State<Ctx>, request: Request) -> Response {
@@ -585,14 +550,13 @@ async fn introspect(State(ctx): State<Ctx>, request: Request) -> Response {
 }
 
 /// Whether `user_id` exists, is enabled and may use `client`.
-async fn user_available(ctx: &Ctx, client: &Client, user_id: &str) -> Result<bool, Failure> {
+async fn user_available(ctx: &Ctx, _client: &Client, user_id: &str) -> Result<bool, Failure> {
     let user = match ctx.users.by_id(user_id).await {
         Ok(user) => user,
         Err(users::Error::NotFound) => return Ok(false),
         Err(e) => return Err(Failure::internal(e)),
     };
-    let (role_ids, _) = ctx.roles(&user).await?;
-    Ok(!user.disabled && claims::allowed(client, &user, &role_ids))
+    Ok(!user.disabled && claims::allowed(&user))
 }
 
 /// RFC 7662. Only tokens issued to the calling client are reported.
@@ -774,13 +738,13 @@ async fn userinfo_inner(ctx: &Ctx, request: Request) -> Result<Response, Failure
         Err(users::Error::NotFound) => return Ok(invalid()),
         Err(e) => return Err(Failure::internal(e)),
     };
-    let (role_ids, role_names) = ctx.roles(&user).await?;
-    if user.disabled || !claims::allowed(&client, &user, &role_ids) {
+    let _ = &client;
+    if user.disabled || !claims::allowed(&user) {
         return Ok(invalid());
     }
     let scopes = Scope::parse_list(&checked.scope);
     Ok(api::write_json(
         StatusCode::OK,
-        &Value::Object(claims::user_claims(&user, &role_names, &scopes)),
+        &Value::Object(claims::user_claims(&user, &scopes)),
     ))
 }

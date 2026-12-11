@@ -66,8 +66,8 @@ export class Admin {
       users.push({ id: ((await res.json()) as { id: string }).id, username, password })
     }
     const url = `/api/v1/admin/libraries/${movie.libraryId}/access`
-    const access = (await (await this.api.get(url)).json()) as { role_ids: string[]; user_ids: string[] }
-    const put = await this.api.put(url, { data: { ...access, user_ids: [...access.user_ids, ...users.map((u) => u.id)] } })
+    const access = (await (await this.api.get(url)).json()) as { user_ids: string[] }
+    const put = await this.api.put(url, { data: { user_ids: [...access.user_ids, ...users.map((u) => u.id)] } })
     if (!put.ok()) throw new Error(`library access failed: ${put.status()} ${await put.text()}`)
     return users
   }

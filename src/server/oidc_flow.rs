@@ -14,7 +14,7 @@ use super::oidc::provider_off;
 use super::Deps;
 use moss_accounts::oidc::flow::{self, AuthError, CompleteError, Completed, Outcome};
 use moss_accounts::signin::SignIn;
-use moss_accounts::{access, auth, users};
+use moss_accounts::{auth, users};
 use moss_platform::api::{self, Failure, Level};
 use moss_platform::identity::sign_in_required;
 
@@ -23,7 +23,6 @@ use moss_platform::identity::sign_in_required;
 struct Ctx {
     signin: Arc<SignIn>,
     auth: Arc<auth::Service>,
-    access: Option<Arc<access::Service>>,
 }
 
 /// Mounts the flow routes.
@@ -31,7 +30,6 @@ pub(super) fn routes(mux: &mut api::Mux, deps: &Deps) {
     let ctx = Ctx {
         signin: Arc::clone(&deps.signin),
         auth: Arc::clone(&deps.auth),
-        access: deps.access.clone(),
     };
     api::routes(mux, ctx)
         .add("GET /oidc/authorize", Level::Public, authorize)
@@ -62,13 +60,6 @@ impl Ctx {
         }
         let found = self.auth.authenticate(&token).await.ok()?;
         Some((found.user, found.session))
-    }
-
-    async fn role_ids(&self, user: &users::User) -> Result<Vec<String>, Failure> {
-        match &self.access {
-            Some(access) => access.user_roles(&user.id).await.map_err(Failure::internal),
-            None => Ok(Vec::new()),
-        }
     }
 }
 
@@ -172,12 +163,8 @@ async fn authorize_inner(ctx: &Ctx, request: Request) -> Result<Response, Failur
         Ok(checked) => checked,
         Err(e) => return Ok(error_to_app(&e)),
     };
-    let role_ids = match &session {
-        Some((user, _)) => ctx.role_ids(user).await?,
-        None => Vec::new(),
-    };
     let outcome = flow
-        .decide(&client, &checked, session, &role_ids)
+        .decide(&client, &checked, session)
         .await
         .map_err(Failure::internal)?;
     Ok(match outcome {
@@ -325,10 +312,9 @@ async fn complete_interaction(
         return Err(sign_in_required());
     };
     let body: CompleteRequest = api::decode_json(request).await?;
-    let role_ids = ctx.role_ids(&user).await?;
     match provider
         .flow()
-        .complete(&id, &user, &session, &role_ids, body.approve)
+        .complete(&id, &user, &session, body.approve)
         .await
     {
         Ok(done) => Ok(api::write_json(

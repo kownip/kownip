@@ -40,8 +40,6 @@ pub struct Input {
     pub scopes: Option<String>,
     /// `refuse`, `pending` or `create`; `refuse` when left out.
     pub unknown_users: Option<String>,
-    /// The roles of users the provider makes.
-    pub role_ids: Vec<String>,
     /// Whether plain http is allowed on the issuer's host.
     pub allow_http: bool,
     /// Extra trusted CA certificates, PEM; empty or left out for none.
@@ -241,28 +239,6 @@ impl Service {
         Ok(self.view(provider, &counts).await)
     }
 
-    async fn check_roles(&self, role_ids: &[String]) -> Result<Vec<String>> {
-        let mut out: Vec<String> = Vec::new();
-        for role in role_ids {
-            let found = self
-                .store
-                .db()
-                .query("SELECT 1 FROM roles WHERE id = ?")
-                .bind(role.clone())
-                .fetch_optional(self.store.db())
-                .await
-                .map_err(super::store::Error::from)?;
-            if found.is_none() {
-                return Err(invalid("role_ids", format!("no role has the id {role:?}")));
-            }
-            if !out.contains(role) {
-                out.push(role.clone());
-            }
-        }
-        out.sort();
-        Ok(out)
-    }
-
     /// The provider `input` describes, checked, over `base` (its id and
     /// creation time).
     async fn checked(&self, base: Provider, input: &Input) -> Result<Provider> {
@@ -298,7 +274,6 @@ impl Service {
             allow_http: input.allow_http,
             ca_cert: check_ca_cert(input.ca_cert.as_deref())?,
             position,
-            role_ids: self.check_roles(&input.role_ids).await?,
             updated_at: (self.now)(),
             ..base
         })
@@ -347,7 +322,6 @@ impl Service {
             allow_http: false,
             ca_cert: None,
             position: self.store.next_position().await?,
-            role_ids: Vec::new(),
             created_at: now,
             updated_at: now,
         };

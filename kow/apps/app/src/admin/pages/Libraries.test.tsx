@@ -378,12 +378,11 @@ async function chooseFolder(dialog: HTMLElement) {
   next(dialog)
   await within(dialog).findByRole('heading', { level: 3, name: /What do you want to call it\?|libraries/ })
 }
-/** Walk the single-library wizard: folder, name and type, access, options. Stops before submitting. */
+/** Walk the single-library wizard: folder, name and type, options. Stops before submitting. */
 async function walkAddForm(dialog: HTMLElement, values: { name?: string; kind?: 'Movies' | 'Series'; interval?: string } = {}) {
   await chooseFolder(dialog)
   if (values.name !== undefined) fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: values.name } })
   if (values.kind) fireEvent.click(within(dialog).getByRole('radio', { name: new RegExp(values.kind) }))
-  next(dialog)
   next(dialog)
   if (values.interval !== undefined) {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Scan schedule: Every 6 hours' }))
@@ -439,7 +438,6 @@ test('importing a folder of libraries sends the chosen ones, renamed, and starts
   fireEvent.change(within(dialog).getByRole('textbox', { name: 'Name for tv' }), { target: { value: 'TV Shows' } })
   fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Add movies' }))
   next(dialog)
-  next(dialog)
   fireEvent.click(within(dialog).getByRole('button', { name: 'Add 1 library' }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(await screen.findByText('Added 1 library. Scans started.')).toBeInTheDocument()
@@ -467,7 +465,6 @@ test('an import that could not add a folder stays open and says which one', asyn
   renderLibraries()
   const dialog = await openAddForm()
   await chooseFolder(dialog)
-  next(dialog)
   next(dialog)
   fireEvent.click(within(dialog).getByRole('button', { name: /^Add \d+ libraries$/ }))
   expect(await screen.findByRole('heading', { name: 'Added 1 library' })).toBeInTheDocument()

@@ -1,5 +1,5 @@
 :where(html[data-app="admin"]) {
-/* The Apps page's own content: the id cell, the role pills, the secret dialog and the drawer's lists. The table,
+/* The Apps page's own content: the id cell, the secret dialog and the drawer's lists. The table,
    toolbar, drawer form and pills come from components/ and ListPage.css. */
 .apps-table td.name .nm { font-weight: 500; }
 .apps-table td.dim { color: var(--muted); }
@@ -7,7 +7,6 @@
 .apps-table .cid-row code { overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-sm); }
 .apps-table .copy-btn { width: 28px; height: 28px; flex: none; }
 .apps-table .copy-btn svg { width: 16px; height: 16px; }
-.apps-table .app-pills { display: inline-flex; flex-wrap: wrap; gap: 4px; }
 
 .apps-off { display: grid; gap: 10px; max-width: 640px; color: var(--muted); }
 .apps-off p { margin: 0; }
@@ -37,13 +36,12 @@
 .copy-btn-text { flex: none; white-space: nowrap; }
 .facts.setup .setup-v { min-width: 0; overflow-wrap: anywhere; }
 
-/* Phone and tablet: the card layout. Name and menu on the first line, the id under the name, type and roles last. */
+/* Phone and tablet: the card layout. Name and menu on the first line, the id under the name, type last. */
 @media (max-width: 1320px) {
   .apps-table td.name { grid-column: 1; grid-row: 1; }
   .apps-table td.act { grid-column: 2; grid-row: 1; justify-self: end; }
   .apps-table td.cid { grid-column: 1 / -1; grid-row: 2; }
   .apps-table td.kind { grid-column: 1; grid-row: 3; }
-  .apps-table td.access { grid-column: 2; grid-row: 3; justify-self: end; }
   .apps-table td.created { display: none; }
 }
 @media (max-width: 560px) {

@@ -1,8 +1,8 @@
 //! OIDC clients: the apps an administrator lets sign in through moss. A client
-//! has redirect URIs (matched exactly later), optional secrets (stored only as
-//! SHA-256 hashes) and an optional list of roles allowed to use it.
+//! has redirect URIs (matched exactly later) and optional secrets (stored only
+//! as SHA-256 hashes).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
@@ -57,8 +57,6 @@ pub struct Client {
     pub access_token_ttl_s: i64,
     /// The refresh token lifetime, in seconds.
     pub refresh_token_ttl_s: i64,
-    /// The roles allowed to use the client; empty means every user.
-    pub role_ids: Vec<String>,
     /// When the client was created.
     pub created_at: Timestamp,
     /// When the client last changed.
@@ -86,8 +84,6 @@ pub struct Input {
     pub access_token_ttl_s: Option<i64>,
     /// The refresh token lifetime, or the default.
     pub refresh_token_ttl_s: Option<i64>,
-    /// The roles allowed to use the client; empty means every user.
-    pub role_ids: Vec<String>,
 }
 
 /// A client secret as listed: never the secret itself.
@@ -176,12 +172,10 @@ struct Normalized {
     allow_http_redirects: bool,
     access_token_ttl_s: i64,
     refresh_token_ttl_s: i64,
-    role_ids: Vec<String>,
 }
 
-/// Checks `input` and returns its stored form. `known_role_ids` are the
-/// roles that exist.
-fn validate(input: &Input, known_role_ids: &BTreeSet<String>) -> Result<Normalized, ClientError> {
+/// Checks `input` and returns its stored form.
+fn validate(input: &Input) -> Result<Normalized, ClientError> {
     let name = input.name.trim().to_string();
     if name.is_empty() || name.chars().count() > MAX_NAME_CHARS {
         return Err(invalid(
@@ -215,10 +209,6 @@ fn validate(input: &Input, known_role_ids: &BTreeSet<String>) -> Result<Normaliz
         MIN_REFRESH_TTL_S,
         MAX_REFRESH_TTL_S,
     )?;
-    let role_ids: BTreeSet<String> = input.role_ids.iter().cloned().collect();
-    if let Some(unknown) = role_ids.iter().find(|id| !known_role_ids.contains(*id)) {
-        return Err(invalid("role_ids", format!("no role has the id {unknown}")));
-    }
     Ok(Normalized {
         name,
         redirect_uris,
@@ -229,7 +219,6 @@ fn validate(input: &Input, known_role_ids: &BTreeSet<String>) -> Result<Normaliz
         allow_http_redirects: input.allow_http_redirects,
         access_token_ttl_s,
         refresh_token_ttl_s,
-        role_ids: role_ids.into_iter().collect(),
     })
 }
 
@@ -337,7 +326,7 @@ fn new_secret(now: Timestamp) -> NewSecret {
     }
 }
 
-/// Stores clients, their secrets and their roles.
+/// Stores clients and their secrets.
 pub struct Clients {
     db: Db,
     now: users::Clock,
@@ -362,25 +351,7 @@ impl Clients {
             ))
             .fetch_all(&self.db)
             .await?;
-        let mut roles: HashMap<String, Vec<String>> = HashMap::new();
-        let role_rows = self
-            .db
-            .query("SELECT client_id, role_id FROM oidc_client_roles ORDER BY role_id")
-            .fetch_all(&self.db)
-            .await?;
-        for row in role_rows {
-            roles
-                .entry(row.get("client_id")?)
-                .or_default()
-                .push(row.get("role_id")?);
-        }
-        let mut out = Vec::with_capacity(rows.len());
-        for row in rows {
-            let id: String = row.get("id")?;
-            let role_ids = roles.remove(&id).unwrap_or_default();
-            out.push(scan_client(&row, role_ids)?);
-        }
-        Ok(out)
+        rows.iter().map(scan_client).collect()
     }
 
     /// The client with `id`, or [`ClientError::NotFound`].
@@ -394,36 +365,13 @@ impl Clients {
             .fetch_optional(&self.db)
             .await?
             .ok_or(ClientError::NotFound)?;
-        let roles = self
-            .db
-            .query("SELECT role_id FROM oidc_client_roles WHERE client_id = ? ORDER BY role_id")
-            .bind(id.to_string())
-            .fetch_all(&self.db)
-            .await?;
-        let mut role_ids = Vec::with_capacity(roles.len());
-        for r in roles {
-            role_ids.push(r.get("role_id")?);
-        }
-        scan_client(&row, role_ids)
-    }
-
-    async fn known_roles(&self) -> Result<BTreeSet<String>, ClientError> {
-        let rows = self
-            .db
-            .query("SELECT id FROM roles")
-            .fetch_all(&self.db)
-            .await?;
-        let mut out = BTreeSet::new();
-        for row in rows {
-            out.insert(row.get("id")?);
-        }
-        Ok(out)
+        scan_client(&row)
     }
 
     /// Creates a client. A confidential client also gets its first secret,
     /// returned here once.
     pub async fn create(&self, input: Input) -> Result<(Client, Option<NewSecret>), ClientError> {
-        let n = validate(&input, &self.known_roles().await?)?;
+        let n = validate(&input)?;
         let id = moss_platform::random::hex(16);
         let now = (self.now)();
         let secret = if n.is_public {
@@ -453,14 +401,6 @@ impl Clients {
             .bind(now.0),
         )
         .await?;
-        for role in &n.role_ids {
-            tx.execute(
-                tx.query("INSERT INTO oidc_client_roles (client_id, role_id) VALUES (?, ?)")
-                    .bind(id.clone())
-                    .bind(role.clone()),
-            )
-            .await?;
-        }
         if let Some(secret) = &secret {
             insert_secret(&mut tx, &id, secret).await?;
         }
@@ -471,7 +411,7 @@ impl Clients {
     /// Replaces every field of client `id`. Becoming public deletes its
     /// secrets.
     pub async fn update(&self, id: &str, input: Input) -> Result<Client, ClientError> {
-        let n = validate(&input, &self.known_roles().await?)?;
+        let n = validate(&input)?;
         let now = (self.now)();
         let mut tx = self.db.begin().await?;
         let changed = tx
@@ -498,19 +438,6 @@ impl Clients {
         if changed == 0 {
             return Err(ClientError::NotFound);
         }
-        tx.execute(
-            tx.query("DELETE FROM oidc_client_roles WHERE client_id = ?")
-                .bind(id.to_string()),
-        )
-        .await?;
-        for role in &n.role_ids {
-            tx.execute(
-                tx.query("INSERT INTO oidc_client_roles (client_id, role_id) VALUES (?, ?)")
-                    .bind(id.to_string())
-                    .bind(role.clone()),
-            )
-            .await?;
-        }
         if n.is_public {
             tx.execute(
                 tx.query("DELETE FROM oidc_client_secrets WHERE client_id = ?")
@@ -518,13 +445,11 @@ impl Clients {
             )
             .await?;
         }
-        // A changed role list can lock users out of the app: end their tokens.
-        super::refresh::revoke_unqualified(&mut tx, now.0, None, Some(id)).await?;
         tx.commit().await?;
         self.get(id).await
     }
 
-    /// Deletes client `id` with its secrets, role rows, interactions, consents
+    /// Deletes client `id` with its secrets, interactions, consents,
     /// authorization codes and refresh tokens.
     pub async fn delete(&self, id: &str) -> Result<(), ClientError> {
         let mut tx = self.db.begin().await?;
@@ -539,7 +464,6 @@ impl Clients {
         }
         for statement in [
             "DELETE FROM oidc_client_secrets WHERE client_id = ?",
-            "DELETE FROM oidc_client_roles WHERE client_id = ?",
             "DELETE FROM oidc_interactions WHERE client_id = ?",
             "DELETE FROM oidc_consents WHERE client_id = ?",
             "DELETE FROM oidc_auth_codes WHERE client_id = ?",
@@ -673,7 +597,7 @@ fn parse_list(column: &str, text: &str) -> Result<Vec<String>, ClientError> {
         .map_err(|e| db::Error::Message(format!("oidc_clients.{column}: {e}")).into())
 }
 
-fn scan_client(row: &db::Row, role_ids: Vec<String>) -> Result<Client, ClientError> {
+fn scan_client(row: &db::Row) -> Result<Client, ClientError> {
     let redirect: String = row.get("redirect_uris")?;
     let post_logout: String = row.get("post_logout_redirect_uris")?;
     Ok(Client {
@@ -687,7 +611,6 @@ fn scan_client(row: &db::Row, role_ids: Vec<String>) -> Result<Client, ClientErr
         allow_http_redirects: row.get("allow_http_redirects")?,
         access_token_ttl_s: row.get("access_token_ttl_s")?,
         refresh_token_ttl_s: row.get("refresh_token_ttl_s")?,
-        role_ids,
         created_at: Timestamp(row.get("created_at")?),
         updated_at: Timestamp(row.get("updated_at")?),
     })

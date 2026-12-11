@@ -1,5 +1,4 @@
-//! The Go tests of `internal/accounts/access`, plus the store behaviour the
-//! handlers rely on.
+//! The library grant behaviour the handlers rely on.
 
 use super::*;
 use moss_platform::db::dbtest;
@@ -36,84 +35,13 @@ async fn new_grants_announce_the_access_then_the_library() {
     library(db.db(), "films").await;
     let mut rx = db.db().changes().subscribe();
     service
-        .set_library_access("films", &[], &[])
+        .set_library_access("films", &[])
         .await
         .expect("grants");
     assert_eq!(
         rx.try_recv().expect("a batch").to_vec(),
         [Change::access(), Change::library("films")]
     );
-}
-
-#[tokio::test]
-async fn role_crud_and_membership() {
-    let (service, users, _db) = setup().await;
-    let alice = users
-        .create("alice", "", "correct horse battery", false)
-        .await
-        .expect("alice");
-    let role = service.create_role("editors").await.expect("create role");
-    assert_eq!(role.name, "editors");
-    assert_eq!(role.id.len(), 32);
-    assert!(matches!(
-        service.create_role("editors").await,
-        Err(Error::NameTaken)
-    ));
-    assert!(matches!(
-        service.create_role("Bad Name").await,
-        Err(Error::InvalidName(_))
-    ));
-    assert_eq!(service.list_roles().await.expect("list").len(), 1);
-    let renamed = service
-        .rename_role(&role.id, "writers")
-        .await
-        .expect("rename");
-    assert_eq!(renamed.name, "writers");
-    assert!(matches!(
-        service.rename_role("missing", "other").await,
-        Err(Error::NotFound { .. })
-    ));
-
-    service
-        .set_user_roles(&alice.id, &[role.id.clone(), role.id.clone()])
-        .await
-        .expect("set roles");
-    assert_eq!(
-        service.user_roles(&alice.id).await.expect("roles"),
-        vec![role.id.clone()]
-    );
-    assert!(matches!(
-        service.set_user_roles("missing", &[]).await,
-        Err(Error::NotFound { .. })
-    ));
-    // The error names the missing role, not the user.
-    assert!(matches!(
-        service
-            .set_user_roles(&alice.id, &["missing".to_string()])
-            .await,
-        Err(Error::NotFound { resource: "role", ref id }) if id == "missing"
-    ));
-
-    let grants = service.all_grants().await.expect("grants");
-    assert_eq!(
-        grants.user_roles.get(&alice.id),
-        Some(&vec![role.id.clone()])
-    );
-    assert_eq!(
-        grants.role_members.get(&role.id),
-        Some(&vec![alice.id.clone()])
-    );
-
-    service.delete_role(&role.id).await.expect("delete");
-    assert!(matches!(
-        service.delete_role(&role.id).await,
-        Err(Error::NotFound { .. })
-    ));
-    assert!(service
-        .user_roles(&alice.id)
-        .await
-        .expect("roles")
-        .is_empty());
 }
 
 #[tokio::test]
@@ -140,9 +68,9 @@ async fn library_grants_decide_visibility() {
         .is_empty());
     assert!(!service.allowed(&alice.id, "lib-a").await.expect("allowed"));
 
-    // A direct grant.
+    // Granting via library access.
     service
-        .set_library_access("lib-a", &[], std::slice::from_ref(&alice.id))
+        .set_library_access("lib-a", std::slice::from_ref(&alice.id))
         .await
         .expect("grant");
     assert_eq!(
@@ -150,36 +78,70 @@ async fn library_grants_decide_visibility() {
         vec!["lib-a".to_string()]
     );
     assert!(service.allowed(&alice.id, "lib-a").await.expect("allowed"));
-    let (granted_roles, granted_users) = service.library_access("lib-a").await.expect("access");
-    assert!(granted_roles.is_empty());
-    assert_eq!(granted_users, vec![alice.id.clone()]);
+    assert_eq!(
+        service.library_access("lib-a").await.expect("access"),
+        vec![alice.id.clone()]
+    );
 
-    // A role grant counts too.
-    let role = service.create_role("viewers").await.expect("role");
+    // Replacing grants via user libraries announces both added and removed libraries.
+    let mut rx = db.db().changes().subscribe();
     service
-        .set_user_roles(&alice.id, std::slice::from_ref(&role.id))
+        .set_user_libraries(&alice.id, &[String::from("lib-b"), String::from("lib-b")])
         .await
-        .expect("roles");
-    service
-        .set_library_access("lib-b", std::slice::from_ref(&role.id), &[])
-        .await
-        .expect("role grant");
+        .expect("user libraries");
+    assert_eq!(
+        service.user_libraries(&alice.id).await.expect("user libs"),
+        vec!["lib-b".to_string()]
+    );
     assert_eq!(
         service.libraries(&alice.id).await.expect("member"),
-        vec!["lib-a".to_string(), "lib-b".to_string()]
+        vec!["lib-b".to_string()]
+    );
+    assert!(!service.allowed(&alice.id, "lib-a").await.expect("revoked"));
+    assert!(service.allowed(&alice.id, "lib-b").await.expect("granted"));
+    assert_eq!(
+        rx.try_recv().expect("a batch").to_vec(),
+        [
+            Change::access_for(&alice.id),
+            Change::library("lib-a"),
+            Change::library("lib-b")
+        ]
     );
 
     // Unknown ids change nothing.
     assert!(matches!(
-        service.set_library_access("missing", &[], &[]).await,
-        Err(Error::NotFound { .. })
+        service.set_library_access("missing", &[]).await,
+        Err(Error::NotFound {
+            resource: "library",
+            ..
+        })
     ));
     assert!(matches!(
         service
-            .set_library_access("lib-a", &[], &["missing".to_string()])
+            .set_library_access("lib-a", &["missing".to_string()])
             .await,
-        Err(Error::NotFound { .. })
+        Err(Error::NotFound {
+            resource: "user",
+            ..
+        })
     ));
+    assert!(matches!(
+        service.set_user_libraries("missing", &[]).await,
+        Err(Error::NotFound {
+            resource: "user",
+            ..
+        })
+    ));
+    assert!(matches!(
+        service
+            .set_user_libraries(&alice.id, &["missing".to_string()])
+            .await,
+        Err(Error::NotFound {
+            resource: "library",
+            ..
+        })
+    ));
+
     // A disabled user sees none.
     users.set_disabled(&alice.id, true).await.expect("disable");
     assert!(service

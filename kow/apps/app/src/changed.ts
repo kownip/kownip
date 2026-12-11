@@ -52,7 +52,7 @@ export const titleFilesChanged = (client: QueryClient) =>
 
 /** A library was added, changed or removed. Users have access to it, and a request can go into it. */
 export const librariesChanged = (client: QueryClient) =>
-  markOld(client, libraryKeys.all, ['library'], ['directory'], ['library-profiles'], ['request-options'], dashboardKeys.all)
+  markOld(client, libraryKeys.all, ['library'], ['users'], ['search'], ['library-profiles'], ['request-options'], continueKeys.all, dashboardKeys.all)
 
 /** Watch progress was saved or cleared. The season list opens at the season of Continue watching, so a page on show
     keeps its place. */

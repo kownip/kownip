@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { AddIcon, ErrorPanel, SkeletonBar, unreachableText, useToast } from '@kow/shared'
 import { useSignInProviders, type SignInProvider } from '../api/queries/signInProviders'
-import { useOidcRoles } from '../api/queries/oidc'
 import { AddCard, SettingsCard } from '../components/SettingsCard'
 import { FormNotice } from '../components/ModalForm'
 import { SignInProviderModal } from '../components/SignInProviderModal'
@@ -16,7 +15,6 @@ type Open = { id?: string; added?: boolean } | null
 export function SignInProviders({ publicUrlSet }: { publicUrlSet: boolean }) {
   const toast = useToast()
   const providersQ = useSignInProviders()
-  const rolesQ = useOidcRoles()
   const [open, setOpen] = useState<Open>(null)
   const providers = providersQ.data ?? []
   const editing = open?.id ? providers.find((p) => p.id === open.id) : undefined
@@ -48,7 +46,6 @@ export function SignInProviders({ publicUrlSet }: { publicUrlSet: boolean }) {
           key={open.id ?? 'new'}
           provider={editing}
           added={open.added}
-          roles={rolesQ.data ?? []}
           onClose={() => setOpen(null)}
           onSaved={(saved, created) => {
             if (created) setOpen({ id: saved.id, added: true })

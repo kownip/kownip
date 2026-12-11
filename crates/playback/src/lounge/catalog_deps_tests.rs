@@ -94,7 +94,7 @@ async fn own_access_follows_grants() {
         .await
         .expect("u");
     fx.access
-        .set_library_access(&lib.id, &[], std::slice::from_ref(&granted.id))
+        .set_library_access(&lib.id, std::slice::from_ref(&granted.id))
         .await
         .expect("grant");
     assert!(fx.deps.own_access(&granted.id, &film.id).await);

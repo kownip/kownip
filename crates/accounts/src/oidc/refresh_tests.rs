@@ -1,5 +1,5 @@
-//! Refresh token store tests, and the hooks that revoke tokens when a user or
-//! a role changes. They use a test database and an injectable clock.
+//! Refresh token store tests, and the hooks that revoke tokens when a user
+//! changes. They use a test database and an injectable clock.
 
 use std::sync::{Arc, Mutex};
 

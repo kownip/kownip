@@ -155,7 +155,7 @@ pub struct Deps {
     pub useradmin: bool,
     /// The Lounge Rooms, told when access or a library changes.
     pub lounges: Option<moss_playback::lounge::registry::Registry>,
-    /// Mounts the role and library-grant administration routes.
+    /// Mounts the library-grant administration routes.
     pub accessadmin: bool,
     /// The scan/metadata busy check a library delete goes through.
     pub libraries_busy: Option<Arc<dyn moss_catalog::libraries::Busy>>,
@@ -829,7 +829,8 @@ fn acquisition_routes(
         admin = admin.with_events(events(requests));
         titles = titles.with_events(events(requests));
         let mut handler = moss_acquisition::http::Handler::new(Arc::clone(requests))
-            .with_permissions(moss_accounts::permissions::Store::new(deps.db.clone()));
+            .with_permissions(moss_accounts::permissions::Store::new(deps.db.clone()))
+            .with_access(deps.access.clone().map(|a| a as Arc<dyn identity::Access>));
         if let Some(store) = deps.catalog.clone() {
             handler = handler.with_images(Arc::new(moss_catalog::browse::Handler::new(
                 store,
@@ -908,7 +909,6 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
     let admin_search = {
         let store = Arc::clone(&app.store);
         let users = Arc::clone(&app.users);
-        let grants = Arc::clone(&app.access);
         let name_store = Arc::clone(&app.store);
         Arc::new(adminsearch::Handler::new(adminsearch::Sources {
             settings: admin_settings,
@@ -957,23 +957,6 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
                     as adminsearch::BoxFuture<
                         'static,
                         std::result::Result<Vec<adminsearch::User>, String>,
-                    >
-            })),
-            roles: Some(Arc::new(move || {
-                let grants = Arc::clone(&grants);
-                Box::pin(async move {
-                    let list = grants.list_roles().await.map_err(|e| e.to_string())?;
-                    Ok(list
-                        .into_iter()
-                        .map(|r| adminsearch::Role {
-                            id: r.id,
-                            name: r.name,
-                        })
-                        .collect())
-                })
-                    as adminsearch::BoxFuture<
-                        'static,
-                        std::result::Result<Vec<adminsearch::Role>, String>,
                     >
             })),
             jobs: None,

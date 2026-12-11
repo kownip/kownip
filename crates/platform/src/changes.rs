@@ -39,9 +39,9 @@ pub enum Kind {
     /// made, renamed or deleted; a file saved, renamed, moved, removed or
     /// restored; a title deleted).
     Tree,
-    /// Server only: which libraries a user may see may have changed (a role
-    /// deleted, a user's roles or a library's grants replaced, a user's
-    /// admin or disabled flag). The id is empty.
+    /// Server only: which libraries a user may see may have changed (a user's
+    /// or library's grants replaced, a user's admin or disabled flag). Empty id
+    /// applies to every user; a non-empty id names the affected user.
     Access,
     /// Server only: an access key was revoked; the id is the key.
     KeyRevoked,
@@ -176,9 +176,14 @@ impl Change {
         Change::server(Kind::Tree, "")
     }
 
-    /// Which libraries a user may see may have changed.
+    /// Which libraries any user may see may have changed.
     pub fn access() -> Change {
         Change::server(Kind::Access, "")
+    }
+
+    /// Which libraries `user_id` may see may have changed.
+    pub fn access_for(user_id: impl Into<String>) -> Change {
+        Change::server(Kind::Access, user_id)
     }
 
     /// Access key `id` was revoked.

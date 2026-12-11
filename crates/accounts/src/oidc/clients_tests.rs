@@ -31,17 +31,6 @@ impl Harness {
         *clock = Timestamp(clock.0 + ms);
     }
 
-    async fn role(&self, id: &str) {
-        self.db
-            .query("INSERT INTO roles (id, name, created_at) VALUES (?, ?, ?)")
-            .bind(id.to_string())
-            .bind(format!("role {id}"))
-            .bind(1_i64)
-            .execute(&self.db)
-            .await
-            .expect("insert role");
-    }
-
     async fn count(&self, sql: &str) -> i64 {
         self.db
             .query(sql)
@@ -159,7 +148,6 @@ async fn redirect_uri_rules() {
 #[tokio::test]
 async fn update_replaces_everything_and_public_drops_secrets() {
     let h = Harness::new().await;
-    h.role("r1").await;
     let (c, _) = h.clients.create(input("Old")).await.unwrap();
     h.clients.add_secret(&c.id).await.unwrap();
     assert_eq!(h.clients.list_secrets(&c.id).await.unwrap().len(), 2);
@@ -171,7 +159,6 @@ async fn update_replaces_everything_and_public_drops_secrets() {
             Input {
                 name: "New".into(),
                 redirect_uris: vec!["https://n.example.com/".into()],
-                role_ids: vec!["r1".into()],
                 skip_consent: true,
                 access_token_ttl_s: Some(120),
                 ..Input::default()
@@ -180,7 +167,6 @@ async fn update_replaces_everything_and_public_drops_secrets() {
         .await
         .unwrap();
     assert_eq!(updated.name, "New");
-    assert_eq!(updated.role_ids, ["r1"]);
     assert!(updated.skip_consent);
     assert_eq!(updated.access_token_ttl_s, 120);
     assert_eq!(updated.created_at, c.created_at);
@@ -199,7 +185,6 @@ async fn update_replaces_everything_and_public_drops_secrets() {
         .await
         .unwrap();
     assert!(public.is_public && public.require_pkce);
-    assert!(public.role_ids.is_empty());
     assert!(h.clients.list_secrets(&c.id).await.unwrap().is_empty());
 
     assert!(matches!(

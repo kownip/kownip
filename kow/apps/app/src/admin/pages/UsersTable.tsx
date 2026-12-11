@@ -38,18 +38,20 @@ export interface UserTableActions {
   onSetAdmin: (id: string, admin: boolean) => void
 }
 
-/** Up to two role names, then how many more. */
-const ROLE_SHOWN = 2
+/** Up to two library names, then how many more. */
+const LIBRARIES_SHOWN = 2
 
 function AccessPills({ row }: { row: UserRow }) {
   const { access } = row
   if (access.kind === 'admin') return <span className="pill">Admin</span>
   if (access.kind === 'none') return <span className="pill warn">No access</span>
-  if (access.names.length === 0) return <span className="pill">Direct grant</span>
-  const rest = access.names.length - ROLE_SHOWN
+  if (access.names.length === 0) {
+    return <span className="pill">{access.count === 1 ? '1 library' : `${access.count} libraries`}</span>
+  }
+  const rest = access.names.length - LIBRARIES_SHOWN
   return (
     <span className="user-pills" title={access.names.join(', ')}>
-      {access.names.slice(0, ROLE_SHOWN).map((name) => <span key={name} className="pill">{name}</span>)}
+      {access.names.slice(0, LIBRARIES_SHOWN).map((name) => <span key={name} className="pill">{name}</span>)}
       {rest > 0 && <span className="pill">+{rest}</span>}
     </span>
   )

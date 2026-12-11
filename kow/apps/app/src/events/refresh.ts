@@ -1,10 +1,11 @@
 // What a frame of the event stream makes old, and when it is read again.
 import type { Query, QueryClient, QueryKey } from '@tanstack/react-query'
-import { jobKeys, jobsKeys, jobTaskKeys, taskKeys } from '@kow/shared'
+import { jobKeys, jobsKeys, jobTaskKeys, libraryKeys, taskKeys, titleMetadataKeys } from '@kow/shared'
 import { DEFERRED_ROW_KEY } from '../home/useHomeRows'
 import { myRequestsQuery } from '../queries/requests'
 import { homeCollectionsQuery } from '../queries/rows'
-import { continueKeys, seriesEpisodesKeys, titleKeys } from '../queries/titles'
+import { searchKeys } from '../queries/search'
+import { continueKeys, episodeKeys, oneLibraryKeys, progressKeys, seriesEpisodesKeys, seriesProgressKeys, titleKeys } from '../queries/titles'
 import type { ChangeKind } from './frames'
 
 /** The shortest time between two refetches of the queries of one kind. A busy scan changes each job about once a second. */
@@ -31,16 +32,27 @@ export function coveredBy(key: QueryKey): { kind: ChangeKind; id?: string } | nu
     case 'download-history': return { kind: 'grab' }
     case 'title-requests': return a === 'one' ? row('request', b) : { kind: 'request' }
     case myRequestsQuery().queryKey[0]: return { kind: 'request' }
-    // Home. Its rows mix libraries, so a change of any library makes them old.
+    // Home, search, progress and library views. A library or access change makes them old.
+    case libraryKeys.all[0]:
+    case searchKeys.all[0]:
+    case 'search-online':
+    case titleMetadataKeys.all[0]:
+    case 'title-details':
+    case 'title-acquisition':
+    case 'files':
     case 'row':
     case DEFERRED_ROW_KEY[0]:
     case 'home-hero-ready':
     case 'home-hero-art':
     case homeCollectionsQuery().queryKey[0]:
     case continueKeys.all[0]:
+    case progressKeys.all[0]:
+    case seriesProgressKeys.all[0]:
+    case episodeKeys.all[0]:
     case seriesEpisodesKeys.all[0]: return { kind: 'library' }
     // A title's pages. The player reads a series' name under this key: nothing there needs to be read again.
     case titleKeys.all[0]: return b === 'series' ? null : { kind: 'library' }
+    case oneLibraryKeys.all[0]:
     case 'more-titles':
     case 'library-recent':
     case 'library-all':

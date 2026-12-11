@@ -54,7 +54,7 @@ pub(super) async fn run() -> Report {
         .await;
     g.send(options.q("metadata_id=nope"), 400).await;
 
-    let everyone = json!({"role_ids": [], "user_ids": [g.env.user_id("viewer").await]});
+    let everyone = json!({"user_ids": [g.env.user_id("viewer").await]});
     for library in [&w.films, &w.shows] {
         let access = put("/api/v1/admin/libraries/{id}/access").p("id", library);
         g.send(access.json(everyone.clone()), 200).await;

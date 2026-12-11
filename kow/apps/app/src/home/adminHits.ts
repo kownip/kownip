@@ -11,14 +11,12 @@ export function adminHitPath(hit: AdminSearchHit): string {
   switch (hit.kind) {
     case 'page': {
       const page = hit.id.replace(/^admin\.pages\./, '')
-      if (page === 'roles') return '/admin/users'
       if (page === 'activity' || page === 'streams') return '/admin/dashboard'
       return `/admin/${page}`
     }
     case 'setting':
       return '/admin/settings'
     case 'user':
-    case 'role':
       return '/admin/users'
     case 'file':
       return '/admin/library'
