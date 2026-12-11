@@ -1,0 +1,16 @@
+:where(html[data-app="admin"]) {
+/* Running tasks on the job and queue pages. */
+.running-list { list-style: none; margin: 0; padding: 0; display: grid; }
+.running-list li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 8px 0; }
+.running-list li + li { border-top: 1px solid var(--surface-line); }
+.running-list li[data-selected] .rt-kind { color: var(--text); }
+.rt-identity { display: contents; }
+.rt-kind { color: var(--muted); font-family: var(--mono); font-size: var(--fs-sm); white-space: nowrap; }
+.rt-key { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: var(--fs-sm); }
+.rt-actions { display: inline-flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+
+@media (max-width: 860px) {
+  .running-list li { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .rt-actions { justify-content: flex-start; }
+}
+}

@@ -1,0 +1,27 @@
+:where(html[data-app="admin"]) {
+/* A library's rename: the preview list, then the result. */
+.rename-body { display: grid; gap: 12px; min-width: 0; }
+.rename-hint { margin: 0; color: var(--faint); font-size: var(--fs-sm); line-height: 21px; }
+.rename-hint a { color: var(--text); }
+.rename-summary { margin: 4px 0 0; color: var(--text); font-size: var(--fs-md); font-weight: 600; line-height: 22px; }
+.rename-loading { display: grid; gap: 10px; padding: 8px 0; }
+.rename-list { display: grid; margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--surface-line); }
+.rename-item { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); gap: 4px 12px; align-items: start; padding: 10px 0; border-bottom: 1px solid var(--surface-line); }
+.rename-status { justify-self: start; padding: 1px 7px; border-radius: 4px; font-size: var(--fs-xs); font-weight: 500; line-height: 18px; white-space: nowrap; }
+.rename-status[data-status="move"] { background: var(--pill-positive-bg); color: var(--pill-positive-ink); }
+.rename-status[data-status="problem"] { background: var(--pill-warning-bg); color: var(--pill-warning-ink); }
+.rename-status[data-status="kept"] { background: var(--pill-neutral-bg); color: var(--pill-neutral-ink); }
+.rename-paths { display: grid; gap: 2px; min-width: 0; }
+.rename-path { display: grid; grid-template-columns: 2.5rem minmax(0, 1fr); gap: 8px; min-width: 0; font-size: var(--fs-sm); line-height: 20px; }
+.rename-item > .rename-path { grid-template-columns: minmax(0, 1fr); }
+.rename-path-k { color: var(--faint); }
+.rename-path-v { font-family: var(--mono); color: var(--text); overflow-wrap: anywhere; }
+.rename-folder { color: var(--faint); }
+.rename-extras, .rename-why { grid-column: 2; color: var(--faint); font-size: var(--fs-xs); line-height: 18px; overflow-wrap: anywhere; }
+.rename-paths .rename-extras { grid-column: auto; }
+
+@media (max-width: 600px) {
+  .rename-item { grid-template-columns: minmax(0, 1fr); }
+  .rename-extras, .rename-why { grid-column: auto; }
+}
+}

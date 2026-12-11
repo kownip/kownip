@@ -45,7 +45,7 @@
 # trait outside the workspace, or a bare name that cannot be placed, it is
 # listed on stderr; through a path that resolves to a module, it is an error.
 #
-# Types from outside the workspace (std, vod, ..) are listed on stderr as not
+# Types from outside the workspace (std, sqlx, ..) are listed on stderr as not
 # checked, and blanket impls over a generic parameter are skipped: their
 # inherent methods are not in the tree. A type path that resolves to any
 # other kind of name, or that starts with a local name (an import, alias,
@@ -803,10 +803,20 @@ place_macro_defs()
 # ---------------------------------------------------------------- resolution
 
 
-def lookup(crate, path, name, depth):
-    """`name` as seen inside module (crate, path): ('item', crate, path, name) or ('mod', crate, path)."""
-    if depth > 30:
-        return None
+def lookup(crate, path, name, seen):
+    """`name` as seen inside module (crate, path): ('item', crate, path, name) or ('mod', crate, path).
+
+    `seen` holds the answers of one query. A name that is still being looked up
+    counts as not found there, so modules that glob-import each other end, and
+    a name that none of them has costs one visit per module."""
+    key = (crate, path, name)
+    if key not in seen:
+        seen[key] = None
+        seen[key] = find(crate, path, name, seen)
+    return seen[key]
+
+
+def find(crate, path, name, seen):
     m = MODULES.get((crate, path))
     if m is None:
         return None
@@ -814,24 +824,26 @@ def lookup(crate, path, name, depth):
         if name in m.aliases:
             # `type S = Store;`: S is Store (None when the target is not a
             # workspace type).
-            return resolve(crate, path, m.aliases[name], depth + 1)
+            return resolve(crate, path, m.aliases[name], seen)
         return ("item", crate, path, name)
     if name in m.submods:
         return ("mod", crate, path + (name,))
     if name in m.uses:
-        return resolve(crate, path, m.uses[name], depth + 1)
+        return resolve(crate, path, m.uses[name], seen)
     for g in m.globs:
-        base = resolve(crate, path, g, depth + 1)
+        base = resolve(crate, path, g, seen)
         if base and base[0] == "mod":
-            r = lookup(base[1], base[2], name, depth + 1)
+            r = lookup(base[1], base[2], name, seen)
             if r:
                 return r
     return None
 
 
-def resolve(crate, path, segs, depth=0):
-    if not segs or depth > 30:
+def resolve(crate, path, segs, seen=None):
+    if not segs:
         return None
+    if seen is None:
+        seen = {}
     first, rest = segs[0], list(segs[1:])
     if first == "crate":
         cur = ("mod", crate, ())
@@ -847,7 +859,7 @@ def resolve(crate, path, segs, depth=0):
             break
         cur = ("mod", crate, p)
     else:
-        cur = lookup(crate, path, first, depth)
+        cur = lookup(crate, path, first, seen)
         ext = EXTERN[PKG_OF[crate]]
         if cur is None and first in ext and ext[first] != crate:
             cur = ("mod", ext[first], ())
@@ -856,7 +868,7 @@ def resolve(crate, path, segs, depth=0):
     for s in rest:
         if cur is None or cur[0] != "mod":
             return None
-        cur = lookup(cur[1], cur[2], s, depth + 1)
+        cur = lookup(cur[1], cur[2], s, seen)
     return cur
 
 
@@ -989,7 +1001,7 @@ def local_name(crate, path, name):
         return False
     if name in m.defs or name in m.submods or name in m.uses or name in m.aliases:
         return True
-    return lookup(crate, path, name, 0) is not None
+    return lookup(crate, path, name, {}) is not None
 
 
 findings = []

@@ -4,7 +4,7 @@
 # The engine is the `moss-usenet` crate in crates/usenet/. Only the
 # download-client adapter uses it, and only through the public submodules
 # listed below: never a deeper path. Its one `unsafe` code is the yEnc SIMD
-# kernels. A crate that does not depend on moss-usenet cannot name it: the
+# kernels, the only `unsafe` in a product build of the workspace. A crate that does not depend on moss-usenet cannot name it: the
 # compiler enforces that, so only moss-download's source is scanned.
 #
 # Fails when:
@@ -14,9 +14,12 @@
 #   - a file of moss-download other than src/engine_usenet.rs names
 #     `moss_usenet`, or that file reaches below a public submodule
 #     (`moss_usenet::nntp::pool::...`);
-#   - `allow(unsafe_code)` appears anywhere but crates/usenet/src/yenc/simd.rs, or
-#     `unsafe` appears in crates/usenet/src/ outside that file;
-#   - a crate root (src/lib.rs, crates/*/src/lib.rs) no longer denies unsafe code;
+#   - `allow(unsafe_code)` appears anywhere but crates/usenet/src/yenc/simd.rs and
+#     vod's two test helpers (`vod_test_unsafe` below), or `unsafe` appears in
+#     crates/usenet/src/ outside simd.rs;
+#   - a crate root (src/lib.rs, crates/*/src/lib.rs) no longer denies unsafe code,
+#     or vod's no longer forbids it outside tests (with that line the compiler
+#     rejects a product build that holds one of vod's test helpers);
 #   - a file outside the InfiniDysk list below names an `infinidysk_*` crate;
 #   - a Cargo.toml lets InfiniDysk past the list, or a normal dependency turns
 #     on a `testing` feature (scripts/check-usenet-manifests.py).
@@ -44,6 +47,7 @@ cd "$root"
 
 engine=crates/usenet
 simd=$engine/src/yenc/simd.rs
+vod_test_unsafe=(crates/vod/src/alloc_count.rs crates/vod/src/test_support/mod.rs)
 public='nntp|nzb|yenc|layout|reader|archive'
 status=0
 
@@ -82,8 +86,8 @@ done < <(grep -rn --include='*.rs' -E '(^|[^[:alnum:]_])moss_usenet([^[:alnum:]_
 
 while IFS=: read -r file line text; do
     [[ -z "$file" ]] && continue
-    [[ "$file" == "$simd" ]] && continue
-    fail "$file:$line: unsafe code is allowed only in $simd: $text"
+    [[ "$file" == "$simd" || " ${vod_test_unsafe[*]} " == *" $file "* ]] && continue
+    fail "$file:$line: unsafe code is allowed only in $simd and vod's test helpers: $text"
 done < <(grep -rn --include='*.rs' -E 'allow\((.*[ ,])?unsafe_code' src tests benches examples crates 2>/dev/null || true)
 
 while IFS=: read -r file line text; do
@@ -152,6 +156,9 @@ for lib in src/lib.rs crates/*/src/lib.rs; do
         fail "$lib: the crate must deny unsafe code"
     fi
 done
+if ! grep -qxF '#![cfg_attr(not(any(test, feature = "test-support")), forbid(unsafe_code))]' crates/vod/src/lib.rs; then
+    fail "crates/vod/src/lib.rs: vod must forbid unsafe code outside tests"
+fi
 
 if [[ $status -ne 0 ]]; then
     echo "usenet boundary: see docs/usenet-engine.md section 1" >&2

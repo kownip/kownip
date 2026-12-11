@@ -1,0 +1,2 @@
+/* The page a render error leaves: the error panel with the page's own padding. */
+.error-boundary { padding: var(--pad); }

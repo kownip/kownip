@@ -1,0 +1,491 @@
+//! Hardware probing and the engine's hardware view (backlog B8, plan §7).
+//!
+//! `HWState` holds the probe report and the inputs of the encoder policy. Until
+//! the probe finishes the report is empty and the policy answers software (plan
+//! §7.3), so New never waits on a GPU.
+use super::types::*;
+use crate::context::{CancelFunc, Context};
+use crate::error::{Error, Result};
+use crate::transcode::ffargs::{self, Profile};
+use crate::transcode::hw;
+use crate::transcode::policy;
+use crate::transcode::session::Logger;
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    thread::{self, JoinHandle},
+};
+
+/// validHWAccel reports whether v is a value HWAccel accepts.
+pub fn valid_hw_accel(v: &str) -> bool {
+    match v {
+        "" | HW_ACCEL_NONE | HW_ACCEL_SMART => true,
+        _ => ffargs::known(v),
+    }
+}
+
+fn is_off(mode: &str) -> bool {
+    mode.is_empty() || mode == HW_ACCEL_NONE
+}
+
+/// HWSettings.validate validates a settings set without an engine.
+pub fn validate_hw_settings(s: &HWSettings) -> Result<()> {
+    if !valid_hw_accel(&s.accel) {
+        return Err(Error::new(format!(
+            "vod: Options.Transcode.HWAccel {:?}: want none, smart or a known backend",
+            s.accel
+        )));
+    }
+    if s.max_sessions < 0 {
+        return Err(Error::new(format!(
+            "vod: Options.Transcode.HWMaxSessions {} is negative",
+            s.max_sessions
+        )));
+    }
+    match s.prefer.as_str() {
+        "" | "efficiency" | "speed" => {}
+        _ => {
+            return Err(Error::new(format!(
+                "vod: Options.Transcode.HWPrefer {:?}: want efficiency or speed",
+                s.prefer
+            )))
+        }
+    }
+    if !matches!(s.decode.as_str(), "" | "on" | "off") {
+        return Err(Error::new(format!(
+            "vod: Options.Transcode.HWDecode {:?}: want on or off",
+            s.decode
+        )));
+    }
+    Ok(())
+}
+
+/// The engine's hardware view: the probe report and the policy inputs.
+pub struct HWState {
+    state: Mutex<State>,
+    cfg: hw::Config,
+    info: ffargs::Info,
+    root: Context,
+    stop: CancelFunc,
+    logger: Option<Logger>,
+    cancel: Mutex<Option<CancelFunc>>,
+    threads: Mutex<Vec<JoinHandle<()>>>,
+}
+
+struct State {
+    mode: String,
+    off: bool,
+    prefer: String,
+    device: String,
+    max: i64,
+    decode: bool,
+    report: Vec<hw::Status>,
+    soft_spd: f64,
+    tone_maps: HashMap<String, String>,
+    tone_map_stat: Vec<hw::ToneMapStatus>,
+    goos: String,
+    generation: u64,
+}
+
+/// newHWState starts the background probe. It runs when hardware is off too:
+/// the report tells an admin what the host could do, and the policy still
+/// answers software for "none" (ReasonOff), so probing changes no stream.
+pub fn new_hw_state(
+    mode: &str,
+    prefer: &str,
+    device: &str,
+    max_sessions: i64,
+    ffmpeg: &str,
+    info: ffargs::Info,
+    logger: Option<Logger>,
+) -> Arc<HWState> {
+    let (root, stop) = Context::background().with_cancel();
+    let state = Arc::new(HWState {
+        state: Mutex::new(State {
+            mode: mode.into(),
+            off: is_off(mode),
+            prefer: prefer.into(),
+            device: device.into(),
+            max: max_sessions,
+            decode: false,
+            report: Vec::new(),
+            soft_spd: 0.0,
+            tone_maps: HashMap::new(),
+            tone_map_stat: Vec::new(),
+            goos: hw::goos().into(),
+            generation: 0,
+        }),
+        cfg: hw::Config {
+            ffmpeg: ffmpeg.into(),
+            ..Default::default()
+        },
+        info,
+        root,
+        stop,
+        logger,
+        cancel: Mutex::new(None),
+        threads: Mutex::new(Vec::new()),
+    });
+    state.probe();
+    state
+}
+
+impl HWState {
+    /// setDecode records whether streams should decode and scale on the device
+    /// where supported (HWDecode "on").
+    pub fn set_decode(&self, decode: bool) {
+        self.state.lock().unwrap().decode = decode;
+    }
+
+    fn log(&self, message: &str) {
+        if let Some(logger) = &self.logger {
+            logger.info(message, "");
+        }
+    }
+
+    /// probe starts a background probe, replacing one that is still running:
+    /// its result would describe settings that no longer apply. The report
+    /// stays as it is until the new probe finishes.
+    fn probe(self: &Arc<Self>) {
+        let generation = {
+            let mut state = self.state.lock().unwrap();
+            state.generation += 1;
+            state.generation
+        };
+        if let Some(cancel) = self.cancel.lock().unwrap().take() {
+            cancel.cancel();
+        }
+        let (ctx, cancel) = self.root.with_cancel();
+        *self.cancel.lock().unwrap() = Some(cancel);
+        let me = self.clone();
+        let handle = thread::spawn(move || me.run(ctx, generation));
+        self.threads.lock().unwrap().push(handle);
+    }
+
+    /// configure applies new settings to streams started from now on.
+    pub fn configure(self: &Arc<Self>, s: &HWSettings) {
+        let mut state = self.state.lock().unwrap();
+        let mut reprobe = s.device != state.device;
+        state.mode = s.accel.clone();
+        state.off = is_off(&s.accel);
+        state.prefer = s.prefer.clone();
+        state.device = s.device.clone();
+        state.max = s.max_sessions;
+        state.decode = s.decode == "on";
+        if !state.off
+            && s.accel != HW_ACCEL_SMART
+            && !state.report.is_empty()
+            && !state.report.iter().any(|r| r.name == s.accel)
+        {
+            reprobe = true;
+        }
+        drop(state);
+        if reprobe {
+            self.probe();
+        }
+    }
+
+    /// run probes the candidate backends and software, and stores the report.
+    fn run(self: Arc<Self>, ctx: Context, generation: u64) {
+        let (mode, device, goos) = {
+            let state = self.state.lock().unwrap();
+            (state.mode.clone(), state.device.clone(), state.goos.clone())
+        };
+        // Every candidate is probed whatever the mode is, so the settings can
+        // move between backends without a new probe, and the report always
+        // lists all of them. A named backend is probed even if enumeration did
+        // not list it: the admin asked for it, and the probe says whether it
+        // works (plan §4.1).
+        let fsys = hw::OsFS;
+        let mut cands = hw::candidates(&goos, &fsys, &device);
+        if !mode.is_empty()
+            && mode != HW_ACCEL_NONE
+            && mode != HW_ACCEL_SMART
+            && !cands.iter().any(|p| p.backend == mode)
+        {
+            cands.push(Profile {
+                backend: mode.clone(),
+                device: device.clone(),
+                windows: goos == "windows" && mode == ffargs::BACKEND_QSV,
+                ..Default::default()
+            });
+        }
+        let mut statuses: Vec<hw::Status> = Vec::new();
+        for profile in cands {
+            let encoder = profile.encoder();
+            if encoder.is_empty() || !self.info.encoders.contains(&encoder) {
+                let experimental = hw::experimental(&profile.backend, &goos);
+                statuses.push(hw::Status {
+                    name: profile.backend.clone(),
+                    profile,
+                    experimental,
+                    reason: hw::REASON_ENCODER_MISSING.into(),
+                    ..Default::default()
+                });
+                continue;
+            }
+            let mut status = hw::probe(&ctx, &self.cfg, &profile);
+            if status.usable {
+                // The other output codecs are probed the same way (backlog B8
+                // P7); a backend lists the codecs whose probe passed.
+                for codec in [ffargs::CODEC_HEVC, ffargs::CODEC_AV1] {
+                    let mut candidate = profile.clone();
+                    candidate.codec = codec.into();
+                    if !ffargs::supported(&profile.backend, codec)
+                        || !self.info.encoders.contains(&candidate.encoder())
+                    {
+                        continue;
+                    }
+                    let codec_status = hw::probe(&ctx, &self.cfg, &candidate);
+                    if codec_status.usable {
+                        status.codecs.push(codec.into());
+                    } else {
+                        self.log(&format!(
+                            "hardware codec probe backend={} codec={} reason={}",
+                            status.name, codec, codec_status.reason
+                        ));
+                    }
+                }
+            }
+            self.log(&format!(
+                "hardware probe backend={} usable={} reason={} speed={}",
+                status.name, status.usable, status.reason, status.speed
+            ));
+            statuses.push(status);
+        }
+        // Software is measured too: "prefer speed" compares against it.
+        let software = hw::probe(&ctx, &self.cfg, &Profile::default());
+        statuses.push(software.clone());
+        // Tone-map chains are probed with hardware off too.
+        let (tone_maps, tone_map_stat) = self.probe_tone_maps(&ctx, &statuses);
+        {
+            let mut state = self.state.lock().unwrap();
+            // A probe that was replaced or stopped while it ran would store a
+            // report for settings that no longer apply.
+            if ctx.err().is_none() && state.generation == generation {
+                state.report = statuses;
+                state.soft_spd = software.speed;
+                state.tone_maps = tone_maps;
+                state.tone_map_stat = tone_map_stat;
+            }
+        }
+        self.log(&format!(
+            "hardware probe done mode={} software_speed={}",
+            mode, software.speed
+        ));
+    }
+
+    /// probeToneMaps test-runs every HDR to SDR chain the build has (plan §10):
+    /// the software-frame chains once, each device chain on the backend it
+    /// belongs to.
+    fn probe_tone_maps(
+        &self,
+        ctx: &Context,
+        statuses: &[hw::Status],
+    ) -> (HashMap<String, String>, Vec<hw::ToneMapStatus>) {
+        let mut out: HashMap<String, String> = HashMap::new();
+        let mut stat = Vec::new();
+        let mut soft: HashMap<&str, bool> = HashMap::new();
+        for &tm in ffargs::TONE_MAPS {
+            if ffargs::tone_map_available(tm, &self.info.filters)
+                && !ffargs::tone_map_hardware_output(tm)
+            {
+                let r = hw::probe_tone_map(ctx, &self.cfg, tm, &Profile::default());
+                soft.insert(tm, r.usable);
+                stat.push(r.clone());
+                if r.usable && !out.contains_key("software") {
+                    out.insert("software".into(), tm.into());
+                }
+            }
+        }
+        for status in statuses {
+            if !status.usable || status.profile.backend == ffargs::BACKEND_SOFTWARE {
+                continue;
+            }
+            for &tm in ffargs::TONE_MAPS {
+                if !ffargs::tone_map_available(tm, &self.info.filters)
+                    || !ffargs::tone_map_fits(tm, &status.profile.backend)
+                {
+                    continue;
+                }
+                let mut ok = soft.get(tm).copied().unwrap_or(false);
+                if ffargs::tone_map_hardware_output(tm) {
+                    let r = hw::probe_tone_map(ctx, &self.cfg, tm, &status.profile);
+                    stat.push(r.clone());
+                    ok = r.usable;
+                }
+                if ok {
+                    out.insert(status.name.clone(), tm.into());
+                    break;
+                }
+            }
+        }
+        for (tm, ok) in &soft {
+            self.log(&format!("tone-map probe chain={tm} usable={ok}"));
+        }
+        (out, stat)
+    }
+
+    /// policyBase is the engine-owned part of the policy input.
+    pub fn policy_base(&self) -> policy::Input {
+        let state = self.state.lock().unwrap();
+        policy::Input {
+            goos: state.goos.clone(),
+            mode: state.mode.clone(),
+            prefer: state.prefer.clone(),
+            report: state.report.clone(),
+            software_spd: state.soft_spd,
+            max_sessions: state.max,
+            decode: state.decode,
+            tone_map: state.tone_maps.clone(),
+            ..Default::default()
+        }
+    }
+
+    /// active is the backend an interactive 1080p stream would get now.
+    pub fn active(&self) -> String {
+        let mut input = self.policy_base();
+        input.segment_ms = 4000;
+        input.source = policy::Source {
+            width: 1920,
+            height: 1080,
+            ..Default::default()
+        };
+        policy::choose(&input).profile.backend
+    }
+
+    /// report is the current probe table, empty until the probe finishes.
+    pub fn report(&self) -> Vec<HWBackendStatus> {
+        let state = self.state.lock().unwrap();
+        state
+            .report
+            .iter()
+            .map(|s| HWBackendStatus {
+                name: s.name.clone(),
+                usable: s.usable,
+                reason: s.reason.clone(),
+                detail: s.detail.clone(),
+                experimental: s.experimental,
+                codecs: s.codecs.clone(),
+                speed: s.speed,
+                first_segment: s.first_segment,
+                fixed_gop: s.fixed_gop,
+            })
+            .collect()
+    }
+
+    pub fn close(&self) {
+        self.stop.cancel();
+        let handles: Vec<_> = self.threads.lock().unwrap().drain(..).collect();
+        for handle in handles {
+            let _ = handle.join();
+        }
+    }
+
+    /// codecs lists the output codecs beyond h264 that a usable hardware
+    /// backend passed the probe for, in a fixed order (hevc, av1).
+    pub fn codecs(&self) -> Vec<String> {
+        let state = self.state.lock().unwrap();
+        if state.off {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for codec in [ffargs::CODEC_HEVC, ffargs::CODEC_AV1] {
+            if state.report.iter().any(|s| {
+                s.usable
+                    && s.profile.backend != ffargs::BACKEND_SOFTWARE
+                    && s.codecs.iter().any(|c| c == codec)
+            }) {
+                out.push(codec.into());
+            }
+        }
+        out
+    }
+
+    /// toneMapAny reports whether a tone-mapping chain passed the probe that
+    /// a stream would use. With hardware off every stream is encoded in
+    /// software, so only the software-frame chain (zscale, libplacebo) counts:
+    /// a hardware backend's chain passing must not make HDR transcodable when
+    /// that backend is never used, and the software chain must make it so even
+    /// though hardware is off. Policy applies that same chain to a software
+    /// stream (`policy::choose`).
+    pub fn tone_map_any(&self) -> bool {
+        let state = self.state.lock().unwrap();
+        if state.off {
+            return state.tone_maps.contains_key("software");
+        }
+        !state.tone_maps.is_empty()
+    }
+}
+
+#[cfg(test)]
+impl HWState {
+    /// A state with no background probe, an explicit OS and a fake runner and
+    /// grid.
+    pub(crate) fn test_state(
+        mode: &str,
+        goos: &str,
+        info: ffargs::Info,
+        cfg: hw::Config,
+    ) -> Arc<HWState> {
+        let (root, stop) = Context::background().with_cancel();
+        Arc::new(HWState {
+            state: Mutex::new(State {
+                mode: mode.into(),
+                off: is_off(mode),
+                prefer: String::new(),
+                device: String::new(),
+                max: 0,
+                decode: false,
+                report: Vec::new(),
+                soft_spd: 0.0,
+                tone_maps: HashMap::new(),
+                tone_map_stat: Vec::new(),
+                goos: goos.into(),
+                generation: 0,
+            }),
+            cfg,
+            info,
+            root,
+            stop,
+            logger: None,
+            cancel: Mutex::new(None),
+            threads: Mutex::new(Vec::new()),
+        })
+    }
+    /// Runs one probe synchronously.
+    pub(crate) fn run_once(self: &Arc<Self>, ctx: &Context) {
+        let generation = self.state.lock().unwrap().generation;
+        self.clone().run(ctx.clone(), generation);
+    }
+    pub(crate) fn probe_once(self: &Arc<Self>) {
+        self.probe();
+    }
+    pub(crate) fn join(self: &Arc<Self>) {
+        let handles: Vec<_> = self.threads.lock().unwrap().drain(..).collect();
+        for handle in handles {
+            let _ = handle.join();
+        }
+    }
+    pub(crate) fn set_prefer_max(&self, prefer: &str, max: i64) {
+        let mut state = self.state.lock().unwrap();
+        state.prefer = prefer.into();
+        state.max = max;
+    }
+    pub(crate) fn device(&self) -> String {
+        self.state.lock().unwrap().device.clone()
+    }
+    pub(crate) fn probe_tone_maps_for_test(
+        &self,
+        ctx: &Context,
+        statuses: &[hw::Status],
+    ) -> (HashMap<String, String>, Vec<hw::ToneMapStatus>) {
+        self.probe_tone_maps(ctx, statuses)
+    }
+    pub(crate) fn set_tone_maps(&self, maps: HashMap<String, String>) {
+        self.state.lock().unwrap().tone_maps = maps;
+    }
+}
+
+#[cfg(test)]
+mod hwaccel_tests;

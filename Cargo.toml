@@ -1,7 +1,11 @@
 # The moss workspace (M-L2): the `moss` package at the root (server, app, bins,
 # tests/, benches/, examples/) and the library crates under crates/.
 [workspace]
-members = [".", "crates/*"]
+# The root package is a member by itself. Do not add ".": Cargo would then ignore
+# `exclude`. infinidysk/ is our InfiniDysk fork, a workspace of its own.
+# crates/vod/fuzz (cargo-fuzz) needs its own lockfile and a nightly toolchain.
+members = ["crates/*"]
+exclude = ["infinidysk", "crates/vod/fuzz"]
 default-members = [".", "crates/*"]
 resolver = "2"
 
@@ -29,7 +33,7 @@ moss-playback = { path = "crates/playback" }
 moss-scan = { path = "crates/scan" }
 moss-mock = { path = "crates/mock" }
 moss-vodengine = { path = "crates/vodengine" }
-vod = { path = "../vod" }
+vod = { path = "crates/vod" }
 argon2 = { version = "0.5", default-features = false, features = ["alloc"] }
 async-trait = "0.1"
 aws-lc-rs = "1"
@@ -92,15 +96,15 @@ roxmltree = "0.21.2"
 sha1 = { version = "0.10", features = ["compress"] }
 librqbit = { version = "9.1.0", default-features = false, features = ["rust-tls"] }
 
-# The built-in Usenet engine (src/download/engine_usenet.rs): InfiniDysk's crates
-# (MIT), pinned; they are not published on crates.io.
-infinidysk-core = { git = "https://github.com/infinidysk/infinidysk", rev = "f9fa64d5f3b635a4d0402073f44d9347805b7971" }
-infinidysk-db = { git = "https://github.com/infinidysk/infinidysk", rev = "f9fa64d5f3b635a4d0402073f44d9347805b7971" }
-infinidysk-nntp = { git = "https://github.com/infinidysk/infinidysk", rev = "f9fa64d5f3b635a4d0402073f44d9347805b7971" }
-infinidysk-par2 = { git = "https://github.com/infinidysk/infinidysk", rev = "f9fa64d5f3b635a4d0402073f44d9347805b7971" }
-infinidysk-queue = { git = "https://github.com/infinidysk/infinidysk", rev = "f9fa64d5f3b635a4d0402073f44d9347805b7971" }
-infinidysk-stream = { git = "https://github.com/infinidysk/infinidysk", rev = "f9fa64d5f3b635a4d0402073f44d9347805b7971" }
-infinidysk-vfs = { git = "https://github.com/infinidysk/infinidysk", rev = "f9fa64d5f3b635a4d0402073f44d9347805b7971" }
+# The built-in Usenet engine (crates/download/src/engine_usenet.rs): our fork of
+# InfiniDysk's crates (MIT), see infinidysk/KOWNIP.md.
+infinidysk-core = { path = "infinidysk/crates/core" }
+infinidysk-db = { path = "infinidysk/crates/db" }
+infinidysk-nntp = { path = "infinidysk/crates/nntp" }
+infinidysk-par2 = { path = "infinidysk/crates/par2" }
+infinidysk-queue = { path = "infinidysk/crates/queue" }
+infinidysk-stream = { path = "infinidysk/crates/stream" }
+infinidysk-vfs = { path = "infinidysk/crates/vfs" }
 rusty-chromaprint = "0.3"
 tower-http = { version = "0.6", default-features = false, features = ["fs", "timeout"] }
 
@@ -120,7 +124,7 @@ webpki-roots = "1"
 fuser = "0.19"
 
 # Tests only.
-infinidysk-testkit = { git = "https://github.com/infinidysk/infinidysk", rev = "f9fa64d5f3b635a4d0402073f44d9347805b7971" }
+infinidysk-testkit = { path = "infinidysk/crates/testkit" }
 tempfile = "3"
 # Certificates for the HTTPS and TLS tests.
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
@@ -234,20 +238,6 @@ moss-playback = { workspace = true, features = ["testing"] }
 moss-mock.workspace = true
 jsonschema.workspace = true
 
-# Our InfiniDysk fork (branch `kownip` of ../infinidysk), on top of the pinned rev
-# above: it adds `Vfs::open_meta_stream`. Offer it upstream, then drop this.
-[patch."https://github.com/infinidysk/infinidysk"]
-infinidysk-archive = { path = "../infinidysk/crates/archive" }
-infinidysk-core = { path = "../infinidysk/crates/core" }
-infinidysk-db = { path = "../infinidysk/crates/db" }
-infinidysk-nntp = { path = "../infinidysk/crates/nntp" }
-infinidysk-par2 = { path = "../infinidysk/crates/par2" }
-infinidysk-queue = { path = "../infinidysk/crates/queue" }
-infinidysk-stream = { path = "../infinidysk/crates/stream" }
-infinidysk-testkit = { path = "../infinidysk/crates/testkit" }
-infinidysk-vfs = { path = "../infinidysk/crates/vfs" }
-infinidysk-yenc = { path = "../infinidysk/crates/yenc" }
-
 # nfsserve 0.11.0 with kownip's fixes (vendor/nfsserve/KOWNIP-PATCH.md): an
 # exact retransmission tracker, READDIR that honours its cookie, and a
 # listener that stops. Drop this once upstream ships them.
@@ -259,8 +249,8 @@ lto = "thin"
 codegen-units = 1
 
 # vod parses untrusted media files: an arithmetic overflow must stop the
-# request, not wrap. vod's own manifest already sets this; a dependency's
-# profile is ignored, so moss repeats it. Measured cost on loads: 2 to 4 %.
+# request (a panic, an error answer), not wrap into a wrong offset or size.
+# Measured cost on loads: 2 to 4 %.
 [profile.release.package.vod]
 overflow-checks = true
 

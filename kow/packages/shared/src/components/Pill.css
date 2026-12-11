@@ -1,0 +1,6 @@
+.kow-pill { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: 26px; padding: 0 10px 0 8px; border-radius: var(--radius-control); font-size: var(--fs-xs); font-weight: 500; background: var(--pill-neutral-bg); color: var(--pill-neutral-ink); white-space: nowrap; }
+.kow-pill svg { width: 10px; height: 10px; flex: none; }
+.kow-pill-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.kow-pill.positive, .kow-pill.running { background: var(--pill-positive-bg); color: var(--pill-positive-ink); }
+.kow-pill.negative { background: var(--pill-negative-bg); color: var(--pill-negative-ink); }
+.kow-pill.warning { background: var(--pill-warning-bg); color: var(--pill-warning-ink); }

@@ -1,0 +1,14 @@
+;FFMETADATA1
+title=Corpus metadata fixture
+
+[CHAPTER]
+TIMEBASE=1/1000
+START=0
+END=5000
+title=Intro
+
+[CHAPTER]
+TIMEBASE=1/1000
+START=5000
+END=12000
+title=Main feature

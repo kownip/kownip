@@ -1,0 +1,119 @@
+import { flushSync } from 'react-dom'
+import type { NavigateFunction } from 'react-router'
+
+/** A move within one area: the page fades out, then the router swaps it and the new page's own fade-in plays. No view
+    transition, so the side rail (and its glide) is never frozen under a snapshot, and nothing is photographed. */
+async function fadeOut() {
+  const page = document.querySelector<HTMLElement>('.canvas > .page')
+  if (!page || typeof page.animate !== 'function' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+  const css = getComputedStyle(document.documentElement)
+  const duration = parseFloat(css.getPropertyValue('--dur-fast')) || 150
+  const easing = css.getPropertyValue('--ease-soft').trim() || 'ease'
+  const fade = page.animate({ opacity: [1, 0] }, { duration, easing, fill: 'forwards' })
+  // A hidden tab does not tick animations, so never wait on one for longer than it should take.
+  await Promise.race([fade.finished.catch(() => undefined), new Promise((resolve) => window.setTimeout(resolve, duration + 100))])
+}
+
+/** While a view transition runs the live page sits under its snapshots and cannot be hovered or clicked. Rather than make
+    people wait, end the transition (it jumps to its final state) when an input is pressed, so the page underneath is usable at once. */
+function endOnInput(transition: ReturnType<Document['startViewTransition']>) {
+  const stop = () => transition.skipTransition()
+  const options = { capture: true, passive: true } as const
+  for (const type of ['pointerdown', 'keydown', 'wheel'] as const) window.addEventListener(type, stop, options)
+  void transition.finished.catch(() => undefined).finally(() => {
+    for (const type of ['pointerdown', 'keydown', 'wheel'] as const) window.removeEventListener(type, stop, options)
+  })
+}
+
+/** `cross` is a move within one area where the new page fades in as the old one fades out, both on screen together (the
+    browser's own crossfade of the page; the side rail is not photographed). `fade` is out first, then in.
+
+    Move between two pages that share the shell (header and side rail) by swiping the side rail: forward pushes it
+    left, back pushes it right, while the page swipes in the same direction. The browser animates the
+    side rail as a view transition, and `data-slide` on `<html>` picks the
+    direction for the CSS in `Shell.css`. The router commits synchronously (`useTransitions={false}`) so the new page
+    is in the DOM for the browser's "after" snapshot. Without view transitions it just navigates. */
+export async function slideTo(navigate: NavigateFunction, to: string | number, direction: 'forward' | 'back' | 'fade' | 'cross' = 'forward', preload?: () => Promise<unknown>) {
+  // A lazy page must be loaded first, or the transition would capture its loading fallback.
+  if (preload) await preload().catch(() => undefined)
+  // A number steps through history, which the browser applies later: fade, since there is nothing to photograph.
+  if (typeof to === 'number') { await fadeOut(); navigate(to); return }
+  const go = () => flushSync(() => navigate(to))
+  if (direction === 'fade') { await fadeOut(); go(); return }
+  if (!('startViewTransition' in document) || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) { go(); return }
+  const root = document.documentElement
+  root.dataset.slide = direction
+  const transition = document.startViewTransition(go)
+  endOnInput(transition)
+  void transition.finished.finally(() => { delete root.dataset.slide })
+}
+
+/** The phone account button opens More as a drawer that comes in from the right, and closes it back out. The whole screen is one snapshot (`data-reveal` names no parts), so this works on phone pages, which have no shell
+    `.page`. `to` is a route, or a history step such as -1. Without view transitions, or with reduced motion, it just navigates. */
+export function revealFrom(navigate: NavigateFunction, to: string | number, mode: 'open' | 'close') {
+  const go = () => (typeof to === 'number' ? navigate(to) : flushSync(() => navigate(to)))
+  if (!('startViewTransition' in document) || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) { go(); return }
+  const root = document.documentElement
+  root.dataset.reveal = mode
+  const update = typeof to === 'number'
+    // History applies later, on popstate, and the router may redraw inside its own popstate handler, before a listener
+    // added here would run. Rendering is paused during this update (no animation frames). So watch the DOM from before
+    // the move and count a change once the address has moved: a mutation callback runs after React's whole commit.
+    ? () => new Promise<void>((resolve) => {
+        const from = location.href
+        const observer = new MutationObserver(() => { if (location.href !== from) finish() })
+        const finish = () => { observer.disconnect(); window.clearTimeout(timer); resolve() }
+        const timer = window.setTimeout(finish, 500)
+        observer.observe(document.body, { childList: true, subtree: true })
+        navigate(to)
+      })
+    : go
+  const transition = document.startViewTransition(update)
+  endOnInput(transition)
+  void transition.finished.finally(() => {
+    delete root.dataset.reveal
+  })
+}
+
+type Area = 'preferences' | 'admin'
+const areaOf = (hash: string): Area | undefined => (/^#\/admin(\/|$)/.test(hash) ? 'admin' : /^#\/preferences(\/|$)/.test(hash) ? 'preferences' : undefined)
+
+/** The browser's own back and forward (Alt+Arrow, a mouse button, a swipe) change the route without going through
+    `slideTo`, and the router repaints at once, leaving nothing to animate from. This catches the `popstate` first, holds it
+    back, and replays it inside a view transition: preferences to admin swipes, a move within one area fades.
+    Call it once at start-up, before the router mounts, so this listener runs first. Other routes are left alone. */
+export function animateHistory(preload?: (hash: string) => Promise<unknown> | undefined) {
+  let from = location.hash
+  let replaying = false
+  for (const method of ['pushState', 'replaceState'] as const) {
+    const original = history[method].bind(history)
+    history[method] = (...args: Parameters<History['pushState']>) => {
+      original(...args)
+      from = location.hash
+    }
+  }
+  window.addEventListener('popstate', (event) => {
+    const before = from
+    from = location.hash
+    if (replaying) return
+    const a = areaOf(before)
+    const b = areaOf(location.hash)
+    if (!a || !b || !('startViewTransition' in document) || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+    event.stopImmediatePropagation()
+    const target = location.hash
+    const direction = 'fade' as const
+    void (async () => {
+      await preload?.(target)?.catch(() => undefined)
+      const replay = () => {
+        replaying = true
+        try { flushSync(() => window.dispatchEvent(new PopStateEvent('popstate', { state: history.state }))) } finally { replaying = false }
+      }
+      if (direction === 'fade') { await fadeOut(); replay(); return }
+      const root = document.documentElement
+      root.dataset.slide = direction
+      const transition = document.startViewTransition(replay)
+      endOnInput(transition)
+      void transition.finished.finally(() => { delete root.dataset.slide })
+    })()
+  }, { capture: true })
+}

@@ -1,0 +1,10 @@
+:where(html[data-app="admin"]) {
+  /* The outside sign-in provider form: a centred dialog --modal-w-form wide. ModalForm.css lays out the fields. */
+  .signin-provider-modal { --modal-w: var(--modal-w-form); }
+  .signin-provider-modal .drawer-foot { flex-wrap: wrap; }
+  /* The redirect URI wraps anywhere: it is one long address. The Copy button stays beside it. */
+  .signin-redirect { display: flex; align-items: center; gap: var(--space-md); min-width: 0; }
+  .signin-redirect code { flex: 1 1 auto; min-width: 0; font-family: var(--mono); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+  .signin-redirect .btn { flex: none; }
+  .signin-redirect-none { color: var(--muted); font-size: var(--fs-sm); }
+}

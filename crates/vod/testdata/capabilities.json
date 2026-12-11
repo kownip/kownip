@@ -1,0 +1,389 @@
+{
+  "version": 7,
+  "entries": [
+    {
+      "target": {
+        "protocol": "dash",
+        "packager": "fmp4"
+      },
+      "codec": "aac",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "dash",
+        "packager": "fmp4"
+      },
+      "codec": "ac3",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "dash",
+        "packager": "fmp4"
+      },
+      "codec": "ass",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "dash",
+        "packager": "fmp4"
+      },
+      "codec": "dts",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "dash",
+        "packager": "fmp4"
+      },
+      "codec": "eac3",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "dash",
+        "packager": "fmp4"
+      },
+      "codec": "flac",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "dash",
+        "packager": "fmp4"
+      },
+      "codec": "h264",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "dash",
+        "packager": "fmp4"
+      },
+      "codec": "hevc",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "dash",
+        "packager": "fmp4"
+      },
+      "codec": "mov_text",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "dash",
+        "packager": "fmp4"
+      },
+      "codec": "mp3",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "dash",
+        "packager": "fmp4"
+      },
+      "codec": "srt",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "dash",
+        "packager": "fmp4"
+      },
+      "codec": "ssa",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "dash",
+        "packager": "fmp4"
+      },
+      "codec": "webvtt",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "dash",
+        "packager": "webm"
+      },
+      "codec": "ass",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "dash",
+        "packager": "webm"
+      },
+      "codec": "av1",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "dash",
+        "packager": "webm"
+      },
+      "codec": "mov_text",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "dash",
+        "packager": "webm"
+      },
+      "codec": "opus",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "dash",
+        "packager": "webm"
+      },
+      "codec": "srt",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "dash",
+        "packager": "webm"
+      },
+      "codec": "ssa",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "dash",
+        "packager": "webm"
+      },
+      "codec": "vorbis",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "dash",
+        "packager": "webm"
+      },
+      "codec": "vp8",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "dash",
+        "packager": "webm"
+      },
+      "codec": "vp9",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "dash",
+        "packager": "webm"
+      },
+      "codec": "webvtt",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "hls",
+        "packager": "fmp4"
+      },
+      "codec": "aac",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "hls",
+        "packager": "fmp4"
+      },
+      "codec": "ac3",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "hls",
+        "packager": "fmp4"
+      },
+      "codec": "ass",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "hls",
+        "packager": "fmp4"
+      },
+      "codec": "av1",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "hls",
+        "packager": "fmp4"
+      },
+      "codec": "dts",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "hls",
+        "packager": "fmp4"
+      },
+      "codec": "eac3",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "hls",
+        "packager": "fmp4"
+      },
+      "codec": "flac",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "hls",
+        "packager": "fmp4"
+      },
+      "codec": "h264",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "hls",
+        "packager": "fmp4"
+      },
+      "codec": "hevc",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "hls",
+        "packager": "fmp4"
+      },
+      "codec": "mov_text",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "hls",
+        "packager": "fmp4"
+      },
+      "codec": "mp3",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "hls",
+        "packager": "fmp4"
+      },
+      "codec": "srt",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "hls",
+        "packager": "fmp4"
+      },
+      "codec": "ssa",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "hls",
+        "packager": "fmp4"
+      },
+      "codec": "webvtt",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "hls",
+        "packager": "mpegts"
+      },
+      "codec": "aac",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "hls",
+        "packager": "mpegts"
+      },
+      "codec": "ac3",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "hls",
+        "packager": "mpegts"
+      },
+      "codec": "ass",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "hls",
+        "packager": "mpegts"
+      },
+      "codec": "dts",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "hls",
+        "packager": "mpegts"
+      },
+      "codec": "eac3",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "hls",
+        "packager": "mpegts"
+      },
+      "codec": "h264",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "hls",
+        "packager": "mpegts"
+      },
+      "codec": "mov_text",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "hls",
+        "packager": "mpegts"
+      },
+      "codec": "mp3",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "hls",
+        "packager": "mpegts"
+      },
+      "codec": "srt",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "hls",
+        "packager": "mpegts"
+      },
+      "codec": "ssa",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "hls",
+        "packager": "mpegts"
+      },
+      "codec": "webvtt",
+      "mode": "remux"
+    }
+  ]
+}

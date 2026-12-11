@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Libraries · KOW</title>
+<link rel="preload" href="fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="kow.css">
+</head>
+<body>
+<div class="app">
+  <nav class="rail" aria-label="Main">
+    <a class="mark" href="#" aria-label="KOW">
+      <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M6 4v16M18 4 8.5 12.5M11.5 10.5 18 20"/></svg>
+    </a>
+    <ul class="rail-list" id="rail"></ul>
+  </nav>
+  <main class="canvas">
+    <div id="banner"></div>
+    <div class="title-row">
+      <div>
+        <h1>Libraries</h1>
+        <p class="sub" id="finding"></p>
+      </div>
+      <div class="stamp-group">
+        <span class="stamp" id="stamp"></span>
+        <button class="btn" id="refresh" type="button">Refresh</button>
+      </div>
+    </div>
+    <div class="tabs" role="tablist" aria-label="Libraries by state" id="tabs"></div>
+    <div class="toolbar">
+      <label class="search"><span class="sr">Search libraries</span><input class="input" id="search" type="search" placeholder="Search libraries" autocomplete="off"></label>
+      <span class="count" id="count"></span>
+    </div>
+    <section id="table-block" aria-label="Libraries"></section>
+    <div class="grid top lower">
+      <section class="panel failed" id="failed" aria-labelledby="failed-h"></section>
+      <section class="panel jobs" id="jobs" aria-labelledby="jobs-h"></section>
+    </div>
+  </main>
+</div>
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

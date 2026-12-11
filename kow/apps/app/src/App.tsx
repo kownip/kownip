@@ -1,0 +1,188 @@
+import { QueryClientProvider } from '@tanstack/react-query'
+import { lazy, Suspense, useEffect, useState } from 'react'
+import { HashRouter, Route, Routes, matchPath, useLocation, useNavigate, type Location } from 'react-router'
+import { AuthPending, AuthProvider, Backdrop, createQueryClient, ErrorBoundary, Login, onSessionEnd, PhoneBarActions, RequireAuth, ShellBar, ToastProvider, useAuth, useTrackOrigin, visibleRailLinks } from '@kow/shared'
+import { AppLayout, SYSTEM_BAR } from './AppShell'
+import { HomePage } from './home/HomePage'
+import { PreferencesPage } from './preferences/PreferencesPage'
+import { DiscoverPage, SearchPage } from './search/SearchPages'
+import { LibrariesPage } from './libraries/LibrariesPage'
+import { TitlePage } from './title/TitlePages'
+import { LibraryPage } from './libraries/LibraryPage'
+import { PlayerProvider } from './player/PlayerHost'
+import { tokensChrome } from './home/TokensChrome'
+import { AdminRoutes, loadAdmin } from './adminChunk'
+import { LoungeRoot } from './lounge/session'
+import { EventStreamProvider } from './events/EventStream'
+import { LoungeBridge } from './lounge/LoungeBridge'
+import { LoungeGate } from './lounge/LoungeGate'
+import { JoinPage } from './lounge/JoinPage'
+import { LoginCodePage } from './login/LoginCodePage'
+import { AuthorizePage } from './oidc/AuthorizePage'
+import { AuthorizeErrorPage } from './oidc/AuthorizeErrorPage'
+import { LogoutPage } from './oidc/LogoutPage'
+import { SignedOutPage } from './oidc/SignedOutPage'
+import { KeyboardTip } from './help/KeyboardTip'
+import { MorePage, MorePreferencesPage, MoreSystemPage } from './phone/MorePage'
+import { LoungePage } from './lounge/LoungePage'
+import { TitleSheet } from './title/TitleSheet'
+import { closeTitle } from './title/transition'
+import { forgetHomeCopies } from './home/homeCopy'
+import { PHONE_BAR_ACTIONS, usePhoneLayout } from './phone/PhoneChrome'
+
+/** The admin portal is its own chunk: a viewer who never opens /admin never downloads it. Once it is loaded (a
+    page transition into it loads it first) it renders at once; otherwise it suspends until it arrives. */
+const AdminLazy = lazy(() => loadAdmin().then((component) => ({ default: component })))
+function AdminEntry() {
+  return AdminRoutes ? <AdminRoutes /> : <Suspense fallback={<AuthPending />}><AdminLazy /></Suspense>
+}
+
+/** The sign-in page sits outside the gate; everything else needs a signed-in user, admin or not. The admin
+    portal does its own gate (it also hosts first-run setup, which cannot be behind a sign-in). */
+export function AppRoutes() {
+  useTrackOrigin()
+  useEffect(() => onSessionEnd(forgetHomeCopies), [])
+  const { state } = useAuth()
+  const navigate = useNavigate()
+  const location = useLocation()
+  const { pathname } = location
+  // At phone width a title is a sheet over the page it was opened from (the background location). That page keeps
+  // rendering underneath, so closing the sheet finds it as it was. A direct load or a reload has Home underneath.
+  const phone = usePhoneLayout()
+  const sheet = phone && !!matchPath('/title/:id', pathname)
+  const [under, setUnder] = useState<Location | null>(null)
+  if (!matchPath('/title/:id', pathname) && under?.key !== location.key) setUnder(location)
+  const home: Location = { pathname: '/', search: '', hash: '', state: null, key: 'home' }
+  const background = sheet ? under ?? home : location
+  const closeSheet = () => closeTitle(navigate, () => (under ? navigate(-1) : navigate('/', { replace: true })))
+  useEffect(() => {
+    if (state.status !== 'signedIn') return
+    let waiting = false
+    let timer = 0
+    const end = () => {
+      if (!waiting) return
+      waiting = false
+      window.clearTimeout(timer)
+      delete document.documentElement.dataset.goHints
+      document.dispatchEvent(new CustomEvent('kow:go-hints', { detail: false }))
+    }
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target instanceof Element ? event.target : null
+      if (event.defaultPrevented || event.isComposing || event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+          target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) { end(); return }
+      const key = event.key.toLowerCase()
+      if (waiting) {
+        const links = visibleRailLinks(document)
+        const railLink = /^[1-9]$/.test(key) ? links[Number(key) - 1] : undefined
+        end()
+        if (railLink) {
+          event.preventDefault()
+          document.dispatchEvent(new CustomEvent('kow:go-rail', { detail: railLink }))
+          return
+        }
+        const destination = key === 'h' ? '/' : key === 'l' ? '/library' : key === ',' ? '/preferences' : key === '.' && state.user.is_admin ? '/admin/dashboard' : undefined
+        if (destination) { event.preventDefault(); void navigate(destination) }
+      } else if (key === 'l' && pathname === '/' && !document.querySelector('[role="dialog"], [role="menu"], dialog[open], .pl[data-mode="full"]')) {
+        event.preventDefault()
+        void navigate('/library')
+      } else if (key === 'g') {
+        event.preventDefault()
+        waiting = true
+        document.documentElement.dataset.goHints = ''
+        document.dispatchEvent(new CustomEvent('kow:go-hints', { detail: true }))
+        timer = window.setTimeout(end, 5000)
+      }
+    }
+    document.addEventListener('keydown', onKey, true)
+    window.addEventListener('blur', end)
+    return () => { document.removeEventListener('keydown', onKey, true); window.removeEventListener('blur', end); end() }
+  }, [navigate, pathname, state])
+  useEffect(() => {
+    if (state.status !== 'signedIn') return
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target instanceof Element ? event.target : null
+      if (event.defaultPrevented || event.repeat || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+          (event.key !== ',' && event.key !== '.') ||
+          target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return
+      if (event.key === '.') {
+        if (!state.user.is_admin) return
+        event.preventDefault()
+        void navigate('/admin/dashboard')
+      } else {
+        event.preventDefault()
+        void navigate('/preferences')
+      }
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [navigate, state])
+  useEffect(() => {
+    const start = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key) || document.activeElement !== document.body) return
+      if (document.querySelector('dialog[open], [role="dialog"], [role="menu"], .pl[data-mode="full"]')) return
+      const selector = 'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'
+      const candidates = document.querySelectorAll<HTMLElement>(`main ${selector.replaceAll(', ', ', main ')}`)
+      const target = [...candidates].find((element) => !element.closest('[hidden], [inert], [aria-hidden="true"]') && getComputedStyle(element).display !== 'none' && getComputedStyle(element).visibility !== 'hidden')
+      if (!target) return
+      event.preventDefault()
+      target.focus({ preventScroll: true })
+      target.scrollIntoView?.({ behavior: 'smooth', block: 'nearest', inline: 'nearest' })
+    }
+    document.addEventListener('keydown', start)
+    return () => document.removeEventListener('keydown', start)
+  }, [])
+  return (
+    <>
+    <Backdrop />
+    {/* A render error on one screen shows the error panel there; going to another route clears it. */}
+    <ErrorBoundary resetKey={background.pathname}>
+    <Routes location={background}>
+      <Route path="login" element={<Login home="/" setupPath="/admin/setup" />} />
+      <Route path="login/code/:code?" element={<LoginCodePage />} />
+      <Route path="authorize/:id" element={<AuthorizePage />} />
+      <Route path="authorize-error" element={<AuthorizeErrorPage />} />
+      <Route path="signed-out" element={<SignedOutPage />} />
+      <Route path="logout/:id" element={<RequireAuth><LogoutPage /></RequireAuth>} />
+      <Route path="admin/*" element={<AdminEntry />} />
+      <Route path="preferences/:section?" element={<RequireAuth><ToastProvider><PreferencesPage /></ToastProvider></RequireAuth>} />
+      <Route element={<RequireAuth><ToastProvider><AppLayout /></ToastProvider></RequireAuth>}>
+        <Route path="search" element={<SearchPage />} />
+        <Route path="discover/:id" element={<DiscoverPage />} />
+        <Route path="library" element={<LibrariesPage />} />
+        <Route path="library/:id" element={<LibraryPage />} />
+      </Route>
+      <Route path="title/:id" element={<RequireAuth><ToastProvider><TitlePage /></ToastProvider></RequireAuth>} />
+      <Route path="lounge" element={<RequireAuth><ToastProvider><LoungeGate><LoungePage /></LoungeGate></ToastProvider></RequireAuth>} />
+      <Route path="more" element={<RequireAuth><ToastProvider><MorePage /></ToastProvider></RequireAuth>} />
+      <Route path="more/preferences" element={<RequireAuth><MorePreferencesPage /></RequireAuth>} />
+      <Route path="more/system" element={<RequireAuth><MoreSystemPage /></RequireAuth>} />
+      <Route path="lounge/:code" element={<RequireAuth><ToastProvider><LoungeGate><JoinPage /></LoungeGate></ToastProvider></RequireAuth>} />
+      <Route path="watch/:id" element={<RequireAuth><div /></RequireAuth>} />
+      <Route path="*" element={<RequireAuth><ToastProvider><HomePage chrome={tokensChrome} /></ToastProvider></RequireAuth>} />
+    </Routes>
+    {sheet && <Routes><Route path="title/:id" element={<RequireAuth><ToastProvider><TitleSheet onClose={closeSheet} /></ToastProvider></RequireAuth>} /></Routes>}
+    </ErrorBoundary>
+    </>
+  )
+}
+
+export function App() {
+  const [client] = useState(createQueryClient)
+  return (
+    <QueryClientProvider client={client}>
+      <AuthProvider>
+        <EventStreamProvider>
+          <HashRouter useTransitions={false}>
+            <LoungeRoot>
+              <PlayerProvider>
+                {/* The phone top bar's right slot (the account menu; on a phone Lounge Rooms is on the More page) and the header's middle and actions, for the app and the admin portal alike. */}
+                <PhoneBarActions.Provider value={PHONE_BAR_ACTIONS}><ShellBar.Provider value={SYSTEM_BAR}><LoungeBridge><AppRoutes /></LoungeBridge></ShellBar.Provider></PhoneBarActions.Provider>
+                <KeyboardTip />
+              </PlayerProvider>
+            </LoungeRoot>
+          </HashRouter>
+        </EventStreamProvider>
+      </AuthProvider>
+    </QueryClientProvider>
+  )
+}

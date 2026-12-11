@@ -1,0 +1,125 @@
+{
+  "captured_from": "http://127.0.0.1:18080",
+  "input_file": "avc_aac.mkv",
+  "input_sha256": "4b909ad0b8b857933908f6e0331268e61537868b1ea4e8065be39ef8cac86379",
+  "manifest_basename": "index.m3u8",
+  "manifest_url": "http://127.0.0.1:18080/avc_aac.mkv/fmp4/index.m3u8",
+  "media_duration": 12.021,
+  "protocol": "hlsfmp4",
+  "representations": [
+    {
+      "id": "media",
+      "init": {
+        "has_mvex": true,
+        "major_brand": "iso5",
+        "stsd_sha256": {
+          "1": "9a116936d5885353dea6c382ce56e2877f8a0a99d13a40277853899e510fd0be",
+          "2": "0127ec959d2debbc34718cfd45bf9acd9083cd829ca324aded961a5510b0ed02"
+        },
+        "tracks": [
+          {
+            "channels": null,
+            "handler": "vide",
+            "height": 360,
+            "sample_entry": "avc1",
+            "timescale": 16000,
+            "track_id": 1,
+            "width": 640
+          },
+          {
+            "channels": 2,
+            "handler": "soun",
+            "height": null,
+            "sample_entry": "mp4a",
+            "timescale": 48000,
+            "track_id": 2,
+            "width": null
+          }
+        ],
+        "url": "init.mp4"
+      },
+      "init_url": "init.mp4",
+      "kind": "hls-fmp4",
+      "manifest_url": "index.m3u8",
+      "segment_count": 3,
+      "segments": [
+        {
+          "declared_duration": 4.0,
+          "index": 0,
+          "streams": {
+            "mp4:1": {
+              "end_dts": 360000,
+              "frame_duration": 2970.0,
+              "max_pts": 357030,
+              "media_type": "video",
+              "min_pts": 0,
+              "sample_count": 120,
+              "start_dts": 0
+            },
+            "mp4:2": {
+              "end_dts": 362835,
+              "frame_duration": 1920.0,
+              "max_pts": 360945,
+              "media_type": "audio",
+              "min_pts": 0,
+              "sample_count": 189,
+              "start_dts": 0
+            }
+          },
+          "url": "seg000.m4s"
+        },
+        {
+          "declared_duration": 4.0,
+          "index": 1,
+          "streams": {
+            "mp4:1": {
+              "end_dts": 720000,
+              "frame_duration": 2970.0,
+              "max_pts": 717030,
+              "media_type": "video",
+              "min_pts": 360000,
+              "sample_count": 120,
+              "start_dts": 360000
+            },
+            "mp4:2": {
+              "end_dts": 721875,
+              "frame_duration": 1920.0,
+              "max_pts": 719985,
+              "media_type": "audio",
+              "min_pts": 362835,
+              "sample_count": 187,
+              "start_dts": 362835
+            }
+          },
+          "url": "seg001.m4s"
+        },
+        {
+          "declared_duration": 3.96,
+          "index": 2,
+          "streams": {
+            "mp4:1": {
+              "end_dts": 1080000,
+              "frame_duration": 2970.0,
+              "max_pts": 1077030,
+              "media_type": "video",
+              "min_pts": 720000,
+              "sample_count": 120,
+              "start_dts": 720000
+            },
+            "mp4:2": {
+              "end_dts": 1082835,
+              "frame_duration": 1920.0,
+              "max_pts": 1080945,
+              "media_type": "audio",
+              "min_pts": 721875,
+              "sample_count": 188,
+              "start_dts": 721875
+            }
+          },
+          "url": "seg002.m4s"
+        }
+      ]
+    }
+  ],
+  "source": "ffmpeg"
+}

@@ -1,0 +1,81 @@
+{
+  "checks": {
+    "differential": {
+      "detail": "ref vs go, .mp4 fixtures (30 pairs); 11 allowed by registered deviations; differ: avc_aac.mp4 hlsfmp4; avc_aac_2audio.mp4 hlsfmp4; avc_aac_allkey.mp4 hls; avc_aac_allkey.mp4 hlsfmp4; avc_aac_allkey.mp4 dash; avc_aac_faststart.mp4 hlsfmp4; avc_aac_negcts.mp4 hlsfmp4; avc_aac_vfr.mp4 hlsfmp4",
+      "failed": 0,
+      "passed": 19,
+      "skipped": 11,
+      "status": "measured"
+    },
+    "freshness": {
+      "detail": "reference container bytes vs host corpus",
+      "failed": 0,
+      "passed": 26,
+      "skipped": 0,
+      "status": "measured"
+    },
+    "goldens": {
+      "detail": "reference goldens (28 compared)",
+      "failed": 0,
+      "passed": 28,
+      "skipped": 0,
+      "status": "measured"
+    },
+    "gotests": {
+      "detail": "go test ./...",
+      "failed": 0,
+      "passed": 14,
+      "skipped": 0,
+      "status": "measured"
+    },
+    "grammar": {
+      "detail": "20 rules over 3 manifests (hls/hlsfmp4/dash avc_aac.mp4)",
+      "failed": 0,
+      "passed": 20,
+      "skipped": 0,
+      "status": "measured"
+    },
+    "http": {
+      "detail": "HTTP semantics vs reference goldens",
+      "failed": 0,
+      "passed": 22,
+      "skipped": 0,
+      "status": "measured"
+    },
+    "limits": {
+      "detail": "limits enforced end to end (fuzz is a separate target)",
+      "failed": 0,
+      "passed": 4,
+      "skipped": 0,
+      "status": "measured"
+    },
+    "player": {
+      "detail": "3 manifests decoded with ffmpeg + frame accounting",
+      "failed": 0,
+      "passed": 3,
+      "skipped": 0,
+      "status": "measured"
+    },
+    "selftest": {
+      "detail": "fault-injection controls",
+      "failed": 0,
+      "passed": 26,
+      "skipped": 0,
+      "status": "measured"
+    },
+    "subtitles": {
+      "detail": "WebVTT manifests + payloads",
+      "failed": 0,
+      "passed": 56,
+      "skipped": 2,
+      "status": "measured"
+    },
+    "timing": {
+      "detail": "42 cells (14 fixtures x 3 protos)",
+      "failed": 0,
+      "passed": 35,
+      "skipped": 7,
+      "status": "measured"
+    }
+  }
+}

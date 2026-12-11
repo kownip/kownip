@@ -1,0 +1,33 @@
+{
+  "absent_markers": [],
+  "description": "DASH MPD (text; origin-normalised)",
+  "name": "dash_manifest",
+  "normalize_origin": true,
+  "policy": "full",
+  "record_origin": "http://127.0.0.1:8001",
+  "recorded_from": "http://127.0.0.1:8001",
+  "request": {
+    "headers": {},
+    "method": "GET",
+    "path": "/local/dash/content/avc_aac.mp4/manifest.mpd"
+  },
+  "response": {
+    "body_len": 2214,
+    "body_len_normalized": 2162,
+    "body_sha256": "170ce3859f1f2ee6790efd84dffabadf7f9b3693701c63193dba2392ef864c46",
+    "body_sha256_normalized": "ae4c03666d4243de34d0a4c7b2dc65a1960639396632f262bccffce35aa16d25",
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": null,
+      "content-length": "2214",
+      "content-range": null,
+      "content-type": "application/dash+xml",
+      "etag": "\"-1-8a6\"",
+      "expires": null,
+      "last-modified": null
+    },
+    "status": 200
+  },
+  "slice": null
+}

@@ -1,0 +1,2490 @@
+//! Decides which ffmpeg process produces
+//! which segment. A media request is answered by one Segment call: it returns a
+//! cached segment, waits for a run that is about to produce it, or starts a run
+//! there. The rest of the package keeps that cheap without leaving encoders
+//! running that nobody uses: runs are shared by viewers at the same position,
+//! merged when they catch up, paused or stopped when they run too far ahead,
+//! and reaped when idle.
+//!
+//! Why one mutex: each decision reads several runs and streams at once, and they
+//! must see one consistent state. Lock order is manager, then stream, then run.
+
+use std::collections::HashMap;
+use std::io::Read as _;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant, SystemTime};
+
+use crate::context::Context;
+use crate::error::{Error, Result, CONTEXT_CANCELED};
+use crate::gotime::Time;
+use crate::source::File;
+
+use super::ffargs;
+use super::initcache;
+use super::loopback::{self, UploadFunc};
+use super::policy;
+use super::proc;
+use super::spec::{AudioSpec, Spec};
+use super::store;
+
+sentinel!(pub ERR_BUSY, "transcode: concurrency cap reached");
+sentinel!(pub ERR_TIMEOUT, "transcode: segment not ready in time");
+sentinel!(pub ERR_ENCODER, "transcode: encoder failed");
+sentinel!(pub ERR_PAST_END, "transcode: segment past end of output");
+sentinel!(pub ERR_CLOSED, "transcode: manager closed");
+sentinel!(
+    pub ERR_CODEC_UNAVAILABLE,
+    "transcode: no hardware encoder for the codec"
+);
+sentinel!(
+    pub ERR_HDR_UNAVAILABLE,
+    "transcode: no tone-mapping chain for the HDR source"
+);
+
+pub const REASON_SEEK: &str = "seek";
+pub const REASON_MERGED: &str = "merged";
+pub const REASON_AHEAD: &str = "ahead";
+pub const REASON_IDLE: &str = "idle";
+pub const REASON_EVICTED: &str = "evicted";
+pub const REASON_CLOSED: &str = "closed";
+pub const REASON_INIT: &str = "init";
+pub const REASON_FINISHED: &str = "finished";
+pub const REASON_ERROR: &str = "error";
+pub const REASON_BUSY: &str = "busy";
+/// End reason of a run whose source open or ffmpeg start failed (or panicked)
+/// before it ran. Internal: such a run has no start event, so no end event.
+const START_FAILED: &str = "start_failed";
+
+pub const STOP_GRACE: Duration = Duration::from_secs(2);
+pub const FAILURE_MEMO: Duration = Duration::from_secs(10);
+pub const MAX_REPLANS: usize = 3;
+pub const DEFAULT_STARTUP: Duration = Duration::from_secs(3);
+
+/// Registrar hands a run its loopback URLs.
+pub trait Registrar: Send + Sync {
+    fn register(
+        &self,
+        file: Arc<dyn File>,
+        mod_time: Time,
+        on_upload: Option<UploadFunc>,
+    ) -> (loopback::Run, Box<dyn Fn() + Send + Sync>);
+}
+
+impl Registrar for loopback::Server {
+    fn register(
+        &self,
+        file: Arc<dyn File>,
+        mod_time: Time,
+        on_upload: Option<UploadFunc>,
+    ) -> (loopback::Run, Box<dyn Fn() + Send + Sync>) {
+        loopback::Server::register(self, file, mod_time, on_upload)
+    }
+}
+
+/// Opener leases the source File for the run's lifetime. release is called
+/// exactly once, after ffmpeg has exited and the run's token is unregistered.
+pub type Opener =
+    Arc<dyn Fn(&Context) -> Result<(Arc<dyn File>, Time, Box<dyn FnOnce() + Send>)> + Send + Sync>;
+
+pub use super::log::Logger;
+
+/// Event is the internal mirror of vod.TranscodeEvent.
+#[derive(Clone, Debug, Default)]
+pub struct Event {
+    pub kind: String,
+    pub id: crate::source::Id,
+    pub stream: String,
+    pub encoder: String,
+    pub encoder_why: String,
+    pub run_id: u64,
+    pub spec: Spec,
+    pub start_segment: i64,
+    pub segments: i64,
+    pub reason: String,
+    pub duration: Duration,
+    pub err: Option<Error>,
+    pub running: i64,
+    pub stderr_tail: String,
+}
+
+/// Config is the Manager's wiring and limits. Zero durations and counts take
+/// the defaults named in each comment.
+#[derive(Clone)]
+pub struct Config {
+    pub ffmpeg: String,
+    pub cache: Option<Arc<store::Cache>>,
+    pub inits: Option<Arc<dyn initcache::Store>>,
+    pub ffmpeg_version: String,
+    pub max_concurrent: i64,
+    pub idle_timeout: Duration,
+    pub segment_timeout: Duration,
+    pub max_ahead: i64,
+    pub threads: i64,
+    pub preset: String,
+    pub policy: Option<Arc<dyn Fn(&policy::Input) -> policy::Decision + Send + Sync>>,
+    pub policy_base: Option<Arc<dyn Fn() -> policy::Input + Send + Sync>>,
+    pub starter: Option<Arc<dyn proc::Starter>>,
+    pub loopback: Option<Arc<dyn Registrar>>,
+    pub logger: Option<Logger>,
+    /// Event sink. Events arrive in order and never
+    /// concurrently: delivery is serialised, and a caller returns only after the
+    /// events it queued have been delivered, so a `close` that returned has
+    /// delivered every `"end"`.
+    ///
+    /// The callback runs with the manager's **state lock released**, so it may
+    /// call [`Manager::running`]. It must not call [`Manager::segment`],
+    /// [`Manager::init`] or [`Manager::close`]: those deliver through the same
+    /// slot the callback is running in, and a non-reentrant mutex makes that a
+    /// deadlock.
+    pub on_event: Option<Arc<dyn Fn(&Event) + Send + Sync>>,
+    pub now: Option<Arc<dyn Fn() -> SystemTime + Send + Sync>>,
+    pub reap_interval: Duration,
+    pub exit_grace: Duration,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            ffmpeg: String::new(),
+            cache: None,
+            inits: None,
+            ffmpeg_version: String::new(),
+            max_concurrent: 0,
+            idle_timeout: Duration::ZERO,
+            segment_timeout: Duration::ZERO,
+            max_ahead: 0,
+            threads: 0,
+            preset: String::new(),
+            policy: None,
+            policy_base: None,
+            starter: None,
+            loopback: None,
+            logger: None,
+            on_event: None,
+            now: None,
+            reap_interval: Duration::ZERO,
+            exit_grace: Duration::ZERO,
+        }
+    }
+}
+
+/// StreamKey identifies one stream: an item, its version, and every field that
+/// changes the bytes ffmpeg writes.
+#[derive(Clone, Debug, Default)]
+pub struct StreamKey {
+    pub id: crate::source::Id,
+    pub version: String,
+    pub spec: Spec,
+    pub audio: AudioSpec,
+    pub video_pos: i64,
+    pub audio_pos: i64,
+    pub burn_pos: i64,
+    pub src_width: i64,
+    pub src_height: i64,
+    pub segment_ms: u64,
+    pub duration_ms: u64,
+    /// Where the presentation starts in the source (the first video frame), ms.
+    pub source_start_ms: u64,
+    /// The source's edit list cuts a track (see `ffargs::Job::source_cut`).
+    pub source_cut: bool,
+    pub fmp4: bool,
+    pub encoder: ffargs::Profile,
+    pub hdr: bool,
+    pub tone_map: String,
+    pub intent: String,
+}
+impl StreamKey {
+    /// Hash names the stream in the segment cache. Strings are quoted so that no
+    /// field can run into the next one, and the digest is cut to 128 bits.
+    pub fn hash(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let mut s = format!(
+            "{:?} {:?} {:?} {} {} {} {} {} {} {} {} {} {}",
+            self.id,
+            self.version,
+            self.spec.video_codec,
+            self.spec.max_height,
+            self.spec.max_bitrate_bps,
+            self.spec.burn_subtitle,
+            self.video_pos,
+            self.audio_pos,
+            self.burn_pos,
+            self.src_width,
+            self.src_height,
+            self.segment_ms,
+            self.duration_ms
+        );
+        if self.source_start_ms > 0 {
+            s.push_str(&format!(" start{}", self.source_start_ms));
+        }
+        if self.source_cut {
+            s.push_str(" cut");
+        }
+        if self.fmp4 {
+            s.push_str(" fmp4");
+        }
+        if self.encoder.hardware() {
+            s.push_str(&format!(
+                " hw {:?} {:?} {:?} {} {} {}",
+                self.encoder.backend,
+                self.encoder.codec,
+                self.encoder.device,
+                self.encoder.q,
+                self.encoder.windows,
+                self.encoder.amd
+            ));
+            if self.encoder.full {
+                s.push_str(" full");
+            }
+        }
+        if self.hdr {
+            s.push_str(&format!(" hdr {:?}", self.tone_map));
+        }
+        if self.audio_only() {
+            s.push_str(&format!(
+                " audio {:?} {} {}",
+                self.audio.codec, self.audio.channels, self.audio.bitrate_bps
+            ));
+        }
+        let digest = Sha256::digest(s.as_bytes());
+        let mut out = String::with_capacity(32);
+        for b in &digest[..16] {
+            out.push_str(&format!("{:02x}", b));
+        }
+        out
+    }
+
+    pub fn audio_only(&self) -> bool {
+        !self.audio.codec.is_empty()
+    }
+
+    /// Segments is the number of segments on the fixed grid.
+    pub fn segments(&self) -> i64 {
+        if self.segment_ms == 0 || self.duration_ms == 0 {
+            return 0;
+        }
+        ((self.duration_ms - 1) / self.segment_ms + 1) as i64
+    }
+}
+
+/// gapMax is how far past a run's next segment a request may still be served by
+/// that run: 24 s of segments, and never less than 2.
+pub fn gap_max(seg_ms: u64) -> i64 {
+    let g = 24000 / seg_ms.max(1);
+    if g < 2 {
+        2
+    } else {
+        g as i64
+    }
+}
+
+struct Stream {
+    key: StreamKey,
+    runs: Mutex<Vec<Arc<Run>>>,
+    startup_est: Mutex<Duration>,
+    failed_at: Mutex<HashMap<i64, SystemTime>>,
+    served: AtomicBool,
+    /// Bumped by `signal`; a waiter parks on it (see [`Wake::wait`]).
+    changed: Arc<Wake<u64>>,
+}
+impl Stream {
+    fn signal(&self) {
+        *self.changed.lock() += 1;
+        self.changed.notify_all();
+    }
+    /// The value a waiter snapshots **before** it checks any state `signal`
+    /// covers, and passes to [`wait_changed`]. Taking it after the check loses a
+    /// signal that lands in the gap (see `wait_changed`).
+    fn generation(&self) -> u64 {
+        *self.changed.lock()
+    }
+}
+
+/// A predicate state plus the condvar a blocking wait parks on. Everything that
+/// blocks on a `Context` in this module goes through [`Wake::wait`], so the
+/// lost-wakeup and lock-order argument is written once (see the module docs of
+/// [`crate::context`]) instead of once per wait.
+struct Wake<T> {
+    state: Mutex<T>,
+    cv: Condvar,
+}
+impl<T: Send + 'static> Wake<T> {
+    fn new(state: T) -> Arc<Wake<T>> {
+        Arc::new(Wake {
+            state: Mutex::new(state),
+            cv: Condvar::new(),
+        })
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, T> {
+        self.state.lock().unwrap()
+    }
+
+    /// Wakes every parked waiter. Call after the state has been updated (the
+    /// update is serialised by the state mutex, so a waiter either sees it in
+    /// its predicate or is parked before the notify).
+    fn notify_all(&self) {
+        self.cv.notify_all();
+    }
+
+    /// Blocks until `ready(state)`, or until `bound` or the context ends.
+    /// Returns true when `ready` said so.
+    ///
+    /// `bound` is the caller's own deadline (typically the segment or exit
+    /// grace timeout) and `Context::deadline()` can only tighten it: this port
+    /// has no timer thread, so a `with_timeout` context ends its waits by
+    /// bounding them rather than by notifying them.
+    ///
+    /// Two invariants keep this correct, and both are easy to break by copying
+    /// this loop instead of calling it:
+    ///
+    /// - the registration happens **before** the predicate lock is taken: the
+    ///   callback locks that same mutex, and `on_done` runs inline for an
+    ///   already-done context, so registering under the lock would self-deadlock
+    ///   on a non-reentrant `std::sync::Mutex`;
+    /// - the callback notifies only the waiter's condvar and takes only the
+    ///   waiter's own mutex. `cancel_with` drops every context lock before it
+    ///   runs a listener, so the waiter's `ctx.err()` under this mutex cannot
+    ///   deadlock against the canceller.
+    fn wait(
+        self: &Arc<Self>,
+        bound: Option<Instant>,
+        ctx: &Context,
+        ready: impl Fn(&T) -> bool,
+    ) -> bool {
+        let _wake = {
+            let me = self.clone();
+            ctx.on_done(move || {
+                let _g = me.lock();
+                me.notify_all();
+            })
+        };
+        let bound = match (bound, ctx.deadline()) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        let mut state = self.lock();
+        loop {
+            if ready(&state) {
+                return true;
+            }
+            if ctx.err().is_some() {
+                return false;
+            }
+            let now = Instant::now();
+            match bound {
+                Some(b) if now >= b => return false,
+                Some(b) => {
+                    let (g, _) = self.cv.wait_timeout(state, b - now).unwrap();
+                    state = g;
+                }
+                None => state = self.cv.wait(state).unwrap(),
+            }
+        }
+    }
+}
+
+struct Done {
+    closed: Arc<Wake<bool>>,
+}
+impl Done {
+    fn new() -> Arc<Done> {
+        Arc::new(Done {
+            closed: Wake::new(false),
+        })
+    }
+    fn close(&self) {
+        *self.closed.lock() = true;
+        self.closed.notify_all();
+    }
+    fn wait(&self, deadline: Instant, ctx: &Context) -> bool {
+        self.closed.wait(Some(deadline), ctx, |closed| *closed)
+    }
+}
+
+#[cfg(test)]
+#[derive(Clone, Debug)]
+pub(crate) struct TestRunState {
+    pub id: u64,
+    pub token: String,
+    pub start: i64,
+    pub next: i64,
+    pub waiters: i64,
+    pub init_waiters: i64,
+    pub used: i64,
+    pub stopping: bool,
+    pub last_used: SystemTime,
+}
+
+pub(crate) struct RunFields {
+    start: i64,
+    next: i64,
+    last_k: i64,
+    waiters: i64,
+    used: i64,
+    finished: i64,
+    init_waiters: i64,
+    have_rate: bool,
+    sec_per_seg: Duration,
+    first_done: bool,
+    paused: bool,
+    stopping: bool,
+    stop_reason: String,
+    ended: bool,
+    end_reason: String,
+    err: Option<Error>,
+    bad_init: bool,
+    init_ok: bool,
+    init_bytes: Vec<u8>,
+    init_only: bool,
+    init_fin: Option<Arc<Done>>,
+    last_used: SystemTime,
+    last_mark: SystemTime,
+}
+
+struct Run {
+    s: Arc<Stream>,
+    hash: String,
+    segs: i64,
+    id: u64,
+    proc: Mutex<Option<Arc<dyn proc::Process>>>,
+    token: Mutex<String>,
+    unregister: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
+    release: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    done: Arc<Done>,
+    started_at: SystemTime,
+    fmp4: bool,
+    init_key: initcache::Key,
+    up_mu: Mutex<()>,
+    fields: Mutex<RunFields>,
+}
+impl Run {
+    fn fields(&self) -> std::sync::MutexGuard<'_, RunFields> {
+        self.fields.lock().unwrap()
+    }
+}
+
+struct State {
+    streams: HashMap<String, Arc<Stream>>,
+    pinned: HashMap<String, PinnedEncoder>,
+    health: policy::Health,
+    runs: Vec<Arc<Run>>,
+    closed: bool,
+    next_run: u64,
+    events: Vec<Event>,
+}
+
+struct PinnedEncoder {
+    profile: ffargs::Profile,
+    reason: String,
+    tone_map: String,
+    sw_tm: String,
+}
+
+/// Manager owns every stream and every ffmpeg run of one process.
+pub struct Manager {
+    cfg: Config,
+    state: Mutex<State>,
+    deliver: Mutex<()>,
+    inits: Arc<dyn initcache::Store>,
+    cache: Arc<store::Cache>,
+    starter: Arc<dyn proc::Starter>,
+    registrar: Arc<dyn Registrar>,
+    logger: Logger,
+    on_event: Arc<dyn Fn(&Event) + Send + Sync>,
+    now: Arc<dyn Fn() -> SystemTime + Send + Sync>,
+    /// The idle reaper's stop flag and the condvar that wakes it, so `close`
+    /// can stop and join it at once instead of waiting out `reap_interval`.
+    reap: Arc<ReapControl>,
+    reap_join: Mutex<Option<std::thread::JoinHandle<()>>>,
+    /// Supervisors alive; `close` waits here.
+    wg: Arc<Wake<i64>>,
+}
+
+/// The reaper's stop signal. It is separate from `Manager` so the thread parks
+/// on the condvar without holding a strong `Arc<Manager>` (a Manager dropped
+/// without `close` must still be freed when the thread's weak handle dies).
+struct ReapControl {
+    stop: Mutex<bool>,
+    cv: Condvar,
+}
+
+impl Manager {
+    /// New starts a Manager and its idle reaper.
+    pub fn new(mut cfg: Config) -> Result<Arc<Manager>> {
+        if cfg.ffmpeg.is_empty() {
+            return Err(Error::new("transcode session: FFmpeg path is empty"));
+        }
+        let cache = cfg
+            .cache
+            .clone()
+            .ok_or_else(|| Error::new("transcode session: Cache is nil"))?;
+        let registrar = cfg
+            .loopback
+            .clone()
+            .ok_or_else(|| Error::new("transcode session: Loopback is nil"))?;
+        if cfg.max_concurrent < 0 || cfg.max_ahead < 0 || cfg.threads < 0 {
+            return Err(Error::new("transcode session: negative limit"));
+        }
+        if cfg.idle_timeout.is_zero() {
+            cfg.idle_timeout = Duration::from_secs(60);
+        }
+        if cfg.segment_timeout.is_zero() {
+            cfg.segment_timeout = Duration::from_secs(30);
+        }
+        if cfg.max_ahead == 0 {
+            cfg.max_ahead = 15;
+        }
+        if cfg.preset.is_empty() {
+            cfg.preset = "veryfast".into();
+        }
+        if cfg.reap_interval.is_zero() {
+            cfg.reap_interval = Duration::from_secs(5);
+        }
+        if cfg.exit_grace.is_zero() {
+            cfg.exit_grace = Duration::from_secs(2);
+        }
+        let starter = cfg.starter.clone().unwrap_or_else(proc::exec_starter);
+        let logger = cfg.logger.clone().unwrap_or_default();
+        let now = cfg.now.clone().unwrap_or_else(|| Arc::new(SystemTime::now));
+        let on_event = cfg.on_event.clone().unwrap_or_else(|| Arc::new(|_| {}));
+        let inits = cfg
+            .inits
+            .clone()
+            .unwrap_or_else(|| Arc::new(MemoryInits::default()));
+        let m = Arc::new(Manager {
+            cfg,
+            state: Mutex::new(State {
+                streams: HashMap::new(),
+                pinned: HashMap::new(),
+                health: policy::Health::default(),
+                runs: Vec::new(),
+                closed: false,
+                next_run: 0,
+                events: Vec::new(),
+            }),
+            deliver: Mutex::new(()),
+            inits,
+            cache,
+            starter,
+            registrar,
+            logger,
+            on_event,
+            now,
+            reap: Arc::new(ReapControl {
+                stop: Mutex::new(false),
+                cv: Condvar::new(),
+            }),
+            reap_join: Mutex::new(None),
+            wg: Wake::new(0),
+        });
+        let weak = Arc::downgrade(&m);
+        let interval = m.cfg.reap_interval;
+        let reap = m.reap.clone();
+        let join = std::thread::spawn(move || reap_loop(weak, reap, interval));
+        *m.reap_join.lock().unwrap() = Some(join);
+        Ok(m)
+    }
+
+    /// Segment returns segment k (0-based) of the stream, held: the caller
+    /// serves it and then closes it.
+    pub fn segment(
+        self: &Arc<Self>,
+        ctx: &Context,
+        key: StreamKey,
+        open: Opener,
+        k: i64,
+    ) -> Result<store::Segment> {
+        let mut key = self.pin(key)?;
+        if k < 0 || k >= key.segments() {
+            return Err(ERR_PAST_END.clone());
+        }
+        let deadline = Instant::now() + self.cfg.segment_timeout;
+        let mut hash = key.hash();
+        let mut replans = 0;
+        loop {
+            let plan = {
+                let mut state = self.state.lock().unwrap();
+                match self.plan_locked(&mut state, &key, &hash, k) {
+                    Plan::Segment(seg) => PlanDone::Segment(seg),
+                    Plan::Error(err) => PlanDone::Error(err),
+                    Plan::Busy(done) => PlanDone::Busy(done),
+                    Plan::Start(r) => PlanDone::Start(r),
+                    Plan::Run(r) => PlanDone::Run(r),
+                }
+            };
+            let plan = match plan {
+                PlanDone::Start(r) => match self.launch(ctx, &key, &r, &open) {
+                    Ok(()) => PlanDone::Run(r),
+                    Err(err) => PlanDone::Error(err),
+                },
+                plan => plan,
+            };
+            self.flush();
+            let r = match plan {
+                PlanDone::Segment(seg) => return Ok(seg),
+                PlanDone::Error(err) => return Err(err),
+                PlanDone::Busy(done) => {
+                    if !done.wait(deadline, ctx) {
+                        if ctx.err().is_some() {
+                            return Err(ctx.err().unwrap());
+                        }
+                        return Err(ERR_TIMEOUT.clone());
+                    }
+                    continue;
+                }
+                PlanDone::Run(r) => r,
+                PlanDone::Start(_) => unreachable!("launched above"),
+            };
+            match self.await_segment(ctx, deadline, &hash, k, &r) {
+                Await::Segment(seg) => return Ok(seg),
+                Await::StartFailed(err) => return Err(err),
+                Await::Error(err) => {
+                    if err.is(&ERR_ENCODER) {
+                        if let Some(sw) = self.downgrade(&key, &hash) {
+                            key = sw;
+                            hash = key.hash();
+                            continue;
+                        }
+                    }
+                    return Err(err);
+                }
+                Await::Replan => {
+                    if replans == MAX_REPLANS {
+                        return Err(ERR_TIMEOUT.clone());
+                    }
+                    replans += 1;
+                }
+            }
+        }
+    }
+
+    fn plan_locked(
+        self: &Arc<Self>,
+        state: &mut State,
+        key: &StreamKey,
+        hash: &str,
+        k: i64,
+    ) -> Plan {
+        if state.closed {
+            return Plan::Error(ERR_CLOSED.clone());
+        }
+        let s = stream_locked(state, key, hash);
+        let now = self.now();
+        let gap = gap_max(key.segment_ms);
+
+        // Take the snapshot before the loop: resume_locked may stop the run,
+        // which re-locks the stream's run list.
+        let runs: Vec<_> = s.runs.lock().unwrap().clone();
+        for r in runs {
+            let mut f = r.fields();
+            if f.start <= k && k <= f.next + gap {
+                f.last_used = now;
+                if k > f.last_k {
+                    f.last_k = k;
+                }
+                f.used += 1;
+                if f.paused && f.next - k <= self.cfg.max_ahead / 2 {
+                    drop(f);
+                    self.resume_locked(state, &r);
+                }
+            }
+        }
+
+        if let Some(seg) = self.cache.open(hash, k) {
+            return Plan::Segment(seg);
+        }
+
+        if let Some(r) = self.reaching_locked(&s, k, gap) {
+            r.fields().waiters += 1;
+            return Plan::Run(r);
+        }
+
+        {
+            let sf = s.failed_at.lock().unwrap().get(&k).copied();
+            if let Some(at) = sf {
+                if now.duration_since(at).is_ok_and(|d| d < FAILURE_MEMO) {
+                    return Plan::Error(ERR_ENCODER.clone());
+                }
+            }
+        }
+
+        self.start_locked(state, key, hash, &s, k, false)
+    }
+
+    fn start_locked(
+        self: &Arc<Self>,
+        state: &mut State,
+        key: &StreamKey,
+        hash: &str,
+        s: &Arc<Stream>,
+        k: i64,
+        init_only: bool,
+    ) -> Plan {
+        // Drop the run-list guard before stopping: stop_locked re-locks it.
+        let runs: Vec<_> = s.runs.lock().unwrap().clone();
+        for r in runs {
+            let f = r.fields();
+            if f.waiters == 0 && f.init_waiters == 0 && f.used == 0 {
+                drop(f);
+                self.stop_locked(state, &r, REASON_SEEK);
+            }
+        }
+        if let Some(d) = state.runs.iter().find(|r| r.fields().stopping) {
+            return Plan::Busy(d.done.clone());
+        }
+
+        if self.cfg.max_concurrent > 0 && state.runs.len() as i64 >= self.cfg.max_concurrent {
+            let now = self.now();
+            if let Some(v) = self.victim_locked(state, |r| {
+                let f = r.fields();
+                f.waiters == 0 && f.used == 0
+            }) {
+                self.stop_locked(state, &v, REASON_SEEK);
+                return Plan::Busy(v.done.clone());
+            }
+            let idle = now - self.cfg.idle_timeout / 2;
+            if let Some(v) = self.victim_locked(state, |r| {
+                let f = r.fields();
+                f.waiters == 0 && f.init_waiters == 0 && f.last_used < idle
+            }) {
+                self.stop_locked(state, &v, REASON_EVICTED);
+                return Plan::Busy(v.done.clone());
+            }
+            let mut e = Event {
+                kind: "reject".into(),
+                id: key.id.clone(),
+                stream: hash.into(),
+                spec: key.spec.clone(),
+                start_segment: k + 1,
+                reason: REASON_BUSY.into(),
+                running: state.runs.len() as i64,
+                ..Default::default()
+            };
+            e.run_id = 0;
+            self.emit_locked(state, e);
+            return Plan::Error(ERR_BUSY.clone());
+        }
+
+        // Reserve the run and return: opening the source and starting ffmpeg
+        // are slow (a network mount, a process spawn) and run caller code, so
+        // they happen in `launch`, without the lock. The reserved run is in
+        // both run lists, so a request for the same segment joins it (single
+        // flight) and `max_concurrent` counts it.
+        let now = self.now();
+        state.next_run += 1;
+        let id = state.next_run;
+        let r = Arc::new(Run {
+            s: s.clone(),
+            hash: hash.into(),
+            segs: key.segments(),
+            id,
+            proc: Mutex::new(None),
+            token: Mutex::new(String::new()),
+            unregister: Mutex::new(None),
+            release: Mutex::new(None),
+            done: Done::new(),
+            started_at: now,
+            fmp4: key.fmp4,
+            init_key: self.init_key(key, hash),
+            up_mu: Mutex::new(()),
+            fields: Mutex::new(RunFields {
+                start: k,
+                next: k,
+                last_k: k,
+                waiters: if init_only { 0 } else { 1 },
+                used: 0,
+                finished: 0,
+                init_waiters: if init_only { 1 } else { 0 },
+                have_rate: false,
+                sec_per_seg: Duration::ZERO,
+                first_done: false,
+                paused: false,
+                stopping: false,
+                stop_reason: String::new(),
+                ended: false,
+                end_reason: String::new(),
+                err: None,
+                bad_init: false,
+                init_ok: false,
+                init_bytes: Vec::new(),
+                init_only,
+                init_fin: None,
+                last_used: now,
+                last_mark: now,
+            }),
+        });
+        state.runs.push(r.clone());
+        s.runs.lock().unwrap().push(r.clone());
+        // `close` waits for a launch as for a supervisor; a launched run hands
+        // this count to its supervisor.
+        self.wg_add(1);
+        Plan::Start(r)
+    }
+
+    /// Opens the source and starts ffmpeg for a run that `start_locked`
+    /// reserved, then publishes the process and the start event under the
+    /// lock. On an error or a panic the reservation is undone: waiters that
+    /// joined the run get the error, and nothing stays registered or open.
+    fn launch(
+        self: &Arc<Self>,
+        ctx: &Context,
+        key: &StreamKey,
+        r: &Arc<Run>,
+        open: &Opener,
+    ) -> Result<()> {
+        let mut guard = Launching {
+            m: self,
+            r,
+            settled: false,
+        };
+        #[cfg(test)]
+        launch_hooks::hit(key);
+        let res = self.launch_unlocked(ctx, key, r, open);
+        guard.settled = true;
+        if let Err(err) = &res {
+            self.abandon(r, err.clone());
+        }
+        res
+    }
+
+    fn launch_unlocked(
+        self: &Arc<Self>,
+        ctx: &Context,
+        key: &StreamKey,
+        r: &Arc<Run>,
+        open: &Opener,
+    ) -> Result<()> {
+        let (f, mod_time, release) = open(ctx).map_err(|err| {
+            ctx.err().unwrap_or_else(|| {
+                Error::wrap_all(
+                    format!("{}: open source: {}", ERR_ENCODER.message(), err.message()),
+                    &[ERR_ENCODER.clone(), err],
+                )
+            })
+        })?;
+        *r.release.lock().unwrap() = Some(release);
+        let upload = self.upload_func(r);
+        let (lr, unregister) = self.registrar.register(f, mod_time, Some(upload));
+        *r.unregister.lock().unwrap() = Some(unregister);
+        *r.token.lock().unwrap() = last_element(&lr.input_url);
+        let k = r.fields().start;
+        let argv = self.argv_for(key, k, &lr.input_url, &lr.output_base);
+        let p = self
+            .starter
+            .start(&Context::background(), &argv, "")
+            .map_err(|err| {
+                r.s.failed_at.lock().unwrap().insert(k, self.now());
+                Error::wrap_all(
+                    format!("{}: start ffmpeg: {}", ERR_ENCODER.message(), err.message()),
+                    &[ERR_ENCODER.clone(), err],
+                )
+            })?;
+        self.logger.debug(
+            "transcode: ffmpeg started",
+            &format!(
+                "{} {} {} {}",
+                super::log::attr_bytes("id", key.id.as_bytes()),
+                super::log::attr_int("run", r.id as i64),
+                super::log::attr_int("start_segment", k + 1),
+                super::log::attr_int("pid", p.pid() as i64)
+            ),
+        );
+        let mut state = self.state.lock().unwrap();
+        *r.proc.lock().unwrap() = Some(p.clone());
+        // A stop while the run was launching (close, a seek, an upload that
+        // found it ahead) saw no process to end; end it now. `stop_locked`
+        // runs under this lock too, so it either saw the process or left the
+        // flag for this check.
+        if r.fields().stopping {
+            std::thread::spawn(move || {
+                let _ = p.stop(STOP_GRACE);
+            });
+        }
+        {
+            let manager = self.clone();
+            let r2 = r.clone();
+            std::thread::spawn(move || manager.supervise(r2));
+        }
+        let ev = Event {
+            kind: "start".into(),
+            id: key.id.clone(),
+            stream: r.hash.clone(),
+            encoder: key.encoder.backend.clone(),
+            encoder_why: self.why_locked(&state, key),
+            run_id: r.id,
+            spec: key.spec.clone(),
+            start_segment: k + 1,
+            running: state.runs.len() as i64,
+            ..Default::default()
+        };
+        self.emit_locked(&mut state, ev);
+        Ok(())
+    }
+
+    /// Undoes a reservation whose launch failed or panicked: releases what the
+    /// launch took, ends the run with `START_FAILED` so its waiters return
+    /// `err`, and drops the launch's count in `wg`.
+    fn abandon(&self, r: &Arc<Run>, err: Error) {
+        if let Some(unregister) = r.unregister.lock().unwrap().take() {
+            unregister();
+        }
+        if let Some(release) = r.release.lock().unwrap().take() {
+            release();
+        }
+        let mut state = self.state.lock().unwrap();
+        {
+            let mut f = r.fields();
+            f.ended = true;
+            f.end_reason = START_FAILED.into();
+            f.err = Some(err);
+        }
+        forget_locked(&mut state, r);
+        r.s.signal();
+        r.done.close();
+        drop(state);
+        self.wg_done();
+    }
+
+    fn job_for(
+        &self,
+        key: &StreamKey,
+        start: i64,
+        input_url: &str,
+        output_base: &str,
+    ) -> ffargs::Job {
+        ffargs::Job {
+            ffmpeg: self.cfg.ffmpeg.clone(),
+            input_url: input_url.into(),
+            start_segment: start,
+            source_start_ms: key.source_start_ms,
+            source_cut: key.source_cut,
+            segment_ms: key.segment_ms,
+            video_pos: key.video_pos,
+            audio_pos: key.audio_pos,
+            burn_pos: key.burn_pos,
+            src_width: key.src_width,
+            src_height: key.src_height,
+            spec: key.spec.clone(),
+            preset: self.cfg.preset.clone(),
+            threads: self.cfg.threads,
+            output_base: output_base.into(),
+            fmp4: key.fmp4,
+            encoder: key.encoder.clone(),
+            tone_map: key.tone_map.clone(),
+        }
+    }
+
+    fn why_locked(&self, state: &State, key: &StreamKey) -> String {
+        let mut base = key.clone();
+        base.encoder = ffargs::Profile::default();
+        state
+            .pinned
+            .get(&base.hash())
+            .map(|p| p.reason.clone())
+            .unwrap_or_default()
+    }
+
+    fn pin(&self, mut key: StreamKey) -> Result<StreamKey> {
+        if key.audio_only() || key.encoder.hardware() {
+            return Ok(key);
+        }
+        let policy = match &self.cfg.policy {
+            Some(p) => p.clone(),
+            None => {
+                if !key.spec.video_codec.is_empty() && key.spec.video_codec != "h264" {
+                    return Err(ERR_CODEC_UNAVAILABLE.clone());
+                }
+                if key.hdr {
+                    return Err(ERR_HDR_UNAVAILABLE.clone());
+                }
+                return Ok(key);
+            }
+        };
+        let base = key.hash();
+        let (degraded, hw_in_use) = {
+            let state = self.state.lock().unwrap();
+            if let Some(p) = state.pinned.get(&base) {
+                key.encoder = p.profile.clone();
+                key.tone_map = p.tone_map.clone();
+                return Ok(key);
+            }
+            (
+                state.health.degraded(self.now()),
+                state
+                    .pinned
+                    .values()
+                    .filter(|e| e.profile.hardware())
+                    .count() as i64,
+            )
+        };
+        // The policy and its base are caller code (the host's hardware report
+        // and choice): they run without the lock, so a slow or panicking
+        // policy cannot stall or poison every other stream (V-R2).
+        let mut inp = match &self.cfg.policy_base {
+            Some(f) => f(),
+            None => policy::Input::default(),
+        };
+        inp.intent = key.intent.clone();
+        inp.burn = key.burn_pos >= 0;
+        inp.codec = key.spec.video_codec.clone();
+        inp.source.hdr = key.hdr;
+        inp.segment_ms = key.segment_ms;
+        inp.source.width = key.src_width;
+        inp.source.height = key.src_height;
+        inp.degraded = degraded;
+        inp.hw_in_use = hw_in_use;
+        let d = policy(&inp);
+        if d.reason == policy::REASON_CODEC_UNAVAILABLE {
+            return Err(ERR_CODEC_UNAVAILABLE.clone());
+        }
+        if key.hdr && d.tone_map.is_empty() {
+            return Err(ERR_HDR_UNAVAILABLE.clone());
+        }
+        // Two first requests for one stream can both decide; the first pin
+        // wins and both use it, so a stream keeps one encoder.
+        let mut state = self.state.lock().unwrap();
+        let p = state.pinned.entry(base).or_insert_with(|| PinnedEncoder {
+            profile: d.profile,
+            reason: d.reason,
+            tone_map: d.tone_map,
+            sw_tm: inp.tone_map.get("software").cloned().unwrap_or_default(),
+        });
+        key.encoder = p.profile.clone();
+        key.tone_map = p.tone_map.clone();
+        Ok(key)
+    }
+
+    fn downgrade(&self, key: &StreamKey, hash: &str) -> Option<StreamKey> {
+        if !key.encoder.hardware() || key.spec.video_codec != "h264" {
+            return None;
+        }
+        let mut base = key.clone();
+        base.encoder = ffargs::Profile::default();
+        base.tone_map = String::new();
+        let mut state = self.state.lock().unwrap();
+        if state
+            .streams
+            .get(hash)
+            .is_some_and(|s| s.served.load(Ordering::SeqCst))
+        {
+            return None;
+        }
+        let sw = state
+            .pinned
+            .get(&base.hash())
+            .map(|p| p.sw_tm.clone())
+            .unwrap_or_default();
+        if key.hdr && sw.is_empty() {
+            return None;
+        }
+        base.tone_map = sw.clone();
+        state.pinned.insert(
+            base.hash(),
+            PinnedEncoder {
+                profile: ffargs::Profile::default(),
+                reason: policy::REASON_HARDWARE_FAILED.into(),
+                tone_map: sw.clone(),
+                sw_tm: sw,
+            },
+        );
+        Some(base)
+    }
+
+    fn argv_for(
+        &self,
+        key: &StreamKey,
+        start: i64,
+        input_url: &str,
+        output_base: &str,
+    ) -> Vec<String> {
+        if key.audio_only() {
+            return ffargs::build_audio(&ffargs::AudioJob {
+                ffmpeg: self.cfg.ffmpeg.clone(),
+                input_url: input_url.into(),
+                start_segment: start,
+                source_start_ms: key.source_start_ms,
+                source_cut: key.source_cut,
+                segment_ms: key.segment_ms,
+                audio_pos: key.audio_pos,
+                spec: key.audio.clone(),
+                threads: self.cfg.threads,
+                output_base: output_base.into(),
+            });
+        }
+        ffargs::build(&self.job_for(key, start, input_url, output_base))
+    }
+
+    fn init_key(&self, key: &StreamKey, hash: &str) -> initcache::Key {
+        initcache::Key {
+            stream: hash.into(),
+            ffmpeg: self.cfg.ffmpeg_version.clone(),
+            args: self.fingerprint_for(key),
+        }
+    }
+
+    fn fingerprint_for(&self, key: &StreamKey) -> String {
+        if key.audio_only() {
+            return ffargs::fingerprint_audio(&ffargs::AudioJob {
+                ffmpeg: self.cfg.ffmpeg.clone(),
+                source_start_ms: key.source_start_ms,
+                source_cut: key.source_cut,
+                segment_ms: key.segment_ms,
+                audio_pos: key.audio_pos,
+                spec: key.audio.clone(),
+                threads: self.cfg.threads,
+                ..Default::default()
+            });
+        }
+        ffargs::fingerprint(&self.job_for(key, 0, "in", "out"))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_run_states(&self) -> Vec<TestRunState> {
+        let state = self.state.lock().unwrap();
+        state
+            .runs
+            .iter()
+            .map(|r| {
+                let f = r.fields();
+                TestRunState {
+                    id: r.id,
+                    token: r.token.lock().unwrap().clone(),
+                    start: f.start,
+                    next: f.next,
+                    waiters: f.waiters,
+                    init_waiters: f.init_waiters,
+                    used: f.used,
+                    stopping: f.stopping,
+                    last_used: f.last_used,
+                }
+            })
+            .collect()
+    }
+
+    /// Supervisors alive (`close` waits for it to reach 0).
+    #[cfg(test)]
+    pub(crate) fn test_supervisors(&self) -> i64 {
+        *self.wg.lock()
+    }
+
+    /// Publishes a run end and signals its stream, as the supervisor does, but
+    /// without ending the process: the wait tests need the state change and its
+    /// signal to land in a precisely known window (see `WaitPoint`).
+    #[cfg(test)]
+    pub(crate) fn test_end_run(&self, token: &str, reason: &str, next: i64) {
+        let state = self.state.lock().unwrap();
+        let r = state
+            .runs
+            .iter()
+            .find(|r| r.token.lock().unwrap().as_str() == token)
+            .cloned()
+            .unwrap_or_else(|| panic!("test_end_run: no run with token {token}"));
+        {
+            let mut f = r.fields();
+            f.ended = true;
+            f.end_reason = reason.into();
+            f.next = next;
+        }
+        // Under the state lock, like `supervise`.
+        r.s.signal();
+    }
+
+    /// Runs the supervisor's post-exit wait on the calling thread, so a test can
+    /// arm the hook for that window. True when the wait settled rather than
+    /// running out `exit_grace`.
+    #[cfg(test)]
+    pub(crate) fn test_await_final_upload(&self, token: &str) -> bool {
+        let r = {
+            let state = self.state.lock().unwrap();
+            state
+                .runs
+                .iter()
+                .find(|r| r.token.lock().unwrap().as_str() == token)
+                .cloned()
+                .unwrap_or_else(|| panic!("test_await_final_upload: no run with token {token}"))
+        };
+        self.await_final_upload(&r)
+    }
+
+    /// True once `Close` has signalled the idle reaper.
+    #[cfg(test)]
+    pub(crate) fn test_reaper_stopped(&self) -> bool {
+        *self.reap.stop.lock().unwrap()
+    }
+
+    /// True once `Close` has joined the idle reaper thread.
+    #[cfg(test)]
+    pub(crate) fn test_reaper_joined(&self) -> bool {
+        self.reap_join.lock().unwrap().is_none()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_init_fin_active(&self, token: &str) -> bool {
+        let state = self.state.lock().unwrap();
+        state
+            .runs
+            .iter()
+            .any(|r| r.token.lock().unwrap().as_str() == token && r.fields().init_fin.is_some())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_failed_count(&self, hash: &str) -> usize {
+        let state = self.state.lock().unwrap();
+        state
+            .streams
+            .get(hash)
+            .map_or(0, |s| s.failed_at.lock().unwrap().len())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_pin(&self, key: StreamKey) -> Result<StreamKey> {
+        self.pin(key)
+    }
+
+    pub fn hdr_ok(&self) -> bool {
+        match (&self.cfg.policy, &self.cfg.policy_base) {
+            (Some(_), Some(base)) => !base().tone_map.is_empty(),
+            _ => false,
+        }
+    }
+
+    pub fn touch(&self, key: StreamKey) {
+        let state = self.state.lock().unwrap();
+        let mut key = key;
+        if let Some(p) = state.pinned.get(&key.hash()) {
+            if !key.audio_only() {
+                key.encoder = p.profile.clone();
+                key.tone_map = p.tone_map.clone();
+            }
+        }
+        let s = match state.streams.get(&key.hash()) {
+            Some(s) => s.clone(),
+            None => return,
+        };
+        let now = self.now();
+        for r in s.runs.lock().unwrap().iter() {
+            r.fields().last_used = now;
+        }
+    }
+
+    pub fn running(&self) -> i64 {
+        self.state.lock().unwrap().runs.len() as i64
+    }
+
+    /// Close stops every run with reason "closed", waits for the reaper and for
+    /// their supervisors (up to `ctx`), and delivers the remaining events. The
+    /// caller closes the cache after. A second call returns Ok.
+    pub fn close(self: &Arc<Self>, ctx: &Context) -> Result<()> {
+        {
+            let mut state = self.state.lock().unwrap();
+            if state.closed {
+                return Ok(());
+            }
+            state.closed = true;
+            let runs: Vec<_> = state.runs.clone();
+            for r in runs {
+                self.stop_locked(&mut state, &r, REASON_CLOSED);
+            }
+        }
+        // The reaper parks on this condvar instead of sleeping out one
+        // interval, so the join is its own exit, not a tick of latency.
+        {
+            let mut stop = self.reap.stop.lock().unwrap();
+            *stop = true;
+            self.reap.cv.notify_all();
+        }
+        // Take the handle out of the mutex before joining: `if let` on a
+        // temporary guard would hold `reap_join` for the whole `join`, and a
+        // second `close` (or `test_reaper_joined`) would then wait on an exit it
+        // cannot help with.
+        let join = self.reap_join.lock().unwrap().take();
+        if let Some(join) = join {
+            let _ = join.join();
+        }
+        // A cancelled or expired context ends the wait at once.
+        let drained = self.wg.wait(ctx.deadline(), ctx, |n| *n == 0);
+        self.flush();
+        if !drained {
+            return Err(ctx.err().unwrap_or_else(|| CONTEXT_CANCELED.clone()));
+        }
+        Ok(())
+    }
+
+    fn await_segment(
+        &self,
+        ctx: &Context,
+        deadline: Instant,
+        hash: &str,
+        k: i64,
+        r: &Arc<Run>,
+    ) -> Await {
+        loop {
+            // The signal snapshot is taken **before** any state this wait
+            // depends on is read (see `wait_changed`): a signal that lands
+            // while the predicate is being checked must still differ from the
+            // snapshot, or the waiter would park until the deadline.
+            let gen = r.s.generation();
+            if let Some(seg) = self.cache.open(hash, k) {
+                let mut f = r.fields();
+                f.waiters -= 1;
+                f.used += 1;
+                return Await::Segment(seg);
+            }
+            let (ended, reason, err) = {
+                let f = r.fields();
+                (f.ended, f.end_reason.clone(), f.err.clone())
+            };
+            if ended {
+                let mut f = r.fields();
+                f.waiters -= 1;
+                drop(f);
+                let mut out = None;
+                match reason.as_str() {
+                    START_FAILED => {
+                        // The launch already memoised what it had to.
+                        self.flush();
+                        return Await::StartFailed(err.unwrap_or_else(|| ERR_ENCODER.clone()));
+                    }
+                    REASON_CLOSED => {
+                        out = Some(ERR_CLOSED.clone());
+                    }
+                    REASON_FINISHED => {
+                        if k >= r.fields().next {
+                            out = Some(ERR_PAST_END.clone());
+                        }
+                    }
+                    REASON_ERROR => {
+                        let mut state = self.state.lock().unwrap();
+                        let key = r.s.key.clone();
+                        let s = stream_locked(&mut state, &key, hash);
+                        s.failed_at.lock().unwrap().insert(k, self.now());
+                        if r.s.key.encoder.hardware() {
+                            state.health.fail(&r.s.key.encoder.backend, self.now());
+                        }
+                        drop(state);
+                        let cause = err.clone().unwrap_or_else(|| ERR_ENCODER.clone());
+                        out = Some(Error::wrap_all(
+                            format!("{}: {}", ERR_ENCODER.message(), cause.message()),
+                            &[ERR_ENCODER.clone(), cause],
+                        ));
+                    }
+                    _ => {}
+                }
+                self.flush();
+                if let Some(out) = out {
+                    return Await::Error(out);
+                }
+                return Await::Replan;
+            }
+            wait_hook(WaitPoint::Segment);
+            if !wait_changed(&r.s, gen, deadline, ctx) {
+                let mut f = r.fields();
+                f.waiters -= 1;
+                drop(f);
+                if ctx.err().is_some() {
+                    return Await::Error(ctx.err().unwrap());
+                }
+                return Await::Error(ERR_TIMEOUT.clone());
+            }
+        }
+    }
+
+    fn supervise(self: &Arc<Self>, r: Arc<Run>) {
+        let process = r.proc.lock().unwrap().clone();
+        let wait_err = match process {
+            Some(p) => p.wait(),
+            None => None,
+        };
+        if wait_err.is_none() {
+            // The bool is "the last segment settled" vs "exit_grace ran out";
+            // the supervisor records the end either way.
+            let _ = self.await_final_upload(&r);
+        }
+        if let Some(unregister) = r.unregister.lock().unwrap().take() {
+            unregister();
+        }
+        if let Some(release) = r.release.lock().unwrap().take() {
+            release();
+        }
+        let mut state = self.state.lock().unwrap();
+        let reason = r.fields().stop_reason.clone();
+        let mut reason = reason;
+        let mut err = None;
+        match (reason.as_str(), &wait_err) {
+            ("", Some(e)) => {
+                reason = REASON_ERROR.into();
+                err = Some(self.exit_error(&r, e));
+            }
+            ("", None) => reason = REASON_FINISHED.into(),
+            (REASON_ERROR, _) => err = r.fields().err.clone(),
+            _ => {}
+        }
+        let mut f = r.fields();
+        f.end_reason = reason.clone();
+        f.err = err.clone();
+        f.ended = true;
+        drop(f);
+        forget_locked(&mut state, &r);
+        r.s.signal();
+        r.done.close();
+        let (start_segment, segments) = {
+            let f = r.fields();
+            (f.start + 1, f.finished)
+        };
+        let mut ev = Event {
+            kind: "end".into(),
+            id: r.s.key.id.clone(),
+            stream: r.hash.clone(),
+            run_id: r.id,
+            spec: r.s.key.spec.clone(),
+            start_segment,
+            segments,
+            reason: reason.clone(),
+            duration: self.now().duration_since(r.started_at).unwrap_or_default(),
+            err: err.clone(),
+            running: state.runs.len() as i64,
+            ..Default::default()
+        };
+        if reason == REASON_ERROR {
+            ev.stderr_tail = self.redacted_stderr_tail(&r);
+        }
+        self.emit_locked(&mut state, ev);
+        drop(state);
+        self.flush();
+        self.wg_done();
+    }
+
+    fn await_final_upload(&self, r: &Arc<Run>) -> bool {
+        let deadline = Instant::now() + self.cfg.exit_grace;
+        loop {
+            // Snapshot before the predicate; see `wait_changed`.
+            let gen = r.s.generation();
+            let (stopping, next) = {
+                let f = r.fields();
+                (f.stopping, f.next)
+            };
+            if stopping || next >= r.segs {
+                return true;
+            }
+            wait_hook(WaitPoint::FinalUpload);
+            if !wait_changed(&r.s, gen, deadline, &Context::background()) {
+                return false;
+            }
+        }
+    }
+
+    fn exit_error(&self, r: &Arc<Run>, wait_err: &Error) -> Error {
+        let mut cause = String::new();
+        let tail = match r.proc.lock().unwrap().clone() {
+            Some(p) => p.stderr_tail(),
+            None => String::new(),
+        };
+        for line in tail.split('\n') {
+            let line = line.trim();
+            if !line.is_empty() {
+                cause = line.to_string();
+                break;
+            }
+        }
+        let token = r.token.lock().unwrap().clone();
+        if !token.is_empty() {
+            cause = cause.replace(&token, "<token>");
+        }
+        if cause.len() > 200 {
+            cause.truncate(200);
+        }
+        if cause.is_empty() {
+            return Error::wrap(
+                format!("transcode: ffmpeg exited: {}", wait_err.message()),
+                wait_err,
+            );
+        }
+        Error::wrap(
+            format!(
+                "transcode: ffmpeg exited: {}: {}",
+                wait_err.message(),
+                cause
+            ),
+            wait_err,
+        )
+    }
+
+    fn redacted_stderr_tail(&self, r: &Arc<Run>) -> String {
+        let mut tail = match r.proc.lock().unwrap().clone() {
+            Some(p) => p.stderr_tail().trim().to_string(),
+            None => String::new(),
+        };
+        let token = r.token.lock().unwrap().clone();
+        if !token.is_empty() {
+            tail = tail.replace(&token, "<token>");
+        }
+        if tail.len() > 2000 {
+            let start = tail.len() - 2000;
+            let start = (0..=start)
+                .rev()
+                .find(|i| tail.is_char_boundary(*i))
+                .unwrap_or(0);
+            tail = tail[start..].to_string();
+        }
+        tail
+    }
+
+    fn victim_locked(&self, state: &State, want: impl Fn(&Arc<Run>) -> bool) -> Option<Arc<Run>> {
+        let mut best: Option<Arc<Run>> = None;
+        for r in &state.runs {
+            if r.fields().stopping || !want(r) {
+                continue;
+            }
+            if best
+                .as_ref()
+                .is_none_or(|b| r.fields().last_used < b.fields().last_used)
+            {
+                best = Some(r.clone());
+            }
+        }
+        best
+    }
+
+    fn reaching_locked(&self, s: &Arc<Stream>, k: i64, gap: i64) -> Option<Arc<Run>> {
+        let mut best: Option<Arc<Run>> = None;
+        let mut best_cost = Duration::ZERO;
+        for r in s.runs.lock().unwrap().iter() {
+            let (start, next, have_rate, sec_per_seg) = {
+                let f = r.fields();
+                (f.start, f.next, f.have_rate, f.sec_per_seg)
+            };
+            if k < start || k < next || k - next > gap {
+                continue;
+            }
+            let cost;
+            if have_rate {
+                cost = sec_per_seg * (k - next + 1) as u32;
+                if cost > *s.startup_est.lock().unwrap() + sec_per_seg {
+                    continue;
+                }
+            } else {
+                if k != start {
+                    continue;
+                }
+                cost = *s.startup_est.lock().unwrap();
+            }
+            if best.is_none() || cost < best_cost {
+                best = Some(r.clone());
+                best_cost = cost;
+            }
+        }
+        best
+    }
+
+    fn stop_locked(&self, state: &mut State, r: &Arc<Run>, reason: &str) {
+        {
+            let mut f = r.fields();
+            if f.stopping {
+                return;
+            }
+            f.stopping = true;
+            f.stop_reason = reason.into();
+        }
+        r.s.runs.lock().unwrap().retain(|x| !Arc::ptr_eq(x, r));
+        let p = r.proc.lock().unwrap().clone();
+        if let Some(p) = p {
+            std::thread::spawn(move || {
+                if let Err(err) = p.stop(STOP_GRACE) {
+                    let _ = err;
+                }
+            });
+        }
+        let _ = state;
+    }
+
+    fn pause_locked(&self, state: &mut State, r: &Arc<Run>) {
+        if r.fields().paused {
+            return;
+        }
+        if r.s.key.encoder.hardware() {
+            self.stop_locked(state, r, REASON_AHEAD);
+            return;
+        }
+        let p = r.proc.lock().unwrap().clone();
+        let paused = match p {
+            Some(p) => match p.pause() {
+                Ok(()) => true,
+                Err(err) => {
+                    if !err.is(&proc::ERR_PAUSE_UNSUPPORTED) {
+                        self.logger.warn(
+                            "transcode: pause ffmpeg",
+                            &super::log::attr("err", err.message()),
+                        );
+                    }
+                    false
+                }
+            },
+            None => false,
+        };
+        if !paused {
+            self.stop_locked(state, r, REASON_AHEAD);
+            return;
+        }
+        r.fields().paused = true;
+    }
+
+    fn resume_locked(&self, state: &mut State, r: &Arc<Run>) {
+        let p = r.proc.lock().unwrap().clone();
+        if let Some(p) = p {
+            if let Err(err) = p.resume() {
+                self.logger.warn(
+                    "transcode: resume ffmpeg",
+                    &super::log::attr("err", err.message()),
+                );
+                self.stop_locked(state, r, REASON_AHEAD);
+                return;
+            }
+        }
+        r.fields().paused = false;
+        r.fields().last_mark = self.now();
+    }
+
+    fn upload_func(self: &Arc<Self>, r: &Arc<Run>) -> UploadFunc {
+        let suffix = if r.fmp4 { ".m4s" } else { ".ts" };
+        let manager = Arc::downgrade(self);
+        let r = r.clone();
+        Arc::new(move |name: &str, body: &mut dyn std::io::Read| -> i32 {
+            let Some(manager) = manager.upgrade() else {
+                return 503;
+            };
+            if name == "ffmpeg.m3u8" {
+                let mut discard = Vec::new();
+                if body.read_to_end(&mut discard).is_err() {
+                    return 400;
+                }
+                return 201;
+            }
+            if name == "init.mp4" && r.fmp4 {
+                return manager.init_upload(&r, body);
+            }
+            let k = match segment_index(name, suffix, r.segs) {
+                Some(k) => k,
+                None => {
+                    let mut discard = Vec::new();
+                    let _ = body.read_to_end(&mut discard);
+                    return 400;
+                }
+            };
+            manager.segment_upload(&r, k, body)
+        })
+    }
+
+    fn init_upload(self: &Arc<Self>, r: &Arc<Run>, body: &mut dyn std::io::Read) -> i32 {
+        let fin = {
+            let mut f = r.fields();
+            match &f.init_fin {
+                Some(fin) => Some(fin.clone()),
+                None => {
+                    let fin = Done::new();
+                    f.init_fin = Some(fin.clone());
+                    Some(fin)
+                }
+            }
+        };
+        let mut init = Vec::new();
+        let mut limited = std::io::Read::take(&mut *body, init_limit() + 1);
+        let err = limited.read_to_end(&mut init).err();
+        let mut discard = Vec::new();
+        let _ = body.read_to_end(&mut discard);
+        if let Some(err) = err {
+            self.logger.debug(
+                "transcode: init upload discarded",
+                &format!(
+                    "{} {}",
+                    super::log::attr("stream", &r.hash),
+                    super::log::attr("err", &err.to_string())
+                ),
+            );
+            close_fin(fin);
+            return 400;
+        }
+        if init.len() as u64 > init_limit() {
+            self.logger.debug(
+                "transcode: init upload too large",
+                &format!(
+                    "{} {}",
+                    super::log::attr("stream", &r.hash),
+                    super::log::attr_int("size", init.len() as i64)
+                ),
+            );
+            close_fin(fin);
+            return 413;
+        }
+        if init.is_empty() {
+            self.logger.debug(
+                "transcode: empty init upload",
+                &super::log::attr("stream", &r.hash),
+            );
+            close_fin(fin);
+            return 400;
+        }
+
+        let _up = r.up_mu.lock().unwrap();
+        let (pinned, pin_err) = match self.inits.pin(&r.init_key, &init) {
+            Ok((p, _)) => (p, None),
+            Err(err) => (init.clone(), Some(err)),
+        };
+        if let Some(err) = pin_err {
+            self.logger.warn(
+                "transcode: pin init",
+                &format!(
+                    "{} {}",
+                    super::log::attr("stream", &r.hash),
+                    super::log::attr("err", err.message())
+                ),
+            );
+        }
+
+        let mut state = self.state.lock().unwrap();
+        if r.fields().bad_init {
+            drop(state);
+            close_fin(fin);
+            return 409;
+        }
+        if pinned != init {
+            let err = Error::wrap(
+                format!("transcode: init: {}", initcache::ERR_MISMATCH.message()),
+                &initcache::ERR_MISMATCH,
+            );
+            self.fail_init_locked(&mut state, r, err);
+            drop(state);
+            close_fin(fin);
+            return 409;
+        }
+        {
+            let mut f = r.fields();
+            f.init_ok = true;
+            f.init_bytes = init;
+        }
+        let (init_only, waiters, used) = {
+            let f = r.fields();
+            (f.init_only, f.waiters, f.used)
+        };
+        if init_only && waiters == 0 && used == 0 {
+            self.stop_locked(&mut state, r, REASON_INIT);
+        }
+        drop(state);
+        r.s.signal();
+        close_fin(fin);
+        201
+    }
+
+    fn fail_init_locked(&self, state: &mut State, r: &Arc<Run>, err: Error) {
+        {
+            let mut f = r.fields();
+            f.bad_init = true;
+            f.err = Some(err.clone());
+        }
+        self.logger.warn(
+            "transcode: bad init upload",
+            &format!(
+                "{} {} {}",
+                super::log::attr("stream", &r.hash),
+                super::log::attr_int("run", r.id as i64),
+                super::log::attr("err", err.message())
+            ),
+        );
+        self.stop_locked(state, r, REASON_ERROR);
+    }
+
+    fn segment_upload(self: &Arc<Self>, r: &Arc<Run>, k: i64, body: &mut dyn std::io::Read) -> i32 {
+        let fin = r.fields().init_fin.clone();
+        if let Some(fin) = fin {
+            let _ = fin.wait(
+                Instant::now() + self.cfg.segment_timeout,
+                &Context::background(),
+            );
+        }
+        let _up = r.up_mu.lock().unwrap();
+
+        if r.fields().stopping {
+            let mut discard = Vec::new();
+            let _ = body.read_to_end(&mut discard);
+            self.logger.debug(
+                "transcode: segment upload from a stopping run discarded",
+                &format!(
+                    "{} {}",
+                    super::log::attr("stream", &r.hash),
+                    super::log::attr_int("k", k)
+                ),
+            );
+            return 503;
+        }
+
+        if r.fmp4 {
+            let (bad_init, init_ok) = {
+                let f = r.fields();
+                (f.bad_init, f.init_ok)
+            };
+            if bad_init || !init_ok {
+                let mut discard = Vec::new();
+                let _ = body.read_to_end(&mut discard);
+                let mut state = self.state.lock().unwrap();
+                if !r.fields().bad_init {
+                    let err = Error::wrap(
+                        format!(
+                            "transcode: init: {}: segment before init",
+                            initcache::ERR_MISMATCH.message()
+                        ),
+                        &initcache::ERR_MISMATCH,
+                    );
+                    self.fail_init_locked(&mut state, r, err);
+                }
+                return 409;
+            }
+        }
+
+        let (stored, _, err) = self.cache.put(&r.hash, k, body);
+        if let Some(err) = err {
+            self.logger.debug(
+                "transcode: segment upload discarded",
+                &format!(
+                    "{} {} {}",
+                    super::log::attr("stream", &r.hash),
+                    super::log::attr_int("k", k),
+                    super::log::attr("err", err.message())
+                ),
+            );
+            if err.is(&store::ERR_TOO_LARGE) {
+                return 413;
+            }
+            if err.is(&store::ERR_CLOSED) {
+                return 503;
+            }
+            return 400;
+        }
+        if !stored {
+            self.logger.debug(
+                "transcode: duplicate segment kept first copy",
+                &format!(
+                    "{} {}",
+                    super::log::attr("stream", &r.hash),
+                    super::log::attr_int("k", k)
+                ),
+            );
+        }
+        let mut state = self.state.lock().unwrap();
+        self.segment_done_locked(&mut state, r, k);
+        201
+    }
+
+    fn segment_done_locked(&self, state: &mut State, r: &Arc<Run>, k: i64) {
+        let now = self.now();
+        {
+            let mut f = r.fields();
+            if !f.first_done {
+                f.first_done = true;
+                let sample = now.duration_since(r.started_at).unwrap_or_default();
+                let old = *r.s.startup_est.lock().unwrap();
+                *r.s.startup_est.lock().unwrap() = ewma(old, sample);
+            }
+            let sample = now.duration_since(f.last_mark).unwrap_or_default();
+            f.last_mark = now;
+            if f.have_rate {
+                f.sec_per_seg = ewma(f.sec_per_seg, sample);
+            } else {
+                f.sec_per_seg = sample;
+                f.have_rate = true;
+            }
+            f.finished += 1;
+            if k + 1 > f.next {
+                f.next = k + 1;
+            }
+        }
+        r.s.served.store(true, Ordering::SeqCst);
+        r.s.signal();
+
+        if r.fields().stopping {
+            return;
+        }
+        let next = r.fields().next;
+        if self.cache.has(&r.hash, next) {
+            self.stop_locked(state, r, REASON_MERGED);
+            return;
+        }
+        let (next, last_k) = {
+            let f = r.fields();
+            (f.next, f.last_k)
+        };
+        if next - last_k > self.cfg.max_ahead {
+            self.pause_locked(state, r);
+        }
+    }
+
+    fn emit_locked(&self, state: &mut State, e: Event) {
+        state.events.push(e);
+    }
+
+    fn flush(&self) {
+        // A panic in `on_event` (caller code) must not poison delivery for
+        // the rest of the process: the event was already taken off the queue.
+        let _deliver = crate::poison::lock_or_reset(&self.deliver);
+        loop {
+            let e = {
+                let mut state = self.state.lock().unwrap();
+                if state.events.is_empty() {
+                    return;
+                }
+                state.events.remove(0)
+            };
+            (self.on_event)(&e);
+            self.log_event(&e);
+        }
+    }
+
+    fn log_event(&self, e: &Event) {
+        use super::log::{attr, attr_bytes, attr_duration, attr_int};
+        match e.kind.as_str() {
+            "start" => self.logger.info(
+                "transcode: run started",
+                &format!(
+                    "{} {} {} {}",
+                    attr_bytes("id", e.id.as_bytes()),
+                    attr_int("run", e.run_id as i64),
+                    attr_int("start_segment", e.start_segment),
+                    attr_int("running", e.running)
+                ),
+            ),
+            "end" => {
+                let mut attrs = format!(
+                    "{} {} {} {} {} {} {}",
+                    attr_bytes("id", e.id.as_bytes()),
+                    attr_int("run", e.run_id as i64),
+                    attr("reason", &e.reason),
+                    attr_int("start_segment", e.start_segment),
+                    attr_int("segments", e.segments),
+                    attr_duration("duration", e.duration),
+                    attr_int("running", e.running)
+                );
+                if e.reason != REASON_ERROR {
+                    self.logger.info("transcode: run ended", &attrs);
+                    return;
+                }
+                if let Some(err) = &e.err {
+                    attrs.push(' ');
+                    attrs.push_str(&attr("err", err.message()));
+                }
+                if !e.stderr_tail.is_empty() {
+                    attrs.push(' ');
+                    attrs.push_str(&attr("stderr", &e.stderr_tail));
+                }
+                self.logger.warn("transcode: run failed", &attrs);
+            }
+            "reject" => self.logger.info(
+                "transcode: busy",
+                &format!(
+                    "{} {} {}",
+                    attr_bytes("id", e.id.as_bytes()),
+                    attr_int("start_segment", e.start_segment),
+                    attr_int("running", e.running)
+                ),
+            ),
+            _ => {}
+        }
+    }
+
+    fn now(&self) -> SystemTime {
+        (self.now)()
+    }
+
+    fn wg_add(&self, n: i64) {
+        *self.wg.lock() += n;
+    }
+
+    fn wg_done(&self) {
+        *self.wg.lock() -= 1;
+        self.wg.notify_all();
+    }
+}
+
+fn init_limit() -> u64 {
+    1 << 20
+}
+
+fn close_fin(fin: Option<Arc<Done>>) {
+    if let Some(fin) = fin {
+        fin.close();
+    }
+}
+
+fn ewma(old: Duration, sample: Duration) -> Duration {
+    (old + sample) / 2
+}
+
+fn last_element(url: &str) -> String {
+    url[url.rfind('/').map(|i| i + 1).unwrap_or(0)..].to_string()
+}
+
+/// segmentIndex parses "seg-<N><suffix>". N must be canonical decimal, with no
+/// sign and no leading zeros, and inside the stream's range.
+pub fn segment_index(name: &str, suffix: &str, segs: i64) -> Option<i64> {
+    const PREFIX: &str = "seg-";
+    if name.len() <= PREFIX.len() + suffix.len()
+        || !name.starts_with(PREFIX)
+        || !name.ends_with(suffix)
+    {
+        return None;
+    }
+    let digits = &name[PREFIX.len()..name.len() - suffix.len()];
+    if digits.as_bytes()[0] == b'0' && digits.len() > 1 {
+        return None;
+    }
+    if !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let k: i64 = digits.parse().ok()?;
+    if k >= segs {
+        return None;
+    }
+    Some(k)
+}
+
+fn forget_locked(state: &mut State, r: &Arc<Run>) {
+    state.runs.retain(|x| !Arc::ptr_eq(x, r));
+    r.s.runs.lock().unwrap().retain(|x| !Arc::ptr_eq(x, r));
+}
+
+fn stream_locked(state: &mut State, key: &StreamKey, hash: &str) -> Arc<Stream> {
+    if let Some(s) = state.streams.get(hash) {
+        return s.clone();
+    }
+    let s = Arc::new(Stream {
+        key: key.clone(),
+        runs: Mutex::new(Vec::new()),
+        startup_est: Mutex::new(DEFAULT_STARTUP),
+        failed_at: Mutex::new(HashMap::new()),
+        served: AtomicBool::new(false),
+        changed: Wake::new(0),
+    });
+    state.streams.insert(hash.into(), s.clone());
+    s
+}
+
+/// The three blocking waits that snapshot a stream's generation. The names exist
+/// for the test-only hook below.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum WaitPoint {
+    Segment,
+    Init,
+    FinalUpload,
+}
+
+/// Test-only fault injection: when a hook is armed on the current thread for a
+/// point, it runs once when that wait has finished its state check and is about
+/// to register. That window is exactly what a lost wakeup needs, so a test can
+/// place a `signal` there without depending on scheduler timing. Always a no-op
+/// outside tests.
+#[cfg(test)]
+fn wait_hook(point: WaitPoint) {
+    wait_hooks::hit(point);
+}
+#[cfg(not(test))]
+#[inline(always)]
+fn wait_hook(_point: WaitPoint) {}
+
+#[cfg(test)]
+pub(crate) mod wait_hooks {
+    use super::WaitPoint;
+    use std::cell::RefCell;
+
+    thread_local! {
+        static ARMED: RefCell<Option<(WaitPoint, Box<dyn FnOnce()>)>> = RefCell::new(None);
+    }
+
+    /// Arms `fire` on this thread for `point`: it runs once, at the first wait on
+    /// this thread that reaches `point`. Thread-local, so a test that arms it
+    /// cannot fire another test's wait.
+    pub(crate) fn arm(point: WaitPoint, fire: impl FnOnce() + 'static) {
+        ARMED.with(|slot| *slot.borrow_mut() = Some((point, Box::new(fire))));
+    }
+
+    pub(crate) fn hit(point: WaitPoint) {
+        // Take the hook out before running it: the action may itself reach a wait.
+        let fire = ARMED.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            match slot.as_ref() {
+                Some((armed, _)) if *armed == point => slot.take().map(|(_, fire)| fire),
+                _ => None,
+            }
+        });
+        if let Some(fire) = fire {
+            fire();
+        }
+    }
+}
+
+/// Blocks until the stream has signalled a change since `gen`, or until the
+/// deadline or the context ends. True means a signal was seen and the caller
+/// must re-check its predicate.
+///
+/// `gen` **must have been read before** the caller looked at the state this wait
+/// protects (`Stream::generation`, i.e. `r.s.generation()` at the top of the
+/// loop). A state change and its `signal` are two steps — the writer publishes
+/// the state first, then bumps the generation — and this wait's ready predicate
+/// is checked under the generation's own mutex. So:
+///
+/// - a signal that lands before the predicate check is included in `gen`, and
+///   the predicate then sees the new state (or, if it does not, the bump was
+///   after its read and differs from `gen`);
+/// - a signal that lands after the predicate check differs from `gen`, so the
+///   wait returns instead of parking;
+/// - reading `gen` *after* the predicate (this port's earlier shape) misses a
+///   signal that landed in between: the snapshot already includes it, nothing
+///   changes again, and the waiter sleeps out its deadline with the answer
+///   already published.
+///
+/// The predicate passed to [`Wake::wait`] reads only the generation. It must not
+/// lock the manager state or a run's fields: `signal` runs with the state lock
+/// held (`supervise`, `segment_done_locked`), so a predicate that took that lock
+/// under the generation's mutex would close the cycle state → generation →
+/// state.
+fn wait_changed(s: &Arc<Stream>, gen: u64, deadline: Instant, ctx: &Context) -> bool {
+    // The same cancellation wakeup as `Done::wait`: the woken predicate is the
+    // stream's generation, which `signal` bumps on a real state change.
+    s.changed
+        .wait(Some(deadline), ctx, |current| *current != gen)
+}
+
+fn reap_loop(manager: std::sync::Weak<Manager>, reap: Arc<ReapControl>, interval: Duration) {
+    loop {
+        {
+            // Wait for the next tick or for `close` to stop us. The stop flag is
+            // set and notified under this mutex, so a close that lands between
+            // the check and `wait_timeout` cannot lose its wakeup.
+            let mut stop = reap.stop.lock().unwrap();
+            if !*stop {
+                let (g, _) = reap.cv.wait_timeout(stop, interval).unwrap();
+                stop = g;
+            }
+            if *stop {
+                return;
+            }
+        }
+        let Some(m) = manager.upgrade() else {
+            return;
+        };
+        m.reap();
+    }
+}
+
+impl Manager {
+    pub(crate) fn reap(&self) {
+        let mut state = self.state.lock().unwrap();
+        let now = self.now();
+        let runs: Vec<_> = state.runs.clone();
+        for r in runs {
+            let f = r.fields();
+            if !f.stopping
+                && f.waiters == 0
+                && f.init_waiters == 0
+                && now
+                    .duration_since(f.last_used)
+                    .is_ok_and(|d| d > self.cfg.idle_timeout)
+            {
+                drop(f);
+                self.stop_locked(&mut state, &r, REASON_IDLE);
+            }
+        }
+        let mut drop_streams = Vec::new();
+        for (hash, s) in state.streams.iter_mut() {
+            s.failed_at
+                .lock()
+                .unwrap()
+                .retain(|_, at| now.duration_since(*at).map_or(true, |d| d < FAILURE_MEMO));
+            if s.runs.lock().unwrap().is_empty() && s.failed_at.lock().unwrap().is_empty() {
+                drop_streams.push(hash.clone());
+            }
+        }
+        for hash in drop_streams {
+            if let Some(s) = state.streams.remove(&hash) {
+                let mut key = s.key.clone();
+                key.encoder = ffargs::Profile::default();
+                state.pinned.remove(&key.hash());
+            }
+        }
+    }
+}
+
+impl Manager {
+    /// Init returns the fMP4 init segment of the stream: from the init cache, or
+    /// from the first run that uploads one.
+    pub fn init(self: &Arc<Self>, ctx: &Context, key: StreamKey, open: Opener) -> Result<Vec<u8>> {
+        let mut key = self.pin(key)?;
+        if !key.fmp4 {
+            return Err(Error::new("init: not an fMP4 stream"));
+        }
+        let deadline = Instant::now() + self.cfg.segment_timeout;
+        let mut hash = key.hash();
+        let mut ik = self.init_key(&key, &hash);
+        let mut replans = 0;
+        loop {
+            if self.is_closed() {
+                return Err(ERR_CLOSED.clone());
+            }
+            if let Some(init) = self.get_init(&ik) {
+                return Ok(init);
+            }
+            let plan = {
+                let mut state = self.state.lock().unwrap();
+                let s = stream_locked(&mut state, &key, &hash);
+                match self.init_plan_locked(&mut state, &key, &hash, &s) {
+                    Plan::Error(err) => PlanDone::Error(err),
+                    Plan::Busy(done) => PlanDone::Busy(done),
+                    Plan::Start(r) => PlanDone::Start(r),
+                    Plan::Run(r) => PlanDone::Run(r),
+                    Plan::Segment(_) => PlanDone::Error(Error::new("unreachable")),
+                }
+            };
+            let plan = match plan {
+                PlanDone::Start(r) => match self.launch(ctx, &key, &r, &open) {
+                    Ok(()) => PlanDone::Run(r),
+                    Err(err) => PlanDone::Error(err),
+                },
+                plan => plan,
+            };
+            self.flush();
+            let r = match plan {
+                PlanDone::Error(err) => return Err(err),
+                PlanDone::Busy(done) => {
+                    if !done.wait(deadline, ctx) {
+                        if ctx.err().is_some() {
+                            return Err(ctx.err().unwrap());
+                        }
+                        return Err(ERR_TIMEOUT.clone());
+                    }
+                    continue;
+                }
+                _ => match plan {
+                    PlanDone::Run(r) => r,
+                    _ => unreachable!(),
+                },
+            };
+            match self.await_init(ctx, deadline, &ik, &r) {
+                InitAwait::Init(init) => return Ok(init),
+                InitAwait::StartFailed(err) => return Err(err),
+                InitAwait::Error(err) => {
+                    if err.is(&ERR_ENCODER) {
+                        if let Some(sw) = self.downgrade(&key, &hash) {
+                            key = sw;
+                            hash = key.hash();
+                            ik = self.init_key(&key, &hash);
+                            continue;
+                        }
+                    }
+                    return Err(err);
+                }
+                InitAwait::Replan => {
+                    if replans == MAX_REPLANS {
+                        return Err(ERR_TIMEOUT.clone());
+                    }
+                    replans += 1;
+                }
+            }
+        }
+    }
+
+    fn is_closed(&self) -> bool {
+        self.state.lock().unwrap().closed
+    }
+
+    fn init_plan_locked(
+        self: &Arc<Self>,
+        state: &mut State,
+        key: &StreamKey,
+        hash: &str,
+        s: &Arc<Stream>,
+    ) -> Plan {
+        if !s.runs.lock().unwrap().is_empty() {
+            let r = s.runs.lock().unwrap()[0].clone();
+            r.fields().init_waiters += 1;
+            r.fields().last_used = self.now();
+            return Plan::Run(r);
+        }
+        self.start_locked(state, key, hash, s, 0, true)
+    }
+
+    fn await_init(
+        &self,
+        ctx: &Context,
+        deadline: Instant,
+        ik: &initcache::Key,
+        r: &Arc<Run>,
+    ) -> InitAwait {
+        loop {
+            // Snapshot before the predicate; see `wait_changed`.
+            let gen = r.s.generation();
+            if let Some(init) = self.get_init(ik) {
+                r.fields().init_waiters -= 1;
+                return InitAwait::Init(init);
+            }
+            {
+                let f = r.fields();
+                if f.init_ok {
+                    let init = f.init_bytes.clone();
+                    drop(f);
+                    r.fields().init_waiters -= 1;
+                    return InitAwait::Init(init);
+                }
+            }
+            let (ended, reason, err) = {
+                let f = r.fields();
+                (f.ended, f.end_reason.clone(), f.err.clone())
+            };
+            if ended {
+                r.fields().init_waiters -= 1;
+                match reason.as_str() {
+                    START_FAILED => {
+                        return InitAwait::StartFailed(err.unwrap_or_else(|| ERR_ENCODER.clone()))
+                    }
+                    REASON_CLOSED => return InitAwait::Error(ERR_CLOSED.clone()),
+                    REASON_ERROR => {
+                        let cause = err.clone().unwrap_or_else(|| ERR_ENCODER.clone());
+                        return InitAwait::Error(Error::wrap_all(
+                            format!("{}: {}", ERR_ENCODER.message(), cause.message()),
+                            &[ERR_ENCODER.clone(), cause],
+                        ));
+                    }
+                    _ => return InitAwait::Replan,
+                }
+            }
+            wait_hook(WaitPoint::Init);
+            if !wait_changed(&r.s, gen, deadline, ctx) {
+                r.fields().init_waiters -= 1;
+                if ctx.err().is_some() {
+                    return InitAwait::Error(ctx.err().unwrap());
+                }
+                return InitAwait::Error(ERR_TIMEOUT.clone());
+            }
+        }
+    }
+
+    fn get_init(&self, ik: &initcache::Key) -> Option<Vec<u8>> {
+        match self.inits.get(ik) {
+            Ok(Some(init)) if !init.is_empty() => Some(init),
+            Ok(_) => None,
+            Err(err) => {
+                self.logger.warn(
+                    "transcode: read init",
+                    &super::log::attr("err", err.message()),
+                );
+                None
+            }
+        }
+    }
+}
+
+/// Undoes a launch that panicked (V-R2): without it the reserved run would
+/// stay in the run lists, its waiters would wait out their deadline, and
+/// `close` would wait for a launch that ended.
+struct Launching<'a> {
+    m: &'a Arc<Manager>,
+    r: &'a Arc<Run>,
+    settled: bool,
+}
+impl Drop for Launching<'_> {
+    fn drop(&mut self) {
+        if !self.settled {
+            self.m.abandon(
+                self.r,
+                Error::wrap(
+                    format!("{}: start panicked", ERR_ENCODER.message()),
+                    &ERR_ENCODER,
+                ),
+            );
+        }
+    }
+}
+
+/// Test-only fault injection for `launch`: a hook armed for a stream id runs
+/// at the start of each launch of that id, outside the state lock, where the
+/// source open and the ffmpeg start run. Tests use it to make one launch
+/// panic or block while another file transcodes.
+#[cfg(test)]
+pub(crate) mod launch_hooks {
+    use super::StreamKey;
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+
+    type Hook = Arc<dyn Fn() + Send + Sync>;
+    static ARMED: Mutex<Option<HashMap<String, Hook>>> = Mutex::new(None);
+
+    /// Arms `hook` for launches of stream `id` (ids are unique per test).
+    pub(crate) fn arm(id: &str, hook: impl Fn() + Send + Sync + 'static) {
+        crate::poison::lock_or_reset(&ARMED)
+            .get_or_insert_with(HashMap::new)
+            .insert(id.into(), Arc::new(hook));
+    }
+
+    pub(crate) fn disarm(id: &str) {
+        if let Some(m) = crate::poison::lock_or_reset(&ARMED).as_mut() {
+            m.remove(id);
+        }
+    }
+
+    pub(crate) fn hit(key: &StreamKey) {
+        let hook = crate::poison::lock_or_reset(&ARMED).as_ref().and_then(|m| {
+            m.get(String::from_utf8_lossy(key.id.as_bytes()).as_ref())
+                .cloned()
+        });
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
+}
+
+enum Plan {
+    /// A run reserved under the lock; the caller launches it after the lock
+    /// is dropped (`Manager::launch`).
+    Start(Arc<Run>),
+    Run(Arc<Run>),
+    Busy(Arc<Done>),
+    Segment(store::Segment),
+    Error(Error),
+}
+enum PlanDone {
+    Start(Arc<Run>),
+    Run(Arc<Run>),
+    Busy(Arc<Done>),
+    Segment(store::Segment),
+    Error(Error),
+}
+enum Await {
+    Segment(store::Segment),
+    Error(Error),
+    /// The run this request joined never started; the error is the launch's,
+    /// returned as the request that launched it returns it (no downgrade).
+    StartFailed(Error),
+    Replan,
+}
+enum InitAwait {
+    Init(Vec<u8>),
+    Error(Error),
+    StartFailed(Error),
+    Replan,
+}
+
+/// Memory-only init tier used when Config.Inits is absent.
+#[derive(Default)]
+struct MemoryInits {
+    rows: Mutex<HashMap<initcache::Key, Vec<u8>>>,
+}
+impl initcache::Store for MemoryInits {
+    fn get(&self, key: &initcache::Key) -> Result<Option<Vec<u8>>> {
+        Ok(self.rows.lock().unwrap().get(key).cloned())
+    }
+    fn pin(&self, key: &initcache::Key, init: &[u8]) -> Result<(Vec<u8>, bool)> {
+        let mut rows = self.rows.lock().unwrap();
+        if let Some(existing) = rows.get(key) {
+            return Ok((existing.clone(), false));
+        }
+        rows.insert(key.clone(), init.to_vec());
+        Ok((init.to_vec(), true))
+    }
+}

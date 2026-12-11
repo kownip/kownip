@@ -1,0 +1,54 @@
+import type { ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import './Toast.css'
+
+export interface ToastAction {
+  label: string
+  onClick: () => void
+}
+
+export interface ToastProps {
+  message: ReactNode
+  /** One button after the message, such as "Details". */
+  action?: ToastAction
+  /** True while the pointer or focus is on the toast: it then stays until both leave. */
+  onHold?: (held: boolean) => void
+}
+
+/** The open modal dialog drawn last (a sheet over the page, a dialog over the sheet), or null. The page under a modal
+    dialog is covered and inert, so a toast shown while one is open goes inside it. */
+function topModal(): HTMLDialogElement | null {
+  if (typeof document === 'undefined') return null
+  const open = [...document.querySelectorAll<HTMLDialogElement>('dialog[open]')].filter((d) => {
+    try { return d.matches(':modal') } catch { return true }
+  })
+  return open[open.length - 1] ?? null
+}
+
+export function Toast({ message, action, onHold }: ToastProps) {
+  // Chosen when the message is shown: a dialog that opens later covers the toast until the next one.
+  const host = message === null ? null : topModal()
+  const toast = (
+    <div
+      className="toast"
+      role="status"
+      aria-live="polite"
+      hidden={message === null}
+      data-material="toast"
+      onMouseEnter={() => onHold?.(true)}
+      onMouseLeave={() => onHold?.(false)}
+      onFocus={() => onHold?.(true)}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) onHold?.(false)
+      }}
+    >
+      <span className="toast-text">{message}</span>
+      {action && message !== null && (
+        <button type="button" className="toast-action" onClick={action.onClick}>
+          {action.label}
+        </button>
+      )}
+    </div>
+  )
+  return host ? createPortal(toast, host) : toast
+}

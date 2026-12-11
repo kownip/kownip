@@ -1,0 +1,67 @@
+{
+  "id": "avc_aac_movtext.mp4",
+  "container": "mp4",
+  "version": "normalised",
+  "size_bytes": 3207642,
+  "duration_ms": 12021,
+  "bitrate_bps": 2134692,
+  "tracks": [
+    {
+      "index": 0,
+      "number": 1,
+      "type": "video",
+      "codec": "avc1.42c01e",
+      "codec_name": "h264",
+      "language": "und",
+      "default": true,
+      "duration_ms": 12000,
+      "bitrate_bps": 2001238,
+      "video": {
+        "width": 640,
+        "height": 360,
+        "frame_rate": 30,
+        "hdr": ""
+      }
+    },
+    {
+      "index": 1,
+      "number": 1,
+      "type": "audio",
+      "codec": "mp4a.40.2",
+      "codec_name": "aac",
+      "language": "und",
+      "default": true,
+      "duration_ms": 12021,
+      "bitrate_bps": 128162,
+      "audio": {
+        "channels": 2,
+        "sample_rate": 48000,
+        "layout": "stereo"
+      }
+    },
+    {
+      "index": 2,
+      "number": 1,
+      "type": "subtitle",
+      "codec": "",
+      "codec_name": "mov_text",
+      "language": "eng",
+      "default": true,
+      "subtitle_format": "mov_text",
+      "duration_ms": 11500,
+      "bitrate_bps": 0
+    },
+    {
+      "index": 3,
+      "number": 2,
+      "type": "subtitle",
+      "codec": "",
+      "codec_name": "mov_text",
+      "language": "jpn",
+      "default": false,
+      "subtitle_format": "mov_text",
+      "duration_ms": 9000,
+      "bitrate_bps": 0
+    }
+  ]
+}

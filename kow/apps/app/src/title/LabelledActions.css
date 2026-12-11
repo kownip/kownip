@@ -1,0 +1,31 @@
+/* The phone's action rows (LabelledActions.tsx). Spacing: --space-md above the Play row and above the icon row,
+   --space-2xs between an icon and its label, --space-lg under the icon row. */
+.la-play { display: flex; align-items: center; gap: 8px; width: 100%; margin-top: var(--space-md); }
+.la-play > .btn.primary { flex: 1; justify-content: center; height: var(--phone-action); padding: 0 16px; }
+.la-play > .btn.primary svg { width: 18px; height: 18px; fill: currentColor; stroke: none; }
+.la-play > .btn.primary { min-width: 0; white-space: nowrap; }
+.la-play > .btn.primary .td-play-label { overflow: hidden; text-overflow: ellipsis; }
+/* Resume's progress, in the button's own ink: a dim track, the watched part full, the time left in regular weight. */
+.la-left { display: inline-flex; flex: none; align-items: center; gap: 8px; margin-left: 6px; font-weight: 400; color: color-mix(in srgb, currentColor 70%, transparent); }
+.la-bar { display: block; width: 40px; height: 4px; border-radius: 2px; background: color-mix(in srgb, currentColor 18%, transparent); overflow: hidden; }
+.la-bar > i { display: block; height: 100%; border-radius: inherit; background: currentColor; }
+.la-side { display: grid; place-items: center; flex: none; width: var(--phone-action); height: var(--phone-action); padding: 0; border: 0; border-radius: var(--radius-control); color: var(--text); cursor: pointer; transition: scale var(--dur-fast) var(--ease-out); }
+.la-side:active { scale: 0.94; }
+.la-side svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+
+.la-row { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); width: 100%; margin: var(--space-md) 0 var(--space-lg); }
+.la-row > .menu-wrap { display: flex; justify-content: center; min-width: 0; }
+.la-act { display: flex; flex-direction: column; align-items: center; gap: var(--space-2xs); min-width: 0; padding: 0; border: 0; background: none; color: var(--muted); font: inherit; font-size: var(--fs-xs); line-height: 1.2; text-align: center; cursor: pointer; }
+.la-label { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.la-disc { display: grid; place-items: center; width: var(--phone-action); height: var(--phone-action); border-radius: 50%; color: var(--text); transition: scale var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-soft); }
+.la-act:active .la-disc { scale: 0.94; }
+.la-act:focus-visible:where([data-input-mode="keyboard"] *) { outline: none; }
+.la-act:focus-visible:where([data-input-mode="keyboard"] *) .la-disc, .la-side:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); outline-offset: 2px; }
+.la-act[aria-pressed="true"] .la-disc, .la-act[aria-expanded="true"] .la-disc { color: var(--accent); }
+.la-disc svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+@media (prefers-reduced-motion: reduce) { .la-disc, .la-side { transition: none; } }
+/* A busy action (a Search that is running): dimmed, its icon pulses, and it cannot be pressed again. */
+.la-act[aria-busy="true"] { cursor: progress; color: var(--text); }
+.la-act[aria-busy="true"] .la-disc { opacity: 0.7; animation: la-busy var(--dur-loop) var(--ease-drift) infinite; }
+@keyframes la-busy { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .la-act[aria-busy="true"] .la-disc { animation: none; } }

@@ -1,0 +1,4 @@
+.oidc-scopes { margin: 0; padding-left: 20px; display: grid; gap: 6px; font-size: var(--fs-sm); }
+.oidc-who { color: var(--muted); font-size: var(--fs-sm); }
+.oidc-who button { color: inherit; text-decoration: underline; cursor: pointer; background: none; border: 0; padding: 0; font: inherit; }
+.oidc-code { color: var(--faint); font-size: var(--fs-xs); overflow-wrap: anywhere; }

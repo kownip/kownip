@@ -1,0 +1,4 @@
+:where(html[data-app="admin"]) {
+/* The admin More screen: the shared More list (components/MoreList.css in shared) in the canvas. */
+.admin-more { padding-top: 4px; }
+}

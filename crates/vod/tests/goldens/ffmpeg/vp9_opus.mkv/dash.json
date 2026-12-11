@@ -1,0 +1,82 @@
+{
+  "captured_from": "http://127.0.0.1:18080",
+  "input_file": "vp9_opus.mkv",
+  "input_sha256": "29d01c23f3ccd73fefe44b140af5ccdcf4b103587d1e8179742dc20f410b5a78",
+  "manifest_basename": "manifest.mpd",
+  "manifest_url": "http://127.0.0.1:18080/vp9_opus.mkv/dash/manifest.mpd",
+  "media_duration": 12.008,
+  "protocol": "dash",
+  "representations": [
+    {
+      "codecs": "vp09.00.21.08",
+      "id": "0",
+      "init": {
+        "note": "no moov/trak found (probably WebM output)",
+        "url": "init-0.mp4"
+      },
+      "init_url": "init-0.mp4",
+      "kind": "dash-webm",
+      "mime_type": "video/webm",
+      "segment_count": 3,
+      "segments": [
+        {
+          "declared_duration": 4.266,
+          "index": 1,
+          "streams": {},
+          "url": "chunk-0-00001.m4s"
+        },
+        {
+          "declared_duration": 4.267,
+          "index": 2,
+          "streams": {},
+          "url": "chunk-0-00002.m4s"
+        },
+        {
+          "declared_duration": 3.467,
+          "index": 3,
+          "streams": {},
+          "url": "chunk-0-00003.m4s"
+        }
+      ]
+    },
+    {
+      "codecs": "opus",
+      "id": "1",
+      "init": {
+        "note": "no moov/trak found (probably WebM output)",
+        "url": "init-1.mp4"
+      },
+      "init_url": "init-1.mp4",
+      "kind": "dash-webm",
+      "mime_type": "audio/webm",
+      "segment_count": 4,
+      "segments": [
+        {
+          "declared_duration": 4.001,
+          "index": 1,
+          "streams": {},
+          "url": "chunk-1-00001.m4s"
+        },
+        {
+          "declared_duration": 4.0,
+          "index": 2,
+          "streams": {},
+          "url": "chunk-1-00002.m4s"
+        },
+        {
+          "declared_duration": 4.0,
+          "index": 3,
+          "streams": {},
+          "url": "chunk-1-00003.m4s"
+        },
+        {
+          "declared_duration": 0.007,
+          "index": 4,
+          "streams": {},
+          "url": "chunk-1-00004.m4s"
+        }
+      ]
+    }
+  ],
+  "source": "ffmpeg"
+}

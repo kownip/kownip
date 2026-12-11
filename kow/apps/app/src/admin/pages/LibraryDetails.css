@@ -1,0 +1,51 @@
+:where(html[data-app="admin"]) {
+/* The details under an expanded library row: counts, the library's own facts beside its schedule, then the actions. */
+.lib-details { display: grid; gap: var(--space-md); padding: 14px 18px 18px; white-space: normal; user-select: text; -webkit-user-select: text; }
+.lib-details h3 { margin: 0 0 var(--space-2xs); font-size: var(--fs-sm); font-weight: 600; }
+.lib-section { display: grid; align-content: start; gap: 8px; min-width: 0; }
+.lib-section h3 { margin: 0; }
+.lib-metrics { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); margin: 0; }
+.lib-metrics > div { min-width: 0; padding-inline: 12px; border-inline-start: 1px solid var(--glass-line); }
+.lib-metrics > div:first-child { padding-inline-start: 0; border-inline-start: 0; }
+.lib-metrics dt { color: var(--faint); font-size: var(--fs-sm); }
+.lib-metrics dd { margin: 0; font-size: var(--fs-title); font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.lib-checks { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; color: var(--faint); font-size: var(--fs-sm); }
+.lib-checks b { color: var(--text); font-weight: 500; font-variant-numeric: tabular-nums; }
+.lib-status-notes { margin: 0; padding-inline-start: 20px; color: var(--muted); font-size: var(--fs-sm); }
+.lib-split { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: var(--space-md); }
+.lib-rail { padding-inline-start: var(--space-md); border-inline-start: 1px solid var(--glass-line); gap: 12px; }
+.list-page .lib-details .facts { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.list-page .lib-details .facts div { grid-template-columns: 80px minmax(0, 1fr); }
+.list-page .lib-details .facts div:first-child { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+.lib-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px var(--space-md); padding-top: var(--space-md); border-top: 1px solid var(--glass-line); }
+.lib-actions-group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.lib-actions .btn svg { width: var(--icon); height: var(--icon); flex: none; }
+/* The phone's bottom sheet: the kind and status, Overview / Schedule / Details chips, then Scan and Refresh pinned below. */
+.lib-sheet-body { padding: 0; gap: var(--space-sm); }
+.lib-sheet-id { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 0; color: var(--muted); font-size: var(--fs-xs); }
+.lib-sheet-tabs { display: grid; }
+.lib-sheet-panel { display: grid; align-content: start; gap: var(--space-md); min-height: 300px; animation: lib-panel-in var(--dur-base) var(--ease-out); }
+.lib-sheet-bar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; width: 100%; }
+.lib-sheet-bar .btn { justify-content: center; min-width: 0; white-space: nowrap; }
+.lib-sheet-bar .btn svg { width: var(--icon); height: var(--icon); flex: none; }
+.library-sheet .drawer-foot { padding: 12px var(--gap); }
+.library-sheet .drawer-body { padding-bottom: 12px; }
+.lib-row-btn { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.lib-group > li:has(> .lib-row-btn) { padding-block: 4px; }
+.lib-row-btn > svg:first-child { width: var(--icon); height: var(--icon); flex: none; color: var(--muted); }
+.lib-row-btn > span { flex: 1; min-width: 0; }
+.lib-row-btn b { display: block; font-weight: 600; }
+.lib-row-btn small { display: block; color: var(--faint); font-size: var(--fs-xs); }
+.lib-row-chev { width: 16px; height: 16px; flex: none; color: var(--faint); }
+.lib-group { list-style: none; margin: 0; padding: 0; border-radius: var(--radius-nested); overflow: hidden; }
+.lib-group > li, .lib-group > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding: 8px 14px; }
+.lib-group > * + * { border-top: 1px solid var(--glass-line); }
+.lib-group dt { color: var(--muted); }
+.lib-group dd { margin: 0; min-width: 0; text-align: right; }
+.lib-group .stack { display: grid; justify-content: stretch; gap: 2px; }
+.lib-group .stack dd { text-align: left; overflow-wrap: anywhere; font-size: var(--fs-xs); }
+.lib-group .schedule-input { flex: 1; max-width: none; }
+}
+
+@keyframes lib-panel-in { from { opacity: 0; translate: 0 4px; } }
+@media (prefers-reduced-motion: reduce) { :where(html[data-app="admin"]) .lib-sheet-panel { animation: none; } }

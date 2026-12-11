@@ -1,0 +1,49 @@
+:where(html[data-app="admin"]) {
+/* A settings card, as on Sonarr and Radarr. The name button stretches over the whole card, so a click anywhere opens the
+   editor; the actions, chips and tips sit above it and keep their own clicks. */
+.settings-card { position: relative; display: grid; align-content: start; gap: 10px; min-height: 112px; padding: 16px 18px; border: 1px solid var(--surface-line); border-radius: var(--radius-item); background: var(--surface); color: var(--text); font: inherit; text-align: left; list-style: none; transition: border-color var(--dur-fast) var(--ease-soft), background var(--dur-fast) var(--ease-soft); }
+li.settings-card:hover, button.settings-card:hover { border-color: var(--glass-edge); background: var(--active); }
+li.settings-card:has(.settings-card-open:focus-visible:where([data-input-mode="keyboard"] *)), button.settings-card:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); outline-offset: 2px; }
+.settings-card-head { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.settings-card-open { flex: 1 1 auto; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-size: var(--fs-lg); font-weight: 500; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.settings-card-open::after { content: ''; position: absolute; inset: 0; border-radius: inherit; }
+.settings-card-open:focus-visible:where([data-input-mode="keyboard"] *) { outline: none; }
+.settings-card-actions { position: relative; z-index: 1; display: flex; flex: none; gap: 2px; margin: -6px -8px 0 0; }
+.settings-card-actions .icon-btn { width: 28px; height: 28px; color: var(--muted); }
+.settings-card-actions .icon-btn:hover { color: var(--text); }
+
+.settings-card-status { margin: 0; color: var(--muted); font-size: var(--fs-sm); }
+.settings-card-dot { display: inline-block; width: 6px; height: 6px; margin-right: 6px; vertical-align: middle; border-radius: 50%; background: var(--faint); }
+.settings-card-dot[data-dot="active"] { background: var(--pill-positive-ink); }
+.settings-card-dot[data-dot="warning"] { background: var(--pill-warning-ink); }
+.settings-card-segment + .settings-card-segment::before { content: '·'; margin: 0 6px; color: var(--faint); }
+.settings-card-segment strong { color: var(--text); font-weight: 500; white-space: nowrap; }
+
+/* A list of cards outside the Acquisition pages (Settings → Sign-in providers): as many columns of 260px or more as fit. */
+ul.settings-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; align-items: stretch; margin: 0; padding: 0; list-style: none; }
+ul.settings-cards > li { display: grid; }
+.settings-card-add-cell { display: grid; list-style: none; }
+.settings-card-add { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; border-style: dashed; color: var(--muted); font-size: var(--fs-md); cursor: pointer; }
+.settings-card-add svg { width: 18px; height: 18px; }
+
+/* The chips a card shows. They sit above the stretched button, so a tip can be reached. */
+.card-chips { position: relative; z-index: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 4px; pointer-events: none; }
+.card-chips > * { pointer-events: auto; }
+.card-chip { position: relative; display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; padding: 1px 7px; border: 1px solid var(--surface-line); border-radius: 4px; color: var(--muted); font-size: var(--fs-xs); line-height: 18px; white-space: nowrap; }
+.card-chip[data-muted] { color: var(--faint); }
+.card-chip[data-cutoff] { border-color: transparent; background: var(--accent); color: var(--ground); }
+.card-chip[data-kind="required"] { border-color: transparent; background: var(--pill-positive-bg); color: var(--pill-positive-ink); }
+.card-chip[data-kind="negate"] { border-color: transparent; background: var(--pill-negative-bg); color: var(--pill-negative-ink); }
+.card-chip-text { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.card-chip-count { color: var(--faint); }
+.card-chip[data-cutoff] .card-chip-count { color: inherit; opacity: 0.7; }
+.card-chip-tip { background: none; font-family: inherit; cursor: default; }
+.card-chip-tip[data-cutoff] { background: var(--accent); }
+.card-chip-tip:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 2px; }
+.card-tip { position: absolute; bottom: calc(100% + 6px); left: 0; z-index: 3; display: none; flex-wrap: wrap; gap: 4px; width: max-content; max-width: 260px; padding: 8px; }
+.card-chip-tip:hover > .card-tip, .card-chip-tip:focus-visible:where([data-input-mode="keyboard"] *) > .card-tip { display: flex; }
+.card-more { padding: 1px 7px; border: 0; border-radius: 4px; background: none; color: var(--muted); font: inherit; font-size: var(--fs-xs); line-height: 20px; text-decoration: underline; cursor: pointer; }
+.card-more:hover { color: var(--text); }
+.settings-card-error { color: var(--pill-warning-ink); font-size: var(--fs-sm); }
+.card-empty { color: var(--faint); font-size: var(--fs-sm); }
+}

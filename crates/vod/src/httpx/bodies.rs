@@ -1,0 +1,1977 @@
+//! Request bodies assembled from cached assets and the media writers.
+use super::{container::SubtitleReadError, Asset, Engine, Kind, Route};
+use crate::{error::Result, media, mp4};
+use std::borrow::Borrow;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InitMode {
+    Hls,
+    Dash,
+}
+
+pub fn fragment_content_type(tracks: &[media::Track]) -> &'static str {
+    if tracks
+        .iter()
+        .any(|track| track.media_info.media_type == media::MediaType::Video)
+    {
+        "video/mp4"
+    } else {
+        "audio/mp4"
+    }
+}
+impl Engine {
+    pub fn iframe_body(&self, route: &Route, asset: &Asset) -> Result<Vec<u8>> {
+        if asset.mkv_lazy.is_some() {
+            return Err(super::bad_request(
+                "iframes playlist not supported for a file served through its cues",
+            ));
+        }
+        if route.proto == super::Proto::HlsFmp4 {
+            return Err(super::bad_request(
+                "iframes playlist not supported with fmp4 container",
+            ));
+        }
+        let tracks =
+            super::serve_tracks(route, asset.format, &asset.tracks, &asset.subtitle_offer())?;
+        // The byte ranges come from the frame sizes, with no read.
+        let mut stripped = Vec::with_capacity(tracks.len());
+        for track in &tracks {
+            stripped.push(match &track.media_info.packing {
+                media::Packing::None => 0,
+                media::Packing::Strip(prefix) => prefix.len() as u32,
+                media::Packing::Zlib if track.frames.is_empty() => 0,
+                media::Packing::Zlib => {
+                    return Err(super::bad_request(
+                        "iframes playlist not supported for a zlib-compressed track",
+                    ))
+                }
+            });
+        }
+        let seq = if let Some((durations, offset)) = asset_key_frame_grid(asset) {
+            crate::segment::SequenceInfo {
+                first_key_frame_offset: offset,
+                key_frame_durations: Some(durations),
+                ..Default::default()
+            }
+        } else {
+            Default::default()
+        };
+        let durations = crate::segment::estimate_for_set(
+            &self.segment_conf,
+            super::clip_timing(super::timeline_total_millis(
+                self.segment_conf.segment_duration,
+                &tracks,
+            ))?,
+            false,
+            0,
+            seq,
+            0,
+        )?;
+        let sim_tracks: Vec<_> = tracks
+            .iter()
+            .zip(stripped)
+            .map(|(t, stripped)| crate::mpegts::SimTrack {
+                media_type: t.media_info.media_type,
+                codec_id: t.media_info.codec_id,
+                extra_data: t.media_info.extra_data.clone(),
+                frames: t
+                    .frames
+                    .iter()
+                    .map(|f| media::Frame {
+                        size: f.size + stripped,
+                        ..*f
+                    })
+                    .collect(),
+                base: t.first_frame_time_offset,
+                clip_from: t.clip_from_frame_offset as i64,
+            })
+            .collect();
+        let segments: Vec<_> = durations
+            .items
+            .iter()
+            .map(|s| crate::mpegts::SimSegment {
+                index: s.segment_index,
+                repeat: s.repeat_count,
+                duration: s.duration,
+            })
+            .collect();
+        let video_duration = tracks
+            .iter()
+            .filter(|t| t.media_info.media_type == media::MediaType::Video)
+            .map(|t| media::rescale_time(t.total_frames_duration, t.media_info.timescale, 1000))
+            .max()
+            .unwrap_or(0) as u32;
+        let points = crate::mpegts::simulate_iframes(
+            &sim_tracks,
+            &segments,
+            durations.timescale,
+            video_duration,
+        )
+        .map_err(|e| {
+            if e.is(&crate::mpegts::ERR_SIMULATION_UNSUPPORTED) {
+                super::bad_request(e.message())
+            } else {
+                e
+            }
+        })?;
+        if hls_container(route, asset, &tracks) == crate::hls::ContainerFormat::Fmp4 {
+            return Err(super::bad_request(
+                "iframes playlist not supported with fmp4 container",
+            ));
+        }
+        let entries: Vec<_> = points
+            .iter()
+            .map(|p| crate::hls::IframeEntry {
+                segment_index: p.segment_index,
+                duration_ms: p.duration_ms,
+                offset: p.offset,
+                size: p.size,
+            })
+            .collect();
+        let converted = hls_tracks(asset, &tracks);
+        let refs: Vec<_> = converted.iter().map(Some).collect();
+        Ok(crate::hls::build_iframe_playlist(
+            &crate::hls::IframeParams {
+                conf: &crate::hls::Config::default(),
+                target_duration: self.segment_conf.max_segment_duration.div_ceil(1000),
+                tracks: &refs,
+                multi_seq: false,
+                entries: &entries,
+            },
+        ))
+    }
+
+    /// The raw (ASS/SSA or PGS) subtitle track `number` (the route's and
+    /// Probe's Track.Number) of `asset` and its position, when the track
+    /// exists and has that kind. Its blocks are not checked here.
+    fn find_raw_subtitle(
+        asset: &Asset,
+        number: usize,
+        pgs: bool,
+    ) -> Result<(usize, &media::Track)> {
+        let kind = if pgs { "PGS" } else { "ASS" };
+        let id = format!("{:?}", asset.id);
+        if asset.format != media::FormatId::MKV {
+            return Err(super::not_found(format!(
+                "no {kind} subtitle track in {id}"
+            )));
+        }
+        let (position, track) = asset
+            .tracks
+            .iter()
+            .enumerate()
+            .find(|(_, t)| {
+                t.media_info.media_type == media::MediaType::Subtitle
+                    && t.index as usize + 1 == number
+            })
+            .ok_or_else(|| super::not_found(format!("no subtitle track {number} in {id}")))?;
+        let valid = if pgs {
+            track.media_info.codec_id == media::CodecId::PGS
+        } else {
+            matches!(
+                track.media_info.codec_id,
+                media::CodecId::ASS | media::CodecId::SSA
+            )
+        };
+        if !valid {
+            return Err(super::not_found(format!(
+                "subtitle track {number} of {id} is not {}",
+                if pgs { "PGS" } else { "ASS or SSA" }
+            )));
+        }
+        Ok((position, track))
+    }
+
+    /// The raw subtitle track `number` of the leased asset, with its blocks,
+    /// when it can be served. A Cues-loaded asset waits for its subtitle
+    /// build first (`Engine::lazy_subtitles`).
+    fn raw_subtitle_track<'a>(
+        &self,
+        lease: &'a super::AssetLease,
+        number: usize,
+        pgs: bool,
+    ) -> Result<&'a media::Track> {
+        let asset = lease.asset();
+        let (position, track) = Self::find_raw_subtitle(asset, number, pgs)?;
+        let track = match self.lazy_subtitles(lease)? {
+            Some(subs) => &subs.tracks[position],
+            None => track,
+        };
+        if track.subtitle_truncated || track.subtitle_blocks.len() > crate::subtitles::MAX_CUES {
+            return Err(super::not_found(format!(
+                "subtitle track {number} is over the {}-cue cap",
+                crate::subtitles::MAX_CUES
+            )));
+        }
+        Ok(track)
+    }
+
+    pub fn raw_subtitle_body(
+        &self,
+        route: &Route,
+        lease: &super::AssetLease,
+        pgs: bool,
+    ) -> Result<(Vec<u8>, &'static str)> {
+        let number = route.subtitle_index;
+        let id = format!("{:?}", lease.asset().id);
+        let track = self.raw_subtitle_track(lease, number, pgs)?;
+        let kept = track
+            .subtitle_payloads
+            .as_ref()
+            .filter(|p| p.len() == track.subtitle_blocks.len());
+        let payloads = match kept {
+            Some(payloads) => payloads.clone(),
+            None => super::container::read_subtitle_blocks(
+                &self.counters,
+                lease.file(),
+                &track.subtitle_blocks,
+                &track.media_info.packing,
+            )
+            .map_err(|e| subtitle_read_error(e, number, &format!(" of {id}")))?,
+        };
+        let blocks: Vec<_> = track
+            .subtitle_blocks
+            .iter()
+            .zip(payloads)
+            .map(|(b, data)| crate::subtitles::Block {
+                start_ms: b.start_ms as i64,
+                duration_ms: b.duration_ms as i64,
+                data,
+            })
+            .collect();
+        if pgs {
+            Ok((
+                crate::subtitles::build_pgs_file(&blocks),
+                "application/octet-stream",
+            ))
+        } else {
+            Ok((
+                crate::subtitles::build_ass_file(&track.media_info.extra_data, &blocks),
+                "text/x-ssa",
+            ))
+        }
+    }
+
+    fn subtitle_doc<'a>(
+        &self,
+        route: &Route,
+        asset: &'a Asset,
+    ) -> Result<&'a crate::subtitles::Doc> {
+        let tracks =
+            super::serve_tracks(route, asset.format, &asset.tracks, &asset.subtitle_offer())?;
+        let track = tracks
+            .iter()
+            .find(|t| t.media_info.media_type == media::MediaType::Subtitle)
+            .ok_or_else(|| super::not_found("no subtitle streams were found"))?;
+        if let Some(doc) = &asset.subtitle {
+            return Ok(doc);
+        }
+        // A Cues-loaded asset's tracks are read before the request is
+        // dispatched (`dispatch_request`).
+        let docs = match &asset.mkv_lazy {
+            Some(lazy) => {
+                &lazy
+                    .subtitles
+                    .get()
+                    .ok_or_else(|| {
+                        crate::error::Error::new("embedded subtitles were not read".to_string())
+                    })?
+                    .docs
+            }
+            None => &asset.subtitle_docs,
+        };
+        asset
+            .tracks
+            .iter()
+            .enumerate()
+            .find(|(_, t)| {
+                t.media_info.media_type == media::MediaType::Subtitle && t.index == track.index
+            })
+            .and_then(|(index, _)| docs.get(&index))
+            .ok_or_else(|| super::not_found("no subtitle streams were found"))
+    }
+
+    /// The window `[start, end)` of subtitle segment `index` of `route`, and
+    /// the total it was cut from: a sidecar subtitle asset on the nominal
+    /// grid of its own duration, a transcode rendition on the transcode
+    /// grid, an embedded track on the grid of its companion audio and video
+    /// (`subtitle_grid_tracks`). The grid of a Cues-loaded asset needs its
+    /// timeline (`MkvLazy::timeline`).
+    fn subtitle_range(&self, route: &Route, asset: &Asset, index: u32) -> Option<(u64, u64, u64)> {
+        let tokens = route.tokens.as_ref()?;
+        if asset.subtitle.is_some() {
+            let total = asset
+                .tracks
+                .iter()
+                .filter(|t| t.media_info.media_type == media::MediaType::Subtitle)
+                .map(|t| t.media_info.duration_millis as u64)
+                .max()
+                .unwrap_or(0);
+            return self
+                .segment_range(total, index, None)
+                .map(|(s, e)| (s, e, total));
+        }
+        if tokens.transcode.is_some() {
+            let total = asset
+                .tracks
+                .iter()
+                .find(|t| t.media_info.media_type == media::MediaType::Video)
+                .map(|t| super::track_set_duration_millis(std::slice::from_ref(t)))
+                .unwrap_or(0);
+            let duration = self.segment_conf.segment_duration;
+            return super::transcode_window(total, duration, index).map(|(s, e)| (s, e, total));
+        }
+        let tracks = subtitle_grid_tracks(route, asset);
+        let total = super::timeline_total_millis(self.segment_conf.segment_duration, &tracks);
+        let total = if total == 0 {
+            asset.duration_millis
+        } else {
+            total
+        };
+        let grid = if hls_segments_aligned(route, &tracks) {
+            asset_key_frame_grid(asset)
+        } else {
+            None
+        };
+        self.segment_range(total, index, grid)
+            .map(|(s, e)| (s, e, total))
+    }
+
+    /// Whether a subtitle route of a Cues-loaded asset needs its timeline
+    /// before it is served: a segment (its window is read), or a subtitle
+    /// playlist on the key-frame grid.
+    pub fn subtitle_needs_timeline(&self, route: &Route, asset: &Asset) -> bool {
+        match route.kind {
+            Kind::HlsVtt | Kind::HlsAss => true,
+            Kind::HlsIndex if super::subtitle_index_route(route) => {
+                let tracks = subtitle_grid_tracks(route, asset);
+                !tracks.is_empty()
+                    && hls_container(route, asset, &tracks) == crate::hls::ContainerFormat::Fmp4
+            }
+            _ => false,
+        }
+    }
+
+    /// The embedded subtitle track a segment route selects: the served track
+    /// and its position in the asset's tracks.
+    fn segment_subtitle_track(route: &Route, asset: &Asset) -> Result<(usize, media::Track)> {
+        let tracks =
+            super::serve_tracks(route, asset.format, &asset.tracks, &asset.subtitle_offer())?;
+        let track = tracks
+            .into_iter()
+            .find(|t| t.media_info.media_type == media::MediaType::Subtitle)
+            .ok_or_else(|| super::not_found("no subtitle streams were found"))?;
+        let position = asset
+            .tracks
+            .iter()
+            .position(|t| {
+                t.media_info.media_type == media::MediaType::Subtitle && t.index == track.index
+            })
+            .ok_or_else(|| super::not_found("no subtitle streams were found"))?;
+        Ok((position, track))
+    }
+
+    /// The blocks of the embedded subtitle track at `position` whose start is
+    /// in segment `index`'s window, on the whole-file timeline, in file order,
+    /// with that window `(start, end)` (`end` is `u64::MAX` for the last
+    /// segment, which takes every later block).
+    ///
+    /// A whole-file asset has the blocks already (their payloads stored, or
+    /// read now, only this segment's). A Cues-loaded asset takes them from
+    /// its harvest ([`super::MkvLazy::harvested`]), filled from the cheapest
+    /// source:
+    ///
+    /// 1. the harvest already covers the window (the video segment with the
+    ///    same index was read), or that video segment is being read: its
+    ///    read is joined;
+    /// 2. else the cued subtitle blocks of the window only
+    ///    ([`super::MkvLazy::read_cued_span`]): a few small reads, where a
+    ///    window read costs the whole segment's video;
+    /// 3. else (the Cues do not locate every subtitle block) the window of
+    ///    the video segment with the same index, and when that read does not
+    ///    reach the whole subtitle window (a subtitle timeline a few ms off
+    ///    the video's) the neighbouring segment's window too.
+    fn segment_blocks(
+        &self,
+        route: &Route,
+        lease: &super::AssetLease,
+        position: usize,
+        index: u32,
+    ) -> Result<(Vec<crate::subtitles::Block>, (u64, u64))> {
+        let asset = lease.asset();
+        let not_found =
+            || super::not_found("no matching streams were found, probably invalid segment index");
+        // A Cues-loaded asset's segment grid comes from its timeline.
+        if let Some(lazy) = &asset.mkv_lazy {
+            lazy.timeline(&self.counters, lease.file(), self.ignore_edit_list)?;
+        }
+        let (start, e, total) = self
+            .subtitle_range(route, asset, index)
+            .ok_or_else(not_found)?;
+        let end = if e >= total { u64::MAX } else { e };
+        let track = &asset.tracks[position];
+        let Some(lazy) = &asset.mkv_lazy else {
+            let picked: Vec<_> = track
+                .subtitle_blocks
+                .iter()
+                .enumerate()
+                .filter(|(_, b)| (start..end).contains(&(b.start_ms as u64)))
+                .collect();
+            let stored = track
+                .subtitle_payloads
+                .as_ref()
+                .filter(|p| p.len() == track.subtitle_blocks.len());
+            let payloads = match stored {
+                Some(all) => picked.iter().map(|(i, _)| all[*i].clone()).collect(),
+                None => {
+                    let blocks: Vec<_> = picked.iter().map(|(_, b)| **b).collect();
+                    super::container::read_subtitle_blocks(
+                        &self.counters,
+                        lease.file(),
+                        &blocks,
+                        &track.media_info.packing,
+                    )
+                    .map_err(|e| subtitle_read_error(e, track.index as usize + 1, ""))?
+                }
+            };
+            let blocks = picked
+                .into_iter()
+                .zip(payloads)
+                .map(|((_, b), data)| crate::subtitles::Block {
+                    start_ms: b.start_ms as i64,
+                    duration_ms: b.duration_ms as i64,
+                    data,
+                })
+                .collect();
+            return Ok((blocks, (start, end)));
+        };
+        let tl = lazy.timeline(&self.counters, lease.file(), self.ignore_edit_list)?;
+        let deadline = std::time::Instant::now() + self.subtitle_wait;
+        // The key of the video segment `index`'s window.
+        let key = |index: u32| -> Result<(u64, Option<u64>)> {
+            let (s, e, _) = self
+                .subtitle_range(route, asset, index)
+                .ok_or_else(not_found)?;
+            Ok((s, (e > s && e < asset.duration_millis).then_some(e)))
+        };
+        let window = |index: u32| -> Result<()> {
+            let (s, end) = key(index)?;
+            lazy.window(
+                &self.counters,
+                lease.file(),
+                tl,
+                &asset.tracks,
+                s,
+                end,
+                Some(deadline),
+            )
+            .map(drop)
+        };
+        let to = end.min(lazy.subtitle_end(tl, track));
+        let gap = || lazy.harvest_gap(tl, track, start, to);
+        if gap().is_some() {
+            let (s, end) = key(index)?;
+            if lazy.window_running(s, end) {
+                window(index)?;
+            }
+        }
+        if gap().is_some() {
+            lazy.read_cued_span(
+                &self.counters,
+                lease.file(),
+                tl,
+                &asset.tracks,
+                track,
+                start,
+                to,
+                deadline,
+            )?;
+        }
+        if gap().is_some() {
+            window(index)?;
+        }
+        let (mut before, mut after) = (index, index);
+        while let Some(gap) = gap() {
+            // One read reaches past the window on both sides by up to a
+            // cue interval, so a gap left after the first read is small;
+            // one neighbour on each side closes it.
+            let next = if gap == start {
+                (before == index && before > 0).then(|| before - 1)
+            } else {
+                (after == index).then(|| after + 1)
+            };
+            let Some(next) = next else {
+                return Err(crate::error::Error::new(format!(
+                    "subtitle track {}: the windows read do not reach {gap} ms",
+                    track.index + 1
+                )));
+            };
+            window(next)?;
+            if next < index {
+                before = next;
+            } else {
+                after = next;
+            }
+        }
+        Ok((
+            lazy.harvested(tl, track, position, start, end)?,
+            (start, end),
+        ))
+    }
+
+    /// A WebVTT subtitle segment (`seg-K-tN.vtt`). A sidecar asset and a
+    /// whole-file asset cut it from their converted document: the cues that
+    /// overlap the window. A Cues-loaded asset converts the blocks that start
+    /// in the window (`segment_blocks`) with the converter the whole-file
+    /// load uses: a cue that starts in an earlier segment is in that
+    /// segment only, and a cue without a duration ends at the next start in
+    /// the segment (else 2 s after its start).
+    pub fn subtitle_segment_body(
+        &self,
+        route: &Route,
+        lease: &super::AssetLease,
+    ) -> Result<(Vec<u8>, &'static str)> {
+        let asset = lease.asset();
+        let tokens = route.tokens.as_ref().expect("subtitle route has tokens");
+        let mut body = if asset.mkv_lazy.is_some() && asset.subtitle.is_none() {
+            let (position, track) = Self::segment_subtitle_track(route, asset)?;
+            let convert: fn(&[crate::subtitles::Block]) -> crate::subtitles::Doc =
+                match track.media_info.codec_id {
+                    media::CodecId::SRT => crate::subtitles::from_srt_blocks,
+                    media::CodecId::ASS | media::CodecId::SSA => crate::subtitles::from_ass_blocks,
+                    media::CodecId::WebVTT => crate::subtitles::from_webvtt_blocks,
+                    _ => return Err(super::not_found("no subtitle streams were found")),
+                };
+            let (blocks, (start, end)) =
+                self.segment_blocks(route, lease, position, tokens.segment_index)?;
+            crate::subtitles::segment_body(&convert(&blocks), start, end)
+        } else {
+            let doc = self.subtitle_doc(route, asset)?;
+            let (start, end, _) = self
+                .subtitle_range(route, asset, tokens.segment_index)
+                .ok_or_else(|| {
+                    super::not_found(
+                        "no matching streams were found, probably invalid segment index",
+                    )
+                })?;
+            crate::subtitles::segment_body(doc, start, end)
+        };
+        if tokens.transcode.is_some() {
+            body = crate::subtitles::with_mpegts_offset(&body, crate::subtitles::BASE_OFFSET_TICKS);
+        }
+        Ok((body, "text/vtt"))
+    }
+
+    /// The `Dialogue:` rows of an embedded ASS/SSA track whose start is in
+    /// segment K's window (`seg-K-tN.ass`), built by `ass_events` as the
+    /// whole document builds them: the segments in order, concatenated,
+    /// are the whole document's events (in ReadOrder within a segment). With
+    /// [`Engine::ass_head_body`] they are the track as a client renders it
+    /// segment by segment. A cue that started earlier is in its own segment
+    /// only, so a client that seeks fetches the segments of the
+    /// [`SUBTITLE_LOOKBACK_MS`] before the target too.
+    pub fn ass_segment_body(
+        &self,
+        route: &Route,
+        lease: &super::AssetLease,
+    ) -> Result<(Vec<u8>, &'static str)> {
+        let asset = lease.asset();
+        let (position, track) = Self::segment_subtitle_track(route, asset)?;
+        if !matches!(
+            track.media_info.codec_id,
+            media::CodecId::ASS | media::CodecId::SSA
+        ) {
+            return Err(super::not_found(format!(
+                "subtitle track {} is not ASS or SSA",
+                track.index + 1
+            )));
+        }
+        let index = route.tokens.as_ref().map_or(0, |t| t.segment_index);
+        let (blocks, _) = self.segment_blocks(route, lease, position, index)?;
+        Ok((crate::subtitles::ass_events(&blocks), "text/x-ssa"))
+    }
+
+    /// The head of an embedded ASS/SSA track (`sub-tN-head.ass`): its
+    /// CodecPrivate (script info, styles, the events format line), with no
+    /// read of the file.
+    pub fn ass_head_body(&self, route: &Route, asset: &Asset) -> Result<(Vec<u8>, &'static str)> {
+        let (_, track) = Self::find_raw_subtitle(asset, route.subtitle_index, false)?;
+        Ok((
+            crate::subtitles::ass_header(&track.media_info.extra_data),
+            "text/x-ssa",
+        ))
+    }
+
+    pub fn subtitle_file_body(
+        &self,
+        route: &Route,
+        asset: &Asset,
+    ) -> Result<(Vec<u8>, &'static str)> {
+        let doc = self.subtitle_doc(route, asset)?;
+        if asset.subtitle.is_some() {
+            return Ok((asset.data.clone(), "text/vtt"));
+        }
+        let mut out = doc.header.clone();
+        for cue in &doc.cues {
+            if !cue.id.is_empty() {
+                out.extend_from_slice(&cue.id);
+                out.push(b'\n');
+            }
+            out.extend_from_slice(crate::subtitles::format_timestamp(cue.start_ms).as_bytes());
+            out.extend_from_slice(b" --> ");
+            out.extend_from_slice(crate::subtitles::format_timestamp(cue.end_ms).as_bytes());
+            out.extend_from_slice(&cue.tail);
+        }
+        out.resize(out.len().max(crate::subtitles::MIN_SEGMENT_SIZE), b'\n');
+        Ok((out, "text/vtt"))
+    }
+
+    pub fn init_body(
+        &self,
+        mode: InitMode,
+        route: &Route,
+        asset: &Asset,
+    ) -> Result<(Vec<u8>, &'static str)> {
+        let tracks =
+            super::serve_tracks(route, asset.format, &asset.tracks, &asset.subtitle_offer())?;
+        let tokens = route.tokens.as_ref().expect("routable init has tokens");
+        if tokens.clip_index != u32::MAX && tokens.clip_index != 0 {
+            return Err(super::bad_request("invalid clip index"));
+        }
+        let content_type = fragment_content_type(&tracks);
+        let duration_millis = super::track_set_duration_millis(&tracks);
+        let body = mp4::build_init_segment(&mp4::InitSegmentParams {
+            tracks,
+            version: tokens.version,
+            duration_millis,
+            mode: match mode {
+                InitMode::Hls => mp4::InitSegmentMode::HlsFmp4,
+                InitMode::Dash => mp4::InitSegmentMode::Dash,
+            },
+        })?;
+        Ok((body, content_type))
+    }
+}
+
+/// How far before a seek target a client fetches segmented subtitles
+/// (`seg-K-tN.ass`, and `seg-K-tN.vtt` of a Cues-loaded asset): a segment
+/// holds the cues that start in it, so a cue still on screen at the target
+/// started in an earlier segment. 30 s covers every cue but the rare
+/// longer one.
+pub const SUBTITLE_LOOKBACK_MS: u64 = 30_000;
+
+fn subtitle_read_error(e: SubtitleReadError, number: usize, of: &str) -> crate::error::Error {
+    match e {
+        SubtitleReadError::OverCap => super::not_found(format!(
+            "subtitle track {number} is over the {}-byte cap",
+            crate::subtitles::MAX_CUE_BYTES
+        )),
+        SubtitleReadError::Unreadable => crate::error::Error::new(format!(
+            "subtitle track {number}{of}: reading its payloads failed"
+        )),
+    }
+}
+
+/// The tracks a subtitle rendition takes its segment grid from: the first
+/// video and the first audio track, as the companion rendition serves them.
+fn subtitle_grid_tracks(route: &Route, asset: &Asset) -> Vec<media::Track> {
+    let mut media_route = route.clone();
+    media_route.desc.flags = super::REQ_FLAG_SINGLE_TRACK_PER_MEDIA_TYPE;
+    media_route.desc.class = super::RequestClass::Manifest;
+    media_route.desc.codecs_mask = crate::hls::supported_codecs_mp4()
+        | crate::hls::supported_codecs_ts()
+        | media::codec_flag(media::CodecId::WebVTT);
+    media_route.desc.timescale = media::HLS_TIMESCALE;
+    let Some(tokens) = media_route.tokens.as_mut() else {
+        return Vec::new();
+    };
+    let selection = &mut tokens.tracks;
+    selection.masks = Default::default();
+    media::track_mask_set_bit(&mut selection.masks[0], 0);
+    media::track_mask_set_bit(&mut selection.masks[1], 0);
+    selection.default_audio = 0;
+    selection.default_subtitle = 0;
+    super::serve_tracks(
+        &media_route,
+        asset.format,
+        &asset.tracks,
+        &asset.subtitle_offer(),
+    )
+    .unwrap_or_default()
+    .into_iter()
+    .filter(|t| {
+        matches!(
+            t.media_info.media_type,
+            media::MediaType::Video | media::MediaType::Audio
+        )
+    })
+    .collect()
+}
+
+/// The asset's key-frame grid: from its frame tables, or from the Cues for a
+/// Cues-loaded Matroska asset (see `cues.rs`).
+pub fn asset_key_frame_grid(asset: &Asset) -> Option<(Vec<u32>, i64)> {
+    match &asset.mkv_lazy {
+        Some(lazy) => lazy.key_frame_grid(&asset.tracks),
+        None => asset.frame_marks.grid(&asset.tracks),
+    }
+}
+
+/// Return key-frame intervals in milliseconds, truncated to keep boundaries inclusive.
+pub fn key_frame_grid(tracks: &[media::Track]) -> Option<(Vec<u32>, i64)> {
+    let video = tracks
+        .iter()
+        .find(|t| t.media_info.media_type == media::MediaType::Video)?;
+    let scale = video.media_info.timescale;
+    // A leading empty edit shifts the track; the reference does not align then.
+    if scale == 0 || video.frames.is_empty() || video.first_frame_time_offset != 0 {
+        return None;
+    }
+    let mut bounds = Vec::new();
+    let mut time = video.first_frame_time_offset;
+    for frame in &video.frames {
+        if frame.key_frame != 0 {
+            bounds.push(media::ticks_to_milliseconds(time, scale));
+        }
+        time += frame.duration as u64;
+    }
+    if bounds.len() < 2 {
+        return None;
+    }
+    let first = bounds[0] as i64;
+    bounds.push(media::ticks_to_milliseconds(time, scale));
+    let durations = bounds.windows(2).map(|b| (b[1] - b[0]) as u32).collect();
+    Some((durations, first))
+}
+
+/// The frames of one track in a segment, the decode time of the first (or
+/// where an empty segment sits) and the index of the first in its table.
+pub type SlicedFrames = (Vec<media::Frame>, u64, u32);
+
+pub fn slice_frames(
+    track: &media::Track,
+    start_tick: u64,
+    end_tick: u64,
+) -> (Vec<media::Frame>, u64, u32) {
+    let mut dts = track.first_frame_time_offset;
+    let mut result = Vec::new();
+    let mut first_dts = 0;
+    let mut first_index = 0;
+    let mut empty_dts = None;
+    for (index, frame) in track.frames.iter().enumerate() {
+        let start = dts;
+        dts += frame.duration as u64;
+        if start >= start_tick && empty_dts.is_none() {
+            empty_dts = Some(start);
+        }
+        if start < start_tick || start >= end_tick {
+            continue;
+        }
+        if result.is_empty() {
+            first_dts = start;
+            first_index = index as u32;
+        }
+        result.push(*frame);
+    }
+    if result.is_empty() {
+        // As the reference: an empty slice still sits at the first frame at or
+        // after its start (mp4_parser.c:923), or at the track's end.
+        first_dts = empty_dts.unwrap_or(dts);
+    }
+    (result, first_dts, first_index)
+}
+
+pub fn hls_segments_aligned(route: &Route, tracks: &[impl Borrow<media::Track>]) -> bool {
+    if route.proto == super::Proto::HlsFmp4 {
+        return true;
+    }
+    if route.proto != super::Proto::Hls || tracks.is_empty() {
+        return false;
+    }
+    let first = &tracks[0].borrow().media_info;
+    if first.media_type == media::MediaType::Video && first.codec_id != media::CodecId::AVC {
+        return true;
+    }
+    tracks.iter().map(Borrow::borrow).any(|t| {
+        (t.media_info.media_type == media::MediaType::Video
+            || t.media_info.media_type == media::MediaType::Audio)
+            && !media::codec_in_mask(t.media_info.codec_id, crate::hls::supported_codecs_ts())
+    })
+}
+
+impl Engine {
+    pub fn segment_range(
+        &self,
+        total_millis: u64,
+        index: u32,
+        grid: Option<(Vec<u32>, i64)>,
+    ) -> Option<(u64, u64)> {
+        let (durations, offset) = grid.map_or((None, 0), |(d, o)| (Some(d), o));
+        let aligned = durations.is_some();
+        let mut timing = super::clip_timing(total_millis).ok()?;
+        timing.total_duration = total_millis;
+        let params = crate::segment::ClipRangesParams {
+            conf: &self.segment_conf,
+            timing,
+            segment_index: index,
+            first_key_frame_offset: offset,
+            key_frame_durations: durations,
+            allow_last_segment: true,
+            // The reference leaves the last segment unbounded (ngx_http_vod_module.c:1625);
+            // the key-frame aligner compares it as i64, so aligned sets keep 0 (the end time).
+            last_segment_end: if aligned { 0 } else { u64::MAX },
+            initial_segment_index: 0,
+            time: 0,
+        };
+        let ranges = crate::segment::start_end_ranges_no_discontinuity(&params).ok()?;
+        if ranges.clip_count == 0 {
+            return None;
+        }
+        ranges.ranges.first().map(|r| (r.start, r.end))
+    }
+
+    /// The media time a
+    /// segment or fragment response covers, reported to the request hook.
+    ///
+    /// It is computed from the REQUEST's tracks (`request_tracks`, not the
+    /// rescaled set: the total is the frame tables' own extent in ms) and from
+    /// the grid the resolved container uses. A set that HLS serves as fMP4 —
+    /// the hlsfmp4 location, or /hls/ for non-AVC video and for audio codecs
+    /// the TS muxer cannot carry — segments on the ASSET's key-frame grid, so
+    /// its windows must come from that grid; the nominal 4000 ms grid belongs
+    /// to everything else.
+    ///
+    /// A route whose tracks cannot be selected, or an index past the end, has
+    /// no window: both report `(0, 0)`.
+    pub fn segment_window(&self, route: &Route, asset: &Asset) -> (u64, u64) {
+        let Ok(tracks) =
+            super::request_tracks(route, asset.format, &asset.tracks, &asset.subtitle_offer())
+        else {
+            return (0, 0);
+        };
+        let total = super::timeline_total_millis(self.segment_conf.segment_duration, &tracks);
+        let grid = if hls_segments_aligned(route, &tracks) {
+            asset_key_frame_grid(asset)
+        } else {
+            None
+        };
+        let index = route
+            .tokens
+            .as_ref()
+            .map_or(0, |tokens| tokens.segment_index);
+        // The last segment is unbounded when unaligned; report where it really ends.
+        self.segment_range(total, index, grid)
+            .map_or((0, 0), |(start, end)| (start, end.min(total)))
+    }
+
+    /// The served tracks of segment `index` and the frames of each in it
+    /// (`slice_frames`' shape), in the route's timescale. `fragment`: an fMP4
+    /// or DASH fragment, which aligns to the key-frame grid as
+    /// `hls_segments_aligned` says and whose last segment takes every
+    /// remaining frame. `check` sees the served tracks first.
+    ///
+    /// A whole-file asset's tables are not copied: each track rescales just
+    /// the frames of the segment (`SegmentTrack::window`, V-L3). A
+    /// Cues-loaded Matroska asset reads just the clusters of the segment and
+    /// serves those frames with the same selection and rescaling.
+    pub fn segment_frames(
+        &self,
+        route: &Route,
+        lease: &super::AssetLease,
+        fragment: bool,
+        check: impl FnOnce(&[super::SegmentTrack<'_>]) -> Result<()>,
+    ) -> Result<(
+        Vec<media::Track>,
+        Vec<SlicedFrames>,
+        Option<std::sync::Arc<super::WindowBytes>>,
+    )> {
+        let asset = lease.asset();
+        let served = super::serve_segment_tracks(route, asset)?;
+        check(&served)?;
+        let index = route
+            .tokens
+            .as_ref()
+            .expect("a segment route has tokens")
+            .segment_index;
+        let grid = if fragment
+            && hls_segments_aligned(route, &served.iter().map(|t| &t.track).collect::<Vec<_>>())
+        {
+            asset_key_frame_grid(asset)
+        } else {
+            None
+        };
+        let aligned = grid.is_some();
+        let total = super::segment_total_millis(self.segment_conf.segment_duration, &served);
+        let (start, end) = self.segment_range(total, index, grid).ok_or_else(|| {
+            super::not_found("no matching streams were found, probably invalid segment index")
+        })?;
+        let start_tick = media::milliseconds_to_ticks(start, route.desc.timescale);
+        // The last fragment takes every remaining frame, as the reference's
+        // (`last_segment_end` ULLONG_MAX, ngx_http_vod_module.c:1625):
+        // `segment_range` ends an aligned set's last one at the total only for
+        // the aligner.
+        let end_tick = if fragment && end >= total {
+            u64::MAX
+        } else {
+            media::milliseconds_to_ticks(end, route.desc.timescale)
+        };
+        if asset.mkv_lazy.is_none() {
+            let sliced = served
+                .iter()
+                .map(|t| t.window(start_tick, end_tick))
+                .collect();
+            return Ok((served.into_iter().map(|t| t.track).collect(), sliced, None));
+        }
+        let super::LazyWindow { segment, bytes } = self.lazy_segment_tracks(lease, start, end)?;
+        let tracks =
+            super::serve_tracks(route, asset.format, &segment.tracks, &asset.subtitle_docs)?;
+        // A Cues-loaded asset's key-frame grid bounds segments at the keys'
+        // presentation times (their cues); its frames are sliced at the keys'
+        // decode times, as the whole-file grid bounds them (earlier by an
+        // open-GOP key's lead), so each segment holds its keys' whole GOPs.
+        let (start_tick, end_tick) = if aligned {
+            let at = |ms: Option<u64>, or| {
+                ms.map_or(or, |ms| {
+                    media::milliseconds_to_ticks(ms, route.desc.timescale)
+                })
+            };
+            let end_tick = if end_tick == u64::MAX {
+                end_tick
+            } else {
+                at(segment.key_end_ms, end_tick)
+            };
+            (at(segment.key_start_ms, start_tick), end_tick)
+        } else {
+            (start_tick, end_tick)
+        };
+        let sliced = tracks
+            .iter()
+            .map(|t| slice_frames(t, start_tick, end_tick))
+            .collect();
+        Ok((tracks, sliced, bytes))
+    }
+
+    /// The frames of one segment `[start_ms, end_ms)` of a Cues-loaded
+    /// Matroska asset: it reads just the clusters of the segment.
+    fn lazy_segment_tracks(
+        &self,
+        lease: &super::AssetLease,
+        start_ms: u64,
+        end_ms: u64,
+    ) -> Result<super::LazyWindow> {
+        let asset = lease.asset();
+        let lazy = asset.mkv_lazy.as_ref().expect("a Cues-loaded asset");
+        let timeline = lazy.timeline(&self.counters, lease.file(), self.ignore_edit_list)?;
+        let end = (end_ms > start_ms && end_ms < asset.duration_millis).then_some(end_ms);
+        lazy.window(
+            &self.counters,
+            lease.file(),
+            timeline,
+            &asset.tracks,
+            start_ms,
+            end,
+            None,
+        )
+    }
+
+    /// Build one HLS fMP4 or DASH fragment from a leased source handle.
+    pub fn fragment_body(
+        &self,
+        route: &Route,
+        lease: &super::AssetLease,
+    ) -> Result<(Vec<u8>, &'static str)> {
+        let tokens = route.tokens.as_ref().expect("routable fragment has tokens");
+        let (tracks, mut sliced, kept) = self.segment_frames(route, lease, true, |_| Ok(()))?;
+        let (src, base) = self.segment_samples(lease, &tracks, &mut sliced, kept.as_deref())?;
+        let mut fragment_tracks = Vec::with_capacity(tracks.len());
+        let mut presentations = Vec::with_capacity(tracks.len());
+        let mut initials = Vec::with_capacity(tracks.len());
+        for (track, (frames, dts, index)) in tracks.iter().zip(sliced) {
+            let initial =
+                if !frames.is_empty() && track.media_info.media_type == media::MediaType::Video {
+                    track
+                        .media_info
+                        .video
+                        .as_ref()
+                        .map_or(0, |v| v.initial_pts_delay)
+                } else {
+                    0
+                };
+            // A segment can start at a frame that presents before the file's
+            // first one; its time is the start.
+            let presentation = frames.first().map_or(0, |f| {
+                (dts + f.pts_delay as u64).saturating_sub(initial as u64)
+            });
+            let total_size = frames.iter().map(|f| f.size as u64).sum();
+            let total_duration = frames.iter().map(|f| f.duration as u64).sum();
+            presentations.push(presentation);
+            initials.push(initial);
+            fragment_tracks.push(mp4::FragmentTrack {
+                info: track.media_info.clone(),
+                first_frame_index: index,
+                total_frame_count: frames.len() as u32,
+                total_frame_size: total_size,
+                total_frames_duration: total_duration,
+                earliest_presentation_time: dts,
+                frames,
+            });
+        }
+        if fragment_tracks.is_empty() {
+            return Err(super::not_found(
+                "no matching streams were found, probably invalid segment index",
+            ));
+        }
+        let earliest_presentation_time = fragment_tracks
+            .iter()
+            .zip(presentations)
+            .find_map(|(t, p)| (!t.frames.is_empty()).then_some(p))
+            .unwrap_or(0);
+        struct Reader<'a> {
+            src: &'a [u8],
+            base: u64,
+        }
+        impl mp4::SampleReader for Reader<'_> {
+            fn read_frame(&self, frame: &media::Frame) -> Result<&[u8]> {
+                super::sample_frame(self.src, self.base, frame)
+            }
+        }
+        let params = mp4::FragmentParams {
+            segment_index: tokens.segment_index,
+            version: tokens.version,
+            tracks: fragment_tracks,
+            sample_description_index: 0,
+            earliest_presentation_time,
+            initial_pts_delay: initials[0],
+        };
+        // The samples and about the size of the moof (a trun entry is at most 16 bytes).
+        let samples: u64 = params.tracks.iter().map(|t| t.total_frame_size).sum();
+        let frames: usize = params.tracks.iter().map(|t| t.frames.len()).sum();
+        let mut body = Vec::with_capacity(samples as usize + frames * 16 + 4096);
+        {
+            let mut writer = media::SegmentWriter::with_tail(|p| {
+                body.extend_from_slice(p);
+                Ok(())
+            });
+            mp4::write_fragment(&mut writer, &params, &Reader { src: &src, base })?;
+        }
+        Ok((body, fragment_content_type(&tracks)))
+    }
+}
+
+/// Reference key-frame bitrate estimate used by the HLS master iframe entry.
+pub fn video_key_frame_bitrate(asset: &Asset, track: &media::Track) -> u32 {
+    if track.media_info.media_type != media::MediaType::Video
+        || track.media_info.video.is_none()
+        || asset.format != media::FormatId::MP4
+        || !asset.has_stss
+        || track.media_info.full_duration == 0
+    {
+        return 0;
+    }
+    let keys: Vec<_> = track.frames.iter().filter(|f| f.key_frame != 0).collect();
+    if keys.is_empty() {
+        return 0;
+    }
+    let count = keys.len() as u64;
+    let scale = track.media_info.timescale;
+    let full = track.media_info.full_duration;
+    if keys.iter().all(|f| f.size == keys[0].size) {
+        return media::bitrate(keys[0].size as u64 * count, full, scale);
+    }
+    let samples = count.min(1000);
+    let total: u64 = keys.iter().take(1000).map(|f| f.size as u64).sum();
+    media::bitrate(total * count, samples * full, scale)
+}
+
+pub fn hls_tracks(asset: &Asset, tracks: &[media::Track]) -> Vec<crate::hls::Track> {
+    tracks
+        .iter()
+        .map(|track| {
+            let info = &track.media_info;
+            let mut out = crate::hls::track_from_media_info(
+                info,
+                track.index,
+                &info.codec_name,
+                asset.format == media::FormatId::MKV,
+            );
+            out.forced = track.forced;
+            out.embedded_subtitle = (asset.format == media::FormatId::MP4
+                || asset.format == media::FormatId::MKV)
+                && info.media_type == media::MediaType::Subtitle;
+            if let Some(video) = &info.video {
+                out.is_dovi = video.dovi_profile != 0 || video.dovi_level != 0;
+                out.transfer_chr = if asset.format == media::FormatId::MP4
+                    && (info.codec_id == media::CodecId::AVC
+                        || info.codec_id == media::CodecId::HEVC)
+                {
+                    crate::codec::transfer_characteristics(info.codec_id, &info.extra_data)
+                        .unwrap_or(0)
+                } else if asset.format == media::FormatId::MKV {
+                    if video.colour_transfer != 0 {
+                        video.colour_transfer
+                    } else {
+                        video.transfer_chr
+                    }
+                } else {
+                    0
+                };
+            }
+            out
+        })
+        .collect()
+}
+
+pub fn hls_container(
+    route: &Route,
+    asset: &Asset,
+    tracks: &[media::Track],
+) -> crate::hls::ContainerFormat {
+    use crate::hls::{ContainerFormat, EncryptionMethod};
+    if route.proto == super::Proto::HlsFmp4 {
+        return ContainerFormat::Fmp4;
+    }
+    crate::hls::select_container_for_tracks(
+        ContainerFormat::Auto,
+        &hls_tracks(asset, tracks),
+        EncryptionMethod::None,
+    )
+}
+
+impl Engine {
+    pub fn hls_master_body(&self, route: &Route, asset: &Asset) -> Result<Vec<u8>> {
+        use crate::hls::{self, ContainerFormat};
+        let tracks =
+            super::serve_tracks(route, asset.format, &asset.tracks, &asset.subtitle_offer())?;
+        if !tracks.iter().any(|t| {
+            t.media_info.media_type == media::MediaType::Video
+                || t.media_info.media_type == media::MediaType::Audio
+        }) {
+            return Err(super::bad_request("no matching streams were found"));
+        }
+        let container = hls_container(route, asset, &tracks);
+        let mut ht = hls_tracks(asset, &tracks);
+        if container != ContainerFormat::Fmp4 {
+            for (out, track) in ht.iter_mut().zip(&tracks) {
+                if out.media_type == media::MediaType::Video && out.codec_id == media::CodecId::AVC
+                {
+                    out.key_frame_bitrate = video_key_frame_bitrate(asset, track);
+                }
+            }
+        }
+        let ht: Vec<_> = ht.into_iter().map(Some).collect();
+        let tokens = route.tokens.as_ref().expect("master has tokens");
+        hls::build_master_playlist(&hls::MasterParams {
+            conf: &hls::Config::default(),
+            base_url: "",
+            media_uri: "",
+            tracks: &ht,
+            container,
+            sample_aes_cenc: false,
+            closed_captions_set: false,
+            closed_captions: &[],
+            media_type_vod: true,
+            is_live_event: false,
+            clip_count: 1,
+            audio_filtering_needed: false,
+            has_multi_sequences: false,
+            default_audio: tokens.tracks.default_audio as i32,
+            default_subtitle: tokens.tracks.default_subtitle as i32,
+        })
+        .map_err(crate::error::Error::new)
+    }
+
+    pub fn hls_index_body(&self, route: &Route, asset: &Asset) -> Result<Vec<u8>> {
+        use crate::hls::{self, ContainerFormat, EncryptionMethod};
+        let tracks =
+            super::serve_tracks(route, asset.format, &asset.tracks, &asset.subtitle_offer())?;
+        let subtitle_only = !tracks.is_empty()
+            && tracks
+                .iter()
+                .all(|t| t.media_info.media_type == media::MediaType::Subtitle);
+        let mut container = hls_container(route, asset, &tracks);
+        let mut grid_tracks = &tracks;
+        let subtitle_grid;
+        if subtitle_only {
+            subtitle_grid = subtitle_grid_tracks(route, asset);
+            grid_tracks = &subtitle_grid;
+            container = if grid_tracks.is_empty() {
+                ContainerFormat::MpegTs
+            } else {
+                hls_container(route, asset, grid_tracks)
+            };
+        }
+        let total = if subtitle_only && grid_tracks.is_empty() {
+            asset.duration_millis
+        } else {
+            super::timeline_total_millis(self.segment_conf.segment_duration, grid_tracks)
+        };
+        let grid = if container == ContainerFormat::Fmp4 {
+            asset_key_frame_grid(asset)
+        } else {
+            None
+        };
+        let seq = if let Some((durations, offset)) = grid {
+            crate::segment::SequenceInfo {
+                first_key_frame_offset: offset,
+                key_frame_durations: Some(durations),
+                ..Default::default()
+            }
+        } else {
+            Default::default()
+        };
+        let durations = crate::segment::estimate_for_set(
+            &self.segment_conf,
+            super::clip_timing(total)?,
+            false,
+            0,
+            seq,
+            0,
+        )?;
+        let set = hls::PlaylistSet {
+            tracks: hls_tracks(asset, &tracks).into_iter().map(Some).collect(),
+            media_type_vod: true,
+            presentation_end: true,
+            ..Default::default()
+        };
+        hls::build_index_playlist(&hls::IndexParams {
+            conf: &hls::Config::default(),
+            base_url: "",
+            segments_base_url: "",
+            container: if subtitle_only {
+                ContainerFormat::MpegTs
+            } else {
+                container
+            },
+            set: &set,
+            durations: &durations,
+            max_segment_duration: self.segment_conf.max_segment_duration,
+            encryption: EncryptionMethod::None,
+        })
+        .map_err(crate::error::Error::new)
+    }
+}
+
+impl Engine {
+    pub fn dash_manifest_body(&self, route: &Route, asset: &Asset) -> Result<Vec<u8>> {
+        let tracks =
+            super::serve_tracks(route, asset.format, &asset.tracks, &asset.subtitle_offer())?;
+        let embedded = asset.format == media::FormatId::MP4 || asset.format == media::FormatId::MKV;
+        let selection = &route.tokens.as_ref().expect("manifest has tokens").tracks;
+        let selected = |kind: media::MediaType, number: u32| -> i32 {
+            if number == 0 {
+                return -1;
+            }
+            tracks
+                .iter()
+                .position(|t| {
+                    t.media_info.media_type == kind && u64::from(t.index) + 1 == u64::from(number)
+                })
+                .map_or(-1, |i| i as i32)
+        };
+        let mut duration =
+            super::timeline_total_millis(self.segment_conf.segment_duration, &tracks);
+        if duration == 0
+            && tracks
+                .iter()
+                .all(|t| t.media_info.media_type == media::MediaType::Subtitle)
+        {
+            duration = asset.duration_millis;
+        }
+        if asset.format == media::FormatId::MKV
+            || (asset.format == media::FormatId::MP4 && !asset.subtitle_docs.is_empty())
+        {
+            let av: Vec<_> = tracks
+                .iter()
+                .filter(|t| {
+                    t.media_info.media_type == media::MediaType::Video
+                        || t.media_info.media_type == media::MediaType::Audio
+                })
+                .collect();
+            duration = super::timeline_total_millis(self.segment_conf.segment_duration, &av);
+            if duration == 0 {
+                let av: Vec<_> = asset
+                    .tracks
+                    .iter()
+                    .filter(|t| {
+                        t.media_info.media_type == media::MediaType::Video
+                            || t.media_info.media_type == media::MediaType::Audio
+                    })
+                    .collect();
+                duration = super::timeline_total_millis(self.segment_conf.segment_duration, &av);
+            }
+            if duration == 0 {
+                duration = asset.duration_millis;
+            }
+        }
+        let default_audio_track = selected(media::MediaType::Audio, selection.default_audio);
+        let default_subtitle_track =
+            selected(media::MediaType::Subtitle, selection.default_subtitle);
+        let dt: Vec<_> = tracks
+            .into_iter()
+            .map(|track| {
+                let raw = String::from_utf8_lossy(&track.media_info.tags.lang_str.0);
+                let mut lang = raw.to_string();
+                if track.media_info.media_type == media::MediaType::Subtitle {
+                    let (short, _) = super::resolve_language(&raw, "");
+                    if !short.is_empty() {
+                        lang = short.into();
+                    }
+                }
+                // A track that starts late (a shifted track, an empty edit)
+                // ends at its offset plus its frames; the manifest must reach it.
+                let mut info = track.media_info.clone();
+                let mut total_frames_duration = track.total_frames_duration;
+                if track.first_frame_time_offset != 0 {
+                    total_frames_duration += track.first_frame_time_offset;
+                    info.duration_millis = super::timeline_total_millis(
+                        self.segment_conf.segment_duration,
+                        std::slice::from_ref(&track),
+                    )
+                    .try_into()
+                    .unwrap_or(u32::MAX);
+                }
+                crate::dash::Track {
+                    info,
+                    index: track.index,
+                    rfc5646_lang: lang,
+                    subtitle_token: if embedded
+                        && track.media_info.media_type == media::MediaType::Subtitle
+                    {
+                        format!("t{}", u64::from(track.index) + 1)
+                    } else {
+                        String::new()
+                    },
+                    frames: track.frames,
+                    total_frames_duration,
+                    ..Default::default()
+                }
+            })
+            .collect();
+        let input = crate::dash::Input {
+            media_type: media::MediaSetType::VOD,
+            timing: media::ClipTiming {
+                total_duration: duration,
+                ..Default::default()
+            },
+            clips: vec![dt],
+            default_audio_track,
+            default_subtitle_track,
+            ..Default::default()
+        };
+        crate::dash::build_mpd(
+            &crate::dash::Config::default(),
+            &self.segment_conf,
+            "",
+            &input,
+        )
+    }
+}
+
+impl Engine {
+    pub fn ts_body(
+        &self,
+        route: &Route,
+        lease: &super::AssetLease,
+    ) -> Result<(Vec<u8>, &'static str)> {
+        let index = route
+            .tokens
+            .as_ref()
+            .expect("segment has tokens")
+            .segment_index;
+        let (tracks, mut sliced, kept) = self.segment_frames(route, lease, false, |_| Ok(()))?;
+        let (src, base) = self.segment_samples(lease, &tracks, &mut sliced, kept.as_deref())?;
+        let read = |f: &media::Frame| -> Result<&[u8]> { super::sample_frame(&src, base, f) };
+        let input: Vec<_> = tracks
+            .iter()
+            .zip(sliced)
+            .map(|(track, (frames, dts, _))| crate::mpegts::InTrack {
+                info: track.media_info.clone(),
+                frames,
+                base: dts,
+                read: Box::new(&read),
+            })
+            .collect();
+        if input.is_empty() {
+            return Err(super::not_found(
+                "no matching streams were found, probably invalid segment index",
+            ));
+        }
+        Ok((
+            crate::mpegts::build_segment(&input, index)?,
+            crate::hls::CONTENT_TYPE_TS,
+        ))
+    }
+
+    pub fn webm_init_body(&self, route: &Route, asset: &Asset) -> Result<(Vec<u8>, &'static str)> {
+        let tracks =
+            super::serve_tracks(route, asset.format, &asset.tracks, &asset.subtitle_offer())?;
+        if tracks.len() != 1 {
+            return Err(super::bad_request(format!(
+                "got {} streams while only a single stream is supported",
+                tracks.len()
+            )));
+        }
+        let tokens = route.tokens.as_ref().expect("webm init has tokens");
+        if tokens.clip_index != u32::MAX && tokens.clip_index != 0 {
+            return Err(super::bad_request("invalid clip index"));
+        }
+        let track = &tracks[0];
+        let typ = if track.media_info.media_type == media::MediaType::Video {
+            "video/webm"
+        } else {
+            "audio/webm"
+        };
+        let directory = match route.proto {
+            super::Proto::Hls => "hls",
+            super::Proto::HlsFmp4 => "hlsfmp4",
+            super::Proto::Dash => "dash",
+        };
+        let clip = if tokens.clip_index == u32::MAX {
+            String::new()
+        } else {
+            format!("-c{}", u64::from(tokens.clip_index) + 1)
+        };
+        let name = if track.media_info.media_type == media::MediaType::Video {
+            format!("-v{}", u64::from(track.index) + 1)
+        } else if track.media_info.media_type == media::MediaType::Audio {
+            format!("-a{}", u64::from(track.index) + 1)
+        } else {
+            String::new()
+        };
+        // The TrackUID in the init segment is a hash of these bytes, and an ID
+        // can be non-UTF-8.
+        let mut uri = format!("/local/{directory}/content/").into_bytes();
+        uri.extend_from_slice(asset.id.as_bytes());
+        uri.extend_from_slice(
+            format!("/init{clip}{name}-x{}.webm", u64::from(tokens.version) + 1).as_bytes(),
+        );
+        let body = crate::webm::build_init_segment(&crate::webm::InitParams {
+            track: track.clone(),
+            track_uid: crate::webm::track_uid_from_uri_bytes(&uri),
+        })
+        .map_err(|e| super::bad_request(e.to_string()))?;
+        Ok((body, typ))
+    }
+
+    pub fn webm_fragment_body(
+        &self,
+        route: &Route,
+        lease: &super::AssetLease,
+    ) -> Result<(Vec<u8>, &'static str)> {
+        let (tracks, mut sliced, kept) = self.segment_frames(route, lease, false, |tracks| {
+            if tracks.len() != 1 {
+                return Err(super::bad_request(format!(
+                    "got {} streams while only a single stream is supported",
+                    tracks.len()
+                )));
+            }
+            Ok(())
+        })?;
+        let track = &tracks[0];
+        let typ = if track.media_info.media_type == media::MediaType::Video {
+            "video/webm"
+        } else {
+            "audio/webm"
+        };
+        let (src, base) = self.segment_samples(lease, &tracks, &mut sliced, kept.as_deref())?;
+        let [(frames, dts, _)]: [SlicedFrames; 1] =
+            sliced.try_into().expect("one track, checked above");
+        let read = |f: &media::Frame| -> Result<Vec<u8>> {
+            Ok(super::sample_frame(&src, base, f)?.to_vec())
+        };
+        let body = crate::webm::assemble_fragment(&crate::webm::FragmentParams {
+            track,
+            frames: &frames,
+            first_dts: dts,
+            timescale: route.desc.timescale,
+            read: &read,
+        })?;
+        Ok((body, typ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    fn video_track(first_offset: u64, keys: &[u32]) -> media::Track {
+        let mut track = media::Track::default();
+        track.media_info.media_type = media::MediaType::Video;
+        track.media_info.timescale = 1000;
+        track.first_frame_time_offset = first_offset;
+        track.frames = keys
+            .iter()
+            .map(|&k| media::Frame {
+                key_frame: k,
+                duration: 1000,
+                size: 1,
+                ..Default::default()
+            })
+            .collect();
+        track
+    }
+
+    #[test]
+    fn key_frame_grid_none_after_leading_empty_edit() {
+        let keys = [1, 0, 1, 0];
+        assert!(key_frame_grid(&[video_track(0, &keys)]).is_some());
+        assert!(key_frame_grid(&[video_track(500, &keys)]).is_none());
+    }
+
+    #[test]
+    fn empty_slice_sits_at_first_frame_at_or_after_start() {
+        let track = video_track(0, &[1, 0, 1, 0]);
+        // Frames start at 0, 1000, 2000, 3000. The slice [1500, 1900) holds none.
+        let (frames, first_dts, _) = slice_frames(&track, 1500, 1900);
+        assert!(frames.is_empty());
+        assert_eq!(first_dts, 2000);
+        // Past the end: the track's end.
+        let (frames, first_dts, _) = slice_frames(&track, 9000, 9500);
+        assert!(frames.is_empty());
+        assert_eq!(first_dts, 4000);
+        // A non-empty slice keeps its own first frame.
+        let (frames, first_dts, _) = slice_frames(&track, 1000, 3000);
+        assert_eq!(frames.len(), 2);
+        assert_eq!(first_dts, 1000);
+    }
+
+    #[test]
+    fn last_segment_end_unbounded_only_when_unaligned() {
+        let engine = Engine::new(
+            Arc::new(crate::source::DirSource::new(String::from("."))),
+            4000,
+        )
+        .unwrap();
+        let (_, end) = engine.segment_range(10_000, 2, None).unwrap();
+        assert_eq!(end, u64::MAX);
+        let (_, end) = engine
+            .segment_range(10_000, 2, Some((vec![4000, 4000, 2000], 0)))
+            .unwrap();
+        assert_ne!(end, u64::MAX);
+    }
+    #[test]
+    fn subtitle_bodies_match_go_server() {
+        use std::io::{Read, Write};
+        let Some(address) = std::env::var("VOD_TEST_GO_SERVER").ok() else {
+            return;
+        };
+        let corpus = std::env::var_os("VOD_TEST_CORPUS").expect("VOD_TEST_CORPUS");
+        let engine = Engine::new(
+            Arc::new(crate::source::DirSource::new(
+                corpus.to_string_lossy().into_owned(),
+            )),
+            4000,
+        )
+        .unwrap();
+        for (file, path, whole) in [
+            ("subs_en.vtt", "/hls/subs_en.vtt/seg-1.vtt", false),
+            ("subs_en.vtt", "/hls/subs_en.vtt/seg-2.vtt", false),
+            ("subs_en.vtt", "/dash/subs_en.vtt/sub.vtt", true),
+            (
+                "avc_aac_subs.mkv",
+                "/hls/avc_aac_subs.mkv/seg-1-s1.vtt",
+                false,
+            ),
+            (
+                "avc_aac_subs.mkv",
+                "/hls/avc_aac_subs.mkv/seg-2-s1.vtt",
+                false,
+            ),
+            (
+                "avc_aac_subs.mkv",
+                "/dash/avc_aac_subs.mkv/sub-s1.vtt",
+                true,
+            ),
+        ] {
+            let lease = engine
+                .load_asset(&crate::context::Context::background(), file)
+                .unwrap();
+            let route = super::super::parse_route(path).unwrap();
+            let actual = if whole {
+                engine.subtitle_file_body(&route, lease.asset())
+            } else {
+                engine.subtitle_segment_body(&route, &lease)
+            }
+            .unwrap()
+            .0;
+            let mut stream = std::net::TcpStream::connect(&address).unwrap();
+            write!(stream, "GET {path} HTTP/1.0\r\nHost: localhost\r\n\r\n").unwrap();
+            let mut response = Vec::new();
+            stream.read_to_end(&mut response).unwrap();
+            let end = response.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+            assert!(
+                response.starts_with(b"HTTP/1.0 200 "),
+                "{path}: {}",
+                String::from_utf8_lossy(&response[..end])
+            );
+            assert_eq!(actual, response[end..], "{path}");
+        }
+    }
+    #[test]
+    fn raw_subtitles_match_go_server() {
+        use std::io::{Read, Write};
+        let Some(address) = std::env::var("VOD_TEST_GO_SERVER").ok() else {
+            return;
+        };
+        let corpus = std::env::var_os("VOD_TEST_CORPUS").expect("VOD_TEST_CORPUS");
+        let engine = Engine::new(
+            Arc::new(crate::source::DirSource::new(
+                corpus.to_string_lossy().into_owned(),
+            )),
+            4000,
+        )
+        .unwrap();
+        for (file, path, pgs) in [
+            (
+                "avc_aac_subs.mkv",
+                "/hls/avc_aac_subs.mkv/sub-t3.ass",
+                false,
+            ),
+            ("avc_aac_pgs.mkv", "/hls/avc_aac_pgs.mkv/sub-t1.sup", true),
+        ] {
+            let lease = engine
+                .load_asset(&crate::context::Context::background(), file)
+                .unwrap();
+            let route = super::super::parse_route(path).unwrap();
+            let actual = engine.raw_subtitle_body(&route, &lease, pgs).unwrap().0;
+            let mut stream = std::net::TcpStream::connect(&address).unwrap();
+            write!(stream, "GET {path} HTTP/1.0\r\nHost: localhost\r\n\r\n").unwrap();
+            let mut response = Vec::new();
+            stream.read_to_end(&mut response).unwrap();
+            let end = response.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+            assert!(
+                response.starts_with(b"HTTP/1.0 200 "),
+                "{path}: {}",
+                String::from_utf8_lossy(&response[..end])
+            );
+            assert_eq!(actual, response[end..], "{path}");
+        }
+    }
+    #[test]
+    fn iframe_playlists_match_go_server() {
+        use std::io::{Read, Write};
+        let Some(address) = std::env::var("VOD_TEST_GO_SERVER").ok() else {
+            return;
+        };
+        let corpus = std::env::var_os("VOD_TEST_CORPUS").expect("VOD_TEST_CORPUS");
+        let engine = Engine::new(
+            Arc::new(crate::source::DirSource::new(
+                corpus.to_string_lossy().into_owned(),
+            )),
+            4000,
+        )
+        .unwrap();
+        for (file, path) in [
+            ("avc_aac.mp4", "/hls/avc_aac.mp4/iframes-v1-a1.m3u8"),
+            (
+                "avc_aac_allkey.mp4",
+                "/hls/avc_aac_allkey.mp4/iframes-v1-a1.m3u8",
+            ),
+            ("avc_aac.mkv", "/hls/avc_aac.mkv/iframes-v1-a1.m3u8"),
+        ] {
+            let lease = engine
+                .load_asset(&crate::context::Context::background(), file)
+                .unwrap();
+            let route = super::super::parse_route(path).unwrap();
+            let actual = engine.iframe_body(&route, lease.asset()).unwrap();
+            let mut stream = std::net::TcpStream::connect(&address).unwrap();
+            write!(stream, "GET {path} HTTP/1.0\r\nHost: localhost\r\n\r\n").unwrap();
+            let mut response = Vec::new();
+            stream.read_to_end(&mut response).unwrap();
+            let end = response.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+            assert!(
+                response.starts_with(b"HTTP/1.0 200 "),
+                "{path}: {}",
+                String::from_utf8_lossy(&response[..end])
+            );
+            assert_eq!(actual, response[end..], "{path}");
+        }
+    }
+    #[test]
+    fn init_body_loads_and_selects_tracks_from_a_real_file() {
+        let Some(corpus) = std::env::var_os("VOD_TEST_CORPUS") else {
+            return;
+        };
+        let source = Arc::new(crate::source::DirSource::new(
+            corpus.to_string_lossy().into_owned(),
+        ));
+        let engine = Engine::new(source, 4000).unwrap();
+        let lease = engine
+            .load_asset(&crate::context::Context::background(), "avc_aac.mp4")
+            .unwrap();
+        for (uri, mode, content_type) in [
+            ("/dash/avc_aac.mp4/init-a1.mp4", InitMode::Dash, "audio/mp4"),
+            (
+                "/hlsfmp4/avc_aac.mp4/init-v1-a1.mp4",
+                InitMode::Hls,
+                "video/mp4",
+            ),
+        ] {
+            let route = super::super::parse_route(uri).unwrap();
+            let (body, got) = engine.init_body(mode, &route, lease.asset()).unwrap();
+            assert_eq!(got, content_type);
+            let boxes = super::super::walk_boxes(&body);
+            assert_eq!(
+                boxes.map(|b| b.kind).collect::<Vec<_>>(),
+                [*b"ftyp", *b"moov"]
+            );
+        }
+        drop(lease);
+        assert!(!engine.close(None));
+    }
+    #[test]
+    fn mp4_bodies_match_go_server() {
+        use std::io::{Read, Write};
+        let Some(address) = std::env::var("VOD_TEST_GO_SERVER").ok() else {
+            return;
+        };
+        let corpus = std::env::var_os("VOD_TEST_CORPUS").expect("VOD_TEST_CORPUS");
+        let source = Arc::new(crate::source::DirSource::new(
+            corpus.to_string_lossy().into_owned(),
+        ));
+        let engine = Engine::new(source, 4000).unwrap();
+        for (file, path, mode) in [
+            (
+                "avc_aac.mp4",
+                "/dash/avc_aac.mp4/init-a1.mp4",
+                Some(InitMode::Dash),
+            ),
+            (
+                "avc_aac.mp4",
+                "/hlsfmp4/avc_aac.mp4/init-v1-a1.mp4",
+                Some(InitMode::Hls),
+            ),
+            ("avc_aac.mp4", "/dash/avc_aac.mp4/fragment-1-v1.m4s", None),
+            ("avc_aac.mp4", "/dash/avc_aac.mp4/fragment-2-a1.m4s", None),
+            ("avc_aac.mp4", "/hlsfmp4/avc_aac.mp4/seg-2-v1-a1.m4s", None),
+            ("avc_aac.mkv", "/hlsfmp4/avc_aac.mkv/seg-1-v1-a1.m4s", None),
+            ("hevc_aac.mp4", "/dash/hevc_aac.mp4/fragment-2-v1.m4s", None),
+            ("hevc_aac.mp4", "/hls/hevc_aac.mp4/seg-2-v1-a1.m4s", None),
+            (
+                "avc_aac_allkey.mp4",
+                "/hlsfmp4/avc_aac_allkey.mp4/seg-3-v1-a1.m4s",
+                None,
+            ),
+            (
+                "avc_aac_vfr.mp4",
+                "/hlsfmp4/avc_aac_vfr.mp4/seg-2-v1-a1.m4s",
+                None,
+            ),
+            ("avc_flac.mkv", "/hls/avc_flac.mkv/seg-1-v1-a1.m4s", None),
+            (
+                "bunny_qt.mov",
+                "/dash/bunny_qt.mov/init-a1.mp4",
+                Some(InitMode::Dash),
+            ),
+        ] {
+            let lease = engine
+                .load_asset(&crate::context::Context::background(), file)
+                .unwrap();
+            let route = super::super::parse_route(path).unwrap();
+            let (actual, _) = if let Some(mode) = mode {
+                engine.init_body(mode, &route, lease.asset()).unwrap()
+            } else {
+                engine.fragment_body(&route, &lease).unwrap()
+            };
+            let mut stream = std::net::TcpStream::connect(&address).unwrap();
+            write!(stream, "GET {path} HTTP/1.0\r\nHost: localhost\r\n\r\n").unwrap();
+            let mut response = Vec::new();
+            stream.read_to_end(&mut response).unwrap();
+            let header_end = response.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+            assert!(
+                response.starts_with(b"HTTP/1.0 200 "),
+                "{path}: {}",
+                String::from_utf8_lossy(&response[..header_end])
+            );
+            let expected = &response[header_end..];
+            let first_diff = actual.iter().zip(expected).position(|(a, b)| a != b);
+            assert!(
+                first_diff.is_none() && actual.len() == expected.len(),
+                "{path}: Rust {} bytes, Go {} bytes, first difference {:?}",
+                actual.len(),
+                expected.len(),
+                first_diff
+            );
+        }
+    }
+    #[test]
+    fn hls_playlists_match_go_server() {
+        use std::io::{Read, Write};
+        let Some(address) = std::env::var("VOD_TEST_GO_SERVER").ok() else {
+            return;
+        };
+        let corpus = std::env::var_os("VOD_TEST_CORPUS").expect("VOD_TEST_CORPUS");
+        let source = Arc::new(crate::source::DirSource::new(
+            corpus.to_string_lossy().into_owned(),
+        ));
+        let engine = Engine::new(source, 4000).unwrap();
+        for (file, path, master) in [
+            ("avc_aac.mp4", "/hls/avc_aac.mp4/master.m3u8", true),
+            ("avc_aac.mp4", "/hls/avc_aac.mp4/index-v1-a1.m3u8", false),
+            ("avc_aac.mp4", "/hlsfmp4/avc_aac.mp4/master.m3u8", true),
+            (
+                "avc_aac.mp4",
+                "/hlsfmp4/avc_aac.mp4/index-v1-a1.m3u8",
+                false,
+            ),
+            ("hevc_aac.mp4", "/hls/hevc_aac.mp4/master.m3u8", true),
+            ("hevc_aac.mp4", "/hls/hevc_aac.mp4/index-v1-a1.m3u8", false),
+            (
+                "avc_aac_2audio.mp4",
+                "/hls/avc_aac_2audio.mp4/master.m3u8",
+                true,
+            ),
+            (
+                "avc_aac.mkv",
+                "/hlsfmp4/avc_aac.mkv/index-v1-a1.m3u8",
+                false,
+            ),
+            ("subs_en.vtt", "/hls/subs_en.vtt/index.m3u8", false),
+            (
+                "avc_aac_movtext.mp4",
+                "/hls/avc_aac_movtext.mp4/master.m3u8",
+                true,
+            ),
+            (
+                "avc_aac_movtext.mp4",
+                "/hls/avc_aac_movtext.mp4/index-t1.m3u8",
+                false,
+            ),
+        ] {
+            let lease = engine
+                .load_asset(&crate::context::Context::background(), file)
+                .unwrap();
+            let route = super::super::parse_route(path).unwrap();
+            let actual = if master {
+                engine.hls_master_body(&route, lease.asset()).unwrap()
+            } else {
+                engine.hls_index_body(&route, lease.asset()).unwrap()
+            };
+            let mut stream = std::net::TcpStream::connect(&address).unwrap();
+            write!(stream, "GET {path} HTTP/1.0\r\nHost: localhost\r\n\r\n").unwrap();
+            let mut response = Vec::new();
+            stream.read_to_end(&mut response).unwrap();
+            let header_end = response.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+            assert!(
+                response.starts_with(b"HTTP/1.0 200 "),
+                "{path}: {}",
+                String::from_utf8_lossy(&response[..header_end])
+            );
+            let expected = &response[header_end..];
+            assert!(
+                actual == expected,
+                "{path}: Rust {} bytes, Go {} bytes, first difference {:?}",
+                actual.len(),
+                expected.len(),
+                actual.iter().zip(expected).position(|(a, b)| a != b)
+            );
+        }
+    }
+    #[test]
+    fn dash_manifests_match_go_server() {
+        use std::io::{Read, Write};
+        let Some(address) = std::env::var("VOD_TEST_GO_SERVER").ok() else {
+            return;
+        };
+        let corpus = std::env::var_os("VOD_TEST_CORPUS").expect("VOD_TEST_CORPUS");
+        let source = Arc::new(crate::source::DirSource::new(
+            corpus.to_string_lossy().into_owned(),
+        ));
+        let engine = Engine::new(source, 4000).unwrap();
+        for (file, path) in [
+            ("avc_aac.mp4", "/dash/avc_aac.mp4/manifest.mpd"),
+            ("avc_aac.mp4", "/dash/avc_aac.mp4/manifest-v1.mpd"),
+            ("avc_aac.mp4", "/dash/avc_aac.mp4/manifest-a1.mpd"),
+            ("avc_aac.mkv", "/dash/avc_aac.mkv/manifest.mpd"),
+            ("hevc_aac.mp4", "/dash/hevc_aac.mp4/manifest.mpd"),
+            (
+                "avc_aac_2audio.mp4",
+                "/dash/avc_aac_2audio.mp4/manifest-da2.mpd",
+            ),
+            ("subs_en.vtt", "/dash/subs_en.vtt/manifest.mpd"),
+            (
+                "avc_aac_movtext.mp4",
+                "/dash/avc_aac_movtext.mp4/manifest.mpd",
+            ),
+        ] {
+            let lease = engine
+                .load_asset(&crate::context::Context::background(), file)
+                .unwrap();
+            let route = super::super::parse_route(path).unwrap();
+            let actual = engine.dash_manifest_body(&route, lease.asset()).unwrap();
+            let mut stream = std::net::TcpStream::connect(&address).unwrap();
+            write!(stream, "GET {path} HTTP/1.0\r\nHost: localhost\r\n\r\n").unwrap();
+            let mut response = Vec::new();
+            stream.read_to_end(&mut response).unwrap();
+            let header_end = response.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+            assert!(
+                response.starts_with(b"HTTP/1.0 200 "),
+                "{path}: {}",
+                String::from_utf8_lossy(&response[..header_end])
+            );
+            let expected = &response[header_end..];
+            assert!(
+                actual == expected,
+                "{path}: Rust {} bytes, Go {} bytes, first difference {:?}\nRust: {}\nGo: {}",
+                actual.len(),
+                expected.len(),
+                actual.iter().zip(expected).position(|(a, b)| a != b),
+                String::from_utf8_lossy(&actual),
+                String::from_utf8_lossy(expected)
+            );
+        }
+    }
+    #[test]
+    fn ts_and_webm_bodies_match_go_server() {
+        use std::io::{Read, Write};
+        let Some(address) = std::env::var("VOD_TEST_GO_SERVER").ok() else {
+            return;
+        };
+        let corpus = std::env::var_os("VOD_TEST_CORPUS").expect("VOD_TEST_CORPUS");
+        let source = Arc::new(crate::source::DirSource::new(
+            corpus.to_string_lossy().into_owned(),
+        ));
+        let engine = Engine::new(source, 4000).unwrap();
+        for (file, path, kind) in [
+            ("avc_aac.mp4", "/hls/avc_aac.mp4/seg-1-v1-a1.ts", 0),
+            ("avc_aac.mp4", "/hls/avc_aac.mp4/seg-2-v1-a1.ts", 0),
+            ("avc_aac.mkv", "/hls/avc_aac.mkv/seg-1-v1-a1.ts", 0),
+            ("hevc_aac.mp4", "/hls/hevc_aac.mp4/seg-1-v1-a1.ts", 0),
+            ("vp9_opus.mkv", "/dash/vp9_opus.mkv/init-v1.webm", 1),
+            ("vp9_opus.mkv", "/dash/vp9_opus.mkv/fragment-1-v1.webm", 2),
+            ("vp9_opus.mkv", "/dash/vp9_opus.mkv/init-a1.webm", 1),
+            ("vp9_opus.mkv", "/dash/vp9_opus.mkv/fragment-2-a1.webm", 2),
+        ] {
+            let lease = engine
+                .load_asset(&crate::context::Context::background(), file)
+                .unwrap();
+            let route = super::super::parse_route(path).unwrap();
+            let actual = match kind {
+                0 => engine.ts_body(&route, &lease),
+                1 => engine.webm_init_body(&route, lease.asset()),
+                _ => engine.webm_fragment_body(&route, &lease),
+            }
+            .unwrap()
+            .0;
+            let mut stream = std::net::TcpStream::connect(&address).unwrap();
+            write!(stream, "GET {path} HTTP/1.0\r\nHost: localhost\r\n\r\n").unwrap();
+            let mut response = Vec::new();
+            stream.read_to_end(&mut response).unwrap();
+            let header_end = response.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+            assert!(
+                response.starts_with(b"HTTP/1.0 200 "),
+                "{path}: {}",
+                String::from_utf8_lossy(&response[..header_end])
+            );
+            let expected = &response[header_end..];
+            assert!(
+                actual == expected,
+                "{path}: Rust {} bytes, Go {} bytes, first difference {:?}",
+                actual.len(),
+                expected.len(),
+                actual.iter().zip(expected).position(|(a, b)| a != b)
+            );
+        }
+    }
+}

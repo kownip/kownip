@@ -1,0 +1,28 @@
+/* A row a finger pulls sideways (SwipeRow.tsx). The script sets --sw-move (the row's offset, signed) and --sw-x (its
+   size): the row slides by --sw-move and the space it uncovers is --sw-x wide, on the side the row left. */
+.sw { position: relative; overflow-x: clip; }
+.sw-over { position: relative; z-index: 1; translate: var(--sw-move, 0px) 0; transition: translate var(--dur-slow) var(--ease-out); }
+.sw[data-sw-dragging] .sw-over { transition: none; }
+
+/* The uncovered space shows the action as the title page's round glass actions do (LabelledActions): a glass disc with
+   the icon, the name under it. Before the pull counts the disc is small and quiet; at the short action it grows and
+   takes a soft tint of the action's colour; past the long one the tint deepens and the icon and name change (a pop). */
+.sw-under { position: absolute; top: 0; bottom: 0; display: flex; align-items: center; width: var(--sw-x, 0px); overflow: hidden; --sw-tone: var(--muted); }
+.sw-under[data-side="left"] { right: 0; justify-content: flex-end; }
+.sw-under[data-side="right"] { left: 0; justify-content: flex-start; }
+.sw-under[data-tone="accent"] { --sw-tone: var(--accent); }
+.sw-under[data-tone="positive"] { --sw-tone: var(--positive); }
+.sw-under[data-tone="warning"] { --sw-tone: var(--warning); }
+.sw-act { display: grid; justify-items: center; gap: 6px; flex: none; width: 88px; animation: sw-pop var(--dur-base) var(--ease-overshoot); }
+.sw-disc { display: grid; place-items: center; width: var(--phone-action); height: var(--phone-action); border-radius: 50%; color: var(--muted); scale: 0.82; opacity: 0.7; transition: scale var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-soft), color var(--dur-fast) var(--ease-soft), background-color var(--dur-fast) var(--ease-soft), border-color var(--dur-fast) var(--ease-soft); }
+.sw-disc svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.sw-act[data-filled] .sw-disc svg { fill: currentColor; stroke: none; }
+.sw-name { max-width: 84px; overflow: hidden; color: var(--muted); font-size: var(--fs-2xs); font-weight: 600; line-height: 1.2; white-space: nowrap; text-overflow: ellipsis; transition: color var(--dur-fast) var(--ease-soft); }
+.sw-under:not([data-stage="0"]) .sw-disc { scale: 1; opacity: 1; color: var(--sw-tone); background-color: color-mix(in srgb, var(--sw-tone) 16%, transparent); border-color: color-mix(in srgb, var(--sw-tone) 40%, transparent); }
+.sw-under:not([data-stage="0"]) .sw-name { color: var(--sw-tone); }
+.sw-under[data-stage="2"] .sw-disc { scale: 1.08; background-color: color-mix(in srgb, var(--sw-tone) 28%, transparent); }
+@keyframes sw-pop { from { scale: 0.8; } }
+@media (prefers-reduced-motion: reduce) {
+  .sw-over, .sw-disc, .sw-name { transition: none; }
+  .sw-act { animation: none; }
+}

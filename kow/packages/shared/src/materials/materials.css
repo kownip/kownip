@@ -1,0 +1,209 @@
+/* The material recipe, once. A component selects a role with `data-material="<role>"`; the theme
+   supplies that role's eight values as `--mat-<role>-<property>` in `tokens/themes/<name>.css`. No
+   component owns a fill, blur, line, edge, shadow or radius: change the theme, not the component.
+   See MATERIALS.md.
+
+   The eight properties are colours and lengths, so the shape they paint is shared by layer:
+   - chrome (bar, side rail, menu, sheet, toast, tip, control): a real 1px border and an inset top
+     hairline, over the role's drop shadow. The bar paints on ::before so the menus inside it blur
+     the page behind the bar, not the bar's own glass. Hover and selected states (a lit icon button,
+     the side rail and tab capsules) stay with their component, as MATERIALS.md says.
+   - content (panel, tile): the hairline is an inset ring instead of a border (a border would take
+     2px of layout), and the lit top edge is the ::before hairline that fades toward the corners.
+   - pending: dashed, no edge, no shadow. well: no line at all.
+   Fallbacks for a browser without backdrop-filter and for reduced transparency live here once. */
+
+/* Opaque switch. `-live` and `-solid` are a pair: one is `initial` (so `var()` takes its fallback), the other
+   is empty (so `var()` contributes nothing). `prop: var(--mat-chrome-live, A) var(--mat-chrome-solid, B)` is A
+   normally and B when the pair flips. Chrome flips without backdrop-filter and under reduced transparency;
+   `all` (content roles, tip) only under reduced transparency, as before. */
+:root { --mat-chrome-live: initial; --mat-chrome-solid: ; --mat-all-live: initial; --mat-all-solid: ; }
+
+/* ---- chrome ---- */
+
+/* bar: the header. The glass sits on ::before so a menu opening over it gets its own backdrop blur. */
+[data-material="bar"] { border-radius: var(--mat-bar-radius); }
+[data-material="bar"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--mat-chrome-live, var(--mat-bar-fill)) var(--mat-chrome-solid, var(--mat-bar-fallback));
+  -webkit-backdrop-filter: var(--mat-chrome-live, var(--mat-bar-blur)) var(--mat-chrome-solid, none);
+  backdrop-filter: var(--mat-chrome-live, var(--mat-bar-blur)) var(--mat-chrome-solid, none);
+  border: 1px solid var(--mat-bar-line);
+  box-shadow: inset 0 1px 0 var(--mat-bar-edge), var(--mat-bar-shadow);
+}
+
+/* side rail: the phone tab bar and the wide side rail's states. The wide side rail itself is boxless; Sidebar.css
+   resets this role there, because the side rail is a column on a wide screen and a floating bar on a phone. */
+[data-material="side-rail"] {
+  border-radius: var(--mat-side-rail-radius);
+  background: var(--mat-chrome-live, var(--mat-side-rail-fill)) var(--mat-chrome-solid, var(--mat-side-rail-fallback));
+  -webkit-backdrop-filter: var(--mat-chrome-live, var(--mat-side-rail-blur)) var(--mat-chrome-solid, none);
+  backdrop-filter: var(--mat-chrome-live, var(--mat-side-rail-blur)) var(--mat-chrome-solid, none);
+  border: 1px solid var(--mat-side-rail-line);
+  box-shadow: inset 0 1px 0 var(--mat-side-rail-edge);
+}
+
+/* menu: dropdowns and the confirmation dialog. */
+[data-material="menu"] {
+  border-radius: var(--mat-menu-radius);
+  background: var(--mat-chrome-live, linear-gradient(var(--mat-menu-base), var(--mat-menu-base)), var(--mat-menu-fill)) var(--mat-chrome-solid, var(--mat-menu-fallback));
+  -webkit-backdrop-filter: var(--mat-chrome-live, var(--mat-menu-blur)) var(--mat-chrome-solid, none);
+  backdrop-filter: var(--mat-chrome-live, var(--mat-menu-blur)) var(--mat-chrome-solid, none);
+  border: 1px solid var(--mat-menu-line);
+  box-shadow: inset 0 1px 0 var(--mat-menu-edge), var(--mat-menu-shadow);
+}
+
+/* sheet: the side drawer. */
+[data-material="sheet"] {
+  border-radius: var(--mat-sheet-radius);
+  background: var(--mat-chrome-live, linear-gradient(var(--mat-sheet-base), var(--mat-sheet-base)), var(--mat-sheet-fill)) var(--mat-chrome-solid, var(--mat-sheet-fallback));
+  -webkit-backdrop-filter: var(--mat-chrome-live, var(--mat-sheet-blur)) var(--mat-chrome-solid, none);
+  backdrop-filter: var(--mat-chrome-live, var(--mat-sheet-blur)) var(--mat-chrome-solid, none);
+  border: 1px solid var(--mat-sheet-line);
+  box-shadow: inset 0 1px 0 var(--mat-sheet-edge), var(--mat-sheet-shadow);
+}
+
+/* toast: toasts, and the selection's floating group on a phone. */
+[data-material="toast"] {
+  border-radius: var(--mat-toast-radius);
+  background: var(--mat-chrome-live, linear-gradient(var(--mat-toast-base), var(--mat-toast-base)), var(--mat-toast-fill)) var(--mat-chrome-solid, var(--mat-toast-fallback));
+  -webkit-backdrop-filter: var(--mat-chrome-live, var(--mat-toast-blur)) var(--mat-chrome-solid, none);
+  backdrop-filter: var(--mat-chrome-live, var(--mat-toast-blur)) var(--mat-chrome-solid, none);
+  border: 1px solid var(--mat-toast-line);
+  box-shadow: inset 0 1px 0 var(--mat-toast-edge), var(--mat-toast-shadow);
+}
+
+/* tip: the quiet label beside the side rail and below a toolbar control. No blur, no edge, no shadow. */
+[data-material="tip"] {
+  border-radius: var(--mat-tip-radius);
+  background: var(--mat-all-live, var(--mat-tip-fill)) var(--mat-all-solid, var(--mat-tip-fallback));
+  -webkit-backdrop-filter: var(--mat-all-live, var(--mat-tip-blur)) var(--mat-all-solid, none);
+  backdrop-filter: var(--mat-all-live, var(--mat-tip-blur)) var(--mat-all-solid, none);
+  border: 1px solid var(--mat-tip-line);
+}
+
+/* control: the tab capsule. A real border, a lit top hairline, no drop shadow. */
+[data-material="control"] {
+  border-radius: var(--mat-control-radius);
+  background: var(--mat-chrome-live, var(--mat-control-fill)) var(--mat-chrome-solid, var(--mat-control-fallback));
+  -webkit-backdrop-filter: var(--mat-chrome-live, var(--mat-control-blur)) var(--mat-chrome-solid, none);
+  backdrop-filter: var(--mat-chrome-live, var(--mat-control-blur)) var(--mat-chrome-solid, none);
+  border: 1px solid var(--mat-control-line);
+  box-shadow: inset 0 1px 0 var(--mat-control-edge);
+}
+
+/* edge: no glass at all, only the lit edge from the sheen below. For a control that sits on a glass surface, where a glass
+   fill would be glass on glass (the chevron that unfolds a row). It has no fill, blur, line or shadow, so it takes no
+   theme tokens. */
+[data-material="edge"] { border-radius: var(--radius-control); }
+
+/* ---- content ---- */
+
+/* panel: a quiet content panel. The line is an inset ring, and the lit edge is a fading hairline. */
+[data-material="panel"] {
+  border-radius: var(--mat-panel-radius);
+  background: var(--mat-all-live, linear-gradient(var(--mat-panel-base), var(--mat-panel-base)), var(--mat-panel-fill)) var(--mat-all-solid, var(--mat-panel-fallback));
+  -webkit-backdrop-filter: var(--mat-all-live, var(--mat-panel-blur)) var(--mat-all-solid, none);
+  backdrop-filter: var(--mat-all-live, var(--mat-panel-blur)) var(--mat-all-solid, none);
+  box-shadow: inset 0 0 0 1px var(--mat-panel-line);
+}
+[data-material="panel"]::before {
+  content: "";
+  position: absolute;
+  left: 1px;
+  right: 1px;
+  top: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--mat-panel-edge) 14%, var(--mat-panel-edge) 86%, transparent);
+  pointer-events: none;
+}
+
+/* tile: the panel material at tile radius, with the same lit edge. */
+[data-material="tile"] {
+  border-radius: var(--mat-tile-radius);
+  background: var(--mat-all-live, linear-gradient(var(--mat-tile-base), var(--mat-tile-base)), var(--mat-tile-fill)) var(--mat-all-solid, var(--mat-tile-fallback));
+  -webkit-backdrop-filter: var(--mat-all-live, var(--mat-tile-blur)) var(--mat-all-solid, none);
+  backdrop-filter: var(--mat-all-live, var(--mat-tile-blur)) var(--mat-all-solid, none);
+  box-shadow: inset 0 0 0 1px var(--mat-tile-line);
+}
+[data-material="tile"]::before {
+  content: "";
+  position: absolute;
+  left: 1px;
+  right: 1px;
+  top: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--mat-tile-edge) 14%, var(--mat-tile-edge) 86%, transparent);
+  pointer-events: none;
+}
+
+/* pending: "not available yet". Dashed, transparent and deliberately unlit. */
+[data-material="pending"] {
+  border-radius: var(--mat-pending-radius);
+  background: var(--mat-all-live, var(--mat-pending-fill)) var(--mat-all-solid, var(--mat-pending-fallback));
+  -webkit-backdrop-filter: var(--mat-all-live, var(--mat-pending-blur)) var(--mat-all-solid, none);
+  backdrop-filter: var(--mat-all-live, var(--mat-pending-blur)) var(--mat-all-solid, none);
+  border: 1px dashed var(--mat-pending-line);
+}
+
+/* well: a nested row inside a panel or the glass, one step darker than its parent. No line. */
+[data-material="well"] {
+  border-radius: var(--mat-well-radius);
+  background: var(--mat-all-live, var(--mat-well-fill)) var(--mat-all-solid, var(--mat-well-fallback));
+  -webkit-backdrop-filter: var(--mat-all-live, var(--mat-well-blur)) var(--mat-all-solid, none);
+  backdrop-filter: var(--mat-all-live, var(--mat-well-blur)) var(--mat-all-solid, none);
+}
+
+/* Without backdrop-filter the chrome fill has nothing to blur, so it becomes its opaque fallback.
+   Content roles set blur to none and do not depend on the feature, so their look stays as it is. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root { --mat-chrome-live: ; --mat-chrome-solid: initial; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root:not([data-reduce-transparency="off"]) { --mat-chrome-live: ; --mat-chrome-solid: initial; --mat-all-live: ; --mat-all-solid: initial; }
+}
+:root[data-reduce-transparency="on"] { --mat-chrome-live: ; --mat-chrome-solid: initial; --mat-all-live: ; --mat-all-solid: initial; }
+
+/* ---- sheen: the pointer's light on the lit edges ----
+   installSheen() (materials/sheen.ts) sets `data-sheen` on <html> only for a mouse or trackpad and no
+   reduced motion, and writes the pointer's place inside each lit element to --sheen-x/--sheen-y and
+   a 0 or 1 to --sheen-o. The edge is the element's own 1px ring, masked out of a soft spot of light, so
+   it brightens only where the pointer is near. Without the flag nothing here paints. */
+:where([data-material="bar"], [data-material="side-rail"], [data-material="menu"], [data-material="sheet"], [data-material="toast"], [data-material="control"], [data-material="panel"], [data-material="tile"], [data-material="edge"]) { position: relative; }
+:root[data-sheen] :is([data-material="bar"], [data-material="side-rail"], [data-material="menu"], [data-material="sheet"], [data-material="toast"], [data-material="control"], [data-material="tile"], [data-material="edge"])::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  padding: var(--sheen-edge, 1px);
+  border-radius: inherit;
+  pointer-events: none;
+  background:
+    linear-gradient(color-mix(in srgb, var(--sheen-light, var(--sheen-rim)) calc(var(--sheen-base, 0) * 100%), transparent) 0 0),
+    radial-gradient(var(--sheen-reach, var(--sheen-radius)) circle at var(--sheen-x, -999px) var(--sheen-y, -999px),
+      color-mix(in srgb, var(--sheen-light, var(--sheen-rim)) calc((1 - var(--sheen-base, 0)) * 100%), transparent),
+      color-mix(in srgb, var(--sheen-light, var(--sheen-rim)) calc((1 - var(--sheen-base, 0)) * var(--sheen-m1, 57%)), transparent) 30%,
+      color-mix(in srgb, var(--sheen-light, var(--sheen-rim)) calc((1 - var(--sheen-base, 0)) * var(--sheen-m2, 7%)), transparent) 65%,
+      transparent var(--sheen-end, 70%));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  opacity: var(--sheen-o, 0);
+  transition: opacity var(--dur-base) var(--ease-soft), --sheen-base var(--dur-base) var(--ease-soft);
+}
+/* Under the pointer a clickable item's whole edge lights to the same level as the spot's peak (the spot gives way to it). */
+@property --sheen-base { syntax: '<number>'; inherits: false; initial-value: 0; }
+:root[data-sheen] [data-sheen-in]::after { --sheen-base: 1; }
+/* Large surfaces get a stronger, wider, slightly thicker edge: the same light is lost on a big card. */
+:root[data-sheen] :is([data-material="tile"], [data-material="sheet"])::after {
+  --sheen-light: var(--sheen-rim-large);
+  --sheen-reach: var(--sheen-radius-large);
+  --sheen-edge: var(--sheen-edge-large);
+  --sheen-m1: 45%; --sheen-m2: 14%; --sheen-end: 100%; /* a gentler, longer fade than the linear one small surfaces keep */
+}
+/* Most tiles are artwork the size of a poster or a card, where the large reach floods the whole edge: they reach as far
+   as an item does. A tile that is really large (the hero, Hero.css) takes the large reach back. */
+:root[data-sheen] [data-material="tile"]::after { --sheen-reach: var(--sheen-radius-item); }

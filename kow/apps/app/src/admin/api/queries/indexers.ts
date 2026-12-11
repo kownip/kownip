@@ -1,0 +1,55 @@
+/* Indexers and the release search of the portal (moss `docs/downloaders.md`). */
+import { api, type components } from '@kow/shared'
+import { SEARCH_TIMEOUT_MS, createGrab, type FoundRelease } from '../../../queries/releases'
+import { useQuery, useMutation } from '@tanstack/react-query'
+import { downloadsChanged } from '../../../changed'
+import { useSaving } from '../useSaving'
+import { acquisitionKeys } from './acquisitionKeys'
+
+type S = components['schemas']
+export type { FoundRelease }
+export type Indexer = S['Indexer']
+export type IndexerInput = S['IndexerInput']
+export type IndexerTestResult = S['IndexerTestResult']
+export type IndexerStatus = S['IndexerStatus']
+export type ReleaseSearchInput = S['ReleaseSearchInput']
+
+const saveIndexer = (body: IndexerInput, id?: string) =>
+  id ? api.put('/api/v1/admin/indexers/{id}', { path: { id }, body }) : api.post('/api/v1/admin/indexers', { body })
+const deleteIndexer = (id: string) => api.delete('/api/v1/admin/indexers/{id}', { path: { id } })
+const resumeIndexer = (id: string) => api.post('/api/v1/admin/indexers/{id}/resume', { path: { id } })
+const testIndexer = (body: IndexerInput) => api.post('/api/v1/admin/indexer-tests', { body })
+const searchReleases = (body: ReleaseSearchInput) => api.post('/api/v1/admin/release-searches', { body, timeoutMs: SEARCH_TIMEOUT_MS })
+
+export const useIndexers = () => useQuery({ queryKey: acquisitionKeys.indexers, queryFn: () => api.get('/api/v1/admin/indexers') })
+
+export const useSaveIndexer = () =>
+  useSaving(({ indexer, existing }: { indexer: IndexerInput; existing?: string }) => saveIndexer(indexer, existing), [acquisitionKeys.indexers])
+
+export const useDeleteIndexer = () => useSaving(deleteIndexer, [acquisitionKeys.indexers])
+export const useTestIndexer = () => useSaving(testIndexer, [acquisitionKeys.indexers])
+export const useResumeIndexer = () => useSaving(resumeIndexer, [acquisitionKeys.indexers])
+export const useSearchReleases = () => useMutation({ mutationFn: searchReleases })
+export const useGrab = () => useSaving(createGrab, [acquisitionKeys.grabs], downloadsChanged)
+const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+
+const at = (iso: string) => {
+  const date = new Date(iso)
+  return date.toDateString() === new Date().toDateString() ? time(iso) : date.toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })
+}
+
+/** The indexer's state in a few words, `undefined` when it is fine. */
+export function indexerPause(status: IndexerStatus): string | undefined {
+  const until = (iso: string | null) => (iso ? ` until ${at(iso)}` : '')
+  switch (status.state) {
+    case 'failing': return `Paused${until(status.paused_until)} after ${status.failures} ${status.failures === 1 ? 'failure' : 'failures'}`
+    case 'limited': return `Request limit reached${until(status.paused_until)}`
+    case 'query_limit': return `Request limit used up${until(status.paused_until)}`
+    case 'grab_limit': return `Grab limit used up${until(status.grabs_paused_until)}`
+    case 'grabs_limited': return `Download limit reached${until(status.grabs_paused_until)}`
+    default: return undefined
+  }
+}
+
+/** Whether Resume clears the state: pauses can be cleared, used-up limits set on the indexer cannot. */
+export const canResume = (status: IndexerStatus) => ['failing', 'limited', 'grabs_limited'].includes(status.state)

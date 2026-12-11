@@ -1,0 +1,281 @@
+/* The Lounge widget: the header button, its popover (a bottom sheet on a phone) and the views inside. Surfaces are material
+   roles (Glass `menu` for the panel, `well` for rows); this file only lays them out. */
+
+.lg-btn { position: relative; }
+.lg-btn svg { width: var(--icon); height: var(--icon); }
+.lg-badge { position: absolute; top: 2px; right: 0; min-width: 16px; height: 16px; padding: 0 4px; border-radius: var(--radius-control); background: var(--accent); color: var(--ground); font-size: var(--fs-2xs); font-weight: 600; line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; animation: lg-pop-in var(--dur-base) var(--ease-overshoot); }
+@keyframes lg-pop-in { from { transform: scale(0.5); opacity: 0; } }
+/* A prompt waits for this person: the button breathes until it is answered. */
+.lg-btn[data-pulse] svg { animation: lg-pulse var(--dur-loop) var(--ease-in-out) infinite alternate; }
+.lg-btn[data-pulse]::after { content: ''; position: absolute; top: 4px; left: 4px; width: 8px; height: 8px; border-radius: 50%; background: var(--warning); }
+@keyframes lg-pulse { to { transform: scale(1.18); } }
+.lg-btn--player { width: 40px; height: 40px; }
+
+/* The header pill. Out of a room it is the round icon button. In a room the same button grows into a pill: still, status,
+   title, avatars, and a Join button when a title waits for this person. The width eases to the measured content
+   (`--dur-slow`, `--ease-elastic`), so a join, a leave or a new title resizes it smoothly; each part cross-fades. */
+.lg-pill { position: relative; display: inline-block; flex: none; height: 44px; overflow: hidden; border-radius: var(--radius-control); vertical-align: middle; transition: width var(--dur-slow) var(--ease-elastic), background-color var(--dur-fast) var(--ease-soft), box-shadow var(--dur-fast) var(--ease-soft); }
+.lg-pill .lg-btn { margin: 0; }
+.lg-pill-in { display: inline-flex; align-items: center; gap: 4px; width: max-content; max-width: 300px; height: 100%; }
+/* The pill is always a glass control, like the nav capsule and the account button beside it (data-material="control").
+   Its 1px border sits outside the measured width, and the height drops by 2px so the pill stays 44px tall. Out of a
+   room it is a 44px circle with the icon; in a room it widens to show the room. */
+.lg-pill[data-material] { box-sizing: content-box; height: 42px; }
+.lg-pill[data-needs] { background-image: linear-gradient(var(--notice-tint), var(--notice-tint)); border-color: var(--notice-line); }
+.lg-pill .lg-btn { display: flex; align-items: center; justify-content: flex-start; gap: 8px; width: auto; min-width: 0; flex: 0 1 auto; height: 100%; margin: 0; padding: 0 12px 0 6px; border-radius: var(--radius-control); background: none; color: var(--text); }
+.lg-pill[data-state="out"] .lg-btn { justify-content: center; width: 42px; padding: 0; }
+/* The whole pill is the button: the trigger's ::before covers the pill, and the Join button sits above it. The lit
+   state is drawn on the pill, not on the trigger alone. */
+.lg-pill .lg-btn, .lg-pill .lg-btn:hover, .lg-pill .lg-btn[aria-expanded="true"] { position: static; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.lg-pill .lg-btn::before { content: ''; position: absolute; inset: 0; border-radius: inherit; }
+.lg-pill:has(.lg-btn:hover, .lg-btn[aria-expanded="true"]) { background-image: linear-gradient(var(--glass-row-hover), var(--glass-row-hover)); }
+.lg-fade { animation: lg-fade-in var(--dur-base) var(--ease-soft); }
+@keyframes lg-fade-in { from { opacity: 0; } }
+.lg-fade:has(> svg) { display: grid; place-items: center; }
+
+.lg-still { display: grid; place-items: center; flex: none; width: 30px; height: 30px; overflow: hidden; border-radius: 50%; background: var(--well); color: var(--muted); }
+.lg-still img { width: 100%; height: 100%; object-fit: cover; }
+/* With no poster (no title yet) the icon sits right on the glass, like the out-of-room button, not in a dark well. */
+.lg-pill .lg-still:not(:has(img)) { background: none; color: var(--text); }
+.lg-pill .lg-still svg { width: 18px; height: 18px; }
+.lg-status { display: grid; place-items: center; flex: none; width: 14px; height: 14px; color: var(--text); }
+.lg-status:empty { display: none; }
+.lg-pill .lg-status svg { width: 12px; height: 12px; }
+/* Solid pause bars: outlined at 12px they look like a missing-glyph box. */
+.lg-pill .lg-status svg rect { fill: currentColor; }
+/* Playing: three bars that rise and fall. Under reduced motion they stand still at three heights. */
+.lg-bars { display: flex; align-items: flex-end; gap: 2px; height: 12px; }
+.lg-bars i { width: 3px; height: 100%; border-radius: var(--radius-control); background: var(--accent); transform-origin: bottom; animation: lg-bar var(--dur-loop) var(--ease-in-out) infinite alternate; }
+.lg-bars i:nth-child(1) { scale: 1 0.5; animation-delay: calc(var(--dur-loop) * -0.6); }
+.lg-bars i:nth-child(2) { scale: 1 1; animation-delay: calc(var(--dur-loop) * -0.2); }
+.lg-bars i:nth-child(3) { scale: 1 0.7; animation-delay: calc(var(--dur-loop) * -0.9); }
+@keyframes lg-bar { from { scale: 1 0.3; } to { scale: 1 1; } }
+
+/* The title. When it is wider than the pill it travels slowly to its end and back, resting at each end, with faded edges. */
+.lg-txt { display: block; flex: 0 1 auto; min-width: 0; margin: 0 -6px; padding: 0 6px; overflow: hidden; color: var(--text); font-size: var(--fs-xs); font-weight: 500; white-space: nowrap; }
+.lg-marq { display: inline-block; white-space: nowrap; }
+.lg-pill[data-marquee] .lg-txt { -webkit-mask-image: linear-gradient(90deg, transparent, #000 6px, #000 calc(100% - 6px), transparent); mask-image: linear-gradient(90deg, transparent, #000 6px, #000 calc(100% - 6px), transparent); }
+.lg-pill[data-marquee] .lg-marq { animation: lg-marquee calc(var(--dur-loop) * var(--lg-marquee-n, 6)) var(--ease-in-out) infinite; }
+@keyframes lg-marquee {
+  0%, 18% { translate: 0; }
+  50%, 68% { translate: var(--lg-shift); }
+  100% { translate: 0; }
+}
+
+.lg-avs { display: flex; align-items: center; flex: none; padding-left: 2px; }
+.lg-av { display: grid; border-radius: 50%; box-shadow: 0 0 0 2px var(--ground); }
+.lg-av + .lg-av { margin-left: -6px; }
+.lg-av[data-ring] { box-shadow: 0 0 0 2px var(--warning); }
+.lg-av .avatar-disc { width: 20px; height: 20px; font-size: var(--fs-2xs); }
+.lg-more { margin-left: 4px; color: var(--muted); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; }
+.lg-pill-join { position: relative; z-index: 1; flex: none; height: 30px; margin-right: 7px; padding: 0 14px; font-size: var(--fs-xs); }
+
+@media (max-width: 860px) {
+  /* A phone keeps the still and the status only; the amber edge stays. */
+  .lg-txt, .lg-avs, .lg-pill-join { display: none; }
+  .lg-pill:not([data-state="out"]) .lg-btn { gap: 6px; height: 100%; padding: 0 9px 0 4px; }
+  .lg-pill[data-state="out"] .lg-btn { width: 38px; }
+  .lg-pill { height: 40px; }
+  .lg-pill[data-material] { height: 38px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  /* No travel: the title is cut with an ellipsis (the full text is the tooltip), and the pill changes size at once. */
+  .lg-pill { transition: none; }
+  .lg-pill[data-marquee] .lg-txt { -webkit-mask-image: none; mask-image: none; }
+  .lg-marq, .lg-pill[data-marquee] .lg-marq { display: block; overflow: hidden; text-overflow: ellipsis; animation: none; }
+}
+
+.lg-btn--player .lg-badge { top: -4px; right: -4px; }
+
+/* The open fade runs on the glass itself, not on .lg-pop. Opacity below 1 on an ancestor turns off the glass blur (the
+   ancestor becomes the backdrop root), so the panel would show clear and then snap to frosted at the end of the fade. */
+.lg-pop { position: fixed; z-index: 52; width: min(380px, calc(100vw - 24px)); max-height: min(72vh, 560px); }
+.lg-glass { max-height: inherit; overflow-y: auto; overscroll-behavior: contain; padding: 10px; scrollbar-width: thin; scrollbar-color: var(--control) transparent; animation: lg-open var(--dur-fast) var(--ease-out); }
+@keyframes lg-open { from { opacity: 0; translate: 0 -4px; } }
+.lg-drawer .lg-view { padding: 0; }
+/* The phone sheet is the bottom Drawer: its grab bar on top, its close button at the top right. */
+.lg-drawer .drawer-body { padding-top: 4px; }
+
+.lg-view { display: grid; gap: 10px; align-content: start; color: var(--text); font-size: var(--fs-sm); }
+.lg-head { display: flex; align-items: center; gap: 8px; min-height: var(--control-height); }
+.lg-head h2 { flex: 1; min-width: 0; margin: 0; padding-left: 4px; font-size: var(--fs-md); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lg-back { width: var(--control-height); height: var(--control-height); }
+.lg-title { margin: 0; color: var(--muted); }
+.lg-state { margin: 0; font-variant-numeric: tabular-nums; }
+.lg-note { margin: 0; padding: 0 4px; color: var(--muted); }
+.lg-hint { margin: 0; padding: 0 4px; color: var(--faint); font-size: var(--fs-xs); }
+.lg-sub { margin: 4px 4px 0; color: var(--muted); font-size: var(--fs-xs); font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; }
+.lg-link { padding: 0; border: 0; background: none; color: var(--text); font: inherit; text-decoration: underline; cursor: pointer; }
+
+.lg-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; max-height: 40vh; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--control) transparent; }
+.lg-main { display: grid; flex: 1; min-width: 0; gap: 2px; }
+.lg-main b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lg-main span { color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* A room to join: the picture of its title, three lines of text, the round Join button. A locked room's code form opens
+   under the row, inside the same card. */
+.lg-room { display: grid; gap: 10px; padding: 8px; border-radius: var(--radius-nested); color: var(--text); transition: background-color var(--dur-fast) var(--ease-soft); }
+.lg-room:has(.lg-room-join:hover:not(:disabled)) { background-image: linear-gradient(var(--glass-row-hover), var(--glass-row-hover)); }
+.lg-room[data-full] .lg-room-art, .lg-room[data-full] .lg-main { opacity: 0.6; }
+.lg-room-row { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.lg-room-art { display: grid; place-items: center; flex: none; width: 120px; aspect-ratio: 16 / 9; overflow: hidden; border-radius: var(--radius-item); background: var(--well); color: var(--muted); }
+.lg-room-art img { width: 100%; height: 100%; object-fit: cover; }
+.lg-room-art svg { width: var(--icon); height: var(--icon); }
+.lg-room .lg-main { gap: 4px; }
+.lg-room .lg-main b { font-size: var(--fs-md); }
+/* Join: the same glass text button as "Join with code" below the list, small enough to sit beside the title. */
+.btn.lg-room-join { flex: none; gap: 6px; height: var(--control-height); padding: 0 14px 0 12px; font-size: var(--fs-sm); transition: scale var(--dur-base) var(--ease-elastic), background-color var(--dur-fast) var(--ease-soft); }
+.btn.lg-room-join svg { width: 16px; height: 16px; }
+.btn.lg-room-join:active:not(:disabled) { scale: 0.95; transform: none; transition-duration: var(--dur-fast); }
+.btn.lg-room-join:disabled { opacity: 0.4; cursor: default; }
+.lg-main .lg-room-title { color: var(--text); font-size: var(--fs-sm); }
+.lg-main .lg-room-title[data-none] { color: var(--faint); font-style: italic; }
+/* A rule splits what plays (above) from who is in the room (below). The top padding leaves room for the host crown. */
+.lg-room-meta { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 14px 4px 2px; border-top: 1px solid var(--surface-line); color: var(--muted); }
+/* Faces: the host in front with a crown, up to 3 members behind it, each cut out of the one behind by a dark ring. */
+/* The crown hangs above the faces (out of flow), so the faces stay centred on the text. The row's top padding makes room for it. */
+.lg-faces { display: flex; flex: none; isolation: isolate; }
+.lg-face { position: relative; display: grid; }
+.lg-face + .lg-face { margin-left: -8px; }
+.lg-face:nth-child(1) { z-index: 4; }
+.lg-face:nth-child(2) { z-index: 3; }
+.lg-face:nth-child(3) { z-index: 2; }
+.lg-face:nth-child(4) { z-index: 1; }
+.lg-face .avatar-disc { width: 26px; height: 26px; box-shadow: 0 0 0 2px var(--surface); font-size: var(--fs-2xs); letter-spacing: -0.02em; line-height: 1; }
+.lg-face:not([data-host]) .avatar-disc { color: var(--muted); }
+/* Fitted to the 26px face: the viewBox starts 5px above the circle, so the points rise over it and the band follows its top edge. */
+/* The host's crown sits on the top right of the 26px face, turned 30deg. Its base line (9px wide at 15px) is a chord
+   of the circle: both ends lie on the edge. The base centre is 12.2px out from the face centre, along the 30deg line (0deg is straight up). */
+.lg-face-crown { position: absolute; z-index: 1; top: -10.3px; left: 11.6px; width: 15px; height: 15px; transform-origin: 7.5px 12.75px; rotate: 30deg; color: var(--warning); fill: var(--warning); filter: drop-shadow(0 0 1px var(--surface)); pointer-events: none; }
+.lg-room-who { flex: 1; min-width: 0; overflow: hidden; font-size: var(--fs-xs); text-overflow: ellipsis; white-space: nowrap; }
+.lg-room-tag { display: inline-flex; align-items: center; gap: 3px; flex: none; padding: 1px 6px; border-radius: var(--radius-control); background: var(--pill-neutral-bg); color: var(--pill-neutral-ink); font-size: var(--fs-2xs); }
+.lg-room-tag svg { width: 11px; height: 11px; }
+.lg-room-code { padding: 0 0 2px; }
+
+/* The round Join (and Invite) button: lit glass, so it reads as the row's one action. */
+.icon-btn.lg-join { width: var(--control-height); height: var(--control-height); margin: 0; border-radius: var(--radius-control); color: var(--text); }
+.icon-btn.lg-join svg { width: 18px; height: 18px; }
+.icon-btn.lg-join:hover:not(:disabled) { color: var(--accent); }
+.icon-btn.lg-join:disabled { opacity: 0.4; cursor: default; }
+.icon-btn.lg-join[data-on] { color: var(--accent); }
+.icon-btn.lg-join:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 2px; }
+
+/* Below the rooms: the code field with its Join button, then Start across the width. */
+.lg-browse-foot { display: grid; gap: 8px; padding-top: 10px; border-top: 1px solid var(--surface-line); }
+.lg-field-row { align-items: center; }
+.btn.lg-start { display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: 100%; }
+.btn.lg-start svg { width: 16px; height: 16px; }
+.lg-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.lg-pair .btn.lg-start { padding: 0 12px; white-space: nowrap; transition: scale var(--dur-base) var(--ease-elastic), background-color var(--dur-fast) var(--ease-soft); }
+.lg-pair .btn.lg-start:active { scale: 0.95; transform: none; transition-duration: var(--dur-fast); }
+/* The field grows out of the button that opened it (left half: join, right half: create); its buttons pop in after. */
+/* The swap between the two buttons and a field is one quick fade with a small rise. It runs on each child, not on the
+   row: the glass buttons would lose their blur while a parent fades (see .lg-glass). */
+.lg-field-row[data-from] > *, .lg-pair[data-back] > * { animation: lg-swap-in var(--dur-base) var(--ease-out); }
+@keyframes lg-swap-in { from { opacity: 0; translate: 0 4px; } }
+
+/* Invite: the search field with its glass, the people under it, then the code to share. */
+.lg-find { position: relative; display: block; }
+.lg-find > svg { position: absolute; top: 50%; left: 12px; width: 16px; height: 16px; color: var(--muted); transform: translateY(-50%); pointer-events: none; }
+.lg-find .kow-input { width: 100%; padding-left: 36px; }
+.lg-find .kow-input:disabled { opacity: 0.6; }
+.lg-people { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; max-height: 40vh; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--control) transparent; }
+.lg-person { display: flex; align-items: center; gap: 10px; padding: 6px 4px 6px 6px; border-radius: var(--radius-item); }
+.lg-main .lg-person-warn { color: var(--warning); }
+.lg-code-text { display: grid; flex: 1; min-width: 0; gap: 1px; }
+.lg-code-text span { font-size: var(--fs-2xs); }
+.lg-act:disabled { opacity: 0.4; cursor: default; }
+.lg-mark { flex: none; padding: 2px 8px; border-radius: var(--radius-control); background: var(--pill-neutral-bg); color: var(--pill-neutral-ink); font-size: var(--fs-2xs); white-space: nowrap; }
+.lg-mark[data-mark="cant_play"], .lg-mark[data-mark="behind"], .lg-mark[data-mark="waited"] { background: var(--pill-warning-bg); color: var(--pill-warning-ink); }
+
+.lg-inline { display: flex; gap: 8px; }
+.lg-inline .kow-input { flex: 1; }
+
+.lg-members { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.lg-member { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 6px 4px; }
+.lg-member[data-offline] .lg-avatar, .lg-member[data-offline] .lg-name { opacity: 0.55; }
+.lg-avatar .avatar-disc { width: 28px; height: 28px; font-size: var(--fs-2xs); }
+.lg-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lg-crown { display: inline-grid; color: var(--warning); }
+.lg-crown svg { width: 16px; height: 16px; }
+/* A row the host or acting host may act on is one button the width of the row; it opens the member's menu. */
+.lg-member[data-acts] { padding: 0; }
+.lg-member[data-acts] > .menu-wrap { flex: 1; min-width: 0; }
+.lg-member-btn { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 4px; border: 0; border-radius: var(--radius-item); background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; transition: background-color var(--dur-fast) var(--ease-soft); }
+.lg-member-btn:hover, .lg-member-btn[aria-expanded="true"] { background: color-mix(in srgb, var(--text) 8%, transparent); }
+
+.lg-code { display: flex; align-items: center; gap: 4px; padding: 8px 8px 8px 14px; border-radius: var(--radius-nested); }
+.lg-code span { color: var(--muted); }
+.lg-code b { flex: 1; font-family: var(--mono); font-weight: 600; letter-spacing: 0.06em; }
+.lg-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* The room's settings: the shared grouped list (SettingList). The name field sits on the right of its row. */
+.lg-settings { display: flex; flex-direction: column; }
+.lg-settings .lg-hint { margin-bottom: var(--space-md); }
+.lg-name-input { width: 60%; max-width: 220px; text-align: end; }
+
+/* The name field of the start dialog. */
+
+/* The join page and the resume card. */
+.lg-join { display: grid; gap: 12px; justify-items: start; max-width: 420px; }
+.lg-join h2 { margin: 0; font-size: var(--fs-md); }
+/* Above the player (z-index 60): after a reload on the watch page the card must still be reachable. */
+
+/* The in-room panel: the Now Playing card (or the empty frame), the members, then the icon row. */
+.lg-now { display: grid; grid-template-columns: 112px minmax(0, 1fr) auto; column-gap: 12px; row-gap: 10px; align-items: center; padding: 10px; border-radius: var(--radius-nested); }
+.lg-now[data-open] { cursor: pointer; transition: background-color var(--dur-fast) var(--ease-soft); }
+.lg-now[data-open]:hover { background: var(--glass-row-hover); }
+.lg-now-still { display: grid; place-items: center; aspect-ratio: 16 / 9; overflow: hidden; border-radius: var(--radius-item); background: var(--well); color: var(--muted); }
+.lg-now-still img { width: 100%; height: 100%; object-fit: cover; }
+.lg-now-still svg { width: var(--icon); height: var(--icon); }
+.lg-now-main { display: grid; gap: 2px; min-width: 0; }
+.lg-now-label { color: var(--muted); font-size: var(--fs-2xs); font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lg-now-show { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lg-now-ep { color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lg-now-bar { display: grid; gap: 6px; grid-column: 1 / -1; }
+.lg-progress { display: block; height: 4px; overflow: hidden; border-radius: var(--radius-control); background: var(--surface-line); }
+.lg-progress i { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+.lg-now-times { display: flex; justify-content: space-between; color: var(--muted); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; }
+.lg-act { width: var(--control-height); height: var(--control-height); margin: 0; }
+.lg-act svg { width: var(--icon); height: var(--icon); }
+.lg-act:hover { background: var(--glass-row-hover); color: var(--text); }
+.lg-act:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 2px; }
+.lg-act[data-tone="danger"] { color: var(--pill-negative-ink); }
+.lg-act[data-tone="danger"]:hover { background: var(--pill-negative-bg); color: var(--pill-negative-ink); }
+
+.lg-empty { display: grid; justify-items: center; gap: 4px; padding: 22px 16px; border-radius: var(--radius-nested); text-align: center; }
+.lg-empty-icon { display: grid; place-items: center; width: 40px; height: 40px; margin-bottom: 4px; border-radius: 50%; background: var(--well); color: var(--muted); }
+.lg-empty-icon svg { width: var(--icon); height: var(--icon); }
+.lg-empty b { font-weight: 600; }
+.lg-note-small { color: var(--muted); font-size: var(--fs-xs); }
+
+/* A member's status dot sits on the avatar's edge: green in sync, grey idle or offline, amber when it needs attention. */
+.lg-avatar { position: relative; display: grid; }
+.lg-dot { position: absolute; right: -1px; bottom: -1px; width: 10px; height: 10px; border-radius: 50%; box-shadow: 0 0 0 2px var(--ground); }
+.lg-dot[data-dot="sync"] { background: var(--positive); }
+.lg-dot[data-dot="quiet"] { background: var(--control); }
+.lg-dot[data-dot="warn"] { background: var(--warning); }
+.lg-state-text { flex: none; color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
+.lg-state-text[data-mark="cant_play"], .lg-state-text[data-mark="waited"], .lg-state-text[data-mark="behind"] { color: var(--warning); }
+
+/* Invite at the left, Settings in the middle, Leave and End at the right. */
+.lg-bar { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 4px; padding-top: 6px; border-top: 1px solid var(--surface-line); }
+.lg-bar-side { display: flex; align-items: center; gap: 4px; grid-column: 1; }
+.lg-bar-end { justify-content: flex-end; grid-column: 3; }
+.lg-bar-settings { grid-column: 2; height: var(--control-height-sm); gap: 6px; padding: 0 12px; font-size: var(--fs-xs); }
+/* The icon is as tall as the text: 1em of the button's font size. */
+.lg-bar-settings svg { width: 1em; height: 1em; flex: none; }
+.lg-code .lg-act { flex: none; }
+/* End or Leave asks in the bottom row: the question at the left, Cancel and the red button at the right. The swap in and
+   back out is the same fade and rise as "Join with code" (on the children, so the glass keeps its blur). */
+.lg-bar.lg-ask { display: flex; gap: 8px; }
+.lg-ask-text { flex: 1; min-width: 0; padding-left: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); font-size: var(--fs-xs); font-weight: 500; }
+.btn.lg-ask-btn { flex: none; gap: 6px; height: var(--control-height-sm); padding: 0 12px; font-size: var(--fs-xs); white-space: nowrap; }
+.btn.lg-ask-btn svg { width: 1em; height: 1em; flex: none; }
+.lg-ask > *, .lg-bar[data-back] > * { animation: lg-swap-in var(--dur-base) var(--ease-out); }
+
+
+@keyframes lg-pop-in { from { opacity: 0; scale: 0.8; } }
+
+/* On a phone the art gives room back to the room name. */
+@media (max-width: 860px) { .lg-room-art { width: 96px; } }

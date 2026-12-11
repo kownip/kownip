@@ -1,0 +1,51 @@
+/* Colour schemes: the one data hue and the glow behind the glass. Moss is the default (plain :root). A scheme
+   changes only --accent, --scan, the three --logo stops and the three --backdrop fields; the status colours
+   (--positive, --negative, --warning, --fail and the pills) keep their meaning in every scheme.
+   Like moss (green over teal), each scheme mixes two hues about 60 to 90 degrees apart, with a deeper
+   third field, at similar lightness so the blend stays smooth. Each accent is at least 9:1 on the ground
+   and 6.4:1 on the brightest rendered glow (moss is 8.4:1).
+   Each block also applies to `[data-swatch="<id>"]`, so a swatch of a scheme (Swatches) draws its --logo stops while
+   another scheme is on the page. Only the swatch's dot carries the attribute, so the other values change nothing.
+   The --logo stops come from COLOURS in design/branding/build.py. */
+
+/* moss: green over teal (the default) */
+:root, [data-swatch="moss"] {
+  --logo-1: #d6f58a; --logo-2: #9fd35c; --logo-3: #1e9a96;
+  --accent: #9fd35c; --scan: #9fd35c;
+  --backdrop-1: rgba(110, 170, 70, 0.40);
+  --backdrop-2: rgba(30, 125, 130, 0.36);
+  --backdrop-3: rgba(70, 120, 45, 0.30);
+}
+
+/* ocean: blue over teal, with an indigo depth */
+:root[data-scheme="ocean"], [data-swatch="ocean"] {
+  --logo-1: #8fe6dc; --logo-2: #5fb7e8; --logo-3: #3a62d6;
+  --accent: #5fb7e8; --scan: #5fb7e8;
+  --backdrop-1: rgba(45, 120, 215, 0.40);
+  --backdrop-2: rgba(20, 180, 170, 0.38);
+  --backdrop-3: rgba(70, 80, 205, 0.30);
+}
+/* canyon: gold over red-orange rock */
+:root[data-scheme="canyon"], [data-swatch="canyon"] {
+  --logo-1: #f8dc8a; --logo-2: #f0b44c; --logo-3: #d74632;
+  --accent: #f0b44c; --scan: #f0b44c;
+  --backdrop-1: rgba(205, 140, 35, 0.40);
+  --backdrop-2: rgba(215, 70, 50, 0.38);
+  --backdrop-3: rgba(170, 110, 25, 0.30);
+}
+/* nebula: violet over magenta, with an indigo depth */
+:root[data-scheme="nebula"], [data-swatch="nebula"] {
+  --logo-1: #dccbff; --logo-2: #b79cf2; --logo-3: #d24bb0;
+  --accent: #b79cf2; --scan: #b79cf2;
+  --backdrop-1: rgba(120, 85, 225, 0.42);
+  --backdrop-2: rgba(215, 75, 175, 0.34);
+  --backdrop-3: rgba(65, 80, 215, 0.32);
+}
+/* blossom: rose over coral, with a plum depth */
+:root[data-scheme="blossom"], [data-swatch="blossom"] {
+  --logo-1: #ffc4a2; --logo-2: #f08fb0; --logo-3: #9a3ea0;
+  --accent: #f08fb0; --scan: #f08fb0;
+  --backdrop-1: rgba(215, 85, 135, 0.38);
+  --backdrop-2: rgba(235, 125, 80, 0.34);
+  --backdrop-3: rgba(145, 60, 155, 0.32);
+}

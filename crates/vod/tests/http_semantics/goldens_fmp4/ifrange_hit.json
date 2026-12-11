@@ -1,0 +1,41 @@
+{
+  "absent_markers": [],
+  "description": "Range + matching If-Range -> 206, first 10 bytes",
+  "name": "ifrange_hit",
+  "normalize_origin": true,
+  "policy": "full",
+  "record_origin": "http://127.0.0.1:8001",
+  "recorded_from": "http://127.0.0.1:8001",
+  "request": {
+    "headers": {
+      "If-Range": "\"-1-23c\"",
+      "Range": "bytes=0-9"
+    },
+    "method": "GET",
+    "path": "/local/hlsfmp4/content/avc_aac.mp4/index.m3u8"
+  },
+  "response": {
+    "body_len": 10,
+    "body_len_normalized": 10,
+    "body_sha256": "9baf199123754bc72264f3738101fc4558b72bbd794dfcd728621c6a61b3c2bc",
+    "body_sha256_normalized": "9baf199123754bc72264f3738101fc4558b72bbd794dfcd728621c6a61b3c2bc",
+    "headers": {
+      "accept-ranges": null,
+      "access-control-allow-origin": "*",
+      "cache-control": null,
+      "content-length": "10",
+      "content-range": "bytes 0-9/572",
+      "content-type": "application/vnd.apple.mpegurl",
+      "etag": "\"-1-23c\"",
+      "expires": null,
+      "last-modified": null
+    },
+    "status": 206
+  },
+  "slice": {
+    "first": 0,
+    "last": 9,
+    "of": "hls_playlist",
+    "total": 572
+  }
+}

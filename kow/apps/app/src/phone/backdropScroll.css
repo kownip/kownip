@@ -1,0 +1,9 @@
+/* The phone backdrop's scroll effect, run by the browser where it can (scroll-driven animations): the layer lags the
+   page (0.4 of the scroll, up to the backdrop's height --bd-h) and dims to half over the first half of that height.
+   It runs on the compositor, in step with the scroll. Without support, phone/backdropScroll.ts sets --bd-y and --bd-o
+   from a scroll listener instead. Reduced motion turns every animation off (base.css), so the layer stays put. */
+@keyframes bd-lag { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(0, calc(var(--bd-h) * 0.4), 0); } }
+@keyframes bd-dim { from { opacity: 1; } to { opacity: 0.5; } }
+/* Use: give the layer --bd-h (the backdrop's height), then inside @supports (animation-timeline: scroll()):
+   will-change: transform, opacity; animation: bd-lag linear both, bd-dim linear both;
+   animation-timeline: scroll(nearest), scroll(nearest); animation-range: 0 var(--bd-h), 0 calc(var(--bd-h) / 2); */
