@@ -124,9 +124,9 @@ only a nested NZB, nothing playable, missing articles); sample STAT per `Rules` 
 playable file, sample = 5 %); `Progress` with the current step for the client items view; the release record (PAR2
 set, posted date) the engine stores today (`release_of`, `UsenetRelease`). Write `docs/u4-planner-parity.md`: every
 behaviour of the old planner, kept or dropped, with the reason for each drop.
-- [ ] Planner tests on the loopback server: obfuscated, PAR2-named, RAR, 7z, plain and split NZBs; each refusal.
-- [ ] Not wired into the engine yet.
-- Verification: `cargo test -p moss-usenet plan`, `make check`.
+- [x] Planner tests on the loopback server: obfuscated, PAR2-named, RAR, 7z, plain and split NZBs; each refusal (13 suites).
+- [x] Not wired into the engine yet.
+- Verification: `cargo test -p moss-usenet plan` (13 pass), `make check` (1090 pass in 56.04 s).
 
 ### P3. Switch-over
 - [ ] `UsenetRuntime` (decision 6). `engine_usenet.rs` imports with `plan`, downloads through `Source` readers
@@ -181,3 +181,4 @@ U4 stays in `TODO.md` until these pass.
 | handoff | P1 worker cancelled before its first edit | Work moves to another machine; one agent per phase |
 | 06:53 | Takeover on local Mac; workers on Gemini 4 Hydrogen | Owner asked to spawn Hydrogen instead of Sonnet; live provider (`newshosting`) and `ssh starr` are both available here |
 | 07:10 | P1 verified & pushed (`f58e1621`); kept Handoff Decisions 1, 3, 5 over pre-split `usenet-engine.md` §1 | Scout reran all P1 checks (green); noted §11 extra starr targets for P6 |
+| 07:25 | P2 verified & pushed (`c9a3a849`); `plan` takes `&Arc<Client>`, `SourceReader::Plain(Box<SegmentReader>)` | Readers require `Arc<Client>`; boxing satisfies `clippy::large_enum_variant`; 95–100 % PAR2 guard compares decoded yEnc `file_size` |
