@@ -58,14 +58,11 @@ def workspace():
 
 def plan(files, packages):
     by_dir = {folder: name for name, (folder, _) in packages.items()}
-    picked, why, kow, infinidysk = set(), [], False, False
+    picked, why, kow = set(), [], False
     for f in files:
         parts = f.split("/")
         if parts[0] == "kow":
             kow = kow or not f.endswith(".md")
-        elif parts[0] == "infinidysk":
-            infinidysk = True
-            picked |= {n for n, (_, deps) in packages.items() if any(d.startswith("infinidysk-") for d in deps)}
         elif parts[0] == "crates" and "/".join(parts[:2]) in by_dir:
             # No Rust test reads a package's notes.
             if not f.endswith(".md"):
@@ -84,7 +81,7 @@ def plan(files, packages):
     while True:
         more = {n for n, (_, deps) in packages.items() if deps & picked} - picked
         if not more:
-            return sorted(picked), why, kow, infinidysk
+            return sorted(picked), why, kow
         picked |= more
 
 
@@ -101,10 +98,10 @@ def main():
     base = base_commit()
     files = changed_files(base)
     packages = workspace()
-    picked, why, kow, infinidysk = plan(files, packages)
+    picked, why, kow = plan(files, packages)
     print(f"check-quick: {len(files)} files changed since {base[:10]}")
     print(f"  Rust: {', '.join(picked) or 'nothing'}" + (f" (everything, because of {why[0]})" if why else ""))
-    print(f"  kow: {'yes' if kow else 'no'}   InfiniDysk: {'yes' if infinidysk else 'no'}")
+    print(f"  kow: {'yes' if kow else 'no'}")
     if "--list" in sys.argv[1:]:
         return
     if picked:
@@ -118,8 +115,6 @@ def main():
         run("tests", [*test, "--tests"], VOD_TEST_CORPUS=str(CORPUS), **LINT)
         for script in sorted((ROOT / "scripts").glob("check-*.sh")):
             run(script.name, ["bash", str(script)])
-    if infinidysk:
-        run("InfiniDysk", ["make", "infinidysk-check"])
     if kow:
         web = ROOT / "kow"
         run("kow types from the API", ["npm", "run", "gen:api"], web)

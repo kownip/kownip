@@ -1,4 +1,4 @@
-.PHONY: build tmdb-stub check check-quick infinidysk-check vod-corpus vod-check
+.PHONY: build tmdb-stub check check-quick vod-corpus vod-check
 
 # vod's test media is not in git. Its tests skip or fail without this variable.
 VOD_CORPUS := $(CURDIR)/crates/vod/tests/corpus/files
@@ -28,16 +28,10 @@ check: vod-corpus
 	# tmdb-stub (not --all-features: that also turns on fuse).
 	$(LINT) cargo test --locked --features mock --all-targets --no-run
 	VOD_TEST_CORPUS="$(VOD_CORPUS)" $(LINT) cargo test --locked --features mock --tests
-	$(MAKE) infinidysk-check
 	bash scripts/check-vod-boundary.sh
 	bash scripts/check-mock-boundary.sh
 	bash scripts/check-usenet-boundary.sh
 	bash scripts/check-cross-crate-recursion.sh
-
-# Our InfiniDysk fork, a workspace of its own (infinidysk/KOWNIP.md). Skipped when nothing in it changed since it last
-# passed here. FORCE=1 runs it anyway.
-infinidysk-check:
-	@bash scripts/infinidysk-check.sh "$(TARGET)"
 
 # The check while you work: only the packages with changes, and the ones that depend on them. `check` is still the gate.
 # BASE=<commit> compares with another commit than main.

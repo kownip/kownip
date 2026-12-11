@@ -1,8 +1,0 @@
-schema = 1
-name = "Usenetdeal"
-website = "https://usenetdeal.com"
-backbone = "abavia"
-port = 563
-
-[[servers]]
-hostname = "news.usenetdeal.com"
