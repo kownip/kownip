@@ -1,0 +1,17 @@
+/* Home with no titles (HomeEmpty.tsx): centred in the window under the bar (less the page's own padding, see HomePage.css). */
+.hm-empty { min-height: calc(100dvh - var(--header-h) - var(--gap) * 2 - 96px); padding-block: var(--pad); }
+@media (max-width: 760px) {
+  .hm-empty { min-height: calc(100svh - var(--phone-bar-h) - var(--phone-tabs-h) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 32px); }
+}
+.hm-empty .btn { height: 48px; padding-inline: 24px; }
+.hm-empty .btn svg { width: 18px; height: 18px; }
+
+/* Three posters that fade into the page. They keep apart: the tile material is see-through. */
+.hm-empty-art { --poster-w: min(96px, 22vw); display: flex; align-items: end; gap: var(--gap); padding: 12px 12px 0; -webkit-mask-image: linear-gradient(#000 45%, transparent); mask-image: linear-gradient(#000 45%, transparent); }
+.hm-empty-poster { display: grid; place-items: center; width: var(--poster-w); aspect-ratio: 2 / 3; animation: hm-empty-in var(--dur-slow) var(--ease-out) backwards; }
+.hm-empty-poster:nth-child(1) { --from-x: 40%; rotate: -5deg; }
+.hm-empty-poster:nth-child(2) { width: calc(var(--poster-w) * 1.25); color: var(--accent); }
+.hm-empty-poster:nth-child(3) { --from-x: -40%; rotate: 5deg; }
+.hm-empty-poster svg { width: 32px; height: 32px; }
+.hm-empty-poster:nth-child(2) svg { width: 44px; height: 44px; fill: currentColor; }
+@keyframes hm-empty-in { from { opacity: 0; rotate: 0deg; translate: var(--from-x, 0) 10px; } }
