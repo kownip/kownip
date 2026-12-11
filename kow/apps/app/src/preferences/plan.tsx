@@ -131,7 +131,6 @@ export const APPEARANCE: Tab[] = [
         rows: [
           choice('mode', 'Mode', 'Light, dark, or whichever your device is using.', ['Light', 'Dark', 'System'], 'System'),
           { id: 'accent', name: 'Color scheme', desc: 'The color of selections, links and progress, and the glow behind the glass.', control: <ColorScheme /> },
-          toggle('contrast', 'High contrast', 'Stronger text and borders so surfaces are easier to tell apart.', false),
           choice('background', 'Background', 'What sits behind the glass.', ['Solid', 'Gradient', 'Artwork']),
           choice('radius', 'Corner radius', 'How round buttons, panels and cards are.', ['Sharp', 'Soft', 'Round'], 'Soft'),
         ],
