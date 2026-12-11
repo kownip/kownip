@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAcquisition, useErrorToast, useServerInfo, useToast } from '@kow/shared'
 import { useRoomPlay } from '../../lounge/roomPlay'
@@ -89,39 +89,6 @@ export function useFoldedLabels(active: boolean, labels: string) {
     return () => watch?.disconnect()
   }, [active, labels])
   return ref
-}
-
-/** Fits a heading to two lines: when its text would take a third line, the font steps down from the CSS size, but not
-    below the `--fs-lg` size, so it stays easy to read. A title still too long at that size is cut at two lines with an
-    ellipsis (the CSS line clamp). It refits when the heading's width changes; give the heading `key={text}` so a new
-    text is a new heading, which fits afresh. */
-export function useTwoLineTitle() {
-  // A callback ref, because the heading appears only when the hero collapses, after the first render.
-  return useCallback((h: HTMLHeadingElement | null) => {
-    if (!h) return
-    let width = -1
-    const fit = () => {
-      if (h.clientWidth === width) return
-      width = h.clientWidth
-      // Measure unclamped, from the CSS size.
-      h.dataset.fitting = ''
-      h.style.removeProperty('font-size')
-      const style = getComputedStyle(h)
-      const max = parseFloat(style.fontSize)
-      const min = Math.min(max, parseFloat(style.getPropertyValue('--fs-lg')) || max)
-      const ratio = parseFloat(style.lineHeight) / max || 1.25
-      let size = max
-      while (size > min && h.scrollHeight > 2 * size * ratio + 1) {
-        size = Math.max(min, size - 1)
-        h.style.fontSize = `${size}px`
-      }
-      delete h.dataset.fitting
-    }
-    fit()
-    const watch = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(fit)
-    watch?.observe(h)
-    return () => watch?.disconnect()
-  }, [])
 }
 
 /** The dialog behind "File info…": what is on disk, for the person who asks. */

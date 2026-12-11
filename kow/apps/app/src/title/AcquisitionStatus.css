@@ -87,7 +87,7 @@ button.acq-pbtn:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2
 .td-chip[aria-pressed="true"] .acq-chip-coming { background: color-mix(in srgb, var(--ground) 45%, transparent); }
 
 /* ---- the Download overview strip, under the chips ---- */
-.acq-strip { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 12px; margin: -4px 0 16px; padding-inline: var(--td-inset); }
+.acq-strip { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 12px; margin: 2px 0 12px; padding-inline: var(--td-inset); }
 .acq-strip-sum { margin: 0; color: var(--muted); font-size: var(--fs-sm); }
 .acq-strip-sum b { color: var(--text); font-weight: 600; }
 .acq-strip-coming { color: var(--text); }
