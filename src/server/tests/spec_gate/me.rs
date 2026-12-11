@@ -71,7 +71,7 @@ pub(super) async fn run() -> Report {
         ),
         (
             "playback",
-            json!({"version": 1, "audio": {"language": "ja"}, "subtitles": {"mode": "always", "language": "none"}, "autoplay_next_episode": true}),
+            json!({"version": 1, "audio": {"language": "ja"}, "subtitles": {"mode": "always", "language": "none"}, "autoplay_next_episode": true, "seek_seconds": 15}),
             json!({"version": 1, "subtitles": {"mode": "forced"}}),
         ),
         (

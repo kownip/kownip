@@ -44,3 +44,4 @@ Each feature file starts with an H1 and one paragraph on what the user sees. The
 | A title no library has: the request card | [search-request.md](./search-request.md) | none yet | not driven |
 | System results for an admin | [search-admin.md](./search-admin.md) | none yet | not driven |
 | Search at phone width | [search-phone.md](./search-phone.md) | none yet | not driven |
+| Player seek interval and all seek methods | [player-seek.md](./player-seek.md) | `player-seek` | passes on desktop; `--phone` fails at `seek-mini` (2026-12-11 app bug) |

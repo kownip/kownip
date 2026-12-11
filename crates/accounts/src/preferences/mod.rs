@@ -93,6 +93,13 @@ pub const REGISTRY: &[Setting] = &[
         page: "playback",
     },
     Setting {
+        name: "user.settings.playback.seek_seconds",
+        key: keys::PLAYBACK,
+        label: "Seek interval",
+        description: "How many seconds the skip buttons and double-tap jump.",
+        page: "playback",
+    },
+    Setting {
         name: "user.settings.appearance.scheme",
         key: keys::APPEARANCE,
         label: "Appearance",

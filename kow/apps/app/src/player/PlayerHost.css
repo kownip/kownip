@@ -14,6 +14,7 @@
 
 .pl-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: var(--ground);  transition: opacity var(--dur-base) var(--ease-out); }
 .pl[data-boot] .pl-video { opacity: 0; } /* the picture waits behind the loading screen */
+.pl[data-mode="full"] .pl-video { touch-action: manipulation; }
 .pl[data-mode="mini"] .pl-video { cursor: inherit; }
 
 /* ---- the glass buttons ---- */
@@ -72,7 +73,8 @@
 .pl-mid > * { pointer-events: auto; width: 52px; height: 52px; }
 .pl-mid > .pl-big { width: var(--pl-big); height: var(--pl-big); }
 
-.pl-foot { position: absolute; left: max(28px, env(safe-area-inset-left)); right: max(28px, env(safe-area-inset-right)); bottom: max(24px, env(safe-area-inset-bottom)); }
+/* Cover a few pixels above the seek bar and the margin underneath it so missed clicks do not reach the video and pause playback. */
+.pl-foot { position: absolute; left: 0; right: 0; bottom: 0; padding: 12px max(28px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(28px, env(safe-area-inset-left)); }
 .pl-track { position: relative; height: 22px; display: flex; align-items: center; cursor: pointer; touch-action: none; }
 .pl-track::before { content: ""; position: absolute; left: 0; right: 0; height: 4px; border-radius: var(--radius-control); background: color-mix(in srgb, var(--text) 28%, transparent); transition: height var(--dur-fast) var(--ease-soft); }
 .pl-track i { position: absolute; left: 0; height: 4px; border-radius: var(--radius-control); }
@@ -166,7 +168,7 @@
 .pl-corner-line i { display: block; height: 100%; width: var(--played); background: var(--text); }
 
 /* The controls keep their physical size at any browser zoom (PlayerHost useZoomCompensation). */
-.pl-head, .pl-mid, .pl-foot, .pl-toast { zoom: var(--pl-ui, 1); }
+.pl-head, .pl-mid, .pl-foot, .pl-toast, .pl-side-hop { zoom: var(--pl-ui, 1); }
 
 @media (max-width: 700px) {
   .pl[data-mode="full"] { --pl-big: 64px; }
@@ -202,6 +204,17 @@
 @keyframes pl-hop-back { 35% { transform: rotate(-32deg) scale(1.12); } }
 @keyframes pl-hop-fwd { 35% { transform: rotate(32deg) scale(1.12); } }
 @keyframes pl-tally-pop { from { transform: translateY(6px) scale(.7); opacity: .4; } }
+
+/* A double-tap or double-click seek while controls are hidden shows the hop indicator on the tapped side. */
+.pl-side-hop { position: absolute; top: 50%; display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-radius: var(--radius-control); pointer-events: none; transform: translate(-50%, -50%); transition: opacity var(--dur-base) var(--ease-soft); animation: pl-side-in var(--dur-base) var(--ease-overshoot); }
+.pl-side-hop[data-dir="-1"] { left: 25%; }
+.pl-side-hop[data-dir="1"] { left: 75%; }
+.pl-side-hop[data-done] { opacity: 0; }
+.pl-side-hop .pl-hop { width: 20px; height: 20px; }
+.pl-side-hop svg { width: 100%; height: 100%; stroke-width: 1.4px; }
+.pl-side-hop svg * { vector-effect: non-scaling-stroke; }
+.pl-side-hop b { font-size: var(--fs-sm); font-variant-numeric: tabular-nums; animation: pl-tally-pop var(--dur-fast) var(--ease-out); }
+@keyframes pl-side-in { from { opacity: 0; transform: translate(-50%, -50%) scale(.9); } }
 
 /* Every shortcut answers: a press on its button, and a readout for the volume keys and M. */
 .pl-ping { display: grid; place-items: center; width: 100%; height: 100%; }
