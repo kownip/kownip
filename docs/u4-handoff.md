@@ -152,11 +152,11 @@ behaviour of the old planner, kept or dropped, with the reason for each drop.
   credits (0 code/manifest/script hits); `make check` (1095 pass in 101.68 s).
 
 ### P5. U4b: dependents for provider-free markers
-- [ ] The gone-source rule and the `dependents` count in `stream_sources.rs`, `client_redownload` and the spec text
-      (`api/openapi.yaml`): a Usenet file loses its source only when no Usenet provider is left. The torrent rule
+- [x] The gone-source rule and the `dependents` count in `stream_sources.rs`, `client_redownload` and the spec text
+      (`api/openapi.yaml`): a Usenet file loses its source only when no enabled Usenet provider is left. The torrent rule
       stays. The dialog text is in `kow/TODO.md`.
 - Verification: tests that deleting one of two Usenet clients counts 0 dependents, deleting the last counts every
-  Usenet file, and changing the only client's provider counts 0; `make check`.
+  Usenet file, and changing the only client's provider counts 0 (4 acquisition + 4 admin tests pass); `spec_gate` (33 pass); `make check` (1101 pass in 83.91 s).
 
 ### P6. The lever for the owner's live gates
 - [ ] A dev command (extend `src/bin/usenet-check.rs` or add one) that reads one catalog file's marker through the
@@ -184,3 +184,4 @@ U4 stays in `TODO.md` until these pass.
 | 07:25 | P2 verified & pushed (`c9a3a849`); `plan` takes `&Arc<Client>`, `SourceReader::Plain(Box<SegmentReader>)` | Readers require `Arc<Client>`; boxing satisfies `clippy::large_enum_variant`; 95–100 % PAR2 guard compares decoded yEnc `file_size` |
 | 08:00 | P3 verified & pushed (`b6b7b85b`); `MemberReader`/`SourceReader` forward cache/report/gaps; empty provider pool supported | Keeps cache & miss reporting uniform across Plain & Member streams; `UsenetRuntime` starts cleanly with 0 providers |
 | 08:10 | P4 verified & pushed (`7f373100`); `testing`-feature check moved into `scripts/check-mock-boundary.sh` | Dropping `check-usenet-manifests.py` would otherwise have lost the product-build `testing`-feature guard |
+| 11:10 | P5 verified & pushed (`b9d22414`); `stream_sources::source_of` gates `BuiltinUsenet` on `enabled` | Matches `UsenetRuntime` and `EngineOpener` which only use enabled Usenet clients; disabling the last enabled client loses the Usenet source |
