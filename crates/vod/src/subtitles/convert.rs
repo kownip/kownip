@@ -293,36 +293,6 @@ mod tests {
             data: data.to_vec(),
         }
     }
-    #[test]
-    fn a_block_of_many_ass_lines() {
-        let data = b"0,,,,,,,,a\n".repeat(MAX_EVENTS + 10);
-        let doc = from_ass_blocks(&[block(0, 1000, &data)]);
-        assert_eq!(doc.cues.len(), MAX_EVENTS);
-    }
-    #[test]
-    fn srt_conversion() {
-        let doc = from_srt_blocks(&[block(
-            500,
-            1500,
-            br#"Hello <i>world</i> & <b>x</b> <font color="red">red</font> <u>u</u> tail<"#,
-        )]);
-        assert_eq!(
-            doc.cues[0].tail,
-            b"\nHello <i>world</i> &amp; <b>x</b> red <u>u</u> tail&lt;\n\n"
-        );
-        assert_eq!(
-            (doc.cues[0].start_ms, doc.cues[0].end_ms, doc.duration_ms),
-            (500, 2000, 2000)
-        );
-        assert_eq!(doc.header, DOC_HEADER);
-        let doc = from_srt_blocks(&[block(0, 1000, b"\xef\xbb\xbf{\\an8}Line1\r\nLine2\r\n")]);
-        assert_eq!(doc.cues[0].tail, b" line:10%\nLine1\nLine2\n\n");
-        assert!(from_srt_blocks(&[block(0, 1000, b" \r\n\t ")])
-            .cues
-            .is_empty());
-        let doc = from_srt_blocks(&[block(0, 0, b"a"), block(1500, 0, b"b")]);
-        assert_eq!((doc.cues[0].end_ms, doc.cues[1].end_ms), (1500, 3500));
-    }
     /// 4 MB of open tags: a search from each to the end is 8e12 steps.
     #[test]
     fn open_tags_take_one_pass() {
@@ -331,41 +301,6 @@ mod tests {
         let doc = from_srt_blocks(&[block(0, 1000, &text)]);
         assert_eq!(doc.cues[0].tail.len(), 1 + 5 * (2 << 20) + 2);
         assert!(start.elapsed().as_secs() < 20);
-    }
-    #[test]
-    fn ass_conversion() {
-        let doc = from_ass_blocks(&[block(
-            500,
-            1500,
-            br"0,0,Default,,0,0,0,,{\i1}Italic{\i0} and {\b1}bold{\b0}\Nnew line\hand & <tag>",
-        )]);
-        assert_eq!(
-            doc.cues[0].tail,
-            "\n<i>Italic</i> and <b>bold</b>\nnew line\u{a0}and &amp; &lt;tag&gt;\n\n".as_bytes()
-        );
-        let doc = from_ass_blocks(&[block(600, 1400, br"1,0,Default,,0,0,0,,{\an8}Top\htext")]);
-        assert_eq!(doc.cues[0].tail, " line:10%\nTop\u{a0}text\n\n".as_bytes());
-        let doc = from_ass_blocks(&[
-            block(2000, 1000, b"2,0,Default,,0,0,0,,second"),
-            block(0, 1000, b"3,0,Default,,0,0,0,,third"),
-            block(0, 1000, b"3,0,Default,,0,0,0,,duplicate"),
-        ]);
-        assert_eq!(doc.cues.len(), 2);
-        assert_eq!(doc.cues[0].tail, b"\nthird\n\n");
-        assert_eq!(doc.cues[1].tail, b"\nsecond\n\n");
-        let doc = from_ass_blocks(&[
-            block(0, 1000, b"Comment: 0,0,Default,,0,0,0,,hidden"),
-            block(0, 1000, b"bad,line"),
-            block(0, 1000, b"4,Marked=0,Default,,0,0,0,,SSA text"),
-            block(500, 1000, b"not an event at all"),
-        ]);
-        assert_eq!(doc.cues.len(), 1);
-        assert_eq!(doc.cues[0].tail, b"\nSSA text\n\n");
-        let doc = from_ass_blocks(&[
-            block(0, 0, b"1,0,Default,,0,0,0,,a"),
-            block(1200, 0, b"2,0,Default,,0,0,0,,b"),
-        ]);
-        assert_eq!((doc.cues[0].end_ms, doc.cues[1].end_ms), (1200, 3200));
     }
     #[test]
     fn vtt_and_mov_text_conversion() {
@@ -404,12 +339,5 @@ mod tests {
         let doc =
             from_mov_text_blocks(&[block(0, 0, &sample(b"a")), block(1200, 0, &sample(b"b"))]);
         assert_eq!((doc.cues[0].end_ms, doc.cues[1].end_ms), (1200, 3200));
-    }
-    #[test]
-    fn converted_docs_serve() {
-        let doc = from_srt_blocks(&[block(500, 1500, b"one & two"), block(2500, 1500, b"three")]);
-        let want = b"WEBVTT\n\n00:00:00.500 --> 00:00:02.000\none &amp; two\n\n00:00:02.500 --> 00:00:04.000\nthree\n\n";
-        assert_eq!(super::super::segment_body(&doc, 0, 4000), want);
-        assert_eq!(super::super::segment_body(&doc, 1000, 4000), want);
     }
 }

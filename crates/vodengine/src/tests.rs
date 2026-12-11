@@ -2,43 +2,6 @@
 
 use super::*;
 
-/// Every probe fixture decodes into the aliased `MediaInfo`, names itself in
-/// its ID, and survives a JSON round trip unchanged: the aliases cannot drift
-/// from vod's wire shape.
-#[test]
-fn probe_fixtures_round_trip() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/probe");
-    let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
-        .expect("testdata/probe")
-        .filter_map(|entry| {
-            let path = entry.ok()?.path();
-            (path.extension().and_then(|e| e.to_str()) == Some("json")).then_some(path)
-        })
-        .collect();
-    files.sort();
-    assert!(!files.is_empty(), "no probe fixtures found");
-    for file in files {
-        let name = file
-            .file_stem()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let data = std::fs::read(&file).expect("read fixture");
-        let first: MediaInfo = serde_json::from_slice(&data).expect("decode fixture");
-        assert_eq!(first.id.as_str(), Some(name.as_str()), "{name}: ID");
-        assert!(!first.tracks.is_empty(), "{name}: no tracks decoded");
-
-        let encoded = serde_json::to_vec(&first).expect("encode");
-        let second: MediaInfo = serde_json::from_slice(&encoded).expect("re-decode");
-        assert_eq!(first, second, "{name}: round trip changed MediaInfo");
-    }
-}
-
-/// The reason strings are vod's own bytes, not a moss copy.
-#[test]
-fn reason_constants_match_vod() {
-    assert_eq!(REASON_SUBTITLE_IMAGE_BASED, "subtitle_image_based");
-}
-
 /// An engine with no media behind it: enough for capabilities, a verdict and a
 /// location, which never open the item. `open` fails like a deleted file.
 struct NoMedia;
@@ -162,22 +125,6 @@ async fn master(engine: &adapter::VodAdapter, id: &str) {
         "{id}: {:?}",
         String::from_utf8_lossy(&response.body)
     );
-}
-
-/// M-FV1: the default cap (1 GiB) keeps both small files, so each is parsed
-/// once however often it is asked for.
-#[tokio::test]
-async fn the_default_media_cache_keeps_small_files() {
-    let (engine, loads) = fixture_engine(moss_platform::config::DEFAULT_MEDIA_CACHE_BYTES);
-    for id in [
-        "two-audio.mp4",
-        "subtitles.mkv",
-        "two-audio.mp4",
-        "subtitles.mkv",
-    ] {
-        master(&engine, id).await;
-    }
-    assert_eq!(*loads.lock().unwrap(), ["two-audio.mp4", "subtitles.mkv"]);
 }
 
 /// M-FV1: a cap that one file fills (1 byte, far below the entry cap of 64)

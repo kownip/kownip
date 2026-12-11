@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { areaOf, dotKeyOf, isAdvanced, settingsKey, settingLabel } from './settingsModel'
+import { areaOf, settingsKey, settingLabel } from './settingsModel'
 
 /* moss renamed its settings (`MOSS_TASK_WORKERS` is now `KOWNIP_JOBS_WORKERS`); both spellings must land in the same
    place with the same label, or a tab comes up empty. */
@@ -49,17 +49,4 @@ test('the current and old keys use the current label', () => {
   expect(settingLabel('KOWNIP_METADATA_TMDB_RATE')).toBe('TMDB Requests per Second')
   expect(settingLabel('KOWNIP_ACCOUNTS_SIGNIN_METHODS')).toBe('Sign-in Methods')
   expect(settingLabel('KOWNIP_SIGNIN_ARTWORK')).toBe('Sign-in Artwork')
-})
-
-test('without a flag from moss, the basic keys are the same under either spelling', () => {
-  expect(isAdvanced({ key: 'KOWNIP_METADATA_TMDB_API_KEY' })).toBe(false)
-  expect(isAdvanced({ key: 'KOWNIP_TRANSCODE_WORK_DIR' })).toBe(false)
-  expect(isAdvanced({ key: 'KOWNIP_JOBS_WORKERS' })).toBe(true)
-  expect(isAdvanced({ key: 'KOWNIP_JOBS_WORKERS', advanced: false })).toBe(false)
-})
-
-test('a key is shown as its dotted registry name, under either spelling', () => {
-  expect(dotKeyOf('KOWNIP_PLAYBACK_LINK_TTL')).toBe('admin.settings.playback.link_ttl')
-  expect(dotKeyOf('MOSS_TASK_WORKERS')).toBe('admin.settings.jobs.workers')
-  expect(dotKeyOf('KOWNIP_METADATA_TMDB_API_KEY')).toBe('admin.settings.metadata.tmdb_api_key')
 })

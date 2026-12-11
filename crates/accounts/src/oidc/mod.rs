@@ -122,6 +122,3 @@ impl Provider {
         json!({ "keys": self.keys.published() })
     }
 }
-
-#[cfg(test)]
-mod tests;

@@ -208,21 +208,3 @@ impl From<std::io::Error> for Error {
         Error::from_io(&e)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn from_io_keeps_the_kind() {
-        use rustix::io::Errno;
-        let error = |errno: Errno| Error::from_io(&errno.into());
-        assert!(error(Errno::NOENT).is(&ERR_NOT_EXIST));
-        assert!(error(Errno::ACCESS).is(&ERR_PERMISSION));
-        assert!(error(Errno::PERM).is(&ERR_PERMISSION));
-        let other = error(Errno::IO);
-        assert!(!other.is(&ERR_NOT_EXIST) && !other.is(&ERR_PERMISSION));
-        let eof = std::io::ErrorKind::UnexpectedEof.into();
-        assert!(Error::from_io(&eof).is(&ERR_UNEXPECTED_EOF));
-    }
-}

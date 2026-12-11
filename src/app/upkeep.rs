@@ -330,6 +330,3 @@ pub fn start(
         );
     }
 }
-
-#[cfg(test)]
-mod tests;

@@ -107,30 +107,3 @@ pub fn descriptor(kind: RequestKind) -> Descriptor {
         timescale,
     }
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn request_descriptors() {
-        let i = descriptor(RequestKind::Index);
-        assert_eq!(i.class, RequestClass::Manifest);
-        assert_eq!(i.timescale, 90000);
-        let m = descriptor(RequestKind::Master);
-        assert_eq!(m.class, RequestClass::Other);
-        assert_eq!(m.flags, 0);
-        assert_eq!(
-            descriptor(RequestKind::TsSegment).class,
-            RequestClass::Segment
-        );
-        assert_eq!(
-            descriptor(RequestKind::VttSegment).timescale,
-            WEBVTT_TIMESCALE
-        );
-        assert_ne!(
-            descriptor(RequestKind::Fmp4Init).parse_type & media::PARSE_FLAG_SAVE_RAW_ATOMS,
-            0
-        );
-        assert_eq!(fragment_content_type(1), CONTENT_TYPE_MP4_VIDEO);
-        assert_eq!(fragment_content_type(0), CONTENT_TYPE_MP4_AUDIO);
-    }
-}

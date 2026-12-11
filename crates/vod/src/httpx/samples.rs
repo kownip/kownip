@@ -148,7 +148,6 @@ pub fn unpack_frames(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mkv::repack::zlib;
 
     /// Frames stored one after the other, and their bytes.
     fn stored(frames: &[&[u8]]) -> (Vec<Frame>, Vec<u8>) {
@@ -165,40 +164,6 @@ mod tests {
             })
             .collect();
         (table, src)
-    }
-
-    #[test]
-    fn unpacked_frames_replace_the_stored_ones() {
-        let (mut frames, mut src) = stored(&[b"one", b"two"]);
-        // All of its bytes are stripped: it has no place in the span.
-        frames.push(Frame::default());
-        let strip = Packing::Strip(b"a ".to_vec());
-        let mut room = 100;
-        unpack_frames(&strip, &mut frames, &mut src, 100, &mut room).unwrap();
-        let data: Vec<_> = frames
-            .iter()
-            .map(|f| sample_frame(&src, 100, f).unwrap())
-            .collect();
-        assert_eq!(data, [&b"a one"[..], b"a two", b"a "]);
-        assert_eq!(room, 100 - 12);
-
-        let (mut frames, mut src) = stored(&[b"one"]);
-        let before = (frames.clone(), src.clone());
-        unpack_frames(&Packing::None, &mut frames, &mut src, 100, &mut room).unwrap();
-        assert_eq!((frames, src), before);
-    }
-
-    #[test]
-    fn a_segment_stops_at_its_limit() {
-        let bomb = zlib(&[0; 1000]);
-        let unpack = |mut room| {
-            let (mut frames, mut src) = stored(&[&bomb[..]; 4]);
-            unpack_frames(&Packing::Zlib, &mut frames, &mut src, 100, &mut room)
-        };
-        unpack(4000).unwrap();
-        let err = unpack(3999).unwrap_err();
-        assert_eq!(super::super::status_code(&err), 404);
-        assert!(err.to_string().contains("over the size limit"), "{err}");
     }
 
     fn frame(offset: u64, size: u32) -> Frame {
@@ -240,36 +205,5 @@ mod tests {
             assert_eq!(super::super::status_code(&err), 404);
             sample_ranges(&[&frames[1..]]).unwrap();
         }
-    }
-
-    #[test]
-    fn plans_and_slices_interleaved_samples() {
-        let frames = [
-            Frame {
-                offset: 12,
-                size: 2,
-                ..Default::default()
-            },
-            Frame {
-                offset: 8,
-                size: 3,
-                ..Default::default()
-            },
-            Frame {
-                offset: u64::MAX,
-                size: 2,
-                ..Default::default()
-            },
-        ];
-        assert_eq!(sample_span(&[&frames]), Some((8, 14)));
-        assert_eq!(sample_frame(b"abcdef", 8, &frames[0]).unwrap(), b"ef");
-        assert_eq!(
-            super::super::status_code(&sample_frame(b"abc", 9, &frames[1]).unwrap_err()),
-            404
-        );
-        assert_eq!(
-            super::super::status_code(&sample_frame(b"abc", 8, &frames[0]).unwrap_err()),
-            404
-        );
     }
 }

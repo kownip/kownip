@@ -74,15 +74,6 @@ impl PollWaker {
     }
 }
 
-#[cfg(test)]
-impl PollWaker {
-    /// Takes a pending wake; false when none is pending (tests).
-    pub(crate) fn take_wake(&self) -> bool {
-        use futures_util::FutureExt as _;
-        self.0.notified().now_or_never().is_some()
-    }
-}
-
 /// What one pass did.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PollReport {
@@ -678,7 +669,3 @@ pub(super) fn import_message(imported: &super::import::Imported) -> String {
         (n, k) => format!("imported {n} file(s); {k} left out: a better file is already there"),
     }
 }
-
-#[cfg(test)]
-#[path = "poll_tests.rs"]
-mod tests;

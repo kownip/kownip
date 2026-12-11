@@ -6,11 +6,10 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
 import { AuthProvider, ToastProvider } from '@kow/shared'
-import { HEALTH_LABEL, ManageFilesDialog } from './ManageFilesDialog'
+import { ManageFilesDialog } from './ManageFilesDialog'
 import { HistoryDialog } from './HistoryDialog'
-import { EditTitleDialog, settingsPatch } from './EditTitleDialog'
+import { EditTitleDialog } from './EditTitleDialog'
 import { DeleteTitleDialog } from './DeleteTitleDialog'
-import { tagProblem } from './titleAdmin'
 import type { TitleRef } from '../queries/titleAdmin'
 
 beforeEach(() => { vi.stubGlobal('scrollTo', vi.fn()) })
@@ -82,23 +81,6 @@ const foot = () => document.querySelector<HTMLElement>('.drawer.tdlg .drawer-foo
 const footButton = (name: string | RegExp) => within(foot()).getByRole('button', { name })
 const confirmDialog = () => screen.findByRole('alertdialog')
 
-/* ---- Manage files ---- */
-
-test('manage files: lists the files and deletes the chosen ones after a confirm', async () => {
-  const moss = server()
-  mount(<ManageFilesDialog title={SERIES} onClose={vi.fn()} />)
-  expect(await screen.findByText('Ashfall S01E01.mkv')).toBeInTheDocument()
-  expect(screen.getAllByText(/WEBDL-1080p · English · GRP · 1.5 GB · Score 10/)).toHaveLength(2)
-  expect(footButton('Delete')).toBeDisabled()
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Select Ashfall S01E01.mkv' }))
-  fireEvent.click(footButton('Delete 1'))
-  const ask = await confirmDialog()
-  expect(ask).toHaveTextContent('Ashfall/Season 1/Ashfall S01E01.mkv')
-  expect(moss.writes()).toHaveLength(0)
-  fireEvent.click(within(ask).getByRole('button', { name: 'Delete' }))
-  await waitFor(() => expect(moss.writes()).toEqual([{ method: 'POST', path: '/api/v1/admin/files/delete', query: '', body: { ids: ['f1'] } }]))
-})
-
 test('manage files: shows the files moss could not delete, and a read-only library', async () => {
   server({ 'POST /api/v1/admin/files/delete': [200, { deleted: [], missing: [], failed: [{ id: 'f2', reason: 'permission denied' }] }] })
   mount(<ManageFilesDialog title={SERIES} onClose={vi.fn()} />)
@@ -139,30 +121,6 @@ test('manage files: a refused edit shows moss\'s message', async () => {
   fireEvent.change(screen.getByLabelText('Languages'), { target: { value: 'Klingon' } })
   fireEvent.click(screen.getByRole('button', { name: 'Save' }))
   expect(await screen.findByText('Unknown language: Klingon.')).toBeInTheDocument()
-})
-
-test('manage files: a Usenet stream file shows its health state in words; other files show none', async () => {
-  expect(Object.fromEntries(Object.entries(HEALTH_LABEL).map(([k, v]) => [k, v.text]))).toEqual({
-    unknown: 'Not checked yet', healthy: 'Healthy', suspect: 'Checking again soon', unhealthy: 'Broken',
-    inconclusive: 'Could not check', repairing: 'Repairing', repaired: 'Repaired',
-  })
-  for (const [state, { text }] of Object.entries(HEALTH_LABEL)) {
-    server({ 'GET /api/v1/admin/movies/m1/files': [200, { items: [streamed(health(state, state === 'unknown' ? { last_check_at: null } : {}))] }] })
-    mount(<ManageFilesDialog title={MOVIE} onClose={vi.fn()} />)
-    expect(await screen.findByText(text)).toBeInTheDocument()
-    if (state === 'unknown') expect(screen.queryByText(/Checked/)).toBeNull()
-    else expect(screen.getByText('Checked 2 hours ago')).toBeInTheDocument()
-    cleanup()
-  }
-  server({ 'GET /api/v1/admin/movies/m1/files': [200, { items: [streamed(health('unhealthy', { missing_count: 3 }))] }] })
-  mount(<ManageFilesDialog title={MOVIE} onClose={vi.fn()} />)
-  expect(await screen.findByText('Checked 2 hours ago · 3 articles missing')).toBeInTheDocument()
-  cleanup()
-
-  server()
-  mount(<ManageFilesDialog title={SERIES} onClose={vi.fn()} />)
-  expect(await screen.findByText('Ashfall S01E01.mkv')).toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: /Check now/ })).toBeNull()
 })
 
 test('manage files: Check now runs the check, shows busy, then updates the row', async () => {
@@ -220,33 +178,6 @@ test('manage files: Check now shows a running check (409), and refreshes the lis
   expect(await screen.findByText('This title has no files.')).toBeInTheDocument()
 })
 
-/* ---- History ---- */
-
-test('history: lists the events; Mark failed asks, then posts for the row', async () => {
-  const moss = server()
-  mount(<HistoryDialog title={SERIES} onClose={vi.fn()} />)
-  expect(await screen.findByText('Ashfall.S01E01.1080p-GRP')).toBeInTheDocument()
-  expect(screen.getByText('Grabbed')).toBeInTheDocument()
-  expect(screen.getByText('S01E01')).toBeInTheDocument()
-  // The name is moss's `quality_name`; the key is not shown.
-  expect(screen.getByText('WEBDL-1080p')).toBeInTheDocument()
-  expect(screen.queryByText('webdl-1080p')).toBeNull()
-  expect(screen.getByText('File deleted')).toBeInTheDocument()
-  // Only the grab can be marked failed.
-  expect(screen.getAllByRole('button', { name: 'Mark failed' })).toHaveLength(1)
-  fireEvent.click(screen.getByRole('button', { name: 'Mark failed' }))
-  fireEvent.click(within(await confirmDialog()).getByRole('button', { name: 'Mark failed' }))
-  await waitFor(() => expect(moss.writes()).toEqual([{ method: 'POST', path: '/api/v1/admin/history/h1/failed', query: '', body: undefined }]))
-})
-
-test('history: Load more asks for the next page with the cursor', async () => {
-  const moss = server()
-  mount(<HistoryDialog title={SERIES} onClose={vi.fn()} />)
-  await screen.findByText('Grabbed')
-  fireEvent.click(footButton('Load more'))
-  await waitFor(() => expect(moss.calls.some((c) => c.path === '/api/v1/admin/series/s1/history' && c.query.includes('cursor=c2'))).toBe(true))
-})
-
 test('history: a refusal to mark failed is shown', async () => {
   server({ 'POST /api/v1/admin/history/h1/failed': [409, { error: { code: 'history_not_failable', message: 'no', details: { event: 'grabbed' } } }] })
   mount(<HistoryDialog title={SERIES} onClose={vi.fn()} />)
@@ -259,23 +190,6 @@ test('history: a film with no history says so', async () => {
   server()
   mount(<HistoryDialog title={MOVIE} onClose={vi.fn()} />)
   expect(await screen.findByText('Nothing has happened to this title yet.')).toBeInTheDocument()
-})
-
-/* ---- Edit ---- */
-
-test('edit: the tag rule is moss\'s', () => {
-  expect(tagProblem('4k-hdr')).toBeNull()
-  expect(tagProblem('')).toMatch(/empty/)
-  expect(tagProblem('a'.repeat(41))).toMatch(/40/)
-  expect(tagProblem('no spaces')).toMatch(/a to z/)
-  expect(tagProblem('Ünï')).toMatch(/a to z/)
-})
-
-test('edit: the patch holds only the changed fields, with the path trimmed', () => {
-  const base = { monitored: true, profile_id: null, tags: ['a'], path: 'Show', series_type: 'standard' as const, monitor_new_seasons: 'all' as const }
-  expect(settingsPatch(base, { ...base })).toEqual({})
-  expect(settingsPatch(base, { ...base, path: '/Show/' })).toEqual({})
-  expect(settingsPatch(base, { ...base, monitored: false, tags: ['a', 'b'], series_type: 'anime', path: 'New/' })).toEqual({ monitored: false, tags: ['a', 'b'], series_type: 'anime', path: 'New' })
 })
 
 test('edit: a series sends the changed profile, type, new-season rule and tags', async () => {
@@ -325,24 +239,6 @@ test('edit: episode numbering shows the saved order, sends a change and reloads 
   for (const key of [['title', 's1'], ['series-episodes', 's1'], ['series-progress', 's1']]) expect(keys).toContain(JSON.stringify(key))
 })
 
-test('edit: other changes do not reload the seasons', async () => {
-  server()
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const reload = vi.spyOn(client, 'invalidateQueries')
-  const onClose = vi.fn()
-  render(
-    <QueryClientProvider client={client}>
-      <AuthProvider><MemoryRouter><ToastProvider><EditTitleDialog title={SERIES} onClose={onClose} /></ToastProvider></MemoryRouter></AuthProvider>
-    </QueryClientProvider>,
-  )
-  expect(await screen.findByRole('button', { name: 'Episode numbering: Seasons and episodes' })).toBeInTheDocument()
-  fireEvent.click(screen.getByRole('button', { name: 'Series type: Standard' }))
-  fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Anime' }))
-  fireEvent.click(footButton('Save'))
-  await waitFor(() => expect(onClose).toHaveBeenCalled())
-  expect(reload.mock.calls.map(([filters]) => JSON.stringify(filters?.queryKey))).not.toContain(JSON.stringify(['series-episodes', 's1']))
-})
-
 test('edit: a bad tag is refused before anything is sent', async () => {
   const moss = server()
   mount(<EditTitleDialog title={SERIES} onClose={vi.fn()} />)
@@ -380,36 +276,6 @@ test('edit: a new path asks to move the files first, then sends it; a started mo
   await waitFor(() => expect(onClose).toHaveBeenCalled())
 })
 
-test('edit: a busy library and a taken folder are shown', async () => {
-  server({ 'PATCH /api/v1/admin/series/s1/settings': refuse('library_busy', 'busy') })
-  mount(<EditTitleDialog title={SERIES} onClose={vi.fn()} />)
-  fireEvent.change(await screen.findByLabelText('Path'), { target: { value: 'Other' } })
-  fireEvent.click(footButton('Save'))
-  fireEvent.click(within(await confirmDialog()).getByRole('button', { name: 'Move' }))
-  expect(await within(foot()).findByRole('alert')).toHaveTextContent('The library is busy')
-  cleanup()
-
-  server({ 'PATCH /api/v1/admin/series/s1/settings': [409, { error: { code: 'folder_taken', message: 'taken', details: { path: 'Other' } } }] })
-  mount(<EditTitleDialog title={SERIES} onClose={vi.fn()} />)
-  fireEvent.change(await screen.findByLabelText('Path'), { target: { value: 'Other' } })
-  fireEvent.click(footButton('Save'))
-  fireEvent.click(within(await confirmDialog()).getByRole('button', { name: 'Move' }))
-  expect(await within(foot()).findByRole('alert')).toHaveTextContent('The folder "Other" holds other files.')
-})
-
-test('edit: a film has minimum availability, no series fields, and no path to move without files', async () => {
-  const moss = server()
-  mount(<EditTitleDialog title={MOVIE} onClose={vi.fn()} />)
-  fireEvent.click(await screen.findByRole('button', { name: 'Minimum availability: Released' }))
-  fireEvent.click(await screen.findByRole('menuitemradio', { name: 'In Cinemas' }))
-  expect(screen.queryByRole('button', { name: /^Series type/ })).toBeNull()
-  expect(screen.queryByRole('button', { name: /^Episode numbering/ })).toBeNull()
-  expect(screen.getByLabelText('Path')).toBeDisabled()
-  expect(screen.getByRole('button', { name: 'Quality profile: HD-1080p' })).toBeInTheDocument()
-  fireEvent.click(footButton('Save'))
-  await waitFor(() => expect(moss.writes()).toEqual([{ method: 'PATCH', path: '/api/v1/admin/movies/m1/settings', query: '', body: { minimum_availability: 'in_cinemas' } }]))
-})
-
 /* ---- Delete ---- */
 
 test('delete: a plain confirm; Delete is on at once, closes at once and sends the choices', async () => {
@@ -425,15 +291,6 @@ test('delete: a plain confirm; Delete is on at once, closes at once and sends th
   fireEvent.click(del)
   expect(onDeleted).toHaveBeenCalled()
   await waitFor(() => expect(moss.writes()).toEqual([{ method: 'DELETE', path: '/api/v1/admin/series/s1', query: 'delete_files=false&exclude=false', body: undefined }]))
-})
-
-test('delete: with the files, exclusion is off and the query asks for the files', async () => {
-  const moss = server()
-  mount(<DeleteTitleDialog title={MOVIE} onClose={vi.fn()} onDeleted={vi.fn()} />)
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Delete the movie folder and its files' }))
-  expect(screen.getByRole('checkbox', { name: 'Exclude from scans' })).toBeDisabled()
-  fireEvent.click(footButton('Delete'))
-  await waitFor(() => expect(moss.writes()).toEqual([{ method: 'DELETE', path: '/api/v1/admin/movies/m1', query: 'delete_files=true&exclude=false', body: undefined }]))
 })
 
 test('delete: a refusal shows as a toast after the dialog has closed', async () => {

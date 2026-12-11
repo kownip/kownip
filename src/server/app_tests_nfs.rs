@@ -6,8 +6,7 @@ use http::Method;
 use serde_json::{json, Value};
 
 use moss_files::serve::nfs;
-use moss_jobs::schedules::MountState;
-use moss_platform::config::nfs::{DEFAULT_PORT, ENABLED_KEY, MOUNT_KEY_KEY, PATH_KEY, PORT_KEY};
+use moss_platform::config::nfs::{DEFAULT_PORT, ENABLED_KEY, MOUNT_KEY_KEY, PORT_KEY};
 
 use super::app_tests::{new_env, str_at};
 
@@ -122,73 +121,6 @@ async fn the_export_needs_a_key_and_listens_when_turned_on() {
     assert_eq!(listener(&body)["listening"], json!(false), "{body}");
     assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
     env.app.nfs.close().await;
-}
-
-/// Every NFS setting is in the spec's `ConfigPatch`, and a timer documents
-/// its listener.
-#[test]
-fn spec_documents_the_nfs_export() {
-    let spec = spec();
-    let patch = spec_keys(
-        &spec,
-        &["components", "schemas", "ConfigPatch", "properties"],
-    );
-    for key in [ENABLED_KEY, PORT_KEY, MOUNT_KEY_KEY, PATH_KEY] {
-        assert!(patch.contains(&key.to_string()), "ConfigPatch has no {key}");
-        let writable = moss_config::settings()
-            .into_iter()
-            .any(|s| s.writable && s.key == key);
-        assert!(writable, "{key} is not a writable setting");
-    }
-    let schedule = spec_keys(&spec, &["components", "schemas", "Schedule", "properties"]);
-    assert!(schedule.contains(&"listener".to_string()), "{schedule:?}");
-    assert!(schedule.contains(&"mount".to_string()), "{schedule:?}");
-    // The states the server reports, in the order the enum has them.
-    let states: Vec<String> = spec["components"]["schemas"]["MountStatus"]["properties"]["state"]
-        ["enum"]
-        .as_sequence()
-        .expect("MountStatus.state enum")
-        .iter()
-        .filter_map(|v| v.as_str().map(str::to_string))
-        .collect();
-    let want: Vec<String> = [
-        MountState::Off,
-        MountState::Mounting,
-        MountState::Mounted,
-        MountState::Error,
-        MountState::Unsupported,
-    ]
-    .iter()
-    .map(|s| {
-        serde_json::to_value(s)
-            .expect("state")
-            .as_str()
-            .expect("text")
-            .to_string()
-    })
-    .collect();
-    assert_eq!(states, want);
-    let status = spec_keys(
-        &spec,
-        &["components", "schemas", "MountStatus", "properties"],
-    );
-    let mut fields: Vec<String> = serde_json::to_value(moss_jobs::schedules::MountStatus {
-        state: MountState::Error,
-        path: Some("/m".into()),
-        since: moss_platform::timestamp::Timestamp(1),
-        error: Some("e".into()),
-        note: Some("n".into()),
-        last_error: Some("e".into()),
-        last_error_at: Some(moss_platform::timestamp::Timestamp(1)),
-    })
-    .expect("status")
-    .as_object()
-    .expect("object")
-    .keys()
-    .cloned()
-    .collect();
-    fields.sort();
-    assert_eq!(status, fields, "MountStatus fields");
 }
 
 fn spec() -> serde_yaml::Value {

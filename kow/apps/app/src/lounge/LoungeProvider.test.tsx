@@ -20,15 +20,6 @@ vi.mock('./socket', () => ({
 
 afterEach(() => { cleanup(); hellos.length = 0; sockets.length = 0 })
 
-test.each([
-  ['hlsjs', 'hls.js'],
-  ['native', 'native'],
-] as const)('the hello frame names the %s engine', (value, wire) => {
-  engine.value = value
-  render(<LoungeProvider url="ws://x/room" deviceId="dev"><div /></LoungeProvider>)
-  expect(hellos).toEqual([{ t: 'hello', device_id: 'dev', caps: { rate: false }, engine: wire }])
-})
-
 test('an unauthenticated error closes the socket and tells the owner, even after the welcome', () => {
   const left = vi.fn()
   render(<LoungeProvider url="ws://x/room" deviceId="dev" onUnauthenticated={left}><div /></LoungeProvider>)

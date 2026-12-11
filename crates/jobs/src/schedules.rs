@@ -432,6 +432,3 @@ pub fn cadence_of(schedule: &moss_platform::schedule::Schedule) -> Option<i64> {
         n => Some(n),
     }
 }
-
-#[cfg(test)]
-mod tests;

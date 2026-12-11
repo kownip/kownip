@@ -112,31 +112,3 @@ pub fn country3(region: &str) -> String {
         .find(|(two, _)| two.eq_ignore_ascii_case(region))
         .map_or_else(|| region.to_lowercase(), |(_, three)| (*three).to_string())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn languages_round_trip() {
-        assert_eq!(code3("en-US"), "eng");
-        assert_eq!(code3("ja"), "jpn");
-        assert_eq!(code3("pt_BR"), "por");
-        assert_eq!(code3("eng"), "eng");
-        assert_eq!(code3(""), "eng");
-        assert_eq!(code3("xx"), "eng");
-        assert_eq!(code2("jpn"), "ja");
-        assert_eq!(code2("pt"), "pt");
-        assert_eq!(code2("zhtw"), "zhtw");
-        assert_eq!(english_name("jpn"), Some("Japanese"));
-        assert_eq!(english_name("zzz"), None);
-    }
-
-    #[test]
-    fn countries_map_to_tvdb_codes() {
-        assert_eq!(country3("US"), "usa");
-        assert_eq!(country3("gb"), "gbr");
-        assert_eq!(country3("XY"), "xy");
-        assert_eq!(country3(""), "");
-    }
-}

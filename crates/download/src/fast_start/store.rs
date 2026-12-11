@@ -460,17 +460,6 @@ impl Store {
         }
     }
 
-    /// Sets when file `key` was last used (tests).
-    #[cfg(test)]
-    pub(super) fn set_last_used(&self, key: &str, at: i64) {
-        let mut index = self.shared.index();
-        if let Some(entry) = index.entries.get_mut(key) {
-            entry.last_used = at;
-            entry.dirty = true;
-            index.dirty = true;
-        }
-    }
-
     /// The end of the filled range of file `key` that holds `pos`.
     pub fn filled_run(&self, key: &str, pos: u64) -> Option<u64> {
         self.shared.index().entries.get(key)?.ranges.run_end(pos)

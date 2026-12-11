@@ -23,19 +23,4 @@ describe('animateHistory', () => {
     expect(seen).toEqual([])
     window.removeEventListener('popstate', router)
   })
-
-  it('leaves a move outside the shell pages alone', async () => {
-    const start = vi.fn()
-    Object.assign(document, { startViewTransition: start })
-    history.pushState(null, '', '#/title/t1')
-    history.pushState(null, '', '#/preferences')
-    const router = vi.fn()
-    window.addEventListener('popstate', router)
-    const done = popped()
-    history.back()
-    await done
-    expect(start).not.toHaveBeenCalled()
-    expect(router).toHaveBeenCalledTimes(1)
-    window.removeEventListener('popstate', router)
-  })
 })

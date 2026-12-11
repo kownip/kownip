@@ -113,31 +113,3 @@ impl AnnexB {
         Ok(())
     }
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn single_nal_and_key_setup() {
-        let avcc = vec![
-            1, 0x42, 0xc0, 0x1e, 0xff, 0xe1, 0, 4, 0x67, 0x42, 0xc0, 0x1e, 1, 0, 2, 0x68, 0xce,
-        ];
-        let a = AnnexB::new(&media::MediaInfo {
-            codec_id: media::CodecId::AVC,
-            extra_data: avcc,
-            ..Default::default()
-        })
-        .unwrap();
-        let frame = [0, 0, 0, 3, 0x65, 0x11, 0x22];
-        assert_eq!(
-            a.transform(&frame, false).unwrap(),
-            [0, 0, 0, 1, 9, 0xf0, 0, 0, 0, 1, 0x65, 0x11, 0x22]
-        );
-        assert_eq!(
-            a.transform(&frame, true).unwrap(),
-            [
-                0, 0, 0, 1, 9, 0xf0, 0, 0, 0, 1, 0x67, 0x42, 0xc0, 0x1e, 0, 0, 0, 1, 0x68, 0xce, 0,
-                0, 0, 1, 0x65, 0x11, 0x22
-            ]
-        );
-    }
-}

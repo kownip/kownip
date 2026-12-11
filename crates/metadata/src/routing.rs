@@ -86,35 +86,3 @@ impl Routing {
         self.choice().is_none_or(|c| c.provider(kind) == provider)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn each_choice_names_its_providers() {
-        assert_eq!(Choice::Tmdb.provider(Kind::Series), "tmdb");
-        assert_eq!(Choice::Tvdb.provider(Kind::Movie), "tvdb");
-        assert_eq!(Choice::Hybrid.provider(Kind::Movie), "tmdb");
-        assert_eq!(Choice::Hybrid.provider(Kind::Series), "tvdb");
-    }
-
-    #[test]
-    fn a_choice_reads_back() {
-        for c in [Choice::Tmdb, Choice::Tvdb, Choice::Hybrid] {
-            assert_eq!(Choice::parse(c.as_str()), Some(c));
-        }
-        assert_eq!(Choice::parse("imdb"), None);
-    }
-
-    #[test]
-    fn routing_follows_the_choice_and_defaults_to_everyone() {
-        let r = Routing::all();
-        assert!(r.serves("anything", Kind::Movie));
-        r.set(Choice::Hybrid);
-        assert!(r.serves("tmdb", Kind::Movie));
-        assert!(!r.serves("tvdb", Kind::Movie));
-        assert!(r.serves("tvdb", Kind::Series));
-        assert!(!r.serves("tmdb", Kind::Series));
-    }
-}

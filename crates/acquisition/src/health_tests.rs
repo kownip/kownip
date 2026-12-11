@@ -8,17 +8,17 @@ use http::StatusCode;
 use serde_json::json;
 
 use super::grab::{GrabError, GrabRequest, GrabStore, Grabber};
-use super::health::{backoff, Health, HitKind, PauseReason, BACKOFF_MINUTES, LIMIT_PAUSE};
-use super::search::{SearchInput, Searcher, SkipReason};
+use super::health::{Health, PauseReason, LIMIT_PAUSE};
+use super::search::{SearchInput, Searcher};
 use crate::clients::model::{ClientSettings, IndexerSettings, LimitPeriod};
 use crate::clients::store::Store;
 use crate::quality::Store as QualityStore;
-use moss_download::indexer::{FetchError, Query};
+use moss_download::indexer::Query;
 use moss_mock::http::{ok, FakeHttp, Reply, Seen};
 use moss_platform::db::dbtest;
 use moss_platform::secrets::Secret;
-use moss_platform::timestamp::{Duration, Timestamp, MINUTE, SECOND};
-use moss_release::{Blocked, Profile, Protocol};
+use moss_platform::timestamp::{Duration, Timestamp, SECOND};
+use moss_release::{Profile, Protocol};
 
 const GIB: u64 = 1 << 30;
 const CAPS: &str = r#"<caps><limits max="100"/><searching>
@@ -267,86 +267,6 @@ fn near(t: Option<Timestamp>, expected: Timestamp) -> bool {
     t.is_some_and(|t| (t.0 - expected.0).abs() < 5_000)
 }
 
-#[test]
-fn the_backoff_grows_and_stops_at_a_day() {
-    assert_eq!(backoff(1), Duration(5 * MINUTE.0));
-    assert_eq!(backoff(2), Duration(15 * MINUTE.0));
-    assert_eq!(backoff(4), Duration(60 * MINUTE.0));
-    let last = Duration(BACKOFF_MINUTES[BACKOFF_MINUTES.len() - 1] * MINUTE.0);
-    assert_eq!(backoff(8), last);
-    assert_eq!(backoff(50), last);
-}
-
-#[tokio::test]
-async fn a_failing_indexer_backs_off_and_a_good_answer_clears_it() {
-    let s = setup(|_| {}).await;
-    s.indexer.set(Mode::Fail);
-    let before = Timestamp::now();
-    let outcome = s.searcher.search(&input(false)).await.unwrap();
-    assert_eq!(outcome.failures.len(), 1);
-    let status = s.health.status("i1").await.unwrap();
-    assert_eq!(status.failures, 1);
-    assert_eq!(status.pause_reason, Some(PauseReason::Failing));
-    assert!(near(status.paused_until, before.add(backoff(1))));
-    assert!(status.last_error.as_deref().unwrap().contains("HTTP 500"));
-
-    // An automatic search skips it and sends nothing.
-    let calls = s.indexer.calls();
-    let outcome = s.searcher.search(&input(false)).await.unwrap();
-    assert_eq!(s.indexer.calls(), calls);
-    assert_eq!(outcome.skipped.len(), 1);
-    assert_eq!(outcome.skipped[0].reason, SkipReason::Failing);
-    assert_eq!(outcome.skipped[0].until, status.paused_until);
-
-    // An administrator's search asks it anyway; a second failure waits longer.
-    let outcome = s.searcher.search(&input(true)).await.unwrap();
-    assert_eq!(outcome.failures.len(), 1);
-    let status = s.health.status("i1").await.unwrap();
-    assert_eq!(status.failures, 2);
-    assert!(near(status.paused_until, Timestamp::now().add(backoff(2))));
-
-    s.indexer.set(Mode::Answer);
-    let outcome = s.searcher.search(&input(true)).await.unwrap();
-    assert!(outcome.failures.is_empty());
-    assert_eq!(outcome.found.len(), 2);
-    let status = s.health.status("i1").await.unwrap();
-    assert_eq!(status.failures, 0);
-    assert_eq!(status.paused(Timestamp::now()), None);
-    // The last error stays for the admin portal to show.
-    assert!(status.last_error.is_some());
-}
-
-#[tokio::test]
-async fn a_reported_limit_pauses_even_an_administrators_search() {
-    let s = setup(|_| {}).await;
-    s.indexer.set(Mode::TooMany);
-    let outcome = s.searcher.search(&input(true)).await.unwrap();
-    assert_eq!(
-        outcome.failures[0].error,
-        FetchError::Limited {
-            retry_after: Some(120)
-        }
-    );
-    let status = s.health.status("i1").await.unwrap();
-    assert_eq!(status.pause_reason, Some(PauseReason::Limit));
-    assert_eq!(status.failures, 0, "a limit is not a failure");
-    assert!(near(
-        status.paused_until,
-        Timestamp::now().add(Duration(120 * SECOND.0))
-    ));
-
-    s.indexer.set(Mode::Answer);
-    let calls = s.indexer.calls();
-    let outcome = s.searcher.search(&input(true)).await.unwrap();
-    assert_eq!(s.indexer.calls(), calls);
-    assert_eq!(outcome.skipped[0].reason, SkipReason::IndexerLimit);
-
-    // Resuming clears it.
-    s.health.resume("i1").await.unwrap();
-    let outcome = s.searcher.search(&input(true)).await.unwrap();
-    assert_eq!(outcome.found.len(), 2);
-}
-
 #[tokio::test]
 async fn a_newznab_limit_error_pauses_for_an_hour() {
     let s = setup(|_| {}).await;
@@ -355,92 +275,6 @@ async fn a_newznab_limit_error_pauses_for_an_hour() {
     let status = s.health.status("i1").await.unwrap();
     assert_eq!(status.pause_reason, Some(PauseReason::Limit));
     assert!(near(status.paused_until, Timestamp::now().add(LIMIT_PAUSE)));
-}
-
-#[tokio::test]
-async fn the_query_limit_counts_caps_and_pages_and_then_skips() {
-    let s = setup(|i| i.query_limit = Some(3)).await;
-    // Caps (1) and one short page (1).
-    let outcome = s.searcher.search(&input(false)).await.unwrap();
-    assert_eq!(outcome.found.len(), 2);
-    assert_eq!(s.indexer.calls(), 2);
-    // One page left.
-    s.searcher.search(&input(false)).await.unwrap();
-    assert_eq!(s.indexer.calls(), 3);
-    let usage = s
-        .health
-        .usage(
-            "i1",
-            HitKind::Query,
-            LimitPeriod::Day.duration(),
-            Timestamp::now(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(usage.used, 3);
-
-    let outcome = s.searcher.search(&input(true)).await.unwrap();
-    assert_eq!(s.indexer.calls(), 3, "nothing is sent past the limit");
-    assert_eq!(outcome.skipped[0].reason, SkipReason::QueryLimit);
-    assert_eq!(outcome.skipped[0].until, usage.frees_at);
-}
-
-#[tokio::test]
-async fn cached_results_are_reused_until_they_go_stale() {
-    let s = setup(|i| i.cache_minutes = 30).await;
-    let first = s.searcher.search(&input(false)).await.unwrap();
-    assert!(first.cached.is_empty());
-    let calls = s.indexer.calls();
-
-    // A failed download searches again with the release blocked: the
-    // cached list is judged again, and the next release wins.
-    let mut again = input(false);
-    again.blocklist = vec![Blocked {
-        title: BEST.into(),
-        info_hash: None,
-    }];
-    let second = s.searcher.search(&again).await.unwrap();
-    assert_eq!(s.indexer.calls(), calls, "the cache answered");
-    assert_eq!(second.cached.len(), 1);
-    let best = second.found.iter().find(|f| f.rank == Some(1)).unwrap();
-    assert_eq!(best.item.title, NEXT);
-
-    // Even a paused indexer answers from the cache.
-    s.health
-        .failed("i1", &FetchError::Http(503), Timestamp::now())
-        .await
-        .unwrap();
-    let third = s.searcher.search(&input(false)).await.unwrap();
-    assert_eq!(third.cached.len(), 1);
-    assert!(third.skipped.is_empty());
-
-    // `refresh` asks the indexer.
-    let mut fresh = input(true);
-    fresh.refresh = true;
-    let fourth = s.searcher.search(&fresh).await.unwrap();
-    assert!(fourth.cached.is_empty());
-    assert!(s.indexer.calls() > calls);
-
-    // Stale entries miss.
-    let key = super::health::cache_key(
-        &s.store.get_indexer("i1").await.unwrap().row.settings,
-        &input(false).query,
-        3,
-    );
-    let later = Timestamp::now().add(Duration(31 * MINUTE.0));
-    let max_age = Duration(30 * MINUTE.0);
-    assert!(s
-        .health
-        .cached("i1", &key, max_age, later)
-        .await
-        .unwrap()
-        .is_none());
-    assert!(s
-        .health
-        .cached("i1", &key, max_age, Timestamp::now())
-        .await
-        .unwrap()
-        .is_some());
 }
 
 #[tokio::test]

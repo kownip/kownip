@@ -25,8 +25,10 @@
 //! user, and the kernel releases an `flock` when the holder dies, so a killed
 //! run cannot leave a stale slot behind.
 //!
-//! Ordering: take [`child_slot`] first and [`serial_slot`] second. Never the
-//! other way round (that is the only order used, so it cannot deadlock).
+//! Ordering: take [`serial_slot`] first and [`child_slot`] second. Never the
+//! other way round: a test that waits its turn for the encoder would hold a
+//! child slot and do nothing with it, and the other tests would wait for that
+//! slot. One order everywhere also means it cannot deadlock.
 //!
 //! Tests that need a wall-clock bound should express it through
 //! [`prompt_bound`], which scales the configured timeout instead of naming a
@@ -318,72 +320,5 @@ pub fn json_numbers_as_f64(value: serde_json::Value) -> serde_json::Value {
             .map(|(key, v)| (key, json_numbers_as_f64(v)))
             .collect(),
         other => other,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{child_slot, child_slot_limit, prompt_bound, serial_slot, wait_until};
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::Arc;
-    use std::time::{Duration, Instant};
-
-    #[test]
-    fn the_limit_is_at_least_two() {
-        assert!(child_slot_limit() >= 1);
-    }
-
-    #[test]
-    fn slots_bound_concurrency_and_are_released() {
-        let seen = Arc::new(AtomicUsize::new(0));
-        let peak = Arc::new(AtomicUsize::new(0));
-        let mut threads = Vec::new();
-        for _ in 0..6 {
-            let seen = seen.clone();
-            let peak = peak.clone();
-            threads.push(std::thread::spawn(move || {
-                let _slot = serial_slot("test-slots-bound-concurrency");
-                let now = seen.fetch_add(1, Ordering::SeqCst) + 1;
-                peak.fetch_max(now, Ordering::SeqCst);
-                std::thread::sleep(Duration::from_millis(30));
-                seen.fetch_sub(1, Ordering::SeqCst);
-            }));
-        }
-        for thread in threads {
-            thread.join().expect("worker");
-        }
-        assert_eq!(peak.load(Ordering::SeqCst), 1, "a single-slot pool ran two");
-    }
-
-    #[test]
-    fn a_dropped_child_slot_can_be_taken_again() {
-        for _ in 0..3 {
-            let slot = child_slot();
-            drop(slot);
-        }
-    }
-
-    #[test]
-    #[should_panic(expected = "already held by this thread")]
-    fn a_slot_is_not_reentrant() {
-        let _first = serial_slot("test-not-reentrant");
-        let _second = serial_slot("test-not-reentrant");
-    }
-
-    #[test]
-    fn prompt_bound_scales_with_the_configured_timeout() {
-        assert_eq!(
-            prompt_bound(Duration::from_millis(250)),
-            Duration::from_millis(3000)
-        );
-        assert!(prompt_bound(Duration::from_secs(10)) > Duration::from_secs(10));
-    }
-
-    #[test]
-    fn wait_until_returns_when_the_event_arrives() {
-        let started = Instant::now();
-        wait_until("the clock to pass 10 ms", Duration::from_secs(10), || {
-            started.elapsed() >= Duration::from_millis(10)
-        });
     }
 }

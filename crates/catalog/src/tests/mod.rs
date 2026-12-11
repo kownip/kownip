@@ -19,9 +19,6 @@ mod regroup;
 mod step5_store;
 mod store;
 mod title_merge;
-mod titles_equality;
-
-use std::sync::Arc;
 
 use http_body_util::BodyExt as _;
 use tower::ServiceExt as _;

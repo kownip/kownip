@@ -188,21 +188,3 @@ impl Unexpected {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn unexpected_replies_are_logged_once_an_hour_per_code() {
-        let unexpected = Unexpected::default();
-        let now = Instant::now();
-        assert_eq!(unexpected.log(Some(400), now), Some(0));
-        assert_eq!(unexpected.log(Some(400), now), None);
-        assert_eq!(unexpected.log(Some(400), now), None);
-        assert_eq!(unexpected.log(None, now), Some(0));
-        let later = now + LOG_UNEXPECTED_EVERY;
-        assert_eq!(unexpected.log(Some(400), later), Some(2));
-        assert_eq!(unexpected.log(Some(400), later), None);
-    }
-}

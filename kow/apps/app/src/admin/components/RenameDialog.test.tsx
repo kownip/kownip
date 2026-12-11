@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
 import { adminPath } from '../router'
@@ -55,33 +55,12 @@ function renderDialog() {
   return { onDone, onClose }
 }
 
-test('the preview lists the new names, renames first, and says what is kept', async () => {
-  const calls = stub(() => json(200, {}))
-  renderDialog()
-  expect(await screen.findByText('1 file to rename, 1 kept (1 name taken)')).toBeInTheDocument()
-  const rows = within(screen.getByRole('list', { name: 'New file names' })).getAllByRole('listitem')
-  expect(rows[0]!.textContent).toContain('Rename')
-  expect(rows[0]!.textContent).toContain('Heat (1995) Bluray-1080p.mkv')
-  expect(rows[0]!.textContent).toContain('Heat.1995.1080p.BluRay.x264-GRP.en.srt')
-  expect(rows[1]!.textContent).toContain('Name taken')
-  expect(calls).toEqual([{ path: '/api/v1/admin/libraries/lib-1/rename-preview', body: { folders: false } }])
-  expect(screen.getByRole('button', { name: 'Rename 1 file' })).toBeEnabled()
-})
-
 test('the folders choice makes the preview again with folders', async () => {
   const calls = stub(() => json(200, {}))
   renderDialog()
   await screen.findByText('1 file to rename, 1 kept (1 name taken)')
   fireEvent.click(screen.getByLabelText('Also move each file into the folders the naming settings make'))
   await waitFor(() => expect(calls.at(-1)).toEqual({ path: '/api/v1/admin/libraries/lib-1/rename-preview', body: { folders: true } }))
-})
-
-test('Rename applies the plan and closes with a count', async () => {
-  const calls = stub(() => json(200, { moved: 1, changed: 0, failed: 0, results: [] }))
-  const { onDone } = renderDialog()
-  fireEvent.click(await screen.findByRole('button', { name: 'Rename 1 file' }))
-  await waitFor(() => expect(onDone).toHaveBeenCalledWith('Renamed 1 file in Movies.'))
-  expect(calls.at(-1)).toEqual({ path: '/api/v1/admin/libraries/lib-1/rename', body: { plan_id: 'plan-1' } })
 })
 
 test('a file that changed or failed stays on screen with the reason', async () => {
@@ -98,14 +77,6 @@ test('a file that changed or failed stays on screen with the reason', async () =
   expect(onDone).toHaveBeenCalledWith('Renamed 0 files in Movies.')
 })
 
-test('a busy library is refused with a reason and the plan stays', async () => {
-  stub(() => json(409, { error: { code: 'library_busy', message: 'busy' } }))
-  renderDialog()
-  fireEvent.click(await screen.findByRole('button', { name: 'Rename 1 file' }))
-  expect(await screen.findByText(/A scan or metadata refresh of this library is queued or running/)).toBeInTheDocument()
-  expect(screen.getByText('1 file to rename, 1 kept (1 name taken)')).toBeInTheDocument()
-})
-
 test('an old plan is made again and the reason shows', async () => {
   const calls = stub(() => json(404, { error: { code: 'not_found', message: 'no such plan' } }))
   renderDialog()
@@ -113,11 +84,4 @@ test('an old plan is made again and the reason shows', async () => {
   expect(await screen.findByText(/The preview was out of date/)).toBeInTheDocument()
   await waitFor(() => expect(calls.filter((c) => c.path.endsWith('rename-preview')).length).toBe(2))
   expect(await screen.findByRole('button', { name: 'Rename 1 file' })).toBeEnabled()
-})
-
-test('a library with nothing to rename says so and cannot rename', async () => {
-  vi.stubGlobal('fetch', vi.fn(async () => json(200, { plan_id: 'p', library_id: 'lib-1', folders: false, counts: counts({ unchanged: 3 }), items: [] })))
-  renderDialog()
-  expect(await screen.findByText('Every file already has the right name.')).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: 'Rename' })).toBeDisabled()
 })

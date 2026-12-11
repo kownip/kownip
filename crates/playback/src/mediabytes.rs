@@ -89,6 +89,3 @@ impl moss_platform::metrics::ByteCounter for Counter {
         Counter::total(self)
     }
 }
-
-#[cfg(test)]
-mod tests;

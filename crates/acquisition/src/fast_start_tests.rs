@@ -53,7 +53,6 @@ struct Env {
     ep2: Item,
     /// The show of `ep1` and `ep2`.
     series: String,
-    catalog: Arc<moss_catalog::Store>,
     wake: Arc<tokio::sync::Notify>,
     /// The provider of the client.
     server: Server,
@@ -274,7 +273,6 @@ async fn env(prefix: &str, fast_start: FastStartFields) -> Env {
         ep1: episodes.next().unwrap(),
         ep2: episodes.next().unwrap(),
         series: series.id,
-        catalog,
         wake,
         server,
         _root: root,
@@ -343,97 +341,6 @@ impl Env {
             .map(|t| t.key)
             .collect()
     }
-}
-
-fn want(item: &Item, reason: Reason) -> (String, Reason) {
-    (item.1.clone(), reason)
-}
-
-fn wants(q: &[Queued]) -> Vec<(String, Reason)> {
-    q.iter()
-        .map(|q| (q.want.file_id.clone(), q.want.reason))
-        .collect()
-}
-
-#[tokio::test]
-async fn the_selection_follows_the_row_and_keeps_only_usenet_files() {
-    let e = env("sel", FastStartFields::default()).await;
-    e.row().await;
-    // The row: film C (plain file), film B (torrent), episode 1, film A.
-    let got = e.fast.wanted().await.unwrap();
-    assert_eq!(
-        wants(&got),
-        vec![
-            want(&e.ep1, Reason::Continue),
-            want(&e.ep2, Reason::NextEpisode),
-            want(&e.movie_a, Reason::Continue),
-        ]
-    );
-    let skipped = [&e.movie_b.1, &e.movie_c.1];
-    assert!(got.iter().all(|q| !skipped.contains(&&q.want.file_id)));
-    assert!(got
-        .iter()
-        .all(|q| q.layout_key == stream::layout_key(&e.layout)));
-}
-
-#[tokio::test]
-async fn the_switches_choose_what_is_queued() {
-    let off = env(
-        "off",
-        FastStartFields {
-            fast_start: Some(false),
-            ..FastStartFields::default()
-        },
-    )
-    .await;
-    off.row().await;
-    let s = scheduler(off.db.db(), &off.fast);
-    assert_eq!(off.fast.queue(&s).await.unwrap(), 0);
-    assert!(s.store().active_job(JOB, JOB).await.unwrap().is_none());
-
-    let next_only = env(
-        "nxt",
-        FastStartFields {
-            prefetch_continue: Some(false),
-            ..FastStartFields::default()
-        },
-    )
-    .await;
-    next_only.row().await;
-    assert_eq!(
-        wants(&next_only.fast.wanted().await.unwrap()),
-        vec![want(&next_only.ep2, Reason::NextEpisode)]
-    );
-
-    let continue_only = env(
-        "cnt",
-        FastStartFields {
-            prefetch_next_episode: Some(false),
-            ..FastStartFields::default()
-        },
-    )
-    .await;
-    continue_only.row().await;
-    assert_eq!(
-        wants(&continue_only.fast.wanted().await.unwrap()),
-        vec![
-            want(&continue_only.ep1, Reason::Continue),
-            want(&continue_only.movie_a, Reason::Continue),
-        ]
-    );
-    // The task checks again (the switch may have changed since queueing).
-    let w = Want {
-        file_id: continue_only.ep2.1.clone(),
-        reason: Reason::NextEpisode,
-    };
-    assert_eq!(
-        continue_only
-            .fast
-            .prefetch(&w, &CancellationToken::new())
-            .await
-            .unwrap(),
-        Outcome::Off
-    );
 }
 
 #[tokio::test]

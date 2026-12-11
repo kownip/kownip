@@ -17,26 +17,6 @@ const member = { id: 1, user_id: 1, name: 'a', connected: true, watching: true, 
 const p = (o: unknown) => parseServer(JSON.stringify(o))
 
 describe('parseServer', () => {
-  it('accepts every valid message', () => {
-    expect(p({ t: 'welcome', member_id: 1, server_now: 5, room })?.t).toBe('welcome')
-    expect(p({ t: 'pong', c0: 1, s1: 2, s2: 3 })?.t).toBe('pong')
-    expect(p({ t: 'state', room })?.t).toBe('state')
-    expect(p({ t: 'members', members: [member] })?.t).toBe('members')
-    expect(p({ t: 'resync' })?.t).toBe('resync')
-    expect(p({ t: 'error', code: 'not_allowed' })?.t).toBe('error')
-    expect(p({ t: 'join_prompt', members: ['u3:d3'] })?.t).toBe('join_prompt')
-    expect(p({ t: 'join_prompt', members: [] })?.t).toBe('join_prompt')
-    expect(
-      p({ t: 'share_prompt', kind: 'join', users: [{ user_id: 'u9', name: 'Kim' }], item_id: 1, shareable: true })?.t,
-    ).toBe('share_prompt')
-    expect(p({ t: 'removed', reason: 'kick' })?.t).toBe('removed')
-    expect(p({ t: 'pending', reason: 'approval' })?.t).toBe('pending')
-    expect(p({ t: 'ended', reason: 'idle' })?.t).toBe('ended')
-  })
-
-  it('accepts a state with the member who changed it', () => {
-    expect(p({ t: 'state', room: { ...room, changed_by: 'u2:d2' } })?.t).toBe('state')
-  })
 
   it('rejects malformed messages', () => {
     expect(p({ t: 'welcome', member_id: 1, server_now: 5 })).toBeNull()

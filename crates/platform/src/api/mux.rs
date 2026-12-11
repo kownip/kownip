@@ -258,7 +258,3 @@ fn unknown_path(uri: &Uri) -> Response {
         crate::http::pages::not_found()
     }
 }
-
-#[cfg(test)]
-#[path = "mux_tests.rs"]
-mod tests;

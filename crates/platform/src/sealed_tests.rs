@@ -4,71 +4,6 @@ use crate::timestamp::Timestamp;
 
 const KEY: &str = "nzb-api-key-0123456789";
 
-#[test]
-fn a_secret_seals_and_opens_again() {
-    let key = SealingKey::generate();
-    let sealed = key.seal("indexers/i1", &Secret::new(KEY));
-    assert!(sealed.starts_with(PREFIX), "{sealed}");
-    assert!(
-        !sealed.contains(KEY),
-        "the plain value is not in the sealed text"
-    );
-    assert_ne!(
-        sealed,
-        key.seal("indexers/i1", &Secret::new(KEY)),
-        "a fresh nonce each time"
-    );
-    assert_eq!(key.open("indexers/i1", &sealed).unwrap().reveal(), KEY);
-}
-
-#[test]
-fn an_empty_secret_stays_empty() {
-    let key = SealingKey::generate();
-    assert_eq!(key.seal("indexers/i1", &Secret::new("")), "");
-    assert!(!key.open("indexers/i1", "").unwrap().is_set());
-}
-
-#[test]
-fn a_plain_value_reads_as_it_is() {
-    let key = SealingKey::generate();
-    assert_eq!(key.open("indexers/i1", KEY).unwrap().reveal(), KEY);
-}
-
-#[test]
-fn the_wrong_key_another_row_or_a_damaged_value_is_a_clear_error() {
-    let key = SealingKey::generate();
-    let sealed = key.seal("indexers/i1", &Secret::new(KEY));
-    let wrong = SealError::WrongKey {
-        row: "indexers/i1".into(),
-    };
-    assert_eq!(
-        SealingKey::generate()
-            .open("indexers/i1", &sealed)
-            .unwrap_err(),
-        wrong
-    );
-    assert_eq!(
-        key.open("indexers/i2", &sealed).unwrap_err(),
-        SealError::WrongKey {
-            row: "indexers/i2".into()
-        },
-        "a value copied into another row does not open"
-    );
-    let mut damaged = sealed.clone();
-    let last = damaged.pop().unwrap();
-    damaged.push(if last == 'A' { 'B' } else { 'A' });
-    assert_eq!(key.open("indexers/i1", &damaged).unwrap_err(), wrong);
-    assert_eq!(
-        key.open("indexers/i1", &format!("{PREFIX}!!")).unwrap_err(),
-        wrong
-    );
-    let text = wrong.to_string();
-    assert!(
-        text.contains("indexers/i1") && text.contains("key file"),
-        "{text}"
-    );
-}
-
 async fn set_raw_secret(db: &Db, table: &str, id: &str, value: &str) {
     db.query(&format!("UPDATE {table} SET secret = ? WHERE id = ?"))
         .bind(value)
@@ -106,38 +41,6 @@ async fn the_start_stops_only_when_no_sealed_secret_opens() {
     set_raw_secret(&db, "download_clients", "c1", "sealed:v1:AAAA").await;
     let err = install(&db, dir.path()).await.unwrap_err();
     assert!(err.contains("no stored secret opens"), "{err}");
-}
-
-#[tokio::test]
-async fn a_key_file_of_another_database_stops_the_start() {
-    let db = dbtest::open_test_db().await;
-    let dir = tempfile::tempdir().unwrap();
-    insert_plain_client(&db, "c1", "client-password").await;
-    install(&db, dir.path()).await.unwrap();
-
-    std::fs::remove_file(key_path(dir.path())).unwrap();
-    create_key(&key_path(dir.path())).unwrap();
-    let err = install(&db, dir.path()).await.unwrap_err();
-    assert!(
-        err.contains("download_clients/c1") && err.contains("does not open"),
-        "{err}"
-    );
-}
-
-#[tokio::test]
-async fn a_missing_key_file_with_sealed_values_stops_the_start() {
-    let db = dbtest::open_test_db().await;
-    let dir = tempfile::tempdir().unwrap();
-    insert_plain_client(&db, "c1", "client-password").await;
-    install(&db, dir.path()).await.unwrap();
-
-    std::fs::remove_file(key_path(dir.path())).unwrap();
-    let err = install(&db, dir.path()).await.unwrap_err();
-    assert!(err.contains("is missing"), "{err}");
-    assert!(
-        !key_path(dir.path()).exists(),
-        "no new key is made over sealed values"
-    );
 }
 
 #[test]

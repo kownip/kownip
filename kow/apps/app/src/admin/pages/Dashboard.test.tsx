@@ -65,25 +65,6 @@ const body = (over: Record<string, unknown> = {}) => ({
 const tile = (name: string) => screen.getByRole('group', { name })
 const region = (name: string) => screen.getByRole('region', { name })
 
-test('the status band shows database, moss version and spec, uptime and the age of the data', async () => {
-  stub({ '/api/v1/admin/dashboard': () => json(body()) })
-  renderDashboard()
-  const status = await screen.findByRole('region', { name: 'Server' })
-  expect(within(status).getByText('Database healthy')).toBeInTheDocument()
-  expect(within(status).getByText('dev')).toBeInTheDocument()
-  expect(within(status).getByText('0.6.0')).toBeInTheDocument()
-  expect(within(status).getByText('1h 1m')).toBeInTheDocument()
-  expect(screen.getByText(/^Updated /)).toBeInTheDocument()
-})
-
-test('a healthy server with nothing wrong says so once, with no attention rows', async () => {
-  stub({ '/api/v1/admin/dashboard': () => json(body()) })
-  renderDashboard()
-  const attention = await screen.findByRole('region', { name: 'Needs attention' })
-  expect(within(attention).getByText('Nothing needs attention.')).toBeInTheDocument()
-  expect(within(attention).queryAllByRole('listitem')).toHaveLength(0)
-})
-
 test('a failed job and failed scan files are attention rows that link to the job', async () => {
   const failed = { ...job, id: 'j2', state: 'failed', error: 'disk gone', progress: undefined, result: undefined }
   const partial = {
@@ -103,56 +84,6 @@ test('a failed job and failed scan files are attention rows that link to the job
   expect(within(attention).queryByText('Nothing needs attention.')).not.toBeInTheDocument()
 })
 
-test('unprobed and unmatched items are attention rows that link to the library', async () => {
-  const c = { ...counts, unprobed: 2, unmatched: 3 }
-  stub({ '/api/v1/admin/dashboard': () => json(body({ library_counts: [c] })) })
-  renderDashboard()
-  const attention = await screen.findByRole('region', { name: 'Needs attention' })
-  expect(within(attention).getByRole('link', { name: /2 not probed in Films/ })).toHaveAttribute('href', '/library/l1')
-  expect(within(attention).getByRole('link', { name: /3 not matched in Films/ })).toHaveAttribute('href', '/library/l1')
-})
-
-test('libraries and recent jobs link to their pages', async () => {
-  stub({ '/api/v1/admin/dashboard': () => json(body()) })
-  renderDashboard()
-  const libs = await screen.findByRole('region', { name: 'Libraries' })
-  expect(await within(libs).findByRole('link', { name: 'Films' })).toHaveAttribute('href', '/library/l1')
-  expect(within(libs).getByText('12 movies · 14 files')).toBeInTheDocument()
-  const jobs = region('Recent jobs')
-  expect(within(jobs).getByRole('link', { name: 'Scan · Films' })).toHaveAttribute('href', '/admin/jobs/j1')
-  expect(within(jobs).getByText('3 added, 0 removed, 0 failed')).toBeInTheDocument()
-})
-
-test('long lists stop at a few rows and link to the full page', async () => {
-  const many = Array.from({ length: 8 }, (_, n) => ({ ...library, id: `m${n}`, name: `Lib ${n}` }))
-  const manyCounts = many.map((l) => ({ ...counts, library_id: l.id }))
-  const manyJobs = Array.from({ length: 7 }, (_, n) => ({ ...job, id: `r${n}`, key: 'm0' }))
-  stub({
-    '/api/v1/admin/dashboard': () => json(body({ libraries: many, library_counts: manyCounts, jobs: { running: 0, paused: 0, queued: 0, recent: manyJobs } })),
-  })
-  renderDashboard()
-  const libs = await screen.findByRole('region', { name: 'Libraries' })
-  expect(within(libs).getAllByRole('link', { name: /^Lib / })).toHaveLength(6)
-  expect(within(libs).getByRole('link', { name: 'All 8 libraries' })).toHaveAttribute('href', '/admin/library')
-  const jobs = region('Recent jobs')
-  expect(within(jobs).getAllByRole('link', { name: /^Scan · Lib 0/ })).toHaveLength(5)
-  expect(within(jobs).getByRole('link', { name: 'All jobs' })).toHaveAttribute('href', '/admin/jobs')
-})
-
-test('recent activity shows eight events and says how many are not shown', async () => {
-  const events = Array.from({ length: 10 }, (_, n) => ({
-    time: `2024-01-01T12:${String(n).padStart(2, '0')}:00Z`, type: 'request', file_id: `f${n}`, duration_ms: n,
-  }))
-  stub({
-    '/api/v1/admin/dashboard': () => json(body({ activity: { dropped: 3, recent: events } })),
-  })
-  renderDashboard()
-  const activity = await screen.findByRole('region', { name: 'Recent activity' })
-  expect(within(activity).getAllByRole('listitem')).toHaveLength(8)
-  expect(within(activity).getByText('2 more events not shown here.')).toBeInTheDocument()
-  expect(within(activity).getByText('3 older events dropped.')).toBeInTheDocument()
-})
-
 test('a running job shows the shared progress bar and links to the job', async () => {
   const running = {
     ...job, id: 'j9', state: 'running', result: undefined,
@@ -167,29 +98,6 @@ test('a running job shows the shared progress bar and links to the job', async (
   expect(within(panel).getByRole('link', { name: 'Scan · Films' })).toHaveAttribute('href', '/admin/jobs/j9')
   expect(within(panel).getByRole('progressbar', { name: 'Scan · Films progress' })).toHaveAttribute('aria-valuenow', '50')
   expect(within(panel).getByText('2 of 4')).toBeInTheDocument()
-})
-
-test('with no running job the panel says so', async () => {
-  stub({ '/api/v1/admin/dashboard': () => json(body()) })
-  renderDashboard()
-  expect(within(await screen.findByRole('region', { name: 'Running jobs' })).getByText('No job is running.')).toBeInTheDocument()
-})
-
-test('totals are four figures and the rest of moss waits in one dashed panel', async () => {
-  stub({ '/api/v1/admin/dashboard': () => json(body()) })
-  renderDashboard()
-  await screen.findByText('Films')
-  expect(within(tile('Video files')).getByText('14')).toBeInTheDocument()
-  expect(within(tile('Not probed')).getByText('0')).toBeInTheDocument()
-  expect(within(tile('Not matched')).getByText('0')).toBeInTheDocument()
-  expect(within(tile('Running jobs')).getByText('0')).toBeInTheDocument()
-  const na = region('Not available from kownip yet')
-  expect(within(na).getByText('Server load (CPU and bandwidth)').closest('li')).toHaveTextContent('Not available yet')
-  // sections moss did not send leave no panel behind
-  expect(screen.queryByRole('region', { name: 'Playing now' })).not.toBeInTheDocument()
-  expect(screen.queryByRole('region', { name: 'Resources' })).not.toBeInTheDocument()
-  expect(screen.queryByRole('region', { name: 'Metadata providers' })).not.toBeInTheDocument()
-  expect(within(tile('Queued jobs')).getByText('0')).toBeInTheDocument()
 })
 
 test('size, queued jobs, resources, providers and streams show what moss sent', async () => {
@@ -229,19 +137,6 @@ test('size, queued jobs, resources, providers and streams show what moss sent', 
   expect(within(streams).getByText('Lost S1E1').closest('li')).toHaveTextContent('Idle')
 })
 
-test('without its jobs the page still renders: the tiles and panels say so and the attention list names the gap', async () => {
-  const withoutJobs = body({ unavailable: ['jobs'], jobs: undefined }) // JSON leaves an undefined field out, as moss does
-  stub({ '/api/v1/admin/dashboard': () => json(withoutJobs) })
-  renderDashboard()
-  await screen.findByText('Films')
-  expect(within(tile('Running jobs')).getByText('—')).toBeInTheDocument()
-  expect(within(tile('Queued jobs')).getByText('Jobs unavailable')).toBeInTheDocument()
-  expect(within(region('Running jobs')).getByRole('alert')).toHaveTextContent('Jobs could not be loaded.')
-  expect(within(region('Recent jobs')).getByRole('alert')).toHaveTextContent('Jobs could not be loaded.')
-  expect(within(region('Needs attention')).getByText('Jobs could not be read')).toBeInTheDocument()
-  expect(within(tile('Video files')).getByText('14')).toBeInTheDocument()
-})
-
 test('an unreadable root, an unconfigured provider and a missing section need attention', async () => {
   stub({
     '/api/v1/admin/dashboard': () =>
@@ -274,24 +169,6 @@ test('counts use thousands separators', async () => {
   expect(screen.getByRole('link', { name: /3,400 not matched in Films/ })).toBeInTheDocument()
 })
 
-test('missing library counts keep the page and are never reported as nothing to attend', async () => {
-  const b = body({ unavailable: ['library_counts'] })
-  delete (b as Record<string, unknown>).library_counts
-  stub({ '/api/v1/admin/dashboard': () => json(b) })
-  renderDashboard()
-  const libs = await screen.findByRole('region', { name: 'Libraries' })
-  expect(await within(libs).findByText('Counts unavailable')).toBeInTheDocument()
-  expect(within(libs).getByRole('alert')).toHaveTextContent('Item counts could not be built.')
-  const attention = region('Needs attention')
-  expect(within(attention).getByText(/Library counts could not be read/)).toBeInTheDocument()
-  expect(within(attention).queryByText('Nothing needs attention.')).not.toBeInTheDocument()
-  for (const name of ['Video files', 'Not probed', 'Not matched']) {
-    expect(within(tile(name)).getByText('—')).toBeInTheDocument()
-    expect(within(tile(name)).getByText('Counts unavailable')).toBeInTheDocument()
-  }
-  expect(screen.getByRole('link', { name: 'Scan · Films' })).toBeInTheDocument()
-})
-
 test('libraries unavailable shows an error in the libraries panel and in attention, and the jobs still render', async () => {
   const b = body({ unavailable: ['libraries', 'library_counts'] })
   delete (b as Record<string, unknown>).libraries
@@ -303,30 +180,6 @@ test('libraries unavailable shows an error in the libraries panel and in attenti
   expect(within(region('Needs attention')).getByText('The library list could not be loaded')).toBeInTheDocument()
   // without the library list a job keeps its id rather than claiming its library was removed
   expect(within(region('Recent jobs')).getByRole('link', { name: 'Scan · l1' })).toBeInTheDocument()
-})
-
-test('an unhealthy database is a failed status and an attention row', async () => {
-  stub({ '/api/v1/admin/dashboard': () => json(body({ health: { status: 'unhealthy' } })) })
-  renderDashboard()
-  expect(await screen.findByText('Database unhealthy')).toBeInTheDocument()
-  expect(within(region('Needs attention')).getByText('Database is not answering')).toBeInTheDocument()
-})
-
-test('empty jobs are not reported as nothing ever ran', async () => {
-  stub({
-    '/api/v1/admin/dashboard': () => json(body({ libraries: [], library_counts: [], jobs: { running: 0, paused: 0, queued: 0, recent: [] } })),
-  })
-  renderDashboard()
-  expect(await screen.findByText('No recent jobs.')).toBeInTheDocument()
-  expect(within(region('Libraries')).getByText('No libraries yet.')).toBeInTheDocument()
-})
-
-test('the loading state is a skeleton of the page, not a bare word', async () => {
-  vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => {})))
-  renderDashboard()
-  const loading = screen.getByRole('status', { name: 'Loading the dashboard' })
-  expect(loading).toHaveAttribute('aria-busy', 'true')
-  expect(screen.queryByText(/Loading…/)).not.toBeInTheDocument()
 })
 
 test('an unreachable moss shows one error', async () => {

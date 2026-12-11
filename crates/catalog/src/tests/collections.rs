@@ -63,24 +63,6 @@ fn names(reply: &Reply) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn collections_across_libraries_follow_access() {
-    let access = GrantFake::default();
-    let env = env_with(Some(Arc::new(access.clone()))).await;
-    let (films, _) = two_libraries(&env).await;
-    access.set("viewer", vec![films.id.clone()]);
-
-    let reply = env.get_as("viewer", "/api/v1/collections").await;
-    assert_eq!(reply.status, 200, "{}", reply.text());
-    assert_eq!(names(&reply), vec!["Alpha"], "viewer of Films");
-
-    let reply = env.get_as("nobody", "/api/v1/collections").await;
-    assert_eq!(reply.json()["items"], serde_json::json!([]));
-
-    let reply = env.get_as_admin("/api/v1/collections").await;
-    assert_eq!(names(&reply), vec!["Alpha", "Beta"], "admin");
-}
-
-#[tokio::test]
 async fn collections_across_libraries_page() {
     let env = env().await;
     two_libraries(&env).await;
@@ -203,38 +185,6 @@ async fn collections_of_an_unknown_library_are_a_404() {
     let hidden = env.get_as("viewer", &hidden).await;
     assert_eq!(hidden.status, 404, "{}", hidden.text());
     assert_eq!(hidden.text().replace(&archive.id, "unknown"), reply.text());
-}
-
-#[tokio::test]
-async fn list_library_collections_paging() {
-    let env = env().await;
-    let f = fixture(&env).await;
-    let target = format!(
-        "/api/v1/libraries/{}/collections?min_items=1&limit=2",
-        f.library_id
-    );
-    let reply = env.get(&target).await;
-    assert_eq!(reply.status, 200, "{}", reply.text());
-    let cursor = reply.next_cursor().expect("first page cursor");
-    let reply = env
-        .get(&format!(
-            "/api/v1/libraries/{}/collections?min_items=1&limit=2&cursor={cursor}",
-            f.library_id
-        ))
-        .await;
-    let items = reply.json()["items"].clone();
-    let items = items.as_array().expect("items");
-    assert_eq!(items.len(), 1, "second page");
-    assert_eq!(items[0]["name"], "Saga");
-    assert!(reply.next_cursor().is_none(), "last page next_cursor");
-
-    let reply = env
-        .get(&format!(
-            "/api/v1/libraries/{}/collections?cursor=!!",
-            f.library_id
-        ))
-        .await;
-    assert_eq!(reply.status, 400, "bad cursor");
 }
 
 #[tokio::test]

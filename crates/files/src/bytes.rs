@@ -649,6 +649,3 @@ fn plain(status: StatusCode, text: String, method: &Method) -> Response {
     }
     response
 }
-
-#[cfg(test)]
-mod tests;

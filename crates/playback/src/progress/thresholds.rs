@@ -69,7 +69,3 @@ pub fn or_default(thresholds: Option<&Arc<Thresholds>>) -> Arc<Thresholds> {
         None => Thresholds::new(0, DEFAULT_RESUME_MAX_PERCENT),
     }
 }
-
-#[cfg(test)]
-#[path = "thresholds_tests.rs"]
-mod thresholds_tests;

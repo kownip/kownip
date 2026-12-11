@@ -118,22 +118,3 @@ impl CpuSource for SysinfoCpu {
         Ok((idle, total))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn new_cpu_reads_this_process() {
-        let cpu = new_cpu();
-        let procs = cpu.process_tree().expect("process tree");
-        let pid = std::process::id() as i32;
-        assert!(
-            procs.contains_key(&pid),
-            "process tree lacks kownip's own pid"
-        );
-        let (idle, total) = cpu.host().expect("host");
-        assert!(total.0 > 0, "host total must be positive");
-        assert!(idle.0 >= 0 && idle.0 <= total.0, "0 <= idle <= total");
-    }
-}

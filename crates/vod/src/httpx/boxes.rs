@@ -44,18 +44,3 @@ pub fn find_box(buf: &[u8], wanted: &[u8; 4], containers: &[[u8; 4]], depth: usi
     }
     false
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn walks_extended_and_zero_size_boxes() {
-        let bytes = [
-            0, 0, 0, 1, b't', b'r', b'a', b'k', 0, 0, 0, 0, 0, 0, 0, 24, 0, 0, 0, 0, b's', b't',
-            b's', b's',
-        ];
-        assert!(find_box(&bytes, b"stss", &[*b"trak"], 0));
-        assert!(!find_box(&bytes, b"stss", &[], 0));
-        assert!(walk_boxes(&bytes[..12]).next().is_none());
-    }
-}

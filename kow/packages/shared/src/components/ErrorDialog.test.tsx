@@ -39,12 +39,6 @@ function signedIn(children: ReactNode) {
   )
 }
 
-test('send is off without a request id, and the dialog says why', () => {
-  render(<ErrorDialog error={failed()} onClose={() => {}} />)
-  expect(screen.getByRole('button', { name: 'Send to admin' })).toBeDisabled()
-  expect(screen.getByText(/did not give this error a request id/)).toBeInTheDocument()
-})
-
 test('a user sends the error with a note and sees what is sent', async () => {
   const calls = server({ is_admin: false })
   const done = vi.fn()

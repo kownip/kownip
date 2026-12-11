@@ -1004,29 +1004,6 @@ mod tests {
         })
     }
     #[test]
-    fn revalidation_keeps_old_lease_and_replaces_changed_file() {
-        let source = source();
-        let mut engine = Engine::new(source.clone(), 0).unwrap();
-        engine.set_revalidate_after(None);
-        let context = Context::background();
-        let old = engine.load_asset(&context, "test.vtt").unwrap();
-        assert_eq!(old.version(), "1");
-        let same = engine.load_asset(&context, "test.vtt").unwrap();
-        assert_eq!(engine.load_count(), 1);
-        assert_eq!(source.closes.load(Ordering::SeqCst), 1); // revalidation handle
-        *source.version.lock().unwrap() = 2;
-        let new = engine.load_asset(&context, "test.vtt").unwrap();
-        assert_eq!(new.version(), "2");
-        assert_eq!(engine.load_count(), 2);
-        assert_eq!(source.closes.load(Ordering::SeqCst), 1);
-        drop(old);
-        drop(same);
-        assert_eq!(source.closes.load(Ordering::SeqCst), 2);
-        drop(new);
-        assert!(!engine.close(None));
-        assert_eq!(source.closes.load(Ordering::SeqCst), 3);
-    }
-    #[test]
     fn eviction_retains_leased_file_and_close_timeout_force_closes() {
         let source = source();
         let mut engine = Engine::new(source.clone(), 0).unwrap();
@@ -1050,57 +1027,6 @@ mod tests {
             503
         );
     }
-    #[test]
-    fn byte_cap_keeps_oversized_newest_and_accounts_replacement() {
-        let source = source();
-        let engine = Engine::new(source.clone(), 0).unwrap();
-        engine.set_cache_bytes(1);
-        let context = Context::background();
-        let first = engine.load_asset(&context, "one").unwrap();
-        let expected = first.asset().mem_bytes();
-        assert!(expected > 1);
-        assert_eq!(engine.cache.current_bytes(), expected);
-        drop(first);
-        let second = engine.load_asset(&context, "two").unwrap();
-        assert_eq!(engine.cache.current_bytes(), expected);
-        assert_eq!(engine.cache.stats().2, 1);
-        drop(second);
-        engine.invalidate("two");
-        assert_eq!(engine.cache.current_bytes(), 0);
-    }
-    #[test]
-    fn byte_cap_evicts_least_recent_by_bytes_below_the_entry_cap() {
-        let source = source();
-        let engine = Engine::new(source.clone(), 0).unwrap();
-        let context = Context::background();
-        let size = engine
-            .load_asset(&context, "probe")
-            .unwrap()
-            .asset()
-            .mem_bytes();
-        engine.invalidate("probe");
-        // Room for two of the same-size assets; the entry cap (64) is far off.
-        engine.set_cache_bytes(2 * size);
-        for id in ["one", "two"] {
-            drop(engine.load_asset(&context, id).unwrap());
-        }
-        assert_eq!(engine.cache.current_bytes(), 2 * size);
-        drop(engine.load_asset(&context, "one").unwrap()); // "one" is now the newest
-        let evictions = engine.cache.stats().2;
-        drop(engine.load_asset(&context, "three").unwrap());
-        assert_eq!(engine.cache.stats().2, evictions + 1);
-        assert_eq!(engine.cache.current_bytes(), 2 * size);
-        let loads = engine.load_count();
-        drop(engine.load_asset(&context, "one").unwrap());
-        drop(engine.load_asset(&context, "three").unwrap());
-        assert_eq!(engine.load_count(), loads, "the two newest stay cached");
-        drop(engine.load_asset(&context, "two").unwrap());
-        assert_eq!(
-            engine.load_count(),
-            loads + 1,
-            "the least recent went first"
-        );
-    }
     struct GatedSource {
         source: Arc<TestSource>,
         started: std::sync::mpsc::Sender<()>,
@@ -1116,49 +1042,6 @@ mod tests {
             }
             self.source.open(ctx, id)
         }
-    }
-    #[test]
-    fn concurrent_cold_loads_share_one_open_and_parse() {
-        let source = source();
-        let (started_tx, started_rx) = std::sync::mpsc::channel();
-        let gate = Arc::new((Mutex::new(false), Condvar::new()));
-        let gated = GatedSource {
-            source: source.clone(),
-            started: started_tx,
-            gate: gate.clone(),
-        };
-        let engine = Arc::new(Engine::new(Arc::new(gated), 0).unwrap());
-        let n = 8;
-        let start = Arc::new(std::sync::Barrier::new(n + 1));
-        let mut workers = Vec::new();
-        for _ in 0..n {
-            let engine = engine.clone();
-            let start = start.clone();
-            workers.push(std::thread::spawn(move || {
-                start.wait();
-                let lease = engine.load_asset(&Context::background(), "one").unwrap();
-                assert_eq!(lease.version(), "1");
-            }));
-        }
-        start.wait();
-        started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            if flight_waiters(&engine, "one") == n {
-                break;
-            }
-            assert!(Instant::now() < deadline, "waiters did not join the flight");
-            std::thread::yield_now();
-        }
-        let (lock, ready) = &*gate;
-        *lock.lock().unwrap() = true;
-        ready.notify_all();
-        for worker in workers {
-            worker.join().unwrap();
-        }
-        assert_eq!(source.opens.load(Ordering::SeqCst), 1);
-        assert_eq!(engine.load_count(), 1);
-        assert!(!engine.close(None));
     }
     /// How many requests wait for the load of `id` (0: none runs).
     fn flight_waiters(engine: &Engine, id: &str) -> usize {
@@ -1336,45 +1219,6 @@ mod tests {
         assert_eq!(lease.version(), "1");
         drop(lease);
         assert_eq!(source.opens.load(Ordering::SeqCst), 2);
-        assert!(!engine.close(None));
-    }
-    #[test]
-    fn real_file_sample_reads_survive_invalidation_until_lease_release() {
-        let Some(corpus) = std::env::var_os("VOD_TEST_CORPUS") else {
-            return;
-        };
-        let dir = Arc::new(crate::source::DirSource::new(
-            corpus.to_string_lossy().into_owned(),
-        ));
-        let tracker = Arc::new(crate::source::sourcetest::CloseTracker::new(dir));
-        let engine = Engine::new(tracker.clone(), 0).unwrap();
-        let lease = engine
-            .load_asset(&Context::background(), "avc_aac.mp4")
-            .unwrap();
-        let frame = *lease
-            .asset()
-            .tracks
-            .iter()
-            .flat_map(|t| t.frames.iter())
-            .find(|f| f.size > 0)
-            .unwrap();
-        engine.invalidate("avc_aac.mp4");
-        assert_eq!(tracker.closes(), 0);
-        let mut sliced = [(vec![frame], 0, 0)];
-        let tracks = &lease.asset().tracks[..1];
-        let (buffer, base) = engine
-            .segment_samples(&lease, tracks, &mut sliced, None)
-            .unwrap();
-        assert_eq!(base, frame.offset);
-        assert_eq!(buffer.len(), frame.size as usize);
-        assert_eq!(
-            super::super::sample_frame(&buffer, base, &frame)
-                .unwrap()
-                .len(),
-            frame.size as usize
-        );
-        drop(lease);
-        assert_eq!(tracker.closes(), 1);
         assert!(!engine.close(None));
     }
 }

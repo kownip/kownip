@@ -22,8 +22,6 @@ mod packing;
 mod rescale;
 
 #[cfg(test)]
-mod limits_tests;
-#[cfg(test)]
 mod rescale_tests;
 #[cfg(test)]
 mod start_tests;

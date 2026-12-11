@@ -23,7 +23,6 @@ tracing.workspace = true
 unicode-normalization.workspace = true
 
 [dev-dependencies]
-hex.workspace = true
 http-body-util.workspace = true
 moss-catalog = { workspace = true, features = ["testing"] }
 moss-metadata = { workspace = true, features = ["testing"] }

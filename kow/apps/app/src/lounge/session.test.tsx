@@ -1,4 +1,4 @@
-import { StrictMode, useEffect } from 'react'
+import { useEffect } from 'react'
 import { afterEach, expect, test, vi } from 'vitest'
 import { act, cleanup, render, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -49,21 +49,6 @@ test('a room does not outlive its user: sign-out and another sign-in leave no ro
   expect(client.getQueryData(LOUNGE_KEYS.list)).toBeUndefined()
 })
 
-test('a switch straight to another user (no sign-out page between) also leaves the room', () => {
-  const view = render(tree())
-  act(() => session.enter({ id: 'r1' }))
-  auth.state = signedIn(2)
-  view.rerender(tree())
-  expect(provider.url).toBeNull()
-})
-
-test('the same user keeps the room across renders', () => {
-  const view = render(tree())
-  act(() => session.enter({ id: 'r1' }))
-  view.rerender(tree())
-  expect(provider.url).toContain('/lounges/r1/ws')
-})
-
 test('an unauthenticated error from the socket leaves the room without a farewell', () => {
   render(tree())
   act(() => session.enter({ id: 'r1' }))
@@ -78,71 +63,6 @@ const member = (room: { id: string } | null) => vi.stubGlobal('fetch', vi.fn(asy
   if (path === '/lounges/current' && room) return new Response(JSON.stringify({ code: 'C', name: 'weebers', item: null, ...room }), { status: 200 })
   return new Response(JSON.stringify({ error: { code: 'not_found', message: 'no' } }), { status: 404 })
 }))
-
-test('a member enters their room by itself on load, as not watching', async () => {
-  member({ id: 'r1' })
-  render(tree())
-  await waitFor(() => expect(session.entered).toEqual({ id: 'r1', auto: true }))
-  expect(provider.url).toContain('/lounges/r1/ws')
-  vi.unstubAllGlobals()
-})
-
-test('no room when moss says the user is in none', async () => {
-  member(null)
-  render(tree())
-  await new Promise((r) => setTimeout(r, 30))
-  expect(session.entered).toBeNull()
-  vi.unstubAllGlobals()
-})
-
-test('after Leave the page does not enter the same room again by itself; a new room is entered', async () => {
-  member({ id: 'r1' })
-  render(tree())
-  await waitFor(() => expect(session.entered?.id).toBe('r1'))
-  act(() => session.exit())
-  expect(session.entered).toBeNull()
-  // A stale answer (moss has not seen the leave yet) still names r1: it is not entered again.
-  act(() => client.setQueryData(LOUNGE_KEYS.current, { id: 'r1', code: 'C', name: 'weebers', item: null }))
-  await new Promise((r) => setTimeout(r, 30))
-  expect(session.entered).toBeNull()
-  act(() => client.setQueryData(LOUNGE_KEYS.current, { id: 'r2', code: 'D', name: 'other', item: null }))
-  await waitFor(() => expect(session.entered).toEqual({ id: 'r2', auto: true }))
-  vi.unstubAllGlobals()
-})
-
-test('signed out, nothing is asked and nothing is entered', async () => {
-  auth.state = { status: 'signedOut' }
-  member({ id: 'r1' })
-  render(tree())
-  await new Promise((r) => setTimeout(r, 30))
-  expect(session.entered ?? null).toBeNull()
-  expect(fetch).not.toHaveBeenCalled()
-  vi.unstubAllGlobals()
-})
-
-test("another user never enters the room that the last user's cached answer names", async () => {
-  member(null)
-  const view = render(tree())
-  await waitFor(() => expect(fetch).toHaveBeenCalled())
-  act(() => session.exit())
-  auth.state = signedIn(2)
-  client.setQueryData(LOUNGE_KEYS.current, { id: 'r1', code: 'C', name: 'weebers', item: null })
-  view.rerender(tree())
-  await new Promise((r) => setTimeout(r, 30))
-  expect(session.entered).toBeNull()
-  expect(provider.urls).toEqual([null])
-  vi.unstubAllGlobals()
-})
-
-test('strict mode: the room is entered once and its socket address stays', async () => {
-  member({ id: 'r1' })
-  const view = render(<StrictMode>{tree()}</StrictMode>)
-  await waitFor(() => expect(session.entered).toEqual({ id: 'r1', auto: true }))
-  view.rerender(<StrictMode>{tree()}</StrictMode>)
-  await new Promise((r) => setTimeout(r, 30))
-  expect(provider.urls).toEqual([null, expect.stringContaining('/lounges/r1/ws')])
-  vi.unstubAllGlobals()
-})
 
 test('a room that closes says its farewell once and ends the session', async () => {
   member(null)

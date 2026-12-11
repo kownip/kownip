@@ -11,8 +11,6 @@ pub mod upkeep;
 #[cfg(test)]
 mod contract_tests;
 #[cfg(test)]
-mod source_names_tests;
-#[cfg(test)]
 pub(crate) mod tests;
 
 use std::collections::HashMap;

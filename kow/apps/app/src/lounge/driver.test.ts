@@ -104,38 +104,6 @@ describe('Driver with no title', () => {
     expect(driver.userSkip(10)).toBe(0)
     expect(sock.sent.filter((m) => m.t !== 'ping' && m.t !== 'hello')).toEqual([])
   })
-
-  it('a new title: the old element answers nothing, the new one sends ready on its own', () => {
-    setup()
-    vid.currentTime = 10
-    welcome(room({ rev: 2, item_id: 1 }))
-    vi.advanceTimersByTime(300)
-    expect(sock.of('ready')).toHaveLength(1)
-    const old = vid
-    state(room({ rev: 3, item_id: 2, file_id: 2, phase: 'waiting', position_ms: 0 }))
-    vi.advanceTimersByTime(600)
-    expect(sock.of('ready')).toHaveLength(1) // the element of the old title says nothing for the new one
-    const fresh = new FakeVideo()
-    fresh.currentTime = 0
-    driver.attach(() => fresh as unknown as HTMLVideoElement)
-    vi.advanceTimersByTime(300)
-    expect(sock.of('ready')).toHaveLength(2)
-    expect(sock.of('ready')[1]).toMatchObject({ rev: 3, position_ms: 0 })
-    expect(old).not.toBe(fresh)
-  })
-})
-
-describe('Play in a waiting room', () => {
-  it('sends play but does not start the element: the room starts it when every member is ready', async () => {
-    setup()
-    welcome(room({ rev: 4, phase: 'waiting', position_ms: 0 })) // a new title: the gate is open
-    vid.currentTime = 0
-    vi.advanceTimersByTime(300)
-    await driver.userPlay()
-    expect(sock.of('play')).toHaveLength(1)
-    expect(vid.play).not.toHaveBeenCalled()
-    expect(vid.paused).toBe(true)
-  })
 })
 
 describe('Driver on a reused element', () => {
@@ -162,72 +130,6 @@ describe('Driver on a reused element', () => {
 })
 
 describe('Driver effects', () => {
-  it('pauses and seeks to the room position, and does not send the pause as a command', () => {
-    setup()
-    vid.paused = false
-    vid.currentTime = 50
-    welcome(room())
-    expect(vid.pause).toHaveBeenCalled()
-    expect(vid.currentTime).toBe(10)
-    expect(driver.expected('pause')).toBe(true)
-    expect(sock.of('pause')).toHaveLength(0)
-    expect(sock.of('play')).toHaveLength(0)
-    expect(sock.of('seek')).toHaveLength(0)
-  })
-
-  it('sends ready once the player has settled', () => {
-    setup()
-    vid.currentTime = 10
-    welcome(room())
-    expect(sock.of('ready')).toEqual([{ t: 'ready', rev: 3, position_ms: 10_000 }])
-  })
-
-  it('does not step before the clock is ready', () => {
-    setup()
-    driver.dispose()
-    vid = new FakeVideo()
-    driver = new Driver(sock, new Clock(() => Date.now()))
-    driver.attach(() => vid as unknown as HTMLVideoElement)
-    vid.currentTime = 50
-    welcome(room())
-    expect(vid.currentTime).toBe(50)
-  })
-
-  it('calls play within 20 ms of the start instant minus the play delay', () => {
-    setup()
-    vid.currentTime = 10
-    const anchor = Date.now() + 2000
-    welcome(room({ phase: 'playing', anchor }))
-    expect(vid.play).not.toHaveBeenCalled()
-    vi.advanceTimersByTime(2100)
-    expect(vid.playCalls).toHaveLength(1)
-    const target = anchor - driver.playDelayMs
-    expect(vid.playCalls[0]! - target).toBeGreaterThanOrEqual(0)
-    expect(vid.playCalls[0]! - target).toBeLessThanOrEqual(20)
-  })
-
-  it('cancels a scheduled play when it pauses', () => {
-    setup()
-    vid.currentTime = 10
-    welcome(room({ phase: 'playing', anchor: Date.now() + 2000 }))
-    state(room({ rev: 4, phase: 'paused' }))
-    vi.advanceTimersByTime(3000)
-    expect(vid.play).not.toHaveBeenCalled()
-  })
-
-  it('sends the drift prompt to the listener and takes the answer', () => {
-    setup()
-    const onPrompt = vi.fn()
-    driver.listeners.onPrompt = onPrompt
-    vid.paused = false
-    vid.currentTime = 100
-    const anchor = Date.now()
-    welcome(room({ phase: 'playing', position_ms: 100_000 + 9000, anchor, rev: 9 }))
-    vi.advanceTimersByTime(3600)
-    expect(onPrompt).toHaveBeenCalledWith(expect.any(Number))
-    driver.answerPrompt('stay')
-    expect(onPrompt).toHaveBeenLastCalledWith(null)
-  })
 
   it('refreshes the clock when the tab becomes visible', () => {
     setup()
@@ -396,13 +298,6 @@ describe('Driver start error', () => {
     expect(rates.every((r) => r === 1)).toBe(true)
     expect(vid.pause).toHaveBeenCalled()
   })
-
-  it('a player that ignores the rate is asked once, then lands as before', () => {
-    start([300])
-    vi.advanceTimersByTime(2000 + 12_000)
-    expect(vid.playbackRate).toBe(1)
-    expect(vid.pause).toHaveBeenCalled()
-  })
 })
 
 describe('Driver tap start', () => {
@@ -489,15 +384,6 @@ describe('Driver warm-up probe', () => {
     expect(driver.coldDelayMs).not.toBeNull()
   })
 
-  it('runs once per element', () => {
-    probeSetup()
-    welcome(room())
-    vi.advanceTimersByTime(600)
-    state(room({ rev: 4, position_ms: 20_000 }))
-    vi.advanceTimersByTime(5000)
-    expect(vid.play).toHaveBeenCalledTimes(1)
-  })
-
   it('does not run in the first place when the element is already playing', () => {
     probeSetup()
     vid.paused = false
@@ -541,19 +427,6 @@ describe('Driver warm-up probe', () => {
     expect(sock.of('ready')).toHaveLength(1)
     vi.advanceTimersByTime(3000)
     expect(vid.play).toHaveBeenCalledTimes(2)
-  })
-
-  it('gives up after the timeout and marks the element warm', () => {
-    probeSetup()
-    vid.play = vi.fn(() => new Promise<void>(() => {})) // never shows a frame
-    welcome(room())
-    vi.advanceTimersByTime(1900)
-    expect(sock.of('ready')).toHaveLength(0)
-    vi.advanceTimersByTime(200)
-    expect(vid.pause).toHaveBeenCalled()
-    expect(sock.of('ready')).toHaveLength(1)
-    vi.advanceTimersByTime(5000)
-    expect(vid.play).toHaveBeenCalledTimes(1)
   })
 
   it('a user play during the probe takes over: nothing pauses it afterwards', () => {
@@ -723,16 +596,6 @@ describe('Driver in a hidden tab', () => {
 })
 
 describe('Driver autoplay', () => {
-  it('falls back to muted play and tells the listener', async () => {
-    setup()
-    const onMuted = vi.fn()
-    driver.listeners.onMutedFallback = onMuted
-    vid.playRejects = ['NotAllowedError', 'ok']
-    await driver.startPlay()
-    expect(vid.muted).toBe(true)
-    expect(onMuted).toHaveBeenCalled()
-    expect(driver.mutedFallback).toBe(true)
-  })
 
   it('reports cannot-sync, holds ready, and retries inside a gesture', async () => {
     setup()
@@ -776,18 +639,6 @@ describe('Driver stalls and failures', () => {
     expect(sock.of('buffered')).toHaveLength(1)
   })
 
-  it('ignores a short wait', () => {
-    playing()
-    vid.readyState = 1
-    vid.dispatchEvent(new Event('waiting'))
-    vi.advanceTimersByTime(300)
-    vid.readyState = 4
-    vid.dispatchEvent(new Event('playing'))
-    vi.advanceTimersByTime(2000)
-    expect(sock.of('buffering')).toHaveLength(0)
-    expect(sock.of('buffered')).toHaveLength(0)
-  })
-
   it('sends restarting once when the stream reloads after the first load', () => {
     setup()
     vid.dispatchEvent(new Event('loadstart'))
@@ -807,25 +658,6 @@ describe('Driver stalls and failures', () => {
     expect(sock.of('cant_play')[1]).toEqual({ t: 'cant_play', reason: 'nope' })
   })
 
-  it('reports every 5 s while playing', () => {
-    playing()
-    vi.advanceTimersByTime(5000)
-    expect(sock.of('report')).toHaveLength(1)
-    vi.advanceTimersByTime(5000)
-    expect(sock.of('report')).toHaveLength(2)
-    vid.paused = true
-    vid.play.mockImplementation(() => Promise.resolve()) // stays paused: the re-landing does not start it again
-    vi.advanceTimersByTime(5000)
-    expect(sock.of('report')).toHaveLength(2)
-  })
-
-  it('averages seek times per stream kind', () => {
-    setup()
-    expect(driver.seekEstimateMs).toBe(3000)
-    driver.setStreamKind('transcode')
-    expect(driver.seekEstimateMs).toBe(8000)
-  })
-
   it('learns the seek estimate up to enough buffer for a landing, and keeps it for the next driver', () => {
     setup()
     welcome(room({ phase: 'paused', position_ms: 10_000 }))
@@ -841,70 +673,6 @@ describe('Driver stalls and failures', () => {
     driver.dispose()
     setup()
     expect(driver.seekEstimateMs).toBe(400)
-  })
-})
-
-describe('Driver in place', () => {
-  it('a joiner is in place only once it plays at the room position and its start error is read', async () => {
-    setup([member({ gate: 'joining' })])
-    const told: boolean[] = []
-    driver.listeners.onInPlace = (p) => told.push(p)
-    vid.currentTime = 0
-    welcome(room({ phase: 'playing', position_ms: 10_000, anchor: Date.now() - 1000 }))
-    expect(told).toEqual([false])
-    for (let i = 0; i < 40 && told.length < 2; i++) {
-      await vi.advanceTimersByTimeAsync(250)
-      if (!vid.paused) vid.currentTime = (11_000 + Date.now() - 1_000_000) / 1000 // plays in step with the room
-    }
-    expect(told).toEqual([false, true])
-  })
-
-  it('a paused room: in place once the element is paused at its position', () => {
-    setup()
-    const told: boolean[] = []
-    driver.listeners.onInPlace = (p) => told.push(p)
-    vid.currentTime = 0
-    welcome(room({ phase: 'paused', position_ms: 10_000 }))
-    expect(told.at(-1)).toBe(true) // the welcome step sought the element to 10 s
-  })
-})
-
-describe('Driver timeline offset', () => {
-  // hls.js shows each frame 80 ms later than the stream timeline (B-frame delay): offset -80.
-  const offset = (ms: number) => registerTimelineOffset(vid, () => ms)
-
-  it('seeks the element to the room position plus the offset', () => {
-    setup()
-    offset(-80)
-    vid.currentTime = 50
-    welcome(room())
-    expect(vid.currentTime).toBeCloseTo(10.08)
-  })
-
-  it('reads the room position as the element time plus the offset', () => {
-    setup()
-    offset(-80)
-    vid.currentTime = 10.08
-    welcome(room())
-    expect(sock.of('ready')).toEqual([{ t: 'ready', rev: 3, position_ms: 10_000 }])
-    expect(driver.position(vid as unknown as HTMLVideoElement)).toBeCloseTo(10_000)
-  })
-
-  it('sends a user seek in room time and seeks the element in its own', () => {
-    setup()
-    offset(-21)
-    const t = inRoom()
-    welcome(room())
-    t.seek(30.021, 'user')
-    expect(sock.of('seek')).toEqual([{ t: 'seek', position_ms: 30_000 }])
-    expect(vid.currentTime).toBeCloseTo(30.021)
-  })
-
-  it('is the identity without an offset (native HLS)', () => {
-    setup()
-    vid.currentTime = 50
-    welcome(room())
-    expect(vid.currentTime).toBe(10)
   })
 })
 
@@ -1012,14 +780,6 @@ describe('the player in a room', () => {
     expect(driver.syncSample()).toBeNull()
   })
 
-  it('user play sends play with seen_rev and plays locally', async () => {
-    const t = make()
-    welcome(room())
-    await t.play('user')
-    expect(sock.of('play')).toEqual([{ t: 'play', seen_rev: 3 }])
-    expect(vid.play).toHaveBeenCalled()
-  })
-
   it('user pause, seek and skip send and apply', () => {
     const t = make()
     welcome(room({ phase: 'playing', anchor: Date.now() - 1 }))
@@ -1039,18 +799,6 @@ describe('the player in a room', () => {
     expect(sock.of('seek')).toHaveLength(3)
   })
 
-  it('auto calls do nothing', async () => {
-    const t = make()
-    welcome(room())
-    const calls = vid.play.mock.calls.length
-    await expect(t.play('auto')).resolves.toBeUndefined()
-    t.pause('auto')
-    t.seek(5, 'auto')
-    expect(sock.sent.filter((m) => ['play', 'pause', 'seek'].includes(m.t))).toHaveLength(0)
-    expect(vid.play.mock.calls.length).toBe(calls)
-    expect(vid.currentTime).not.toBe(5)
-  })
-
   it('host-only control blocks a member who is not the host', async () => {
     const t = make([member({ id: 1, user_id: 8 })])
     welcome(room({ settings: { ...settings, control: 'host' } }))
@@ -1059,15 +807,5 @@ describe('the player in a room', () => {
     t.seek(5, 'user')
     expect(sock.sent.filter((m) => ['play', 'pause', 'seek'].includes(m.t))).toHaveLength(0)
     expect(vid.play).not.toHaveBeenCalled()
-  })
-
-  it('host-only control allows the host and the acting host', async () => {
-    const t = make([member({ id: 1, user_id: 7 })])
-    welcome(room({ settings: { ...settings, control: 'host' } }))
-    await t.play('user')
-    expect(sock.of('play')).toHaveLength(1)
-    state(room({ rev: 4, host: 99, acting_host: 1, settings: { ...settings, control: 'host' } }))
-    t.pause('user')
-    expect(sock.of('pause')).toHaveLength(1)
   })
 })

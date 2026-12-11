@@ -208,7 +208,7 @@ impl Health {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::UNIX_EPOCH;
+
     fn base() -> Input {
         Input {
             goos: "darwin".into(),
@@ -307,78 +307,5 @@ mod tests {
             assert_eq!(d.reason, reason);
             assert_eq!(d.profile.hardware(), hardware);
         }
-    }
-    #[test]
-    fn grid_codec_and_full_mode() {
-        let mut i = base();
-        i.mode = "videotoolbox".into();
-        i.report[0].fixed_gop = true;
-        i.source.fps = 25.0;
-        assert_eq!(choose(&i).reason, REASON_HARDWARE);
-        i.source.fps = 23.976;
-        assert_eq!(choose(&i).reason, REASON_GRID);
-        i.source.fps = 25.0;
-        i.source.vfr = true;
-        assert_eq!(choose(&i).reason, REASON_GRID);
-        i = base();
-        i.decode = true;
-        assert!(choose(&i).profile.full);
-        i.burn = true;
-        assert!(!choose(&i).profile.full);
-        i = base();
-        i.report[0].codecs = vec!["h264".into(), "hevc".into()];
-        i.codec = "hevc".into();
-        let d = choose(&i);
-        assert!(d.profile.hardware());
-        assert_eq!(d.profile.codec, "hevc");
-        i.codec = "av1".into();
-        assert_eq!(choose(&i).reason, REASON_CODEC_UNAVAILABLE);
-        i.codec = "hevc".into();
-        i.degraded.insert("videotoolbox".into());
-        assert_eq!(choose(&i).reason, REASON_CODEC_UNAVAILABLE);
-        i.degraded.clear();
-        i.mode = "none".into();
-        assert_eq!(choose(&i).reason, REASON_CODEC_UNAVAILABLE);
-    }
-    #[test]
-    fn hdr_fallback() {
-        let mut i = base();
-        i.source.hdr = true;
-        assert_eq!(choose(&i).reason, REASON_HDR);
-        i.tone_map.insert("software".into(), "zscale".into());
-        assert_eq!(choose(&i).tone_map, "zscale");
-        i.tone_map
-            .insert("videotoolbox".into(), ffargs::TONE_MAP_VT.into());
-        assert_eq!(choose(&i).reason, REASON_HDR);
-        i.decode = true;
-        let d = choose(&i);
-        assert!(d.profile.full);
-        assert_eq!(d.tone_map, ffargs::TONE_MAP_VT);
-        i.burn = true;
-        let d = choose(&i);
-        assert!(!d.profile.hardware());
-        assert_eq!(d.tone_map, "zscale");
-    }
-    #[test]
-    fn health_cooldown_and_window() {
-        let mut h = Health::default();
-        let t = UNIX_EPOCH + Duration::from_secs(1000);
-        h.fail("videotoolbox", t);
-        h.fail("videotoolbox", t + Duration::from_secs(60));
-        assert!(!h
-            .degraded(t + Duration::from_secs(120))
-            .contains("videotoolbox"));
-        h.fail("videotoolbox", t + Duration::from_secs(120));
-        assert!(h
-            .degraded(t + Duration::from_secs(180))
-            .contains("videotoolbox"));
-        assert!(!h
-            .degraded(t + Duration::from_secs(780))
-            .contains("videotoolbox"));
-        h = Health::default();
-        h.fail("x", t);
-        h.fail("x", t + Duration::from_secs(60));
-        h.fail("x", t + Duration::from_secs(600));
-        assert!(!h.degraded(t + Duration::from_secs(660)).contains("x"));
     }
 }

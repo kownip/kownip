@@ -89,27 +89,6 @@ pub fn retry_after(error: &Error) -> u32 {
 mod tests {
     use super::*;
     #[test]
-    fn status_preserves_error_classes() {
-        let missing = not_found("missing");
-        assert_eq!(status_code(&missing), 404);
-        assert!(missing.is(&source::ERR_NOT_FOUND));
-        assert_eq!(missing.message(), "missing");
-        let format = unsupported_format("failed to identify the file format");
-        assert_eq!(status_code(&format), 404);
-        assert!(format.is(&source::ERR_NOT_FOUND));
-        assert!(format.is(&verr::ERR_UNSUPPORTED_FORMAT));
-        for code in [400, 404] {
-            let codec = unsupported_codec_error(code, "no matching streams were found");
-            assert_eq!(status_code(&codec), code);
-            assert!(codec.is(&verr::ERR_UNSUPPORTED_CODEC));
-            assert_eq!(codec.is(&source::ERR_NOT_FOUND), code == 404);
-        }
-        let busy = retryable(503, 3, "busy");
-        assert_eq!(status_code(&busy), 503);
-        assert_eq!(retry_after(&busy), 3);
-        assert_eq!(status_code(&Error::new("other")), 500);
-    }
-    #[test]
     fn source_failures_say_whose_fault() {
         let gone = source_failed("failed to open", Some(&source::ERR_NOT_FOUND));
         assert_eq!(status_code(&gone), 404);

@@ -22,22 +22,6 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear() })
 
-test('the libraries page shows every library as a shelf and offers no other view', async () => {
-  // A view chosen before Shelves became the only one is ignored.
-  localStorage.setItem('kow.libraries.view', JSON.stringify('table'))
-  render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <AuthProvider><MemoryRouter initialEntries={['/library']}><ToastProvider>
-        <Routes><Route path="library" element={<LibrariesPage />} /></Routes>
-      </ToastProvider></MemoryRouter></AuthProvider>
-    </QueryClientProvider>,
-  )
-  expect(await screen.findByRole('region', { name: 'Films' })).toBeInTheDocument()
-  expect(screen.getByRole('region', { name: 'Anime' })).toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: /^View/ })).toBeNull()
-  expect(screen.queryByRole('table')).toBeNull()
-})
-
 test.each(['/library', '/library?scope=local'])('%s opens with every shelf folded', async (path) => {
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>

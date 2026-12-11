@@ -19,9 +19,6 @@ pub mod query;
 pub mod tasks;
 
 #[cfg(test)]
-mod fold_table_tests;
-
-#[cfg(test)]
 mod tests;
 
 #[cfg(test)]

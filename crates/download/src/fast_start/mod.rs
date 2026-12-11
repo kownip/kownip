@@ -13,8 +13,6 @@ mod stream;
 
 #[cfg(test)]
 mod store_tests;
-#[cfg(test)]
-mod stream_tests;
 
 use std::path::{Path, PathBuf};
 

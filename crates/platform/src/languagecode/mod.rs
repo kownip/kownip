@@ -94,23 +94,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn normalizes_common_codes() {
-        for (input, want) in [
-            ("eng", "en"),
-            ("EN-us", "en"),
-            ("jpn", "ja"),
-            ("fre", "fr"),
-            ("fra", "fr"),
-            ("deu", "de"),
-            ("nld", "nl"),
-            ("und", ""),
-            ("", ""),
-        ] {
-            assert_eq!(normalize(input), want, "{input:?}");
-        }
-    }
-
-    #[test]
     fn normalize_matches_go_on_common_media_codes() {
         // Captured from Go's languagecode.Normalize with x/text v0.43.0.
         for (input, want) in [

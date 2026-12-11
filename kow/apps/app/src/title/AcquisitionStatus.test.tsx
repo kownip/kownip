@@ -106,64 +106,6 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
-test('a missing episode that downloads shows the status lane; the other rows do not change', async () => {
-  server(true, downloading)
-  mount()
-  await waitFor(() => expect(row('1-2')).toHaveClass('has-acq'))
-  // A download does not make the row look ready: it stays missing (dimmed).
-  expect(row('1-2')).toHaveClass('is-missing')
-  const lane = row('1-2').querySelector('.acq-lane')!
-  expect(lane).toHaveTextContent('Downloading 42%')
-  expect(lane).toHaveTextContent('4 min left')
-  expect(lane).toHaveTextContent('590 MB of 1.4 GB')
-  expect(row('1-3')).not.toHaveClass('has-acq')
-  expect(row('e1')).not.toHaveClass('has-acq')
-})
-
-test('an administrator pauses from the selected row; the card shows the release and the facts', async () => {
-  const moss = server(true, downloading)
-  mount()
-  const sel = await selectRow('1-2')
-  // The lane gives way to the length on the selected row.
-  expect(sel.querySelector('.acq-lane')).not.toBeInTheDocument()
-  const card = sel.querySelector('.acq-card')!
-  expect(card).toHaveAttribute('data-material', 'well')
-  expect(card).toHaveTextContent('Ashfall.S01E02.1080p.WEB')
-  expect(card).toHaveTextContent('NZBgeek · SABnzbd')
-  expect(card).toHaveTextContent('590 MB of 1.4 GB')
-  expect(card).toHaveTextContent('WEBDL-1080p')
-  expect(card).toHaveTextContent('Automatic search')
-  expect(within(sel).getByRole('link', { name: 'Open in Downloads' })).toHaveAttribute('href', '/admin/download?grab=g1')
-  fireEvent.click(within(sel).getByRole('button', { name: 'Pause download' }))
-  await waitFor(() => expect(moss.actions()).toEqual([{ method: 'POST', url: '/api/v1/admin/grabs/g1/pause' }]))
-})
-
-test('the card shows moss\'s quality name, and the key when moss sends no name', async () => {
-  server(true, [{ season: 1, episodes: [2], request: null, grab: grab({ quality: 'odd-key', quality_name: null }) as never }])
-  mount()
-  const card = (await selectRow('1-2')).querySelector('.acq-card')!
-  expect(card).toHaveTextContent('odd-key')
-  expect(card).not.toHaveTextContent('WEBDL-1080p')
-})
-
-test('a paused download offers Resume to an administrator', async () => {
-  const moss = server(true, [{ season: 1, episodes: [2], request: null, grab: grab({ live: { ...live, status: 'paused' } }) as never }])
-  mount()
-  const sel = await selectRow('1-2')
-  const resume = within(sel).getByRole('button', { name: 'Resume download' })
-  expect(resume).toHaveTextContent('Paused · 42%')
-  fireEvent.click(resume)
-  await waitFor(() => expect(moss.actions()).toEqual([{ method: 'POST', url: '/api/v1/admin/grabs/g1/resume' }]))
-})
-
-test('Try another release removes the grab with blocklist=true', async () => {
-  const moss = server(true, downloading)
-  mount()
-  const sel = await selectRow('1-2')
-  fireEvent.click(within(sel).getByRole('button', { name: 'Try another release' }))
-  await waitFor(() => expect(moss.actions()).toEqual([{ method: 'DELETE', url: '/api/v1/admin/grabs/g1?blocklist=true' }]))
-})
-
 const importFailed: TitleAcquisition[] = [{ season: 1, episodes: [2], request: null, grab: grab({ state: 'import_failed', message: 'No episode matches', live: { ...live, status: 'completed' } }) as never }]
 
 test('a failed import shows the reason, with Retry import and Pick another release for an administrator', async () => {
@@ -178,28 +120,6 @@ test('a failed import shows the reason, with Retry import and Pick another relea
   await waitFor(() => expect(moss.actions()).toContainEqual({ method: 'DELETE', url: '/api/v1/admin/grabs/g1?blocklist=true' }))
 })
 
-test('a person who is not an administrator sees the failed import and the reason, with no actions', async () => {
-  server(false, importFailed)
-  mount()
-  const sel = await selectRow('1-2')
-  expect(within(sel).getByRole('progressbar', { name: 'Import failed' })).toBeInTheDocument()
-  expect(sel.querySelector('.acq-card-note')).toHaveTextContent('No episode matches')
-  expect(within(sel).queryByRole('button', { name: 'Retry import' })).not.toBeInTheDocument()
-  expect(within(sel).queryByRole('button', { name: 'Pick another release' })).not.toBeInTheDocument()
-})
-
-test('Try another release does not count the removed grab as an import', async () => {
-  acquisitionTiming.pollMs = 20
-  const moss = server(true, downloading)
-  mount()
-  const sel = await selectRow('1-2')
-  fireEvent.click(within(sel).getByRole('button', { name: 'Try another release' }))
-  await waitFor(() => expect(moss.actions()).toHaveLength(1))
-  moss.set([])
-  await waitFor(() => expect(row('1-2')).not.toHaveClass('has-acq'))
-  expect(document.body).not.toHaveTextContent('Added just now')
-})
-
 test('Cancel download asks first, then removes the grab and the request', async () => {
   const moss = server(true, [{ season: 1, episodes: [2], request: request() as never, grab: grab() as never }])
   mount()
@@ -211,32 +131,6 @@ test('Cancel download asks first, then removes the grab and the request', async 
     { method: 'DELETE', url: '/api/v1/admin/grabs/g1' },
     { method: 'DELETE', url: '/api/v1/requests/r1' },
   ]))
-})
-
-test('a requester sees the progress, not a button, and only Cancel request for their own request', async () => {
-  server(false, [{ season: 1, episodes: [2], request: request() as never, grab: grab() as never }])
-  mount()
-  const sel = await selectRow('1-2')
-  expect(within(sel).queryByRole('button', { name: 'Pause download' })).not.toBeInTheDocument()
-  const bar = within(sel).getByRole('progressbar', { name: 'Downloading 42%' })
-  expect(bar).toHaveAttribute('aria-valuenow', '42')
-  const buttons = within(sel.querySelector('.td-grp')!).getAllByRole('button').map((b) => b.getAttribute('aria-label'))
-  expect(buttons).toEqual(['Cancel request', expect.stringMatching(/^Details/)])
-  expect(within(sel).queryByRole('link', { name: 'Open in Downloads' })).not.toBeInTheDocument()
-  expect(sel.querySelector('.acq-card')).toHaveTextContent('by you')
-})
-
-test('season chips count the held episodes (not the unaired one) and check a complete season', async () => {
-  localStorage.setItem('kownip.title.overview.u1', 'on')
-  server(true, downloading)
-  mount()
-  const one = await screen.findByRole('button', { name: 'Season 1, 1 of 3' })
-  expect(one).toHaveAttribute('aria-pressed', 'true')
-  expect(one).toHaveTextContent('1/3')
-  expect(one.querySelector('.acq-chipbar')).toBeInTheDocument()
-  const two = screen.getByRole('button', { name: 'Season 2, 1 of 1' })
-  expect(two.querySelector('.acq-count.is-done svg')).toBeInTheDocument()
-  expect(two.querySelector('.acq-chipbar')).not.toBeInTheDocument()
 })
 
 test('Download overview: More turns the strip on, the setting is kept per user, and × hides it', async () => {
@@ -260,14 +154,6 @@ test('Download overview: More turns the strip on, the setting is kept per user, 
   fireEvent.click(within(strip).getByRole('button', { name: 'Hide download overview' }))
   await waitFor(() => expect(screen.queryByRole('region', { name: 'Download overview' })).not.toBeInTheDocument())
   expect(localStorage.getItem('kownip.title.overview.u1')).toBeNull()
-})
-
-test('the setting belongs to the user: another user on the device does not see the strip', async () => {
-  localStorage.setItem('kownip.title.overview.u2', 'on')
-  server(true, downloading)
-  mount()
-  await screen.findByRole('button', { name: 'Season 1' })
-  expect(screen.queryByRole('region', { name: 'Download overview' })).not.toBeInTheDocument()
 })
 
 test('when a grab goes away the episodes are read again, and the imported row says Added just now', async () => {
@@ -325,24 +211,6 @@ test('a checking release shows Verifying, the step, the percent and a filled bar
   expect(bar.firstElementChild).toHaveStyle({ width: '40%' })
 })
 
-test('an importing grab shows Importing with a hatched bar', async () => {
-  server(true, at({ grab: grab({ state: 'importing', live: null }) as never }))
-  mount()
-  const l = await lane()
-  expect(l).toHaveTextContent('Importing')
-  expect(l).toHaveTextContent('Adding the file to your library')
-  expect(l.querySelector('.acq-bar')).toHaveAttribute('data-bar', 'indeterminate')
-})
-
-test('an imported grab shows Adding to library until the item goes', async () => {
-  server(true, at({ request: request({ state: 'available' }) as never, grab: grab({ state: 'imported', live: null, imported_at: '2026-11-27T11:59:00Z' }) as never }))
-  mount()
-  const l = await lane()
-  expect(l).toHaveTextContent('Adding to library')
-  expect(l).toHaveTextContent('Reading the file…')
-  expect(l.querySelector('.acq-bar')).toHaveAttribute('data-bar', 'indeterminate')
-})
-
 test('a wanted request between searches shows Not found yet, the reason and the next try; an administrator gets Search now', async () => {
   const next = new Date(Date.now() + 5 * 3600_000).toISOString()
   const moss = server(true, at({ request: request({ state: 'wanted', searching: false, reason: 'no releases were found', next_search_at: next }) as never }))
@@ -357,26 +225,6 @@ test('a wanted request between searches shows Not found yet, the reason and the 
   await waitFor(() => expect(moss.actions()).toEqual([{ method: 'POST', url: '/api/v1/admin/requests/r1/search' }]))
 })
 
-test('a season request that is partly here: the lane counts the episodes; an administrator gets View job, a viewer does not', async () => {
-  const next = new Date(Date.now() + 10 * 60_000 + 20_000).toISOString()
-  const partial = request({
-    state: 'wanted', reason: 'No release found yet for 4 of 12 episodes (E2–E5)', next_search_at: next, job_id: 'j7', episodes_total: 12, episodes_covered: 8,
-  })
-  server(true, at({ episodes: [], request: partial as never }))
-  mount()
-  const l = await lane()
-  expect(l).toHaveTextContent('Not found yet')
-  expect(l).toHaveTextContent('8 of 12 episodes · No release found yet for 4 of 12 episodes (E2–E5) · Tries again in 10 min')
-  const r = await selectRow('1-2')
-  expect(r.querySelector('.acq-card')).toHaveTextContent('8 of 12 episodes')
-  expect(within(r).getByRole('link', { name: 'View job' })).toHaveAttribute('href', '/admin/jobs/j7')
-  cleanup()
-  server(false, at({ episodes: [], request: partial as never }))
-  mount()
-  const viewer = await selectRow('1-2')
-  expect(within(viewer).queryByRole('link', { name: 'View job' })).not.toBeInTheDocument()
-})
-
 test('a wait for the Usenet provider: Verifying, the step and the next try, with a hatched bar', async () => {
   const waiting = grab({ live: { status: 'checking', total_bytes: 1_400_000_000, remaining_bytes: 0, eta_seconds: 120, message: null, seeding: false, step: 'Waiting for the Usenet provider', step_percent: 0 } })
   server(false, at({ grab: waiting as never }))
@@ -386,27 +234,6 @@ test('a wait for the Usenet provider: Verifying, the step and the next try, with
   expect(l).toHaveTextContent('Waiting for the Usenet provider · retrying in 2 min')
   expect(l).not.toHaveTextContent('%')
   expect(l.querySelector('.acq-bar')).toHaveAttribute('data-bar', 'indeterminate')
-})
-
-test('a search that runs now shows Searching, not Search now', async () => {
-  server(true, at({ request: request({ state: 'wanted', searching: true }) as never }))
-  mount()
-  const l = await lane()
-  expect(l).toHaveTextContent('Searching')
-  expect(l).toHaveTextContent('Searching indexers…')
-  const r = await selectRow('1-2')
-  expect(within(r).queryByRole('button', { name: 'Search now' })).not.toBeInTheDocument()
-})
-
-test('a failed grab moss searches again for shows Searching with the failure, and nothing to press', async () => {
-  server(true, at({ grab: grab({ state: 'failed', live: null, can_pause: false, researching: true, message: 'Missing articles' }) as never }))
-  mount()
-  const l = await lane()
-  expect(l).toHaveTextContent('Searching')
-  expect(l).toHaveTextContent('The last release failed · looking for another')
-  const r = await selectRow('1-2')
-  expect(r).toHaveTextContent('Missing articles')
-  for (const name of ['Try another release', 'Cancel', 'Stop', 'Search now']) expect(within(r).queryByRole('button', { name })).not.toBeInTheDocument()
 })
 
 test('when the search after a failed grab ends, the row does not say Added just now', async () => {

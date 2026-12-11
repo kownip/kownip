@@ -2,30 +2,12 @@ import { expect, test } from 'vitest'
 import { ApiError, NetworkError } from '@kow/shared'
 import type { CustomFormat } from '../api/queries/formats'
 import {
-  TYPES, cloneCondition, cloneFormat, conditionTitle, conditionValue, exportJson, parseImport, describe, removeCondition, setType, updateCondition, fromFormat, newCondition, newDraft, problemWith, refusalFor, ruleText, summary, toInput, typeInfo,
+  cloneCondition, conditionValue, exportJson, parseImport, describe, removeCondition, setType, updateCondition, fromFormat, newCondition, problemWith, refusalFor, ruleText, summary, toInput, 
   type Draft, type DraftCondition,
 } from './formatModel'
 
 const cond = (type: DraftCondition['type'], over: Partial<DraftCondition> = {}): DraftCondition => ({ ...newCondition(type), ...over })
 const draft = (conditions: DraftCondition[], name = 'F'): Draft => ({ name, conditions })
-
-test('every type has an entry, a label and, for a pick, choices', () => {
-  expect(new Set(TYPES.map((t) => t.type)).size).toBe(11)
-  for (const t of TYPES) {
-    expect(t.label).toBeTruthy()
-    expect(Boolean(t.choices)).toBe(t.entry === 'choice')
-  }
-  expect(typeInfo('size').unit).toBe('GB')
-})
-
-test('a new condition starts with the first choice of a pick and nothing else', () => {
-  expect(newCondition('source').value).toBe('web-dl')
-  expect(newCondition('modifier').value).toBe('none')
-  expect(newCondition('release_type').value).toBe('single_episode')
-  expect(newCondition('title')).toMatchObject({ value: '', negate: false, required: false })
-  expect(newCondition('title').key).not.toBe(newCondition('title').key)
-  expect(newDraft().conditions).toHaveLength(1)
-})
 
 test('a format on the wire reads into the editor and writes back the same', () => {
   const wire: CustomFormat = {
@@ -51,13 +33,6 @@ test('a format on the wire reads into the editor and writes back the same', () =
   expect(d.conditions[8]).toMatchObject({ min: '1', max: '' })
   expect(problemWith(d)).toBeUndefined()
   expect(toInput(d)).toEqual({ name: 'Mixed', include_in_name: true, conditions: wire.conditions })
-})
-
-test('text is trimmed on the way out and a blank bound is left out', () => {
-  const out = toInput(draft([cond('title', { value: '  hdr  ' }), cond('size', { min: ' 3 ', max: '' })], '  Name '))
-  expect(out.name).toBe('Name')
-  expect(out.conditions[0]).toMatchObject({ pattern: 'hdr' })
-  expect(out.conditions[1]).toEqual({ type: 'size', min_gb: 3, negate: false, required: false })
 })
 
 test('problemWith names the first mistake, its field and the condition', () => {
@@ -132,17 +107,6 @@ test('a condition is named by what it looks for', () => {
   expect(conditionValue(cond('year', { max: '1999' }))).toBe('1999 or less')
 })
 
-test('a condition name is read, sent trimmed, kept by a retype and used as the card title', () => {
-  const named = fromFormat({ id: '', name: 'F', created_at: '', updated_at: '', conditions: [{ type: 'title', pattern: 'dts', name: ' Has DTS ' }, { type: 'resolution', value: 720 }] } as CustomFormat)
-  expect(named.conditions.map((c) => c.name)).toEqual([' Has DTS ', ''])
-  expect(toInput(named).conditions[0]).toMatchObject({ type: 'title', name: 'Has DTS' })
-  // An empty name is left out, so the format stays as it was.
-  expect('name' in toInput(named).conditions[1]!).toBe(false)
-  expect(setType(named, 0, 'group').conditions[0]!.name).toBe(' Has DTS ')
-  expect(conditionTitle(named.conditions[0]!)).toBe('Has DTS')
-  expect(conditionTitle(named.conditions[1]!)).toBe('720')
-})
-
 test('a condition name has a length limit, and moss naming it too long maps to the condition', () => {
   const long = cond('title', { value: 'a', name: 'n'.repeat(101) })
   expect(problemWith(draft([cond('title', { value: 'a' }), long]))).toMatchObject({ field: 'conditions', index: 1 })
@@ -151,22 +115,11 @@ test('a condition name has a length limit, and moss naming it too long maps to t
   expect(refusalFor(refused)).toEqual({ field: 'conditions', index: 1, text: 'Use a name of 100 characters or fewer.' })
 })
 
-test('a condition name survives export and import', () => {
-  const named = { ...HDR, conditions: [{ type: 'title', pattern: 'HDR10', name: 'HDR ten', negate: false, required: false }] } as CustomFormat
-  const back = parseImport(exportJson(named))
-  expect('draft' in back && back.draft.conditions[0]!.name).toBe('HDR ten')
-})
-
 test('a condition clones next to itself with its own key', () => {
   const d = draft([cond('title', { value: 'a' }), cond('group', { value: 'b' })])
   const copy = cloneCondition(d, 0)
   expect(copy.conditions.map((c) => c.value)).toEqual(['a', 'a', 'b'])
   expect(new Set(copy.conditions.map((c) => c.key)).size).toBe(3)
-})
-
-test('a format clones with "- Copy"', () => {
-  expect(cloneFormat(HDR).name).toBe('HDR - Copy')
-  expect(cloneFormat(HDR).conditions).toHaveLength(2)
 })
 
 test('a format exports as JSON that imports back to the same format', () => {

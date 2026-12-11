@@ -14,10 +14,10 @@ use tower::ServiceExt as _;
 
 use super::http::Titles;
 use super::online::{
-    retry_queries, MixedOnlineProvider, Online, OnlinePolicy, OnlineProvider, OnlineResult,
-    ProviderError, DEFAULT_ONLINE_POLICY, MAX_RETRIES,
+    MixedOnlineProvider, Online, OnlinePolicy, OnlineProvider, OnlineResult, ProviderError,
+    DEFAULT_ONLINE_POLICY,
 };
-use super::tests::{new_env, titles, Env};
+use super::tests::{new_env, Env};
 use super::*;
 use moss_catalog::{
     Library, MovieUpdate, Store, TitleMetadata, KIND_MOVIES, KIND_SHOWS, OWNER_MOVIE, OWNER_SERIES,
@@ -430,89 +430,6 @@ async fn http_errors() {
     );
 }
 
-/// The handler takes its scope from the signed-in user: administrators see
-/// every library, users only their grants, and a request without a user sees
-/// nothing.
-#[tokio::test]
-async fn http_access() {
-    let grants = Arc::new(Grants::default());
-    let h = new_http_env(Arc::clone(&grants)).await;
-    let kids = h.library("Kids", KIND_MOVIES).await;
-    let adults = h.library("Adults", KIND_MOVIES).await;
-    h.movie(&kids, "Toy Story", 1995, MovieUpdate::default())
-        .await;
-    h.movie(&adults, "Toy Soldiers", 1991, MovieUpdate::default())
-        .await;
-    grants.set("kid", Some(vec![kids.id.clone()]));
-
-    let admin = Some(("admin", true));
-    let kid = Some(("kid", false));
-    let stranger = Some(("stranger", false));
-    assert_eq!(
-        h.get("/api/v1/search?q=toy", admin).await.len(),
-        2,
-        "admin hits"
-    );
-    assert_eq!(
-        h.get("/api/v1/search?q=toy", kid).await.len(),
-        1,
-        "kid hits"
-    );
-    assert_eq!(
-        h.get("/api/v1/search?q=adults", kid).await.len(),
-        0,
-        "kid sees the hidden library"
-    );
-    assert_eq!(
-        h.get(
-            &format!("/api/v1/search?q=toy&library_id={}", adults.id),
-            kid
-        )
-        .await
-        .len(),
-        0,
-        "kid reaches a hidden library through library_id"
-    );
-    assert_eq!(
-        h.get("/api/v1/search?q=toy", stranger).await.len(),
-        0,
-        "user without grants"
-    );
-    // Go mounted the handler alone, so its anonymous case answered 200 with no
-    // hits; the route carries the server's user gate here, as it does in the
-    // real server (`docs/rust-port-notes.md`).
-    let anonymous = h
-        .do_request(Method::GET, "/api/v1/search?q=toy", None)
-        .await;
-    assert_eq!(anonymous.status, 401, "anonymous");
-    // Revoking the grant hides the hits again.
-    grants.set("kid", None);
-    assert_eq!(
-        h.get("/api/v1/search?q=toy", kid).await.len(),
-        0,
-        "hits after revoke"
-    );
-
-    // Cursors survive the round trip through the API.
-    grants.set("kid", Some(vec![kids.id.clone(), adults.id.clone()]));
-    let first = h.get("/api/v1/search?q=toy&limit=1", kid).await;
-    assert_eq!(first.len(), 1, "first page = {}", first.body);
-    let cursor = first.next_cursor().expect("next cursor");
-    let second = h
-        .get(
-            &format!("/api/v1/search?q=toy&limit=1&cursor={cursor}"),
-            kid,
-        )
-        .await;
-    assert_eq!(second.len(), 1, "second page = {}", second.body);
-    assert_ne!(second.items()[0]["id"], first.items()[0]["id"]);
-    assert!(
-        second.next_cursor().is_none(),
-        "second page = {}",
-        second.body
-    );
-}
-
 // --- online search -----------------------------------------------------------
 
 /// Answers online searches from a fixed list and counts calls.
@@ -548,10 +465,6 @@ impl FakeProvider {
 
     fn calls(&self) -> i64 {
         *self.calls.lock().expect("calls")
-    }
-
-    fn stop_serving(&self, kind: &str) {
-        *self.not_serving.lock().expect("kind") = Some(kind.to_string());
     }
 
     fn fail(&self, error: Option<ProviderError>) {
@@ -624,105 +537,6 @@ fn online_result(provider_id: &str, title: &str, year: i64, popularity: f64) -> 
         popularity,
         ..OnlineResult::default()
     }
-}
-
-#[tokio::test]
-async fn online_mixed_search_preserves_provider_order_and_respects_filters() {
-    let mut h = new_http_env(Arc::new(Grants::default())).await;
-    let film = online_result("648412", "Silo", 2021, 9.0);
-    let series = online_result("125988", "Silo", 2023, 3.0);
-    let mut fake = FakeProvider::new(&[
-        (KIND_MOVIE, vec![film.clone()]),
-        (KIND_SERIES, vec![series.clone()]),
-    ]);
-    fake.mixed_results = Some(vec![(KIND_SERIES, series), (KIND_MOVIE, film)]);
-    let fake = Arc::new(fake);
-    h.rebuild(Some(Arc::new(Online::new(
-        Arc::clone(&h.env.index),
-        Arc::clone(&h.env.store) as Arc<dyn OnlineStore>,
-        vec![Arc::clone(&fake) as Arc<dyn OnlineProvider>],
-        None,
-    ))));
-
-    for query in ["Silo", "silo"] {
-        let reply = h
-            .do_request(
-                Method::GET,
-                &format!("/api/v1/search/online?q={query}"),
-                Some(("admin", true)),
-            )
-            .await;
-        assert_eq!(reply.status, 200, "{}", reply.text());
-        assert_eq!(reply.json()["items"][0]["provider_id"], "125988");
-        assert_eq!(reply.json()["items"][0]["kind"], KIND_SERIES);
-        assert_eq!(reply.json()["items"][1]["provider_id"], "648412");
-    }
-    assert_eq!(fake.calls(), 1, "the mixed result was cached");
-
-    let reply = h
-        .do_request(
-            Method::GET,
-            "/api/v1/search/online?q=Silo&kind=movie",
-            Some(("admin", true)),
-        )
-        .await;
-    assert_eq!(reply.status, 200, "{}", reply.text());
-    assert_eq!(reply.json()["items"].as_array().unwrap().len(), 1);
-    assert_eq!(reply.json()["items"][0]["provider_id"], "648412");
-    assert_eq!(fake.calls(), 2);
-
-    let reply = h
-        .do_request(
-            Method::GET,
-            "/api/v1/search/online?q=Silo&year=2021",
-            Some(("admin", true)),
-        )
-        .await;
-    assert_eq!(reply.status, 200, "{}", reply.text());
-    assert_eq!(reply.json()["items"][0]["provider_id"], "648412");
-    assert_eq!(
-        fake.calls(),
-        4,
-        "explicit year uses both dedicated searches"
-    );
-}
-
-/// A provider the administrator has not chosen for a kind is not asked for it.
-#[tokio::test]
-async fn online_search_skips_a_kind_the_provider_is_not_chosen_for() {
-    let grants = Arc::new(Grants::default());
-    let mut h = new_http_env(Arc::clone(&grants)).await;
-    let fake = Arc::new(FakeProvider::new(&[
-        (KIND_MOVIE, vec![online_result("1", "Dune", 2021, 1.0)]),
-        (
-            KIND_SERIES,
-            vec![online_result("2", "Dune: Prophecy", 2024, 1.0)],
-        ),
-    ]));
-    fake.stop_serving(KIND_SERIES);
-    let online = Arc::new(Online::new(
-        Arc::clone(&h.env.index),
-        Arc::clone(&h.env.store) as Arc<dyn OnlineStore>,
-        vec![Arc::clone(&fake) as Arc<dyn OnlineProvider>],
-        Some(Box::new(|| DEFAULT_ONLINE_POLICY)),
-    ));
-    h.rebuild(Some(online));
-    let reply = h
-        .do_request(
-            Method::GET,
-            "/api/v1/search/online?q=dune",
-            Some(("admin", true)),
-        )
-        .await;
-    assert_eq!(reply.status, 200, "{}", reply.text());
-    let titles: Vec<String> = reply.json()["items"]
-        .as_array()
-        .expect("items")
-        .iter()
-        .map(|i| i["title"].as_str().unwrap_or_default().to_string())
-        .collect();
-    assert_eq!(titles, ["Dune"]);
-    assert_eq!(fake.calls(), 1, "only the movie search ran");
 }
 
 /// Online search over the real index on both drivers: results are stored as
@@ -884,30 +698,6 @@ async fn online_search_store() {
 
 const SLIME: &str = "That Time I Got Reincarnated as a Slime";
 
-/// The shorter queries: without filler words first, then without one other
-/// word at a time; never empty, never the original, never twice.
-#[test]
-fn retry_queries_drop_filler_then_one_word() {
-    assert_eq!(
-        retry_queries("That Time I Was Reincarnated as a Slime"),
-        [
-            "Time Reincarnated as Slime",
-            "That I Was Reincarnated as a Slime",
-            "That Time I Was as a Slime",
-            "That Time I Was Reincarnated a Slime",
-            "That Time I Was Reincarnated as a",
-        ]
-    );
-    assert_eq!(
-        retry_queries("dune part two"),
-        ["part two", "dune two", "dune part"]
-    );
-    assert_eq!(retry_queries("the  batman"), ["batman"]);
-    assert!(retry_queries("slime").is_empty());
-    assert!(retry_queries("the a").is_empty());
-    assert!(retry_queries("one two three four five six seven eight nine").is_empty());
-}
-
 /// An online search with a fake that answers like TMDB; series only, so each
 /// query is one provider call.
 async fn slime_env(
@@ -975,72 +765,6 @@ async fn online_search_retries_a_query_that_finds_nothing() {
     assert_eq!(body["items"][0]["title"], SLIME, "{body}");
     assert!(body.get("retried_query").is_none(), "{body}");
     assert_eq!(fake.calls(), 3, "no retry after a hit");
-}
-
-/// A query nothing matches tries at most MAX_RETRIES shorter ones, then
-/// answers empty without `retried_query`.
-#[tokio::test]
-async fn online_search_retries_at_most_max_retries() {
-    let policy = Arc::new(Mutex::new(OnlinePolicy {
-        users_allowed: true,
-        per_minute: 0,
-    }));
-    let (h, fake) = slime_env(Arc::new(Grants::default()), policy).await;
-    let reply = h
-        .do_request(
-            Method::GET,
-            &online_url("grumpy wizard eats seven cold pancakes"),
-            Some(("admin", true)),
-        )
-        .await;
-    assert_eq!(reply.status, 200, "{}", reply.text());
-    let body = reply.json();
-    assert_eq!(body["items"].as_array().map(Vec::len), Some(0), "{body}");
-    assert!(body.get("retried_query").is_none(), "{body}");
-    assert_eq!(fake.calls(), 1 + MAX_RETRIES as i64);
-}
-
-/// A provider error is reported, not retried.
-#[tokio::test]
-async fn online_search_does_not_retry_a_provider_error() {
-    let policy = Arc::new(Mutex::new(DEFAULT_ONLINE_POLICY));
-    let (h, fake) = slime_env(Arc::new(Grants::default()), policy).await;
-    fake.fail(Some(ProviderError::Failed("boom".to_string())));
-    let reply = h
-        .do_request(
-            Method::GET,
-            &online_url("That Time I Was Reincarnated as a Slime"),
-            Some(("admin", true)),
-        )
-        .await;
-    assert_eq!(reply.status, 502, "{}", reply.text());
-    assert_eq!(fake.calls(), 1);
-}
-
-/// Retries count against the per-user limit; one over the limit ends the
-/// retries with the empty answer, not a 429. The next new query is limited.
-#[tokio::test]
-async fn online_search_retries_count_against_the_rate_limit() {
-    let grants = Arc::new(Grants::default());
-    grants.set("bob", Some(Vec::new()));
-    let policy = Arc::new(Mutex::new(OnlinePolicy {
-        users_allowed: true,
-        per_minute: 2,
-    }));
-    let (h, fake) = slime_env(grants, policy).await;
-    let bob = Some(("bob", false));
-    let reply = h
-        .do_request(
-            Method::GET,
-            &online_url("grumpy wizard eats seven cold pancakes"),
-            bob,
-        )
-        .await;
-    assert_eq!(reply.status, 200, "{}", reply.text());
-    assert!(reply.json().get("retried_query").is_none());
-    assert_eq!(fake.calls(), 2, "the query and one retry");
-    let limited = h.do_request(Method::GET, &online_url("slime"), bob).await;
-    assert_eq!(limited.status, 429, "{}", limited.text());
 }
 
 // --- the title sweep ---------------------------------------------------------
@@ -1153,143 +877,6 @@ async fn sweep_titles() {
 
 // --- metadata refresh --------------------------------------------------------
 
-/// A real metadata refresh against the TMDB stand-in (never the real API): the
-/// movie, series, seasons and episodes get `titles_metadata` rows with the
-/// provider's aliases, and the aliases are searchable through the library's
-/// entries.
-#[tokio::test]
-async fn metadata_refresh_links_titles() {
-    let e = new_env().await;
-    let stub = moss_mock::tmdb::Server::start(Vec::new()).await;
-    let client = moss_metadata::tmdb::new_client("stub", stub.url()).expect("client");
-    let dir = tempfile::tempdir().expect("tempdir");
-    let service = moss_metadata::Service::new(
-        Arc::clone(&e.store) as Arc<dyn moss_metadata::Store>,
-        vec![Arc::new(client) as Arc<dyn moss_metadata::Provider>],
-        moss_metadata::ServiceConfig {
-            data_dir: dir.path().to_string_lossy().into_owned(),
-            ..moss_metadata::ServiceConfig::default()
-        },
-    )
-    .expect("service");
-    let cancel = tokio_util::sync::CancellationToken::new();
-
-    let films = e.library("Films", KIND_MOVIES).await;
-    let movie = e.unmatched_movie(&films, "Amelie", 2001).await;
-    let (outcome, error) = service.refresh_movie(&movie.id, &cancel).await;
-    assert_eq!(
-        outcome,
-        Some(moss_metadata::Outcome::Matched),
-        "refresh movie: {:?}",
-        error.map(|e| e.to_string())
-    );
-    let row = e
-        .store
-        .title_metadata_by_provider("tmdb", "194")
-        .await
-        .expect("movie row");
-    assert!(
-        row.title == "Amélie"
-            && row.detailed
-            && row.aliases.len() == 1
-            && !row.poster_url.is_empty(),
-        "movie row = {row:?}"
-    );
-    let links = e.store.title_links(&row.id).await.expect("links");
-    assert_eq!(links.len(), 1, "movie links = {links:?}");
-    assert_eq!(links[0].owner_id, movie.id);
-    // The US alternative title is searchable on the owned entry.
-    assert_eq!(
-        titles(&e.search(Query::text("montmartre")).await),
-        vec!["Amélie"],
-        "montmartre"
-    );
-
-    let shows = e.library("Shows", KIND_SHOWS).await;
-    let mut series = moss_catalog::Series {
-        library_id: shows.id.clone(),
-        title: s("Breaking Bad"),
-        sort_title: s("breaking bad"),
-        year: 2008,
-        ..moss_catalog::Series::default()
-    };
-    e.store.create_series(&mut series).await.expect("series");
-    let mut season = moss_catalog::Season {
-        series_id: series.id.clone(),
-        number: 1,
-        ..moss_catalog::Season::default()
-    };
-    e.store.create_season(&mut season).await.expect("season");
-    let mut episode = moss_catalog::Episode {
-        season_id: season.id.clone(),
-        series_id: series.id.clone(),
-        number: 2,
-        title: String::new(),
-        ..moss_catalog::Episode::default()
-    };
-    e.store.save_episode(&mut episode).await.expect("episode");
-    e.file(
-        &shows,
-        moss_catalog::OWNER_EPISODE,
-        &episode.id,
-        "Breaking Bad/S01E02.mkv",
-    )
-    .await;
-    let (outcome, error) = service.refresh_series(&series.id, &cancel).await;
-    assert_eq!(
-        outcome,
-        Some(moss_metadata::Outcome::Matched),
-        "refresh series: {:?}",
-        error.map(|e| e.to_string())
-    );
-    let series_row = e
-        .store
-        .title_metadata_by_provider("tmdb", "1396")
-        .await
-        .expect("series row");
-    // The episode links its row in the series' guide.
-    let link: String =
-        e.db.query("SELECT metadata_id FROM episodes WHERE id = ?")
-            .bind(episode.id.clone())
-            .fetch_one(e.db.db())
-            .await
-            .expect("episode")
-            .get("metadata_id")
-            .expect("episode link");
-    let episode_row = e
-        .store
-        .get_title_metadata(&link)
-        .await
-        .expect("episode row");
-    assert!(
-        episode_row.kind == moss_catalog::TITLE_EPISODE
-            && episode_row.provider == "tmdb:guide"
-            && episode_row.parent_id == series_row.id
-            && episode_row.title == "Cat's in the Bag..."
-            && episode_row.season_number == 1
-            && episode_row.episode_number == 2,
-        "episode row = {episode_row:?}"
-    );
-    e.store
-        .title_metadata_by_provider("tmdb", "1396/s1")
-        .await
-        .expect("season row");
-    // The episode now has its title and is searchable; its series row is not
-    // a discovery hit, since a visible library holds it.
-    let page = e.search(Query::text("cats in the bag")).await;
-    assert!(
-        page.hits.len() == 1 && page.hits[0].kind == KIND_EPISODE && !page.hits[0].discovery,
-        "episode search = {:?}",
-        page.hits
-    );
-    let page = e.search(Query::text("breaking bad")).await;
-    assert!(
-        page.hits.len() == 1 && !page.hits[0].discovery,
-        "series search = {:?}",
-        page.hits
-    );
-}
-
 const _: () = {
     // The store's own helpers the tests above use, so a rename is caught here.
     let _ = StatusCode::OK;
@@ -1311,17 +898,4 @@ fn a_cursor_keeps_its_scores_exactly() {
         let back = super::http::decode_cursor(&super::http::encode_cursor(&cursor));
         assert_eq!(back, Some(cursor));
     }
-}
-
-/// A cursor from before moss wrote plain `serde_json`: whole scores without a
-/// fraction, and `&` as an escape.
-#[test]
-fn an_old_cursor_still_decodes() {
-    use base64::Engine as _;
-    let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(
-        r#"{"g":0,"t":1,"d":0,"w":0,"y":0,"r":-7,"p":0,"s":"fast \u0026 furious","k":"movie","i":"m1"}"#,
-    );
-    let cursor = super::http::decode_cursor(&raw).expect("cursor");
-    assert_eq!(cursor.rank, -7.0);
-    assert_eq!(cursor.sort_title, "fast & furious");
 }

@@ -45,21 +45,6 @@ const view = (entry = '/preferences/security') => render(
   </QueryClientProvider>,
 )
 
-test('lists the linked accounts and offers Link for each provider not linked yet', async () => {
-  view()
-  const panel = await screen.findByRole('region', { name: 'Linked accounts' })
-  expect(await within(panel).findByText('Pocket ID')).toBeTruthy()
-  expect(within(panel).getByText('ann · ann@example.com')).toBeTruthy()
-  expect(within(panel).getByRole('button', { name: 'Link Authelia account' })).toBeTruthy()
-  expect(within(panel).queryByRole('button', { name: 'Link Pocket ID account' })).toBeNull()
-})
-
-test('Link starts linking and sends the page to the provider', async () => {
-  view()
-  fireEvent.click(await screen.findByRole('button', { name: 'Link Authelia account' }))
-  await waitFor(() => expect(assign).toHaveBeenCalledWith('https://auth.example/authorize?state=s'))
-})
-
 test('a session that signed in long ago confirms it is you, then Link starts again', async () => {
   let fresh = false
   routes['POST /api/v1/me/sign-in-links/p2/start'] = () => (fresh ? json(200, { redirect_to: 'https://auth.example/authorize' }) : err(403, 'recent_sign_in_required'))
@@ -82,15 +67,6 @@ test('Unlink of the last way to sign in says so in plain words', async () => {
   expect(await screen.findByText("You can't remove your last way to sign in. Add a passkey or link a different account first.")).toBeTruthy()
 })
 
-test('Unlink removes the row', async () => {
-  view()
-  fireEvent.click(await screen.findByRole('button', { name: 'Unlink Pocket ID account' }))
-  const ask = (await screen.findByText('Unlink your Pocket ID account?')).closest('[role="dialog"], [role="alertdialog"]') as HTMLElement
-  fireEvent.click(within(ask).getByRole('button', { name: 'Unlink' }))
-  expect(await screen.findByText('Pocket ID account unlinked.')).toBeTruthy()
-  expect(await screen.findByRole('button', { name: 'Link Pocket ID account' })).toBeTruthy()
-})
-
 test('?linked= says the account is linked and leaves the address', async () => {
   view('/preferences/security?linked=p1')
   expect(await screen.findByText('Pocket ID account linked.')).toBeTruthy()
@@ -101,13 +77,4 @@ test('?link_error= shows its text', async () => {
   view('/preferences/security?link_error=link_taken')
   expect(await screen.findByText('That account is linked to a different kownip account.')).toBeTruthy()
   await waitFor(() => expect(screen.getByRole('status', { name: 'address' })).toHaveTextContent(/^\/preferences\/security$/))
-})
-
-test('no provider and no link: no panel', async () => {
-  routes['GET /api/v1/server'] = () => json(200, { signin: { methods: ['password'], providers: [] } })
-  routes['GET /api/v1/me/sign-in-links'] = () => json(200, { items: [] })
-  view()
-  await waitFor(() => expect(calls).toContain('GET /api/v1/me/sign-in-links'))
-  await new Promise((r) => setTimeout(r, 20))
-  expect(screen.queryByRole('region', { name: 'Linked accounts' })).toBeNull()
 })

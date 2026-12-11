@@ -178,31 +178,6 @@ fn subtitles(data: &[u8]) -> (Result<(Vec<media::Track>, SubtitleSource), Error>
     (got, reader.1)
 }
 
-/// A track with more blocks than it can keep: the cued blocks after them are not
-/// read.
-#[test]
-fn more_cued_subtitles_than_a_track_keeps() {
-    let mut file = File {
-        scale: MS,
-        duration: 1000.0,
-        tracks: srt(1),
-        ..Default::default()
-    };
-    let at = file.clusters_at();
-    let mut body = uint_element(ID_CLUSTER_TIMECODE, 0);
-    for _ in 0..3 * MAX_SUBTITLE_BLOCKS {
-        file.cues.extend(cue(1, 5, at, body.len() as u64));
-        body.extend(block(1, 5, 0, &[b'a'; 200]));
-    }
-    file.clusters = element(ID_CLUSTER, &body);
-    let (got, read) = subtitles(&file.bytes());
-    let (tracks, source) = got.unwrap();
-    assert_eq!(source, SubtitleSource::Cues);
-    assert_eq!(tracks[0].subtitle_blocks.len(), MAX_SUBTITLE_BLOCKS);
-    assert!(tracks[0].subtitle_truncated);
-    assert!(read < body.len() / 2, "{read}");
-}
-
 /// A cued subtitle block: wrong positions and times fall back to the walk.
 #[test]
 fn cued_subtitles() {

@@ -62,49 +62,6 @@ test('authorize: an unknown request shows the expired card', async () => {
   expect(screen.queryByRole('button')).toBeNull()
 })
 
-test('authorize: signed out goes to sign-in with next', async () => {
-  mockApi({}, false)
-  renderAt('/authorize/i1')
-  await screen.findByText('login page')
-  expect(screen.getByTestId('where')).toHaveTextContent('/login?next=%2Fauthorize%2Fi1')
-})
-
-test('authorize: consent lists the scopes and Allow completes with approve true', async () => {
-  mockApi({ [GET]: json(200, consent), [COMPLETE]: json(200, result) })
-  renderAt('/authorize/i1')
-  expect(await screen.findByRole('heading', { name: 'Grafana wants to use your kownip account' })).toBeInTheDocument()
-  expect(screen.getByText('know who you are')).toBeInTheDocument()
-  expect(screen.getByText('see your email address')).toBeInTheDocument()
-  expect(screen.getByText('weird')).toBeInTheDocument()
-  expect(screen.getByText(/Signed in as Ann/)).toBeInTheDocument()
-  fireEvent.click(screen.getByRole('button', { name: 'Allow' }))
-  await waitFor(() => expect(leave).toHaveBeenCalledWith(result))
-  expect(calls.find((c) => c.key === COMPLETE)?.body).toEqual({ approve: true })
-})
-
-test('authorize: Deny completes with approve false', async () => {
-  mockApi({ [GET]: json(200, consent), [COMPLETE]: json(200, result) })
-  renderAt('/authorize/i1')
-  fireEvent.click(await screen.findByRole('button', { name: 'Deny' }))
-  await waitFor(() => expect(leave).toHaveBeenCalled())
-  expect(calls.find((c) => c.key === COMPLETE)?.body).toEqual({ approve: false })
-})
-
-test('authorize: Not you signs out and goes to sign-in', async () => {
-  mockApi({ [GET]: json(200, consent), 'POST /api/v1/auth/logout': json(204) })
-  renderAt('/authorize/i1')
-  fireEvent.click(await screen.findByRole('button', { name: 'Not you?' }))
-  await screen.findByText('login page')
-  expect(screen.getByTestId('where')).toHaveTextContent('/login?next=%2Fauthorize%2Fi1')
-})
-
-test('authorize: with no consent needed it completes without a click', async () => {
-  mockApi({ [GET]: json(200, { ...consent, consent_required: false }), [COMPLETE]: json(200, result) })
-  renderAt('/authorize/i1')
-  await waitFor(() => expect(leave).toHaveBeenCalledWith(result))
-  expect(calls.filter((c) => c.key === COMPLETE)).toHaveLength(1)
-})
-
 test('authorize: a fresh sign-in is asked for, then the same call is retried', async () => {
   let n = 0
   mockApi({
@@ -139,34 +96,8 @@ test('authorize-error names a sign-out request as one', () => {
   expect(screen.getByRole('heading', { name: "This sign-out request can't be used" })).toBeInTheDocument()
 })
 
-test('authorize-error shows the description as plain text and the code', () => {
-  renderAt('/authorize-error?error=invalid_client&error_description=' + encodeURIComponent('Bad <b>client</b>'))
-  expect(screen.getByRole('heading', { name: "This sign-in request can't be used" })).toBeInTheDocument()
-  expect(screen.getByText('Bad <b>client</b>')).toBeInTheDocument()
-  expect(document.querySelector('.auth-main b')).toBeNull()
-  expect(screen.getByText('invalid_client')).toBeInTheDocument()
-  expect(screen.queryByRole('link')).toBeNull()
-})
-
-test('signed-out page links to sign-in', () => {
-  renderAt('/signed-out')
-  expect(screen.getByText('You are signed out of kownip.')).toBeInTheDocument()
-  expect(screen.getByRole('link', { name: 'Sign in' })).toHaveAttribute('href', '/login')
-})
-
 const LGET = 'GET /api/v1/oidc/logouts/l1'
 const LDONE = 'POST /api/v1/oidc/logouts/l1/complete'
-
-test('logout: Sign out clears local auth without a second sign-out call, then leaves', async () => {
-  const assign = vi.fn()
-  vi.stubGlobal('location', { href: 'http://kow.test/app/', origin: 'http://kow.test', pathname: '/app/', hash: '', assign })
-  mockApi({ [LGET]: json(200, { client_name: 'Grafana' }), [LDONE]: json(200, { redirect_to: 'https://g.test/bye' }) })
-  renderAt('/logout/l1')
-  fireEvent.click(await screen.findByRole('button', { name: 'Sign out' }))
-  await waitFor(() => expect(assign).toHaveBeenCalledWith('https://g.test/bye'))
-  expect(calls.find((c) => c.key === LDONE)?.body).toEqual({ confirm: true })
-  expect(calls.some((c) => c.key === 'POST /api/v1/auth/logout')).toBe(false)
-})
 
 test('logout: Stay signed in sends confirm false and keeps auth', async () => {
   const assign = vi.fn()

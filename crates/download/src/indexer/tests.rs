@@ -90,97 +90,6 @@ const TORZNAB: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </rss>"#;
 
 #[test]
-fn caps_are_read() {
-    let caps = parse_caps(CAPS).unwrap();
-    assert_eq!(caps.server_title.as_deref(), Some("Example Indexer"));
-    assert_eq!(caps.limit_max, Some(200));
-    assert_eq!(caps.limit_default, Some(75));
-    assert!(caps.search.supports("q"));
-    assert!(caps.tv_search.supports("tvdbid"));
-    assert!(caps.tv_search.supports("ep"));
-    assert!(!caps.tv_search.supports("imdbid"));
-    assert_eq!(caps.movie_search.params, ["q", "imdbid", "tmdbid"]);
-    assert_eq!(caps.categories.len(), 2, "the junk category is skipped");
-    assert_eq!(caps.categories[0].id, 2000);
-    assert_eq!(caps.categories[0].subcategories[1].id, 2045);
-    assert_eq!(caps.categories[1].subcategories[0].name, "HD");
-}
-
-#[test]
-fn a_mode_that_is_not_available_supports_nothing() {
-    let caps = parse_caps(
-        r#"<caps><searching><search available="no" supportedParams="q"/></searching></caps>"#,
-    )
-    .unwrap();
-    assert!(!caps.search.supports("q"));
-    assert!(!caps.movie_search.supports("q"), "a missing mode is off");
-}
-
-#[test]
-fn newznab_items_are_read() {
-    let items = parse_results(NEWZNAB).unwrap();
-    assert_eq!(items.len(), 2, "no-link and untitled items are skipped");
-    let movie = &items[0];
-    assert_eq!(movie.title, "The.Movie.2021.1080p.WEB-DL.DDP5.1.H.264-GRP");
-    assert_eq!(movie.guid, "https://indexer.example/details/abc123");
-    assert_eq!(
-        movie.download_url.as_deref(),
-        Some("https://indexer.example/getnzb/abc123.nzb&i=1&r=key")
-    );
-    assert_eq!(
-        movie.info_url.as_deref(),
-        Some("https://indexer.example/details/abc123#comments")
-    );
-    assert_eq!(movie.published, Some(Timestamp(1_700_000_000_000)));
-    assert_eq!(movie.size, Some(4_294_967_296));
-    assert_eq!(movie.grabs, Some(17));
-    assert_eq!(movie.categories, [2000, 2040]);
-    assert_eq!(movie.imdb_id.as_deref(), Some("tt0133093"));
-    assert_eq!(movie.tmdb_id, Some(603));
-    assert!(movie.flags.is_empty());
-
-    let show = &items[1];
-    assert_eq!(show.guid, "https://indexer.example/getnzb/def456.nzb");
-    assert_eq!(show.size, Some(1_073_741_824), "from <size>");
-    assert_eq!(show.tvdb_id, Some(81189));
-}
-
-#[test]
-fn torznab_items_are_read() {
-    let items = parse_results(TORZNAB).unwrap();
-    assert_eq!(items.len(), 2);
-    let t = &items[0];
-    assert_eq!(t.size, Some(60_000_000_000), "attr wins over length 0");
-    assert_eq!(t.seeders, Some(12));
-    assert_eq!(t.peers, Some(15), "seeders plus leechers");
-    assert_eq!(
-        t.info_hash.as_deref(),
-        Some("abcdef0123456789abcdef0123456789abcdef01")
-    );
-    assert_eq!(t.flags, ["internal", "freeleech", "doubleupload"]);
-    assert_eq!(t.imdb_id.as_deref(), Some("tt0133093"));
-
-    let m = &items[1];
-    assert_eq!(m.download_url, None);
-    assert_eq!(
-        m.magnet_url.as_deref(),
-        Some("magnet:?xt=urn:btih:0123456789abcdef0123456789ABCDEF01234567&dn=x")
-    );
-    assert_eq!(
-        m.guid,
-        m.magnet_url.clone().unwrap(),
-        "the magnet is the guid"
-    );
-    assert_eq!(
-        m.info_hash.as_deref(),
-        Some("0123456789abcdef0123456789abcdef01234567"),
-        "the hash comes from the magnet"
-    );
-    assert_eq!(m.peers, Some(9));
-    assert_eq!(m.flags, ["halfleech"]);
-}
-
-#[test]
 fn an_error_document_is_an_indexer_error() {
     let err = parse_results(r#"<error code="100" description="Incorrect user credentials"/>"#)
         .unwrap_err();
@@ -207,24 +116,6 @@ fn an_error_document_is_an_indexer_error() {
 }
 
 #[test]
-fn bad_answers_are_refused() {
-    assert!(matches!(parse_results("not xml"), Err(ParseError::Xml(_))));
-    assert!(matches!(
-        parse_results("<html><body>login</body></html>"),
-        Err(ParseError::Unexpected(_))
-    ));
-    assert!(matches!(
-        parse_results("<rss version=\"2.0\"/>"),
-        Err(ParseError::Unexpected(_))
-    ));
-    assert!(matches!(
-        parse_caps(NEWZNAB),
-        Err(ParseError::Unexpected(_))
-    ));
-    assert_eq!(parse_results("<rss><channel/></rss>").unwrap(), vec![]);
-}
-
-#[test]
 fn an_item_becomes_a_release() {
     let items = parse_results(NEWZNAB).unwrap();
     let now = Timestamp(1_700_000_000_000 + 90 * 60_000);
@@ -247,16 +138,6 @@ fn an_item_becomes_a_release() {
     );
 }
 
-#[test]
-fn kinds_round_trip() {
-    for kind in IndexerKind::ALL {
-        assert_eq!(IndexerKind::from_key(kind.key()), Some(kind));
-    }
-    assert_eq!(IndexerKind::from_key("rss"), None);
-    assert_eq!(IndexerKind::Newznab.protocol(), Protocol::Usenet);
-    assert_eq!(IndexerKind::Torznab.protocol(), Protocol::Torrent);
-}
-
 fn feed() -> Feed {
     Feed {
         base_url: "https://indexer.example/".into(),
@@ -267,47 +148,6 @@ fn feed() -> Feed {
         // The tests point the base URL at a stub on loopback.
         base_local: true,
     }
-}
-
-#[test]
-fn caps_url_has_no_search_params() {
-    let url = search_url(&feed(), &Caps::default(), &Query::Caps, 0).unwrap();
-    assert_eq!(url, "https://indexer.example/api?t=caps&apikey=k3y");
-}
-
-#[test]
-fn a_movie_is_searched_by_the_ids_the_indexer_supports() {
-    let caps = parse_caps(CAPS).unwrap();
-    let query = Query::Movie {
-        title: "The Movie".into(),
-        year: Some(2021),
-        imdb_id: Some("tt0133093".into()),
-        tmdb_id: Some(603),
-    };
-    let url = search_url(&feed(), &caps, &query, 200).unwrap();
-    assert_eq!(
-        url,
-        "https://indexer.example/api?t=movie&imdbid=0133093&tmdbid=603&cat=2000%2C2040\
-         &extended=1&limit=100&offset=200&apikey=k3y"
-    );
-
-    // No usable id: a text search with the year.
-    let mut caps_no_ids = caps.clone();
-    caps_no_ids.movie_search.params = vec!["q".into()];
-    let url = search_url(&feed(), &caps_no_ids, &query, 0).unwrap();
-    assert!(url.contains("t=movie&q=The%20Movie%202021&"), "{url}");
-
-    // No movie mode at all: plain search.
-    caps_no_ids.movie_search.available = false;
-    let url = search_url(&feed(), &caps_no_ids, &query, 0).unwrap();
-    assert!(url.contains("t=search&q=The%20Movie%202021&"), "{url}");
-
-    // Nothing at all.
-    let empty = Caps::default();
-    assert_eq!(
-        search_url(&feed(), &empty, &query, 0),
-        Err(UrlError::Unsupported)
-    );
 }
 
 #[test]

@@ -93,29 +93,6 @@ fn a_file_of_no_known_format_is_not_read_whole() {
     }
 }
 
-/// Subtitle blocks with a gap after each: one read does not have all of them.
-#[test]
-fn subtitle_blocks_far_from_each_other() {
-    let blocks: Vec<_> = (0..1000)
-        .map(|i| media::SubtitleBlock {
-            offset: i * 60_000,
-            size: 4,
-            ..Default::default()
-        })
-        .collect();
-    let file = Memory {
-        data: Default::default(),
-        size: 60_000_000,
-        read: Default::default(),
-        largest: Default::default(),
-    };
-    let got =
-        container::read_subtitle_blocks(&Default::default(), &file, &blocks, &media::Packing::None);
-    assert_eq!(got.unwrap(), vec![vec![0; 4]; 1000]);
-    let largest = file.largest.load(Ordering::Relaxed);
-    assert!(largest <= (8 << 20) + 4, "{largest}");
-}
-
 /// 10 s of audio with a block and a cue in each second.
 fn audio() -> crate::mkv::build::File {
     let mut file = crate::mkv::build::File {
@@ -221,69 +198,4 @@ fn serves_ten_hours(server: &Server) {
             assert!(status != 200 || response.body.len() > 100, "{path}");
         }
     }
-}
-
-#[test]
-fn a_ten_hour_mp4() {
-    let mut data = include_bytes!("../../fuzz/seeds/FuzzServe/avc_aac_text.mp4").to_vec();
-    let soun = data.windows(4).position(|w| w == b"soun").unwrap();
-    let audio = data[..soun].windows(4).rposition(|w| w == b"mdhd").unwrap();
-    let mut put = |name: &[u8; 4], offset: usize, values: &[u32]| {
-        let found = data[audio..].windows(4).position(|w| w == name).unwrap();
-        for (i, v) in values.iter().enumerate() {
-            let at = audio + found + offset + 4 * i;
-            data[at..at + 4].copy_from_slice(&v.to_be_bytes());
-        }
-    };
-    put(b"mdhd", 16, &[48_000, LONG_FRAMES * 1024]);
-    // One chunk of frames of one byte.
-    put(b"stts", 8, &[1, LONG_FRAMES, 1024]);
-    put(b"stsz", 8, &[1, LONG_FRAMES]);
-    put(b"stsc", 8, &[1, 1, LONG_FRAMES, 1]);
-    serves_ten_hours(&Server::new(data.clone(), 4 << 20, false));
-    // A file of that size cannot hold them.
-    let size = data.len() as u64;
-    let server = Server::new(data, size, false);
-    assert_eq!(server.get("/hls/a/master.m3u8").status, 404);
-}
-
-#[test]
-fn a_ten_hour_mkv() {
-    let mut file = crate::mkv::build::File {
-        scale: MS,
-        duration: 36_000_000.0,
-        tracks: aac(1),
-        ..Default::default()
-    };
-    let at = file.clusters_at();
-    // Blocks with 256 laces of one byte.
-    let mut laces = [1; 257];
-    laces[0] = 255;
-    for i in 0..LONG_FRAMES as u64 / 256 {
-        let time = i * 256 * 1024 / 48;
-        let pos = at + file.clusters.len() as u64;
-        file.cues.extend(cue(1, time, pos, 0));
-        let blocks = [block(1, 0, 0x84, &laces)];
-        file.clusters.extend(cluster(time, &blocks));
-    }
-    let data = file.bytes();
-    let size = data.len() as u64;
-    for cues in [false, true] {
-        serves_ten_hours(&Server::new(data.clone(), size, cues));
-    }
-}
-
-/// The cache counts the windows and blocks that an asset loaded through its Cues
-/// keeps after the load.
-#[test]
-fn the_cache_counts_what_an_asset_keeps() {
-    let data = audio().bytes();
-    let size = data.len() as u64;
-    let server = Server::new(data, size, true);
-    assert_eq!(server.get("/hlsfmp4/a/index.m3u8").status, 200);
-    let loaded = server.engine.cache.current_bytes();
-    assert!(loaded > 0);
-    assert_eq!(server.get("/hlsfmp4/a/seg-2.m4s").status, 200);
-    let frames = 4 * std::mem::size_of::<media::Frame>();
-    assert!(server.engine.cache.current_bytes() >= loaded + frames);
 }

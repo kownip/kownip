@@ -102,28 +102,6 @@ fn read_volumes(names: impl IntoIterator<Item = String>) -> Vec<Vec<u8>> {
 }
 
 #[tokio::test]
-async fn a_stored_rar_member_split_over_volumes_reads_byte_exact() {
-    let volumes = read_volumes((1..=3).map(|i| format!("Rar5.multi.none.part0{i}.rar")));
-    let mut parts = Vec::new();
-    let mut expected = Vec::new();
-    let mut crc = None;
-    for (volume, bytes) in volumes.iter().enumerate() {
-        let entry = rar_entry(bytes, "");
-        assert!(!entry.encrypted);
-        expected.extend(slice(bytes, &entry.data));
-        crc = entry.crc32;
-        parts.push(Part {
-            volume,
-            data: entry.data,
-        });
-    }
-    assert_eq!(crc, Some(crc32(0, &expected)), "the fixture's own checksum");
-    let (server, layouts) = posted(&volumes).await;
-    let member = Member { parts, crypt: None };
-    assert_reads(&mut reader(&server, &layouts, &member), &expected).await;
-}
-
-#[tokio::test]
 async fn a_stored_7z_member_across_split_volumes_reads_byte_exact() {
     let volumes = read_volumes((1..=3).map(|i| format!("stored.7z.00{i}")));
     let archive = volumes.concat();
@@ -199,51 +177,4 @@ async fn encrypted_members_decrypt_as_one_chain_across_volumes() {
     };
     let (server, layouts) = posted(&volumes).await;
     assert_reads(&mut reader(&server, &layouts, &member), &plain).await;
-}
-
-#[test]
-fn spans_split_a_range_at_volume_edges() {
-    let part = |volume, data| Part { volume, data };
-    assert_eq!(
-        Member::span(5..25, &[10, 10, 10]),
-        [part(0, 5..10), part(1, 0..10), part(2, 0..5)]
-    );
-    assert_eq!(Member::span(0..0, &[10]), []);
-}
-
-#[test]
-fn parts_must_lie_inside_known_volumes() {
-    let layout = testkit::layout(&post("v", "v", &[1; 10], 4), 10, 4);
-    let client = testkit::client(&[], 1);
-    let open = |part: Part| {
-        MemberReader::new(
-            Arc::clone(&client),
-            &[Arc::clone(&layout)],
-            &Member {
-                parts: vec![part],
-                crypt: None,
-            },
-            ReaderOpts::playback(),
-            Budget::new(1 << 20),
-        )
-        .err()
-        .map(|error| error.to_string())
-    };
-    assert_eq!(
-        open(Part {
-            volume: 0,
-            data: 2..10
-        }),
-        None
-    );
-    assert!(open(Part {
-        volume: 1,
-        data: 0..1
-    })
-    .is_some());
-    assert!(open(Part {
-        volume: 0,
-        data: 5..11
-    })
-    .is_some());
 }

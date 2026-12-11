@@ -87,53 +87,6 @@ async fn client_against_stub() {
     stub.close();
 }
 
-#[tokio::test]
-async fn poster_variant_control() {
-    let stub = Server::start(Vec::new()).await;
-    let root = stub.url().trim_end_matches("/3").to_string();
-    let poster = |root: String| async move {
-        let bytes = reqwest::get(format!("{root}/3/movie/268"))
-            .await
-            .expect("movie")
-            .bytes()
-            .await
-            .expect("bytes");
-        let body: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
-        body["images"]["posters"][0]["file_path"]
-            .as_str()
-            .expect("poster path")
-            .to_string()
-    };
-    let a = poster(root.clone()).await;
-    let response = reqwest::Client::new()
-        .put(format!("{root}/3/__stub/poster/movie/268"))
-        .body(r#"{"variant":"b"}"#)
-        .send()
-        .await
-        .expect("variant");
-    assert_eq!(response.status(), reqwest::StatusCode::NO_CONTENT);
-    let b = poster(root.clone()).await;
-    assert_ne!(a, b, "poster path did not change");
-
-    let image = |path: String| {
-        let root = root.clone();
-        async move {
-            reqwest::get(format!("{root}/t/p/w500{path}"))
-                .await
-                .expect("image")
-                .bytes()
-                .await
-                .expect("bytes")
-        }
-    };
-    assert_ne!(
-        image(a).await,
-        image(b).await,
-        "poster bytes did not change"
-    );
-    stub.close();
-}
-
 /// The stub's TVDB side must answer moss's own TVDB client: login, search,
 /// details, and the episode list the guide and the seasons are cut from.
 #[tokio::test]

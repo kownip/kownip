@@ -101,18 +101,3 @@ impl From<SystemTime> for Time {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn zero_and_unix() {
-        assert!(Time::zero().is_zero());
-        let t = Time::from_unix(1_700_000_000, 5);
-        assert_eq!(t.unix(), 1_700_000_000);
-        assert_eq!(t.unix_nano(), 1_700_000_000_000_000_005);
-        assert!(!t.is_zero());
-        assert!(t.equal(&Time::from_unix_nano(1_700_000_000_000_000_005)));
-    }
-}

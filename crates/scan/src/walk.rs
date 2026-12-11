@@ -772,24 +772,6 @@ fn is_ancestor_dir(dir: &str, other: &str) -> bool {
     (dir.is_empty() && !other.is_empty()) || (other != dir && other.starts_with(&format!("{dir}/")))
 }
 
-/// [`dir_compare`] for the tests.
-#[cfg(test)]
-pub(crate) fn dir_compare_for_test(a: &str, b: &str) -> i32 {
-    dir_compare(a, b)
-}
-
-/// [`is_ancestor_dir`] for the tests.
-#[cfg(test)]
-pub(crate) fn is_ancestor_dir_for_test(dir: &str, other: &str) -> bool {
-    is_ancestor_dir(dir, other)
-}
-
-/// The walk's batch size, for a test that restores it.
-#[cfg(test)]
-pub(crate) fn enqueue_batch_for_test() -> usize {
-    enqueue_batch()
-}
-
 /// Shrinks the walk's batch size, as Go's package-level `enqueueBatch` let its
 /// tests.
 #[cfg(test)]

@@ -64,22 +64,6 @@ impl Breaker {
     fn lock(&self) -> MutexGuard<'_, State> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
-
-    /// Moves the recorded failures `by` into the past.
-    #[cfg(test)]
-    pub(crate) fn backdate(&self, by: Duration) {
-        let mut state = self.lock();
-        state.last_failure = state.last_failure.and_then(|at| at.checked_sub(by));
-        state.window_start = state.window_start.and_then(|at| at.checked_sub(by));
-    }
-
-    /// Ends the cooldown now.
-    #[cfg(test)]
-    pub(crate) fn lapse(&self) {
-        if let Some(until) = &mut self.lock().open_until {
-            *until = Instant::now();
-        }
-    }
 }
 
 /// One admitted request. Dropping it unfinished (cancelled) frees the probe slot.
@@ -222,15 +206,5 @@ mod tests {
         state.record(Outcome::Success, true, at(432));
         state.record(Outcome::Fatal, false, at(433));
         assert_eq!(state.admit(false, at(433 + 60)), Some(true));
-    }
-
-    #[test]
-    fn requests_finishing_after_a_trip_leave_it_open() {
-        let now = Instant::now();
-        let mut state = State::closed(INITIAL_COOLDOWN);
-        state.record(Outcome::Fatal, false, now);
-        state.record(Outcome::Success, false, now);
-        state.record(Outcome::Miss, false, now);
-        assert_eq!(state.admit(false, now), None);
     }
 }

@@ -14,7 +14,6 @@ use super::downloads::Downloads;
 use super::metrics::{Metrics, Outcome, Reason, Workload};
 use super::pool::{Pool, PoolConfig};
 use super::{Client, ClientOptions, Provider, Secret};
-use crate::testkit::LoopbackServer;
 
 pub(crate) const ARTICLE_SIZE: usize = 16 * 1024;
 
@@ -55,25 +54,6 @@ pub(crate) fn new_client(
     )
     .expect("valid providers");
     (client, recorder)
-}
-
-/// One pool on its own, as a [`Client`] builds it.
-pub(crate) fn pool(
-    server: &LoopbackServer,
-    max_connections: usize,
-    pipeline_depth: usize,
-    downloads: Arc<Downloads>,
-) -> Pool {
-    pool_with(
-        server.addr().port(),
-        PoolConfig {
-            max_connections,
-            pipeline_depth,
-            idle_timeout: Duration::from_secs(5),
-            min_connections: 0,
-        },
-        downloads,
-    )
 }
 
 pub(crate) fn pool_with(port: u16, config: PoolConfig, downloads: Arc<Downloads>) -> Pool {
@@ -135,34 +115,12 @@ impl Recorder {
             .unwrap_or_default()
     }
 
-    pub(crate) fn failed(&self, provider: u16, workload: Workload) -> u64 {
-        let key = (provider.to_string(), workload);
-        self.failed
-            .lock()
-            .unwrap()
-            .get(&key)
-            .copied()
-            .unwrap_or_default()
-    }
-
     pub(crate) fn connect_failures(&self, provider: u16) -> u64 {
         let failures = self.connect_failures.lock().unwrap();
         failures
             .get(&provider.to_string())
             .copied()
             .unwrap_or_default()
-    }
-
-    pub(crate) fn trips(&self, provider: u16) -> u64 {
-        let trips = self.trips.lock().unwrap();
-        trips
-            .get(&provider.to_string())
-            .copied()
-            .unwrap_or_default()
-    }
-
-    pub(crate) fn rescues(&self) -> Vec<(String, String, Outcome)> {
-        self.rescues.lock().unwrap().clone()
     }
 }
 

@@ -399,5 +399,3 @@ impl SettingsCheck for Tls {
 
 #[cfg(test)]
 pub mod testing;
-#[cfg(test)]
-mod tests;

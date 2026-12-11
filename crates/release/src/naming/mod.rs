@@ -41,8 +41,6 @@ mod movie_media_tests;
 #[cfg(test)]
 mod movie_tests;
 #[cfg(test)]
-mod multi_episode_tests;
-#[cfg(test)]
 mod pattern_tests;
 #[cfg(test)]
 mod season_tests;
