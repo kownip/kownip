@@ -5,6 +5,8 @@
 
 mod archive;
 mod names;
+#[cfg(test)]
+mod tests;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{self, SeekFrom};
