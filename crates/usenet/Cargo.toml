@@ -17,12 +17,14 @@ flate2.workspace = true
 futures-util.workspace = true
 hmac.workspace = true
 lzma-rs.workspace = true
+moss-par2.workspace = true
 quick_cache.workspace = true
 quick-xml.workspace = true
 rcgen = { workspace = true, optional = true }
 regex.workspace = true
 rustls.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 sha1.workspace = true
 sha2.workspace = true
 socket2.workspace = true
