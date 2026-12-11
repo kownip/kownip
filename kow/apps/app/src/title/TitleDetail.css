@@ -36,7 +36,7 @@
   .td-hero-toggle:hover .td-hero-toggle-glass { opacity: 1; }
   .td-hero-toggle:hover:active .td-hero-toggle-glass { scale: 0.92; }
 }
-.td-hero-summary { display: grid; flex: none; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; column-gap: var(--gap); margin: 0 var(--td-row-inset) 8px; padding-block: 6px 8px; }
+.td-hero-summary { display: grid; flex: none; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; column-gap: var(--gap); margin: 0 var(--td-row-inset) 8px; padding-block: 10px 8px; }
 .td-hero-summary-heading { display: flex; align-items: center; gap: var(--gap); min-width: 0; }
 .td-hero-summary .td-hero-toggle { grid-column: 2; }
 .td-hero-summary .td-back-icon { flex: none; justify-content: center; width: 44px; height: 44px; padding: 0; }
@@ -50,7 +50,7 @@
 /* Clear art (or a compact fallback title) sits beside the short facts on one row and stops before the centre toggle. */
 .td-hero-summary-copy { display: flex; align-items: center; gap: 2px 12px; flex: 1; min-width: 0; overflow: hidden; }
 .td-hero-summary h1 { flex: 0 1 auto; min-width: 0; margin: 0; font-size: var(--fs-lg); line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.td-hero-summary h1 .hero-logo { display: block; width: auto; max-width: min(100%, 220px); height: 36px; object-fit: contain; object-position: left center; }
+.td-hero-summary h1 .hero-logo { display: block; width: auto; max-width: min(100%, 320px); height: 72px; object-fit: contain; object-position: left center; }
 .td-hero-summary .td-facts { flex: 0 0 auto; display: block; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-xs); }
 .td-hero-summary .td-facts > * + *::before { margin-inline: 8px; }
 @media (max-width: 960px) {
@@ -151,7 +151,6 @@ html:has(.td[data-hero-collapsed]) { overflow: hidden; }
 html:has(.td[data-hero-collapsed]) body { min-height: 0; }
 .hm.td[data-hero-collapsed] { height: 100dvh; min-height: 0; display: flex; flex-direction: column; padding-bottom: 0; }
 .td[data-hero-collapsed]::after { max-height: 100%; }
-.td[data-hero-collapsed] > .hm-bar { margin-bottom: 4px; }
 .td[data-hero-collapsed] > .hm-bar, .td[data-hero-collapsed] .td-lhead { flex: none; }
 .td[data-hero-collapsed] > main, .td[data-hero-collapsed] .td-list { display: flex; flex: 1; flex-direction: column; min-height: 0; }
 .td[data-hero-collapsed] .td-scroll { flex: 1; min-height: 0; max-height: none; overscroll-behavior-y: contain; }
@@ -332,6 +331,9 @@ html[data-reduced-motion] .td-disc { scale: none !important; }
 /* The episode details (EpisodeDetails, a modal Drawer in the middle of the window). */
 /* It grows with the window (most of a desktop screen's width), from 1040px up to a ceiling for very wide screens. */
 .td-details-panel { --modal-w: clamp(1040px, 86vw, 1600px); }
+@media (min-width: 521px) {
+  .drawer-modal.td-details-panel { height: min(var(--modal-h-title), calc(100vh - 2 * var(--drawer-inset))); }
+}
 .td-step svg { width: 18px; height: 18px; }
 .td-step-back svg { rotate: 180deg; }
 .td-step:disabled { opacity: 0.35; cursor: default; }
