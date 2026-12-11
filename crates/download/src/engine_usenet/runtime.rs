@@ -307,6 +307,17 @@ impl UsenetRuntime {
         !self.client.providers().is_empty()
     }
 
+    /// Keys (`host:port:username`) of the NNTP providers currently installed in
+    /// the runtime client.
+    pub fn provider_keys(&self) -> Vec<String> {
+        self.installed_providers
+            .lock()
+            .expect("installed providers")
+            .iter()
+            .map(Server::key)
+            .collect()
+    }
+
     /// Calls `f` each time a job on any engine in this runtime completes or fails.
     pub fn on_settled(&self, f: impl Fn() + Send + Sync + 'static) {
         *self.on_settled.write().expect("settled hook") = Some(Arc::new(f));
