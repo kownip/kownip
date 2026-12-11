@@ -187,10 +187,12 @@ check-goldens-editlist:
 selftest:
 	@bash $(HERE)/selftest/run.sh
 
-# Unit test for the verifier itself: an advertised init that is missing, errors
-# or is not a usable ISO-BMFF init must fail the verdict (backlog D).
+# Unit tests for the verifier itself: an advertised init that is missing, errors
+# or is not a usable ISO-BMFF init must fail the verdict (backlog D), and the
+# cross-fragment PTS check must see a lost frame but accept an open GOP.
 check-verifier:
 	@$(PYTHON) $(HERE)/verifier/test_init_gate.py
+	@$(PYTHON) $(HERE)/verifier/test_pts_continuity.py
 
 check-url:
 	@test -n "$(URL)" || (echo "usage: make check-url URL=http://host/index.m3u8"; exit 2)

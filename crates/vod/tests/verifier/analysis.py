@@ -617,16 +617,19 @@ def check_stream_continuity(timings, threshold=DEFAULT_THRESHOLD,
                         "url": cur.url,
                     })
 
-                # cross-fragment PTS continuity, only when PTS is absolute
+                # cross-fragment PTS continuity, only when PTS is absolute.
+                # The fragment is presented from its EARLIEST pts, which is not
+                # its first sample's: in an open GOP the key frame is decoded
+                # first but leading pictures are presented before it.
                 if cur.exact_duration and cur.pts_looks_absolute and previous.pts_looks_absolute:
-                    pts_gap = cur.start_pts - previous.end_pts
+                    pts_gap = cur.min_pts - previous.end_pts
                     if pts_gap > stream_tol:
                         errors.append({
                             "kind": "in-stream PTS gap (missing media)",
                             "stream": key, "segment": cur.index,
                             "gap": pts_gap, "gap_seconds": pts_gap / float(timescale),
                             "threshold": stream_tol,
-                            "expected": previous.end_pts, "actual": cur.start_pts,
+                            "expected": previous.end_pts, "actual": cur.min_pts,
                             "url": cur.url, "previous_url": previous.url,
                         })
             previous = cur
