@@ -36,8 +36,8 @@
   .td-hero-toggle:hover .td-hero-toggle-glass { opacity: 1; }
   .td-hero-toggle:hover:active .td-hero-toggle-glass { scale: 0.92; }
 }
-.td-hero-summary { display: grid; flex: none; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; margin: 0 var(--td-row-inset) var(--gap); padding-block: calc(var(--gap) * 1.5) var(--gap); }
-.td-hero-summary-heading { display: flex; align-items: center; gap: var(--gap); }
+.td-hero-summary { display: grid; flex: none; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; column-gap: var(--gap); margin: 0 var(--td-row-inset) 8px; padding-block: 6px 8px; }
+.td-hero-summary-heading { display: flex; align-items: center; gap: var(--gap); min-width: 0; }
 .td-hero-summary .td-hero-toggle { grid-column: 2; }
 .td-hero-summary .td-back-icon { flex: none; justify-content: center; width: 44px; height: 44px; padding: 0; }
 /* Back lines up with the top bar's left edge (out past the row inset), and the title keeps its place, so it has room to breathe. */
@@ -47,12 +47,17 @@
 .td-hero-summary-more { grid-column: 3; justify-self: end; }
 .td-hero-summary .btn.td-hero-summary-more-btn { justify-content: center; width: 44px; height: 44px; padding: 0; border-radius: 12px; }
 .td-hero-summary-more-btn svg { width: var(--icon); height: var(--icon); }
-.td-hero-summary-copy { min-width: 0; }
-.td-hero-summary h1 { margin: 0 0 4px; font-size: var(--fs-title); line-height: 1.25; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
-/* useTwoLineTitle measures the title unclamped while it fits it. */
-.td-hero-summary h1[data-fitting] { display: block; -webkit-line-clamp: unset; line-clamp: unset; }
-.td-hero-summary .td-facts { column-gap: 8px; }
-.td-hero-summary .td-facts > * + *::before { margin-inline-end: 8px; }
+/* Clear art (or a compact fallback title) sits beside the short facts on one row and stops before the centre toggle. */
+.td-hero-summary-copy { display: flex; align-items: center; gap: 2px 12px; flex: 1; min-width: 0; overflow: hidden; }
+.td-hero-summary h1 { flex: 0 1 auto; min-width: 0; margin: 0; font-size: var(--fs-lg); line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.td-hero-summary h1 .hero-logo { display: block; width: auto; max-width: min(100%, 220px); height: 36px; object-fit: contain; object-position: left center; }
+.td-hero-summary .td-facts { flex: 0 0 auto; display: block; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-xs); }
+.td-hero-summary .td-facts > * + *::before { margin-inline: 8px; }
+@media (max-width: 960px) {
+  .td-hero-summary-copy { flex-wrap: wrap; }
+  .td-hero-summary h1 { max-width: 100%; }
+  .td-hero-summary .td-facts { flex: 0 1 auto; max-width: 100%; }
+}
 
 /* The snapshot frame changes height while the artwork stays at its original scale. */
 :root[data-title-folding] .td :is(.hero, .td-hero-summary) { view-transition-name: title-fold-hero !important; }
@@ -111,13 +116,13 @@
 .td-left { margin-left: 4px; padding-left: 10px; border-left: 1px solid rgba(0, 0, 0, 0.25); font-weight: 400; opacity: 0.72; }
 
 /* ---- season chips, directly above the list ---- */
-.hm.td { --td-inset: 40px; --td-row-inset: calc(var(--td-inset) - 10px); --chips-h: 66px; padding-bottom: var(--pad); }
+.hm.td { --td-inset: 40px; --td-row-inset: calc(var(--td-inset) - 10px); --chips-h: 40px; padding-bottom: var(--pad); }
 /* The page is the user's colour at the header, goes to black behind the hero, and comes back to the user's colour behind the list. */
 .hm.td::after { content: ''; position: absolute; z-index: -1; inset: 0 0 auto 0; pointer-events: none; height: calc(var(--header-h) + var(--gap) * 2 + clamp(572px, 70.4vh, 792px) + var(--pad) * 2 + 320px); background: linear-gradient(180deg, transparent var(--header-h), #000 calc(var(--header-h) + var(--gap)), #000 80%, transparent); }
 .td-list { min-height: calc(100dvh - var(--header-h) - var(--gap) * 2 - var(--pad)); }
-.td-lhead { padding-inline: var(--td-inset); display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
-.td-chips { display: flex; flex: 1 1 0; min-width: 0; gap: 24px; padding: 16px; margin: -16px; overflow-x: auto; scrollbar-width: none; }
-.td-chip { flex: none; height: 38px; padding: 0 18px; white-space: nowrap; border: 1px solid transparent; color: var(--muted); font: inherit; font-size: var(--fs-base); }
+.td-lhead { padding-inline: var(--td-inset); display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 8px; }
+.td-chips { display: flex; flex: 1 1 0; min-width: 0; gap: 14px; padding: 16px; margin: -16px; overflow-x: auto; scrollbar-width: none; }
+.td-chip { flex: none; height: 32px; padding: 0 14px; white-space: nowrap; border: 1px solid transparent; color: var(--muted); font: inherit; font-size: var(--fs-sm); }
 /* The chosen chip's fill is its slot's ::before. On a new pick the old fill collapses to its middle, then the new one
    grows out from its middle (the delay on the way in). clip-path keeps the round ends while it grows. The chip itself
    stays clear so the fill shows through, and its text turns dark as the fill arrives. */
@@ -131,8 +136,8 @@
 /* The chosen chip grows an info button at its end, inside the pill. Other chips hold it at zero width. */
 .td-chip-info { display: grid; place-items: center; width: 0; margin: 0; padding: 0; overflow: hidden; border: 0; border-radius: 999px; background: none; color: var(--ground); opacity: 0; cursor: pointer;
   transition: width 0.28s cubic-bezier(0.2, 0.8, 0.2, 1), margin 0.28s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.2s ease; }
-.td-chip-info svg { width: 18px; height: 18px; flex: none; }
-.td-chip-slot[data-on] .td-chip-info { width: 26px; margin-right: 8px; opacity: 1; }
+.td-chip-info svg { width: 16px; height: 16px; flex: none; }
+.td-chip-slot[data-on] .td-chip-info { width: 24px; margin-right: 6px; opacity: 1; }
 .td-chip-slot[data-on] .td-chip-info:hover { opacity: 0.7; }
 /* The button clips its overflow, so the ring sits inside it and pulses inward. */
 .td-chip-info:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--ground); --focus-ring-rest: -2px; --focus-ring-start: -6px; }
@@ -146,12 +151,13 @@ html:has(.td[data-hero-collapsed]) { overflow: hidden; }
 html:has(.td[data-hero-collapsed]) body { min-height: 0; }
 .hm.td[data-hero-collapsed] { height: 100dvh; min-height: 0; display: flex; flex-direction: column; padding-bottom: 0; }
 .td[data-hero-collapsed]::after { max-height: 100%; }
+.td[data-hero-collapsed] > .hm-bar { margin-bottom: 4px; }
 .td[data-hero-collapsed] > .hm-bar, .td[data-hero-collapsed] .td-lhead { flex: none; }
 .td[data-hero-collapsed] > main, .td[data-hero-collapsed] .td-list { display: flex; flex: 1; flex-direction: column; min-height: 0; }
 .td[data-hero-collapsed] .td-scroll { flex: 1; min-height: 0; max-height: none; overscroll-behavior-y: contain; }
 
 /* ---- the scroller: fades before its top and its bottom edge ---- */
-.td-scroll { position: relative; --ft: 0px; --fb: 0px; list-style: none; margin: 0; padding: 16px var(--td-row-inset); scroll-padding-block: calc(var(--ft) + 16px) calc(var(--fb) + 16px); max-height: max(320px, calc(100dvh - var(--header-h) - var(--gap) * 2 - var(--chips-h) - var(--pad))); overflow-y: auto; overflow-anchor: none; scrollbar-width: none;
+.td-scroll { position: relative; --ft: 0px; --fb: 0px; list-style: none; margin: 0; padding: 6px var(--td-row-inset) 16px; scroll-padding-block: calc(var(--ft) + 8px) calc(var(--fb) + 16px); max-height: max(320px, calc(100dvh - var(--header-h) - var(--gap) * 2 - var(--chips-h) - var(--pad))); overflow-y: auto; overflow-anchor: none; scrollbar-width: none;
   -webkit-mask-image: linear-gradient(180deg, #000 0, #000 calc(100% - var(--fb)), transparent 100%);
   mask-image: linear-gradient(180deg, #000 0, #000 calc(100% - var(--fb)), transparent 100%);
   transition: --ft var(--dur-fast) var(--ease-out), --fb var(--dur-fast) var(--ease-out); }

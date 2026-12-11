@@ -436,3 +436,21 @@ test('wide: a click on an episode brings the chips and the list to its resting p
   // The second row rests 12px below the top of the list.
   await waitFor(() => expect(Math.abs(list.scrollTop - 88)).toBeLessThan(1), { timeout: 2000 })
 })
+
+test('wide: the collapsed header shows clear art beside the facts and falls back to the title on error', async () => {
+  const withLogo = {
+    kind: 'series',
+    series: { ...(series as { series: object }).series, logo_url: '/api/v1/images/s1-logo.png' },
+  } as unknown as LoadedTitle
+  mount(withLogo, null, vi.fn(), { startCollapsed: true })
+  const header = document.querySelector<HTMLElement>('.td-hero-summary')!
+  const img = within(header).getByRole('img', { name: 'Ashfall' })
+  expect(img).toHaveAttribute('src', expect.stringContaining('/api/v1/images/s1-logo.png'))
+  expect(await within(header).findByText('Films')).toBeInTheDocument()
+  expect(within(header).getByText('2024')).toBeInTheDocument()
+  expect(within(header).getByText('1 season')).toBeInTheDocument()
+
+  fireEvent.error(img)
+  expect(within(header).queryByRole('img', { name: 'Ashfall' })).toBeNull()
+  expect(within(header).getByRole('heading', { name: 'Ashfall', level: 1 })).toHaveTextContent('Ashfall')
+})

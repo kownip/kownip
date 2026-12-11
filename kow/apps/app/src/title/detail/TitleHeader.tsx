@@ -14,7 +14,7 @@ import { moreTitlesQuery } from '../../queries/titles'
 import { usePhoneLayout } from '../../phone/PhoneChrome'
 import { useBackdropScroll } from '../../phone/backdropScroll'
 import { type Movie, type Series, airDate, art, hue, language, minutes } from './model'
-import { useListedSeasons, useTwoLineTitle } from './hooks'
+import { useListedSeasons } from './hooks'
 
 /** What moss knows about the film, as a quiet two-column list. Rows with nothing to say are left out. */
 export function MovieDetails({ movie }: { movie: Movie }) {
@@ -107,7 +107,6 @@ export function TitleHero({ info, kind, library, collapsed, onToggle, more, chil
   const rating = info.ratings[0]?.value
   const [open, setOpen] = useState(false)
   const disclosure = useRef<HTMLButtonElement>(null)
-  const summaryTitle = useTwoLineTitle()
   const [changedLayout, setChangedLayout] = useState(false)
   const restoreDisclosureFocus = useRef<boolean | undefined>(undefined)
   useLayoutEffect(() => {
@@ -152,7 +151,7 @@ export function TitleHero({ info, kind, library, collapsed, onToggle, more, chil
   )
   if (collapsed) return (
     <CompactTitleHeader action={toggle} trailing={more.length > 0 ? <div className="td-hero-summary-more"><Menu label="More actions" items={more} triggerClassName="btn td-hero-summary-more-btn" triggerMaterial="control" triggerLabel="More actions"><DotsIcon /></Menu></div> : undefined}>
-      <h1 key={info.title} ref={summaryTitle}>{info.title}</h1>
+      <HeroTitle key={logo ?? info.title} title={info.title} src={logo} />
       <p className="td-facts">{library ? <span><LibraryLink info={info} library={library} /></span> : null}{info.year ? <span>{info.year}</span> : null}<span>{seasons}</span></p>
     </CompactTitleHeader>
   )
