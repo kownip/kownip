@@ -289,7 +289,10 @@ describe('PlayerHost', () => {
     answerWith({ next_episode: { ...NEXT, number: 5, skipped: [MISSING] } })
     await opened('/watch/e1?title=One')
     await fire(video(), 'ended')
-    expect(screen.getByRole('alertdialog', { name: 'Up next' })).toHaveTextContent('S1 E4 is not in your library. Up next: S1 E5.Next episode in 10 s: Two')
+    const dialog = screen.getByRole('alertdialog', { name: 'Up next' })
+    expect(dialog).toHaveTextContent('S1 E4 is not in your library. Up next: S1 E5.Next episode10 s')
+    fireEvent.pointerEnter(within(dialog).getByRole('button', { name: 'Play now' }), { pointerType: 'mouse' })
+    expect(dialog.querySelector('.pl-ep-card')).toHaveTextContent('Season 1 · Episode 5Two')
   })
 
   it('the final credits bring the Up Next prompt in place of the skip button', async () => {

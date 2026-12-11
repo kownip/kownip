@@ -92,6 +92,7 @@
 /* Delayed hover preview card on Previous / Next episode buttons. */
 .pl-ep-wrap { position: relative; display: inline-flex; }
 .pl-ep-card { position: absolute; bottom: calc(100% + 12px); right: 0; z-index: 30; width: min(272px, calc(100vw - 32px)); display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: var(--radius-nested); pointer-events: none; animation: pl-ep-in var(--dur-base) var(--ease-out); --reduced-animation: var(--reduced-fade); }
+.pl-ep-card[data-material="menu"] { background: var(--mat-chrome-live, linear-gradient(color-mix(in srgb, var(--ground) 52%, transparent), color-mix(in srgb, var(--ground) 52%, transparent)), linear-gradient(var(--mat-menu-base), var(--mat-menu-base)), var(--mat-menu-fill)) var(--mat-chrome-solid, var(--mat-menu-fallback)); }
 @keyframes pl-ep-in { from { opacity: 0; translate: 0 4px; } }
 .pl-ep-thumb { display: grid; place-items: center; flex: none; width: 92px; aspect-ratio: 16 / 9; overflow: hidden; border-radius: var(--radius-item); background: var(--well); color: var(--muted); }
 .pl-ep-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -261,7 +262,11 @@ html[data-reduced-motion] .pl-ring:not([data-closing]) .pl-ring-arc { stroke-das
 .pl[data-mode="full"]:not([data-up]) .pl-mid > .pl-btn { opacity: 0; transform: scale(.6) rotate(-30deg); transition: --pl-scrim var(--dur-slow) var(--ease-soft), transform var(--dur-base) var(--ease-in-out), opacity var(--dur-base) var(--ease-in-out), scale var(--dur-base) var(--ease-overshoot); }
 
 /* Hovering a button swells it with a bounce. */
-@media (hover: hover) { .pl-btn:hover:enabled { scale: 1.12; } }
+@media (hover: hover) {
+  .pl-btn:hover:enabled { scale: 1.12; }
+  /* Wide text pills expand far more in pixels at 1.12x and collide with adjacent buttons; keep their hover swell subtle. */
+  .pl-btn.pl-text:hover:enabled { scale: 1.03; }
+}
 
 .pl[data-locked] .pl-mid > .pl-big { pointer-events: none; }
 .pl[data-hush] .pl-mid > .pl-btn { opacity: 0; pointer-events: none; } /* a seek or rebuffer is showing the ring: the buttons wait unless the viewer clicks the picture */
@@ -275,17 +280,32 @@ html[data-reduced-motion] .pl-ring:not([data-closing]) .pl-ring-arc { stroke-das
 .pl-subs { position: absolute; inset: 0; container-type: size; pointer-events: none; }
 .pl-btn[data-on] { color: var(--accent); }
 
-/* The skip button (Skip intro, Skip credits...): a glass pill at the bottom right, above the controls. It stays while the
-   controls hide, and moves down to the edge then. */
-.pl-skip { position: absolute; z-index: 6; right: max(28px, env(safe-area-inset-right)); bottom: max(140px, calc(env(safe-area-inset-bottom) + 116px));
-  height: 44px; padding: 0 20px; font-size: var(--fs-sm); font-weight: 600; zoom: var(--pl-ui, 1); translate: 0 0;
-  animation: pl-skip-in var(--dur-base) var(--ease-overshoot) backwards; --reduced-animation: var(--reduced-fade); }
+/* The skip button (Skip intro, Skip credits...) and the Up Next countdown pill sit at the bottom right, above the controls.
+   They stay while the controls hide, and move down to the edge then. */
+:is(.pl-skip, .pl-upnext) { position: absolute; z-index: 6; right: max(28px, env(safe-area-inset-right)); bottom: max(140px, calc(env(safe-area-inset-bottom) + 116px));
+  zoom: var(--pl-ui, 1); translate: 0 0; animation: pl-skip-in var(--dur-base) var(--ease-overshoot) backwards; --reduced-animation: var(--reduced-fade); }
+.pl-skip { height: 44px; padding: 0 20px; font-size: var(--fs-sm); font-weight: 600; }
 .pl-skip[data-material="control"] { transition: --pl-scrim var(--dur-slow) var(--ease-soft), transform var(--dur-fast) var(--ease-elastic), scale var(--dur-base) var(--ease-overshoot), translate var(--dur-slow) var(--ease-in-out); }
-.pl[data-mode="full"]:not([data-up]) .pl-skip { translate: 0 calc(140px - max(24px, env(safe-area-inset-bottom))); }
-.pl[data-opening] .pl-skip { opacity: 0; pointer-events: none; }
+.pl-upnext { display: grid; justify-items: end; gap: 8px; transition: translate var(--dur-slow) var(--ease-in-out); }
+.pl[data-mode="full"]:not([data-up]) :is(.pl-skip, .pl-upnext) { translate: 0 calc(140px - max(24px, env(safe-area-inset-bottom))); }
+.pl[data-opening] :is(.pl-skip, .pl-upnext) { opacity: 0; pointer-events: none; }
+
+.pl-upnext-note { margin: 0; padding: 6px 12px; border-radius: var(--radius-control); font-size: var(--fs-xs); max-width: min(340px, calc(100vw - 48px)); text-align: end; }
+.pl-upnext-row { display: flex; align-items: center; gap: 10px; }
+.pl-upnext .pl-ep-card { bottom: calc(100% + 14px); }
+.pl-btn.pl-upnext-cancel { width: 44px; height: 44px; }
+.pl-btn.pl-upnext-pill { position: relative; overflow: hidden; height: 44px; padding: 0 18px; border-color: color-mix(in srgb, var(--accent) 65%, transparent); }
+.pl-upnext-fill { position: absolute; inset: 0; transform-origin: left; background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 36%, transparent), color-mix(in srgb, var(--accent) 20%, transparent)); box-shadow: inset -1px 0 0 color-mix(in srgb, var(--accent) 55%, transparent); pointer-events: none; transition: transform var(--dur-loop) var(--ease-soft); }
+.pl-upnext-content { position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 8px; }
+.pl-upnext-content svg { width: 18px; height: 18px; flex: none; color: var(--accent); }
+.pl-upnext-label { font-size: var(--fs-sm); font-weight: 600; }
+.pl-upnext-secs { font-size: var(--fs-xs); color: var(--muted); font-weight: 500; }
+
 @keyframes pl-skip-in { from { opacity: 0; scale: .9; } }
 @media (max-width: 700px) {
   .pl-skip { height: 40px; padding: 0 16px; }
+  .pl-btn.pl-upnext-cancel { width: 40px; height: 40px; }
+  .pl-btn.pl-upnext-pill { height: 40px; padding: 0 14px; }
 }
 
 /* Reduced motion: a button comes and goes in its place. Without this it would jump to the size and the turn it hides with. */

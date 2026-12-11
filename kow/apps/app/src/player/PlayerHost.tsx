@@ -455,8 +455,21 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
             <LoungeWidget variant="player" onOpenChange={menuOpen} />
             {cast.can && <Btn label={cast.airplay ? 'AirPlay' : 'Cast'} className="pl-cast" disabled={bootOff} on={cast.wireless} onClick={cast.open}><CastIcon /></Btn>}
           </div>
-          {driven && <PlayerLounge upNextNote={snap.next && sameId(lounge?.room?.up_next?.item_id, snap.next.id) ? nextUp?.note : undefined} />}
-          {snap.phase === 'upnext' && nextUp && <UpNextPrompt key={nextUp.id} next={nextUp} onPlay={playNext} onCancel={() => controller.declineNext()} />}
+          {driven && (
+            <PlayerLounge
+              upNextNote={snap.next && sameId(lounge?.room?.up_next?.item_id, snap.next.id) ? nextUp?.note : undefined}
+              upNextTarget={nextTarget && sameId(lounge?.room?.up_next?.item_id, nextTarget.id) ? nextTarget : undefined}
+            />
+          )}
+          {snap.phase === 'upnext' && nextUp && (
+            <UpNextPrompt
+              key={nextUp.id}
+              next={nextUp}
+              target={nextTarget?.id === nextUp.id ? nextTarget : undefined}
+              onPlay={playNext}
+              onCancel={() => controller.declineNext()}
+            />
+          )}
           {snap.phase === 'missing' && snap.nextMissing && <MissingNextPrompt episode={snap.nextMissing} onClose={() => controller.declineNext()} />}
           {/* Inside an intro, recap or credits block: one button that jumps to its end. The Up Next prompt takes its place in
               the final credits. In a room it shows only to those who may seek, and the room seeks for everyone. */}

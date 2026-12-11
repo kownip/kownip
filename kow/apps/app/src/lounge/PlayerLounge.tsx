@@ -2,6 +2,8 @@
 import { useEffect, useState } from 'react'
 import { Avatar, useCountdown } from '@kow/shared'
 import { useItemTitle } from '../queries/lounges'
+import { UP_NEXT_SECS, UpNextPill } from '../player/UpNextPrompt'
+import type { EpisodeTarget } from '../player/upNext'
 import { canControl, diffNotices, roomErrorText, type Snapshot, findMe, isHostLike, upNextSeconds, markOf, MARK_LABEL, namesOf, promptQueue, joinNames, sameId, type PromptKind } from './roster'
 import type { Member } from './protocol'
 import { useLounge, type Lounge } from './useLounge'
@@ -110,10 +112,11 @@ function JoinPrompt({ lounge }: { lounge: Lounge }) {
 }
 
 /** The next episode starts in a few seconds. Anyone sees it; only who may control playback can answer. */
-function NextPrompt({ lounge, note }: { lounge: Lounge; note?: string }) {
+function NextPrompt({ lounge, note, target }: { lounge: Lounge; note?: string; target?: EpisodeTarget }) {
   const room = lounge.room!
   const me = findMe(lounge.members, lounge.memberId)
   const [secs, setSecs] = useState(() => upNextSeconds(room, lounge.serverNow()) ?? 0)
+  const [totalSecs] = useState(() => Math.max(UP_NEXT_SECS, secs))
   useEffect(() => {
     const tick = () => setSecs(upNextSeconds(room, lounge.serverNow()) ?? 0)
     tick()
@@ -122,14 +125,10 @@ function NextPrompt({ lounge, note }: { lounge: Lounge; note?: string }) {
   }, [room, lounge])
   const may = canControl(room, me)
   return (
-    <div className="kow-glass kow-glass--sheet pl-prompt" data-material="sheet" role="alertdialog" aria-label="Up next">
-      {note && <p>{note}</p>}
-      <p>Next episode in {secs} s.</p>
-      <div className="pl-prompt-row">
-        <button type="button" className="btn primary" disabled={!may} title={may ? undefined : 'Only the host can do this'} onClick={() => lounge.send({ t: 'next_now' })}>Play now</button>
-        <button type="button" className="btn" disabled={!may} title={may ? undefined : 'Only the host can do this'} onClick={() => lounge.send({ t: 'cancel_next' })}>Cancel</button>
-      </div>
-    </div>
+    <UpNextPill secs={secs} totalSecs={totalSecs} target={target} note={note}
+      disabled={!may && 'Only the host can do this'}
+      onPlay={() => lounge.send({ t: 'next_now' })}
+      onCancel={() => lounge.send({ t: 'cancel_next' })} />
   )
 }
 
@@ -193,7 +192,7 @@ function SharePrompt({ lounge }: { lounge: Lounge }) {
 }
 
 /** Prompts one at a time. Share and join questions go to the host or acting host; Up Next, catching up and drift go to everyone. */
-export function PromptQueue({ lounge, upNextNote }: { lounge: Lounge; upNextNote?: string }) {
+export function PromptQueue({ lounge, upNextNote, upNextTarget }: { lounge: Lounge; upNextNote?: string; upNextTarget?: EpisodeTarget }) {
   const me = findMe(lounge.members, lounge.memberId)
   const like = !!lounge.room && isHostLike(lounge.room, me)
   const everyone: PromptKind[] = ['drift', 'next', 'catchup']
@@ -203,7 +202,7 @@ export function PromptQueue({ lounge, upNextNote }: { lounge: Lounge; upNextNote
     catchUp: me?.gate === 'catch_up',
   }).filter((k) => everyone.includes(k) || like)
   const first = queue[0]
-  if (first === 'next') return <NextPrompt lounge={lounge} note={upNextNote} />
+  if (first === 'next') return <NextPrompt lounge={lounge} note={upNextNote} target={upNextTarget} />
   if (first === 'catchup') return <CatchUpPrompt lounge={lounge} />
   if (first === 'share') return <SharePrompt lounge={lounge} />
   if (first === 'join') return <JoinPrompt lounge={lounge} />
@@ -227,7 +226,7 @@ function WaitingScreen({ lounge }: { lounge: Lounge }) {
 
 /** Everything the room puts over the picture. Renders nothing when there is no room. */
 /** `upNextNote`: which episodes before the room's next one are not in the library, from the stream's answer. */
-export function PlayerLounge({ upNextNote }: { upNextNote?: string }) {
+export function PlayerLounge({ upNextNote, upNextTarget }: { upNextNote?: string; upNextTarget?: EpisodeTarget }) {
   const lounge = useLounge()
   if (!lounge) return null
   if (lounge.pending) return <div className="kow-glass kow-glass--sheet pl-waiting" data-material="sheet" role="status"><p>Waiting for the host to share this title with you.</p></div>
@@ -236,7 +235,7 @@ export function PlayerLounge({ upNextNote }: { upNextNote?: string }) {
     <>
       <Notices />
       {lounge.room.phase === 'waiting' && <WaitingScreen lounge={lounge} />}
-      <PromptQueue lounge={lounge} upNextNote={upNextNote} />
+      <PromptQueue lounge={lounge} upNextNote={upNextNote} upNextTarget={upNextTarget} />
       {(lounge.mutedFallback || lounge.cannotSync) && (
         <button type="button" className="kow-glass kow-glass--toast pl-tap" data-material="toast" onClick={lounge.userGesture}>
           {lounge.cannotSync ? 'Tap to sync with the room' : 'Tap to unmute'}

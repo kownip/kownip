@@ -135,11 +135,15 @@ test('join prompt: moss names members by id, and an empty list withdraws it', ()
 
 const upNext = (at: number) => ({ up_next: { item_id: 'm2', at } })
 
-test('up next: Play now and Cancel send next_now and cancel_next', () => {
+test('up next: Play now and Cancel send next_now and cancel_next, and hover shows target details', () => {
   const l = room({ serverNow: () => 0 }, { phase: 'ended', ...upNext(10_000) })
   l.send = vi.fn(expectWire)
-  render(<PromptQueue lounge={l} />)
-  fireEvent.click(screen.getByRole('button', { name: 'Play now' }))
+  render(<PromptQueue lounge={l} upNextTarget={{ id: 'm2', title: 'Secure a Wife', sub: 'Show · S1 E2', place: 'S1 E2', placeLong: 'Season 1 · Episode 2' }} />)
+  const playBtn = screen.getByRole('button', { name: 'Play now' })
+  expect(playBtn).toHaveTextContent('Next episode10 s')
+  fireEvent.pointerEnter(playBtn, { pointerType: 'mouse' })
+  expect(document.querySelector('.pl-ep-card')).toHaveTextContent('Season 1 · Episode 2Secure a Wife')
+  fireEvent.click(playBtn)
   expect(l.send).toHaveBeenLastCalledWith({ t: 'next_now' })
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
   expect(l.send).toHaveBeenLastCalledWith({ t: 'cancel_next' })

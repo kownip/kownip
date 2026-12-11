@@ -19,6 +19,20 @@ export function Btn({ label, onClick, className = '', ping, tip, disabled, on, c
   )
 }
 
+export function EpisodeHoverCard({ placeLong, title, thumbUrl }: { placeLong: string; title: string; thumbUrl?: string }) {
+  return (
+    <div className="kow-glass kow-glass--menu pl-ep-card" data-material="menu" aria-hidden="true">
+      <div className="pl-ep-thumb">
+        {thumbUrl ? <img src={thumbSrc(thumbUrl)} alt="" /> : <MovieIcon />}
+      </div>
+      <div className="pl-ep-meta">
+        <span>{placeLong}</span>
+        <b>{title}</b>
+      </div>
+    </div>
+  )
+}
+
 /** Previous / Next episode button with a delayed hover card showing the target episode's thumbnail and number. */
 export function EpisodeStepBtn({ label, onClick, className = '', disabled, target, children }: {
   label: string; onClick: () => void; className?: string; disabled?: string | false; target?: EpisodeTarget; children: ReactNode
@@ -40,17 +54,7 @@ export function EpisodeStepBtn({ label, onClick, className = '', disabled, targe
         onClick={() => { clear(); onClick() }}>
         {children}
       </button>
-      {show && (
-        <div className="kow-glass kow-glass--menu pl-ep-card" data-material="menu" aria-hidden="true">
-          <div className="pl-ep-thumb">
-            {target.thumbUrl ? <img src={thumbSrc(target.thumbUrl)} alt="" /> : <MovieIcon />}
-          </div>
-          <div className="pl-ep-meta">
-            <span>{target.placeLong}</span>
-            <b>{target.title}</b>
-          </div>
-        </div>
-      )}
+      {show && <EpisodeHoverCard placeLong={target.placeLong} title={target.title} thumbUrl={target.thumbUrl} />}
     </span>
   )
 }
