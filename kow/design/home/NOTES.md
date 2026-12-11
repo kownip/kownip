@@ -1,6 +1,6 @@
 # Client Home prototypes
 
-Two skins, three layouts, one renderer. Served from the repo root:
+Two skins, three layouts, one renderer. Served from `kow/`:
 
 - `design/home/tokens.html` : strictly kow tokens + materials (TOKENS.md / DESIGN.md).
 - The liquid-glass-js skin was built, found slow, and removed (2026-11-02). The tokens skin is the chosen one and now lives in `apps/app/src/home/`.
@@ -37,7 +37,7 @@ Web: header tabs, hover. Mobile: bottom bar, bottom sheet, icon-only actions. TV
 
 ## Navigation, search and shortcuts (second pass)
 
-Terms are fixed in `GLOSSARY.md` at the repo root.
+Terms are fixed in `kow/GLOSSARY.md`.
 
 - Nav: Home, Browse (a menu of the user's pinned libraries, with "Show all" for the rest and a pin toggle on each), then the user's pinned shortcuts inline. Search and Watch party are icons on the right. Shortcuts are created and managed in Settings (avatar menu, "Shortcuts and pins"), not from the nav.
 - Settings > Shortcuts (later): needs an animation or picture that shows what is being built (the filters narrowing a set of posters, for example). Also still to design: the filter picker and "New shortcut" flow. Kept for when the front page is implemented.
