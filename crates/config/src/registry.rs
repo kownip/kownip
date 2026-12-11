@@ -521,7 +521,7 @@ static REGISTRY: LazyLock<Vec<Entry>> = LazyLock::new(|| {
             "admin.settings.playback.media_cache_bytes",
             "Media cache size",
             "playback",
-            "The memory, in bytes, that kownip may use to keep media files ready between requests. When it is full, the files used least recently go first. A file that alone needs more is still played, and is the only one kept. Default 1 GiB (1073741824). Applies after a restart.",
+            "The memory that kownip may use to keep media files ready between requests. When it is full, the files used least recently go first. A file that alone needs more is still played, and is the only one kept. Type a size such as 512M or 2G. Default 1G. Applies after a restart.",
             |c| c.media_cache_bytes,
         )
         .startup()
@@ -713,7 +713,7 @@ static REGISTRY: LazyLock<Vec<Entry>> = LazyLock::new(|| {
             "admin.settings.transcode.cache_bytes",
             "Segment cache size",
             "transcode",
-            "The finished-segment cache size in bytes; 0 uses vod's default.",
+            "The most disk space that finished stream segments may use. Type a size such as 512M or 2G; 0 sets the limit automatically.",
             |c| c.transcode_cache_bytes,
         )
         .startup()

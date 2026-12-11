@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { areaOf, dotKeyOf, isAdvanced, settingsKey, settingLabel } from './settingsModel'
+import { areaOf, dotKeyOf, draftOf, isAdvanced, parseDraft, settingsKey, settingLabel } from './settingsModel'
 
 /* moss renamed its settings (`MOSS_TASK_WORKERS` is now `KOWNIP_JOBS_WORKERS`); both spellings must land in the same
    place with the same label, or a tab comes up empty. */
@@ -62,4 +62,31 @@ test('a key is shown as its dotted registry name, under either spelling', () => 
   expect(dotKeyOf('KOWNIP_PLAYBACK_LINK_TTL')).toBe('admin.settings.playback.link_ttl')
   expect(dotKeyOf('MOSS_TASK_WORKERS')).toBe('admin.settings.jobs.workers')
   expect(dotKeyOf('KOWNIP_METADATA_TMDB_API_KEY')).toBe('admin.settings.metadata.tmdb_api_key')
+})
+
+const cache = (value: number, minimum = 1) =>
+  ({ key: 'KOWNIP_PLAYBACK_MEDIA_CACHE_BYTES', type: 'integer', value, minimum, source: 'default', writable: true, restart_required: false, description: '' }) as Parameters<typeof draftOf>[0]
+
+test.each([
+  [1073741824, '1G'],
+  [1610612736, '1536M'],
+  [1000000001, '1000000001B'],
+  [0, '0'],
+])('a setting of %d bytes is shown as %s, which reads back to the same number', (bytes, text) => {
+  const setting = cache(bytes, 0)
+  expect(draftOf(setting)).toBe(text)
+  expect(parseDraft(setting, text)).toEqual({ ok: true, value: bytes })
+})
+
+test.each([
+  ['512M', 512 * 1024 ** 2],
+  ['2g', 2 * 1024 ** 3],
+  ['1.5 GB', 1.5 * 1024 ** 3],
+  ['256MiB', 256 * 1024 ** 2],
+])('a size typed as %s is read', (text, bytes) => {
+  expect(parseDraft(cache(0), text)).toEqual({ ok: true, value: bytes })
+})
+
+test.each(['512', 'lots', '', '-1G', '0', '0G', '99999999T'])('a size typed as "%s" is refused', (text) => {
+  expect(parseDraft(cache(1), text).ok).toBe(false)
 })

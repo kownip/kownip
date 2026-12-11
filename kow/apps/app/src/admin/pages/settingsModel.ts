@@ -1,4 +1,5 @@
 import type { ServerSetting, SettingValue } from '../api/queries/settings'
+import { formatSize, parseSize } from './sizeModel'
 
 /** moss lists its settings and grows the list, so KOW reads the list and only decides where a key is
     shown. A server key (name, address, data) is shown under General. A key it does not know lands in `maintenance`, with a label made from its name. */
@@ -119,6 +120,8 @@ const LABELS: Record<string, string> = {
   KOWNIP_JOBS_KEEP: 'Finished Jobs Kept',
   KOWNIP_JOBS_MAX_AGE: 'Keep Finished Jobs For',
   KOWNIP_JOBS_LOG_MAX_AGE: 'Keep Job Logs For',
+  KOWNIP_PLAYBACK_MEDIA_CACHE_BYTES: 'Media Cache Size',
+  KOWNIP_TRANSCODE_CACHE_BYTES: 'Segment Cache Size',
   KOWNIP_TRANSCODE_HWACCEL: 'Hardware Encoder',
   KOWNIP_TRANSCODE_HWACCEL_DEVICE: 'Hardware Device',
   KOWNIP_TRANSCODE_HWACCEL_DECODE: 'Hardware Decode',
@@ -164,9 +167,22 @@ const DURATION = /^(\d+(\.\d+)?(ns|us|µs|ms|s|m|h))+$/
 
 export type Parsed = { ok: true; value: SettingValue } | { ok: false; message: string }
 
+/** A setting that moss keeps in bytes. It is shown and typed as a size, such as `512M`. */
+export const isSize = (setting: Pick<ServerSetting, 'key' | 'type'>): boolean =>
+  setting.type === 'integer' && setting.key.endsWith('_BYTES')
+
 /** Read what was typed. moss still has the last word; this only catches what is plainly wrong. */
 export function parseDraft(setting: ServerSetting, draft: string): Parsed {
   const text = draft.trim()
+  if (isSize(setting)) {
+    const bytes = parseSize(text)
+    if (bytes === undefined) return { ok: false, message: 'Use a size such as 512M or 2G.' }
+    if (!Number.isSafeInteger(bytes)) return { ok: false, message: 'That size is too large.' }
+    if (setting.minimum !== undefined && bytes < setting.minimum) {
+      return { ok: false, message: `Must be at least ${formatSize(setting.minimum)}.` }
+    }
+    return { ok: true, value: bytes }
+  }
   if (setting.type === 'integer') {
     if (!/^\d+$/.test(text)) return { ok: false, message: 'Enter a whole number.' }
     const n = Number(text)
@@ -212,7 +228,11 @@ export function secretState(setting: Pick<ServerSetting, 'set' | 'source'>): { l
   return { label: 'Default', tone: 'positive', title: setting.source === 'env' ? 'Set in the environment when kownip started' : 'The key that comes with kownip' }
 }
 
-export const draftOf = (setting: ServerSetting) => String(setting.value ?? '')
+/** A value or default of a setting, as the page shows it. */
+export const settingText = (setting: ServerSetting, value: ServerSetting['value'] | ServerSetting['default']): string =>
+  isSize(setting) && typeof value === 'number' ? formatSize(value) : String(value ?? '')
+
+export const draftOf = (setting: ServerSetting) => settingText(setting, setting.value)
 
 /** Where the value in effect comes from, in words. */
 export const SOURCE_LABEL = { file: '', stored: '', env: 'From environment', default: '' } as const

@@ -783,3 +783,26 @@ test("trusted proxies after an old sign-in: Confirm it's you saves them; Cancel 
   await waitFor(() => expect(patched).toEqual([{ KOWNIP_SERVER_TRUSTED_PROXIES: '127.0.0.0/8, ::1, 10.0.3.100' }]))
   expect(check.state.guardedCalls).toHaveLength(3)
 })
+
+test('a cache size is typed with a unit and saved to kownip in bytes', async () => {
+  localStorage.setItem('kow.settings.advanced', '1')
+  const row = setting({ key: 'KOWNIP_PLAYBACK_MEDIA_CACHE_BYTES', value: 2147483648, default: 1073741824, minimum: 1, source: 'stored' })
+  const bodies: unknown[] = []
+  mount((_url, init) => {
+    if (init?.method === 'PATCH') bodies.push(JSON.parse(String(init.body)))
+    return json({ items: [row] })
+  }, '/playback')
+  const field = await screen.findByRole<HTMLInputElement>('textbox', { name: 'Media Cache Size' })
+  expect(field.value).toBe('2G')
+  expect(screen.getByText('Default 1G')).toBeTruthy()
+
+  fireEvent.change(field, { target: { value: '512' } })
+  fireEvent.blur(field)
+  expect(await screen.findByText('Use a size such as 512M or 2G.')).toBeTruthy()
+  expect(bodies).toEqual([])
+
+  fireEvent.change(field, { target: { value: '512M' } })
+  fireEvent.blur(field)
+  await waitFor(() => expect(bodies).toHaveLength(1))
+  expect(JSON.stringify(bodies[0])).toContain('"KOWNIP_PLAYBACK_MEDIA_CACHE_BYTES":536870912')
+})
