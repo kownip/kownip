@@ -512,7 +512,6 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
                     icon: <SubtitlesIcon />,
                     disabled: !initial || choices.length === 0,
                     unavailableNote: !initial ? 'Loading subtitles' : choices.length === 0 ? 'No subtitles for this title' : undefined,
-                    dot: activeSub > 0,
                     options: [
                       { key: 'off', label: 'Off', checked: activeSub === 0, onSelect: () => pickSub('off') },
                       ...choices.map((c) => ({ key: String(c.number), label: c.picture ? `${c.label} · burned in` : c.label, checked: activeSub === c.number, onSelect: () => pickSub(c) })),

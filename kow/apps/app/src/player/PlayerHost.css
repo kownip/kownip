@@ -38,8 +38,6 @@
 .pl-btn svg * { vector-effect: non-scaling-stroke; }
 .pl-text { width: auto; min-width: 40px; padding: 0 12px; font-variant-numeric: tabular-nums; }
 .pl-btn:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 3px; }
-/* A button whose feature is on (subtitles showing) keeps a dot under its icon. */
-.pl-btn.pl-on::after { content: ''; position: absolute; bottom: 5px; left: 50%; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--accent); }
 
 /* ---- full window ---- */
 .pl-fade { position: absolute; left: 0; right: 0; height: 32%; pointer-events: none; opacity: 0; transition: opacity var(--dur-base) var(--ease-soft); }

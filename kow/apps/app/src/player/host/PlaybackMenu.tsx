@@ -30,7 +30,6 @@ export interface PlaybackCategory {
   icon: React.ReactNode
   disabled?: boolean
   unavailableNote?: string
-  dot?: boolean
   options: PlaybackOption[]
   footer?: React.ReactNode
 }
@@ -65,7 +64,6 @@ export function PlaybackMenu({ ref, categories, container, onOpenChange }: Playb
   const overlayRoot = useOverlayRoot()
 
   const active = categories.find((c) => c.id === tab && !c.disabled) ?? categories.find((c) => !c.disabled) ?? categories[0]!
-  const hasDot = categories.some((c) => c.dot)
 
   const close = useCallback((returnFocus: boolean) => {
     setOpen(false)
@@ -174,7 +172,7 @@ export function PlaybackMenu({ ref, categories, container, onOpenChange }: Playb
       <button
         ref={trigger}
         type="button"
-        className={`kow-glass kow-glass--control pl-btn${hasDot ? ' pl-on' : ''}`}
+        className="kow-glass kow-glass--control pl-btn"
         data-material="control"
         aria-label="Playback settings"
         title="Playback settings"
@@ -217,7 +215,6 @@ export function PlaybackMenu({ ref, categories, container, onOpenChange }: Playb
                 role="tab"
                 data-tab={cat.id}
                 className="pm-tab"
-                data-on={cat.dot || undefined}
                 aria-selected={active.id === cat.id}
                 aria-label={cat.label}
                 title={cat.disabled ? (cat.unavailableNote ?? cat.label) : cat.label}

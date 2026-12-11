@@ -38,7 +38,6 @@ function makeCategories(subCount = 3, onPick = vi.fn()): PlaybackCategory[] {
       id: 'subtitles',
       label: 'Subtitles',
       icon: <SubtitlesIcon />,
-      dot: subCount > 1,
       options: subs,
     },
   ]
