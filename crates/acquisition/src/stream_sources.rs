@@ -11,10 +11,11 @@
 //!   and before the dependents of a client are counted.
 //! - Readers of the rows (the export tree) never read a marker and never
 //!   write.
-//! - A client's *gone source* is what its removal or kind change takes away:
-//!   the Usenet source when no other built-in Usenet client remains,
-//!   or the torrent engine when the client is the only built-in torrent
-//!   client. Other clients serve no on-demand files and take nothing away.
+//! - A client's *gone source* is what its removal or kind/enabled change
+//!   takes away: the Usenet source when no other enabled built-in Usenet
+//!   client remains, or the torrent engine when the client is the only
+//!   built-in torrent client. Other clients serve no on-demand files and
+//!   take nothing away.
 //! - [`dependents`] counts the live files on a gone source; [`files`] lists
 //!   them.
 
@@ -61,7 +62,7 @@ impl Dependents {
 /// serves none.
 pub fn source_of(client: &Stored<ClientSettings>) -> Option<Source> {
     match client.settings.client_kind() {
-        ClientKind::BuiltinUsenet => Some(Source::Usenet),
+        ClientKind::BuiltinUsenet if client.settings.enabled => Some(Source::Usenet),
         ClientKind::BuiltinTorrent => Some(Source::Torrent),
         _ => None,
     }

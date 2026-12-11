@@ -10,12 +10,13 @@
 //! - `GET /api/v1/admin/download-clients/{id}/items`: the client's items in
 //!   moss's category.
 //! - `GET /api/v1/admin/download-clients/{id}/dependents`: the library files
-//!   that stream from the client and would lose their source if it went.
-//!   `DELETE` and a `PUT` that moves a built-in client to another provider
-//!   answer 409 `client_has_dependents` while there are any, unless
-//!   `?dependents=keep` (the files stay and fail to play) or
-//!   `?dependents=redownload` (a background job removes them and searches
-//!   their monitored titles again) is set.
+//!   that would lose their source if the client went. `DELETE`, and a `PUT`
+//!   that takes a source away (leaving no enabled built-in Usenet client, or
+//!   removing the only built-in torrent client), answer 409
+//!   `client_has_dependents` while there are any, unless `?dependents=keep`
+//!   (the files stay and fail to play) or `?dependents=redownload` (a
+//!   background job removes them and searches their monitored titles again)
+//!   is set.
 //! - `GET`, `DELETE /api/v1/admin/download-clients/{id}/fast-start`: the
 //!   fast start store of a built-in Usenet client, and clearing it (see
 //!   `fast_start.rs`). Deleting the last client of a provider deletes it.

@@ -6,7 +6,7 @@ use moss_platform::db::{self, Db};
 
 /// The values of `stream_sources.kind`.
 pub mod kind {
-    /// A Usenet marker; the key is the provider key.
+    /// A Usenet marker; the key is empty (provider-free).
     pub const USENET: &str = "usenet";
     /// A torrent marker; the key is the info hash.
     pub const TORRENT: &str = "torrent";
