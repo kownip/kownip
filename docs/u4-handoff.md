@@ -144,12 +144,12 @@ behaviour of the old planner, kept or dropped, with the reason for each drop.
   (runtime and marker, engine, fast start, acquisition, tests).
 
 ### P4. Delete InfiniDysk
-- [ ] Remove `infinidysk/`, its workspace deps, `make infinidysk-check` and `scripts/infinidysk-check.sh`, the fence
-      in `check-usenet-boundary.sh` and `scripts/check-usenet-manifests.py` (unless something in it is still
-      useful), the `infinidysk` log target (now `moss_usenet`), and `TODO.md` M-N6 (moot). The README or docs say
-      which moss-usenet and moss-par2 files derive from InfiniDysk; the MIT notice stays in `LICENSES/`.
-- Verification: `cargo tree --workspace | grep -i infinidysk` prints nothing; `grep -rn infinidysk` hits only
-  credits; `make check`.
+- [x] Remove `infinidysk/`, its workspace deps, `make infinidysk-check` and `scripts/infinidysk-check.sh`, the fence
+      in `check-usenet-boundary.sh` and `scripts/check-usenet-manifests.py` (testing-feature manifest check preserved
+      in `scripts/check-mock-boundary.sh`), the `infinidysk` log target (now `moss_usenet`), and `TODO.md` M-N6 (moot).
+      `README.md` credits list `moss-usenet` and `moss-par2` files derived from InfiniDysk; `LICENSES/` intact.
+- Verification: `cargo tree --workspace | grep -i infinidysk` prints nothing; `grep -rn -i infinidysk` hits only
+  credits (0 code/manifest/script hits); `make check` (1095 pass in 101.68 s).
 
 ### P5. U4b: dependents for provider-free markers
 - [ ] The gone-source rule and the `dependents` count in `stream_sources.rs`, `client_redownload` and the spec text
@@ -183,3 +183,4 @@ U4 stays in `TODO.md` until these pass.
 | 07:10 | P1 verified & pushed (`f58e1621`); kept Handoff Decisions 1, 3, 5 over pre-split `usenet-engine.md` §1 | Scout reran all P1 checks (green); noted §11 extra starr targets for P6 |
 | 07:25 | P2 verified & pushed (`c9a3a849`); `plan` takes `&Arc<Client>`, `SourceReader::Plain(Box<SegmentReader>)` | Readers require `Arc<Client>`; boxing satisfies `clippy::large_enum_variant`; 95–100 % PAR2 guard compares decoded yEnc `file_size` |
 | 08:00 | P3 verified & pushed (`b6b7b85b`); `MemberReader`/`SourceReader` forward cache/report/gaps; empty provider pool supported | Keeps cache & miss reporting uniform across Plain & Member streams; `UsenetRuntime` starts cleanly with 0 providers |
+| 08:10 | P4 verified & pushed (`7f373100`); `testing`-feature check moved into `scripts/check-mock-boundary.sh` | Dropping `check-usenet-manifests.py` would otherwise have lost the product-build `testing`-feature guard |
