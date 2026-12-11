@@ -733,3 +733,32 @@ test.each([
   mount(twoSeasons, null)
   await waitFor(() => expect(document.querySelector('.td-ep.is-sel .td-acts')).toHaveAttribute('data-fold', fold))
 })
+
+test('wide: a click on an episode brings the chips and the list to its resting place; a focus does not', async () => {
+  const scrolled: Element[] = []
+  Element.prototype.scrollIntoView = function () { scrolled.push(this) }
+  onTestFinished(() => { delete (Element.prototype as Partial<Element>).scrollIntoView })
+  const episode = (n: number) => ({ id: `e${n}`, series_id: 's1', season_number: 1, number: n, title: `Part ${n}`, availability: 'available', playable: true, files: [] })
+  vi.mocked(loadSeriesEpisodes).mockResolvedValue({ seasons: [{ number: 1, title: 'Season 1', episode_count: 3, available_count: 3 }], items: [1, 2, 3].map(episode) } as never)
+  mount(series, null)
+  const title = await screen.findByRole('button', { name: 'Part 3' })
+  const list = title.closest<HTMLElement>('.td-scroll')!
+  const before = list.querySelector<HTMLElement>('[data-ep="e2"]')!
+  // jsdom has no layout. The second row moves up while the first one, which was open, closes.
+  let top = 400
+  Object.defineProperty(before, 'offsetTop', { get: () => top })
+  Object.defineProperty(list, 'scrollHeight', { value: 1000 })
+  Object.defineProperty(list, 'clientHeight', { value: 300 })
+
+  act(() => title.focus())
+  await act(() => new Promise((done) => setTimeout(done, 100)))
+  expect(list.scrollTop).toBe(0)
+  expect(scrolled).toEqual([])
+
+  fireEvent.click(title)
+  expect(scrolled).toEqual([document.querySelector('.td-lhead')])
+  await waitFor(() => expect(list.scrollTop).toBeGreaterThan(50))
+  top = 100
+  // The second row rests 12px below the top of the list.
+  await waitFor(() => expect(Math.abs(list.scrollTop - 88)).toBeLessThan(1), { timeout: 2000 })
+})
