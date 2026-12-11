@@ -19,21 +19,10 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
   - V-X5: moss built against it; Linux.
   - V-C3: the checks of V-P1-4.
 
-- [ ] **MR2. Green vod tests before vod moves into moss** (owner, 2026-12-10). Unit U2 of `kownip/docs/monorepo-plan.md` (local).
-  Covers the next two items (the vod-test suite and `make ci-server`) and the vod-test half of V-X7. Gate: both suites pass with
-  no skipped or loosened test. Branch: fix/vod-tests-green (in vod and in vod-test, the latter from perf/vod-test-server),
-  worktrees: /Users/littlerandom/development/kownip-worktrees/vod-tests-green/vod and .../vod-tests-green/vod-test
-
-- [ ] **vod-test suite is not green**: 15 failures, identical on Go and Rust
-  (2026-12-09, on perf/vod-test-server: 9 remain: q1, q2 x6, q18, the Chrome-version table; q7, q10, q11, q12, q14, q17 pass after
-  V-T1. The Safari test r2 needs Safari quit first: never run it while the owner's Safari is open.)
-  (`test_q1`, `test_q2` x6, `test_q7/q10/q11/q12/q14/q17/q18`, one Chrome-version
-  test). Cause per the handoff: the suite lags the server (the B8 startup probe
-  counts as a viewer run in the fake ffmpeg; `hlsfmp4` transcode master now
-  serves 200). Gate: suite green.
-- [ ] **`make ci-server` is red** (`hls`/`hlsfmp4 hevc_aac.mp4`, 3000-tick PTS gap)
-  and stops before `verify_grammar.py`. Decide fix or registered allowance;
-  the target is now `ci-server`.
+- [ ] **`make ci-server` still needs the nginx containers.** `check-server` runs the same sweep without them and is what
+  `make vod-check` uses; VM1 step 1 retires the rest. Gate: `ci-server` is gone or runs with no Docker.
+- [ ] **AV1 transcode URLs answer 400** (found 2026-12-10). `router.rs:727` reads every `qa` token as an audio one, so an AV1
+  token cannot be requested. Gate: a router test, and vod-test q cases for AV1.
 - [ ] **Parity matrix drift**: `make check-parity` reports 44 differences of 177
   (39 relative vs absolute manifest URIs, 1 `hevc_aac.mp4` fragment body, 5
   subtitle rows). Fix or register each; refresh the stale "128/128" claim in the
@@ -140,9 +129,6 @@ the decision line under its heading first. Each item also gets its entry in `kow
 **After these items, vod becomes part of moss.** How is decided in a design review first: item **VM1** in `moss/TODO.md`. Until
 then vod stays its own repo. Do not add features for stand-alone use.
 
-- [ ] **V-X7 (vod-test half). Test server: merge the vod-test branch.** vod-test branch perf/vod-test-server (commits `b03e20d` and
-  `15203ef`) is not merged into vod-test main. `b03e20d` also took over the uncommitted test changes of vod-test's main checkout: drop
-  them there at the merge. Worktree: /Users/littlerandom/development/kownip-worktrees/vod-test-server/vod-test.
 - [ ] **V-X1 (second part). Retire the Go-emulation layer** (Opus). `gotime` with `localtime`, then `context`, with paired moss
   commits, when the moss worktree is free. Plan: `docs/vod-engine-library.md` and the agent's report. Pin the version string and the
   transcode cache keys with tests first (a wrong zero time would re-index every file). vod's log lines go through `tracing`, like

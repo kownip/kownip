@@ -5,10 +5,6 @@ done, verified (its gate passes), committed and merged, **delete it from this
 file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 `docs/backlog.md`. An item needs its gate written before it starts.
 
-- [ ] **MR4. kow moves into the moss repo, at `kow/`** (owner, 2026-12-10). Item MR in `moss/TODO.md` has the plan and the gate.
-  Until it lands, merge into kow `main` only what must not wait. Branch: feat/kow-import (in moss), worktree:
-  /Users/littlerandom/development/kownip-worktrees/kow-import/moss
-
 - [ ] **Manual checks owed (from merged work, collected 2026-12-10).** Each needs a person, a real moss, or a device.
   - Ask moss for sized images: a real moss and TMDB; dpr above 1 in a browser.
   - Space used by full-size stills: a real moss.

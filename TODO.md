@@ -17,10 +17,6 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 
 - [ ] **MR. One repo for moss, vod and kow** (owner, 2026-12-10). Plan: `kownip/docs/monorepo-plan.md` (local). Full tests run
   once, when the parts are joined. Worktrees are under `/Users/littlerandom/development/kownip-worktrees/`.
-  - [ ] MR1. The ten InfiniDysk crates moss uses move into `infinidysk/`. Branch: feat/own-infinidysk, worktree:
-    own-infinidysk/moss.
-  - [ ] MR3. vod moves into `crates/vod`: VM1 steps 0 to 3 (see VM1). Branch: feat/vod-import, worktree: vod-import/moss.
-  - [ ] MR4. kow moves into `kow/`, and `.agents` to the repo root. Branch: feat/kow-import, worktree: kow-import/moss.
   - [ ] MR5. Join, test and merge; rename this folder to `kownip`; point `./dev public` at it. Gate: `make check`, the kow
     checks, and a title plays on the live server.
 
@@ -199,7 +195,8 @@ time, after the current title-management and kow work. Each step keeps moss work
 - [ ] **U4. Planner and switch-over.** `plan` (PAR2 names with the 95-100 % size guard, name scoring, layouts,
   members, sample STAT) returning `ImportPlan`; new marker layout format, with no `server` key (markers name no
   provider; reads go to the provider pool; design section 1, decided 2026-12-03); `engine_usenet.rs` and `storage/stream.rs` on
-  the new code; remove the InfiniDysk dependencies, the Cargo `[patch]` and the in-memory DB. Gate: planner tests on
+  the new code; move what is still used of `infinidysk/` into
+  `crates/usenet`, delete `infinidysk/` and the in-memory DB. Gate: planner tests on
   obfuscated, PAR2-named, RAR, 7z and plain NZBs; an on-demand grab end to end on the fake server; a marker imported through one provider plays after
   that client is replaced by another provider; the Night of the
   Living Dead REMUX plays live; on starr one reader does at least 61 MB/s and a seek gets its first byte in under 0.3 s (nzbdav's numbers, design section 11); `cargo tree` shows no infinidysk; `make check`. Also: one `UsenetRuntime` that owns the engine's process-wide state (optimizations.md M-P1-5 group 1, moved here: the new engine gets it from the start; tune the reader preset windows on starr; the probe preset stays strict, and the derived AES key is stored as is (decided 2026-12-04).
@@ -393,8 +390,7 @@ Each item starts from `perf/optimization-high` on its own branch. One commit per
   own crate in moss's workspace, part of the moss project (same repo and CI, moss's runtime, settings, logs, jobs and caches).
   Research done 2026-12-10 (owner asked): `docs/vm1-vod-crate-report-opus.md`, `docs/vm1-vod-crate-report-fable.md`, merged plan
   in `docs/vm1-vod-crate-comparison.md` (local files). vod V-X2, V-X6 with M-X2's index part, V-X4 with M-X9, and V-X3 are
-  steps 7-11 here. M-L2 is done (2026-12-10), so this has started: steps 0 to 3 are MR3 of item MR, steps 4 to 12 follow it.
-  Rehearsed 2026-12-10: step 2 works before step 1's nginx clean-up, so that clean-up may come after the move.
+  steps 7-11 here. Steps 2 and 3 are done (2026-12-10): vod is `crates/vod`. Next is step 1, then steps 4 to 12.
   Owner answers 2026-12-10 to the comparison's questions: (1) the vod engine depends on moss's shared crates **directly**
   (Cargo dependency on moss-platform and the others it needs), not through injection; (2) vod may be two or three crates;
   (3) `make check` may require the 63 MB corpus cache and ffmpeg; (4) `tests/corpus/real` stays local only, never committed;
@@ -404,16 +400,8 @@ Each item starts from `perf/optimization-high` on its own branch. One commit per
   `Source`/`File`, `Engine`; what the middle crates may name), `vod` (engine; depends on moss-platform directly and absorbs
   moss-vodengine's adapter over steps 7-12; only the top crate and `moss-mock` depend on it).
   Playback gate: snapshots byte-identical, `make vod-check`, `make check`, a manual play.
-  - Step 0. Clean vod: gc, stashes to branches, decide the worktrees, land the vod TODO items that do not wait on VM1.
-    Gate: `git status` clean; vod tests green.
-  - Step 1. In vod's repo: retire the nginx reference targets, repoint or drop check-goldens/-grammar/-http, rename the goldens
-    as vod snapshots, one corpus helper, the test server as its own bin crate, delete `[workspace]` and the profiles, measure
-    the test run time. Gate: `make -C tests ci` green with no Docker; snapshots byte-identical.
-  - Step 2. filter-repo main and the two live branches into `crates/vod`, merge, one lockfile, fuzz excluded; the boundary
-    script rejects vod test features outside dev-dependencies. Gate: `make check` from a fresh worktree with no vod symlink;
-    `git blame` shows the old history; build times measured again.
-  - Step 3. Repoint vod-test, `./dev`, the AGENTS files (moss/AGENTS.md's `../vod/crates/vod` is already stale: the path is
-    `../vod`) and `docs/core-repo-migration.md`; archive the vod repo. Gate: vod-test passes from the new path.
+  - Step 1. In `crates/vod`: retire the nginx reference targets, repoint or drop check-goldens/-grammar/-http, rename the goldens
+    as vod snapshots, one corpus helper, the test server as its own bin crate. Measured 2026-12-10: vod's 825 unit tests take 86 s. Gate: `make -C tests ci` green with no Docker; snapshots byte-identical.
   - Step 4. moss CI: workspace job, vod job on `crates/vod*`, fuzz job. Gate: all green on a no-op change.
   - Step 5. Cut the catalog → vodengine edge (`crates/catalog/src/lib.rs:73`); add the interface crate.
     Gate: `--timings` shows that a vod touch no longer rebuilds catalog; `make check`.
