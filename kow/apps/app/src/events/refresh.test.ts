@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { QueryClient, QueryObserver, type QueryKey } from '@tanstack/react-query'
-import { coveredBy, StreamRefresher, THROTTLE_MS } from './refresh'
+import { heroReadyKey } from '../home/heroReady'
+import { deferredRowKey } from '../home/useHomeRows'
+import { allTitlesQuery, libraryCollectionsQuery, libraryGenresQuery, recentTitlesQuery } from '../queries/libraries'
+import { homeCollectionsQuery } from '../queries/rows'
+import { continueQuery, heroArtQuery, moreTitlesQuery, seasonQuery, seriesEpisodesQuery, seriesQuery, seriesResumeQuery, titleQuery } from '../queries/titles'
+import { coveredBy, LIBRARY_THROTTLE_MS, StreamRefresher, THROTTLE_MS } from './refresh'
 
 let client: QueryClient
 let refresher: StreamRefresher
@@ -34,7 +39,7 @@ beforeEach(() => {
   reads = new Map()
   stops = []
   held = null
-  refresher = new StreamRefresher(client, ['job', 'grab', 'request'])
+  refresher = new StreamRefresher(client, ['job', 'grab', 'request', 'library'])
 })
 
 afterEach(() => {
@@ -62,6 +67,40 @@ test('the keys the stream covers, and those it does not', () => {
   for (const key of [['dashboard'], ['job-logs', 'j1', true], ['queue'], ['schedules'], ['title-acquisition', 'm1'], ['client-items', 'c1']]) {
     expect(coveredBy(key)).toBeNull()
   }
+})
+
+test("the viewer's keys that a change of a library covers", () => {
+  for (const key of [
+    ['row', 'just_added'], deferredRowKey('s', { kind: 'library', id: 'l1' }), heroReadyKey('movie', 'm1'), heroArtQuery({ kind: 'movie', id: 'm1' }).queryKey,
+    continueQuery().queryKey, seriesResumeQuery('s1').queryKey, homeCollectionsQuery().queryKey, titleQuery('m1').queryKey, seasonQuery('s1', 1).queryKey,
+    seriesEpisodesQuery('s1').queryKey,
+  ]) expect(coveredBy(key)).toEqual({ kind: 'library' })
+  for (const key of [
+    moreTitlesQuery('l1').queryKey, recentTitlesQuery('l1', 8).queryKey, libraryGenresQuery('l1').queryKey, libraryCollectionsQuery('l1').queryKey,
+    allTitlesQuery({ id: 'l1', sort: 'title', genre: '', collection: '' }).queryKey,
+  ]) expect(coveredBy(key)).toEqual({ kind: 'library', id: 'l1' })
+  // The player's.
+  for (const key of [seriesQuery('s1').queryKey, ['progress', 'm1'], ['files', 'm1'], ['item-audio', 'm1']]) expect(coveredBy(key)).toBeNull()
+})
+
+test('a change of a library reads Home again at once, then at most once per its own longer step', async () => {
+  for (const key of [['row', 'just_added'], ['library-all', 'l1'], ['library-all', 'l2'], ['jobs']]) await watch(key)
+  refresher.change('library', ['l1'])
+  await tick()
+  expect(readsOf(['row', 'just_added'])).toBe(2)
+  expect(readsOf(['library-all', 'l1'])).toBe(2)
+  expect(readsOf(['library-all', 'l2'])).toBe(1)
+  refresher.change('library', ['l1'])
+  // The wait of one kind does not hold back another.
+  refresher.change('job', ['j1'])
+  await tick()
+  expect(readsOf(['jobs'])).toBe(2)
+  await tick(LIBRARY_THROTTLE_MS - 1)
+  expect(readsOf(['row', 'just_added'])).toBe(2)
+  await tick(1)
+  expect(readsOf(['row', 'just_added'])).toBe(3)
+  await tick(10 * LIBRARY_THROTTLE_MS)
+  expect(readsOf(['row', 'just_added'])).toBe(3)
 })
 
 test('a connected reset reads again only what was read before the socket was asked for', async () => {

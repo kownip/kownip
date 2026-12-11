@@ -5,13 +5,14 @@ export interface HeroDetail { backdrop_url?: string; logo_url?: string; tagline?
 export interface Title {
   id: string
   title: string
-  year: number
+  /** Left out until moss knows it. */
+  year?: number
   kind: 'movie' | 'series'
   genres: string[]
   hue: number
   meta: string
   offline?: boolean
-  /** The poster URL (resolve with posterSrc). Without it the card paints `art()`. */
+  /** The poster URL (resolve with posterSrc). Without it the card shows its placeholder: the title on its own tint. */
   poster?: string
   /** A movie with a file. A title that leaves it out is treated as playable. */
   playable?: boolean
@@ -29,8 +30,5 @@ export interface Title {
 /** How many cards a row shows before it ends in the "Browse all" card. */
 export const MAX_ROW = 8
 
-/** The art of a title with no picture, or while its picture loads: the plain ground colour. A drawn placeholder costs
-    paint time on every card and tells the viewer nothing. */
-export function art(): string {
-  return 'var(--ground)'
-}
+/** The hero's background for a title with no backdrop: a wide wash of the title's own tint. */
+export const wash = (hue: number) => `radial-gradient(120% 140% at 75% 0%, oklch(var(--title-tint) ${hue}), oklch(var(--title-tint-deep) ${hue}))`

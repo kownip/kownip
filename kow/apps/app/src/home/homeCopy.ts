@@ -34,7 +34,7 @@ const MAX_HEROES = 16
 const MAX_OVERVIEW = 600
 
 const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
-const isTitle = (v: unknown): v is Title => isRecord(v) && typeof v.id === 'string' && typeof v.title === 'string' && typeof v.year === 'number'
+const isTitle = (v: unknown): v is Title => isRecord(v) && typeof v.id === 'string' && typeof v.title === 'string' && (v.year === undefined || typeof v.year === 'number')
   && (v.kind === 'movie' || v.kind === 'series') && Array.isArray(v.genres) && v.genres.every((g) => typeof g === 'string') && typeof v.hue === 'number'
   && typeof v.meta === 'string' && (v.poster === undefined || typeof v.poster === 'string') && (v.playable === undefined || typeof v.playable === 'boolean')
   && (v.playId === undefined || typeof v.playId === 'string') && (v.resume === undefined || (isRecord(v.resume) && typeof v.resume.label === 'string' && typeof v.resume.pos === 'number' && typeof v.resume.left === 'string'))

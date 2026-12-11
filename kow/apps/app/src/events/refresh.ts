@@ -1,15 +1,22 @@
 // What a frame of the event stream makes old, and when it is read again.
 import type { Query, QueryClient, QueryKey } from '@tanstack/react-query'
 import { jobKeys, jobsKeys, jobTaskKeys, taskKeys } from '@kow/shared'
+import { DEFERRED_ROW_KEY } from '../home/useHomeRows'
 import { myRequestsQuery } from '../queries/requests'
+import { homeCollectionsQuery } from '../queries/rows'
+import { continueKeys, seriesEpisodesKeys, titleKeys } from '../queries/titles'
 import type { ChangeKind } from './frames'
 
 /** The shortest time between two refetches of the queries of one kind. A busy scan changes each job about once a second. */
 export const THROTTLE_MS = 2_000
+/** The same for `library`: a metadata fill-in sends changes for minutes, and each one reads whole pages again. */
+export const LIBRARY_THROTTLE_MS = 5_000
+
+const throttleOf = (kind: ChangeKind) => (kind === 'library' ? LIBRARY_THROTTLE_MS : THROTTLE_MS)
 
 /** The kind whose changes make the answer under `key` old, and its row (`id`); no `id`: any change of the kind. Null: the
     stream does not cover the answer, so its page keeps polling. Grab and request keys are the portal's (`acquisitionKeys`),
-    which the viewer cannot import; a test keeps them equal. */
+    which the viewer cannot import; a test keeps them equal, and another does so for the names of the viewer's keys. */
 export function coveredBy(key: QueryKey): { kind: ChangeKind; id?: string } | null {
   const [head, a, b] = key
   const row = (kind: ChangeKind, id: unknown) => (typeof id === 'string' ? { kind, id } : null)
@@ -24,6 +31,21 @@ export function coveredBy(key: QueryKey): { kind: ChangeKind; id?: string } | nu
     case 'download-history': return { kind: 'grab' }
     case 'title-requests': return a === 'one' ? row('request', b) : { kind: 'request' }
     case myRequestsQuery().queryKey[0]: return { kind: 'request' }
+    // Home. Its rows mix libraries, so a change of any library makes them old.
+    case 'row':
+    case DEFERRED_ROW_KEY[0]:
+    case 'home-hero-ready':
+    case 'home-hero-art':
+    case homeCollectionsQuery().queryKey[0]:
+    case continueKeys.all[0]:
+    case seriesEpisodesKeys.all[0]: return { kind: 'library' }
+    // A title's pages. The player reads a series' name under this key: nothing there needs to be read again.
+    case titleKeys.all[0]: return b === 'series' ? null : { kind: 'library' }
+    case 'more-titles':
+    case 'library-recent':
+    case 'library-all':
+    case 'library-genres':
+    case 'library-collections': return row('library', a)
     default: return null
   }
 }
@@ -39,18 +61,18 @@ interface Owed {
   resetBefore: number | null
 }
 
-/** Turns frames into query invalidations on `client`, at most once per `THROTTLE_MS` for all kinds together. A query that
+/** Turns frames into query invalidations on `client`, at most once per throttle time for each kind. A query that
     is fetching is not canceled: it is read again once that fetch ended, at the next turn. */
 export class StreamRefresher {
   private count = 0
   private readonly started = new WeakMap<Query, number>()
   private connectedAt = 0
   private owed = new Map<ChangeKind, Owed>()
-  private lastFlush = -Infinity
-  private timer: ReturnType<typeof setTimeout> | null = null
+  private readonly lastFlush = new Map<ChangeKind, number>()
+  private readonly timers = new Map<ChangeKind, ReturnType<typeof setTimeout>>()
   private readonly unsubscribe: () => void
 
-  /** `kinds`: the kinds this user hears (a user who is not an administrator hears only `request`). */
+  /** `kinds`: the kinds this user hears (a user who is not an administrator does not hear `job` and `grab`). */
   constructor(private readonly client: QueryClient, private readonly kinds: readonly ChangeKind[], private readonly now = () => Date.now()) {
     this.unsubscribe = client.getQueryCache().subscribe((event) => {
       if (event.type === 'updated' && event.action.type === 'fetch') this.started.set(event.query, ++this.count)
@@ -68,8 +90,8 @@ export class StreamRefresher {
     for (const kind of this.kinds) {
       const owed = this.owedFor(kind)
       owed.resetBefore = Math.max(owed.resetBefore ?? 0, before)
+      this.schedule(kind)
     }
-    this.schedule()
   }
 
   change(kind: ChangeKind, ids: readonly string[]): void {
@@ -78,12 +100,12 @@ export class StreamRefresher {
     owed.lists = true
     for (const id of ids) owed.ids.add(id)
     owed.seq = this.count
-    this.schedule()
+    this.schedule(kind)
   }
 
   stop(): void {
-    if (this.timer) clearTimeout(this.timer)
-    this.timer = null
+    this.timers.forEach((timer) => clearTimeout(timer))
+    this.timers.clear()
     this.owed.clear()
     this.unsubscribe()
   }
@@ -97,37 +119,37 @@ export class StreamRefresher {
     return owed
   }
 
-  private schedule(): void {
-    if (this.timer) return
-    const wait = this.lastFlush + THROTTLE_MS - this.now()
-    if (wait <= 0) this.flush()
-    else this.timer = setTimeout(() => this.flush(), wait)
+  private schedule(kind: ChangeKind): void {
+    if (this.timers.has(kind)) return
+    const wait = (this.lastFlush.get(kind) ?? -Infinity) + throttleOf(kind) - this.now()
+    if (wait <= 0) this.flush(kind)
+    else this.timers.set(kind, setTimeout(() => this.flush(kind), wait))
   }
 
-  private isOld(query: Query): boolean {
+  private isOld(query: Query, kind: ChangeKind): boolean {
     const covered = coveredBy(query.queryKey)
-    const owed = covered && this.owed.get(covered.kind)
-    if (!covered || !owed) return false
+    const owed = this.owed.get(kind)
+    if (covered?.kind !== kind || !owed) return false
     const fetched = this.started.get(query) ?? 0
     if (owed.resetBefore !== null && fetched <= owed.resetBefore) return true
     const named = covered.id === undefined ? owed.lists : owed.ids.has(covered.id)
     return named && fetched <= owed.seq
   }
 
-  private flush(): void {
-    this.timer = null
-    this.lastFlush = this.now()
+  private flush(kind: ChangeKind): void {
+    this.timers.delete(kind)
+    this.lastFlush.set(kind, this.now())
     let busy = false
     void this.client.invalidateQueries({
       predicate: (query) => {
-        if (!this.isOld(query)) return false
+        if (!this.isOld(query, kind)) return false
         if (query.state.fetchStatus !== 'fetching') return true
         busy = true
         return false
       },
     })
     // Each query that was read again now has a later fetch, so keeping what is owed reads only the busy ones next time.
-    if (busy) this.schedule()
-    else this.owed.clear()
+    if (busy) this.schedule(kind)
+    else this.owed.delete(kind)
   }
 }

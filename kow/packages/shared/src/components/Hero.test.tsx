@@ -1,5 +1,5 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Hero, HeroTitle } from './Hero'
 
 afterEach(cleanup)
@@ -37,6 +37,23 @@ it('keeps complete backdrop layers in order when changes interrupt each other', 
     expect((layer.querySelector('.hero-wide-blur') as HTMLElement).style.background).toContain(colour)
     expect((layer.querySelector('.hero-picture') as HTMLElement).style.background).toContain(colour)
   }
+})
+
+it('measures the text block again when only its padding changes', () => {
+  const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(340)
+  // A change of padding alone is a change of the border box only.
+  const paddingChanges: (() => void)[] = []
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private readonly changed: () => void) {}
+    observe(_: Element, options?: ResizeObserverOptions) { if (options?.box === 'border-box') paddingChanges.push(this.changed) }
+    disconnect() {}
+  })
+  try {
+    render(<Hero label="First" art="red">First</Hero>)
+    height.mockReturnValue(700)
+    act(() => paddingChanges.forEach((changed) => changed()))
+    expect(screen.getByRole('region', { name: 'First' }).style.getPropertyValue('--foot')).toBe('700px')
+  } finally { vi.unstubAllGlobals(); height.mockRestore() }
 })
 
 describe('HeroTitle', () => {

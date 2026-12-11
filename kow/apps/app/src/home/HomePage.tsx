@@ -8,7 +8,8 @@ import { useContinueWatching, useDeferredRows, useHomeRows, type DeferredRow, ty
 import { homeScope } from './homeCopy'
 import { useSaveHomeCopy } from './useSaveHomeCopy'
 import { isDropped } from '../title/dropTitle'
-import { MAX_ROW, art, type Title } from './model'
+import { MAX_ROW, wash, type Title } from './model'
+import { chooseFeatured } from './heroChoice'
 import { useCardSize } from '../cardSize'
 import { SetItemAnswers } from '../lounge/roomPlay'
 import { useHomeScopes } from './homeScopes'
@@ -32,10 +33,10 @@ function Billboard({ t, sectionRef, next, previous, onNext, onPrevious, slide, r
   const r = t.resume
   const meta = [r?.label, t.year || undefined, t.genres.join(', ') || undefined].filter(Boolean).join(' · ')
   return (
-    <Hero sectionRef={sectionRef} slide={slide} label={`${r ? 'Resume' : 'Featured'} ${t.title}`} onNext={onNext} nextLabel={next ? `Next: ${next.title}` : undefined} onPrevious={onPrevious} previousLabel={previous ? `Previous: ${previous.title}` : undefined} art={ready.art} hue={t.hue} carouselPrevious={previous && <CarouselPreview t={previous} />} carouselNext={next && <CarouselPreview t={next} />}>
+    <Hero sectionRef={sectionRef} slide={slide} label={`${r ? 'Resume' : 'Featured'} ${t.title}`} onNext={onNext} nextLabel={next ? `Next: ${next.title}` : undefined} onPrevious={onPrevious} previousLabel={previous ? `Previous: ${previous.title}` : undefined} art={ready.art ?? wash(t.hue)} hue={t.hue} carouselPrevious={previous && <CarouselPreview t={previous} />} carouselNext={next && <CarouselPreview t={next} />}>
       {!r && <p className="hero-eyebrow">Just added</p>}
       <Link className="hm-hero-title" to={`/title/${t.id}`}><HeroTitle key={logo} title={t.title} src={heroLogoSrc(logo)} /></Link>
-      <p className="hero-meta">{meta}</p>
+      {meta && <p className="hero-meta">{meta}</p>}
       {r && <p className="hm-left"><i className="hm-bar-progress"><i style={{ width: `${r.pos * 100}%` }} /></i>{r.left}</p>}
       {/* The billboard keeps to the title's one-line tagline (TMDB's short description); the overview is on the title page. */}
       {detail?.tagline && <p className="hero-lede hm-tagline">{detail.tagline}</p>}
@@ -55,7 +56,8 @@ function CarouselPreview({ t }: { t: Title }) {
   const pictures = picturesOf(t.hero ?? data)
   const backdrop = heroBackdropSrc(pictures.backdrop)
   const logo = heroLogoSrc(pictures.logo)
-  return <><div className="hero-fill" style={{ '--hh': t.hue } as CSSProperties}><div className="hero-art hero-blur" style={{ background: backdrop ? `url("${backdrop}") center / cover` : art() }} /><div className="hero-art hero-wide-blur" style={{ background: backdrop ? `url("${backdrop}")` : art(), backgroundSize: '115% 100%', backgroundPosition: '35% center', backgroundRepeat: 'no-repeat' }} /><div className="hero-art hero-picture" style={{ background: backdrop ? `url("${backdrop}") right center / auto 100% no-repeat` : art() }} /><div className="hero-scrim" /></div><div className="hero-copy">{!t.resume && <p className="hero-eyebrow">Just added</p>}<HeroTitle title={t.title} src={logo} /><p className="hero-meta">{[t.resume?.label, t.year || undefined, t.genres.join(', ') || undefined].filter(Boolean).join(' · ')}</p></div></>
+  const meta = [t.resume?.label, t.year, t.genres.join(', ')].filter(Boolean).join(' · ')
+  return <><div className="hero-fill" style={{ '--hh': t.hue } as CSSProperties}><div className="hero-art hero-blur" style={{ background: backdrop ? `url("${backdrop}") center / cover` : wash(t.hue) }} /><div className="hero-art hero-wide-blur" style={{ background: backdrop ? `url("${backdrop}")` : wash(t.hue), backgroundSize: '115% 100%', backgroundPosition: '35% center', backgroundRepeat: 'no-repeat' }} /><div className="hero-art hero-picture" style={{ background: backdrop ? `url("${backdrop}") right center / auto 100% no-repeat` : wash(t.hue) }} /><div className="hero-scrim" /></div><div className="hero-copy">{!t.resume && <p className="hero-eyebrow">Just added</p>}<HeroTitle title={t.title} src={logo} />{meta && <p className="hero-meta">{meta}</p>}</div></>
 }
 
 /** What a Home body is built from: the rows its hero steps through and the shelves under it. The front page fills it
@@ -148,7 +150,16 @@ export function HomeBody({ chrome, data, top, embedded, hero: showHero = true }:
   useFirstShelfHeight(page, skipHeroKeyboard)
   const { resuming, resumeReady, rows, rowsReady, collections = [], libraryRows = [], deferredRows = [], scope = '' } = data
   // A title deleted just now leaves the hero at once, even when the person last pointed at it.
-  const featured = !showHero ? undefined : (hovered && !isDropped(hovered.id) ? hovered : undefined) ?? (resumeReady ? resuming[0] ?? (rowsReady ? rows[0]?.items[0] : undefined) : undefined)
+  const heroRow = (resuming.length > 0 ? resuming : rows[0]?.items ?? []).slice(0, MAX_ROW)
+  // What the user picked, as the row has it now: its details may have arrived since.
+  const picked = hovered && !isDropped(hovered.id) ? (resumeReady ? heroRow.find((t) => t.id === hovered.id && t.kind === hovered.kind) : undefined) ?? hovered : undefined
+  // With nothing to resume, Home chooses. A better choice waits for its hero, so that the hero crossfades to it.
+  const [chosenId, setChosenId] = useState<string>()
+  const choice = !showHero || picked || !resumeReady || !rowsReady || resuming.length > 0 ? undefined : chooseFeatured(heroRow, chosenId)
+  const { data: choiceHero } = useQuery(heroReadyQuery(client, choice))
+  if (choice && choiceHero && choice.id !== chosenId) setChosenId(choice.id)
+  const chosen = (choiceHero ? undefined : heroRow.find((t) => t.id === chosenId)) ?? choice
+  const featured = !showHero ? undefined : picked ?? (resumeReady ? resuming[0] : undefined) ?? (choice && chosen)
   const { data: readyHero } = useQuery(heroReadyQuery(client, featured))
   useLayoutEffect(() => {
     if (!returning.current || !hero.current || !readyHero) return
@@ -160,7 +171,6 @@ export function HomeBody({ chrome, data, top, embedded, hero: showHero = true }:
   }, [featured, readyHero, skipHeroKeyboard])
   // The hero's next arrow steps through the row the hero is showing from (Continue watching, else the first row), the
   // way the shelf lists it, and comes back round to the start.
-  const heroRow = (resuming.length > 0 ? resuming : rows[0]?.items ?? []).slice(0, MAX_ROW)
   const at = featured ? heroRow.findIndex((t) => t.id === featured.id) : -1
   useLayoutEffect(() => {
     const root = page.current

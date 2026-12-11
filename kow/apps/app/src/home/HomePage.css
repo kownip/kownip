@@ -278,8 +278,10 @@ button.hm-hit:hover, button.hm-hit:focus-visible:where([data-input-mode="keyboar
   :root:not([data-input-mode="keyboard"]) .hm .hm-hero-title:active { scale: 0.97; }
   :root:not([data-input-mode="keyboard"]) .hm .hm-disc:active { scale: 0.96; transition-duration: var(--dur-fast); }
 }
-.hm-ph { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 6px; padding: 16px; text-align: center; text-wrap: balance; }
-.hm-art .hm-ph b { position: static; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; font-size: var(--fs-lg); font-weight: 600; line-height: 1.2; text-shadow: 0 1px 8px var(--scrim); }
+/* A title with no picture: set like a poster on its own tint. It must not look like loading: the picture may never come. */
+.hm-ph { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; gap: 4px; padding: 14px; text-align: left; text-wrap: balance; background: linear-gradient(160deg, oklch(var(--title-tint) var(--title-hue)), oklch(var(--title-tint-deep) var(--title-hue))); }
+.hm-art .hm-ph b { position: static; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; font-size: var(--fs-lg); font-weight: 600; line-height: 1.2; text-shadow: none; }
+.hm-card--wide .hm-ph b { -webkit-line-clamp: 2; line-clamp: 2; }
 .hm-ph small { color: var(--meta); font-size: var(--fs-sm); }
 .hm-art b { position: absolute; left: 12px; right: 12px; bottom: 14px; font-weight: 600; text-shadow: 0 1px 8px var(--scrim); }
 .hm-card--wide .hm-art b { bottom: 18px; }
@@ -287,7 +289,7 @@ button.hm-hit:hover, button.hm-hit:focus-visible:where([data-input-mode="keyboar
 .hm-badge { position: absolute; top: 10px; left: 10px; padding: 2px 8px; border-radius: var(--radius-control); background: var(--pill-warning-bg); color: var(--warning); font-size: var(--fs-xs); }
 .hm-cap { display: grid; gap: 1px; }
 .hm-t { font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hm-d { color: var(--muted); font-size: var(--fs-xs); }
+.hm-d { min-height: 1lh; color: var(--muted); font-size: var(--fs-xs); } /* keeps its line with nothing to say yet */
 .hm-bar-progress { display: block; height: 3px; border-radius: 2px; background: var(--rule); overflow: hidden; }
 .hm-bar-progress i { display: block; height: 100%; background: var(--accent); }
 .hm-art .hm-bar-progress { position: absolute; left: 0; right: 0; bottom: 0; border-radius: 0; }

@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronIcon, HeroActions, Hero, PlayIcon, SkeletonBar, PosterArt, getConfig, isKeyboardInput, imageSrcSet, imageWidthFor, posterSrc, useErrorToast, useToast } from '@kow/shared'
@@ -6,7 +6,7 @@ import { useHeroIntent } from '../heroIntent'
 import { deferredRowKey, fetchDeferredRow, DEFERRED_ROW_KEY, type DeferredRow } from '../useHomeRows'
 import { readHomeCopy } from '../homeCopy'
 import { prioritizeRow, scheduleRow } from '../deferredRows'
-import { MAX_ROW, art, type Title } from '../model'
+import { MAX_ROW, type Title } from '../model'
 import { cardCssWidth, useCardSize } from '../../cardSize'
 import { TITLE_ART, openTitle, pendingCardShelf, rememberCardFocus, restoreCardFocus, shrinkName, type Origin } from '../../title/transition'
 import { prefetchTitle } from '../../title/prefetch'
@@ -16,7 +16,7 @@ import { usePhoneLayout } from '../../phone/PhoneChrome'
 import { continueQuery } from '../../queries/titles'
 import { loadSeriesProgress, type ContinueItem } from '../../queries/titleCalls'
 
-const sub = (t: Title) => `${t.year} · ${t.meta}`
+const sub = (t: Title) => [t.year, t.meta].filter(Boolean).join(' · ')
 export const HERO_HOVER_DWELL_MS = 500
 export const SAFARI_FOCUS_DWELL_MS = 350
 
@@ -71,7 +71,10 @@ function Card({ t, wide, preview: hoverPreview, reveal, shelf, fade, heroCurrent
   const cardSize = useCardSize()
   const cssWidth = cardCssWidth(cardSize, !!wide, phone)
   const status = imageState && imageState.url === poster ? imageState.status : undefined
-  const style = { background: poster && status !== 'error' ? undefined : art() }
+  const blank = !poster || status === 'error'
+  // A card that showed its placeholder keeps it under the picture that arrives, so it does not flash to the skeleton.
+  const [wasBlank, setWasBlank] = useState(blank)
+  if (blank && !wasBlank) setWasBlank(true)
   useLayoutEffect(() => {
     const image = imageRef.current
     // Already in the cache: show it at once, with no entrance.
@@ -96,17 +99,18 @@ function Card({ t, wide, preview: hoverPreview, reveal, shelf, fade, heroCurrent
   return (
     <div data-card={`${shelf}:${t.id}`} data-hero-current={heroCurrent || undefined} className={`hm-card${wide ? ' hm-card--wide' : ''}${t.offline ? ' is-offline' : ''}`} onPointerEnter={preview && ((e) => { if (!isKeyboardInput()) { pointerPreview.current = true; preview.enter(t, e) } })} onPointerMove={preview && ((e) => { if (!isKeyboardInput() && !pointerPreview.current) { pointerPreview.current = true; preview.enter(t, e) } })} onPointerLeave={() => { pointerPreview.current = false; if (!isKeyboardInput()) preview?.leave() }} onFocus={preview && (() => preview.now(t))} onBlur={preview && ((e) => { if (!e.currentTarget.contains(e.relatedTarget)) preview.blur() })}>
       <button ref={button} type="button" className="hm-open" onKeyDown={(e) => { if (e.key === 'Enter' && !t.offline && t.playable !== false) { e.preventDefault(); void playTitle(t, { shelf, id: t.id }) } }} onClick={(e) => openTitle(navigate, e.currentTarget, to, { shelf, id: t.id }, prefetchTitle(client, t.id), fade ? 'fade' : 'morph', { id: t.id, title: t.title, year: t.year || undefined, poster: status === 'loaded' || status === 'shown' ? poster : undefined })}>
-        <PosterArt className="hm-art" style={style}>
-          {poster && status !== 'error' && <>
-            {/* A loaded picture fades in over the skeleton, which fades out under it; then the skeleton goes. */}
-            {status !== 'shown' && <span className="hm-image-loading sk" aria-hidden="true" />}
+        <PosterArt className="hm-art">
+          {/* A loaded picture fades in over the placeholder or the skeleton; then that goes. */}
+          {status !== 'shown' && (wasBlank
+            ? <span className="hm-ph" aria-hidden="true" style={{ '--title-hue': t.hue } as CSSProperties}><b>{t.title}</b>{t.year ? <small>{t.year}</small> : null}</span>
+            : <span className="hm-image-loading sk" aria-hidden="true" />)}
+          {!blank && (
             <img key={poster} ref={imageRef} className="hm-image" src={posterSrc(t.poster, getConfig().apiBase, imageWidthFor(cssWidth))} srcSet={imageSrcSet(poster)} sizes={`${cssWidth}px`} alt="" loading={wide || heroCurrent ? 'eager' : 'lazy'} data-ready={status === 'loaded' || status === 'shown' ? status : undefined}
               onLoad={() => setImageState((previous) => previous?.url === poster && previous.status === 'shown' ? previous : { url: poster, status: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'shown' : 'loaded' })}
               onAnimationEnd={() => setImageState((previous) => previous?.url === poster && previous.status === 'loaded' ? { url: poster, status: 'shown' } : previous)}
               onError={() => setImageState({ url: poster, status: 'error' })} />
-          </>}
+          )}
           {t.offline && <span className="hm-badge">Offline</span>}
-          {(!poster || status === 'error') && <span className="hm-ph"><b>{t.title}</b>{t.year ? <small>{t.year}</small> : null}</span>}
           {t.resume && <i className="hm-bar-progress"><i style={{ width: `${t.resume.pos * 100}%` }} /></i>}
         </PosterArt>
         <span className="hm-cap">

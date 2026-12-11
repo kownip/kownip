@@ -22,7 +22,7 @@ afterEach(() => {
 })
 
 test('a saved first page paints at once and the full row replaces it', async () => {
-  const old = { id: 'Old', title: 'Old', year: 0, kind: 'movie', genres: [], hue: 0, meta: '' }
+  const old = { id: 'Old', title: 'Old', kind: 'movie', genres: [], hue: 0, meta: '' }
   localStorage.setItem(`kow.home.copy:${KEY}`, JSON.stringify({ v: 1, at: Date.now(), fixed: { just_added: [old] }, shelves: [], deferred: {} }))
   vi.stubGlobal('fetch', vi.fn(async (url: string) => String(url).includes('just_added') ? answer([moss('New'), moss('Newer')]) : answer([])))
   const { result } = renderHook(() => useHomeRows(KEY), { wrapper })

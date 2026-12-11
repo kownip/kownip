@@ -6,6 +6,7 @@ test('reads the frames of the spec', () => {
   expect(parseFrame('{"t":"reset","reason":"overflow"}')).toEqual({ t: 'reset', reason: 'overflow' })
   expect(parseFrame('{"t":"change","kind":"job","ids":["1","2"]}')).toEqual({ t: 'change', kind: 'job', ids: ['1', '2'] })
   expect(parseFrame('{"t":"change","kind":"preference","ids":["appearance"]}')).toEqual({ t: 'change', kind: 'preference', ids: ['appearance'] })
+  expect(parseFrame('{"t":"change","kind":"library","ids":["l1"]}')).toEqual({ t: 'change', kind: 'library', ids: ['l1'] })
   expect(parseFrame('{"t":"error","code":"unauthenticated"}')).toEqual({ t: 'error', code: 'unauthenticated' })
 })
 
@@ -20,7 +21,8 @@ test('a preference reaches every signed-in user', () => {
   expect(hearsKind('preference', false) && hearsKind('preference', true)).toBe(true)
 })
 
-test('job and grab reach administrators only; request reaches everyone', () => {
+test('job and grab reach administrators only; request and library reach everyone', () => {
+  expect(hearsKind('library', false) && hearsKind('library', true)).toBe(true)
   expect(hearsKind('job', false)).toBe(false)
   expect(hearsKind('grab', false)).toBe(false)
   expect(hearsKind('request', false)).toBe(true)

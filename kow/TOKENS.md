@@ -9,7 +9,7 @@ Nothing here is final until the real build passes the inspector.
 
 The compact floating form-label size is `--fs-2xs` (11px); ordinary small text uses `--fs-xs` (13px).
 
-Roles: `ground #000`, `surface #111`, `raised #2a2a2a`, `skeleton #25282d` (loading blocks, a touch cool so they do not read brown against the warm backdrop wash), text `#fff` / muted
+Roles: `ground #000`, `surface #111`, `raised #2a2a2a`, `skeleton #25282d` (loading blocks, a touch cool so they do not read brown against the warm backdrop wash), `--title-tint` and `--title-tint-deep` (a title with no picture: the lightness and chroma of its two-stop gradient; the title gives the hue, as `oklch(var(--title-tint) <hue>)`, so white text reads the same on every hue), text `#fff` / muted
 `#cdcdcd` / faint `#c1c1c1`, one data hue (moss `#9fd35c`), failure `#e5566f`,
 warning `#e5a93b`. The Lounge debug readout (opt-in on each device) shows the room's time in `--debug-room #6cc7e8` and the
 device's gap to it in `--debug-delta #c9a2ff`, so neither reads as the player's own time. The navigation layer is glass: white 9% over the backdrop, a
