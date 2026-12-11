@@ -17,7 +17,7 @@ always a list.
 
 - The top bar field on any page with the phone chrome (Home, a title, Library, Search, Preferences).
 
-## Driving it with verify-kow
+## Driving it with verify-kownip
 
 Preconditions:
 

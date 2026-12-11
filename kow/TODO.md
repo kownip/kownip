@@ -41,9 +41,9 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 - [ ] Assorted UI fixes and updates, asked by the user one at a time in one session (scope set as it goes). Gate: tests for changed components, lint and typecheck; desktop and 390px check of each change. Branch: feat/ui-polish, worktree: /Users/littlerandom/development/kownip-worktrees/ui-polish/kow
   - [ ] Episode row actions (title page, selected episode): keep Continue, Restart, Watched, Details and Subtitles on one row. When space runs short, labels collapse to icons in order: Details first, then Subtitles, then Play (Continue).
   - [ ] Episode row spec line ("1080p · HEVC · … · Transcodes to play") is missing until an episode is played: moss leaves `.kownip-stream` files unprobed until first play (investigating the cause).
-- [ ] **Home search pane has no accessible name.** (Found 2026-12-09 by `verify-kow`.) `Glass` takes `role` as a material name, so
+- [ ] **Home search pane has no accessible name.** (Found 2026-12-09 by `verify-kownip`.) `Glass` takes `role` as a material name, so
   the pane's `aria-label="Search"` is on an element with no role and is ignored. Give the pane a real role and name. Gate: a test that
-  finds the pane by role and name; change `.hm-finder` to that role in `verify-kow` (journey `search-pane`, map `search-pane.md`).
+  finds the pane by role and name; change `.hm-finder` to that role in `verify-kownip` (journey `search-pane`, map `search-pane.md`).
 - [ ] Match the Home and phone navbar logos to the Admin logo. Gate: check the logo color in each navbar stylesheet.
 
 ## Title page

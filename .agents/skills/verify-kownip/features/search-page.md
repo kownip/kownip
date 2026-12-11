@@ -26,7 +26,7 @@ the search, and the results show as a list or as cards.
 - A link or a typed address `#/search?q=<words>`.
 - At phone width, the top bar field (search-phone.md).
 
-## Driving it with verify-kow
+## Driving it with verify-kownip
 
 Preconditions:
 

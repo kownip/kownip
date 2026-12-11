@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// verify-kow: start a private moss and kow, check them, drive journeys in a browser, and stop them.
+// verify-kownip: start a private moss and kow, check them, drive journeys in a browser, and stop them.
 // Usage (from anywhere):
-//   node <skill>/bin/verify-kow.mjs launch
-//   node <skill>/bin/verify-kow.mjs doctor
-//   node <skill>/bin/verify-kow.mjs drive <journey name or path to .mjs> [--phone]
-//   node <skill>/bin/verify-kow.mjs stop
+//   node <skill>/bin/verify-kownip.mjs launch
+//   node <skill>/bin/verify-kownip.mjs doctor
+//   node <skill>/bin/verify-kownip.mjs drive <journey name or path to .mjs> [--phone]
+//   node <skill>/bin/verify-kownip.mjs stop
 // VERIFY_KOW_DIR=<worktree>/kow serves that checkout; set it on every command of the run.
 // Read SKILL.md next to this folder before you use it.
 import { spawn, execFileSync } from 'node:child_process'
@@ -18,7 +18,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const SKILL = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 // The kow folder to serve: the one in this skill's own checkout, or VERIFY_KOW_DIR (a worktree's kow, to verify a branch).
 const KOW = process.env.VERIFY_KOW_DIR ? resolve(process.env.VERIFY_KOW_DIR) : resolve(SKILL, '..', '..', '..', 'kow')
-const STATE_DIR = join(KOW, 'e2e', '.state', 'verify-kow')
+const STATE_DIR = join(KOW, 'e2e', '.state', 'verify-kownip')
 const STATE_FILE = join(STATE_DIR, 'state.json')
 const ROOT_PREFIX = 'kownip-verify-'
 // The ports of the developer's own servers (./dev, the e2e suite). Never take them.
@@ -29,7 +29,7 @@ const COPIED = ['settings.toml', 'oidc', 'segments', 'images']
 // What the moss binary is built from, from the repo root. A commit that changes nothing here needs no rebuild.
 const MOSS_SOURCES = ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'src', 'crates', 'infinidysk', 'vendor', 'migrations', 'api']
 
-function die(msg) { console.error(`verify-kow: ${msg}`); process.exit(1) }
+function die(msg) { console.error(`verify-kownip: ${msg}`); process.exit(1) }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 /** Walks up from the served kow folder, then from this skill's own checkout, until `rel` exists. A worktree often has
@@ -172,7 +172,7 @@ async function launch() {
       await sleep(300)
     }
   } catch (err) {
-    console.error(`verify-kow: launch failed: ${err.message}`)
+    console.error(`verify-kownip: launch failed: ${err.message}`)
     await stop({ quiet: true })
     process.exit(1)
   }
@@ -291,4 +291,4 @@ if (cmd === 'launch') await launch()
 else if (cmd === 'doctor') await doctor()
 else if (cmd === 'drive') await drive(rest.find((a) => !a.startsWith('--')), rest.includes('--phone'))
 else if (cmd === 'stop') await stop()
-else die('usage: verify-kow.mjs launch | doctor | drive <journey> [--phone] | stop')
+else die('usage: verify-kownip.mjs launch | doctor | drive <journey> [--phone] | stop')

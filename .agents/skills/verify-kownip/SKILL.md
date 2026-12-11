@@ -1,9 +1,9 @@
 ---
-name: verify-kow
+name: verify-kownip
 description: Drive the real kownip web app (kow on a private moss) in a browser to prove that a feature works as a user sees it, with screenshots, ARIA snapshots and API answers as evidence. Use it after a change to kow or moss that a user can see (first map: search), when asked to "verify in the app", or to check a bug report. Never use it against the developer's own servers on 8080, 5174 or 4174.
 ---
 
-# verify-kow
+# verify-kownip
 
 This skill starts a private moss and kow dev server for one run, drives them with Playwright as a signed-in user,
 and saves evidence. The feature map in `features/` says what to drive and what result proves each feature.
@@ -11,7 +11,7 @@ and saves evidence. The feature map in `features/` says what to drive and what r
 All commands run from the repo root. `V` is the helper:
 
 ```sh
-V=".agents/skills/verify-kow/bin/verify-kow.mjs"
+V=".agents/skills/verify-kownip/bin/verify-kownip.mjs"
 node --no-warnings $V launch    # start a private moss + kow, wait until usable, print the URLs
 node --no-warnings $V doctor    # read-only: is this run worth driving?
 node --no-warnings $V drive search-pane          # run journeys/search-pane.mjs, desktop 1280x800
@@ -45,10 +45,10 @@ Chromium.
    file.
 
 Only one run at a time: `launch` refuses while a run is up. The run's state is
-`kow/e2e/.state/verify-kow/state.json` (git-ignored).
+`kow/e2e/.state/verify-kownip/state.json` (git-ignored).
 
 To verify a branch, set `VERIFY_KOW_DIR=<worktree>/kow` on every command of the run (`launch`, `doctor`, `drive`, `stop`).
-The run then serves that checkout's kow, and its state and evidence go to that folder's `e2e/.state/verify-kow/`. The
+The run then serves that checkout's kow, and its state and evidence go to that folder's `e2e/.state/verify-kownip/`. The
 worktree needs `npm install` in its `kow/`. If it has no moss build above it, the run uses the moss of the checkout that the
 skill files are in: check `mossBin` in the output of `launch`.
 
@@ -97,7 +97,7 @@ Existing journeys are in `journeys/`. Each one names its feature file.
 
 ## Evidence
 
-Everything for run `<run>` is in `kow/e2e/.state/verify-kow/evidence/<run>/`:
+Everything for run `<run>` is in `kow/e2e/.state/verify-kownip/evidence/<run>/`:
 
 - `moss.log` and `kow.log`: the server logs.
 - `<journey>[-phone]/steps.log`: each step with its time, then `PASS` or `FAIL` and the stack.
@@ -123,7 +123,7 @@ the state file. It never touches the evidence folder, another server, or `.data`
 name.
 
 Run `stop` after the last drive, and after a failed `launch` if `doctor` shows anything left. To delete old
-evidence, delete `kow/e2e/.state/verify-kow/evidence/<run>/` by hand.
+evidence, delete `kow/e2e/.state/verify-kownip/evidence/<run>/` by hand.
 
 ## Feature map
 

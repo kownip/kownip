@@ -20,7 +20,7 @@ Enter opens the first result. The pane keeps recent searches and leads to the fu
 - Choose the Search button (magnifier) in the top bar, toolbar "Main".
 - Choose a recent search in the open pane.
 
-## Driving it with verify-kow
+## Driving it with verify-kownip
 
 Preconditions:
 

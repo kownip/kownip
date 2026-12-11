@@ -1,5 +1,5 @@
 // Feature map: features/search-pane.md. The quick search pane on Home, as a viewer.
-// Run: node <skill>/bin/verify-kow.mjs drive search-pane
+// Run: node <skill>/bin/verify-kownip.mjs drive search-pane
 const MOVIE = 'The Biggest Little Farm: The Return'
 const QUERY = 'biggest little'
 const MISS = 'qzxvykw'

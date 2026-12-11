@@ -19,7 +19,7 @@ a short overview. From there they can request it with all defaults (Quick reques
 - Choose a result under "Not in your library" on the search page (list or cards).
 - Open a `#/discover/<id>` link.
 
-## Driving it with verify-kow
+## Driving it with verify-kownip
 
 Preconditions:
 
