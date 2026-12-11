@@ -73,11 +73,11 @@ function stub(
 /** Where the router is now, so a test can see a page of the app being opened. */
 function Where() { return <output data-testid="where">{useLocation().pathname}</output> }
 
-function renderLibraries() {
+function renderLibraries(path = '/library') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[adminPath('/library')]}>
+      <MemoryRouter initialEntries={[adminPath(path)]}>
         <PagesMount />
         <Where />
       </MemoryRouter>
@@ -1393,6 +1393,17 @@ test('no libraries invites adding one', async () => {
   expect(await screen.findByText(/No libraries yet/)).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Add your first library' })).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Refresh' })).toBeNull()
+})
+
+test('a link with ?add opens the wizard, and closing it leaves the page', async () => {
+  stub({
+    '/api/v1/libraries': () => json({ items: [] }),
+    '/api/v1/jobs': () => json({ items: [] }),
+  })
+  renderLibraries('/library?add')
+  const dialog = await screen.findByRole('dialog', { name: 'Add library' })
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add library' })).not.toBeInTheDocument())
 })
 
 async function openAddForm() {

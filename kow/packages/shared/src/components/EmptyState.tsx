@@ -5,8 +5,10 @@ import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { usePhoneLayout } from '../hooks/usePhoneLayout'
 import './EmptyState.css'
 
-export function EmptyState({ children, icon, action, className, role, fill = true }: {
+export function EmptyState({ children, title, icon, action, className, role, fill = true }: {
   children: ReactNode
+  /** The page's heading, for a page that has nothing else on it. */
+  title?: string
   icon?: ReactNode
   action?: ReactNode
   /** Extra classes (a page's wide-screen look, for example the admin's dashed box). */
@@ -21,6 +23,7 @@ export function EmptyState({ children, icon, action, className, role, fill = tru
   return (
     <div ref={box} className={['kow-empty', className].filter(Boolean).join(' ')} role={role}>
       {icon && <span className="kow-empty-icon" aria-hidden="true">{icon}</span>}
+      {title && <h1 className="kow-empty-title">{title}</h1>}
       <p className="kow-empty-text">{children}</p>
       {action && <div className="kow-empty-action">{action}</div>}
     </div>
