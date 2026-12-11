@@ -377,7 +377,7 @@ describe('PlayerHost', () => {
     field.remove()
   })
 
-  it('an episode that ends offers the next one: Play now opens it in place, and Esc then leaves the player in one step', async () => {
+  it('an episode that ends offers the next one: Play now opens it in place, and closing it then leaves in one step', async () => {
     answerWith({ next_episode: NEXT })
     await opened('/watch/e1?title=One', null, ['/title/s1'])
     await fire(video(), 'ended')
@@ -388,8 +388,43 @@ describe('PlayerHost', () => {
     expect(screen.getByTestId('where')).toHaveTextContent('/watch/e2')
     vi.spyOn(window.history, 'length', 'get').mockReturnValue(2) // the player goes Back only when there is a page to go back to
     key('Escape')
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
     await advance(0)
     expect(screen.getByTestId('where')).toHaveTextContent('/title/s1')
+  })
+
+  it('Esc asks before it closes the player: focus starts on Close, the arrows reach Cancel, Esc cancels', async () => {
+    await opened('/watch/m1?title=Movie', null, ['/title/m1'])
+    vi.spyOn(window.history, 'length', 'get').mockReturnValue(2)
+    key('Escape')
+    const dialog = () => screen.queryByRole('alertdialog', { name: 'Close the player?' })
+    expect(dialog()).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus()
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowLeft' })
+    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus()
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight' })
+    expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus()
+    // Space presses the focused button: the player must not take its release.
+    expect(fireEvent.keyUp(document.activeElement!, { key: ' ' })).toBe(true)
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    expect(dialog()).toBeNull()
+    expect(screen.getByTestId('where')).toHaveTextContent('/watch/m1')
+
+    key('Escape')
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    await advance(0)
+    expect(screen.getByTestId('where')).toHaveTextContent('/title/m1')
+  })
+
+  it('Esc closes an open menu and nothing more, also when focus stayed on the player (Safari)', async () => {
+    await opened()
+    fireEvent.click(screen.getByRole('button', { name: 'Video quality' }))
+    expect(screen.getByRole('menu', { name: 'Video quality' })).toBeInTheDocument()
+    root().focus()
+    key('Escape')
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(screen.getByTestId('where')).toHaveTextContent('/watch/m1')
   })
 
   it('the next episode starts by itself after the countdown; Cancel keeps the player where it is', async () => {

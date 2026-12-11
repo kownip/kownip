@@ -27,5 +27,5 @@ export const PLAYER_KEYS: [string, string][] = [
   ['← / →', 'Back or forward 5 seconds'], ['↑ / ↓', 'Adjust volume'], ['M', 'Mute or unmute'],
   ['F', 'Fullscreen'], ['A', 'Audio'], ['S', 'Subtitles'], ['V', 'Video quality'],
   ['I', 'Miniplayer'], ['C', 'AirPlay / Cast'], ['⇧P', 'Previous episode · Coming soon'],
-  ['⇧N', 'Next episode · Coming soon'], ['Esc', 'Close a menu or stop playback'],
+  ['⇧N', 'Next episode · Coming soon'], ['Esc', 'Close a menu or the player'],
 ]

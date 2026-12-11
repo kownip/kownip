@@ -6,11 +6,13 @@ import { diffMs, readPair, readPosition } from './support/measure'
 import { appUrl, pressAt, reveal, roomOfTwo, waitForPlayer, type Peer } from './support/lounge'
 import { maxMedianMs } from './support/sync'
 
-/** Escape in the player: Stop. The player's root takes the key, so focus goes there first. */
+/** Escape, then Enter on Close in the dialog: Stop. The player's root takes the key, so focus goes there first. */
 async function escape(page: Page): Promise<void> {
   await reveal(page)
   await page.locator('.pl').focus()
   await page.keyboard.press('Escape')
+  await expect(page.getByRole('button', { name: 'Close', exact: true })).toBeFocused()
+  await page.keyboard.press('Enter')
   await expect(page.locator('video'), 'the player closes').toHaveCount(0)
 }
 

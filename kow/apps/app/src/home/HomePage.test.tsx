@@ -525,6 +525,7 @@ test('Escape from playback restores focus to the poster that started it', async 
     await waitFor(() => expect(where()).toMatch(/^\/watch\/t2/))
     const player = await screen.findByLabelText('Player')
     fireEvent.keyDown(player, { key: 'Escape' })
+    fireEvent.click(await screen.findByRole('button', { name: 'Close' }))
     await waitFor(() => expect(where()).toBe('/'))
     await waitFor(() => expect(shelf('Continue watching').getByRole('button', { name: /^Saltmarsh/ })).toHaveFocus())
   } finally {
@@ -545,6 +546,7 @@ test('Escape from hero playback restores the Resume button', async () => {
     fireEvent.click(resume)
     await waitFor(() => expect(where()).toMatch(/^\/watch\//))
     fireEvent.keyDown(await screen.findByLabelText('Player'), { key: 'Escape' })
+    fireEvent.click(await screen.findByRole('button', { name: 'Close' }))
     await waitFor(() => expect(where()).toBe('/'))
     await waitFor(() => expect(within(screen.getByRole('region', { name: /Resume/ })).getByRole('button', { name: /^Resume/ })).toHaveFocus())
   } finally {
@@ -850,6 +852,7 @@ test('Enter plays the focused episode and Escape restores it', async () => {
     fireEvent.keyDown(pick, { key: 'Enter' })
     await waitFor(() => expect(where()).toMatch(/^\/watch\//))
     fireEvent.keyDown(await screen.findByLabelText('Player'), { key: 'Escape' })
+    fireEvent.click(await screen.findByRole('button', { name: 'Close' }))
     await waitFor(() => expect(where()).toBe('/title/t1'))
     await waitFor(() => {
       const restored = [...document.querySelectorAll<HTMLElement>('.td-ep')].find((row) => row.dataset.ep === id)?.querySelector('.td-pick')

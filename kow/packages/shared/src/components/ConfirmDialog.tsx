@@ -19,6 +19,8 @@ export interface ConfirmDialogProps {
   pendingLabel?: string
   /** Keeps the confirm button (and Enter) inert until a second confirmation is given. */
   confirmDisabled?: boolean
+  /** Opens with focus on the confirm button, not on the dialog. Page layer only. */
+  focusConfirm?: boolean
   /** Where focus goes when the opener is no longer in the page as the dialog closes. */
   returnFocus?: RefObject<HTMLElement | null>
   /** The cancel button's label; "Cancel" by default ("Close" when nothing is undone). */
@@ -32,7 +34,7 @@ export interface ConfirmDialogProps {
 }
 
 /** A small centred dialog over the page or the drawer, with Cancel first and the confirm action last. Enter confirms and
-    Escape cancels while focus is on the dialog itself, which is where it opens.
+    Escape cancels while focus is on the dialog itself, which is where it opens. Left and Right move between the buttons.
     Block content is allowed (a list of names), so the body is a div, not a p. */
 export function ConfirmDialog({
   title,
@@ -45,6 +47,7 @@ export function ConfirmDialog({
   pending = false,
   pendingLabel,
   confirmDisabled = false,
+  focusConfirm = false,
   returnFocus,
   cancelLabel = 'Cancel',
   actions,
@@ -97,7 +100,7 @@ export function ConfirmDialog({
     e.stopPropagation()
     if (e.key === 'Escape') {
       e.preventDefault()
-      if (!pending) cancelNow.current()
+      if (!pending && !e.repeat) cancelNow.current() // a held Escape that opened the dialog must not close it
       return
     }
     if (e.key === 'Enter') {
@@ -105,6 +108,14 @@ export function ConfirmDialog({
         e.preventDefault()
         onConfirmNow.current()
       }
+      return
+    }
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      const buttons = Array.from(dialog.current?.querySelectorAll<HTMLElement>('.confirm-actions button:not([disabled])') ?? [])
+      const at = buttons.indexOf(e.target as HTMLElement)
+      if (at === -1) return
+      e.preventDefault()
+      buttons[at + (e.key === 'ArrowRight' ? 1 : -1)]?.focus()
       return
     }
     if (e.key !== 'Tab') return
@@ -191,7 +202,7 @@ export function ConfirmDialog({
       labelledBy={titleId}
       describedBy={bodyId}
       onClose={() => { if (!pending) cancelNow.current() }}
-      initialFocus={() => dialog.current}
+      initialFocus={() => (focusConfirm ? confirm.current : dialog.current)}
       fallbackFocus={() => fallbackTo.current?.current}
     >
       {content}

@@ -204,9 +204,21 @@ export function Menu({
         event.preventDefault()
       }
     }
+    // Escape closes the open menu wherever focus is: Safari does not focus a button on click, so the key can start
+    // outside the menu. Nothing behind the menu gets the key.
+    const onDocKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      close(true)
+    }
     document.addEventListener('click', onDocClick, true)
-    return () => document.removeEventListener('click', onDocClick, true)
-  }, [open, focusAt, allowOutsideClick])
+    document.addEventListener('keydown', onDocKeyDown, true)
+    return () => {
+      document.removeEventListener('click', onDocClick, true)
+      document.removeEventListener('keydown', onDocKeyDown, true)
+    }
+  }, [open, focusAt, close, allowOutsideClick])
 
   // Open upward when a trigger near the bottom edge (the last row's ⋯) has more room above. This
   // writes the attribute before paint, so the panel never shows in the wrong place.
@@ -261,9 +273,6 @@ export function Menu({
       // An open trigger can still take the keys: move into the panel instead of doing nothing.
       if (open) focusAt(target)
       else openWith(target)
-    } else if (event.key === 'Escape' && open) {
-      event.preventDefault()
-      close(true)
     } else if (event.key === 'Tab' && open) {
       // Tabbing off the trigger leaves the menu behind; it should not stay open over the page.
       setOpen(false)
@@ -293,10 +302,6 @@ export function Menu({
     } else if (event.key === 'End') {
       event.preventDefault()
       focusAt('last')
-    } else if (event.key === 'Escape') {
-      event.preventDefault()
-      event.stopPropagation()
-      close(true)
     } else if (event.key === 'Tab') {
       close(false)
     }
