@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run TLC on all Usenet engine and downloader TLA+ models (~2-3s total).
+# Run TLC on all Usenet engine and downloader TLA+ models (~5s total).
 #
 # Usage:
 #   bash .agents/skills/verify-usenet/scripts/check.sh              # all models
@@ -32,7 +32,9 @@ models=(
     "SegmentCache:docs/tla/SegmentCache.tla:docs/tla/SegmentCache.cfg"
     "UsenetDownloaderJobs:docs/tla/UsenetDownloaderJobs.tla:docs/tla/UsenetDownloaderJobs.cfg"
     "UsenetRuntimeSync:docs/tla/UsenetRuntimeSync.tla:docs/tla/UsenetRuntimeSync.cfg"
+    "UsenetHealthFirstCheck:docs/tla/UsenetHealthFirstCheck.tla:docs/tla/UsenetHealthFirstCheck.cfg"
 )
+
 
 filter="${1:-}"
 tmpdir=$(mktemp -d)
@@ -63,7 +65,7 @@ for entry in "${models[@]}"; do
 done
 
 if [[ $matched -eq 0 ]]; then
-    echo "verify-usenet: unknown model '$filter' (expected one of: UsenetPoolAdmission, SegmentCache, UsenetDownloaderJobs, UsenetRuntimeSync)" >&2
+    echo "verify-usenet: unknown model '$filter' (expected one of: UsenetPoolAdmission, SegmentCache, UsenetDownloaderJobs, UsenetRuntimeSync, UsenetHealthFirstCheck)" >&2
     exit 2
 fi
 
