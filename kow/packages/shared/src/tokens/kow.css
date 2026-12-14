@@ -154,6 +154,7 @@
   --control-height-sm: 28px; /* a small text button in a dense row (the Lounge Settings button) */
   --field-h: 40px;           /* a text field or select in a form panel (ModalForm): a little taller than a control, for calm */
   --drawer-w: 460px;
+  --set-page-w: 1200px;             /* a settings page (.kow-set-page): its widest, centred on a wide screen */
   --modal-w-form: 680px;            /* a centred form panel (Drawer variant="modal"): two columns of fields where they fit */
   --modal-w-form-nav: 880px;        /* a form panel with section tabs (FormSections) at the left */
   --modal-h-form-nav: 940px;        /* its fixed height (up to the window), so a choice in it never resizes it */

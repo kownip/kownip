@@ -5,6 +5,9 @@
 .kow-set-fade { transition: opacity var(--dur-base) var(--ease-out), translate var(--dur-base) var(--ease-out); }
 .kow-set-fade[data-leaving] { opacity: 0; translate: 0 4px; transition-duration: var(--dur-fast); transition-timing-function: var(--ease-soft); }
 html[data-reduced-motion] .kow-set-fade { translate: none; }
+/* A settings page keeps a reading width and sits in the middle of a wide screen: rows of a name and one control gain
+   nothing from 2000px, and a control that far from its name is hard to pair with it. */
+.kow-set-page { width: 100%; max-width: var(--set-page-w); margin-inline: auto; }
 .kow-set-area { display: grid; gap: 32px; padding: 20px 0 28px; }
 
 .kow-set-section { display: grid; grid-template-columns: minmax(0, 300px) minmax(0, 1fr); gap: 32px; }
@@ -55,6 +58,11 @@ html[data-reduced-motion] .kow-set-fade { translate: none; }
   .kow-set-control { justify-content: flex-start; flex-wrap: wrap; }
   .kow-set-control .kow-input { flex: 1 1 140px; width: auto; text-align: left; }
   .kow-set-stamp { right: auto; left: 0; }
+  /* A choice of long options fits the row: the bar never goes past the card, each option takes less padding, and an
+     option that still does not fit goes to two lines and the bar grows taller (Passkey or password). */
+  .kow-set-control .kow-segmented { max-width: 100%; }
+  .kow-set-control .kow-segmented:not(.kow-segmented-icons) label { display: flex; }
+  .kow-set-control .kow-segmented:not(.kow-segmented-icons) span { justify-content: center; height: auto; min-height: calc(var(--control-height) - 8px); padding: 2px 10px; line-height: 1.25; text-align: center; }
 }
 /* Phone: the stamp sits on the setting's name row, at the right, inside the card; it takes no height. */
 @media (max-width: 760px) {

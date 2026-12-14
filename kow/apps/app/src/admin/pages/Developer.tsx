@@ -110,7 +110,7 @@ export function Developer() {
   const { tab, onChange } = useQueryTabs('area')
   const open = SECTIONS.find((s) => s.id === tab) ?? SECTIONS[0]!
   return (
-    <div className="list-page page-head dev-page">
+    <div className="list-page page-head dev-page kow-set-page">
       <PageHeader title="Developer" {...pageLead('developer')} />
       <SettingsTabs label="Developer areas" tabs={SECTIONS.map((s) => ({ id: s.id, label: s.title }))} tab={open.id} onChange={onChange}>
         {(panel) => (

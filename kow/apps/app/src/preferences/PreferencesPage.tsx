@@ -193,7 +193,7 @@ export function PreferencesPage() {
     <PreferencesShell
       sections={SECTIONS.map((s) => ({ to: `/preferences/${s.key}`, label: s.label, short: s.short, icon: s.icon }))}
     >
-      <div className="pf-page" data-narrow={current.narrow || undefined}>
+      <div className="pf-page kow-set-page" data-narrow={current.narrow || undefined}>
         <PageHeader title={current.label} lead={current.lead} summary={current.summary} />
         <div className="pf-body">{current.body()}</div>
       </div>
