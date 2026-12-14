@@ -252,7 +252,7 @@ export function ReleaseSearch({ what, queryKey, load, target, onClose }: Release
                     const cfAnchored = { positionAnchor: `--rs-cf-${i}` } as CSSProperties
                     const cfCount = r.custom_formats.length
                     return (
-                      <tr key={key} data-refused={!r.accepted || undefined} data-grabbed={done || undefined}>
+                      <tr key={key} data-grabbed={done || undefined}>
                         <td className="rs-num">{formatAge(ageMinutes(r))}</td>
                         <td className="rs-source">
                           <span className="rs-tag">{protocolTag(r.protocol)}</span>

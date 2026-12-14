@@ -390,9 +390,16 @@ pub fn decide(ctx: &Context<'_>, release: &Release) -> Decision {
         let reason = is_upgrade(ctx.profile, file, &new, ctx.propers);
         decision.upgrade = Some(reason);
         if !reason.accepts() {
+            let text = match reason {
+                Reason::FormatScoreNotHigher => format!(
+                    "The format score {score} is not higher than the file's {}.",
+                    file.format_score
+                ),
+                _ => reason.text().into(),
+            };
             decision
                 .rejections
-                .push(reject(RejectionCode::Upgrade(reason), reason.text()));
+                .push(reject(RejectionCode::Upgrade(reason), text));
         }
     }
     decision
