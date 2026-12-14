@@ -16352,12 +16352,14 @@ components:
             engine. Any other kind refuses it.
         verify:
           type: string
-          enum: [full, sample]
-          default: full
+          enum: [header, full]
+          default: header
           description: |
             `usenet` only: how many articles a grab checks before it is
-            imported. `full` checks every segment of every playable file
-            (within `connections`); `sample` checks about 5%. A grab with an
+            imported. `header` reads each file's first article and probes its
+            head and tail, then imports at once; the health check STATs every
+            article right after the import. `full` checks every segment of
+            every playable file (within `connections`) before the import. A grab with an
             article gone fails and its release is blocklisted. Any other
             kind refuses it (`invalid_download_client`, field `verify`).
             A file imported after a `full` check counts as health-checked
@@ -16533,9 +16535,9 @@ components:
         connections: { type: integer, nullable: true, description: "`usenet`: connections to the provider. Null for other kinds." }
         verify:
           type: string
-          enum: [full, sample]
+          enum: [header, full]
           nullable: true
-          description: "`usenet`: the article check at grab. A client saved before the setting shows `full`. Null for other kinds."
+          description: "`usenet`: the article check at grab. Null for other kinds."
         on_unhealthy:
           type: string
           enum: [research, remove, nothing]
@@ -16849,16 +16851,15 @@ components:
       type: object
       description: |
         The `result` (and `progress`) of a `usenet-health` job: the Usenet
-        stream files it checked, one at a time, until its time was up,
-        nothing was due, or a stream opened.
-      required: [checked, healthy, missing, inconclusive, left, yielded]
+        stream files it checked, one at a time, until its time was up or
+        nothing was due. An open stream does not stop it.
+      required: [checked, healthy, missing, inconclusive, left]
       properties:
         checked: { type: integer, description: Files checked. }
         healthy: { type: integer, description: "Of those, files whose articles are all there." }
         missing: { type: integer, description: "Of those, files with articles gone (suspect or unhealthy)." }
         inconclusive: { type: integer, description: "Of those, files the check could not decide." }
-        left: { type: integer, description: "Files due but not checked (time up, or a stream opened)." }
-        yielded: { type: boolean, description: An open stream stopped the job. }
+        left: { type: integer, description: "Files due but not checked (the time was up)." }
     DownloadClientRedownloadJobResult:
       type: object
       description: |

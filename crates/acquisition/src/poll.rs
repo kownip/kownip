@@ -56,9 +56,10 @@ pub const REFRESH: OneTaskJob = OneTaskJob {
 };
 
 /// How long a wake waits before its pass, so that wakes close together
-/// (several grabs at once, a job that settles just after its grab) run one
-/// pass.
-pub const WAKE_DEBOUNCE: Duration = Duration::from_millis(250);
+/// (several grabs at once) run one pass. Short: a Usenet job that settles
+/// is playable only after this pass imports it, so every millisecond here is
+/// time to the first frame.
+pub const WAKE_DEBOUNCE: Duration = Duration::from_millis(10);
 
 /// Asks the poller for a pass soon, without waiting for its timer. A wake
 /// that comes during a pass gives one more pass after it.

@@ -1,7 +1,7 @@
 //! A grab through the built-in Usenet engine, end to end through the
 //! poller: `full` verify fails and blocklists a post with one segment gone
-//! that the 5% sample misses; `sample` imports it, and the PAR2 set is
-//! stored.
+//! that the head and tail probes miss; `header` imports it, records its mode
+//! and stores the PAR2 set.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -212,8 +212,8 @@ async fn grab_and_poll(prefix: &str, verify: Option<Verify>) -> Run {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sample_verify_imports_the_post_and_stores_its_par2_set() {
-    let run = grab_and_poll("ps", Some(Verify::Sample)).await;
+async fn header_verify_imports_the_post_and_stores_its_par2_set() {
+    let run = grab_and_poll("ps", Some(Verify::Header)).await;
     let grab = run.grabs.get("g1").await.unwrap().unwrap();
     assert_eq!(grab.state, state::IMPORTED, "{:?}", grab.message);
     assert!(run.blocklist.list().await.unwrap().is_empty());
@@ -268,6 +268,36 @@ async fn sample_verify_imports_the_post_and_stores_its_par2_set() {
         panic!("a Usenet marker")
     };
     assert_eq!(job.as_deref(), Some(run.job.as_str()));
+}
+
+/// `full` finds the gap before the import: the grab fails and its release is
+/// blocklisted. `header` (above) imports the same post.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn full_verify_fails_and_blocklists_a_post_with_a_gap() {
+    let run = grab_and_poll("pf", Some(Verify::Full)).await;
+    let grab = run.grabs.get("g1").await.unwrap().unwrap();
+    assert_eq!(grab.state, state::FAILED, "{:?}", grab.message);
+    assert!(!run.blocklist.list().await.unwrap().is_empty());
+}
+
+/// `header` records its mode, so the health seeding makes the file due at
+/// once (only `full` counts as checked at import).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn header_verify_records_the_mode() {
+    let run = grab_and_poll("ph", Some(Verify::Header)).await;
+    let row = run
+        .db
+        .db()
+        .query("SELECT verify FROM usenet_downloads WHERE download_id = ?")
+        .bind(run.job.as_str())
+        .fetch_optional(run.db.db())
+        .await
+        .unwrap()
+        .expect("the download is stored");
+    assert_eq!(
+        row.get::<Option<String>>("verify").unwrap().as_deref(),
+        Some("header")
+    );
 }
 
 async fn read_marker(

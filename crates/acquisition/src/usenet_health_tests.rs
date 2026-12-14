@@ -1,6 +1,7 @@
 //! Usenet health checks against the fake NNTP server: schedule, seeding,
 //! the two-miss rule and each action, inconclusive checks, the blocklist,
-//! playback misses, the request bound and the open-stream yield. The admin
+//! playback misses, the request bound, checks that run while a stream is
+//! open and the first check queued at import. The admin
 //! health-check route and files listing over the same fixture are tested in
 //! moss: admin/titles/health_tests.rs.
 
@@ -121,16 +122,42 @@ async fn a_check_keeps_at_most_ten_requests_in_flight() {
 // ---- stream signals ----
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn the_job_does_not_start_a_file_while_a_stream_is_open() {
+async fn the_job_checks_a_file_while_a_stream_is_open() {
     let e = env(Setup::new("cy")).await;
     e.health.seed(now()).await.unwrap();
     let open = e.usenet.activity();
+    assert!(e.usenet.busy());
     let result = e.health.tick(BUDGET, &|_| {}).await.unwrap();
-    assert!(result.yielded, "{result:?}");
-    assert_eq!(result.checked, 0);
-    assert_eq!(result.left, 1);
-    assert_eq!(e.row().await.unwrap().state, state::UNKNOWN);
+    assert_eq!(result.checked, 1, "{result:?}");
+    assert_eq!(result.healthy, 1, "{result:?}");
+    assert_eq!(result.left, 0);
+    assert_eq!(e.row().await.unwrap().state, state::HEALTHY);
     drop(open);
+}
+
+/// The check shares the connections with a stream that is reading: both end,
+/// and the stream gets every byte.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_check_and_a_stream_read_side_by_side() {
+    let e = env(Setup::new("cz")).await;
+    e.health.seed(now()).await.unwrap();
+    let mut reader = e
+        .usenet
+        .open_marker(&e.layout, &e.release.files[0].name, None)
+        .await
+        .unwrap();
+    let mut first = [0u8; 1];
+    reader.read_exact(&mut first).await.unwrap();
+    assert!(e.usenet.busy());
+
+    let health = e.health.clone();
+    let id = e.file_id.clone();
+    let check = tokio::spawn(async move { health.check(&id).await });
+    let mut rest = Vec::new();
+    reader.read_to_end(&mut rest).await.unwrap();
+    assert!(rest.len() >= ARTICLE, "the stream read to its end");
+    let h = check.await.unwrap().unwrap().unwrap();
+    assert_eq!(h.state, state::HEALTHY);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -183,7 +210,7 @@ async fn a_streaming_miss_makes_the_file_due_and_keeps_its_state() {
 // Playback reads through a disabled client's provider too.
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_stream_of_a_disabled_client_holds_the_job_back() {
+async fn a_stream_of_a_disabled_client_does_not_hold_the_job_back() {
     let e = env(Setup {
         enabled: false,
         ..Setup::new("cdy")
@@ -192,8 +219,7 @@ async fn a_stream_of_a_disabled_client_holds_the_job_back() {
     e.health.seed(now()).await.unwrap();
     let open = e.usenet.engine(&e.server).await.unwrap().activity();
     let result = e.health.tick(BUDGET, &|_| {}).await.unwrap();
-    assert!(result.yielded, "{result:?}");
-    assert_eq!(result.checked, 0);
+    assert_eq!(result.checked, 1, "{result:?}");
     drop(open);
 }
 
@@ -258,4 +284,131 @@ async fn a_timed_start_with_no_file_due_creates_no_job() {
     let row = schedules.snapshot().remove(0);
     assert!(row.last_run.is_some(), "{row:?}");
     assert!(s.store().list_jobs(&[]).await.unwrap().is_empty());
+}
+
+// --- the first check, queued at import ------------------------------------------
+
+async fn pending_checks(s: &Arc<moss_jobs::tasks::Scheduler>) -> Vec<String> {
+    s.store()
+        .list_pending()
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|t| t.kind == KIND_CHECK)
+        .map(|t| t.key)
+        .collect()
+}
+
+/// A file that was never checked gets one task; queueing again while it
+/// waits adds none; a file imported with a `full` check gets none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_new_file_gets_one_first_check_task() {
+    let e = env(Setup::new("fc")).await;
+    e.health.seed(now()).await.unwrap();
+    let s = health_scheduler(&e);
+    assert_eq!(e.health.queue_first_checks(&s, now()).await.unwrap(), 1);
+    assert_eq!(e.health.queue_first_checks(&s, now()).await.unwrap(), 1);
+    assert_eq!(pending_checks(&s).await, vec![e.file_id.clone()]);
+
+    let full = env(Setup {
+        verify: Some("full"),
+        ..Setup::new("fd")
+    })
+    .await;
+    full.health.seed(now()).await.unwrap();
+    let s = health_scheduler(&full);
+    assert_eq!(full.health.queue_first_checks(&s, now()).await.unwrap(), 0);
+    assert!(pending_checks(&s).await.is_empty());
+}
+
+/// The task checks the file, with a stream open, and finds the gap: the file
+/// is `suspect` and due again in 15 minutes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_first_check_task_finds_a_gap_while_a_stream_is_open() {
+    let e = env(Setup {
+        missing: &[5],
+        ..Setup::new("fe")
+    })
+    .await;
+    e.health.seed(now()).await.unwrap();
+    let s = health_scheduler(&e);
+    assert_eq!(e.health.queue_first_checks(&s, now()).await.unwrap(), 1);
+    let open = e.usenet.activity();
+
+    let token = tokio_util::sync::CancellationToken::new();
+    let run = {
+        let s = Arc::clone(&s);
+        let token = token.clone();
+        tokio::spawn(async move { s.run(token).await })
+    };
+    let mut state_now = String::new();
+    for _ in 0..400 {
+        state_now = e.row().await.unwrap().state;
+        if state_now != state::UNKNOWN {
+            break;
+        }
+        tokio::time::sleep(StdDuration::from_millis(25)).await;
+    }
+    token.cancel();
+    let _ = run.await;
+    drop(open);
+    assert_eq!(state_now, state::SUSPECT);
+    let row = e.row().await.unwrap();
+    assert!(row.next_check_at <= now() + SUSPECT_RECHECK_MS + 1000);
+    assert!(pending_checks(&s).await.is_empty(), "the task is done");
+}
+
+/// A file that has a first result is not queued again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_checked_file_is_not_queued_for_a_first_check() {
+    let e = env(Setup::new("ff")).await;
+    e.health.seed(now()).await.unwrap();
+    e.health.check(&e.file_id).await.unwrap();
+    let s = health_scheduler(&e);
+    assert_eq!(e.health.queue_first_checks(&s, now()).await.unwrap(), 0);
+}
+
+/// A file the scan found long ago is left to the timed job, so a library
+/// with many unchecked files does not sweep them all at once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_old_unchecked_file_is_left_to_the_timed_job() {
+    let e = env(Setup::new("fg")).await;
+    e.health.seed(now()).await.unwrap();
+    e.db.db()
+        .query("UPDATE video_files SET added_at = ? WHERE id = ?")
+        .bind(now() - NEW_FILE_MS - 60_000)
+        .bind(e.file_id.as_str())
+        .execute(e.db.db())
+        .await
+        .unwrap();
+    let s = health_scheduler(&e);
+    assert_eq!(e.health.queue_first_checks(&s, now()).await.unwrap(), 0);
+    // The timed job still checks it.
+    let result = e.health.tick(BUDGET, &|_| {}).await.unwrap();
+    assert_eq!(result.checked, 1, "{result:?}");
+}
+
+/// The first-check task and the timed job both reach a new file: the one that
+/// comes second does not count a second miss before the wait is over.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_second_automatic_check_waits_for_the_recheck_time() {
+    let e = env(Setup {
+        missing: &[5],
+        action: OnUnhealthy::Research,
+        ..Setup::new("fg")
+    })
+    .await;
+    e.health.seed(now()).await.unwrap();
+    let listed = due(e.db.db(), now(), 1000).await.unwrap();
+    assert_eq!(listed, vec![e.file_id.clone()]);
+    let first = e.health.check_if_due(&e.file_id).await.unwrap().unwrap();
+    assert_eq!(first.state, state::SUSPECT);
+    for id in &listed {
+        let h = e.health.check_if_due(id).await.unwrap().unwrap();
+        assert_eq!(h.state, state::SUSPECT);
+    }
+    assert!(
+        e.row().await.is_some(),
+        "the file is kept until the recheck"
+    );
 }

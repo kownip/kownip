@@ -11272,7 +11272,7 @@ export interface components {
              * @default full
              * @enum {string}
              */
-            verify?: "full" | "sample";
+            verify?: "header" | "full";
             /**
              * @description `usenet` only: what happens when a stream file misses articles
              *     at two health checks in a row. `research` blocklists the
@@ -11430,7 +11430,7 @@ export interface components {
              * @description `usenet`: the article check at grab. A client saved before the setting shows `full`. Null for other kinds.
              * @enum {string|null}
              */
-            verify: "full" | "sample" | null;
+            verify: "header" | "full" | null;
             /**
              * @description `usenet`: the action after two failed health checks. A client saved before the setting shows `research`. Null for other kinds.
              * @enum {string|null}
@@ -11778,8 +11778,8 @@ export interface components {
         };
         /**
          * @description The `result` (and `progress`) of a `usenet-health` job: the Usenet
-         *     stream files it checked, one at a time, until its time was up,
-         *     nothing was due, or a stream opened.
+         *     stream files it checked, one at a time, until its time was up or
+         *     nothing was due. An open stream does not stop it.
          */
         UsenetHealthJobResult: {
             /** @description Files checked. */
@@ -11790,10 +11790,8 @@ export interface components {
             missing: number;
             /** @description Of those, files the check could not decide. */
             inconclusive: number;
-            /** @description Files due but not checked (time up, or a stream opened). */
+            /** @description Files due but not checked (the time was up). */
             left: number;
-            /** @description An open stream stopped the job. */
-            yielded: boolean;
         };
         /**
          * @description The `result` (and `progress`) of a `download-client-redownload` job:
