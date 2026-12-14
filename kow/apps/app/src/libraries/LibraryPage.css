@@ -40,7 +40,7 @@ html[data-reduced-motion] .lp-item :is(.lp-art, .lp-card-more) { transform: none
 .lp-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
 .lp-find input { height: var(--control-height); width: 200px; padding: 0 16px; border-radius: 999px; border: 1px solid var(--mat-control-edge); background: transparent; color: var(--text); font: inherit; }
 .lp-layout { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 14px; align-items: start; }
-.lp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 22px 16px; }
+.lp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(148 * var(--card-px)), 1fr)); gap: 22px 16px; }
 .lp-az { position: sticky; top: 0; display: grid; gap: 1px; font-size: var(--fs-xs); }
 .lp-az button { width: 22px; height: 20px; border: 0; border-radius: 6px; background: none; color: var(--muted); font: inherit; cursor: pointer; }
 .lp-az button:hover:not(:disabled) { color: var(--text); background: var(--glass-row-hover); }
