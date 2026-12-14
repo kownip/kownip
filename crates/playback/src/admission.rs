@@ -11,8 +11,8 @@
 //! A playback session has no explicit end. A viewer slot is released when vod
 //! reports the matching stream's last run ended for good (idle, finished,
 //! closed or evicted), which is when nobody is watching it any more. A
-//! transient end (seek, ahead, merged, error) keeps the slot, because vod
-//! restarts the run for the same viewer. As a fallback for a link that never
+//! transient end (seek, ahead, merged, source, error) keeps the slot, because
+//! vod restarts the run for the same viewer. As a fallback for a link that never
 //! starts a run, the slot also expires with the signed link's TTL, after which
 //! the client cannot fetch anything anyway. Port of
 //! `internal/playback/admission`.
@@ -191,8 +191,9 @@ impl Limiter {
                 }
                 inner.active.remove(&key);
                 // Only a run that stopped for good frees its viewers. seek,
-                // ahead, merged and error runs are replaced while their viewers
-                // keep watching, so their slots stay until the link TTL expires.
+                // ahead, merged, source and error runs are replaced while their
+                // viewers keep watching, so their slots stay until the link TTL
+                // expires.
                 if matches!(
                     event.reason.as_str(),
                     "idle" | "finished" | "closed" | "evicted"

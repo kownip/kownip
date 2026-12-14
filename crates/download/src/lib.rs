@@ -33,6 +33,8 @@ mod engine_torrent_tests;
 #[cfg(test)]
 mod engine_usenet_tests;
 #[cfg(test)]
+mod engine_viewers_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(any(test, feature = "testing"))]
 pub mod usenet_testkit;
