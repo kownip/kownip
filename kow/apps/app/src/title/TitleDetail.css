@@ -456,6 +456,37 @@ html[data-reduced-motion] .td-disc { scale: none !important; }
 .menu.td-series-language-menu[data-material="menu"] { box-shadow: var(--mat-menu-shadow); }
 :root[data-sheen] .menu.td-series-language-menu::after { display: none; }
 
+/* ---- ultrawide (21:9 and wider): no hero card. As on Home (HomePage.css), the art is the page's backdrop: it runs
+   from edge to edge of the window, and the season chips and the first episodes sit over its foot, where it fades
+   into the ground. The layers are Home's: a soft enlarged copy of the art over the whole width, the sharp art on the
+   right, fading in from its left edge, and a scrim on the text side. --td-bleed is how far the art runs on below
+   the hero. ---- */
+@media (min-width: 821px) and (min-aspect-ratio: 21 / 9) {
+  .hm.td:not(.td--sheet) { --td-bleed: 280px; overflow-x: clip; }
+  .td:not(.td--sheet) .hero {
+    margin: var(--pad) calc(-1 * var(--pad)) 0; border-radius: 0;
+    overflow: visible; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none;
+  }
+  .td:not(.td--sheet) .hero::before, .td:not(.td--sheet) .hero::after { display: none; }
+  /* The text keeps the place it had in the card: the hero is --pad wider on each side now. */
+  .td:not(.td--sheet) .hero-copy { padding-inline: calc(var(--hero-inset) + var(--pad)); padding-bottom: 24px; }
+  .td:not(.td--sheet) .hero-top { left: calc(var(--gap) + var(--pad)); }
+  .td:not(.td--sheet) .hero-fill {
+    bottom: calc(-1 * var(--td-bleed)); pointer-events: none;
+    --fade-from: calc(100% - var(--td-bleed) - 120px);
+    --fade-to: calc(100% - var(--td-bleed) * 0.55);
+    -webkit-mask-image: linear-gradient(transparent, #000 48px, #000 var(--fade-from), transparent var(--fade-to));
+    mask-image: linear-gradient(transparent, #000 48px, #000 var(--fade-from), transparent var(--fade-to));
+  }
+  .td:not(.td--sheet) .hero-fill > .hero-blur { display: none; }
+  .td:not(.td--sheet) .hero-fill > .hero-wide-blur { display: block; inset: -80px; background-position: center !important; background-size: 100% 100% !important; filter: blur(80px); }
+  /* The sharp art ends where the fade has hidden it, so it keeps about the size it had in the card. */
+  .td:not(.td--sheet) .hero-fill > .hero-picture { bottom: calc(var(--td-bleed) * 0.55); height: auto; max-width: 66%; -webkit-mask-image: linear-gradient(90deg, transparent, #000 40%); mask-image: linear-gradient(90deg, transparent, #000 40%); }
+  .td:not(.td--sheet) .hero-scrim { background: linear-gradient(90deg, color-mix(in srgb, var(--ground) 65%, transparent), transparent 60%); }
+  /* The list and the movie's sections draw over the art that runs on below the hero. */
+  .td:not(.td--sheet) :is(.td-list, .td-sec) { position: relative; z-index: 1; }
+}
+
 /* ---- phone (760px and below): no hero. One page that scrolls: the header, the season chips, the episodes, then the
    rest. The phone chrome's top bar and tab strip frame it (HomePage.css pads the page for them). ---- */
 @media (max-width: 760px) {
