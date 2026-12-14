@@ -15391,7 +15391,7 @@ components:
         seek_seconds: { type: integer, enum: [5, 10, 15, 30] }
         quality: { type: string, enum: [original, 1080p, 720p, 480p], description: The quality a stream starts at. }
         hide_controls_seconds: { type: integer, enum: [0, 2, 3, 5], description: Seconds the player's controls stay up when nothing moves; 0 keeps them up. }
-        skip_buttons: { type: boolean, description: The player offers a button to skip an intro, recap, credits or preview. }
+        skip_buttons: { type: boolean, description: "The player offers a button to skip an intro, recap, credits or preview." }
         remember_volume: { type: boolean, description: Each stream starts at the volume last used on the device. }
     LanguagePreference:
       type: object

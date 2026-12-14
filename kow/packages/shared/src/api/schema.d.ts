@@ -10454,7 +10454,7 @@ export interface components {
              * @enum {integer}
              */
             hide_controls_seconds?: 0 | 2 | 3 | 5;
-            /** @description The player offers a button to skip an intro */
+            /** @description The player offers a button to skip an intro, recap, credits or preview. */
             skip_buttons?: boolean;
             /** @description Each stream starts at the volume last used on the device. */
             remember_volume?: boolean;
