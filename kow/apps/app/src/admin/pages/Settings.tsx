@@ -466,7 +466,7 @@ function SettingsPage({ title, areas, library = false, titleAction, gearPage }: 
   const lead = PAGE_LEADS[ownLead ?? 'settings']
 
   return (
-    <div className="list-page page-head settings-page">
+    <div className="list-page page-head settings-page kow-set-page">
       <PageHeader
         title={title}
         lead={loading || failed || ownLead ? lead.description : `${changeable} of ${visibleItems.length} settings can be changed here. ${lead.description}`}
