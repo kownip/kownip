@@ -81,7 +81,7 @@ backend-only change) or when the user says not to.
 The branch is merged into its target, or pushed to main. A worktree stays open while
 its work is verified or reviewed.
 
-1. Verify the change (in a scouting subagent).
+1. Verify the change for the area touched (in a scouting subagent, per `AGENTS.md`: kow checks for UI, `make check` for moss, no test suite for dev/docs-only changes).
 2. Commit, then merge into the target branch. Development mode has no review:
    push straight to `main` when the user says to push.
 3. Delete the item from `TODO.md` (see "Claim the work").
@@ -98,7 +98,7 @@ Do not remove a worktree whose merge failed or whose verification did not pass.
 ## Who does the commit, merge and push
 
 When the user asks you to commit, merge or push, spawn one subagent on **Sonnet**
-(`model: "sonnet"`) and give it the whole job: the full test and lint run, the
+(`model: "sonnet"`) and give it the whole job: the area-scoped test and lint run (per `AGENTS.md`: kow checks for UI, `make check` for moss, skip full suites for dev/docs-only changes), the
 commit, the merge into the target branch, the push to `main` if asked, the `TODO.md`
 item removal, and the worktree and branch cleanup. If Sonnet is unavailable or the
 subagent cannot complete the job, inspect the current git state and finish the

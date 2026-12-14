@@ -5,7 +5,7 @@ Also read `/Users/littlerandom/development/kownip/AGENTS.md`: it holds the rules
 This is the one kownip repo: moss (Cargo workspace: the top crate at the root plus `crates/`, see `README.md`),
 the vod engine in `crates/vod/`, and the web app in `kow/`. `kow/` and `crates/vod/` have their own `AGENTS.md`. Agent skills, notes and profiles are in
 `.agents/`. Build and test with
-cargo; the gate before calling a change done is `make check`. `./dev` (at the root; helpers in `scripts/dev/`) runs the stack on
+cargo; the gate for moss changes is `make check` (UI-only changes in `kow/` run `kow/`'s checks instead; `./dev`, `scripts/dev/`, and docs need no test suite). `./dev` (at the root; helpers in `scripts/dev/`) runs the stack on
 the data in the parent folder.
 
 ## Rules that bite
