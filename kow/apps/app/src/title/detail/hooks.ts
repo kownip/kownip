@@ -77,10 +77,13 @@ export function useFoldedLabels(active: boolean, labels: string) {
   useLayoutEffect(() => {
     const row = ref.current
     if (!row || !active) return
+    // The last action (Subtitles) sits at the row's right edge, so the actions always fill the row exactly. The browser
+    // rounds scrollWidth and clientWidth in different ways, and at a fractional width (a scaled display, page zoom) a
+    // full row can read 1px over: without the 1px allowance every label folds. A real overflow is wider than a pixel.
     const fit = () => {
       for (let fold = 0; fold <= 3; fold++) {
         row.dataset.fold = String(fold)
-        if (row.scrollWidth <= row.clientWidth) return
+        if (row.scrollWidth <= row.clientWidth + 1) return
       }
     }
     fit()

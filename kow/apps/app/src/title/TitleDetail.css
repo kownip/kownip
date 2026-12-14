@@ -395,7 +395,7 @@ html[data-reduced-motion] .td-disc { scale: none !important; }
 
 
 /* The poster row starts on the same left edge as the text above it. */
-.td-sec .hm-row { padding-left: calc(var(--pad) + var(--td-inset)); scroll-padding-left: calc(var(--pad) + var(--td-inset)); }
+.td-sec .hm-row { padding-left: calc(var(--page-x) + var(--td-inset)); scroll-padding-left: calc(var(--page-x) + var(--td-inset)); }
 
 .td-sk-title { height: 40px; border-radius: var(--radius-item); }
 
@@ -464,13 +464,13 @@ html[data-reduced-motion] .td-disc { scale: none !important; }
 @media (min-width: 821px) and (min-aspect-ratio: 21 / 9) {
   .hm.td:not(.td--sheet) { --td-bleed: 280px; overflow-x: clip; }
   .td:not(.td--sheet) .hero {
-    margin: var(--pad) calc(-1 * var(--pad)) 0; border-radius: 0;
+    margin: var(--pad) calc(-1 * var(--page-x)) 0; border-radius: 0;
     overflow: visible; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none;
   }
   .td:not(.td--sheet) .hero::before, .td:not(.td--sheet) .hero::after { display: none; }
-  /* The text keeps the place it had in the card: the hero is --pad wider on each side now. */
-  .td:not(.td--sheet) .hero-copy { padding-inline: calc(var(--hero-inset) + var(--pad)); padding-bottom: 24px; }
-  .td:not(.td--sheet) .hero-top { left: calc(var(--gap) + var(--pad)); }
+  /* The text keeps the place it had in the card: the hero is --page-x wider on each side now. */
+  .td:not(.td--sheet) .hero-copy { padding-inline: calc(var(--hero-inset) + var(--page-x)); padding-bottom: 24px; }
+  .td:not(.td--sheet) .hero-top { left: calc(var(--gap) + var(--page-x)); }
   .td:not(.td--sheet) .hero-fill {
     bottom: calc(-1 * var(--td-bleed)); pointer-events: none;
     --fade-from: calc(100% - var(--td-bleed) - 120px);
@@ -479,7 +479,9 @@ html[data-reduced-motion] .td-disc { scale: none !important; }
     mask-image: linear-gradient(transparent, #000 48px, #000 var(--fade-from), transparent var(--fade-to));
   }
   .td:not(.td--sheet) .hero-fill > .hero-blur { display: none; }
-  .td:not(.td--sheet) .hero-fill > .hero-wide-blur { display: block; inset: -80px; background-position: center !important; background-size: 100% 100% !important; filter: blur(80px); }
+  /* will-change gives the blur a layer of its own. Without it Safari blurs each paint tile apart, and the soft art shows
+     as a grid of blocks. */
+  .td:not(.td--sheet) .hero-fill > .hero-wide-blur { display: block; inset: -80px; background-position: center !important; background-size: 100% 100% !important; filter: blur(80px); will-change: transform; }
   /* The sharp art ends where the fade has hidden it, so it keeps about the size it had in the card. */
   .td:not(.td--sheet) .hero-fill > .hero-picture { bottom: calc(var(--td-bleed) * 0.55); height: auto; max-width: 66%; -webkit-mask-image: linear-gradient(90deg, transparent, #000 40%); mask-image: linear-gradient(90deg, transparent, #000 40%); }
   .td:not(.td--sheet) .hero-scrim { background: linear-gradient(90deg, color-mix(in srgb, var(--ground) 65%, transparent), transparent 60%); }

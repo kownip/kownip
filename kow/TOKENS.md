@@ -349,7 +349,10 @@ surfaces with a hairline and a lit top edge, and chrome is glass, not 8px flat
   No shadows.
 - Panels: padding 16px. No panel inside a panel.
 - Density levels (between Grafana and Sonarr): table row 32px by default, 28px
-  compact. Controls 32px tall. Page padding 16px on narrow screens, 24px above.
+  compact. Controls 32px tall. Page padding 16px on narrow screens, 24px above. The client's pages (`.hm`: Home,
+  the title page, the Lounge) set their side margin as `--page-x`. On an ultrawide screen (21:9 and wider, above 820px)
+  it is `--page-x-wide` (3% of the width, 24px to 96px), so the header, the text and the rows are not against the edges.
+  The art and the rows that run to the window's edges bleed by `--page-x`.
 - Content width: tables use the full width; forms and prose cap at 720px. A settings page (`.kow-set-page`: admin
   Settings, Playback and the other settings pages, Developer, Preferences) caps at `--set-page-w` (1200px) and is centred,
   so on a wide screen a control stays near its name.
