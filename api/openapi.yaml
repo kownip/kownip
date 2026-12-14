@@ -76,8 +76,7 @@ info:
     (the web app bundle), `/` redirects to `/app/`, and `/admin` and `/admin/`
     redirect to `/app/#/admin/`. Those are browser pages, not operations, so
     they are not listed here. Without `KOWNIP_SERVER_WEB_DIR` none of them exist.
-  # The license is undecided; this placeholder only completes the info object.
-  license: { name: "Unlicensed (placeholder)" }
+  license: { name: MIT, identifier: MIT }
 servers:
   - url: "{scheme}://{host}"
     description: |

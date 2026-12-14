@@ -2,7 +2,7 @@
 name = "vod"
 version = "0.1.0"
 edition = "2021"
-license = "UNLICENSED"
+license = "MIT"
 
 [features]
 # Test helpers (child-process slots). Compiled for unit tests and, through the
