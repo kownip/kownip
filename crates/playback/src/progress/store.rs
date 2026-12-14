@@ -218,6 +218,28 @@ impl Store {
         Ok(out)
     }
 
+    /// Returns the newest entries of every user that record a playback (a
+    /// position or a finish), newest first: the dashboard's recently watched.
+    pub async fn list_recent(&self, limit: i64) -> Result<Vec<Entry>> {
+        let rows = self
+            .conn
+            .query(&format!(
+                "SELECT {COLUMNS}
+		FROM watch_progress
+		WHERE position_ms > 0 OR watched = TRUE
+		ORDER BY updated_at DESC, user_id, owner_id
+		LIMIT ?"
+            ))
+            .bind(limit)
+            .fetch_all(&self.conn)
+            .await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in rows {
+            out.push(scan_entry(&row)?);
+        }
+        Ok(out)
+    }
+
     /// Returns unwatched entries with a non-zero position, newest first.
     pub async fn list_continue(&self, user: &str, limit: i64) -> Result<Vec<Entry>> {
         let rows = self

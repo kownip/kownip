@@ -437,8 +437,12 @@ async fn detect(
         Target::Movie(id) => h.known(TitleTable::Movies, "movie", id).await?,
         Target::File(id) => h.file_info(id).await.map(drop)?,
     }
+    // The job names what it runs on, as a title search does.
+    let subject = store::subject(&h.db, &body.kind, target.id())
+        .await
+        .map_err(internal)?;
     let (job, promoted) = tasks
-        .detect_now(&target, &user.id)
+        .detect_now(&target, subject, &user.id)
         .await
         .map_err(internal)?;
     let location = format!("/api/v1/jobs/{}", job.id);

@@ -393,52 +393,6 @@ impl Store {
 
     // --- provider data --------------------------------------------------
 
-    /// Inserts or replaces the raw payload for `(movie, provider)`.
-    pub async fn save_provider_data(
-        &self,
-        movie_id: &str,
-        provider: &str,
-        fetched_at: Timestamp,
-        payload: &[u8],
-    ) -> Result<()> {
-        self.db
-            .query(&self.q(
-                "INSERT INTO movie_provider_data (movie_id, provider, fetched_at, payload) \
-                 VALUES (?, ?, ?, ?) \
-                 ON CONFLICT (movie_id, provider) DO UPDATE SET fetched_at = excluded.fetched_at, \
-                 payload = excluded.payload",
-            ))
-            .bind(movie_id.to_string())
-            .bind(provider)
-            .bind(fetched_at.0)
-            .bind(String::from_utf8_lossy(payload).into_owned())
-            .execute(&self.db)
-            .await?;
-        Ok(())
-    }
-
-    /// The stored payload; [`Error::NotFound`] when absent.
-    pub async fn provider_data(
-        &self,
-        movie_id: &str,
-        provider: &str,
-    ) -> Result<(Vec<u8>, Timestamp)> {
-        let row = self
-            .db
-            .query(&self.q(
-                "SELECT payload, fetched_at FROM movie_provider_data WHERE movie_id = ? AND provider = ?",
-            ))
-            .bind(movie_id.to_string())
-            .bind(provider)
-            .fetch_optional(&self.db)
-            .await?;
-        let Some(row) = row else {
-            return Err(Error::NotFound);
-        };
-        let payload: String = row.get("payload")?;
-        Ok((payload.into_bytes(), Timestamp(row.get("fetched_at")?)))
-    }
-
     /// Replaces the owner's images of `image_kind` in one transaction.
     pub async fn replace_images(
         &self,
@@ -641,11 +595,10 @@ impl Store {
                 }),
             }
             tx.query(&self.q(
-                "INSERT INTO credits (id, owner_kind, owner_id, provider, person_id, provider_credit_id, \
+                "INSERT INTO credits (owner_kind, owner_id, provider, person_id, provider_credit_id, \
                  kind, character_name, department, job, billing_order, episode_count) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             ))
-            .bind(new_id())
             .bind(kind)
             .bind(id.to_string())
             .bind(provider)
@@ -799,52 +752,6 @@ impl Store {
             "set episode match status",
         )
         .await
-    }
-
-    /// Inserts or replaces the raw payload for `(series, provider)`.
-    pub async fn save_series_provider_data(
-        &self,
-        series_id: &str,
-        provider: &str,
-        fetched_at: Timestamp,
-        payload: &[u8],
-    ) -> Result<()> {
-        self.db
-            .query(&self.q(
-                "INSERT INTO series_provider_data (series_id, provider, fetched_at, payload) \
-                 VALUES (?, ?, ?, ?) \
-                 ON CONFLICT (series_id, provider) DO UPDATE SET fetched_at = excluded.fetched_at, \
-                 payload = excluded.payload",
-            ))
-            .bind(series_id.to_string())
-            .bind(provider)
-            .bind(fetched_at.0)
-            .bind(String::from_utf8_lossy(payload).into_owned())
-            .execute(&self.db)
-            .await?;
-        Ok(())
-    }
-
-    /// The stored series payload; [`Error::NotFound`] when absent.
-    pub async fn series_provider_data(
-        &self,
-        series_id: &str,
-        provider: &str,
-    ) -> Result<(Vec<u8>, Timestamp)> {
-        let row = self
-            .db
-            .query(&self.q(
-                "SELECT payload, fetched_at FROM series_provider_data WHERE series_id = ? AND provider = ?",
-            ))
-            .bind(series_id.to_string())
-            .bind(provider)
-            .fetch_optional(&self.db)
-            .await?;
-        let Some(row) = row else {
-            return Err(Error::NotFound);
-        };
-        let payload: String = row.get("payload")?;
-        Ok((payload.into_bytes(), Timestamp(row.get("fetched_at")?)))
     }
 
     /// Replaces a series' provider guide (every season and episode the provider

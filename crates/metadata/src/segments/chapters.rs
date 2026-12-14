@@ -1,4 +1,4 @@
-//! Segments from named chapter marks in the stored probe (`video_files.media_info`,
+//! Segments from named chapter marks in the stored probe (`video_file_media.media_info`,
 //! vod's MediaInfo JSON: `extra.chapters`). Zero media reads.
 //!
 //! The JSON is read as plain `serde_json::Value`, so this module does not name

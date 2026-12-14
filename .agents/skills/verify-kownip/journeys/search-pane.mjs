@@ -32,12 +32,23 @@ export default async function searchPane({ page, app, expect, step, evidence, sa
   await expect(pane.getByRole('button', { name: new RegExp(`See all results for “${QUERY}”`) })).toBeVisible()
   await evidence(page, 'pane-titles')
 
-  step('pane-enter: Enter opens the first result, the title page')
+  // moss ranks by how well the words match before it puts held titles first, so a title no library holds (stored by an
+  // earlier online search) can come first. Enter opens whatever the answer lists first.
+  const first = body.items[0]
+  step(`pane-enter: Enter opens the first result, ${first.discovery ? 'the request card of' : 'the title page of'} "${first.title}"`)
   await field.press('Enter')
   await expect(pane).toBeHidden()
-  await expect(page).toHaveURL(/#\/title\/[^/?]+/)
-  await expect(page.getByText(MOVIE).first()).toBeVisible()
-  await evidence(page, 'pane-enter.title')
+  if (first.discovery) {
+    const card = page.getByRole('dialog', { name: first.title })
+    await expect(card).toBeVisible()
+    await evidence(page, 'pane-enter.card')
+    await card.getByRole('button', { name: 'Close' }).click()
+    await expect(card).toBeHidden()
+  } else {
+    await expect(page).toHaveURL(/#\/title\/[^/?]+/)
+    await expect(page.getByText(first.title).first()).toBeVisible()
+    await evidence(page, 'pane-enter.title')
+  }
 
   step('pane-recent: the search is listed under Recent searches; Clear removes it')
   await page.goto(app('/'))

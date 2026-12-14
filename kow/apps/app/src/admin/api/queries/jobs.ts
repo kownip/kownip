@@ -13,7 +13,6 @@ export type TaskState = Task['state']
 export type Priority = Job['priority']
 export type Queue = components['schemas']['Queue']
 export type QueueLane = Queue['lanes'][number]
-export type ActivityEvent = components['schemas']['ActivityEvent']
 export type Dashboard = components['schemas']['Dashboard']
 export type LibraryCounts = NonNullable<Dashboard['library_counts']>[number]
 
@@ -44,7 +43,7 @@ export const schedulerQueueQuery = () => queryOptions({ queryKey: queueKeys.all,
 
 /** Everything the dashboard shows, in one call, with the last 10 jobs and events. Failed sections are named in `unavailable`. */
 export const dashboardQuery = () =>
-  queryOptions({ queryKey: dashboardKeys.all, queryFn: () => api.get('/api/v1/admin/dashboard', { query: { jobs: 10, activity: 10 } }) })
+  queryOptions({ queryKey: dashboardKeys.all, queryFn: () => api.get('/api/v1/admin/dashboard', { query: { jobs: 10, activity: 0, watching: 10 } }) })
 
 /** A job's log ring, oldest first. `limit` is moss's maximum (500); a job's log is bounded by it. */
 const jobLogsQuery = (id: string | undefined, running: boolean) =>

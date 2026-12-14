@@ -12,11 +12,12 @@ seasons, cast and links. From there they can request it with all defaults (Quick
   provider does not answer it shows "More details could not be loaded." and the rest stays.
 - `req-quick` Quick request creates a request. The state changes to the request state, and the request shows
   under the user's requests.
-- `req-options` Request… opens the Request dialog ("Request series" or "Request movie": seasons for a series, quality
-  profile, library, tags). More options opens a second view (download client, folder name and the rest). Done goes back.
-  Cancel closes the dialog.
+- `req-options` Request… opens the Request dialog ("Request series" or "Request movie": seasons for a series and the
+  library). A user with the `request_advanced` permission also sees the quality profile, the tags and More options,
+  which opens a second view (download client, folder name and the rest). Done goes back. Cancel closes the dialog.
 - `req-owned` a result that a library already holds shows "In your library." and an Open link.
-- `req-discover` `#/discover/<id>` opens the card over the search page. Closing it shows the search page.
+- `req-discover` `#/discover/<id>` opens the card over the search page. Close goes back in the app's history, or to
+  the search page when the link was the first page.
 
 ## How to get to it (user POV)
 
@@ -29,18 +30,22 @@ seasons, cast and links. From there they can request it with all defaults (Quick
 Preconditions:
 
 - `doctor` is all `ok`, and a TMDB key is present.
+- Acquisition is on (`launch` turns it on). With it off, the online results do not show and `#/discover/<id>`
+  goes to Home.
 - A query whose online answer holds a title with `discovery: true`. On 2026-12-09, `Frieren` gave the movie
   `Young Ones Are Even Cold in the Summer`. Take the title from the saved online answer, not from this file.
 
-No journey yet. Write `journeys/search-request.mjs` with these steps:
+Run: `drive search-request`. `journeys/search-request.mjs` does these steps:
 
 - **Card.** Go to `app('/search?q=Frieren')`. Wait for the online answer and take the first item with
   `discovery: true`. In region `Not in your library` choose the button whose name starts with its title. A dialog
   with that title shows, with the status `Not in your library. Not requested.` and the buttons `Request…` and
   `Quick request`.
-- **Options.** Choose `Request…`. The Request dialog shows (`Request movie` or `Request series`). Choose `More options`:
-  the dialog's name is now `More options`. Choose `Done`, then `Cancel`: the card comes back and nothing is
-  requested (`GET /api/v1/requests` as this user does not list the title).
+- **Options, viewer.** Choose `Request…`. The Request dialog shows (`Request movie` or `Request series`) with the
+  Library field and no `More options`. Choose `Cancel`: the card comes back and nothing is requested
+  (`GET /api/v1/requests` as this user lists no open request for the title).
+- **Options, admin.** As the admin (who has `request_advanced`), open `app('/discover/<id>')` and choose
+  `Request…`, then `More options`: the dialog's name is now `More options`. Choose `Done`, then `Cancel`.
 - **Quick.** Open the card again and choose `Quick request`. The button shows `Requesting…`, then the status
   shows the request state. Save the answer of `POST /api/v1/requests` and then of `GET /api/v1/requests` (the user's requests, which list the title).
 - **Discover.** Go to `app('/discover/<id>')` with the same id. The dialog shows the request state, not the buttons.
@@ -54,4 +59,7 @@ No journey yet. Write `journeys/search-request.mjs` with these steps:
 - Online results depend on TMDB and change over time. Pick the title at run time.
 - One request per title and user: a second run in the same `launch` finds it already requested. Run
   `stop` and `launch` for a clean state.
-- The routes come from `kow/apps/app/src/search/requests.ts` (`loadMyRequests`, `createRequest`). The shape of a request's state text is in `requestStateText` there.
+- The routes come from `kow/apps/app/src/queries/requests.ts` (`myRequestsQuery`, `createRequest`). The state text
+  comes from `requestStateText` in `kow/apps/app/src/search/requests.ts`.
+- A toast also has `role=status`. Read the card's state from `.rqc-state`, not from the status role.
+- A cancelled request stays in `GET /api/v1/requests`. Look for an open one (`pending`, `wanted` or `grabbed`).

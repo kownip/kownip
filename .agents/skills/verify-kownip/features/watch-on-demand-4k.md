@@ -24,8 +24,9 @@ moves from the start and after a seek to the middle.
 
 Preconditions:
 
-- A run from `launch --usenet` that `doctor` reports as ready. The seed has a Usenet client with `on_demand` and
-  indexers that find the film.
+- A run from `launch --usenet` that `doctor` reports as ready. The seed has a Usenet client and indexers that find
+  the film (`launch` sets `on_demand` on every copied client). The `Quality profile` field needs `request_advanced`,
+  which the admin has.
 - The default film is `Avengers: Endgame` (query `Avengers Endgame`). `VERIFY_MOVIE` and `VERIFY_MOVIE_QUERY` choose
   another one; it must have a 2160p release on the indexers.
 

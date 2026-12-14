@@ -57,3 +57,6 @@ cover parts of the server side.
 - The sections of Settings have no ARIA name. The journey finds `Acquisition` by its heading.
 - The switch's accessible name is its state (`On` or `Off`), not the setting's name.
 - The online titles and their missing posters come from `tmdb-stub`, not from TMDB.
+- **App bug (2026-12-14), open.** moss registers the `usenet.layouts` schedule ("Usenet post list cleanup") also
+  while acquisition is off (`src/app/upkeep.rs`, `register` and the schedule list; from `226c3130`). `acq-default` fails at
+  `acquisition schedules`. Until it is fixed, the journey fails there.

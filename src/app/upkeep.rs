@@ -172,8 +172,16 @@ pub fn register(scheduler: &Arc<Scheduler>, deps: Deps) -> tasks::Result<()> {
 }
 
 /// The title sweep: refreshes or deletes stale provider data, then keeps the
-/// image cache and the stills under their limits.
+/// image cache and the stills under their limits, and refreshes the query
+/// planner's statistics.
 async fn sweep(d: &Deps, rt: &tasks::Runtime) -> Result<(), TaskFailure> {
+    if let Err(e) = d.layouts.db.optimize().await {
+        rt.log(
+            Level::Warn,
+            "planner statistics refresh failed",
+            vec![("error", json!(e.to_string()))],
+        );
+    }
     let age = Duration(d.max_age.load(Ordering::Relaxed));
     let swept = d.metadata.sweep_titles(age, &rt.cancel_token()).await;
     let gigabytes = d.max_size.load(Ordering::Relaxed);

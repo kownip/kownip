@@ -73,10 +73,92 @@ pub async fn file(db: &Db, file_id: &str) -> Result<Option<FileInfo>> {
     row.as_ref().map(file_info).transpose()
 }
 
+/// A detection target in words, as a job's subject names it (the words title
+/// searches use): "Severance", "Severance · Season 2" ("Severance · Specials"
+/// for season 0), "Dune (2021)", and for a file its episode
+/// ("Severance · S02E04") or film. `None` when the row does not exist.
+/// `kind` is `series`, `season`, `movie` or `file`.
+pub async fn subject(db: &Db, kind: &str, id: &str) -> Result<Option<String>> {
+    let one = |sql: &'static str| db.query(sql).bind(id.to_string());
+    match kind {
+        "series" => {
+            let row = one("SELECT title FROM series WHERE id = ?")
+                .fetch_optional(db)
+                .await?;
+            row.map(|r| r.get::<String>("title").map(|t| t.trim().to_string()))
+                .transpose()
+        }
+        "season" => {
+            let row = one(
+                "SELECT s.title AS title, se.number AS number FROM seasons se \
+                 JOIN series s ON s.id = se.series_id WHERE se.id = ?",
+            )
+            .fetch_optional(db)
+            .await?;
+            let Some(r) = row else { return Ok(None) };
+            let number: i64 = r.get("number")?;
+            let season = if number == 0 {
+                "Specials".to_string()
+            } else {
+                format!("Season {number}")
+            };
+            Ok(Some(format!(
+                "{} · {season}",
+                r.get::<String>("title")?.trim()
+            )))
+        }
+        "movie" => movie_subject(db, id).await,
+        "file" => {
+            let row = one(
+                "SELECT owner_kind, owner_id FROM video_files WHERE id = ? AND removed_at IS NULL",
+            )
+            .fetch_optional(db)
+            .await?;
+            let Some(r) = row else { return Ok(None) };
+            let owner_id: String = r.get("owner_id")?;
+            if r.get::<String>("owner_kind")? == "movie" {
+                return movie_subject(db, &owner_id).await;
+            }
+            let row = db
+                .query(
+                    "SELECT s.title AS title, se.number AS season, e.number AS episode FROM episodes e \
+                     JOIN seasons se ON se.id = e.season_id JOIN series s ON s.id = e.series_id WHERE e.id = ?",
+                )
+                .bind(owner_id)
+                .fetch_optional(db)
+                .await?;
+            let Some(r) = row else { return Ok(None) };
+            let (season, episode): (i64, i64) = (r.get("season")?, r.get("episode")?);
+            Ok(Some(format!(
+                "{} · S{season:02}E{episode:02}",
+                r.get::<String>("title")?.trim()
+            )))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// A film in words: "Dune (2021)", the title alone without a year.
+async fn movie_subject(db: &Db, id: &str) -> Result<Option<String>> {
+    let row = db
+        .query("SELECT title, year FROM movies WHERE id = ?")
+        .bind(id.to_string())
+        .fetch_optional(db)
+        .await?;
+    let Some(r) = row else { return Ok(None) };
+    let title = r.get::<String>("title")?.trim().to_string();
+    Ok(Some(
+        match r.get::<Option<i64>>("year")?.filter(|y| *y > 0) {
+            Some(year) => format!("{title} ({year})"),
+            None => title,
+        },
+    ))
+}
+
 /// A file's stored probe (`media_info` JSON), if it has one.
 pub async fn media_info(db: &Db, file_id: &str) -> Result<Option<String>> {
     let row = db
-        .query("SELECT media_info FROM video_files WHERE id = ?")
+        .query("SELECT media_info FROM video_file_media WHERE file_id = ?")
         .bind(file_id)
         .fetch_optional(db)
         .await?;
@@ -352,8 +434,9 @@ pub async fn resolve_all(db: &Db) -> Result<usize> {
 pub async fn import_chapters(db: &Db) -> Result<usize> {
     let rows = db
         .query(
-            "SELECT id, size, duration_ms, media_info FROM video_files \
-             WHERE removed_at IS NULL AND duration_ms IS NOT NULL AND media_info IS NOT NULL",
+            "SELECT f.id, f.size, f.duration_ms, m.media_info FROM video_files f \
+             JOIN video_file_media m ON m.file_id = f.id \
+             WHERE f.removed_at IS NULL AND f.duration_ms IS NOT NULL",
         )
         .fetch_all(db)
         .await?;

@@ -85,6 +85,23 @@ pub(super) async fn run() -> Report {
         200,
     )
     .await;
+    // The dashboard's recently watched names both: a film part-way, an episode finished.
+    let dash = g
+        .send(get("/api/v1/admin/dashboard").q("watching=5"), 200)
+        .await;
+    let watching = dash.json["watching"]["items"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(watching.len(), 2, "{}", dash.json["watching"]);
+    assert_eq!(
+        watching[0]["item"]["kind"], "episode",
+        "newest first: {}",
+        dash.json["watching"]
+    );
+    assert_eq!(watching[0]["watched"], true);
+    assert_eq!(watching[1]["item"]["id"], json!(w.batman));
+    assert_eq!(watching[1]["position_ms"], 120_000);
     g.send(
         put("/api/v1/items/{id}/progress")
             .p("id", &w.batman)

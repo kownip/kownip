@@ -162,7 +162,7 @@ shows under the header only while the body is scrolled (`data-scrolled`). The pa
 short slide and fade (only a fade under reduced motion). `actions` puts buttons in the header before the close X (the
 episode details' Previous and Next). The centred variant (`variant="modal"`) is `--modal-w` (1240px) wide; a panel sets
 `--drawer-w` or `--modal-w` on its own class to change the width (the episode details modal uses 1040px). A form dialog
-sets it to `--modal-w-form` (680px). A form with section tabs at the left (`FormSections`) uses `--modal-w-form-nav` (880px) and a fixed height, `--modal-h-form-nav` (940px, up to the window), so a choice in it never resizes it. The request card is `--modal-w-title` (760px) wide, with a fixed height, `--modal-h-title` (860px, up to the window), so details that load later never resize it. Under 520px the centred variant fades in only, because its slide
+sets it to `--modal-w-form` (680px). A form with section tabs at the left (`FormSections`) uses `--modal-w-form-nav` (880px) and a fixed height, `--modal-h-form-nav` (940px, up to the window), so a choice in it never resizes it. The request card is `--modal-w-title` (760px) wide. The information modals (the episode and season details and the request card) have a fixed height, `--modal-h-title` (92vh: most of the window), so details that load later never resize them. Under 520px the centred variant fades in only, because its slide
 uses the centring offset. Behind a modal the page dims with `--scrim`, and the page does not scroll; behind a side drawer it dims with `--scrim-stage`. With `back` set, a side or centred panel shows a back arrow before the title and no close
 button; Escape and the backdrop still call `onClose`.
 
@@ -351,8 +351,9 @@ surfaces with a hairline and a lit top edge, and chrome is glass, not 8px flat
 - Density levels (between Grafana and Sonarr): table row 32px by default, 28px
   compact. Controls 32px tall. Page padding 16px on narrow screens, 24px above. The client's pages (`.hm`: Home,
   the title page, the Lounge) set their side margin as `--page-x`. On an ultrawide screen (21:9 and wider, above 820px)
-  it is `--page-x-wide` (3% of the width, 24px to 96px), so the header, the text and the rows are not against the edges.
-  The art and the rows that run to the window's edges bleed by `--page-x`.
+  it is `--page-x-wide` (3% of the width, 24px to 96px), so the text and the rows are not against the edges. The header
+  bar keeps `--pad` from the edges, so it is wider than the page under it. The art and the rows that run to the
+  window's edges bleed by `--page-x`.
 - Poster cards grow with the window. `--card-px` is 1px up to a 1600x900 window, then the smaller of width / 1600 and
   height / 900, at most 2px. A card's size is a count of it (`168 * var(--card-px) * var(--cs)` for a Home poster), and
   `cardSize.ts` uses the same rule for the width of the image it asks for. The library grid's least column width is
@@ -361,6 +362,8 @@ surfaces with a hairline and a lit top edge, and chrome is glass, not 8px flat
 - Content width: tables use the full width; forms and prose cap at 720px. A settings page (`.kow-set-page`: admin
   Settings, Playback and the other settings pages, Developer, Preferences) caps at `--set-page-w` (1200px) and is centred,
   so on a wide screen a control stays near its name.
+  A title page's season chips and episode rows cap at `--title-list-w` (1440px) and are centred the same way. Their side
+  padding grows, not a max-width, so the list still scrolls when the pointer is beside the rows.
 
 ## Motion
 

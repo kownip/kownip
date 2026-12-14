@@ -50,10 +50,6 @@ async fn purge_removed() {
         )
         .await
         .expect("images");
-    store
-        .save_provider_data(&gone.id, "tmdb", Timestamp(1), b"{}")
-        .await
-        .expect("provider data");
     for id in [&gone.id, &shared.id] {
         db.db()
             .query(
@@ -108,7 +104,6 @@ async fn purge_removed() {
     };
     assert_eq!(check("external_ids", "owner_id", &gone.id).await, 0);
     assert_eq!(check("images", "owner_id", &gone.id).await, 0);
-    assert_eq!(check("movie_provider_data", "movie_id", &gone.id).await, 0);
     assert_eq!(check("watch_progress", "owner_id", &gone.id).await, 0);
     assert_eq!(check("watch_progress", "owner_id", &shared.id).await, 1);
     assert_eq!(

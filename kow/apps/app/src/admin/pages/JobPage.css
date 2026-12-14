@@ -43,6 +43,8 @@
 .job-detail .kow-page-title { align-items: flex-end; flex-wrap: wrap; gap: 14px 24px; }
 .job-detail .job-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
 .job-detail .job-heading h1 { margin: 0; overflow-wrap: anywhere; }
+.job-detail .job-about { margin: 0 0 2px; color: var(--muted); font-size: var(--fs-sm); }
+.job-detail .job-result-text { margin: 0 0 12px; }
 .job-detail .job-duration { margin: 0; color: var(--faint); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 .job-detail .job-heading-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .job-detail .job-heading-actions .job-report-actions { margin: 0; gap: 8px; }

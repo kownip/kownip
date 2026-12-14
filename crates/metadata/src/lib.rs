@@ -430,8 +430,6 @@ pub struct MovieInfo {
     pub backdrops: Vec<ImageRef>,
     /// Candidate logos, best first.
     pub logos: Vec<ImageRef>,
-    /// The provider's response as received.
-    pub raw: Vec<u8>,
 }
 
 /// An alternative title (country set) or a translated title (language set).
@@ -543,8 +541,6 @@ pub struct SeriesInfo {
     pub logos: Vec<ImageRef>,
     /// The season list as the series endpoint reports it.
     pub seasons: Vec<SeasonInfo>,
-    /// The provider's response as received.
-    pub raw: Vec<u8>,
 }
 
 /// One season of a series, including its episodes.

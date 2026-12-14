@@ -64,6 +64,7 @@ const body = (over: Record<string, unknown> = {}) => ({
 
 const tile = (name: string) => screen.getByRole('group', { name })
 const region = (name: string) => screen.getByRole('region', { name })
+const list = (name: string) => screen.getByRole('list', { name })
 
 test('a failed job and failed scan files are attention rows that link to the job', async () => {
   const failed = { ...job, id: 'j2', state: 'failed', error: 'disk gone', progress: undefined, result: undefined }
@@ -94,7 +95,7 @@ test('a running job shows the shared progress bar and links to the job', async (
     '/api/v1/admin/dashboard': () => json(body({ jobs: { running: 1, paused: 0, queued: 0, recent: [running] } })),
   })
   renderDashboard()
-  const panel = await screen.findByRole('region', { name: 'Running jobs' })
+  const panel = await screen.findByRole('list', { name: 'Running jobs' })
   expect(within(panel).getByRole('link', { name: 'Scan · Films' })).toHaveAttribute('href', '/admin/jobs/j9')
   expect(within(panel).getByRole('progressbar', { name: 'Scan · Films progress' })).toHaveAttribute('aria-valuenow', '50')
   expect(within(panel).getByText('2 of 4')).toBeInTheDocument()
@@ -126,10 +127,10 @@ test('size, queued jobs, resources, providers and streams show what moss sent', 
   await screen.findByText('Films')
   expect(within(tile('Library size')).getByText('2.0 GB')).toBeInTheDocument()
   expect(within(tile('Queued jobs')).getByText('2')).toBeInTheDocument()
-  const resources = region('Resources')
-  expect(within(resources).getByText('Data disk free').closest('div')).toHaveTextContent('10.0 GB')
-  expect(within(resources).getByText('Memory').closest('div')).toHaveTextContent('50.0 MB')
-  const providers = region('Metadata providers')
+  const resources = list('Resources')
+  expect(within(resources).getByText('Data disk free').closest('li')).toHaveTextContent('10.0 GB')
+  expect(within(resources).getByText('Memory').closest('li')).toHaveTextContent('50.0 MB')
+  const providers = list('Metadata providers')
   expect(within(providers).getByText('tmdb').closest('li')).toHaveTextContent('Configured')
   const streams = region('Playing now')
   expect(within(streams).getByText('2 open · 1 transcoding')).toBeInTheDocument()
@@ -179,7 +180,7 @@ test('libraries unavailable shows an error in the libraries panel and in attenti
   expect(await within(libs).findByRole('alert')).toHaveTextContent('Libraries could not be loaded.')
   expect(within(region('Needs attention')).getByText('The library list could not be loaded')).toBeInTheDocument()
   // without the library list a job keeps its id rather than claiming its library was removed
-  expect(within(region('Recent jobs')).getByRole('link', { name: 'Scan · l1' })).toBeInTheDocument()
+  expect(within(list('Recent jobs')).getByRole('link', { name: 'Scan · l1' })).toBeInTheDocument()
 })
 
 test('an unreachable moss shows one error', async () => {
@@ -192,4 +193,24 @@ test('a 500 without an error code reads as HTTP 500', async () => {
   stub({ '/api/v1/admin/dashboard': () => json({ error: { message: 'boom' } }, 500) })
   renderDashboard()
   expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the dashboard: HTTP 500')
+})
+
+test('recently watched names who watched which title and how far they got', async () => {
+  stub({
+    '/api/v1/admin/dashboard': () =>
+      json(body({
+        watching: {
+          items: [
+            { user: { id: 'u1', name: 'Ada' }, item: { id: 'e1', kind: 'episode', title: 'Pilot', series_title: 'Lost', season: 1, episode: 1 }, position_ms: 600_000, duration_ms: 2_400_000, watched: false, updated_at: '2026-01-01T00:00:00Z' },
+            { user: { id: 'u2', name: 'Bo' }, item: { id: 'm1', kind: 'movie', title: 'Heat', year: 1995 }, position_ms: 0, watched: true, updated_at: '2026-01-01T00:00:00Z' },
+          ],
+        },
+      })),
+  })
+  renderDashboard()
+  const watched = await screen.findByRole('region', { name: 'Recently watched' })
+  expect(within(watched).getByText('Lost S1E1 · Pilot').closest('li')).toHaveTextContent('Watched to 10:00')
+  expect(within(watched).getByText('Lost S1E1 · Pilot').closest('li')).toHaveTextContent('Ada')
+  expect(within(watched).getByText('Heat (1995)').closest('li')).toHaveTextContent('Finished')
+  expect(screen.queryByRole('region', { name: 'Recent activity' })).not.toBeInTheDocument()
 })

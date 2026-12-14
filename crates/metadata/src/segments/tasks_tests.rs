@@ -220,7 +220,7 @@ pub(super) async fn seed_season(db: &moss_platform::db::Db, n: i64) {
         .unwrap();
         db.query(
             "INSERT INTO video_files (id, owner_kind, owner_id, library_id, rel_path, size, mtime_ms, \
-             version, duration_ms, media_info, added_at) VALUES (?, 'episode', ?, 'lib', ?, ?, 0, 'v1', ?, '{}', 0)",
+             version, duration_ms, added_at) VALUES (?, 'episode', ?, 'lib', ?, ?, 0, 'v1', ?, 0)",
         )
         .bind(format!("f{i}"))
         .bind(format!("ep{i}"))
@@ -240,7 +240,7 @@ pub(super) async fn seed_season(db: &moss_platform::db::Db, n: i64) {
     .unwrap();
     db.execute(
         "INSERT INTO video_files (id, owner_kind, owner_id, library_id, rel_path, size, mtime_ms, \
-         version, duration_ms, media_info, added_at) VALUES ('fsp', 'episode', 'sp1', 'lib', 'Show/S00E01.mkv', 9, 0, 'v1', 1320000, '{}', 0)",
+         version, duration_ms, added_at) VALUES ('fsp', 'episode', 'sp1', 'lib', 'Show/S00E01.mkv', 9, 0, 'v1', 1320000, 0)",
     )
     .await
     .unwrap();
@@ -325,6 +325,11 @@ async fn job_compares_a_stored_season_and_resolves_it() {
         assert_eq!(intro.source, Source::Fingerprint);
     }
     assert!(store::season_run(&db, "sea").await.unwrap().is_some());
+    // The job says what it found, not only how many tasks ran.
+    let found: tasks::FoundCounts =
+        serde_json::from_str(job.result.as_ref().expect("result").get()).expect("found counts");
+    assert_eq!((found.files, found.with_segments), (3, 3), "{found:?}");
+    assert!(found.segments >= 3, "{found:?}");
     assert!(
         store::season_run(&db, "sp").await.unwrap().is_none(),
         "specials are skipped"
@@ -345,7 +350,7 @@ async fn job_compares_a_stored_season_and_resolves_it() {
         .await
         .unwrap();
     let (now, _) = t
-        .detect_now(&tasks::Target::Series("ser".into()), "admin")
+        .detect_now(&tasks::Target::Series("ser".into()), None, "admin")
         .await
         .expect("detect now");
     let now = wait_job(&scheduler, &now.id).await;
@@ -408,7 +413,7 @@ async fn job_detects_a_stored_movies_credits() {
         "INSERT INTO libraries (id, name, kind, root_path, created_at) VALUES ('mlib', 'Films', 'movies', '/media/films', 0)",
         "INSERT INTO movies (id, library_id, title, sort_title, added_at, updated_at) VALUES ('mov', 'mlib', 'Film', 'film', 0, 0)",
         "INSERT INTO video_files (id, owner_kind, owner_id, library_id, rel_path, size, mtime_ms, \
-         version, duration_ms, media_info, added_at) VALUES ('mf', 'movie', 'mov', 'mlib', 'Film.mkv', 5000, 0, 'v1', 7200000, '{}', 0)",
+         version, duration_ms, added_at) VALUES ('mf', 'movie', 'mov', 'mlib', 'Film.mkv', 5000, 0, 'v1', 7200000, 0)",
     ] {
         db.execute(sql).await.unwrap();
     }
@@ -469,6 +474,10 @@ async fn job_detects_a_stored_movies_credits() {
         (6_800_000, Source::Visual)
     );
     assert_eq!(store::file_run(&db, "mf").await.unwrap(), Some(key));
+    let found: tasks::FoundCounts =
+        serde_json::from_str(job.result.as_ref().expect("result").get()).expect("found counts");
+    assert_eq!((found.files, found.with_segments), (1, 1), "{found:?}");
+    assert!(found.segments >= 1, "{found:?}");
 
     let (again, _) = t
         .start_library("mlib", Priority::Requested, "")
@@ -478,7 +487,7 @@ async fn job_detects_a_stored_movies_credits() {
     assert_eq!(again.tasks_total, 1, "only the plan ran: {again:?}");
 
     let (now, _) = t
-        .detect_now(&tasks::Target::Movie("mov".into()), "admin")
+        .detect_now(&tasks::Target::Movie("mov".into()), None, "admin")
         .await
         .expect("detect now");
     let now = wait_job(&scheduler, &now.id).await;
@@ -578,4 +587,44 @@ async fn a_sample_that_disagrees_reads_the_whole_season() {
         (4, 2),
         "plan, compare, then reads of f2 and f4 (which fail here): {job:?}"
     );
+}
+
+#[tokio::test]
+async fn a_detect_now_subject_names_the_title() {
+    let db = open_test_db().await;
+    seed_season(&db, 2).await;
+    for sql in [
+        "INSERT INTO libraries (id, name, kind, root_path, created_at) VALUES ('mlib', 'Films', 'movies', '/media/films', 0)",
+        "INSERT INTO movies (id, library_id, title, sort_title, year, added_at, updated_at) VALUES ('mov', 'mlib', 'Dune', 'dune', 2021, 0, 0)",
+        "INSERT INTO movies (id, library_id, title, sort_title, added_at, updated_at) VALUES ('old', 'mlib', 'Undated', 'undated', 0, 0)",
+        "INSERT INTO video_files (id, owner_kind, owner_id, library_id, rel_path, size, mtime_ms, \
+         version, duration_ms, media_info, added_at) VALUES ('mf', 'movie', 'mov', 'mlib', 'Dune.mkv', 5000, 0, 'v1', 7200000, '{}', 0)",
+    ] {
+        db.execute(sql).await.unwrap();
+    }
+    let subject = |kind: &'static str, id: &'static str| {
+        let db = db.clone();
+        async move { store::subject(&db, kind, id).await.unwrap() }
+    };
+    assert_eq!(subject("series", "ser").await.as_deref(), Some("Show"));
+    assert_eq!(
+        subject("season", "sea").await.as_deref(),
+        Some("Show · Season 1")
+    );
+    assert_eq!(
+        subject("season", "sp").await.as_deref(),
+        Some("Show · Specials")
+    );
+    assert_eq!(
+        subject("movie", "mov").await.as_deref(),
+        Some("Dune (2021)")
+    );
+    assert_eq!(subject("movie", "old").await.as_deref(), Some("Undated"));
+    assert_eq!(
+        subject("file", "f2").await.as_deref(),
+        Some("Show · S01E02")
+    );
+    assert_eq!(subject("file", "mf").await.as_deref(), Some("Dune (2021)"));
+    assert_eq!(subject("series", "gone").await, None);
+    assert_eq!(subject("file", "gone").await, None);
 }

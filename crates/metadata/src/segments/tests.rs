@@ -322,13 +322,17 @@ pub(super) async fn seed(db: &moss_platform::db::Db, media_info: &str) {
     }
     db.query(
         "INSERT INTO video_files (id, owner_kind, owner_id, library_id, rel_path, size, mtime_ms, version, \
-         duration_ms, media_info, added_at) VALUES ('f1', 'episode', 'ep', 'lib', 'Show/S01E01.mkv', 1000, 0, 'v1', ?, ?, 0)",
+         duration_ms, added_at) VALUES ('f1', 'episode', 'ep', 'lib', 'Show/S01E01.mkv', 1000, 0, 'v1', ?, 0)",
     )
     .bind(DUR)
-    .bind(media_info)
     .execute(db)
     .await
     .unwrap();
+    db.query("INSERT INTO video_file_media (file_id, media_info) VALUES ('f1', ?)")
+        .bind(media_info)
+        .execute(db)
+        .await
+        .unwrap();
 }
 
 #[tokio::test]

@@ -82,7 +82,6 @@ async fn a_movie_maps_to_movie_info() {
     assert!(m.keywords.contains(&"Post-Apocalyptic".to_string()));
     assert!(!m.posters.is_empty() && !m.backdrops.is_empty());
     assert!(m.posters.iter().all(|p| p.url.starts_with("https://")));
-    assert!(!m.raw.is_empty());
 
     let credits = m.credits.expect("credits");
     let neo = credits
