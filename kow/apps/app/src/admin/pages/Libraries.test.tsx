@@ -565,3 +565,81 @@ test('the wizard folder step opens / and says why when the media folder is missi
   expect(within(dialog).getByLabelText('Folder')).toHaveValue('/')
   expect(within(dialog).queryByRole('alert')).toBeNull()
 })
+
+test('library progress combines scan probes, metadata, and segments without duplicating status notes', async () => {
+  const startedAt = hoursAgo(0.1)
+  const handedOffAt = hoursAgo(0.09)
+  stub({
+    '/api/v1/libraries': () => json({ items: [lib('a', 'Anime', { kind: 'shows', last_scan_at: hoursAgo(0.1) })] }),
+    '/api/v1/jobs': () => json({
+      items: [
+        { id: 'seg-1', kind: 'segments', key: 'a', state: 'running', started_at: handedOffAt, tasks: { total: 5, done: 1, failed: 0 } },
+        { id: 'meta-1', kind: 'metadata', key: 'a', state: 'running', started_at: handedOffAt, tasks: { total: 16, done: 11, failed: 0 } },
+        { id: 'scan-1', kind: 'scan', key: 'a', state: 'running', started_at: startedAt, progress: { phase: 'walked', found: 256, dir: '' }, tasks: { total: 257, done: 79, failed: 0 } },
+      ],
+    }),
+    '/api/v1/admin/dashboard': () => json(dashboard([
+      countOf('a', { series: 8, seasons: 20, episodes: 256, files: 256, unprobed: 178 }),
+    ])),
+  })
+  renderLibraries()
+  await screen.findByText('Anime')
+
+  const card = rowOf('Anime').closest('li')!
+  expect(within(card).getByText('Scanning')).toBeInTheDocument()
+  expect(within(card).getByText('Scanning · 91 of 278')).toBeInTheDocument()
+  const bar = within(card).getByRole('progressbar', { name: 'Anime progress' })
+  expect(bar).toHaveAttribute('aria-valuenow', '33')
+
+  fireEvent.click(rowOf('Anime'))
+  const details = await screen.findByRole('group', { name: 'Anime details' })
+  expect(within(details).getByText('Scan is running.')).toBeInTheDocument()
+  expect(within(details).getAllByText('Metadata refresh is running.')).toHaveLength(1)
+  expect(within(details).getByText('Intro and credits detection is running.')).toBeInTheDocument()
+})
+
+test('completed sibling jobs in the active batch stay counted while scan probes finish', async () => {
+  const startedAt = hoursAgo(0.1)
+  const handedOffAt = hoursAgo(0.09)
+  const finishedAt = hoursAgo(0.05)
+  stub({
+    '/api/v1/libraries': () => json({ items: [lib('a', 'Anime', { kind: 'shows', last_scan_at: hoursAgo(0.1) })] }),
+    '/api/v1/jobs': () => json({
+      items: [
+        { id: 'seg-1', kind: 'segments', key: 'a', state: 'succeeded', started_at: handedOffAt, finished_at: finishedAt, tasks: { total: 5, done: 5, failed: 0 } },
+        { id: 'meta-1', kind: 'metadata', key: 'a', state: 'succeeded', started_at: handedOffAt, finished_at: finishedAt, tasks: { total: 16, done: 16, failed: 0 } },
+        { id: 'scan-1', kind: 'scan', key: 'a', state: 'running', started_at: startedAt, progress: { phase: 'walked', found: 256, dir: '' }, tasks: { total: 257, done: 200, failed: 0 } },
+      ],
+    }),
+    '/api/v1/admin/dashboard': () => json(dashboard()),
+  })
+  renderLibraries()
+  await screen.findByText('Anime')
+
+  const card = rowOf('Anime').closest('li')!
+  expect(within(card).getByText('Scanning · 221 of 278')).toBeInTheDocument()
+  expect(within(card).getByRole('progressbar', { name: 'Anime progress' })).toHaveAttribute('aria-valuenow', '79')
+})
+
+test('a library walking files shows found count, and segments-only shows Detecting segments', async () => {
+  stub({
+    '/api/v1/libraries': () => json({ items: [lib('a', 'Films'), lib('b', 'Anime', { kind: 'shows', last_scan_at: hoursAgo(1) })] }),
+    '/api/v1/jobs': () => json({
+      items: [
+        { id: 'scan-a', kind: 'scan', key: 'a', state: 'running', started_at: hoursAgo(0.1), progress: { phase: 'walking', found: 42 }, tasks: { total: 1, done: 0, failed: 0 } },
+        { id: 'seg-b', kind: 'segments', key: 'b', state: 'running', started_at: hoursAgo(0.1), tasks: { total: 5, done: 2, failed: 0 } },
+      ],
+    }),
+    '/api/v1/admin/dashboard': () => json(dashboard()),
+  })
+  renderLibraries()
+  await screen.findByText('Films')
+
+  const films = rowOf('Films').closest('li')!
+  expect(within(films).getByText('Walking files · 42 found')).toBeInTheDocument()
+  expect(within(films).queryByRole('progressbar')).toBeNull()
+
+  const anime = rowOf('Anime').closest('li')!
+  expect(within(anime).getByText('Detecting segments')).toBeInTheDocument()
+  expect(within(anime).getByText('Detecting segments · 2 of 5')).toBeInTheDocument()
+})
