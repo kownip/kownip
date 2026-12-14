@@ -4,10 +4,18 @@
 //! provider as it plays. Providers drop old articles, so each file is
 //! checked on a schedule:
 //! - seeding gives every such file a row: a file imported with `verify`
-//!   `full` counts as checked at import; others are due now;
-//! - the `usenet-health` job (every 5 minutes) checks due files one at a
-//!   time, newest post first, for at most 4 minutes, and never starts a file
-//!   while a Usenet stream or download is open;
+//!   `full` counts as checked at import; others (`header`, the default) are
+//!   due now;
+//! - a new file's first check is a task of its own (`usenet-health.check`,
+//!   key = the file id, lane `health_now`), queued when the seeding finds
+//!   a file that was never checked, so a `header` import is swept within
+//!   seconds of the import;
+//! - the `usenet-health` job (every 5 minutes) checks the other due files one
+//!   at a time, newest post first, for at most 4 minutes;
+//! - checks run while a stream is open: the connection pool serves playback
+//!   before health requests (`Workload::Health` is its lowest lane and leaves
+//!   a slot for streams). Only a PAR2 repair waits until no stream or
+//!   download is open;
 //! - a check STATs every segment and reads the first and 2 random bodies,
 //!   with at most [`MAX_IN_FLIGHT`] requests on the engine's own client;
 //! - healthy: next check at `posted + 2 × (now − posted)`, 1 to 90 days
@@ -47,6 +55,15 @@ use moss_vodengine::storage::stream::OnDemand;
 pub const JOB: &str = "usenet-health";
 /// The one task of a job.
 pub const KIND: &str = "usenet-health.run";
+/// The first check of one new file: key = the file id.
+pub const KIND_CHECK: &str = "usenet-health.check";
+/// The most first-check tasks one pass of the seeding queues.
+const FIRST_CHECKS_PER_PASS: i64 = 500;
+/// A file is "new" for its first-check task while the scan found it less than
+/// this long ago. Older files that were never checked (a library from before
+/// the setting, a restored database) are left to the timed job, one at a
+/// time: a sweep of every old file at once would crowd out grabs.
+pub const NEW_FILE_MS: i64 = 30 * MINUTE_MS;
 /// The timer's schedule id.
 pub const SCHEDULE_ID: &str = "usenet.health";
 /// How often the timer runs.
@@ -308,6 +325,27 @@ pub async fn due(db: &Db, now: i64, limit: i64) -> Result<Vec<String>, db::Error
     rows.iter().map(|r| r.get("file_id")).collect()
 }
 
+/// The ids of new files (found by a scan in the last [`NEW_FILE_MS`]) that
+/// were never checked and are due: their first check. Oldest due first, then
+/// newest post.
+pub async fn never_checked(db: &Db, now: i64, limit: i64) -> Result<Vec<String>, db::Error> {
+    let rows = db
+        .query(
+            "SELECT h.file_id FROM usenet_health h \
+             JOIN video_files v ON v.id = h.file_id \
+             WHERE h.state = ? AND h.last_check_at IS NULL AND h.next_check_at <= ? \
+             AND v.removed_at IS NULL AND v.added_at >= ? \
+             ORDER BY h.next_check_at, COALESCE(h.posted_at, 0) DESC LIMIT ?",
+        )
+        .bind(state::UNKNOWN)
+        .bind(now)
+        .bind(now - NEW_FILE_MS)
+        .bind(limit)
+        .fetch_all(db)
+        .await?;
+    rows.iter().map(|r| r.get("file_id")).collect()
+}
+
 /// What one check of the articles found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Probe {
@@ -550,10 +588,8 @@ pub struct TickResult {
     pub missing: usize,
     /// Inconclusive.
     pub inconclusive: usize,
-    /// Files due but not checked (time up, or a stream opened).
+    /// Files due but not checked (the time was up).
     pub left: usize,
-    /// Whether an open stream stopped the job.
-    pub yielded: bool,
 }
 
 /// Runs the checks.
@@ -600,6 +636,35 @@ impl UsenetHealth {
         seed(&self.db, Some(&self.usenet), now).await
     }
 
+    /// Queues the first check of each new file that was never checked, as a
+    /// [`KIND_CHECK`] task in the `health_now` lane; returns how many files
+    /// it queued. A file queued again while its task waits is one task.
+    pub async fn queue_first_checks(
+        &self,
+        scheduler: &Arc<Scheduler>,
+        now: i64,
+    ) -> Result<usize, db::Error> {
+        let ids = never_checked(&self.db, now, FIRST_CHECKS_PER_PASS).await?;
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let tasks: Vec<tasks::NewTask> = ids
+            .iter()
+            .map(|id| tasks::NewTask {
+                payload: Some(serde_json::json!({ "file_id": id })),
+                ..tasks::NewTask::new(KIND_CHECK, id)
+            })
+            .collect();
+        let n = tasks.len();
+        match scheduler.enqueue(Priority::Normal, tasks).await {
+            Ok(()) => Ok(n),
+            Err(e) => {
+                tracing::warn!(error = %e, "usenet health: cannot queue the first checks");
+                Ok(0)
+            }
+        }
+    }
+
     /// Searches again with `research` after a `research` removal.
     pub fn with_research(mut self, research: Arc<dyn Research>) -> UsenetHealth {
         self.research = Some(research);
@@ -612,8 +677,8 @@ impl UsenetHealth {
     }
 
     /// Takes the playback misses, seeds, then checks due files one at a
-    /// time until `budget` is spent, nothing is due, or a Usenet stream is
-    /// open. `progress` is told after each file.
+    /// time until `budget` is spent or nothing is due. A stream that is open
+    /// does not stop it. `progress` is told after each file.
     pub async fn tick(
         &self,
         budget: std::time::Duration,
@@ -630,12 +695,7 @@ impl UsenetHealth {
                 result.left = ids.len() - i;
                 break;
             }
-            if self.usenet.busy() {
-                result.yielded = true;
-                result.left = ids.len() - i;
-                break;
-            }
-            match self.check(id).await {
+            match self.check_if_due(id).await {
                 Ok(h) => {
                     result.checked += 1;
                     match h.as_ref().map(|h| h.state.as_str()) {
@@ -672,6 +732,27 @@ impl UsenetHealth {
     /// `None` when the file was removed.
     pub async fn check(&self, id: &str) -> Result<Option<Health>, CheckError> {
         self.check_with(id, true).await
+    }
+
+    /// [`check`](Self::check) for the automatic paths (the timed job and the
+    /// first-check task). Once it holds the claim it checks only if the file
+    /// is still due: another path may have checked it since this one chose it,
+    /// and a second miss seconds after the first would skip the wait that
+    /// keeps a not-yet-propagated article from being taken for a gone one.
+    pub(crate) async fn check_if_due(&self, id: &str) -> Result<Option<Health>, CheckError> {
+        let _claim = Checking::claim(&self.claims, id).map_err(|_| CheckError::Busy)?;
+        let next = self
+            .db
+            .query("SELECT next_check_at FROM usenet_health WHERE file_id = ?")
+            .bind(id)
+            .fetch_optional(&self.db)
+            .await?
+            .map(|r| r.get::<i64>("next_check_at"))
+            .transpose()?;
+        if next.is_some_and(|at| at > Timestamp::now().0) {
+            return self.current(id).await;
+        }
+        self.check_claimed(id, true).await
     }
 
     /// [`check`](Self::check); a second miss may start a PAR2 repair when
@@ -1227,6 +1308,7 @@ pub async fn sync_runtime(
 /// runs.
 pub fn register(scheduler: &Arc<Scheduler>, health: &Arc<UsenetHealth>) -> tasks::Result<()> {
     let db = health.db().clone();
+    let health_for_check = Arc::clone(health);
     let health = Arc::clone(health);
     let kind = Kind {
         max_attempts: 1,
@@ -1260,6 +1342,7 @@ pub fn register(scheduler: &Arc<Scheduler>, health: &Arc<UsenetHealth>) -> tasks
             })
         })
     };
+    register_check(scheduler, &health_for_check)?;
     scheduler.register(kind.with_work_check(move |_| {
         let db = db.clone();
         Box::pin(async move {
@@ -1269,6 +1352,49 @@ pub fn register(scheduler: &Arc<Scheduler>, health: &Arc<UsenetHealth>) -> tasks
                 .map_err(|e| format!("usenet health: cannot read due files: {e}"))
         })
     }))
+}
+
+/// Adds [`KIND_CHECK`]: the first check of one file, in the `health_now`
+/// lane. A file that is gone or is being checked already ends the task
+/// without a result.
+fn register_check(scheduler: &Arc<Scheduler>, health: &Arc<UsenetHealth>) -> tasks::Result<()> {
+    let health = Arc::clone(health);
+    scheduler.register(Kind {
+        max_attempts: 1,
+        lanes: vec![tasks::LANE_HEALTH_NOW.to_string()],
+        ..Kind::new(KIND_CHECK, move |task, rt| {
+            let health = Arc::clone(&health);
+            Box::pin(async move {
+                let id = task
+                    .payload
+                    .as_ref()
+                    .and_then(|p| p.get("file_id"))
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string)
+                    .ok_or_else(|| TaskFailure::plain("usenet health: the task has no file"))?;
+                match health.check_if_due(&id).await {
+                    Ok(Some(h)) => {
+                        rt.set_result(|_| tasks::to_raw(&h.state)).await;
+                        if h.state != state::HEALTHY {
+                            rt.log(
+                                tasks::Level::Info,
+                                "the first check found a file that is not healthy",
+                                vec![
+                                    ("file", serde_json::json!(id)),
+                                    ("state", serde_json::json!(h.state)),
+                                ],
+                            );
+                        }
+                        Ok(())
+                    }
+                    Ok(None) | Err(CheckError::NotFound | CheckError::Busy) => Ok(()),
+                    Err(CheckError::Db(e)) => {
+                        Err(TaskFailure::plain(format!("usenet health: {e}")))
+                    }
+                }
+            })
+        })
+    })
 }
 
 /// The job: one check task.
@@ -1314,7 +1440,21 @@ pub(crate) async fn pass(scheduler: &Arc<Scheduler>, schedules: &moss_jobs::sche
     }
 }
 
-/// The timer: seeds at start and when `wake` fires (after a scan); every
+/// Seeds the health rows, then queues the first check of every file that was
+/// never checked.
+async fn seed_and_queue(health: &UsenetHealth, scheduler: &Arc<Scheduler>) {
+    let now = Timestamp::now().0;
+    if let Err(e) = health.seed(now).await {
+        tracing::warn!(error = %e, "usenet health: cannot seed");
+        return;
+    }
+    if let Err(e) = health.queue_first_checks(scheduler, now).await {
+        tracing::warn!(error = %e, "usenet health: cannot read the files to check");
+    }
+}
+
+/// The timer: seeds at start and when `wake` fires (after a scan; the new
+/// files get their first check queued); every
 /// [`EVERY`] takes the playback misses, seeds, and starts the job when a
 /// file is due. Runs on `background` until it is cancelled.
 pub fn start_timer(
@@ -1333,9 +1473,7 @@ pub fn start_timer(
     );
     schedules.set_runner(SCHEDULE_ID, JOB_RUN.runner(Arc::clone(&scheduler)));
     background.spawn("usenet.health", async move {
-        if let Err(e) = health.seed(Timestamp::now().0).await {
-            tracing::warn!(error = %e, "usenet health: cannot seed");
-        }
+        seed_and_queue(&health, &scheduler).await;
         let mut next = Timestamp::now().add(EVERY);
         loop {
             schedules.planned(SCHEDULE_ID, next);
@@ -1343,9 +1481,7 @@ pub fn start_timer(
             tokio::select! {
                 _ = cancel.cancelled() => return,
                 _ = wake.notified() => {
-                    if let Err(e) = health.seed(Timestamp::now().0).await {
-                        tracing::warn!(error = %e, "usenet health: cannot seed");
-                    }
+                    seed_and_queue(&health, &scheduler).await;
                     continue;
                 }
                 _ = tokio::time::sleep(wait.std()) => {}

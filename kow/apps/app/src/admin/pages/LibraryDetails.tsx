@@ -3,6 +3,7 @@ import type { Job, LibraryCounts } from '../api/queries/jobs'
 import { useUpdateLibrary } from '../api/queries/libraries'
 import { ChevronIcon, Drawer, isActiveState, LibraryIcon, PencilIcon, RefreshIcon, ScanIcon, Switch, Chips, tabPanelId } from '@kow/shared'
 import { Dash, StatusPill } from './LibraryStatus'
+import { KIND_WORD } from './jobsModel'
 import { KIND_LABEL, formatBytes, isScanResult, scheduleOf, when, type LibraryRow } from './librariesModel'
 import { ScheduleInput } from '../components/ScheduleInput'
 import './LibraryDetails.css'
@@ -25,11 +26,18 @@ export interface LibraryDetailsProps {
   onEdit: (id: string) => void
 }
 
+const JOB_NOTE_LABEL: Partial<Record<Job['kind'], string>> = {
+  scan: 'Scan',
+  metadata: 'Metadata refresh',
+  segments: 'Intro and credits detection',
+  'segments.community': 'Community segments',
+}
+
 function statusNotes(row: LibraryRow, counts: LibraryCounts | undefined, jobs: Job[]) {
   const notes: string[] = []
   for (const job of jobs) {
     if (job.key !== row.lib.id || job.kind === 'reindex' || !isActiveState(job.state)) continue
-    const label = job.kind === 'scan' ? 'Scan' : 'Metadata refresh'
+    const label = JOB_NOTE_LABEL[job.kind] ?? KIND_WORD[job.kind]
     notes.push(`${label} is ${job.state}.`)
   }
 

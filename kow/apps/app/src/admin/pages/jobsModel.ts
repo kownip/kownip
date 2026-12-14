@@ -222,6 +222,12 @@ export function progressView(job: Job): ProgressView | undefined {
     const failed = t.failed > 0 ? ` · ${num(t.failed)} failed` : ''
     return { text: `Probing · ${num(t.done)} of ${num(t.total)} done${failed}`, bar: { done: t.done, total: t.total } }
   }
+  if (job.kind === 'metadata' && t.total > 0) {
+    return { text: `Matching metadata · ${num(t.done)} of ${num(t.total)} done`, bar: { done: t.done, total: t.total } }
+  }
+  if ((job.kind === 'segments' || job.kind === 'segments.now' || job.kind === 'segments.community') && t.total > 0) {
+    return { text: `Detecting segments · ${num(t.done)} of ${num(t.total)} done`, bar: { done: t.done, total: t.total } }
+  }
   if (t.total > 0) return { text: `${num(t.done)} of ${num(t.total)} tasks done`, bar: { done: t.done, total: t.total } }
   return undefined
 }

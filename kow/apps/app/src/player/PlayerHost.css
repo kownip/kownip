@@ -282,7 +282,8 @@ html[data-reduced-motion] .pl-ring:not([data-closing]) .pl-ring-arc { stroke-das
 .pl[data-late] .pl-swap > svg { transition-delay: var(--dur-base); }
 
 /* The subtitle layer: over the picture, under the fades and controls (they come later in the tree). `container-type: size` is
-   what `SubtitleCue` scales its text against. */
+   what `SubtitleCue` scales its text against. `ViewerCues` puts it on the picture's own box once that is known, so the text
+   keeps its share of the picture when the window's shape adds bars. */
 .pl-subs { position: absolute; inset: 0; container-type: size; pointer-events: none; }
 .pl-btn[data-on] { color: var(--accent); }
 

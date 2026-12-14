@@ -1,6 +1,7 @@
 import type { components } from '@kow/shared'
 import type { Job, LibraryCounts } from '../api/queries/jobs'
 import type { Library } from '../api/queries/libraries'
+import { progressView } from './jobsModel'
 
 export type ScanResult = components['schemas']['ScanResult']
 export type MetadataResult = components['schemas']['MetadataResult']
@@ -75,8 +76,88 @@ export function lastFinishedScan(libraryId: string, latest: Job | null | undefin
   return pool[0]
 }
 
+const JOB_PRIORITY: Partial<Record<Job['kind'], number>> = {
+  scan: 0,
+  metadata: 1,
+  segments: 2,
+  'segments.community': 3,
+}
+
+const jobRank = (kind: Job['kind']) => JOB_PRIORITY[kind] ?? 4
+const jobTimeMs = (iso: string | undefined) => (iso ? Date.parse(iso) || 0 : 0)
+const isActiveJob = (state: Job['state']) => state === 'running' || state === 'queued' || state === 'paused'
+
+/** The primary running job for a library, preferring scan over metadata over segment detection. */
 export function runningJob(libraryId: string, jobs: Job[]): Job | undefined {
-  return jobs.find((j) => j.key === libraryId && j.state === 'running')
+  const running = jobs.filter((j) => j.key === libraryId && j.kind !== 'reindex' && j.state === 'running')
+  if (running.length === 0) return undefined
+  running.sort((a, b) => jobRank(a.kind) - jobRank(b.kind))
+  return running[0]
+}
+
+export interface LibraryProgressView {
+  key: string
+  text: string
+  label: string
+  bar?: { done: number; total: number }
+}
+
+function progressPhase(primary: Job, batch: Job[]): string {
+  if (primary.kind === 'scan') return batch.length > 1 ? 'Scanning' : 'Probing'
+  if (primary.kind === 'metadata') return 'Matching metadata'
+  if (primary.kind === 'segments' || primary.kind === 'segments.now' || primary.kind === 'segments.community') {
+    return 'Detecting segments'
+  }
+  return 'Working'
+}
+
+/** Combined progress across all active jobs for a library (scan walk + probes, metadata, segments), keeping
+    sibling jobs that finished within the active batch so the bar never jumps backwards. */
+export function libraryProgress(libraryId: string, libraryName: string, jobs: Job[]): LibraryProgressView | undefined {
+  const libJobs = jobs.filter((j) => j.key === libraryId && j.kind !== 'reindex')
+  const running = libJobs.filter((j) => j.state === 'running')
+  if (running.length === 0) return undefined
+
+  const primary = runningJob(libraryId, running) ?? running[0]!
+  const batchStartMs = Math.min(...running.map((j) => jobTimeMs(j.started_at ?? j.created_at)))
+  const byKind = new Map<Job['kind'], Job>()
+  for (const job of libJobs) {
+    const active = isActiveJob(job.state)
+    const finishedInBatch = !active && jobTimeMs(job.finished_at) >= batchStartMs
+    if (!active && !finishedInBatch) continue
+    const prev = byKind.get(job.kind)
+    if (!prev || (active && !isActiveJob(prev.state))) byKind.set(job.kind, job)
+  }
+
+  const batch = [...byKind.values()]
+  const batchKey = `${libraryId}:${batchStartMs}`
+  const label = `${libraryName} progress`
+  const primaryView = progressView(primary)
+  if (primary.kind === 'scan' && primaryView && !primaryView.bar) {
+    return { key: batchKey, text: primaryView.text, label }
+  }
+
+  let done = 0
+  let total = 0
+  let failed = 0
+  for (const job of batch) {
+    const view = progressView(job)
+    if (!view?.bar) continue
+    done += view.bar.done
+    total += view.bar.total
+    failed += job.tasks.failed
+  }
+  if (total <= 0) {
+    return primaryView ? { key: batchKey, text: primaryView.text, label } : undefined
+  }
+  const num = (n: number) => n.toLocaleString('en-GB')
+  const failedSuffix = failed > 0 ? ` · ${num(failed)} failed` : ''
+  return {
+    key: batchKey,
+    text: `${progressPhase(primary, batch)} · ${num(done)} of ${num(total)}${failedSuffix}`,
+    label,
+    bar: { done, total },
+  }
 }
 
 /** The library's state. `healthy` needs known counts: with none, a scanned library stays `ok`. */

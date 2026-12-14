@@ -3,10 +3,10 @@ import {
   ChevronIcon, Collapse, DotsIcon, Menu, MovieIcon, SeriesIcon, SkeletonBar, usePhoneLayout, type MenuEntry,
 } from '@kow/shared'
 import type { Job, LibraryCounts } from '../api/queries/jobs'
-import { Progress } from '../components/JobProgress'
+import { ProgressBar } from '../components/ProgressBar'
 import { LibraryDetails, LibrarySheet } from './LibraryDetails'
 import { Dash, StatusPill } from './LibraryStatus'
-import type { LibraryRow } from './librariesModel'
+import { libraryProgress, type LibraryRow } from './librariesModel'
 import { AppLink, libraryPath } from '../router'
 import './LibraryCards.css'
 
@@ -82,6 +82,7 @@ function LibraryCard({ row, counts, jobs, now, open, selecting, selectedIds, onT
   const movies = lib.kind === 'movies'
   const count = movies ? counts?.movies : counts?.series
   const unit = movies ? (count === 1 ? 'movie' : 'movies') : (count === 1 ? 'show' : 'shows')
+  const progress = libraryProgress(lib.id, lib.name, jobs)
 
   return (
     <li className="library-card" data-material="panel" data-selected={selected || undefined}>
@@ -164,7 +165,13 @@ function LibraryCard({ row, counts, jobs, now, open, selecting, selectedIds, onT
           <DotsIcon />
         </Menu>
       </div>
-      {running && <div className="library-card-progress"><Progress job={running} library={lib.name} /></div>}
+      {progress && (
+        <div className="library-card-progress">
+          {progress.bar
+            ? <ProgressBar key={progress.key} done={progress.bar.done} total={progress.bar.total} text={<span>{progress.text}</span>} label={progress.label} />
+            : <span className="live-walk">{progress.text}</span>}
+        </div>
+      )}
       {phone ? open && (
         <LibrarySheet onClose={onToggle} row={row} counts={counts} jobs={jobs} now={now}
           onOpen={actions.onOpen} onScan={actions.onScan} onRefreshMetadata={actions.onRefreshMetadata} onEdit={actions.onEdit}

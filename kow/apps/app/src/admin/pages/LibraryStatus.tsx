@@ -27,7 +27,13 @@ export function RunPill({ children }: { children: ReactNode }) {
 
 /** The library state's words; the cell's title keeps the full label when a column is narrow. */
 export function statusLabel(kind: StatusKind, job: Job | undefined): string {
-  if (kind === 'running') return job?.kind === 'metadata' ? 'Matching metadata' : 'Scanning'
+  if (kind === 'running') {
+    if (job?.kind === 'metadata') return 'Matching metadata'
+    if (job?.kind === 'segments' || job?.kind === 'segments.now' || job?.kind === 'segments.community') {
+      return 'Detecting segments'
+    }
+    return 'Scanning'
+  }
   if (kind === 'new') return 'Not scanned yet'
   if (kind === 'failed') return 'Failed files'
   if (kind === 'healthy') return 'Healthy'

@@ -288,11 +288,11 @@ function seedDataDir() {
 // ---------- local seed (this host only) ----------
 // The rows a recreated .data gets back (docs/migration-baseline.md, MB1). The seed holds account logins
 // and test users: it lives in .secrets (in no repo), is never committed, and moss's code knows nothing about it.
-// DEV_SEED_DIR overrides it, for testing ./dev reset against a copy.
+// DEV_SEED_DIR overrides it, for testing ./dev seed and ./dev reset against a copy.
 // Where moss keeps the post lists of on-demand Usenet files, under its data folder.
 const LAYOUTS = join('usenet', 'layouts')
 const SEED_DIR = process.env.DEV_SEED_DIR ? resolve(process.env.DEV_SEED_DIR) : join(ROOT, '.secrets', 'moss-seed')
-const SEED_TABLES = ['download_clients', 'indexers', 'custom_formats', 'quality_profiles', 'quality_sizes']
+const SEED_TABLES = ['download_clients', 'indexers', 'custom_formats', 'quality_profiles', 'quality_sizes', 'libraries']
 const SEALED_PREFIX = 'sealed:v1:'
 
 function sqlLiteral(v) {
@@ -308,6 +308,18 @@ function writePrivate(path, data) {
   writeFileSync(partial, data, { mode: 0o600 })
   chmodSync(partial, 0o600)
   renameSync(partial, path)
+}
+
+// Formats one exported row for seed.sql. Libraries upsert by id instead of deleting first so running
+// `./dev seed` on an existing database never triggers ON DELETE CASCADE on scanned media.
+function seedInsertSql(table, columns, row) {
+  if (table === 'libraries') {
+    const quotedCols = columns.map((c) => `"${c}"`).join(', ')
+    const values = columns.map((c) => sqlLiteral(c === 'last_scan_at' ? null : row[c])).join(', ')
+    const updates = columns.filter((c) => c !== 'id' && c !== 'last_scan_at').map((c) => `"${c}" = excluded."${c}"`).join(', ')
+    return `INSERT INTO libraries (${quotedCols}) VALUES (${values}) ON CONFLICT(id) DO UPDATE SET ${updates};`
+  }
+  return `INSERT INTO ${table} (${columns.join(', ')}) VALUES (${columns.map((c) => sqlLiteral(row[c])).join(', ')});`
 }
 
 // Writes the seed tables of .data/moss.db (read-only, one snapshot) to .secrets/moss-seed/seed.sql, and copies
@@ -329,10 +341,10 @@ function seedExport() {
       const columns = db.prepare(`PRAGMA table_info("${table}")`).all().map((c) => c.name)
       if (columns.length === 0) throw new Error(`seed-export: no table ${table} in ${file}`)
       const rows = db.prepare(`SELECT ${columns.map((c) => `"${c}"`).join(', ')} FROM "${table}" ORDER BY rowid`).all()
-      lines.push(`DELETE FROM ${table};`) // the seed replaces any default rows a new schema has
+      if (table !== 'libraries') lines.push(`DELETE FROM ${table};`) // replace any default rows a new schema has
       for (const row of rows) {
         if (typeof row.secret === 'string' && row.secret.startsWith(SEALED_PREFIX)) sealed++
-        lines.push(`INSERT INTO ${table} (${columns.join(', ')}) VALUES (${columns.map((c) => sqlLiteral(row[c])).join(', ')});`)
+        lines.push(seedInsertSql(table, columns, row))
       }
       counts.push(`${table} ${rows.length}`)
     }
@@ -358,7 +370,7 @@ function seedExport() {
   console.log(hasKey ? `secret.key copied (${sealed} sealed secrets)` : 'no secret.key yet: the secrets are plain text (moss seals them at its next start)')
 }
 
-// ---------- reset ----------
+// ---------- seed / reset ----------
 // A port nobody listens on, picked by the OS.
 function freePort() {
   return new Promise((res, rej) => {
@@ -372,30 +384,44 @@ async function mossAnswers(port) {
   try { return (await fetch(`http://127.0.0.1:${port}/healthz`)).ok } catch { return false }
 }
 
-// Reads the seed files before anything is moved, so a missing or unreadable seed changes nothing.
-function readSeed() {
-  const files = { sql: join(SEED_DIR, 'seed.sql'), users: join(SEED_DIR, 'users.json') }
-  for (const f of Object.values(files)) {
-    try { accessSync(f, fsConstants.R_OK) } catch { throw new Error(`reset: cannot read ${f}; run ./dev seed-export (users.json is written by hand)`) }
+async function ensureMossStopped(cmd) {
+  if (!process.env.DEV_DATA_DIR && (await mossAnswers(mossPort))) {
+    throw new Error(`${cmd}: a moss answers on :${mossPort} and may use ${DATA_DIR}; stop it first (./dev, ./dev moss or ./dev public)`)
   }
-  const users = JSON.parse(readFileSync(files.users, 'utf8'))
-  if (users.users?.filter((u) => u.is_admin).length !== 1) throw new Error(`reset: ${files.users} must list exactly one user with is_admin`)
-  const key = join(SEED_DIR, 'secret.key')
-  return { sql: readFileSync(files.sql, 'utf8'), users, key: existsSync(key) ? key : null }
+}
+
+// Reads the seed files before anything is changed, so a missing or unreadable seed changes nothing.
+function readSeed(cmd, { needUsers = true } = {}) {
+  const sqlFile = join(SEED_DIR, 'seed.sql')
+  const usersFile = join(SEED_DIR, 'users.json')
+  try { accessSync(sqlFile, fsConstants.R_OK) } catch { throw new Error(`${cmd}: cannot read ${sqlFile}; run ./dev seed-export`) }
+  const sql = readFileSync(sqlFile, 'utf8')
+  const keyFile = join(SEED_DIR, 'secret.key')
+  const key = existsSync(keyFile) ? keyFile : null
+  if (!key && sql.includes(SEALED_PREFIX)) {
+    throw new Error(`${cmd}: ${keyFile} is missing, but ${sqlFile} contains sealed secrets`)
+  }
+  let users = null
+  if (needUsers) {
+    try { accessSync(usersFile, fsConstants.R_OK) } catch { throw new Error(`${cmd}: cannot read ${usersFile}; users.json is written by hand`) }
+    users = JSON.parse(readFileSync(usersFile, 'utf8'))
+    if (users.users?.filter((u) => u.is_admin).length !== 1) throw new Error(`${cmd}: ${usersFile} must list exactly one user with is_admin`)
+  }
+  return { sql, users, key }
 }
 
 // Runs moss on DATA_DIR on `port` until it answers /healthz. Never 8080: a moss of another session may hold it.
-async function startResetMoss(svc, port) {
+async function startResetMoss(svc, port, cmd) {
   svc.env = { KOWNIP_SERVER_DATA_DIR: DATA_DIR, KOWNIP_SERVER_HTTP_ADDR: `127.0.0.1:${port}`, KOWNIP_MEDIA_DIR: MEDIA_DIR }
   svc.ready = { http: `http://127.0.0.1:${port}/healthz` }
   startChild(svc)
-  if (!(await waitReady(svc))) throw new Error(`reset: moss did not answer on 127.0.0.1:${port}`)
+  if (!(await waitReady(svc))) throw new Error(`${cmd}: moss did not answer on 127.0.0.1:${port}`)
 }
 
 // Makes the seed users through moss's API, so moss hashes the passwords and checks its own rules. The setup call
 // needs no token while no user exists; the rest send the admin's bearer token (exempt from the Origin check).
 // A failure names the call and moss's error code, never a password or token.
-async function makeUsers(port, seed) {
+async function makeUsers(port, seed, cmd) {
   const base = `http://127.0.0.1:${port}/api/v1`
   let token = ''
   const call = async (method, path, body) => {
@@ -405,11 +431,11 @@ async function makeUsers(port, seed) {
       body: JSON.stringify(body),
     })
     const json = await res.json().catch(() => ({}))
-    if (!res.ok) throw new Error(`reset: ${method} /api/v1${path} answered ${res.status} ${json.code ?? json.error?.code ?? ''}`.trim())
+    if (!res.ok) throw new Error(`${cmd}: ${method} /api/v1${path} answered ${res.status} ${json.code ?? json.error?.code ?? ''}`.trim())
     return json
   }
   const admin = seed.users.find((u) => u.is_admin)
-  if (admin.permissions?.length) throw new Error('reset: users.json gives the admin permissions; an admin has them all, remove them')
+  if (admin.permissions?.length) throw new Error(`${cmd}: users.json gives the admin permissions; an admin has them all, remove them`)
   const setup = await call('POST', '/auth/setup', { username: admin.username, display_name: admin.display_name, password: admin.password })
   token = setup.token
   const ids = new Map([[admin.username, setup.user.id]])
@@ -421,31 +447,108 @@ async function makeUsers(port, seed) {
   return [...ids.keys()]
 }
 
+function buildMossForSeed(cmd) {
+  if (spawnSync('cargo', ['--version']).status !== 0) throw new Error(`${cmd}: cargo is not installed or not on PATH`)
+  const svc = { name: 'moss', pkg: 'moss', binName: 'moss', exited: true }
+  return cargoBuild(svc).then((ok) => {
+    if (!ok) return null
+    svc.cmd = svc.bin
+    svc.args = []
+    return svc
+  })
+}
+
+async function initSchemaAndUsers(svc, seed, cmd) {
+  const port = await freePort()
+  let made
+  try {
+    await startResetMoss(svc, port, cmd)
+    made = await makeUsers(port, seed.users, cmd)
+  } finally {
+    await stopChild(svc, 30000)
+  }
+  if (!svc.exited) throw new Error(`${cmd}: moss did not stop`)
+  log(`users made: ${made.join(', ')}`)
+}
+
+// Ensures DATA_DIR/secret.key matches the seed's key before applying seed.sql.
+function syncSecretKey(seed, cmd, dbPath) {
+  if (!seed.key) return
+  const dest = join(DATA_DIR, 'secret.key')
+  const seedKey = readFileSync(seed.key)
+  if (existsSync(dest)) {
+    if (readFileSync(dest).equals(seedKey)) return
+    if (dbPath && existsSync(dbPath)) {
+      const db = new DatabaseSync(dbPath, { readOnly: true })
+      try {
+        const n = db.prepare(`SELECT count(*) AS n FROM signin_providers WHERE secret LIKE '${SEALED_PREFIX}%'`).get().n
+        if (n > 0) {
+          throw new Error(`${cmd}: ${dest} differs from ${seed.key} and signin_providers has sealed secrets; run ./dev reset or re-export with ./dev seed-export`)
+        }
+      } finally { db.close() }
+    }
+  }
+  copyFileSync(seed.key, dest)
+  chmodSync(dest, 0o600)
+}
+
 // Applies seed.sql (one BEGIN/COMMIT) with foreign keys on. On an error nothing of it is kept.
-function applySeed(sql) {
+function applySeed(sql, cmd) {
   const db = new DatabaseSync(join(DATA_DIR, 'moss.db'))
   try {
     db.exec('PRAGMA foreign_keys = ON')
     try { db.exec(sql) } catch (e) {
       if (db.isTransaction) db.exec('ROLLBACK')
-      throw new Error(`reset: seed.sql did not apply (${e.message}); nothing from it was kept. Fix the seed (./dev seed-export, or edit it to match the schema)`)
+      throw new Error(`${cmd}: seed.sql did not apply (${e.message}); nothing from it was kept. Fix the seed (./dev seed-export, or edit it to match the schema)`)
     }
     return SEED_TABLES.map((t) => `${t} ${db.prepare(`SELECT count(*) AS n FROM "${t}"`).get().n}`)
   } finally { db.close() }
 }
 
+// Applies the local seed from .secrets/moss-seed to DATA_DIR without wiping existing data.
+// If DATA_DIR has no database or no users yet, moss is initialized and seed users are created first.
+async function runSeed() {
+  await ensureMossStopped('seed')
+  const dbPath = join(DATA_DIR, 'moss.db')
+  const hasDb = existsSync(dbPath)
+  let userCount = 0
+  if (hasDb) {
+    const db = new DatabaseSync(dbPath, { readOnly: true })
+    try {
+      userCount = db.prepare('SELECT count(*) AS n FROM users').get().n
+    } catch (e) {
+      throw new Error(`seed: ${dbPath} is not initialized (${e.message}); run ./dev reset`)
+    } finally { db.close() }
+  }
+  const needsInit = !hasDb || userCount === 0
+  const seed = readSeed('seed', { needUsers: needsInit })
+  let svc = null
+  if (needsInit) {
+    svc = await buildMossForSeed('seed')
+    if (!svc) throw new Error('seed: moss build failed; nothing was changed')
+  }
+  mkdirSync(DATA_DIR, { recursive: true })
+  syncSecretKey(seed, 'seed', hasDb ? dbPath : null)
+  if (needsInit) await initSchemaAndUsers(svc, seed, 'seed')
+  log(`seed applied: ${applySeed(seed.sql, 'seed').join(', ')}`)
+  copySeedLayouts()
+}
+
+// Copies the seed's post lists of on-demand Usenet files into DATA_DIR, keeping any blob already there. moss's
+// usenet.layouts job (2 minutes after start, then daily) brings each file back once its library exists.
+function copySeedLayouts() {
+  if (existsSync(join(SEED_DIR, 'usenet-layouts'))) {
+    cpSync(join(SEED_DIR, 'usenet-layouts'), join(DATA_DIR, LAYOUTS), { recursive: true, force: false })
+  }
+}
+
 // Recreates DATA_DIR from the local seed (docs/migration-baseline.md, step 3). The old folder is moved to
 // <parent>/.data-old/<UTC stamp>/, never deleted. Prints counts and usernames, never seed values.
 async function reset() {
-  if (!process.env.DEV_DATA_DIR && (await mossAnswers(mossPort))) {
-    throw new Error(`reset: a moss answers on :${mossPort} and may use ${DATA_DIR}; stop it first (./dev, ./dev moss or ./dev public)`)
-  }
-  const seed = readSeed()
-  if (spawnSync('cargo', ['--version']).status !== 0) throw new Error('reset: cargo is not installed or not on PATH')
-  const svc = { name: 'moss', pkg: 'moss', binName: 'moss', exited: true }
-  if (!(await cargoBuild(svc))) throw new Error('reset: moss build failed; nothing was moved')
-  svc.cmd = svc.bin
-  svc.args = []
+  await ensureMossStopped('reset')
+  const seed = readSeed('reset')
+  const svc = await buildMossForSeed('reset')
+  if (!svc) throw new Error('reset: moss build failed; nothing was moved')
 
   if (existsSync(DATA_DIR)) {
     const old = join(dirname(DATA_DIR), '.data-old', new Date().toISOString().replace(/\.\d+Z$/, 'Z').replaceAll(':', '-'))
@@ -458,9 +561,7 @@ async function reset() {
     // The post lists of on-demand Usenet files: moss's daily usenet.layouts job brings each file back once its library is added.
     if (existsSync(join(old, LAYOUTS))) cpSync(join(old, LAYOUTS), join(DATA_DIR, LAYOUTS), { recursive: true })
   } else mkdirSync(DATA_DIR, { recursive: true })
-  if (existsSync(join(SEED_DIR, 'usenet-layouts'))) {
-    cpSync(join(SEED_DIR, 'usenet-layouts'), join(DATA_DIR, LAYOUTS), { recursive: true, force: false })
-  }
+  copySeedLayouts()
   if (seed.key) {
     copyFileSync(seed.key, join(DATA_DIR, 'secret.key'))
     chmodSync(join(DATA_DIR, 'secret.key'), 0o600)
@@ -468,17 +569,8 @@ async function reset() {
 
   // moss creates the schema on its first start, and the users are made in that run. The seed rows come last, with
   // moss stopped: moss has no switch for its background jobs, so it never runs with the seed's accounts here.
-  const port = await freePort()
-  let made
-  try {
-    await startResetMoss(svc, port)
-    made = await makeUsers(port, seed.users)
-  } finally {
-    await stopChild(svc, 30000)
-  }
-  if (!svc.exited) throw new Error('reset: moss did not stop')
-  log(`users made: ${made.join(', ')}`)
-  log(`seed applied: ${applySeed(seed.sql).join(', ')}`)
+  await initSchemaAndUsers(svc, seed, 'reset')
+  log(`seed applied: ${applySeed(seed.sql, 'reset').join(', ')}`)
 }
 
 // ---------- main ----------
@@ -537,7 +629,8 @@ function usage(presetName) {
   console.log('Presets:')
   for (const [n, p] of Object.entries(PRESETS)) console.log(`  ${n.padEnd(20)} ${p.desc}`)
   console.log('\nCommands:')
-  console.log(`  ${'seed-export'.padEnd(20)} write the local dev seed (download clients, indexers, formats, profiles, sizes) from .data to .secrets/moss-seed`)
+  console.log(`  ${'seed-export'.padEnd(20)} write the local dev seed (download clients, indexers, formats, profiles, sizes, libraries) from .data to .secrets/moss-seed`)
+  console.log(`  ${'seed'.padEnd(20)} apply the local dev seed from .secrets/moss-seed to .data without wiping existing data (stop moss first)`)
   console.log(`  ${'reset'.padEnd(20)} move .data to .data-old/<stamp>, recreate it and restore the seed from .secrets/moss-seed (stop moss first)`)
   console.log('\nOptions:')
   console.log('  --no-watch            disable automatic moss rebuilds')
@@ -563,6 +656,7 @@ async function main() {
   const name = rest[0] ?? 'default'
   if (name === 'list' || name === 'help' || (flags.help && rest.length === 0)) return usage()
   if (name === 'seed-export') return seedExport()
+  if (name === 'seed') return runSeed()
   if (name === 'reset') return reset()
   const preset = PRESETS[name]
   if (!preset) { console.error(`unknown preset "${name}"\n`); usage(); process.exit(2) }

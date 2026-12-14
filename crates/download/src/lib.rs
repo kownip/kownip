@@ -207,23 +207,26 @@ pub struct Connection {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Verify {
-    /// Every article of every playable file (video files and the archive
-    /// volumes that hold them).
+    /// No sweep: the import reads each file's first article (names, sizes,
+    /// container signatures) and probes the head and tail of each file. The
+    /// file is playable at once; its first health check STATs every article
+    /// and starts right after the import.
     #[default]
+    Header,
+    /// Every article of every playable file (video files and the archive
+    /// volumes that hold them), before the file is imported.
     Full,
-    /// A sample of about 5 % of the articles.
-    Sample,
 }
 
 impl Verify {
     /// Every value, in the order the API lists them.
-    pub const ALL: [Verify; 2] = [Verify::Full, Verify::Sample];
+    pub const ALL: [Verify; 2] = [Verify::Header, Verify::Full];
 
     /// The stored and API name.
     pub fn key(self) -> &'static str {
         match self {
+            Verify::Header => "header",
             Verify::Full => "full",
-            Verify::Sample => "sample",
         }
     }
 

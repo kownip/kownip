@@ -94,7 +94,7 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
   const [minutes, setMinutes] = useState(client?.seed_minutes != null ? String(client.seed_minutes) : '')
   const [connections, setConnections] = useState(client?.connections != null ? String(client.connections) : '')
   // A client saved before the setting (null or missing) checks every article.
-  const [verify, setVerify] = useState<Verify>(client?.verify ?? 'full')
+  const [verify, setVerify] = useState<Verify>(client?.verify ?? 'header')
   // The same for the health check settings: null or missing is moss's default.
   const [onUnhealthy, setOnUnhealthy] = useState<OnUnhealthy>(client?.on_unhealthy ?? 'research')
   const [repair, setRepair] = useState<Repair>(client?.repair ?? 'on')
@@ -427,10 +427,10 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
           </Field>
         )}
         {kind === 'usenet' && (
-          <Field label="Article check" wide hint="Before a release is added, check that its articles exist on the server. Every article is slower but finds more broken releases." error={errorOf('verify')}>
+          <Field label="Article check" wide hint="Quick adds a release at once and the health check then looks at every article. Every article first waits for that check, which takes longer the bigger the release." error={errorOf('verify')}>
             <select value={verify} onChange={(e) => { setVerify(e.target.value as Verify); edit() }}>
-              <option value="full">Every article</option>
-              <option value="sample">A sample (5 %)</option>
+              <option value="header">Quick</option>
+              <option value="full">Every article first</option>
             </select>
           </Field>
         )}
