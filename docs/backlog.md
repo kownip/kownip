@@ -86,6 +86,8 @@ see the tests in `src/playback/`. Open:
 
 ## Containerization: bundle ffmpeg and the libraries it needs
 
+The image itself is now C1 in `TODO.md`; this section stays as its design notes until C1 is merged.
+
 Raised 2026-11-18. **Do this when the image is built; do not leave it to the host.** The image must ship its own
 pinned ffmpeg and set `KOWNIP_TRANSCODE_FFMPEG_PATH` to it, because what moss can transcode depends on that binary, and moss
 cannot add what the build lacks.
@@ -137,14 +139,45 @@ missing library obvious; it needs an API spec change, so it is a separate decisi
 Decided 2026-12-09 (owner): the owner hopes kownip is later packaged by linuxserver.io. Design our own image so that
 move is easy, and because these are good habits anyway:
 
-- **Image name and tags:** `ghcr.io/kownip/kownip`; `:edge` for each `main` build, `:sha-<7>` per commit; `:latest` and
-  version tags from the first release (decided 2026-12-09, X4e).
+- **Image name and tags:** `ghcr.io/kownip/kownip`; `:unstable` rebuilt on every push to `main` (no nightly build for now), `:sha-<7>` per commit;
+  `:stable` and version tags once versioning starts (decided 2026-12-09, X4e; `:edge` renamed to `:unstable` and
+  `:latest` replaced by `:stable` 2026-12-14). Open: whether `:latest` also points at `:stable`, so a pull with no tag
+  works (with no `:latest`, `docker pull ghcr.io/kownip/kownip` fails).
 - **Versioned releases** that an outside builder can track (release tags and notes).
 - **All state in one data folder** (`/config` in the image), media mounted on their own paths, nothing written elsewhere.
 - **Runs as any user:** no root needed at run time; works with the host user and group IDs (`PUID`/`PGID` style) and
   with `--user`.
 - **Settings by environment variables** (`KOWNIP_*`), with every setting documented.
 - **A plain Linux build:** standard glibc (or musl) build for amd64 and arm64, ffmpeg as a normal dependency (see above).
+
+## Versioning from commit messages
+
+Decided 2026-12-14 (owner): versions come from Conventional Commit messages, checked by commitlint. Parked because
+kownip is pre-alpha: no version numbers, release tags or `:stable` image until the owner says versioning starts. Until
+then `main` builds publish only `:unstable` and `:sha-<7>` (see "Image goals" above).
+
+The rules when it starts:
+
+- `fix:` bumps the patch, `feat:` the minor, a breaking change (`!` or a `BREAKING CHANGE:` footer) the major. Other
+  types (`docs`, `test`, `refactor`, `style`, `perf`, `build`, `ci`, `chore`) bump nothing. While the version is `0.x`,
+  decide whether a breaking change bumps the minor (common for `0.x`) or goes straight to `1.0.0`.
+- One version for the whole repo: the workspace `version` in `Cargo.toml` (now `0.1.0`, unused) and `kow/package.json`
+  (`0.0.0`) move together.
+- A release makes a `vX.Y.Z` git tag, release notes made from the commits, and the image tags `:X.Y.Z`, `:X.Y` and
+  `:stable` (linuxserver.io tracks release tags; see "Image goals").
+
+Open decisions:
+
+- The tool: commitlint only checks messages. The bump and changelog need another tool, such as release-plz or
+  cocogitto (Rust), or release-please or semantic-release (Node).
+- Merge commits: ours are written `merge: <branch>, ...`, and `merge` is not a type in `@commitlint/config-conventional`.
+  Add it as a type that bumps nothing, or ignore merge commits.
+- Where commitlint runs: a `commit-msg` hook, CI on each push to `main`, or both. The check could start before
+  versioning does, so the history is clean when it starts. That is also the owner's call.
+
+Gate: commitlint fails a commit message with no type and passes this repo's last 300 messages; in a test repo the tool
+turns a `fix:` into a patch bump, a `feat:` into a minor bump and a `feat!:` into the bump chosen above, and writes the
+tag and notes; a release build pushes `:X.Y.Z`, `:X.Y` and `:stable` next to `:unstable`.
 
 ## Gates for the open playback items
 
