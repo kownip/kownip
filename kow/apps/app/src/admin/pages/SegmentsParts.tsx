@@ -2,7 +2,7 @@
 import { ErrorIcon, LockIcon, useErrorToast, useToast } from '@kow/shared'
 import { useSettings } from '../api/queries/settings'
 import { useDetectSegments, type AdminSegment, type DetectTarget, type SegmentKind } from '../api/queries/segments'
-import { SEGMENTS_SETTINGS } from '../components/navItems'
+import { SEGMENTS_PATH } from '../components/navItems'
 import { Link, useNavigate } from '../router'
 import { settingsKey } from './settingsModel'
 import { KIND_LABEL, KIND_ORDER, spanText, timelineBlocks } from './segmentsModel'
@@ -21,7 +21,7 @@ export function DetectionOffNote() {
     <div className="banner" role="status">
       <ErrorIcon />
       <span>Detection is off. kownip finds no new segments. The player still skips the segments that are stored.</span>
-      <Link className="btn" to={SEGMENTS_SETTINGS}>Open settings</Link>
+      <Link className="btn" to={SEGMENTS_PATH}>Open settings</Link>
     </div>
   )
 }

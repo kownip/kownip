@@ -1,8 +1,6 @@
 :where(html[data-app="admin"]) {
-/* The Segments pages: a search and lists of titles, a bar per file with a block per segment, and a panel per kind on a
+/* The Segments tab and the pages under it: a search and lists of titles, a bar per file with a block per segment, and a panel per kind on a
    file's page. Content is a quiet Surface, never glass. */
-/* stretch: on a phone the Segments page is also a .page-head, whose align-items: center would centre and shrink each panel
-   in this column. */
 .seg-page { display: flex; flex-direction: column; align-items: stretch; gap: 16px; }
 /* Fixed status hues, not --accent: the accent follows the user's theme and would match one of them. Recap and preview
    are both light, so preview is drawn hollow (striped on the bar). */
@@ -14,7 +12,6 @@
 .seg-muted { color: var(--muted); }
 
 /* The search and the title lists */
-.seg-panel { display: grid; gap: 12px; }
 .seg-search { display: grid; gap: 10px; max-width: 560px; }
 .seg-hits { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
 .seg-hits a { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 10px 12px; border-radius: var(--radius-item); color: var(--text); text-decoration: none; }
@@ -74,7 +71,7 @@
 .seg-edit-row .form-error { flex: 1 1 100%; margin: 0; }
 .seg-field { display: grid; gap: 4px; width: 9rem; color: var(--muted); font-size: var(--fs-xs); }
 
-/* What detection reads in each library (on the settings view) */
+/* What detection reads in each library (on the Segments tab) */
 .seg-libraries { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
 .seg-library { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; padding: 12px 0; border-bottom: 1px solid var(--surface-line); }
 .seg-library:last-child { border-bottom: 0; }

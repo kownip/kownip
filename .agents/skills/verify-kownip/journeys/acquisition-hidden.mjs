@@ -29,9 +29,9 @@ const VIEWER_PAGES = (ids) => [
 ]
 /** The admin portal, every page of the side rail and its settings tabs. */
 const ADMIN_PAGES = (ids) => [
-  ...['dashboard', 'library', 'library/settings/defaults', 'library/settings/metadata', 'library/settings/naming', 'jobs',
+  ...['dashboard', 'library', 'library/settings/defaults', 'library/settings/metadata', 'library/settings/segments', 'library/settings/naming', 'jobs',
     'jobs/settings', 'queue', 'settings', 'settings?area=signin', 'settings?area=logs', 'playback', 'playback?area=transcoding',
-    'segments', 'segments/settings', 'users', 'apps', 'apps/strm', 'apps/webdav', 'apps/mount', 'apps/keys', 'issues', 'logs',
+    'users', 'apps', 'apps/strm', 'apps/webdav', 'apps/mount', 'apps/keys', 'issues', 'logs',
     'developer'].map((p) => [`admin-${p.replace(/\W+/g, '-')}`, `/admin/${p}`]),
   ...(ids.job ? [['admin-job', `/admin/jobs/${ids.job}`]] : []),
   ['more-system', '/more/system', 'phone'],

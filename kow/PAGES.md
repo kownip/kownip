@@ -90,8 +90,8 @@ settings Sharing tab) use one set of parts from `packages/shared/src/components/
   and secret rows show the value or "Configured" and have no control.
 - **Settings** has **General**, **Sign-in**, and **Maintenance**. General includes browser preferences
   and server settings. **Playback** has **Playback** and **Transcoding**. **Library settings** has
-  **General**, **Metadata**, **Naming** (the naming form, not setting rows) and **Sharing** (the .strm
-  export, WebDAV and Local mount), with routes under `/library/settings/`. Library keeps all four tabs visible. Settings and Playback hide tabs with no visible rows. `settingsModel.ts` assigns keys
+  **General**, **Metadata**, **Segments** (below), **Naming** (the naming form, not setting rows) and **Sharing** (the .strm
+  export, WebDAV and Local mount), with routes under `/library/settings/`. Library keeps all five tabs visible. Settings and Playback hide tabs with no visible rows. `settingsModel.ts` assigns keys
   to tabs. Unknown keys go to Maintenance and count as advanced. `ACQUISITION_` keys are shown on the Requests
   settings view. The **Tasks** area lives at `/jobs/settings`, without a tab strip. Open it from the Settings
   button on the Jobs title row or from the Settings link under Jobs in the side rail.
@@ -450,18 +450,18 @@ The same people carry a warning "No access" pill (`.pill.warn`, in `ListPage.css
 
 ## Segments
 
-`apps/app/src/admin/pages/Segments*.tsx` (routes `/segments`, `/segments/settings`, `/segments/series/:id`,
-`/segments/items/:id`, `/segments/files/:id`) show and fix the intro, recap and credits times the player's
+`apps/app/src/admin/pages/Segments*.tsx` are the **Segments** tab of the Library settings view
+(`/library/settings/segments`) and the pages under it (`series/:id`, `items/:id`, `files/:id`). They show and fix the intro, recap and credits times the player's
 skip buttons use. moss resolves the times; this page only shows them and sends hand edits.
 
-- **Segments:** a search for a series, movie or episode, and the series that have their own rule.
+- **Tab:** the detection switch and timing, each library's mode and daily budget, a search for a series, movie or
+  episode, the series that have their own rule, and the community sources with the data licence line moss sends in
+  `ServerInfo.attributions`. Old `/segments` links go to the same place here.
 - **Series:** the scheduled-detection rule (As the library, Always, Never), "Detect now", and per season a
   bar per episode with a block per segment, chips per kind, and "Detect season".
 - **File:** a panel per kind with the spans in use, the source and how sure it is, and "What each source
   found". Edit opens a modal (bottom drawer on a phone); saving locks the kind. Lock keeps the current times.
   Reset drops the hand edit and the lock. "Resolve again" asks moss to choose again; locked kinds stay.
-- **Settings:** the detection switch and timing, each library's mode and daily budget, and the community
-  sources with the data licence line moss sends in `ServerInfo.attributions`.
 - **Colours:** fixed status hues per kind, never `--accent` (it follows the theme). Preview is hollow.
 - **Header actions:** text buttons on a title row go in `.kow-page-actions` (shared `PageHeader.css`): at the right
   on a wide screen, on their own line under the title on a phone. Icon controls stay on the title line.

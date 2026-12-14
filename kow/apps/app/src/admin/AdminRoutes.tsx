@@ -1,4 +1,4 @@
-import { Navigate as AppNavigate, Route, Routes, useParams, useSearchParams } from 'react-router'
+import { Navigate as AppNavigate, Route, Routes, useLocation, useParams, useSearchParams } from 'react-router'
 import { RequireAuth, useAcquisition, useServerInfo } from '@kow/shared'
 import { useAdminRoot } from './adminRoot'
 import { RecentSignInProvider } from './api/recentSignIn'
@@ -10,8 +10,7 @@ import { Queue } from './pages/Queue'
 import { TaskPage } from './pages/TaskPage'
 import { Libraries } from './pages/Libraries'
 import { More } from './pages/More'
-import { JobsSettings, PlaybackSettings, SegmentsSettings, Settings } from './pages/Settings'
-import { Segments } from './pages/Segments'
+import { JobsSettings, PlaybackSettings, Settings } from './pages/Settings'
 import { SegmentsSeries } from './pages/SegmentsSeries'
 import { SegmentsFile, SegmentsItem } from './pages/SegmentsFile'
 import { Setup } from './pages/Setup'
@@ -26,6 +25,7 @@ import { ReleaseRules } from './pages/ReleaseSettings'
 import { Releases } from './pages/Releases'
 import { RequestSettings, Requests } from './pages/Requests'
 import { Placeholder } from './pages/Placeholder'
+import { SEGMENTS_PATH } from './components/navItems'
 import { Navigate, libraryPath } from './router'
 
 function ToLibrary() {
@@ -54,6 +54,13 @@ function FromAcquisition() {
 /** The old settings views of Releases and Download (`/releases/settings/<tab>`): their tabs are pages of their own now. */
 function FromOldSettings({ page, first }: { page: string; first: string }) {
   return <Navigate to={`${page}/${useParams().area ?? first}`} replace />
+}
+
+/** The old Segments page and the pages under it (`/segments/files/<id>`): all are under the Library settings now. */
+function FromSegments() {
+  const rest = useParams()['*'] ?? ''
+  const { search } = useLocation()
+  return <Navigate to={`${SEGMENTS_PATH}${rest && rest !== 'settings' ? `/${rest}` : ''}${search}`} replace />
 }
 
 /** The pages that find and download new media. */
@@ -96,6 +103,9 @@ export function AdminPages() {
           <Route path="library" element={<Libraries />} />
           <Route path="library/settings" element={<Navigate to="/library/settings/defaults" replace />} />
           <Route path="library/settings/:area" element={<Settings scope="library" />} />
+          <Route path="library/settings/segments/series/:id" element={<SegmentsSeries />} />
+          <Route path="library/settings/segments/items/:id" element={<SegmentsItem />} />
+          <Route path="library/settings/segments/files/:id" element={<SegmentsFile />} />
           <Route path="libraries" element={<Navigate to="/library" replace />} />
           {/* A library's page is the app's; an old portal link goes there. */}
           <Route path="libraries/:id" element={<ToLibrary />} />
@@ -106,11 +116,7 @@ export function AdminPages() {
           <Route path="tasks/:id" element={<TaskPage />} />
           <Route path="settings" element={<Settings />} />
           <Route path="playback" element={<PlaybackSettings />} />
-          <Route path="segments" element={<Segments />} />
-          <Route path="segments/settings" element={<SegmentsSettings />} />
-          <Route path="segments/series/:id" element={<SegmentsSeries />} />
-          <Route path="segments/items/:id" element={<SegmentsItem />} />
-          <Route path="segments/files/:id" element={<SegmentsFile />} />
+          <Route path="segments/*" element={<FromSegments />} />
           <Route path="users" element={<Users />} />
           <Route path="apps" element={<Apps />} />
           <Route path="apps/keys" element={<AccessKeys />} />
