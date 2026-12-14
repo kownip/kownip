@@ -51,5 +51,5 @@ node --no-warnings $V drive settings-pages   # about 2 minutes, 72 states
   seen.
 - At phone width the page scrolls inside the app shell, not the document, so a "full height" shot is one screen. The
   geometry checks cover the whole page; the shot shows only its top.
-- The area fades for about 300 ms when the tab changes. The journey waits 500 ms after the network is idle before a
+- The area fades when the tab changes (220 ms in, 150 ms out). The journey waits 500 ms after the network is idle before a
   shot.

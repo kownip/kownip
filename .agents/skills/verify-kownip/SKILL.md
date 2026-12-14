@@ -1,6 +1,6 @@
 ---
 name: verify-kownip
-description: Drive the real kownip web app (kow on a private moss) in a browser to prove that a feature works as a user sees it, with screenshots, ARIA snapshots and API answers as evidence. Use it after a change to kow or moss that a user can see (the map covers search, the settings pages at every width, reduce motion, player seeking, the acquisition switch, what is hidden while it is off, and a new server that requests a 4K film from Usenet on demand and plays it), when asked to "verify in the app", or to check a bug report. Never use it against the developer's own servers on 8080, 5174 or 4174.
+description: Drive the real kownip web app (kow on a private moss) in a browser to prove that a feature works as a user sees it, with screenshots, ARIA snapshots and API answers as evidence. Use it after a change to kow or moss that a user can see (the map covers search, the Home layout on wide windows, the settings pages at every width, reduce motion, player seeking, the acquisition switch, what is hidden while it is off, and a new server that requests a 4K film from Usenet on demand and plays it), when asked to "verify in the app", or to check a bug report. Never use it against the developer's own servers on 8080, 5174 or 4174.
 ---
 
 # verify-kownip
@@ -60,8 +60,8 @@ search, grab, on-demand import, play. It needs the local seed (`.secrets/moss-se
 
 1. Puts the seed's `secret.key` in a new data folder, starts moss once to make the schema, and stops it.
 2. With moss stopped, copies the seed's download clients, indexers, custom formats, quality profiles and sizes (not
-   its libraries: they point at the real media). Each Usenet client gets 4 connections in all (`USENET_CAP` in the
-   helper), `verify: header` and `on_demand: true`. The provider allows 100 connections over every client, and the
+   its libraries: they point at the real media). The Usenet clients share 4 connections (`USENET_CAP` in the
+   helper: each gets 4 divided by the number of clients, at least 1), `verify: header` and `on_demand: true`. The provider allows 100 connections over every client, and the
    developer's own moss holds 50 of them.
 3. Starts moss again with acquisition on and the shell's `KOWNIP_` settings (the real TMDB key), does the first-run
    setup, and adds the empty library `Movies 4K` in the run's temp folder.

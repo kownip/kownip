@@ -10,9 +10,11 @@ feature on. `acquisition.md` covers the switch; this file covers what the app sh
 
 - `hidden-pages` every page of the app and the admin portal, as an admin and a viewer, at 1280x800 and 390x844:
   no acquisition text, no error panel or `Not found`, no sideways scroll, no script error, no 5xx, and no request
-  to an acquisition route or to online search. Settings are checked in Advanced mode, so every setting is listed.
-- `hidden-gone` the addresses of acquisition pages and their aliases (`/admin/activity` is the download history)
-  show `Not found`, cleanly.
+  to an acquisition route or to online search (`ASK`, the routes of `src/server/app_tests_acquisition.rs`).
+  Settings are checked in Advanced mode, so every setting is listed.
+- `hidden-gone` the acquisition pages of the portal (`ACQUISITION_ROUTES` in
+  `kow/apps/app/src/admin/AdminRoutes.tsx`) show `Not found`, cleanly.
+- `hidden-discover` a request card link, `#/discover/<id>`, goes to Home.
 - `hidden-menus` the More menu of a movie and a series has no acquisition item and no divider left at an edge or
   doubled. A viewer's series page has no More button at all (nothing to put in it).
 - `hidden-pane` the search pane on Home has no `My requests` chip.
@@ -45,6 +47,10 @@ node --no-warnings $V drive acquisition-hidden
 - The patterns are `DENY` in `journeys/acquisition-hidden.mjs`, case-sensitive, matched per line of visible
   text and per visible `aria-label`, `title` and `placeholder`. A link named `Requests`, `Releases` or `Download`
   also counts. Keep the list the same in `bombadil/acquisition-off.ts`.
+- `ASK` (the acquisition routes) is in both files too. When moss adds an acquisition route, add it to the test in
+  `src/server/app_tests_acquisition.rs` and to both `ASK` lists. `ASK` matches the path only, so a route whose path
+  acquisition shares with other methods (PATCH of a season or an episode, the qualities) is not in it.
+- `GONE` is the acquisition routes of `AdminRoutes.tsx`, without the redirects. Keep it the same.
 - Each page is shot full height: `<who>-<device>.<page>.png` and `.aria.txt`. `gallery.html` in the journey's
   folder puts the desktop and phone shots of each page side by side. Open it to judge the layout by eye.
 - The control's findings are in `control.found.json`. Each of its lists must have entries.
@@ -81,6 +87,8 @@ ACQUISITION=default node --no-warnings $V drive set-acquisition
 - Bombadil does not report `noHttpErrorCodes` or `noConsoleErrors`. kow asks for unset preferences and gets 404
   by design, and the dev build logs React style warnings. The spec checks for error panels instead.
 - Bombadil's jumps to admin routes do nothing for a viewer: a viewer sees `Not found` there by design.
-- `/admin/activity` is an alias of the download history: `Not found` there is right while off (`hidden-gone`).
+- **App bug (2026-12-14), open.** moss registers the `usenet.layouts` schedule ("Usenet post list cleanup") also
+  while acquisition is off (`src/app/upkeep.rs`, `register` and the schedule list; from `226c3130`). `hidden-pages` fails
+  at `/admin/jobs`, which lists it. Until it is fixed, the journey and the fuzz runs fail there.
 - A page that matches `DENY` with text that is not about acquisition needs a narrower pattern, never an exception
   for the page.

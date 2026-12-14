@@ -6,6 +6,8 @@
    against the edges. */
 @media (min-width: 821px) and (min-aspect-ratio: 21 / 9) {
   .hm { --page-x: var(--page-x-wide); }
+  /* The header bar keeps the usual --pad from the window's edges, so it is wider than the page under it. */
+  .hm-bar { margin-inline: calc(var(--pad) - var(--page-x)); }
 }
 .hm--embedded { min-height: 0; padding: 0 0 24px; }
 .hm--embedded::before { display: none; }

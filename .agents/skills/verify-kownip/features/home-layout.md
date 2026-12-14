@@ -1,0 +1,47 @@
+# The wide Home page: margins, hero, and size that follows the window
+
+Above the phone layout, Home's hero art is the page's backdrop. It runs from the window's top edge, behind the
+header bar, and the first shelf sits over its foot. The poster cards, the hero's clear art, text and buttons grow with
+the window: on a 1080p window they are 1.2 times their size on a 1600x900 one. On an ultrawide window (21:9 and wider)
+the header, the text and the rows also keep further from the window's edges.
+
+## Sub-features
+
+- `home-margin` the side margin is 24px. At 21:9 and wider (above 820px) it is 3% of the width, 24px to 96px
+  (`--page-x-wide`). The header bar keeps 24px from the edges, so there it is wider than the page. The art and the
+  rows that run to the edges still do.
+- `home-under-bar` the hero art starts at the window's top edge, behind the header bar. The text, the buttons and the
+  first shelf keep their place below the bar.
+- `home-scale` a card is `168 * --card-px` wide (medium size). `--card-px` is 1px up to a 1600x900 window, then the
+  smaller of width / 1600 and height / 900, at most 2px. The card's image is asked at that width. The hero's clear art,
+  text and buttons are zoomed by the same scale (`--window-scale` on the root).
+- `home-resize` after many fast resizes the page is the same as a fresh load at that size.
+
+## How to get to it (user POV)
+
+- Open Home in a wide window, and resize the window.
+
+## Driving it with verify-kownip
+
+Preconditions:
+
+- `doctor` is all `ok`. Home has a hero (one title at least) and a shelf of posters, as the copied data has.
+
+Run `drive home-layout` (journeys/home-layout.mjs). It loads Home at 1440x900, 1920x1080 and 3440x1440 and checks the
+margin, that the hero starts at the top edge, the card width and the image width asked for, and the scale. The clear art
+and the Play button must be 1.6 times larger at 3440x1440 than at 1440x900. Then it resizes the window 60 times at
+random (380 to 3480 px wide) and, at the end of each burst, compares the page with the fresh load at that size.
+Evidence: `home-<size>.json` and `.png`, and `home-resize.png`.
+
+## Gotchas
+
+- The hero carousel moves on while the window is at phone size. After resizing, the featured title can differ from a
+  fresh load, so the journey compares only what no title changes (the clear art's size, the Play label and a tall
+  text's hero height depend on the title).
+- The scale uses the smaller of the two ratios, so a short ultrawide (3440x1440) gets the scale of its height, 1.6.
+- `--card-px` is pure CSS. `--window-scale` is set by `installWindowScale` (`kow/apps/app/src/cardSize.ts`) on each
+  resize, because CSS cannot get a plain number from a length. Cards re-render only when the scale crosses a 0.05
+  step, for the image width.
+- The title page's wide blurred backdrop showed as blocks in Safari (fixed 2026-12-14 with `will-change`). Headless
+  WebKit does not show that bug: check it in Safari by hand (an iframe of 3440x1440 in a small tab puts the page in
+  its ultrawide layout).
