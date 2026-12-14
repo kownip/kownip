@@ -1,8 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { useLocation, useNavigate } from 'react-router'
-import { AccountMenu, BrowseIcon, HomeIcon, Keycap, KownipMark, KownipWordmark, LibrariesIcon, SearchIcon, isKeyboardFocus, placeOn, useAuth, useMagnifier, type SearchHit } from '@kow/shared'
+import { AccountMenu, BrowseIcon, HomeIcon, Keycap, KownipMark, KownipWordmark, SearchIcon, placeOn, useAuth, useMagnifier, type SearchHit } from '@kow/shared'
 import { useChrome } from '../chrome'
-import { useLibraries } from '../useHomeRows'
 import { Popover } from '../Popover'
 import { FINDER_SCALE, LARGE_LIST, useLarge, useSpot } from '../finderSpot'
 import { LoungeWidget } from '../../lounge/LoungeWidget'
@@ -10,56 +9,8 @@ import { WindowPhoneChrome, usePhoneLayout } from '../../phone/PhoneChrome'
 import { RequestCard } from '../../search/RequestCard'
 import { Finder, isTyping } from './Finder'
 
-function BrowseMenu({ close, focusOnOpen }: { close: () => void; focusOnOpen: boolean }) {
-  const { Pane } = useChrome()
-  const navigate = useNavigate()
-  const libraries = useLibraries()
-  const list = useRef<HTMLUListElement>(null)
-  useEffect(() => {
-    if (!focusOnOpen || (document.activeElement !== document.body && document.activeElement !== list.current && !document.activeElement?.matches('.hm-nav-btn[aria-label="Browse libraries"]'))) return
-    const first = list.current?.querySelector<HTMLElement>('button') ?? list.current
-    first?.focus()
-  }, [focusOnOpen, libraries.length])
-  const keys = (e: KeyboardEvent<HTMLUListElement>) => {
-    if (e.key === 'Escape') {
-      e.preventDefault(); e.stopPropagation(); close()
-      document.querySelector<HTMLElement>('.hm-nav-btn[aria-label="Browse libraries"]')?.focus()
-      return
-    }
-    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
-    const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('button'))
-    const index = items.indexOf(document.activeElement as HTMLElement)
-    if (!items.length) return
-    if (e.key === 'ArrowUp' && index === 0) {
-      e.preventDefault(); e.stopPropagation()
-      document.querySelector<HTMLElement>('.hm-nav-btn[aria-label="Browse libraries"]')?.focus()
-      return
-    }
-    e.preventDefault(); e.stopPropagation()
-    items[(index + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus()
-  }
-  return (
-    <Pane label="Browse libraries">
-      <h2 className="hm-pane-title">Browse libraries</h2>
-      <ul ref={list} className="hm-list" role="menu" aria-label="Browse libraries" tabIndex={-1} onKeyDown={keys}>
-        {libraries.map((l) => (
-          <li key={l.id} role="none">
-            <button type="button" role="menuitem" className="hm-item" onClick={() => { navigate(`/library/${l.id}`); close() }}>
-              <LibrariesIcon /><span>{l.name}</span>
-            </button>
-          </li>
-        ))}
-      </ul>
-      <button type="button" className="hm-item" onClick={() => { navigate('/library'); close() }}>
-        <LibrariesIcon /><span>Browse all libraries</span>
-      </button>
-      {libraries.length === 0 && <p className="hm-lab">No libraries yet</p>}
-    </Pane>
-  )
-}
-
 /** The main navigation: items sit straight on the bar with no box of their own. One glass capsule rests under
-    the current page (or the open menu's item) and slides to it; dragging along the strip with a mouse turns it
+    the current page (or the open search's item) and slides to it; dragging along the strip with a mouse turns it
     into a lens that magnifies the item under it, and letting go picks that item (see useMagnifier). */
 function NavStrip({ children }: { children: ReactNode }) {
   const bar = useRef<HTMLDivElement>(null)
@@ -138,7 +89,6 @@ export function TopNav({ current = 'home' }: { current?: 'home' | 'browse' | 'se
     document.querySelector<HTMLElement>('.hm-nav-btn[aria-label="Search"]')?.focus()
     setCard({ hit, on: pathname })
   }
-  const browseFocus = useRef(false)
   // `/` opens the search, or puts the cursor back in its field when it is already open (unless typing somewhere).
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
@@ -154,21 +104,7 @@ export function TopNav({ current = 'home' }: { current?: 'home' | 'browse' | 'se
     <>
       <NavStrip>
         <NavBtn label="Home" icon={<HomeIcon />} goKey="H" aria-current={current === 'home' ? 'page' : undefined} onClick={current === 'home' ? undefined : () => navigate('/')} />
-        <Popover keyboardNavigation trigger={({ toggle, open }) => <NavBtn label="Browse libraries" icon={<BrowseIcon />} goKey="L" aria-haspopup="menu" aria-expanded={open} aria-current={current === 'browse' ? 'page' : undefined}
-          onFocus={(event) => { if (!open && (isKeyboardFocus(event.currentTarget) || event.currentTarget.hasAttribute('data-keyboard-navigation'))) { browseFocus.current = false; toggle() } }}
-          onClick={() => {
-            browseFocus.current = true
-            if (open) (document.querySelector<HTMLElement>('.hm-list[role="menu"] button') ?? document.querySelector<HTMLElement>('.hm-list[role="menu"]'))?.focus()
-            else toggle()
-          }}
-          onKeyDown={(event) => {
-            if (!open || event.key !== 'ArrowDown') return
-            event.preventDefault(); event.stopPropagation()
-            const first = document.querySelector<HTMLElement>('.hm-list[role="menu"] button') ?? document.querySelector<HTMLElement>('.hm-list[role="menu"]')
-            first?.focus()
-          }} />}>
-          {(close) => <BrowseMenu close={close} focusOnOpen={browseFocus.current} />}
-        </Popover>
+        <NavBtn label="Browse libraries" icon={<BrowseIcon />} goKey="L" aria-current={current === 'browse' ? 'page' : undefined} onClick={pathname === '/library' ? undefined : () => navigate('/library')} />
         <Popover anchor="screen" open={searching} onOpenChange={setSearching} panelStyle={{ '--dx': `${spot.x}px`, '--dy': `${spot.y}px`, '--finder-w': large ? '880px' : '620px', '--finder-h': large ? `${LARGE_LIST}px` : '52vh', '--finder-s': large ? FINDER_SCALE : 1 } as CSSProperties} trigger={({ toggle, open }) => <NavBtn label="Search" icon={<SearchIcon />} aria-haspopup="dialog" aria-expanded={open} aria-current={current === 'search' ? 'page' : undefined} onClick={toggle} />}>
           {(close) => <Finder close={close} onRequest={openCard} />}
         </Popover>

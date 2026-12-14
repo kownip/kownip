@@ -458,30 +458,21 @@ test('search leaves Tab to the browser and supports arrows within results', asyn
   }
 })
 
-test('Browse opens with focus in its menu and arrow keys navigate it', async () => {
+test('Browse libraries goes straight to the library page', async () => {
   await home()
-  const browse = await screen.findByRole('button', { name: 'Browse libraries' })
-  browse.focus()
-  fireEvent.click(browse)
-  const films = await screen.findByRole('menuitem', { name: 'Films' })
-  expect(films).toHaveFocus()
-  fireEvent.keyDown(films, { key: 'ArrowDown' })
-  expect(films).toHaveFocus()
-  fireEvent.keyDown(films, { key: 'Escape' })
-  expect(browse).toHaveFocus()
-  expect(browse).toHaveAttribute('aria-expanded', 'false')
+  fireEvent.click(await screen.findByRole('button', { name: 'Browse libraries' }))
+  await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/library'))
+  expect(screen.queryByRole('menu')).toBeNull()
 })
 
-test('keyboard focus opens Browse and Account without entering their menus', async () => {
+test('keyboard focus opens Account without entering its menu', async () => {
   await home()
   const homeButton = await screen.findByRole('button', { name: 'Home' })
   homeButton.focus()
   fireEvent.keyDown(homeButton, { key: 'ArrowRight' })
   const browse = screen.getByRole('button', { name: 'Browse libraries' })
   expect(browse).toHaveFocus()
-  expect(browse).toHaveAttribute('aria-expanded', 'true')
-  expect(await screen.findByRole('menuitem', { name: 'Films' })).toBeInTheDocument()
-  expect(browse).toHaveFocus()
+  expect(browse).not.toHaveAttribute('aria-expanded')
   const account = screen.getByRole('button', { name: 'Account menu' })
   for (let i = 0; i < 6 && document.activeElement !== account; i++) fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight' })
   expect(account).toHaveFocus()
