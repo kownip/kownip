@@ -11188,13 +11188,15 @@ export interface components {
             connections?: number;
             /**
              * @description `usenet` only: how many articles a grab checks before it is
-             *     imported. `full` checks every segment of every playable file
-             *     (within `connections`); `sample` checks about 5%. A grab with an
+             *     imported. `header` reads each file's first article and probes its
+             *     head and tail, then imports at once; the health check STATs every
+             *     article right after the import. `full` checks every segment of
+             *     every playable file (within `connections`) before the import. A grab with an
              *     article gone fails and its release is blocklisted. Any other
              *     kind refuses it (`invalid_download_client`, field `verify`).
              *     A file imported after a `full` check counts as health-checked
              *     at import.
-             * @default full
+             * @default header
              * @enum {string}
              */
             verify?: "header" | "full";
@@ -11352,7 +11354,7 @@ export interface components {
             /** @description `usenet`: connections to the provider. Null for other kinds. */
             connections: number | null;
             /**
-             * @description `usenet`: the article check at grab. A client saved before the setting shows `full`. Null for other kinds.
+             * @description `usenet`: the article check at grab. Null for other kinds.
              * @enum {string|null}
              */
             verify: "header" | "full" | null;
