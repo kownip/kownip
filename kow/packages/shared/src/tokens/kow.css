@@ -179,6 +179,9 @@
   --icon: 20px;
   --gap: 14px;
   --pad: 24px;
+  /* One pixel of a poster card, which grows with the window: 1px up to a 1600x900 window, then the smaller of
+     width / 1600 and height / 900, at most 2px. A card's size is written as a count of it (cardSize.ts has the same rule). */
+  --card-px: clamp(1px, min(100vw / 1600, 100vh / 900), 2px);
   --page-x-wide: clamp(24px, 3vw, 96px); /* a page's side margin on an ultrawide screen (21:9 and wider; .hm's --page-x) */
   --row-h: 64px;             /* table row */
   --row-h-tall: 84px;        /* a table row of two or three lines (the Download page's queue and history) */

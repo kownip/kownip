@@ -353,6 +353,11 @@ surfaces with a hairline and a lit top edge, and chrome is glass, not 8px flat
   the title page, the Lounge) set their side margin as `--page-x`. On an ultrawide screen (21:9 and wider, above 820px)
   it is `--page-x-wide` (3% of the width, 24px to 96px), so the header, the text and the rows are not against the edges.
   The art and the rows that run to the window's edges bleed by `--page-x`.
+- Poster cards grow with the window. `--card-px` is 1px up to a 1600x900 window, then the smaller of width / 1600 and
+  height / 900, at most 2px. A card's size is a count of it (`168 * var(--card-px) * var(--cs)` for a Home poster), and
+  `cardSize.ts` uses the same rule for the width of the image it asks for. The library grid's least column width is
+  `148 * var(--card-px)`. `--window-scale` (set on the root by `installWindowScale` in `cardSize.ts`) is the same scale as
+  a number. The Home hero's text, clear art and buttons are zoomed by it.
 - Content width: tables use the full width; forms and prose cap at 720px. A settings page (`.kow-set-page`: admin
   Settings, Playback and the other settings pages, Developer, Preferences) caps at `--set-page-w` (1200px) and is centred,
   so on a wide screen a control stays near its name.
