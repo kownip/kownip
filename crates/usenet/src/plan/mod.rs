@@ -4,6 +4,9 @@
 //! scoring & deobfuscation, article STAT verification, and a [`Release`] record.
 
 mod archive;
+mod compact;
+#[cfg(test)]
+mod compact_tests;
 mod names;
 #[cfg(test)]
 mod tests;
@@ -29,6 +32,7 @@ use crate::reader::{BlockingReader, Budget, Cache, Gaps, ReaderOpts, Report, Seg
 use archive::{nntp_to_plan_error, PlannedEntry, Volume};
 use names::{Kind, NameOrigin};
 
+pub use compact::{CompactError, VERSION as COMPACT_VERSION};
 pub use names::{is_checkable, SAMPLE_PERCENT};
 
 /// Requests in flight per plan call, across all steps.
@@ -56,11 +60,11 @@ const ETA_MAX: Duration = Duration::from_secs(24 * 60 * 60);
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Source {
-    /// A posted file (or split parts combined).
-    Plain { layout: Layout },
+    /// A posted file (or split parts combined). Shared, so a reader never copies it.
+    Plain { layout: Arc<Layout> },
     /// A stored RAR or 7z member; crypt key stored as derived.
     Member {
-        volumes: Vec<Layout>,
+        volumes: Vec<Arc<Layout>>,
         member: Member,
     },
 }
@@ -74,6 +78,17 @@ impl Source {
     /// Deserializes a source from JSON, enforcing each layout's `version` check.
     pub fn from_json(json: &str) -> Result<Self, serde_json::Error> {
         serde_json::from_str(json)
+    }
+
+    /// The compact binary form (see `compact.rs`): about half the size of the JSON.
+    #[must_use]
+    pub fn to_compact(&self) -> Vec<u8> {
+        compact::encode(self)
+    }
+
+    /// Reads the compact binary form written by [`to_compact`](Self::to_compact).
+    pub fn from_compact(bytes: &[u8]) -> Result<Self, CompactError> {
+        compact::decode(bytes)
     }
 
     /// Plaintext byte length.
@@ -145,16 +160,13 @@ impl Source {
         match self {
             Self::Plain { layout } => Ok(SourceReader::Plain(Box::new(SegmentReader::new(
                 client,
-                Arc::new(layout.clone()),
+                Arc::clone(layout),
                 opts,
                 budget,
             )))),
-            Self::Member { volumes, member } => {
-                let vols: Vec<Arc<Layout>> = volumes.iter().cloned().map(Arc::new).collect();
-                Ok(SourceReader::Member(MemberReader::new(
-                    client, &vols, member, opts, budget,
-                )?))
-            }
+            Self::Member { volumes, member } => Ok(SourceReader::Member(MemberReader::new(
+                client, volumes, member, opts, budget,
+            )?)),
         }
     }
 
@@ -167,12 +179,9 @@ impl Source {
         budget: Budget,
     ) -> Option<SegmentReader> {
         match self {
-            Self::Plain { layout } => Some(SegmentReader::new(
-                client,
-                Arc::new(layout.clone()),
-                opts,
-                budget,
-            )),
+            Self::Plain { layout } => {
+                Some(SegmentReader::new(client, Arc::clone(layout), opts, budget))
+            }
             Self::Member { .. } => None,
         }
     }
@@ -186,12 +195,9 @@ impl Source {
     ) -> Result<Option<MemberReader>, MemberError> {
         match self {
             Self::Plain { .. } => Ok(None),
-            Self::Member { volumes, member } => {
-                let vols: Vec<Arc<Layout>> = volumes.iter().cloned().map(Arc::new).collect();
-                Ok(Some(MemberReader::new(
-                    client, &vols, member, opts, budget,
-                )?))
-            }
+            Self::Member { volumes, member } => Ok(Some(MemberReader::new(
+                client, volumes, member, opts, budget,
+            )?)),
         }
     }
 }
@@ -1202,26 +1208,23 @@ async fn check_ready(
         Source::Plain { layout } => SourceReader::Plain(Box::new(
             SegmentReader::new(
                 Arc::clone(client),
-                Arc::new(layout.clone()),
+                Arc::clone(layout),
                 ReaderOpts::probe(),
                 budget.clone(),
             )
             .with_cache(Arc::clone(cache)),
         )),
-        Source::Member { volumes, member } => {
-            let vols: Vec<Arc<Layout>> = volumes.iter().cloned().map(Arc::new).collect();
-            SourceReader::Member(
-                MemberReader::new(
-                    Arc::clone(client),
-                    &vols,
-                    member,
-                    ReaderOpts::probe(),
-                    budget.clone(),
-                )
-                .map_err(|e| PlanError::Refused(format!("{name}: {e}")))?
-                .with_cache(Arc::clone(cache)),
+        Source::Member { volumes, member } => SourceReader::Member(
+            MemberReader::new(
+                Arc::clone(client),
+                volumes,
+                member,
+                ReaderOpts::probe(),
+                budget.clone(),
             )
-        }
+            .map_err(|e| PlanError::Refused(format!("{name}: {e}")))?
+            .with_cache(Arc::clone(cache)),
+        ),
     };
 
     if let Some((need, valid)) = signature(&name) {
@@ -1481,9 +1484,7 @@ pub async fn plan(
                         if let Some(layout) = vol.layout_volumes.into_iter().next() {
                             entries.push(PlannedEntry {
                                 path,
-                                source: Source::Plain {
-                                    layout: Arc::unwrap_or_clone(layout),
-                                },
+                                source: Source::Plain { layout },
                             });
                         }
                     }

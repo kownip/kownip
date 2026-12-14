@@ -51,17 +51,15 @@ impl Volume {
 
     pub fn from_source(name: String, source: &Source) -> Option<Self> {
         match source {
-            Source::Plain { layout } => Some(Self::from_layout(name, Arc::new(layout.clone()))),
+            Source::Plain { layout } => Some(Self::from_layout(name, Arc::clone(layout))),
             Source::Member { volumes, member } => {
                 // Encrypted members are already refused before expansion, but guard anyway.
                 if member.crypt.is_some() {
                     return None;
                 }
-                let layout_volumes: Vec<Arc<Layout>> =
-                    volumes.iter().cloned().map(Arc::new).collect();
                 Some(Self {
                     name,
-                    layout_volumes,
+                    layout_volumes: volumes.clone(),
                     parts: member.parts.clone(),
                     len: member.len(),
                 })
@@ -304,7 +302,7 @@ pub(crate) fn nntp_to_plan_error(error: &nntp::Error) -> PlanError {
     }
 }
 
-/// Compacts `(Arc<Layout>, Part)` pairs into a minimal `Vec<Layout>` + remapped `Vec<Part>`.
+/// Compacts `(Arc<Layout>, Part)` pairs into the distinct volumes + remapped `Vec<Part>`.
 fn compact_member(slices: Vec<(Arc<Layout>, Part)>) -> Source {
     let mut volumes = Vec::new();
     let mut by_ptr: HashMap<usize, usize> = HashMap::new();
@@ -313,7 +311,7 @@ fn compact_member(slices: Vec<(Arc<Layout>, Part)>) -> Source {
         let ptr = Arc::as_ptr(&layout) as usize;
         let idx = *by_ptr.entry(ptr).or_insert_with(|| {
             let i = volumes.len();
-            volumes.push((*layout).clone());
+            volumes.push(Arc::clone(&layout));
             i
         });
         parts.push(Part {
@@ -610,7 +608,9 @@ pub(crate) fn split_set(
         .map_err(|e| PlanError::Refused(format!("{stem}: {e}")))?;
     Ok(Some(PlannedEntry {
         path,
-        source: Source::Plain { layout: combined },
+        source: Source::Plain {
+            layout: Arc::new(combined),
+        },
     }))
 }
 

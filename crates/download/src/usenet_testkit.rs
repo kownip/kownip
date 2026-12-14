@@ -27,9 +27,11 @@ pub fn plain_layout(articles: &[Article], len: usize, article_size: usize) -> St
         })
         .collect();
     let layout = Layout::new(segments).expect("non-empty test articles");
-    Source::Plain { layout }
-        .to_json()
-        .expect("serialize plain test Source")
+    Source::Plain {
+        layout: std::sync::Arc::new(layout),
+    }
+    .to_json()
+    .expect("serialize plain test Source")
 }
 
 /// The article size of the test posts.

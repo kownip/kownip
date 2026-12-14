@@ -757,6 +757,16 @@ pub fn validate_layout(layout: &str) -> Result<(), Error> {
     Source::from_json(layout).map(|_| ()).map_err(err)
 }
 
+/// The layout key of `layout` (`Source` JSON) and its parsed source, parsed once per
+/// process ([`super::layouts::shared_cache`]): every reader of a file shares one copy.
+fn parsed(layout: &str) -> Result<(String, Arc<Source>), Error> {
+    let key = moss_vodengine::storage::stream::layout_key(layout);
+    let source = super::layouts::shared_cache()
+        .get_or_load(&key, || Source::from_json(layout))
+        .map_err(err)?;
+    Ok((key, source))
+}
+
 pub(super) fn open_source_reader(
     client: &Arc<Client>,
     cache: &Arc<Cache>,
@@ -783,8 +793,7 @@ fn open_source_reader_with_window(
     initial_ahead: Option<usize>,
     max_ahead: Option<usize>,
 ) -> Result<Pin<Box<dyn Stream>>, Error> {
-    let source = Source::from_json(layout).map_err(err)?;
-    let key = moss_vodengine::storage::stream::layout_key(layout);
+    let (key, source) = parsed(layout)?;
     let store = store.filter(|s| s.enabled());
     let report_key = key.clone();
     let report_store = store.clone();
@@ -835,7 +844,7 @@ pub(super) fn open_window_with(
     layout: &str,
     connections: usize,
 ) -> Result<Pin<Box<dyn Stream>>, Error> {
-    let source = Source::from_json(layout).map_err(err)?;
+    let (_, source) = parsed(layout)?;
     let opts = ReaderOpts::probe().with_window(connections);
     let reader = source
         .open(Arc::clone(client), opts, budget.clone())

@@ -26,6 +26,9 @@
 //! hold the `Source` JSON.
 
 mod client;
+pub mod layouts;
+#[cfg(test)]
+mod layouts_tests;
 mod runtime;
 
 use std::collections::{BTreeMap, HashSet};

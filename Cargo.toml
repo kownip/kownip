@@ -59,7 +59,7 @@ regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "charset", "http2", "multipart", "json"] }
 rusqlite = "0.37"
 rustix = { version = "1", features = ["fs", "process"] }
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 serde_ignored = "0.1"
 serde_json = { version = "1", features = ["float_roundtrip"] }
 serde_yaml = "0.9"
@@ -117,6 +117,7 @@ fuser = "0.19"
 
 # Tests only.
 tempfile = "3"
+zstd = { version = "0.13", default-features = false }
 # Certificates for the HTTPS and TLS tests.
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
 # The test PAR2 encoder (src/acquisition/usenet_repair_tests.rs).
