@@ -240,3 +240,130 @@ impl moss_admin::streams::Positions for ProgressPositions {
         })
     }
 }
+
+/// The dashboard's recently watched section: the newest saved positions, each
+/// with its user's display name and its item as the streams section names it.
+/// An entry whose user or item no longer exists is left out.
+pub struct RecentWatching {
+    progress: Arc<moss_playback::progress::Store>,
+    catalog: Arc<moss_catalog::Store>,
+    users: Arc<moss_accounts::users::Service>,
+}
+
+impl RecentWatching {
+    /// Wraps the progress store, the catalog and the users.
+    pub fn new(
+        progress: Arc<moss_playback::progress::Store>,
+        catalog: Arc<moss_catalog::Store>,
+        users: Arc<moss_accounts::users::Service>,
+    ) -> RecentWatching {
+        RecentWatching {
+            progress,
+            catalog,
+            users,
+        }
+    }
+
+    /// The item an entry names, or `None` when it is gone. Season and episode
+    /// are set for episodes (season 0 is specials); year only when known.
+    async fn item(
+        &self,
+        kind: &str,
+        id: &str,
+    ) -> Result<Option<moss_admin::streams::Item>, String> {
+        use moss_catalog::Error::NotFound;
+        let gone = |e: moss_catalog::Error| match e {
+            NotFound => Ok(None),
+            e => Err(e.to_string()),
+        };
+        let mut item = moss_admin::streams::Item {
+            id: id.to_string(),
+            kind: kind.to_string(),
+            ..Default::default()
+        };
+        if kind == moss_catalog::OWNER_MOVIE {
+            let movie = match self.catalog.get_movie(id).await {
+                Ok(movie) => movie,
+                Err(e) => return gone(e),
+            };
+            item.title = movie.title;
+            item.year = (movie.year > 0).then_some(movie.year);
+            return Ok(Some(item));
+        }
+        let episode = match self.catalog.get_episode(id).await {
+            Ok(episode) => episode,
+            Err(e) => return gone(e),
+        };
+        let season = match self.catalog.get_season(&episode.season_id).await {
+            Ok(season) => season,
+            Err(e) => return gone(e),
+        };
+        let series = match self.catalog.get_series(&episode.series_id).await {
+            Ok(series) => series,
+            Err(e) => return gone(e),
+        };
+        item.title = episode.title;
+        item.series_title = series.title;
+        item.season = Some(season.number);
+        item.episode = Some(episode.number);
+        item.year = (series.year > 0).then_some(series.year);
+        Ok(Some(item))
+    }
+}
+
+impl moss_admin::dashboard::watching::Source for RecentWatching {
+    fn recent(
+        &self,
+        limit: usize,
+    ) -> moss_admin::dashboard::http::BoxFuture<
+        '_,
+        Result<Vec<moss_admin::dashboard::watching::Watch>, String>,
+    > {
+        Box::pin(async move {
+            let entries = self
+                .progress
+                .list_recent(limit as i64)
+                .await
+                .map_err(|e| e.to_string())?;
+            // A user or an item often comes back several times: read each once.
+            let mut names: std::collections::HashMap<String, Option<String>> = Default::default();
+            let mut items: std::collections::HashMap<
+                (String, String),
+                Option<moss_admin::streams::Item>,
+            > = Default::default();
+            let mut out = Vec::with_capacity(entries.len());
+            for entry in entries {
+                if !names.contains_key(&entry.user_id) {
+                    let name = match self.users.by_id(&entry.user_id).await {
+                        Ok(user) => Some(user.display_name),
+                        Err(moss_accounts::users::Error::NotFound) => None,
+                        Err(e) => return Err(e.to_string()),
+                    };
+                    names.insert(entry.user_id.clone(), name);
+                }
+                let key = (entry.owner_kind.clone(), entry.owner_id.clone());
+                if !items.contains_key(&key) {
+                    let item = self.item(&entry.owner_kind, &entry.owner_id).await?;
+                    items.insert(key.clone(), item);
+                }
+                let (Some(Some(name)), Some(Some(item))) =
+                    (names.get(&entry.user_id), items.get(&key))
+                else {
+                    continue;
+                };
+                out.push(moss_admin::dashboard::watching::Watch {
+                    user: moss_admin::streams::User {
+                        id: entry.user_id.clone(),
+                        name: name.clone(),
+                    },
+                    item: item.clone(),
+                    position_ms: entry.position_ms,
+                    duration_ms: entry.duration_ms,
+                    watched: entry.watched,
+                    updated_at: entry.updated_at,
+                });
+            }
+            Ok(out)
+        })
+    }
+}

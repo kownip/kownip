@@ -7,6 +7,7 @@
 
 pub mod http;
 pub mod resources;
+pub mod watching;
 
 pub use http::{parse_count, Handler, JobsSummary, MetadataProvider, ServerInfo, Sources};
 pub use resources::{
