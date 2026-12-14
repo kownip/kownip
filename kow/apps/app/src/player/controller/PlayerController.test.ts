@@ -232,6 +232,29 @@ describe('the stream', () => {
     expect(notes).toEqual(["This server can't change the quality", "Couldn't change the audio"])
   })
 
+  it('a saved quality starts the first stream at that preset; a server that plays the file as it is shows Original', async () => {
+    fetch.mockResolvedValueOnce(answer('/a.m3u8', { mode: 'transcode' }))
+    make()
+    controller.begin({ quality: '720p' })
+    await flush()
+    expect(fetch).toHaveBeenLastCalledWith({ quality: '720p', subtitle: undefined, audio: undefined })
+    expect(controller.snapshot().choice.quality).toBe('720p')
+    controller.dispose()
+    make()
+    controller.begin({ quality: '720p' })
+    await flush()
+    expect(controller.snapshot().choice.quality).toBe('original')
+    expect(fetch).toHaveBeenCalledTimes(2) // no second request for Original
+  })
+
+  it('a volume change is in the state at once, before the element tells', () => {
+    make()
+    controller.setVolume(0.35)
+    expect(controller.snapshot().volume).toBe(0.35)
+    controller.setVolume(2)
+    expect(controller.snapshot().volume).toBe(1)
+  })
+
   it('a file moss declines as it is plays converted, and Original is no longer offered', async () => {
     fetch.mockRejectedValueOnce(new ApiError(400, 'cannot_play', 'no'))
     await loaded()

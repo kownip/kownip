@@ -5528,7 +5528,7 @@ export interface paths {
                  *     |---|---|---|
                  *     | `appearance` | yes | `scheme`, `cardSize`, `keyboardHelpButton`, `keyboardTipsDisabled` |
                  *     | `subtitle-style` | yes (the account layer; a device's own layer stays on the device) | `preset`, `account` |
-                 *     | `playback` | yes | `audio.language`, `subtitles.mode`, `subtitles.language`, `autoplay_next_episode`, `seek_seconds` |
+                 *     | `playback` | yes | `audio.language`, `subtitles.mode`, `subtitles.language`, `autoplay_next_episode`, `seek_seconds`, `quality`, `hide_controls_seconds`, `skip_buttons`, `remember_volume` |
                  *     | `audio-language`, `subtitle-language` | yes (older than `playback`) | `language` |
                  *     | `item-subtitle-{item_id}` | yes | `pick`, `fileId`, `audioLanguage` |
                  *     | `series-playback-{series_id}` | yes | `audioLanguage`, `subtitleLanguage` |
@@ -5562,7 +5562,7 @@ export interface paths {
                  *     user's own event stream (`connectEvents`), so another device
                  *     refetches. No other user hears of it, administrators included.
                  */
-                key: ("appearance" | "subtitle-style" | "playback" | "audio-language" | "subtitle-language" | "browse" | "swipe-actions" | "recent-searches" | "admin-portal" | "user.settings.subtitles.style" | "user.settings.playback.audio_language" | "user.settings.playback.subtitle_language" | "user.settings.playback.autoplay_next_episode" | "user.settings.playback.seek_seconds" | "user.settings.appearance.scheme") | string;
+                key: ("appearance" | "subtitle-style" | "playback" | "audio-language" | "subtitle-language" | "browse" | "swipe-actions" | "recent-searches" | "admin-portal" | "user.settings.subtitles.style" | "user.settings.playback.audio_language" | "user.settings.playback.subtitle_language" | "user.settings.playback.autoplay_next_episode" | "user.settings.playback.seek_seconds" | "user.settings.playback.quality" | "user.settings.playback.hide_controls_seconds" | "user.settings.playback.skip_buttons" | "user.settings.playback.remember_volume" | "user.settings.appearance.scheme") | string;
             };
             cookie?: never;
         };
@@ -10429,7 +10429,7 @@ export interface components {
             preset?: string;
             account?: components["schemas"]["SubtitleStyleOverrides"];
         };
-        /** @description Key `playback`. Playback reads `audio.language`, `subtitles.mode` and `subtitles.language`; clients read `autoplay_next_episode` and `seek_seconds`. */
+        /** @description Key `playback`. Playback reads `audio.language`, `subtitles.mode` and `subtitles.language`; clients read the other fields. */
         PlaybackPreference: {
             /** @enum {integer} */
             version: 1;
@@ -10444,6 +10444,20 @@ export interface components {
             autoplay_next_episode?: boolean;
             /** @enum {integer} */
             seek_seconds?: 5 | 10 | 15 | 30;
+            /**
+             * @description The quality a stream starts at.
+             * @enum {string}
+             */
+            quality?: "original" | "1080p" | "720p" | "480p";
+            /**
+             * @description Seconds the player's controls stay up when nothing moves; 0 keeps them up.
+             * @enum {integer}
+             */
+            hide_controls_seconds?: 0 | 2 | 3 | 5;
+            /** @description The player offers a button to skip an intro, recap, credits or preview. */
+            skip_buttons?: boolean;
+            /** @description Each stream starts at the volume last used on the device. */
+            remember_volume?: boolean;
         };
         /** @description Keys `audio-language` and `subtitle-language`. */
         LanguagePreference: {
@@ -20639,7 +20653,7 @@ export interface operations {
                  *     |---|---|---|
                  *     | `appearance` | yes | `scheme`, `cardSize`, `keyboardHelpButton`, `keyboardTipsDisabled` |
                  *     | `subtitle-style` | yes (the account layer; a device's own layer stays on the device) | `preset`, `account` |
-                 *     | `playback` | yes | `audio.language`, `subtitles.mode`, `subtitles.language`, `autoplay_next_episode`, `seek_seconds` |
+                 *     | `playback` | yes | `audio.language`, `subtitles.mode`, `subtitles.language`, `autoplay_next_episode`, `seek_seconds`, `quality`, `hide_controls_seconds`, `skip_buttons`, `remember_volume` |
                  *     | `audio-language`, `subtitle-language` | yes (older than `playback`) | `language` |
                  *     | `item-subtitle-{item_id}` | yes | `pick`, `fileId`, `audioLanguage` |
                  *     | `series-playback-{series_id}` | yes | `audioLanguage`, `subtitleLanguage` |
@@ -20673,7 +20687,7 @@ export interface operations {
                  *     user's own event stream (`connectEvents`), so another device
                  *     refetches. No other user hears of it, administrators included.
                  */
-                key: ("appearance" | "subtitle-style" | "playback" | "audio-language" | "subtitle-language" | "browse" | "swipe-actions" | "recent-searches" | "admin-portal" | "user.settings.subtitles.style" | "user.settings.playback.audio_language" | "user.settings.playback.subtitle_language" | "user.settings.playback.autoplay_next_episode" | "user.settings.playback.seek_seconds" | "user.settings.appearance.scheme") | string;
+                key: ("appearance" | "subtitle-style" | "playback" | "audio-language" | "subtitle-language" | "browse" | "swipe-actions" | "recent-searches" | "admin-portal" | "user.settings.subtitles.style" | "user.settings.playback.audio_language" | "user.settings.playback.subtitle_language" | "user.settings.playback.autoplay_next_episode" | "user.settings.playback.seek_seconds" | "user.settings.playback.quality" | "user.settings.playback.hide_controls_seconds" | "user.settings.playback.skip_buttons" | "user.settings.playback.remember_volume" | "user.settings.appearance.scheme") | string;
             };
             cookie?: never;
         };
@@ -20716,7 +20730,7 @@ export interface operations {
                  *     |---|---|---|
                  *     | `appearance` | yes | `scheme`, `cardSize`, `keyboardHelpButton`, `keyboardTipsDisabled` |
                  *     | `subtitle-style` | yes (the account layer; a device's own layer stays on the device) | `preset`, `account` |
-                 *     | `playback` | yes | `audio.language`, `subtitles.mode`, `subtitles.language`, `autoplay_next_episode`, `seek_seconds` |
+                 *     | `playback` | yes | `audio.language`, `subtitles.mode`, `subtitles.language`, `autoplay_next_episode`, `seek_seconds`, `quality`, `hide_controls_seconds`, `skip_buttons`, `remember_volume` |
                  *     | `audio-language`, `subtitle-language` | yes (older than `playback`) | `language` |
                  *     | `item-subtitle-{item_id}` | yes | `pick`, `fileId`, `audioLanguage` |
                  *     | `series-playback-{series_id}` | yes | `audioLanguage`, `subtitleLanguage` |
@@ -20750,7 +20764,7 @@ export interface operations {
                  *     user's own event stream (`connectEvents`), so another device
                  *     refetches. No other user hears of it, administrators included.
                  */
-                key: ("appearance" | "subtitle-style" | "playback" | "audio-language" | "subtitle-language" | "browse" | "swipe-actions" | "recent-searches" | "admin-portal" | "user.settings.subtitles.style" | "user.settings.playback.audio_language" | "user.settings.playback.subtitle_language" | "user.settings.playback.autoplay_next_episode" | "user.settings.playback.seek_seconds" | "user.settings.appearance.scheme") | string;
+                key: ("appearance" | "subtitle-style" | "playback" | "audio-language" | "subtitle-language" | "browse" | "swipe-actions" | "recent-searches" | "admin-portal" | "user.settings.subtitles.style" | "user.settings.playback.audio_language" | "user.settings.playback.subtitle_language" | "user.settings.playback.autoplay_next_episode" | "user.settings.playback.seek_seconds" | "user.settings.playback.quality" | "user.settings.playback.hide_controls_seconds" | "user.settings.playback.skip_buttons" | "user.settings.playback.remember_volume" | "user.settings.appearance.scheme") | string;
             };
             cookie?: never;
         };
@@ -20806,7 +20820,7 @@ export interface operations {
                  *     |---|---|---|
                  *     | `appearance` | yes | `scheme`, `cardSize`, `keyboardHelpButton`, `keyboardTipsDisabled` |
                  *     | `subtitle-style` | yes (the account layer; a device's own layer stays on the device) | `preset`, `account` |
-                 *     | `playback` | yes | `audio.language`, `subtitles.mode`, `subtitles.language`, `autoplay_next_episode`, `seek_seconds` |
+                 *     | `playback` | yes | `audio.language`, `subtitles.mode`, `subtitles.language`, `autoplay_next_episode`, `seek_seconds`, `quality`, `hide_controls_seconds`, `skip_buttons`, `remember_volume` |
                  *     | `audio-language`, `subtitle-language` | yes (older than `playback`) | `language` |
                  *     | `item-subtitle-{item_id}` | yes | `pick`, `fileId`, `audioLanguage` |
                  *     | `series-playback-{series_id}` | yes | `audioLanguage`, `subtitleLanguage` |
@@ -20840,7 +20854,7 @@ export interface operations {
                  *     user's own event stream (`connectEvents`), so another device
                  *     refetches. No other user hears of it, administrators included.
                  */
-                key: ("appearance" | "subtitle-style" | "playback" | "audio-language" | "subtitle-language" | "browse" | "swipe-actions" | "recent-searches" | "admin-portal" | "user.settings.subtitles.style" | "user.settings.playback.audio_language" | "user.settings.playback.subtitle_language" | "user.settings.playback.autoplay_next_episode" | "user.settings.playback.seek_seconds" | "user.settings.appearance.scheme") | string;
+                key: ("appearance" | "subtitle-style" | "playback" | "audio-language" | "subtitle-language" | "browse" | "swipe-actions" | "recent-searches" | "admin-portal" | "user.settings.subtitles.style" | "user.settings.playback.audio_language" | "user.settings.playback.subtitle_language" | "user.settings.playback.autoplay_next_episode" | "user.settings.playback.seek_seconds" | "user.settings.playback.quality" | "user.settings.playback.hide_controls_seconds" | "user.settings.playback.skip_buttons" | "user.settings.playback.remember_volume" | "user.settings.appearance.scheme") | string;
             };
             cookie?: never;
         };

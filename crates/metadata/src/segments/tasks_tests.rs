@@ -598,7 +598,8 @@ async fn a_detect_now_subject_names_the_title() {
         "INSERT INTO movies (id, library_id, title, sort_title, year, added_at, updated_at) VALUES ('mov', 'mlib', 'Dune', 'dune', 2021, 0, 0)",
         "INSERT INTO movies (id, library_id, title, sort_title, added_at, updated_at) VALUES ('old', 'mlib', 'Undated', 'undated', 0, 0)",
         "INSERT INTO video_files (id, owner_kind, owner_id, library_id, rel_path, size, mtime_ms, \
-         version, duration_ms, media_info, added_at) VALUES ('mf', 'movie', 'mov', 'mlib', 'Dune.mkv', 5000, 0, 'v1', 7200000, '{}', 0)",
+         version, duration_ms, added_at) VALUES ('mf', 'movie', 'mov', 'mlib', 'Dune.mkv', 5000, 0, 'v1', 7200000, 0)",
+        "INSERT INTO video_file_media (file_id, media_info) VALUES ('mf', '{}')",
     ] {
         db.execute(sql).await.unwrap();
     }

@@ -9,7 +9,8 @@ export const UP_NEXT_SECS = 10
 
 /** Bottom-right countdown-fill pill shared by solo playback and Lounge rooms. Hovering reveals the target episode card. */
 export function UpNextPill({ secs, totalSecs = UP_NEXT_SECS, target, title, note, disabled, onPlay, onCancel }: {
-  secs: number
+  /** Seconds left before the next episode starts by itself; undefined when it waits for the viewer. */
+  secs: number | undefined
   totalSecs?: number
   target?: EpisodeTarget
   title?: string
@@ -19,7 +20,7 @@ export function UpNextPill({ secs, totalSecs = UP_NEXT_SECS, target, title, note
   onCancel: () => void
 }) {
   const [hover, setHover] = useState(false)
-  const fill = totalSecs > 0 ? Math.max(0, Math.min(1, (totalSecs - secs) / totalSecs)) : 1
+  const fill = secs === undefined ? 0 : totalSecs > 0 ? Math.max(0, Math.min(1, (totalSecs - secs) / totalSecs)) : 1
   const hoverTitle = target?.title ?? title
   const onEnter = (e: ReactPointerEvent<HTMLSpanElement>) => {
     if (e.pointerType !== 'touch' && hoverTitle) setHover(true)
@@ -40,7 +41,7 @@ export function UpNextPill({ secs, totalSecs = UP_NEXT_SECS, target, title, note
             <span className="pl-upnext-content">
               <NextEpisodeIcon />
               <span className="pl-upnext-label">Next episode</span>
-              <span className="pl-upnext-secs">{secs} s</span>
+              {secs !== undefined && <span className="pl-upnext-secs">{secs} s</span>}
             </span>
           </button>
           {hover && hoverTitle && (
@@ -52,14 +53,15 @@ export function UpNextPill({ secs, totalSecs = UP_NEXT_SECS, target, title, note
   )
 }
 
-/** Shown when an episode ends outside a Lounge Room: the next one starts after the countdown, or at once on Play now. */
-export function UpNextPrompt({ next, target, onPlay, onCancel }: { next: NextUp; target?: EpisodeTarget; onPlay: () => void; onCancel: () => void }) {
+/** Shown when an episode ends outside a Lounge Room: the next one starts after the countdown, or at once on Play now.
+    With `auto` false (Play next episode is off) there is no countdown: the prompt waits for the viewer. */
+export function UpNextPrompt({ next, target, auto = true, onPlay, onCancel }: { next: NextUp; target?: EpisodeTarget; auto?: boolean; onPlay: () => void; onCancel: () => void }) {
   // The first answer counts, the countdown's or the person's: the prompt can stay a moment after it.
   const [answered, setAnswered] = useState(false)
   const answer = (act: () => void) => { if (!answered) { setAnswered(true); act() } }
-  const secs = useCountdown(UP_NEXT_SECS, () => answer(onPlay), !answered)
+  const secs = useCountdown(UP_NEXT_SECS, () => answer(onPlay), auto && !answered)
   return (
-    <UpNextPill secs={secs} target={target} title={next.title} note={next.note}
+    <UpNextPill secs={auto ? secs : undefined} target={target} title={next.title} note={next.note}
       onPlay={() => answer(onPlay)} onCancel={() => answer(onCancel)} />
   )
 }

@@ -3,7 +3,7 @@ import { ColorScheme } from './ColorScheme'
 import { EmbeddedStyle } from './EmbeddedStyle'
 import { ReduceMotionControl, ReduceTransparencyControl, SurfaceStyle } from './Effects'
 import { PosterSize } from './PosterSize'
-import { SeekSecondsControl } from './SeekSeconds'
+import { AutoplayNextControl, HideControlsControl, PreferredQualityControl, RememberVolumeControl, SeekSecondsControl, SkipButtonsControl } from './PlayerSettings'
 import { AudioLanguage, SubtitleLanguage, SubtitleMode } from './SubtitleChoosing'
 import { SubtitleStyleControl } from './SubtitleDesign'
 
@@ -165,27 +165,23 @@ export const PLAYBACK: Tab[] = [
   {
     id: 'video',
     label: 'Video',
-    about: 'How the picture looks and how titles play.',
+    about: 'The quality titles start at, and how the controls behave.',
     groups: [
       {
-        title: 'Picture',
+        title: 'Playback',
         rows: [
-          choice('quality', 'Preferred quality', 'The quality to start at when a title offers several.', ['Auto', '1080p', '720p', 'Data saver']),
-          choice('fit', 'Picture fit', 'How video fills the player when its shape differs from the screen.', ['Fit', 'Fill', 'Stretch']),
-          toggle('autoplay-next', 'Play next episode', 'Start the next episode when one ends.', true),
-          toggle('resume', 'Resume where you left off', 'Pick up a title from your last position.', true),
+          { id: 'quality', name: 'Preferred quality', desc: 'The quality a title starts at. **Original** plays the file as it is when this device can. The player’s menu changes it for one title.', control: <PreferredQualityControl /> },
+          { id: 'autoplay-next', name: 'Play next episode', desc: 'Start the next episode by itself when one ends. When off, the player offers it and waits for you.', control: <AutoplayNextControl /> },
         ],
       },
       {
         title: 'Controls',
-        about: 'How the player’s buttons look and when they show.',
+        about: 'When the player’s controls show and what they offer.',
         rows: [
-          choice('glass', 'Button style', 'The look of the player’s buttons.', ['Glass', 'Flat']),
-          choice('control-size', 'Control size', 'Buttons scale with the player; this nudges them up or down.', ['Small', 'Default', 'Large'], 'Default'),
-          choice('autohide', 'Hide controls after', 'How long the controls stay up when you stop moving.', ['2 s', '4 s', '8 s', 'Never'], '4 s'),
+          { id: 'hide-controls', name: 'Hide controls after', desc: 'How long the controls stay up when you stop moving. **Never** keeps them up.', control: <HideControlsControl /> },
           { id: 'seek-seconds', name: 'Seek interval', desc: 'How many seconds the skip buttons and double-tap jump.', control: <SeekSecondsControl /> },
           toggle('thumbs', 'Seek thumbnails', 'Preview frames when you hover the progress bar.', true),
-          toggle('skip-intro', 'Skip intro button', 'Offer a button to jump past a title’s intro.', true),
+          { id: 'skip-buttons', name: 'Skip intro button', desc: 'Offer a button to jump past an intro, a recap or the credits.', control: <SkipButtonsControl /> },
         ],
       },
     ],
@@ -201,7 +197,7 @@ export const PLAYBACK: Tab[] = [
           choice('audio-channels', 'Channels', 'Downmix surround sound if your speakers are stereo.', ['Auto', 'Stereo', 'Surround']),
           toggle('night', 'Night mode', 'Even out loud and quiet parts so dialogue stays clear at low volume.', false),
           toggle('normalize', 'Normalize volume', 'Keep different titles at a similar loudness.', false),
-          toggle('remember-volume', 'Remember volume', 'Start each title at the volume you last used.', true),
+          { id: 'remember-volume', name: 'Remember volume', desc: 'Start each title at the volume you last used on this device.', control: <RememberVolumeControl /> },
         ],
       },
     ],

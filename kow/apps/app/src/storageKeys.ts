@@ -14,6 +14,10 @@ export const SEARCH_VIEW = defineKey<'list' | 'cards'>('kow.search.view', 'list'
 /** The width of the libraries page's server pane, in px. */
 export const LIBRARIES_PANE = defineKey<number>('kow.libraries.pane', 240, (raw) => (typeof raw === 'number' && Number.isFinite(raw) ? raw : undefined))
 
+/** The player's volume, 0 to 1, on this device. The player reads it when the `playback` preference's `remember_volume` is on. */
+export const PLAYER_VOLUME = defineKey<number>('kow.player.volume', 1, (raw) =>
+  (typeof raw === 'number' && raw >= 0 && raw <= 1 ? raw : undefined))
+
 /** The keys whose check needs a type of their own module: each is defined there, from this string. A key with an id in it
     (a user, a kind of stream) is a prefix. */
 export const APP_KEYS = {
