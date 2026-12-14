@@ -86,8 +86,6 @@ see the tests in `src/playback/`. Open:
 
 ## Containerization: bundle ffmpeg and the libraries it needs
 
-The image itself is now C1 in `TODO.md`; this section stays as its design notes until C1 is merged.
-
 Raised 2026-11-18. **Do this when the image is built; do not leave it to the host.** The image must ship its own
 pinned ffmpeg and set `KOWNIP_TRANSCODE_FFMPEG_PATH` to it, because what moss can transcode depends on that binary, and moss
 cannot add what the build lacks.
