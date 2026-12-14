@@ -11,10 +11,31 @@ export function playbackEngine(userAgent = typeof navigator === 'undefined' ? ''
   return !safari && Hls.isSupported() ? 'hlsjs' : 'native'
 }
 
+/**
+ * Safari's native HLS drops PQ and HLG variants on a display that can't show HDR, so a master with only those
+ * has nothing to play there. HLS.js (ManagedMediaSource) tone-maps them instead.
+ */
+export function hdrOnly(master: string): boolean {
+  const ranges = [...master.matchAll(/^#EXT-X-STREAM-INF:(.*)$/gm)]
+    .map(([, attrs]) => /(?:^|,)VIDEO-RANGE=([A-Z]+)/.exec(attrs!)?.[1] ?? 'SDR')
+  return ranges.length > 0 && ranges.every((range) => range !== 'SDR')
+}
+
+/** Native HLS on a display without HDR, where HLS.js could take an HDR-only stream instead. */
+function sdrDisplayWithFallback(): boolean {
+  return Hls.isSupported() && typeof matchMedia === 'function' && !matchMedia('(dynamic-range: high)').matches
+}
+
 /** Own the transport for one source; disposing also aborts its requests/workers. */
 export function attachPlayback(video: HTMLVideoElement, src: string, onFailure: (failure: PlaybackFailure) => void): () => void {
   let player: Hls | undefined
-  if (playbackEngine() === 'hlsjs') {
+  const abort = new AbortController()
+  const start = (engine: PlaybackEngine) => {
+    if (abort.signal.aborted) return
+    if (engine === 'native') {
+      video.src = src
+      return
+    }
     player = new Hls({
       // Kow loads the selected subtitle document and draws it with Preferences.
       enableWebVTT: false,
@@ -35,10 +56,18 @@ export function attachPlayback(video: HTMLVideoElement, src: string, onFailure: 
     registerTimelineOffset(video, trackHlsOffset(player, Hls.Events))
     player.attachMedia(video)
     player.loadSource(src)
+  }
+  const engine = playbackEngine()
+  if (engine === 'native' && sdrDisplayWithFallback()) {
+    // Native stays the choice when the master can't be read; its own load then reports the failure.
+    fetch(src, { signal: abort.signal })
+      .then((res) => (res.ok ? res.text() : ''))
+      .then((master) => start(hdrOnly(master) ? 'hlsjs' : 'native'), () => start('native'))
   } else {
-    video.src = src
+    start(engine)
   }
   return () => {
+    abort.abort()
     registerTimelineOffset(video, null)
     player?.destroy()
     video.pause()
