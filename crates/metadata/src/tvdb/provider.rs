@@ -55,7 +55,7 @@ impl Client {
             .collect())
     }
 
-    async fn extended(&self, path_kind: &str, external_id: &str) -> Result<(Extended, Vec<u8>)> {
+    async fn extended(&self, path_kind: &str, external_id: &str) -> Result<Extended> {
         let body = self
             .get(&format!(
                 "/{path_kind}/{external_id}/extended?meta=translations"
@@ -64,7 +64,7 @@ impl Client {
         let parsed: Envelope<Extended> = serde_json::from_slice(&body)
             .map_err(|e| Error::message(format!("tvdb: decode {path_kind} {external_id}: {e}")))?;
         match parsed.data {
-            Some(data) => Ok((data, body)),
+            Some(data) => Ok(data),
             None => Err(Error::not_found(format!(
                 "tvdb: {path_kind} {external_id}: not found"
             ))),
@@ -374,7 +374,7 @@ impl Provider for Client {
 
     async fn movie(&self, external_id: &str) -> Result<MovieInfo> {
         valid_id("movie", external_id)?;
-        let (e, body) = self.extended("movies", external_id).await?;
+        let e = self.extended("movies", external_id).await?;
         let lang = self.language_code();
         let title = pick_title(&e, &lang);
         let release_date = e
@@ -432,7 +432,6 @@ impl Provider for Client {
             posters: image_refs(&e.artworks, MOVIE_POSTER, &lang, false),
             backdrops: image_refs(&e.artworks, MOVIE_BACKGROUND, &lang, true),
             logos: image_refs(&e.artworks, MOVIE_LOGO, &lang, false),
-            raw: body,
             ..MovieInfo::default()
         })
     }
@@ -454,7 +453,7 @@ impl SeriesProvider for Client {
 
     async fn series(&self, external_id: &str) -> Result<SeriesInfo> {
         valid_id("series", external_id)?;
-        let (e, body) = self.extended("series", external_id).await?;
+        let e = self.extended("series", external_id).await?;
         let lang = self.language_code();
         let title = pick_title(&e, &lang);
         let year = e
@@ -523,7 +522,6 @@ impl SeriesProvider for Client {
             backdrops: image_refs(&e.artworks, SERIES_BACKGROUND, &lang, true),
             logos: image_refs(&e.artworks, SERIES_LOGO, &lang, false),
             seasons,
-            raw: body,
             ..SeriesInfo::default()
         })
     }

@@ -220,7 +220,7 @@ pub(super) async fn seed_season(db: &moss_platform::db::Db, n: i64) {
         .unwrap();
         db.query(
             "INSERT INTO video_files (id, owner_kind, owner_id, library_id, rel_path, size, mtime_ms, \
-             version, duration_ms, media_info, added_at) VALUES (?, 'episode', ?, 'lib', ?, ?, 0, 'v1', ?, '{}', 0)",
+             version, duration_ms, added_at) VALUES (?, 'episode', ?, 'lib', ?, ?, 0, 'v1', ?, 0)",
         )
         .bind(format!("f{i}"))
         .bind(format!("ep{i}"))
@@ -240,7 +240,7 @@ pub(super) async fn seed_season(db: &moss_platform::db::Db, n: i64) {
     .unwrap();
     db.execute(
         "INSERT INTO video_files (id, owner_kind, owner_id, library_id, rel_path, size, mtime_ms, \
-         version, duration_ms, media_info, added_at) VALUES ('fsp', 'episode', 'sp1', 'lib', 'Show/S00E01.mkv', 9, 0, 'v1', 1320000, '{}', 0)",
+         version, duration_ms, added_at) VALUES ('fsp', 'episode', 'sp1', 'lib', 'Show/S00E01.mkv', 9, 0, 'v1', 1320000, 0)",
     )
     .await
     .unwrap();
@@ -408,7 +408,7 @@ async fn job_detects_a_stored_movies_credits() {
         "INSERT INTO libraries (id, name, kind, root_path, created_at) VALUES ('mlib', 'Films', 'movies', '/media/films', 0)",
         "INSERT INTO movies (id, library_id, title, sort_title, added_at, updated_at) VALUES ('mov', 'mlib', 'Film', 'film', 0, 0)",
         "INSERT INTO video_files (id, owner_kind, owner_id, library_id, rel_path, size, mtime_ms, \
-         version, duration_ms, media_info, added_at) VALUES ('mf', 'movie', 'mov', 'mlib', 'Film.mkv', 5000, 0, 'v1', 7200000, '{}', 0)",
+         version, duration_ms, added_at) VALUES ('mf', 'movie', 'mov', 'mlib', 'Film.mkv', 5000, 0, 'v1', 7200000, 0)",
     ] {
         db.execute(sql).await.unwrap();
     }

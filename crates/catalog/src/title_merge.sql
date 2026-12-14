@@ -159,26 +159,6 @@ UPDATE segment_scope SET owner_id = (SELECT t.keep_id FROM title_merge t
         WHERE t.kind = segment_scope.owner_kind AND t.drop_id = segment_scope.owner_id)
     WHERE EXISTS (SELECT 1 FROM title_merge t
         WHERE t.kind = segment_scope.owner_kind AND t.drop_id = segment_scope.owner_id);
-DELETE FROM movie_provider_data WHERE EXISTS (
-    SELECT 1 FROM title_merge t JOIN movie_provider_data o
-        ON o.provider = movie_provider_data.provider
-    WHERE t.kind = 'movie' AND t.drop_id = movie_provider_data.movie_id
-    AND (o.movie_id = t.keep_id OR EXISTS (SELECT 1 FROM title_merge t2
-        WHERE t2.kind = t.kind AND t2.keep_id = t.keep_id AND t2.drop_id = o.movie_id
-        AND t2.drop_id < t.drop_id)));
-UPDATE movie_provider_data SET movie_id = (SELECT t.keep_id FROM title_merge t
-        WHERE t.kind = 'movie' AND t.drop_id = movie_provider_data.movie_id)
-    WHERE movie_id IN (SELECT drop_id FROM title_merge WHERE kind = 'movie');
-DELETE FROM series_provider_data WHERE EXISTS (
-    SELECT 1 FROM title_merge t JOIN series_provider_data o
-        ON o.provider = series_provider_data.provider
-    WHERE t.kind = 'series' AND t.drop_id = series_provider_data.series_id
-    AND (o.series_id = t.keep_id OR EXISTS (SELECT 1 FROM title_merge t2
-        WHERE t2.kind = t.kind AND t2.keep_id = t.keep_id AND t2.drop_id = o.series_id
-        AND t2.drop_id < t.drop_id)));
-UPDATE series_provider_data SET series_id = (SELECT t.keep_id FROM title_merge t
-        WHERE t.kind = 'series' AND t.drop_id = series_provider_data.series_id)
-    WHERE series_id IN (SELECT drop_id FROM title_merge WHERE kind = 'series');
 
 -- History, Lounge rooms and segment runs.
 UPDATE title_history SET title_id = (SELECT t.keep_id FROM title_merge t

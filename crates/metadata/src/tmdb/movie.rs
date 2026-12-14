@@ -336,7 +336,6 @@ impl Client {
             keywords: names(&d.keywords.keywords),
             production_companies: names(&d.production_companies),
             production_countries: names(&d.production_countries),
-            raw: body,
             ..MovieInfo::default()
         };
         for language in &d.spoken_languages {
