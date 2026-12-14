@@ -151,6 +151,8 @@ pub struct Deps {
     pub streams_source: Option<Arc<dyn moss_admin::streams::Source>>,
     /// The streams section's saved positions.
     pub streams_positions: Option<Arc<dyn moss_admin::streams::Positions>>,
+    /// The dashboard's recently watched section; `None` leaves it out.
+    pub watching_source: Option<moss_admin::dashboard::http::WatchingSource>,
     /// Mounts the user administration routes. It needs `access`.
     pub useradmin: bool,
     /// The Lounge Rooms, told when access or a library changes.
@@ -1196,6 +1198,11 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         streams_positions: Some(Arc::new(crate::server::playback::ProgressPositions::new(
             Arc::clone(&app.progress),
         ))),
+        watching_source: Some(Arc::new(crate::server::playback::RecentWatching::new(
+            Arc::clone(&app.progress),
+            Arc::clone(&app.store),
+            Arc::clone(&app.users),
+        ))),
         useradmin: true,
         lounges: Some(app.lounges.as_ref().clone()),
         accessadmin: true,
@@ -1953,6 +1960,7 @@ fn dashboard_sources(
         resources,
         metadata_providers,
         streams,
+        watching: deps.watching_source.clone(),
     }
 }
 
