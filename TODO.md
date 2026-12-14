@@ -52,6 +52,23 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
   `KOWNIP_SERVER_HTTP_ADDR=0.0.0.0:23976`. Gate: config and settings tests; moss started with no address set answers
   `/healthz` on 23976; `make check`; then the kow item.
 
+- [ ] **C1. Container image `ghcr.io/kownip/kownip`, pushed as `:unstable` on every push to `main`** (owner, 2026-12-14).
+  A multi-stage `Dockerfile` at the root: kow built with npm, moss built `--release --locked --features fuse`, a Debian
+  runtime with a pinned ffmpeg that has libzimg (`zscale`), `tonemap`, `libx264` and `aac` (default choice:
+  jellyfin-ffmpeg; see "Containerization" in `docs/backlog.md`), `KOWNIP_TRANSCODE_FFMPEG_PATH` set to it,
+  `KOWNIP_SERVER_HTTP_ADDR=0.0.0.0:23976`, `KOWNIP_SERVER_WEB_DIR` set to the built kow, all state in `/config`
+  (`KOWNIP_SERVER_DATA_DIR`), no root at run time (`PUID`/`PGID` and `--user`). A GitHub Actions workflow builds amd64
+  and arm64 on each push to `main` and pushes `:unstable` and `:sha-<7>`; no nightly, no `:stable` or version tags
+  (backlog, "Versioning from commit messages"). The repo is private, so the package stays private; check the ffmpeg
+  licence obligations before the image is made public (jellyfin-ffmpeg also carries `libfdk_aac`, whose licence does
+  not mix with the GPL). Gate: the image builds locally for the host architecture;
+  `ffmpeg -hide_banner -filters` in it lists `zscale` and `tonemap`; the container started with only a `/config`
+  volume answers `/healthz` on 23976 and serves `/app/`; with no GPU the log says `tone-map probe chain=zscale usable=true` (moss's API has no
+  `hdr` field yet; see the backlog's "Related and not done"); the container runs as a non-root user and writes only under `/config` (and the transcode work dir inside it);
+  the workflow passes `actionlint`; a rebuild after a change only to kow or a `*.md` file compiles no Rust, and one
+  after a change to moss's own code does not rebuild its dependencies (cargo-chef layer). The first push to `main` with the workflow shows the two tags in GHCR. Branch:
+  kownip/containerization-status, worktree: .worktrees/kownip/t3-62d5a3d9-1d859f627ff3beb9
+
 - [ ] **L14 (moss). Acknowledged Lounge commands.** Every client command (`play`, `pause`, `seek`, `set_item`,
   `next_now`, `set_settings`, ...) carries `cid`, a counter per device. moss answers each one: `ack {cid, rev}`, also
   when the command changes nothing, or `error {code, cid}`. moss drops a repeated `cid` from the same device, so a
@@ -195,8 +212,9 @@ are merged. X3 and U7 share one WebDAV server (design 6.4).
   2026-12-01, not yet tried by anyone). Before it ships: Linux release builds and any official Docker image need
   `--features fuse` (the Makefile builds with no features today), and the compose file needs a real image name.
   Decided 2026-12-09: the image is `ghcr.io/kownip/kownip` (GitHub Container Registry, in the `kownip` org we own;
-  no Docker Hub for now, no paid registry). Tags: `:edge` = every `main` build (the docs use this); `:sha-<7 chars>`
-  per commit for pinning; `:latest` and version tags are held until the first release. The org namespace is already
+  no Docker Hub for now, no paid registry). Tags: `:unstable` = rebuilt on every push to `main` (the docs use this; was `:edge`,
+  renamed 2026-12-14; no nightly build for now); `:sha-<7 chars>` per commit for pinning; `:stable` and version tags are held until versioning starts
+  (backlog, "Versioning from commit messages"). The org namespace is already
   ours, but push a first image (or placeholder) before the docs are published so the pull line works.
 
 ## In-house Usenet engine (decided 2026-11-26: replace InfiniDysk)
