@@ -95,6 +95,31 @@
 .job-detail .job-detail-log .job-log { overflow-wrap: anywhere; }
 .job-detail .job-detail-log .log-field { white-space: normal; }
 
+/* A task's page: the last error, broken into its lines, beside the task's facts. */
+.task-page .task-overview-single { grid-template-columns: minmax(0, 1fr); }
+.task-page .job-heading h1 { overflow-wrap: anywhere; }
+.task-page .task-error { gap: 12px; }
+.task-page .task-error-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.task-page .task-error-summary { margin: 0; color: var(--pill-negative-ink); font-weight: 600; overflow-wrap: anywhere; }
+.task-page .task-error-lines {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0 0 0 14px;
+  border-inline-start: 1px solid var(--surface-line);
+  list-style: none;
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.task-page .task-error-path { display: block; margin-block-start: 4px; color: var(--text); font-family: var(--mono); font-size: var(--fs-sm); font-weight: 400; }
+.task-page .job-overview:not(.task-overview-single) { grid-template-columns: minmax(0, 3fr) minmax(20rem, 2fr); }
+.task-page .job-facts .facts div { grid-template-columns: 6rem minmax(0, 1fr); }
+.task-page .task-mono { font-family: var(--mono); font-size: var(--fs-sm); word-break: break-all; }
+.task-page .task-key { display: flex; align-items: center; gap: 6px; }
+.task-page .task-key .task-mono { min-width: 0; }
+
 @media (max-width: 860px) {
   .job-page .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .job-page .facts { grid-template-columns: minmax(0, 1fr); }
@@ -105,7 +130,7 @@
   /* The phone header keeps a title row's extra children at their full width (`flex: none`, one line), so three buttons ran past the
      screen. These actions shrink to the row and wrap. */
   .job-detail .kow-page-title:not(:has(.toolbar)) > .job-heading-actions { flex: 0 1 auto; flex-wrap: wrap; min-width: 0; }
-  .job-detail .job-overview { grid-template-columns: minmax(0, 1fr); }
+  .job-detail .job-overview, .task-page .job-overview:not(.task-overview-single) { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 560px) {
   .job-page .search-list li { grid-template-columns: minmax(0, 1fr); }

@@ -85,12 +85,17 @@ function JobShape({ state }: { state: string }) {
   return <StateRingIcon />
 }
 
-/** A job's state, in the table and on its page. */
-export function JobPill({ job }: { job: Job }) {
+/** A job or task state as a pill: its shape and a word (`label`, or the job state's own). */
+export function StatePill({ state, label }: { state: string; label?: string }) {
   return (
-    <span className={`pill${jobStateKey(job.state) === 'failed' ? ' neg' : ''}`}>
-      <JobShape state={job.state} />
-      <span className="pill-label">{jobStateLabel(job.state)}</span>
+    <span className={`pill${jobStateKey(state) === 'failed' ? ' neg' : ''}`}>
+      <JobShape state={state} />
+      <span className="pill-label">{label ?? jobStateLabel(state)}</span>
     </span>
   )
+}
+
+/** A job's state, in the table and on its page. */
+export function JobPill({ job }: { job: Job }) {
+  return <StatePill state={job.state} />
 }
