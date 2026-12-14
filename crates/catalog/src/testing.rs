@@ -227,25 +227,6 @@ pub async fn insert_external_id(
     .expect("external id");
 }
 
-pub async fn insert_movie_provider_data(
-    db: &dbtest::TestDb,
-    movie_id: &str,
-    provider: &str,
-    at: i64,
-    payload: &str,
-) {
-    db.query(
-        "INSERT INTO movie_provider_data (movie_id, provider, fetched_at, payload) VALUES (?, ?, ?, ?)",
-    )
-    .bind(movie_id)
-    .bind(provider)
-    .bind(at)
-    .bind(payload)
-    .execute(db.db())
-    .await
-    .expect("provider data");
-}
-
 pub async fn insert_watch_progress(db: &dbtest::TestDb, owner_kind: &str, owner_id: &str) {
     db.query(
         "INSERT INTO watch_progress \

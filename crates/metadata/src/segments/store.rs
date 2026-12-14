@@ -76,7 +76,7 @@ pub async fn file(db: &Db, file_id: &str) -> Result<Option<FileInfo>> {
 /// A file's stored probe (`media_info` JSON), if it has one.
 pub async fn media_info(db: &Db, file_id: &str) -> Result<Option<String>> {
     let row = db
-        .query("SELECT media_info FROM video_files WHERE id = ?")
+        .query("SELECT media_info FROM video_file_media WHERE file_id = ?")
         .bind(file_id)
         .fetch_optional(db)
         .await?;
@@ -352,8 +352,9 @@ pub async fn resolve_all(db: &Db) -> Result<usize> {
 pub async fn import_chapters(db: &Db) -> Result<usize> {
     let rows = db
         .query(
-            "SELECT id, size, duration_ms, media_info FROM video_files \
-             WHERE removed_at IS NULL AND duration_ms IS NOT NULL AND media_info IS NOT NULL",
+            "SELECT f.id, f.size, f.duration_ms, m.media_info FROM video_files f \
+             JOIN video_file_media m ON m.file_id = f.id \
+             WHERE f.removed_at IS NULL AND f.duration_ms IS NOT NULL",
         )
         .fetch_all(db)
         .await?;

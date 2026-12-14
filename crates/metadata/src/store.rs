@@ -62,14 +62,6 @@ pub trait Store: Send + Sync {
         owner_kind: &str,
         owner_id: &str,
     ) -> moss_catalog::Result<std::collections::BTreeMap<String, String>>;
-    /// Inserts or replaces the raw payload for `(movie, provider)`.
-    async fn save_provider_data(
-        &self,
-        movie_id: &str,
-        provider: &str,
-        fetched_at: Timestamp,
-        payload: &[u8],
-    ) -> moss_catalog::Result<()>;
     /// Replaces all images of one kind for one owner.
     async fn replace_images(
         &self,
@@ -152,14 +144,6 @@ pub trait Store: Send + Sync {
         &self,
         series_id: &str,
         u: &SeriesUpdate,
-    ) -> moss_catalog::Result<()>;
-    /// Inserts or replaces the raw payload for `(series, provider)`.
-    async fn save_series_provider_data(
-        &self,
-        series_id: &str,
-        provider: &str,
-        fetched_at: Timestamp,
-        payload: &[u8],
     ) -> moss_catalog::Result<()>;
     /// The series' seasons ordered by number.
     async fn list_seasons(&self, series_id: &str) -> moss_catalog::Result<Vec<Season>>;
@@ -301,16 +285,6 @@ impl Store for moss_catalog::Store {
         moss_catalog::Store::external_ids(self, owner_kind, owner_id).await
     }
 
-    async fn save_provider_data(
-        &self,
-        movie_id: &str,
-        provider: &str,
-        fetched_at: Timestamp,
-        payload: &[u8],
-    ) -> moss_catalog::Result<()> {
-        moss_catalog::Store::save_provider_data(self, movie_id, provider, fetched_at, payload).await
-    }
-
     async fn replace_images(
         &self,
         owner_kind: &str,
@@ -415,19 +389,6 @@ impl Store for moss_catalog::Store {
         u: &SeriesUpdate,
     ) -> moss_catalog::Result<()> {
         moss_catalog::Store::apply_series_metadata(self, series_id, u).await
-    }
-
-    async fn save_series_provider_data(
-        &self,
-        series_id: &str,
-        provider: &str,
-        fetched_at: Timestamp,
-        payload: &[u8],
-    ) -> moss_catalog::Result<()> {
-        moss_catalog::Store::save_series_provider_data(
-            self, series_id, provider, fetched_at, payload,
-        )
-        .await
     }
 
     async fn list_seasons(&self, series_id: &str) -> moss_catalog::Result<Vec<Season>> {
