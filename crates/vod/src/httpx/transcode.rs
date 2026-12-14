@@ -810,24 +810,7 @@ fn transcode_hdr(asset: &super::Asset, t: &media::Track) -> bool {
     if v.dovi_profile != 0 || v.dovi_level != 0 {
         return true;
     }
-    let chr = match asset.format {
-        media::FormatId::MP4 => match t.media_info.codec_id {
-            media::CodecId::AVC | media::CodecId::HEVC => crate::codec::transfer_characteristics(
-                t.media_info.codec_id,
-                &t.media_info.extra_data,
-            )
-            .unwrap_or(0),
-            _ => 0,
-        },
-        media::FormatId::MKV => {
-            if v.colour_transfer != 0 {
-                v.colour_transfer
-            } else {
-                v.transfer_chr
-            }
-        }
-        _ => 0,
-    };
+    let chr = crate::codec::track_transfer(asset.format, &t.media_info);
     chr == 16 || chr == 18
 }
 

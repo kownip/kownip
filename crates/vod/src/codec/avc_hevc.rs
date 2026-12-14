@@ -8,7 +8,7 @@ use super::{
     BitReader,
 };
 use crate::error::Result;
-use crate::media::CodecId;
+use crate::media::{CodecId, FormatId, MediaInfo};
 
 /// Holds the one parsed value [`transfer_characteristics`] needs. The full
 /// sequence-parameter-set parse is ported (field order and skips match
@@ -695,6 +695,33 @@ pub(crate) fn hevc_parse_sps(data: &[u8]) -> Result<HevcSps> {
 
 fn sub_layer_ordering_info_flag(v: u32) -> bool {
     v != 0
+}
+
+/// The transfer characteristics of a video track, for the probe's `hdr`, the
+/// transcode HDR check and the master's VIDEO-RANGE. MP4 reads the parameter
+/// sets. MKV takes the Matroska Colour element when it names a transfer, and
+/// else the parameter sets: many HDR10 remuxes carry PQ only in the HEVC VUI,
+/// and without it Safari is given an HDR stream labelled SDR.
+pub fn track_transfer(format: FormatId, info: &MediaInfo) -> u8 {
+    let Some(v) = &info.video else {
+        return 0;
+    };
+    let parameter_sets = || match info.codec_id {
+        CodecId::AVC | CodecId::HEVC => {
+            transfer_characteristics(info.codec_id, &info.extra_data).unwrap_or(0)
+        }
+        _ => 0,
+    };
+    match format {
+        FormatId::MP4 => parameter_sets(),
+        // 2 is "unspecified".
+        FormatId::MKV if !matches!(v.colour_transfer, 0 | 2) => v.colour_transfer,
+        FormatId::MKV => match parameter_sets() {
+            0 => v.transfer_chr,
+            chr => chr,
+        },
+        _ => 0,
+    }
 }
 
 /// Extracts the SPS/VPS transfer characteristics byte

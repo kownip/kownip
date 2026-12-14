@@ -220,16 +220,7 @@ pub fn probe_hdr(format: media::FormatId, track: &media::Track) -> String {
     if v.dovi_profile != 0 || v.dovi_level != 0 {
         return "dolby_vision".into();
     }
-    let chr: u8 = match format {
-        media::FormatId::MP4 => match info.codec_id {
-            media::CodecId::AVC | media::CodecId::HEVC => {
-                codec::transfer_characteristics(info.codec_id, &info.extra_data).unwrap_or(0)
-            }
-            _ => 0,
-        },
-        media::FormatId::MKV => v.colour_transfer,
-        _ => 0,
-    };
+    let chr = codec::track_transfer(format, info);
     match chr {
         16 => "hdr10".into(),
         18 => "hlg".into(),
