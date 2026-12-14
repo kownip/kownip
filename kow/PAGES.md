@@ -61,7 +61,7 @@ settings Sharing tab) use one set of parts from `packages/shared/src/components/
   the content; at 1100px and below the label stacks above it. Each label sticks only within its own section. `lead`
   spans both columns above them (the subtitle preview); `note` sits under the label (the hardware notice).
 - `SettingsGroup {title?, label?}`: an optional heading over one `Surface` panel of rows.
-- `SettingsRow`: the name, the description, more lines (`details`), a faint `meta` line (moss's key and where the
+- `SettingsRow`: an optional `icon` before the text (a person's `Avatar`; it keeps its column at every width), the name, the description, more lines (`details`), a faint `meta` line (moss's key and where the
   value comes from), the error, and the control on the right (under the text at 860px and below). `id` marks the row
   (`data-setting`) for a link from search; `useSettingSpotlight` scrolls to it and a `Spotlight` points at it. `tag`
   is a small label after the name; `tone="planned"` (a setting not built yet, tagged "Coming soon") mutes the name and
@@ -523,36 +523,51 @@ line. The behaviour contract (gate, `next`, 401 handling) is in `AUTH.md`.
 
 ## Dashboard
 
-`apps/app/src/admin/pages/Dashboard.tsx` (route `/dashboard`) is the page for the server's state. It has no
-toolbar and no table: a title with the age of the data, one status band, then two columns. Its
-shape is read from `useDashboard` (`GET /api/v1/admin/dashboard`) only; every figure is moss's.
+`apps/app/src/admin/pages/Dashboard.tsx` (route `/dashboard`) is the page for the server's state, modelled on the
+Silo media server's admin dashboard (a row of figures, server health, what is playing, libraries, activity) and laid
+out as a settings page: each section is a `SettingsSection` (title and intro at the left, sticky; panels at the right),
+and the page is a `.kow-set-page` (at most `--set-page-w`, centred). Every figure comes from `useDashboard`
+(`GET /api/v1/admin/dashboard`).
 
-- Title: `h1` "Dashboard" with "Updated <time>" at the right, the age in words ("3 min ago",
-  ticking through `useNow`), the full date in the tooltip. Two days old or more, the date.
-- Status band (`Surface`, full width): the database as a `pill` (positive or negative, never colour
-  alone), then moss's version, API spec and uptime as a short definition list.
-- Wide column (left, 1fr): **Needs attention** first, then **Running jobs** (the shared `ProgressBar`
-  per job, linking to `/jobs/:id`), **Libraries** (name, counts, last scan and the warning pills, each
-  name linking to `/libraries/:id`, six rows then "All N libraries"), and **Recent jobs** (five rows,
-  then "All jobs"). Rows link to where a thing is fixed.
-- Narrow column (340px, right): **Totals** (four `Tile`s: video files, not probed, not matched, running
-  jobs), **Recent activity** (eight events, then "N more events not shown here"; moss's dropped count
-  still shows below), and **Not available from moss yet**.
-- Attention rows come from the data only. A failed job, failed scan files, failed metadata lookups,
-  unprobed and unmatched items (each linking to its job or library), and an unhealthy database. A
-  section moss could not build is an attention row too, so "Nothing needs attention." is never said
-  about data KOW does not have. With nothing to attend to, it says so in one line.
-- Not available: one dashed `Surface` (`pending`) that names each gap and the MOSS-REQUESTS.md section
-  it waits on. No ghost chart or table.
-- States: a skeleton of the real shape while the first response comes (`role="status"`, not a bare
-  "Loading…"); a full error inside the page; partial failures in place (libraries missing, counts
-  missing, each named in attention and in its own panel); empty lists keep their panel and say what
-  is missing. An empty jobs list after a moss restart is "since moss last started", never "nothing ever ran".
-- Phone (860px and under): one column in this order: status, attention, totals, running jobs,
-  libraries, recent jobs, activity, not available. The side and main columns are `display: contents`
-  there, so the order is set on each section.
-- Page CSS: `Dashboard.css` (layout, status band, skeleton). The pills and the title row stay in
-  `pages.css`, which other pages share.
+- Header: `PageHeader` "Dashboard" with the `dashboard` lead. At the right: "Updated <age>" (ticking through `useNow`,
+  the full date in the tooltip; hidden on a phone), **Refresh** (refetches) and **Scan all libraries** (primary,
+  `useScanAllLibraries`).
+- Sections, in order, each a region named by its title:
+  - **Overview**: eight `Tile`s, four across (two under 1100px): video files, library size, playing now, not probed,
+    not matched, running jobs, queued jobs, uptime.
+  - **Needs attention**: one `SettingsRow` per problem, its text linking to where it is fixed, a pill at the right.
+    With problems, the title takes the warning ink. Rows come from the data only (failed jobs, failed scan files and
+    lookups, unprobed and unmatched items, unreadable roots, unconfigured providers, an unhealthy database, and each
+    section moss could not build), so "Nothing needs attention." is never said about data KOW does not have.
+  - **Playing now** (only when moss sends streams): "N open · N transcoding" over one row per stream.
+  - **Jobs**: a **Running** group (the shared `ProgressBar` under each job) and a **Recent** group (five rows with a
+    state pill), then "All jobs". Each row's line under the title is `jobDescription` (see Jobs wording below).
+  - **Libraries**: six rows (name linking to the library, counts, last scan, pills), then "All N libraries".
+  - **Server**: database, version and spec, uptime; **Resources** (memory, data disk with a fill bar);
+    **Metadata providers**. The data licences (`Attributions`) sit under the intro.
+  - **Recently watched** (when moss sends `watching`): the person's `Avatar` (initials; moss keeps no photos) as the
+    row's `icon`, the title, who and how long ago, and "Watched to 17:32" (where they stopped; moss keeps the
+    position, not the time spent) or a Finished pill. It replaces the stream event list: single stream
+    requests (segments, playlists) are not shown on the dashboard.
+  - **Not available yet**: `planned` rows for each gap (MOSS-REQUESTS.md).
+- States: a skeleton of the sections while the first response comes (`role="status"`); a full error inside the page;
+  partial failures in place, each also named in attention.
+- Phone: the shared settings layout stacks each intro over its panels; the buttons wrap under the title.
+- Page CSS: `Dashboard.css` (tiles, meter, header actions, skeleton). The layout is the shared `Settings.css`.
+
+## Jobs wording
+
+A job is never shown with generic text ("No result yet", a bare dash, "Removed library" for a job that has no
+library). `apps/app/src/admin/pages/jobsModel.ts` holds the words, and the Jobs table, the job page and the
+Dashboard all use it:
+
+- Title: `KIND_WORD · jobTarget`. The target is moss's `subject` (a title, a request, a detect-now target), the
+  library, or for a kind without either what it works on (`KIND_TARGET`: "Enabled indexers", "Usenet streams").
+- `resultSummary`: every kind's `result` in words ("12 files checked · 9 with segments · 21 segments found").
+- `jobDescription`: progress while it runs, the error when it failed, the result, else `KIND_ABOUT` (what this kind
+  of job does), prefixed "Nothing to do." when it finished without a result.
+- A new job kind needs an entry in `KIND_WORD`, `KIND_ABOUT` and (when its key is not a library) `KIND_TARGET`,
+  and its result a case in `resultSummary`. If moss does not report what a job did, add that to moss.
 
 ## Side rail, tab bar and the magnifier
 

@@ -1,71 +1,58 @@
 :where(html[data-app="admin"]) {
-/* The dashboard. A status band over two columns: the wide one holds what needs a person and the
-   lists, the narrow one the totals, activity and what moss cannot give yet. On a phone the one
-   column runs in the order that matters, attention first. Only dashboard rules live here. */
+/* The dashboard, in the settings layout: each section's intro at the left, its panels at the right, the page kept to a
+   reading width (.kow-set-page). The first section is a row of figures, the rest are lists of rows on panels.
+   Only dashboard rules live here; the layout is the shared Settings.css. */
 
-.dash { display: grid; gap: var(--gap); }
+.dash-page .kow-set-area { padding-top: 4px; }
 .dash-muted { color: var(--muted); }
-.dash-calm { margin: 0; color: var(--muted); }
-.dash-heading { margin: 0 0 12px; font-size: var(--fs-lg); font-weight: 600; }
+.dash-value { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .dash-row-link { color: var(--text); text-decoration: none; }
 .dash-row-link:hover { text-decoration: underline; }
-.dash-pills { display: inline-flex; flex-wrap: wrap; gap: 6px; }
-.dash-more-note { margin: 8px 0 0; color: var(--muted); font-size: var(--fs-xs); }
-.dash-more { display: inline-block; margin-top: 10px; color: var(--muted); font-size: var(--fs-xs); }
+.dash-more-note { margin: 0; color: var(--faint); font-size: var(--fs-xs); }
+.dash-more { justify-self: start; color: var(--muted); font-size: var(--fs-sm); }
 .dash-more:hover { color: var(--text); }
+.dash-event-error { color: var(--pill-negative-ink); overflow-wrap: anywhere; }
+.dash-attributions { margin-top: 12px; }
 
-/* the status band: database tone, moss version and spec, uptime, and the age of the data */
-.dash-status { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; padding: 16px var(--pad); }
-.dash-attributions { flex: 1 1 100%; } /* the licence lines of outside data, under the facts */
-.dash-status time { margin-left: auto; font-size: var(--fs-xs); }
-.dash-facts { display: flex; flex-wrap: wrap; gap: 12px 24px; margin: 0; }
-.dash-facts > div { display: flex; align-items: baseline; gap: 8px; }
-.dash-facts dt { color: var(--muted); font-size: var(--fs-xs); }
-.dash-facts dd { margin: 0; font-weight: 600; }
+/* the header: the age of the data, then the buttons */
+.dash-actions { flex-wrap: nowrap; }
+.dash-actions .btn { white-space: nowrap; }
+.dash-actions .btn svg { width: var(--icon); height: var(--icon); flex: none; }
+.dash-updated { margin-right: 4px; font-size: var(--fs-xs); white-space: nowrap; }
 
-.dash-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 340px); gap: var(--gap); align-items: start; }
-.dash-main, .dash-side { display: grid; gap: var(--gap); min-width: 0; align-content: start; }
-.dash-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); }
-.dash-totals .dash-heading { margin-bottom: 10px; }
+/* the figures: four across on a wide screen, two on a narrow one */
+.dash-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 
-/* libraries: one aligned row each (name, counts, last scan, warning pills) */
-.dash-libs > li { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.6fr) minmax(0, 1fr) auto; align-items: center; gap: 4px 16px; }
+/* a section that has problems: its title takes the warning ink */
+.dash-alert .kow-set-intro h2 { color: var(--pill-warning-ink); }
 
-/* a running job: its title over the shared progress bar */
-.dash-job { display: grid; gap: 8px; }
+/* a row's pills sit together at the right; a running job's bar spans the row under its name */
+.kow-set-row .kow-set-control:has(> .pill + .pill) { flex-wrap: wrap; }
+.dash-job .kow-set-extra { min-width: 0; }
 
-/* resources: one label over its figure */
-.dash-figures { display: grid; gap: 10px; margin: 0; }
-.dash-figures dt { color: var(--muted); font-size: var(--fs-xs); }
-.dash-figures dd { margin: 0; font-weight: 600; }
-.dash-figures dd .dash-muted { font-weight: 400; }
+/* how full the data disk is */
+.dash-meter { display: block; block-size: 4px; border-radius: 999px; background: var(--surface-line); overflow: hidden; }
+.dash-meter > span { display: block; block-size: 100%; border-radius: inherit; background: var(--pill-positive-ink); }
+.dash-meter[data-tone='warning'] > span { background: var(--pill-warning-ink); }
+.dash-meter[data-tone='negative'] > span { background: var(--pill-negative-ink); }
 
-/* what moss cannot provide yet: dashed and quiet, one list, no ghost chart or table */
-.dash-na { padding: 16px var(--pad); }
-.dash-na .dash-heading { font-size: var(--fs-md); color: var(--muted); }
+/* recently watched: the person's disc, the accent fill of the account button, a little smaller */
+.dash-watch .avatar-disc { width: 36px; height: 36px; border: 0; background: var(--accent); color: var(--surface); font-size: var(--fs-xs); letter-spacing: 0.04em; }
 
 /* loading: the page's real shape in flat grey bars */
-.dash-sk-pill { width: 140px; height: 24px; border-radius: var(--radius-control); }
-.dash-sk-line { display: block; width: 180px; }
+.dash-sk-title { display: block; width: 140px; height: 20px; margin-bottom: 10px; }
+.dash-sk-line { display: block; width: 100%; }
+.kow-set-intro .dash-sk-line { margin-top: 8px; }
+.kow-set-intro .dash-sk-line:last-child { width: 70%; }
 .dash-sk-tile { display: block; height: 84px; border-radius: var(--radius-tile); }
-.dash-sk-panel { display: grid; gap: 14px; padding: var(--pad); }
-.dash-sk-panel .dash-sk-line { width: 100%; }
+.dash-sk-panel { display: grid; gap: 14px; padding: 22px; }
 .dash-sk-panel .dash-sk-line:nth-child(2n) { width: 70%; }
 
-@media (max-width: 860px) {
-  .dash-body { display: flex; flex-direction: column; }
-  .dash-main, .dash-side { display: contents; }
-  .dash-attention { order: 1; }
-  .dash-totals { order: 2; }
-  .dash-running { order: 3; }
-  .dash-libraries { order: 4; }
-  .dash-jobs { order: 5; }
-  .dash-streams { order: 6; }
-  .dash-resources { order: 7; }
-  .dash-providers { order: 8; }
-  .dash-activity { order: 9; }
-  .dash-na { order: 10; }
-  .dash-status time { margin-left: 0; }
-  .dash-libs > li { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+@media (max-width: 1100px) {
+  .dash-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
+  .dash-actions { flex-wrap: wrap; margin-bottom: 8px; }
+  .dash-updated { display: none; }
 }
 }
