@@ -1,6 +1,6 @@
 ---
 name: verify-kownip
-description: Drive the real kownip web app (kow on a private moss) in a browser to prove that a feature works as a user sees it, with screenshots, ARIA snapshots and API answers as evidence. Use it after a change to kow or moss that a user can see (the map covers search, the settings pages at every width, reduce motion, player seeking, the acquisition switch, what is hidden while it is off, and a new server that requests a 4K film from Usenet on demand and plays it), when asked to "verify in the app", or to check a bug report. Never use it against the developer's own servers on 8080, 5174 or 4174.
+description: Drive the real kownip web app (kow on a private moss) in a browser to prove that a feature works as a user sees it, with screenshots, ARIA snapshots and API answers as evidence. Use it after a change to kow or moss that a user can see (the map covers search, the settings pages at every width, the Segments tab of the Library settings, reduce motion, player seeking, the acquisition switch, what is hidden while it is off, and a new server that requests a 4K film from Usenet on demand and plays it), when asked to "verify in the app", or to check a bug report. Never use it against the developer's own servers on 8080, 5174 or 4174.
 ---
 
 # verify-kownip
