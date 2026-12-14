@@ -4,14 +4,14 @@
 //! request may read the file; this module only serves it.
 //!
 //! The body is the file's bytes as they are on disk, or for an on-demand
-//! file (a `.kownip-stream` marker) the stream's bytes, read through the
+//! file (one with a `stream_sources` row) the stream's bytes, read through the
 //! storage layer in chunks on blocking threads. A single `Range` is
 //! honoured. When the client goes away the body is dropped, which cancels a
 //! read that is waiting on a download engine (the same read cancellation
 //! vod's requests use).
 //!
-//! The name the file is served under is its export name
-//! ([`crate::tree::export_rel`]), which also gives the `Content-Type`. The
+//! The name the file is served under is the last segment of its path, which
+//! also gives the `Content-Type`. The
 //! validators come from the catalog: `ETag` is the file's catalog version
 //! and `Last-Modified` its catalog time, so a conditional request
 //! (`If-None-Match`, `If-Range`) is answered without opening the source, and
@@ -31,8 +31,9 @@ use http::{header, HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use tokio_util::sync::{CancellationToken, DropGuard};
 
 use moss_catalog::VideoFile;
+use moss_platform::db::Db;
 use moss_platform::timestamp::Timestamp;
-use moss_vodengine::storage::stream::{self, CheckError, Marker, Opener, Unavailable};
+use moss_vodengine::storage::stream::{self, CheckError, OnDemand, Opener, Unavailable};
 use moss_vodengine::File;
 
 /// The header a 503 for an unavailable source names the reason in
@@ -51,37 +52,49 @@ pub enum Disposition {
     Inline,
 }
 
-/// What a file on disk is: the name it is served under and its size.
+/// What a file is: the name it is served under and its size.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Described {
-    /// The export name (the last segment of its export path).
+    /// The export name (the last segment of its path).
     pub name: String,
-    /// The size in bytes: the stream's size for a marker.
+    /// The size in bytes: the stream's size for an on-demand file.
     pub size: u64,
-    /// The marker, for an on-demand file that could be read.
-    pub marker: Option<Marker>,
+    /// The stream, for an on-demand file.
+    pub stream: Option<OnDemand>,
 }
 
-/// Describes the file `rel` under `root` from disk: its export name, its
-/// size and its marker. Reads only the file's metadata, and the small marker
-/// file for an on-demand file, never the stream. An unsafe path, a missing
-/// file and anything that is not a regular file are `NotFound`. Blocks: run
-/// it on a blocking thread.
-pub fn describe(root: &str, rel: &str) -> std::io::Result<Described> {
+/// The stream of catalog file `file_id` (its `stream_sources` row), `None`
+/// for a file on disk.
+pub async fn stream_of(db: &Db, file_id: &str) -> Result<Option<OnDemand>, String> {
+    moss_vodengine::storage::stream_sources::get(db, file_id)
+        .await
+        .map_err(|e| format!("read the file's stream: {e}"))
+}
+
+/// Describes the file `rel` under `root`: its export name and its size. An
+/// on-demand file (`stream`) is described from its stream, without disk or
+/// network; a file on disk from its metadata. An unsafe path, a missing file
+/// and anything that is not a regular file are `NotFound`. Blocks: run it
+/// on a blocking thread.
+pub fn describe(root: &str, rel: &str, stream: Option<OnDemand>) -> std::io::Result<Described> {
     let not_found = || std::io::Error::from(std::io::ErrorKind::NotFound);
     let path = moss_vodengine::storage::local::file_path(root, rel).ok_or_else(not_found)?;
+    let name = crate::tree::file_name(rel).to_string();
+    if let Some(stream) = stream {
+        return Ok(Described {
+            name,
+            size: stream.size(),
+            stream: Some(stream),
+        });
+    }
     let meta = std::fs::metadata(&path)?;
     if !meta.is_file() {
         return Err(not_found());
     }
-    let marker = stream::is_marker(rel)
-        .then(|| stream::read_marker(&path))
-        .flatten();
-    let export = crate::tree::export_rel(rel, marker.as_ref().map(Marker::name));
     Ok(Described {
-        name: crate::tree::file_name(&export).to_string(),
-        size: marker.as_ref().map_or(meta.len(), Marker::size),
-        marker,
+        name,
+        size: meta.len(),
+        stream: None,
     })
 }
 
@@ -192,9 +205,11 @@ pub fn http_date(at: Timestamp) -> Option<String> {
 }
 
 /// Serves `file`, which lives under `root`, for `request`. The caller has
-/// checked the request may read it. `opener` opens on-demand files and
-/// checks their source (`None`: no engine).
+/// checked the request may read it. `db` says whether it is on-demand;
+/// `opener` opens on-demand files and checks their source (`None`: no
+/// engine).
 pub async fn serve(
+    db: &Db,
     file: &VideoFile,
     root: &str,
     disposition: Disposition,
@@ -226,17 +241,18 @@ pub async fn serve(
         return response;
     }
 
-    let (described, opened) = match open(&file.id, root, &file.rel_path, opener).await {
-        Ok(opened) => opened,
-        Err(OpenFailure::NotFound) => return text_page(StatusCode::NOT_FOUND, &method),
-        Err(OpenFailure::Unavailable(unavailable)) => {
-            return unavailable_page(unavailable, &method)
-        }
-        Err(OpenFailure::Failed(message)) => {
-            tracing::error!(error = %message, file_id = %file.id, "bytes: open the file");
-            return text_page(StatusCode::INTERNAL_SERVER_ERROR, &method);
-        }
-    };
+    let (described, opened) =
+        match open(db, &file.id, root, &file.rel_path, file.mtime, opener).await {
+            Ok(opened) => opened,
+            Err(OpenFailure::NotFound) => return text_page(StatusCode::NOT_FOUND, &method),
+            Err(OpenFailure::Unavailable(unavailable)) => {
+                return unavailable_page(unavailable, &method)
+            }
+            Err(OpenFailure::Failed(message)) => {
+                tracing::error!(error = %message, file_id = %file.id, "bytes: open the file");
+                return text_page(StatusCode::INTERNAL_SERVER_ERROR, &method);
+            }
+        };
 
     // A Range under an If-Range that does not match is ignored: the client's
     // copy is stale, so it gets the whole file.
@@ -263,39 +279,50 @@ pub(crate) enum OpenFailure {
     Failed(String),
 }
 
-/// Opens the file `rel` under `root` (catalog file `file_id`) for reading:
-/// the byte server's one reader path, which every way in (HTTP, WebDAV,
-/// NFS) reads through. It describes the file from disk, checks an on-demand
-/// file's source first so a gone source answers at once instead of after an
-/// open that waits on the network, then opens it through the storage layer
-/// (an on-demand file as its stream through `opener`, `None`: no engine).
+/// Opens the file `rel` under `root` (catalog file `file_id`, modified at
+/// `mtime`) for reading: the byte server's one reader path, which every way
+/// in (HTTP, WebDAV, NFS) reads through. It describes the file, checks an
+/// on-demand file's source first so a gone source answers at once instead of
+/// after an open that waits on the network, then opens it through the
+/// storage layer (an on-demand file as its stream through `opener`, `None`:
+/// no engine).
 pub(crate) async fn open(
+    db: &Db,
     file_id: &str,
     root: &str,
     rel: &str,
+    mtime: Timestamp,
     opener: Option<Arc<dyn Opener>>,
 ) -> Result<(Described, Arc<Opened>), OpenFailure> {
+    let stream = stream_of(db, file_id).await.map_err(OpenFailure::Failed)?;
     let root_owned = root.to_string();
     let rel_owned = rel.to_string();
-    let described =
-        match tokio::task::spawn_blocking(move || describe(&root_owned, &rel_owned)).await {
-            Ok(Ok(described)) => described,
-            Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Err(OpenFailure::NotFound)
-            }
-            Ok(Err(e)) => return Err(OpenFailure::Failed(format!("stat the file: {e}"))),
-            Err(e) => return Err(OpenFailure::Failed(format!("stat task: {e}"))),
-        };
+    let described = match tokio::task::spawn_blocking(move || {
+        describe(&root_owned, &rel_owned, stream)
+    })
+    .await
+    {
+        Ok(Ok(described)) => described,
+        Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Err(OpenFailure::NotFound)
+        }
+        Ok(Err(e)) => return Err(OpenFailure::Failed(format!("stat the file: {e}"))),
+        Err(e) => return Err(OpenFailure::Failed(format!("stat task: {e}"))),
+    };
 
-    if let Some(marker) = &described.marker {
-        check_source(marker, opener.as_ref()).await?;
+    if let Some(stream) = &described.stream {
+        check_source(stream, opener.as_ref()).await?;
     }
 
     let id = file_id.to_string();
-    let root_owned = root.to_string();
-    let rel_owned = rel.to_string();
+    let at = moss_vodengine::storage::local::Located {
+        root: root.to_string(),
+        rel: rel.to_string(),
+        stream: described.stream.clone(),
+        mtime_ms: mtime.0,
+    };
     let opened = tokio::task::spawn_blocking(move || {
-        moss_vodengine::storage::local::open_file(&id, &root_owned, &rel_owned, opener)
+        moss_vodengine::storage::local::open_file(&id, &at, opener)
     })
     .await;
     match opened {
@@ -319,12 +346,12 @@ pub(crate) async fn open(
 /// Whether the source of an on-demand file is set up and its layout can be
 /// read, without network ([`stream::check`]).
 pub(crate) async fn check_source(
-    marker: &Marker,
+    stream: &OnDemand,
     opener: Option<&Arc<dyn Opener>>,
 ) -> Result<(), OpenFailure> {
-    stream::check(marker, opener).await.map_err(|e| match e {
+    stream::check(stream, opener).await.map_err(|e| match e {
         CheckError::Unavailable(u) => OpenFailure::Unavailable(u),
-        CheckError::InvalidMarker(message) => OpenFailure::Failed(message),
+        CheckError::InvalidLayout(message) => OpenFailure::Failed(message),
     })
 }
 

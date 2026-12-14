@@ -1,6 +1,7 @@
 //! The built-in Usenet engine against the loopback NNTP server: a
 //! posted file is imported, then downloaded whole or read on demand.
 
+use crate::engine_usenet::layouts::StoredLayout;
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -131,9 +132,9 @@ async fn a_post_is_downloaded_or_read_on_demand() {
     );
     let files = engine.files(&id).unwrap();
     assert_eq!(files.len(), 1);
-    assert_eq!(files[0].1, data.len() as u64);
+    assert_eq!(files[0].1.size(), data.len() as u64);
     let mut reader = runtime
-        .open_marker(&files[0].2, &files[0].0, Some(&id))
+        .open_stored(&files[0].1, &files[0].0, Some(&id))
         .await
         .unwrap();
     reader.seek(std::io::SeekFrom::Start(40_000)).await.unwrap();
@@ -171,7 +172,7 @@ async fn jobs_survive_a_restart() {
     assert_eq!(item.status, ItemStatus::Completed);
     let files = second.files(&id).unwrap();
     let mut reader = second_rt
-        .open_marker(&files[0].2, &files[0].0, Some(&id))
+        .open_stored(&files[0].1, &files[0].0, Some(&id))
         .await
         .unwrap();
     let mut buf = vec![0u8; 1000];
@@ -234,7 +235,7 @@ async fn a_playback_read_keeps_the_window_in_flight() {
     };
     let (rt, _engine) = start_runtime(&reading, other.path().to_path_buf()).await;
     let mut reader = rt
-        .open_marker(&files[0].2, &files[0].0, None)
+        .open_stored(&files[0].1, &files[0].0, None)
         .await
         .unwrap();
     let mut got = Vec::new();
@@ -357,7 +358,11 @@ async fn two_usenet_runtimes_are_isolated_in_the_same_process() {
     // rt_b only knows srv_b, so playback zero-fills + records a miss on rt_b alone,
     // and strict reading fails on rt_b while succeeding on rt_a.
     let mut reader_a = rt_a
-        .open_marker(&layout_a, "a.mkv", Some(&id))
+        .open_stored(
+            &StoredLayout::from_json(&layout_a).unwrap(),
+            "a.mkv",
+            Some(&id),
+        )
         .await
         .unwrap();
     let mut buf = Vec::new();
@@ -365,14 +370,19 @@ async fn two_usenet_runtimes_are_isolated_in_the_same_process() {
     assert_eq!(buf, data_a);
     assert!(rt_a.take_misses().is_empty());
 
-    let mut reader_b = rt_b.open_marker(&layout_a, "a.mkv", None).await.unwrap();
+    let mut reader_b = rt_b
+        .open_stored(&StoredLayout::from_json(&layout_a).unwrap(), "a.mkv", None)
+        .await
+        .unwrap();
     let mut dummy = Vec::new();
     reader_b.read_to_end(&mut dummy).await.unwrap();
     assert_eq!(dummy, vec![0u8; data_a.len()]);
     assert!(!rt_b.take_misses().is_empty());
     assert!(rt_a.take_misses().is_empty());
 
-    let mut strict_b = rt_b.open_window(&layout_a, 1).unwrap();
+    let mut strict_b = rt_b
+        .open_window(&StoredLayout::from_json(&layout_a).unwrap(), 1)
+        .unwrap();
     let mut strict_buf = vec![0u8; 64];
     assert!(strict_b.read_exact(&mut strict_buf).await.is_err());
 }

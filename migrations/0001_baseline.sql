@@ -600,6 +600,12 @@ CREATE TABLE import_marks (
 	-- JSON, the title the importer wrote the file for. The scan puts the file on
 	-- that title, whatever its folder is called.
 	target TEXT,
+	-- For an on-demand file (nothing on disk): its stream as JSON
+	-- (moss_vodengine::storage::stream::OnDemand) and the file id it was
+	-- imported under (a Usenet blob is named by it). The scan adds the file
+	-- from the mark, with that id, and writes its stream_sources row.
+	stream  TEXT,
+	file_id TEXT,
 	PRIMARY KEY (library_id, rel_path)
 );
 
@@ -638,7 +644,7 @@ CREATE TABLE video_files (
 	quality_source TEXT CHECK (quality_source IN ('release', 'name', 'manual')),
 	-- The release name a video file was imported from (the grab's release
 	-- title). The upgrade rules score the held file by it: a renamed file
-	-- ("Title (2021) WEBDL-1080p.mkv", a `.kownip-stream` marker) no longer
+	-- ("Title (2021) WEBDL-1080p.mkv") no longer
 	-- carries the group and tags its custom formats match. NULL for a file no
 	-- import wrote; its own name is scored then.
 	release_title TEXT,
@@ -980,8 +986,8 @@ CREATE INDEX blocklist_created ON blocklist (created_at);
 -- while the NZB is still there. Later checks and repair use them.
 --
 -- The key is the engine job id (`download_id`, the grab's client item id).
--- A stream marker holds it (`job`), so a catalog file finds its row:
--- video_files -> marker file -> job -> usenet_downloads. The grab id is kept
+-- An on-demand file finds its row through stream_sources.job_id:
+-- video_files -> stream_sources -> usenet_downloads. The grab id is kept
 -- too. No foreign keys: the grab and file rows can go first.
 CREATE TABLE usenet_downloads (
     download_id   TEXT PRIMARY KEY,
@@ -1039,10 +1045,10 @@ CREATE TABLE usenet_patches (
 -- Health checks of on-demand Usenet files (catalog files whose bytes are
 -- fetched from the provider as they are read).
 --
--- One row per catalog file with a Usenet stream marker. `job_id` is the
--- marker's engine job (finds the usenet_downloads row). `stream_key` is the
--- marker's version (a hash of its layout): a read that met a missing article
--- names the file by it. Times are Unix ms.
+-- One row per on-demand Usenet catalog file (stream_sources kind `usenet`).
+-- `job_id` is its engine job (finds the usenet_downloads row). `stream_key` is
+-- its stream version (`usenet-<layout_key>-<size>`): a read that met a missing
+-- article names the file by it. Times are Unix ms.
 -- `state`: unknown, healthy, suspect, unhealthy or inconclusive. `misses`
 -- counts checks in a row that found articles gone; `missing_count` is the
 -- number of articles gone at the last check.
@@ -1462,25 +1468,46 @@ CREATE TABLE access_keys (
 CREATE UNIQUE INDEX access_keys_secret ON access_keys (secret_sha256);
 CREATE INDEX access_keys_user ON access_keys (user_id);
 
--- Which download engine source each on-demand file reads its bytes from.
+-- The on-demand files: a catalog file with a row here has no bytes on disk; a
+-- built-in engine fetches them as they are read. Its `video_files.rel_path` has
+-- the real video extension and nothing is at that path.
 --
--- One row per catalog file with a stream marker (`<name>.kownip-stream`).
 -- `kind` is `usenet` or `torrent`. `source_key` is what the bytes depend on:
--- for `usenet` the provider key in the marker (host:port:username, never a
--- password); for `torrent` the info hash. A download client's dependents (the
--- files that would lose their source if the client went) are counted from
--- this table, so the large markers need not be read then. Rows are seeded
--- from the markers of files that have none, and dropped with their file.
+-- for `usenet` empty (provider-free), for `torrent` the info hash. A download
+-- client's dependents (the files that would lose their source if the client
+-- went) are counted from this table. `name` is the file's path in its release,
+-- `size` the stream's size in bytes.
+--
+-- usenet: the post list is a blob in the Usenet engine's folder
+-- (`usenet/layouts/<2>/<2>/<file_id>.layout`, crates/download/src/engine_usenet/layouts.rs);
+-- `layout_key` is its hash and `job_id` the engine job (`usenet_downloads`).
+-- torrent: `torrent_hash` and `torrent_file` (the file's index in the torrent).
 -- `updated_at` is Unix ms.
 CREATE TABLE stream_sources (
-    file_id    TEXT PRIMARY KEY REFERENCES video_files (id) ON DELETE CASCADE,
-    kind       TEXT NOT NULL CHECK (kind IN ('usenet', 'torrent')),
-    source_key TEXT NOT NULL,
-    updated_at BIGINT NOT NULL,
-    -- The file's name in its release, from the marker (`name`). The scan
-    -- records it with the row; the export tree takes a streamed file's
-    -- extension from it and never reads the marker. The rows are a cache of
-    -- the markers.
-    name TEXT
+    file_id      TEXT PRIMARY KEY REFERENCES video_files (id) ON DELETE CASCADE,
+    kind         TEXT NOT NULL CHECK (kind IN ('usenet', 'torrent')),
+    source_key   TEXT NOT NULL,
+    name         TEXT NOT NULL,
+    size         BIGINT NOT NULL,
+    job_id       TEXT,
+    layout_key   TEXT,
+    torrent_hash TEXT,
+    torrent_file INTEGER,
+    updated_at   BIGINT NOT NULL,
+    CHECK ((kind = 'usenet' AND layout_key IS NOT NULL AND torrent_hash IS NULL
+            AND torrent_file IS NULL)
+        OR (kind = 'torrent' AND torrent_hash IS NOT NULL AND torrent_file IS NOT NULL
+            AND layout_key IS NULL AND job_id IS NULL))
 );
 CREATE INDEX stream_sources_kind_key ON stream_sources (kind, source_key);
+CREATE INDEX stream_sources_job ON stream_sources (job_id);
+
+-- This database's identity: one row, made on the first start. A Usenet
+-- post-list blob records the id of the database that wrote it. The layout
+-- reconcile (crates/acquisition/src/layout_reconcile.rs) deletes a blob of this
+-- database that no file uses any more, and adopts a blob of another database
+-- (one recreated by a reset) by adding its file back.
+CREATE TABLE database_instance (
+    one INTEGER PRIMARY KEY CHECK (one = 1),
+    id  TEXT NOT NULL
+);

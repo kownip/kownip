@@ -27,7 +27,7 @@ use moss_platform::db::dbtest;
 use moss_platform::secrets::Secret;
 use moss_platform::timestamp::Timestamp;
 use moss_release::Protocol;
-use moss_vodengine::storage::stream::{Marker, Opener as _};
+use moss_vodengine::storage::stream::{OnDemand, Opener as _};
 
 const TITLE: &str = "The.Movie.2021.1080p.WEB-DL.H.264-GRP";
 
@@ -77,7 +77,7 @@ struct Run {
     grabs: GrabStore,
     blocklist: Blocklist,
     db: dbtest::TestDb,
-    library: tempfile::TempDir,
+    _library: tempfile::TempDir,
     job: String,
     _folder: tempfile::TempDir,
 }
@@ -178,13 +178,18 @@ async fn grab_and_poll_with(prefix: &str, verify: Option<Verify>, missing: &[usi
     }
 
     let library = tempfile::tempdir().unwrap();
+    library_row(db.db(), library.path()).await;
     let importer = Importer::new(
         Arc::new(Libs(library.path().to_str().unwrap().into())),
         NamingStore::new(db.db().clone()),
         QualityStore::new(db.db().clone()),
         None,
     )
-    .with_streams(Arc::new(EngineStreams::new(Arc::clone(&usenet))));
+    .with_streams(Arc::new(EngineStreams::new(
+        Arc::clone(&usenet),
+        db.db().clone(),
+    )))
+    .with_marks(db.db().clone());
     let blocklist = Blocklist::new(db.db().clone());
     let poller = Poller::new(
         grabs.clone(),
@@ -201,7 +206,7 @@ async fn grab_and_poll_with(prefix: &str, verify: Option<Verify>, missing: &[usi
         grabs,
         blocklist,
         db,
-        library,
+        _library: library,
         job,
         _folder: folder,
     }
@@ -249,36 +254,46 @@ async fn sample_verify_imports_the_post_and_stores_its_par2_set() {
         [Some(16_384), Some(16_384), Some(40_000 - 2 * 16_384)]
     );
 
-    // The marker names the job, so a catalog file finds the stored set.
-    let mut markers = Vec::new();
-    let mut stack = vec![run.library.path().to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        for e in std::fs::read_dir(&dir).unwrap().flatten() {
-            if e.path().is_dir() {
-                stack.push(e.path());
-            } else {
-                markers.push(e.path());
-            }
-        }
-    }
-    assert_eq!(markers.len(), 1, "{markers:?}");
-    let marker: Marker =
-        serde_json::from_str(&std::fs::read_to_string(&markers[0]).unwrap()).unwrap();
-    let Marker::Usenet { job, .. } = marker else {
-        panic!("a Usenet marker")
+    // The stream names the job, so a catalog file finds the stored set.
+    let OnDemand::Usenet { job, .. } = only_stream(run.db.db()).await else {
+        panic!("a Usenet stream")
     };
     assert_eq!(job.as_deref(), Some(run.job.as_str()));
 }
 
-async fn read_marker(
+/// The library `lm` the grabs are for, at `root`.
+async fn library_row(db: &moss_platform::db::Db, root: &std::path::Path) {
+    db.query(
+        "INSERT INTO libraries (id, name, kind, root_path, created_at) \
+         VALUES ('lm', 'Movies', 'movies', ?, 0)",
+    )
+    .bind(root.to_str().unwrap())
+    .execute(db)
+    .await
+    .unwrap();
+}
+
+/// The stream of the one stream mark the import left; nothing is written
+/// to the library folder.
+async fn only_stream(db: &moss_platform::db::Db) -> OnDemand {
+    let rows = db
+        .query("SELECT stream FROM import_marks WHERE stream IS NOT NULL")
+        .fetch_all(db)
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    serde_json::from_str(&rows[0].get::<String>("stream").unwrap()).unwrap()
+}
+
+async fn read_stream(
     usenet: &Arc<engine_usenet::UsenetRuntime>,
     db: &moss_platform::db::Db,
-    marker: Marker,
+    stream: OnDemand,
 ) -> Vec<u8> {
     use tokio::io::AsyncReadExt as _;
     let opener = EngineOpener::new(tokio::runtime::Handle::current(), Arc::clone(usenet))
         .with_clients(Store::new(db.clone()));
-    let (mut reader, _handle) = tokio::task::spawn_blocking(move || opener.open(&marker))
+    let (mut reader, _handle) = tokio::task::spawn_blocking(move || opener.open(&stream))
         .await
         .unwrap()
         .unwrap();
@@ -287,24 +302,8 @@ async fn read_marker(
     got
 }
 
-fn find_only_marker(dir: &std::path::Path) -> String {
-    let mut markers = Vec::new();
-    let mut stack = vec![dir.to_path_buf()];
-    while let Some(cur) = stack.pop() {
-        for e in std::fs::read_dir(&cur).unwrap().flatten() {
-            if e.path().is_dir() {
-                stack.push(e.path());
-            } else {
-                markers.push(e.path());
-            }
-        }
-    }
-    assert_eq!(markers.len(), 1, "{markers:?}");
-    std::fs::read_to_string(&markers[0]).unwrap()
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn end_to_end_on_demand_grab_writes_provider_free_marker_and_reads_byte_exact() {
+async fn end_to_end_on_demand_grab_keeps_the_post_list_and_reads_byte_exact() {
     let r = release("e2e");
     let expected = mkv(VIDEO_SEGMENTS * ARTICLE);
     let folder = tempfile::tempdir().unwrap();
@@ -392,13 +391,18 @@ async fn end_to_end_on_demand_grab_writes_provider_free_marker_and_reads_byte_ex
     }
 
     let library = tempfile::tempdir().unwrap();
+    library_row(db.db(), library.path()).await;
     let importer = Importer::new(
         Arc::new(Libs(library.path().to_str().unwrap().into())),
         NamingStore::new(db.db().clone()),
         QualityStore::new(db.db().clone()),
         None,
     )
-    .with_streams(Arc::new(EngineStreams::new(Arc::clone(&usenet))));
+    .with_streams(Arc::new(EngineStreams::new(
+        Arc::clone(&usenet),
+        db.db().clone(),
+    )))
+    .with_marks(db.db().clone());
     let blocklist = Blocklist::new(db.db().clone());
     let poller = Poller::new(
         grabs.clone(),
@@ -413,24 +417,25 @@ async fn end_to_end_on_demand_grab_writes_provider_free_marker_and_reads_byte_ex
     let grab = grabs.get("g1").await.unwrap().unwrap();
     assert_eq!(grab.state, state::IMPORTED, "{:?}", grab.message);
 
-    // Marker JSON has NO `server` field and embeds a valid `Source` JSON `layout`.
-    let raw = find_only_marker(library.path());
-    let json: serde_json::Value = serde_json::from_str(&raw).unwrap();
-    assert_eq!(json["engine"], "usenet");
-    assert!(json.get("server").is_none(), "no server key: {raw}");
-    let layout_json: serde_json::Value =
-        serde_json::from_str(json["layout"].as_str().unwrap()).unwrap();
-    assert_eq!(layout_json["kind"], "plain");
+    // Nothing is written to the library; the stream mark names the kept
+    // post list, which has no provider in it.
+    assert_eq!(std::fs::read_dir(library.path()).unwrap().count(), 0);
+    let stream = only_stream(db.db()).await;
+    let OnDemand::Usenet { file_id, .. } = &stream else {
+        panic!("a Usenet stream")
+    };
+    let blob = usenet.layout_store().path(file_id).unwrap();
+    let bytes = std::fs::read(&blob).unwrap();
+    assert!(!String::from_utf8_lossy(&bytes).contains("127.0.0.1"));
 
-    // Read the marker byte-exact through EngineOpener + UsenetRuntime.
-    let marker: Marker = serde_json::from_str(&raw).unwrap();
-    let got = read_marker(&usenet, db.db(), marker).await;
-    assert!(got == expected, "marker read differs from posted bytes");
+    // Read the stream byte-exact through EngineOpener + UsenetRuntime.
+    let got = read_stream(&usenet, db.db(), stream).await;
+    assert!(got == expected, "stream read differs from posted bytes");
     assert!(usenet.take_misses().is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn marker_is_portable_across_client_replacement() {
+async fn a_stream_is_portable_across_client_replacement() {
     let r = release("swap");
     let expected = mkv(VIDEO_SEGMENTS * ARTICLE);
     let folder = tempfile::tempdir().unwrap();
@@ -483,12 +488,15 @@ async fn marker_is_portable_across_client_replacement() {
         .unwrap()
         .files(&job)
         .unwrap();
-    let marker = Marker::Usenet {
-        layout: files[0].2.clone(),
-        size: files[0].1,
-        name: files[0].0.clone(),
-        job: Some(job),
-    };
+    let stream = crate::testing::keep_layout(
+        db.db(),
+        &usenet,
+        "file-swap",
+        &files[0].1,
+        &files[0].0,
+        Some(&job),
+    )
+    .await;
 
     // Delete client A and shut down server A; add client B backed by server B.
     drop(nntp_a);
@@ -501,8 +509,8 @@ async fn marker_is_portable_across_client_replacement() {
         .unwrap();
     sync_runtime(&db, &usenet).await.unwrap();
 
-    // Reading the SAME marker now goes to server B and returns the exact bytes.
-    let got = read_marker(&usenet, db.db(), marker).await;
+    // Reading the SAME stream now goes to server B and returns the exact bytes.
+    let got = read_stream(&usenet, db.db(), stream).await;
     assert!(got == expected, "swapped provider bytes match posted");
     assert!(usenet.take_misses().is_empty());
 }

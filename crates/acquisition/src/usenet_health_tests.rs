@@ -138,7 +138,7 @@ async fn a_stream_counts_as_open_from_its_first_provider_read_until_dropped() {
     let e = env(Setup::new("co")).await;
     let mut reader = e
         .usenet
-        .open_marker(&e.layout, &e.release.files[0].name, None)
+        .open_stored(&e.layout, &e.release.files[0].name, None)
         .await
         .unwrap();
     // Nothing of the file is in the fast start store: the read goes to
@@ -162,7 +162,7 @@ async fn a_streaming_miss_makes_the_file_due_and_keeps_its_state() {
 
     let mut reader = e
         .usenet
-        .open_marker(&e.layout, &e.release.files[0].name, None)
+        .open_stored(&e.layout, &e.release.files[0].name, None)
         .await
         .unwrap();
     let mut buf = Vec::new();
@@ -211,7 +211,7 @@ async fn a_streaming_miss_of_a_disabled_client_is_taken() {
     let _engine = e.usenet.engine(&e.server).await.unwrap();
     let mut reader = e
         .usenet
-        .open_marker(&e.layout, &e.release.files[0].name, None)
+        .open_stored(&e.layout, &e.release.files[0].name, None)
         .await
         .unwrap();
     let mut buf = Vec::new();

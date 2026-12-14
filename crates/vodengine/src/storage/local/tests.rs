@@ -84,10 +84,15 @@ fn locator_database() -> (tempfile::TempDir, String) {
     let conn = rusqlite::Connection::open(&path).expect("open");
     conn.execute_batch(
         "CREATE TABLE libraries (id TEXT PRIMARY KEY, root_path TEXT NOT NULL);
-         CREATE TABLE video_files (id TEXT PRIMARY KEY, library_id TEXT NOT NULL, rel_path TEXT NOT NULL, removed_at INTEGER);
+         CREATE TABLE video_files (id TEXT PRIMARY KEY, library_id TEXT NOT NULL, rel_path TEXT NOT NULL, mtime_ms INTEGER NOT NULL DEFAULT 0, removed_at INTEGER);
+         CREATE TABLE stream_sources (file_id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, size INTEGER NOT NULL, job_id TEXT, layout_key TEXT, torrent_hash TEXT, torrent_file INTEGER);
          INSERT INTO libraries (id, root_path) VALUES ('lib', '/media/films');
          INSERT INTO video_files (id, library_id, rel_path, removed_at) VALUES ('a', 'lib', 'Dune (2021).mkv', NULL);
-         INSERT INTO video_files (id, library_id, rel_path, removed_at) VALUES ('b', 'lib', 'Gone (2000).mkv', 123);",
+         INSERT INTO video_files (id, library_id, rel_path, removed_at) VALUES ('b', 'lib', 'Gone (2000).mkv', 123);
+         INSERT INTO video_files (id, library_id, rel_path, mtime_ms, removed_at) VALUES ('u', 'lib', 'Up (2009).mkv', 1700000000000, NULL);
+         INSERT INTO stream_sources VALUES ('u', 'usenet', 'Up.2009.mkv', 4000, 'job-1', 'abc123', NULL, NULL);
+         INSERT INTO video_files (id, library_id, rel_path, removed_at) VALUES ('t', 'lib', 'Tide (2010).mkv', NULL);
+         INSERT INTO stream_sources VALUES ('t', 'torrent', 'dir/Tide.mkv', 900, NULL, NULL, 'feed', 2);",
     )
     .expect("schema");
     let dsn = path.to_string_lossy().into_owned();
@@ -98,10 +103,40 @@ fn locator_database() -> (tempfile::TempDir, String) {
 fn the_database_locator_resolves_live_files_only() {
     let (_dir, dsn) = locator_database();
     let locator = DbLocator::new("sqlite", &dsn).expect("locator");
-    let (root, rel) = locator.locate("a").expect("live file");
-    assert_eq!(root, "/media/films");
-    assert_eq!(rel, "Dune (2021).mkv");
+    let at = locator.locate("a").expect("live file");
+    assert_eq!(at.root, "/media/films");
+    assert_eq!(at.rel, "Dune (2021).mkv");
+    assert_eq!(at.stream, None);
     assert!(locator.locate("b").is_err(), "a removed file is not found");
     let error = locator.locate("nope").expect_err("unknown id");
     assert!(error.is(&crate::ERR_NOT_FOUND), "{error:?}");
+}
+
+#[test]
+fn the_database_locator_returns_on_demand_streams() {
+    use crate::storage::stream::OnDemand;
+    let (_dir, dsn) = locator_database();
+    let locator = DbLocator::new("sqlite", &dsn).expect("locator");
+    let at = locator.locate("u").expect("usenet file");
+    assert_eq!(at.rel, "Up (2009).mkv");
+    assert_eq!(at.mtime_ms, 1_700_000_000_000);
+    assert_eq!(
+        at.stream,
+        Some(OnDemand::Usenet {
+            file_id: "u".into(),
+            layout_key: "abc123".into(),
+            size: 4000,
+            name: "Up.2009.mkv".into(),
+            job: Some("job-1".into()),
+        })
+    );
+    assert_eq!(
+        locator.locate("t").expect("torrent file").stream,
+        Some(OnDemand::Torrent {
+            hash: "feed".into(),
+            file: 2,
+            size: 900,
+            name: "dir/Tide.mkv".into(),
+        })
+    );
 }

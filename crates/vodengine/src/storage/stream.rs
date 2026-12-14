@@ -1,10 +1,9 @@
-//! On-demand files: a small marker file in the library stands for a file
-//! whose bytes come from a download engine as they are read.
+//! On-demand files: a catalog file whose bytes come from a download engine as
+//! they are read.
 //!
-//! The importer writes `<name>.kownip-stream` where the video would go. The
-//! scan treats it as a video file; when vod opens it, [`super::local`]
-//! reads the marker and asks this module for a reader. vod picks the
-//! container from the bytes, so the extension does not matter to it.
+//! Nothing is on disk for such a file. Its `stream_sources` row says where its
+//! bytes are; the locator turns the row into an [`OnDemand`] and [`super::local`]
+//! asks the [`Opener`] for a reader. vod picks the container from the bytes.
 //!
 //! vod reads synchronously on a blocking thread; the engines are async. Each
 //! read is sent to the engine's runtime and waited for with a timeout, so a
@@ -18,16 +17,14 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeek, AsyncSeekExt};
 
-/// The extension of a marker file, with its dot.
-pub const MARKER_EXTENSION: &str = ".kownip-stream";
-
 /// How long one read may wait for the engine.
 pub const READ_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// What a marker says.
+/// Where an on-demand file's bytes are: its `stream_sources` row. Also kept as
+/// JSON on an import mark until the scan adds the file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "engine", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Marker {
+pub enum OnDemand {
     /// A file of a torrent in the built-in torrent engine.
     Torrent {
         /// The info hash.
@@ -39,10 +36,13 @@ pub enum Marker {
         /// The file's path in the torrent.
         name: String,
     },
-    /// A file of a post, read through the built-in Usenet engine.
+    /// A file of a post, read through the built-in Usenet engine. Its post
+    /// list is the Usenet engine's blob of `file_id`.
     Usenet {
-        /// The file's layout (serialized Usenet source JSON).
-        layout: String,
+        /// The catalog file the blob is named by.
+        file_id: String,
+        /// The hash of the post list (the blob's `layout_key`).
+        layout_key: String,
         /// The file's size in bytes.
         size: u64,
         /// The file's path in the post.
@@ -54,71 +54,32 @@ pub enum Marker {
     },
 }
 
-impl Marker {
+impl OnDemand {
     /// The file's size.
     pub fn size(&self) -> u64 {
         match self {
-            Marker::Torrent { size, .. } | Marker::Usenet { size, .. } => *size,
+            OnDemand::Torrent { size, .. } | OnDemand::Usenet { size, .. } => *size,
         }
     }
 
     /// The file's path in its release (torrent or post).
     pub fn name(&self) -> &str {
         match self {
-            Marker::Torrent { name, .. } | Marker::Usenet { name, .. } => name,
+            OnDemand::Torrent { name, .. } | OnDemand::Usenet { name, .. } => name,
         }
     }
 
     /// A stable id of the bytes (vod keys its metadata cache by it).
     pub fn version(&self) -> String {
         match self {
-            Marker::Torrent {
+            OnDemand::Torrent {
                 hash, file, size, ..
             } => format!("torrent-{hash}-{file}-{size}"),
-            Marker::Usenet { layout, size, .. } => {
-                format!("usenet-{}-{size}", layout_key(layout))
-            }
+            OnDemand::Usenet {
+                layout_key, size, ..
+            } => format!("usenet-{layout_key}-{size}"),
         }
     }
-}
-
-/// A short hash of a Usenet marker's layout (12 bytes of SHA-256, hex). The
-/// health check names a file by it when a read meets a missing article.
-pub fn layout_key(layout: &str) -> String {
-    use sha2::Digest as _;
-    let digest = sha2::Sha256::digest(layout.as_bytes());
-    hex::encode(&digest[..12])
-}
-
-/// Whether `rel_path` names a marker.
-pub fn is_marker(rel_path: &str) -> bool {
-    rel_path.to_ascii_lowercase().ends_with(MARKER_EXTENSION)
-}
-
-/// The size the catalog records for the file at `path` with metadata `meta`:
-/// a marker's stream size, else the size on disk. A marker that cannot be
-/// read falls back to its size on disk.
-///
-/// The scan's change detection does not use this: it compares the on-disk
-/// `version` (which holds the on-disk size), so a marker whose recorded size
-/// is the stream size is not seen as changed.
-pub fn recorded_size(path: &std::path::Path, meta: &std::fs::Metadata) -> u64 {
-    if !is_marker(&path.to_string_lossy()) {
-        return meta.len();
-    }
-    read_marker(path).map_or(meta.len(), |marker| marker.size())
-}
-
-/// Parses a marker JSON document, rejecting unknown fields.
-pub fn parse_marker(text: &str) -> Result<Marker, serde_json::Error> {
-    serde_json::from_str(text)
-}
-
-/// The marker at `path`, or `None` when it cannot be read or parsed.
-/// Reads only the small marker file, never the stream.
-pub fn read_marker(path: &std::path::Path) -> Option<Marker> {
-    let text = std::fs::read_to_string(path).ok()?;
-    parse_marker(&text).ok()
 }
 
 /// A seekable byte source an engine hands out (always used pinned).
@@ -169,7 +130,7 @@ impl<T: AsyncRead + AsyncSeek + Unpin + Send> Stream for Unbounded<T> {}
 pub enum Unavailable {
     /// No download engine is running in this process (no opener installed).
     EngineStopped,
-    /// The Usenet provider the marker names is no longer set up.
+    /// The Usenet provider the file streams from is no longer set up.
     ProviderRemoved,
     /// The built-in torrent client is gone, or its engine no longer has the
     /// torrent.
@@ -215,20 +176,21 @@ impl std::fmt::Display for Unavailable {
 
 impl std::error::Error for Unavailable {}
 
-/// Why a marker's source or format cannot play now.
+/// Why an on-demand file's source or post list cannot play now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CheckError {
     /// The file's download source is not available (see [`Unavailable`]).
     Unavailable(Unavailable),
-    /// The marker file or its stream layout cannot be read by this build.
-    InvalidMarker(String),
+    /// The file's post list (its layout blob) is missing or cannot be read by
+    /// this build.
+    InvalidLayout(String),
 }
 
 impl std::fmt::Display for CheckError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             CheckError::Unavailable(u) => write!(f, "{}", u.message()),
-            CheckError::InvalidMarker(message) => f.write_str(message),
+            CheckError::InvalidLayout(message) => f.write_str(message),
         }
     }
 }
@@ -268,26 +230,26 @@ impl From<Unavailable> for OpenError {
     }
 }
 
-/// Opens readers for markers. The app installs one at start.
+/// Opens readers for on-demand files. The app installs one at start.
 #[async_trait::async_trait]
 pub trait Opener: Send + Sync {
-    /// Whether the marker's source is set up and its layout can be read,
-    /// without network: a provider that is gone or an invalid marker answers
+    /// Whether the file's source is set up and its post list can be read,
+    /// without network: a provider that is gone or a bad post list answers
     /// at once instead of after a failed open.
-    async fn check(&self, marker: &Marker) -> Result<(), CheckError>;
+    async fn check(&self, stream: &OnDemand) -> Result<(), CheckError>;
 
-    /// A reader over the marker's bytes, and the runtime to drive it on.
+    /// A reader over the file's bytes, and the runtime to drive it on.
     /// It blocks the thread: never call it from an async task.
     fn open(
         &self,
-        marker: &Marker,
+        stream: &OnDemand,
     ) -> Result<(Pin<Box<dyn Stream>>, tokio::runtime::Handle), OpenError>;
 }
 
 /// [`Opener::check`] on `opener`; no opener is [`Unavailable::EngineStopped`].
-pub async fn check(marker: &Marker, opener: Option<&Arc<dyn Opener>>) -> Result<(), CheckError> {
+pub async fn check(stream: &OnDemand, opener: Option<&Arc<dyn Opener>>) -> Result<(), CheckError> {
     match opener {
-        Some(opener) => opener.check(marker).await,
+        Some(opener) => opener.check(stream).await,
         None => Err(Unavailable::EngineStopped.into()),
     }
 }

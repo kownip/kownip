@@ -24,7 +24,6 @@ use moss_download::usenet_testkit::{
 use moss_download::{OnUnhealthy, Repair as RepairSetting};
 use moss_platform::db::dbtest;
 use moss_platform::secrets::Secret;
-use moss_vodengine::storage::stream::{self, Marker};
 
 const TITLE: &str = "The.Movie.2021.1080p.WEB-DL.H.264-GRP";
 /// Slices of 1.5 articles, so slices and articles straddle.
@@ -258,8 +257,13 @@ fn segments(p: &Posted) -> Vec<Par2Segment> {
         .collect()
 }
 
-fn layout_of(video: &Posted) -> String {
-    plain_layout(&video.articles, video.len, ARTICLE)
+fn layout_of(video: &Posted) -> moss_download::engine_usenet::StoredLayout {
+    moss_download::engine_usenet::StoredLayout::from_json(&plain_layout(
+        &video.articles,
+        video.len,
+        ARTICLE,
+    ))
+    .unwrap()
 }
 
 /// A film with one Usenet stream file whose release kept a PAR2 set, a
@@ -326,16 +330,7 @@ async fn env(setup: Setup<'_>) -> Env {
     catalog.create_movie(&mut movie).await.unwrap();
 
     let layout = layout_of(&files[0]);
-    let rel = format!("The Movie (2021)/{TITLE}{}", stream::MARKER_EXTENSION);
-    let marker = root.path().join(&rel);
-    std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
-    let body = Marker::Usenet {
-        layout: layout.clone(),
-        size: LEN as u64,
-        name: name.clone(),
-        job: Some(job.into()),
-    };
-    std::fs::write(&marker, serde_json::to_string(&body).unwrap()).unwrap();
+    let rel = format!("The Movie (2021)/{TITLE}.mkv");
     let mut file = VideoFile {
         owner_kind: OWNER_MOVIE.into(),
         owner_id: movie.id.clone(),
@@ -347,6 +342,7 @@ async fn env(setup: Setup<'_>) -> Env {
         ..VideoFile::default()
     };
     catalog.save_video_file(&mut file, &mut []).await.unwrap();
+    crate::testing::usenet_stream(db.db(), &usenet, &file.id, &layout, &name, Some(job)).await;
 
     let release = UsenetRelease {
         posted_at: Some(1_700_000_000_000),

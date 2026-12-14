@@ -41,7 +41,7 @@ use moss_jobs::tasks::{self, Kind, Priority, Scheduler, TaskFailure};
 use moss_platform::db::{self, Db};
 use moss_platform::timestamp::{Duration, Timestamp, MINUTE};
 use moss_release::Protocol;
-use moss_vodengine::storage::stream::{self, Marker};
+use moss_vodengine::storage::stream::OnDemand;
 
 /// The job kind; its key is the kind.
 pub const JOB: &str = "usenet-health";
@@ -159,23 +159,35 @@ pub async fn health_of(db: &Db, ids: &[String]) -> Result<HashMap<String, Health
     Ok(out)
 }
 
-/// Reads the marker at `rel` below `root`.
-pub(crate) async fn read_marker(root: &str, rel: &str) -> Result<Marker, String> {
-    let text = tokio::fs::read_to_string(std::path::Path::new(root).join(rel))
-        .await
-        .map_err(|e| format!("cannot read the stream marker: {}", e.kind()))?;
-    serde_json::from_str(&text).map_err(|_| "the stream marker is not valid".to_string())
+/// The post list and name of on-demand Usenet file `id`: `Ok(None)` when the
+/// file is not one (no `stream_sources` row, or a torrent), `Err` with why
+/// when its post list cannot be read.
+pub(crate) async fn usenet_layout(
+    db: &Db,
+    usenet: &UsenetRuntime,
+    id: &str,
+) -> Result<Option<Result<(engine_usenet::StoredLayout, String), String>>, db::Error> {
+    let Some(OnDemand::Usenet {
+        file_id,
+        layout_key,
+        name,
+        ..
+    }) = moss_vodengine::storage::stream_sources::get(db, id).await?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(
+        usenet
+            .load_layout(&file_id, &layout_key)
+            .await
+            .map(|layout| (layout, name))
+            .map_err(|e| format!("cannot read the post list: {e}")),
+    ))
 }
 
-/// Gives each live Usenet marker file without a row one, and drops the rows
-/// of files that left the catalog; then seeds `stream_sources` the same way.
-/// Returns how many `usenet_health` rows it added.
-async fn seed(
-    db: &Db,
-    not_usenet: &Mutex<HashSet<String>>,
-    usenet: Option<&UsenetRuntime>,
-    now: i64,
-) -> Result<usize, db::Error> {
+/// Gives each live on-demand Usenet file without a row one, and drops the
+/// rows of files that left the catalog. Returns how many rows it added.
+async fn seed(db: &Db, usenet: Option<&UsenetRuntime>, now: i64) -> Result<usize, db::Error> {
     db.query(
         "DELETE FROM usenet_health WHERE file_id NOT IN \
          (SELECT id FROM video_files WHERE removed_at IS NULL)",
@@ -185,34 +197,20 @@ async fn seed(
     super::usenet_repair::drop_orphans(db, usenet).await?;
     let rows = db
         .query(
-            "SELECT v.id, v.rel_path, v.added_at, l.root_path FROM video_files v \
-             JOIN libraries l ON l.id = v.library_id \
+            "SELECT v.id, v.added_at, s.job_id, s.layout_key FROM video_files v \
+             JOIN stream_sources s ON s.file_id = v.id \
              LEFT JOIN usenet_health h ON h.file_id = v.id \
-             WHERE v.removed_at IS NULL AND h.file_id IS NULL AND LOWER(v.rel_path) LIKE ?",
+             WHERE v.removed_at IS NULL AND h.file_id IS NULL AND s.kind = ?",
         )
-        .bind(format!("%{}", stream::MARKER_EXTENSION))
+        .bind(moss_vodengine::storage::stream_sources::kind::USENET)
         .fetch_all(db)
         .await?;
     let mut added = 0;
     for row in rows {
         let id: String = row.get("id")?;
-        if lock(not_usenet).contains(&id) {
-            continue;
-        }
-        let rel: String = row.get("rel_path")?;
-        let root: String = row.get("root_path")?;
         let added_at: i64 = row.get("added_at")?;
-        let (layout, job) = match read_marker(&root, &rel).await {
-            Ok(Marker::Usenet { layout, job, .. }) => (layout, job),
-            Ok(Marker::Torrent { .. }) => {
-                lock(not_usenet).insert(id);
-                continue;
-            }
-            Err(e) => {
-                tracing::debug!(file = %id, error = %e, "usenet health: cannot seed the file");
-                continue;
-            }
-        };
+        let job: Option<String> = row.get("job_id")?;
+        let layout_key: Option<String> = row.get("layout_key")?;
         let download = match &job {
             Some(job) => {
                 db.query(
@@ -247,7 +245,7 @@ async fn seed(
             )
             .bind(id.as_str())
             .bind(job)
-            .bind(stream::layout_key(&layout))
+            .bind(layout_key)
             .bind(posted_at)
             .bind(last)
             .bind(next)
@@ -257,7 +255,6 @@ async fn seed(
             .await?;
         added += n as usize;
     }
-    super::stream_sources::seed(db, now).await?;
     Ok(added)
 }
 
@@ -335,11 +332,6 @@ enum Answer {
     Gone,
     Failed(&'static str),
     Skipped,
-}
-
-/// The segment ids of `layout` (`Source` JSON), in file order.
-pub fn segment_ids(layout: &str) -> Result<Vec<String>, String> {
-    engine_usenet::layout_segments(layout)
 }
 
 /// STATs every segment in `ids` and reads the bodies of the first and
@@ -574,8 +566,6 @@ pub struct UsenetHealth {
     in_flight: usize,
     /// The files being checked now.
     claims: Arc<Claims>,
-    /// Marker paths read once and found not to be Usenet (torrent markers).
-    not_usenet: Arc<Mutex<HashSet<String>>>,
     /// The PAR2 repairs, one at a time.
     repairs: Arc<super::usenet_repair::Repairs>,
     /// The shared Usenet runtime.
@@ -598,17 +588,16 @@ impl UsenetHealth {
             research: None,
             in_flight: MAX_IN_FLIGHT,
             claims: Arc::default(),
-            not_usenet: Arc::default(),
             repairs: Arc::new(super::usenet_repair::Repairs::new(background.clone())),
             usenet,
         }
     }
 
-    /// Gives each live Usenet marker file without a health row one, drops
-    /// the rows of files that left the catalog and seeds `stream_sources`;
-    /// returns how many health rows it added.
+    /// Gives each live on-demand Usenet file without a health row one and
+    /// drops the rows of files that left the catalog; returns how many rows
+    /// it added.
     pub async fn seed(&self, now: i64) -> Result<usize, db::Error> {
-        seed(&self.db, &self.not_usenet, Some(&self.usenet), now).await
+        seed(&self.db, Some(&self.usenet), now).await
     }
 
     /// Searches again with `research` after a `research` removal.
@@ -704,23 +693,13 @@ impl UsenetHealth {
         if allow_repair && self.repairs.pending(id) {
             return self.current(id).await;
         }
-        let marker = match read_marker(&target.root_path, &target.rel_path).await {
-            Ok(Marker::Usenet { layout, .. }) => Some(layout),
-            Ok(Marker::Torrent { .. }) => {
+        let ids = match usenet_layout(&self.db, &self.usenet, id).await? {
+            Some(Ok((layout, _))) => layout.segments(),
+            None => {
                 self.drop_row(id).await?;
                 return Err(CheckError::NotFound);
             }
-            Err(e) => {
-                self.inconclusive(&target, &e).await?;
-                None
-            }
-        };
-        let Some(layout) = marker else {
-            return self.current(id).await;
-        };
-        let ids = match decode(&layout) {
-            Ok(ids) => ids,
-            Err(e) => {
+            Some(Err(e)) => {
                 self.inconclusive(&target, &e).await?;
                 return self.current(id).await;
             }
@@ -932,7 +911,7 @@ impl UsenetHealth {
         Result<
             (
                 engine_usenet::UsenetRelease,
-                String,
+                engine_usenet::StoredLayout,
                 String,
                 String,
                 OnUnhealthy,
@@ -941,14 +920,11 @@ impl UsenetHealth {
         >,
         db::Error,
     > {
-        let (layout, name) = match read_marker(&target.root_path, &target.rel_path).await {
-            Ok(Marker::Usenet { layout, name, .. }) => (layout, name),
-            Ok(Marker::Torrent { .. }) => return Ok(Err("not a Usenet file".into())),
-            Err(e) => return Ok(Err(e)),
+        let (layout, name) = match usenet_layout(&self.db, &self.usenet, &target.file_id).await? {
+            Some(Ok(found)) => found,
+            None => return Ok(Err("not a Usenet file".into())),
+            Some(Err(e)) => return Ok(Err(e)),
         };
-        if let Err(e) = decode(&layout) {
-            return Ok(Err(e));
-        }
         let Some(job) = target.job_id.clone() else {
             return Ok(Err("the file has no engine job".into()));
         };
@@ -1245,12 +1221,6 @@ pub async fn sync_runtime(
         .await
         .map_err(|_| "the Usenet engine cannot start".to_string())?;
     Ok(clients)
-}
-
-/// The layout in a marker (`Source` JSON).
-fn decode(layout: &str) -> Result<Vec<String>, String> {
-    engine_usenet::layout_segments(layout)
-        .map_err(|_| "the stream marker's layout is not valid".to_string())
 }
 
 /// Adds the job's task kind to `scheduler`. Call it before the scheduler

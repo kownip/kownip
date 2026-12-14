@@ -8,11 +8,12 @@ use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 use moss_usenet::nntp::{Body, Client, ClientOptions, NoMetrics, RepairLookup, Workload};
-use moss_usenet::plan::{Source, SourceReader};
+use moss_usenet::plan::SourceReader;
 use moss_usenet::reader::{Budget, Cache, Filler, ReaderOpts, Report};
 use moss_vodengine::storage::stream::Stream;
 
 use super::client::{to_provider, Server, UsenetClient, IDLE_TIMEOUT};
+use super::layouts::{LayoutHeader, LayoutStore, StoredLayout};
 use super::{err, safe, UsenetEngine};
 use crate::Error;
 
@@ -52,7 +53,7 @@ pub(super) struct Signals {
     open: AtomicUsize,
     /// Notified when `open` drops to 0.
     idle: tokio::sync::Notify,
-    /// Layout keys ([`moss_vodengine::storage::stream::layout_key`]) of files a
+    /// Layout keys ([`super::layouts::layout_key`]) of files a
     /// reader zero-filled an article for, since the health check last took
     /// them.
     misses: Mutex<HashSet<String>>,
@@ -208,6 +209,7 @@ pub struct UsenetRuntime {
     rewarm: Arc<tokio::sync::Notify>,
     stopped: CancellationToken,
     fill_gate: crate::fast_start::Gate,
+    layouts: LayoutStore,
 }
 
 impl Drop for UsenetRuntime {
@@ -218,7 +220,8 @@ impl Drop for UsenetRuntime {
 }
 
 impl UsenetRuntime {
-    /// Starts a Usenet runtime rooted at `folder` (`.jobs`, `patches`, `fast-start`).
+    /// Starts a Usenet runtime rooted at `folder` (`.jobs`, `patches`, `fast-start`,
+    /// `layouts`).
     pub fn new(folder: PathBuf) -> Self {
         Self::with_idle_timeout(folder, IDLE_TIMEOUT)
     }
@@ -243,6 +246,7 @@ impl UsenetRuntime {
         }));
         let patches: PatchMap = Arc::new(Mutex::new(HashMap::new()));
         let patches_dir = folder.join("patches");
+        let layouts = LayoutStore::new(folder.join("layouts"));
         client.set_repairs(repair_lookup(Arc::clone(&patches), patches_dir));
 
         let runtime = Self {
@@ -260,6 +264,7 @@ impl UsenetRuntime {
             rewarm: Arc::new(tokio::sync::Notify::new()),
             stopped: CancellationToken::new(),
             fill_gate: crate::fast_start::Gate::default(),
+            layouts,
         };
         runtime.load_all_patches();
         runtime.spawn_warm();
@@ -635,23 +640,86 @@ impl UsenetRuntime {
             .find_map(|e| e.fast_start().filter(|s| s.enabled()).cloned())
     }
 
-    /// Opens an on-demand playback stream for a marker (`layout` is `Source` JSON),
-    /// loading `job`'s PAR2 repair patches first if provided.
-    pub async fn open_marker(
+    /// The store of on-demand files' post lists (`<folder>/layouts` unless set with
+    /// [`with_layouts_dir`](Self::with_layouts_dir)).
+    pub fn layout_store(&self) -> &LayoutStore {
+        &self.layouts
+    }
+
+    /// Keeps post lists in `dir` (`KOWNIP_SERVER_USENET_LAYOUTS_DIR`).
+    #[must_use]
+    pub fn with_layouts_dir(mut self, dir: PathBuf) -> Self {
+        self.layouts = LayoutStore::new(dir);
+        self
+    }
+
+    /// The post list of on-demand file `file_id`, whose `stream_sources` row names it
+    /// by `key`. Read from its blob once per process ([`super::layouts::shared_cache`]);
+    /// every reader of the file shares it. A blob whose key differs (replaced since the
+    /// row was read) is refused.
+    pub async fn load_layout(&self, file_id: &str, key: &str) -> Result<StoredLayout, Error> {
+        let cache = super::layouts::shared_cache();
+        if let Some(source) = cache.get(key) {
+            return Ok(StoredLayout::cached(key.to_string(), source));
+        }
+        let (store, id, want) = (self.layouts.clone(), file_id.to_string(), key.to_string());
+        let source = tokio::task::spawn_blocking(move || {
+            cache.get_or_load(&want, || {
+                let (header, source) = store.read(&id).map_err(err)?;
+                if header.layout_key != want {
+                    return Err(err(format!(
+                        "the post list of {id} is {}, not {want}",
+                        header.layout_key
+                    )));
+                }
+                Ok(source)
+            })
+        })
+        .await
+        .map_err(err)??;
+        Ok(StoredLayout::cached(key.to_string(), source))
+    }
+
+    /// Writes the post list of on-demand file `header.file_id` (blocking: call it from
+    /// a blocking thread). Returns the header as stored, with its key and size.
+    pub fn store_layout(
         &self,
-        layout: &str,
+        header: &LayoutHeader,
+        layout: &StoredLayout,
+    ) -> Result<LayoutHeader, Error> {
+        self.layouts.write(header, layout.source()).map_err(err)
+    }
+
+    /// Opens an on-demand playback stream for file `file_id` (its post list `key`),
+    /// loading `job`'s PAR2 repair patches first if provided.
+    pub async fn open_stream(
+        &self,
+        file_id: &str,
+        key: &str,
+        name: &str,
+        job: Option<&str>,
+    ) -> Result<Pin<Box<dyn Stream>>, Error> {
+        let layout = self.load_layout(file_id, key).await?;
+        self.open_stored(&layout, name, job).await
+    }
+
+    /// Opens an on-demand playback stream over `layout` with the primary provider's
+    /// fast-start store, loading `job`'s PAR2 repair patches first if provided.
+    pub async fn open_stored(
+        &self,
+        layout: &StoredLayout,
         name: &str,
         job: Option<&str>,
     ) -> Result<Pin<Box<dyn Stream>>, Error> {
         let store = self.primary_fast_start().await;
-        self.open_source_with(layout, name, job, store)
+        self.open_layout_with(layout, name, job, store)
     }
 
-    /// Opens a playback stream over `layout` (`Source` JSON) using this runtime's
-    /// shared NNTP client, cache, budget, and miss/activity tracking.
-    pub fn open_source_with(
+    /// Opens a playback stream over `layout` using this runtime's shared NNTP client,
+    /// cache, budget, and miss/activity tracking.
+    pub fn open_layout_with(
         &self,
-        layout: &str,
+        layout: &StoredLayout,
         name: &str,
         job: Option<&str>,
         store: Option<Arc<crate::fast_start::Store>>,
@@ -676,12 +744,12 @@ impl UsenetRuntime {
         (opts.initial_ahead, opts.max_ahead)
     }
 
-    /// Opens a playback stream over `layout` (`Source` JSON) using this runtime's
-    /// shared NNTP client, cache, budget, and miss/activity tracking, with optional
+    /// Opens a playback stream over `layout` using this runtime's shared NNTP client,
+    /// cache, budget, and miss/activity tracking, with optional
     /// read-ahead window overrides (defaulting to [`ReaderOpts::playback`]).
     pub fn open_playback_with_window(
         &self,
-        layout: &str,
+        layout: &StoredLayout,
         name: &str,
         initial_ahead: Option<usize>,
         max_ahead: Option<usize>,
@@ -699,11 +767,11 @@ impl UsenetRuntime {
         )
     }
 
-    /// Opens a playback stream over `layout` (`Source` JSON) with a fresh, cold
-    /// segment cache while sharing this runtime's NNTP client pool and budget.
+    /// Opens a playback stream over `layout` with a fresh, cold segment cache while
+    /// sharing this runtime's NNTP client pool and budget.
     pub fn open_cold_playback_with_window(
         &self,
-        layout: &str,
+        layout: &StoredLayout,
         name: &str,
         initial_ahead: Option<usize>,
         max_ahead: Option<usize>,
@@ -722,22 +790,21 @@ impl UsenetRuntime {
         )
     }
 
-    /// Opens a strict bounded-window reader over `layout` (`Source` JSON) for
-    /// fast-start prefetching.
+    /// Opens a strict bounded-window reader over `layout` for fast-start prefetching.
     pub fn open_window(
         &self,
-        layout: &str,
+        layout: &StoredLayout,
         connections: usize,
     ) -> Result<Pin<Box<dyn Stream>>, Error> {
         open_window_with(&self.client, &self.cache, &self.budget, layout, connections)
     }
 
     /// Download ahead: fills `server`'s fast-start store with the head and tail of
-    /// `layout` (`Source` JSON), `connections` articles at a time.
+    /// `layout`, `connections` articles at a time.
     pub async fn prefetch(
         &self,
         server: &Server,
-        layout: &str,
+        layout: &StoredLayout,
         connections: usize,
         cancel: &CancellationToken,
     ) -> Result<crate::fast_start::Filled, Error> {
@@ -751,28 +818,12 @@ impl UsenetRuntime {
     }
 }
 
-/// Validates a Usenet marker's serialized `Source` JSON without opening an
-/// NNTP reader or touching the network.
-pub fn validate_layout(layout: &str) -> Result<(), Error> {
-    Source::from_json(layout).map(|_| ()).map_err(err)
-}
-
-/// The layout key of `layout` (`Source` JSON) and its parsed source, parsed once per
-/// process ([`super::layouts::shared_cache`]): every reader of a file shares one copy.
-fn parsed(layout: &str) -> Result<(String, Arc<Source>), Error> {
-    let key = moss_vodengine::storage::stream::layout_key(layout);
-    let source = super::layouts::shared_cache()
-        .get_or_load(&key, || Source::from_json(layout))
-        .map_err(err)?;
-    Ok((key, source))
-}
-
 pub(super) fn open_source_reader(
     client: &Arc<Client>,
     cache: &Arc<Cache>,
     budget: &Budget,
     signals: &Arc<Signals>,
-    layout: &str,
+    layout: &StoredLayout,
     name: &str,
     store: Option<Arc<crate::fast_start::Store>>,
 ) -> Result<Pin<Box<dyn Stream>>, Error> {
@@ -787,13 +838,13 @@ fn open_source_reader_with_window(
     cache: &Arc<Cache>,
     budget: &Budget,
     signals: &Arc<Signals>,
-    layout: &str,
+    layout: &StoredLayout,
     name: &str,
     store: Option<Arc<crate::fast_start::Store>>,
     initial_ahead: Option<usize>,
     max_ahead: Option<usize>,
 ) -> Result<Pin<Box<dyn Stream>>, Error> {
-    let (key, source) = parsed(layout)?;
+    let (key, source) = (layout.key().to_string(), layout.source());
     let store = store.filter(|s| s.enabled());
     let report_key = key.clone();
     let report_store = store.clone();
@@ -841,10 +892,10 @@ pub(super) fn open_window_with(
     client: &Arc<Client>,
     cache: &Arc<Cache>,
     budget: &Budget,
-    layout: &str,
+    layout: &StoredLayout,
     connections: usize,
 ) -> Result<Pin<Box<dyn Stream>>, Error> {
-    let (_, source) = parsed(layout)?;
+    let source = layout.source();
     let opts = ReaderOpts::probe().with_window(connections);
     let reader = source
         .open(Arc::clone(client), opts, budget.clone())

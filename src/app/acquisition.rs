@@ -252,7 +252,10 @@ pub(super) async fn start(parts: Parts<'_>) -> Result<Acquisition> {
         quality::Store::new(db.clone()),
         Some(Arc::clone(scans) as _),
     )
-    .with_streams(Arc::new(streams::EngineStreams::new(Arc::clone(usenet))))
+    .with_streams(Arc::new(streams::EngineStreams::new(
+        Arc::clone(usenet),
+        db.clone(),
+    )))
     .with_marks(db.clone());
     let poller = Arc::new(
         poll::Poller::new(

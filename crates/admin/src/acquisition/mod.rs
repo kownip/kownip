@@ -677,8 +677,7 @@ impl Handler {
         choice: Option<Dependents>,
     ) -> Result<Option<moss_acquisition::client_redownload::Plan>, Failure> {
         let db = self.store.db();
-        let now = Timestamp::now().0;
-        let counts = stream_sources::dependents(&db, id, gone, now)
+        let counts = stream_sources::dependents(&db, id, gone)
             .await
             .map_err(Failure::internal)?;
         if !counts.any() {
@@ -698,7 +697,7 @@ impl Handler {
             Some(Dependents::Keep) => Ok(None),
             Some(Dependents::Redownload) => {
                 let Some(gone) = gone else { return Ok(None) };
-                let files = stream_sources::files(&db, gone, now)
+                let files = stream_sources::files(&db, gone)
                     .await
                     .map_err(Failure::internal)?;
                 if files.is_empty() {
@@ -1098,7 +1097,7 @@ async fn client_dependents(
         ));
     }
     let gone = stream_sources::gone_on_delete(&clients, &id);
-    let counts = stream_sources::dependents(&h.store.db(), &id, gone.as_ref(), Timestamp::now().0)
+    let counts = stream_sources::dependents(&h.store.db(), &id, gone.as_ref())
         .await
         .map_err(Failure::internal)?;
     Ok(api::write_json(StatusCode::OK, &counts))

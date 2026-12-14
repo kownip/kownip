@@ -16,7 +16,7 @@ use moss_catalog::{
     Episode, Library, Movie, Season, Series, VideoFile, KIND_MOVIES, KIND_SHOWS, OWNER_EPISODE,
     OWNER_MOVIE,
 };
-use moss_download::engine_usenet::{self, UsenetRuntime};
+use moss_download::engine_usenet::{self, StoredLayout, UsenetRuntime};
 use moss_download::fast_start::{Settings, Store as FastStore};
 use moss_download::usenet_testkit::{plain_layout, post, LoopbackServer};
 use moss_jobs::tasks::{self as sched, Scheduler, TaskState};
@@ -24,7 +24,7 @@ use moss_platform::db::dbtest;
 use moss_platform::secrets::Secret;
 use moss_platform::timestamp::{Duration, Timestamp, MILLISECOND};
 use moss_playback::progress::{self, Entry, Thresholds};
-use moss_vodengine::storage::stream::{self, Marker};
+use moss_vodengine::storage::stream::OnDemand;
 
 const ARTICLE: usize = 16 << 10;
 const ARTICLES: usize = 8;
@@ -36,10 +36,7 @@ struct Env {
     db: dbtest::TestDb,
     progress: Arc<progress::Store>,
     fast: Arc<FastStart>,
-    layout: String,
-    /// The Usenet marker body.
-    usenet: String,
-    movies: Library,
+    layout: StoredLayout,
     /// A film with a Usenet file.
     movie_a: Item,
     /// A film with a torrent file.
@@ -95,22 +92,19 @@ fn client(port: u16, fast_start: FastStartFields) -> ClientSettings {
     }
 }
 
-/// A file posted to a loopback server: its marker layout and the server.
-async fn posted(prefix: &str) -> (String, LoopbackServer) {
+/// A file posted to a loopback server: its post list and the server.
+async fn posted(prefix: &str) -> (StoredLayout, LoopbackServer) {
     let data: Vec<u8> = (0..(ARTICLES * ARTICLE) as u32)
         .map(|i| (i * 7 % 251) as u8)
         .collect();
     let articles = post(prefix, "a.mkv", &data, ARTICLE);
-    let layout = plain_layout(&articles, data.len(), ARTICLE);
+    let layout = StoredLayout::from_json(&plain_layout(&articles, data.len(), ARTICLE)).unwrap();
     let nntp = LoopbackServer::start(articles).await.unwrap();
     (layout, nntp)
 }
 
-/// Writes `body` at `rel` below `library` and returns its catalog row.
-fn file(library: &Library, owner_kind: &str, owner_id: &str, rel: &str, body: &[u8]) -> VideoFile {
-    let path = std::path::Path::new(&library.root_path).join(rel);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(&path, body).unwrap();
+/// The catalog row of a file at `rel` below `library` (nothing on disk).
+fn file(library: &Library, owner_kind: &str, owner_id: &str, rel: &str) -> VideoFile {
     VideoFile {
         owner_kind: owner_kind.into(),
         owner_id: owner_id.into(),
@@ -155,27 +149,46 @@ async fn env(prefix: &str, fast_start: FastStartFields) -> Env {
     };
     catalog.create_library(&mut shows).await.unwrap();
 
-    let usenet = serde_json::to_string(&Marker::Usenet {
-        layout: layout.clone(),
-        size: (ARTICLES * ARTICLE) as u64,
-        name: "a.mkv".into(),
-        job: None,
-    })
-    .unwrap();
-    let torrent = serde_json::to_string(&Marker::Torrent {
+    let torrent = OnDemand::Torrent {
         hash: "00".repeat(20),
         file: 0,
         size: 100,
         name: "b.mkv".into(),
-    })
-    .unwrap();
-    let marker = |dir: &str| format!("{dir}/a{}", stream::MARKER_EXTENSION);
+    };
+    #[derive(Clone, Copy)]
+    enum Kind {
+        Usenet,
+        Torrent,
+        Disk,
+    }
+    let db_ = db.db().clone();
+    let make = |kind: Kind, id: String| {
+        let (db, runtime, layout, torrent) = (
+            db_.clone(),
+            Arc::clone(&runtime),
+            layout.clone(),
+            torrent.clone(),
+        );
+        async move {
+            match kind {
+                Kind::Usenet => {
+                    crate::testing::usenet_stream(&db, &runtime, &id, &layout, "a.mkv", None).await;
+                }
+                Kind::Torrent => {
+                    moss_vodengine::storage::stream_sources::record(&db, &id, &torrent, 1)
+                        .await
+                        .unwrap();
+                }
+                Kind::Disk => {}
+            }
+        }
+    };
 
     let mut films = Vec::new();
-    for (name, rel, body) in [
-        ("Movie A", marker("A"), usenet.as_bytes()),
-        ("Movie B", marker("B"), torrent.as_bytes()),
-        ("Movie C", "C/a.mkv".to_string(), b"video".as_slice()),
+    for (name, rel, kind) in [
+        ("Movie A", "A/a.mkv", Kind::Usenet),
+        ("Movie B", "B/a.mkv", Kind::Torrent),
+        ("Movie C", "C/a.mkv", Kind::Disk),
     ] {
         let mut movie = Movie {
             library_id: movies.id.clone(),
@@ -185,8 +198,9 @@ async fn env(prefix: &str, fast_start: FastStartFields) -> Env {
             ..Movie::default()
         };
         catalog.create_movie(&mut movie).await.unwrap();
-        let mut f = file(&movies, OWNER_MOVIE, &movie.id, &rel, body);
+        let mut f = file(&movies, OWNER_MOVIE, &movie.id, rel);
         catalog.save_video_file(&mut f, &mut []).await.unwrap();
+        make(kind, f.id.clone()).await;
         films.push((movie.id, f.id));
     }
 
@@ -217,9 +231,10 @@ async fn env(prefix: &str, fast_start: FastStartFields) -> Env {
             ..Episode::default()
         };
         catalog.save_episode(&mut episode).await.unwrap();
-        let rel = marker(&format!("E{n}"));
-        let mut f = file(&shows, OWNER_EPISODE, &episode.id, &rel, usenet.as_bytes());
+        let rel = format!("E{n}/a.mkv");
+        let mut f = file(&shows, OWNER_EPISODE, &episode.id, &rel);
         catalog.save_video_file(&mut f, &mut []).await.unwrap();
+        make(Kind::Usenet, f.id.clone()).await;
         episodes.push((episode.id, f.id));
     }
 
@@ -244,8 +259,6 @@ async fn env(prefix: &str, fast_start: FastStartFields) -> Env {
         progress,
         fast,
         layout,
-        usenet,
-        movies,
         movie_a: films.next().unwrap(),
         movie_b: films.next().unwrap(),
         movie_c: films.next().unwrap(),
@@ -306,7 +319,7 @@ impl Env {
     }
 
     fn key(&self, item: &Item) -> String {
-        format!("{}@{}", item.1, stream::layout_key(&self.layout))
+        format!("{}@{}", item.1, self.layout.key())
     }
 
     /// The pending task keys of the active job.
@@ -410,11 +423,11 @@ async fn a_saved_position_queues_the_next_episode() {
 }
 
 #[tokio::test]
-async fn the_sweep_keeps_live_layouts_and_skips_on_an_error() {
+async fn the_sweep_keeps_live_layouts() {
     let e = env("swp", FastStartFields::default()).await;
     let dir = tempfile::tempdir().unwrap();
     let store = FastStore::open(dir.path().to_path_buf(), Settings::default()).unwrap();
-    let live = stream::layout_key(&e.layout);
+    let live = e.layout.key().to_string();
     store.put(&live, 1 << 20, 0, &[1; 4096]);
     store.put("orphan", 1 << 20, 0, &[2; 4096]);
     let deadline = tokio::time::Instant::now() + StdDuration::from_secs(10);
@@ -423,29 +436,8 @@ async fn the_sweep_keeps_live_layouts_and_skips_on_an_error() {
         tokio::time::sleep(StdDuration::from_millis(20)).await;
     }
 
-    // A marker that cannot be read: nothing is dropped.
-    let rel = format!("D/a{}", stream::MARKER_EXTENSION);
-    let mut broken = file(&e.movies, OWNER_MOVIE, &e.movie_c.0, &rel, b"not json");
-    moss_catalog::Store::new(e.db.db().clone())
-        .save_video_file(&mut broken, &mut [])
-        .await
-        .unwrap();
+    // The orphan goes, the live layout stays.
     let stores = [Arc::clone(&store)];
-    assert!(sweep(e.db.db(), &stores).await.is_err());
-    let mut keys = store.keys();
-    keys.sort();
-    let mut both = vec![live.clone(), "orphan".to_string()];
-    both.sort();
-    assert_eq!(keys, both);
-
-    // Readable again: the orphan goes, the live layout stays.
-    file(
-        &e.movies,
-        OWNER_MOVIE,
-        &e.movie_c.0,
-        &rel,
-        e.usenet.as_bytes(),
-    );
     sweep(e.db.db(), &stores).await.unwrap();
     assert_eq!(store.keys(), vec![live]);
 }

@@ -15,7 +15,7 @@ use moss_jobs::tasks::{self, NewTask, Priority, Runtime, Task, TaskFailure};
 use moss_metadata::TitleRef;
 use moss_platform::timestamp::Timestamp;
 use moss_vodengine::storage::local::{is_legacy_of, version_of};
-use moss_vodengine::storage::stream::{self, Marker};
+use moss_vodengine::storage::stream::OnDemand;
 
 /// How many files the walk indexes, stamps and turns into probe tasks at a
 /// time. A variable so tests can shrink it.
@@ -48,16 +48,17 @@ struct Entry {
     is_dir: bool,
 }
 
-/// One video file found on disk.
+/// One video file found: on disk, or an on-demand file of an import mark.
 #[derive(Debug, Clone)]
 struct OnDisk {
     rel: String,
     size: i64,
     mtime: Timestamp,
     version: String,
-    /// For a marker: its content, when it can be read. Read once here, for
-    /// the recorded size and the file's `stream_sources` row.
-    marker: Option<Marker>,
+    /// For an on-demand file: its stream (nothing is on disk at `rel`).
+    stream: Option<OnDemand>,
+    /// For an on-demand file: the id the import chose (its blob is named by it).
+    id: Option<String>,
 }
 
 /// The `scan.walk` handler.
@@ -137,6 +138,7 @@ pub(crate) async fn walk(
         ));
     }
     walker.dir("").await?;
+    walker.streams().await?;
 
     // Cleaning: live files this scan (or its earlier part) did not stamp.
     walker.report(Progress {
@@ -389,7 +391,7 @@ impl Walker<'_> {
             .collect();
         let found = stat_files(&self.lib.root_path, &rels).await;
 
-        let mut stats = Vec::new();
+        let mut stats = Vec::with_capacity(rels.len());
         for rel in &rels {
             match found.get(rel) {
                 Some(Ok(info)) => stats.push(info.clone()),
@@ -403,7 +405,58 @@ impl Walker<'_> {
                 None => {}
             }
         }
+        self.index(dir, stats).await
+    }
 
+    /// Adds the on-demand files imports left in import marks (nothing is on
+    /// disk for them, so the walk does not see them). A real file at the
+    /// same path wins: the walk indexed it, and its mark is left to expire.
+    async fn streams(&mut self) -> std::result::Result<(), TaskFailure> {
+        let marks = self
+            .scanner
+            .store
+            .stream_marks(&self.lib.id)
+            .await
+            .map_err(|e| TaskFailure::plain(format!("scan: {e}")))?;
+        let mut stats = Vec::with_capacity(marks.len());
+        for mark in marks {
+            if super::under_any(&mark.rel_path, &self.excluded) {
+                continue;
+            }
+            let stream = match serde_json::from_str::<OnDemand>(&mark.stream) {
+                Ok(stream) => stream,
+                Err(e) => {
+                    self.unreadable(&mark.rel_path, &format!("unreadable stream mark: {e}"));
+                    continue;
+                }
+            };
+            let path = std::path::Path::new(&self.lib.root_path).join(&mark.rel_path);
+            if tokio::fs::symlink_metadata(&path).await.is_ok() {
+                continue;
+            }
+            stats.push(OnDisk {
+                rel: mark.rel_path,
+                size: stream.size() as i64,
+                mtime: Timestamp(mark.created_at),
+                version: stream.version(),
+                stream: Some(stream),
+                id: Some(mark.file_id),
+            });
+        }
+        let batch = enqueue_batch();
+        while !stats.is_empty() {
+            let rest = stats.split_off(batch.min(stats.len()));
+            self.index("", std::mem::replace(&mut stats, rest)).await?;
+        }
+        Ok(())
+    }
+
+    /// Indexes a batch of found files (`dir` is for the progress report).
+    async fn index(
+        &mut self,
+        dir: &str,
+        stats: Vec<OnDisk>,
+    ) -> std::result::Result<(), TaskFailure> {
         let paths: Vec<String> = stats.iter().map(|d| d.rel.clone()).collect();
         let existing = self
             .scanner
@@ -435,16 +488,16 @@ impl Walker<'_> {
                 }
                 other => other,
             };
-            if let Some(ex) = ex {
-                if ex.version == disk.version && ex.size != disk.size {
-                    // Same bytes, stale size (a marker row recorded before
-                    // markers recorded their stream size): fix the size
-                    // only, without a re-probe.
-                    self.scanner
-                        .store
-                        .set_file_size(&ex.id, disk.size)
-                        .await
-                        .map_err(|e| TaskFailure::plain(format!("scan: {e}")))?;
+            if let (Some(ex), Some(id)) = (ex, &disk.id) {
+                if &ex.id != id {
+                    // The import chose its id before another file took the
+                    // path: the blob is named by the mark's id, so the row
+                    // cannot take it. The mark expires.
+                    self.unreadable(
+                        &disk.rel,
+                        "an on-demand file's mark names another file than the one at its path",
+                    );
+                    continue;
                 }
             }
             match ex {
@@ -453,6 +506,7 @@ impl Walker<'_> {
                         continue;
                     };
                     let mut file = VideoFile {
+                        id: disk.id.clone().unwrap_or_default(),
                         owner_kind: owner.kind,
                         owner_id: owner.id,
                         library_id: self.lib.id.clone(),
@@ -465,10 +519,10 @@ impl Walker<'_> {
                     };
                     self.scanner
                         .store
-                        .save_video_file(&mut file, &mut [])
+                        .add_video_file(&mut file, &mut [])
                         .await
                         .map_err(|e| TaskFailure::plain(format!("scan: {e}")))?;
-                    self.record_source(&file.id, disk.marker.as_ref()).await?;
+                    self.record_source(&file.id, disk.stream.as_ref()).await?;
                     self.state.result.added += 1;
                     stamp.push(file.id.clone());
                     probes.push(probe_task(&file));
@@ -487,7 +541,7 @@ impl Walker<'_> {
                         .save_video_file(&mut ex, &mut [])
                         .await
                         .map_err(|e| TaskFailure::plain(format!("scan: {e}")))?;
-                    self.record_source(&ex.id, disk.marker.as_ref()).await?;
+                    self.record_source(&ex.id, disk.stream.as_ref()).await?;
                     self.state.result.updated += 1;
                     stamp.push(ex.id.clone());
                     probes.push(probe_task(&ex));
@@ -538,26 +592,23 @@ impl Walker<'_> {
         Ok(())
     }
 
-    /// Records the `stream_sources` row of file `id` from its marker, read
-    /// by this scan, so listings of the export tree have the release name
-    /// without reading the marker. A file that is not a marker, or whose
-    /// marker cannot be read, gets none here (the periodic seed retries).
+    /// Sets the `stream_sources` row of file `id`, saved new or changed: its
+    /// stream, or none when a real file is at its path now (a real file
+    /// replaced an on-demand one; the blob reconcile removes the blob).
     async fn record_source(
         &self,
         id: &str,
-        marker: Option<&Marker>,
+        stream: Option<&OnDemand>,
     ) -> std::result::Result<(), TaskFailure> {
-        let Some(marker) = marker else {
-            return Ok(());
+        let db = self.scanner.store.db();
+        let result = match stream {
+            Some(stream) => {
+                moss_vodengine::storage::stream_sources::record(db, id, stream, Timestamp::now().0)
+                    .await
+            }
+            None => moss_vodengine::storage::stream_sources::forget(db, id).await,
         };
-        moss_vodengine::storage::stream_sources::record(
-            self.scanner.store.db(),
-            id,
-            marker,
-            Timestamp::now().0,
-        )
-        .await
-        .map_err(|e| TaskFailure::plain(format!("scan: {e}")))
+        result.map_err(|e| TaskFailure::plain(format!("scan: {e}")))
     }
 
     /// Resolves one new file to its owner, creating rows as needed.
@@ -702,22 +753,14 @@ async fn stat_files(root: &str, rels: &[String]) -> HashMap<String, StatResult> 
         for rel in rels {
             let path = std::path::Path::new(&root).join(&rel);
             let result = match std::fs::metadata(&path) {
-                Ok(meta) if meta.is_file() => {
-                    let marker = if stream::is_marker(&rel) {
-                        stream::read_marker(&path)
-                    } else {
-                        None
-                    };
-                    Ok(OnDisk {
-                        rel: rel.clone(),
-                        // A marker records its stream size (as
-                        // `stream::recorded_size`); `version` stays on-disk.
-                        size: marker.as_ref().map_or(meta.len(), Marker::size) as i64,
-                        mtime: Timestamp(mtime_ms(&meta)),
-                        version: version_of(&meta),
-                        marker,
-                    })
-                }
+                Ok(meta) if meta.is_file() => Ok(OnDisk {
+                    rel: rel.clone(),
+                    size: meta.len() as i64,
+                    mtime: Timestamp(mtime_ms(&meta)),
+                    version: version_of(&meta),
+                    stream: None,
+                    id: None,
+                }),
                 Ok(_) => Err((true, String::new())),
                 Err(e) => Err((e.kind() == std::io::ErrorKind::NotFound, e.to_string())),
             };

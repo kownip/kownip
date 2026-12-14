@@ -1134,14 +1134,14 @@ struct SlowOpener {
 impl moss_vodengine::storage::stream::Opener for SlowOpener {
     async fn check(
         &self,
-        _marker: &moss_vodengine::storage::stream::Marker,
+        _stream: &moss_vodengine::storage::stream::OnDemand,
     ) -> std::result::Result<(), moss_vodengine::storage::stream::CheckError> {
         Ok(())
     }
 
     fn open(
         &self,
-        _marker: &moss_vodengine::storage::stream::Marker,
+        _stream: &moss_vodengine::storage::stream::OnDemand,
     ) -> std::result::Result<
         (
             std::pin::Pin<Box<dyn moss_vodengine::storage::stream::Stream>>,
@@ -1160,25 +1160,26 @@ impl moss_vodengine::storage::stream::Opener for SlowOpener {
 
 /// An unprobed on-demand file of 1 GiB behind a slow download, and a scanner
 /// over the real vod engine that reads it. Returns the read counter.
-async fn slow_marker(f: &Fixture) -> (Arc<Scanner>, moss_catalog::VideoFile, Arc<AtomicUsize>) {
-    let rel = "Slow (2020).kownip-stream";
-    let marker = moss_vodengine::storage::stream::Marker::Torrent {
+async fn slow_stream(f: &Fixture) -> (Arc<Scanner>, moss_catalog::VideoFile, Arc<AtomicUsize>) {
+    let rel = "Slow (2020).mkv";
+    let stream = moss_vodengine::storage::stream::OnDemand::Torrent {
         hash: "abc".into(),
         file: 0,
         size: 1 << 30,
         name: "Slow (2020).mkv".into(),
     };
-    f.write(rel, &serde_json::to_string(&marker).expect("marker"));
+    f.mark_stream(rel, &stream).await;
     f.engine.fail(rel); // the scan leaves it unprobed
     f.scan().await;
     let file = f.file(rel).await;
     assert!(file.probed_at.is_zero());
     let read = Arc::new(AtomicUsize::new(0));
-    let locator = moss_vodengine::storage::local::Fixed::new([(
-        file.id.clone(),
-        f.root.to_string_lossy().into_owned(),
-        rel.to_string(),
-    )]);
+    let locator = moss_vodengine::storage::local::Fixed::default().with_stream(
+        &file.id,
+        &f.root.to_string_lossy(),
+        rel,
+        stream,
+    );
     let source =
         moss_vodengine::storage::local::new(Arc::new(locator)).with_opener(Arc::new(SlowOpener {
             read: Arc::clone(&read),
@@ -1216,7 +1217,7 @@ async fn assert_reads_stopped(read: &AtomicUsize) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn probe_timeout_stops_reading() {
     let f = Fixture::movies().await;
-    let (scanner, file, read) = slow_marker(&f).await;
+    let (scanner, file, read) = slow_stream(&f).await;
     let prober: Arc<dyn moss_catalog::probe::Prober> = scanner.clone();
     let got = tokio::time::timeout(StdDuration::from_millis(100), prober.probe_now(&file.id)).await;
     assert!(got.is_err(), "the probe finished: {got:?}");
@@ -1230,7 +1231,7 @@ async fn probe_timeout_stops_reading() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn probe_task_cancel_stops_reading() {
     let f = Fixture::movies().await;
-    let (scanner, file, read) = slow_marker(&f).await;
+    let (scanner, file, read) = slow_stream(&f).await;
     let task = tasks::Task {
         payload: Some(serde_json::json!({
             "file_id": file.id,
@@ -1355,76 +1356,140 @@ async fn a_follower_outlives_the_caller_that_started_the_probe() {
     f.stop().await;
 }
 
-/// A torrent marker for a 58.9 GB stream, as JSON.
-fn big_marker() -> (String, u64) {
-    let size: u64 = 58_900_000_000;
-    let marker = moss_vodengine::storage::stream::Marker::Torrent {
+/// A torrent stream of 58.9 GB.
+fn big_stream() -> moss_vodengine::storage::stream::OnDemand {
+    moss_vodengine::storage::stream::OnDemand::Torrent {
         hash: "abc".into(),
         file: 0,
-        size,
+        size: 58_900_000_000,
         name: "Night (1968).mkv".into(),
-    };
-    (serde_json::to_string(&marker).expect("marker"), size)
+    }
 }
 
-/// A marker is recorded with its stream size, not its size on disk, and the
-/// next scan does not see the marker as changed. (The admin title files
-/// route reports the stored size: admin/titles/files_tests.rs.)
+/// The `stream_sources` row of file `id`.
+async fn stream_of(f: &Fixture, id: &str) -> Option<moss_vodengine::storage::stream::OnDemand> {
+    moss_vodengine::storage::stream_sources::get(f.store.db(), id)
+        .await
+        .expect("stream source")
+}
+
+/// The scan adds an on-demand file from its import mark, under the id the
+/// mark names, with its stream size and `stream_sources` row; nothing is on
+/// disk. The next scan neither sees it as changed nor removes it.
 #[tokio::test]
-async fn a_marker_records_its_stream_size() {
+async fn a_stream_mark_adds_an_on_demand_file() {
     let f = Fixture::movies().await;
-    let rel = "Night (1968).kownip-stream";
-    let (json, size) = big_marker();
-    f.write(rel, &json);
-    f.scan().await;
+    let rel = "Night (1968)/Night (1968).mkv";
+    let stream = big_stream();
+    let id = f.mark_stream(rel, &stream).await;
+    let (result, _) = f.scan().await;
+    assert_eq!((result.found, result.added), (1, 1), "{result:?}");
     let file = f.file(rel).await;
-    assert_eq!(file.size, size as i64);
+    assert_eq!(file.id, id);
+    assert_eq!(file.size, stream.size() as i64);
+    assert_eq!(file.version, stream.version());
     assert!(!file.probed_at.is_zero());
+    assert_eq!(stream_of(&f, &id).await, Some(stream));
+    assert!(!f.root.join(rel).exists());
 
     let probes = f.engine.probes();
     let invalidated_before = f.engine.invalidations();
     let (result, _) = f.scan().await;
     expect(
-        "unchanged",
+        "again",
         &result,
         Result {
             outcome: OUTCOME_OK.to_string(),
-            found: 1,
-            unchanged: 1,
             ..Result::default()
         },
     );
-    assert_eq!(f.engine.probes(), probes, "the marker was re-probed");
+    assert_eq!(
+        f.engine.probes(),
+        probes,
+        "the on-demand file was re-probed"
+    );
     assert!(f.engine.invalidated_since(invalidated_before).is_empty());
     let again = f.file(rel).await;
-    assert_eq!(again.size, size as i64);
+    assert!(!again.removed());
     assert_eq!(again.version, file.version);
     f.stop().await;
 }
 
-/// A marker row recorded with its size on disk (before markers recorded
-/// their stream size) gets the stream size on the next scan, without a
-/// re-probe.
+/// A new stream mark at an on-demand file's path (a re-grab, which keeps the
+/// file id) changes the file in place.
 #[tokio::test]
-async fn a_scan_fixes_a_marker_row_with_its_disk_size() {
+async fn a_new_stream_mark_replaces_the_stream() {
     let f = Fixture::movies().await;
-    let rel = "Night (1968).kownip-stream";
-    let (json, size) = big_marker();
-    f.write(rel, &json);
+    let rel = "Night (1968).mkv";
+    let id = f.mark_stream(rel, &big_stream()).await;
     f.scan().await;
-    let file = f.file(rel).await;
-    f.store
-        .set_file_size(&file.id, json.len() as i64)
-        .await
-        .expect("set size");
-
-    let probes = f.engine.probes();
+    let other = moss_vodengine::storage::stream::OnDemand::Usenet {
+        file_id: id.clone(),
+        layout_key: "0123456789abcdef01234567".into(),
+        size: 4_000_000_000,
+        name: "Night.1968.mkv".into(),
+        job: Some("job".into()),
+    };
+    let json = serde_json::to_string(&other).expect("json");
+    moss_catalog::file_quality::put_stream_mark(
+        f.store.db(),
+        &f.lib.id,
+        rel,
+        "",
+        None,
+        None,
+        moss_catalog::file_quality::StreamMark {
+            stream: &json,
+            file_id: &id,
+        },
+    )
+    .await
+    .expect("mark");
     let (result, _) = f.scan().await;
-    assert_eq!(result.unchanged, 1, "{result:?}");
-    assert_eq!(f.engine.probes(), probes, "the marker was re-probed");
-    let fixed = f.file(rel).await;
-    assert_eq!(fixed.size, size as i64);
-    assert_eq!(fixed.probed_at, file.probed_at);
+    assert_eq!(result.updated, 1, "{result:?}");
+    let file = f.file(rel).await;
+    assert_eq!(file.id, id);
+    assert_eq!(file.size, 4_000_000_000);
+    assert_eq!(stream_of(&f, &id).await, Some(other));
+    f.stop().await;
+}
+
+/// A real file that appears at an on-demand file's path takes it over: the
+/// file is on disk now and its `stream_sources` row is gone.
+#[tokio::test]
+async fn a_real_file_replaces_an_on_demand_one() {
+    let f = Fixture::movies().await;
+    let rel = "Night (1968).mkv";
+    let id = f.mark_stream(rel, &big_stream()).await;
+    f.scan().await;
+    f.write(rel, "real bytes");
+    let (result, _) = f.scan().await;
+    assert_eq!(result.updated, 1, "{result:?}");
+    let file = f.file(rel).await;
+    assert_eq!(file.id, id);
+    assert_eq!(file.size, "real bytes".len() as i64);
+    assert_eq!(stream_of(&f, &id).await, None);
+    // Gone from disk, it is removed like any real file (another file keeps
+    // the root from looking unmounted).
+    f.write("Other (2000).mkv", "other");
+    std::fs::remove_file(f.root.join(rel)).expect("remove");
+    let (result, _) = f.scan().await;
+    assert_eq!(result.removed, 1, "{result:?}");
+    f.stop().await;
+}
+
+/// A stream mark at the path of a real file is not added: the real file wins.
+#[tokio::test]
+async fn a_real_file_wins_over_a_stream_mark() {
+    let f = Fixture::movies().await;
+    let rel = "Night (1968).mkv";
+    f.write(rel, "real bytes");
+    let id = f.mark_stream(rel, &big_stream()).await;
+    let (result, _) = f.scan().await;
+    assert_eq!((result.found, result.added), (1, 1), "{result:?}");
+    let file = f.file(rel).await;
+    assert_ne!(file.id, id);
+    assert_eq!(stream_of(&f, &file.id).await, None);
     f.stop().await;
 }
 

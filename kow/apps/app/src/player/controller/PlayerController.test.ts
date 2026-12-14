@@ -267,14 +267,14 @@ describe('the stream', () => {
     expect(controller.snapshot().failed).toEqual({ message: "The server didn't start the stream. Check that it is reachable." })
   })
 
-  it('reports invalid_stream_marker with its error code in technical details', async () => {
-    fetch.mockRejectedValueOnce(new ApiError(422, 'invalid_stream_marker', 'bad marker'))
+  it('reports invalid_stream_layout with its error code in technical details', async () => {
+    fetch.mockRejectedValueOnce(new ApiError(422, 'invalid_stream_layout', 'bad layout'))
     make()
     controller.begin({})
     await flush()
     expect(controller.snapshot().failed).toEqual({
-      message: "This stream file uses an invalid or older format and can't be played. Re-import or regenerate it to play.",
-      details: 'invalid_stream_marker',
+      message: "This file's download data can't be read, so it can't be played. Grab it again to play.",
+      details: 'invalid_stream_layout',
     })
   })
 

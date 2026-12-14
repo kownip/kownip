@@ -1228,6 +1228,11 @@ impl App {
                 logs: Arc::clone(&log_handle),
                 issues: moss_admin::issues::Store::new(database.clone()),
                 snapshots,
+                layouts: upkeep::Layouts {
+                    db: database.clone(),
+                    usenet: Arc::clone(&usenet_runtime),
+                    scans: Arc::clone(&scans),
+                },
             },
         ) {
             return Err(fail_engine(

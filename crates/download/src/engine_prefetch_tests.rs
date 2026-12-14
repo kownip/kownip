@@ -1,6 +1,7 @@
 //! Download ahead (`UsenetEngine::prefetch`) against the loopback NNTP
 //! server, read through a proxy that logs each BODY request.
 
+use crate::engine_usenet::layouts::StoredLayout;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -106,7 +107,11 @@ impl Setup {
         let before = self.store().stats().hit_bytes;
         let mut reader = self
             .runtime
-            .open_marker(&self.blob, "movie.mkv", None)
+            .open_stored(
+                &StoredLayout::from_json(&self.blob).unwrap(),
+                "movie.mkv",
+                None,
+            )
             .await
             .unwrap();
         reader.seek(std::io::SeekFrom::Start(a)).await.unwrap();
@@ -123,7 +128,12 @@ async fn a_missing_article_fails_the_fill_and_stores_only_real_bytes() {
     let size = s.data.len() as u64;
     assert!(s
         .runtime
-        .prefetch(&s.server, &s.blob, 2, &CancellationToken::new())
+        .prefetch(
+            &s.server,
+            &StoredLayout::from_json(&s.blob).unwrap(),
+            2,
+            &CancellationToken::new()
+        )
         .await
         .is_err());
     // The tail came first and is real; nothing of the head is stored.

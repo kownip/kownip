@@ -13,14 +13,13 @@ use crate::clients::store::Store as ClientStore;
 use crate::grab::{state as grab_state, GrabRecord, GrabStore};
 use crate::usenet_health::*;
 use moss_catalog::{Library, Movie, VideoFile, KIND_MOVIES, OWNER_MOVIE};
-use moss_download::engine_usenet::{Server, UsenetRuntime};
+use moss_download::engine_usenet::{Server, StoredLayout, UsenetRuntime};
 use moss_download::usenet_testkit::{plain_layout, release, LoopbackServer, Release, ARTICLE};
 use moss_download::OnUnhealthy;
 use moss_platform::db::dbtest;
 use moss_platform::secrets::Secret;
 use moss_platform::timestamp::Timestamp;
 use moss_release::Protocol;
-use moss_vodengine::storage::stream::{self, Marker};
 
 pub const TITLE: &str = "The.Movie.2021.1080p.WEB-DL.H.264-GRP";
 pub const JOB_ID: &str = "job1";
@@ -47,11 +46,10 @@ pub struct Env {
     pub usenet: Arc<UsenetRuntime>,
     pub release: Release,
     pub server: Server,
-    pub layout: String,
+    pub layout: StoredLayout,
     pub library: Library,
     pub movie: Movie,
     pub file_id: String,
-    pub marker: std::path::PathBuf,
     pub root: tempfile::TempDir,
     pub _folder: tempfile::TempDir,
 }
@@ -114,9 +112,10 @@ pub fn client(port: u16, action: OnUnhealthy, connections: u32) -> ClientSetting
     }
 }
 
-/// The video of `r` as a marker layout.
-pub fn layout_of(r: &Release) -> String {
-    plain_layout(&r.files[0].articles, r.files[0].len, ARTICLE)
+/// The video of `r` as a post list.
+pub fn layout_of(r: &Release) -> StoredLayout {
+    StoredLayout::from_json(&plain_layout(&r.files[0].articles, r.files[0].len, ARTICLE))
+        .expect("layout")
 }
 
 /// A monitored film with one Usenet stream file, its grab and its
@@ -171,16 +170,7 @@ pub async fn env(setup: Setup<'_>) -> Env {
         .unwrap();
 
     let layout = layout_of(&r);
-    let rel = format!("The Movie (2021)/{TITLE}{}", stream::MARKER_EXTENSION);
-    let marker = root.path().join(&rel);
-    std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
-    let body = Marker::Usenet {
-        layout: layout.clone(),
-        size: r.files[0].len as u64,
-        name: r.files[0].name.clone(),
-        job: Some(JOB_ID.into()),
-    };
-    std::fs::write(&marker, serde_json::to_string(&body).unwrap()).unwrap();
+    let rel = format!("The Movie (2021)/{TITLE}.mkv");
     let mut file = VideoFile {
         owner_kind: OWNER_MOVIE.into(),
         owner_id: movie.id.clone(),
@@ -192,6 +182,15 @@ pub async fn env(setup: Setup<'_>) -> Env {
         ..VideoFile::default()
     };
     catalog.save_video_file(&mut file, &mut []).await.unwrap();
+    super::usenet_stream(
+        db.db(),
+        &usenet,
+        &file.id,
+        &layout,
+        &r.files[0].name,
+        Some(JOB_ID),
+    )
+    .await;
 
     let now = Timestamp::now();
     GrabStore::new(db.db().clone())
@@ -255,7 +254,6 @@ pub async fn env(setup: Setup<'_>) -> Env {
         library,
         movie,
         file_id: file.id,
-        marker,
         root,
         _folder: folder,
     }

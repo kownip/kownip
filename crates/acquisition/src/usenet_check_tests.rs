@@ -6,11 +6,29 @@ use super::usenet_check::{
 };
 use crate::clients::model::ClientSettings;
 use crate::clients::store::Store;
+use moss_download::engine_usenet::{StoredLayout, UsenetRuntime};
 use moss_download::usenet_testkit::{plain_layout, release, LoopbackServer, ARTICLE, UNSAMPLED};
 use moss_platform::db::dbtest;
 use moss_platform::secrets::Secret;
 use moss_platform::timestamp::Timestamp;
-use moss_vodengine::storage::stream::Marker;
+
+/// The post list of `video`.
+fn layout_of(video: &moss_download::usenet_testkit::Posted) -> StoredLayout {
+    StoredLayout::from_json(&plain_layout(&video.articles, video.len, ARTICLE)).unwrap()
+}
+
+/// Keeps `video`'s post list as the blob of file `file_id` under
+/// `<dir>/usenet/layouts` and returns the blob's path.
+async fn blob_in(
+    dir: &std::path::Path,
+    db: &moss_platform::db::Db,
+    file_id: &str,
+    video: &moss_download::usenet_testkit::Posted,
+) -> std::path::PathBuf {
+    let runtime = UsenetRuntime::new(dir.join("usenet"));
+    crate::testing::keep_layout(db, &runtime, file_id, &layout_of(video), &video.name, None).await;
+    runtime.layout_store().path(file_id).unwrap()
+}
 
 fn test_usenet_settings(
     host: &str,
@@ -151,8 +169,8 @@ fn parses_check_and_bench_cli_arguments_and_rejects_invalid_combinations() {
     let bench_custom = Command::parse(
         [
             "--bench",
-            "--marker",
-            "/tmp/movie.mkv.kownip-stream",
+            "--layout",
+            "/tmp/ab/cd/abcd-1.layout",
             "--db=moss.db",
             "--connections=16",
             "--seeks=0",
@@ -166,7 +184,7 @@ fn parses_check_and_bench_cli_arguments_and_rejects_invalid_combinations() {
     .unwrap();
     assert_eq!(
         bench_custom.input,
-        Input::Marker("/tmp/movie.mkv.kownip-stream".into())
+        Input::Layout("/tmp/ab/cd/abcd-1.layout".into())
     );
     assert_eq!(bench_custom.connections_override, Some(16));
     assert_eq!(
@@ -184,16 +202,10 @@ fn parses_check_and_bench_cli_arguments_and_rejects_invalid_combinations() {
         &["--bench", "post.nzb", "--db", "moss.db"],
         &["--bench", "--file", "vf1", "--db", "moss.db", "--all"],
         &[
-            "--bench",
-            "--file",
-            "vf1",
-            "--marker",
-            "a.kownip-stream",
-            "--db",
-            "moss.db",
+            "--bench", "--file", "vf1", "--layout", "a.layout", "--db", "moss.db",
         ],
         &["--bench", "--db", "moss.db"],
-        &["--marker", "a.kownip-stream", "--db", "moss.db"],
+        &["--layout", "a.layout", "--db", "moss.db"],
         &["post.nzb", "--db", "moss.db", "--seeks", "5"],
         &["post.nzb", "--db", "moss.db", "--bytes", "1024"],
         &["post.nzb", "--db", "moss.db", "--readers", "2"],
@@ -261,7 +273,7 @@ fn parses_check_and_bench_cli_arguments_and_rejects_invalid_combinations() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn benchmark_reads_catalog_file_marker_and_hides_provider_secrets() {
+async fn benchmark_reads_catalog_file_layout_and_hides_provider_secrets() {
     let r = release("bench-file");
     let nntp = LoopbackServer::start(r.served(&[])).await.unwrap();
     let db = dbtest::open_test_db().await;
@@ -282,19 +294,10 @@ async fn benchmark_reads_catalog_file_marker_and_hides_provider_secrets() {
         .unwrap();
 
     let lib_dir = tempfile::tempdir().unwrap();
-    let rel_path = "The Movie (2021)/movie.mkv.kownip-stream";
-    let marker_path = lib_dir.path().join(rel_path);
-    std::fs::create_dir_all(marker_path.parent().unwrap()).unwrap();
+    let rel_path = "The Movie (2021)/movie.mkv";
     let video = &r.files[0];
-    let layout = plain_layout(&video.articles, video.len, ARTICLE);
-    let marker = Marker::Usenet {
-        layout,
-        size: video.len as u64,
-        name: video.name.clone(),
-        job: None,
-    };
-    std::fs::write(&marker_path, serde_json::to_string(&marker).unwrap()).unwrap();
-
+    let data = tempfile::tempdir().unwrap();
+    let db_path = data.path().join("x.db");
     db.db()
         .query("INSERT INTO libraries (id, name, kind, root_path, created_at) VALUES ('lib1', 'Movies', 'movies', ?1, 0)")
         .bind(lib_dir.path().to_str().unwrap())
@@ -315,6 +318,16 @@ async fn benchmark_reads_catalog_file_marker_and_hides_provider_secrets() {
         .execute(db.db())
         .await
         .unwrap();
+    let runtime = UsenetRuntime::new(data.path().join("usenet"));
+    crate::testing::usenet_stream(
+        db.db(),
+        &runtime,
+        "vf-bench",
+        &layout_of(video),
+        &video.name,
+        None,
+    )
+    .await;
 
     let cmd = Command::parse(
         [
@@ -322,7 +335,7 @@ async fn benchmark_reads_catalog_file_marker_and_hides_provider_secrets() {
             "--file",
             "vf-bench",
             "--db",
-            "x.db",
+            db_path.to_str().unwrap(),
             "--connections",
             "4",
             "--seeks",
@@ -369,8 +382,8 @@ async fn benchmark_reads_catalog_file_marker_and_hides_provider_secrets() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn benchmark_supports_marker_path_parallel_readers_and_window_overrides() {
-    let r = release("bench-marker");
+async fn benchmark_supports_layout_path_parallel_readers_and_window_overrides() {
+    let r = release("bench-layout");
     let nntp = LoopbackServer::start(r.served(&[])).await.unwrap();
     let db = dbtest::open_test_db().await;
     let settings = test_usenet_settings(
@@ -390,22 +403,20 @@ async fn benchmark_supports_marker_path_parallel_readers_and_window_overrides() 
         .unwrap();
 
     let dir = tempfile::tempdir().unwrap();
-    let marker_path = dir.path().join("secret-marker-dir/movie.mkv.kownip-stream");
-    std::fs::create_dir_all(marker_path.parent().unwrap()).unwrap();
     let video = &r.files[0];
-    let marker = Marker::Usenet {
-        layout: plain_layout(&video.articles, video.len, ARTICLE),
-        size: video.len as u64,
-        name: video.name.clone(),
-        job: None,
-    };
-    std::fs::write(&marker_path, serde_json::to_string(&marker).unwrap()).unwrap();
+    let blob = blob_in(
+        &dir.path().join("secret-layout-dir"),
+        db.db(),
+        "lay-1",
+        video,
+    )
+    .await;
 
     let cmd = Command::parse(
         [
             "--bench",
-            "--marker",
-            marker_path.to_str().unwrap(),
+            "--layout",
+            blob.to_str().unwrap(),
             "--db",
             "x.db",
             "--readers",
@@ -424,7 +435,7 @@ async fn benchmark_supports_marker_path_parallel_readers_and_window_overrides() 
     .unwrap();
     let report = run_bench(&cmd, db.db()).await.unwrap();
 
-    assert_eq!(report.target, "marker:movie.mkv.kownip-stream");
+    assert_eq!(report.target, "layout:lay-1.layout");
     assert_eq!(report.connections, 6);
     assert_eq!(report.initial_ahead, 4);
     assert_eq!(report.max_ahead, 16);
@@ -440,7 +451,7 @@ async fn benchmark_supports_marker_path_parallel_readers_and_window_overrides() 
     assert!(!json.contains("127.0.0.1"), "{json}");
     assert!(!json.contains("bench-sentinel-user"), "{json}");
     assert!(!json.contains("bench-sentinel-pass"), "{json}");
-    assert!(!json.contains("secret-marker-dir"), "{json}");
+    assert!(!json.contains("secret-layout-dir"), "{json}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -464,21 +475,13 @@ async fn benchmark_errors_never_leak_provider_credentials() {
         .unwrap();
 
     let dir = tempfile::tempdir().unwrap();
-    let marker_path = dir.path().join("movie.mkv.kownip-stream");
-    let video = &r.files[0];
-    let marker = Marker::Usenet {
-        layout: plain_layout(&video.articles, video.len, ARTICLE),
-        size: video.len as u64,
-        name: video.name.clone(),
-        job: None,
-    };
-    std::fs::write(&marker_path, serde_json::to_string(&marker).unwrap()).unwrap();
+    let blob = blob_in(dir.path(), db.db(), "err-1", &r.files[0]).await;
 
     let cmd = Command::parse(
         [
             "--bench",
-            "--marker",
-            marker_path.to_str().unwrap(),
+            "--layout",
+            blob.to_str().unwrap(),
             "--db",
             "x.db",
             "--bytes",

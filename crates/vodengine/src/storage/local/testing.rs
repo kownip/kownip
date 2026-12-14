@@ -1,11 +1,11 @@
-//! Openers that serve a stream marker from memory, for the tests of this crate
+//! Openers that serve an on-demand file from memory, for the tests of this crate
 //! and of the crates above it (feature `testing`).
 use std::pin::Pin;
 use std::sync::Arc;
 
-use crate::storage::stream::{CheckError, Marker, OpenError, Opener, Stream};
+use crate::storage::stream::{CheckError, OnDemand, OpenError, Opener, Stream};
 
-/// Serves a marker for file 3 of a torrent from `data` in memory.
+/// Serves file 3 of a torrent from `data` in memory.
 pub struct CursorOpener {
     pub data: Vec<u8>,
     pub runtime: tokio::runtime::Handle,
@@ -13,15 +13,15 @@ pub struct CursorOpener {
 
 #[async_trait::async_trait]
 impl Opener for CursorOpener {
-    async fn check(&self, _marker: &Marker) -> Result<(), CheckError> {
+    async fn check(&self, _stream: &OnDemand) -> Result<(), CheckError> {
         Ok(())
     }
 
     fn open(
         &self,
-        marker: &Marker,
+        stream: &OnDemand,
     ) -> Result<(Pin<Box<dyn Stream>>, tokio::runtime::Handle), OpenError> {
-        assert!(matches!(marker, Marker::Torrent { file: 3, .. }));
+        assert!(matches!(stream, OnDemand::Torrent { file: 3, .. }));
         Ok((
             Box::pin(std::io::Cursor::new(self.data.clone())),
             self.runtime.clone(),
@@ -73,7 +73,7 @@ impl tokio::io::AsyncSeek for SlowStream {
 
 impl Stream for SlowStream {}
 
-/// Opens a [`SlowStream`] for any marker; `read` counts the bytes delivered.
+/// Opens a [`SlowStream`] for any file; `read` counts the bytes delivered.
 pub struct SlowOpener {
     pub read: Arc<std::sync::atomic::AtomicUsize>,
     pub runtime: tokio::runtime::Handle,
@@ -81,13 +81,13 @@ pub struct SlowOpener {
 
 #[async_trait::async_trait]
 impl Opener for SlowOpener {
-    async fn check(&self, _marker: &Marker) -> Result<(), CheckError> {
+    async fn check(&self, _stream: &OnDemand) -> Result<(), CheckError> {
         Ok(())
     }
 
     fn open(
         &self,
-        _marker: &Marker,
+        _stream: &OnDemand,
     ) -> Result<(Pin<Box<dyn Stream>>, tokio::runtime::Handle), OpenError> {
         Ok((
             Box::pin(SlowStream {

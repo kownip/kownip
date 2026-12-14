@@ -562,6 +562,7 @@ struct RenameResponse {
 
 impl Handler {
     /// Moves one file and its row; puts the file back if the row cannot follow.
+    /// An on-demand file has nothing on disk: only its row moves.
     async fn apply_one(&self, root: &path::Path, item: &Item) -> Outcome {
         let outcome = |result, error: Option<String>| Outcome {
             file_id: item.file_id.clone(),
@@ -570,46 +571,53 @@ impl Handler {
             result,
             error,
         };
-        match self.catalog.get_video_file(&item.file_id).await {
-            Ok(file) if file.rel_path == item.from && file.removed_at.0 == 0 => {
-                // A file whose size is not the scanned size changed on disk
-                // after the preview: the next scan decides, not a rename.
-                // A marker is compared by its stream size, as the scan recorded it.
-                let on_disk = root.join(&item.from);
-                let size = tokio::task::spawn_blocking(move || {
-                    std::fs::metadata(&on_disk)
-                        .ok()
-                        .map(|meta| moss_vodengine::storage::stream::recorded_size(&on_disk, &meta))
-                })
-                .await
-                .ok()
-                .flatten();
-                if let Some(size) = size {
-                    if file.size >= 0 && size as i64 != file.size {
-                        return outcome("changed", None);
-                    }
-                }
-            }
+        let scanned = match self.catalog.get_video_file(&item.file_id).await {
+            Ok(file) if file.rel_path == item.from && file.removed_at.0 == 0 => file.size,
             Ok(_) | Err(moss_catalog::Error::NotFound) => return outcome("changed", None),
             Err(e) => return outcome("failed", Some(e.to_string())),
-        }
-        let (r, from, to) = (root.to_path_buf(), item.from.clone(), item.to.clone());
-        let moved = tokio::task::spawn_blocking(move || plan::move_file(&r, &from, &to)).await;
-        match moved {
-            Ok(Ok(())) => {}
-            Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
-                return outcome("changed", None)
+        };
+        let on_demand =
+            match moss_vodengine::storage::stream_sources::get(self.catalog.db(), &item.file_id)
+                .await
+            {
+                Ok(stream) => stream.is_some(),
+                Err(e) => return outcome("failed", Some(e.to_string())),
+            };
+        if !on_demand {
+            // A file whose size is not the scanned size changed on disk
+            // after the preview: the next scan decides, not a rename.
+            let on_disk = root.join(&item.from);
+            let size = tokio::task::spawn_blocking(move || {
+                std::fs::metadata(&on_disk).ok().map(|meta| meta.len())
+            })
+            .await
+            .ok()
+            .flatten();
+            if let Some(size) = size {
+                if scanned >= 0 && size as i64 != scanned {
+                    return outcome("changed", None);
+                }
             }
-            Ok(Err(e)) => return outcome("failed", Some(e.to_string())),
-            Err(e) => return outcome("failed", Some(e.to_string())),
+            let (r, from, to) = (root.to_path_buf(), item.from.clone(), item.to.clone());
+            let moved = tokio::task::spawn_blocking(move || plan::move_file(&r, &from, &to)).await;
+            match moved {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+                    return outcome("changed", None)
+                }
+                Ok(Err(e)) => return outcome("failed", Some(e.to_string())),
+                Err(e) => return outcome("failed", Some(e.to_string())),
+            }
         }
         let saved = self
             .catalog
             .rename_video_file(&item.file_id, &item.from, &item.to)
             .await;
         if !matches!(saved, Ok(true)) {
-            let (r, from, to) = (root.to_path_buf(), item.to.clone(), item.from.clone());
-            let _ = tokio::task::spawn_blocking(move || plan::move_file(&r, &from, &to)).await;
+            if !on_demand {
+                let (r, from, to) = (root.to_path_buf(), item.to.clone(), item.from.clone());
+                let _ = tokio::task::spawn_blocking(move || plan::move_file(&r, &from, &to)).await;
+            }
             let why = match saved {
                 Err(e) => e.to_string(),
                 _ => "the file's record changed".to_string(),

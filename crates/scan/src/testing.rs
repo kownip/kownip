@@ -527,6 +527,33 @@ impl Fixture {
         std::fs::write(path, content).expect("write");
     }
 
+    /// Leaves the import mark of on-demand file `stream` at `rel`, as an
+    /// import does (nothing is written to disk). Returns the id the scan adds
+    /// it under.
+    pub async fn mark_stream(
+        &self,
+        rel: &str,
+        stream: &moss_vodengine::storage::stream::OnDemand,
+    ) -> String {
+        let id = moss_catalog::new_id();
+        let json = serde_json::to_string(stream).expect("stream json");
+        moss_catalog::file_quality::put_stream_mark(
+            self.store.db(),
+            &self.lib.id,
+            rel,
+            "",
+            None,
+            None,
+            moss_catalog::file_quality::StreamMark {
+                stream: &json,
+                file_id: &id,
+            },
+        )
+        .await
+        .expect("stream mark");
+        id
+    }
+
     pub fn advance(&self, d: Duration) {
         self.tclock.advance(d);
     }

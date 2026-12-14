@@ -14,7 +14,7 @@ use moss_jobs::tasks::{JobState, Options, Scheduler, Store as TaskStore, TaskSta
 use moss_platform::db::dbtest;
 use moss_platform::secrets::Secret;
 use moss_platform::timestamp::Timestamp;
-use moss_vodengine::storage::stream::{self, Marker};
+use moss_vodengine::storage::stream::OnDemand;
 
 pub const NOW: i64 = 1_700_000_000_000;
 pub const HASH: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -135,22 +135,16 @@ impl Env {
         movie
     }
 
-    /// A catalog file with `marker` (written to disk unless `None`).
+    /// A catalog file `<name>.mkv`, on-demand with `stream` (a `stream_sources`
+    /// row) unless `None`.
     pub async fn file(
         &self,
         owner_kind: &str,
         owner_id: &str,
         name: &str,
-        marker: Option<Marker>,
+        stream: Option<OnDemand>,
     ) -> String {
-        let rel = format!("{name}{}", stream::MARKER_EXTENSION);
-        if let Some(marker) = marker {
-            std::fs::write(
-                self.root.path().join(&rel),
-                serde_json::to_string(&marker).unwrap(),
-            )
-            .unwrap();
-        }
+        let rel = format!("{name}.mkv");
         let mut file = VideoFile {
             owner_kind: owner_kind.into(),
             owner_id: owner_id.into(),
@@ -165,6 +159,11 @@ impl Env {
             .save_video_file(&mut file, &mut [])
             .await
             .unwrap();
+        if let Some(stream) = stream {
+            moss_vodengine::storage::stream_sources::record(self.db.db(), &file.id, &stream, NOW)
+                .await
+                .unwrap();
+        }
         file.id
     }
 
@@ -213,17 +212,18 @@ impl Env {
     }
 }
 
-pub fn usenet_marker(name: &str) -> Marker {
-    Marker::Usenet {
-        layout: "AAAA".into(),
+pub fn usenet_stream(name: &str) -> OnDemand {
+    OnDemand::Usenet {
+        file_id: String::new(),
+        layout_key: "0123456789abcdef01234567".into(),
         size: 10,
         name: name.into(),
         job: None,
     }
 }
 
-pub fn torrent_marker(name: &str) -> Marker {
-    Marker::Torrent {
+pub fn torrent_stream(name: &str) -> OnDemand {
+    OnDemand::Torrent {
         hash: HASH.into(),
         file: 0,
         size: 10,

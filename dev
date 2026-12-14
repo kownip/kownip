@@ -289,6 +289,8 @@ function seedDataDir() {
 // The rows a recreated .data gets back (docs/migration-baseline.md, MB1). The seed holds account logins
 // and test users: it lives in .secrets (in no repo), is never committed, and moss's code knows nothing about it.
 // DEV_SEED_DIR overrides it, for testing ./dev reset against a copy.
+// Where moss keeps the post lists of on-demand Usenet files, under its data folder.
+const LAYOUTS = join('usenet', 'layouts')
 const SEED_DIR = process.env.DEV_SEED_DIR ? resolve(process.env.DEV_SEED_DIR) : join(ROOT, '.secrets', 'moss-seed')
 const SEED_TABLES = ['download_clients', 'indexers', 'custom_formats', 'quality_profiles', 'quality_sizes']
 const SEALED_PREFIX = 'sealed:v1:'
@@ -347,6 +349,11 @@ function seedExport() {
   writePrivate(join(SEED_DIR, 'seed.sql'), lines.join('\n'))
   if (hasKey) writePrivate(join(SEED_DIR, 'secret.key'), readFileSync(key))
   else rmSync(join(SEED_DIR, 'secret.key'), { force: true }) // a stale key would not match these rows
+  const layouts = join(DATA_DIR, LAYOUTS)
+  if (existsSync(layouts)) {
+    cpSync(layouts, join(SEED_DIR, 'usenet-layouts'), { recursive: true })
+    counts.push('usenet layouts')
+  }
   console.log(`seed written to ${SEED_DIR}: ${counts.join(', ')}`)
   console.log(hasKey ? `secret.key copied (${sealed} sealed secrets)` : 'no secret.key yet: the secrets are plain text (moss seals them at its next start)')
 }
@@ -448,7 +455,12 @@ async function reset() {
     log(`old data moved to ${old} (${size}); delete it yourself when it is no longer needed`)
     mkdirSync(DATA_DIR)
     if (existsSync(join(old, 'settings.toml'))) copyFileSync(join(old, 'settings.toml'), join(DATA_DIR, 'settings.toml'))
+    // The post lists of on-demand Usenet files: moss's daily usenet.layouts job brings each file back once its library is added.
+    if (existsSync(join(old, LAYOUTS))) cpSync(join(old, LAYOUTS), join(DATA_DIR, LAYOUTS), { recursive: true })
   } else mkdirSync(DATA_DIR, { recursive: true })
+  if (existsSync(join(SEED_DIR, 'usenet-layouts'))) {
+    cpSync(join(SEED_DIR, 'usenet-layouts'), join(DATA_DIR, LAYOUTS), { recursive: true, force: false })
+  }
   if (seed.key) {
     copyFileSync(seed.key, join(DATA_DIR, 'secret.key'))
     chmodSync(join(DATA_DIR, 'secret.key'), 0o600)

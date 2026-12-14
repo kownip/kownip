@@ -369,8 +369,8 @@ export class PlayerController implements EventListenerObject {
       void this.options.kindOf().then((kind) => { if (!signal.aborted) fail(sourceUnavailableText(err, kind, this.options.onDemandOff?.())) })
       return
     }
-    if (err instanceof ApiError && code === 'invalid_stream_marker') {
-      fail("This stream file uses an invalid or older format and can't be played. Re-import or regenerate it to play.", code)
+    if (err instanceof ApiError && code === 'invalid_stream_layout') {
+      fail("This file's download data can't be read, so it can't be played. Grab it again to play.", code)
       return
     }
     fail(err instanceof PrepareTimeout ? err.message

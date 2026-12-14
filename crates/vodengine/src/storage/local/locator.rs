@@ -12,7 +12,9 @@ use std::sync::{Condvar, Mutex};
 
 use moss_platform::db;
 
-use super::Locator;
+use super::{Located, Locator};
+use crate::storage::stream::OnDemand;
+use crate::storage::stream_sources::kind;
 
 use crate::{Error, Result, ERR_NOT_FOUND};
 
@@ -126,46 +128,105 @@ impl DbLocator {
         }
     }
 
-    fn query(
-        &self,
-        pool: &Pool,
-        connection: &mut Connection,
-        id: &str,
-    ) -> Result<(String, String)> {
+    fn query(&self, pool: &Pool, connection: &mut Connection, id: &str) -> Result<Located> {
+        const SELECT: &str = "SELECT l.root_path, f.rel_path, f.mtime_ms, s.kind, s.name, s.size, \
+             s.job_id, s.layout_key, s.torrent_hash, s.torrent_file FROM video_files f \
+             JOIN libraries l ON l.id = f.library_id \
+             LEFT JOIN stream_sources s ON s.file_id = f.id \
+             WHERE f.removed_at IS NULL AND f.id = ";
         let sql = match pool.driver {
-            db::Driver::Sqlite => {
-                "SELECT l.root_path, f.rel_path FROM video_files f \
-                 JOIN libraries l ON l.id = f.library_id \
-                 WHERE f.id = ? AND f.removed_at IS NULL"
-            }
-            db::Driver::Postgres => {
-                "SELECT l.root_path, f.rel_path FROM video_files f \
-                 JOIN libraries l ON l.id = f.library_id \
-                 WHERE f.id = $1 AND f.removed_at IS NULL"
-            }
+            db::Driver::Sqlite => format!("{SELECT}?"),
+            db::Driver::Postgres => format!("{SELECT}$1"),
         };
         match connection {
             Connection::Sqlite(conn) => {
                 let mut statement = conn
-                    .prepare(sql)
+                    .prepare(&sql)
                     .map_err(|e| Error::new(format!("storage/local: locate: {e}")))?;
                 let row = statement
                     .query_row(rusqlite::params![id], |row| {
-                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                        Ok(Raw {
+                            root: row.get(0)?,
+                            rel: row.get(1)?,
+                            mtime_ms: row.get(2)?,
+                            kind: row.get(3)?,
+                            name: row.get(4)?,
+                            size: row.get(5)?,
+                            job: row.get(6)?,
+                            layout_key: row.get(7)?,
+                            hash: row.get(8)?,
+                            file: row.get(9)?,
+                        })
                     })
                     .optional()
                     .map_err(|e| Error::new(format!("storage/local: locate: {e}")))?;
-                row.ok_or_else(|| ERR_NOT_FOUND.clone())
+                row.map(|raw| raw.located(id))
+                    .ok_or_else(|| ERR_NOT_FOUND.clone())
             }
             Connection::Postgres(client) => {
                 let rows = client
-                    .query(sql, &[&id])
+                    .query(&sql, &[&id])
                     .map_err(|e| Error::new(format!("storage/local: locate: {e}")))?;
                 match rows.first() {
-                    Some(row) => Ok((row.get(0), row.get(1))),
+                    Some(row) => Ok(Raw {
+                        root: row.get(0),
+                        rel: row.get(1),
+                        mtime_ms: row.get(2),
+                        kind: row.get(3),
+                        name: row.get(4),
+                        size: row.get(5),
+                        job: row.get(6),
+                        layout_key: row.get(7),
+                        hash: row.get(8),
+                        file: row.get::<_, Option<i32>>(9).map(i64::from),
+                    }
+                    .located(id)),
                     None => Err(ERR_NOT_FOUND.clone()),
                 }
             }
+        }
+    }
+}
+
+/// A located row as read, before it becomes a [`Located`].
+struct Raw {
+    root: String,
+    rel: String,
+    mtime_ms: i64,
+    kind: Option<String>,
+    name: Option<String>,
+    size: Option<i64>,
+    job: Option<String>,
+    layout_key: Option<String>,
+    hash: Option<String>,
+    file: Option<i64>,
+}
+
+impl Raw {
+    fn located(self, id: &str) -> Located {
+        let size = self.size.unwrap_or(0).max(0) as u64;
+        let name = self.name.unwrap_or_default();
+        let stream = match self.kind.as_deref() {
+            Some(kind::USENET) => Some(OnDemand::Usenet {
+                file_id: id.to_string(),
+                layout_key: self.layout_key.unwrap_or_default(),
+                size,
+                name,
+                job: self.job,
+            }),
+            Some(_) => Some(OnDemand::Torrent {
+                hash: self.hash.unwrap_or_default(),
+                file: self.file.unwrap_or(0).max(0) as usize,
+                size,
+                name,
+            }),
+            None => None,
+        };
+        Located {
+            root: self.root,
+            rel: self.rel,
+            stream,
+            mtime_ms: self.mtime_ms,
         }
     }
 }
@@ -174,7 +235,7 @@ impl DbLocator {
 use rusqlite::OptionalExtension as _;
 
 impl Locator for DbLocator {
-    fn locate(&self, id: &str) -> Result<(String, String)> {
+    fn locate(&self, id: &str) -> Result<Located> {
         let mut connection = {
             let mut pool = self
                 .pool

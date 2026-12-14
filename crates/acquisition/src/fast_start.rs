@@ -22,14 +22,14 @@
 //!   marker it cannot read skips that sweep, so an error never empties the
 //!   store.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
-use super::usenet_health::{read_marker, sync_runtime, usenet_clients};
+use super::usenet_health::{sync_runtime, usenet_clients};
 use moss_accounts::users;
 use moss_catalog::VideoFile;
 use moss_download::engine_usenet::{Server, UsenetRuntime};
@@ -48,7 +48,8 @@ use moss_playback::progress::row::{self, MAX_CONTINUE_SCAN};
 use moss_playback::progress::series;
 use moss_playback::progress::{Store as ProgressStore, Thresholds};
 use moss_playback::start;
-use moss_vodengine::storage::stream::{self, Marker};
+use moss_vodengine::storage::stream::OnDemand;
+use moss_vodengine::storage::stream_sources;
 
 /// The job kind; its key is the kind.
 pub const JOB: &str = "fast-start";
@@ -284,7 +285,6 @@ impl FastStart {
             return Ok(Vec::new());
         }
         let mut seen = HashSet::new();
-        let mut roots = HashMap::new();
         let mut out = Vec::new();
         for user_id in self.users().await? {
             let picks = match self.picks(&user_id).await {
@@ -298,7 +298,7 @@ impl FastStart {
                 if !seen.insert(file.id.clone()) {
                     continue;
                 }
-                if let Some((q, _)) = self.usenet(&clients, &mut roots, file, reason).await {
+                if let Some((q, _)) = self.usenet(&clients, file, reason).await {
                     out.push(q);
                 }
             }
@@ -393,21 +393,12 @@ impl FastStart {
     async fn usenet<'c>(
         &self,
         clients: &'c Clients,
-        roots: &mut HashMap<String, Option<String>>,
         file: VideoFile,
         reason: Reason,
     ) -> Option<(Queued, &'c Server)> {
-        if !stream::is_marker(&file.rel_path) {
-            return None;
-        }
-        if !roots.contains_key(&file.library_id) {
-            let root = self.root(&file.library_id).await;
-            roots.insert(file.library_id.clone(), root);
-        }
-        let root = roots[&file.library_id].as_deref()?;
-        let layout = match read_marker(root, &file.rel_path).await {
-            Ok(Marker::Usenet { layout, .. }) => layout,
-            Ok(Marker::Torrent { .. }) => return None,
+        let layout_key = match stream_sources::get(&self.db, &file.id).await {
+            Ok(Some(OnDemand::Usenet { layout_key, .. })) => layout_key,
+            Ok(_) => return None,
             Err(e) => {
                 tracing::debug!(file = %file.id, error = %e, "fast start: skipped a file");
                 return None;
@@ -423,7 +414,7 @@ impl FastStart {
                     file_id: file.id,
                     reason,
                 },
-                layout_key: stream::layout_key(&layout),
+                layout_key,
             },
             s,
         ))
@@ -494,9 +485,8 @@ impl FastStart {
         let Some(file) = self.file_for(&play, "").await else {
             return Ok(None);
         };
-        let mut roots = HashMap::new();
         Ok(self
-            .usenet(&clients, &mut roots, file, reason)
+            .usenet(&clients, file, reason)
             .await
             .map(|(queued, s)| WarmTarget {
                 queued,
@@ -520,23 +510,6 @@ impl FastStart {
             .enqueue(Priority::Background, vec![task])
             .await
             .map_err(|e| e.to_string())
-    }
-
-    async fn root(&self, library_id: &str) -> Option<String> {
-        let row = self
-            .db
-            .query("SELECT root_path FROM libraries WHERE id = ?")
-            .bind(library_id)
-            .fetch_optional(&self.db)
-            .await;
-        match row {
-            Ok(Some(r)) => r.get("root_path").ok(),
-            Ok(None) => None,
-            Err(e) => {
-                tracing::warn!(library_id, error = %e, "fast start: cannot read the library");
-                None
-            }
-        }
     }
 
     /// The timer's pass: queues [`Self::wanted`] as a timed job (none when
@@ -594,11 +567,11 @@ impl FastStart {
     ) -> Result<Outcome, String> {
         let row = self
             .db
-            .query(
-                "SELECT v.rel_path, l.root_path FROM video_files v \
-                 JOIN libraries l ON l.id = v.library_id \
+            .query(&format!(
+                "SELECT {} FROM video_files v LEFT JOIN stream_sources s ON s.file_id = v.id \
                  WHERE v.id = ? AND v.removed_at IS NULL",
-            )
+                stream_sources::COLUMNS
+            ))
             .bind(want.file_id.as_str())
             .fetch_optional(&self.db)
             .await
@@ -606,15 +579,23 @@ impl FastStart {
         let Some(row) = row else {
             return Ok(Outcome::Gone);
         };
-        let rel: String = row.get("rel_path").map_err(|e| e.to_string())?;
-        let root: String = row.get("root_path").map_err(|e| e.to_string())?;
-        if !stream::is_marker(&rel) {
+        if row
+            .get::<Option<String>>("kind")
+            .map_err(|e| e.to_string())?
+            .is_none()
+        {
             return Ok(Outcome::NotUsenet);
         }
-        let (layout, job) = match read_marker(&root, &rel).await? {
-            Marker::Usenet { layout, job, .. } => (layout, job),
-            Marker::Torrent { .. } => return Ok(Outcome::NotUsenet),
-        };
+        let (file_id, layout_key, job) =
+            match stream_sources::of_row(&row).map_err(|e| e.to_string())? {
+                OnDemand::Usenet {
+                    file_id,
+                    layout_key,
+                    job,
+                    ..
+                } => (file_id, layout_key, job),
+                OnDemand::Torrent { .. } => return Ok(Outcome::NotUsenet),
+            };
         let clients = sync_runtime(&self.db, &self.usenet).await?;
         let Some((server, _, _)) = clients.first().cloned() else {
             return Ok(Outcome::NoProvider);
@@ -631,6 +612,11 @@ impl FastStart {
         if let Some(job) = &job {
             self.usenet.load_patches(job);
         }
+        let layout = self
+            .usenet
+            .load_layout(&file_id, &layout_key)
+            .await
+            .map_err(|e| e.to_string())?;
         let filled = self
             .usenet
             .prefetch(
@@ -705,36 +691,25 @@ fn register_kind(
     })
 }
 
-/// The layout keys of every live Usenet marker. Any marker it cannot read
-/// is an error, so a caller never takes a partial set for the whole.
+/// The layout keys of every live on-demand Usenet file.
 pub async fn live_keys(db: &Db) -> Result<HashSet<String>, String> {
     let rows = db
         .query(
-            "SELECT v.rel_path, l.root_path FROM video_files v \
-             JOIN libraries l ON l.id = v.library_id \
-             WHERE v.removed_at IS NULL AND LOWER(v.rel_path) LIKE ?",
+            "SELECT DISTINCT s.layout_key FROM stream_sources s \
+             JOIN video_files v ON v.id = s.file_id \
+             WHERE v.removed_at IS NULL AND s.kind = ? AND s.layout_key IS NOT NULL",
         )
-        .bind(format!("%{}", stream::MARKER_EXTENSION))
+        .bind(stream_sources::kind::USENET)
         .fetch_all(db)
         .await
         .map_err(|e| format!("cannot read the files: {e}"))?;
-    let mut keys = HashSet::new();
-    for row in rows {
-        let rel: String = row.get("rel_path").map_err(|e| e.to_string())?;
-        let root: String = row.get("root_path").map_err(|e| e.to_string())?;
-        match read_marker(&root, &rel).await {
-            Ok(Marker::Usenet { layout, .. }) => {
-                keys.insert(stream::layout_key(&layout));
-            }
-            Ok(Marker::Torrent { .. }) => {}
-            Err(e) => return Err(format!("{rel}: {e}")),
-        }
-    }
-    Ok(keys)
+    rows.iter()
+        .map(|row| row.get("layout_key").map_err(|e| e.to_string()))
+        .collect()
 }
 
-/// Drops from each store the entries no live marker names. An error reading
-/// the markers changes nothing.
+/// Drops from each store the entries no live file names. An error reading
+/// the files changes nothing.
 pub async fn sweep(db: &Db, stores: &[Arc<FastStore>]) -> Result<(), String> {
     let keys = live_keys(db).await?;
     for store in stores {

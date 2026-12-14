@@ -389,30 +389,29 @@ fn a_change_of_case_alone_is_a_move() {
     assert_eq!(names, ["Heat.mkv"]);
 }
 
-/// An on-demand file's row holds its stream size, not the marker's size on
-/// disk; the apply does not take that difference for a change.
+/// An on-demand file has nothing on disk: the apply moves its row only, and
+/// it stays on-demand.
 #[tokio::test]
-async fn a_marker_with_its_stream_size_is_renamed() {
+async fn an_on_demand_file_is_renamed_in_the_catalog_only() {
     let env = env().await;
     let films = env.library("movies").await;
-    let rel = "Heat.1995.1080p.BluRay.x264-GRP.kownip-stream";
+    let rel = "Heat.1995.1080p.BluRay.x264-GRP.mkv";
     let size: u64 = 58_900_000_000;
-    let marker = moss_vodengine::storage::stream::Marker::Torrent {
+    let stream = moss_vodengine::storage::stream::OnDemand::Torrent {
         hash: "abc".into(),
         file: 0,
         size,
         name: "Heat.1995.1080p.BluRay.x264-GRP.mkv".into(),
     };
-    std::fs::write(
-        env.root.path().join(rel),
-        serde_json::to_string(&marker).unwrap(),
-    )
-    .unwrap();
     let movie = fixtures::movie(&env.catalog, &films, "Heat", 1995).await;
     let mut file = fixtures::file(&env.catalog, &films, &movie, rel).await;
     file.size = size as i64;
     env.catalog
         .save_video_file(&mut file, &mut [])
+        .await
+        .unwrap();
+    std::fs::remove_file(env.root.path().join(rel)).ok();
+    moss_vodengine::storage::stream_sources::record(env.catalog.db(), &file.id, &stream, 1)
         .await
         .unwrap();
 
@@ -436,5 +435,13 @@ async fn a_marker_with_its_stream_size_is_renamed() {
     .await;
     assert_eq!(done["changed"], 0, "{done}");
     assert_eq!(done["moved"], 1, "{done}");
-    assert!(!exists(env.root.path(), rel));
+    let renamed = env.catalog.get_video_file(&file.id).await.unwrap();
+    assert_ne!(renamed.rel_path, rel);
+    assert!(!exists(env.root.path(), &renamed.rel_path));
+    assert_eq!(
+        moss_vodengine::storage::stream_sources::get(env.catalog.db(), &file.id)
+            .await
+            .unwrap(),
+        Some(stream)
+    );
 }

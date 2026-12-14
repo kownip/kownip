@@ -304,22 +304,75 @@ impl Libraries for moss_catalog::Store {
 }
 
 /// One file of an on-demand download.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct StreamFile {
     /// Its path inside the download, `/`-separated.
     pub path: String,
     /// Its size in bytes.
     pub size: u64,
-    /// The marker that stands for it in the library.
-    pub marker: moss_vodengine::storage::stream::Marker,
+    /// Where its bytes are.
+    pub source: StreamSource,
+}
+
+/// Where the bytes of an on-demand file are.
+#[derive(Debug, Clone)]
+pub enum StreamSource {
+    /// File `file` of torrent `hash` in the built-in torrent engine.
+    Torrent { hash: String, file: usize },
+    /// A post list of the built-in Usenet engine's job `job`. The import
+    /// keeps it as a blob named by the catalog file ([`StreamFiles::keep`]).
+    Usenet {
+        layout: moss_download::engine_usenet::StoredLayout,
+        job: Option<String>,
+    },
+}
+
+impl StreamFile {
+    /// Its stream, as the catalog file `file_id`.
+    pub fn on_demand(&self, file_id: &str) -> moss_vodengine::storage::stream::OnDemand {
+        use moss_vodengine::storage::stream::OnDemand;
+        match &self.source {
+            StreamSource::Torrent { hash, file } => OnDemand::Torrent {
+                hash: hash.clone(),
+                file: *file,
+                size: self.size,
+                name: self.path.clone(),
+            },
+            StreamSource::Usenet { layout, job } => OnDemand::Usenet {
+                file_id: file_id.to_string(),
+                layout_key: layout.key().to_string(),
+                size: self.size,
+                name: self.path.clone(),
+                job: job.clone(),
+            },
+        }
+    }
+}
+
+/// Where an import puts an on-demand file: what its kept data is filed under.
+#[derive(Debug, Clone, Copy)]
+pub struct Placed<'a> {
+    /// The catalog file it is added as.
+    pub file_id: &'a str,
+    pub library_id: &'a str,
+    pub library_root: &'a str,
+    /// Its path under the library root.
+    pub rel_path: &'a str,
+    /// The import's [`Target`], as JSON.
+    pub target: Option<&'a str>,
 }
 
 /// Lists the files of on-demand downloads (outputs starting with
-/// [`moss_download::STREAM_PREFIX`]).
+/// [`moss_download::STREAM_PREFIX`]) and keeps what reading them needs.
 #[async_trait]
 pub trait StreamFiles: Send + Sync {
     /// The files of `output`.
     async fn files(&self, output: &str) -> Result<Vec<StreamFile>, String>;
+
+    /// Keeps what reading `file` needs once it is in the library at `at`
+    /// (a Usenet file's post list). Done before the file's import mark, so
+    /// a file the scan adds can always be read.
+    async fn keep(&self, file: &StreamFile, at: Placed<'_>) -> Result<(), String>;
 }
 
 /// Starts a scan after an import.
@@ -595,8 +648,9 @@ pub struct Importer {
 struct Video {
     path: PathBuf,
     size: u64,
-    /// Set for an on-demand file: the marker to write instead of moving it.
-    marker: Option<moss_vodengine::storage::stream::Marker>,
+    /// Set for an on-demand file: nothing is moved, the scan adds it from
+    /// its stream mark.
+    stream: Option<Arc<StreamFile>>,
 }
 
 fn is_video(path: &Path) -> bool {
@@ -628,7 +682,7 @@ fn videos(path: &Path) -> Result<Vec<Video>, ImportError> {
             out.push(Video {
                 path: path.to_path_buf(),
                 size: meta.len(),
-                marker: None,
+                stream: None,
             });
         }
     } else {
@@ -645,7 +699,7 @@ fn videos(path: &Path) -> Result<Vec<Video>, ImportError> {
                     out.push(Video {
                         path: p,
                         size: m.len(),
-                        marker: None,
+                        stream: None,
                     });
                 }
             }
@@ -707,44 +761,23 @@ fn place(from: &Path, to: &Path, protocol: Protocol) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Whether `to` holds something other than what `video` would put there: a
-/// file of another size, or another marker.
+/// Whether `to` holds a file of another size than `video` (a file on disk).
 fn holds_other(video: &Video, to: &Path) -> bool {
-    match &video.marker {
-        Some(marker) => {
-            let text = serde_json::to_string(marker).expect("a marker is JSON");
-            to.exists() && !std::fs::read_to_string(to).is_ok_and(|existing| existing == text)
-        }
-        None => match std::fs::metadata(to) {
-            Ok(existing) => existing.len() != video.size,
-            Err(_) => false,
-        },
+    match std::fs::metadata(to) {
+        Ok(existing) => existing.len() != video.size,
+        Err(_) => false,
     }
 }
 
-/// Writes `marker` at `to`. The same marker already there counts as done;
-/// another one is replaced only with `replace`.
-fn write_marker(
-    marker: &moss_vodengine::storage::stream::Marker,
-    to: &Path,
-    replace: bool,
-) -> Result<(), ImportError> {
-    let io = |e: std::io::Error| ImportError::Io(format!("{}: {e}", to.display()));
-    let text = serde_json::to_string(marker).expect("a marker is JSON");
-    if to.exists() {
-        if std::fs::read_to_string(to).is_ok_and(|existing| existing == text) {
-            return Ok(());
-        }
-        if !replace {
-            return Err(ImportError::Exists(to.display().to_string()));
-        }
-    }
-    if let Some(parent) = to.parent() {
-        std::fs::create_dir_all(parent).map_err(io)?;
-    }
-    let tmp = to.with_extension("kownip-partial");
-    std::fs::write(&tmp, text).map_err(io)?;
-    std::fs::rename(&tmp, to).map_err(io)
+/// What is at an on-demand file's path in the library, as the import finds it.
+enum AtPath {
+    /// A file on disk: it stays (a real file wins).
+    OnDisk,
+    /// A catalog file, or an earlier import's file the scan has not added
+    /// yet: its id, and whether it holds the same stream.
+    Known { id: String, same: bool },
+    /// Nothing.
+    Free,
 }
 
 /// Copies through a temporary name, so a half-copied file never sits at
@@ -812,6 +845,66 @@ impl Importer {
     pub fn with_streams(mut self, streams: Arc<dyn StreamFiles>) -> Importer {
         self.streams = Some(streams);
         self
+    }
+
+    /// What is at `rel` in library `library_id` for the on-demand `file`.
+    async fn at_path(
+        &self,
+        db: &moss_platform::db::Db,
+        library_id: &str,
+        to: &Path,
+        rel: &str,
+        file: &StreamFile,
+    ) -> Result<AtPath, ImportError> {
+        let store = |e: moss_platform::db::Error| ImportError::Store(e.to_string());
+        if tokio::fs::symlink_metadata(to).await.is_ok() {
+            return Ok(AtPath::OnDisk);
+        }
+        let version = file.on_demand("").version();
+        if let Some(row) = db
+            .query("SELECT id, version FROM video_files WHERE library_id = ? AND rel_path = ?")
+            .bind(library_id)
+            .bind(rel)
+            .fetch_optional(db)
+            .await
+            .map_err(store)?
+        {
+            let id: String = row.get("id").map_err(store)?;
+            let known: String = row.get("version").map_err(store)?;
+            return Ok(AtPath::Known {
+                same: known == version,
+                id,
+            });
+        }
+        let pending = self.stream_mark(db, library_id, rel).await.map_err(store)?;
+        Ok(match pending {
+            Some((id, stream)) => AtPath::Known {
+                same: serde_json::from_str::<moss_vodengine::storage::stream::OnDemand>(&stream)
+                    .is_ok_and(|s| s.version() == version),
+                id,
+            },
+            None => AtPath::Free,
+        })
+    }
+
+    /// The file id and stream of an earlier import's stream mark at `rel`.
+    async fn stream_mark(
+        &self,
+        db: &moss_platform::db::Db,
+        library_id: &str,
+        rel: &str,
+    ) -> Result<Option<(String, String)>, moss_platform::db::Error> {
+        let row = db
+            .query(
+                "SELECT file_id, stream FROM import_marks WHERE library_id = ? AND rel_path = ? \
+                 AND file_id IS NOT NULL AND stream IS NOT NULL",
+            )
+            .bind(library_id)
+            .bind(rel)
+            .fetch_optional(db)
+            .await?;
+        row.map(|row| Ok((row.get("file_id")?, row.get("stream")?)))
+            .transpose()
     }
 
     /// The facts of a file, as the naming engine needs them.
@@ -1058,7 +1151,7 @@ impl Importer {
                 .map(|f| Video {
                     path: PathBuf::from(&f.path),
                     size: f.size,
-                    marker: Some(f.marker),
+                    stream: Some(Arc::new(f)),
                 })
                 .filter(|v| is_video(&v.path) && !is_sample(v))
                 .collect();
@@ -1070,14 +1163,8 @@ impl Importer {
                 .await
                 .map_err(|e| ImportError::Io(e.to_string()))??
         };
-        // On-demand files land as markers, under the same names.
-        let ext_of = |v: &Video, file: &FileInfo| -> String {
-            if v.marker.is_some() {
-                moss_vodengine::storage::stream::MARKER_EXTENSION.to_string()
-            } else {
-                file.extension.clone()
-            }
-        };
+        // On-demand files are named as files on disk are.
+        let ext_of = |_: &Video, file: &FileInfo| -> String { file.extension.clone() };
 
         // The request checked its folder; a stored target is checked again so
         // no file lands outside the library.
@@ -1268,9 +1355,24 @@ impl Importer {
             }
         }
 
-        // A target path that holds another file or marker is replaced only
-        // when the release ranks equal or better than it (or an
-        // administrator picked the release); else that file stays.
+        let mut kept: Vec<PathBuf> = Vec::new();
+        let target_json = serde_json::to_string(target).ok();
+        if streamed {
+            return self
+                .import_streams(
+                    plan,
+                    &library,
+                    &library_id,
+                    release_title,
+                    grab_id,
+                    target_json.as_deref(),
+                )
+                .await;
+        }
+
+        // A target path that holds another file is replaced only when the
+        // release ranks equal or better than it (or an administrator picked
+        // the release); else that file stays.
         let checks = plan.clone();
         let differs: Vec<bool> = tokio::task::spawn_blocking(move || {
             checks.iter().map(|(v, to)| holds_other(v, to)).collect()
@@ -1278,7 +1380,6 @@ impl Importer {
         .await
         .map_err(|e| ImportError::Io(e.to_string()))?;
         let mut moves: Vec<(Video, PathBuf, bool)> = Vec::new();
-        let mut kept: Vec<PathBuf> = Vec::new();
         for ((video, to), other) in plan.into_iter().zip(differs) {
             if !other {
                 moves.push((video, to, false));
@@ -1301,10 +1402,7 @@ impl Importer {
             .collect();
         tokio::task::spawn_blocking(move || {
             for (video, to, replace) in &moves {
-                match &video.marker {
-                    Some(marker) => write_marker(marker, to, *replace)?,
-                    None => transfer(&video.path, to, protocol, *replace)?,
-                }
+                transfer(&video.path, to, protocol, *replace)?;
             }
             Ok::<(), ImportError>(())
         })
@@ -1319,7 +1417,6 @@ impl Importer {
         }
 
         if let Some(db) = &self.marks {
-            let target_json = serde_json::to_string(target).ok();
             for (_, to) in &plan {
                 let Some(rel) = rel_of(&library.root_path, to) else {
                     continue;
@@ -1345,6 +1442,97 @@ impl Importer {
             files: plan.into_iter().map(|(_, to)| to).collect(),
             kept,
             library_id,
+        })
+    }
+
+    /// Imports on-demand files: nothing is written to the library. Each file
+    /// gets its catalog id (the one at its path, else a new one), its kept
+    /// data ([`StreamFiles::keep`]) and a stream mark the scan adds it from.
+    /// A file on disk at the path stays; another stream there is replaced
+    /// as [`Self::may_replace`] says.
+    async fn import_streams(
+        &self,
+        plan: Vec<(Video, PathBuf)>,
+        library: &LibraryRoot,
+        library_id: &str,
+        release_title: &str,
+        grab_id: Option<&str>,
+        target: Option<&str>,
+    ) -> Result<Imported, ImportError> {
+        let (Some(db), Some(streams)) = (&self.marks, &self.streams) else {
+            return Err(ImportError::Io(
+                "on-demand files cannot be imported here".into(),
+            ));
+        };
+        let mut files = Vec::new();
+        let mut kept = Vec::new();
+        for (video, to) in plan {
+            let Some(file) = video.stream.as_deref() else {
+                continue;
+            };
+            let Some(rel) = rel_of(&library.root_path, &to) else {
+                continue;
+            };
+            let id = match self.at_path(db, library_id, &to, &rel, file).await? {
+                AtPath::OnDisk => {
+                    tracing::info!(file = %rel, release = %release_title, "import: a file on disk is at this path; it stays");
+                    kept.push(to);
+                    continue;
+                }
+                AtPath::Known { id, same: true } => id,
+                AtPath::Known { id, same: false } => {
+                    if !self
+                        .may_replace(library_id, &rel, release_title, grab_id)
+                        .await?
+                    {
+                        tracing::info!(file = %rel, release = %release_title, "import: a better file is already there; it stays");
+                        kept.push(to);
+                        continue;
+                    }
+                    id
+                }
+                AtPath::Free => moss_catalog::new_id(),
+            };
+            streams
+                .keep(
+                    file,
+                    Placed {
+                        file_id: &id,
+                        library_id,
+                        library_root: &library.root_path,
+                        rel_path: &rel,
+                        target,
+                    },
+                )
+                .await
+                .map_err(ImportError::Io)?;
+            let stream = serde_json::to_string(&file.on_demand(&id))
+                .map_err(|e| ImportError::Io(e.to_string()))?;
+            moss_catalog::file_quality::put_stream_mark(
+                db,
+                library_id,
+                &rel,
+                release_title,
+                grab_id,
+                target,
+                moss_catalog::file_quality::StreamMark {
+                    stream: &stream,
+                    file_id: &id,
+                },
+            )
+            .await
+            .map_err(|e| ImportError::Store(e.to_string()))?;
+            files.push(to);
+        }
+        if !files.is_empty() {
+            if let Some(scans) = &self.scans {
+                scans.scan(library_id).await;
+            }
+        }
+        Ok(Imported {
+            files,
+            kept,
+            library_id: library_id.to_string(),
         })
     }
 }

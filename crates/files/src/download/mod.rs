@@ -131,6 +131,7 @@ impl Downloads {
             }
         };
         bytes::serve(
+            self.store.db(),
             &file,
             &root,
             Disposition::Attachment,
@@ -159,8 +160,11 @@ async fn start(
         return Err(not_found());
     }
 
+    let stream = bytes::stream_of(h.store.db(), &file.id)
+        .await
+        .map_err(|e| Failure::internal(DownloadError(e)))?;
     let rel = file.rel_path.clone();
-    let described = tokio::task::spawn_blocking(move || bytes::describe(&root, &rel))
+    let described = tokio::task::spawn_blocking(move || bytes::describe(&root, &rel, stream))
         .await
         .map_err(|e| Failure::internal(DownloadError(e.to_string())))?;
     let bytes::Described {

@@ -26,6 +26,20 @@ use vod::source::Id;
 
 use crate::{Error, Result, ERR_NOT_FOUND};
 
+/// Where a catalog file is: its library root and path, and for an on-demand
+/// file (nothing on disk at that path) where its bytes are.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Located {
+    /// The library root.
+    pub root: String,
+    /// The file's path relative to the root.
+    pub rel: String,
+    /// Set for an on-demand file (its `stream_sources` row).
+    pub stream: Option<super::stream::OnDemand>,
+    /// The catalog's modification time (Unix ms): an on-demand file's time.
+    pub mtime_ms: i64,
+}
+
 /// Maps a vod id to where its file lives. Implementations return an error
 /// matching [`ERR_NOT_FOUND`] for an unknown id.
 ///
@@ -34,30 +48,58 @@ use crate::{Error, Result, ERR_NOT_FOUND};
 /// catalog through the vod index connection (handoff O5), which is a
 /// synchronous handle on the same database.
 pub trait Locator: Send + Sync {
-    /// The library root and the file's path relative to it.
-    fn locate(&self, id: &str) -> Result<(String, String)>;
+    /// Where the file is.
+    fn locate(&self, id: &str) -> Result<Located>;
 }
 
 /// A locator over a fixed table, for tests and for a cold cache.
 #[derive(Debug, Default)]
 pub struct Fixed {
-    entries: std::collections::BTreeMap<String, (String, String)>,
+    entries: std::collections::BTreeMap<String, Located>,
 }
 
 impl Fixed {
-    /// Builds a locator from `(id, root, relative path)` rows.
+    /// Builds a locator from `(id, root, relative path)` rows of files on disk.
     pub fn new(rows: impl IntoIterator<Item = (String, String, String)>) -> Fixed {
         Fixed {
             entries: rows
                 .into_iter()
-                .map(|(id, root, rel)| (id, (root, rel)))
+                .map(|(id, root, rel)| {
+                    let at = Located {
+                        root,
+                        rel,
+                        stream: None,
+                        mtime_ms: 0,
+                    };
+                    (id, at)
+                })
                 .collect(),
         }
+    }
+
+    /// Adds the on-demand file `id`.
+    pub fn with_stream(
+        mut self,
+        id: &str,
+        root: &str,
+        rel: &str,
+        stream: super::stream::OnDemand,
+    ) -> Fixed {
+        self.entries.insert(
+            id.to_string(),
+            Located {
+                root: root.to_string(),
+                rel: rel.to_string(),
+                stream: Some(stream),
+                mtime_ms: 0,
+            },
+        );
+        self
     }
 }
 
 impl Locator for Fixed {
-    fn locate(&self, id: &str) -> Result<(String, String)> {
+    fn locate(&self, id: &str) -> Result<Located> {
         self.entries
             .get(id)
             .cloned()
@@ -101,31 +143,33 @@ impl vod::source::Source for Source {
     /// Symlinks are followed on purpose: libraries are often linked in.
     fn open(&self, _ctx: &Context, id: &Id) -> Result<Box<dyn vod::source::File>> {
         let id = id.as_str().unwrap_or_default().to_string();
-        let (root, rel) = self.locator.locate(&id)?;
-        open_located(id, &root, &rel, self.opener.clone())
+        let at = self.locator.locate(&id)?;
+        open_located(id, &at, self.opener.clone())
     }
 }
 
-/// Opens the file `rel` under `root` the way [`Source`] opens a located id:
-/// the same root check, and a marker opens as its on-demand stream through
+/// Opens the located file `at` the way [`Source`] opens a located id: the
+/// same root check for a file on disk, and an on-demand file through
 /// `opener` (`None`: no engine). For a caller that has already looked the
 /// file up (the original-file download).
 pub fn open_file(
     id: &str,
-    root: &str,
-    rel: &str,
+    at: &Located,
     opener: Option<Arc<dyn super::stream::Opener>>,
 ) -> Result<Box<dyn vod::source::File>> {
-    open_located(id.to_string(), root, rel, opener)
+    open_located(id.to_string(), at, opener)
 }
 
 /// The body of [`Source::open`] once the id is located.
 fn open_located(
     id: String,
-    root: &str,
-    rel: &str,
+    at: &Located,
     opener: Option<Arc<dyn super::stream::Opener>>,
 ) -> Result<Box<dyn vod::source::File>> {
+    if let Some(stream) = &at.stream {
+        return open_stream(stream, at.mtime_ms, id, opener);
+    }
+    let (root, rel) = (at.root.as_str(), at.rel.as_str());
     if !is_local(rel) {
         return Err(not_found(format!("local: unsafe path for {id:?}")));
     }
@@ -155,9 +199,6 @@ fn open_located(
     if !meta.is_file() {
         return Err(not_found(format!("local: {id:?} is not a regular file")));
     }
-    if super::stream::is_marker(rel) {
-        return open_marker(&path, &meta, id, opener);
-    }
     let version = version::version(&meta);
     Ok(Box::new(File {
         file,
@@ -183,40 +224,38 @@ fn not_found(message: String) -> Error {
     )
 }
 
-/// Opens an on-demand file: reads the marker and asks the engine for a
-/// reader (see [`super::stream`]).
-fn open_marker(
-    path: &std::path::Path,
-    meta: &std::fs::Metadata,
+/// Opens an on-demand file: asks the engine for a reader (see
+/// [`super::stream`]).
+fn open_stream(
+    stream: &super::stream::OnDemand,
+    mtime_ms: i64,
     id: String,
     opener: Option<Arc<dyn super::stream::Opener>>,
 ) -> Result<Box<dyn vod::source::File>> {
     let fail = |message: String| Error::new_bytes(format!("stream {id:?}: {message}"));
-    let text = std::fs::read_to_string(path).map_err(|e| fail(e.to_string()))?;
-    let marker =
-        super::stream::parse_marker(&text).map_err(|e| fail(format!("bad marker: {e}")))?;
     // An unavailable source carries its reason (`Error::downcast_ref`), so
     // the probe and the playback start can answer with it.
     let unavailable =
         |u: super::stream::Unavailable| Error::value(format!("stream {id:?}: {}", u.message()), u);
     let opener = opener.ok_or_else(|| unavailable(super::stream::Unavailable::EngineStopped))?;
-    let (stream, runtime) = opener.open(&marker).map_err(|e| match e {
+    let size = stream.size();
+    let version = stream.version();
+    let (reader, runtime) = opener.open(stream).map_err(|e| match e {
         super::stream::OpenError::Unavailable(u) => unavailable(u),
         super::stream::OpenError::Failed(message) => fail(message),
     })?;
-    let size = marker.size();
-    let reopen_marker = marker.clone();
+    let reopen_stream = stream.clone();
     let reopen: super::stream::Reopen = Arc::new(move || {
         opener
-            .open(&reopen_marker)
+            .open(&reopen_stream)
             .map(|(stream, _)| stream)
             .map_err(|e| e.to_string())
     });
     Ok(Box::new(StreamedFile {
-        reader: super::stream::BlockingReader::new(stream, runtime, size)
+        reader: super::stream::BlockingReader::new(reader, runtime, size)
             .with_pool(reopen, super::stream::POOL_STREAMS),
-        mod_time: mtime(meta),
-        version: marker.version(),
+        mod_time: Time::from_unix_nano(mtime_ms.saturating_mul(1_000_000)),
+        version,
         closed: AtomicBool::new(false),
         id,
     }))

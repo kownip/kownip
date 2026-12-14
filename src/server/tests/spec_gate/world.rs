@@ -12,7 +12,7 @@ use crate::app::tests::ProbeAnything;
 use crate::app::Deps;
 use moss_mock::tmdb;
 use moss_platform::secrets::Secret;
-use moss_vodengine::storage::stream::{Marker, MARKER_EXTENSION};
+use moss_vodengine::storage::stream::OnDemand;
 use moss_vodengine::MediaInfo;
 
 /// What every file holds: one video track, two audio tracks, two text
@@ -117,17 +117,32 @@ impl World {
                 std::fs::write(path, format!("video-{file}")).expect("write");
             }
         }
-        // Dune streams from a Usenet provider that no client has.
-        let marker = films_dir.join(format!("Dune (2021)/Dune (2021){MARKER_EXTENSION}"));
-        std::fs::create_dir_all(marker.parent().expect("parent")).expect("mkdir");
-        let body = Marker::Usenet {
-            layout: "AAAA".into(),
+        let films = Self::library(&g, "Films", "movies", &films_dir).await;
+        // Dune streams from a Usenet provider that no client has: an import
+        // left its stream mark, and the scan adds it.
+        let dune_id = moss_catalog::new_id();
+        let stream = serde_json::to_string(&OnDemand::Usenet {
+            file_id: dune_id.clone(),
+            layout_key: "0123456789abcdef01234567".into(),
             size: 40_000,
             name: "Dune.mkv".into(),
             job: None,
-        };
-        std::fs::write(marker, serde_json::to_string(&body).expect("marker")).expect("write");
-        let films = Self::library(&g, "Films", "movies", &films_dir).await;
+        })
+        .expect("stream");
+        moss_catalog::file_quality::put_stream_mark(
+            &g.env.app.db,
+            &films,
+            "Dune (2021)/Dune (2021).mkv",
+            "Dune.2021.1080p.WEB-DL.H.264-GRP",
+            None,
+            None,
+            moss_catalog::file_quality::StreamMark {
+                stream: &stream,
+                file_id: &dune_id,
+            },
+        )
+        .await
+        .expect("stream mark");
         let shows = Self::library(&g, "Shows", "shows", &shows_dir).await;
         let spare = Self::library(&g, "Spare", "movies", &spare_dir).await;
         for library in [&films, &shows] {

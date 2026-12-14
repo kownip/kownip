@@ -15,7 +15,8 @@ use tokio_util::sync::CancellationToken;
 
 use super::store::CHUNK;
 use super::{Store, Wanted};
-use crate::engine_usenet::{source_size, UsenetRuntime};
+use crate::engine_usenet::layouts::StoredLayout;
+use crate::engine_usenet::UsenetRuntime;
 use crate::Error;
 
 /// How a fill ended.
@@ -66,11 +67,11 @@ impl Gate {
         &self,
         store: &Arc<Store>,
         runtime: &UsenetRuntime,
-        layout: &str,
+        layout: &StoredLayout,
         connections: usize,
         cancel: &CancellationToken,
     ) -> Result<Filled, Error> {
-        let key = moss_vodengine::storage::stream::layout_key(layout);
+        let key = layout.key().to_string();
         if !self.files.lock().expect("fill keys").insert(key.clone()) {
             return Ok(Filled::InProgress);
         }
@@ -84,18 +85,17 @@ impl Gate {
     }
 }
 
-/// Reads the bytes in scope that `store` lacks of the file in `layout`
-/// (`Source` JSON) through `runtime`, `connections` articles at a time, and
-/// writes them to the store.
+/// Reads the bytes in scope that `store` lacks of the file in `layout` through
+/// `runtime`, `connections` articles at a time, and writes them to the store.
 pub async fn fill(
     store: &Arc<Store>,
     runtime: &UsenetRuntime,
-    layout: &str,
+    layout: &StoredLayout,
     connections: usize,
     cancel: &CancellationToken,
 ) -> Result<Filled, Error> {
-    let size = source_size(layout)?;
-    let key = moss_vodengine::storage::stream::layout_key(layout);
+    let size = layout.size();
+    let key = layout.key().to_string();
     let ranges = match store.wanted(&key, size) {
         Wanted::Off => return Ok(Filled::Off),
         Wanted::Poisoned => return Ok(Filled::Poisoned),

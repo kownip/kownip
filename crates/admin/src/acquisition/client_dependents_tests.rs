@@ -17,7 +17,7 @@ use moss_acquisition::clients::model::{ClientSettings, FastStartFields};
 use moss_acquisition::clients::store::Store as ClientStore;
 use moss_acquisition::grab::{state as grab_state, GrabRecord, GrabStore};
 use moss_acquisition::testing::client_dependents::{
-    self as fixture, settings, torrent_marker, usenet_marker, NOW,
+    self as fixture, settings, torrent_stream, usenet_stream, NOW,
 };
 use moss_acquisition::usenet_health::Owner;
 use moss_catalog::{history, OWNER_MOVIE};
@@ -28,7 +28,6 @@ use moss_platform::identity::{with_user, User};
 use moss_platform::secrets::Secret;
 use moss_platform::timestamp::Timestamp;
 use moss_release::Protocol;
-use moss_vodengine::storage::stream;
 
 /// The fixture with the admin download-client routes and a `UsenetRuntime` over it.
 struct Env {
@@ -160,13 +159,13 @@ async fn redownload_removes_the_files_writes_history_and_searches() {
     let watched = env.movie("Watched", true).await;
     let ignored = env.movie("Ignored", false).await;
     let one = env
-        .file(OWNER_MOVIE, &watched.id, "w1", Some(usenet_marker("1.mkv")))
+        .file(OWNER_MOVIE, &watched.id, "w1", Some(usenet_stream("1.mkv")))
         .await;
     let two = env
-        .file(OWNER_MOVIE, &watched.id, "w2", Some(usenet_marker("2.mkv")))
+        .file(OWNER_MOVIE, &watched.id, "w2", Some(usenet_stream("2.mkv")))
         .await;
     let three = env
-        .file(OWNER_MOVIE, &ignored.id, "i1", Some(usenet_marker("3.mkv")))
+        .file(OWNER_MOVIE, &ignored.id, "i1", Some(usenet_stream("3.mkv")))
         .await;
 
     let (status, body) = env
@@ -198,11 +197,6 @@ async fn redownload_removes_the_files_writes_history_and_searches() {
     for id in [&one, &two, &three] {
         assert!(!env.live(id).await, "{id}");
     }
-    assert!(!env
-        .root
-        .path()
-        .join(format!("w1{}", stream::MARKER_EXTENSION))
-        .exists());
     assert!(env.sources().await.is_empty());
     // One search for the monitored film; none for the other.
     assert_eq!(
@@ -260,7 +254,7 @@ async fn deleting_one_of_two_usenet_clients_with_different_providers_needs_no_de
 
     let movie = env.movie("Film", true).await;
     let file = env
-        .file(OWNER_MOVIE, &movie.id, "f1", Some(usenet_marker("1.mkv")))
+        .file(OWNER_MOVIE, &movie.id, "f1", Some(usenet_stream("1.mkv")))
         .await;
     GrabStore::new(env.db.db().clone())
         .insert(&grab("g1", &id_a, Protocol::Usenet))
@@ -346,7 +340,7 @@ async fn changing_only_usenet_client_provider_needs_no_choice_but_kind_or_disabl
     let id = env.create_client(&a).await;
     let movie = env.movie("Film", true).await;
     let file = env
-        .file(OWNER_MOVIE, &movie.id, "f1", Some(usenet_marker("1.mkv")))
+        .file(OWNER_MOVIE, &movie.id, "f1", Some(usenet_stream("1.mkv")))
         .await;
     let uri = format!("/api/v1/admin/download-clients/{id}");
 
@@ -405,10 +399,10 @@ async fn torrent_client_dependents_rule_stays_unchanged() {
     let id = env.create_client(&t).await;
     let movie = env.movie("Film", true).await;
     let torrent_file = env
-        .file(OWNER_MOVIE, &movie.id, "t1", Some(torrent_marker("1.mkv")))
+        .file(OWNER_MOVIE, &movie.id, "t1", Some(torrent_stream("1.mkv")))
         .await;
     // Usenet files do not count toward a torrent client's dependents.
-    env.file(OWNER_MOVIE, &movie.id, "u1", Some(usenet_marker("2.mkv")))
+    env.file(OWNER_MOVIE, &movie.id, "u1", Some(usenet_stream("2.mkv")))
         .await;
     let uri = format!("/api/v1/admin/download-clients/{id}");
 

@@ -277,12 +277,12 @@ impl<T: moss_vodengine::Engine> Engine for T {
 
 /// Tells whether a file's source can be read now. A start checks it for
 /// every file before it probes or plays, so a file whose download source is
-/// gone answers 503 `source_unavailable` with the reason at once, and a broken
-/// or legacy marker answers 422 `invalid_stream_marker`. Files on disk always
-/// pass.
+/// gone answers 503 `source_unavailable` with the reason at once, and an
+/// on-demand file whose post list cannot be read answers 422
+/// `invalid_stream_layout`. Files on disk always pass.
 #[async_trait]
 pub trait Sources: Send + Sync {
-    /// Checks the source and marker format of `file`.
+    /// Checks the source of `file`.
     async fn check(
         &self,
         file: &VideoFile,
@@ -290,7 +290,7 @@ pub trait Sources: Send + Sync {
 }
 
 /// The answer to a source check failure (`503 source_unavailable` or
-/// `422 invalid_stream_marker`).
+/// `422 invalid_stream_layout`).
 fn source_check_failure(
     file_id: &str,
     why: moss_vodengine::storage::stream::CheckError,
@@ -299,11 +299,11 @@ fn source_check_failure(
         moss_vodengine::storage::stream::CheckError::Unavailable(why) => {
             source_unavailable(file_id, why)
         }
-        moss_vodengine::storage::stream::CheckError::InvalidMarker(reason) => {
-            tracing::warn!(file = %file_id, error = %reason, "playback: invalid stream marker");
+        moss_vodengine::storage::stream::CheckError::InvalidLayout(reason) => {
+            tracing::warn!(file = %file_id, error = %reason, "playback: invalid stream layout");
             api::error(
-                crate::codes::INVALID_STREAM_MARKER,
-                "This stream file uses an invalid or older format and cannot be played.",
+                crate::codes::INVALID_STREAM_LAYOUT,
+                "This on-demand file's post list cannot be read, so it cannot be played.",
             )
             .into()
         }

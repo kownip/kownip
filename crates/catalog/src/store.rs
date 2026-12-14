@@ -1377,11 +1377,29 @@ impl Store {
     /// Inserts `file` when its id is empty and updates it otherwise, then
     /// replaces the file's tracks.
     pub async fn save_video_file(&self, file: &mut VideoFile, tracks: &mut [Track]) -> Result<()> {
+        let insert = file.id.is_empty();
+        self.write_video_file(file, tracks, insert).await
+    }
+
+    /// Inserts `file` under its own id when it has one (an on-demand file,
+    /// whose post list is named by the id its import chose), else a new id.
+    pub async fn add_video_file(&self, file: &mut VideoFile, tracks: &mut [Track]) -> Result<()> {
+        self.write_video_file(file, tracks, true).await
+    }
+
+    async fn write_video_file(
+        &self,
+        file: &mut VideoFile,
+        tracks: &mut [Track],
+        insert: bool,
+    ) -> Result<()> {
         let mut tx = self.db.begin().await?;
         let mut refs: Vec<IndexRef> = Vec::new();
         let mut old_episode: Option<String> = None;
-        if file.id.is_empty() {
-            file.id = new_id();
+        if insert {
+            if file.id.is_empty() {
+                file.id = new_id();
+            }
             file.added_at = Timestamp(self.now());
             let insert = format!(
                 "INSERT INTO video_files ({FILE_COLS}) VALUES ({})",
@@ -1674,11 +1692,6 @@ impl Store {
         Ok(())
     }
 
-    /// Sets file `id`'s recorded size.
-    pub async fn set_file_size(&self, id: &str, size: i64) -> Result<()> {
-        self.update_file(id, "size = ?", vec![size.into()]).await
-    }
-
     /// Rewrites a file's version string and nothing else: the scan uses it to
     /// move a row from the old `{size}-{mtime}-{dev}-{ino}` form to the
     /// current one without treating the file as changed.
@@ -1735,14 +1748,17 @@ impl Store {
         Ok(())
     }
 
-    /// The library's live files that `scan_id` did not stamp: the files a
-    /// finished walk did not see. Only id and rel_path are filled.
+    /// The library's live files on disk that `scan_id` did not stamp: the files
+    /// a finished walk did not see. On-demand files (nothing on disk) are not
+    /// walked and never listed. Only id and rel_path are filled.
     pub async fn unstamped_files(&self, library_id: &str, scan_id: &str) -> Result<Vec<VideoFile>> {
         let rows = self
             .db
             .query(
                 "SELECT id, rel_path FROM video_files WHERE library_id = ? AND removed_at IS NULL \
-                 AND (scan_id IS NULL OR scan_id <> ?) ORDER BY rel_path",
+                 AND (scan_id IS NULL OR scan_id <> ?) \
+                 AND NOT EXISTS (SELECT 1 FROM stream_sources s WHERE s.file_id = video_files.id) \
+                 ORDER BY rel_path",
             )
             .bind(library_id.to_string())
             .bind(scan_id.to_string())

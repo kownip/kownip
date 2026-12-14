@@ -46,6 +46,11 @@ const MAX_HEADER: u32 = 1 << 20;
 /// What a blob says about the file it belongs to. Read without the body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LayoutHeader {
+    /// The database the file is in (its `database_instance` id). The blob
+    /// reconcile removes a blob of this database with no file, and keeps one of
+    /// another database (a database made again) for the file to come back.
+    #[serde(default)]
+    pub database: String,
     /// The catalog file (`video_files.id`); also the blob's name.
     pub file_id: String,
     /// The library the file is in, and its root when written (found by root when the
@@ -230,6 +235,15 @@ impl LayoutStore {
         Ok(header_of(io::BufReader::new(file))?.0)
     }
 
+    /// Writes `layout` as the blob of `header.file_id` ([`Self::write`]).
+    pub fn write_layout(
+        &self,
+        header: &LayoutHeader,
+        layout: &StoredLayout,
+    ) -> Result<LayoutHeader, LayoutError> {
+        self.write(header, layout.source())
+    }
+
     /// The header and post list of the blob of `file_id`.
     pub fn read(&self, file_id: &str) -> Result<(LayoutHeader, Source), LayoutError> {
         let mut bytes = Vec::new();
@@ -339,6 +353,88 @@ fn sync_dir(dir: &Path) -> io::Result<()> {
     }
 }
 
+/// A loaded post list: its key and the parsed list every reader of the file shares.
+/// What callers outside the engine hold: they never see the engine's own types.
+#[derive(Clone)]
+pub struct StoredLayout {
+    key: String,
+    source: Arc<Source>,
+}
+
+impl std::fmt::Debug for StoredLayout {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StoredLayout")
+            .field("key", &self.key)
+            .field("size", &self.size())
+            .finish_non_exhaustive()
+    }
+}
+
+impl StoredLayout {
+    /// Parses `Source` JSON (an engine job's layout) and computes its key.
+    pub fn from_json(json: &str) -> Result<Self, String> {
+        let source = Source::from_json(json.trim()).map_err(|e| e.to_string())?;
+        Ok(Self::of(source))
+    }
+
+    /// Reads the blob file at `path` (any path: a copy of a blob, for tools).
+    pub fn read_blob(path: &Path) -> Result<(LayoutHeader, Self), String> {
+        let bytes = fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        let (header, source) = decode(&bytes).map_err(|e| e.to_string())?;
+        let key = header.layout_key.clone();
+        Ok((header, Self::cached(key, Arc::new(source))))
+    }
+
+    pub(crate) fn of(source: Source) -> Self {
+        Self {
+            key: layout_key(&source.to_compact()),
+            source: Arc::new(source),
+        }
+    }
+
+    pub(crate) fn cached(key: String, source: Arc<Source>) -> Self {
+        Self { key, source }
+    }
+
+    /// The list's key ([`layout_key`]): what fast-start and the health checks name the
+    /// file's data by.
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
+    /// The file's size in bytes.
+    pub fn size(&self) -> u64 {
+        self.source.len()
+    }
+
+    /// The distinct primary message-ids, in file order.
+    pub fn segments(&self) -> Vec<String> {
+        distinct(self.source.segments().map(|s| s.message_id.as_str()))
+    }
+
+    /// The distinct primary message-ids of a posted file, `None` for an archive member
+    /// (its PAR2 set covers the volumes, not the file).
+    pub fn plain_segments(&self) -> Option<Vec<String>> {
+        match &*self.source {
+            Source::Plain { layout } => Some(distinct(
+                layout.segments().iter().map(|s| s.message_id.as_str()),
+            )),
+            Source::Member { .. } => None,
+        }
+    }
+
+    pub(crate) fn source(&self) -> &Arc<Source> {
+        &self.source
+    }
+}
+
+fn distinct<'a>(ids: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    ids.filter(|id| !id.is_empty() && seen.insert(*id))
+        .map(str::to_owned)
+        .collect()
+}
+
 /// Parsed post lists shared by every reader of a file, bounded by their memory.
 ///
 /// A file opened by vod, the byte server and the fast-start fill, with up to four pooled
@@ -378,6 +474,11 @@ impl LayoutCache {
         load: impl FnOnce() -> Result<Source, E>,
     ) -> Result<Arc<Source>, E> {
         self.memory.get_or_insert_with(key, || load().map(Arc::new))
+    }
+
+    /// The list under `key`, if it is loaded.
+    pub fn get(&self, key: &str) -> Option<Arc<Source>> {
+        self.memory.get(key)
     }
 
     /// Forgets the list under `key` (its file was replaced or removed).

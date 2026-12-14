@@ -177,13 +177,13 @@ impl Source {
     }
 }
 
-/// Repairs the file with `layout` (`Source` JSON, named `name`) of job `job`
+/// Repairs the file with post list `layout` (named `name`) of job `job`
 /// from `release`'s PAR2 set, and writes the patches. It reads through
 /// `runtime` and pauses while a stream or download on it is open.
 pub(crate) async fn repair(
     runtime: &UsenetRuntime,
     release: &UsenetRelease,
-    layout: &str,
+    layout: &engine_usenet::StoredLayout,
     name: &str,
     job: &str,
     cancel: &CancellationToken,
@@ -216,15 +216,12 @@ type Rebuilt = (String, u64, u64, Vec<u8>);
 async fn run(
     link: &Link<'_>,
     release: &UsenetRelease,
-    layout: &str,
+    layout: &engine_usenet::StoredLayout,
     name: &str,
     cancel: &CancellationToken,
 ) -> Result<Vec<Rebuilt>, Fail> {
     let posted = posted_files(release, layout, name)?;
-    let wanted: HashSet<String> = engine_usenet::layout_segments(layout)
-        .map_err(|e| unrepairable(&e))?
-        .into_iter()
-        .collect();
+    let wanted: HashSet<String> = layout.segments().into_iter().collect();
     let affected: HashSet<usize> = posted
         .iter()
         .enumerate()
@@ -306,7 +303,11 @@ async fn run(
 
 /// The release's data files; a release kept before them falls back to the
 /// file itself (a plain post).
-fn posted_files(release: &UsenetRelease, layout: &str, name: &str) -> Result<Vec<Posted>, Fail> {
+fn posted_files(
+    release: &UsenetRelease,
+    layout: &engine_usenet::StoredLayout,
+    name: &str,
+) -> Result<Vec<Posted>, Fail> {
     if !release.files.is_empty() {
         return Ok(release
             .files
@@ -317,12 +318,12 @@ fn posted_files(release: &UsenetRelease, layout: &str, name: &str) -> Result<Vec
             })
             .collect());
     }
-    match engine_usenet::plain_layout_segments(layout) {
-        Ok(Some(ids)) => Ok(vec![Posted {
+    match layout.plain_segments() {
+        Some(ids) => Ok(vec![Posted {
             name: name.to_string(),
             ids,
         }]),
-        Ok(None) | Err(_) => Err(unrepairable("the release's data files are not known")),
+        None => Err(unrepairable("the release's data files are not known")),
     }
 }
 

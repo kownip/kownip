@@ -33,7 +33,9 @@ use moss_platform::db::dbtest::TestDb;
 use moss_platform::identity;
 use moss_platform::timestamp::Timestamp;
 use moss_playback::mediabytes::Counter;
-use moss_vodengine::storage::stream::{CheckError, Marker, OpenError, Opener, Stream, Unavailable};
+use moss_vodengine::storage::stream::{
+    CheckError, OnDemand, OpenError, Opener, Stream, Unavailable,
+};
 
 /// The catalog time of every file.
 const MTIME: Timestamp = Timestamp(1_700_000_000_000);
@@ -90,7 +92,7 @@ struct Source {
 
 #[async_trait::async_trait]
 impl Opener for Source {
-    async fn check(&self, _marker: &Marker) -> Result<(), CheckError> {
+    async fn check(&self, _stream: &OnDemand) -> Result<(), CheckError> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         match *self.gone.lock().expect("gone") {
             Some(reason) => Err(reason.into()),
@@ -100,7 +102,7 @@ impl Opener for Source {
 
     fn open(
         &self,
-        _marker: &Marker,
+        _stream: &OnDemand,
     ) -> Result<(Pin<Box<dyn Stream>>, tokio::runtime::Handle), OpenError> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         self.opens.fetch_add(1, Ordering::SeqCst);
@@ -120,7 +122,7 @@ impl Opener for Source {
 /// - Films: `Heat (1995)/Heat (1995).mkv`, `Big/Big.mkv` ([`BIG`] bytes) and
 ///   `Many/File NN.mkv` ([`MANY`] files);
 /// - Shows: `Lost/Season 01/Lost S01E01.mkv` and the on-demand
-///   `Lost/Season 01/Lost S01E02.kownip-stream` (shown as `... .mp4`).
+///   `Lost/Season 01/Lost S01E02.mp4` (nothing on disk).
 struct Fixture {
     db: TestDb,
     store: Arc<Store>,
@@ -175,19 +177,18 @@ impl Fixture {
             b"lost one",
         )
         .await;
-        let marker = Marker::Torrent {
+        let stream = OnDemand::Torrent {
             hash: "abc".into(),
             file: 3,
             size: STREAM as u64,
             name: "Lost.S01E02/lost.s01e02.mp4".into(),
         };
-        add_marker(
+        add_stream(
             &db,
             &store,
             &shows,
-            shows_root.path(),
-            "Lost/Season 01/Lost S01E02.kownip-stream",
-            &marker,
+            "Lost/Season 01/Lost S01E02.mp4",
+            &stream,
         )
         .await;
         let source = Arc::new(Source {
@@ -336,25 +337,17 @@ async fn add_row(store: &Store, library: &str, rel: &str, size: u64) -> String {
     file.id
 }
 
-/// An on-demand file: the marker `rel` for `marker`, recorded as the scan
-/// records it; returns its id.
-async fn add_marker(
+/// An on-demand file at `rel` (nothing on disk) with its `stream_sources`
+/// row, as the scan adds it; returns its id.
+async fn add_stream(
     db: &TestDb,
     store: &Store,
     library: &str,
-    root: &Path,
     rel: &str,
-    marker: &Marker,
+    stream: &OnDemand,
 ) -> String {
-    let path = root.join(rel);
-    std::fs::create_dir_all(path.parent().expect("parent")).expect("dirs");
-    std::fs::write(&path, serde_json::to_string(marker).expect("marker")).expect("write");
-    let size = match marker {
-        Marker::Torrent { size, .. } => *size,
-        _ => unreachable!("the tests use torrent markers"),
-    };
-    let id = add_row(store, library, rel, size).await;
-    moss_vodengine::storage::stream_sources::record(db.db(), &id, marker, 1)
+    let id = add_row(store, library, rel, stream.size()).await;
+    moss_vodengine::storage::stream_sources::record(db.db(), &id, stream, 1)
         .await
         .expect("record");
     id
@@ -746,7 +739,7 @@ impl AsyncSeek for Counted {
 
 impl Stream for Counted {}
 
-/// Serves every marker from the file `path`, counting fetches.
+/// Serves every on-demand file from the file `path`, counting fetches.
 struct CountingSource {
     path: PathBuf,
     stats: Arc<Fetches>,
@@ -755,13 +748,13 @@ struct CountingSource {
 
 #[async_trait::async_trait]
 impl Opener for CountingSource {
-    async fn check(&self, _marker: &Marker) -> Result<(), CheckError> {
+    async fn check(&self, _stream: &OnDemand) -> Result<(), CheckError> {
         Ok(())
     }
 
     fn open(
         &self,
-        _marker: &Marker,
+        _stream: &OnDemand,
     ) -> Result<(Pin<Box<dyn Stream>>, tokio::runtime::Handle), OpenError> {
         self.stats.opens.fetch_add(1, Ordering::SeqCst);
         let file = std::fs::File::open(&self.path).map_err(|e| OpenError::Failed(e.to_string()))?;
@@ -908,21 +901,13 @@ async fn a_real_mount_lists_reads_refuses_and_is_fast() {
     let films = add_library(&store, "Films", root.path()).await;
     let small = pattern(300_000, 11);
     add_file(&store, &films, root.path(), "Small/Small.mkv", &small).await;
-    let probe_marker = Marker::Torrent {
+    let probe_stream = OnDemand::Torrent {
         hash: "def".into(),
         file: 0,
         size: probe_size,
         name: "Probe/probe.mp4".into(),
     };
-    add_marker(
-        &db,
-        &store,
-        &films,
-        root.path(),
-        "Probe/Probe.kownip-stream",
-        &probe_marker,
-    )
-    .await;
+    add_stream(&db, &store, &films, "Probe/Probe.mp4", &probe_stream).await;
     let keys = Keys::new(db.db().clone());
     let (key, _) = keys
         .create("mount", "u-admin", Timestamp(1_000))

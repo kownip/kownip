@@ -153,6 +153,7 @@ impl Exports {
         };
 
         let response = bytes::serve(
+            self.store.db(),
             &file,
             &library.root_path,
             Disposition::Inline,

@@ -1,11 +1,9 @@
 //! A full article check: STAT every segment of a release.
 //!
-//! The `usenet-check` command uses it on an NZB or on the layout in a
-//! stream marker. Moss code can use it on a stored file too: take the
-//! Moss code can use it on a stored file too: take the runtime's
+//! The `usenet-check` command uses it on an NZB or on an on-demand file's
+//! post list. Moss code can use it on a stored file too: take the runtime's
 //! client ([`moss_download::engine_usenet::UsenetRuntime::client`]), get the
-//! ids with [`layout_segments`] from the marker's layout, then call
-//! [`check`].
+//! ids from the file's [`StoredLayout::segments`], then call [`check`].
 //!
 //! A 430 (no such article) is a miss. Any other error is tried again up to
 //! [`ATTEMPTS`] times; when it still fails, the segment counts as an error
@@ -18,10 +16,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures_util::StreamExt as _;
 use moss_download::engine_usenet::{
-    self, client_for_servers, source_size, ArticleError, Server, UsenetClient, UsenetRuntime,
-    Workload,
+    self, client_for_servers, ArticleError, LayoutStore, Server, StoredLayout, UsenetClient,
+    UsenetRuntime, Workload,
 };
-use moss_vodengine::storage::stream::Marker;
+use moss_vodengine::storage::stream::OnDemand;
 use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _};
 
 /// Tries per segment for an error that is not a 430.
@@ -149,21 +147,15 @@ pub fn nzb_segments(nzb: &[u8]) -> Result<Vec<String>, String> {
     engine_usenet::nzb_segments(nzb)
 }
 
-/// The distinct segment ids of a stored layout (the `Source` JSON in a
-/// stream marker), in file order.
-pub fn layout_segments(layout: &str) -> Result<Vec<String>, String> {
-    engine_usenet::layout_segments(layout)
-}
-
 /// What the `usenet-check` command checks or benchmarks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Input {
     /// An NZB file.
     Nzb(PathBuf),
-    /// A catalog file id; its stream marker gives the layout.
+    /// A catalog file id; its kept post list is read.
     File(String),
-    /// A standalone `.kownip-stream` marker file on disk.
-    Marker(PathBuf),
+    /// A post list blob file on disk (`usenet/layouts/../<file id>.layout`).
+    Layout(PathBuf),
 }
 
 /// Playback benchmark options (`--bench`).
@@ -216,7 +208,7 @@ const BENCH_READ_BUF: usize = 1024 * 1024;
 /// The usage line.
 pub const USAGE: &str = "\
 usage: usenet-check (<nzb path> | --file <catalog file id>) --db <moss.db> [--connections N] [--all]\n       \
-usenet-check --bench (--file <catalog file id> | --marker <path>) --db <moss.db> [--connections N] [--seeks N] [--bytes N] [--readers N] [--initial-ahead N] [--max-ahead N]";
+usenet-check --bench (--file <catalog file id> | --layout <path>) --db <moss.db> [--connections N] [--seeks N] [--bytes N] [--readers N] [--initial-ahead N] [--max-ahead N]";
 
 fn parse_positive_usize(flag: &str, v: &str) -> Result<usize, String> {
     v.parse()
@@ -236,7 +228,7 @@ impl Command {
     /// Parses the arguments (without the program name).
     pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> {
         let mut args = args.into_iter();
-        let (mut nzb, mut file, mut marker, mut db, mut all, mut bench) =
+        let (mut nzb, mut file, mut layout, mut db, mut all, mut bench) =
             (None, None, None, None, false, false);
         let mut connections = DEFAULT_CONNECTIONS;
         let mut connections_override = None;
@@ -260,7 +252,7 @@ impl Command {
             match name.as_str() {
                 "--bench" => bench = true,
                 "--file" => file = Some(value("--file")?),
-                "--marker" => marker = Some(PathBuf::from(value("--marker")?)),
+                "--layout" => layout = Some(PathBuf::from(value("--layout")?)),
                 "--db" => db = Some(value("--db")?),
                 "--connections" => {
                     let v = value("--connections")?;
@@ -305,7 +297,7 @@ impl Command {
             }
             if nzb.is_some() {
                 return Err(format!(
-                    "--bench takes --file or --marker, not an NZB path; {USAGE}"
+                    "--bench takes --file or --layout, not an NZB path; {USAGE}"
                 ));
             }
             if let (Some(init), Some(max)) = (initial_ahead, max_ahead) {
@@ -313,14 +305,14 @@ impl Command {
                     return Err("--initial-ahead cannot exceed --max-ahead".into());
                 }
             }
-            let input = match (file, marker) {
+            let input = match (file, layout) {
                 (Some(id), None) => Input::File(id),
-                (None, Some(path)) => Input::Marker(path),
+                (None, Some(path)) => Input::Layout(path),
                 (Some(_), Some(_)) => {
-                    return Err(format!("give --file or --marker, not both; {USAGE}"));
+                    return Err(format!("give --file or --layout, not both; {USAGE}"));
                 }
                 (None, None) => {
-                    return Err(format!("--bench requires --file or --marker; {USAGE}"))
+                    return Err(format!("--bench requires --file or --layout; {USAGE}"))
                 }
             };
             (
@@ -334,7 +326,7 @@ impl Command {
                 }),
             )
         } else {
-            if marker.is_some()
+            if layout.is_some()
                 || seeks.is_some()
                 || bytes.is_some()
                 || readers.is_some()
@@ -342,7 +334,7 @@ impl Command {
                 || max_ahead.is_some()
             {
                 return Err(format!(
-                    "benchmark flags (--marker, --seeks, --bytes, --readers, --initial-ahead, --max-ahead) require --bench; {USAGE}"
+                    "benchmark flags (--layout, --seeks, --bytes, --readers, --initial-ahead, --max-ahead) require --bench; {USAGE}"
                 ));
             }
             let input = match (nzb, file) {
@@ -441,35 +433,38 @@ pub struct SeekSample {
     pub first_4mb_ms: f64,
 }
 
-async fn read_file_marker(db: &moss_platform::db::Db, id: &str) -> Result<Marker, String> {
-    let row = db
-        .query(
-            "SELECT l.root_path, v.rel_path FROM video_files v \
-             JOIN libraries l ON l.id = v.library_id WHERE v.id = ?",
-        )
-        .bind(id)
-        .fetch_optional(db)
+/// The post list and name of on-demand Usenet file `id`, read from its blob in
+/// the data folder of `db_path` (`<data>/usenet/layouts`).
+async fn read_file_layout(
+    db: &moss_platform::db::Db,
+    db_path: &str,
+    id: &str,
+) -> Result<(StoredLayout, String), String> {
+    let stream = moss_vodengine::storage::stream_sources::get(db, id)
         .await
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| format!("no catalog file {id}"))?;
-    let root: String = row.get("root_path").map_err(|e| e.to_string())?;
-    let rel: String = row.get("rel_path").map_err(|e| e.to_string())?;
-    let text = std::fs::read_to_string(Path::new(&root).join(&rel))
-        .map_err(|e| format!("cannot read the marker of file {id}: {e}"))?;
-    match serde_json::from_str::<Marker>(&text) {
-        Ok(m @ Marker::Usenet { .. }) => Ok(m),
-        Ok(_) => Err(format!("file {id} is not a Usenet stream")),
-        Err(_) => Err(format!("file {id} has no stream marker")),
+        .ok_or_else(|| format!("file {id} is not an on-demand file"))?;
+    let OnDemand::Usenet {
+        file_id,
+        layout_key,
+        name,
+        ..
+    } = stream
+    else {
+        return Err(format!("file {id} is not a Usenet stream"));
+    };
+    let data = Path::new(db_path)
+        .parent()
+        .ok_or_else(|| "the database has no folder".to_string())?;
+    let store = LayoutStore::new(data.join("usenet").join("layouts"));
+    let path = store.path(&file_id).map_err(|e| e.to_string())?;
+    let (header, layout) = StoredLayout::read_blob(&path)?;
+    if header.layout_key != layout_key {
+        return Err(format!(
+            "the post list of file {id} is not the one its row names"
+        ));
     }
-}
-
-fn read_path_marker(path: &Path) -> Result<Marker, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read the marker: {e}"))?;
-    match serde_json::from_str::<Marker>(&text) {
-        Ok(m @ Marker::Usenet { .. }) => Ok(m),
-        Ok(_) => Err("marker is not a Usenet stream".into()),
-        Err(_) => Err("file has no valid stream marker".into()),
-    }
+    Ok((layout, name))
 }
 
 async fn load_servers(
@@ -520,11 +515,8 @@ pub async fn run(cmd: &Command, db: &moss_platform::db::Db) -> Result<Report, St
             let bytes = std::fs::read(path).map_err(|e| format!("cannot read the NZB: {e}"))?;
             nzb_segments(&bytes)?
         }
-        Input::File(id) => match read_file_marker(db, id).await? {
-            Marker::Usenet { layout, .. } => layout_segments(&layout)?,
-            _ => unreachable!("read_file_marker returns Usenet only"),
-        },
-        Input::Marker(_) => return Err("--marker requires --bench".into()),
+        Input::File(id) => read_file_layout(db, &cmd.db, id).await?.0.segments(),
+        Input::Layout(_) => return Err("--layout requires --bench".into()),
     };
     let servers = load_servers(db, Some(cmd.connections), true).await?;
     let concurrency = servers.iter().map(|s| s.connections).sum::<usize>() * 4;
@@ -613,28 +605,24 @@ pub async fn run_bench(cmd: &Command, db: &moss_platform::db::Db) -> Result<Benc
         .bench
         .as_ref()
         .ok_or_else(|| "run_bench requires --bench".to_string())?;
-    let (target, marker) = match &cmd.input {
-        Input::File(id) => (format!("file:{id}"), read_file_marker(db, id).await?),
-        Input::Marker(path) => {
+    let (target, (layout, file_name)) = match &cmd.input {
+        Input::File(id) => (
+            format!("file:{id}"),
+            read_file_layout(db, &cmd.db, id).await?,
+        ),
+        Input::Layout(path) => {
             let label = path
                 .file_name()
                 .and_then(|s| s.to_str())
-                .unwrap_or("marker");
-            (format!("marker:{label}"), read_path_marker(path)?)
+                .unwrap_or("layout");
+            let (header, layout) = StoredLayout::read_blob(path)?;
+            (format!("layout:{label}"), (layout, header.name))
         }
-        Input::Nzb(_) => return Err("--bench requires --file or --marker".into()),
+        Input::Nzb(_) => return Err("--bench requires --file or --layout".into()),
     };
-    let Marker::Usenet {
-        layout,
-        name: file_name,
-        ..
-    } = marker
-    else {
-        unreachable!("marker readers return Usenet only");
-    };
-    let file_size = source_size(&layout).map_err(|_| "invalid stream marker layout".to_string())?;
+    let file_size = layout.size();
     if file_size == 0 {
-        return Err("cannot benchmark an empty stream marker".into());
+        return Err("cannot benchmark an empty file".into());
     }
 
     let servers = load_servers(db, cmd.connections_override, false).await?;

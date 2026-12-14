@@ -2,37 +2,28 @@
 //! see (the `.strm` export, WebDAV, a local mount), so every way in shows the
 //! same tree.
 //!
-//! - A file's export path is `<library folder>/<rel_path>`, with a marker's
-//!   `.kownip-stream` replaced by the extension of the file's name in its
-//!   release ([`export_rel`]).
+//! - A file's export path is `<library folder>/<rel_path>`. An on-demand file's
+//!   `rel_path` carries its video extension like any other file.
 //! - A library folder is the library's name made safe for every OS
 //!   ([`safe_name`]); two libraries with the same safe name are told apart by
 //!   id order: the later gets ` (2)`, ` (3)` ([`library_folders`]).
 //! - Only files that are not removed. Size is the catalog's recorded size
-//!   (the stream size for a marker) and the time is the catalog's.
+//!   (the stream size for an on-demand file) and the time is the catalog's.
 //!
 //! Sidecar subtitles are not in the tree: the catalog does not record them
 //! (only a video's embedded tracks).
 //!
 //! The functions here are pure. [`load`] and [`folder`] read their input
-//! from the catalog's rows only: never a marker, never a source, and they
-//! write nothing. Listing the tree never starts a Usenet or torrent read.
-//! The scan records each marker's release name (`stream_sources.name`);
-//! a marker without a row yet gets [`FALLBACK_EXTENSION`].
+//! from the catalog's rows only, never a source, and they write nothing.
+//! Listing the tree never starts a Usenet or torrent read.
 
 pub mod fs;
 
 use std::collections::{HashMap, HashSet};
 
 use moss_catalog::VideoFile;
-use moss_catalog::VIDEO_EXTENSIONS;
 use moss_platform::db::{self, Db};
 use moss_platform::timestamp::Timestamp;
-use moss_vodengine::storage::stream::MARKER_EXTENSION;
-
-/// The extension a marker gets when its release name has no video
-/// extension (or it is not known).
-pub const FALLBACK_EXTENSION: &str = ".mkv";
 
 /// Names Windows reserves for devices, with or without an extension.
 const RESERVED: &[&str] = &[
@@ -66,14 +57,13 @@ pub struct File {
     pub version: String,
     /// Whether the catalog marks it removed.
     pub removed: bool,
-    /// For a marker: the file's name in its release, when known.
-    pub marker_name: Option<String>,
+    /// Whether it is on-demand (it has a `stream_sources` row).
+    pub on_demand: bool,
 }
 
 impl File {
-    /// The tree's view of a catalog row. `marker_name` is the release name
-    /// for a marker (`stream_sources.name`).
-    pub fn of(file: &VideoFile, marker_name: Option<String>) -> File {
+    /// The tree's view of a catalog row.
+    pub fn of(file: &VideoFile, on_demand: bool) -> File {
         File {
             id: file.id.clone(),
             library_id: file.library_id.clone(),
@@ -82,7 +72,7 @@ impl File {
             mtime: file.mtime,
             version: file.version.clone(),
             removed: file.removed(),
-            marker_name,
+            on_demand,
         }
     }
 }
@@ -102,8 +92,8 @@ pub struct Entry {
     pub version: String,
     /// The library it is in.
     pub library_id: String,
-    /// Whether it is a marker: a file moss streams on demand (Usenet, a
-    /// torrent) rather than one on disk.
+    /// Whether moss streams it on demand (Usenet, a torrent) rather than
+    /// reading it from disk.
     pub on_demand: bool,
 }
 
@@ -131,15 +121,12 @@ pub fn entries_in(folders: &HashMap<String, String>, files: &[File]) -> Vec<Entr
             let folder = folders.get(&file.library_id)?;
             Some(Entry {
                 file_id: file.id.clone(),
-                path: format!(
-                    "{folder}/{}",
-                    export_rel(&file.rel_path, file.marker_name.as_deref())
-                ),
+                path: format!("{folder}/{}", file.rel_path),
                 size: file.size.max(0) as u64,
                 modified: file.mtime,
                 version: file.version.clone(),
                 library_id: file.library_id.clone(),
-                on_demand: is_marker(&file.rel_path),
+                on_demand: file.on_demand,
             })
         })
         .collect();
@@ -199,68 +186,6 @@ pub fn safe_name(name: &str) -> String {
     out
 }
 
-/// A file's path in its library folder: `rel_path` itself, or for a marker
-/// (`<name>.kownip-stream`) the path with the marker extension replaced by
-/// the release name's video extension ([`FALLBACK_EXTENSION`] when it has
-/// none or `marker_name` is `None`). A stem that already ends in that
-/// extension keeps it as it is (`Film.mkv.kownip-stream` is `Film.mkv`); an
-/// empty stem takes the release name's own base name.
-pub fn export_rel(rel_path: &str, marker_name: Option<&str>) -> String {
-    let len = rel_path.len();
-    if !is_marker(rel_path) {
-        return rel_path.to_string();
-    }
-    let stem = &rel_path[..len - MARKER_EXTENSION.len()];
-    // The release path may use either separator.
-    let inner = marker_name
-        .map(|name| name.rsplit(['/', '\\']).next().unwrap_or_default())
-        .unwrap_or_default();
-    let ext = video_extension(inner).unwrap_or(FALLBACK_EXTENSION);
-    let (dir, base) = match stem.rfind('/') {
-        Some(slash) => stem.split_at(slash + 1),
-        None => ("", stem),
-    };
-    if base.is_empty() {
-        let inner_stem = video_extension(inner)
-            .map(|ext| &inner[..inner.len() - ext.len()])
-            .unwrap_or(inner);
-        let inner_stem = if inner_stem.is_empty() {
-            "stream"
-        } else {
-            inner_stem
-        };
-        return format!("{dir}{inner_stem}{ext}");
-    }
-    if base.len() > ext.len()
-        && base.is_char_boundary(base.len() - ext.len())
-        && base[base.len() - ext.len()..].eq_ignore_ascii_case(ext)
-    {
-        return stem.to_string();
-    }
-    format!("{stem}{ext}")
-}
-
-/// Whether `rel_path` is a marker: it ends in `.kownip-stream` (any case).
-pub fn is_marker(rel_path: &str) -> bool {
-    let len = rel_path.len();
-    len >= MARKER_EXTENSION.len()
-        && rel_path.is_char_boundary(len - MARKER_EXTENSION.len())
-        && rel_path[len - MARKER_EXTENSION.len()..].eq_ignore_ascii_case(MARKER_EXTENSION)
-}
-
-/// The extension of `name`, with its dot, when it is a video extension an
-/// import takes. A marker is only written by an import, which took the file
-/// for that extension, so this list is the complete set a release name can
-/// carry.
-fn video_extension(name: &str) -> Option<&str> {
-    let dot = name.rfind('.').filter(|&dot| dot > 0)?;
-    let ext = &name[dot + 1..];
-    VIDEO_EXTENSIONS
-        .iter()
-        .any(|known| known.eq_ignore_ascii_case(ext))
-        .then(|| &name[dot..])
-}
-
 /// The last `/`-separated segment of `path`.
 pub fn file_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
@@ -288,15 +213,14 @@ pub async fn libraries(db: &Db) -> Result<Vec<Library>, db::Error> {
         .collect()
 }
 
-/// The columns of a [`File`] row ([`file_of`]): the file and its marker's
-/// release name as `stream_sources` records it (`NULL` without a row: the
-/// tree then uses [`FALLBACK_EXTENSION`]).
+/// The columns of a [`File`] row ([`file_of`]): the file and whether it has
+/// a `stream_sources` row.
 const FILE_SELECT: &str = "SELECT v.id, v.library_id, v.rel_path, v.size, v.mtime_ms, v.version, \
-     s.name FROM video_files v LEFT JOIN stream_sources s ON s.file_id = v.id \
+     s.file_id AS stream_id FROM video_files v LEFT JOIN stream_sources s ON s.file_id = v.id \
      WHERE v.removed_at IS NULL";
 
 /// The files that are not removed, of every library. A read: the
-/// catalog's rows only, never a marker or a source.
+/// catalog's rows only, never a source.
 pub async fn files(db: &Db) -> Result<Vec<File>, db::Error> {
     db.query(FILE_SELECT)
         .fetch_all(db)
@@ -316,7 +240,7 @@ fn file_of(row: &db::Row) -> Result<File, db::Error> {
         mtime: Timestamp(row.get("mtime_ms")?),
         version: row.get("version")?,
         removed: false,
-        marker_name: row.get("name")?,
+        on_demand: row.get::<Option<String>>("stream_id")?.is_some(),
     })
 }
 
@@ -340,9 +264,8 @@ impl Folder {
 /// else `/`-separated, no slash at either end): the files directly in it
 /// and one row per subfolder. A read of the rows under `dir` only: a
 /// `rel_path` range on the `(library_id, rel_path)` unique index, never
-/// the whole library, and never a marker or a source. Folder segments of an
-/// export path are the file's `rel_path` folders ([`export_rel`] changes
-/// only the file name), so `dir` is a `rel_path` prefix.
+/// the whole library, and never a source. Folder segments of an export path
+/// are the file's `rel_path` folders, so `dir` is a `rel_path` prefix.
 pub async fn folder(db: &Db, library_id: &str, dir: &str) -> Result<Folder, db::Error> {
     let prefix = if dir.is_empty() {
         String::new()

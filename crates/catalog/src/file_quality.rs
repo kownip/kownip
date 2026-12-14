@@ -99,6 +99,59 @@ pub async fn put_import_mark(
     grab_id: Option<&str>,
     target: Option<&str>,
 ) -> std::result::Result<(), db::Error> {
+    put_mark(
+        db,
+        library_id,
+        rel_path,
+        release_title,
+        grab_id,
+        target,
+        None,
+    )
+    .await
+}
+
+/// An on-demand file an import added: nothing is on disk at its path. The
+/// scan adds it from its mark ([`Store::stream_marks`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StreamMark<'a> {
+    /// Its stream as JSON (`moss_vodengine::storage::stream::OnDemand`).
+    pub stream: &'a str,
+    /// The file id it is added under (a Usenet blob is named by it).
+    pub file_id: &'a str,
+}
+
+/// [`put_import_mark`] for the on-demand file `stream`.
+pub async fn put_stream_mark(
+    db: &Db,
+    library_id: &str,
+    rel_path: &str,
+    release_title: &str,
+    grab_id: Option<&str>,
+    target: Option<&str>,
+    stream: StreamMark<'_>,
+) -> std::result::Result<(), db::Error> {
+    put_mark(
+        db,
+        library_id,
+        rel_path,
+        release_title,
+        grab_id,
+        target,
+        Some(stream),
+    )
+    .await
+}
+
+async fn put_mark(
+    db: &Db,
+    library_id: &str,
+    rel_path: &str,
+    release_title: &str,
+    grab_id: Option<&str>,
+    target: Option<&str>,
+    stream: Option<StreamMark<'_>>,
+) -> std::result::Result<(), db::Error> {
     let mut tx = db.begin().await?;
     tx.execute(
         tx.query("DELETE FROM import_marks WHERE library_id = ? AND rel_path = ?")
@@ -108,21 +161,62 @@ pub async fn put_import_mark(
     .await?;
     tx.execute(
         tx.query(
-            "INSERT INTO import_marks (library_id, rel_path, release_title, grab_id, target, created_at) \
-             VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO import_marks \
+             (library_id, rel_path, release_title, grab_id, target, stream, file_id, created_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(library_id)
         .bind(rel_path)
         .bind(release_title)
         .bind(grab_id)
         .bind(target)
+        .bind(stream.map(|s| s.stream))
+        .bind(stream.map(|s| s.file_id))
         .bind(Timestamp::now().0),
     )
     .await?;
     tx.commit().await
 }
 
+/// An on-demand file waiting in an import mark: what the scan adds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingStream {
+    /// Its path under the library root.
+    pub rel_path: String,
+    /// Its stream as JSON.
+    pub stream: String,
+    /// The id to add it under.
+    pub file_id: String,
+    /// When the import left the mark (Unix ms).
+    pub created_at: i64,
+}
+
 impl Store {
+    /// The on-demand files imports left in `library_id` that the scan has not
+    /// added yet, by path.
+    pub async fn stream_marks(&self, library_id: &str) -> Result<Vec<PendingStream>> {
+        let rows = self
+            .db
+            .query(
+                "SELECT rel_path, stream, file_id, created_at FROM import_marks \
+                 WHERE library_id = ? AND stream IS NOT NULL AND file_id IS NOT NULL \
+                 ORDER BY rel_path",
+            )
+            .bind(library_id)
+            .fetch_all(&self.db)
+            .await?;
+        rows.iter()
+            .map(|row| {
+                Ok(PendingStream {
+                    rel_path: row.get("rel_path")?,
+                    stream: row.get("stream")?,
+                    file_id: row.get("file_id")?,
+                    created_at: row.get("created_at")?,
+                })
+            })
+            .collect()
+    }
+
     /// The title the import mark of the file at `rel_path` in `library_id`
     /// names: of the movies or series in this library that its target names
     /// (by [`crate::history::targets`]), the oldest. `None` with no

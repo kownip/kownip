@@ -9,7 +9,7 @@
 //! each are the folders of its files' export paths, then the files: the
 //! same tree as `/dav/library/` and the `.strm` export
 //! ([`crate::tree`]). Listing reads the catalog's rows under one
-//! folder ([`tree::folder`]), never a marker or a source; attributes come
+//! folder ([`tree::folder`]), never a source; attributes come
 //! from the catalog (size, time), so a `stat` never opens a file either.
 //!
 //! A read goes through the byte server's reader path
@@ -45,7 +45,7 @@ use moss_catalog::Store;
 use moss_platform::identity;
 use moss_platform::timestamp::Timestamp;
 use moss_playback::mediabytes::Counter;
-use moss_vodengine::storage::stream::{Marker, Opener};
+use moss_vodengine::storage::stream::{OnDemand, Opener};
 
 /// How many opened files are kept for the next read.
 pub const MAX_OPEN: usize = 32;
@@ -223,7 +223,7 @@ struct Slot {
     /// What it was opened from: a change of any reopens it.
     from: (String, String, String),
     opened: Arc<Opened>,
-    marker: Option<Marker>,
+    stream: Option<OnDemand>,
     used: Instant,
 }
 
@@ -668,17 +668,17 @@ impl Tree {
             match open.get_mut(&info.id) {
                 Some(slot) if slot.from == *from => {
                     slot.used = Instant::now();
-                    Some((Arc::clone(&slot.opened), slot.marker.clone()))
+                    Some((Arc::clone(&slot.opened), slot.stream.clone()))
                 }
                 _ => None,
             }
         };
-        let Some((opened, marker)) = kept else {
+        let Some((opened, stream)) = kept else {
             return Ok(None);
         };
-        if let Some(marker) = &marker {
+        if let Some(stream) = &stream {
             let opener = self.inner.shared.opener.as_ref();
-            if let Err(err) = bytes::check_source(marker, opener).await {
+            if let Err(err) = bytes::check_source(stream, opener).await {
                 match err {
                     OpenFailure::Unavailable(unavailable) => {
                         tracing::debug!(reason = unavailable.reason(), file_id = %info.id, "export tree: source unavailable");
@@ -701,7 +701,9 @@ impl Tree {
         from: (String, String, String),
     ) -> Result<Arc<Opened>, Error> {
         let opener = self.inner.shared.opener.clone();
-        let (described, opened) = match bytes::open(&info.id, &info.root, &info.rel, opener).await {
+        let db = self.inner.shared.store.db();
+        let opened = bytes::open(db, &info.id, &info.root, &info.rel, info.mtime, opener).await;
+        let (described, opened) = match opened {
             Ok(opened) => opened,
             Err(OpenFailure::NotFound) => return Err(Error::Stale),
             Err(OpenFailure::Unavailable(unavailable)) => {
@@ -728,7 +730,7 @@ impl Tree {
             Slot {
                 from,
                 opened: Arc::clone(&opened),
-                marker: described.marker,
+                stream: described.stream,
                 used: Instant::now(),
             },
         );

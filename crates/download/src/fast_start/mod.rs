@@ -2,8 +2,8 @@
 //! local disk so a player's start sequence (header, track info, cues, the
 //! end of the file) does not wait on the provider.
 //!
-//! [`Store`] keeps the bytes, one entry per file ([`moss_vodengine::storage::stream::layout_key`]);
-//! [`FastStart`] wraps the engine's reader in `UsenetEngine::open_blob`: it
+//! [`Store`] keeps the bytes, one entry per file ([`crate::engine_usenet::layouts::layout_key`]);
+//! [`FastStart`] wraps the engine's reader for on-demand playback: it
 //! serves what the store has and copies what the engine returns in scope.
 //! The settings ([`Settings`]) belong to the built-in Usenet client.
 

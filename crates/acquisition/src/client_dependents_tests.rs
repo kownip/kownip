@@ -1,4 +1,4 @@
-//! `stream_sources` seeding and the dependents of a download client. The
+//! The dependents of a download client. The
 //! admin routes over them (the `dependents` rules of a delete and a change,
 //! the redownload job, syncing `UsenetRuntime` and stopping unused engines)
 //! are tested in moss-admin (`acquisition/client_dependents_tests.rs`).
@@ -16,9 +16,9 @@ async fn deleting_one_of_two_usenet_clients_with_different_providers_counts_zero
     let a = settings("A", "usenet", "news.example", "ua");
     let b = settings("B", "usenet", "other.example", "ub");
     let clients = vec![env.client("a", &a).await, env.client("b", &b).await];
-    env.file(OWNER_MOVIE, "m1", "m1-1", Some(usenet_marker("1.mkv")))
+    env.file(OWNER_MOVIE, "m1", "m1-1", Some(usenet_stream("1.mkv")))
         .await;
-    env.file(OWNER_EPISODE, "e1", "e1", Some(usenet_marker("2.mkv")))
+    env.file(OWNER_EPISODE, "e1", "e1", Some(usenet_stream("2.mkv")))
         .await;
     GrabStore::new(env.db.db().clone())
         .insert(&grab("g1", "a", Protocol::Usenet, grab_state::DOWNLOADING))
@@ -28,7 +28,7 @@ async fn deleting_one_of_two_usenet_clients_with_different_providers_counts_zero
     // Even with different providers and an open grab on A, B keeps the Usenet source alive.
     let gone = stream_sources::gone_on_delete(&clients, "a");
     assert_eq!(gone, None);
-    let counts = stream_sources::dependents(env.db.db(), "a", gone.as_ref(), NOW)
+    let counts = stream_sources::dependents(env.db.db(), "a", gone.as_ref())
         .await
         .unwrap();
     assert_eq!(counts, Dependents::default());
@@ -46,18 +46,18 @@ async fn deleting_the_last_usenet_client_counts_every_usenet_file() {
         env.client("c", &disabled).await,
         env.client("s", &sab).await,
     ];
-    env.file(OWNER_MOVIE, "m1", "m1-1", Some(usenet_marker("1.mkv")))
+    env.file(OWNER_MOVIE, "m1", "m1-1", Some(usenet_stream("1.mkv")))
         .await;
-    env.file(OWNER_MOVIE, "m1", "m1-2", Some(usenet_marker("2.mkv")))
+    env.file(OWNER_MOVIE, "m1", "m1-2", Some(usenet_stream("2.mkv")))
         .await;
-    env.file(OWNER_EPISODE, "e1", "e1", Some(usenet_marker("3.mkv")))
+    env.file(OWNER_EPISODE, "e1", "e1", Some(usenet_stream("3.mkv")))
         .await;
-    env.file(OWNER_EPISODE, "e2", "e2", Some(usenet_marker("4.mkv")))
+    env.file(OWNER_EPISODE, "e2", "e2", Some(usenet_stream("4.mkv")))
         .await;
-    env.file(OWNER_MOVIE, "m2", "m2", Some(usenet_marker("5.mkv")))
+    env.file(OWNER_MOVIE, "m2", "m2", Some(usenet_stream("5.mkv")))
         .await;
     // Torrent files do not count toward Usenet dependents.
-    env.file(OWNER_MOVIE, "m3", "m3", Some(torrent_marker("6.mkv")))
+    env.file(OWNER_MOVIE, "m3", "m3", Some(torrent_stream("6.mkv")))
         .await;
     GrabStore::new(env.db.db().clone())
         .insert(&grab("g1", "b", Protocol::Usenet, grab_state::DOWNLOADING))
@@ -72,7 +72,7 @@ async fn deleting_the_last_usenet_client_counts_every_usenet_file() {
     assert_eq!(stream_sources::gone_on_delete(&clients, "c"), None);
     assert_eq!(stream_sources::gone_on_delete(&clients, "s"), None);
     assert_eq!(
-        stream_sources::dependents(env.db.db(), "s", None, NOW)
+        stream_sources::dependents(env.db.db(), "s", None)
             .await
             .unwrap(),
         Dependents::default()
@@ -81,7 +81,7 @@ async fn deleting_the_last_usenet_client_counts_every_usenet_file() {
     // Deleting B (the sole enabled Usenet client) removes the Usenet source even though C exists.
     let gone = stream_sources::gone_on_delete(&clients, "b");
     assert_eq!(gone, Some(Source::Usenet));
-    let counts = stream_sources::dependents(env.db.db(), "b", gone.as_ref(), NOW)
+    let counts = stream_sources::dependents(env.db.db(), "b", gone.as_ref())
         .await
         .unwrap();
     assert_eq!(
@@ -100,7 +100,7 @@ async fn changing_the_only_usenet_client_provider_counts_zero_and_kind_or_disabl
     let env = env().await;
     let a = settings("A", "usenet", "news.example", "ua");
     let clients = vec![env.client("a", &a).await];
-    env.file(OWNER_MOVIE, "m1", "m1-1", Some(usenet_marker("1.mkv")))
+    env.file(OWNER_MOVIE, "m1", "m1-1", Some(usenet_stream("1.mkv")))
         .await;
     GrabStore::new(env.db.db().clone())
         .insert(&grab("g1", "a", Protocol::Usenet, grab_state::DOWNLOADING))
@@ -117,7 +117,7 @@ async fn changing_the_only_usenet_client_provider_counts_zero_and_kind_or_disabl
     let gone = stream_sources::gone_on_update(&clients, "a", &moved);
     assert_eq!(gone, None);
     assert_eq!(
-        stream_sources::dependents(env.db.db(), "a", gone.as_ref(), NOW)
+        stream_sources::dependents(env.db.db(), "a", gone.as_ref())
             .await
             .unwrap(),
         Dependents::default()
@@ -129,7 +129,7 @@ async fn changing_the_only_usenet_client_provider_counts_zero_and_kind_or_disabl
     let gone = stream_sources::gone_on_update(&clients, "a", &other_kind);
     assert_eq!(gone, Some(Source::Usenet));
     assert_eq!(
-        stream_sources::dependents(env.db.db(), "a", gone.as_ref(), NOW)
+        stream_sources::dependents(env.db.db(), "a", gone.as_ref())
             .await
             .unwrap(),
         Dependents {
@@ -157,11 +157,11 @@ async fn torrent_client_dependents_rule_stays_unchanged() {
     t2.enabled = false;
     let both = vec![env.client("t1", &t1).await, env.client("t2", &t2).await];
     let only_t1 = vec![both[0].clone()];
-    env.file(OWNER_MOVIE, "m1", "m1-t1", Some(torrent_marker("1.mkv")))
+    env.file(OWNER_MOVIE, "m1", "m1-t1", Some(torrent_stream("1.mkv")))
         .await;
-    env.file(OWNER_EPISODE, "e1", "e1-t1", Some(torrent_marker("2.mkv")))
+    env.file(OWNER_EPISODE, "e1", "e1-t1", Some(torrent_stream("2.mkv")))
         .await;
-    env.file(OWNER_MOVIE, "m2", "m2-u1", Some(usenet_marker("3.mkv")))
+    env.file(OWNER_MOVIE, "m2", "m2-u1", Some(usenet_stream("3.mkv")))
         .await;
     GrabStore::new(env.db.db().clone())
         .insert(&grab(
@@ -180,7 +180,7 @@ async fn torrent_client_dependents_rule_stays_unchanged() {
     let gone = stream_sources::gone_on_delete(&only_t1, "t1");
     assert_eq!(gone, Some(Source::Torrent));
     assert_eq!(
-        stream_sources::dependents(env.db.db(), "t1", gone.as_ref(), NOW)
+        stream_sources::dependents(env.db.db(), "t1", gone.as_ref())
             .await
             .unwrap(),
         Dependents {

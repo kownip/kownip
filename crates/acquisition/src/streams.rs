@@ -1,6 +1,7 @@
 //! The glue between the built-in engines, the importer and storage for
 //! on-demand files: [`EngineStreams`] lists an on-demand download's files
-//! for the importer, and [`EngineOpener`] opens a marker's bytes for vod.
+//! for the importer and keeps their post lists, and [`EngineOpener`] opens an
+//! on-demand file's bytes for vod.
 
 use std::pin::Pin;
 use std::sync::Arc;
@@ -8,10 +9,12 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 
-use super::import::{StreamFile, StreamFiles};
+use super::import::{Placed, StreamFile, StreamFiles, StreamSource};
 use crate::clients::store::Store as ClientStore;
 use moss_download::{engine_torrent, engine_usenet, ClientKind, STREAM_PREFIX};
-use moss_vodengine::storage::stream::{CheckError, Marker, OpenError, Opener, Stream, Unavailable};
+use moss_vodengine::storage::stream::{
+    CheckError, OnDemand, OpenError, Opener, Stream, Unavailable,
+};
 
 /// How long opening a stream may take (a torrent may need peers first).
 const OPEN_TIMEOUT: Duration = Duration::from_secs(60);
@@ -19,12 +22,17 @@ const OPEN_TIMEOUT: Duration = Duration::from_secs(60);
 /// Lists on-demand downloads of the built-in engines.
 pub struct EngineStreams {
     usenet: Arc<engine_usenet::UsenetRuntime>,
+    db: moss_platform::db::Db,
 }
 
 impl EngineStreams {
-    /// Lists on-demand downloads using `usenet` for built-in Usenet jobs.
-    pub fn new(usenet: Arc<engine_usenet::UsenetRuntime>) -> EngineStreams {
-        EngineStreams { usenet }
+    /// Lists on-demand downloads using `usenet` for built-in Usenet jobs;
+    /// post lists are kept for the files of `db`.
+    pub fn new(
+        usenet: Arc<engine_usenet::UsenetRuntime>,
+        db: moss_platform::db::Db,
+    ) -> EngineStreams {
+        EngineStreams { usenet, db }
     }
 }
 
@@ -42,13 +50,11 @@ impl StreamFiles for EngineStreams {
                 .ok_or_else(|| "the job's files are not known".to_string())?;
             return Ok(files
                 .into_iter()
-                .map(|(path, size, layout)| StreamFile {
-                    path: path.clone(),
-                    size,
-                    marker: Marker::Usenet {
+                .map(|(path, layout)| StreamFile {
+                    path,
+                    size: layout.size(),
+                    source: StreamSource::Usenet {
                         layout,
-                        size,
-                        name: path,
                         job: Some(id.to_string()),
                     },
                 })
@@ -64,20 +70,45 @@ impl StreamFiles for EngineStreams {
         Ok(files
             .into_iter()
             .map(|f| StreamFile {
-                path: f.path.clone(),
+                path: f.path,
                 size: f.size,
-                marker: Marker::Torrent {
+                source: StreamSource::Torrent {
                     hash: hash.to_string(),
                     file: f.index,
-                    size: f.size,
-                    name: f.path,
                 },
             })
             .collect())
     }
+
+    async fn keep(&self, file: &StreamFile, at: Placed<'_>) -> Result<(), String> {
+        let StreamSource::Usenet { layout, job } = &file.source else {
+            return Ok(());
+        };
+        let database = crate::database_id::get(&self.db)
+            .await
+            .map_err(|e| e.to_string())?;
+        let header = engine_usenet::LayoutHeader {
+            database,
+            file_id: at.file_id.to_string(),
+            library_id: at.library_id.to_string(),
+            library_root: at.library_root.to_string(),
+            rel_path: at.rel_path.to_string(),
+            name: file.path.clone(),
+            size: layout.size(),
+            job: job.clone(),
+            layout_key: layout.key().to_string(),
+            target: at.target.and_then(|t| serde_json::from_str(t).ok()),
+        };
+        let (usenet, layout) = (Arc::clone(&self.usenet), layout.clone());
+        tokio::task::spawn_blocking(move || usenet.store_layout(&header, &layout))
+            .await
+            .map_err(|e| e.to_string())?
+            .map(|_| ())
+            .map_err(|e| format!("cannot keep the post list: {e}"))
+    }
 }
 
-/// Opens markers on the app's runtime.
+/// Opens on-demand files on the app's runtime.
 pub struct EngineOpener {
     runtime: tokio::runtime::Handle,
     usenet: Arc<engine_usenet::UsenetRuntime>,
@@ -86,7 +117,7 @@ pub struct EngineOpener {
 
 impl EngineOpener {
     /// An opener that drives the engines on `runtime`, using `usenet` for
-    /// Usenet stream markers.
+    /// Usenet files.
     pub fn new(
         runtime: tokio::runtime::Handle,
         usenet: Arc<engine_usenet::UsenetRuntime>,
@@ -98,9 +129,9 @@ impl EngineOpener {
         }
     }
 
-    /// Checks markers against the download clients in `clients`: a Usenet
-    /// marker requires at least one enabled built-in Usenet client, and a
-    /// torrent marker requires the built-in torrent client. Without a store,
+    /// Checks files against the download clients in `clients`: a Usenet
+    /// file requires at least one enabled built-in Usenet client, and a
+    /// torrent file requires the built-in torrent client. Without a store,
     /// Usenet reads require at least one provider configured on `usenet`.
     pub fn with_clients(mut self, clients: ClientStore) -> EngineOpener {
         self.clients = Some(clients);
@@ -108,25 +139,25 @@ impl EngineOpener {
     }
 }
 
-/// What a marker's source is, once [`source`] found it set up.
+/// What a file's source is, once [`source`] found it set up.
 enum Source {
     /// Enabled Usenet provider settings from `clients` (`None` when the opener
     /// has no client store and `usenet` already holds providers).
     Usenet(Option<Vec<engine_usenet::Server>>),
-    /// A torrent marker with the built-in torrent client set up.
+    /// A torrent file with the built-in torrent client set up.
     Torrent,
 }
 
-/// Finds the source of `marker` without network: the engine must be set up
+/// Finds the source of `stream` without network: the engine must be set up
 /// in this process and its download client must still exist. A client store
 /// that cannot be read is an error (not [`Unavailable`]).
 async fn source(
     clients: Option<&ClientStore>,
     usenet: &engine_usenet::UsenetRuntime,
-    marker: &Marker,
+    stream: &OnDemand,
 ) -> Result<Source, OpenError> {
-    match marker {
-        Marker::Usenet { .. } => {
+    match stream {
+        OnDemand::Usenet { .. } => {
             let Some(clients) = clients else {
                 return if usenet.has_providers() {
                     Ok(Source::Usenet(None))
@@ -151,7 +182,7 @@ async fn source(
                 Ok(Source::Usenet(Some(servers)))
             }
         }
-        Marker::Torrent { hash, .. } => {
+        OnDemand::Torrent { hash, .. } => {
             if !engine_torrent::configured() {
                 return Err(Unavailable::EngineStopped.into());
             }
@@ -178,12 +209,20 @@ async fn source(
 
 #[async_trait]
 impl Opener for EngineOpener {
-    async fn check(&self, marker: &Marker) -> Result<(), CheckError> {
-        match source(self.clients.as_ref(), &self.usenet, marker).await {
+    async fn check(&self, stream: &OnDemand) -> Result<(), CheckError> {
+        match source(self.clients.as_ref(), &self.usenet, stream).await {
             Ok(Source::Usenet(_)) => {
-                if let Marker::Usenet { layout, .. } = marker {
-                    engine_usenet::validate_layout(layout)
-                        .map_err(|e| CheckError::InvalidMarker(format!("bad layout: {e}")))?;
+                if let OnDemand::Usenet {
+                    file_id,
+                    layout_key,
+                    ..
+                } = stream
+                {
+                    // Loads the post list once; the open then finds it cached.
+                    self.usenet
+                        .load_layout(file_id, layout_key)
+                        .await
+                        .map_err(|e| CheckError::InvalidLayout(e.to_string()))?;
                 }
                 Ok(())
             }
@@ -199,17 +238,17 @@ impl Opener for EngineOpener {
 
     fn open(
         &self,
-        marker: &Marker,
+        stream: &OnDemand,
     ) -> Result<(Pin<Box<dyn Stream>>, tokio::runtime::Handle), OpenError> {
-        let marker = marker.clone();
+        let stream = stream.clone();
         let clients = self.clients.clone();
         let usenet = Arc::clone(&self.usenet);
         let (tx, rx) = std::sync::mpsc::channel();
         self.runtime.spawn(async move {
             let result = async {
-                let found = source(clients.as_ref(), &usenet, &marker).await?;
-                match (marker, found) {
-                    (Marker::Torrent { hash, file, .. }, _) => {
+                let found = source(clients.as_ref(), &usenet, &stream).await?;
+                match (stream, found) {
+                    (OnDemand::Torrent { hash, file, .. }, _) => {
                         let engine = engine_torrent::engine()
                             .await
                             .map_err(|e| OpenError::Failed(e.to_string()))?;
@@ -222,8 +261,12 @@ impl Opener for EngineOpener {
                             .map_err(|e| OpenError::Failed(e.to_string()))
                     }
                     (
-                        Marker::Usenet {
-                            layout, name, job, ..
+                        OnDemand::Usenet {
+                            file_id,
+                            layout_key,
+                            name,
+                            job,
+                            ..
                         },
                         Source::Usenet(servers),
                     ) => {
@@ -234,12 +277,12 @@ impl Opener for EngineOpener {
                                 .map_err(|e| OpenError::Failed(e.to_string()))?;
                         }
                         usenet
-                            .open_marker(&layout, &name, job.as_deref())
+                            .open_stream(&file_id, &layout_key, &name, job.as_deref())
                             .await
                             .map_err(|e| OpenError::Failed(e.to_string()))
                     }
-                    (Marker::Usenet { .. }, Source::Torrent) => {
-                        unreachable!("Usenet marker checked as Usenet source")
+                    (OnDemand::Usenet { .. }, Source::Torrent) => {
+                        unreachable!("a Usenet file checked as a torrent")
                     }
                 }
             }
@@ -270,9 +313,10 @@ mod tests {
         (dir, rt)
     }
 
-    fn usenet_marker(layout: &str) -> Marker {
-        Marker::Usenet {
-            layout: layout.to_string(),
+    fn usenet_file(file_id: &str, key: &str) -> OnDemand {
+        OnDemand::Usenet {
+            file_id: file_id.to_string(),
+            layout_key: key.to_string(),
             size: 10,
             name: "a.mkv".to_string(),
             job: None,
@@ -280,13 +324,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn check_rejects_invalid_usenet_layout_only_when_provider_is_present() {
+    async fn check_loads_the_post_list_only_when_a_provider_is_present() {
         let (_dir, usenet) = runtime();
         let opener = EngineOpener::new(tokio::runtime::Handle::current(), Arc::clone(&usenet));
 
-        // Without any provider configured, availability wins over layout parsing.
+        // Without any provider configured, availability wins over the post list.
         assert_eq!(
-            opener.check(&usenet_marker("AAAA")).await,
+            opener.check(&usenet_file("file-1", "k")).await,
             Err(CheckError::Unavailable(Unavailable::ProviderRemoved))
         );
 
@@ -303,14 +347,38 @@ mod tests {
             .await
             .expect("sync providers");
 
-        // Pre-U4 InfiniDysk base64 blobs fail layout validation as InvalidMarker.
+        // No blob kept for the file: its post list cannot be read.
         assert!(matches!(
-            opener.check(&usenet_marker("SURCAQ==")).await,
-            Err(CheckError::InvalidMarker(_))
+            opener.check(&usenet_file("file-1", "k")).await,
+            Err(CheckError::InvalidLayout(_))
         ));
 
-        // Current Source JSON layout passes check without hitting the network.
-        let valid_layout = r#"{"kind":"plain","layout":{"version":1,"segments":[{"message_id":"a@b","size":10}]}}"#;
-        assert_eq!(opener.check(&usenet_marker(valid_layout)).await, Ok(()));
+        // A kept post list passes without the network.
+        let layout = engine_usenet::StoredLayout::from_json(
+            r#"{"kind":"plain","layout":{"version":1,"segments":[{"message_id":"a@b","size":10}]}}"#,
+        )
+        .expect("layout");
+        let header = engine_usenet::LayoutHeader {
+            database: "db".into(),
+            file_id: "file-2".into(),
+            library_id: "lib".into(),
+            library_root: "/media".into(),
+            rel_path: "a.mkv".into(),
+            name: "a.mkv".into(),
+            size: 10,
+            job: None,
+            layout_key: layout.key().to_string(),
+            target: None,
+        };
+        usenet.store_layout(&header, &layout).expect("keep");
+        assert_eq!(
+            opener.check(&usenet_file("file-2", layout.key())).await,
+            Ok(())
+        );
+        // A row naming another list than the blob holds is refused.
+        assert!(matches!(
+            opener.check(&usenet_file("file-2", "0000")).await,
+            Err(CheckError::InvalidLayout(_))
+        ));
     }
 }

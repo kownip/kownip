@@ -23,7 +23,9 @@ use moss_platform::db::dbtest::TestDb;
 use moss_platform::identity;
 use moss_platform::timestamp::Timestamp;
 use moss_playback::mediabytes::Counter;
-use moss_vodengine::storage::stream::{CheckError, Marker, OpenError, Opener, Stream, Unavailable};
+use moss_vodengine::storage::stream::{
+    CheckError, OnDemand, OpenError, Opener, Stream, Unavailable,
+};
 
 /// The catalog time of every file.
 const MTIME: Timestamp = Timestamp(1_700_000_000_000);
@@ -69,7 +71,7 @@ impl Source {
 
 #[async_trait::async_trait]
 impl Opener for Source {
-    async fn check(&self, _marker: &Marker) -> Result<(), CheckError> {
+    async fn check(&self, _stream: &OnDemand) -> Result<(), CheckError> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         match *self.gone.lock().expect("gone") {
             Some(reason) => Err(reason.into()),
@@ -79,7 +81,7 @@ impl Opener for Source {
 
     fn open(
         &self,
-        _marker: &Marker,
+        _stream: &OnDemand,
     ) -> Result<(Pin<Box<dyn Stream>>, tokio::runtime::Handle), OpenError> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         if let Some(reason) = *self.gone.lock().expect("gone") {
@@ -97,7 +99,7 @@ impl Opener for Source {
 ///
 /// - Films: `Heat (1995)/Heat (1995).mkv` and `Odd & Co/<ODD>`;
 /// - Shows: `Lost/Season 01/Lost S01E01.mkv` and the on-demand
-///   `Lost/Season 01/Lost S01E02.kownip-stream` (served as `... .mp4`).
+///   `Lost/Season 01/Lost S01E02.mp4` (nothing on disk).
 struct Fixture {
     db: TestDb,
     store: Arc<Store>,
@@ -157,25 +159,20 @@ impl Fixture {
             8,
         )
         .await;
-        let marker = Marker::Torrent {
+        let stream = OnDemand::Torrent {
             hash: "abc".into(),
             file: 3,
             size: 5000,
             name: "Lost.S01E02/lost.s01e02.mp4".into(),
         };
-        let two = add_file(
+        add_stream(
+            db.db(),
             &store,
             &shows,
-            shows_root.path(),
-            "Lost/Season 01/Lost S01E02.kownip-stream",
-            serde_json::to_string(&marker).expect("marker").as_bytes(),
-            5000,
+            "Lost/Season 01/Lost S01E02.mp4",
+            &stream,
         )
         .await;
-        // The scan records the marker's source and release name.
-        moss_vodengine::storage::stream_sources::record(db.db(), &two, &marker, 1)
-            .await
-            .expect("record");
 
         let source = Arc::new(Source {
             calls: AtomicUsize::new(0),
@@ -302,6 +299,23 @@ async fn add_library(store: &Store, name: &str, root: &std::path::Path) -> Strin
 
 /// A movie file `rel` in `library` holding `bytes` on disk, with the
 /// catalog size `size`; returns its id.
+/// An on-demand file at `rel` (nothing on disk) with its `stream_sources`
+/// row, as the scan adds it; returns its id.
+async fn add_stream(
+    db: &moss_platform::db::Db,
+    store: &Store,
+    library: &str,
+    rel: &str,
+    stream: &OnDemand,
+) -> String {
+    let dir = tempfile::tempdir().expect("dir");
+    let id = add_file(store, library, dir.path(), rel, b"", stream.size() as i64).await;
+    moss_vodengine::storage::stream_sources::record(db, &id, stream, 1)
+        .await
+        .expect("record");
+    id
+}
+
 async fn add_file(
     store: &Store,
     library: &str,
@@ -561,35 +575,22 @@ async fn listing_never_touches_a_source_or_a_file() {
         .find(|l| l.name == "Shows")
         .expect("shows")
         .id;
-    // A marker the scan has not recorded yet: readable, release name .mp4.
-    let marker = Marker::Torrent {
+    // Another on-demand file, and a removed one whose row is still there.
+    let stream = OnDemand::Torrent {
         hash: "new".into(),
         file: 4,
         size: 6000,
         name: "Lost.S01E03/lost.s01e03.mp4".into(),
     };
-    add_file(
+    add_stream(
+        fx.db.db(),
         &fx.store,
         &shows,
-        fx.shows_root.path(),
-        "Lost/Season 01/Lost S01E03.kownip-stream",
-        serde_json::to_string(&marker).expect("marker").as_bytes(),
-        6000,
+        "Lost/Season 01/Lost S01E03.mkv",
+        &stream,
     )
     .await;
-    // A removed file whose row is still there (the seed would drop it).
-    let removed = add_file(
-        &fx.store,
-        &shows,
-        fx.shows_root.path(),
-        "Lost/Old.kownip-stream",
-        b"not a marker",
-        1,
-    )
-    .await;
-    moss_vodengine::storage::stream_sources::record(fx.db.db(), &removed, &marker, 1)
-        .await
-        .expect("record");
+    let removed = add_stream(fx.db.db(), &fx.store, &shows, "Lost/Old.mkv", &stream).await;
     fx.store
         .mark_file_removed(&removed, Timestamp(1))
         .await
@@ -602,8 +603,7 @@ async fn listing_never_touches_a_source_or_a_file() {
     // Shows/, Lost/, Season 01/ and its three episodes.
     let hrefs: Vec<&str> = first.iter().map(|e| e.href.as_str()).collect();
     assert_eq!(first.len(), 13, "{hrefs:?}");
-    // The recorded name gives .mp4; the unrecorded marker is not read: it
-    // takes the fallback .mkv.
+    // On-demand files are listed under their paths, from their rows.
     assert!(hrefs.contains(&"/dav/library/Shows/Lost/Season%2001/Lost%20S01E02.mp4"));
     assert!(hrefs.contains(&"/dav/library/Shows/Lost/Season%2001/Lost%20S01E03.mkv"));
     // Nothing was written: no row added, none dropped.

@@ -1,13 +1,13 @@
-//! Reading an on-demand marker through the local source.
+//! Reading an on-demand file through the local source.
 use std::sync::Arc;
 
 use crate::storage::local;
 use crate::storage::local::testing::{CursorOpener, SlowOpener};
-use crate::storage::stream::Marker;
+use crate::storage::stream::OnDemand;
 use crate::Error;
 
 #[test]
-fn local_storage_reads_a_marker_through_the_opener() {
+fn local_storage_reads_an_on_demand_file_through_the_opener() {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)
         .enable_all()
@@ -15,22 +15,18 @@ fn local_storage_reads_a_marker_through_the_opener() {
         .unwrap();
     let data: Vec<u8> = (0..5000u32).map(|i| (i % 199) as u8).collect();
     let root = tempfile::tempdir().unwrap();
-    let marker = Marker::Torrent {
+    let marker = OnDemand::Torrent {
         hash: "abc".into(),
         file: 3,
         size: data.len() as u64,
         name: "x.mkv".into(),
     };
-    std::fs::write(
-        root.path().join("Film.kownip-stream"),
-        serde_json::to_string(&marker).unwrap(),
-    )
-    .unwrap();
-    let source = local::new(Arc::new(local::Fixed::new([(
-        "f1".to_string(),
-        root.path().to_str().unwrap().to_string(),
-        "Film.kownip-stream".to_string(),
-    )])))
+    let source = local::new(Arc::new(local::Fixed::default().with_stream(
+        "f1",
+        root.path().to_str().unwrap(),
+        "Film.mkv",
+        marker.clone(),
+    )))
     .with_opener(Arc::new(CursorOpener {
         data: data.clone(),
         runtime: rt.handle().clone(),
@@ -57,23 +53,19 @@ async fn dropping_a_serve_stops_reading_the_download() {
     use std::time::Duration;
 
     let root = tempfile::tempdir().unwrap();
-    let marker = Marker::Torrent {
+    let marker = OnDemand::Torrent {
         hash: "abc".into(),
         file: 0,
         size: 1 << 30,
         name: "Slow.mkv".into(),
     };
-    std::fs::write(
-        root.path().join("Slow.kownip-stream"),
-        serde_json::to_string(&marker).unwrap(),
-    )
-    .unwrap();
     let read = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let source = local::new(Arc::new(local::Fixed::new([(
-        "f1".to_string(),
-        root.path().to_str().unwrap().to_string(),
-        "Slow.kownip-stream".to_string(),
-    )])))
+    let source = local::new(Arc::new(local::Fixed::default().with_stream(
+        "f1",
+        root.path().to_str().unwrap(),
+        "Slow.mkv",
+        marker.clone(),
+    )))
     .with_opener(Arc::new(SlowOpener {
         read: Arc::clone(&read),
         runtime: tokio::runtime::Handle::current(),

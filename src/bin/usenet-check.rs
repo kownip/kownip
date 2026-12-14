@@ -5,7 +5,7 @@
 //!
 //! usenet-check (<nzb path> | --file <catalog file id>) --db <moss.db>
 //!     [--connections N] [--all]
-//! usenet-check --bench (--file <catalog file id> | --marker <path>) --db <moss.db>
+//! usenet-check --bench (--file <catalog file id> | --layout <path>) --db <moss.db>
 //!     [--connections N] [--seeks N] [--bytes N] [--readers N]
 //!     [--initial-ahead N] [--max-ahead N]
 //!

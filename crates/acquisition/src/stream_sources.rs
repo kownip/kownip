@@ -2,15 +2,9 @@
 //! and the files a download client's removal would leave without one.
 //!
 //! - The scan records a file's row
-//!   ([`record`](moss_vodengine::storage::stream_sources::record)) when it adds the file or
-//!   sees it change, from the marker it reads anyway for the file's size.
-//! - [`seed`] gives each live marker file without a row one, read from its
-//!   marker, and drops the rows of files that left the catalog: rows that
-//!   predate the table, or a marker the scan could not read. It runs with
-//!   the Usenet health seeding (at start, after a scan, every 5 minutes)
-//!   and before the dependents of a client are counted.
-//! - Readers of the rows (the export tree) never read a marker and never
-//!   write.
+//!   ([`record`](moss_vodengine::storage::stream_sources::record)) when it adds the file
+//!   from its import's stream mark, and drops it when a file on disk takes the path.
+//!   A row goes with its file (`ON DELETE CASCADE`).
 //! - A client's *gone source* is what its removal or kind/enabled change
 //!   takes away: the Usenet source when no other enabled built-in Usenet
 //!   client remains, or the torrent engine when the client is the only
@@ -26,13 +20,12 @@ use crate::clients::store::Stored;
 use moss_catalog::{OWNER_EPISODE, OWNER_MOVIE};
 use moss_download::ClientKind;
 use moss_platform::db::{self, Db};
-use moss_vodengine::storage::stream::{self, Marker};
-use moss_vodengine::storage::stream_sources::{kind, source_key};
+use moss_vodengine::storage::stream_sources::kind;
 
 /// A source that on-demand files read their bytes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Source {
-    /// The built-in Usenet engine (all provider-free Usenet markers).
+    /// The built-in Usenet engine (all Usenet files).
     Usenet,
     /// The built-in torrent engine (all torrent files).
     Torrent,
@@ -91,19 +84,16 @@ pub fn gone_on_update(
     (source_of(after).as_ref() != Some(&gone)).then_some(gone)
 }
 
-/// Counts what depends on client `client_id` when `gone` goes. Seeds first,
-/// so new files count. With no gone source nothing counts, not even open
+/// Counts what depends on client `client_id` when `gone` goes. With no gone source nothing counts, not even open
 /// grabs: the client's downloads carry on through the source that stays.
 pub async fn dependents(
     db: &Db,
     client_id: &str,
     gone: Option<&Source>,
-    now: i64,
 ) -> Result<Dependents, db::Error> {
     let Some(gone) = gone else {
         return Ok(Dependents::default());
     };
-    seed(db, now).await?;
     let query = db
         .query(&format!(
             "SELECT COUNT(*) AS files, \
@@ -135,9 +125,8 @@ pub async fn dependents(
     })
 }
 
-/// The live files on `gone`, oldest id first. Seeds first.
-pub async fn files(db: &Db, gone: &Source, now: i64) -> Result<Vec<String>, db::Error> {
-    seed(db, now).await?;
+/// The live files on `gone`, oldest id first.
+pub async fn files(db: &Db, gone: &Source) -> Result<Vec<String>, db::Error> {
     let query = db.query(&format!(
         "SELECT s.file_id FROM stream_sources s JOIN video_files v ON v.id = s.file_id \
          WHERE v.removed_at IS NULL AND {} ORDER BY s.file_id",
@@ -169,57 +158,4 @@ fn bind_source(query: db::Query, gone: &Source) -> db::Query {
         Source::Usenet => query.bind(kind::USENET),
         Source::Torrent => query.bind(kind::TORRENT),
     }
-}
-
-/// Gives each live marker file without a row one, and drops the rows of
-/// files that left the catalog. A marker that cannot be read gets no row
-/// and is tried again next time. Returns how many rows it added.
-pub async fn seed(db: &Db, now: i64) -> Result<usize, db::Error> {
-    db.query(
-        "DELETE FROM stream_sources WHERE file_id NOT IN \
-         (SELECT id FROM video_files WHERE removed_at IS NULL)",
-    )
-    .execute(db)
-    .await?;
-    let rows = db
-        .query(
-            "SELECT v.id, v.rel_path, l.root_path FROM video_files v \
-             JOIN libraries l ON l.id = v.library_id \
-             LEFT JOIN stream_sources s ON s.file_id = v.id \
-             WHERE v.removed_at IS NULL AND s.file_id IS NULL AND LOWER(v.rel_path) LIKE ?",
-        )
-        .bind(format!("%{}", stream::MARKER_EXTENSION))
-        .fetch_all(db)
-        .await?;
-    let mut added = 0;
-    for row in rows {
-        let id: String = row.get("id")?;
-        let rel: String = row.get("rel_path")?;
-        let root: String = row.get("root_path")?;
-        let Some(path) = moss_vodengine::storage::local::file_path(&root, &rel) else {
-            continue;
-        };
-        let marker = match tokio::fs::read_to_string(&path).await {
-            Ok(text) => serde_json::from_str::<Marker>(&text).ok(),
-            Err(_) => None,
-        };
-        let Some(marker) = marker else {
-            tracing::debug!(file = %id, "stream sources: cannot read the stream marker");
-            continue;
-        };
-        let (kind, key) = source_key(&marker);
-        added += db
-            .query(
-                "INSERT INTO stream_sources (file_id, kind, source_key, name, updated_at) \
-                 VALUES (?, ?, ?, ?, ?) ON CONFLICT (file_id) DO NOTHING",
-            )
-            .bind(id.as_str())
-            .bind(kind)
-            .bind(key)
-            .bind(marker.name())
-            .bind(now)
-            .execute(db)
-            .await? as usize;
-    }
-    Ok(added)
 }

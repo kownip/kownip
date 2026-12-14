@@ -1,6 +1,6 @@
 //! The app's timed upkeep, run as jobs (optimizations M-X1): the job history
-//! prune, the stored title data sweep, the stored log purge and the daily
-//! database snapshot. Each is a one-task job on the Schedules page with
+//! prune, the stored title data sweep, the stored log purge, the daily
+//! database snapshot and the daily post list reconcile. Each is a one-task job on the Schedules page with
 //! "Run now"; a run that changed nothing leaves no history.
 
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -50,6 +50,23 @@ pub const SNAPSHOT: OneTaskJob = OneTaskJob {
     level: Priority::Background,
 };
 
+/// The post list reconcile ([`moss_acquisition::layout_reconcile`]).
+pub const LAYOUTS: OneTaskJob = OneTaskJob {
+    job: "usenet.layouts",
+    key: "usenet.layouts",
+    task: "usenet.layouts",
+    level: Priority::Background,
+};
+
+/// What the post list reconcile works on.
+#[derive(Clone)]
+pub struct Layouts {
+    pub db: Db,
+    pub usenet: Arc<moss_download::engine_usenet::UsenetRuntime>,
+    /// Scans the libraries a taken-over file was marked in.
+    pub scans: Arc<moss_scan::Starter>,
+}
+
 /// What the upkeep jobs work on.
 #[derive(Clone)]
 pub struct Deps {
@@ -63,6 +80,7 @@ pub struct Deps {
     pub issues: moss_admin::issues::Store,
     /// The database and the snapshot folder, when snapshots apply.
     pub snapshots: Option<(Db, std::path::PathBuf)>,
+    pub layouts: Layouts,
 }
 
 fn upkeep(
@@ -112,6 +130,12 @@ pub fn register(scheduler: &Arc<Scheduler>, deps: Deps) -> tasks::Result<()> {
     scheduler.register(upkeep(PURGE, move |rt| {
         let d = d.clone();
         Box::pin(async move { purge(&d, &rt).await })
+    }))?;
+
+    let layouts = deps.layouts.clone();
+    scheduler.register(upkeep(LAYOUTS, move |rt| {
+        let l = layouts.clone();
+        Box::pin(async move { reconcile_layouts(&l, &rt).await })
     }))?;
 
     if let Some((database, dir)) = deps.snapshots {
@@ -203,6 +227,43 @@ async fn sweep(d: &Deps, rt: &tasks::Runtime) -> Result<(), TaskFailure> {
         );
     }
     Ok(())
+}
+
+/// The post list reconcile; then a scan of each library a file came back to.
+async fn reconcile_layouts(l: &Layouts, rt: &tasks::Runtime) -> Result<(), TaskFailure> {
+    let report = moss_acquisition::layout_reconcile::run(&l.db, &l.usenet)
+        .await
+        .map_err(|e| TaskFailure::plain(format!("usenet: post list reconcile: {e}")))?;
+    if report.removed + report.adopted + report.waiting + report.partials + report.failed > 0 {
+        rt.log(
+            Level::Info,
+            "reconciled the post lists",
+            vec![
+                ("kept", json!(report.kept)),
+                ("removed", json!(report.removed)),
+                ("adopted", json!(report.adopted)),
+                ("waiting", json!(report.waiting)),
+                ("partials", json!(report.partials)),
+                ("failed", json!(report.failed)),
+            ],
+        );
+    }
+    for library in &report.libraries {
+        if let Err(e) = l.scans.start(library, "").await {
+            rt.log(
+                Level::Warn,
+                "cannot start a scan",
+                vec![("library", json!(library)), ("error", json!(e.to_string()))],
+            );
+        }
+    }
+    Ok(())
+}
+
+/// The post list reconcile's timer: two minutes after start, then a day after
+/// each run.
+pub fn layouts_timer() -> Timer {
+    Timer::new(LAYOUTS.job, When::Every(DAY.std())).first(First::After(2 * MINUTE.std()))
 }
 
 /// The stored log purge, and resolved issues past their age.
@@ -302,10 +363,17 @@ pub fn start(
         &moss_platform::schedule::Schedule::Every(Duration(HOUR.0)),
         true,
     );
+    schedules.register(
+        LAYOUTS.job,
+        "Usenet post list cleanup",
+        &moss_platform::schedule::Schedule::Every(Duration(DAY.0)),
+        true,
+    );
     let timers = [
         (PRUNE, prune_timer(plans.prune)),
         (SWEEP, sweep_timer(plans.sweep)),
         (PURGE, purge_timer()),
+        (LAYOUTS, layouts_timer()),
     ];
     for (job, timer) in timers {
         job.every(

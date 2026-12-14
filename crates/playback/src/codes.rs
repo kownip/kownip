@@ -18,7 +18,7 @@ moss_platform::error_codes! {
     // 422
     BAD_NAME = "bad_name", UNPROCESSABLE_ENTITY, "The Lounge Room name is invalid.";
     CANNOT_PLAY = "cannot_play", UNPROCESSABLE_ENTITY, "No playback plan fits the file and client.";
-    INVALID_STREAM_MARKER = "invalid_stream_marker", UNPROCESSABLE_ENTITY, "The stream marker file is invalid or uses an older format.";
+    INVALID_STREAM_LAYOUT = "invalid_stream_layout", UNPROCESSABLE_ENTITY, "The on-demand file's post list is invalid or cannot be read.";
     NO_FILE = "no_file", UNPROCESSABLE_ENTITY, "The item has no playable file for a Lounge Room.";
     PROBE_FAILED = "probe_failed", UNPROCESSABLE_ENTITY, "The file could not be probed.";
     // 503

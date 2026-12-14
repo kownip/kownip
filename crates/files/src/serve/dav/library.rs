@@ -131,6 +131,7 @@ impl Root for Library {
             Err(e) => return internal("look the library up", &e, &method),
         };
         let response = bytes::serve(
+            self.store.db(),
             &file,
             &library.root_path,
             Disposition::Inline,

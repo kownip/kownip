@@ -27,6 +27,7 @@ fn source(articles: usize) -> Source {
 
 fn header(file_id: &str) -> LayoutHeader {
     LayoutHeader {
+        database: "db-1".into(),
         file_id: file_id.to_string(),
         library_id: "lib-1".into(),
         library_root: "/media/movies".into(),

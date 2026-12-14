@@ -55,7 +55,8 @@ pub use client::{
     client_for, client_for_servers, provider_key, ArticleBody, ArticleError, DataFile, Par2Segment,
     Par2Volume, Server, UsenetClient, UsenetRelease, Workload, DEFAULT_CONNECTIONS, IDLE_TIMEOUT,
 };
-pub use runtime::{validate_layout, Activity, Patch, UsenetRuntime, PATCH_LIST};
+pub use layouts::{LayoutHeader, LayoutStore, StoredLayout};
+pub use runtime::{Activity, Patch, UsenetRuntime, PATCH_LIST};
 
 use client::release_from_plan;
 use runtime::{open_source_reader, Settled, Signals};
@@ -108,49 +109,6 @@ pub fn nzb_segments(nzb_bytes: &[u8]) -> Result<Vec<String>, String> {
         .flat_map(|f| f.segments.iter().map(|s| s.id.clone()))
         .filter(|id| seen.insert(id.clone()))
         .collect())
-}
-
-/// The distinct primary segment ids of a stored `Source` JSON layout, in file order.
-pub fn layout_segments(layout: &str) -> Result<Vec<String>, String> {
-    let source = Source::from_json(layout.trim()).map_err(|e| e.to_string())?;
-    let mut seen = HashSet::new();
-    Ok(source
-        .segments()
-        .map(|s| s.message_id.clone())
-        .filter(|id| !id.is_empty() && seen.insert(id.clone()))
-        .collect())
-}
-
-/// The distinct primary segment ids of `layout` when it is `Source::Plain`,
-/// or `Ok(None)` when it is `Source::Member` (for legacy PAR2 fallback).
-pub fn plain_layout_segments(layout: &str) -> Result<Option<Vec<String>>, String> {
-    let source = Source::from_json(layout.trim()).map_err(|e| e.to_string())?;
-    match source {
-        Source::Plain { layout } => {
-            let mut seen = HashSet::new();
-            Ok(Some(
-                layout
-                    .segments()
-                    .iter()
-                    .map(|s| s.message_id.clone())
-                    .filter(|id| !id.is_empty() && seen.insert(id.clone()))
-                    .collect(),
-            ))
-        }
-        Source::Member { .. } => Ok(None),
-    }
-}
-
-/// Plaintext byte length of a serialized `Source` JSON layout.
-pub fn source_size(layout: &str) -> Result<u64, Error> {
-    Ok(Source::from_json(layout.trim()).map_err(err)?.len())
-}
-
-/// Validates that `layout` is well-formed `Source` JSON.
-pub fn validate_source(layout: &str) -> Result<(), String> {
-    Source::from_json(layout.trim())
-        .map(|_| ())
-        .map_err(|_| "the stream marker's layout is not valid".to_string())
 }
 
 /// Now, in Unix ms (the clock of [`Job::retry_at`]).
@@ -971,14 +929,16 @@ impl UsenetEngine {
             .collect()
     }
 
-    /// The files of an on-demand job: path, size, and `Source` JSON layout.
-    pub fn files(&self, id: &str) -> Option<Vec<(String, u64, String)>> {
+    /// The files of an on-demand job: path and post list.
+    pub fn files(&self, id: &str) -> Option<Vec<(String, StoredLayout)>> {
         let jobs = self.jobs.lock().expect("jobs");
         let job = jobs.get(id)?;
-        job.files
-            .iter()
-            .map(|(path, source)| Some((path.clone(), source.len(), source.to_json().ok()?)))
-            .collect()
+        Some(
+            job.files
+                .iter()
+                .map(|(path, source)| (path.clone(), StoredLayout::of(source.clone())))
+                .collect(),
+        )
     }
 
     /// The PAR2 set and posted date of job `id`, once its import ran.
@@ -1001,10 +961,14 @@ impl UsenetEngine {
         self.signals.is_open()
     }
 
-    /// Opens a seekable playback reader over `layout` (`Source` JSON) using
-    /// this engine's fast-start store and its runtime's shared client, cache,
-    /// budget, and miss/activity tracking.
-    pub fn open_blob(&self, layout: &str, name: &str) -> Result<Pin<Box<dyn Stream>>, Error> {
+    /// Opens a seekable playback reader over `layout` using this engine's fast-start
+    /// store and its runtime's shared client, cache, budget, and miss/activity
+    /// tracking.
+    pub fn open_layout(
+        &self,
+        layout: &StoredLayout,
+        name: &str,
+    ) -> Result<Pin<Box<dyn Stream>>, Error> {
         open_source_reader(
             &self.client,
             &self.cache,
