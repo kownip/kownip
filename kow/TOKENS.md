@@ -351,8 +351,9 @@ surfaces with a hairline and a lit top edge, and chrome is glass, not 8px flat
 - Density levels (between Grafana and Sonarr): table row 32px by default, 28px
   compact. Controls 32px tall. Page padding 16px on narrow screens, 24px above. The client's pages (`.hm`: Home,
   the title page, the Lounge) set their side margin as `--page-x`. On an ultrawide screen (21:9 and wider, above 820px)
-  it is `--page-x-wide` (3% of the width, 24px to 96px), so the header, the text and the rows are not against the edges.
-  The art and the rows that run to the window's edges bleed by `--page-x`.
+  it is `--page-x-wide` (3% of the width, 24px to 96px), so the text and the rows are not against the edges. The header
+  bar keeps `--pad` from the edges, so it is wider than the page under it. The art and the rows that run to the
+  window's edges bleed by `--page-x`.
 - Poster cards grow with the window. `--card-px` is 1px up to a 1600x900 window, then the smaller of width / 1600 and
   height / 900, at most 2px. A card's size is a count of it (`168 * var(--card-px) * var(--cs)` for a Home poster), and
   `cardSize.ts` uses the same rule for the width of the image it asks for. The library grid's least column width is

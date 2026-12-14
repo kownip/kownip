@@ -11,7 +11,7 @@ import { type SwipeChoices } from '../SwipeRow'
 import { useSwipes, type SwipeSlot } from '../swipeActions'
 import { type Episode, type EpisodeListItem, type OwnedEpisode, type Play, type RowMonitor, type Season, type Series, episodeEyebrow, episodeKey, isOwned, seasonName } from './model'
 import { useEpisodeSearches } from './episodeSearches'
-import { useListedSeasons, useSeriesGuide, useWatchedToggle } from './hooks'
+import { useListAfterPage, useListedSeasons, useSeriesGuide, useWatchedToggle } from './hooks'
 import { EpisodeDetails, SeasonDetails, episodeLinks, seasonCurrent } from './EpisodeDetails'
 import { EpisodeSheet, PhoneEpisodeRow, SWIPE_KEYS, episodeSwipe } from './PhoneEpisode'
 import { EpisodeRow, MissingRow, revealRow } from './EpisodeRow'
@@ -87,6 +87,8 @@ export function SeasonList({ series, progress, progressPending, play, onCurrent,
   const [held, setHeld] = useState(0)
 
   useEffect(() => () => stopFollowing.current(), [])
+  // The list is keyed by season, so a new season is a new element.
+  useListAfterPage(scroller, !fillViewport && !phone, season?.number)
 
   /** A phone row's swipes, from the settings: Play and Play from beginning play as the episode's sheet does. */
   const swipesOf = (e: EpisodeListItem): SwipeChoices => {
