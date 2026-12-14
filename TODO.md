@@ -5,8 +5,6 @@ done, verified (its gate passes), committed and merged, **delete it from this
 file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 `docs/backlog.md`. An item needs its gate written before it starts.
 
-- [ ] **Remove roles and redesign User modal with per-user library access.** Gut roles from schema, moss, OpenAPI and kow; replace `UserDrawer` with a modal using `FormSections` side rail including a Library access section (`PUT /api/v1/admin/users/{id}/libraries`). Gate: targeted accounts/admin/server cargo tests, `npm test`, `npm run lint`, `npm run typecheck`, and browser check at desktop and 390px. Branch: `kownip/family-library-empty`, worktree: `/Users/littlerandom/.worktrees/kownip/t3-0e11355f-35edb8b457a653d6`.
-
 - [ ] **Manual checks owed (from merged work, collected 2026-12-10).**
   - CT1: run the series-merge tests on Postgres (`KOWNIP_TEST_POSTGRES_DSN`).
   - M-X5: run the lib tests on Postgres; check kow against the current build.

@@ -7,7 +7,7 @@ description: "Formally verify per-user library access control and UI/cache inval
 
 This skill verifies that users without access to a library cannot read, search, stream, download, warm, probe, or hold stale UI/cache entries for that library or any item inside it. It combines a bounded TLA+ state model checked by TLC (`docs/tla/LibraryAccess.tla`) with executable Rust enforcement suites (`moss`) and frontend UI/cache tests (`kow`).
 
-**Sync commit:** `fa19900d` *(update this commit SHA after committing changes covered below and confirming `scripts/check.sh` passes at the new commit)*
+**Sync commit:** `ade48014` *(update this commit SHA after committing changes covered below and confirming `scripts/check.sh` passes at the new commit)*
 
 ## When this skill applies
 
