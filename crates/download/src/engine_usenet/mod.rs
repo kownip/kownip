@@ -15,8 +15,10 @@
 //! from every provider, fail at import with the planner's reason; the poller
 //! blocklists them.
 //!
-//! The `verify` setting picks how many articles the import checks: `full`
-//! (every segment of every playable file) or `sample` (5%).
+//! The `verify` setting picks how many articles the import checks: `header`
+//! (the default: first articles and the head and tail probes, then the health
+//! check sweeps the rest) or `full` (every segment of every playable file
+//! before the file is imported).
 //! The import also keeps the PAR2 set and the posted date
 //! ([`UsenetRelease`]); the poller stores them for later checks and repair.
 //!
@@ -42,9 +44,7 @@ use tokio::io::AsyncWriteExt;
 
 use moss_usenet::nntp::Client;
 use moss_usenet::nzb;
-use moss_usenet::plan::{
-    is_checkable, plan, PlanError, Progress, Rules, Source, Step, SAMPLE_PERCENT,
-};
+use moss_usenet::plan::{is_checkable, plan, PlanError, Progress, Rules, Source, Step};
 use moss_usenet::reader::{Budget, Cache, ReaderOpts};
 use moss_vodengine::storage::stream::Stream;
 
@@ -80,12 +80,13 @@ pub const PROVIDER_RETRY_DELAYS: [Duration; 6] = [
 /// The step a job shows while it waits to try the providers again.
 pub const WAITING_STEP: &str = "Waiting for the Usenet provider";
 
-/// The import rules for `verify`: `full` checks every segment.
+/// The import rules for `verify`: `full` checks every segment; `header`
+/// checks none beyond the head and tail probes every plan makes.
 fn rules(verify: Verify) -> Rules {
     Rules {
         check_percent: match verify {
             Verify::Full => 100,
-            Verify::Sample => SAMPLE_PERCENT,
+            Verify::Header => 0,
         },
         ..Rules::default()
     }

@@ -12,7 +12,7 @@ const T = '2026-01-01T00:00:00Z'
 const clientBase = {
   id: 'c1', name: 'SAB', kind: 'sabnzbd', protocol: 'usenet', host: 'sab.lan', port: 8080, use_tls: false, url_base: '', username: '',
   secret_set: true, secret_problem: null as string | null, category: 'kownip', priority: 1, enabled: true, remove_completed: true, remove_failed: true,
-  watch_folder: '', completed_folder: '', on_demand: false, seed_ratio: null, seed_minutes: null, connections: null as number | null, verify: null as 'full' | 'sample' | null,
+  watch_folder: '', completed_folder: '', on_demand: false, seed_ratio: null, seed_minutes: null, connections: null as number | null, verify: null as 'header' | 'full' | null,
   on_unhealthy: null as 'research' | 'remove' | 'nothing' | null, repair: null as 'on' | 'off' | null, created_at: T, updated_at: T,
 }
 

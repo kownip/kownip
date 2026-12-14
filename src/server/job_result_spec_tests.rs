@@ -256,7 +256,6 @@ fn usenet_health_results() -> Vec<Value> {
         missing: 1,
         inconclusive: 1,
         left: 2,
-        yielded: true,
     })
     .unwrap()]
 }

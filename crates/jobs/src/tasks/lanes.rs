@@ -28,6 +28,13 @@ pub const LANE_PREFETCH: &str = "prefetch";
 /// Download ahead a user asked for by pointing at a title
 /// (`fast_start.warm`): does not wait for idle streams. Fixed size 1.
 pub const LANE_PREFETCH_NOW: &str = "prefetch_now";
+/// The first health check of a new Usenet file (`usenet-health.check`), queued
+/// when the file is imported: a STAT of every article, which runs while a
+/// stream is open (the connection pool serves playback first). Fixed size
+/// [`HEALTH_NOW_LANE_SIZE`], so a season grab does not sweep every file at once.
+pub const LANE_HEALTH_NOW: &str = "health_now";
+/// The size of [`LANE_HEALTH_NOW`].
+pub const HEALTH_NOW_LANE_SIZE: i64 = 2;
 
 /// The configured lane sizes; 0 means auto.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -46,8 +53,8 @@ impl LaneSizes {
     /// Applies the defaults for `procs` (`runtime.GOMAXPROCS`): workers
     /// `max(4, procs)`, disk 4, cpu `max(1, procs/2)`, tmdb and
     /// tmdb_details 1, segments and
-    /// segments_now [`SEGMENTS_LANE_SIZE`], prefetch and prefetch_now 1 (not
-    /// configurable).
+    /// segments_now [`SEGMENTS_LANE_SIZE`], prefetch and prefetch_now 1, health_now
+    /// [`HEALTH_NOW_LANE_SIZE`] (not configurable).
     /// A lane absent
     /// from the result (a kind's private lane) is unlimited.
     pub fn resolve(&self, procs: i64) -> std::collections::BTreeMap<String, i64> {
@@ -62,6 +69,7 @@ impl LaneSizes {
         out.insert(LANE_SEGMENTS_NOW.to_string(), SEGMENTS_LANE_SIZE);
         out.insert(LANE_PREFETCH.to_string(), 1);
         out.insert(LANE_PREFETCH_NOW.to_string(), 1);
+        out.insert(LANE_HEALTH_NOW.to_string(), HEALTH_NOW_LANE_SIZE);
         out
     }
 }

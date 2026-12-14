@@ -126,7 +126,7 @@ pub(super) async fn download_clients() -> Report {
     let port = moss_mock::http::closed_port().await;
     let usenet = json!({"name": "News", "kind": "usenet", "host": "127.0.0.1", "port": port,
         "username": "u", "secret": "p", "priority": 50, "connections": 2, "on_demand": true, "tags": ["fast"],
-        "verify": "sample", "repair": "off", "on_unhealthy": "nothing"});
+        "verify": "header", "repair": "off", "on_unhealthy": "nothing"});
     let news = g
         .send(
             post("/api/v1/admin/download-clients").json(usenet.clone()),

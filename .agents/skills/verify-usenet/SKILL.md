@@ -1,26 +1,27 @@
 ---
 name: verify-usenet
-description: "Formally verify kownip's Usenet engine (NNTP connection pool, priority admission, health reserve, Client::replace account sharing, segment cache) and built-in Usenet downloader (job persistence, cancellation/removal, multi-engine resume, UsenetRuntime provider sync) using TLA+ and /statechart. Use before finishing any change to crates/usenet/src/nntp/, crates/usenet/src/reader/cache.rs, or crates/download/src/engine_usenet/."
+description: "Formally verify kownip's Usenet engine (NNTP connection pool, priority admission, health reserve, Client::replace account sharing, segment cache) and built-in Usenet downloader (job persistence, cancellation/removal, multi-engine resume, UsenetRuntime provider sync) using TLA+ and /statechart. Also the health-on-import first check (usenet-health.check task vs the timed usenet-health job). Use before finishing any change to crates/usenet/src/nntp/, crates/usenet/src/reader/cache.rs, crates/download/src/engine_usenet/, or the check paths in crates/acquisition/src/usenet_health.rs."
 ---
 
 # Verify Usenet Engine and Downloader Logic
 
 This skill formally verifies the high-consequence concurrency and state-machine invariants of `moss-usenet` (`crates/usenet/`) and the built-in Usenet downloader (`crates/download/src/engine_usenet/`) using bounded TLA+ models checked by TLC.
 
-**Sync commit:** `43a92963`
+**Sync commit:** `03e65b28`
 
 ## When this skill applies
 
-Run `git diff --name-only 43a92963..HEAD` (and `git status --short` for uncommitted edits). If any file listed in the **Coverage record** below changed, follow this skill before calling the change done.
+Run `git diff --name-only 03e65b28..HEAD` (and `git status --short` for uncommitted edits). If any file listed in the **Coverage record** below changed, follow this skill before calling the change done.
 
 ## Coverage record
 
-| Model (`docs/tla/`) | Covered codebase files & symbols | What it verifies | Status at `43a92963` |
+| Model (`docs/tla/`) | Covered codebase files & symbols | What it verifies | Status at `03e65b28` |
 | --- | --- | --- | --- |
 | [UsenetPoolAdmission.tla](../../../../docs/tla/UsenetPoolAdmission.tla) ([.cfg](../../../../docs/tla/UsenetPoolAdmission.cfg)) | `crates/usenet/src/nntp/downloads.rs`: `Downloads::acquire`, `Downloads::release`, `Lanes::{fits,blocks,queued}`, `Permit::drop`<br>`crates/usenet/src/nntp/pool.rs`: `Pool::{worker,open,retire}`, `Account::{reserve,release}`, `Connecting::drop`, `Live::drop`, `headroom`, `health_reserve`<br>`crates/usenet/src/nntp/client.rs`: `Client::replace` | Provider connection cap across `Client::replace`, permit & account slot conservation, cancel-safety without leaks, download-queue cap & headroom leaving room for health checks (`FU1c`) and playback, deadlock freedom. | **PASS** (60,021 distinct states) |
 | [SegmentCache.tla](../../../../docs/tla/SegmentCache.tla) ([.cfg](../../../../docs/tla/SegmentCache.cfg) / [SegmentCacheOld.cfg](../../../../docs/tla/SegmentCacheOld.cfg)) | `crates/usenet/src/reader/cache.rs`: `Cache::body`, `Cache::flight`, `Landing::drop` | At most one NNTP fetch per live cached article; no duplicate fetch when a concurrent reader misses the lock-free check just before another fetch lands in memory (`Fixed = TRUE` matches the re-check under `inflight.lock()`). | **PASS** (213 distinct states) |
 | [UsenetDownloaderJobs.tla](../../../../docs/tla/UsenetDownloaderJobs.tla) ([.cfg](../../../../docs/tla/UsenetDownloaderJobs.cfg)) | `crates/download/src/engine_usenet/mod.rs`: `UsenetEngine::{start_on,add,run,save,resume,set,download,remove}`<br>`crates/download/src/engine_usenet/runtime.rs`: `UsenetRuntime::engine` | Single engine owning/running each job (`<folder>/.jobs/<safe(key)>/`), `on_settled` firing at most once, deleted job never resurrecting `<id>.json` on disk (`disk_lock` + in-memory check), deleted download never recreating files in `job.dir` (per-job `CancellationToken` + awaited `task` before unlink/rmdir), bounded retries (`Fixed = TRUE`). | **PASS** (196 distinct states) |
 | [UsenetRuntimeSync.tla](../../../../docs/tla/UsenetRuntimeSync.tla) ([.cfg](../../../../docs/tla/UsenetRuntimeSync.cfg)) | `crates/download/src/engine_usenet/runtime.rs`: `UsenetRuntime::{install_locked,sync_providers,sync_from_engines,engine}` | Live NNTP `Client` always converges to the authoritative `synced` providers once concurrent `sync_providers` and `engine` calls finish (`Fixed = TRUE` models the unified `providers: Mutex<ProviderSync>`). | **PASS** (10 distinct states) |
+| [UsenetHealthFirstCheck.tla](../../../../docs/tla/UsenetHealthFirstCheck.tla) ([.cfg](../../../../docs/tla/UsenetHealthFirstCheck.cfg) / [Old.cfg](../../../../docs/tla/UsenetHealthFirstCheckOld.cfg)) | `crates/acquisition/src/usenet_health.rs`: `UsenetHealth::{queue_first_checks,tick,check_if_due,check_claimed}`, `never_checked`, `due`, `register_check`, `seed_and_queue`, `Checking::claim` | The first-check task and the timed job both reach a new file; one check at a time per file (`Checking::claim`); a file is removed for missing articles only by a check that read it as due (the 15-minute wait after a first miss is kept). | **PASS** (358 distinct states); `UsenetHealthFirstCheckOld.cfg` (`Recheck = FALSE`, the code before `check_if_due`) must fail `NoEarlyRemoval`. |
 
 ## How to run the check
 
@@ -64,6 +65,12 @@ bash .agents/skills/verify-usenet/scripts/check.sh UsenetPoolAdmission
   - `ClientMatchesInstalled` / `ClientMatchesSyncedAtRest`: Once concurrent `sync_providers` and `engine` calls finish, the live `Client`'s providers match the latest authoritative `synced` providers. *Harm:* editing or deleting a Usenet download client can leave playback and downloads silently pointing at a stale or deleted provider.
 - **Bounds & assumptions:** 2 concurrent `sync_providers` callers (`p1`, `p2`) and 1 concurrent `engine("p1")` call (`sync_from_engines`), `Fixed = TRUE` (unified `providers: Mutex<ProviderSync>`; `Fixed = FALSE` models the pre-fix split locks). Does not model `Client::replace` failing on invalid provider config.
 
+### 5. `UsenetHealthFirstCheck` (`crates/acquisition/src/usenet_health.rs`)
+- **Properties & user harm:**
+  - `OneCheckAtATime`: `Checking::claim` lets one check of a file run at a time; the loser gets `CheckError::Busy`. *Harm:* two checks read the same `misses` and write over each other. Holds.
+  - `NoEarlyRemoval`: A file is removed (`act`: blocklist, delete) for missing articles only by a check that read the row as due, so the 15-minute wait after the first miss is kept. *Harm:* an article that has not reached the provider yet (a fresh post, the reason for a `header` import's first check) is blocklisted and deleted in the same minute that it is first seen missing. Holds through `check_if_due`.
+- **Bounds & assumptions:** 1 file, 2 checkers (`task` = `usenet-health.check`, `tick` = `usenet-health.run`), the provider may answer `gone` or `ok` at each probe, up to 2 time jumps and 2 runs of the timed job. `Recheck = TRUE` models `check_if_due`: the check returns when the row is not due once it holds the claim. The manual `check_now` is deliberately unguarded. Does not model repair, `inconclusive`, playback misses (`drain_misses`), several files, or the `health_now` lane size.
+
 ## Resolved findings (landed through `43a92963`)
 
 All 5 concurrency/logic findings discovered by the initial TLA+ pass were fixed in `b7b0c2a9`, `42f02fb6`, and `43a92963`:
@@ -72,10 +79,11 @@ All 5 concurrency/logic findings discovered by the initial TLA+ pass were fixed 
 3. `UsenetEngine::{save, remove}` serialize disk mutations under `disk_lock` (re-checking `self.jobs.get(id)` under `disk_lock` before writing).
 4. `UsenetEngine::remove` cancels the job's `CancellationToken` and awaits its `run()`/`download()` task before deleting `<id>.json` and `job.dir`, while `download()` checks cancellation and cleans `.kownip-partial` via `PartialGuard`.
 5. `UsenetRuntime` merges `synced_providers` and `installed_providers` into one `providers: Mutex<ProviderSync>` so `sync_providers` and `sync_from_engines` update `installed`, `Client`, and `synced` atomically.
+6. (health-on-import) The first-check task and the timed job could check a new file twice in a row and remove it without the 15-minute wait. `UsenetHealth::check_if_due` now returns the current row when `next_check_at` is in the future once it holds the claim (test `a_second_automatic_check_waits_for_the_recheck_time`; broken variant `UsenetHealthFirstCheckOld.cfg`).
 
 ## How to handle a change or a failure
 
-1. **Check for drift first**: Run `git diff 43a92963..HEAD -- crates/usenet/src/nntp/ crates/usenet/src/reader/cache.rs crates/download/src/engine_usenet/`. Inspect every changed lock scope, await point, guard condition, or state transition against the corresponding TLA+ action.
+1. **Check for drift first**: Run `git diff 03e65b28..HEAD -- crates/usenet/src/nntp/ crates/usenet/src/reader/cache.rs crates/download/src/engine_usenet/`. Inspect every changed lock scope, await point, guard condition, or state transition against the corresponding TLA+ action.
 2. **Update the model to match the code**: Every TLA+ action must remain 1-to-1 with an indivisible step in Rust (one mutex critical section or one atomic operation). If the code splits a lock into two, split the TLA+ action into two; if the code removes a guard, remove it in the model.
 3. **Run `check.sh` and inspect with `/statechart`**:
    - **Real bug vs modeling error**: Walk the shortest counterexample line by line against the Rust code. If every step in the counterexample is reachable in the Rust code (e.g. a real await point or lock release allows that interleaving), **it is a real bug** — fix the Rust code (or report the finding). Only adjust the model if a step is genuinely impossible in Rust (and cite the exact lock/ownership invariant that prevents it).
