@@ -3,7 +3,7 @@
 // Usage (from anywhere):
 //   node <skill>/bin/verify-kownip.mjs launch [--fresh]
 //   node <skill>/bin/verify-kownip.mjs doctor
-//   node <skill>/bin/verify-kownip.mjs drive <journey name or path to .mjs> [--phone]
+//   node <skill>/bin/verify-kownip.mjs drive <journey name or path to .mjs> [--phone] [--webkit]
 //   node <skill>/bin/verify-kownip.mjs stop
 // VERIFY_KOW_DIR=<worktree>/kow serves that checkout; set it on every command of the run.
 // Read SKILL.md next to this folder before you use it.
@@ -298,26 +298,27 @@ async function doctor() {
   console.log(`doctor: run ${s.run} is ready at ${s.appUrl}`)
 }
 
-async function drive(name, phone) {
+async function drive(name, phone, webkit) {
   const s = readState() ?? die('nothing is running. Run `launch`, then `doctor`.')
   if (!name) die('name a journey (a file in journeys/) or a path to a .mjs journey')
   const file = name.endsWith('.mjs') ? (isAbsolute(name) ? name : resolve(name)) : join(SKILL, 'journeys', `${name}.mjs`)
   if (!existsSync(file)) die(`no journey at ${file}`)
   // Playwright is installed in kow, and this file is outside kow: resolve it from there.
-  const { chromium, expect } = createRequire(join(KOW, 'package.json'))('@playwright/test')
-  const out = join(s.evidence, `${basename(file, '.mjs')}${phone ? '-phone' : ''}`)
+  const { chromium, webkit: webkitType, expect } = createRequire(join(KOW, 'package.json'))('@playwright/test')
+  const out = join(s.evidence, `${basename(file, '.mjs')}${phone ? '-phone' : ''}${webkit ? '-webkit' : ''}`)
   rmSync(out, { recursive: true, force: true }) // a new drive of a journey replaces its old evidence, never mixes with it
   mkdirSync(out, { recursive: true })
   const log = createWriteStream(join(out, 'steps.log'))
   const step = (msg) => { const line = `${new Date().toISOString()} ${msg}`; console.log(line); log.write(`${line}\n`) }
   const chrome = ['/Applications/Google Chrome.app', '/opt/google/chrome/chrome'].some(existsSync)
-  const browser = await chromium.launch({ headless: true, ...(chrome ? { channel: 'chrome' } : {}) })
+  // --webkit drives Playwright's WebKit, Safari's engine, for bugs that only Safari draws.
+  const browser = webkit ? await webkitType.launch({ headless: true }) : await chromium.launch({ headless: true, ...(chrome ? { channel: 'chrome' } : {}) })
   const app = (route = '/') => `${s.appUrl}/app/#${route}`
   let page // the page opened last: the one a failure shows
-  /** A signed-in page for `who` ('viewer' or 'admin'), desktop 1280x800 or phone 390x844. */
+  /** A signed-in page for `who` ('viewer' or 'admin'), desktop 1280x800 or phone 390x844, or `opts.viewport`. */
   const open = async (who = 'viewer', opts = {}) => {
     const small = opts.phone ?? phone
-    const context = await browser.newContext(small ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } : { viewport: { width: 1280, height: 800 } })
+    const context = await browser.newContext(small ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } : { viewport: opts.viewport ?? { width: 1280, height: 800 } })
     const res = await context.request.post(`${s.appUrl}/api/v1/auth/login`, { data: who === 'admin' ? s.admin : s.viewer })
     if (!res.ok()) throw new Error(`sign-in as ${who} failed: ${res.status()}`)
     page = await context.newPage()
@@ -336,7 +337,7 @@ async function drive(name, phone) {
   try {
     const journey = (await import(pathToFileURL(file).href)).default
     const first = await open()
-    await journey({ page: first, open, app, expect, step, evidence, saveJson, api, restartMoss: () => restartMoss(s), phone, evidenceDir: out, state: { fresh: !!s.fresh, appUrl: s.appUrl, mossUrl: s.mossUrl } })
+    await journey({ page: first, open, app, expect, step, evidence, saveJson, api, restartMoss: () => restartMoss(s), phone, webkit, evidenceDir: out, state: { fresh: !!s.fresh, appUrl: s.appUrl, mossUrl: s.mossUrl } })
     step('PASS')
   } catch (err) {
     step(`FAIL ${err.message.split('\n')[0]}`)
@@ -348,6 +349,21 @@ async function drive(name, phone) {
     log.end()
     console.log(`evidence: ${out}`)
   }
+}
+
+/** Scores a PNG with the pixel checks of bin/pixels.mjs, for a screenshot from a browser that `drive` cannot run
+    (real Safari, through the Safari MCP tools). `jobs` is JSON: [[name, 'edges' | 'mean' | 'corners', {x, y, width, height}], ...]
+    in the PNG's pixels. Needs no run. */
+async function measurePng(png, jobs) {
+  if (!png || !jobs) die('usage: verify-kownip.mjs measure <file.png> \'[["blur","edges",{"x":0,"y":160,"width":900,"height":100}]]\'')
+  const { chromium } = createRequire(join(KOW, 'package.json'))('@playwright/test')
+  const { measure } = await import(pathToFileURL(join(SKILL, 'bin', 'pixels.mjs')).href)
+  const browser = await chromium.launch({ headless: true })
+  try {
+    const page = await browser.newPage()
+    const out = await page.evaluate(([src, b64, j]) => (0, eval)(`(${src})`)(b64, j), [measure.toString(), readFileSync(resolve(png)).toString('base64'), JSON.parse(jobs)])
+    console.log(JSON.stringify(out))
+  } finally { await browser.close() }
 }
 
 /** Runs a Bombadil spec (bombadil/<name>.ts) against this run, signed in, at desktop 1280x800 or phone 390x844. The
@@ -413,10 +429,11 @@ async function stop({ quiet = false } = {}) {
 const [cmd, ...rest] = process.argv.slice(2)
 if (cmd === 'launch') await launch(rest.includes('--fresh'))
 else if (cmd === 'doctor') await doctor()
-else if (cmd === 'drive') await drive(rest.find((a) => !a.startsWith('--')), rest.includes('--phone'))
+else if (cmd === 'measure') await measurePng(rest[0], rest[1])
+else if (cmd === 'drive') await drive(rest.find((a) => !a.startsWith('--')), rest.includes('--phone'), rest.includes('--webkit'))
 else if (cmd === 'fuzz') {
   const time = rest[rest.indexOf('--time') + 1]
   await fuzz(rest.find((a, i) => !a.startsWith('--') && rest[i - 1] !== '--time'), { admin: rest.includes('--admin'), phone: rest.includes('--phone'),
     time: rest.includes('--time') ? time : '3m', expectViolation: rest.includes('--expect-violation') })
 } else if (cmd === 'stop') await stop()
-else die('usage: verify-kownip.mjs launch [--fresh] | doctor | drive <journey> [--phone] | fuzz <spec> [--admin] [--phone] [--time 3m] [--expect-violation] | stop')
+else die('usage: verify-kownip.mjs launch [--fresh] | doctor | drive <journey> [--phone] [--webkit] | measure <png> <jobs> | fuzz <spec> [--admin] [--phone] [--time 3m] [--expect-violation] | stop')

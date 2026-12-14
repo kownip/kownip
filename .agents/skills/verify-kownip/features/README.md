@@ -1,7 +1,7 @@
 # kownip verification map
 
 This folder is the maintained list of what kownip does for a user and what proves that it works. Read this index,
-then use the feature file as the recipe. The map covers search, the Reduce motion preference, player seeking, the player subtitle size, the acquisition switch, and what the app hides while acquisition is off. Add other features with the
+then use the feature file as the recipe. The map covers search, the Reduce motion preference, player seeking, the player subtitle size, the acquisition switch, what the app hides while acquisition is off, and the ultrawide layout. Add other features with the
 same shape.
 
 ## Baseline preconditions
@@ -51,4 +51,5 @@ Each feature file starts with an H1 and one paragraph on what the user sees. The
 | Player seek interval and all seek methods | [player-seek.md](./player-seek.md) | `player-seek` | passes on desktop; `--phone` fails at `seek-mini` (2026-12-11 app bug) |
 | Player subtitle size against the picture when the window changes shape | [player-subtitle-size.md](./player-subtitle-size.md) | `player-subtitle-size` | passes (2026-12-14) |
 | The acquisition switch (off, on, off) | [acquisition.md](./acquisition.md) | `acquisition`, after `launch --fresh` | passes (2026-12-10) |
+| Ultrawide: Home and title heroes as the page backdrop, 2560x1080 and 3440x1440 | [ultrawide.md](./ultrawide.md) | `ultrawide`, `ultrawide --webkit`, then the Safari pass in the file | passes in Chrome and WebKit; Safari pass done by hand (2026-12-14) |
 | Nothing of acquisition while it is off, desktop and phone | [acquisition-hidden.md](./acquisition-hidden.md) | `acquisition-hidden`, and Bombadil `fuzz acquisition-off`, after `launch --fresh` | passes (2026-12-11) |
