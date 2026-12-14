@@ -261,12 +261,12 @@ export class PlayerController implements EventListenerObject {
 
   // The stream
 
-  /** The saved choices are in: asks for the first stream. `audio` and `subtitle` replace the choice where given. */
-  begin(saved: { audio?: string; subtitle?: SubtitlePick }): void {
+  /** The saved choices are in: asks for the first stream. `quality`, `audio` and `subtitle` replace the choice where given. */
+  begin(saved: { quality?: Quality; audio?: string; subtitle?: SubtitlePick }): void {
     if (this.begun) return
     this.begun = true
     const c = this.state.choice
-    this.set({ choice: { ...c, audio: saved.audio ?? c.audio, subtitle: saved.subtitle ?? c.subtitle } })
+    this.set({ choice: { ...c, quality: saved.quality ?? c.quality, audio: saved.audio ?? c.audio, subtitle: saved.subtitle ?? c.subtitle } })
     this.request()
   }
 
@@ -313,8 +313,14 @@ export class PlayerController implements EventListenerObject {
     })
   }
 
-  private answer(res: Answer, c: Choice, was: Choice | null): void {
+  private answer(res: Answer, asked: Choice, was: Choice | null): void {
     this.set({ preparing: false })
+    let c = asked
+    // A first stream at a saved preset that comes back as the file itself: the server has transcoding off. Show Original.
+    if (!was && !this.state.noOriginal && c.quality !== 'original' && res.mode === 'remux') {
+      c = { ...c, quality: 'original' }
+      this.set({ choice: { ...this.state.choice, quality: 'original' } })
+    }
     const restream = !was || was.quality !== c.quality || was.audio !== c.audio || burnOf(was.subtitle) !== burnOf(c.subtitle)
     // With transcoding off the server plays the file as it is whatever was asked; keep the stream that is loaded.
     if (was && was.quality !== c.quality && c.quality !== 'original' && res.mode === 'remux') {
@@ -526,8 +532,12 @@ export class PlayerController implements EventListenerObject {
     this.set({ muted })
   }
 
+  /** The state changes at once, as with `setMuted`: the volume slider is controlled, and a draw before `volumechange`
+      would put its old value back. */
   setVolume(volume: number): void {
-    if (this.el) this.el.volume = Math.min(1, Math.max(0, volume))
+    if (!this.el) return
+    this.el.volume = Math.min(1, Math.max(0, volume))
+    this.set({ volume: this.el.volume })
   }
 
   get volume(): number { return this.el?.volume ?? 1 }

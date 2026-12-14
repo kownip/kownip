@@ -112,6 +112,10 @@ const USER_SETTING_ROWS: Record<string, string> = {
   'user.settings.playback.subtitle_language': '/preferences/player?tab=subtitles&setting=sub-lang',
   'user.settings.playback.autoplay_next_episode': '/preferences/player?tab=video&setting=autoplay-next',
   'user.settings.playback.seek_seconds': '/preferences/player?tab=video&setting=seek-seconds',
+  'user.settings.playback.quality': '/preferences/player?tab=video&setting=quality',
+  'user.settings.playback.hide_controls_seconds': '/preferences/player?tab=video&setting=hide-controls',
+  'user.settings.playback.skip_buttons': '/preferences/player?tab=video&setting=skip-buttons',
+  'user.settings.playback.remember_volume': '/preferences/player?tab=video&setting=remember-volume',
   'user.settings.subtitles.style': '/preferences/player?tab=subtitles&setting=sub-style',
   'user.settings.appearance.scheme': '/preferences/appearance?tab=theme&setting=accent',
 }

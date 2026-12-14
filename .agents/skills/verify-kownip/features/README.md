@@ -1,7 +1,7 @@
 # kownip verification map
 
 This folder is the maintained list of what kownip does for a user and what proves that it works. Read this index,
-then use the feature file as the recipe. The map covers search, the settings pages at every width, the Reduce motion preference, player seeking, the player subtitle size, the acquisition switch, what the app hides while acquisition is off, and a 4K film from Usenet on demand on a new server. Add other features with the
+then use the feature file as the recipe. The map covers search, the settings pages at every width, the Reduce motion preference, player seeking, the Player settings page, the player subtitle size, the acquisition switch, what the app hides while acquisition is off, and a 4K film from Usenet on demand on a new server. Add other features with the
 same shape.
 
 ## Baseline preconditions
@@ -49,6 +49,7 @@ Each feature file starts with an H1 and one paragraph on what the user sees. The
 | Search at phone width | [search-phone.md](./search-phone.md) | none yet | not driven |
 | Reduce motion: only fades, desktop and phone | [reduce-motion.md](./reduce-motion.md) | `reduce-motion`, and `reduce-motion --phone` | passes (2026-12-11) |
 | Player seek interval and all seek methods | [player-seek.md](./player-seek.md) | `player-seek` | passes on desktop; `--phone` fails at `seek-mini` (2026-12-11 app bug) |
+| Player settings: Video and Audio rows that work, and the player following them | [player-settings.md](./player-settings.md) | `player-settings` | passes, desktop and `--phone` (2026-12-14) |
 | Player subtitle size against the picture when the window changes shape | [player-subtitle-size.md](./player-subtitle-size.md) | `player-subtitle-size` | passes (2026-12-14) |
 | Settings pages at ultrawide, desktop and phone: layout, width, no errors | [settings-pages.md](./settings-pages.md) | `settings-pages` | passes (2026-12-14) |
 | The acquisition switch (off, on, off) | [acquisition.md](./acquisition.md) | `acquisition`, after `launch --fresh` | passes (2026-12-10) |
