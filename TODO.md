@@ -40,11 +40,13 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
   (`KOWNIP_SERVER_DATA_DIR`), no root at run time (`PUID`/`PGID` and `--user`). A GitHub Actions workflow builds amd64
   and arm64 on each push to `main` and pushes `:unstable` and `:sha-<7>`; no nightly, no `:stable` or version tags
   (backlog, "Versioning from commit messages"). The repo is private, so the package stays private; check the ffmpeg
-  licence obligations before the image is made public. Gate: the image builds locally for the host architecture;
+  licence obligations before the image is made public (jellyfin-ffmpeg also carries `libfdk_aac`, whose licence does
+  not mix with the GPL). Gate: the image builds locally for the host architecture;
   `ffmpeg -hide_banner -filters` in it lists `zscale` and `tonemap`; the container started with only a `/config`
-  volume answers `/healthz` on 23976 and serves `/app/`; `GET /api/v1/admin/transcode/hardware` reports `hdr` true with
-  no GPU; the container runs as a non-root user and writes only under `/config` (and the transcode work dir inside it);
-  the workflow passes `actionlint`. The first push to `main` with the workflow shows the two tags in GHCR. Branch:
+  volume answers `/healthz` on 23976 and serves `/app/`; with no GPU the log says `tone-map probe chain=zscale usable=true` (moss's API has no
+  `hdr` field yet; see the backlog's "Related and not done"); the container runs as a non-root user and writes only under `/config` (and the transcode work dir inside it);
+  the workflow passes `actionlint`; a rebuild after a change only to kow or a `*.md` file compiles no Rust, and one
+  after a change to moss's own code does not rebuild its dependencies (cargo-chef layer). The first push to `main` with the workflow shows the two tags in GHCR. Branch:
   kownip/containerization-status, worktree: .worktrees/kownip/t3-62d5a3d9-1d859f627ff3beb9
 
 - [ ] **L14 (moss). Acknowledged Lounge commands.** Every client command (`play`, `pause`, `seek`, `set_item`,

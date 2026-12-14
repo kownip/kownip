@@ -1,0 +1,22 @@
+# The image is built from the source only: no build output, dependencies,
+# local state or git history.
+.git
+**/target
+**/node_modules
+**/.DS_Store
+kow/dist
+kow/apps/app/.vite
+kow/e2e
+kow/playwright-report
+kow/test-results
+**/*.tsbuildinfo
+.env
+.env.*
+data
+.secrets
+.claude
+.agents
+.hermes
+.pi
+crates/vod/tests/corpus/files
+crates/vod/fuzz
