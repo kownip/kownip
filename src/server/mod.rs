@@ -153,6 +153,9 @@ pub struct Deps {
     pub streams_positions: Option<Arc<dyn moss_admin::streams::Positions>>,
     /// The dashboard's recently watched section; `None` leaves it out.
     pub watching_source: Option<moss_admin::dashboard::http::WatchingSource>,
+    /// The users with an open playback session; when set, the insights routes
+    /// (`/api/v1/admin/insights/...`) are served.
+    pub insights_live: Option<moss_admin::insights::LiveFn>,
     /// Mounts the user administration routes. It needs `access`.
     pub useradmin: bool,
     /// The Lounge Rooms, told when access or a library changes.
@@ -591,6 +594,9 @@ impl Server {
         }
         moss_admin::dashboard::Handler::new(dashboard_sources(&deps, jobs.as_ref()))
             .routes(&mut mux);
+        if let Some(live) = deps.insights_live.clone() {
+            moss_admin::insights::Handler::new(deps.db.clone(), live).routes(&mut mux);
+        }
         if let Some(diagnostics) = deps.diagnostics.clone() {
             moss_admin::diagnostics::http::Handler::new(diagnostics).routes(&mut mux);
         }
@@ -1014,9 +1020,10 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
             let app = Arc::clone(app);
             Arc::new(move || app.playback_link_ttl())
         })
-        .with_sessions(Arc::new(crate::server::playback::StartSessions::new(
-            Arc::clone(&app.sessions),
-        ))),
+        .with_sessions(Arc::new(
+            crate::server::playback::StartSessions::new(Arc::clone(&app.sessions))
+                .with_history(Arc::clone(&app.playback_history)),
+        )),
     );
 
     let progress = Arc::new(
@@ -1203,6 +1210,16 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
             Arc::clone(&app.store),
             Arc::clone(&app.users),
         ))),
+        insights_live: Some({
+            let registry = Arc::clone(&app.sessions);
+            Arc::new(move |now| {
+                registry
+                    .snapshot(now)
+                    .into_iter()
+                    .map(|view| view.session.user.id)
+                    .collect()
+            })
+        }),
         useradmin: true,
         lounges: Some(app.lounges.as_ref().clone()),
         accessadmin: true,

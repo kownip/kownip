@@ -1,0 +1,155 @@
+import { useId, type ReactNode } from 'react'
+import type { UseQueryResult } from '@tanstack/react-query'
+import { ErrorPanel, InfoIcon, SkeletonBar, Surface } from '@kow/shared'
+import { AppLink } from '../../router'
+import type { InsightsFilters, InsightsRange, InsightsTitleRef } from '../../api/queries/insights'
+import { dateText, startsBeforeHistory, titleText } from './insightsModel'
+
+/** What every tab gets from the page: the parameters of its call, and whether the range is "All time". */
+export interface TabProps { filters: InsightsFilters; all: boolean }
+
+/** A tab's row of figures, over its cards. It is a region named "Overview"; `about` says what the figures count, in a
+    line under them. Three figures share the row; four go two across on a narrow page and four across on a wide one. */
+export function Kpis({ about, children }: { about?: string; children: ReactNode[] }) {
+  return (
+    <section className="ins-kpis-block" aria-label="Overview">
+      <div className="ins-kpis" data-count={children.length}>{children}</div>
+      {about && <p className="ins-about">{about}</p>}
+    </section>
+  )
+}
+
+/** A card of a tab: its title and what it shows at the top left, its toggles (`actions`) at the top right, and the
+    chart or list under them. It is a region named by its title. */
+export function Card({ title, about, actions, children }: { title: string; about?: ReactNode; actions?: ReactNode; children: ReactNode }) {
+  const id = useId()
+  return (
+    <Surface as="section" variant="panel" className="ins-card" aria-labelledby={id}>
+      <div className="ins-card-head">
+        <div className="ins-card-text">
+          <h2 id={id}>{title}</h2>
+          {about && <p>{about}</p>}
+        </div>
+        {actions && <div className="ins-card-actions">{actions}</div>}
+      </div>
+      {children}
+    </Surface>
+  )
+}
+
+/** Two cards side by side on a wide page, one over the other on a narrow one. */
+export function Pair({ children }: { children: ReactNode }) {
+  return <div className="ins-pair">{children}</div>
+}
+
+/** The line a card shows in place of an empty list. */
+export function CardEmpty({ children }: { children: ReactNode }) {
+  return <p className="chart-empty chart-empty-list">{children}</p>
+}
+
+/** One row of a card's list: an optional picture, the name with a pill after it, the lines under it, and a figure or
+    pill at the right. Rows go in a `Rows` list. */
+export function Item({ icon, name, badge, desc, details, meta, end, className }: {
+  icon?: ReactNode
+  name: ReactNode
+  badge?: ReactNode
+  desc?: ReactNode
+  details?: ReactNode
+  meta?: ReactNode
+  end?: ReactNode
+  className?: string
+}) {
+  return (
+    <li className={className ? `ins-item ${className}` : 'ins-item'}>
+      {icon && <span className="ins-item-icon">{icon}</span>}
+      <span className="ins-item-text">
+        <span className="ins-item-name">{name}{badge}</span>
+        {desc && <span className="ins-item-desc">{desc}</span>}
+        {details && <span className="ins-item-desc">{details}</span>}
+        {meta && <span className="ins-item-meta">{meta}</span>}
+      </span>
+      {end && <span className="ins-item-end">{end}</span>}
+    </li>
+  )
+}
+
+/** A movie or show, linked to its page in the app. */
+export function TitleLink({ title }: { title: InsightsTitleRef }) {
+  return <AppLink className="ins-link" to={`/title/${encodeURIComponent(title.id)}`}>{titleText(title)}</AppLink>
+}
+
+/** What the history does not cover. With no history at all, kownip starts recording now; with a range that starts
+    before the history, the first days are empty because nothing was recorded then, not because nobody watched. For
+    "All time" the charts start where the history does, so that is what the note says. */
+export function HistoryNotes({ range, all }: { range: InsightsRange; all: boolean }) {
+  if (range.history_since === null) {
+    return (
+      <p className="ins-note" role="note">
+        <InfoIcon />
+        <span>No playback has been recorded yet. kownip records each playback session from now on, so these figures fill in as people watch.</span>
+      </p>
+    )
+  }
+  if (!startsBeforeHistory(range)) return null
+  const since = dateText(range.history_since, range.tz)
+  return (
+    <p className="ins-note" role="note">
+      <InfoIcon />
+      <span>
+        {all
+          ? `Playback history starts on ${since}, so "All time" starts there. Nothing was recorded before that date.`
+          : `Playback history starts on ${since}. Nothing was recorded before that date, so the days before it show no playback.`}
+      </span>
+    </p>
+  )
+}
+
+/** A card while its figures are on the way: a title line, a description line and the chart's box, in flat bars. */
+function CardSkeleton() {
+  return (
+    <Surface as="div" variant="panel" className="ins-card" aria-hidden="true">
+      <div className="ins-card-text">
+        <SkeletonBar className="ins-sk-title" />
+        <SkeletonBar className="ins-sk-line" />
+      </div>
+      <SkeletonBar className="ins-sk-chart" />
+    </Surface>
+  )
+}
+
+/** The shape of a tab while its first answer is on the way: the row of figures, a full-width card and two cards side by
+    side, no bare "Loading…". */
+export function TabSkeleton({ label }: { label: string }) {
+  return (
+    <div className="ins-tab" role="status" aria-label={label} aria-busy="true">
+      <div className="ins-kpis" data-count={4} aria-hidden="true">
+        {Array.from({ length: 4 }, (_, t) => <SkeletonBar key={t} className="ins-sk-tile" />)}
+      </div>
+      <CardSkeleton />
+      <div className="ins-pair">
+        <CardSkeleton />
+        <CardSkeleton />
+      </div>
+    </div>
+  )
+}
+
+/** A tab's states around its body: the skeleton before the first answer, the error with Retry, then the notes about the
+    history and the body. While a new range loads, the old figures stay on screen, dimmed. */
+export function TabBody<T extends { range: InsightsRange }>({ query, what, all, children }: {
+  query: UseQueryResult<T>
+  /** What the tab loads, for the loading and error lines: "the playback figures". */
+  what: string
+  all: boolean
+  children: (data: T) => ReactNode
+}) {
+  if (query.isPending) return <TabSkeleton label={`Loading ${what}`} />
+  if (query.isError) return <ErrorPanel error={query.error} title={`Could not load ${what}`} onRetry={() => void query.refetch()} />
+  const data = query.data
+  return (
+    <div className="ins-tab" data-stale={query.isPlaceholderData || undefined} aria-busy={query.isPlaceholderData || undefined}>
+      <HistoryNotes range={data.range} all={all} />
+      {children(data)}
+    </div>
+  )
+}

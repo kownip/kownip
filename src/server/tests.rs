@@ -370,6 +370,7 @@ fn test_server_logging_to(
         streams_source: None,
         streams_positions: None,
         watching_source: None,
+        insights_live: None,
         useradmin: false,
         lounges: None,
         accessadmin: false,

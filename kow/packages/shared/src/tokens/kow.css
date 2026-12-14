@@ -33,6 +33,11 @@
      player's own white time */
   --debug-room: #6cc7e8;
   --debug-delta: #c9a2ff;
+  /* charts (admin Insights): a chart of one series draws in --accent. A chart that splits a figure in two (movies and
+     episodes, direct play and transcode) uses these two hues, in this order; the pair passes the dataviz palette checks
+     on the content surface (colour-blind separation, contrast). Text never takes them: they colour marks only. */
+  --chart-1: #338ced;
+  --chart-2: #e76624;
   --pill-positive-bg: #1b260e; --pill-positive-ink: #9fd35c;
   --pill-negative-bg: #2c1a20; --pill-negative-ink: #e5566f;
   --pill-warning-bg: #2b2414;  --pill-warning-ink: #e5a93b;
@@ -155,6 +160,7 @@
   --field-h: 40px;           /* a text field or select in a form panel (ModalForm): a little taller than a control, for calm */
   --drawer-w: 460px;
   --set-page-w: 1200px;             /* a settings page (.kow-set-page): its widest, centred on a wide screen */
+  --data-page-w: 1560px;            /* a page of figures and charts (Insights): its widest, centred on a wide screen */
   --title-list-w: 1440px;           /* a title page's season chips and episode rows: their widest, centred on a wide screen */
   --modal-w-form: 680px;            /* a centred form panel (Drawer variant="modal"): two columns of fields where they fit */
   --modal-w-form-nav: 880px;        /* a form panel with section tabs (FormSections) at the left */
@@ -187,4 +193,10 @@
   --row-h: 64px;             /* table row */
   --row-h-tall: 84px;        /* a table row of two or three lines (the Download page's queue and history) */
   --head-h: 48px;            /* table header row */
+  --chart-h: 200px;          /* the plot of a chart (columns, lines) in an Insights panel */
+  --chart-bar-h: 8px;        /* a thin bar beside a figure (Insights' ranked lists) */
+  --chart-tip-w: 240px;      /* the widest a chart's tooltip grows */
+  --chart-gap: 2px;          /* the gap between two touching marks (stacked parts, heatmap cells): the surface shows through */
+  --chart-key: 10px;         /* a series swatch in a legend, a line key in a tooltip */
+  --radius-mark: 4px;        /* the rounded end of a data mark (a column's top, a heatmap cell, a swatch) */
 }

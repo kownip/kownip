@@ -514,8 +514,12 @@ pub struct OpenedSession {
     pub item_id: String,
     /// The item's display data.
     pub item: ItemInfo,
+    /// The series of an episode; empty for a movie.
+    pub series_id: String,
     /// The file being served.
     pub file_id: String,
+    /// The library the file belongs to.
+    pub library_id: String,
     /// "remux" or "transcode".
     pub mode: String,
     /// Set for transcodes only.
@@ -1205,7 +1209,9 @@ async fn start(
                     kind: kind_name(&item.owner_kind).to_string(),
                     item_id: item_id.clone(),
                     item: item.info.clone(),
+                    series_id: item.series_id.clone(),
                     file_id: file.id.clone(),
+                    library_id: file.library_id.clone(),
                     mode: selection.mode.clone(),
                     transcode_reason: selection.transcode_reason.clone(),
                     expires_at: expires,

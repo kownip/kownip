@@ -470,6 +470,237 @@ paths:
               schema: { $ref: "#/components/schemas/MetricsHistory" }
         "400":
           $ref: "#/components/responses/BadRequest"
+  /api/v1/admin/insights/playback:
+    get:
+      operationId: getInsightsPlayback
+      summary: "Insights, playback"
+      description: |
+        Plays and watch time in the range, split by media type and by play
+        method, per bucket; when plays start (a week of hours in `tz`); the people
+        who watched per bucket; and the daily peak of concurrent streams.
+        `peaks` is whole-server and in UTC days: `library_id` and `user_id` do not
+        apply to it.
+
+        See `InsightsRange` for the range, buckets and what a play is.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/InsightsFrom"
+        - $ref: "#/components/parameters/InsightsTo"
+        - $ref: "#/components/parameters/InsightsTz"
+        - $ref: "#/components/parameters/InsightsLibraryId"
+        - $ref: "#/components/parameters/InsightsUserId"
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "200":
+          description: The playback insights.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InsightsPlayback" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+  /api/v1/admin/insights/titles:
+    get:
+      operationId: getInsightsTitles
+      summary: "Insights, titles"
+      description: |
+        The most watched movies, shows and libraries in the range, and the
+        titles people most often leave unfinished (at least 3 plays). Each list
+        holds at most 10 entries, ranked by `sort`.
+
+        See `InsightsRange` for the range, buckets and what a play is.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/InsightsFrom"
+        - $ref: "#/components/parameters/InsightsTo"
+        - $ref: "#/components/parameters/InsightsTz"
+        - $ref: "#/components/parameters/InsightsLibraryId"
+        - $ref: "#/components/parameters/InsightsUserId"
+        - name: sort
+          in: query
+          description: How the top lists are ranked.
+          schema: { type: string, enum: [plays, watch, viewers], default: plays }
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "200":
+          description: The titles insights.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InsightsTitles" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+  /api/v1/admin/insights/library:
+    get:
+      operationId: getInsightsLibrary
+      summary: "Insights, library"
+      description: |
+        How the library grows and how much of it is watched: titles added per
+        bucket, the share of each library played in the range, the newest titles
+        nobody has started, and plays per genre. "Never started" counts since the
+        history began (`range.history_since`), not only in the range.
+
+        See `InsightsRange` for the range, buckets and what a play is.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/InsightsFrom"
+        - $ref: "#/components/parameters/InsightsTo"
+        - $ref: "#/components/parameters/InsightsTz"
+        - $ref: "#/components/parameters/InsightsLibraryId"
+        - $ref: "#/components/parameters/InsightsUserId"
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "200":
+          description: The library insights.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InsightsLibrary" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+  /api/v1/admin/insights/people:
+    get:
+      operationId: getInsightsPeople
+      summary: "Insights, people"
+      description: |
+        One row per user who played something in the range, most watch time
+        first. `live` is true while the user has an open playback session.
+
+        See `InsightsRange` for the range, buckets and what a play is.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/InsightsFrom"
+        - $ref: "#/components/parameters/InsightsTo"
+        - $ref: "#/components/parameters/InsightsTz"
+        - $ref: "#/components/parameters/InsightsLibraryId"
+        - $ref: "#/components/parameters/InsightsUserId"
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "200":
+          description: The people insights.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InsightsPeople" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+  /api/v1/admin/insights/devices:
+    get:
+      operationId: getInsightsDevices
+      summary: "Insights, devices and quality"
+      description: |
+        How sessions were delivered: direct play (`remux`) against transcode,
+        why streams transcoded, and the clients, source resolutions and video
+        codecs. Everything here counts sessions, not plays.
+
+        See `InsightsRange` for the range, buckets and what a play is.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/InsightsFrom"
+        - $ref: "#/components/parameters/InsightsTo"
+        - $ref: "#/components/parameters/InsightsTz"
+        - $ref: "#/components/parameters/InsightsLibraryId"
+        - $ref: "#/components/parameters/InsightsUserId"
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "200":
+          description: The devices insights.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InsightsDevices" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+  /api/v1/admin/insights/bandwidth:
+    get:
+      operationId: getInsightsBandwidth
+      summary: "Insights, bandwidth"
+      description: |
+        Media bytes sent per UTC day and the day's peak speed, from the
+        daily record. `days` and `summary` are whole-server: `library_id` and
+        `user_id` do not apply to them. `users` is the bytes each user's
+        sessions received in the range and does follow the filters.
+
+        See `InsightsRange` for the range, buckets and what a play is.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/InsightsFrom"
+        - $ref: "#/components/parameters/InsightsTo"
+        - $ref: "#/components/parameters/InsightsTz"
+        - $ref: "#/components/parameters/InsightsLibraryId"
+        - $ref: "#/components/parameters/InsightsUserId"
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "200":
+          description: The bandwidth insights.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InsightsBandwidth" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+  /api/v1/admin/insights/problems:
+    get:
+      operationId: getInsightsProblems
+      summary: "Insights, problems"
+      description: |
+        Issues users reported in the range, and playback sessions that never
+        got their first media bytes (the player gave up before a picture). Reported
+        issues do not follow `library_id`.
+
+        See `InsightsRange` for the range, buckets and what a play is.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/InsightsFrom"
+        - $ref: "#/components/parameters/InsightsTo"
+        - $ref: "#/components/parameters/InsightsTz"
+        - $ref: "#/components/parameters/InsightsLibraryId"
+        - $ref: "#/components/parameters/InsightsUserId"
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "200":
+          description: The problems insights.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InsightsProblems" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
   /api/v1/admin/streams:
     get:
       operationId: getStreams
@@ -11166,6 +11397,36 @@ components:
         kownip's own HTTPS port the cookie is named `__Host-moss_session` and
         is always `Secure`; each port reads only its own cookie.
   parameters:
+    InsightsFrom:
+      name: from
+      in: query
+      description: |
+        The start of the range, inclusive. Default: 30 days before `to`. A
+        range longer than 3660 days, or one whose `from` is not before `to`,
+        is a 400.
+      schema: { type: string, format: date-time }
+    InsightsTo:
+      name: to
+      in: query
+      description: The end of the range, exclusive. Default and maximum is now.
+      schema: { type: string, format: date-time }
+    InsightsTz:
+      name: tz
+      in: query
+      description: |
+        An IANA time zone such as `Europe/Berlin`. Buckets and the hour-of-week
+        grid are cut in this zone. An unknown zone is a 400.
+      schema: { type: string, default: UTC }
+    InsightsLibraryId:
+      name: library_id
+      in: query
+      description: Only titles in this library. An unknown id gives empty lists, not a 404.
+      schema: { type: string }
+    InsightsUserId:
+      name: user_id
+      in: query
+      description: Only this user's playback. An unknown id gives empty lists, not a 404.
+      schema: { type: string }
     ImageWidth:
       name: w
       in: query
@@ -15686,6 +15947,364 @@ components:
                   out_bytes_per_s: { type: number, minimum: 0, description: "Media bytes sent on /video/ per second." }
               streams: { type: integer, minimum: 0, description: "Open playback sessions, idle ones included. See getStreams." }
               transcodes: { type: integer, minimum: 0, description: "Open playback sessions that transcode." }
+    InsightsRange:
+      description: |
+        The range an insights answer covers, as the server used it.
+
+        moss writes one playback history row per playback session: who, what,
+        which client, remux or transcode and why, when it started and was last
+        seen, the bytes sent and the positions at start and end. A **viewing**
+        is the sessions of one user on one movie or episode that follow each
+        other: a session starts a new viewing when it starts more than 24 hours
+        after the previous one was last seen, or after a session that
+        completed. A **play** is a viewing that completed or has at least 30
+        seconds of watch time; it counts in the bucket and library of its first
+        session, and takes the play method of its session with the most watch
+        time. **Watch time** of a session is how far the position moved
+        forward, capped at the session's wall-clock time (last seen minus
+        started, where last seen is the session's last media request or
+        progress save); when the position did not move forward it is 0. A session
+        **completed** when the title was marked watched while it was open, or
+        its end position is at or past 90% of the duration.
+
+        `bucket` is `day` for ranges up to 62 days, `week` (starting Monday)
+        up to 275 days, else `month`. Buckets are cut in `tz`. `history_since`
+        is the start of the oldest history row, `null` when there is none yet:
+        nothing before it was recorded.
+      type: object
+      required: [from, to, tz, bucket, history_since]
+      properties:
+        from: { type: string, format: date-time }
+        to: { type: string, format: date-time }
+        tz: { type: string }
+        bucket: { type: string, enum: [day, week, month] }
+        history_since: { type: [string, "null"], format: date-time }
+    InsightsTitleRef:
+      description: A movie or a show. `year` is 0 when unknown.
+      type: object
+      required: [kind, id, title, year]
+      properties:
+        kind: { type: string, enum: [movie, series] }
+        id: { type: string }
+        title: { type: string }
+        year: { type: integer }
+    InsightsCount:
+      description: One label and how many times it was seen.
+      type: object
+      required: [name, count]
+      properties:
+        name: { type: string }
+        count: { type: integer, minimum: 0 }
+    InsightsPlayback:
+      description: Body of `getInsightsPlayback`.
+      type: object
+      required: [range, summary, series, hours, peaks]
+      properties:
+        range: { $ref: "#/components/schemas/InsightsRange" }
+        summary:
+          type: object
+          required: [plays, movie_plays, episode_plays, watch_ms, completed, peak_streams, peak_at]
+          properties:
+            plays: { type: integer, minimum: 0 }
+            movie_plays: { type: integer, minimum: 0 }
+            episode_plays: { type: integer, minimum: 0 }
+            watch_ms: { type: integer, minimum: 0 }
+            completed: { type: integer, minimum: 0, description: "Plays that completed." }
+            peak_streams: { type: integer, minimum: 0, description: "The highest daily peak in `peaks`." }
+            peak_at: { type: [string, "null"], format: date-time, description: "When that peak was seen; null when no peak was recorded." }
+        series:
+          description: One entry per bucket, oldest first, every bucket of the range present.
+          type: array
+          items:
+            type: object
+            required: [start, movie_plays, episode_plays, movie_watch_ms, episode_watch_ms, direct_plays, transcode_plays, direct_watch_ms, transcode_watch_ms, people]
+            properties:
+              start: { type: string, format: date-time, description: "The bucket's start in `tz`." }
+              movie_plays: { type: integer, minimum: 0 }
+              episode_plays: { type: integer, minimum: 0 }
+              movie_watch_ms: { type: integer, minimum: 0 }
+              episode_watch_ms: { type: integer, minimum: 0 }
+              direct_plays: { type: integer, minimum: 0 }
+              transcode_plays: { type: integer, minimum: 0 }
+              direct_watch_ms: { type: integer, minimum: 0 }
+              transcode_watch_ms: { type: integer, minimum: 0 }
+              people: { type: integer, minimum: 0, description: "Distinct users with a play that started in the bucket." }
+        hours:
+          description: |
+            Plays by the hour of the week they started, in `tz`: 168 numbers,
+            Monday 00:00–01:00 first, Sunday 23:00–24:00 last.
+          type: array
+          minItems: 168
+          maxItems: 168
+          items: { type: integer, minimum: 0 }
+        peaks:
+          description: Whole-server, one entry per UTC day of the range that has a daily record, oldest first.
+          type: array
+          items: { $ref: "#/components/schemas/InsightsDay" }
+    InsightsDay:
+      description: |
+        One UTC day of the daily record: the most streams and transcodes open
+        at once, the peak send speed, and the media bytes sent. Taken from the
+        10-second metrics samples, so a shorter burst can be missed.
+      type: object
+      required: [day, peak_streams, peak_transcodes, peak_bytes_per_s, bytes]
+      properties:
+        day: { type: string, format: date }
+        peak_streams: { type: integer, minimum: 0 }
+        peak_transcodes: { type: integer, minimum: 0 }
+        peak_bytes_per_s: { type: integer, minimum: 0 }
+        bytes: { type: integer, minimum: 0 }
+    InsightsTitleStat:
+      type: object
+      required: [title, plays, watch_ms, viewers, completed]
+      properties:
+        title: { $ref: "#/components/schemas/InsightsTitleRef" }
+        plays: { type: integer, minimum: 0 }
+        watch_ms: { type: integer, minimum: 0 }
+        viewers: { type: integer, minimum: 0, description: "Distinct users with a play." }
+        completed: { type: integer, minimum: 0, description: "Plays that completed. For a show, plays of its episodes." }
+    InsightsTitles:
+      description: Body of `getInsightsTitles`. Each list holds at most 10 entries.
+      type: object
+      required: [range, sort, movies, shows, libraries, unfinished]
+      properties:
+        range: { $ref: "#/components/schemas/InsightsRange" }
+        sort: { type: string, enum: [plays, watch, viewers] }
+        movies:
+          type: array
+          items: { $ref: "#/components/schemas/InsightsTitleStat" }
+        shows:
+          description: A show adds up the plays of its episodes.
+          type: array
+          items: { $ref: "#/components/schemas/InsightsTitleStat" }
+        libraries:
+          type: array
+          items:
+            type: object
+            required: [id, name, plays, watch_ms, viewers]
+            properties:
+              id: { type: string }
+              name: { type: string }
+              plays: { type: integer, minimum: 0 }
+              watch_ms: { type: integer, minimum: 0 }
+              viewers: { type: integer, minimum: 0 }
+        unfinished:
+          description: Titles with at least 3 plays, the largest share of plays that did not complete first.
+          type: array
+          items: { $ref: "#/components/schemas/InsightsTitleStat" }
+    InsightsLibrary:
+      description: Body of `getInsightsLibrary`.
+      type: object
+      required: [range, summary, added, coverage, unplayed, genres]
+      properties:
+        range: { $ref: "#/components/schemas/InsightsRange" }
+        summary:
+          type: object
+          required: [titles_played, added, added_played, median_first_play_ms, never_started]
+          properties:
+            titles_played: { type: integer, minimum: 0, description: "Movies and shows with a play in the range." }
+            added: { type: integer, minimum: 0, description: "Movies and shows added in the range." }
+            added_played: { type: integer, minimum: 0, description: "Of those, how many have a play since." }
+            median_first_play_ms: { type: [integer, "null"], minimum: 0, description: "For titles added in the range that were played: the median time from added to first play. Null when none was." }
+            never_started: { type: integer, minimum: 0, description: "Movies and shows with no history row at all." }
+        added:
+          description: One entry per bucket, oldest first, every bucket present.
+          type: array
+          items:
+            type: object
+            required: [start, movies, shows, episodes, bytes]
+            properties:
+              start: { type: string, format: date-time }
+              movies: { type: integer, minimum: 0 }
+              shows: { type: integer, minimum: 0 }
+              episodes: { type: integer, minimum: 0 }
+              bytes: { type: integer, minimum: 0, description: "Size of the video files added." }
+        coverage:
+          description: Per library, how many of its movies or shows had a play in the range. A show counts when any episode was played.
+          type: array
+          items:
+            type: object
+            required: [id, name, titles, played]
+            properties:
+              id: { type: string }
+              name: { type: string }
+              titles: { type: integer, minimum: 0 }
+              played: { type: integer, minimum: 0 }
+        unplayed:
+          description: The 10 newest movies and shows nobody has started.
+          type: array
+          items:
+            type: object
+            required: [title, added_at]
+            properties:
+              title: { $ref: "#/components/schemas/InsightsTitleRef" }
+              added_at: { type: string, format: date-time }
+        genres:
+          description: Plays per genre, most first, at most 12. A play counts once for each genre of its title.
+          type: array
+          items: { $ref: "#/components/schemas/InsightsCount" }
+    InsightsPeople:
+      description: Body of `getInsightsPeople`.
+      type: object
+      required: [range, summary, users]
+      properties:
+        range: { $ref: "#/components/schemas/InsightsRange" }
+        summary:
+          type: object
+          required: [active_users, plays, watch_ms]
+          properties:
+            active_users: { type: integer, minimum: 0 }
+            plays: { type: integer, minimum: 0 }
+            watch_ms: { type: integer, minimum: 0 }
+        users:
+          type: array
+          items:
+            type: object
+            required: [id, name, plays, watch_ms, direct_pct, completed_pct, last_seen_at, live, top_title]
+            properties:
+              id: { type: string }
+              name: { type: string }
+              plays: { type: integer, minimum: 0 }
+              watch_ms: { type: integer, minimum: 0 }
+              direct_pct: { type: number, minimum: 0, maximum: 100, description: "Share of the user's plays that were direct (remux)." }
+              completed_pct: { type: number, minimum: 0, maximum: 100 }
+              last_seen_at: { type: string, format: date-time, description: "The user's latest session in the range, last seen." }
+              live: { type: boolean }
+              top_title:
+                description: The movie or show the user watched most in the range, by watch time.
+                oneOf:
+                  - { $ref: "#/components/schemas/InsightsTitleRef" }
+                  - { type: "null" }
+    InsightsDevices:
+      description: Body of `getInsightsDevices`. Counts sessions.
+      type: object
+      required: [range, summary, clients, reasons, resolutions, codecs]
+      properties:
+        range: { $ref: "#/components/schemas/InsightsRange" }
+        summary:
+          type: object
+          required: [sessions, direct, transcode]
+          properties:
+            sessions: { type: integer, minimum: 0 }
+            direct: { type: integer, minimum: 0, description: "Sessions that remuxed (direct play)." }
+            transcode: { type: integer, minimum: 0 }
+        clients:
+          description: Per client name, most sessions first, at most 20. A session with no client name counts as "Unknown client".
+          type: array
+          items:
+            type: object
+            required: [name, sessions, transcode, last_seen_at]
+            properties:
+              name: { type: string }
+              sessions: { type: integer, minimum: 0 }
+              transcode: { type: integer, minimum: 0 }
+              last_seen_at: { type: string, format: date-time }
+        reasons:
+          description: Why sessions transcoded, most first.
+          type: array
+          items: { $ref: "#/components/schemas/InsightsCount" }
+        resolutions:
+          description: |
+            The source picture size: `2160p`, `1080p`, `720p`, `SD` or
+            `Unknown`, in that order, only the ones seen.
+          type: array
+          items:
+            type: object
+            required: [name, sessions, transcode]
+            properties:
+              name: { type: string }
+              sessions: { type: integer, minimum: 0 }
+              transcode: { type: integer, minimum: 0 }
+        codecs:
+          description: The source video codec, most sessions first.
+          type: array
+          items:
+            type: object
+            required: [name, sessions, transcode]
+            properties:
+              name: { type: string }
+              sessions: { type: integer, minimum: 0 }
+              transcode: { type: integer, minimum: 0 }
+    InsightsBandwidth:
+      description: Body of `getInsightsBandwidth`.
+      type: object
+      required: [range, summary, days, users]
+      properties:
+        range: { $ref: "#/components/schemas/InsightsRange" }
+        summary:
+          type: object
+          required: [bytes, daily_avg_bytes, peak_bytes_per_s, peak_day]
+          properties:
+            bytes: { type: integer, minimum: 0 }
+            daily_avg_bytes: { type: integer, minimum: 0, description: "`bytes` over the days in `days`." }
+            peak_bytes_per_s: { type: integer, minimum: 0 }
+            peak_day: { type: [string, "null"], format: date }
+        days:
+          type: array
+          items: { $ref: "#/components/schemas/InsightsDay" }
+        users:
+          description: Bytes per user from their sessions in the range, most first, at most 10.
+          type: array
+          items:
+            type: object
+            required: [id, name, bytes]
+            properties:
+              id: { type: string }
+              name: { type: string }
+              bytes: { type: integer, minimum: 0 }
+    InsightsProblems:
+      description: Body of `getInsightsProblems`.
+      type: object
+      required: [range, summary, series, codes, recent, failed_starts]
+      properties:
+        range: { $ref: "#/components/schemas/InsightsRange" }
+        summary:
+          type: object
+          required: [reported, open, failed_starts, sessions]
+          properties:
+            reported: { type: integer, minimum: 0, description: "Issues reported in the range." }
+            open: { type: integer, minimum: 0, description: "Of those, still open." }
+            failed_starts: { type: integer, minimum: 0, description: "Sessions in the range that ended without any media bytes." }
+            sessions: { type: integer, minimum: 0, description: "All sessions in the range, for the rate." }
+        series:
+          description: One entry per bucket, oldest first, every bucket present.
+          type: array
+          items:
+            type: object
+            required: [start, reported, failed_starts]
+            properties:
+              start: { type: string, format: date-time }
+              reported: { type: integer, minimum: 0 }
+              failed_starts: { type: integer, minimum: 0 }
+        codes:
+          description: Reported issues per error code, most first.
+          type: array
+          items: { $ref: "#/components/schemas/InsightsCount" }
+        recent:
+          description: The 10 newest issues reported in the range.
+          type: array
+          items:
+            type: object
+            required: [id, code, title, reporter, status, created_at]
+            properties:
+              id: { type: string }
+              code: { type: string }
+              title: { type: string }
+              reporter: { type: string }
+              status: { type: string, enum: [open, resolved] }
+              created_at: { type: string, format: date-time }
+        failed_starts:
+          description: The 10 newest sessions that ended without media bytes.
+          type: array
+          items:
+            type: object
+            required: [user, title, client_name, mode, started_at]
+            properties:
+              user: { type: string, description: "The user's display name." }
+              title: { type: string, description: "\"Show S1E2\" for an episode, \"Title (Year)\" for a movie." }
+              client_name: { type: string }
+              mode: { type: string, enum: [remux, transcode] }
+              started_at: { type: string, format: date-time }
     DirectoryListing:
       type: object
       description: |

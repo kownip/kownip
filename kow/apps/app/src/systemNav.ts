@@ -21,6 +21,7 @@ export interface NavItem {
 const NAV_GROUPS: NavItem[][] = [
   [
     { icon: 'dashboard', label: 'Dashboard', to: '/dashboard' },
+    { icon: 'insights', label: 'Insights', to: '/insights' },
     { icon: 'libraries', label: 'Library', to: '/library' },
     { icon: 'requests', label: 'Requests', to: '/requests', badge: 'requests', acquisition: true },
     { icon: 'releases', label: 'Releases', to: '/releases', acquisition: true },

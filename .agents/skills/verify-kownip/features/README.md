@@ -1,7 +1,7 @@
 # kownip verification map
 
 This folder is the maintained list of what kownip does for a user and what proves that it works. Read this index,
-then use the feature file as the recipe. The map covers search, the Home layout on wide windows, the settings pages at every width, the Reduce motion preference, player seeking, the player subtitle size, the acquisition switch, what the app hides while acquisition is off, and a 4K film from Usenet on demand on a new server. Add other features with the
+then use the feature file as the recipe. The map covers search, the Home layout on wide windows, the settings pages at every width, the Reduce motion preference, player seeking, the player subtitle size, the acquisition switch, what the app hides while acquisition is off, a 4K film from Usenet on demand on a new server, and the admin Insights page. Add other features with the
 same shape.
 
 ## Baseline preconditions
@@ -54,4 +54,5 @@ Each feature file starts with an H1 and one paragraph on what the user sees. The
 | Settings pages at ultrawide, desktop and phone: layout, width, no errors | [settings-pages.md](./settings-pages.md) | `settings-pages` | passes (2026-12-14) |
 | The acquisition switch (off, on, off) | [acquisition.md](./acquisition.md) | `acquisition`, after `launch --fresh` | fails at `acq-default` on the `usenet.layouts` app bug (2026-12-14, Gotchas); passes past it |
 | Nothing of acquisition while it is off, desktop and phone | [acquisition-hidden.md](./acquisition-hidden.md) | `acquisition-hidden`, and Bombadil `fuzz acquisition-off`, after `launch --fresh` | fails at `/admin/jobs` and in the admin fuzz on the `usenet.layouts` app bug (2026-12-14, see acquisition.md); passes past it, viewer fuzz passes |
+| Admin Insights: a play is recorded and every tab lays out at three widths | [admin-insights.md](./admin-insights.md) | `admin-insights`, after `launch --fresh` | passes (2026-12-14) |
 | A new server gets a 4K film on demand and plays it (Chrome, WebKit) | [watch-on-demand-4k.md](./watch-on-demand-4k.md) | `watch-on-demand-4k`, after `launch --usenet`; `VERIFY_BROWSER=webkit` for Safari's engine | passes in Chrome and WebKit (2026-12-14, after the HDR10 fix in Gotchas); Safari is checked by hand |

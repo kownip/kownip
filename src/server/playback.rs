@@ -10,15 +10,26 @@ use moss_platform::timestamp::Timestamp;
 use moss_playback::sessions::{self, Audio, Output, Registry, Video};
 use moss_playback::start;
 
-/// Opens a playback session for each answer of the start endpoint.
+/// Opens a playback session for each answer of the start endpoint, and its
+/// playback history row when a recorder is set.
 pub struct StartSessions {
     registry: Arc<Registry>,
+    history: Option<Arc<moss_playback::history::Recorder>>,
 }
 
 impl StartSessions {
     /// Wraps the registry.
     pub fn new(registry: Arc<Registry>) -> StartSessions {
-        StartSessions { registry }
+        StartSessions {
+            registry,
+            history: None,
+        }
+    }
+
+    /// Records each opened session in the playback history.
+    pub fn with_history(mut self, history: Arc<moss_playback::history::Recorder>) -> StartSessions {
+        self.history = Some(history);
+        self
     }
 }
 
@@ -41,6 +52,7 @@ impl start::Sessions for StartSessions {
             episode: opened.item.episode,
             year: opened.item.year,
         };
+        let row = self.history.as_ref().map(|_| history_row(&opened, now));
         session.file_id = opened.file_id;
         session.mode = opened.mode;
         session.transcode_reason = opened.transcode_reason;
@@ -52,7 +64,36 @@ impl start::Sessions for StartSessions {
         session.video = opened.video.as_ref().map(session_video);
         session.audio = opened.audio.as_ref().map(session_audio);
         session.output = opened.output.as_ref().map(session_output);
-        Ok(self.registry.start(session, now))
+        let id = self.registry.start(session, now);
+        if let (Some(history), Some(mut row)) = (&self.history, row) {
+            row.session_id = id.clone();
+            history.opened(row).await;
+        }
+        Ok(id)
+    }
+}
+
+/// The history row of a session that opens at `now`, without its id and
+/// positions (the recorder sets them).
+fn history_row(opened: &start::OpenedSession, now: Timestamp) -> moss_playback::history::Row {
+    let video = opened.video.as_ref();
+    moss_playback::history::Row {
+        user_id: opened.user_id.clone(),
+        owner_kind: opened.kind.clone(),
+        owner_id: opened.item_id.clone(),
+        series_id: opened.series_id.clone(),
+        library_id: opened.library_id.clone(),
+        file_id: opened.file_id.clone(),
+        client_name: opened.client_name.clone(),
+        mode: opened.mode.clone(),
+        transcode_reason: opened.transcode_reason.clone(),
+        video_codec: video.map(|v| v.codec.clone()).unwrap_or_default(),
+        video_width: video.map_or(0, |v| v.width),
+        video_height: video.map_or(0, |v| v.height),
+        duration_ms: opened.duration_ms,
+        started_at: now,
+        last_seen_at: now,
+        ..Default::default()
     }
 }
 

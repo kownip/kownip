@@ -555,6 +555,63 @@ and the page is a `.kow-set-page` (at most `--set-page-w`, centred). Every figur
 - Phone: the shared settings layout stacks each intro over its panels; the buttons wrap under the title.
 - Page CSS: `Dashboard.css` (tiles, meter, header actions, skeleton). The layout is the shared `Settings.css`.
 
+## Insights
+
+`apps/app/src/admin/pages/insights/Insights.tsx` (route `/insights`, after Dashboard in the side rail and the phone's
+More list) shows what people watched and how the server delivered it over a range, modelled on the Silo media
+server's admin Insights page. moss records one playback history row per session and a daily record of peaks; the
+`InsightsRange` schema in `api/openapi.yaml` defines a play, watch time and completion. The hooks are in
+`admin/api/queries/insights.ts` (`GET /api/v1/admin/insights/<tab>`).
+
+It is a page of data, not a settings page: no `SettingsTabs`, no `SettingsSection`, no `.kow-set-page`. The layout
+follows Silo's Insights page. The page (`.ins-page`) caps at `--data-page-w` and is a size container, so its grids
+follow the page's width.
+
+- Header: `PageHeader` "Insights" with the `insights` lead. At the right: **Reset** (`.btn.ghost`, only while a filter
+  differs from its default; it clears the range, its days, the time zone, the library and the user, and keeps the tab)
+  and **Refresh** (outlined `.btn`; it says "Refreshing…" and turns its arrow while it reads again).
+- Tabs: `LineTabs` (`components/LineTabs.tsx`), real `tab` and `tabpanel` roles: **Playback**, **Titles**, **Library**,
+  **People**, **Devices**, **Bandwidth**, **Problems**. On a narrow page the bar scrolls sideways.
+- Filters, under the tabs, on one `Surface` panel that wraps on a narrow page: at the left the range presets
+  (`PresetGroup`: 7 days, 30 days (default), 90 days, 1 year, All time, Custom); Custom adds two date fields (first and
+  last day). Pushed to the right: **Library**, **User** and **Time zone** (`Select`). The time zone is the browser's by
+  default; the menu offers UTC, common zones, then every zone the browser lists. A range starts at midnight in that
+  zone, so the request stays the same all day. A Custom range ends at the end of its last day; while that day has not
+  ended, `to` is left out and moss ends the range now.
+- The address holds the view: `?tab=titles&range=custom&from=2026-11-01&to=2026-11-30&tz=UTC&library=…&user=…&sort=watch`.
+  A value at its default is left out; `tz` is left out while it is the browser's zone.
+- Each tab: first a row of figures (`Kpis`, shared `Tile`s; a region named "Overview", with a line under it that says
+  what the figures count): four go two across, and four across from 960px; three share the row from 560px. Then cards
+  (`Card`: a `Surface` panel and a region named by its title; title and description at the top left, the card's
+  toggles at the top right, the chart or list under them). `Pair` puts two cards side by side from 960px:
+  - Playback: Plays over time (Measure and Split toggles); When people watch | Peak streams; Active people.
+  - Titles: the "Rank the lists by" toggle at the right; Movies | Shows; Libraries | Often left unfinished.
+  - Library: Coverage; Plays by genre | Titles added; Newest unplayed.
+  - People: People (one row per person).
+  - Devices: Transcode reasons | Clients; Resolution | Video codec.
+  - Bandwidth: Per day (Measure toggle); Data per person.
+  - Problems: Over time; Issues by code; Recent issues (with "All issues"); Recent failed starts.
+  Lists of rows use `Rows` (`components/Rows.tsx`) inside the card.
+- One file per tab (`PlaybackTab.tsx` …); shared parts (figures row, card, pair, list row, history notes, the error
+  panel with Retry, the skeleton) are in `InsightsParts.tsx`; formats, ranges, days, zones and the tab list in
+  `insightsModel.ts`.
+- History: with `history_since` null the tab says nothing has been recorded yet; when the range starts earlier it says
+  when history starts, and history charts drop the buckets before it. Peaks and bandwidth days are UTC days and the
+  page says so (moss keeps the daily record in UTC).
+- States: a skeleton per tab on first load (the figures row, a card, two cards); a new range keeps the old figures,
+  dimmed, until the answer comes; each tab has its own error panel.
+- Phone: the actions take their own line under the title, the filter row wraps (the selects go under the presets),
+  the tab bar scrolls, and every card is full width.
+
+### Charts
+
+`apps/app/src/admin/components/charts/` holds the admin's charts: `ColumnChart` (columns, stacked when given two
+series), `LineChart`, `Heatmap` (the 7 × 24 hour-of-week grid) and `BarList` (ranked rows with a thin bar; it draws no surface of its own and sits in its card). They
+draw in SVG or CSS and share `ChartFrame`: a named `figure`, a legend for two series, a plot that takes the focus and
+moves its pick with the arrow keys (read out through a live line), a tooltip, and "Show the numbers", a scrolling table
+of every value. A chart of one series uses `--accent`; a split in two uses `--chart-1` then `--chart-2`. Text never
+takes a chart colour. Use these for a new chart; do not add a chart library.
+
 ## Jobs wording
 
 A job is never shown with generic text ("No result yet", a bare dash, "Removed library" for a job that has no

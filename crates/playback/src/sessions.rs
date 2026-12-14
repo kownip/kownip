@@ -146,6 +146,30 @@ pub struct View {
     pub bitrate_bps: Option<i64>,
 }
 
+/// Where a session stands at one instant, as [`Registry::states`] reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Liveness {
+    /// Listed: a request arrived within the drop gap and the link is valid.
+    Live,
+    /// Not listed for lack of requests; the next request lists it again.
+    Dropped,
+    /// The link expired: no request can reach the session again.
+    Expired,
+}
+
+/// One session's progress for the playback history.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct State {
+    /// The session id.
+    pub id: String,
+    /// The last request that touched the session.
+    pub last_seen_at: Timestamp,
+    /// The media bytes served so far.
+    pub bytes: u64,
+    /// Whether it is listed, dropped or expired.
+    pub liveness: Liveness,
+}
+
 /// Holds the sessions. It is safe for concurrent use.
 pub struct Registry {
     idle: i64,
@@ -261,6 +285,30 @@ impl Registry {
                 .then_with(|| a.session.id.cmp(&b.session.id))
         });
         out
+    }
+
+    /// Returns every session the registry still holds at `now`, listed or not,
+    /// with how far along it is: what the playback history recorder reads. An
+    /// expired session may already be gone from the map; a caller treats a
+    /// missing id the same as [`Liveness::Expired`].
+    pub fn states(&self, now: Timestamp) -> Vec<State> {
+        let inner = self.inner.lock().expect("sessions: lock");
+        inner
+            .sessions
+            .iter()
+            .map(|(id, session)| State {
+                id: id.clone(),
+                last_seen_at: session.last_seen_at,
+                bytes: session.bytes,
+                liveness: if expired(session, now) {
+                    Liveness::Expired
+                } else if dropped(session, now, self.drop) {
+                    Liveness::Dropped
+                } else {
+                    Liveness::Live
+                },
+            })
+            .collect()
     }
 
     /// Returns how many sessions are listed at `now` and how many of them

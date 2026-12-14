@@ -697,6 +697,63 @@ CREATE TABLE progress_revisions (
     revision BIGINT NOT NULL
 );
 
+-- Playback history: one row per playback session, for the admin insights. The
+-- start endpoint writes the row when the session opens; the history recorder
+-- (crates/playback/src/history) moves last_seen_at and bytes, and closes the
+-- row when the session goes quiet or its link expires: ended_at is then the
+-- last request, end_position_ms and completed come from watch_progress, and
+-- watch_ms is how far the position moved forward, capped at last_seen_at minus
+-- started_at. A request after the close reopens the row (ended_at back to
+-- NULL); the next close computes the values again. A row a crash left open is
+-- closed at the next start. owner_id points at movies.id or episodes.id and
+-- series_id at series.id, with no foreign keys, so the history outlives a
+-- deleted title. mode is `remux` or `transcode`; transcode_reason is empty
+-- for a remux. video_* describe the source picture, 0 or empty when unknown.
+CREATE TABLE playback_history (
+	session_id        TEXT PRIMARY KEY,
+	user_id           TEXT NOT NULL,
+	owner_kind        TEXT NOT NULL CHECK (owner_kind IN ('movie', 'episode')),
+	owner_id          TEXT NOT NULL,
+	series_id         TEXT,
+	library_id        TEXT NOT NULL,
+	file_id           TEXT NOT NULL,
+	client_name       TEXT NOT NULL,
+	mode              TEXT NOT NULL CHECK (mode IN ('remux', 'transcode')),
+	transcode_reason  TEXT NOT NULL,
+	video_codec       TEXT NOT NULL,
+	video_width       INTEGER NOT NULL,
+	video_height      INTEGER NOT NULL,
+	duration_ms       BIGINT NOT NULL,
+	started_at        BIGINT NOT NULL,
+	last_seen_at      BIGINT NOT NULL,
+	ended_at          BIGINT,
+	start_position_ms BIGINT NOT NULL,
+	end_position_ms   BIGINT NOT NULL,
+	watch_ms          BIGINT NOT NULL,
+	completed         BOOLEAN NOT NULL DEFAULT FALSE,
+	bytes             BIGINT NOT NULL
+);
+-- The insights read a range of start times, for everyone or for one user.
+CREATE INDEX playback_history_started ON playback_history (started_at);
+CREATE INDEX playback_history_user_started ON playback_history (user_id, started_at);
+-- "Never started" asks whether a movie or a show has any row.
+CREATE INDEX playback_history_owner ON playback_history (owner_id);
+CREATE INDEX playback_history_series ON playback_history (series_id);
+
+-- The daily record: per UTC day (`YYYY-MM-DD`), the most playback sessions and
+-- transcodes open at once, the peak send speed and the media bytes sent, folded
+-- from the 10-second metrics samples. peak_at is the first sample that saw
+-- peak_streams. Rows are written about once a minute with MAX for the peaks
+-- and + for bytes, so a restart adds to the day instead of replacing it.
+CREATE TABLE playback_daily (
+	day              TEXT PRIMARY KEY,
+	peak_streams     BIGINT NOT NULL,
+	peak_transcodes  BIGINT NOT NULL,
+	peak_bytes_per_s BIGINT NOT NULL,
+	bytes            BIGINT NOT NULL,
+	peak_at          BIGINT NOT NULL
+);
+
 -- ========================================================================
 -- Tasks and jobs
 -- ========================================================================

@@ -4,6 +4,7 @@ import { ApiDocsIcon } from './ApiDocsIcon'
 import { AppsIcon } from './AppsIcon'
 import { DashboardIcon } from './DashboardIcon'
 import type { IconProps } from './Icon'
+import { InsightsIcon } from './InsightsIcon'
 import { InspectorIcon } from './InspectorIcon'
 import { IssuesIcon } from './IssuesIcon'
 import { JobsIcon } from './JobsIcon'
@@ -20,6 +21,7 @@ import { UsersIcon } from './UsersIcon'
 
 const NAV_ICONS = {
   dashboard: DashboardIcon,
+  insights: InsightsIcon,
   libraries: LibrariesIcon,
   inspector: InspectorIcon,
   jobs: JobsIcon,
