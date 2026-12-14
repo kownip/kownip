@@ -7,7 +7,7 @@ import { deferredRowKey, fetchDeferredRow, DEFERRED_ROW_KEY, type DeferredRow } 
 import { readHomeCopy } from '../homeCopy'
 import { prioritizeRow, scheduleRow } from '../deferredRows'
 import { MAX_ROW, type Title } from '../model'
-import { cardCssWidth, useCardSize } from '../../cardSize'
+import { cardCssWidth, useCardSize, useWindowCardScale } from '../../cardSize'
 import { TITLE_ART, openTitle, pendingCardShelf, rememberCardFocus, restoreCardFocus, shrinkName, type Origin } from '../../title/transition'
 import { prefetchTitle } from '../../title/prefetch'
 import { useLoadingId } from '../../player/context'
@@ -70,7 +70,8 @@ function Card({ t, wide, preview: hoverPreview, reveal, shelf, fade, heroCurrent
   }, [])
   const poster = posterSrc(t.poster, getConfig().apiBase)
   const cardSize = useCardSize()
-  const cssWidth = cardCssWidth(cardSize, !!wide, phone)
+  const windowScale = useWindowCardScale()
+  const cssWidth = cardCssWidth(cardSize, !!wide, phone, windowScale)
   const status = imageState && imageState.url === poster ? imageState.status : undefined
   const blank = !poster || status === 'error'
   // A card that showed its placeholder keeps it under the picture that arrives, so it does not flash to the skeleton.

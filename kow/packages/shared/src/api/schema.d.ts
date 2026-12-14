@@ -143,8 +143,8 @@ export interface paths {
          *
          *     A section that cannot be built is reported in `unavailable` and left
          *     out of the body, so one failing part does not hide the rest.
-         *     `libraries`, `library_counts`, `resources`, `metadata_providers` and
-         *     `streams` can fail this way. A database that does not answer shows as
+         *     `libraries`, `library_counts`, `resources`, `metadata_providers`,
+         *     `streams` and `watching` can fail this way. A database that does not answer shows as
          *     `health.status: unhealthy` and the response is still 200.
          */
         get: operations["getDashboard"];
@@ -8550,8 +8550,11 @@ export interface components {
             key: string;
             /**
              * @description What the job runs on, in words; set for `request-search`,
-             *     `title-search` and `title-move`, null for the other kinds (their
-             *     `key` names a library or a provider). A film has its year
+             *     `title-search`, `title-move` and `segments.now`, null for the
+             *     other kinds (their `key` names a library, a provider or the kind).
+             *     `segments.now` names its series ("Severance"), season
+             *     ("Severance · Season 2", "Severance · Specials"), film, or a
+             *     file's episode ("Severance · S02E04") or film. A film has its year
              *     ("Dune (2021)"); a series request adds what it asks for
              *     ("Severance · Season 2", "Severance · S02E04",
              *     "Severance · Season 2 · 3 episodes", "Severance · All seasons").
@@ -8610,9 +8613,11 @@ export interface components {
              *     - `download-client-redownload`:
              *       `DownloadClientRedownloadJobResult`.
              *     - `export_strm`: `StrmExportJobResult`.
-             *     - `segments`, `segments.now` and `segments.community`: no result.
+             *     - `segments`, `segments.now` and `segments.community`:
+             *       `SegmentsJobResult` (what the comparisons and lookups found so
+             *       far; set while the job runs).
              */
-            result?: components["schemas"]["ScanResult"] | components["schemas"]["MetadataResult"] | components["schemas"]["MetadataProgress"] | components["schemas"]["TitleSearchJobResult"] | components["schemas"]["TitleMoveJobResult"] | components["schemas"]["WantedJobResult"] | components["schemas"]["RssSyncJobResult"] | components["schemas"]["FastStartJobResult"] | components["schemas"]["UsenetHealthJobResult"] | components["schemas"]["DownloadClientRedownloadJobResult"] | components["schemas"]["StrmExportJobResult"];
+            result?: components["schemas"]["ScanResult"] | components["schemas"]["MetadataResult"] | components["schemas"]["MetadataProgress"] | components["schemas"]["TitleSearchJobResult"] | components["schemas"]["TitleMoveJobResult"] | components["schemas"]["WantedJobResult"] | components["schemas"]["RssSyncJobResult"] | components["schemas"]["FastStartJobResult"] | components["schemas"]["UsenetHealthJobResult"] | components["schemas"]["DownloadClientRedownloadJobResult"] | components["schemas"]["StrmExportJobResult"] | components["schemas"]["SegmentsJobResult"];
             /** @description Things the job noticed that did not stop it. Omitted when none. */
             warnings?: string[];
             /** @description Set when `state` is `failed`. */
@@ -11695,6 +11700,21 @@ export interface components {
             }[];
         };
         /**
+         * @description The `result` of a `segments`, `segments.now` or `segments.community`
+         *     job: what its finished season and film comparisons, and community
+         *     lookups, found. Each one adds its counts, so a running job shows what
+         *     it found so far. Absent until the first comparison or lookup ends (a
+         *     job that only planned, because nothing changed, has none).
+         */
+        SegmentsJobResult: {
+            /** @description Files compared or looked up. */
+            files: number;
+            /** @description Of those, files that have at least one segment now. */
+            with_segments: number;
+            /** @description Segments (intros, recaps, credits, previews) those files have now. */
+            segments: number;
+        };
+        /**
          * @description The `result` of a `fast-start` job: how the fetch of its last file
          *     ended. Each task fetches the start of one Usenet stream ahead and
          *     replaces the result.
@@ -12837,6 +12857,28 @@ export interface components {
             /** @description Omitted when unknown. For an episode, the series' year. */
             year?: number;
         };
+        /** @description One user's last playback of one title, from the saved positions. */
+        RecentWatch: {
+            user: components["schemas"]["StreamUser"];
+            item: components["schemas"]["StreamItem"];
+            /**
+             * Format: int64
+             * @description Where the user stopped.
+             */
+            position_ms: number;
+            /**
+             * Format: int64
+             * @description The title's duration; omitted when unknown.
+             */
+            duration_ms?: number;
+            /** @description The title counts as watched. */
+            watched: boolean;
+            /**
+             * Format: date-time
+             * @description When the position was last saved.
+             */
+            updated_at: string;
+        };
         /**
          * @description Body of `getDashboard`. `unavailable` names the sections that could not
          *     be built; each is then absent.
@@ -12844,7 +12886,7 @@ export interface components {
         Dashboard: {
             /** Format: date-time */
             generated_at: string;
-            unavailable: ("libraries" | "library_counts" | "jobs" | "resources" | "metadata_providers" | "streams")[];
+            unavailable: ("libraries" | "library_counts" | "jobs" | "resources" | "metadata_providers" | "streams" | "watching")[];
             health: {
                 /** @enum {string} */
                 status: "ok" | "unhealthy";
@@ -12976,6 +13018,17 @@ export interface components {
                 last_error?: string;
             }[];
             streams?: components["schemas"]["Streams"];
+            /**
+             * @description Recently watched: the newest saved positions of every user, newest
+             *     first, at most `watching` of them. An entry is a title a user
+             *     played (a position above zero) or marked watched. An entry whose
+             *     user or title no longer exists is left out. Unlike `streams`, it
+             *     is read from the database, so it survives a restart. `watching` is
+             *     listed in `unavailable` when it cannot be read.
+             */
+            watching?: {
+                items: components["schemas"]["RecentWatch"][];
+            };
         };
     };
     responses: {
@@ -13491,6 +13544,8 @@ export interface operations {
                 jobs?: number;
                 /** @description How many recent activity events to include. */
                 activity?: number;
+                /** @description How many recently watched entries to include. */
+                watching?: number;
             };
             header?: never;
             path?: never;

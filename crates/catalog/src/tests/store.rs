@@ -564,3 +564,63 @@ async fn stamp_files_500k() {
         elapsed.as_micros() as f64 / ROWS as f64
     );
 }
+
+/// The probe is stored apart from the file row: a file reads back with it, a
+/// stamp leaves it alone, a save without it removes it, and it goes with the
+/// file.
+#[tokio::test]
+async fn media_info_lives_in_its_own_table() {
+    let (store, db) = clock_store().await;
+    let library = library(&store).await;
+    let dune = movie(&store, &library, "Dune", 2021).await;
+    let mut file = file(&store, &library, &dune, "Dune (2021)/Dune.mkv").await;
+
+    let file_id = file.id.clone();
+    let count = || async {
+        let row = db
+            .query("SELECT COUNT(*) AS n FROM video_file_media WHERE file_id = ?")
+            .bind(file_id.clone())
+            .fetch_one(&db)
+            .await
+            .expect("count");
+        row.get::<i64>("n").expect("n")
+    };
+    assert_eq!(count().await, 0, "an unprobed file has no probe row");
+
+    file.media_info = r#"{"container":"matroska"}"#.to_string();
+    store
+        .save_video_file(&mut file, &mut [])
+        .await
+        .expect("save");
+    let got = store.get_video_file(&file.id).await.expect("get");
+    assert_eq!(got.media_info, file.media_info);
+    assert_eq!(count().await, 1);
+
+    store
+        .stamp_files(&[file.id.clone()], "scan-1")
+        .await
+        .expect("stamp");
+    let got = store.get_video_file(&file.id).await.expect("get");
+    assert_eq!(got.media_info, file.media_info, "a stamp keeps the probe");
+
+    file.media_info.clear();
+    store
+        .save_video_file(&mut file, &mut [])
+        .await
+        .expect("save");
+    let got = store.get_video_file(&file.id).await.expect("get");
+    assert!(got.media_info.is_empty());
+    assert_eq!(count().await, 0);
+
+    file.media_info = "{}".to_string();
+    store
+        .save_video_file(&mut file, &mut [])
+        .await
+        .expect("save");
+    db.query("DELETE FROM video_files WHERE id = ?")
+        .bind(file.id.clone())
+        .execute(&db)
+        .await
+        .expect("delete");
+    assert_eq!(count().await, 0, "the probe goes with its file");
+}

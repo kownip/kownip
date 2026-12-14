@@ -247,8 +247,11 @@ CREATE TABLE people (
     UNIQUE (provider, provider_id)
 );
 
+-- A credit has no id of its own: an owner's credits are replaced as a set and
+-- read by owner, and this is the largest table (about 1,300 rows per series
+-- with its seasons and episodes), so a key nothing reads is not worth its
+-- column and index.
 CREATE TABLE credits (
-    id TEXT PRIMARY KEY,
     owner_kind TEXT NOT NULL CHECK (owner_kind IN ('movie', 'series', 'season', 'episode')),
     owner_id TEXT NOT NULL,
     provider TEXT NOT NULL,
@@ -310,17 +313,17 @@ CREATE TABLE libraries (
 	-- of the libraries the user may see, so a revalidation answers 304 without a
 	-- title query.
 	updated_at BIGINT NOT NULL DEFAULT 0,
-	-- auto_metadata is the per-library automatic-lookup switch: when 0, a scan does
+	-- auto_metadata is the per-library automatic-lookup switch: when off, a scan does
 	-- not hand its new titles to metadata (docs/task-scheduler.md). It defaults
 	-- to on.
-	auto_metadata INTEGER NOT NULL DEFAULT 1,
+	auto_metadata BOOLEAN NOT NULL DEFAULT TRUE,
 	-- A library's scan schedule as text: an interval such as `6h0m0s`, a cron
 	-- schedule such as `0 3 * * *`, or empty for the interval in scan_interval_s.
 	-- scan_interval_s keeps the interval in seconds, and is 0 for cron or manual.
 	scan_schedule TEXT NOT NULL DEFAULT '',
 	-- lounge_sharing: whether members of a Lounge Room may watch this library's
 	-- titles through a room pass. It defaults to on.
-	lounge_sharing INTEGER NOT NULL DEFAULT 1
+	lounge_sharing BOOLEAN NOT NULL DEFAULT TRUE
 );
 
 -- Collections (KOW request 18). A collection is a provider's grouping of
@@ -421,15 +424,6 @@ CREATE INDEX movies_year_title ON movies (year, sort_title, id);
 CREATE INDEX movies_collection_added ON movies (collection_id, added_at, id);
 CREATE UNIQUE INDEX movies_library_metadata ON movies (library_id, metadata_id);
 
--- Raw provider payload, so new columns can be filled without refetching.
-CREATE TABLE movie_provider_data (
-	movie_id   TEXT NOT NULL REFERENCES movies (id) ON DELETE CASCADE,
-	provider   TEXT NOT NULL,
-	fetched_at BIGINT NOT NULL,
-	payload    TEXT NOT NULL,
-	PRIMARY KEY (movie_id, provider)
-);
-
 -- Shows: series, seasons and episodes. These mirror the movie columns that
 -- apply, so metadata refreshes and browse work the same way.
 CREATE TABLE series (
@@ -502,6 +496,7 @@ CREATE TABLE seasons (
 	monitored BOOLEAN NOT NULL DEFAULT FALSE,
 	UNIQUE (series_id, number)
 );
+CREATE INDEX seasons_metadata ON seasons (metadata_id);
 
 CREATE TABLE episodes (
 	id                  TEXT PRIMARY KEY,
@@ -536,16 +531,6 @@ CREATE INDEX episodes_absolute ON episodes (series_id, absolute_number);
 CREATE INDEX episodes_metadata ON episodes (metadata_id);
 CREATE INDEX episodes_season_has_file ON episodes (season_id, has_file);
 
--- Raw provider payload for a series, so new columns can be filled without
--- refetching. Mirrors movie_provider_data.
-CREATE TABLE series_provider_data (
-	series_id  TEXT NOT NULL REFERENCES series (id) ON DELETE CASCADE,
-	provider   TEXT NOT NULL,
-	fetched_at BIGINT NOT NULL,
-	payload    TEXT NOT NULL,
-	PRIMARY KEY (series_id, provider)
-);
-
 -- Tags for titles. Read support only: nothing writes this table yet, so it
 -- stays empty until a write path exists. added_at copies the title's added_at
 -- so a tag filter can walk (tag, added_at) in order. A row whose title is gone
@@ -576,6 +561,7 @@ CREATE TABLE title_history (
 	created_at   BIGINT NOT NULL
 );
 CREATE INDEX title_history_title ON title_history (title_kind, title_id, created_at);
+CREATE INDEX title_history_grab ON title_history (grab_id);
 
 -- Folders the scan walk skips: a title deleted with its files kept.
 CREATE TABLE scan_exclusions (
@@ -624,7 +610,6 @@ CREATE TABLE video_files (
 	edition     TEXT,
 	container   TEXT,
 	duration_ms BIGINT,
-	media_info  TEXT, -- full vodengine.MediaInfo JSON
 	probed_at   BIGINT,
 	added_at    BIGINT NOT NULL,
 	removed_at  BIGINT, -- soft delete, so a returning file is recognised
@@ -651,6 +636,15 @@ CREATE TABLE video_files (
 	UNIQUE (library_id, rel_path)
 );
 CREATE INDEX video_files_owner ON video_files (owner_kind, owner_id);
+
+-- The probe of a file: the full vodengine.MediaInfo JSON, about 10 KB. It has
+-- its own table so a write to video_files (every scan stamps scan_id on every
+-- file) does not rewrite it, and a read of video_files does not pass over it.
+-- No row means the file is not probed.
+CREATE TABLE video_file_media (
+	file_id    TEXT PRIMARY KEY REFERENCES video_files (id) ON DELETE CASCADE,
+	media_info TEXT NOT NULL
+);
 
 -- Queryable copy of MediaInfo.Tracks.
 CREATE TABLE tracks (

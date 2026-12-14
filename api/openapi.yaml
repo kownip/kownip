@@ -245,8 +245,8 @@ paths:
 
         A section that cannot be built is reported in `unavailable` and left
         out of the body, so one failing part does not hide the rest.
-        `libraries`, `library_counts`, `resources`, `metadata_providers` and
-        `streams` can fail this way. A database that does not answer shows as
+        `libraries`, `library_counts`, `resources`, `metadata_providers`,
+        `streams` and `watching` can fail this way. A database that does not answer shows as
         `health.status: unhealthy` and the response is still 200.
       tags: [admin]
       security:
@@ -260,6 +260,10 @@ paths:
         - name: activity
           in: query
           description: How many recent activity events to include.
+          schema: { type: integer, minimum: 0, maximum: 50, default: 10 }
+        - name: watching
+          in: query
+          description: How many recently watched entries to include.
           schema: { type: integer, minimum: 0, maximum: 50, default: 10 }
       responses:
         "401":
@@ -13163,8 +13167,11 @@ components:
           type: [string, "null"]
           description: |
             What the job runs on, in words; set for `request-search`,
-            `title-search` and `title-move`, null for the other kinds (their
-            `key` names a library or a provider). A film has its year
+            `title-search`, `title-move` and `segments.now`, null for the
+            other kinds (their `key` names a library, a provider or the kind).
+            `segments.now` names its series ("Severance"), season
+            ("Severance · Season 2", "Severance · Specials"), film, or a
+            file's episode ("Severance · S02E04") or film. A film has its year
             ("Dune (2021)"); a series request adds what it asks for
             ("Severance · Season 2", "Severance · S02E04",
             "Severance · Season 2 · 3 episodes", "Severance · All seasons").
@@ -13231,7 +13238,9 @@ components:
             - `download-client-redownload`:
               `DownloadClientRedownloadJobResult`.
             - `export_strm`: `StrmExportJobResult`.
-            - `segments`, `segments.now` and `segments.community`: no result.
+            - `segments`, `segments.now` and `segments.community`:
+              `SegmentsJobResult` (what the comparisons and lookups found so
+              far; set while the job runs).
           oneOf:
             - $ref: "#/components/schemas/ScanResult"
             - $ref: "#/components/schemas/MetadataResult"
@@ -13244,6 +13253,7 @@ components:
             - $ref: "#/components/schemas/UsenetHealthJobResult"
             - $ref: "#/components/schemas/DownloadClientRedownloadJobResult"
             - $ref: "#/components/schemas/StrmExportJobResult"
+            - $ref: "#/components/schemas/SegmentsJobResult"
         warnings:
           type: array
           items: { type: string }
@@ -16673,6 +16683,19 @@ components:
               to: { type: string, description: Relative to the new library root. }
               result: { type: string, enum: [moved, unchanged, failed, not_moved] }
               error: { type: string, description: Why it failed. }
+    SegmentsJobResult:
+      type: object
+      description: |
+        The `result` of a `segments`, `segments.now` or `segments.community`
+        job: what its finished season and film comparisons, and community
+        lookups, found. Each one adds its counts, so a running job shows what
+        it found so far. Absent until the first comparison or lookup ends (a
+        job that only planned, because nothing changed, has none).
+      required: [files, with_segments, segments]
+      properties:
+        files: { type: integer, description: Files compared or looked up. }
+        with_segments: { type: integer, description: "Of those, files that have at least one segment now." }
+        segments: { type: integer, description: "Segments (intros, recaps, credits, previews) those files have now." }
     FastStartJobResult:
       type: object
       description: |
@@ -17881,6 +17904,30 @@ components:
           type: integer
           minimum: 1
           description: "Omitted when unknown. For an episode, the series' year."
+    RecentWatch:
+      description: One user's last playback of one title, from the saved positions.
+      type: object
+      required: [user, item, position_ms, watched, updated_at]
+      properties:
+        user: { $ref: "#/components/schemas/StreamUser" }
+        item: { $ref: "#/components/schemas/StreamItem" }
+        position_ms:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Where the user stopped.
+        duration_ms:
+          type: integer
+          format: int64
+          minimum: 0
+          description: The title's duration; omitted when unknown.
+        watched:
+          type: boolean
+          description: The title counts as watched.
+        updated_at:
+          type: string
+          format: date-time
+          description: When the position was last saved.
     Dashboard:
       description: |
         Body of `getDashboard`. `unavailable` names the sections that could not
@@ -17893,7 +17940,7 @@ components:
           type: array
           items:
             type: string
-            enum: [libraries, library_counts, jobs, resources, metadata_providers, streams]
+            enum: [libraries, library_counts, jobs, resources, metadata_providers, streams, watching]
         health:
           type: object
           required: [status]
@@ -18048,3 +18095,17 @@ components:
                 description: Not reported yet, for the same reason as `last_success_at`.
         streams:
           $ref: "#/components/schemas/Streams"
+        watching:
+          type: object
+          description: |
+            Recently watched: the newest saved positions of every user, newest
+            first, at most `watching` of them. An entry is a title a user
+            played (a position above zero) or marked watched. An entry whose
+            user or title no longer exists is left out. Unlike `streams`, it
+            is read from the database, so it survives a restart. `watching` is
+            listed in `unavailable` when it cannot be read.
+          required: [items]
+          properties:
+            items:
+              type: array
+              items: { $ref: "#/components/schemas/RecentWatch" }

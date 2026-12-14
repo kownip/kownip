@@ -307,15 +307,6 @@ impl Service {
                             .context(&format!("metadata: set external id {}", info.provider))
                     })?;
             }
-            if !info.raw.is_empty() {
-                self.store
-                    .save_provider_data(movie_id, &info.provider, (self.now)(), &info.raw)
-                    .await
-                    .map_err(|e| {
-                        Error::Catalog(e)
-                            .context(&format!("metadata: save provider data {}", info.provider))
-                    })?;
-            }
         }
 
         // The film may have merged into an older row of its library.

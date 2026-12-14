@@ -37,6 +37,12 @@ the data in the parent folder.
 and storage rules that outlive any task. Most `*.md` files are git-ignored (internal
 docs stay local). `.gitignore` lists the ones that are tracked, this file included.
 
+## The public site
+
+`../kownip-site/` (its own repo) is kownip.com: the site users go to for information about the kownip
+server and its docs (install, setup, configuration, guides, under `/docs/`). User docs live there, not
+in this repo's `docs/`.
+
 ## Git worktrees
 
 Common worktree rules (which tools to use, where worktrees live, closing) are

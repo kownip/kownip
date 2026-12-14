@@ -12,11 +12,14 @@ import {
   elapsedSeconds,
   formatElapsed,
   jobStart,
+  jobStateKey,
   jobStateLabel,
   jobStateRank,
   canRerun,
   jobTarget,
+  jobDescription,
   jobTitle,
+  KIND_ABOUT,
   resultSummary,
   type JobRow,
   type JobSortKey,
@@ -73,10 +76,12 @@ const CELLS: Record<JobColumnId, (ctx: ColumnContext) => Pick<JobColumn, 'render
     render: (row) => (
       <>
         <span className="nm">{jobTitle(row)}</span>
-        <span className="p mono" title={row.library?.root_path}>{row.library?.root_path ?? row.job.key}</span>
+        {row.library
+          ? <span className="p mono" title={row.library.root_path}>{row.library.root_path}</span>
+          : <span className="p">{KIND_ABOUT[row.job.kind]}</span>}
         <span className="meta2">
           Started {when(jobStart(row.job), now)}
-          <span className="meta2-scan">{resultSummary(row.job) ?? row.job.error ?? 'No result yet'}</span>
+          <span className="meta2-scan">{jobDescription(row.job)}</span>
         </span>
       </>
     ),
@@ -106,7 +111,9 @@ const CELLS: Record<JobColumnId, (ctx: ColumnContext) => Pick<JobColumn, 'render
     render: (row) => {
       const text = resultSummary(row.job)
       if (row.job.state === 'failed' && row.job.error) return <span className="job-error">{row.job.error}</span>
-      return text ?? <Dash />
+      if (text) return text
+      // A finished job without a result had nothing to do; a queued or running one has no result yet.
+      return jobStateKey(row.job.state) === 'succeeded' && row.job.tasks.total <= 1 ? 'Nothing to do' : <Dash />
     },
   }),
   state: () => ({

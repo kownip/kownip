@@ -36,7 +36,7 @@ const acquisitionText = extract((state) => {
 
 /** The acquisition and online-search API routes that the page has asked for since it loaded. */
 const acquisitionRequests = extract((state) => {
-  const ASK = /^\/api\/v1\/(requests|fast-start|search\/online|admin\/(indexers|download-clients|download-queue|grabs|blocklist|quality-profiles|custom-formats|library-profiles|remote-path-mappings))(\/|$)|^\/api\/v1\/titles\/[^/]+\/acquisition/;
+  const ASK = /^\/api\/v1\/(requests|fast-start|search\/online|items\/[^/]+\/warm|admin\/(indexers|indexer-tests|download-clients|download-queue|grabs|blocklist|quality-profiles|custom-formats|custom-format-tests|library-profiles|remote-path-mappings|release-searches|requests\/|tags|libraries\/[^/]+\/quality-profile|series\/[^/]+\/(monitoring|search)|movies\/[^/]+\/(search|release-search)|episodes\/([^/]+\/search|monitored)|history\/[^/]+\/failed|files\/[^/]+\/health-check))(\/|$)|^\/api\/v1\/titles\/[^/]+\/acquisition/;
   return state.window.performance.getEntriesByType("resource")
     .map((e) => new URL(e.name).pathname)
     .filter((p) => ASK.test(p))
@@ -80,7 +80,7 @@ const goTo = registerCustomAction("goTo", async (_document, window, route: strin
 const ROUTES = [
   "/", "/library", "/search?q=dune", "/search?q=breaking", "/search?q=test", "/lounge", "/preferences/appearance",
   "/preferences/playback", "/more", "/more/system", "/admin/dashboard", "/admin/library", "/admin/library/settings/defaults",
-  "/admin/library/settings/naming", "/admin/jobs", "/admin/queue", "/admin/settings", "/admin/playback", "/admin/segments",
+  "/admin/library/settings/naming", "/admin/jobs", "/admin/queue", "/admin/settings", "/admin/playback", "/admin/library/settings/segments",
   "/admin/apps", "/admin/apps/strm", "/admin/users", "/admin/issues", "/admin/logs",
 ];
 const jumps = actions(() => (hash.current.startsWith("#/login") ? [] : ROUTES.map((r) => goTo(r))));

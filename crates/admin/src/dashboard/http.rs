@@ -41,6 +41,8 @@ pub const SECTION_STREAMS: &str = "streams";
 pub const SECTION_JOBS: &str = "jobs";
 /// See [`SECTION_LIBRARIES`].
 pub const SECTION_ACTIVITY: &str = "activity";
+/// See [`SECTION_LIBRARIES`].
+pub const SECTION_WATCHING: &str = "watching";
 
 /// A future a source returns.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -67,6 +69,8 @@ pub type ProvidersFn = Arc<dyn Fn() -> Result<Vec<MetadataProvider>, String> + S
 /// because the saved positions come from the progress store; raw JSON so the
 /// body's field order survives.
 pub type StreamsFn = Arc<dyn Fn() -> BoxFuture<'static, Result<RawJson, String>> + Send + Sync>;
+/// The recently watched section.
+pub type WatchingSource = Arc<dyn super::watching::Source>;
 
 /// Describes the running binary.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -111,6 +115,8 @@ pub struct Sources {
     pub metadata_providers: Option<ProvidersFn>,
     /// The streams section; `None` leaves it out.
     pub streams: Option<StreamsFn>,
+    /// The recently watched section; `None` leaves it out.
+    pub watching: Option<WatchingSource>,
 }
 
 /// The dashboard's view of the scheduler's jobs. `recent` holds the jobs as
@@ -161,6 +167,7 @@ pub(super) async fn get(
     let query = Query::parse(request.uri().query().unwrap_or_default())?;
     let job_count = parse_count(&query, "jobs")?;
     let activity_count = parse_count(&query, "activity")?;
+    let watching_count = parse_count(&query, "watching")?;
 
     let now = (h.now)();
     let mut response = ResponseJson {
@@ -175,6 +182,7 @@ pub(super) async fn get(
         resources: None,
         metadata_providers: None,
         streams: None,
+        watching: None,
     };
 
     let ping = tokio::time::timeout(PING_TIMEOUT, (h.sources.ping)()).await;
@@ -313,6 +321,16 @@ pub(super) async fn get(
         }
     }
 
+    if let Some(source) = &h.sources.watching {
+        match source.recent(watching_count).await {
+            Err(e) => {
+                tracing::warn!(error = %e, "dashboard: recently watched");
+                response.unavailable.push(SECTION_WATCHING.to_string());
+            }
+            Ok(items) => response.watching = Some(WatchingJson { items }),
+        }
+    }
+
     Ok(api::write_json(StatusCode::OK, &response))
 }
 
@@ -417,6 +435,13 @@ pub(crate) struct ResponseJson {
     metadata_providers: Option<Vec<MetadataProviderJson>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     streams: Option<RawJson>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    watching: Option<WatchingJson>,
+}
+
+#[derive(Serialize)]
+struct WatchingJson {
+    items: Vec<super::watching::Watch>,
 }
 
 fn to_resources_json(resources: &Resources) -> ResourcesJson {
@@ -447,7 +472,7 @@ fn to_resources_json(resources: &Resources) -> ResourcesJson {
     out
 }
 
-/// Reads the `jobs` or `activity` count. An absent parameter takes
+/// Reads the `jobs`, `activity` or `watching` count. An absent parameter takes
 /// [`DEFAULT_COUNT`]; anything outside `0..=MAX_COUNT` is a 400.
 pub fn parse_count(query: &Query, name: &str) -> Result<usize, Failure> {
     let Some(raw) = query.get(name) else {

@@ -1,0 +1,78 @@
+// Feature map: features/home-layout.md. The wide Home page: the side margin on ultrawide, the hero art behind the
+// header bar, and cards, clear art and hero text that grow with the window, also after many resizes.
+// Run: node <skill>/bin/verify-kownip.mjs drive home-layout
+/** Window, expected --card-px (1 up to 1600x900, then min(w/1600, h/900), at most 2), expected side margin of the
+    page. The header bar keeps 24px (--pad) at every size, so on ultrawide it is wider than the page. */
+const SIZES = [
+  ['desktop', 1440, 900, 1, 24],
+  ['fullhd', 1920, 1080, 1.2, 24],
+  ['ultrawide', 3440, 1440, 1.6, 96], // 21:9: --page-x-wide is 3% of the width, at most 96px
+]
+const POSTER = 168 // a medium Home poster at scale 1 (cardSize.ts)
+
+/** What the page draws now. Run in the page. */
+const read = () => {
+  const box = (q) => { const b = document.querySelector(q)?.getBoundingClientRect(); return b && { l: Math.round(b.left), t: Math.round(b.top), w: Math.round(b.width), h: Math.round(b.height) } }
+  const card = document.querySelector('.hm-row .hm-card')
+  return {
+    bar: box('.hm-bar'), hero: box('.hm-main > .hero'), title: box('.hm-hero-title'), play: box('.hm-main [data-hero-play]'),
+    shelf: box('.hm-shelf h2'), card: card && +card.getBoundingClientRect().width.toFixed(1), sizes: card?.querySelector('img')?.sizes,
+    scale: getComputedStyle(document.documentElement).getPropertyValue('--window-scale'), scrollWidth: document.documentElement.scrollWidth, width: innerWidth,
+  }
+}
+
+export default async function homeLayout({ page, app, expect, step, evidence, saveJson }) {
+  const errors = []
+  page.on('pageerror', (e) => errors.push(String(e).split('\n')[0]))
+  // The one-time "/" tip may cover the hero on a new profile. Mark it seen; search-pane checks the tip.
+  await page.addInitScript(() => localStorage.setItem('kow.tip.slash', '1'))
+  const load = async (p, w, h) => {
+    await p.setViewportSize({ width: w, height: h })
+    await p.goto(app('/'))
+    await p.locator('.hm-main > .hero .hm-hero-title').waitFor({ timeout: 30000 })
+    await p.waitForTimeout(800) // the hero's fade-in and the first shelf's measured height (--shelf-h)
+    return p.evaluate(read)
+  }
+
+  const fresh = {}
+  for (const [label, w, h, scale, margin] of SIZES) {
+    step(`home-${label}: ${w}x${h}: margin ${margin}px, hero from the window's top, cards ${POSTER * scale}px`)
+    const m = await load(page, w, h)
+    saveJson(`home-${label}`, m)
+    fresh[label] = m
+    expect(m.bar.l).toBe(24) // home-margin
+    expect(m.bar.w).toBe(w - 48)
+    expect(m.shelf.l).toBe(margin)
+    expect(m.hero.t).toBe(0) // home-under-bar: the art runs up behind the header bar
+    expect(m.hero.l).toBe(0)
+    expect(m.hero.w).toBe(w)
+    expect(m.bar.t).toBeGreaterThan(0)
+    expect(m.card).toBeCloseTo(POSTER * scale, 0) // home-scale
+    expect(parseFloat(m.sizes)).toBeCloseTo(m.card, 0) // the image is asked at the drawn width
+    expect(parseFloat(m.scale)).toBeCloseTo(scale, 2)
+    expect(m.scrollWidth).toBe(w)
+    await evidence(page, `home-${label}`)
+  }
+  // The clear art and the Play button grow with the scale (home-scale): compare with the 1440 desktop.
+  expect(fresh.ultrawide.play.h / fresh.desktop.play.h).toBeCloseTo(1.6, 1)
+  expect(fresh.ultrawide.title.h / fresh.desktop.title.h).toBeCloseTo(1.6, 1)
+
+  step('home-resize: after 60 fast random resizes the page is the same as a fresh load at each size')
+  let seed = 7
+  const rnd = (n) => { seed = (seed * 16807) % 2147483647; return seed % n }
+  for (let round = 0; round < 3; round++) {
+    for (let i = 0; i < 20; i++) { await page.setViewportSize({ width: 380 + rnd(3100), height: 600 + rnd(900) }); await page.waitForTimeout(15 + rnd(40)) }
+    const [label, w, h] = SIZES[round]
+    await page.setViewportSize({ width: w, height: h })
+    await page.waitForTimeout(900)
+    const after = await page.evaluate(read)
+    step(`home-resize: round ${round} at ${label}: ${JSON.stringify({ card: after.card, shelf: after.shelf, hero: after.hero, play: after.play })}`)
+    // The hero carousel moves on while the window is at phone size, so the featured title may differ from the fresh
+    // load: its clear art, its Play label and, when its text is tall, the hero's height. Compare what no title changes.
+    for (const key of ['bar', 'card', 'sizes', 'scale', 'scrollWidth']) expect(after[key], key).toEqual(fresh[label][key])
+    expect([after.hero.t, after.hero.l, after.hero.w, after.shelf.l, after.play.h]).toEqual([0, 0, w, fresh[label].shelf.l, fresh[label].play.h])
+    expect(after.title.w).toBeGreaterThan(0)
+  }
+  await evidence(page, 'home-resize')
+  expect(errors).toEqual([])
+}

@@ -22,12 +22,6 @@ use moss_catalog::{
 };
 use moss_platform::timestamp::Timestamp;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ProviderData {
-    pub fetched_at: Timestamp,
-    pub payload: Vec<u8>,
-}
-
 /// Everything a fake store remembers.
 #[derive(Default)]
 pub struct FakeState {
@@ -35,7 +29,6 @@ pub struct FakeState {
     pub movies: BTreeMap<String, Movie>,
     pub order: Vec<String>,
     pub ids: BTreeMap<String, BTreeMap<String, String>>,
-    pub data: BTreeMap<String, BTreeMap<String, ProviderData>>,
     pub images: BTreeMap<String, Vec<Image>>,
     pub applied: Vec<MovieUpdate>,
     pub writes: i64,
@@ -45,7 +38,6 @@ pub struct FakeState {
     pub series_order: Vec<String>,
     pub seasons: BTreeMap<String, Vec<Season>>,
     pub episodes: BTreeMap<String, Vec<Episode>>,
-    pub series_data: BTreeMap<String, BTreeMap<String, ProviderData>>,
     pub series_applied: Vec<SeriesUpdate>,
     pub episode_applied: Vec<EpisodeUpdate>,
     pub sync: BTreeMap<String, Timestamp>,
@@ -220,26 +212,6 @@ impl Store for FakeStore {
         owner_id: &str,
     ) -> moss_catalog::Result<BTreeMap<String, String>> {
         self.with(|state| Ok(state.ids.get(owner_id).cloned().unwrap_or_default()))
-    }
-
-    async fn save_provider_data(
-        &self,
-        movie_id: &str,
-        provider: &str,
-        fetched_at: Timestamp,
-        payload: &[u8],
-    ) -> moss_catalog::Result<()> {
-        self.with(|state| {
-            state.writes += 1;
-            state.data.entry(movie_id.to_string()).or_default().insert(
-                provider.to_string(),
-                ProviderData {
-                    fetched_at,
-                    payload: payload.to_vec(),
-                },
-            );
-        });
-        Ok(())
     }
 
     async fn replace_images(
@@ -458,30 +430,6 @@ impl Store for FakeStore {
             state.series.insert(series_id.to_string(), series);
             Ok(())
         })
-    }
-
-    async fn save_series_provider_data(
-        &self,
-        series_id: &str,
-        provider: &str,
-        fetched_at: Timestamp,
-        payload: &[u8],
-    ) -> moss_catalog::Result<()> {
-        self.with(|state| {
-            state.writes += 1;
-            state
-                .series_data
-                .entry(series_id.to_string())
-                .or_default()
-                .insert(
-                    provider.to_string(),
-                    ProviderData {
-                        fetched_at,
-                        payload: payload.to_vec(),
-                    },
-                );
-        });
-        Ok(())
     }
 
     async fn list_seasons(&self, series_id: &str) -> moss_catalog::Result<Vec<Season>> {
@@ -1113,7 +1061,6 @@ pub fn movie_info(id: &str) -> MovieInfo {
             name: "Dune Collection".into(),
             overview: "The desert planet.".into(),
         }),
-        raw: br#"{"id":438631}"#.to_vec(),
         ..MovieInfo::default()
     }
 }

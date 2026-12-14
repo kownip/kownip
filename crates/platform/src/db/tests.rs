@@ -182,3 +182,55 @@ async fn refuses_a_database_from_before_the_checksum_column() {
         }
     }
 }
+
+/// `optimize` gives SQLite's planner statistics (nothing else analyses), and
+/// the lookups that had no index have one.
+#[tokio::test]
+async fn optimize_writes_planner_statistics() {
+    let test = dbtest::open_test_db().await;
+    let db = test.db();
+    if db.is_postgres() {
+        db.optimize().await.unwrap();
+        return;
+    }
+    exec(
+        db,
+        "INSERT INTO libraries (id, name, kind, root_path, created_at) VALUES ('lib', 'Films', 'movies', '/m', 1)",
+    )
+    .await
+    .unwrap();
+    for i in 0..20 {
+        db.query(
+            "INSERT INTO movies (id, library_id, title, sort_title, added_at, updated_at) VALUES (?, 'lib', 'T', 't', ?, 0)",
+        )
+        .bind(format!("m{i}"))
+        .bind(i64::from(i))
+        .execute(db)
+        .await
+        .unwrap();
+    }
+    db.optimize().await.unwrap();
+    let stats = db
+        .fetch_all("SELECT 1 FROM sqlite_stat1 WHERE tbl = 'movies'")
+        .await
+        .unwrap();
+    assert!(!stats.is_empty(), "no statistics for movies");
+
+    for (query, index) in [
+        (
+            "SELECT data FROM title_history WHERE grab_id = 'g' AND event = 'imported'",
+            "title_history_grab",
+        ),
+        (
+            "SELECT id FROM seasons WHERE metadata_id = 'm'",
+            "seasons_metadata",
+        ),
+    ] {
+        let plan = db
+            .fetch_all(&format!("EXPLAIN QUERY PLAN {query}"))
+            .await
+            .unwrap();
+        let detail: String = plan[0].get("detail").unwrap();
+        assert!(detail.contains(index), "{query}: {detail}");
+    }
+}

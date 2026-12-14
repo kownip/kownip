@@ -1,12 +1,16 @@
 import type { ReactNode } from 'react'
 import { AppLink, Link, libraryPath } from '../router'
-import { ApiError, Panel, SkeletonBar, Surface, Tile, useNow } from '@kow/shared'
-import { type ActivityEvent, type Dashboard as DashboardData, type Job, type LibraryCounts, useDashboard } from '../api/queries/jobs'
+import {
+  ApiError, Avatar, PageHeader, RefreshIcon, ScanIcon, SettingsEmpty, SettingsGroup, SettingsRow, SettingsSection, SkeletonBar, Surface, Tile,
+  useNow,
+} from '@kow/shared'
+import { type Dashboard as DashboardData, type Job, type LibraryCounts, useDashboard } from '../api/queries/jobs'
 import type { Library } from '../api/queries/libraries'
 import { ProgressBar } from '../components/ProgressBar'
 import { Attributions } from '../components/Attributions'
-import { Rows } from '../components/Rows'
-import { jobStateKey, jobStateLabel, jobTarget, KIND_WORD, progressView } from './jobsModel'
+import { pageLead } from '../components/PageLead'
+import { useScanAllLibraries } from '../api/queries/libraries'
+import { jobDescription, jobStateKey, jobStateLabel, jobTarget, KIND_WORD, progressView } from './jobsModel'
 import { formatBytes } from './librariesModel'
 import './pages.css'
 import './Dashboard.css'
@@ -58,7 +62,10 @@ function progressOf(job: Job) {
 /** "Scan · Films". Without the library list the id stands in, never "Removed library". */
 function jobName(job: Job, libraries: Library[] | undefined): string {
   if (job.kind === 'reindex') return KIND_WORD.reindex // runs on the whole server, not a library
-  if (!libraries) return `${KIND_WORD[job.kind]} · ${job.key}`
+  if (!libraries) {
+    const target = jobTarget(job, undefined)
+    return `${KIND_WORD[job.kind]} · ${target === 'Removed library' ? job.key : target}`
+  }
   return `${KIND_WORD[job.kind]} · ${jobTarget(job, libraries.find((l) => l.id === job.key))}`
 }
 
@@ -139,54 +146,53 @@ function attentionOf(data: DashboardData, libraries: Library[] | undefined): Att
   return items
 }
 
-function AttentionPanel({ items }: { items: Attention[] }) {
+const pill = (tone: Attention['tone']) => <span className={`pill ${tone}`}>{tone === 'negative' ? 'Failed' : 'Check'}</span>
+
+/** A section of the page: its intro at the left, its panels at the right (the settings layout). The section is a
+    region named by its title. */
+function Section({ title, about, note, className, children }: { title: string; about: string; note?: ReactNode; className?: string; children: ReactNode }) {
   return (
-    <Panel title="Needs attention" className="dash-attention">
-      {items.length === 0 ? (
-        <p className="dash-calm">Nothing needs attention.</p>
-      ) : (
-        <Rows>
-          {items.map((a) => (
-            <li key={a.key}>
-              {a.to ? (
-                <ItemLink className="dash-row-link" to={a.to} app={a.app}>
-                  <span className={`pill ${a.tone}`}>{a.tone === 'negative' ? 'Failed' : 'Check'}</span>
-                  <span>{a.text}</span>
-                </ItemLink>
-              ) : (
-                <>
-                  <span className={`pill ${a.tone}`}>{a.tone === 'negative' ? 'Failed' : 'Check'}</span>
-                  <span>{a.text}</span>
-                </>
-              )}
-            </li>
-          ))}
-        </Rows>
-      )}
-    </Panel>
+    <SettingsSection title={title} about={about} note={note} className={className} aria-label={title}>
+      {children}
+    </SettingsSection>
   )
 }
 
-function Totals({ data }: { data: DashboardData }) {
+/** The figures in a row of tiles, the first thing on the page. */
+function Overview({ data }: { data: DashboardData }) {
   const counts = data.library_counts
   const figure = (key: 'files' | 'unprobed' | 'unmatched') =>
     counts ? sum(counts, key).toLocaleString() : '—'
   const note = counts ? undefined : 'Counts unavailable'
-  const bytes = counts ? formatBytes(sum(counts, 'size_bytes')) : '—'
   const jobs = data.jobs
   const jobNote = jobs ? undefined : 'Jobs unavailable'
   return (
-    <section className="dash-totals" aria-labelledby="dash-totals-title">
-      <h2 id="dash-totals-title" className="dash-heading">Totals</h2>
-      <div className="dash-tiles">
-        <Tile label="Video files" value={figure('files')} note={note} />
-        <Tile label="Library size" value={bytes} note={note} />
-        <Tile label="Not probed" value={figure('unprobed')} note={note} />
-        <Tile label="Not matched" value={figure('unmatched')} note={note} />
-        <Tile label="Running jobs" value={jobs ? jobs.running.toLocaleString() : '—'} note={jobNote} />
-        <Tile label="Queued jobs" value={jobs ? jobs.queued.toLocaleString() : '—'} note={jobNote} />
-      </div>
-    </section>
+    <div className="dash-tiles">
+      <Tile label="Video files" value={figure('files')} note={note} />
+      <Tile label="Library size" value={counts ? formatBytes(sum(counts, 'size_bytes')) : '—'} note={note} />
+      <Tile label="Playing now" value={data.streams ? data.streams.active.toLocaleString() : '—'} note={data.streams ? undefined : 'Streams unavailable'} />
+      <Tile label="Not probed" value={figure('unprobed')} note={note} />
+      <Tile label="Not matched" value={figure('unmatched')} note={note} />
+      <Tile label="Running jobs" value={jobs ? jobs.running.toLocaleString() : '—'} note={jobNote} />
+      <Tile label="Queued jobs" value={jobs ? jobs.queued.toLocaleString() : '—'} note={jobNote} />
+      <Tile label="Uptime" value={uptime(data.server.uptime_s)} />
+    </div>
+  )
+}
+
+function AttentionRows({ items }: { items: Attention[] }) {
+  if (items.length === 0) return <SettingsGroup label="Needs attention"><SettingsRow name="Nothing needs attention." desc="Every check passed." /></SettingsGroup>
+  return (
+    <SettingsGroup label="Needs attention">
+      {items.map((a) => (
+        <SettingsRow
+          key={a.key}
+          name={a.to ? <ItemLink className="dash-row-link" to={a.to} app={a.app}>{a.text}</ItemLink> : a.text}
+        >
+          {pill(a.tone)}
+        </SettingsRow>
+      ))}
+    </SettingsGroup>
   )
 }
 
@@ -199,32 +205,29 @@ function countsLine(kind: Library['kind'], c: LibraryCounts): string {
 /** How many rows a list shows on the dashboard; the rest is one link to its full page. */
 const LIBRARY_ROWS = 6
 const JOB_ROWS = 5
-const ACTIVITY_ROWS = 8
+const STREAM_ROWS = 5
 
-function Libraries({ items, counts }: { items: Library[]; counts: LibraryCounts[] | undefined }) {
-  if (items.length === 0) return <p className="dash-calm">No libraries yet.</p>
+function LibraryRows({ items, counts }: { items: Library[]; counts: LibraryCounts[] | undefined }) {
+  if (items.length === 0) return <SettingsEmpty>No libraries yet. <Link to="/library">Add a library</Link></SettingsEmpty>
   return (
     <>
-      <Rows className="dash-libs">
+      <SettingsGroup label="Libraries">
         {items.slice(0, LIBRARY_ROWS).map((l) => {
           const c = counts?.find((x) => x.library_id === l.id)
           return (
-            <li key={l.id}>
-              <AppLink className="dash-row-link" to={libraryPath(l.id)}>
-                {l.name}
-              </AppLink>
-              <span className="dash-muted">{c ? countsLine(l.kind, c) : 'Counts unavailable'}</span>
-              <span className="dash-muted">
-                Last scan <span className="nowrap">{when(l.last_scan_at)}</span>
-              </span>
-              <span className="dash-pills">
-                {c && c.unprobed > 0 && <span className="pill warning">{c.unprobed.toLocaleString()} not probed</span>}
-                {c && c.unmatched > 0 && <span className="pill warning">{c.unmatched.toLocaleString()} not matched</span>}
-              </span>
-            </li>
+            <SettingsRow
+              key={l.id}
+              name={<AppLink className="dash-row-link" to={libraryPath(l.id)}>{l.name}</AppLink>}
+              desc={c ? countsLine(l.kind, c) : 'Counts unavailable'}
+              meta={`Last scan ${when(l.last_scan_at)}`}
+            >
+              {c && c.unprobed > 0 && <span className="pill warning">{c.unprobed.toLocaleString()} not probed</span>}
+              {c && c.unmatched > 0 && <span className="pill warning">{c.unmatched.toLocaleString()} not matched</span>}
+              {c && c.unprobed === 0 && c.unmatched === 0 && <span className="pill positive">Up to date</span>}
+            </SettingsRow>
           )
         })}
-      </Rows>
+      </SettingsGroup>
       {items.length > LIBRARY_ROWS && (
         <Link className="dash-more" to="/library">All {items.length.toLocaleString()} libraries</Link>
       )}
@@ -233,136 +236,42 @@ function Libraries({ items, counts }: { items: Library[]; counts: LibraryCounts[
   )
 }
 
-function RunningJobs({ items, libraries }: { items: Job[]; libraries: Library[] | undefined }) {
-  if (items.length === 0) return <p className="dash-calm">No job is running.</p>
-  return (
-    <Rows>
-      {items.map((j) => {
-        const p = progressOf(j)
-        return (
-          <li key={j.id} className="dash-job">
-            <Link className="dash-row-link" to={`/jobs/${j.id}`}>
-              {jobName(j, libraries)}
-            </Link>
-            {p ? (
-              <ProgressBar
-                done={p.done}
-                total={p.total}
-                text={p.text}
-                label={`${jobName(j, libraries)} progress`}
-              />
-            ) : (
-              <span className="dash-muted">Starting</span>
-            )}
-          </li>
-        )
-      })}
-    </Rows>
-  )
-}
 
-function RecentJobs({ items, libraries }: { items: Job[]; libraries: Library[] | undefined }) {
-  if (items.length === 0) return <p className="dash-calm">No recent jobs.</p>
+function JobGroups({ jobs, libraries }: { jobs: NonNullable<DashboardData['jobs']>; libraries: Library[] | undefined }) {
+  const running = jobs.recent.filter((j) => j.state === 'running')
   return (
     <>
-      <Rows>
-        {items.slice(0, JOB_ROWS).map((j) => (
-          <li key={j.id}>
-            <Link className="dash-row-link" to={`/jobs/${j.id}`}>
-              {jobName(j, libraries)}
-            </Link>
+      <SettingsGroup title="Running" label="Running jobs">
+        {running.length === 0 ? (
+          <SettingsRow name="No job is running." desc={jobs.queued > 0 ? `${jobs.queued.toLocaleString()} queued.` : undefined} />
+        ) : running.map((j) => {
+          const p = progressOf(j)
+          return (
+            <SettingsRow
+              key={j.id}
+              className="dash-job"
+              name={<Link className="dash-row-link" to={`/jobs/${j.id}`}>{jobName(j, libraries)}</Link>}
+              desc={jobDescription(j)}
+              extra={p ? <ProgressBar done={p.done} total={p.total} text={p.text} label={`${jobName(j, libraries)} progress`} /> : undefined}
+            />
+          )
+        })}
+      </SettingsGroup>
+      <SettingsGroup title="Recent" label="Recent jobs">
+        {jobs.recent.length === 0 ? (
+          <SettingsRow name="No recent jobs." />
+        ) : jobs.recent.slice(0, JOB_ROWS).map((j) => (
+          <SettingsRow
+            key={j.id}
+            name={<Link className="dash-row-link" to={`/jobs/${j.id}`}>{jobName(j, libraries)}</Link>}
+            desc={jobDescription(j)}
+          >
             <span className={pillClass(j.state)}>{jobStateLabel(j.state)}</span>
-            <span className="dash-muted">{jobSummary(j)}</span>
-          </li>
+          </SettingsRow>
         ))}
-      </Rows>
-      {items.length > JOB_ROWS && <Link className="dash-more" to="/jobs">All jobs</Link>}
+      </SettingsGroup>
+      {jobs.recent.length > JOB_ROWS && <Link className="dash-more" to="/jobs">All jobs</Link>}
     </>
-  )
-}
-
-function jobSummary(job: Job): string {
-  if (job.state === 'failed') return job.error ?? 'failed'
-  if (job.state === 'running') return progressView(job)?.text ?? ''
-  const r = job.result
-  if (r && 'added' in r) return `${r.added} added, ${r.removed} removed, ${r.failed.length} failed`
-  if (r && 'matched' in r) return `${r.matched} matched, ${r.unmatched} unmatched, ${r.failed} failed`
-  return ''
-}
-
-function Activity({ items, dropped }: { items: ActivityEvent[]; dropped: number }) {
-  if (items.length === 0) return <p className="dash-calm">No activity since kownip last started.</p>
-  const hidden = items.length - ACTIVITY_ROWS
-  return (
-    <>
-      <Rows>
-        {items.slice(0, ACTIVITY_ROWS).map((e, i) => (
-          <li key={`${e.time}-${i}`}>
-            <span className="mono">{e.type}</span>
-            <span className="mono">{e.file_id}</span>
-            <span className="dash-muted">{e.error ? e.error : `${e.duration_ms} ms`}</span>
-          </li>
-        ))}
-      </Rows>
-      {hidden > 0 && <p className="dash-more-note">{hidden} more {hidden === 1 ? 'event' : 'events'} not shown here.</p>}
-      {dropped > 0 && <p className="dash-muted">{dropped} older events dropped.</p>}
-    </>
-  )
-}
-
-/** What moss still cannot provide, in one quiet dashed panel. Each names the MOSS-REQUESTS.md section it waits on. */
-const WAITING: { name: string; section: string }[] = [
-  { name: 'Server load (CPU and bandwidth)', section: '9' },
-]
-
-function NotAvailable() {
-  return (
-    <Surface as="section" variant="pending" className="dash-na" aria-labelledby="dash-na-title">
-      <h2 id="dash-na-title" className="dash-heading">Not available from kownip yet</h2>
-      <Rows>
-        {WAITING.map((w) => (
-          <li key={w.name}>
-            <span>{w.name}</span>
-            <span className="dash-muted">Not available yet</span>
-          </li>
-        ))}
-      </Rows>
-    </Surface>
-  )
-}
-
-function Resources({ data }: { data: NonNullable<DashboardData['resources']> }) {
-  const { memory, data_dir: disk } = data
-  if (!memory && !disk) return <p className="dash-calm">The server sent no figures.</p>
-  return (
-    <dl className="dash-figures">
-      {memory && (
-        <div>
-          <dt>Memory</dt>
-          <dd>{formatBytes(memory.alloc_bytes)} <span className="dash-muted">of {formatBytes(memory.sys_bytes)} from the system</span></dd>
-        </div>
-      )}
-      {disk && (
-        <div>
-          <dt>Data disk free</dt>
-          <dd>{formatBytes(disk.free_bytes)} <span className="dash-muted">of {formatBytes(disk.total_bytes)}</span></dd>
-        </div>
-      )}
-    </dl>
-  )
-}
-
-function Providers({ items }: { items: NonNullable<DashboardData['metadata_providers']> }) {
-  if (items.length === 0) return <p className="dash-calm">No metadata provider in this build.</p>
-  return (
-    <Rows>
-      {items.map((p) => (
-        <li key={p.name}>
-          <span className="mono">{p.name}</span>
-          <span className={`pill ${p.configured ? 'positive' : 'warning'}`}>{p.configured ? 'Configured' : 'Not configured'}</span>
-        </li>
-      ))}
-    </Rows>
   )
 }
 
@@ -372,83 +281,237 @@ function streamTitle(item: NonNullable<DashboardData['streams']>['items'][number
   return `${item.series_title ?? item.title}${se}`
 }
 
-const STREAM_ROWS = 5
-
-function Streams({ data }: { data: NonNullable<DashboardData['streams']> }) {
-  if (data.active === 0) return <p className="dash-calm">Nobody is watching.</p>
+function StreamRows({ data }: { data: NonNullable<DashboardData['streams']> }) {
+  if (data.active === 0) return <SettingsGroup label="Streams"><SettingsRow name="Nobody is watching." /></SettingsGroup>
   const hidden = data.active - Math.min(data.items.length, STREAM_ROWS)
   return (
     <>
-      <p className="dash-muted">
-        {data.active.toLocaleString()} open · {data.transcodes.toLocaleString()} transcoding
-      </p>
-      <Rows>
+      <SettingsGroup title={`${data.active.toLocaleString()} open · ${data.transcodes.toLocaleString()} transcoding`} label="Streams">
         {data.items.slice(0, STREAM_ROWS).map((s) => (
-          <li key={s.id}>
-            <span>{streamTitle(s.item)}</span>
-            <span className="dash-muted">{s.user.name}{s.client ? ` · ${s.client.name}` : ''}</span>
+          <SettingsRow key={s.id} name={streamTitle(s.item)} desc={`${s.user.name}${s.client ? ` · ${s.client.name}` : ''}`}>
             <span className={`pill ${s.idle ? 'neutral' : 'positive'}`}>
               {s.idle ? 'Idle' : s.mode === 'remux' ? 'Direct play' : 'Transcoding'}
             </span>
-          </li>
+          </SettingsRow>
         ))}
-      </Rows>
+      </SettingsGroup>
       {hidden > 0 && <p className="dash-more-note">{hidden.toLocaleString()} more not shown here.</p>}
     </>
   )
 }
 
-/** The shape of the page while the first response is on its way: real structure, no bare "Loading…". */
+/** The server's own state: the database, the build, and what it uses of the machine. */
+function ServerGroups({ data }: { data: DashboardData }) {
+  const memory = data.resources?.memory
+  const disk = data.resources?.data_dir
+  const providers = data.metadata_providers
+  return (
+    <>
+      <SettingsGroup label="Status">
+        <SettingsRow name="Database" desc="kownip keeps libraries, users and watch state here.">
+          <span className={`pill ${data.health.status === 'ok' ? 'positive' : 'negative'}`}>
+            {data.health.status === 'ok' ? 'Healthy' : 'Unhealthy'}
+          </span>
+        </SettingsRow>
+        <SettingsRow name="Version" desc={`API spec ${data.server.spec_version}`}>
+          <span className="mono dash-value">{data.server.version}</span>
+        </SettingsRow>
+        <SettingsRow name="Uptime" desc={`Started ${when(data.server.started_at)}`}>
+          <span className="dash-value">{uptime(data.server.uptime_s)}</span>
+        </SettingsRow>
+      </SettingsGroup>
+      {(memory || disk) && (
+        <SettingsGroup title="Resources" label="Resources">
+          {memory && (
+            <SettingsRow name="Memory" desc={`${formatBytes(memory.sys_bytes)} taken from the system`}>
+              <span className="dash-value">{formatBytes(memory.alloc_bytes)}</span>
+            </SettingsRow>
+          )}
+          {disk && (
+            <SettingsRow name="Data disk free" desc={`Of ${formatBytes(disk.total_bytes)}`} extra={<Meter used={disk.total_bytes - disk.free_bytes} total={disk.total_bytes} />}>
+              <span className="dash-value">{formatBytes(disk.free_bytes)}</span>
+            </SettingsRow>
+          )}
+        </SettingsGroup>
+      )}
+      {providers && (
+        <SettingsGroup title="Metadata providers" label="Metadata providers">
+          {providers.length === 0 ? (
+            <SettingsRow name="No metadata provider in this build." />
+          ) : providers.map((p) => (
+            <SettingsRow key={p.name} name={<span className="mono">{p.name}</span>}>
+              <span className={`pill ${p.configured ? 'positive' : 'warning'}`}>{p.configured ? 'Configured' : 'Not configured'}</span>
+            </SettingsRow>
+          ))}
+        </SettingsGroup>
+      )}
+    </>
+  )
+}
+
+/** How full a disk is: a thin bar, decoration for the figure beside it. It turns amber and then red as it fills. */
+function Meter({ used, total }: { used: number; total: number }) {
+  const share = total > 0 ? Math.min(1, Math.max(0, used / total)) : 0
+  return (
+    <span className="dash-meter" data-tone={share > 0.9 ? 'negative' : share > 0.75 ? 'warning' : undefined} aria-hidden="true">
+      <span style={{ inlineSize: `${(share * 100).toFixed(1)}%` }} />
+    </span>
+  )
+}
+
+type Watch = NonNullable<DashboardData['watching']>['items'][number]
+
+/** How long a person watched, from where they stopped: "Watched to 17:32". moss keeps the position, not the time
+    spent, so a skip ahead counts as watched. */
+const watchedTo = (w: Watch) => `Watched to ${clock(w.position_ms)}`
+
+/** A position as h:mm:ss or m:ss. */
+function clock(ms: number): string {
+  const s = Math.floor(ms / 1000)
+  const h = Math.floor(s / 3600)
+  const mm = String(Math.floor((s % 3600) / 60)).padStart(h > 0 ? 2 : 1, '0')
+  const ss = String(s % 60).padStart(2, '0')
+  return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`
+}
+
+function episodeTitle(item: Watch['item']): string {
+  if (item.kind === 'movie') return item.year ? `${item.title} (${item.year})` : item.title
+  const se = item.season !== undefined && item.episode !== undefined ? ` S${item.season}E${item.episode}` : ''
+  return `${item.series_title ?? item.title}${se}${item.series_title && item.title ? ` · ${item.title}` : ''}`
+}
+
+function WatchRows({ items, now }: { items: Watch[]; now: Date }) {
+  if (items.length === 0) return <SettingsGroup label="Recently watched"><SettingsRow name="Nobody has watched anything yet." /></SettingsGroup>
+  return (
+    <SettingsGroup label="Recently watched">
+      {items.map((w) => (
+        <SettingsRow
+          key={`${w.user.id}-${w.item.id}`}
+          className="dash-watch"
+          icon={<Avatar name={w.user.name} />}
+          name={episodeTitle(w.item)}
+          desc={<>{w.user.name} · <time dateTime={w.updated_at} title={when(w.updated_at)}>{ago(w.updated_at, now)}</time></>}
+        >
+          {w.watched ? <span className="pill positive">Finished</span> : <span className="dash-muted dash-value">{watchedTo(w)}</span>}
+        </SettingsRow>
+      ))}
+    </SettingsGroup>
+  )
+}
+
+/** What moss still cannot provide. Each names the MOSS-REQUESTS.md section it waits on. */
+const WAITING: { name: string; section: string }[] = [
+  { name: 'Server load (CPU and bandwidth)', section: '9' },
+]
+
+/** The shape of the page while the first response is on its way: real sections, no bare "Loading…". */
 function Skeleton() {
   return (
-    <div className="dash-skeleton" role="status" aria-label="Loading the dashboard" aria-busy="true">
-      <Surface as="div" variant="panel" className="dash-status" aria-hidden="true">
-        <SkeletonBar className="dash-sk-pill" />
-        <SkeletonBar className="dash-sk-line" />
-        <SkeletonBar className="dash-sk-line" />
-      </Surface>
-      <div className="dash-body" aria-hidden="true">
-        <div className="dash-main">
-          <Surface as="div" variant="panel" className="dash-sk-panel">
+    <div className="kow-set-area dash-skeleton" role="status" aria-label="Loading the dashboard" aria-busy="true">
+      {[4, 3, 3].map((rows, i) => (
+        <section key={i} className="kow-set-section" aria-hidden="true">
+          <div className="kow-set-intro">
+            <SkeletonBar className="dash-sk-title" />
             <SkeletonBar className="dash-sk-line" />
             <SkeletonBar className="dash-sk-line" />
-            <SkeletonBar className="dash-sk-line" />
-          </Surface>
-          <Surface as="div" variant="panel" className="dash-sk-panel">
-            <SkeletonBar className="dash-sk-line" />
-            <SkeletonBar className="dash-sk-line" />
-          </Surface>
-        </div>
-        <div className="dash-side">
-          <div className="dash-tiles">
-            <SkeletonBar className="dash-sk-tile" />
-            <SkeletonBar className="dash-sk-tile" />
-            <SkeletonBar className="dash-sk-tile" />
-            <SkeletonBar className="dash-sk-tile" />
           </div>
-          <Surface as="div" variant="panel" className="dash-sk-panel">
-            <SkeletonBar className="dash-sk-line" />
-            <SkeletonBar className="dash-sk-line" />
-          </Surface>
-        </div>
-      </div>
+          {i === 0 ? (
+            <div className="dash-tiles">
+              {Array.from({ length: 8 }, (_, t) => <SkeletonBar key={t} className="dash-sk-tile" />)}
+            </div>
+          ) : (
+            <Surface as="div" variant="panel" className="dash-sk-panel">
+              {Array.from({ length: rows }, (_, r) => <SkeletonBar key={r} className="dash-sk-line" />)}
+            </Surface>
+          )}
+        </section>
+      ))}
+    </div>
+  )
+}
+
+function Body({ data, now }: { data: DashboardData; now: Date }) {
+  const attention = attentionOf(data, data.libraries)
+  return (
+    <div className="kow-set-area dash">
+      <Section title="Overview" about="The library and the server's work in numbers, from the last scan and the job queue.">
+        <Overview data={data} />
+      </Section>
+      <Section
+        title="Needs attention"
+        about="Problems kownip found. Each one links to the page where it is fixed."
+        className={attention.length > 0 ? 'dash-alert' : undefined}
+      >
+        <AttentionRows items={attention} />
+      </Section>
+      {data.streams && (
+        <Section title="Playing now" about="Who is watching what. Direct play sends the file as it is; transcoding converts it on the server.">
+          <StreamRows data={data.streams} />
+        </Section>
+      )}
+      <Section title="Jobs" about="The work the server does in the background: scans, metadata lookups and the search index. Open a job for its log.">
+        {data.jobs ? (
+          <JobGroups jobs={data.jobs} libraries={data.libraries} />
+        ) : (
+          <p role="alert" className="panel-error">Jobs could not be loaded.</p>
+        )}
+      </Section>
+      <Section title="Libraries" about="Each library's size and when it was last scanned. Scan all of them with the button at the top of the page.">
+        {data.libraries ? (
+          <LibraryRows items={data.libraries} counts={data.library_counts} />
+        ) : (
+          <p role="alert" className="panel-error">Libraries could not be loaded.</p>
+        )}
+      </Section>
+      <Section title="Server" about="The kownip server: its database, version and uptime, what it uses of the machine, and where metadata comes from." note={<Attributions className="dash-attributions" />}>
+        <ServerGroups data={data} />
+      </Section>
+      {data.watching && (
+        <Section title="Recently watched" about="What people watched last, newest first: who, which title, and how far they got. Kept when the server restarts.">
+          <WatchRows items={data.watching.items} now={now} />
+        </Section>
+      )}
+      <Section title="Not available yet" about="Figures kownip cannot report yet.">
+        <SettingsGroup label="Not available yet">
+          {WAITING.map((w) => <SettingsRow key={w.name} name={w.name} tone="planned" tag="Not available yet" />)}
+        </SettingsGroup>
+      </Section>
     </div>
   )
 }
 
 export function Dashboard() {
-  const { data, isPending, error } = useDashboard()
+  const query = useDashboard()
+  const { data, isPending, error } = query
+  const scanAll = useScanAllLibraries()
   const now = useNow()
+  const libraries = data?.libraries ?? []
   return (
-    <>
-      <div className="kow-page-title">
-        <h1>Dashboard</h1>
-        {data && (
-          <time className="dash-muted" dateTime={data.generated_at} title={when(data.generated_at)}>
-            Updated {ago(data.generated_at, now)}
-          </time>
-        )}
-      </div>
+    <div className="list-page page-head kow-set-page dash-page">
+      <PageHeader
+        title="Dashboard"
+        {...pageLead('dashboard')}
+        actions={
+          <div className="kow-page-actions dash-actions">
+            {data && (
+              <time className="dash-muted dash-updated" dateTime={data.generated_at} title={when(data.generated_at)}>
+                Updated {ago(data.generated_at, now)}
+              </time>
+            )}
+            <button type="button" className="btn" onClick={() => void query.refetch()} disabled={query.isFetching} aria-busy={query.isFetching}>
+              <RefreshIcon />{query.isFetching && !isPending ? 'Refreshing…' : 'Refresh'}
+            </button>
+            <button
+              type="button"
+              className="btn primary"
+              onClick={() => scanAll.mutate(libraries.map((l) => l.id))}
+              disabled={scanAll.isPending || libraries.length === 0}
+            >
+              <ScanIcon />Scan all libraries
+            </button>
+          </div>
+        }
+      />
       {isPending ? (
         <Skeleton />
       ) : error ? (
@@ -456,77 +519,8 @@ export function Dashboard() {
           Could not load the dashboard: {describeError(error)}
         </p>
       ) : (
-        <div className="dash">
-          <Surface as="section" variant="panel" className="dash-status" aria-label="Server">
-            <span className={`pill ${data.health.status === 'ok' ? 'positive' : 'negative'}`}>
-              {data.health.status === 'ok' ? 'Database healthy' : 'Database unhealthy'}
-            </span>
-            <dl className="dash-facts">
-              <div>
-                <dt>Server</dt>
-                <dd>{data.server.version}</dd>
-              </div>
-              <div>
-                <dt>API spec</dt>
-                <dd>{data.server.spec_version}</dd>
-              </div>
-              <div>
-                <dt>Uptime</dt>
-                <dd>{uptime(data.server.uptime_s)}</dd>
-              </div>
-            </dl>
-            <Attributions className="dash-attributions" />
-          </Surface>
-          <div className="dash-body">
-            <div className="dash-main">
-              <AttentionPanel items={attentionOf(data, data.libraries)} />
-              <Panel title="Running jobs" className="dash-running">
-                {data.jobs ? (
-                  <RunningJobs items={data.jobs.recent.filter((j) => j.state === 'running')} libraries={data.libraries} />
-                ) : (
-                  <p role="alert" className="panel-error">Jobs could not be loaded.</p>
-                )}
-              </Panel>
-              <Panel title="Libraries" className="dash-libraries">
-                {data.libraries ? (
-                  <Libraries items={data.libraries} counts={data.library_counts} />
-                ) : (
-                  <p role="alert" className="panel-error">Libraries could not be loaded.</p>
-                )}
-              </Panel>
-              <Panel title="Recent jobs" className="dash-jobs">
-                {data.jobs ? (
-                  <RecentJobs items={data.jobs.recent} libraries={data.libraries} />
-                ) : (
-                  <p role="alert" className="panel-error">Jobs could not be loaded.</p>
-                )}
-              </Panel>
-            </div>
-            <div className="dash-side">
-              <Totals data={data} />
-              {data.streams && (
-                <Panel title="Playing now" className="dash-streams">
-                  <Streams data={data.streams} />
-                </Panel>
-              )}
-              {data.resources && (
-                <Panel title="Resources" className="dash-resources">
-                  <Resources data={data.resources} />
-                </Panel>
-              )}
-              {data.metadata_providers && (
-                <Panel title="Metadata providers" className="dash-providers">
-                  <Providers items={data.metadata_providers} />
-                </Panel>
-              )}
-              <Panel title="Recent activity" className="dash-activity">
-                <Activity items={data.activity.recent} dropped={data.activity.dropped} />
-              </Panel>
-              <NotAvailable />
-            </div>
-          </div>
-        </div>
+        <Body data={data} now={now} />
       )}
-    </>
+    </div>
   )
 }
