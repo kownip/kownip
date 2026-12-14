@@ -6,22 +6,8 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 `docs/backlog.md`. An item needs its gate written before it starts.
 
 - [ ] **SL. On-demand files in the database, post lists in a blob store** (owner, 2026-12-14). Replaces the
-  `.kownip-stream` marker files. Plan (local): `docs/stream-layouts-plan.md` in the worktree below. Measured on a 6.6 MB
+  `.kownip-stream` marker files. Plan (local): `docs/stream-layouts-plan.md` in the main checkout. Measured on a 6.6 MB
   marker: 57 ms and 56.5 MB per open with 4 readers; every scan reads every marker in full.
-  - [ ] SL1. Layout codec (binary, zstd body, readable header), `LayoutStore` (`engine_usenet::layouts`), and a
-    process-wide parsed-layout cache used by every reader open (`Source` holds `Arc<Layout>`, so a reader no longer
-    copies the list). The `KOWNIP_SERVER_USENET_LAYOUTS_DIR` setting comes with SL2, its first user. Gate: round trip of
-    all 208 real markers; Avengers blob at or under 2.8 MB; corrupt-input tests; cached open under 1 ms and one shared
-    `Source` for 4 readers; `make check`. Status 2026-12-14: written; all 208 markers round-trip (layout JSON 54.1 MB to
-    31.2 MB compact); Avengers 6.6 MB marker to a 2.75 MB blob, first load 8-9 ms, cached 0.2 µs; `make check` passes;
-    uncommitted, waiting for the owner's go to commit. Branch: kownip/usenet-stream-placeholder-extension, worktree:
-    /Users/littlerandom/.worktrees/kownip/t3-e8f78cd3-5c484140df9fc153.
-  - [ ] SL2. `stream_sources` as the on-demand record; import writes blob and rows (no marker); scan sees real files
-    only; locator, byte server, tree, playback check, Usenet health, fast-start, repair and `usenet-check` read rows and
-    blobs; `invalid_stream_marker` becomes `invalid_stream_layout` (spec, kow); clean-up queue; rebuild rows from blobs
-    at start; `./dev reset` and the seed carry the blobs; throwaway converter for the existing markers. Touches
-    `usenet_health.rs` (VH2 is merged). Gate: the tests in the plan; `make check`; kow checks;
-    a real re-grab on demand plays, seeks, renames and deletes (verify-kownip); `./dev reset` keeps streamed titles.
   - [ ] SL3. A `folders` table so a library root lists without reading every file; batch `tree::load` and
     `tree::dirs`. Gate: listing tests; a synthetic 2 M-file library timed (root listing, scan, health seed).
 
