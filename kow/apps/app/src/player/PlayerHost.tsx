@@ -2,7 +2,7 @@ import { trackNote } from './trackNote'
 import { useContext, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { matchPath, useLocation, useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { AudioIcon, BackIcon, CastIcon, FullscreenIcon, MiniPlayerIcon, MutedIcon, NextEpisodeIcon, OpenPlayerIcon, PauseIcon, PlayIcon, PrevEpisodeIcon, ResizeIcon, SkipBackIcon, SkipForwardIcon, CloseIcon, ConfirmDialog, Preview, QualityIcon, SubtitlesIcon, VolumeIcon, serverInfoQuery, reducedMotion } from '@kow/shared'
+import { readStored, writeStored, AudioIcon, BackIcon, CastIcon, FullscreenIcon, MiniPlayerIcon, MutedIcon, NextEpisodeIcon, OpenPlayerIcon, PauseIcon, PlayIcon, PrevEpisodeIcon, ResizeIcon, SkipBackIcon, SkipForwardIcon, CloseIcon, ConfirmDialog, Preview, QualityIcon, SubtitlesIcon, VolumeIcon, serverInfoQuery, reducedMotion } from '@kow/shared'
 import { KeyList } from '../help/KeyList'
 import { PROFILE, QUALITIES, requestPlayback, saveProgress, saveSubtitle, saveItemAudio, type Quality, type SubtitlePick } from '../title/playback'
 import { audioChoices, subtitleChoices } from '../title/specs'
@@ -24,10 +24,11 @@ import { canControl, findMe, isHostLike, sameId } from '../lounge/roster'
 import { PlayerLounge } from '../lounge/PlayerLounge'
 import { useRoomPresence } from '../lounge/presence'
 import { episodeQuery, filesQuery, itemAudioKeys, itemAudioQuery, itemSubtitleKeys, itemSubtitleQuery, progressKeys, seriesEpisodesQuery, seriesProgressKeys, seriesQuery } from '../queries/titles'
-import { playbackDocQuery } from '../preferences/playbackDoc'
+import { DEFAULT_HIDE_CONTROLS, PLAYBACK_DEFAULTS, playbackDocQuery } from '../preferences/playbackDoc'
+import { PLAYER_VOLUME } from '../storageKeys'
 import './PlayerHost.css'
 import { enterFullscreen, useCast, useNativeFullscreen, useNowPlaying, useStreamSubtitles, useZoomCompensation } from './host/hooks'
-import { CLOSE_MS, FADE_MS, HOLD_MS, IDLE_MS, LATE_MS, POP_MS, ROOM_HOLD_MAX, SHORTCUTS, SKIP, TALLY_FADE_MS, TALLY_MS, TURN_MS, isTextEntry, playerKeys } from './host/constants'
+import { CLOSE_MS, FADE_MS, HOLD_MS, LATE_MS, POP_MS, ROOM_HOLD_MAX, SHORTCUTS, SKIP, TALLY_FADE_MS, TALLY_MS, TURN_MS, isTextEntry, playerKeys } from './host/constants'
 import { useMiniBox } from './host/useMiniBox'
 import { usePictureTap } from './host/usePictureTap'
 import { Btn, CornerLine, EpisodeStepBtn, SeekBar } from './host/controls'
@@ -158,15 +159,31 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const savedAudio = useQuery({ ...itemAudioQuery(session.id), retry: false })
   const playbackPref = useQuery({ ...playbackDocQuery(), retry: false })
   const skipSeconds = playbackPref.data?.seek_seconds ?? SKIP
-  // Once, when both saved choices and the current file have loaded, the first stream is asked for.
-  const [initial, setInitial] = useState<{ audio?: string; subtitle?: SubtitlePick }>()
-  if (!initial && !savedSubtitle.isPending && !savedAudio.isPending && !files.isPending) {
+  // 0 keeps the controls up.
+  const hideMs = (playbackPref.data?.hide_controls_seconds ?? DEFAULT_HIDE_CONTROLS) * 1000
+  const skipButtons = playbackPref.data?.skip_buttons ?? PLAYBACK_DEFAULTS.skip_buttons
+  const autoplayNext = playbackPref.data?.autoplay_next_episode ?? PLAYBACK_DEFAULTS.autoplay_next_episode
+  const rememberVolume = playbackPref.data?.remember_volume ?? PLAYBACK_DEFAULTS.remember_volume
+  // Once, when the saved choices, the playback preference and the current file have loaded, the first stream is asked for.
+  const [initial, setInitial] = useState<{ quality?: Quality; audio?: string; subtitle?: SubtitlePick }>()
+  if (!initial && !savedSubtitle.isPending && !savedAudio.isPending && !playbackPref.isPending && !files.isPending) {
     const saved = savedSubtitle.data
     const file = files.data?.files.find((f) => f.playable) ?? files.data?.files[0]
     const fits = !session.subtitle && saved && ('off' in saved.pick || (file?.id === saved.fileId && choices.some((c) => ('track' in saved.pick && !c.picture && c.number === saved.pick.track) || ('burn' in saved.pick && c.picture && c.number === saved.pick.burn))))
-    setInitial({ audio: savedAudio.data ?? undefined, subtitle: fits ? saved.pick : undefined })
+    setInitial({ quality: playbackPref.data?.quality, audio: savedAudio.data ?? undefined, subtitle: fits ? saved.pick : undefined })
   }
-  useEffect(() => { if (initial) controller.begin(initial) }, [controller, initial])
+  // With Remember volume on, the first stream starts at the volume last used on this device.
+  const startVolume = useEffectEvent(() => { if (rememberVolume) controller.setVolume(readStored(PLAYER_VOLUME)) })
+  useEffect(() => {
+    if (!initial) return
+    controller.begin(initial)
+    startVolume()
+  }, [controller, initial])
+  /** A volume the viewer sets. With Remember volume on, this device keeps it for the next title. */
+  const setVolume = (level: number) => {
+    controller.setVolume(level)
+    if (rememberVolume) writeStored(PLAYER_VOLUME, controller.volume)
+  }
   // A new subtitle in the address (a Play with a track) is the viewer's pick.
   useEffect(() => { if (session.subtitle) controller.setSubtitle(session.subtitle) }, [controller, session.subtitle])
 
@@ -288,15 +305,18 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const wake = () => {
     setUp(true)
     window.clearTimeout(idle.current)
-    idle.current = window.setTimeout(() => { if (!controller.paused && !menuUp.current) setUp(false) }, IDLE_MS)
+    hideLater()
+  }
+  const hideLater = () => {
+    if (hideMs > 0) idle.current = window.setTimeout(() => { if (!controller.paused && !menuUp.current) setUp(false) }, hideMs)
   }
   useEffect(() => () => window.clearTimeout(idle.current), [])
   // Once the picture starts playing, keep controls visible for a full idle window before fading them out.
   useEffect(() => {
     if (!playing) return
     window.clearTimeout(idle.current)
-    idle.current = window.setTimeout(() => { if (!controller.paused && !menuUp.current) setUp(false) }, IDLE_MS)
-  }, [playing, controller])
+    if (hideMs > 0) idle.current = window.setTimeout(() => { if (!controller.paused && !menuUp.current) setUp(false) }, hideMs)
+  }, [playing, controller, hideMs])
 
   // Grace period: while the loading screen and the opening play button are still at it, a click or a space cannot pause
   // the picture that has just started (a click before it starts, when the browser held it back, still starts it).
@@ -324,7 +344,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
     playTitle({ id: target.id, title: target.title, sub: target.sub })
   }
   const toggle = () => { if (!locked) controller.toggle() }
-  const skipLabel = snap.segment && started && !intro && !hostOnly && snap.phase !== 'upnext' ? SKIP_LABELS[snap.segment.kind] : undefined
+  const skipLabel = skipButtons && snap.segment && started && !intro && !hostOnly && snap.phase !== 'upnext' ? SKIP_LABELS[snap.segment.kind] : undefined
   const skip = (by: number) => {
     if (booting || hostOnly) return
     pictureTap.cancel()
@@ -358,7 +378,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
       hudTimer.current = window.setTimeout(() => setHud(undefined), TALLY_FADE_MS)
     }, 1200)
   }
-  const nudge = (by: number) => { if (booting) return; controller.setVolume(controller.volume + by); if (by > 0 && muted) controller.setMuted(false); showHud(controller.volume, muted && by <= 0) }
+  const nudge = (by: number) => { if (booting) return; setVolume(controller.volume + by); if (by > 0 && muted) controller.setMuted(false); showHud(controller.volume, muted && by <= 0) }
   const mute = (fromKey?: boolean) => { if (booting) return; const off = !muted; controller.setMuted(off); ping('mute'); if (fromKey) showHud(controller.volume, off) }
   const fullscreen = () => {
     ping('full')
@@ -486,6 +506,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
               key={nextUp.id}
               next={nextUp}
               target={nextTarget?.id === nextUp.id ? nextTarget : undefined}
+              auto={autoplayNext}
               onPlay={playNext}
               onCancel={() => controller.declineNext()}
             />
@@ -526,7 +547,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
               <div className="pl-vol">
                 <Btn label={muted ? 'Unmute' : 'Mute'} disabled={bootOff} onClick={() => mute()} ping={pings.mute ?? 0}><span className="pl-swap" data-icon={muted ? 'muted' : 'volume'}><VolumeIcon /><MutedIcon /></span></Btn>
                 <input type="range" min={0} max={1} step={0.01} aria-label="Volume" disabled={booting} value={muted ? 0 : snap.volume} style={{ '--v': `${(muted ? 0 : snap.volume) * 100}%` } as CSSProperties}
-                  onChange={(e) => { const x = Number(e.target.value); controller.setVolume(x); if (x > 0 && muted) controller.setMuted(false) }} />
+                  onChange={(e) => { const x = Number(e.target.value); setVolume(x); if (x > 0 && muted) controller.setMuted(false) }} />
               </div>
               <span className="pl-sp" />
               {showEpisodeNav && (

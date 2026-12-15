@@ -1,4 +1,4 @@
-// What scheduled detection reads, on the Segments settings view: each shows and movies library's mode and daily budget.
+// What scheduled detection reads, on the Segments tab of the Library settings: each shows and movies library's mode and daily budget.
 import { useState } from 'react'
 import { ApiError, ErrorPanel, Segmented, TextInput, isCommitEnter, useErrorToast } from '@kow/shared'
 import { useLibraries } from '../api/queries/libraries'

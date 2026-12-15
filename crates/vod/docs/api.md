@@ -624,7 +624,9 @@ type TranscodeEvent struct {
     StartSegment int           // 1-based segment the run started at (wire numbering)
     Segments     int           // "end": segments the run finished
     Reason       string        // "end": "idle" | "seek" | "merged" | "ahead" | "evicted" |
-                               //        "finished" | "error" | "closed"; "reject": "busy"
+                               //        "finished" | "error" | "closed" |
+                               //        "source" (a read of the source failed);
+                               //        "reject": "busy"
     Duration     time.Duration // "end": process lifetime
     Err          error         // "end" with Reason "error": exit status and a short cause
     Running      int           // runs alive after this event

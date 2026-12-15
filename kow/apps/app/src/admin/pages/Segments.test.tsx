@@ -73,12 +73,12 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function renderFile() {
+function renderFile(path = '/library/settings/segments/files/f1') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={client}>
       <AuthProvider>
-        <MemoryRouter initialEntries={[adminPath('/segments/files/f1?series=s1&label=Show%3A%20Season%201%2C%20episode%202')]}>
+        <MemoryRouter initialEntries={[adminPath(`${path}?series=s1&label=Show%3A%20Season%201%2C%20episode%202`)]}>
           <PagesMount />
         </MemoryRouter>
       </AuthProvider>
@@ -87,6 +87,12 @@ function renderFile() {
 }
 
 const panel = (name: string) => screen.getByRole('region', { name })
+
+test('an old file link opens the file under the Segments tab, with its name', async () => {
+  renderFile('/segments/files/f1')
+  expect(await screen.findByRole('heading', { name: 'Show: Season 1, episode 2' })).toBeInTheDocument()
+  expect(await screen.findByRole('list', { name: 'Intro in use' })).toBeInTheDocument()
+})
 
 test('the edit dialog refuses times it can tell are wrong, and sends nothing', async () => {
   renderFile()
@@ -189,7 +195,7 @@ test('a refused save keeps the dialog open with moss\'s reason', async () => {
   expect(await within(dialog).findByText(/does not know the length of this file yet/)).toBeInTheDocument()
 })
 
-describe('the settings view', () => {
+describe('the Segments tab of the Library settings', () => {
   const row = (key: string, value: string, advanced = false) => ({ key, name: `admin.settings.segments.${key.slice(16).toLowerCase()}`, label: key, page: 'segments', type: 'enum', options: ['true', 'false'], value, source: 'default', writable: true, advanced, restart_required: true, description: '' })
   const LIB = { library_id: 'l1', kind: 'shows', mode: 'all', since: null, budget_bytes: null, read_today_bytes: 0 }
   function settingsServer(attributions: string[]) {
@@ -213,10 +219,10 @@ describe('the settings view', () => {
     }))
     return { puts, scopeReads: () => scopeReads }
   }
-  const renderSettings = () => render(
+  const renderSettings = (path = '/library/settings/segments') => render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <AuthProvider>
-        <MemoryRouter initialEntries={[adminPath('/segments/settings')]}><PagesMount /></MemoryRouter>
+        <MemoryRouter initialEntries={[adminPath(path)]}><PagesMount /></MemoryRouter>
       </AuthProvider>
     </QueryClientProvider>,
   )
@@ -238,6 +244,24 @@ describe('the settings view', () => {
     fireEvent.blur(budget)
     await waitFor(() => expect(puts).toHaveLength(2))
     expect(puts.map((p) => p.body)).toEqual([{ mode: 'new', budget_bytes: null }, { mode: 'new', budget_bytes: 20_000_000_000 }])
+  })
+
+  it.each(['/segments', '/segments/settings'])('an old %s link opens the tab, with the title search and the series rules', async (path) => {
+    settingsServer([])
+    renderSettings(path)
+    expect(await screen.findByRole('tab', { name: 'Segments' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('heading', { name: 'Detection' })).toBeInTheDocument()
+    expect(screen.getByRole('searchbox', { name: 'Series, movie or episode' })).toBeInTheDocument()
+    expect(await screen.findByText(/No series has a rule of its own/)).toBeInTheDocument()
+  })
+
+  it('is in the tab strip, and under Library, Settings in the side rail', async () => {
+    settingsServer([])
+    renderSettings('/library/settings/defaults')
+    expect((await screen.findAllByRole('tab')).map((t) => t.textContent)).toEqual(['General', 'Metadata', 'Segments', 'Naming', 'Sharing'])
+    fireEvent.click(screen.getByRole('link', { name: 'Segments' }))
+    await waitFor(() => expect(screen.getByRole('tab', { name: 'Segments' })).toHaveAttribute('aria-selected', 'true'))
+    expect(screen.getByRole('link', { name: 'Segments' })).toHaveAttribute('aria-current', 'page')
   })
 
   it('shows no licence line while moss uses no outside data', async () => {

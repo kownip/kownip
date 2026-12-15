@@ -8506,7 +8506,7 @@ paths:
           |---|---|---|
           | `appearance` | yes | `scheme`, `cardSize`, `keyboardHelpButton`, `keyboardTipsDisabled` |
           | `subtitle-style` | yes (the account layer; a device's own layer stays on the device) | `preset`, `account` |
-          | `playback` | yes | `audio.language`, `subtitles.mode`, `subtitles.language`, `autoplay_next_episode`, `seek_seconds` |
+          | `playback` | yes | `audio.language`, `subtitles.mode`, `subtitles.language`, `autoplay_next_episode`, `seek_seconds`, `quality`, `hide_controls_seconds`, `skip_buttons`, `remember_volume` |
           | `audio-language`, `subtitle-language` | yes (older than `playback`) | `language` |
           | `item-subtitle-{item_id}` | yes | `pick`, `fileId`, `audioLanguage` |
           | `series-playback-{series_id}` | yes | `audioLanguage`, `subtitleLanguage` |
@@ -8557,6 +8557,10 @@ paths:
                 - user.settings.playback.subtitle_language
                 - user.settings.playback.autoplay_next_episode
                 - user.settings.playback.seek_seconds
+                - user.settings.playback.quality
+                - user.settings.playback.hide_controls_seconds
+                - user.settings.playback.skip_buttons
+                - user.settings.playback.remember_volume
                 - user.settings.appearance.scheme
             - { type: string, pattern: "^item-subtitle-[A-Za-z0-9_-]{1,128}$" }
             - { type: string, pattern: "^series-playback-[A-Za-z0-9_-]{1,128}$" }
@@ -15737,7 +15741,7 @@ components:
         account: { $ref: "#/components/schemas/SubtitleStyleOverrides" }
     PlaybackPreference:
       type: object
-      description: Key `playback`. Playback reads `audio.language`, `subtitles.mode` and `subtitles.language`; clients read `autoplay_next_episode` and `seek_seconds`.
+      description: Key `playback`. Playback reads `audio.language`, `subtitles.mode` and `subtitles.language`; clients read the other fields.
       additionalProperties: false
       required: [version]
       properties:
@@ -15755,6 +15759,10 @@ components:
             language: { $ref: "#/components/schemas/PreferenceLanguage" }
         autoplay_next_episode: { type: boolean }
         seek_seconds: { type: integer, enum: [5, 10, 15, 30] }
+        quality: { type: string, enum: [original, 1080p, 720p, 480p], description: The quality a stream starts at. }
+        hide_controls_seconds: { type: integer, enum: [0, 2, 3, 5], description: Seconds the player's controls stay up when nothing moves; 0 keeps them up. }
+        skip_buttons: { type: boolean, description: "The player offers a button to skip an intro, recap, credits or preview." }
+        remember_volume: { type: boolean, description: Each stream starts at the volume last used on the device. }
     LanguagePreference:
       type: object
       description: Keys `audio-language` and `subtitle-language`.

@@ -67,8 +67,33 @@
 .ins-more:hover { color: var(--text); }
 .ins-sr { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
+/* the hour-of-day and weekday charts of Viewing time: two across on a wide page (the hours take the wider share) */
+.ins-split { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-md); }
+
+/* the tables of People and Live: a count line over the table, the cell of a person, a session's two-line cells */
+.ins-count { margin: 0; color: var(--muted); font-size: var(--fs-xs); }
+.ins-person-cell { display: flex; align-items: center; gap: var(--space-2xs); min-width: 0; }
+.ins-person-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.ins-live-title { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs); }
+.ins-live-playback { display: grid; gap: calc(var(--chart-gap) * 2); }
+.ins-live-playback .ins-muted { font-size: var(--fs-xs); }
+.ins-card-actions .kow-input[type='search'] { inline-size: min(18rem, 100%); }
+
+/* the sessions grouped by user or title: a heading over each group's table */
+.ins-groups { display: grid; gap: var(--space-md); }
+.ins-group { display: grid; gap: var(--space-2xs); min-width: 0; }
+.ins-group h3 { margin: 0; font-size: var(--fs-sm); font-weight: 600; }
+
+/* a session's details in the drawer: a section per theme, each a list of names and values */
+.ins-detail { display: grid; gap: var(--space-md); padding: var(--pad); }
+.ins-detail section { display: grid; gap: var(--space-2xs); }
+.ins-detail h3 { margin: 0; color: var(--muted); font-size: var(--fs-xs); font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+.ins-detail dl { display: grid; grid-template-columns: minmax(6rem, 10rem) minmax(0, 1fr); gap: var(--space-2xs) var(--gap); margin: 0; font-size: var(--fs-sm); }
+.ins-detail dt { color: var(--muted); }
+.ins-detail dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+
 /* a person: the initials on the accent disc, as the dashboard's recently watched rows */
-.ins-person .avatar-disc { width: var(--control-height); height: var(--control-height); border: 0; background: var(--accent); color: var(--surface); font-size: var(--fs-xs); letter-spacing: 0.04em; }
+.ins-person-cell .avatar-disc { width: var(--control-height); height: var(--control-height); border: 0; background: var(--accent); color: var(--surface); font-size: var(--fs-xs); letter-spacing: 0.04em; }
 
 /* loading: the tab's real shape in flat bars */
 .ins-sk-title { display: block; inline-size: 30%; block-size: var(--fs-md); }
@@ -82,6 +107,8 @@
 }
 @container ins (min-width: 960px) {
   .ins-kpis[data-count='4'] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .ins-kpis[data-count='5'] { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .ins-split { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
   .ins-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 760px) {
