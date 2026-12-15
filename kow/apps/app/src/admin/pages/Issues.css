@@ -1,6 +1,14 @@
 :where(html[data-app="admin"]) {
 /* The Issues page's own content: the error cell, and the drawer's links, note and stored report. The table,
    toolbar, pills and drawer sections come from components/ and ListPage.css. */
+/* A title can be long (a playback message): one line with an ellipsis in the table. */
+.issues-table td.name .nm { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* As cards, the title is the card's first line across its width, at most two lines; the status comes first in the
+   table, and would otherwise share a line with the title's content-sized column (DataTable.css, cards). */
+@media (max-width: 1320px) {
+  .issues-table tbody td.name { grid-column: 1 / -1; order: -1; }
+  .issues-table tbody td.name .nm { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+}
 .issues-table td.name .sub { display: block; margin-top: 1px; overflow: hidden; text-overflow: ellipsis; color: var(--faint); font-size: var(--fs-sm); }
 .issues-table .mono, .issue-drawer .mono { font-family: var(--mono); font-size: var(--fs-xs); }
 .issue-links { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 4px; }

@@ -9,9 +9,11 @@
 //! runs off the async runtime (handoff O4).
 //!
 //! A signed path whose protocol segment is `download` is an original-file
-//! download ([`moss_files::download`]): the same token check, then the
-//! file's bytes instead of vod. Only a link made for a download fetches the
-//! original; a link made to play the file does not.
+//! download ([`moss_files::download`]), and one whose segment is `file` is a
+//! direct play: the same token check, then the file's bytes instead of vod
+//! (an attachment for a download, inline for a player). Only a link made for
+//! a download fetches the original as a download; a link made to play the
+//! file does not.
 //!
 //! A signed link is valid for hours, and the user's rights can end sooner.
 //! So the mount asks its [`Gate`] whether the user of the link may still
@@ -144,7 +146,8 @@ pub struct VideoMount {
     engine: Arc<dyn moss_vodengine::Engine>,
     counter: Arc<Counter>,
     sessions: Option<Arc<Registry>>,
-    /// Serves `/video/<token>/download/...`; `None` leaves those paths to vod.
+    /// Serves `/video/<token>/download/...` and `/video/<token>/file/...`;
+    /// `None` leaves those paths to vod.
     downloads: Option<Arc<Downloads>>,
     /// Checks the link's user on every request; `None` checks nothing.
     gate: Option<Arc<Gate>>,
@@ -281,6 +284,18 @@ impl VideoMount {
         if let (Some(downloads), Some(file_id)) = (&self.downloads, &download_file) {
             let response = downloads.serve(file_id, request).await;
             return self.counter.wrap(sink, response);
+        }
+        // A direct play: the same check, with the file served inline. Its
+        // link carries a play session, so the gate above checked its user.
+        if let Some(downloads) = &self.downloads {
+            if let Some(rest) = authorized
+                .path
+                .strip_prefix(&format!("/{}/", moss_playback::selection::PROTOCOL_FILE))
+            {
+                let file_id = rest.split('/').next().unwrap_or_default();
+                let response = downloads.play(file_id, request).await;
+                return self.counter.wrap(sink, response);
+            }
         }
 
         let response = self

@@ -181,6 +181,8 @@ Plan: `../docs/lounge-rooms.md` (local only). L1 to L13 and the phone, presence 
   title in Safari 27 by hand on a current build (playback answer `"mode": "remux"`); if it plays, delete this item. Harness:
   `/private/tmp/claude-501/s/581655002082/scratchpad/hdr/`.
 
+- [ ] **VS2 follow-up. Fill device limits from MediaCapabilities.** (2026-12-14) moss's `ClientProfile` now takes `video_limits` (profile, maximum level, bit depth, HDR), `audio_limits` (maximum channels) and `max_bitrate_bps`. kow sends none yet. Fill them from `navigator.mediaCapabilities.decodingInfo` in the player's profile. Gate: unit tests for the profile builder; kow checks; a check in the app that a 4K HDR file the browser cannot decode starts as a transcode with its reason named.
+
 ## Optimization report items (agreed 2026-12-08)
 
 Spec: the section with the same id in `optimizations.md`, or in `optimizations-ext.md` for the `-X` ids (local files). Read

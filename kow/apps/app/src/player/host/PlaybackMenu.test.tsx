@@ -101,4 +101,15 @@ describe('PlaybackMenu', () => {
     fireEvent.keyDown(screen.getByRole('dialog', { name: 'Playback settings' }), { key: 'Escape' })
     expect(screen.queryByRole('dialog', { name: 'Playback settings' })).toBeNull()
   })
+
+  it('a switch changes its setting and keeps the menu open', () => {
+    const onChange = vi.fn()
+    render(<PlaybackMenu categories={[...makeCategories(), { id: 'other', label: 'Other settings', icon: <QualityIcon />, switches: [{ key: 'debug', label: 'Debug info', checked: false, onChange }] }]} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Playback settings' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Other settings' }))
+    expect(screen.queryByText(/No matches/)).toBeNull()
+    fireEvent.click(screen.getByRole('switch', { name: 'Debug info' }))
+    expect(onChange).toHaveBeenCalledWith(true)
+    expect(screen.getByRole('dialog', { name: 'Playback settings' })).toBeInTheDocument()
+  })
 })

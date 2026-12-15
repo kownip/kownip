@@ -89,3 +89,36 @@ fn readers_hide_expired_sessions_without_a_sweep() {
         "the sweep dropped the expired session"
     );
 }
+
+#[test]
+fn stop_ends_the_callers_session_and_says_whether_the_file_plays_on() {
+    let registry = new_registry();
+    let first = start_at(&registry, t0(), "transcode");
+    let second = start_at(&registry, t0(), "transcode");
+
+    assert!(
+        registry.stop(&first, "someone-else", t0()).is_none(),
+        "another user's"
+    );
+    assert!(registry.stop("unknown", "local", t0()).is_none());
+
+    let stopped = registry.stop(&first, "local", t0()).expect("stopped");
+    assert_eq!(stopped.session.file_id, "file-1");
+    assert!(
+        stopped.file_still_played,
+        "the second session plays the file"
+    );
+    assert_eq!(registry.snapshot(t0()).len(), 1);
+    assert!(registry.stop(&first, "local", t0()).is_none(), "only once");
+
+    // A session that went quiet past the drop gap is not a viewer any more.
+    let later = t0().add(secs(TEST_DROP + 1));
+    assert!(registry.touch(&second, later.sub(secs(TEST_DROP + 1))));
+    let third = start_at(&registry, later, "transcode");
+    let stopped = registry.stop(&third, "local", later).expect("stopped");
+    assert!(
+        !stopped.file_still_played,
+        "the quiet session does not count"
+    );
+    assert!(registry.stop(&second, "local", later).is_none(), "dropped");
+}

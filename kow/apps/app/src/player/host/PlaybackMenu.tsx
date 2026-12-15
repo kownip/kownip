@@ -12,10 +12,10 @@ import {
   type Ref,
   type RefObject,
 } from 'react'
-import { CheckIcon, CloseIcon, QualityIcon, SearchIcon, useOverlayRoot } from '@kow/shared'
+import { CheckIcon, CloseIcon, QualityIcon, SearchIcon, Switch, useOverlayRoot } from '@kow/shared'
 import './PlaybackMenu.css'
 
-export type PlaybackTab = 'quality' | 'audio' | 'subtitles'
+export type PlaybackTab = 'quality' | 'audio' | 'subtitles' | 'other'
 
 export interface PlaybackOption {
   key: string
@@ -25,13 +25,23 @@ export interface PlaybackOption {
   onSelect: () => void
 }
 
+/** A setting that is on or off. A change keeps the menu open. */
+export interface PlaybackSwitch {
+  key: string
+  label: string
+  hint?: string
+  checked: boolean
+  onChange: (checked: boolean) => void
+}
+
 export interface PlaybackCategory {
   id: PlaybackTab
   label: string
   icon: React.ReactNode
   disabled?: boolean
   unavailableNote?: string
-  options: PlaybackOption[]
+  options?: PlaybackOption[]
+  switches?: PlaybackSwitch[]
   footer?: React.ReactNode
 }
 
@@ -49,7 +59,7 @@ interface PlaybackMenuProps {
 const HAS_POPOVER = typeof HTMLElement !== 'undefined' && typeof HTMLElement.prototype.showPopover === 'function'
 const SEARCH_THRESHOLD = 6
 
-/** Unified player settings menu: a left icon rail switches between Quality, Audio and Subtitles in one scrollable glass panel. */
+/** Unified player settings menu: a left icon rail switches between Quality, Audio, Subtitles and Other settings in one scrollable glass panel. */
 export function PlaybackMenu({ ref, categories, container, onOpenChange }: PlaybackMenuProps) {
   const [open, setOpen] = useState(false)
   const [tab, setTab] = useState<PlaybackTab>('quality')
@@ -149,11 +159,12 @@ export function PlaybackMenu({ ref, categories, container, onOpenChange }: Playb
     }
   }, [open, place])
 
-  const showSearch = active.options.length > SEARCH_THRESHOLD
+  const options = active.options ?? []
+  const showSearch = options.length > SEARCH_THRESHOLD
   const trimmed = query.trim().toLowerCase()
   const filtered = showSearch && trimmed
-    ? active.options.filter((opt) => [opt.label, opt.badge].some((part) => part?.toLowerCase().includes(trimmed)))
-    : active.options
+    ? options.filter((opt) => [opt.label, opt.badge].some((part) => part?.toLowerCase().includes(trimmed)))
+    : options
 
   const onRailKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
@@ -242,7 +253,7 @@ export function PlaybackMenu({ ref, categories, container, onOpenChange }: Playb
             <div className="pm-head">
               <span className="pm-title">{active.label}</span>
               {showSearch && (
-                <span className="pm-count">{filtered.length} of {active.options.length}</span>
+                <span className="pm-count">{filtered.length} of {options.length}</span>
               )}
             </div>
             {showSearch && (
@@ -272,7 +283,12 @@ export function PlaybackMenu({ ref, categories, container, onOpenChange }: Playb
               </div>
             )}
             <div className="pm-scroll">
-              {filtered.length === 0 ? (
+              {active.switches?.map((s) => (
+                <div key={s.key} className="pm-switch">
+                  <Switch label={s.label} hint={s.hint} checked={s.checked} onChange={s.onChange} />
+                </div>
+              ))}
+              {showSearch && filtered.length === 0 ? (
                 <div className="pm-empty">{`No matches for "${query.trim()}"`}</div>
               ) : filtered.map((opt) => (
                 <button

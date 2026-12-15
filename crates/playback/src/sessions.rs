@@ -1,7 +1,8 @@
 //! The in-memory registry of open playback sessions: who is watching what, and
-//! whether the stream is still being fetched. A session has no stop call. It is
-//! idle after a gap with no request, not listed after a longer gap (dropped),
-//! and removed when its signed link expires. The delivered bitrate is the bytes
+//! whether the stream is still being fetched. A player that closes stops its
+//! session ([`Registry::stop`]). A session it never stops is idle after a gap
+//! with no request, not listed after a longer gap (dropped), and removed when
+//! its signed link expires. The delivered bitrate is the bytes
 //! served over the last rate window.
 //!
 //! Every method takes the current time, so the rules can be tested without a
@@ -160,6 +161,16 @@ pub struct Viewer {
     pub via_pass: bool,
 }
 
+/// A session [`Registry::stop`] ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stopped {
+    /// The session as it was.
+    pub session: Session,
+    /// Whether another listed session plays the same file, so its transcode
+    /// runs may still be in use.
+    pub file_still_played: bool,
+}
+
 /// Holds the sessions. It is safe for concurrent use.
 pub struct Registry {
     idle: i64,
@@ -208,6 +219,31 @@ impl Registry {
             user_id: session.user.id.clone(),
             file_id: session.file_id.clone(),
             via_pass: session.via_pass,
+        })
+    }
+
+    /// Ends the session `id` of the user `user_id` at `now` and returns it,
+    /// with whether another listed session still plays the same file. `None`
+    /// when the session is unknown, already gone (dropped or expired), or
+    /// another user's: a caller cannot learn other users' session ids by
+    /// trying them.
+    ///
+    /// The signed link stays valid until it expires: a request on it is still
+    /// served, as any request for an unknown session is, but no longer listed.
+    pub fn stop(&self, id: &str, user_id: &str, now: Timestamp) -> Option<Stopped> {
+        let mut inner = self.inner.lock().expect("sessions: lock");
+        let session = inner.sessions.get(id)?;
+        if session.user.id != user_id || gone(session, now, self.drop) {
+            return None;
+        }
+        let session = inner.sessions.remove(id)?;
+        let file_still_played = inner
+            .sessions
+            .values()
+            .any(|other| other.file_id == session.file_id && !gone(other, now, self.drop));
+        Some(Stopped {
+            session,
+            file_still_played,
         })
     }
 

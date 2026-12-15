@@ -25,6 +25,16 @@ export function resolution(t: Track | undefined): string | undefined {
   return h === undefined ? undefined : h === 2160 ? '4K' : `${h}p`
 }
 
+/** "HEVC": a video codec as people know it. */
+export const videoCodecName = (codec: string): string => VIDEO[codec.toLowerCase()] ?? codec.toUpperCase()
+
+/** "E-AC-3": an audio codec as people know it. */
+export const audioCodecName = (codec: string): string => AUDIO[codec.toLowerCase()] ?? codec.toUpperCase()
+
+/** "E-AC-3 5.1": the codec and the channels of an audio track. */
+export const audioFormat = (t: Track): string =>
+  [t.codec && audioCodecName(t.codec), t.channels && (LAYOUT[t.channels] ?? `${t.channels}ch`)].filter(Boolean).join(' ')
+
 /** The playback line of a file: resolution, video codec, then the default audio track, e.g.
     "1080p · H.264 · AC-3 5.1". Only what moss reports, and only what matters for playback. */
 export function specLine(file: VideoFile | undefined): string {
@@ -34,8 +44,8 @@ export function specLine(file: VideoFile | undefined): string {
   const audio = tracks.find((t) => t.default) ?? tracks[0]
   const parts = [
     video && resolution(video),
-    video?.codec && (VIDEO[video.codec] ?? video.codec.toUpperCase()),
-    audio?.codec && [AUDIO[audio.codec] ?? audio.codec.toUpperCase(), audio.channels && (LAYOUT[audio.channels] ?? `${audio.channels}ch`)].filter(Boolean).join(' '),
+    video?.codec && videoCodecName(video.codec),
+    audio?.codec && audioFormat(audio),
   ]
   return parts.filter(Boolean).join(' · ')
 }
@@ -130,7 +140,7 @@ export interface AudioChoice {
 export function audioChoices(file: VideoFile | undefined): AudioChoice[] {
   return (file?.tracks ?? []).filter((t) => t.type === 'audio' && t.language).map((t) => {
     const lang = names?.of(t.language!) ?? t.language!
-    const format = [t.codec && (AUDIO[t.codec.toLowerCase()] ?? t.codec.toUpperCase()), t.channels && (LAYOUT[t.channels] ?? `${t.channels}ch`)].filter(Boolean).join(' ')
+    const format = audioFormat(t)
     return {
       number: t.number,
       language: t.language!,
@@ -146,5 +156,5 @@ export function audioChoices(file: VideoFile | undefined): AudioChoice[] {
 export function videoLabel(file: VideoFile | undefined): string {
   if (!file) return '—'
   const video = file.tracks.find((t) => t.type === 'video')
-  return [video && resolution(video), video?.codec && (VIDEO[video.codec] ?? video.codec.toUpperCase())].filter(Boolean).join(' · ') || 'File'
+  return [video && resolution(video), video?.codec && videoCodecName(video.codec)].filter(Boolean).join(' · ') || 'File'
 }

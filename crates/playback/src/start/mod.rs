@@ -233,7 +233,8 @@ pub struct EnginePlan {
 pub struct EngineAnswers {
     /// The target selection chose, or why no target can be served.
     pub selection: std::result::Result<selection::Selection, selection::Error>,
-    /// The manifest's relative path. Present exactly when `selection` is `Ok`.
+    /// The manifest's relative path. Present exactly when `selection` is `Ok`
+    /// and not a direct play, which has no manifest.
     pub location: Option<moss_vodengine::Result<String>>,
 }
 
@@ -259,6 +260,7 @@ pub fn plan_on(sync: &dyn moss_vodengine::SyncEngine, plan: EnginePlan) -> Engin
     let location = selection
         .as_ref()
         .ok()
+        .filter(|selection| selection.mode != selection::MODE_DIRECT)
         .map(|selection| sync.location(&plan.file_id, &selection.target));
     EngineAnswers {
         selection,
@@ -516,15 +518,15 @@ pub struct OpenedSession {
     pub item: ItemInfo,
     /// The file being served.
     pub file_id: String,
-    /// "remux" or "transcode".
+    /// "direct", "remux" or "transcode".
     pub mode: String,
     /// Set for transcodes only.
     pub transcode_reason: String,
     /// The link's expiry.
     pub expires_at: Timestamp,
-    /// "hls" or "dash".
+    /// "file", "hls" or "dash".
     pub protocol: String,
-    /// "mpegts", "fmp4" or "webm".
+    /// "mpegts", "fmp4" or "webm"; empty for a direct play.
     pub packager: String,
     /// The item's duration.
     pub duration_ms: i64,
@@ -1109,8 +1111,14 @@ async fn start(
         }
     };
 
-    // plan_on answers the location exactly when selection succeeded.
-    let Some(location) = answers.location else {
+    let direct = selection.mode == selection::MODE_DIRECT;
+    // plan_on answers the location exactly when selection chose vod.
+    let location = if direct {
+        Some(Ok(direct_location(&file, &info)))
+    } else {
+        answers.location
+    };
+    let Some(location) = location else {
         return Err(Failure::internal(StartError(format!(
             "location for file {}: the engine answered no selection",
             file.id
@@ -1241,22 +1249,35 @@ async fn start(
     // reads nothing from the source for it, so a source that fails now
     // (a refused download connection) does not take the track away. A
     // subtitle fetch that fails later is the client's to report.
-    let subtitle = subtitle_document(&info, &selection)
-        .and_then(|document| document.reference(&rel, &token, &file.id, &selection.target));
+    // A direct play's subtitles are in the file, read by the client itself.
+    let subtitle = if direct {
+        None
+    } else {
+        subtitle_document(&info, &selection)
+            .and_then(|document| document.reference(&rel, &token, &file.id, &selection.target))
+    };
     let mut processing = TrackProcessing::default();
-    if selection.video != 0 {
+    if direct {
+        if selection.video != 0 {
+            processing.video = selection::MODE_DIRECT.to_string();
+        }
+        if selection.audio != 0 {
+            processing.audio = selection::MODE_DIRECT.to_string();
+        }
+    } else if selection.video != 0 {
         processing.video = moss_vodengine::MODE_REMUX.to_string();
         if selection.target.transcode.is_some() {
             processing.video = moss_vodengine::MODE_TRANSCODE.to_string();
         }
     }
-    if selection.audio != 0 {
+    if selection.audio != 0 && !direct {
         processing.audio = moss_vodengine::MODE_REMUX.to_string();
         if selection.target.transcode.is_some() || selection.target.audio_transcode.is_some() {
             processing.audio = moss_vodengine::MODE_TRANSCODE.to_string();
         }
     }
     let response = StartResponse {
+        session_id: session_id.clone(),
         url: format!("/video/{token}/{rel}"),
         expires_at: expires.rfc3339(),
         file_id: file.id.clone(),
@@ -1264,6 +1285,11 @@ async fn start(
         packager: selection.target.packager.clone(),
         mode: selection.mode.clone(),
         transcode_reason: selection.transcode_reason.clone(),
+        container: if direct {
+            info.container.clone()
+        } else {
+            String::new()
+        },
         tracks: TrackSelection {
             video: selection.video,
             audio: selection.audio,
@@ -1430,6 +1456,10 @@ pub(crate) struct SubtitleSegments {
 #[derive(Debug, Clone, Default, Serialize)]
 struct StartResponse {
     url: String,
+    /// The session the link was issued for: the id a player stops it by.
+    /// Empty (and left out) when the server keeps no sessions.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    session_id: String,
     expires_at: String,
     file_id: String,
     protocol: String,
@@ -1437,6 +1467,9 @@ struct StartResponse {
     mode: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     transcode_reason: String,
+    /// The file's container, for a direct play only.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    container: String,
     tracks: TrackSelection,
     processing: TrackProcessing,
     subtitle: Option<SubtitleRef>,
@@ -1452,6 +1485,31 @@ struct StartResponse {
 struct SegmentsResponse {
     file_id: String,
     segments: Vec<PlaybackSegment>,
+}
+
+/// The signed path of a direct play, after the token:
+/// `file/<fileID>/stream.<ext>`. The last segment is only a name, so a player
+/// that guesses the format from the URL sees the file's own extension; the
+/// mount serves the file the token names whatever it says. An extension that
+/// is not plain letters and digits is replaced by the container's.
+fn direct_location(file: &VideoFile, info: &MediaInfo) -> String {
+    let from_path = std::path::Path::new(&file.rel_path)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(str::to_ascii_lowercase)
+        .filter(|ext| {
+            !ext.is_empty() && ext.len() <= 8 && ext.bytes().all(|b| b.is_ascii_alphanumeric())
+        });
+    let ext = from_path.unwrap_or_else(|| {
+        match info.container.as_str() {
+            "matroska" => "mkv",
+            "webm" => "webm",
+            "mp4" => "mp4",
+            _ => "bin",
+        }
+        .to_string()
+    });
+    format!("{}/{}/stream.{ext}", selection::PROTOCOL_FILE, file.id)
 }
 
 /// The noun used in client-facing messages.

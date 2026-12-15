@@ -134,7 +134,7 @@ test('size, queued jobs, resources, providers and streams show what moss sent', 
   expect(within(providers).getByText('tmdb').closest('li')).toHaveTextContent('Configured')
   const streams = region('Playing now')
   expect(within(streams).getByText('2 open · 1 transcoding')).toBeInTheDocument()
-  expect(within(streams).getByText('Heat (1995)').closest('li')).toHaveTextContent('Ada · WebDirect play')
+  expect(within(streams).getByText('Heat (1995)').closest('li')).toHaveTextContent('Ada · WebDirect stream')
   expect(within(streams).getByText('Lost S1E1').closest('li')).toHaveTextContent('Idle')
 })
 

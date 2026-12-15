@@ -196,7 +196,7 @@ impl Limiter {
                 // expires.
                 if matches!(
                     event.reason.as_str(),
-                    "idle" | "finished" | "closed" | "evicted"
+                    "idle" | "finished" | "closed" | "evicted" | "released"
                 ) {
                     let held = inner.viewers.len();
                     inner.viewers.retain(|viewer| viewer.key != key);

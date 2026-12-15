@@ -354,6 +354,7 @@ fn test_server_logging_to(
         activity: None,
         video: None,
         downloads: None,
+        playback_stop: None,
         exports: None,
         access: Some(Arc::clone(&access_service)),
         data_dir: String::new(),

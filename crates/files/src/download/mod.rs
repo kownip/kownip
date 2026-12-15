@@ -141,6 +141,23 @@ impl Downloads {
     /// Serves the file `file_id` for a request whose signed link the `/video/`
     /// mount has already verified for that file.
     pub async fn serve(&self, file_id: &str, request: Request) -> Response {
+        self.serve_as(file_id, Disposition::Attachment, request)
+            .await
+    }
+
+    /// Serves the file `file_id` to a player: a direct play's link
+    /// (`/video/<token>/file/<fileID>/<name>`), which the `/video/` mount has
+    /// verified for that file. Only the disposition differs from a download.
+    pub async fn play(&self, file_id: &str, request: Request) -> Response {
+        self.serve_as(file_id, Disposition::Inline, request).await
+    }
+
+    async fn serve_as(
+        &self,
+        file_id: &str,
+        disposition: Disposition,
+        request: Request,
+    ) -> Response {
         let method = request.method().clone();
         let (file, root) = match self.locate(file_id).await {
             Ok(Some(found)) => found,
@@ -154,7 +171,7 @@ impl Downloads {
             self.store.db(),
             &file,
             &root,
-            Disposition::Attachment,
+            disposition,
             self.opener.clone(),
             request,
         )

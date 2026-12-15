@@ -1153,3 +1153,100 @@ async fn stream_sources_checks_on_demand_files_only() {
         "{got:?}"
     );
 }
+
+// --- direct play ---------------------------------------------------------
+
+/// A file the profile plays as it is: the URL is the file itself, vod is asked
+/// for no manifest, and the session says direct.
+#[tokio::test]
+async fn direct_play_answers_the_file_link() {
+    let sessions = Arc::new(FakeSessions::default());
+    let mut file = probed_file("f2", "", "Films/Odd Name (2020).MP4");
+    file.media_info = rich_media_info();
+    let engine = FakeEngine::default();
+    let locations = engine.locations.clone();
+    let handler = handler(
+        FakeItems {
+            files: BTreeMap::from([("m1".to_string(), vec![file])]),
+            ..FakeItems::default()
+        },
+        engine,
+    )
+    .with_sessions(sessions.clone());
+    let harness = Harness::new(Arc::new(handler));
+    let body = r#"{
+		"profile": {"protocols": ["hls"], "packagers": ["fmp4"], "video_codecs": ["hevc", "h264"],
+		            "audio_codecs": ["aac", "ac3"], "direct_containers": ["mp4", "mkv"]},
+		"preferences": {"audio_languages": ["eng"]}
+	}"#;
+    let (status, _, raw) = harness.post("m1", body).await;
+    assert_eq!(status, 200, "body = {}", String::from_utf8_lossy(&raw));
+    let got: Value = serde_json::from_slice(&raw).expect("json");
+    assert_eq!(got["mode"], "direct");
+    assert_eq!(got["protocol"], "file");
+    assert_eq!(got["packager"], "");
+    assert_eq!(got["container"], "mp4");
+    assert_eq!(
+        got["url"],
+        format!("/video/{TEST_TOKEN}/file/f2/stream.mp4")
+    );
+    assert_eq!(got["processing"]["video"], "direct");
+    assert_eq!(got["processing"]["audio"], "direct");
+    assert_eq!(got["tracks"]["audio"], 2, "the English track");
+    assert!(got["subtitle"].is_null());
+    assert!(got.get("transcode_reason").is_none());
+    assert_eq!(
+        *locations.lock().expect("locations"),
+        0,
+        "no manifest asked for"
+    );
+
+    let opened = sessions.opened.lock().expect("opened");
+    assert_eq!(opened[0].mode, "direct");
+    assert_eq!(opened[0].protocol, "file");
+    assert_eq!(opened[0].packager, "");
+    assert!(opened[0].output.is_none());
+}
+
+/// The same file for a profile without direct containers is a remux, as
+/// before.
+#[tokio::test]
+async fn no_direct_containers_keeps_the_remux() {
+    let mut file = probed_file("f2", "", "a.mp4");
+    file.media_info = rich_media_info();
+    let harness = server(
+        FakeItems {
+            files: BTreeMap::from([("m1".to_string(), vec![file])]),
+            ..FakeItems::default()
+        },
+        FakeEngine::default(),
+    );
+    let body = r#"{
+		"profile": {"protocols": ["hls"], "packagers": ["fmp4"], "video_codecs": ["hevc"], "audio_codecs": ["aac"]}
+	}"#;
+    let (status, _, raw) = harness.post("m1", body).await;
+    assert_eq!(status, 200, "body = {}", String::from_utf8_lossy(&raw));
+    let got: Value = serde_json::from_slice(&raw).expect("json");
+    assert_eq!(got["mode"], "remux");
+    assert!(got.get("container").is_none());
+}
+
+#[test]
+fn direct_location_names_the_files_extension() {
+    let info = |container: &str| MediaInfo {
+        container: container.to_string(),
+        ..MediaInfo::default()
+    };
+    let cases = [
+        ("Show/S01E01.mkv", "matroska", "file/f1/stream.mkv"),
+        ("Film.M4V", "mp4", "file/f1/stream.m4v"),
+        ("no-extension", "matroska", "file/f1/stream.mkv"),
+        ("odd.ex t", "webm", "file/f1/stream.webm"),
+        ("odd.verylongext", "mp4", "file/f1/stream.mp4"),
+        ("odd", "avi", "file/f1/stream.bin"),
+    ];
+    for (rel, container, want) in cases {
+        let file = probed_file("f1", "", rel);
+        assert_eq!(direct_location(&file, &info(container)), want, "{rel}");
+    }
+}

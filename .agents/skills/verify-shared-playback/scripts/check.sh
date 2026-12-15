@@ -49,6 +49,7 @@ checks=(
     'SharedTranscode|Bug = "seekwaited"|SeekSparesWaiters'
     'SharedTranscode|Bug = "nojoin"|OneRunPerPosition'
     'SharedTranscode|Bug = "leakreserve"|EveryRequestEnds'
+    'SharedTranscode|Bug = "releasewaited"|SeekSparesWaiters'
     'EncoderPin||pass'
     'EncoderPin|Bug = "reapany"|SegmentsMatchInit'
     'EncoderPin|AllowIdle = TRUE|SegmentsMatchInit|open finding 1'

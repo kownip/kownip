@@ -6,6 +6,12 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 
+use axum::extract::{Path, State};
+use axum::response::Response;
+use http::StatusCode;
+
+use moss_platform::api::{self, Failure, Level};
+use moss_platform::identity::CurrentUser;
 use moss_platform::timestamp::Timestamp;
 use moss_playback::sessions::{self, Audio, Output, Registry, Video};
 use moss_playback::start;
@@ -79,6 +85,82 @@ fn session_output(facts: &start::OutputFacts) -> Output {
         max_height: facts.max_height,
         bitrate_bps: facts.bitrate_bps,
     }
+}
+
+// --- stopping a session ------------------------------------------------
+
+/// `DELETE /api/v1/playback/sessions/{id}`: a player that closes ends its
+/// session. The session leaves the streams list at once, and when no other
+/// listed session plays the same file, vod stops the file's transcode runs
+/// that no request is reading from, instead of waiting for its idle reaper.
+pub struct PlaybackStop {
+    registry: Arc<Registry>,
+    engine: Arc<dyn moss_vodengine::Engine>,
+    now: Arc<dyn Fn() -> Timestamp + Send + Sync>,
+}
+
+impl PlaybackStop {
+    /// Stops sessions of `registry`, releasing runs through `engine`.
+    pub fn new(registry: Arc<Registry>, engine: Arc<dyn moss_vodengine::Engine>) -> PlaybackStop {
+        PlaybackStop {
+            registry,
+            engine,
+            now: Arc::new(Timestamp::now),
+        }
+    }
+
+    /// Overrides the time source.
+    pub fn with_clock(mut self, now: Arc<dyn Fn() -> Timestamp + Send + Sync>) -> PlaybackStop {
+        self.now = now;
+        self
+    }
+
+    /// Registers the route.
+    pub fn routes(self: &Arc<Self>, mux: &mut api::Mux) {
+        api::routes(mux, Arc::clone(self)).add(
+            "DELETE /api/v1/playback/sessions/{id}",
+            Level::User,
+            stop,
+        );
+    }
+}
+
+async fn stop(
+    State(h): State<Arc<PlaybackStop>>,
+    CurrentUser(user): CurrentUser,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    let Some(stopped) = h.registry.stop(&id, &user.id, (h.now)()) else {
+        return Err(api::not_found("session", &id, "playback session not found").into());
+    };
+    let session = &stopped.session;
+    tracing::info!(
+        user = %user.username,
+        item = %session.item.id,
+        file = %session.file_id,
+        mode = %session.mode,
+        released = !stopped.file_still_played,
+        "playback: {} stopped watching {}",
+        user.username,
+        watched_title(&session.item)
+    );
+    if !stopped.file_still_played && session.mode == moss_vodengine::MODE_TRANSCODE {
+        h.engine.release(&session.file_id).await;
+    }
+    let mut response = Response::new(axum::body::Body::empty());
+    *response.status_mut() = StatusCode::NO_CONTENT;
+    Ok(response)
+}
+
+/// The title a log line names: "Alien (1979)" or "Lost S1E1".
+fn watched_title(item: &sessions::Item) -> String {
+    if !item.series_title.is_empty() {
+        return format!("{} S{}E{}", item.series_title, item.season, item.episode);
+    }
+    if item.year > 0 {
+        return format!("{} ({})", item.title, item.year);
+    }
+    item.title.clone()
 }
 
 // --- the streams section's source --------------------------------------
@@ -368,3 +450,6 @@ impl moss_admin::dashboard::watching::Source for RecentWatching {
         })
     }
 }
+
+#[cfg(test)]
+mod stop_tests;
