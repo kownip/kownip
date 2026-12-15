@@ -13,6 +13,7 @@
 pub mod align;
 pub mod cards;
 pub mod extract;
+pub mod frames;
 pub mod score;
 pub mod snap;
 pub mod subs;

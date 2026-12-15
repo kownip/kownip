@@ -269,4 +269,30 @@ async fn admin_routes_edit_lock_and_scope() {
     )
     .await;
     assert_eq!(reply.status, 409);
+
+    // So is reading the pictures, after the window is checked.
+    for (query, status, code) in [
+        ("", 400, "invalid_segments"),
+        ("?start_ms=0&len_ms=1000", 400, "invalid_segments"),
+        ("?start_ms=0&len_ms=1000&count=0", 400, "invalid_segments"),
+        ("?start_ms=0&len_ms=1000&count=101", 400, "invalid_segments"),
+        ("?start_ms=-1&len_ms=1000&count=5", 400, "invalid_segments"),
+        ("?start_ms=0&len_ms=99&count=5", 400, "invalid_segments"),
+        (
+            "?start_ms=0&len_ms=1200001&count=5",
+            400,
+            "invalid_segments",
+        ),
+        (
+            "?start_ms=99999999999&len_ms=1000&count=5",
+            400,
+            "invalid_segments",
+        ),
+        ("?start_ms=0&len_ms=1000&count=5", 409, "detection_off"),
+    ] {
+        let target = format!("/api/v1/admin/segments/files/f1/frames{query}");
+        let reply = call(r, "GET", &target, true, None).await;
+        assert_eq!(reply.status, status, "{query}: {}", reply.body);
+        assert_eq!(reply.body["error"]["code"], code, "{query}");
+    }
 }

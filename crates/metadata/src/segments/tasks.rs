@@ -572,11 +572,16 @@ pub fn compare(
     out
 }
 
+/// How many [`Tasks::frames`] reads run at once; more wait.
+const MAX_STRIPS: usize = 2;
+
 /// Runs detection on the task scheduler. [`register`] returns it.
 pub struct Tasks {
     db: Db,
     sched: Arc<Scheduler>,
     cfg: Config,
+    /// Strips read at the same time for admins who set times by hand.
+    readers: tokio::sync::Semaphore,
 }
 
 impl std::fmt::Debug for Tasks {
@@ -596,6 +601,7 @@ pub fn register(scheduler: &Arc<Scheduler>, db: Db, cfg: Config) -> tasks::Resul
         db,
         sched: Arc::clone(scheduler),
         cfg,
+        readers: tokio::sync::Semaphore::new(MAX_STRIPS),
     });
     let me = Arc::clone(&t);
     scheduler.register(Kind {
@@ -750,6 +756,20 @@ impl Target {
 }
 
 impl Tasks {
+    /// A strip of `count` pictures of `window` of the file at `path`, for the
+    /// times editor. It is read while the caller waits and stops when the
+    /// caller goes away.
+    pub async fn frames(
+        &self,
+        path: &std::path::Path,
+        window: detect::Window,
+        count: u32,
+    ) -> Result<Vec<u8>, extract::Error> {
+        // The semaphore is never closed.
+        let _turn = self.readers.acquire().await.ok();
+        detect::frames::read(&self.cfg.ffmpeg, path, window, count).await
+    }
+
     /// Starts (or joins) the detection job of a library with a plan task.
     pub async fn start_library(
         &self,

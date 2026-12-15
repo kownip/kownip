@@ -4720,6 +4720,60 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
+  /api/v1/admin/segments/files/{id}/frames:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      operationId: getSegmentFileFrames
+      summary: A strip of pictures of a stretch of a file
+      description: |
+        For a person who sets times by hand. One JPEG with `count` pictures
+        side by side, 160 by 90 pixels each, evenly spaced from `start_ms`
+        for `len_ms`. A picture is the key frame nearest to its moment. The
+        server reads the file while the request waits; nothing is stored.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: start_ms
+          in: query
+          required: true
+          description: Before the end of the file.
+          schema: { type: integer, format: int64, minimum: 0 }
+        - name: len_ms
+          in: query
+          required: true
+          description: Cut at the end of the file.
+          schema: { type: integer, format: int64, minimum: 100, maximum: 1200000 }
+        - name: count
+          in: query
+          required: true
+          schema: { type: integer, minimum: 1, maximum: 100 }
+      responses:
+        "200":
+          description: The strip. `Cache-Control` is `private, max-age=3600`.
+          content:
+            image/jpeg: { schema: { type: string, format: binary } }
+        "400":
+          description: "A query value is missing or out of range (`invalid_segments`), or `invalid_query_string`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "The file has no probed duration (`not_probed`), detection is off (`detection_off`), or the pictures cannot be read (`frames_unreadable`)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /api/v1/admin/segments/files/{id}/resolve:
     parameters:
       - name: id
@@ -12449,6 +12503,7 @@ components:
         - `export_off` (409): The .strm export is off; turn on KOWNIP_EXPORT_STRM_ENABLED first.
         - `folder_taken` (409): The target folder already holds files that are not the title's.
         - `format_name_taken` (409): Another custom format has that name.
+        - `frames_unreadable` (409): The pictures of the file cannot be read: it has no video track, or ffmpeg failed.
         - `grab_closed` (409): The download is over; only an open download can be removed, paused or resumed.
         - `grab_exists` (409): The release is already being downloaded; `details.grab_id` names the grab.
         - `history_not_failable` (409): Only a grabbed or imported history row of a download can be marked failed.
@@ -12614,6 +12669,7 @@ components:
         - export_off
         - folder_taken
         - format_name_taken
+        - frames_unreadable
         - grab_closed
         - grab_exists
         - history_not_failable
