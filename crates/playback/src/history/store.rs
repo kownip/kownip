@@ -3,13 +3,19 @@
 use moss_platform::db::{Db, Error, Row as DbRow};
 use moss_platform::timestamp::Timestamp;
 
-use super::logic::{Row, VIEWING_GAP_MS};
+use super::logic::{Reading, Row};
 
 /// Every column, in the order [`decode`] reads them.
 pub const COLUMNS: &str = "session_id, user_id, owner_kind, owner_id, series_id, library_id, \
      file_id, client_name, mode, transcode_reason, video_codec, video_width, video_height, \
      duration_ms, started_at, last_seen_at, ended_at, start_position_ms, end_position_ms, \
-     watch_ms, completed, bytes";
+     watch_ms, completed, bytes, end_reason, play_method, client_version, client_ip, remote, \
+     encoder_kind, encoder, tone_mapped, subtitle_delivery, burned_subtitle_format, \
+     out_video_codec, out_width, out_height, audio_language, audio_action, audio_channels, \
+     start_saved_at, start_saved_position_ms, start_saved_duration_ms, start_saved_watched";
+
+/// How many columns [`COLUMNS`] lists.
+const COLUMN_COUNT: usize = 42;
 
 /// Reads and writes the `playback_history` table.
 #[derive(Clone)]
@@ -30,14 +36,16 @@ impl Store {
         self.db
             .query(&format!(
                 "INSERT INTO playback_history ({COLUMNS}) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+                 VALUES ({}) \
                  ON CONFLICT (session_id) DO UPDATE SET \
                  last_seen_at = excluded.last_seen_at, \
                  ended_at = excluded.ended_at, \
                  end_position_ms = excluded.end_position_ms, \
                  watch_ms = excluded.watch_ms, \
                  completed = excluded.completed, \
-                 bytes = excluded.bytes"
+                 bytes = excluded.bytes, \
+                 end_reason = excluded.end_reason",
+                ["?"; COLUMN_COUNT].join(", ")
             ))
             .bind(row.session_id.as_str())
             .bind(row.user_id.as_str())
@@ -61,6 +69,26 @@ impl Store {
             .bind(row.watch_ms)
             .bind(row.completed)
             .bind(row.bytes)
+            .bind(row.end_reason.as_str())
+            .bind(row.play_method.as_str())
+            .bind(row.client_version.as_str())
+            .bind(row.client_ip.as_str())
+            .bind(row.remote)
+            .bind(row.encoder_kind.as_str())
+            .bind(row.encoder.as_str())
+            .bind(row.tone_mapped)
+            .bind(row.subtitle_delivery.as_str())
+            .bind(row.burned_subtitle_format.as_str())
+            .bind(row.out_video_codec.as_str())
+            .bind(row.out_width)
+            .bind(row.out_height)
+            .bind(row.audio_language.as_str())
+            .bind(row.audio_action.as_str())
+            .bind(row.audio_channels)
+            .bind(row.start_reading.map(|r| r.updated_at.0))
+            .bind(row.start_reading.map_or(0, |r| r.position_ms))
+            .bind(row.start_reading.map_or(0, |r| r.duration_ms))
+            .bind(row.start_reading.is_some_and(|r| r.watched))
             .execute(&self.db)
             .await?;
         Ok(())
@@ -81,36 +109,62 @@ impl Store {
     }
 
     /// The rows the insights of `[from, to)` need, for everyone or for one
-    /// user: those that started in the range, and those that started before
-    /// it and were last seen at most [`VIEWING_GAP_MS`] before `from`. The
-    /// second kind can only continue a viewing into the range (see
-    /// [`super::logic::viewings`]), so a session in the range is grouped as
-    /// if the whole history had been read.
+    /// user: those that started in the range, and, for each user and title
+    /// that has one, the last session that started before `from` (by start
+    /// time, then session id). That session is the one a session in the range
+    /// is compared with (see [`super::logic::viewings`]), so the sessions of
+    /// the range are grouped as if the whole history had been read.
     pub async fn range(
         &self,
         from: Timestamp,
         to: Timestamp,
         user_id: Option<&str>,
     ) -> Result<Vec<Row>, Error> {
-        let mut sql = format!(
-            "SELECT {COLUMNS} FROM playback_history WHERE started_at < ? \
-             AND (started_at >= ? OR last_seen_at >= ?)"
+        let user = if user_id.is_some() {
+            " AND h.user_id = ?"
+        } else {
+            ""
+        };
+        let sql = format!(
+            "SELECT {} FROM playback_history h WHERE h.started_at < ?{user} AND (h.started_at >= ? \
+             OR (EXISTS (SELECT 1 FROM playback_history r WHERE r.user_id = h.user_id \
+                 AND r.owner_kind = h.owner_kind AND r.owner_id = h.owner_id \
+                 AND r.started_at >= ? AND r.started_at < ?) \
+             AND NOT EXISTS (SELECT 1 FROM playback_history n WHERE n.user_id = h.user_id \
+                 AND n.owner_kind = h.owner_kind AND n.owner_id = h.owner_id \
+                 AND n.started_at < ? \
+                 AND (n.started_at > h.started_at \
+                      OR (n.started_at = h.started_at AND n.session_id > h.session_id))))) \
+             ORDER BY h.started_at, h.session_id",
+            COLUMNS
+                .split(", ")
+                .map(|c| format!("h.{}", c.trim()))
+                .collect::<Vec<_>>()
+                .join(", ")
         );
-        if user_id.is_some() {
-            sql.push_str(" AND user_id = ?");
-        }
-        sql.push_str(" ORDER BY started_at, session_id");
-        let mut query = self
-            .db
-            .query(&sql)
-            .bind(to.0)
-            .bind(from.0)
-            .bind(from.0.saturating_sub(VIEWING_GAP_MS));
+        let mut query = self.db.query(&sql).bind(to.0);
         if let Some(user_id) = user_id {
             query = query.bind(user_id);
         }
-        let rows = query.fetch_all(&self.db).await?;
+        let rows = query
+            .bind(from.0)
+            .bind(from.0)
+            .bind(to.0)
+            .bind(from.0)
+            .fetch_all(&self.db)
+            .await?;
         rows.iter().map(decode).collect()
+    }
+
+    /// The user a session's row belongs to; `None` when there is no row.
+    pub async fn owner(&self, session_id: &str) -> Result<Option<String>, Error> {
+        let rows = self
+            .db
+            .query("SELECT user_id FROM playback_history WHERE session_id = ?")
+            .bind(session_id)
+            .fetch_all(&self.db)
+            .await?;
+        rows.first().map(|row| row.get_index(0)).transpose()
     }
 
     /// The start of the oldest row; `None` when there is none.
@@ -149,5 +203,32 @@ pub fn decode(row: &DbRow) -> Result<Row, Error> {
         watch_ms: row.get_index(19)?,
         completed: row.get_index(20)?,
         bytes: row.get_index(21)?,
+        end_reason: row.get_index(22)?,
+        play_method: row.get_index(23)?,
+        client_version: row.get_index(24)?,
+        client_ip: row.get_index(25)?,
+        remote: row.get_index(26)?,
+        encoder_kind: row.get_index(27)?,
+        encoder: row.get_index(28)?,
+        tone_mapped: row.get_index(29)?,
+        subtitle_delivery: row.get_index(30)?,
+        burned_subtitle_format: row.get_index(31)?,
+        out_video_codec: row.get_index(32)?,
+        out_width: row.get_index(33)?,
+        out_height: row.get_index(34)?,
+        audio_language: row.get_index(35)?,
+        audio_action: row.get_index(36)?,
+        audio_channels: row.get_index(37)?,
+        start_reading: row
+            .get_index::<Option<i64>>(38)?
+            .map(|updated_at| -> Result<Reading, Error> {
+                Ok(Reading {
+                    updated_at: Timestamp(updated_at),
+                    position_ms: row.get_index(39)?,
+                    duration_ms: row.get_index(40)?,
+                    watched: row.get_index(41)?,
+                })
+            })
+            .transpose()?,
     })
 }

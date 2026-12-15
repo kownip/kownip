@@ -10,6 +10,7 @@ pub mod lounge;
 pub mod mediabytes;
 pub mod progress;
 pub mod selection;
+pub mod session_http;
 pub mod sessions;
 pub mod signedlink;
 pub mod sources;

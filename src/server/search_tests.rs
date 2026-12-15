@@ -201,6 +201,7 @@ async fn search_server(providers: Option<Vec<Arc<dyn OnlineProvider>>>) -> TestS
         )))),
         strm: None,
         playback: None,
+        playback_sessions: None,
         progress: None,
         activity: None,
         video: None,

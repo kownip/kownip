@@ -44,16 +44,20 @@ fn liveness() -> impl Strategy<Value = Liveness> {
     prop_oneof![
         Just(Liveness::Live),
         Just(Liveness::Dropped),
-        Just(Liveness::Expired)
+        Just(Liveness::Expired),
+        Just(Liveness::Over)
     ]
 }
 
 fn seen() -> impl Strategy<Value = Seen> {
-    (time(), 0..10_000i64, liveness()).prop_map(|(last_seen_at, bytes, liveness)| Seen {
-        last_seen_at,
-        bytes,
-        liveness,
-    })
+    (time(), 0..10_000i64, liveness(), any::<bool>()).prop_map(
+        |(last_seen_at, bytes, liveness, stopped)| Seen {
+            last_seen_at,
+            bytes,
+            liveness,
+            stopped,
+        },
+    )
 }
 
 /// A row as the recorder holds it: `last_seen_at ≥ started_at`, open or
@@ -107,6 +111,7 @@ fn fixed_fields(row: &Row) -> Row {
         end_position_ms: 0,
         watch_ms: 0,
         completed: false,
+        end_reason: String::new(),
         ..row.clone()
     }
 }
@@ -179,12 +184,16 @@ proptest! {
     ) {
         // The reading as `end_reading` lets it through.
         let end = end.filter(|r| r.updated_at >= row.started_at);
-        for (closing, next) in [(false, measure(&row, end.as_ref())), (true, close(&row, end.as_ref()))] {
+        for (closing, next) in [
+            (false, measure(&row, end.as_ref())),
+            (true, close(&row, end.as_ref(), REASON_IDLE)),
+        ] {
             prop_assert!(next.last_seen_at >= row.last_seen_at);
             prop_assert!(next.watch_ms >= 0);
             prop_assert!(next.watch_ms <= next.last_seen_at.0 - next.started_at.0);
             prop_assert_eq!(fixed_fields(&next), fixed_fields(&row));
             if closing {
+                prop_assert_eq!(next.end_reason.as_str(), REASON_IDLE);
                 prop_assert_eq!(next.ended_at, Some(next.last_seen_at));
                 prop_assert!(next.started_at <= next.ended_at.unwrap());
             } else {
@@ -193,7 +202,7 @@ proptest! {
         }
     }
 
-    /// An open row is never forgotten; a closed one only when its link expired and nothing is newer; `advance` never lowers a value.
+    /// An open row is never forgotten; a closed one only when the registry let go of it and nothing is newer; `advance` never lowers a value.
     #[test]
     fn prop_step_and_advance_follow_the_table(
         row in tracked_row(),
@@ -201,11 +210,14 @@ proptest! {
     ) {
         let step = step(&row, seen.as_ref());
         let open = row.ended_at.is_none();
-        let liveness = seen.as_ref().map_or(Liveness::Expired, |s| s.liveness);
+        let liveness = seen.as_ref().map_or(Liveness::Over, |s| s.liveness);
         if step == Step::Forget {
             prop_assert!(!open);
-            prop_assert_eq!(liveness, Liveness::Expired);
+            prop_assert!(seen.is_none());
             prop_assert!(!newer(&row, seen.as_ref()));
+        }
+        if !open && seen.is_none() {
+            prop_assert_eq!(step, Step::Forget);
         }
         if open && liveness != Liveness::Live {
             prop_assert_eq!(step, Step::Close);
@@ -213,14 +225,68 @@ proptest! {
         if !open && liveness == Liveness::Live {
             prop_assert_eq!(step, Step::Reopen);
         }
+        if !open && liveness != Liveness::Live && seen.is_some() {
+            let want = if newer(&row, seen.as_ref()) { Step::Close } else { Step::Refresh };
+            prop_assert_eq!(step, want);
+        }
         let next = advance(&row, seen.as_ref(), step);
         prop_assert!(next.last_seen_at >= row.last_seen_at);
         prop_assert!(next.bytes >= row.bytes);
         prop_assert_eq!(next.started_at, row.started_at);
         if step == Step::Reopen {
             prop_assert_eq!(next.ended_at, None);
+            prop_assert_eq!(next.end_reason.as_str(), "");
         } else {
             prop_assert_eq!(next.ended_at, row.ended_at);
+        }
+    }
+
+    /// A reason is always one of the five, and follows its priority: stopped, crashed, replaced, idle, expired.
+    #[test]
+    fn prop_end_reason_follows_its_priority(
+        seen in proptest::option::of(seen()),
+        left_open in any::<bool>(),
+        replaced in any::<bool>(),
+    ) {
+        let reason = end_reason(seen.as_ref(), left_open, replaced);
+        prop_assert!([REASON_STOPPED, REASON_IDLE, REASON_EXPIRED, REASON_REPLACED, REASON_CRASHED]
+            .contains(&reason));
+        let stopped = seen.as_ref().is_some_and(|s| s.stopped);
+        let dropped = seen.as_ref().is_some_and(|s| s.liveness == Liveness::Dropped);
+        let want = if stopped {
+            REASON_STOPPED
+        } else if left_open {
+            REASON_CRASHED
+        } else if replaced {
+            REASON_REPLACED
+        } else if dropped {
+            REASON_IDLE
+        } else {
+            REASON_EXPIRED
+        };
+        prop_assert_eq!(reason, want);
+    }
+
+    /// `refresh` leaves an open row alone, never moves a closed row back, keeps its reason, and changes it only for a save newer than the row.
+    #[test]
+    fn prop_refresh_only_moves_a_closed_row_forward(
+        row in tracked_row(),
+        end in proptest::option::of(reading()),
+    ) {
+        let row = Row { end_reason: REASON_IDLE.to_string(), ..row };
+        let end = end.filter(|r| r.updated_at >= row.started_at);
+        let next = refresh(&row, end.as_ref());
+        if row.ended_at.is_none() {
+            prop_assert_eq!(&next, &row);
+        } else {
+            prop_assert!(next.last_seen_at >= row.last_seen_at);
+            prop_assert!(next.ended_at >= row.ended_at);
+            prop_assert_eq!(next.ended_at, Some(next.last_seen_at));
+            prop_assert!(next.watch_ms <= next.last_seen_at.0 - next.started_at.0);
+            prop_assert_eq!(next.end_reason.as_str(), REASON_IDLE);
+            if end.is_none_or(|r| r.updated_at <= row.last_seen_at) {
+                prop_assert_eq!(&next, &row);
+            }
         }
     }
 
@@ -239,6 +305,10 @@ proptest! {
             let step = step(&row, seen.as_ref());
             match step {
                 Step::Keep => {}
+                Step::Refresh => {
+                    let end = end_reading(row.started_at, None, current);
+                    row = refresh(&row, end.as_ref());
+                }
                 Step::Forget => {
                     prop_assert!(row.ended_at.is_some());
                     prop_assert!(!newer(&row, seen.as_ref()));
@@ -249,7 +319,7 @@ proptest! {
                     row = advance(&row, seen.as_ref(), step);
                     let end = end_reading(row.started_at, None, current);
                     row = if step == Step::Close {
-                        close(&row, end.as_ref())
+                        close(&row, end.as_ref(), end_reason(seen.as_ref(), false, false))
                     } else {
                         measure(&row, end.as_ref())
                     };
@@ -257,6 +327,8 @@ proptest! {
             }
             prop_assert!(row.last_seen_at >= before.last_seen_at);
             prop_assert!(row.bytes >= before.bytes);
+            // The reason is set exactly while the row is closed.
+            prop_assert_eq!(row.ended_at.is_some(), !row.end_reason.is_empty());
             if let Some(ended) = row.ended_at {
                 prop_assert_eq!(ended, row.last_seen_at);
                 prop_assert!(row.started_at <= ended);

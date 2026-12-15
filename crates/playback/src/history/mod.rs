@@ -7,9 +7,13 @@
 //! - [`store`]: the `playback_history` table.
 //! - [`recorder`]: writes a row when a session opens and follows the registry
 //!   on a timer to update, close and reopen rows.
+//! - [`refusals`]: the refused starts (`playback_refusals`).
+//! - [`reports`]: what players reported about their sessions.
 
 pub mod logic;
 pub mod recorder;
+pub mod refusals;
+pub mod reports;
 pub mod store;
 
 pub use logic::{Reading, Row, Viewing};

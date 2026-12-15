@@ -8190,6 +8190,78 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/playback/sessions/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The playback session id (the `session` claim of the signed media link).
+        schema: { type: string }
+    delete:
+      operationId: stopPlaybackSession
+      summary: Stop a playback session
+      description: |
+        The player says it stopped. The session leaves the streams list at
+        once, and its playback history row closes with the end reason
+        `stopped`. Only the session's own user may call it; another user's
+        session answers 404 as if it did not exist. A session that already
+        ended is not an error for its own user. Players call it when the user
+        closes the player or moves on to another title.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "204":
+          description: Stopped, or it had already ended.
+        "404":
+          description: No such session for this user (`session_not_found`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/playback/sessions/{id}/report:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The playback session id (the `session` claim of the signed media link).
+        schema: { type: string }
+    post:
+      operationId: reportPlaybackSession
+      summary: Report how a playback session went
+      description: |
+        The player tells the server what it saw: whether it showed a first
+        frame and how long that took, a player error, how often playback
+        stalled, and how long it played. The admin Insights page lists the
+        problems. A newer report of the same session replaces the one before,
+        so a player can send one when playback starts and another when it ends.
+        Only the session's own user may report (`session_not_found` otherwise).
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PlaybackReport" }
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "204":
+          description: Stored.
+        "400":
+          description: The body is malformed or has an unknown field (`invalid_json`), or a value is out of range (`invalid_player_report`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: No such session for this user (`session_not_found`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /api/v1/files/{id}/download:
     parameters:
       - $ref: "#/components/parameters/Id"
@@ -12545,6 +12617,7 @@ components:
         - `invalid_client` (400): A field of the client info is too long.
         - `invalid_client_field` (400): A client field is invalid; the message names it.
         - `invalid_client_name` (400): The client name is too long.
+        - `invalid_client_version` (400): The client version is too long.
         - `invalid_collection_id` (400): The collection filter is too long.
         - `invalid_cursor` (400): The pagination cursor is malformed.
         - `invalid_dependents` (400): The `dependents` value is not one the route allows (`keep` or `redownload`; `remove` for a sign-in provider).
@@ -12570,6 +12643,7 @@ components:
         - `invalid_password` (400): The new password does not meet the rules.
         - `invalid_path` (400): The path is missing or invalid.
         - `invalid_path_mapping` (400): The remote path mapping is invalid.
+        - `invalid_player_report` (400): The player report is invalid.
         - `invalid_position` (400): The position is out of range.
         - `invalid_preference` (400): The preference value is invalid.
         - `invalid_preferences` (400): The preferences document is invalid.
@@ -12628,6 +12702,7 @@ components:
         - `no_progress` (404): No progress is stored for the item.
         - `not_found` (404): The resource does not exist; `details` names it.
         - `path_not_found` (404): The directory does not exist.
+        - `session_not_found` (404): The playback session does not exist, or belongs to another user.
         - `unknown_preference` (404): No preference has that name.
         - `body_timeout` (408): The request body did not arrive in time.
         - `already_running` (409): The same job is already running.
@@ -12709,6 +12784,7 @@ components:
         - invalid_client
         - invalid_client_field
         - invalid_client_name
+        - invalid_client_version
         - invalid_collection_id
         - invalid_cursor
         - invalid_dependents
@@ -12734,6 +12810,7 @@ components:
         - invalid_password
         - invalid_path
         - invalid_path_mapping
+        - invalid_player_report
         - invalid_position
         - invalid_preference
         - invalid_preferences
@@ -12793,6 +12870,7 @@ components:
         - no_progress
         - not_found
         - path_not_found
+        - session_not_found
         - unknown_preference
         - body_timeout
         - already_running
@@ -15104,7 +15182,38 @@ components:
             the streams. Surrounding whitespace is trimmed, and a blank name
             means none. More than 64 characters (after trimming) is rejected
             with `invalid_client_name`; the name is not truncated. Only the name
-            is sent: a client address waits for accounts and auth.
+            is sent: the client address is the one the request came from (see
+            the trusted proxies setting).
+        client_version:
+          type: string
+          description: |
+            The version of the app that plays, kept in the playback history.
+            Surrounding whitespace is trimmed, and a blank version means none.
+            More than 64 characters (after trimming) is rejected with
+            `invalid_client_version`.
+    PlaybackReport:
+      description: |
+        What a player reports about one playback session. `first_frame` says
+        whether the player showed a picture; `first_frame_ms` is the time from
+        the start of playback to it, and only goes with `first_frame: true`.
+        `error` is the player's own error, if it had one. Every number is 0 or
+        more; times are at most 7 days (604800000 ms) and `stall_count` is at
+        most 1000000.
+      type: object
+      additionalProperties: false
+      required: [first_frame]
+      properties:
+        first_frame: { type: boolean }
+        first_frame_ms: { type: integer, minimum: 0, maximum: 604800000 }
+        error:
+          type: object
+          additionalProperties: false
+          properties:
+            code: { type: string, maxLength: 64, description: "The player's error code." }
+            message: { type: string, maxLength: 500, description: "The player's error message." }
+        stall_count: { type: integer, minimum: 0, maximum: 1000000, default: 0 }
+        stall_ms: { type: integer, minimum: 0, maximum: 604800000, default: 0, description: The total time stalled. }
+        played_ms: { type: integer, minimum: 0, maximum: 604800000, default: 0, description: The time played. }
     UnavailableTrack:
       type: object
       required: [type, number, reason]
@@ -15967,8 +16076,8 @@ components:
         **completed** when the title was marked watched while it was open, or
         its end position is at or past 90% of the duration.
 
-        `bucket` is `day` for ranges up to 62 days, `week` (starting Monday)
-        up to 275 days, else `month`. Buckets are cut in `tz`. `history_since`
+        `bucket` is `hour` for ranges up to 48 hours, `day` for ranges up to
+        62 days, `week` (starting Monday) up to 275 days, else `month`. Buckets are cut in `tz`. `history_since`
         is the start of the oldest history row, `null` when there is none yet:
         nothing before it was recorded.
       type: object
@@ -15977,7 +16086,7 @@ components:
         from: { type: string, format: date-time }
         to: { type: string, format: date-time }
         tz: { type: string }
-        bucket: { type: string, enum: [day, week, month] }
+        bucket: { type: string, enum: [hour, day, week, month] }
         history_since: { type: [string, "null"], format: date-time }
     InsightsTitleRef:
       description: A movie or a show. `year` is 0 when unknown.

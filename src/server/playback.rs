@@ -93,6 +93,25 @@ fn history_row(opened: &start::OpenedSession, now: Timestamp) -> moss_playback::
         duration_ms: opened.duration_ms,
         started_at: now,
         last_seen_at: now,
+        play_method: opened.delivery.play_method.clone(),
+        client_version: opened.client_version.clone(),
+        client_ip: opened.client_ip.clone(),
+        remote: opened.remote,
+        encoder_kind: opened.delivery.encoder_kind.clone(),
+        encoder: opened.delivery.encoder.clone(),
+        tone_mapped: opened.delivery.tone_mapped,
+        subtitle_delivery: opened.delivery.subtitle_delivery.clone(),
+        burned_subtitle_format: opened.delivery.burned_subtitle_format.clone(),
+        out_video_codec: opened.delivery.video_codec.clone(),
+        out_width: opened.delivery.width,
+        out_height: opened.delivery.height,
+        audio_language: opened
+            .audio
+            .as_ref()
+            .map(|a| a.language.clone())
+            .unwrap_or_default(),
+        audio_action: opened.delivery.audio_action.clone(),
+        audio_channels: opened.delivery.audio_channels,
         ..Default::default()
     }
 }

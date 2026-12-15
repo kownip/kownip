@@ -77,6 +77,11 @@ impl Env {
 
     /// Opens a session in the registry and tells the recorder.
     async fn open(&self, owner: &str) -> String {
+        self.open_as(owner, "").await
+    }
+
+    /// As [`Env::open`], from the client `client`.
+    async fn open_as(&self, owner: &str, client: &str) -> String {
         let now = self.now();
         let mut session = sessions::Session::default();
         session.user.id = "u1".to_string();
@@ -92,6 +97,7 @@ impl Env {
                 library_id: "l1".to_string(),
                 file_id: "f1".to_string(),
                 mode: "remux".to_string(),
+                client_name: client.to_string(),
                 duration_ms: 100 * MIN,
                 started_at: now,
                 last_seen_at: now,
@@ -152,6 +158,7 @@ async fn open_update_close_reopen_and_forget() {
     assert_eq!(row.end_position_ms, 25 * MIN);
     assert_eq!(row.watch_ms, 15 * MIN);
     assert!(!row.completed);
+    assert_eq!(row.end_reason, "idle");
 
     // The player comes back: reopened.
     env.at(30 * MIN);
@@ -159,6 +166,7 @@ async fn open_update_close_reopen_and_forget() {
     env.recorder.tick().await;
     let row = env.stored(&id).await;
     assert_eq!(row.ended_at, None);
+    assert_eq!(row.end_reason, "");
     assert_eq!(row.bytes, 5_000);
 
     // It finishes the film and goes quiet: closed again, computed again.
@@ -172,9 +180,17 @@ async fn open_update_close_reopen_and_forget() {
     assert_eq!(row.watch_ms, 30 * MIN);
     assert!(row.completed);
 
-    // The link expires: the closed row is final and no longer followed.
+    // The link expires. The registry keeps the session for its grace, so a
+    // pass reads it once more; the next pass finds it gone and lets the
+    // final row go.
+    assert_eq!(env.recorder.tracked(), 1);
+    env.at(61 * MIN);
+    env.recorder.tick().await;
     assert_eq!(env.recorder.tracked(), 1);
     env.at(2 * 60 * MIN);
+    env.recorder.tick().await;
+    assert_eq!(env.recorder.tracked(), 1);
+    env.at(2 * 60 * MIN + 2_000);
     env.recorder.tick().await;
     assert_eq!(env.recorder.tracked(), 0);
     assert_eq!(
@@ -248,7 +264,132 @@ async fn rows_a_crash_left_open_close_at_start() {
     let row = env.stored(&id).await;
     assert_eq!(row.ended_at, Some(Timestamp(T0 + 8 * MIN)));
     assert_eq!(row.watch_ms, 7 * MIN);
+    assert_eq!(row.end_reason, "crashed");
     assert_eq!(restarted.close_left_open().await.expect("again"), 0);
+}
+
+#[tokio::test]
+async fn a_failed_write_of_a_left_open_row_is_retried() {
+    let env = Env::new().await;
+    let id = env.open("m1").await;
+    env.at(MIN);
+    let restarted = Recorder::new(
+        env.store.clone(),
+        Arc::new(Registry::new(
+            Duration(30 * SECOND.0),
+            Duration(300 * SECOND.0),
+        )),
+        Arc::clone(&env.progress),
+    );
+    // The listing works but the write inside the first pass fails.
+    {
+        let rows = env.store.open_rows().await.expect("rows");
+        assert_eq!(rows.len(), 1);
+    }
+    env._db
+        .db()
+        .execute(
+            "CREATE TRIGGER block BEFORE UPDATE ON playback_history \
+             BEGIN SELECT RAISE(ABORT, 'blocked'); END",
+        )
+        .await
+        .expect("trigger");
+    assert_eq!(restarted.close_left_open().await.expect("list"), 1);
+    assert_eq!(env.stored(&id).await.ended_at, None);
+    assert_eq!(restarted.tracked(), 1);
+    env._db
+        .db()
+        .execute("DROP TRIGGER block")
+        .await
+        .expect("drop");
+    restarted.tick().await;
+    assert_eq!(env.stored(&id).await.end_reason, "crashed");
+    restarted.tick().await;
+    assert_eq!(restarted.tracked(), 0);
+}
+
+#[tokio::test]
+async fn the_player_stopping_closes_the_row_with_that_reason() {
+    let env = Env::new().await;
+    let id = env.open("m1").await;
+    env.at(MIN);
+    env.request(&id, 10);
+    assert!(env.registry.stop(&id, "u1", env.now()));
+    env.at(MIN + 1_000);
+    env.recorder.tick().await;
+    let row = env.stored(&id).await;
+    assert_eq!(row.end_reason, "stopped");
+    assert_eq!(row.ended_at, Some(Timestamp(T0 + MIN)));
+}
+
+#[tokio::test]
+async fn a_link_that_expires_closes_the_row_as_expired() {
+    let env = Env::new().await;
+    let id = env.open("m1").await;
+    // Still being requested when the link expires at 60 minutes.
+    env.at(59 * MIN);
+    env.request(&id, 10);
+    env.at(61 * MIN);
+    env.recorder.tick().await;
+    assert_eq!(env.stored(&id).await.end_reason, "expired");
+}
+
+#[tokio::test]
+async fn opening_the_same_title_on_the_same_client_replaces_the_session() {
+    let env = Env::new().await;
+    let first = env.open_as("m1", "tv").await;
+    env.at(MIN);
+    let second = env.open_as("m1", "tv").await;
+    let other = env.open_as("m2", "tv").await;
+    env.at(20 * MIN);
+    env.recorder.tick().await;
+    assert_eq!(env.stored(&first).await.end_reason, "replaced");
+    // The same title on another client, or another title, is not replaced.
+    assert_eq!(env.stored(&other).await.end_reason, "idle");
+    assert_eq!(env.stored(&second).await.end_reason, "idle");
+    let third = env.open_as("m3", "tv").await;
+    let fourth = env.open_as("m3", "phone").await;
+    env.at(40 * MIN);
+    env.recorder.tick().await;
+    assert_eq!(env.stored(&third).await.end_reason, "idle");
+    assert_eq!(env.stored(&fourth).await.end_reason, "idle");
+}
+
+#[tokio::test]
+async fn refused_starts_older_than_ninety_days_are_pruned() {
+    use crate::history::refusals::{Refusal, Store as Refusals};
+    let env = Env::new().await;
+    let refusals = Refusals::new(env._db.db().clone());
+    let recorder = Recorder::new(
+        env.store.clone(),
+        Arc::clone(&env.registry),
+        Arc::clone(&env.progress),
+    )
+    .with_refusals(refusals.clone())
+    .with_now({
+        let clock = Arc::clone(&env.clock);
+        Arc::new(move || Timestamp(clock.load(Ordering::SeqCst)))
+    });
+    let day = 24 * 60 * MIN;
+    for (age_days, title) in [(91, "old"), (89, "new")] {
+        refusals
+            .add(&Refusal {
+                user_id: "u1".to_string(),
+                title_id: title.to_string(),
+                reason: "cannot_play".to_string(),
+                client_name: "tv".to_string(),
+                refused_at: Timestamp(T0 - age_days * day),
+            })
+            .await
+            .expect("add");
+    }
+    recorder.tick().await;
+    let left = refusals
+        .range(Timestamp(0), Timestamp(i64::MAX))
+        .await
+        .expect("range");
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].title_id, "new");
 }
 
 /// The open findings of `verify-playback-history`: each test states a promise the

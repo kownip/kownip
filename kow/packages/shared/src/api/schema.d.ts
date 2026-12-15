@@ -5537,6 +5537,62 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/playback/sessions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The playback session id (the `session` claim of the signed media link). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Stop a playback session
+         * @description The player says it stopped. The session leaves the streams list at
+         *     once, and its playback history row closes with the end reason
+         *     `stopped`. Only the session's own user may call it; another user's
+         *     session answers 404 as if it did not exist. A session that already
+         *     ended is not an error for its own user. Players call it when the user
+         *     closes the player or moves on to another title.
+         */
+        delete: operations["stopPlaybackSession"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/playback/sessions/{id}/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The playback session id (the `session` claim of the signed media link). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report how a playback session went
+         * @description The player tells the server what it saw: whether it showed a first
+         *     frame and how long that took, a player error, how often playback
+         *     stalled, and how long it played. The admin Insights page lists the
+         *     problems. A newer report of the same session replaces the one before,
+         *     so a player can send one when playback starts and another when it ends.
+         *     Only the session's own user may report (`session_not_found` otherwise).
+         */
+        post: operations["reportPlaybackSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/files/{id}/download": {
         parameters: {
             query?: never;
@@ -8044,6 +8100,7 @@ export interface components {
          *     - `invalid_client` (400): A field of the client info is too long.
          *     - `invalid_client_field` (400): A client field is invalid; the message names it.
          *     - `invalid_client_name` (400): The client name is too long.
+         *     - `invalid_client_version` (400): The client version is too long.
          *     - `invalid_collection_id` (400): The collection filter is too long.
          *     - `invalid_cursor` (400): The pagination cursor is malformed.
          *     - `invalid_dependents` (400): The `dependents` value is not one the route allows (`keep` or `redownload`; `remove` for a sign-in provider).
@@ -8069,6 +8126,7 @@ export interface components {
          *     - `invalid_password` (400): The new password does not meet the rules.
          *     - `invalid_path` (400): The path is missing or invalid.
          *     - `invalid_path_mapping` (400): The remote path mapping is invalid.
+         *     - `invalid_player_report` (400): The player report is invalid.
          *     - `invalid_position` (400): The position is out of range.
          *     - `invalid_preference` (400): The preference value is invalid.
          *     - `invalid_preferences` (400): The preferences document is invalid.
@@ -8127,6 +8185,7 @@ export interface components {
          *     - `no_progress` (404): No progress is stored for the item.
          *     - `not_found` (404): The resource does not exist; `details` names it.
          *     - `path_not_found` (404): The directory does not exist.
+         *     - `session_not_found` (404): The playback session does not exist, or belongs to another user.
          *     - `unknown_preference` (404): No preference has that name.
          *     - `body_timeout` (408): The request body did not arrive in time.
          *     - `already_running` (409): The same job is already running.
@@ -8202,7 +8261,7 @@ export interface components {
          *     - `unhealthy` (503): The database is unreachable.
          * @enum {string}
          */
-        ErrorCode: "dotted_setting_name" | "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_field" | "invalid_client_name" | "invalid_collection_id" | "invalid_cursor" | "invalid_dependents" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_provider_field" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_reason" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_segments" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_stream_layout" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_width" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "dav_needs_https" | "files_not_writable" | "forbidden" | "forbidden_origin" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "public_url_mismatch" | "recent_sign_in_required" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "body_timeout" | "already_running" | "already_set_up" | "client_has_dependents" | "client_is_public" | "detection_off" | "download_client_name_taken" | "email_taken" | "export_off" | "folder_taken" | "format_name_taken" | "grab_closed" | "grab_exists" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "issuer_has_links" | "issuer_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "library_busy" | "library_exists" | "no_download_client" | "no_playable_file" | "no_profile" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_runnable" | "not_running" | "not_usenet_client" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "path_mapping_taken" | "pause_unsupported" | "profile_name_taken" | "provider_has_dependents" | "provider_label_taken" | "public_url_required" | "reauthentication_required" | "request_exists" | "request_state" | "signin_provider_off" | "too_many_secrets" | "user_in_room" | "username_taken" | "body_too_large" | "unsupported_media_type" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "signin_provider_unreachable" | "no_providers" | "preparing" | "signin_busy" | "source_unavailable" | "transcode_busy" | "unhealthy";
+        ErrorCode: "dotted_setting_name" | "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_field" | "invalid_client_name" | "invalid_client_version" | "invalid_collection_id" | "invalid_cursor" | "invalid_dependents" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_player_report" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_provider_field" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_reason" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_segments" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_stream_layout" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_width" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "dav_needs_https" | "files_not_writable" | "forbidden" | "forbidden_origin" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "public_url_mismatch" | "recent_sign_in_required" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "session_not_found" | "unknown_preference" | "body_timeout" | "already_running" | "already_set_up" | "client_has_dependents" | "client_is_public" | "detection_off" | "download_client_name_taken" | "email_taken" | "export_off" | "folder_taken" | "format_name_taken" | "grab_closed" | "grab_exists" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "issuer_has_links" | "issuer_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "library_busy" | "library_exists" | "no_download_client" | "no_playable_file" | "no_profile" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_runnable" | "not_running" | "not_usenet_client" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "path_mapping_taken" | "pause_unsupported" | "profile_name_taken" | "provider_has_dependents" | "provider_label_taken" | "public_url_required" | "reauthentication_required" | "request_exists" | "request_state" | "signin_provider_off" | "too_many_secrets" | "user_in_room" | "username_taken" | "body_too_large" | "unsupported_media_type" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "signin_provider_unreachable" | "no_providers" | "preparing" | "signin_busy" | "source_unavailable" | "transcode_busy" | "unhealthy";
         User: {
             id: string;
             username: string;
@@ -10146,9 +10205,47 @@ export interface components {
              *     the streams. Surrounding whitespace is trimmed, and a blank name
              *     means none. More than 64 characters (after trimming) is rejected
              *     with `invalid_client_name`; the name is not truncated. Only the name
-             *     is sent: a client address waits for accounts and auth.
+             *     is sent: the client address is the one the request came from (see
+             *     the trusted proxies setting).
              */
             client_name?: string;
+            /**
+             * @description The version of the app that plays, kept in the playback history.
+             *     Surrounding whitespace is trimmed, and a blank version means none.
+             *     More than 64 characters (after trimming) is rejected with
+             *     `invalid_client_version`.
+             */
+            client_version?: string;
+        };
+        /**
+         * @description What a player reports about one playback session. `first_frame` says
+         *     whether the player showed a picture; `first_frame_ms` is the time from
+         *     the start of playback to it, and only goes with `first_frame: true`.
+         *     `error` is the player's own error, if it had one. Every number is 0 or
+         *     more; times are at most 7 days (604800000 ms) and `stall_count` is at
+         *     most 1000000.
+         */
+        PlaybackReport: {
+            first_frame: boolean;
+            first_frame_ms?: number;
+            error?: {
+                /** @description The player's error code. */
+                code?: string;
+                /** @description The player's error message. */
+                message?: string;
+            };
+            /** @default 0 */
+            stall_count?: number;
+            /**
+             * @description The total time stalled.
+             * @default 0
+             */
+            stall_ms?: number;
+            /**
+             * @description The time played.
+             * @default 0
+             */
+            played_ms?: number;
         };
         UnavailableTrack: {
             type: string;
@@ -10881,12 +10978,13 @@ export interface components {
          *     session, and takes the play method of its session with the most watch
          *     time. **Watch time** of a session is how far the position moved
          *     forward, capped at the session's wall-clock time (last seen minus
-         *     started); when the position did not move forward it is 0. A session
+         *     started, where last seen is the session's last media request or
+         *     progress save); when the position did not move forward it is 0. A session
          *     **completed** when the title was marked watched while it was open, or
          *     its end position is at or past 90% of the duration.
          *
-         *     `bucket` is `day` for ranges up to 62 days, `week` (starting Monday)
-         *     up to 275 days, else `month`. Buckets are cut in `tz`. `history_since`
+         *     `bucket` is `hour` for ranges up to 48 hours, `day` for ranges up to
+         *     62 days, `week` (starting Monday) up to 275 days, else `month`. Buckets are cut in `tz`. `history_since`
          *     is the start of the oldest history row, `null` when there is none yet:
          *     nothing before it was recorded.
          */
@@ -10897,7 +10995,7 @@ export interface components {
             to: string;
             tz: string;
             /** @enum {string} */
-            bucket: "day" | "week" | "month";
+            bucket: "hour" | "day" | "week" | "month";
             /** Format: date-time */
             history_since: string | null;
         };
@@ -21144,6 +21242,81 @@ export interface operations {
                 headers: {
                     /** @description Suggested wait before retrying, in seconds. */
                     "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    stopPlaybackSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The playback session id (the `session` claim of the signed media link). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Stopped, or it had already ended. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            /** @description No such session for this user (`session_not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    reportPlaybackSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The playback session id (the `session` claim of the signed media link). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlaybackReport"];
+            };
+        };
+        responses: {
+            /** @description Stored. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The body is malformed or has an unknown field (`invalid_json`), or a value is out of range (`invalid_player_report`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            /** @description No such session for this user (`session_not_found`). */
+            404: {
+                headers: {
                     [name: string]: unknown;
                 };
                 content: {

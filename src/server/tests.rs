@@ -350,6 +350,7 @@ fn test_server_logging_to(
         reindex: None,
         strm: None,
         playback: None,
+        playback_sessions: None,
         progress: None,
         activity: None,
         video: None,

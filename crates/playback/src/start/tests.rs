@@ -631,7 +631,7 @@ async fn burn_subtitle_transcoding_disabled() {
 
 /// A 4K HEVC source with two audio tracks; the second is the one a language
 /// preference would pick, so the session must name it.
-fn rich_media_info() -> String {
+pub(crate) fn rich_media_info() -> String {
     serde_json::json!({
         "id": "f2",
         "container": "mp4",
@@ -698,7 +698,7 @@ async fn session_facts_for_transcode() {
 // --- audio-only conversion ---------------------------------------------
 
 /// A 4K HEVC file with E-AC-3 5.1, the case vod's B7 follow-up names.
-fn eac3_file() -> VideoFile {
+pub(crate) fn eac3_file() -> VideoFile {
     let mut file = probed_file("f1", "", "a.mkv");
     file.media_info = serde_json::json!({
         "id": "f1", "container": "matroska",
@@ -715,7 +715,7 @@ fn eac3_file() -> VideoFile {
 
 /// Advertises the audio-only conversion; the full video transcode is refused as
 /// it is for an HDR source.
-fn audio_only_engine(
+pub(crate) fn audio_only_engine(
     audio_only_served: bool,
     located: Option<Arc<Mutex<Option<Target>>>>,
 ) -> FakeEngine {

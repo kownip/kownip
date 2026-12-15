@@ -37,6 +37,7 @@ fn seen(last_seen: i64, bytes: i64, liveness: Liveness) -> Seen {
         last_seen_at: t(last_seen),
         bytes,
         liveness,
+        stopped: false,
     }
 }
 
@@ -110,14 +111,19 @@ fn close_sets_the_end_values() {
     let mut open = row("s", "u", "m", 0, 30 * MIN);
     open.start_position_ms = 10 * MIN;
     open.bytes = 5;
-    let closed = close(&open, Some(&reading(35 * MIN, false, 30 * MIN)));
+    let closed = close(
+        &open,
+        Some(&reading(35 * MIN, false, 30 * MIN)),
+        REASON_IDLE,
+    );
     assert_eq!(closed.ended_at, Some(open.last_seen_at));
     assert_eq!(closed.end_position_ms, 35 * MIN);
     assert_eq!(closed.watch_ms, 25 * MIN);
     assert!(!closed.completed);
     assert_eq!(closed.bytes, 5);
+    assert_eq!(closed.end_reason, REASON_IDLE);
     // No reading: the end is the start, nothing watched.
-    let bare = close(&open, None);
+    let bare = close(&open, None, REASON_EXPIRED);
     assert_eq!(bare.end_position_ms, 10 * MIN);
     assert_eq!(bare.watch_ms, 0);
     assert!(bare.ended_at.unwrap() >= bare.started_at);
@@ -134,7 +140,7 @@ fn a_progress_save_after_the_last_request_is_activity() {
     assert_eq!(measured.ended_at, None);
     assert_eq!(measured.watch_ms, 20_000);
     assert!(measured.completed);
-    let closed = close(&open, Some(&reading(20_000, true, 21_000)));
+    let closed = close(&open, Some(&reading(20_000, true, 21_000)), REASON_IDLE);
     assert_eq!(closed.ended_at, Some(t(21_000)));
     // An older save never moves the last request back.
     assert_eq!(
@@ -155,12 +161,16 @@ fn step_follows_the_table() {
     assert_eq!(step(&open, Some(&same(Live))), Step::Keep);
     assert_eq!(step(&open, Some(&same(Dropped))), Step::Close);
     assert_eq!(step(&open, Some(&same(Expired))), Step::Close);
+    assert_eq!(step(&open, Some(&same(Over))), Step::Close);
     assert_eq!(step(&open, None), Step::Close);
     assert_eq!(step(&closed, Some(&newer(Live))), Step::Reopen);
     assert_eq!(step(&closed, Some(&newer(Dropped))), Step::Close);
     assert_eq!(step(&closed, Some(&newer(Expired))), Step::Close);
-    assert_eq!(step(&closed, Some(&same(Dropped))), Step::Keep);
-    assert_eq!(step(&closed, Some(&same(Expired))), Step::Forget);
+    assert_eq!(step(&closed, Some(&newer(Over))), Step::Close);
+    // A closed row still reads progress until the registry lets go of it.
+    assert_eq!(step(&closed, Some(&same(Dropped))), Step::Refresh);
+    assert_eq!(step(&closed, Some(&same(Expired))), Step::Refresh);
+    assert_eq!(step(&closed, Some(&same(Over))), Step::Refresh);
     assert_eq!(step(&closed, None), Step::Forget);
 }
 
@@ -177,6 +187,7 @@ fn open_close_reopen_close() {
     r = close(
         &advance(&r, Some(&quiet), Step::Close),
         Some(&reading(15 * MIN, false, 20 * MIN)),
+        REASON_IDLE,
     );
     assert_eq!(r.ended_at, Some(t(20 * MIN)));
     assert_eq!(r.watch_ms, 15 * MIN);
@@ -194,13 +205,64 @@ fn open_close_reopen_close() {
     r = close(
         &advance(&r, Some(&gone), Step::Close),
         Some(&reading(92 * MIN, false, 40 * MIN)),
+        REASON_EXPIRED,
     );
     assert_eq!(r.ended_at, Some(t(40 * MIN)));
     // Moved 92 minutes in 40 minutes of requests: capped.
     assert_eq!(r.watch_ms, 40 * MIN);
     assert!(r.completed);
-    // Closed and expired: final.
+    // Closed and let go by the registry: final.
     assert_eq!(step(&r, None), Step::Forget);
+}
+
+#[test]
+fn a_reopened_row_has_no_reason_and_a_close_sets_one() {
+    let mut r = row("s", "u", "m", 0, MIN);
+    r = close(&r, None, REASON_IDLE);
+    assert_eq!(r.end_reason, REASON_IDLE);
+    let back = seen(5 * MIN, 1, Liveness::Live);
+    r = advance(&r, Some(&back), Step::Reopen);
+    assert_eq!((r.ended_at, r.end_reason.as_str()), (None, ""));
+}
+
+#[test]
+fn the_end_reason_follows_its_priority() {
+    let mut s = seen(MIN, 0, Liveness::Dropped);
+    assert_eq!(end_reason(Some(&s), false, false), REASON_IDLE);
+    s.liveness = Liveness::Expired;
+    assert_eq!(end_reason(Some(&s), false, false), REASON_EXPIRED);
+    s.liveness = Liveness::Over;
+    assert_eq!(end_reason(Some(&s), false, false), REASON_EXPIRED);
+    assert_eq!(end_reason(None, false, false), REASON_EXPIRED);
+    // A later session replaces an idle one.
+    s.liveness = Liveness::Dropped;
+    assert_eq!(end_reason(Some(&s), false, true), REASON_REPLACED);
+    // A crash outranks it, and a stop outranks everything.
+    assert_eq!(end_reason(None, true, true), REASON_CRASHED);
+    s.stopped = true;
+    assert_eq!(end_reason(Some(&s), true, true), REASON_STOPPED);
+}
+
+#[test]
+fn refresh_takes_only_a_newer_save() {
+    let mut r = row("s", "u", "m", 0, 10 * MIN);
+    r.start_position_ms = 0;
+    let r = close(&r, Some(&reading(10 * MIN, false, 10 * MIN)), REASON_IDLE);
+    // No news: unchanged, and a reading that is gone changes nothing.
+    assert_eq!(refresh(&r, Some(&reading(10 * MIN, false, 10 * MIN))), r);
+    assert_eq!(refresh(&r, None), r);
+    // The player saved 20:00 at 20 min with no media request.
+    let later = refresh(&r, Some(&reading(20 * MIN, false, 20 * MIN)));
+    assert_eq!(later.end_position_ms, 20 * MIN);
+    assert_eq!(later.ended_at, Some(t(20 * MIN)));
+    assert_eq!(later.watch_ms, 20 * MIN);
+    assert_eq!(later.end_reason, REASON_IDLE);
+    // An open row is not refreshed.
+    let open = row("o", "u", "m", 0, MIN);
+    assert_eq!(
+        refresh(&open, Some(&reading(5 * MIN, false, 5 * MIN))),
+        open
+    );
 }
 
 #[test]
