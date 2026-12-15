@@ -53,12 +53,12 @@ export interface PlayChoice {
 export type SubtitlePick = { off: true } | { track: number } | { language: string } | { burn: number }
 
 export type Quality = components['schemas']['PlaybackRequest']['quality']
-/** The presets moss accepts, best first, with the name the player shows. */
-export const QUALITIES: { id: Quality; label: string }[] = [
+/** The presets moss accepts, best first, with the name the player shows and the height a preset caps the picture at. */
+export const QUALITIES: { id: Quality; label: string; height?: number }[] = [
   { id: 'original', label: 'Original' },
-  { id: '1080p', label: '1080p' },
-  { id: '720p', label: '720p' },
-  { id: '480p', label: '480p' },
+  { id: '1080p', label: '1080p', height: 1080 },
+  { id: '720p', label: '720p', height: 720 },
+  { id: '480p', label: '480p', height: 480 },
 ]
 
 /** The request's own `preferences`, which win over the viewer's saved settings and the server's defaults. */

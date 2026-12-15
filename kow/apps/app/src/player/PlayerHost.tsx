@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { readStored, writeStored, AudioIcon, BackIcon, CastIcon, FullscreenIcon, MiniPlayerIcon, MutedIcon, NextEpisodeIcon, OpenPlayerIcon, PauseIcon, PlayIcon, PrevEpisodeIcon, ResizeIcon, SkipBackIcon, SkipForwardIcon, CloseIcon, ConfirmDialog, Preview, QualityIcon, SubtitlesIcon, VolumeIcon, serverInfoQuery, reducedMotion } from '@kow/shared'
 import { KeyList } from '../help/KeyList'
 import { PROFILE, QUALITIES, requestPlayback, saveProgress, saveSubtitle, saveItemAudio, type Quality, type SubtitlePick } from '../title/playback'
-import { audioChoices, subtitleChoices } from '../title/specs'
+import { audioChoices, heightClass, resolution, subtitleChoices } from '../title/specs'
 import { OpenItemContext, PlayContext, PlayLoadingContext, useRawPlay, type PlayFn } from './context'
 import { adjacentEpisodes, nextUpOf, targetFromNext, type EpisodeTarget } from './upNext'
 import { watchChanged } from '../changed'
@@ -170,7 +170,11 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
     const saved = savedSubtitle.data
     const file = files.data?.files.find((f) => f.playable) ?? files.data?.files[0]
     const fits = !session.subtitle && saved && ('off' in saved.pick || (file?.id === saved.fileId && choices.some((c) => ('track' in saved.pick && !c.picture && c.number === saved.pick.track) || ('burn' in saved.pick && c.picture && c.number === saved.pick.burn))))
-    setInitial({ quality: playbackPref.data?.quality, audio: savedAudio.data ?? undefined, subtitle: fits ? saved.pick : undefined })
+    // A saved cap at or above the file's own height changes nothing in the picture: play the file as it is.
+    const pref = playbackPref.data?.quality
+    const height = heightClass(file?.tracks.find((t) => t.type === 'video'))
+    const cap = QUALITIES.find((q) => q.id === pref)?.height
+    setInitial({ quality: cap && height && cap >= height ? 'original' : pref, audio: savedAudio.data ?? undefined, subtitle: fits ? saved.pick : undefined })
   }
   // With Remember volume on, the first stream starts at the volume last used on this device.
   const startVolume = useEffectEvent(() => { if (rememberVolume) controller.setVolume(readStored(PLAYER_VOLUME)) })
@@ -196,11 +200,20 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const videoWhy = stream?.reason === 'quality' ? 'lower quality chosen' : stream?.reason === 'burn_subtitle' ? 'subtitles burned in' : stream?.reason === 'codec_unsupported' && !fits(videoCodec, PROFILE.video_codecs) ? `${videoCodec!.toUpperCase()} isn't supported` : undefined
   const audioWhy = stream?.reason === 'codec_unsupported' && !fits(audioCodec, PROFILE.audio_codecs) ? `${audioCodec!.toUpperCase()} isn't supported` : undefined
   const videoNote = trackNote(stream, 'video', videoWhy)
-  // A file this client cannot decode as it is has no Original to offer: moss converts it whatever the quality, so the menu starts at the presets.
-  const originalBlocked = snap.noOriginal || stream?.reason === 'codec_unsupported' || !fits(videoCodec, PROFILE.video_codecs) || !fits(audioCodec, PROFILE.audio_codecs)
-  const qualities = originalBlocked ? QUALITIES.filter((q) => q.id !== 'original') : QUALITIES
-  // The stream moss converted without a preset is the top one on offer, so that is the entry the menu shows as playing.
-  const shownQuality = originalBlocked && quality === 'original' ? qualities[0]?.id : quality
+  // The top entry is the file's own picture, named by its resolution ("4K"). Without a preset moss keeps the file's height,
+  // also when it converts the file. The tag "Original" shows only while the video plays as is. A preset at or above the
+  // file's height would change nothing, so it is left out. When moss refused the file as it is, only the presets stay.
+  const videoTrack = file?.tracks.find((t) => t.type === 'video')
+  const sourceHeight = heightClass(videoTrack)
+  const videoAsIs = quality === 'original' && stream
+    ? (stream.processing?.video ?? stream.mode) === 'remux'
+    : fits(videoCodec, PROFILE.video_codecs)
+  const presets = QUALITIES.filter((q) => q.height && (snap.noOriginal || !sourceHeight || q.height < sourceHeight))
+  const qualities: { id: Quality; label: string; badge?: string }[] = snap.noOriginal ? presets : [
+    { id: 'original', label: resolution(videoTrack) ?? 'Original', badge: sourceHeight && videoAsIs ? 'Original' : undefined },
+    ...presets,
+  ]
+  const shownQuality = snap.noOriginal && quality === 'original' ? qualities[0]?.id : quality
   const audioNote = trackNote(stream, 'audio', audioWhy)
   const [up, setUp] = useState(true)
   // A pause brings the controls up.
@@ -580,7 +593,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
                     id: 'quality',
                     label: 'Video quality',
                     icon: <QualityIcon />,
-                    options: qualities.map((q) => ({ key: q.id ?? q.label, label: q.label, checked: q.id === shownQuality, onSelect: () => pickQuality(q.id) })),
+                    options: qualities.map((q) => ({ key: q.id ?? q.label, label: q.label, badge: q.badge, checked: q.id === shownQuality, onSelect: () => pickQuality(q.id) })),
                     footer: videoNote,
                   },
                   {
@@ -600,7 +613,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
                     unavailableNote: !initial ? 'Loading subtitles' : choices.length === 0 ? 'No subtitles for this title' : undefined,
                     options: [
                       { key: 'off', label: 'Off', checked: activeSub === 0, onSelect: () => pickSub('off') },
-                      ...choices.map((c) => ({ key: String(c.number), label: c.picture ? `${c.label} · burned in` : c.label, checked: activeSub === c.number, onSelect: () => pickSub(c) })),
+                      ...choices.map((c) => ({ key: String(c.number), label: c.picture ? `${c.name} · burned in` : c.name, badge: c.format, checked: activeSub === c.number, onSelect: () => pickSub(c) })),
                     ],
                   },
                 ]}
