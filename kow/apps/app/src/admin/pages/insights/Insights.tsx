@@ -10,6 +10,7 @@ import { PresetGroup } from '../../components/PresetGroup'
 import { BandwidthTab } from './BandwidthTab'
 import { DevicesTab } from './DevicesTab'
 import { LibraryTab } from './LibraryTab'
+import { LiveTab } from './LiveTab'
 import { PeopleTab } from './PeopleTab'
 import { PlaybackTab } from './PlaybackTab'
 import { ProblemsTab } from './ProblemsTab'
@@ -36,7 +37,10 @@ const FILTER_KEYS = ['range', 'from', 'to', 'tz', 'library', 'user'] as const
 export function Insights() {
   const [params, setParams] = useSearchParams()
   const tabParam = params.get('tab')
-  const tab: TabId = isTab(tabParam) ? tabParam : 'playback'
+  // Live is the first tab and the default: `?tab=` with no value, or none, opens it.
+  const tab: TabId = isTab(tabParam) ? tabParam : 'live'
+  // Live data has no range, so the filters (and Reset, which clears them) are left out on that tab.
+  const live = tab === 'live'
   const rangeParam = params.get('range')
   const range: RangeId = isRange(rangeParam) ? rangeParam : DEFAULT_RANGE
   const sortParam = params.get('sort')
@@ -96,13 +100,14 @@ export function Insights() {
 
   const body = () => {
     switch (tab) {
+      case 'live': return <LiveTab />
+      case 'playback': return <PlaybackTab {...props} />
       case 'titles': return <TitlesTab {...props} sort={sort} onSort={(s) => set('sort', s === 'plays' ? null : s)} />
       case 'library': return <LibraryTab {...props} />
       case 'people': return <PeopleTab {...props} />
       case 'devices': return <DevicesTab {...props} />
       case 'bandwidth': return <BandwidthTab {...props} />
       case 'problems': return <ProblemsTab {...props} />
-      default: return <PlaybackTab {...props} />
     }
   }
 
@@ -113,7 +118,7 @@ export function Insights() {
         {...pageLead('insights')}
         actions={
           <div className="kow-page-actions ins-actions">
-            {filtered && (
+            {filtered && !live && (
               <button type="button" className="btn ghost" onClick={reset}>
                 <ResetIcon />Reset
               </button>
@@ -134,8 +139,8 @@ export function Insights() {
         }
       />
       <div className="ins-view">
-        <LineTabs label="Insights" prefix="ins" tabs={TABS.map((t) => ({ id: t.id, label: t.label }))} value={tab} onChange={(id) => set('tab', id === 'playback' ? null : id)} />
-        <Surface variant="panel" className="ins-filters" role="group" aria-label="Filters">
+        <LineTabs label="Insights" prefix="ins" tabs={TABS.map((t) => ({ id: t.id, label: t.label }))} value={tab} onChange={(id) => set('tab', id === 'live' ? null : id)} />
+        {!live && <Surface variant="panel" className="ins-filters" role="group" aria-label="Filters">
           <PresetGroup label="Range" options={RANGES} labels={RANGE_LABEL} value={range} onChange={chooseRange} />
           {range === 'custom' && (
             <div className="ins-days">
@@ -174,7 +179,7 @@ export function Insights() {
               ]}
             />
           </div>
-        </Surface>
+        </Surface>}
         <div className="ins-panel" role="tabpanel" id={ids.panel} aria-labelledby={ids.tab}>
           {body()}
         </div>

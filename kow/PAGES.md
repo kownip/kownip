@@ -568,11 +568,13 @@ follows Silo's Insights page. The page (`.ins-page`) caps at `--data-page-w` and
 follow the page's width.
 
 - Header: `PageHeader` "Insights" with the `insights` lead. At the right: **Reset** (`.btn.ghost`, only while a filter
-  differs from its default; it clears the range, its days, the time zone, the library and the user, and keeps the tab)
-  and **Refresh** (outlined `.btn`; it says "Refreshing…" and turns its arrow while it reads again).
-- Tabs: `LineTabs` (`components/LineTabs.tsx`), real `tab` and `tabpanel` roles: **Playback**, **Titles**, **Library**,
-  **People**, **Devices**, **Bandwidth**, **Problems**. On a narrow page the bar scrolls sideways.
-- Filters, under the tabs, on one `Surface` panel that wraps on a narrow page: at the left the range presets
+  differs from its default; it clears the range, its days, the time zone, the library and the user, and keeps the tab;
+  not shown on Live) and **Refresh** (outlined `.btn`; it says "Refreshing…" and turns its arrow while it reads again;
+  on Live it reads the sessions and the metrics again).
+- Tabs: `LineTabs` (`components/LineTabs.tsx`), real `tab` and `tabpanel` roles: **Live** (first, the default),
+  **Playback**, **Titles**, **Library**, **People**, **Devices**, **Bandwidth**, **Problems**. On a narrow page the bar
+  scrolls sideways. `?tab=` with no value, or no `tab`, opens Live; the other tabs keep their ids (`?tab=playback`).
+- Filters (not shown on Live: live data has no range), under the tabs, on one `Surface` panel that wraps on a narrow page: at the left the range presets
   (`PresetGroup`: 7 days, 30 days (default), 90 days, 1 year, All time, Custom); Custom adds two date fields (first and
   last day). Pushed to the right: **Library**, **User** and **Time zone** (`Select`). The time zone is the browser's by
   default; the menu offers UTC, common zones, then every zone the browser lists. A range starts at midnight in that
@@ -584,10 +586,26 @@ follow the page's width.
   what the figures count): four go two across, and four across from 960px; three share the row from 560px. Then cards
   (`Card`: a `Surface` panel and a region named by its title; title and description at the top left, the card's
   toggles at the top right, the chart or list under them). `Pair` puts two cards side by side from 960px:
-  - Playback: Plays over time (Measure and Split toggles); When people watch | Peak streams; Active people.
+  - Live (`LiveTab.tsx`, `liveModel.ts`, hooks in `api/queries/liveActivity.ts`): the open sessions from
+    `GET /api/v1/admin/streams`, read every 5 seconds while the tab is open (the event stream has no kind for sessions,
+    so it polls), and the 24 hour metrics from `GET /api/v1/admin/metrics` (5 minute buckets, every 30 seconds).
+    Figures: Send speed (the listed sessions' rates added up), Streams, Direct play, Transcoding, Idle (five across
+    from 960px). **Open sessions** is a `DataTable` (User, Title, Playback with its reason, Client, Bitrate, Started,
+    Last request; it becomes cards on a narrow page) with a search box (user, title or client) and a Group toggle (No
+    grouping, By user, By title; each group is its own table under a heading, all sharing the one sort, which the
+    table takes as the `sort` and `onSortChange` props). A click or Enter on a row opens a `Drawer` (side; bottom sheet
+    on a phone): session, source video and audio, output, protocol and packager, times and id. If the session closes
+    while the drawer is open, the drawer keeps its last details and says so. Under the table: Send speed and Open
+    streams over the last 24 hours.
+  - Playback: Plays over time (Measure and Split toggles); Viewing time (plays by hour of the day and by day of the
+    week, side by side, added up from the 168-cell week grid in the chosen time zone); When people watch | Peak streams
+    (View toggle: Lines is streams and transcodes, Stacked is direct play plus transcodes as columns, Total is one
+    line); Active people.
   - Titles: the "Rank the lists by" toggle at the right; Movies | Shows; Libraries | Often left unfinished.
   - Library: Coverage; Plays by genre | Titles added; Newest unplayed.
-  - People: People (one row per person).
+  - People: People, a `DataTable` (Person, Plays, Watch time, Direct play, Finished, Watched most, Last seen) with a name
+    search, column sort and a pager of 25. Search, sort and paging run in the browser on the whole list in
+    `peopleModel.ts` (`viewPeople`); that is the one function to replace when moss pages the list.
   - Devices: Transcode reasons | Clients; Resolution | Video codec.
   - Bandwidth: Per day (Measure toggle); Data per person.
   - Problems: Over time; Issues by code; Recent issues (with "All issues"); Recent failed starts.
