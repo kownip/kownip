@@ -348,6 +348,15 @@ export function CreateLibraryWizard({ onClose, onCreated, onImported }: CreateLi
                     <button className="btn" type="button" onClick={() => { setMode('multi'); edit() }}>Add them separately</button>
                   </div>
                 )}
+                {kind === 'shows' && detected?.shape === 'library' && detected.kind === 'movies' && (
+                  <div className="wiz-banner" role="status">
+                    <span>
+                      Kownip found no episode numbers in these files (S01E02, 1x02, Episode 4). A Series library leaves out
+                      every file that is not an episode.
+                    </span>
+                    <button className="btn" type="button" onClick={() => { setKind('movies'); edit() }}>Use Movies</button>
+                  </div>
+                )}
                 <label className="wiz-field">
                   <span>Name</span>
                   <input
