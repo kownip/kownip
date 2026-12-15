@@ -2,17 +2,18 @@
 //! what they need back.
 
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use axum::body::Body;
 use axum::extract::connect_info::ConnectInfo;
 use http::{header, Method, Request, StatusCode};
 use http_body_util::BodyExt as _;
-use moss_accounts::{auth, users};
+use moss_accounts::{auth, devicesignin, users};
 use moss_platform::config::publicurl::PublicUrl;
 use moss_platform::db::dbtest;
 use moss_platform::http::client_addr::TrustedProxies;
 use moss_platform::http::LocalAddr;
+use moss_platform::timestamp::{Duration, Timestamp};
 use serde_json::{json, Value};
 use tower::ServiceExt as _;
 
@@ -28,6 +29,7 @@ const INFUSE: &str = "MediaBrowser Client=\"Infuse-Direct\", Device=\"Apple TV\"
 struct Harness {
     context: Context,
     users: Arc<users::Service>,
+    clock: Arc<Mutex<Timestamp>>,
     _db: dbtest::TestDb,
 }
 
@@ -47,10 +49,25 @@ impl Answer {
 impl Harness {
     async fn new(public_url: Option<&str>) -> Harness {
         let db = dbtest::open_test_db().await;
-        let users = Arc::new(users::Service::new(users::Store::new(db.db().clone())));
+        let clock = Arc::new(Mutex::new(Timestamp::now()));
+        let read = Arc::clone(&clock);
+        let now: users::Clock = Arc::new(move || *read.lock().expect("clock"));
+        let users = Arc::new(users::Service::with_clock(
+            users::Store::new(db.db().clone()),
+            Arc::clone(&now),
+        ));
         let auth = Arc::new(auth::Service::new(
             Arc::clone(&users),
-            auth::Config::default(),
+            auth::Config {
+                now: Arc::clone(&now),
+                ..auth::Config::default()
+            },
+        ));
+        let device_signin = Arc::new(devicesignin::Service::new(
+            db.db().clone(),
+            Arc::clone(&users),
+            Arc::clone(&auth),
+            now,
         ));
         let url = public_url.map(|u| PublicUrl::parse(u).expect("url"));
         let server = Server::new(
@@ -61,14 +78,21 @@ impl Harness {
         let context = Context {
             auth,
             users: Arc::clone(&users),
+            device_signin,
             server: Arc::new(server),
             trusted_proxies: Arc::new(TrustedProxies::from_text("")),
         };
         Harness {
             context,
             users,
+            clock,
             _db: db,
         }
+    }
+
+    fn advance(&self, by: Duration) {
+        let mut now = self.clock.lock().expect("clock");
+        *now = now.add(by);
     }
 
     async fn user(&self, name: &str, admin: bool) -> users::User {
@@ -725,4 +749,368 @@ async fn logout_ends_the_session_and_capabilities_are_accepted() {
         )
         .await;
     assert_eq!(me.status, StatusCode::UNAUTHORIZED);
+}
+
+// --- quick connect -----------------------------------------------------
+
+impl Harness {
+    /// Starts a Quick Connect sign-in as Infuse on `device`.
+    async fn initiate(&self, device: &str) -> Answer {
+        let auth = format!(
+            "MediaBrowser Client=\"Infuse-Direct\", Device=\"Apple TV\", DeviceId=\"{device}\", Version=\"7.8.1\""
+        );
+        self.send(
+            request(Method::POST, "/QuickConnect/Initiate")
+                .header("X-Emby-Authorization", auth)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+    }
+
+    /// The secret and code of a new Quick Connect sign-in on `device`.
+    async fn started(&self, device: &str) -> (String, String) {
+        let answer = self.initiate(device).await;
+        assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+        let body = answer.json();
+        (
+            body["Secret"].as_str().expect("secret").to_string(),
+            body["Code"].as_str().expect("code").to_string(),
+        )
+    }
+
+    async fn poll(&self, secret: &str) -> Answer {
+        self.get(&format!("/QuickConnect/Connect?secret={secret}"))
+            .await
+    }
+
+    async fn authorize(&self, token: &str, query: &str) -> Answer {
+        self.send(
+            request(Method::POST, &format!("/QuickConnect/Authorize?{query}"))
+                .header("X-Emby-Token", token)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+    }
+
+    async fn redeem(&self, secret: &str) -> Answer {
+        self.send(
+            request(Method::POST, "/Users/AuthenticateWithQuickConnect")
+                .header("X-Emby-Authorization", INFUSE)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({"Secret": secret}).to_string()))
+                .unwrap(),
+        )
+        .await
+    }
+
+    /// A token of `name` from a phone, the app that approves codes.
+    async fn phone_token(&self, name: &str) -> String {
+        let answer = self.sign_in_as(name, PASSWORD, "Pw", "phone").await;
+        assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+        answer.json()["AccessToken"]
+            .as_str()
+            .expect("token")
+            .to_string()
+    }
+
+    async fn status_of(&self, token: &str) -> StatusCode {
+        self.send(
+            request(Method::GET, "/Users/Me")
+                .header("X-Emby-Token", token)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .status
+    }
+}
+
+#[tokio::test]
+async fn quick_connect_signs_in_a_device() {
+    let h = Harness::new(None).await;
+    let alice = h.user("alice", false).await;
+    let phone = h.phone_token("alice").await;
+    // Infuse signed in on the device with a password before.
+    let old = h.token("alice").await;
+
+    let enabled = h.get("/QuickConnect/Enabled").await;
+    assert_eq!(enabled.status, StatusCode::OK);
+    assert_eq!(enabled.body, "true");
+
+    let started = h.initiate(DEVICE_ID).await;
+    assert_eq!(started.status, StatusCode::OK, "{}", started.body);
+    assert_eq!(started.headers[header::CACHE_CONTROL], "no-store");
+    let body = started.json();
+    assert_eq!(body["Authenticated"], json!(false));
+    assert_eq!(body["DeviceId"], json!(DEVICE_ID));
+    assert_eq!(body["DeviceName"], json!("Apple TV"));
+    assert_eq!(body["AppName"], json!("Infuse-Direct"));
+    assert_eq!(body["AppVersion"], json!("7.8.1"));
+    assert!(body["DateAdded"].as_str().is_some_and(|d| d.ends_with('Z')));
+    let secret = body["Secret"].as_str().expect("secret").to_string();
+    let code = body["Code"].as_str().expect("code").to_string();
+    assert_eq!(code.len(), 6);
+
+    let pending = h.poll(&secret).await;
+    assert_eq!(pending.status, StatusCode::OK);
+    assert_eq!(pending.headers[header::CACHE_CONTROL], "no-store");
+    assert_eq!(pending.json()["Authenticated"], json!(false));
+    assert_eq!(pending.json()["Code"], json!(code));
+    assert_eq!(h.redeem(&secret).await.status, StatusCode::NOT_FOUND);
+
+    let authorized = h.authorize(&phone, &format!("code={code}")).await;
+    assert_eq!(authorized.status, StatusCode::OK, "{}", authorized.body);
+    assert_eq!(authorized.body, "true");
+
+    for _ in 0..2 {
+        let approved = h.poll(&secret).await.json();
+        assert_eq!(approved["Authenticated"], json!(true));
+        assert_eq!(approved["Code"], json!(code));
+        assert_eq!(approved["Secret"], json!(secret));
+    }
+
+    let answer = h.redeem(&secret).await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    let body = answer.json();
+    assert_user(&body["User"], "alice", &alice.id, false);
+    assert_eq!(body["ServerId"], json!(SERVER_ID));
+    let session = &body["SessionInfo"];
+    assert_eq!(session["UserId"], json!(alice.id));
+    assert_eq!(session["Client"], json!("Infuse-Direct"));
+    assert_eq!(session["DeviceName"], json!("Apple TV"));
+    assert_eq!(session["DeviceId"], json!(DEVICE_ID));
+    assert_eq!(session["ApplicationVersion"], json!("7.8.1"));
+    let token = body["AccessToken"].as_str().expect("token").to_string();
+    assert_eq!(h.status_of(&token).await, StatusCode::OK);
+
+    // A retry gets the same session.
+    let again = h.redeem(&secret).await;
+    assert_eq!(again.status, StatusCode::OK, "{}", again.body);
+    assert_eq!(again.json()["AccessToken"], json!(token));
+
+    // The device keeps one session: the password session ended, and the
+    // phone's session did not.
+    assert_eq!(h.status_of(&old).await, StatusCode::UNAUTHORIZED);
+    assert_eq!(h.status_of(&phone).await, StatusCode::OK);
+    // A second Quick Connect from the device ends the first one's session.
+    let (secret, code) = h.started(DEVICE_ID).await;
+    assert_eq!(
+        h.authorize(&phone, &format!("code={code}")).await.status,
+        StatusCode::OK
+    );
+    let next = h.redeem(&secret).await.json()["AccessToken"]
+        .as_str()
+        .expect("token")
+        .to_string();
+    assert_ne!(next, token);
+    assert_eq!(h.status_of(&token).await, StatusCode::UNAUTHORIZED);
+    assert_eq!(h.status_of(&next).await, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn quick_connect_reads_paths_and_names_like_jellyfin() {
+    let h = Harness::new(None).await;
+    h.user("alice", false).await;
+    let phone = h.phone_token("alice").await;
+    // Older apps initiate with GET.
+    let answer = h
+        .send(
+            request(Method::GET, "/emby/quickconnect/initiate")
+                .header("Authorization", INFUSE)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    let secret = answer.json()["Secret"].as_str().unwrap().to_string();
+    let code = answer.json()["Code"].as_str().unwrap().to_string();
+    let polled = h
+        .get(&format!("/jellyfin/QuickConnect/Connect?Secret={secret}"))
+        .await;
+    assert_eq!(polled.status, StatusCode::OK, "{}", polled.body);
+    let alice = h.users.by_username("alice").await.unwrap();
+    let dashed = format!(
+        "{}-{}-{}-{}-{}",
+        &alice.id[..8],
+        &alice.id[8..12],
+        &alice.id[12..16],
+        &alice.id[16..20],
+        &alice.id[20..]
+    );
+    let answer = h
+        .authorize(
+            &phone,
+            &format!("Code={code}&UserId={}", dashed.to_uppercase()),
+        )
+        .await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    // The query and the body need their values.
+    assert_eq!(
+        h.get("/QuickConnect/Connect").await.status,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        h.authorize(&phone, "userId=").await.status,
+        StatusCode::BAD_REQUEST
+    );
+    let empty = h
+        .send(
+            request(Method::POST, "/Users/AuthenticateWithQuickConnect")
+                .body(Body::from("{}"))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(empty.status, StatusCode::BAD_REQUEST);
+    // An app that does not name itself cannot start one.
+    let nameless = h
+        .send(
+            request(Method::POST, "/QuickConnect/Initiate")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(nameless.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_denied_expired_or_unknown_sign_in_is_not_found() {
+    let h = Harness::new(None).await;
+    let alice = h.user("alice", false).await;
+    let (denied, code) = h.started(DEVICE_ID).await;
+    h.context
+        .device_signin
+        .deny(&alice.id, &code)
+        .await
+        .expect("deny");
+    let (expired, _) = h.started(DEVICE_ID).await;
+    h.advance(devicesignin::TTL);
+    for secret in [denied.as_str(), expired.as_str(), "unknown"] {
+        let polled = h.poll(secret).await;
+        assert_eq!(polled.status, StatusCode::NOT_FOUND, "{secret}");
+        assert_eq!(polled.json()["Error"], json!("NotFound"), "{secret}");
+        assert_eq!(
+            h.redeem(secret).await.status,
+            StatusCode::NOT_FOUND,
+            "{secret}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn authorize_is_for_the_callers_own_session() {
+    let h = Harness::new(None).await;
+    h.user("alice", false).await;
+    let bob = h.user("bob", true).await;
+    let alice_token = h.phone_token("alice").await;
+    let bob_token = h.phone_token("bob").await;
+    let (secret, code) = h.started(DEVICE_ID).await;
+
+    // Another user's id, even for an admin, is refused.
+    let other = h
+        .authorize(&alice_token, &format!("code={code}&userId={}", bob.id))
+        .await;
+    assert_eq!(other.status, StatusCode::FORBIDDEN, "{}", other.body);
+    let unknown = h
+        .authorize(&bob_token, &format!("code={code}&userId=0123"))
+        .await;
+    assert_eq!(unknown.status, StatusCode::FORBIDDEN);
+    // No session, or a token that is not a session, is refused.
+    let none = h
+        .send(
+            request(
+                Method::POST,
+                &format!("/QuickConnect/Authorize?code={code}"),
+            )
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(none.status, StatusCode::UNAUTHORIZED);
+    for token in [secret.as_str(), "0123456789abcdef0123456789abcdef"] {
+        let answer = h.authorize(token, &format!("code={code}")).await;
+        assert_eq!(answer.status, StatusCode::UNAUTHORIZED, "{token}");
+    }
+    assert_eq!(h.poll(&secret).await.json()["Authenticated"], json!(false));
+
+    // An unknown code is not found; an approved one is a conflict.
+    let wrong = if code == "000000" { "000001" } else { "000000" };
+    assert_eq!(
+        h.authorize(&alice_token, &format!("code={wrong}"))
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        h.authorize(&bob_token, &format!("code={code}"))
+            .await
+            .status,
+        StatusCode::OK
+    );
+    let twice = h.authorize(&alice_token, &format!("code={code}")).await;
+    assert_eq!(twice.status, StatusCode::CONFLICT);
+    // The session is bob's, who approved it.
+    let body = h.redeem(&secret).await.json();
+    assert_eq!(body["User"]["Name"], json!("bob"));
+}
+
+#[tokio::test]
+async fn quick_connect_is_rate_limited() {
+    let h = Harness::new(None).await;
+    h.user("alice", false).await;
+    let phone = h.phone_token("alice").await;
+    // Starts per client address.
+    let mut code = String::new();
+    for _ in 0..devicesignin::STARTS_PER_WINDOW {
+        code = h.started(DEVICE_ID).await.1;
+    }
+    let limited = h.initiate(DEVICE_ID).await;
+    assert_eq!(
+        limited.status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "{}",
+        limited.body
+    );
+    assert!(limited.headers.contains_key(header::RETRY_AFTER));
+    // Wrong codes per user; then even the right code waits.
+    let wrong = if code == "000000" { "000001" } else { "000000" };
+    for _ in 0..10 {
+        let answer = h.authorize(&phone, &format!("code={wrong}")).await;
+        assert_eq!(answer.status, StatusCode::NOT_FOUND);
+    }
+    let blocked = h.authorize(&phone, &format!("code={code}")).await;
+    assert_eq!(blocked.status, StatusCode::TOO_MANY_REQUESTS);
+    assert!(blocked.headers.contains_key(header::RETRY_AFTER));
+}
+
+#[tokio::test]
+async fn a_late_approval_gives_two_minutes() {
+    let h = Harness::new(None).await;
+    h.user("alice", false).await;
+    let phone = h.phone_token("alice").await;
+    let (secret, code) = h.started(DEVICE_ID).await;
+    let second = Duration(1_000_000_000);
+    h.advance(Duration(devicesignin::TTL.0 - second.0));
+    assert_eq!(
+        h.authorize(&phone, &format!("code={code}")).await.status,
+        StatusCode::OK
+    );
+    h.advance(Duration(devicesignin::REDEEM_TIME.0 - second.0));
+    assert_eq!(h.poll(&secret).await.json()["Authenticated"], json!(true));
+    let answer = h.redeem(&secret).await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    h.advance(second);
+    assert_eq!(h.poll(&secret).await.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_user_name_signs_in_in_any_case() {
+    let h = Harness::new(None).await;
+    let alice = h.user("alice", false).await;
+    for name in ["Alice", "ALICE", " alice "] {
+        let answer = h.sign_in_as(name, PASSWORD, "Pw", DEVICE_ID).await;
+        assert_eq!(answer.status, StatusCode::OK, "{name}: {}", answer.body);
+        assert_user(&answer.json()["User"], "alice", &alice.id, false);
+    }
 }

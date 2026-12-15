@@ -1166,13 +1166,20 @@ impl App {
                 cfg.cookie_secure,
             ),
         ));
-        // 28b. the listener for Jellyfin apps, on the sign-in service of every
-        // listener; it starts when the settings turn it on.
+        let device_signin = Arc::new(devicesignin::Service::new(
+            database.clone(),
+            Arc::clone(&user_service),
+            Arc::clone(&auth),
+            Arc::new(Timestamp::now),
+        ));
+        // 28b. the listener for Jellyfin apps, on the sign-in services of
+        // every listener; it starts when the settings turn it on.
         let jellyfin = match jellyfin_listener(
             &cfg,
             &database,
             &auth,
             &user_service,
+            &device_signin,
             &server_name,
             &signin,
             &trusted_proxies,
@@ -1362,12 +1369,6 @@ impl App {
         let login_codes = Arc::new(logincodes::Service::new(
             database.clone(),
             Arc::clone(&user_service),
-            Arc::new(Timestamp::now),
-        ));
-        let device_signin = Arc::new(devicesignin::Service::new(
-            database.clone(),
-            Arc::clone(&user_service),
-            Arc::clone(&auth),
             Arc::new(Timestamp::now),
         ));
         let app = Arc::new(App {
@@ -1906,6 +1907,7 @@ async fn jellyfin_listener(
     database: &Db,
     auth: &Arc<auth::Service>,
     users: &Arc<users::Service>,
+    device_signin: &Arc<devicesignin::Service>,
     server_name: &Arc<Live<String>>,
     signin: &Arc<moss_accounts::signin::SignIn>,
     trusted_proxies: &Arc<TrustedProxies>,
@@ -1917,6 +1919,7 @@ async fn jellyfin_listener(
     let context = moss_jellyfin::Context {
         auth: Arc::clone(auth),
         users: Arc::clone(users),
+        device_signin: Arc::clone(device_signin),
         server: Arc::new(moss_jellyfin::Server::new(
             id,
             Arc::new(move || name.load().as_ref().clone()),

@@ -17,6 +17,7 @@ pub mod context;
 pub mod dto;
 pub mod error;
 pub mod listener;
+mod quickconnect;
 pub mod routes;
 mod sessions;
 mod system;
@@ -41,6 +42,7 @@ pub fn routes() -> Routes {
     let routes = Routes::new();
     let routes = system::routes(routes);
     let routes = users::routes(routes);
+    let routes = quickconnect::routes(routes);
     sessions::routes(routes)
 }
 

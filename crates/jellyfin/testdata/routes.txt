@@ -9,6 +9,9 @@ GET /Branding/Css.css
 GET /Localization/Cultures
 GET /Packages
 GET /Plugins
+GET /QuickConnect/Connect
+GET /QuickConnect/Enabled
+GET /QuickConnect/Initiate
 GET /System/Info
 GET /System/Info/Public
 GET /System/Ping
@@ -18,8 +21,11 @@ GET /Users/Public
 GET /Users/{id}
 HEAD /
 HEAD /System/Ping
+POST /QuickConnect/Authorize
+POST /QuickConnect/Initiate
 POST /Sessions/Capabilities
 POST /Sessions/Capabilities/Full
 POST /Sessions/Logout
 POST /System/Ping
 POST /Users/AuthenticateByName
+POST /Users/AuthenticateWithQuickConnect
