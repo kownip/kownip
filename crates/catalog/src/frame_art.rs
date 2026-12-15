@@ -148,10 +148,8 @@ impl Store {
         let now = self.now();
         for img in images {
             let rows = tx
-                .query(&self.q(
-                    "SELECT file_path FROM images \
-                     WHERE owner_kind = ? AND owner_id = ? AND kind = ? AND origin = ?",
-                ))
+                .query(&self.q("SELECT file_path FROM images \
+                     WHERE owner_kind = ? AND owner_id = ? AND kind = ? AND origin = ?"))
                 .bind(owner_kind.to_string())
                 .bind(owner_id.to_string())
                 .bind(img.kind.clone())

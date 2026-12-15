@@ -27,7 +27,15 @@ fn frame(kind: &str, path: &str) -> FrameImage {
 /// A movies library with one movie and its file of 90 minutes.
 async fn movie_with_file(store: &Store, db: &dbtest::TestDb, lib: &Library, title: &str) -> Movie {
     let m = movie(store, lib, title, 2001).await;
-    let f = file_of(store, OWNER_MOVIE, &m.id, lib, &format!("{title}.mkv"), true).await;
+    let f = file_of(
+        store,
+        OWNER_MOVIE,
+        &m.id,
+        lib,
+        &format!("{title}.mkv"),
+        true,
+    )
+    .await;
     set_duration(db, &f.id, 5_400_000).await;
     m
 }
@@ -38,24 +46,52 @@ async fn a_movie_without_a_poster_wants_one_from_its_file() {
     let lib = library(&store).await;
     let bare = movie_with_file(&store, &db, &lib, "Bare").await;
     let art = movie_with_file(&store, &db, &lib, "Art").await;
-    insert_image(&db, OWNER_MOVIE, &art.id, IMAGE_POSTER, "images/a/poster.jpg").await;
+    insert_image(
+        &db,
+        OWNER_MOVIE,
+        &art.id,
+        IMAGE_POSTER,
+        "images/a/poster.jpg",
+    )
+    .await;
     // No duration yet (not probed): nothing to read.
     let unprobed = movie(&store, &lib, "Unprobed", 0).await;
-    file_of(&store, OWNER_MOVIE, &unprobed.id, &lib, "Unprobed.mkv", false).await;
+    file_of(
+        &store,
+        OWNER_MOVIE,
+        &unprobed.id,
+        &lib,
+        "Unprobed.mkv",
+        false,
+    )
+    .await;
 
     let wants = store.frame_wants(&lib.id).await.expect("wants");
     assert_eq!(wants.len(), 1, "{wants:?}");
     let w = &wants[0];
-    assert_eq!((w.owner_kind.as_str(), w.owner_id.as_str()), (OWNER_MOVIE, bare.id.as_str()));
+    assert_eq!(
+        (w.owner_kind.as_str(), w.owner_id.as_str()),
+        (OWNER_MOVIE, bare.id.as_str())
+    );
     assert_eq!(w.duration_ms, 5_400_000);
     assert!(w.path.ends_with("Bare.mkv"), "{}", w.path);
-    assert_eq!(store.frame_want(OWNER_MOVIE, &bare.id).await.unwrap(), Some(w.clone()));
+    assert_eq!(
+        store.frame_want(OWNER_MOVIE, &bare.id).await.unwrap(),
+        Some(w.clone())
+    );
     assert_eq!(store.frame_want(OWNER_MOVIE, &art.id).await.unwrap(), None);
-    assert_eq!(store.frame_want(OWNER_SERIES, &bare.id).await.unwrap(), None);
+    assert_eq!(
+        store.frame_want(OWNER_SERIES, &bare.id).await.unwrap(),
+        None
+    );
 
     // A frame poster counts: the title is done.
     store
-        .replace_frame_images(OWNER_MOVIE, &bare.id, &[frame(IMAGE_POSTER, "images/b/frame-poster.jpg")])
+        .replace_frame_images(
+            OWNER_MOVIE,
+            &bare.id,
+            &[frame(IMAGE_POSTER, "images/b/frame-poster.jpg")],
+        )
         .await
         .expect("frame");
     assert!(store.frame_wants(&lib.id).await.unwrap().is_empty());
@@ -69,9 +105,22 @@ async fn a_series_reads_its_first_episode_with_specials_last() {
     let specials = season(&store, &show, 0).await;
     let s2 = season(&store, &show, 2).await;
     let s1 = season(&store, &show, 1).await;
-    for (sn, n, name) in [(&specials, 1, "special"), (&s2, 1, "s2e1"), (&s1, 2, "s1e2"), (&s1, 1, "s1e1")] {
+    for (sn, n, name) in [
+        (&specials, 1, "special"),
+        (&s2, 1, "s2e1"),
+        (&s1, 2, "s1e2"),
+        (&s1, 1, "s1e1"),
+    ] {
         let e = episode(&store, sn, n, name).await;
-        let f = file_of(&store, OWNER_EPISODE, &e.id, &lib, &format!("{name}.mkv"), true).await;
+        let f = file_of(
+            &store,
+            OWNER_EPISODE,
+            &e.id,
+            &lib,
+            &format!("{name}.mkv"),
+            true,
+        )
+        .await;
         set_duration(&db, &f.id, 1_500_000).await;
     }
     let wants = store.frame_wants(&lib.id).await.expect("wants");
@@ -89,7 +138,10 @@ async fn provider_art_comes_before_a_frame_and_neither_writer_touches_the_other(
         .replace_frame_images(
             OWNER_MOVIE,
             &m.id,
-            &[frame(IMAGE_POSTER, "images/f/frame-poster-1.jpg"), frame(IMAGE_BACKDROP, "images/f/frame-backdrop.jpg")],
+            &[
+                frame(IMAGE_POSTER, "images/f/frame-poster-1.jpg"),
+                frame(IMAGE_BACKDROP, "images/f/frame-backdrop.jpg"),
+            ],
         )
         .await
         .expect("frames");
@@ -99,7 +151,11 @@ async fn provider_art_comes_before_a_frame_and_neither_writer_touches_the_other(
 
     // A new frame replaces the old one and hands back its path.
     let old = store
-        .replace_frame_images(OWNER_MOVIE, &m.id, &[frame(IMAGE_POSTER, "images/f/frame-poster-2.jpg")])
+        .replace_frame_images(
+            OWNER_MOVIE,
+            &m.id,
+            &[frame(IMAGE_POSTER, "images/f/frame-poster-2.jpg")],
+        )
         .await
         .expect("frames");
     assert_eq!(old, ["images/f/frame-poster-1.jpg"]);
@@ -133,7 +189,10 @@ async fn provider_art_comes_before_a_frame_and_neither_writer_touches_the_other(
         })
         .await
         .expect("titles");
-    assert_eq!(listed[0].movie.poster.as_deref(), Some(posters[0].id.as_str()));
+    assert_eq!(
+        listed[0].movie.poster.as_deref(),
+        Some(posters[0].id.as_str())
+    );
 
     // Clearing provider art leaves the frame.
     store
@@ -157,7 +216,10 @@ async fn frames_are_dropped_once_provider_art_of_their_kind_is_there() {
                 &m.id,
                 &[
                     frame(IMAGE_POSTER, &format!("images/{}/frame-poster.jpg", m.id)),
-                    frame(IMAGE_BACKDROP, &format!("images/{}/frame-backdrop.jpg", m.id)),
+                    frame(
+                        IMAGE_BACKDROP,
+                        &format!("images/{}/frame-backdrop.jpg", m.id),
+                    ),
                 ],
             )
             .await
@@ -175,19 +237,38 @@ async fn frames_are_dropped_once_provider_art_of_their_kind_is_there() {
         .execute(db.db())
         .await
         .expect("link");
-    insert_image(&db, OWNER_METADATA, "meta", IMAGE_POSTER, "images/meta/poster.jpg").await;
+    insert_image(
+        &db,
+        OWNER_METADATA,
+        "meta",
+        IMAGE_POSTER,
+        "images/meta/poster.jpg",
+    )
+    .await;
 
     let dropped = store.drop_superseded_frames(&lib.id).await.expect("drop");
     assert_eq!(dropped, [format!("images/{}/frame-poster.jpg", matched.id)]);
     let kinds = |art: Vec<Image>| -> Vec<(String, bool)> {
-        art.into_iter().map(|i| (i.kind.clone(), i.is_frame())).collect()
+        art.into_iter()
+            .map(|i| (i.kind.clone(), i.is_frame()))
+            .collect()
     };
     assert_eq!(
         kinds(store.list_art(OWNER_MOVIE, &matched.id).await.unwrap()),
-        [(IMAGE_BACKDROP.to_string(), true), (IMAGE_POSTER.to_string(), false)]
+        [
+            (IMAGE_BACKDROP.to_string(), true),
+            (IMAGE_POSTER.to_string(), false)
+        ]
     );
-    assert_eq!(store.list_art(OWNER_MOVIE, &alone.id).await.unwrap().len(), 2);
-    assert!(store.drop_superseded_frames(&lib.id).await.unwrap().is_empty());
+    assert_eq!(
+        store.list_art(OWNER_MOVIE, &alone.id).await.unwrap().len(),
+        2
+    );
+    assert!(store
+        .drop_superseded_frames(&lib.id)
+        .await
+        .unwrap()
+        .is_empty());
 }
 
 #[tokio::test]
@@ -197,10 +278,21 @@ async fn the_sign_in_wall_shows_artwork_not_frames() {
     let framed = movie_with_file(&store, &db, &lib, "Framed").await;
     let art = movie_with_file(&store, &db, &lib, "Art").await;
     store
-        .replace_frame_images(OWNER_MOVIE, &framed.id, &[frame(IMAGE_POSTER, "images/x/frame-poster.jpg")])
+        .replace_frame_images(
+            OWNER_MOVIE,
+            &framed.id,
+            &[frame(IMAGE_POSTER, "images/x/frame-poster.jpg")],
+        )
         .await
         .expect("frame");
-    insert_image(&db, OWNER_MOVIE, &art.id, IMAGE_POSTER, "images/y/poster.jpg").await;
+    insert_image(
+        &db,
+        OWNER_MOVIE,
+        &art.id,
+        IMAGE_POSTER,
+        "images/y/poster.jpg",
+    )
+    .await;
     let owners = store.random_poster_owners(10).await.expect("owners");
     assert_eq!(owners, [(OWNER_MOVIE.to_string(), art.id.clone())]);
 }

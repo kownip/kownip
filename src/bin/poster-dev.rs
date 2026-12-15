@@ -102,7 +102,14 @@ fn video_files(paths: &[PathBuf]) -> Vec<PathBuf> {
 /// The duration of the file.
 fn probe(ffprobe: &Path, path: &Path) -> Result<i64, String> {
     let out = std::process::Command::new(ffprobe)
-        .args(["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0"])
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "csv=p=0",
+        ])
         .arg(path)
         .output()
         .map_err(|e| format!("ffprobe: {e}"))?;
@@ -190,7 +197,15 @@ async fn one(a: Arc<Args>, k: usize, path: PathBuf) -> Report {
             poster: &poster,
             backdrop: &backdrop,
         };
-        match frameposter::render(&a.ffmpeg, &path, &plan, &a.decode, &CancellationToken::new()).await {
+        match frameposter::render(
+            &a.ffmpeg,
+            &path,
+            &plan,
+            &a.decode,
+            &CancellationToken::new(),
+        )
+        .await
+        {
             Ok(()) => r.rendered = true,
             Err(e) => r.error = Some(format!("render: {e}")),
         }

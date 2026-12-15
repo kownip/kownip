@@ -152,15 +152,31 @@ async fn a_movie_without_art_gets_a_frame_poster_and_backdrop() {
     let env = env().await;
     let bare = env.movie("Bare", clip).await;
     let art = env.movie("Art", clip).await;
-    insert_image(&env.db, OWNER_MOVIE, &art, IMAGE_POSTER, "images/art/poster.jpg").await;
+    insert_image(
+        &env.db,
+        OWNER_MOVIE,
+        &art,
+        IMAGE_POSTER,
+        "images/art/poster.jpg",
+    )
+    .await;
 
     let job = env.plan().await;
     assert_eq!(job.state, JobState::Completed, "{job:?}");
     let images = env.art(&bare).await;
-    let kinds: Vec<(&str, bool)> = images.iter().map(|i| (i.kind.as_str(), i.is_frame())).collect();
+    let kinds: Vec<(&str, bool)> = images
+        .iter()
+        .map(|i| (i.kind.as_str(), i.is_frame()))
+        .collect();
     assert_eq!(kinds, [(IMAGE_BACKDROP, true), (IMAGE_POSTER, true)]);
     for image in &images {
-        assert!(image.file_path.starts_with(&format!("images/{bare}/frame-")), "{}", image.file_path);
+        assert!(
+            image
+                .file_path
+                .starts_with(&format!("images/{bare}/frame-")),
+            "{}",
+            image.file_path
+        );
         assert!(is_jpeg(&env.file(&image.file_path)), "{}", image.file_path);
         assert!(image.size_bytes.is_some_and(|n| n > 0));
     }
@@ -183,7 +199,11 @@ async fn provider_art_replaces_the_frame_and_its_file_goes() {
     let id = env.movie("Film", clip).await;
     env.plan().await;
     let frames = env.art(&id).await;
-    let poster = frames.iter().find(|i| i.kind == IMAGE_POSTER).expect("poster").clone();
+    let poster = frames
+        .iter()
+        .find(|i| i.kind == IMAGE_POSTER)
+        .expect("poster")
+        .clone();
 
     // The lookup found art after all.
     let provider = Image {
@@ -200,9 +220,15 @@ async fn provider_art_replaces_the_frame_and_its_file_goes() {
         .expect("provider");
     env.plan().await;
     let after = env.art(&id).await;
-    let kinds: Vec<(&str, bool)> = after.iter().map(|i| (i.kind.as_str(), i.is_frame())).collect();
+    let kinds: Vec<(&str, bool)> = after
+        .iter()
+        .map(|i| (i.kind.as_str(), i.is_frame()))
+        .collect();
     assert_eq!(kinds, [(IMAGE_BACKDROP, true), (IMAGE_POSTER, false)]);
-    assert!(!env.file(&poster.file_path).exists(), "the frame file stays");
+    assert!(
+        !env.file(&poster.file_path).exists(),
+        "the frame file stays"
+    );
 }
 
 #[tokio::test]
@@ -213,17 +239,29 @@ async fn a_file_ffmpeg_cannot_read_fails_once_and_is_not_planned_again() {
     }
     let env = env().await;
     let id = env
-        .movie("Broken", |p| std::fs::write(p, b"not a video").expect("write"))
+        .movie("Broken", |p| {
+            std::fs::write(p, b"not a video").expect("write")
+        })
         .await;
     let job = env.plan().await;
     assert_eq!(job.state, JobState::Completed, "{job:?}");
-    let failed = env.sched.store().failed_tasks(KIND_MAKE, 0).await.expect("failed");
+    let failed = env
+        .sched
+        .store()
+        .failed_tasks(KIND_MAKE, 0)
+        .await
+        .expect("failed");
     assert_eq!(failed.len(), 1);
     assert_eq!(failed[0].key, format!("movie:{id}"));
     assert!(env.art(&id).await.is_empty());
 
     // The next plan leaves it alone: no new task.
     env.plan().await;
-    let failed = env.sched.store().failed_tasks(KIND_MAKE, 0).await.expect("failed");
+    let failed = env
+        .sched
+        .store()
+        .failed_tasks(KIND_MAKE, 0)
+        .await
+        .expect("failed");
     assert_eq!(failed.len(), 1);
 }

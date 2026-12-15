@@ -352,7 +352,8 @@ fn kinds() -> Vec<(&'static str, &'static str, Vec<Value>)> {
 }
 
 /// Job kinds that never set a result.
-const NO_RESULT: [&str; 7] = [
+const NO_RESULT: [&str; 8] = [
+    moss_metadata::frameposter::tasks::JOB_KIND,
     "tasks.prune",
     "metadata.sweep",
     "logs.purge",

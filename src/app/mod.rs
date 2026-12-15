@@ -812,7 +812,11 @@ impl App {
                 ),
                 data_dir: std::path::PathBuf::from(&cfg.data_dir),
             };
-            match moss_metadata::frameposter::tasks::register(&scheduler, Arc::clone(&store), frames) {
+            match moss_metadata::frameposter::tasks::register(
+                &scheduler,
+                Arc::clone(&store),
+                frames,
+            ) {
                 Ok(t) => {
                     metadata_tasks.set_frame_posters(Arc::clone(&t));
                     Some(t)

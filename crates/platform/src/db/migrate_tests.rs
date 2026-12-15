@@ -170,7 +170,10 @@ async fn image_origin_keeps_stored_images_as_provider_art() {
         .fetch_one(db)
         .await
         .unwrap();
-    assert_eq!(row.get::<String>("file_path").unwrap(), "images/mov/poster.jpg");
+    assert_eq!(
+        row.get::<String>("file_path").unwrap(),
+        "images/mov/poster.jpg"
+    );
     assert_eq!(row.get::<String>("origin").unwrap(), "provider");
     exec(
         db,

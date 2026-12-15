@@ -30,7 +30,9 @@ use super::pick::{self, Fit};
 use super::sample::{self, Plan};
 use crate::segments::detect::extract::Decode;
 use moss_catalog::frame_art::{FrameImage, FrameWant};
-use moss_jobs::tasks::{self, JobSpec, Kind, NewTask, Priority, Runtime, Scheduler, Task, TaskFailure};
+use moss_jobs::tasks::{
+    self, JobSpec, Kind, NewTask, Priority, Runtime, Scheduler, Task, TaskFailure,
+};
 use moss_jobs::timer::{First, Timer, When};
 use moss_platform::timestamp::{Duration, HOUR, MINUTE};
 
@@ -216,16 +218,19 @@ impl Tasks {
         background: &moss_platform::background::Background,
     ) {
         let timed = Arc::clone(&self);
-        Timer::new("frame_posters.plan", When::Every(Duration(24 * HOUR.0).std()))
-            .first(First::Now)
-            .spawn(background, None, move |_| {
-                let tasks = Arc::clone(&timed);
-                async move {
-                    if let Err(e) = tasks.start_all(Priority::Background).await {
-                        tracing::warn!(error = %e, "frame posters: plan pass");
-                    }
+        Timer::new(
+            "frame_posters.plan",
+            When::Every(Duration(24 * HOUR.0).std()),
+        )
+        .first(First::Now)
+        .spawn(background, None, move |_| {
+            let tasks = Arc::clone(&timed);
+            async move {
+                if let Err(e) = tasks.start_all(Priority::Background).await {
+                    tracing::warn!(error = %e, "frame posters: plan pass");
                 }
-            });
+            }
+        });
         let cancel = background.token();
         background.spawn("frame_posters.after_scan", async move {
             loop {
@@ -311,7 +316,12 @@ impl Tasks {
             .replace_frame_images(&want.owner_kind, &want.owner_id, &images)
             .await
             .map_err(|e| {
-                self.remove_files(&images.iter().map(|i| i.file_path.clone()).collect::<Vec<_>>());
+                self.remove_files(
+                    &images
+                        .iter()
+                        .map(|i| i.file_path.clone())
+                        .collect::<Vec<_>>(),
+                );
                 TaskFailure::plain(format!("frame posters: store: {e}"))
             })?;
         self.remove_files(&old);
@@ -329,9 +339,16 @@ impl Tasks {
             TaskFailure::plain(format!("frame posters: {}: {e}", want.path))
         };
         let times = pick::candidate_times(want.duration_ms, CANDIDATES, &[]);
-        let cands = sample::sample(&self.cfg.ffmpeg, path, &times, &self.cfg.decode, None, cancel)
-            .await
-            .map_err(ffmpeg_failure)?;
+        let cands = sample::sample(
+            &self.cfg.ffmpeg,
+            path,
+            &times,
+            &self.cfg.decode,
+            None,
+            cancel,
+        )
+        .await
+        .map_err(ffmpeg_failure)?;
         let p = pick::pick(&cands);
         let (Some(win), Some(fit)) = (p.winner, p.fit) else {
             // Every frame is black or blown out: nothing to show. Not retried.
@@ -342,11 +359,18 @@ impl Tasks {
         };
         let suffix = &moss_catalog::new_id()[..8];
         let rel = |kind: &str| format!("images/{}/frame-{kind}-{suffix}.jpg", want.owner_id);
-        let (poster_rel, backdrop_rel) = (rel(moss_catalog::IMAGE_POSTER), rel(moss_catalog::IMAGE_BACKDROP));
-        let (poster, backdrop) = (self.cfg.data_dir.join(&poster_rel), self.cfg.data_dir.join(&backdrop_rel));
+        let (poster_rel, backdrop_rel) = (
+            rel(moss_catalog::IMAGE_POSTER),
+            rel(moss_catalog::IMAGE_BACKDROP),
+        );
+        let (poster, backdrop) = (
+            self.cfg.data_dir.join(&poster_rel),
+            self.cfg.data_dir.join(&backdrop_rel),
+        );
         if let Some(dir) = poster.parent() {
-            std::fs::create_dir_all(dir)
-                .map_err(|e| TaskFailure::plain(format!("frame posters: {}: {e}", dir.display())))?;
+            std::fs::create_dir_all(dir).map_err(|e| {
+                TaskFailure::plain(format!("frame posters: {}: {e}", dir.display()))
+            })?;
         }
         let plan = Plan {
             at_ms: cands[win].at_ms,
@@ -357,11 +381,17 @@ impl Tasks {
             poster: &poster,
             backdrop: &backdrop,
         };
-        if let Err(e) = sample::render(&self.cfg.ffmpeg, path, &plan, &self.cfg.decode, cancel).await {
+        if let Err(e) =
+            sample::render(&self.cfg.ffmpeg, path, &plan, &self.cfg.decode, cancel).await
+        {
             self.remove_files(&[poster_rel, backdrop_rel]);
             return Err(ffmpeg_failure(e));
         }
-        let size = |p: &Path| std::fs::metadata(p).ok().and_then(|m| i64::try_from(m.len()).ok());
+        let size = |p: &Path| {
+            std::fs::metadata(p)
+                .ok()
+                .and_then(|m| i64::try_from(m.len()).ok())
+        };
         tracing::debug!(
             owner = %want.owner_id,
             at_ms = cands[win].at_ms,
@@ -387,7 +417,10 @@ impl Tasks {
         let data_dir = self.cfg.data_dir.to_string_lossy();
         for rel in rels {
             let Some(path) = crate::images::safe_rel(&data_dir, rel) else {
-                tracing::warn!(path = rel, "frame posters: image path escapes data directory");
+                tracing::warn!(
+                    path = rel,
+                    "frame posters: image path escapes data directory"
+                );
                 continue;
             };
             moss_catalog::image_sizes::remove_variants(&data_dir, rel);

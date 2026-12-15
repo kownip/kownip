@@ -121,9 +121,7 @@ fn sample_command(
     view: Option<&Path>,
     dir: &Path,
 ) -> Command {
-    let long = |l: usize| {
-        format!("scale='if(gte(iw,ih),{l},-2)':'if(gte(iw,ih),-2,{l})'")
-    };
+    let long = |l: usize| format!("scale='if(gte(iw,ih),{l},-2)':'if(gte(iw,ih),-2,{l})'");
     let mut cmd = Command::new(ffmpeg);
     cmd.args(["-nostdin", "-hide_banner", "-loglevel", "error", "-y"]);
     for &t in times {
@@ -146,7 +144,16 @@ fn sample_command(
         .collect();
     cmd.args(["-filter_complex", &graph.join(";")]);
     for n in 0..times.len() {
-        cmd.args(["-map", &format!("[a{n}]"), "-frames:v", "1", "-c:v", "ppm", "-f", "image2"]);
+        cmd.args([
+            "-map",
+            &format!("[a{n}]"),
+            "-frames:v",
+            "1",
+            "-c:v",
+            "ppm",
+            "-f",
+            "image2",
+        ]);
         cmd.arg(dir.join(format!("{n}.ppm")));
         if let Some(view) = view {
             cmd.args(["-map", &format!("[v{n}]"), "-frames:v", "1", "-q:v", "3"]);
