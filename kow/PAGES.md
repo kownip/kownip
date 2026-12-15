@@ -545,7 +545,7 @@ three figures across from 560px, Silo's spans from 1100px. The widgets are in `p
 | Six figures: Active streams, Egress now, People in the last 24 h, Total movies, Total shows, Storage | 2 each | dashboard `streams`, `library_counts`; metrics (newest sample); insights people (last 24 h) |
 | Server health: version, uptime, database, metadata providers, data disk free, problems | 12 | dashboard `server`, `health`, `resources`, `metadata_providers`, `attentionOf` |
 | Now playing (on the page, no panel) | 12 | dashboard `streams` |
-| Playback activity, 1h / 24h / 7d / 30d, direct play against transcode | 6 | 1h, 24h: `GET /admin/metrics` (`streams`, `transcodes`, peak per minute or hour); 7d, 30d: insights playback (`direct_plays`, `transcode_plays` per day) |
+| Playback activity, 1h / 24h / 7d / 30d, direct play against transcode | 6 | 1h, 24h: `GET /admin/metrics` (`streams`, `transcodes`, peak per minute or hour); 7d, 30d: insights playback (`direct_plays`, `direct_stream_plays`, `transcode_plays` per day: three series, Direct stream added). The live 1h and 24h charts stay two series: the metrics sample has no direct-stream count |
 | Egress, 1h / 24h / 7d / 30d, a line in Mbps; total and peak in the head | 6 | 1h, 24h: metrics `net.out_bytes_per_s`; 7d, 30d: insights bandwidth (`peak_bytes_per_s` per day; summary for the head) |
 | Top titles, 7d / 30d / 90d / 1y / All | 6 | insights titles (movies and shows merged by plays, top 5) |
 | Most active people, same ranges | 6 | insights people (top 5 by watch time) |
@@ -610,7 +610,7 @@ follow the page's width.
     on a phone): session, source video and audio, output, protocol and packager, times and id. If the session closes
     while the drawer is open, the drawer keeps its last details and says so. Under the table: Send speed and Open
     streams over the last 24 hours.
-  - Playback: Plays over time (Measure and Split toggles); Viewing time (plays by hour of the day and by day of the
+  - Playback: Plays over time (Measure and Split toggles; By method splits into Direct play, Direct stream and Transcode, in `--chart-1`, `--chart-3`, `--chart-2`); Viewing time (plays by hour of the day and by day of the
     week, side by side, from `by_hour` and `by_weekday`, which moss cuts in the chosen time zone); When people watch | Peak streams
     (View toggle: Lines is streams and transcodes, Stacked is direct play plus transcodes as columns, Total is one
     line); Active people.
@@ -629,9 +629,26 @@ follow the page's width.
   The cards that can be pinned are the ones in `PIN_CARDS` (`insights/pins.ts`): Viewing time, Time to first play, Plays by
   content rating, Plays by release decade, Plays by genre and Coverage. A new pinnable card needs an entry there, a body in
   `cardBodies.tsx` and a case in `dashboard/Pinned.tsx`.
-  - Devices: Transcode reasons | Clients; Resolution | Video codec.
-  - Bandwidth: Per day (Measure toggle); Data per person.
-  - Problems: Over time; Issues by code; Recent issues (with "All issues"); Recent failed starts.
+  - Devices (`DevicesTab.tsx`): four figures (Sessions, Direct play, Direct stream, Transcode, each a share of the
+    sessions); **Play method by client** (a `MiniTable`, the direct-play matrix: a row per client, a column per
+    method, and the share that did not transcode); Clients | Client versions (`client_versions`: "Safari 18.2"); Transcode
+    reasons; Resolution | Video codec. Every list says its method split ("1 direct play · 3 direct stream · 2
+    transcode").
+  - Bandwidth (`BandwidthTab.tsx`): Per day (Measure toggle); Video encoder (hardware or software encoder, and the
+    encoder name) | Tone mapping (tone mapped or not, among the transcodes); Subtitle burn-ins (how subtitles reached
+    the player, and the formats burned in) | Delivered resolution (what the transcodes sent); Audio (sent as it is or
+    converted) | Remote and local players (sessions and bytes); Data per person. moss does not record which sessions
+    are downloads, so there is no playback-versus-downloads split.
+  - Problems (`ProblemsTab.tsx`): four figures (Issues reported, Open issues, Failed starts, Refused starts); Over
+    time; How sessions ended (`end_reasons`, in words: "No request for 5 minutes") | Why streams transcoded;
+    **Refused starts** (a Group by toggle: Reason, Client, Person; a `MiniTable` of the groups, then the 10 newest
+    refusals; the toggle sends `group_by`); **Player reports** (reports received, reports that never showed a picture,
+    the median time to the first picture, stalls; the error codes; the 10 newest reports); Issues by code; Recent
+    issues (with "All issues"); Recent failed starts.
+  - **Minimum sessions** (`?min=5`): a menu next to Library and User on Devices, Bandwidth and Problems only (Any
+    number, At least 2, 5, 10, 25). It sends `min_sessions`, which leaves out of the lists the rows with fewer
+    sessions (a client, a version, a resolution, a codec, a reason, a person); the figures at the top still count
+    every session. Reset clears it. The other tabs have no such menu.
   Lists of rows use `Rows` (`components/Rows.tsx`) inside the card.
 - One file per tab (`PlaybackTab.tsx` …); shared parts (figures row, card, pair, list row, history notes, the error
   panel with Retry, the skeleton) are in `InsightsParts.tsx`; formats, ranges, days, zones and the tab list in
@@ -653,14 +670,14 @@ Completion are the session's own.
 
 - Header like Insights: **Reset** (only while a filter differs from its default), **Insights** (link back) and
   **Refresh**. The filters are the shared `InsightsFilterBar` (range presets, Custom days, **Library**, **User**, **Time
-  zone**), plus **Method** (Direct play, Transcode), **Result** (Sent media, Never sent media: `failed_start`) and
+  zone**), plus **Method** (Direct play, Direct stream, Transcode: `play_method`), **Result** (Sent media, Never sent media: `failed_start`) and
   **Client** (the clients of the Devices figures). All of them are in the address (`?range=…&user=…&library=…&tz=…
-  &method=transcode&result=failed&client=Apple%20TV&title_kind=movie&title_id=…`). `useInsightsView` reads the shared
+  &method=direct_stream&result=failed&client=Apple%20TV&title_kind=movie&title_id=…`). `useInsightsView` reads the shared
   part; Insights and History both use it. A title narrowing (from a sheet's "Every play of it") shows a note with
   **Show every title**.
 - The table (`DataTable`, no column sort: moss sorts by start): Person, Title (an episode shows its code and name under
-  it), Started, Duration (start to end, or to the last request when the session did not close), Watch time, Method (with
-  the transcode reason under it), Client, Completion (Finished, Not finished, or Watching now while the session is open).
+  it), Started, Duration (start to end, or to the last request when the session did not close), Watch time, Method (Direct play, Direct stream or Transcode, with
+  the transcode reason under it), Client (with its version under it), Ended (why the session closed, in words, or "Still open"), Completion (Finished, Not finished, or Watching now while the session is open).
   Column widths and visibility are kept per browser. On a narrow page the table becomes cards, as on People.
 - Paging is by cursor: **Previous** and **Next** with "Page n". moss gives no total, so there is no "of m". A new filter
   starts again at page 1. The API has no search parameter, so there is no search box.
@@ -688,7 +705,7 @@ because it names the person.
 series), `LineChart`, `Heatmap` (the 7 × 24 hour-of-week grid) and `BarList` (ranked rows with a thin bar; it draws no surface of its own and sits in its card). They
 draw in SVG or CSS and share `ChartFrame`: a named `figure`, a legend for two series, a plot that takes the focus and
 moves its pick with the arrow keys (read out through a live line), a tooltip, and "Show the numbers", a scrolling table
-of every value. A chart of one series uses `--accent`; a split in two uses `--chart-1` then `--chart-2`. Text never
+of every value. A chart of one series uses `--accent`; a split in two uses `--chart-1` then `--chart-2`; a split in three adds `--chart-3`. Text never
 takes a chart colour. Use these for a new chart; do not add a chart library.
 
 ## Jobs wording

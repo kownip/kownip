@@ -9,6 +9,7 @@
 [data-c='accent'] { --c: var(--accent); }
 [data-c='1'] { --c: var(--chart-1); }
 [data-c='2'] { --c: var(--chart-2); }
+[data-c='3'] { --c: var(--chart-3); }
 
 /* the controls (toggles) and the legend: one row over the drawing, wrapping on a narrow panel */
 .chart-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2xs) var(--gap); }

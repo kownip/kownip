@@ -38,6 +38,7 @@
      on the content surface (colour-blind separation, contrast). Text never takes them: they colour marks only. */
   --chart-1: #338ced;
   --chart-2: #e76624;
+  --chart-3: #34b98a;       /* the third part of a split in three (direct play, direct stream, transcode) */
   --pill-positive-bg: #1b260e; --pill-positive-ink: #9fd35c;
   --pill-negative-bg: #2c1a20; --pill-negative-ink: #e5566f;
   --pill-warning-bg: #2b2414;  --pill-warning-ink: #e5a93b;

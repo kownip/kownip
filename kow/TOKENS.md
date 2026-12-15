@@ -615,6 +615,8 @@ DataTable with the `dl-table` class:
 - `--chart-1` (#338ced) and `--chart-2` (#e76624): the two hues of a chart that splits a figure in two (movies and
   episodes, direct play and transcode), in that order. They pass the dataviz palette checks on the content surface.
   A chart of one series and the heatmap use `--accent`. Marks only, never text.
+- `--chart-3` (#34b98a): the third hue, for a split in three (direct play, direct stream and transcode, in that
+  order, in the Insights playback chart and the Dashboard's playback activity). Marks only, never text.
 - `--chart-h` (200px): the plot height of a column or line chart. `--chart-bar-h` (8px): the bar of a ranked list.
 - `--chart-tip-w` (240px): the widest a chart tooltip grows. `--chart-gap` (2px): the gap between touching marks
   (stacked parts, heatmap cells). `--chart-key` (10px): a legend swatch. `--radius-mark` (4px): the rounded end of a

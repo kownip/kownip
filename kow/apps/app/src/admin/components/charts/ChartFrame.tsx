@@ -5,7 +5,7 @@ import './Charts.css'
    pointer or the keyboard picks a value. The charts themselves (ColumnChart, LineChart, Heatmap) only draw. */
 
 /** A series hue: `accent` for a chart of one series, `1` and `2` (the `--chart-*` tokens) for a split in two. */
-export type ChartColor = 'accent' | '1' | '2'
+export type ChartColor = 'accent' | '1' | '2' | '3'
 
 export interface ChartSeries { id: string; name: string; color: ChartColor }
 

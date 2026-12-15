@@ -3,6 +3,7 @@ import { Segmented, Tile } from '@kow/shared'
 import { useInsightsPlayback, type InsightsPlayback } from '../../api/queries/insights'
 import { ColumnChart, Heatmap, LineChart, durationTicks, type ChartSeries, type Column } from '../../components/charts'
 import { CARD_ABOUT, ViewingTimeBody } from './cardBodies'
+import { PLAY_METHOD_ABOUT } from './deliveryModel'
 import { Card, Kpis, Pair, TabBody, type TabProps } from './InsightsParts'
 import {
   BUCKET_WORD, HOURS, WEEKDAYS_SHORT, bucketNames, count, countTick, directPeak, durationTick, formatDuration, hourName, momentText,
@@ -20,7 +21,7 @@ const PEAK_VIEW_LABEL: Record<PeakView, string> = { lines: 'Lines', stacked: 'St
 
 const SERIES: Record<Split, ChartSeries[]> = {
   type: [{ id: 'movies', name: 'Movies', color: '1' }, { id: 'episodes', name: 'Episodes', color: '2' }],
-  method: [{ id: 'direct', name: 'Direct play', color: '1' }, { id: 'transcode', name: 'Transcode', color: '2' }],
+  method: [{ id: 'direct', name: 'Direct play', color: '1' }, { id: 'direct-stream', name: 'Direct stream', color: '3' }, { id: 'transcode', name: 'Transcode', color: '2' }],
 }
 
 type Bucket = InsightsPlayback['series'][number]
@@ -28,7 +29,7 @@ type Bucket = InsightsPlayback['series'][number]
 /** The two numbers a column stacks, for the metric and the split chosen. */
 function split(b: Bucket, metric: Metric, by: Split): number[] {
   if (by === 'type') return metric === 'plays' ? [b.movie_plays, b.episode_plays] : [b.movie_watch_ms, b.episode_watch_ms]
-  return metric === 'plays' ? [b.direct_plays, b.transcode_plays] : [b.direct_watch_ms, b.transcode_watch_ms]
+  return metric === 'plays' ? [b.direct_plays, b.direct_stream_plays, b.transcode_plays] : [b.direct_watch_ms, b.direct_stream_watch_ms, b.transcode_watch_ms]
 }
 
 const PEAK_SERIES: Record<PeakView, ChartSeries[]> = {
@@ -68,7 +69,7 @@ export function PlaybackTab({ filters, all }: TabProps) {
             </Kpis>
             <Card
               title="Plays over time"
-              about={`Plays or watch time per ${BUCKET_WORD[range.bucket].toLowerCase()}, split into movies and episodes, or into direct play and transcode. Direct play sends the file as it is; transcode converts it on the server.`}
+              about={`Plays or watch time per ${BUCKET_WORD[range.bucket].toLowerCase()}, split into movies and episodes, or into direct play, direct stream and transcode. ${PLAY_METHOD_ABOUT}`}
               actions={
                 <>
                   <Segmented label="Measure" options={['plays', 'watch']} labels={METRIC_LABEL} value={metric} onChange={(v) => setMetric(v as Metric)} />
@@ -77,7 +78,7 @@ export function PlaybackTab({ filters, all }: TabProps) {
               }
             >
               <ColumnChart
-                label={`${METRIC_LABEL[metric]} per ${BUCKET_WORD[range.bucket].toLowerCase()}, ${by === 'type' ? 'movies and episodes' : 'direct play and transcode'}`}
+                label={`${METRIC_LABEL[metric]} per ${BUCKET_WORD[range.bucket].toLowerCase()}, ${by === 'type' ? 'movies and episodes' : 'direct play, direct stream and transcode'}`}
                 category={BUCKET_WORD[range.bucket]}
                 series={SERIES[by]}
                 columns={columns}
