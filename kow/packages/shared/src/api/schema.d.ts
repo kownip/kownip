@@ -8870,6 +8870,10 @@ export interface components {
             kind: "movies" | "shows";
             /** @example local */
             storage_type: string;
+            /**
+             * @description Where the library's files are on the server. Empty for a user who is
+             *     not an administrator.
+             */
             root_path: string;
             /** @description Seconds between periodic scans; 0 means manual only, or a cron schedule (see `scan_schedule`). */
             scan_interval_s: number;
