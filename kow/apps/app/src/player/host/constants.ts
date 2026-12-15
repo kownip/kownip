@@ -13,8 +13,7 @@ export const isTextEntry = (target: EventTarget | null) => {
 }
 export const ROOM_HOLD_MAX = 15_000 // the longest the loading screen waits for a Lounge Room's sync
 export const FADE_MS = 220 // the picture's fade-in (`--dur-base`), before it starts playing
-export const HOLD_MS = 300 // how long the play button stays over the picture once it is playing, before it bounces out
-export const POP_MS = 380 // the bounce out (`--dur-slow`)
+export const HOLD_MS = 300 // how long the play button stays over the picture once it is playing, before it turns into Pause
 export const TALLY_MS = 900 // taps closer together than this add up in the skipped total
 export const TALLY_FADE_MS = 220 // the total's fade-out (`--dur-base`)
 export const DOUBLE_TAP_MS = 400 // taps within this window count as a double-tap or double-click to seek; single taps in the side zones wait this long so slower double-clicks do not pause playback

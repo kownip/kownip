@@ -200,15 +200,13 @@ html[data-reduced-motion] .pl-ring:not([data-closing]) .pl-ring-arc { stroke-das
 @media (hover: none) { .pl-corner-open { opacity: 1; } }
 
 /* The same opening as the player page: the ring turns where the play button will be, closes, the button rises out of it,
-   and after the picture starts it bounces out. Everything else on the card waits until then. */
+   and the card goes back to its hover controls once the picture starts. Everything else on the card waits until then. */
 .pl[data-mode="mini"][data-opening] .pl-corner-mid { opacity: 1; }
 .pl[data-mode="mini"][data-opening] :is(.pl-corner-top, .pl-corner-title, .pl-corner-open),
 .pl[data-mode="mini"][data-opening]:is(:hover, :focus-within) :is(.pl-corner-top, .pl-corner-title, .pl-corner-open) { opacity: 0; pointer-events: none; }
 .pl[data-opening] .pl-corner-mid > .pl-more { opacity: 0; pointer-events: none; }
 .pl-corner-mid > .pl-play[data-material="control"] { transition: --pl-scrim var(--dur-slow) var(--ease-soft), transform var(--dur-base) var(--ease-overshoot), opacity var(--dur-base) var(--ease-out), scale var(--dur-base) var(--ease-overshoot); transition-delay: 0s, calc(var(--dur-fast) * 1.2), calc(var(--dur-fast) * 1.2); }
 .pl[data-boot]:not([data-pour]) .pl-corner-mid > .pl-play { opacity: 0; transform: scale(.55); }
-.pl[data-opening="out"] .pl-corner-mid > .pl-play { animation: pl-pop-out var(--dur-slow) var(--ease-in-out) both; }
-.pl[data-opening="gone"] .pl-corner-mid { opacity: 0; transition: none; }
 .pl-corner-title { position: absolute; left: 12px; right: 48px; bottom: 12px; font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 6px color-mix(in srgb, var(--ground) 70%, transparent); }
 .pl-corner-line { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: color-mix(in srgb, var(--text) 25%, transparent); }
 .pl-corner-line i { display: block; height: 100%; width: var(--played); background: var(--text); }
@@ -227,13 +225,9 @@ html[data-reduced-motion] .pl-ring:not([data-closing]) .pl-ring-arc { stroke-das
   .pl-next-label { display: none; }
 }
 
-/* Just after the loading screen the center skip buttons wait for the opening play button to finish its animation. */
+/* Just after the loading screen the center skip buttons wait until the opening play button has turned into Pause. */
 .pl[data-opening] .pl-mid > :not(.pl-big) { opacity: 0; pointer-events: none; }
 
-/* It bounces in (the .pl-btn transition above) and, after a moment, bounces out: a small swell with a turn back, then it spins away and fades. */
-.pl[data-opening="out"] .pl-mid > .pl-big { animation: pl-pop-out var(--dur-slow) var(--ease-in-out) both; }
-.pl[data-opening="gone"] .pl-mid { transition: none; }
-@keyframes pl-pop-out { 35% { transform: scale(1.14) rotate(-18deg); opacity: 1; } to { transform: scale(.92) rotate(60deg); opacity: 0; } }
 
 /* Play and pause share the button; pressing space (or the button) turns one into the other. */
 .pl-swap { display: grid; place-items: center; width: 100%; height: 100%; }
