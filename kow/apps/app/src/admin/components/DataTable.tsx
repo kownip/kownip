@@ -64,6 +64,9 @@ export interface DataTableProps<Row, Id extends string = string> {
       rows; a click on a header reports the new sort here. Omit it and the table keeps the sort itself. */
   sort?: { id: Id; dir: SortDir }
   onSortChange?: (sort: { id: Id; dir: SortDir }) => void
+  /** The rows arrive already in the order of `sort` (the server sorted them): the table shows the sort arrow and reports
+      clicks, but does not reorder the rows itself. */
+  sortedByServer?: boolean
   /** Persisted widths and hidden columns. The page owns the instance (see tablePrefs). */
   prefs: TablePrefsController
   /** Optional selection: click/Space reports, Enter opens. Omit and rows are not interactive. */
@@ -124,6 +127,7 @@ export function DataTable<Row, Id extends string = string>({
   initialSort,
   sort: controlledSort,
   onSortChange,
+  sortedByServer = false,
   prefs,
   selectedIds,
   onRowSelect,
@@ -197,7 +201,7 @@ export function DataTable<Row, Id extends string = string>({
   const sortDir = effectiveSort?.dir
 
   const ordered = useMemo(() => {
-    if (!sortId) return rows
+    if (!sortId || sortedByServer) return rows
     const column = columns.find((entry) => entry.id === sortId)
     const value = column?.sortValue
     if (!value) return rows
@@ -213,7 +217,7 @@ export function DataTable<Row, Id extends string = string>({
         : String(av).localeCompare(String(bv))
       return cmp * dir
     })
-  }, [rows, columns, sortId, sortDir])
+  }, [rows, columns, sortId, sortDir, sortedByServer])
 
   // Paging runs after sorting. A page past the end (rows were removed) shows the last one; a new sort starts again at the first.
   const [ownPage, setOwnPage] = useState(0)

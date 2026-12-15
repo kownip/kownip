@@ -552,6 +552,14 @@ three figures across from 560px, Silo's spans from 1100px. The widgets are in `p
 | Libraries | 7 | dashboard `libraries`, `library_counts` |
 | Users | 5 | `GET /admin/users` |
 | Recent activity: recently watched and recent jobs | 12 | dashboard `watching`, `jobs` |
+| Pinned from Insights: one widget per pinned card, under a heading; only while a card is pinned | 6 each | insights playback or library, last 30 days |
+
+- **Pinned from Insights** (`dashboard/Pinned.tsx`, `PinnedWidgets`): the cards an admin pinned on the Insights page, in the
+  order pinned. The pins are only card ids in this browser's localStorage (`kow.admin.dashboard.pins`, `insights/pins.ts`);
+  they are not kept on the server and do not follow the admin to another browser. Each widget draws the same body as the card
+  (`insights/cardBodies.tsx`) over the Insights default range (30 days, the browser's time zone), with the card's description
+  under the head, an "Insights ›" link to the card's tab, and a close button named "Remove <card> from the dashboard". The
+  layout stays fixed: there is no Customize mode and no drag. An id this version does not know is dropped.
 
 - Health has no Redis or Nodes (moss has neither) and no database latency (moss does not report it).
 - Row heights follow the content (Silo's row counts are not copied); the two widgets of a row are equally tall.
@@ -585,7 +593,7 @@ follow the page's width.
   default; the menu offers UTC, common zones, then every zone the browser lists. A range starts at midnight in that
   zone, so the request stays the same all day. A Custom range ends at the end of its last day; while that day has not
   ended, `to` is left out and moss ends the range now.
-- The address holds the view: `?tab=titles&range=custom&from=2026-11-01&to=2026-11-30&tz=UTC&library=…&user=…&sort=watch`.
+- The address holds the view: `?tab=titles&range=custom&from=2026-11-01&to=2026-11-30&tz=UTC&library=…&user=…&sort=watch`. The People tab also keeps `q` and `page`; its `sort` is one of `watch`, `plays`, `last_seen`, `name`.
   A value at its default is left out; `tz` is left out while it is the browser's zone.
 - Each tab: first a row of figures (`Kpis`, shared `Tile`s; a region named "Overview", with a line under it that says
   what the figures count): four go two across, and four across from 960px; three share the row from 560px. Then cards
@@ -603,14 +611,24 @@ follow the page's width.
     while the drawer is open, the drawer keeps its last details and says so. Under the table: Send speed and Open
     streams over the last 24 hours.
   - Playback: Plays over time (Measure and Split toggles); Viewing time (plays by hour of the day and by day of the
-    week, side by side, added up from the 168-cell week grid in the chosen time zone); When people watch | Peak streams
+    week, side by side, from `by_hour` and `by_weekday`, which moss cuts in the chosen time zone); When people watch | Peak streams
     (View toggle: Lines is streams and transcodes, Stacked is direct play plus transcodes as columns, Total is one
     line); Active people.
   - Titles: the "Rank the lists by" toggle at the right; Movies | Shows; Libraries | Often left unfinished.
-  - Library: Coverage; Plays by genre | Titles added; Newest unplayed.
+  - Library: Coverage; Plays by genre | Titles added; Time to first play | Plays by content rating (`first_play`,
+    `ratings`: lists of name and count; the five `first_play` names are shown as "Within 1 day" to "Not played in this
+    range" with their share of the titles added); Plays by release decade (`decades`, oldest first); Newest unplayed.
   - People: People, a `DataTable` (Person, Plays, Watch time, Direct play, Finished, Watched most, Last seen) with a name
-    search, column sort and a pager of 25. Search, sort and paging run in the browser on the whole list in
-    `peopleModel.ts` (`viewPeople`); that is the one function to replace when moss pages the list.
+    search and a pager of 25. moss does all three: `q`, `sort` (`watch`, `plays`, `last_seen`, `name`), `limit` and `offset`,
+    and `total` counts the matches. Only Person, Plays, Watch time and Last seen sort (the table shows moss's order and does
+    not reorder rows: `sortedByServer`); each order has one direction (names A to Z, the rest most first). The search waits
+    300 ms after the last key. The address keeps `q`, `sort` and `page` (1-based) and drops them when the tab changes;
+    `peopleModel.ts` maps columns, orders and pages to the call.
+- **Pin to dashboard**: a card with a twin on the Dashboard (`Card`'s `pin` prop) has a small icon button at the top right
+  of its head: a toggle named "Pin <card> to the dashboard" with `aria-pressed`, lit in the accent colour while pinned.
+  The cards that can be pinned are the ones in `PIN_CARDS` (`insights/pins.ts`): Viewing time, Time to first play, Plays by
+  content rating, Plays by release decade, Plays by genre and Coverage. A new pinnable card needs an entry there, a body in
+  `cardBodies.tsx` and a case in `dashboard/Pinned.tsx`.
   - Devices: Transcode reasons | Clients; Resolution | Video codec.
   - Bandwidth: Per day (Measure toggle); Data per person.
   - Problems: Over time; Issues by code; Recent issues (with "All issues"); Recent failed starts.

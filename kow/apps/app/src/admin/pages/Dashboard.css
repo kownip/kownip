@@ -63,6 +63,13 @@
 .dash-w-body[data-stale] { opacity: 0.55; }
 .dash-w .preset-group { flex-wrap: nowrap; }
 
+/* the cards pinned from Insights: a heading over widgets that sit on the same 12-column grid, so they take the same spans */
+.dash-pinned { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: var(--space-md); min-width: 0; }
+.dash-pinned > * { grid-column: span 12; min-width: 0; }
+.dash-pinned-title { margin: 0; font-size: var(--fs-md); font-weight: 600; }
+.dash-pinned-about { margin: 0; color: var(--muted); font-size: var(--fs-xs); line-height: var(--lh-base); }
+.dash-unpin { inline-size: var(--control-height-sm); block-size: var(--control-height-sm); margin: 0; }
+
 /* a list in a widget, and the two lists of Recent activity */
 .dash-pills { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2xs); }
 .dash-recent { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-md) var(--space-lg); }
@@ -80,6 +87,7 @@
   .dash-grid > [data-size='half'] { grid-column: span 6; }
   .dash-grid > [data-size='wide'] { grid-column: span 7; }
   .dash-grid > [data-size='narrow'] { grid-column: span 5; }
+  .dash-pinned > [data-size='half'] { grid-column: span 6; }
   .dash-recent { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 760px) {

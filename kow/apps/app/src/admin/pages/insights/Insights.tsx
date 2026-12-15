@@ -12,6 +12,7 @@ import { DevicesTab } from './DevicesTab'
 import { LibraryTab } from './LibraryTab'
 import { LiveTab } from './LiveTab'
 import { PeopleTab } from './PeopleTab'
+import { DEFAULT_PEOPLE_SORT, isPeopleSort, parsePage, PEOPLE_SEARCH_MAX } from './peopleModel'
 import { PlaybackTab } from './PlaybackTab'
 import { ProblemsTab } from './ProblemsTab'
 import { TitlesTab } from './TitlesTab'
@@ -27,6 +28,9 @@ import './Insights.css'
 const choice = (label: string, checked: boolean, onSelect: () => void): MenuEntry => ({ label, checked, onSelect })
 
 /** The parameters Reset clears: the range, its days, the time zone and the library and user filters. */
+/** The parameters of one tab's list, cleared when the tab changes. */
+const TAB_KEYS = ['sort', 'q', 'page'] as const
+
 const FILTER_KEYS = ['range', 'from', 'to', 'tz', 'library', 'user'] as const
 
 /** The admin Insights page: what people watched and how the server delivered it, over a range. It is laid out as a page
@@ -45,6 +49,11 @@ export function Insights() {
   const range: RangeId = isRange(rangeParam) ? rangeParam : DEFAULT_RANGE
   const sortParam = params.get('sort')
   const sort: InsightsSort = isSort(sortParam) ? sortParam : 'plays'
+  // The People tab has its own orders under the same `sort`, and its own search (`q`) and page (`page`).
+  const peopleSortParam = params.get('sort')
+  const peopleSort = isPeopleSort(peopleSortParam) ? peopleSortParam : DEFAULT_PEOPLE_SORT
+  const peopleQ = (params.get('q') ?? '').slice(0, PEOPLE_SEARCH_MAX)
+  const peoplePage = parsePage(params.get('page'))
   const libraryId = params.get('library')
   const userId = params.get('user')
   const browser = useMemo(() => browserZone(), [])
@@ -69,10 +78,11 @@ export function Insights() {
     change(next)
     return next
   }, { replace: true })
-  const set = (key: string, value: string | null) => update((next) => {
+  const setOrDelete = (next: URLSearchParams, key: string, value: string | null) => {
     if (value === null) next.delete(key)
     else next.set(key, value)
-  })
+  }
+  const set = (key: string, value: string | null) => update((next) => setOrDelete(next, key, value))
 
   const chooseRange = (next: RangeId) => update((p) => {
     if (next === DEFAULT_RANGE) p.delete('range')
@@ -104,7 +114,20 @@ export function Insights() {
       case 'playback': return <PlaybackTab {...props} />
       case 'titles': return <TitlesTab {...props} sort={sort} onSort={(s) => set('sort', s === 'plays' ? null : s)} />
       case 'library': return <LibraryTab {...props} />
-      case 'people': return <PeopleTab {...props} />
+      case 'people': return (
+        <PeopleTab
+          {...props}
+          view={{
+            q: peopleQ,
+            sort: peopleSort,
+            page: peoplePage,
+            // A new search or order starts again at the first page.
+            onQ: (q) => update((p) => { setOrDelete(p, 'q', q || null); p.delete('page') }),
+            onSort: (next) => update((p) => { setOrDelete(p, 'sort', next === DEFAULT_PEOPLE_SORT ? null : next); p.delete('page') }),
+            onPage: (n) => set('page', n <= 1 ? null : String(n)),
+          }}
+        />
+      )
       case 'devices': return <DevicesTab {...props} />
       case 'bandwidth': return <BandwidthTab {...props} />
       case 'problems': return <ProblemsTab {...props} />
@@ -139,7 +162,11 @@ export function Insights() {
         }
       />
       <div className="ins-view">
-        <LineTabs label="Insights" prefix="ins" tabs={TABS.map((t) => ({ id: t.id, label: t.label }))} value={tab} onChange={(id) => set('tab', id === 'live' ? null : id)} />
+        <LineTabs label="Insights" prefix="ins" tabs={TABS.map((t) => ({ id: t.id, label: t.label }))} value={tab} onChange={(id) => update((p) => {
+          setOrDelete(p, 'tab', id === 'live' ? null : id)
+          // The sort, the name search and the page belong to one tab: a new tab starts with its own.
+          for (const key of TAB_KEYS) p.delete(key)
+        })} />
         {!live && <Surface variant="panel" className="ins-filters" role="group" aria-label="Filters">
           <PresetGroup label="Range" options={RANGES} labels={RANGE_LABEL} value={range} onChange={chooseRange} />
           {range === 'custom' && (

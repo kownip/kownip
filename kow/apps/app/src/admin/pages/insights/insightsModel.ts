@@ -277,17 +277,6 @@ export const HOURS = Array.from({ length: 24 }, (_, h) => String(h).padStart(2, 
 /** "Monday 18:00–19:00". */
 export const hourName = (day: number, hour: number) => `${WEEKDAYS[day]} ${HOURS[hour]}:00–${HOURS[(hour + 1) % 24]}:00`
 
-/** Plays by hour of the day (24 values, 0 to 23), added over the seven days of the 168-cell week grid (Monday first, one
-    row of 24 hours per day). The hours are already cut in the range's time zone. */
-export function playsByHour(hours: number[]): number[] {
-  return Array.from({ length: 24 }, (_, h) => WEEKDAYS.reduce((sum, _day, d) => sum + (hours[d * 24 + h] ?? 0), 0))
-}
-
-/** Plays by day of the week (7 values, Monday first), added over the 24 hours of each row of the week grid. */
-export function playsByWeekday(hours: number[]): number[] {
-  return WEEKDAYS.map((_day, d) => Array.from({ length: 24 }, (_, h) => hours[d * 24 + h] ?? 0).reduce((a, b) => a + b, 0))
-}
-
 /** One day of the daily peak record. */
 export interface PeakDay { day: string; peak_streams: number; peak_transcodes: number }
 

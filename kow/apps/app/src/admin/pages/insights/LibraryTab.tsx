@@ -1,10 +1,11 @@
 import { Tile } from '@kow/shared'
 import { useInsightsLibrary } from '../../api/queries/insights'
-import { BarList, ColumnChart } from '../../components/charts'
+import { ColumnChart } from '../../components/charts'
 import { Rows } from '../../components/Rows'
 import { formatBytes } from '../librariesModel'
+import { CARD_ABOUT, CoverageBody, DecadesBody, FirstPlayBody, GenresBody, RatingsBody } from './cardBodies'
 import { Card, CardEmpty, Item, Kpis, Pair, TabBody, TitleLink, type TabProps } from './InsightsParts'
-import { BUCKET_WORD, bucketNames, count, countTick, dateText, formatDuration, formatShare, plural, shareOf } from './insightsModel'
+import { BUCKET_WORD, bucketNames, count, countTick, dateText, formatDuration, shareOf } from './insightsModel'
 
 /** How the library grows and how much of it people watch. */
 export function LibraryTab({ filters, all }: TabProps) {
@@ -31,25 +32,12 @@ export function LibraryTab({ filters, all }: TabProps) {
                 note={range.history_since ? `No playback since ${dateText(range.history_since, range.tz)}` : 'No playback recorded yet'}
               />
             </Kpis>
-            <Card title="Coverage" about="The share of each library's movies or shows that had a play in this range.">
-              <BarList
-                label="Share of each library played"
-                max={1}
-                items={data.coverage.map((l) => {
-                  const share = l.titles > 0 ? l.played / l.titles : 0
-                  return { key: l.id, name: l.name, detail: `${count(l.played)} of ${plural(l.titles, 'title', 'titles')} played`, value: share, display: formatShare(share) }
-                })}
-                empty="No library has titles yet."
-              />
+            <Card title="Coverage" about={CARD_ABOUT.coverage()} pin="coverage">
+              <CoverageBody items={data.coverage} />
             </Card>
             <Pair>
-              <Card title="Plays by genre" about="Plays in this range per genre, most first, at most 12. A play counts once for each genre of its title.">
-                <BarList
-                  label="Plays by genre"
-                  ordered
-                  items={data.genres.map((g) => ({ key: g.name, name: g.name, value: g.count, display: `${count(g.count)} ${g.count === 1 ? 'play' : 'plays'}` }))}
-                  empty="Nobody played a title with a genre in this range."
-                />
+              <Card title="Plays by genre" about={CARD_ABOUT.genres()} pin="genres">
+                <GenresBody items={data.genres} />
               </Card>
               <Card title="Titles added" about={`Movies and shows added to the library per ${per}. The tooltip and the table also give the episodes and the size of the video files added.`}>
                 <ColumnChart
@@ -69,6 +57,17 @@ export function LibraryTab({ filters, all }: TabProps) {
                 />
               </Card>
             </Pair>
+            <Pair>
+              <Card title="Time to first play" about={CARD_ABOUT['first-play']()} pin="first-play">
+                <FirstPlayBody items={data.first_play} />
+              </Card>
+              <Card title="Plays by content rating" about={CARD_ABOUT.ratings()} pin="ratings">
+                <RatingsBody items={data.ratings} />
+              </Card>
+            </Pair>
+            <Card title="Plays by release decade" about={CARD_ABOUT.decades()} pin="decades">
+              <DecadesBody items={data.decades} />
+            </Card>
             <Card title="Newest unplayed" about="The 10 newest movies and shows that nobody has started.">
               {data.unplayed.length === 0 ? (
                 <CardEmpty>Every title has been started at least once.</CardEmpty>

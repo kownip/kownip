@@ -6,6 +6,7 @@ import { metricsKeys } from '../api/queries/metrics'
 import { useScanAllLibraries } from '../api/queries/libraries'
 import { pageLead } from '../components/PageLead'
 import { EgressWidget, PlaybackWidget, TopPeopleWidget, TopTitlesWidget } from './dashboard/Charts'
+import { PinnedWidgets } from './dashboard/Pinned'
 import { LibrariesWidget, NowPlaying, RecentActivityWidget, UsersWidget } from './dashboard/Lists'
 import { ago, attentionOf, describeError, when } from './dashboard/model'
 import { AttentionBand, HealthStrip, StatTiles } from './dashboard/Widget'
@@ -49,6 +50,7 @@ function Body({ data }: { data: DashboardData }) {
         <LibrariesWidget data={data} />
         <UsersWidget />
         <RecentActivityWidget data={data} />
+        <PinnedWidgets />
       </div>
     </>
   )

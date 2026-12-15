@@ -1,29 +1,61 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Avatar, Pill, Tile, TextInput, useNow } from '@kow/shared'
-import { useInsightsPeople } from '../../api/queries/insights'
+import { useInsightsPeople, type InsightsPeopleSort } from '../../api/queries/insights'
 import { DataTable, type DataTableColumn } from '../../components/DataTable'
 import { Pagination } from '../../components/Pagination'
 import { localStorageTablePrefs, useTablePrefs } from '../../components/tablePrefs'
 import { when } from '../librariesModel'
 import { Card, CardEmpty, Kpis, TabBody, TitleLink, type TabProps } from './InsightsParts'
 import { count, formatDuration, formatShare, plural } from './insightsModel'
-import { PEOPLE_PAGE_SIZE, PEOPLE_SORT_VALUE, viewPeople, type PeopleSort, type PeopleSortId, type Person } from './peopleModel'
+import {
+  COLUMN_OF_SORT, PEOPLE_SEARCH_MAX, SORT_OF_COLUMN, pagesOf, peopleParams, sortDirection, type PeopleColumnId, type Person,
+} from './peopleModel'
 
 const TABLE_STORE = localStorageTablePrefs('kow.admin.insights.people.table')
 
-/** Who watched in the range: one row per person, most watch time first. The search, the sort and the paging run in the
-    browser on the list moss sent (`viewPeople`). */
-export function PeopleTab({ filters, all }: TabProps) {
-  const query = useInsightsPeople(filters)
+/** The view of the list, kept in the address by the page: the name to find, the order and the page (1-based). */
+export interface PeopleView {
+  q: string
+  sort: InsightsPeopleSort
+  page: number
+  onQ: (q: string) => void
+  onSort: (sort: InsightsPeopleSort) => void
+  onPage: (page: number) => void
+}
+
+/** How long the search waits after the last key before it asks moss. */
+const SEARCH_DELAY_MS = 300
+
+/** Who watched in the range: one row per person, most watch time first. moss searches, sorts and pages the list: each
+    change of the search, the order or the page asks again, and the address holds all three. */
+export function PeopleTab({ filters, all, view }: TabProps & { view: PeopleView }) {
+  const { q, sort, page, onQ, onSort, onPage } = view
+  const query = useInsightsPeople(filters, peopleParams(q, sort, page))
   const now = useNow()
   const prefs = useTablePrefs(TABLE_STORE, [])
-  const [search, setSearch] = useState('')
-  const [sort, setSort] = useState<PeopleSort>({ id: 'watch', dir: 'desc' })
-  const [page, setPage] = useState(0)
+  // The box shows what was typed; the address (and so the call) follows it after a short pause.
+  const [text, setText] = useState(q)
+  // An address that changes by itself (Back, a shared link) replaces the box; the page's own echo of the typing does not.
+  const [seenQ, setSeenQ] = useState(q)
+  if (q !== seenQ) {
+    setSeenQ(q)
+    if (text.trim() !== q.trim()) setText(q)
+  }
+  useEffect(() => {
+    if (text.trim() === q.trim()) return
+    const timer = setTimeout(() => onQ(text.trim()), SEARCH_DELAY_MS)
+    return () => clearTimeout(timer)
+  }, [text, q, onQ])
+  // A page past the end (the list got shorter): go to the last one.
+  const data = query.data
+  const last = data ? pagesOf(data.total) : null
+  useEffect(() => {
+    if (last !== null && page > last && !query.isPlaceholderData) onPage(last)
+  }, [last, page, onPage, query.isPlaceholderData])
 
-  const columns = useMemo<DataTableColumn<Person, PeopleSortId | 'top'>[]>(() => [
+  const columns = useMemo<DataTableColumn<Person, PeopleColumnId>[]>(() => [
     {
-      id: 'name', header: 'Person', hideable: false, label: false, minWidth: 180, sortValue: PEOPLE_SORT_VALUE.name,
+      id: 'name', header: 'Person', hideable: false, label: false, minWidth: 180, sortValue: (u) => u.name,
       render: (u) => (
         <span className="ins-person-cell">
           <Avatar name={u.name} />
@@ -32,28 +64,29 @@ export function PeopleTab({ filters, all }: TabProps) {
         </span>
       ),
     },
-    { id: 'plays', header: 'Plays', numeric: true, defaultWidth: 90, sortValue: PEOPLE_SORT_VALUE.plays, render: (u) => count(u.plays) },
-    { id: 'watch', header: 'Watch time', numeric: true, defaultWidth: 120, sortValue: PEOPLE_SORT_VALUE.watch, render: (u) => formatDuration(u.watch_ms) },
+    { id: 'plays', header: 'Plays', numeric: true, defaultWidth: 90, sortValue: (u) => u.plays, render: (u) => count(u.plays) },
+    { id: 'watch', header: 'Watch time', numeric: true, defaultWidth: 120, sortValue: (u) => u.watch_ms, render: (u) => formatDuration(u.watch_ms) },
     {
-      id: 'direct', header: 'Direct play', numeric: true, defaultWidth: 110, sortValue: PEOPLE_SORT_VALUE.direct,
+      id: 'direct', header: 'Direct play', numeric: true, defaultWidth: 110,
       headerTitle: 'The share of this person\'s plays sent as the file is, without a transcode', render: (u) => formatShare(u.direct_pct / 100),
     },
     {
-      id: 'finished', header: 'Finished', numeric: true, defaultWidth: 100, sortValue: PEOPLE_SORT_VALUE.finished,
+      id: 'finished', header: 'Finished', numeric: true, defaultWidth: 100,
       headerTitle: 'The share of this person\'s plays that were watched to the end', render: (u) => formatShare(u.completed_pct / 100),
     },
     { id: 'top', header: 'Watched most', defaultWidth: 220, render: (u) => (u.top_title ? <TitleLink title={u.top_title} /> : '—') },
     {
-      id: 'seen', header: 'Last seen', numeric: true, defaultWidth: 150, cellClassName: 'dim', sortValue: PEOPLE_SORT_VALUE.seen,
+      id: 'seen', header: 'Last seen', numeric: true, defaultWidth: 150, cellClassName: 'dim', sortValue: (u) => u.last_seen_at,
       render: (u) => <time dateTime={u.last_seen_at}>{when(u.last_seen_at, now)}</time>,
     },
   ], [now])
 
   return (
     <TabBody query={query} what="the people figures" all={all}>
-      {({ summary, users }) => {
-        const view = viewPeople(users, { search, sort, page, size: PEOPLE_PAGE_SIZE })
-        const searching = search.trim() !== ''
+      {({ summary, users, total }) => {
+        const searching = q.trim() !== ''
+        const pages = pagesOf(total)
+        const at = Math.min(page, pages)
         return (
           <>
             <Kpis about="People who played something in this range.">
@@ -63,44 +96,48 @@ export function PeopleTab({ filters, all }: TabProps) {
             </Kpis>
             <Card
               title="People"
-              about="Each person's plays and watch time. Click a column to sort by it. Direct play is the share of plays sent as the file is, without a transcode. Live means the person is watching now."
+              about="Each person's plays and watch time. Click Person, Plays, Watch time or Last seen to sort by it: names go A to Z, the others most first. Direct play is the share of plays sent as the file is, without a transcode. Live means the person is watching now."
               actions={
                 <TextInput
                   type="search"
                   aria-label="Search people by name"
                   placeholder="Search by name"
-                  value={search}
-                  onChange={(e) => { setSearch(e.target.value); setPage(0) }}
+                  maxLength={PEOPLE_SEARCH_MAX}
+                  value={text}
+                  onChange={(e) => setText(e.target.value)}
                 />
               }
             >
-              {users.length === 0 ? (
-                <CardEmpty>Nobody played anything in this range.</CardEmpty>
-              ) : view.total === 0 ? (
-                <CardEmpty>{`No person's name contains "${search.trim()}".`}</CardEmpty>
+              {total === 0 ? (
+                <CardEmpty>{searching ? `No person's name contains "${q.trim()}".` : 'Nobody played anything in this range.'}</CardEmpty>
               ) : (
                 <>
                   <p className="ins-count" role="status">
-                    {searching ? `${plural(view.total, 'person', 'people')} match "${search.trim()}"` : plural(view.total, 'person', 'people')}
+                    {searching ? `${plural(total, 'person', 'people')} match "${q.trim()}"` : plural(total, 'person', 'people')}
                   </p>
                   <DataTable
                     className="ins-table dt-flat"
                     label="People by plays and watch time"
-                    rows={view.rows}
+                    rows={users}
                     columns={columns}
                     rowKey={(u) => u.id}
-                    sort={sort}
-                    onSortChange={(next) => { setSort({ id: next.id as PeopleSortId, dir: next.dir }); setPage(0) }}
+                    sort={{ id: COLUMN_OF_SORT[sort], dir: sortDirection(sort) }}
+                    sortedByServer
+                    onSortChange={(next) => {
+                      const chosen = SORT_OF_COLUMN[next.id]
+                      if (chosen && chosen !== sort) onSort(chosen)
+                    }}
                     prefs={prefs}
                   />
                   <Pagination
                     label="People pages"
-                    page={view.page + 1}
-                    pages={view.pages}
-                    hasPrev={view.page > 0}
-                    hasNext={view.page < view.pages - 1}
-                    onPrev={() => setPage(view.page - 1)}
-                    onNext={() => setPage(view.page + 1)}
+                    page={at}
+                    pages={pages}
+                    hasPrev={at > 1}
+                    hasNext={at < pages}
+                    busy={query.isPlaceholderData}
+                    onPrev={() => onPage(at - 1)}
+                    onNext={() => onPage(at + 1)}
                   />
                 </>
               )}

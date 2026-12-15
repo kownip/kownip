@@ -1,44 +1,37 @@
-/* The People tab's list: search by name, sort by column and page, done here in the browser on the whole list moss sent.
-   `viewPeople` is the one place that does it. When moss pages the list (search, sort and page as query parameters),
-   the tab sends `PeopleQuery` instead and reads `PeopleView` from the answer, and this function goes away. */
-import type { InsightsPeople } from '../../api/queries/insights'
+/* The People tab's list. moss searches, sorts and pages it: the tab sends `q`, `sort`, `limit` and `offset`, and the
+   address holds them (`?tab=people&q=ada&sort=plays&page=2`). This file maps between the address, the table's columns and
+   the call. */
+import type { InsightsPeople, InsightsPeopleParams, InsightsPeopleSort } from '../../api/queries/insights'
 
 export type Person = InsightsPeople['users'][number]
 
-export type PeopleSortId = 'name' | 'plays' | 'watch' | 'direct' | 'finished' | 'seen'
-export type PeopleSort = { id: PeopleSortId; dir: 'asc' | 'desc' }
+/** The orders moss offers. Each has one direction: names A to Z, the others most first. */
+export const PEOPLE_SORTS: readonly InsightsPeopleSort[] = ['watch', 'plays', 'last_seen', 'name']
+export const isPeopleSort = (v: string | null): v is InsightsPeopleSort => PEOPLE_SORTS.some((s) => s === v)
+export const DEFAULT_PEOPLE_SORT: InsightsPeopleSort = 'watch'
+
+/** The table column that shows each order. Direct play and Finished have none: moss cannot sort by them. */
+export type PeopleColumnId = 'name' | 'plays' | 'watch' | 'direct' | 'finished' | 'top' | 'seen'
+export const SORT_OF_COLUMN: Partial<Record<PeopleColumnId, InsightsPeopleSort>> = { name: 'name', plays: 'plays', watch: 'watch', seen: 'last_seen' }
+export const COLUMN_OF_SORT: Record<InsightsPeopleSort, PeopleColumnId> = { name: 'name', plays: 'plays', watch: 'watch', last_seen: 'seen' }
+export const sortDirection = (sort: InsightsPeopleSort): 'asc' | 'desc' => (sort === 'name' ? 'asc' : 'desc')
 
 /** The people on one page of a list. */
 export const PEOPLE_PAGE_SIZE = 25
 
-/** What the tab asks for: the text to find in a name, the order and the page (0-based). */
-export interface PeopleQuery { search: string; sort: PeopleSort; page: number; size: number }
+/** The longest name search moss takes. */
+export const PEOPLE_SEARCH_MAX = 200
 
-/** What the tab shows: the rows of the page, how many people match, and the page and pages (0-based page). */
-export interface PeopleView { rows: Person[]; total: number; page: number; pages: number }
-
-/** The value a column sorts by. */
-export const PEOPLE_SORT_VALUE: Record<PeopleSortId, (p: Person) => number | string> = {
-  name: (p) => p.name.toLowerCase(),
-  plays: (p) => p.plays,
-  watch: (p) => p.watch_ms,
-  direct: (p) => p.direct_pct,
-  finished: (p) => p.completed_pct,
-  seen: (p) => new Date(p.last_seen_at).getTime(),
+/** The call's parameters for a search text, an order and a page (1-based, as the address has it). */
+export function peopleParams(q: string, sort: InsightsPeopleSort, page: number): InsightsPeopleParams {
+  const text = q.trim().slice(0, PEOPLE_SEARCH_MAX)
+  return { ...(text ? { q: text } : {}), sort, limit: PEOPLE_PAGE_SIZE, offset: (Math.max(1, page) - 1) * PEOPLE_PAGE_SIZE }
 }
 
-export function viewPeople(users: Person[], { search, sort, page, size }: PeopleQuery): PeopleView {
-  const q = search.trim().toLowerCase()
-  const found = q ? users.filter((u) => u.name.toLowerCase().includes(q)) : users
-  const value = PEOPLE_SORT_VALUE[sort.id]
-  const dir = sort.dir === 'asc' ? 1 : -1
-  const sorted = found.toSorted((a, b) => {
-    const av = value(a)
-    const bv = value(b)
-    const cmp = typeof av === 'number' && typeof bv === 'number' ? av - bv : String(av).localeCompare(String(bv))
-    return cmp * dir || a.name.localeCompare(b.name)
-  })
-  const pages = Math.max(1, Math.ceil(sorted.length / size))
-  const at = Math.min(Math.max(0, page), pages - 1)
-  return { rows: sorted.slice(at * size, (at + 1) * size), total: sorted.length, page: at, pages }
+/** A page number from the address: 1 or more, else 1. */
+export function parsePage(value: string | null): number {
+  const n = Number(value)
+  return Number.isInteger(n) && n >= 1 ? n : 1
 }
+
+export const pagesOf = (total: number) => Math.max(1, Math.ceil(total / PEOPLE_PAGE_SIZE))
