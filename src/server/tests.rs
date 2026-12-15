@@ -323,9 +323,16 @@ fn test_server_logging_to(
         Arc::clone(&users),
         Arc::new(Timestamp::now),
     ));
+    let device_signin = Arc::new(moss_accounts::devicesignin::Service::new(
+        db.db().clone(),
+        Arc::clone(&users),
+        Arc::clone(&auth_service),
+        Arc::new(Timestamp::now),
+    ));
     let deps = Deps {
         passkeys: passkeys_service,
         login_codes: login_codes_service,
+        device_signin,
         signin: Arc::clone(&signin),
         oidc_clients: Arc::new(moss_accounts::oidc::clients::Clients::new(
             db.db().clone(),

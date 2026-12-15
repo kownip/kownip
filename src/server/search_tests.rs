@@ -172,9 +172,16 @@ async fn search_server(providers: Option<Vec<Arc<dyn OnlineProvider>>>) -> TestS
         Arc::clone(&users),
         Arc::new(moss_platform::timestamp::Timestamp::now),
     ));
+    let device_signin = Arc::new(moss_accounts::devicesignin::Service::new(
+        db.db().clone(),
+        Arc::clone(&users),
+        Arc::clone(&auth_service),
+        Arc::new(moss_platform::timestamp::Timestamp::now),
+    ));
     let deps = Deps {
         passkeys: passkeys_service,
         login_codes: login_codes_service,
+        device_signin,
         signin: Arc::new(moss_accounts::signin::SignIn::fixed(None, None)),
         oidc_clients: Arc::new(moss_accounts::oidc::clients::Clients::new(
             db.db().clone(),

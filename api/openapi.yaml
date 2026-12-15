@@ -8938,6 +8938,210 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/auth/device-sign-in:
+    post:
+      operationId: startDeviceSignIn
+      summary: Start a device sign-in
+      description: |
+        For a device with no keyboard, such as a TV app. The device keeps
+        `secret` and shows `code`. A signed-in user approves the code with
+        `approveDeviceSignIn`. The device polls with `pollDeviceSignIn` and
+        then gets a session with `redeemDeviceSignIn`. The sign-in expires 10
+        minutes after it starts. One client address may start 10 sign-ins in
+        10 minutes, and at most 1,000 sign-ins may wait on the server; past
+        either limit the start gets 429 `rate_limited`.
+      tags: [user]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DeviceSignInStart" }
+      responses:
+        "201":
+          description: The sign-in started.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeviceSignInStarted" }
+        "400":
+          description: |
+            The body is malformed (`invalid_json`), or a device field is
+            empty, longer than 128 characters or has a control character
+            (`invalid_device`; `details.field` names it).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429":
+          description: Too many sign-ins started (`rate_limited`). Wait `Retry-After` seconds.
+          headers:
+            Retry-After:
+              description: Seconds to wait.
+              schema: { type: integer }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/auth/device-sign-in/poll:
+    post:
+      operationId: pollDeviceSignIn
+      summary: Check whether a device sign-in is approved
+      description: |
+        The device sends its secret every few seconds. The answer is
+        `pending` until a user approves the code, then `approved` on every
+        poll. Stop polling at 404.
+      tags: [user]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DeviceSignInSecret" }
+      responses:
+        "200":
+          description: The sign-in.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeviceSignIn" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          description: The sign-in is unknown, denied or expired (`device_sign_in_not_found`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/auth/device-sign-in/redeem:
+    post:
+      operationId: redeemDeviceSignIn
+      summary: Get the session of an approved device sign-in
+      description: |
+        Returns a session of the user who approved the code. It sets no
+        cookie. A retry before the sign-in expires returns the same session;
+        one sign-in never gives a second session. When that session has
+        ended, the answer is 404.
+      tags: [user]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DeviceSignInSecret" }
+      responses:
+        "200":
+          description: Signed in.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LoginResponse" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          description: |
+            The sign-in is unknown, denied or expired, its user is disabled,
+            or its session ended (`device_sign_in_not_found`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: Nobody approved the sign-in yet (`device_sign_in_pending`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/me/device-sign-in/{code}:
+    get:
+      operationId: getDeviceSignIn
+      summary: See the device that waits with a code
+      description: |
+        Shows the app and device names, so the user knows what they approve.
+        Needs a sign-in session. An unknown code counts as a wrong code: after
+        10 wrong codes the user gets 429 `too_many_attempts`, also for a right
+        code, until the wait ends.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/DeviceSignInCode"
+      responses:
+        "200":
+          description: The waiting sign-in.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeviceSignIn" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          description: No sign-in waits with the code (`device_sign_in_not_found`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: The sign-in is approved already (`device_sign_in_approved`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429":
+          $ref: "#/components/responses/TooManyDeviceCodes"
+  /api/v1/me/device-sign-in/{code}/approve:
+    post:
+      operationId: approveDeviceSignIn
+      summary: Let a device sign in as you
+      description: |
+        The device can then get a session of the signed-in user. Needs a
+        sign-in session. Wrong codes count as for `getDeviceSignIn`.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/DeviceSignInCode"
+      responses:
+        "200":
+          description: The approved sign-in.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeviceSignIn" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          description: No sign-in waits with the code (`device_sign_in_not_found`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: The sign-in is approved already (`device_sign_in_approved`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429":
+          $ref: "#/components/responses/TooManyDeviceCodes"
+  /api/v1/me/device-sign-in/{code}/deny:
+    post:
+      operationId: denyDeviceSignIn
+      summary: Refuse a device sign-in
+      description: |
+        Deletes the waiting sign-in: the device gets 404 on its next poll.
+        Needs a sign-in session. Wrong codes count as for `getDeviceSignIn`.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/DeviceSignInCode"
+      responses:
+        "204":
+          description: Refused.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          description: No sign-in waits with the code (`device_sign_in_not_found`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: The sign-in is approved already (`device_sign_in_approved`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429":
+          $ref: "#/components/responses/TooManyDeviceCodes"
   /api/v1/me/passkeys:
     get:
       operationId: listMyPasskeys
@@ -11247,6 +11451,12 @@ components:
       in: path
       required: true
       schema: { type: string }
+    DeviceSignInCode:
+      name: code
+      in: path
+      required: true
+      description: The six-digit code the device shows.
+      schema: { type: string }
     ClientDependents:
       name: dependents
       in: query
@@ -11500,6 +11710,17 @@ components:
       description: |
         Too many failed sign-ins for this username (`too_many_attempts`). The
         wait applies even to the correct password.
+      headers:
+        Retry-After:
+          description: Seconds to wait.
+          schema: { type: integer }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    TooManyDeviceCodes:
+      description: |
+        The user sent too many wrong device codes (`too_many_attempts`). The
+        wait applies even to a right code.
       headers:
         Retry-After:
           description: Seconds to wait.
@@ -12368,6 +12589,7 @@ components:
         - `invalid_collection_id` (400): The collection filter is too long.
         - `invalid_cursor` (400): The pagination cursor is malformed.
         - `invalid_dependents` (400): The `dependents` value is not one the route allows (`keep` or `redownload`; `remove` for a sign-in provider).
+        - `invalid_device` (400): A device field is empty, longer than 128 characters or has a control character; `details.field` names it.
         - `invalid_download_client` (400): The download client settings are invalid.
         - `invalid_email` (400): The email address is not valid.
         - `invalid_format` (400): The custom format is invalid.
@@ -12444,6 +12666,7 @@ components:
         - `permission_denied` (403): The server may not read the path.
         - `public_url_mismatch` (403): Outside sign-ins start only from a page on KOWNIP_SERVER_PUBLIC_URL; `details.public_url` names it.
         - `recent_sign_in_required` (403): The action (adding a passkey, creating a user, an access key or a login code, making a user an admin, setting a password, changing or verifying an email, changing a setting that controls access, adding or changing an app or its secrets, linking an outside account, changing a sign-in provider, approving or refusing a waiting account, unlinking a user's outside account) needs a sign-in in the last 10 minutes; confirm with POST /api/v1/auth/reauthenticate and retry.
+        - `device_sign_in_not_found` (404): No device sign-in has the code or secret: it is unknown, denied or expired.
         - `file_not_found` (404): The file does not belong to the item.
         - `no_preference` (404): Nothing is stored for the preference.
         - `no_progress` (404): No progress is stored for the item.
@@ -12456,6 +12679,8 @@ components:
         - `client_has_dependents` (409): Library files stream from the source this download client provides; choose `dependents=keep` or `dependents=redownload`. `details` has the counts.
         - `client_is_public` (409): A public client has no secrets.
         - `detection_off` (409): Intro and credits detection is off, or ffmpeg is missing.
+        - `device_sign_in_approved` (409): The device sign-in is approved already.
+        - `device_sign_in_pending` (409): Nobody approved the device sign-in yet; poll again.
         - `download_client_name_taken` (409): Another download client has that name.
         - `email_taken` (409): Another user has this email address.
         - `export_off` (409): The .strm export is off; turn on KOWNIP_EXPORT_STRM_ENABLED first.
@@ -12533,6 +12758,7 @@ components:
         - invalid_collection_id
         - invalid_cursor
         - invalid_dependents
+        - invalid_device
         - invalid_download_client
         - invalid_email
         - invalid_format
@@ -12610,6 +12836,7 @@ components:
         - permission_denied
         - public_url_mismatch
         - recent_sign_in_required
+        - device_sign_in_not_found
         - file_not_found
         - no_preference
         - no_progress
@@ -12622,6 +12849,8 @@ components:
         - client_has_dependents
         - client_is_public
         - detection_off
+        - device_sign_in_approved
+        - device_sign_in_pending
         - download_client_name_taken
         - email_taken
         - export_off
@@ -12972,6 +13201,39 @@ components:
         token: { type: string }
         expires_at: { type: string, format: date-time }
         user: { $ref: "#/components/schemas/User" }
+    DeviceSignInStart:
+      type: object
+      description: What a device says about itself. Each field is 1 to 128 characters after trimming, with no control characters.
+      required: [app_name, app_version, device_id, device_name]
+      properties:
+        app_name: { type: string, minLength: 1, maxLength: 128, examples: [Infuse] }
+        app_version: { type: string, minLength: 1, maxLength: 128 }
+        device_id: { type: string, minLength: 1, maxLength: 128, description: An id the device keeps for itself. }
+        device_name: { type: string, minLength: 1, maxLength: 128, examples: [Living room TV] }
+    DeviceSignInStarted:
+      type: object
+      required: [secret, code, expires_at]
+      properties:
+        secret: { type: string, description: Keep it on the device; it polls and redeems with it. Do not show it. }
+        code: { type: string, pattern: "^[0-9]{6}$", description: Show it to the user. }
+        expires_at: { type: string, format: date-time }
+    DeviceSignInSecret:
+      type: object
+      required: [secret]
+      properties:
+        secret: { type: string }
+    DeviceSignIn:
+      type: object
+      required: [state, code, app_name, app_version, device_id, device_name, created_at, expires_at]
+      properties:
+        state: { type: string, enum: [pending, approved] }
+        code: { type: string, pattern: "^[0-9]{6}$" }
+        app_name: { type: string }
+        app_version: { type: string }
+        device_id: { type: string }
+        device_name: { type: string }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
     NextCursor:
       type:
         - string

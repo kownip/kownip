@@ -7,6 +7,7 @@
 //! browser endpoints. Anything else is left for the
 //! web UI.
 
+mod device_signin;
 pub mod events;
 mod external;
 mod https_redirect;
@@ -63,6 +64,8 @@ pub struct Deps {
     pub passkeys: Arc<moss_accounts::passkeys::Service>,
     /// The one-time login codes service.
     pub login_codes: Arc<moss_accounts::logincodes::Service>,
+    /// Device sign-in.
+    pub device_signin: Arc<moss_accounts::devicesignin::Service>,
     /// The live sign-in settings: the public URL, passkeys and the OpenID
     /// Connect provider. Read per request, so a settings change shows at once.
     pub signin: Arc<moss_accounts::signin::SignIn>,
@@ -390,6 +393,7 @@ impl Server {
             .add("POST /api/v1/auth/setup", Level::Public, setup);
         passkeys::routes(&mut mux, &deps);
         login_codes::routes(&mut mux, &deps);
+        device_signin::routes(&mut mux, &deps);
         oidc::routes(&mut mux, &deps);
         external::routes(&mut mux, &deps);
 
@@ -1080,26 +1084,10 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         crate::server::playback::SessionViews::new(Arc::clone(&app.sessions), names),
     );
 
-    // The sign-in service.
-    let auth_service = Arc::new(auth::Service::new(
-        Arc::clone(&app.users),
-        auth::Config::new(
-            app.config.auth_session_ttl,
-            app.config.auth_session_max_age,
-            app.config.cookie_secure,
-        ),
-    ));
-
     let passkeys_service = Arc::new(moss_accounts::passkeys::Service::new(
         app.db.clone(),
         Arc::clone(&app.users),
         Arc::clone(&app.signin),
-        Arc::new(Timestamp::now),
-    ));
-
-    let login_codes_service = Arc::new(moss_accounts::logincodes::Service::new(
-        app.db.clone(),
-        Arc::clone(&app.users),
         Arc::new(Timestamp::now),
     ));
 
@@ -1132,9 +1120,10 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
     let deps = Deps {
         db: app.db.clone(),
         users: Arc::clone(&app.users),
-        auth: auth_service,
+        auth: Arc::clone(&app.auth),
         passkeys: passkeys_service,
-        login_codes: login_codes_service,
+        login_codes: Arc::clone(&app.login_codes),
+        device_signin: Arc::clone(&app.device_signin),
         signin: Arc::clone(&app.signin),
         oidc_clients: Arc::new(moss_accounts::oidc::clients::Clients::new(
             app.db.clone(),
