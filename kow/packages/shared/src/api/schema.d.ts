@@ -373,8 +373,10 @@ export interface paths {
          * Insights, library
          * @description How the library grows and how much of it is watched: titles added per
          *     bucket, the share of each library played in the range, the newest titles
-         *     nobody has started, and plays per genre. "Never started" counts since the
-         *     history began (`range.history_since`), not only in the range.
+         *     nobody has started, how soon after being added titles were first played,
+         *     and plays per genre, content rating and release decade. "Never started"
+         *     counts since the history began (`range.history_since`), not only in the
+         *     range.
          *
          *     See `InsightsRange` for the range, buckets and what a play is.
          */
@@ -396,8 +398,11 @@ export interface paths {
         };
         /**
          * Insights, people
-         * @description One row per user who played something in the range, most watch time
-         *     first. `live` is true while the user has an open playback session.
+         * @description One row per user who played something in the range, in the order of
+         *     `sort` (most watch time first by default). `live` is true while the user
+         *     has an open playback session. `q` keeps the users whose name contains
+         *     it; `limit` and `offset` cut the sorted list. `summary` counts everyone
+         *     who played, not only the matches.
          *
          *     See `InsightsRange` for the range, buckets and what a play is.
          */
@@ -475,6 +480,84 @@ export interface paths {
          *     See `InsightsRange` for the range, buckets and what a play is.
          */
         get: operations["getInsightsProblems"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/insights/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Insights, playback history
+         * @description The playback sessions that started in the range, newest first (by
+         *     start, then session id). Unlike the other insights it lists sessions,
+         *     not plays: `watch_ms` and `completed` are the session's own. Filters
+         *     combine with AND. Pass `next_cursor` back as `cursor` for the next
+         *     page; it is null on the last page. The insights cards link here with
+         *     the same filters.
+         *
+         *     See `InsightsRange` for the range and what a play is.
+         */
+        get: operations["getInsightsHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/insights/titles/{kind}/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Insights, one title
+         * @description What the range holds for one movie or show: its plays, watch time,
+         *     completion and direct-play rate, plays per bucket, who watched (at most
+         *     100 people, most watch time first) and, for a show, which episodes were
+         *     played (at most 500, in season and episode order). `user_id` narrows
+         *     everything to one person. 404 when the title does not exist.
+         *
+         *     See `InsightsRange` for the range, buckets and what a play is.
+         */
+        get: operations["getInsightsTitle"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/insights/people/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Insights, one person
+         * @description What the range holds for one user: plays, watch time, completion and
+         *     direct-play rate, plays per bucket, the 10 titles watched most (by watch
+         *     time) and the clients used. The `user_id` query parameter does not
+         *     exist here: the path names the user. 404 when the user does not exist.
+         *
+         *     See `InsightsRange` for the range, buckets and what a play is.
+         */
+        get: operations["getInsightsPerson"];
         put?: never;
         post?: never;
         delete?: never;
@@ -10881,7 +10964,8 @@ export interface components {
          *     session, and takes the play method of its session with the most watch
          *     time. **Watch time** of a session is how far the position moved
          *     forward, capped at the session's wall-clock time (last seen minus
-         *     started); when the position did not move forward it is 0. A session
+         *     started, where last seen is the session's last media request or
+         *     progress save); when the position did not move forward it is 0. A session
          *     **completed** when the title was marked watched while it was open, or
          *     its end position is at or past 90% of the duration.
          *
@@ -10955,6 +11039,10 @@ export interface components {
              *     Monday 00:00–01:00 first, Sunday 23:00–24:00 last.
              */
             hours: number[];
+            /** @description Plays by the hour of the day they started, in `tz`: 24 numbers, 00:00 first. The sum over the days of `hours`. */
+            by_hour: number[];
+            /** @description Plays by the day of the week they started, in `tz`: 7 numbers, Monday first. The sum over the hours of `hours`. */
+            by_weekday: number[];
             /** @description Whole-server, one entry per UTC day of the range that has a daily record, oldest first. */
             peaks: components["schemas"]["InsightsDay"][];
         };
@@ -11036,8 +11124,21 @@ export interface components {
                 /** Format: date-time */
                 added_at: string;
             }[];
+            /**
+             * @description For the movies and shows added in the range: how long after being
+             *     added each was first played, counting plays in the range that
+             *     started at or after it was added. Always five entries in this
+             *     order: `day` (within 1 day), `week` (within 7 days), `month`
+             *     (within 30 days), `longer`, and `never` (no such play). The counts
+             *     add up to `summary.added`.
+             */
+            first_play: components["schemas"]["InsightsCount"][];
             /** @description Plays per genre, most first, at most 12. A play counts once for each genre of its title. */
             genres: components["schemas"]["InsightsCount"][];
+            /** @description Plays per content rating of the title (`PG-13`, `TV-MA`), most first, at most 12. A title with none is `Not rated`. */
+            ratings: components["schemas"]["InsightsCount"][];
+            /** @description Plays per release decade of the title (`1990s`), oldest first. A title with no year is left out. */
+            decades: components["schemas"]["InsightsCount"][];
         };
         /** @description Body of `getInsightsPeople`. */
         InsightsPeople: {
@@ -11047,6 +11148,9 @@ export interface components {
                 plays: number;
                 watch_ms: number;
             };
+            /** @description Users that match `q`, before `limit` and `offset`. */
+            total: number;
+            /** @description The page of users, in the order of `sort`. */
             users: {
                 id: string;
                 name: string;
@@ -11063,6 +11167,139 @@ export interface components {
                 live: boolean;
                 /** @description The movie or show the user watched most in the range, by watch time. */
                 top_title: components["schemas"]["InsightsTitleRef"] | null;
+            }[];
+        };
+        /** @description Body of `getInsightsHistory`. */
+        InsightsHistory: {
+            range: components["schemas"]["InsightsRange"];
+            items: {
+                session_id: string;
+                user_id: string;
+                /** @description The user's name; the id when the user no longer exists. */
+                user_name: string;
+                /** @description The movie, or the show of an episode; null when it no longer exists. */
+                title: components["schemas"]["InsightsTitleRef"] | null;
+                /** @description The episode played; null for a movie or an episode that no longer exists. */
+                episode: components["schemas"]["InsightsEpisodeRef"] | null;
+                /** @description Empty when the client sent none. */
+                client_name: string;
+                /** @enum {string} */
+                mode: "remux" | "transcode";
+                /** @description Empty for a remux. */
+                transcode_reason: string;
+                /** Format: date-time */
+                started_at: string;
+                /** Format: date-time */
+                last_seen_at: string;
+                /**
+                 * Format: date-time
+                 * @description Null while the session is open.
+                 */
+                ended_at: string | null;
+                /** @description The session's own watch time. */
+                watch_ms: number;
+                completed: boolean;
+                /** @description Media bytes sent to the session. */
+                bytes: number;
+            }[];
+            next_cursor: components["schemas"]["NextCursor"];
+        };
+        /** @description An episode of a show. */
+        InsightsEpisodeRef: {
+            id: string;
+            season: number;
+            number: number;
+            title: string;
+        };
+        /** @description Plays that started in one bucket. */
+        InsightsPlaysPoint: {
+            /**
+             * Format: date-time
+             * @description The bucket's start in `tz`.
+             */
+            start: string;
+            plays: number;
+            watch_ms: number;
+        };
+        /** @description Body of `getInsightsTitle`. */
+        InsightsTitle: {
+            range: components["schemas"]["InsightsRange"];
+            title: components["schemas"]["InsightsTitleRef"];
+            summary: {
+                plays: number;
+                watch_ms: number;
+                /** @description Distinct users with a play. */
+                viewers: number;
+                completed: number;
+                /** @description Share of the plays that completed. */
+                completed_pct: number;
+                /** @description Share of the plays that were direct (remux). */
+                direct_pct: number;
+            };
+            /** @description One entry per bucket, oldest first, every bucket of the range present. */
+            series: components["schemas"]["InsightsPlaysPoint"][];
+            /** @description The users with a play, most watch time first, at most 100. */
+            viewers: {
+                user_id: string;
+                name: string;
+                plays: number;
+                watch_ms: number;
+                /**
+                 * Format: date-time
+                 * @description The user's latest session on the title in the range, last seen.
+                 */
+                last_seen_at: string;
+                /** @description The furthest end position among the user's sessions on the title in the range. For a show, among the sessions of its last episode. */
+                furthest_position_ms: number;
+                /** @description The title's duration as the user's latest session saw it; 0 when unknown. */
+                duration_ms: number;
+                /** @description For a show, the episode of the user's latest session; null for a movie. */
+                last_episode: components["schemas"]["InsightsEpisodeRef"] | null;
+            }[];
+            /** @description For a show, the episodes with at least one play, in season and episode order, at most 500. Empty for a movie. */
+            episodes: {
+                episode: components["schemas"]["InsightsEpisodeRef"];
+                plays: number;
+                watch_ms: number;
+                viewers: number;
+                completed: number;
+            }[];
+        };
+        /** @description Body of `getInsightsPerson`. */
+        InsightsPerson: {
+            range: components["schemas"]["InsightsRange"];
+            user: {
+                id: string;
+                name: string;
+                /** @description True while the user has an open playback session. */
+                live: boolean;
+            };
+            summary: {
+                plays: number;
+                watch_ms: number;
+                completed: number;
+                completed_pct: number;
+                direct_pct: number;
+                /** @description Sessions that started in the range. */
+                sessions: number;
+                /** @description Movies and shows with a play. */
+                titles: number;
+                /**
+                 * Format: date-time
+                 * @description The user's latest session in the range, last seen; null when there is none.
+                 */
+                last_seen_at: string | null;
+            };
+            /** @description One entry per bucket, oldest first, every bucket of the range present. */
+            series: components["schemas"]["InsightsPlaysPoint"][];
+            /** @description The 10 movies and shows watched most, by watch time. */
+            top_titles: components["schemas"]["InsightsTitleStat"][];
+            /** @description The clients the user's sessions came from, most sessions first, at most 20. */
+            clients: {
+                name: string;
+                sessions: number;
+                /** @description Share of the client's sessions that were direct (remux). */
+                direct_pct: number;
             }[];
         };
         /** @description Body of `getInsightsDevices`. Counts sessions. */
@@ -14266,6 +14503,18 @@ export interface operations {
                 library_id?: components["parameters"]["InsightsLibraryId"];
                 /** @description Only this user's playback. An unknown id gives empty lists, not a 404. */
                 user_id?: components["parameters"]["InsightsUserId"];
+                /** @description Only users whose name contains this text, ignoring case. At most 200 characters. */
+                q?: string;
+                /**
+                 * @description `watch` (most watch time first), `plays` (most plays first),
+                 *     `last_seen` (latest session first) or `name` (A to Z). Ties break by
+                 *     the other counts, then name, then id.
+                 */
+                sort?: "watch" | "plays" | "last_seen" | "name";
+                /** @description Users per page. */
+                limit?: number;
+                /** @description Users to skip in the sorted list. */
+                offset?: number;
             };
             header?: never;
             path?: never;
@@ -14282,7 +14531,19 @@ export interface operations {
                     "application/json": components["schemas"]["InsightsPeople"];
                 };
             };
-            400: components["responses"]["BadRequest"];
+            /**
+             * @description A range parameter is invalid (`invalid_time`, `invalid_window`), or
+             *     `invalid_sort`, `invalid_query` (`q` too long) or `invalid_limit`
+             *     (`limit` out of range, or `offset` negative or not a number).
+             */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
         };
@@ -14408,6 +14669,178 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
+        };
+    };
+    getInsightsHistory: {
+        parameters: {
+            query?: {
+                /**
+                 * @description The start of the range, inclusive. Default: 30 days before `to`. A
+                 *     range longer than 3660 days, or one whose `from` is not before `to`,
+                 *     is a 400.
+                 */
+                from?: components["parameters"]["InsightsFrom"];
+                /** @description The end of the range, exclusive. Default and maximum is now. */
+                to?: components["parameters"]["InsightsTo"];
+                /**
+                 * @description An IANA time zone such as `Europe/Berlin`. Buckets and the hour-of-week
+                 *     grid are cut in this zone. An unknown zone is a 400.
+                 */
+                tz?: components["parameters"]["InsightsTz"];
+                /** @description Only titles in this library. An unknown id gives empty lists, not a 404. */
+                library_id?: components["parameters"]["InsightsLibraryId"];
+                /** @description Only this user's playback. An unknown id gives empty lists, not a 404. */
+                user_id?: components["parameters"]["InsightsUserId"];
+                /**
+                 * @description Only sessions of this movie or show (all of a show's episodes).
+                 *     Needs `title_id`.
+                 */
+                title_kind?: "movie" | "series";
+                /** @description The movie or show id. Needs `title_kind`. An unknown id gives an empty list. */
+                title_id?: string;
+                /** @description Only sessions of the client with exactly this name. `Unknown client` matches sessions that sent none. */
+                client_name?: string;
+                /** @description Only sessions with this play method. */
+                mode?: "remux" | "transcode";
+                /**
+                 * @description `true`: only sessions that ended without any media bytes (see
+                 *     `InsightsProblems`). `false`: only the others. Absent: all.
+                 */
+                failed_start?: boolean;
+                /** @description The `next_cursor` of the previous page. */
+                cursor?: string;
+                /** @description Sessions per page. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of sessions. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InsightsHistory"];
+                };
+            };
+            /**
+             * @description A range parameter is invalid (`invalid_time`, `invalid_window`), or
+             *     `invalid_kind` (`title_kind` or `mode`, or only one of `title_kind`
+             *     and `title_id`), `invalid_query` (`failed_start`, `client_name`),
+             *     `invalid_cursor` or `invalid_limit`.
+             */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getInsightsTitle: {
+        parameters: {
+            query?: {
+                /**
+                 * @description The start of the range, inclusive. Default: 30 days before `to`. A
+                 *     range longer than 3660 days, or one whose `from` is not before `to`,
+                 *     is a 400.
+                 */
+                from?: components["parameters"]["InsightsFrom"];
+                /** @description The end of the range, exclusive. Default and maximum is now. */
+                to?: components["parameters"]["InsightsTo"];
+                /**
+                 * @description An IANA time zone such as `Europe/Berlin`. Buckets and the hour-of-week
+                 *     grid are cut in this zone. An unknown zone is a 400.
+                 */
+                tz?: components["parameters"]["InsightsTz"];
+                /** @description Only titles in this library. An unknown id gives empty lists, not a 404. */
+                library_id?: components["parameters"]["InsightsLibraryId"];
+                /** @description Only this user's playback. An unknown id gives empty lists, not a 404. */
+                user_id?: components["parameters"]["InsightsUserId"];
+            };
+            header?: never;
+            path: {
+                kind: "movie" | "series";
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The title's insights. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InsightsTitle"];
+                };
+            };
+            /**
+             * @description A range parameter is invalid (`invalid_time`, `invalid_window`), or
+             *     `invalid_kind` (`kind` is not `movie` or `series`).
+             */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getInsightsPerson: {
+        parameters: {
+            query?: {
+                /**
+                 * @description The start of the range, inclusive. Default: 30 days before `to`. A
+                 *     range longer than 3660 days, or one whose `from` is not before `to`,
+                 *     is a 400.
+                 */
+                from?: components["parameters"]["InsightsFrom"];
+                /** @description The end of the range, exclusive. Default and maximum is now. */
+                to?: components["parameters"]["InsightsTo"];
+                /**
+                 * @description An IANA time zone such as `Europe/Berlin`. Buckets and the hour-of-week
+                 *     grid are cut in this zone. An unknown zone is a 400.
+                 */
+                tz?: components["parameters"]["InsightsTz"];
+                /** @description Only titles in this library. An unknown id gives empty lists, not a 404. */
+                library_id?: components["parameters"]["InsightsLibraryId"];
+            };
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The person's insights. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InsightsPerson"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     getStreams: {
