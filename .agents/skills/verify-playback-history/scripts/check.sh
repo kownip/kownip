@@ -7,9 +7,8 @@
 #   bash .agents/skills/verify-playback-history/scripts/check.sh --tla-only # the model only (~1.5 min)
 #   bash .agents/skills/verify-playback-history/scripts/check.sh --rust-only
 #
-# Exit 0: every property of the code holds, every broken variant is caught,
-# and every open finding still reproduces as recorded in SKILL.md. Exit 1
-# otherwise; the lines marked FAIL say what moved.
+# Exit 0: every property of the code holds and every broken variant is
+# caught. Exit 1 otherwise; the lines marked FAIL say what moved.
 #
 # Environment: TLA2TOOLS (default ~/.local/lib/tla/tla2tools.jar), JAVA (Java 11+).
 
@@ -57,8 +56,8 @@ must_pass() { # <cfg name>
     fi
 }
 
-# A derived config that must fail with <property>: a broken variant, or an open finding.
-must_fail() { # <label> <base cfg> <INVARIANTS|PROPERTIES> <property> <sed script for the constants> <break|finding>
+# A derived config that must fail with <property>: a broken variant.
+must_fail() { # <label> <base cfg> <INVARIANTS|PROPERTIES> <property> <sed script for the constants> <break>
     local label="$1" base="$2" section="$3" property="$4" edit="$5" kind="$6"
     local cfg="$WORK_DIR/$label.cfg" log="$WORK_DIR/$label.log"
     # The base config's constants and spec, checking only <property>.
@@ -70,11 +69,7 @@ must_fail() { # <label> <base cfg> <INVARIANTS|PROPERTIES> <property> <sed scrip
     if [ "$got" = "$property" ]; then
         echo "  ok    $kind $label: $property fails ($(stats "$log"))"
     elif [ -z "$got" ] && grep -q "No error has been found" "$log"; then
-        if [ "$kind" = finding ]; then
-            fail "finding $label no longer reproduces: $property holds. Confirm the fix, move $property to PlaybackHistoryRecorder.cfg and update SKILL.md"
-        else
-            fail "broken variant $label is not caught: $property holds. The model no longer guards this code"
-        fi
+        fail "broken variant $label is not caught: $property holds. The model no longer guards this code"
     else
         fail "$kind $label: expected $property to fail, got '${got:-an error}'"
         grep -E "^Error|^State [0-9]+: <" "$log" | sed -E 's/ line .*//' | head -n 20 | sed 's/^/        /'
@@ -108,18 +103,17 @@ tla() {
     local brk='s/Break = "none"/Break = "@"/'
     must_fail forget_dirty PlaybackHistoryRecorder INVARIANTS ForgottenRowIsFinal "${brk/@/forget_dirty}" break
     must_fail forget_open PlaybackHistoryRecorder INVARIANTS ForgottenRowIsFinal "${brk/@/forget_open}" break
-    must_fail no_close_newer PlaybackHistoryRecorder PROPERTIES ForgetsOnlyFinalRows "${brk/@/no_close_newer}" break
+    must_fail forget_early PlaybackHistoryRecorder PROPERTIES ForgetsOnlyFinalRows "${brk/@/forget_early}" break
+    must_fail no_close_newer PlaybackHistoryRecorder INVARIANTS FinalRowHasWhatTheRegistryCounted "${brk/@/no_close_newer}" break
+    must_fail sweep_unfollowed PlaybackHistoryRecorder INVARIANTS FinalRowHasWhatTheRegistryCounted "${brk/@/sweep_unfollowed}" break
+    must_fail no_refresh PlaybackHistoryRecorder INVARIANTS FinalRowHasTheLastSave "${brk/@/no_refresh}" break
+    must_fail startup_untracked PlaybackHistoryRecorder PROPERTIES EveryStoredRowCloses "${brk/@/startup_untracked}" break
+    must_fail close_no_reason PlaybackHistoryRecorder INVARIANTS ClosedRowHasReason "${brk/@/close_no_reason}" break
+    must_fail reopen_keeps_reason PlaybackHistoryRecorder INVARIANTS ClosedRowHasReason "${brk/@/reopen_keeps_reason}" break
     must_fail clean_on_failed_write PlaybackHistoryRecorder INVARIANTS CleanMeansStored "${brk/@/clean_on_failed_write}" break
     must_fail measure_no_max PlaybackHistoryRecorder PROPERTIES StoredNeverGoesBack "${brk/@/measure_no_max}" break
     must_fail watch_no_cap PlaybackHistoryRecorder INVARIANTS ClosedRowBounds "${brk/@/watch_no_cap}" break
     must_fail write_changed_only PlaybackHistoryRecorder PROPERTIES FailedWriteWrittenLater "${brk/@/write_changed_only}" break
-
-    # Open findings: each must still fail as recorded in SKILL.md.
-    echo "== TLA+ open findings (each must still fail)"
-    must_fail F1-sweep PlaybackHistoryRecorderFindings INVARIANTS FinalRowHasWhatTheRegistryCounted 's/Split = TRUE/Split = FALSE/' finding
-    must_fail F2-in-flight PlaybackHistoryRecorderFindings INVARIANTS FinalRowHasWhatTheRegistryCounted 's/Sweeps = TRUE/Sweeps = FALSE/' finding
-    must_fail F3-save-after-close PlaybackHistoryRecorderFindings INVARIANTS FinalRowHasTheLastSave '' finding
-    must_fail F4-startup-write PlaybackHistoryRecorderFindings PROPERTIES EveryStoredRowCloses '' finding
 }
 
 # --- Rust ------------------------------------------------------------------
@@ -128,19 +122,6 @@ cargo_test() { # <package> <args...>
     local package="$1"
     shift
     cargo test --locked --manifest-path "$ROOT/Cargo.toml" -p "$package" --lib "$@"
-}
-
-# An ignored finding test must still fail.
-finding_test() { # <package> <test path> <finding>
-    local log="$WORK_DIR/rust-$3.log"
-    if cargo_test "$1" "$2" -- --ignored --exact >"$log" 2>&1; then
-        fail "finding $3 no longer reproduces: $2 passes. Confirm the fix, drop its #[ignore] and update SKILL.md"
-    elif grep -q "1 failed" "$log"; then
-        echo "  ok    finding $3: $2 fails"
-    else
-        fail "finding $3: $2 did not run (see $log)"
-        tail -n 20 "$log" | sed 's/^/        /'
-    fi
 }
 
 suite() { # <label> <package> <filter>
@@ -158,13 +139,6 @@ rust() {
     suite "playback history (logic properties, recorder)" moss-playback history::
     suite "insights (buckets, plays, range read)" moss-admin insights::
     suite "daily record" moss-admin metricshistory::daily
-
-    echo "== Rust open findings (each must still fail)"
-    finding_test moss-playback history::recorder::tests::findings::finding_bytes_before_expiry_are_lost_when_the_sweep_comes_first F1
-    finding_test moss-playback history::recorder::tests::findings::finding_a_save_after_the_close_is_lost F3
-    finding_test moss-admin insights::tests::props::prop_range_read_keeps_the_previous_session F6
-    finding_test moss-admin insights::tests::props::prop_range_read_groups_like_the_whole_history F6
-    finding_test moss-playback history::recorder::tests::findings::finding_close_left_open_takes_a_later_sessions_position F5
 }
 
 case "$MODE" in

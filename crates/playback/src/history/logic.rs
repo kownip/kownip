@@ -282,8 +282,10 @@ pub fn measure(row: &Row, end: Option<&Reading>) -> Row {
 }
 
 /// A closed row that takes a progress save made after it closed: when the
-/// end reading is newer than the row's last request or save, the row closes
-/// again with it (same reason), and otherwise the row is unchanged. The player
+/// end reading is not older than the row's last request or save, the row
+/// closes again with it (same reason), and otherwise the row is unchanged.
+/// A reading of the same time can still hold a later position (times are
+/// milliseconds), so it counts. The player
 /// plays from its buffer for minutes with no media request, so its last saves
 /// come after the row closed.
 ///
@@ -292,7 +294,7 @@ pub fn measure(row: &Row, end: Option<&Reading>) -> Row {
 /// decrease; `0 ≤ watch_ms ≤ last_seen_at - started_at`; the reason is kept.
 pub fn refresh(row: &Row, end: Option<&Reading>) -> Row {
     match end {
-        Some(end) if row.ended_at.is_some() && end.updated_at > row.last_seen_at => {
+        Some(end) if row.ended_at.is_some() && end.updated_at >= row.last_seen_at => {
             close(row, Some(end), &row.end_reason)
         }
         _ => row.clone(),

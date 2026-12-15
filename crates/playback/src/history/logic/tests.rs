@@ -244,13 +244,17 @@ fn the_end_reason_follows_its_priority() {
 }
 
 #[test]
-fn refresh_takes_only_a_newer_save() {
+fn refresh_takes_only_a_save_not_older_than_the_row() {
     let mut r = row("s", "u", "m", 0, 10 * MIN);
     r.start_position_ms = 0;
     let r = close(&r, Some(&reading(10 * MIN, false, 10 * MIN)), REASON_IDLE);
     // No news: unchanged, and a reading that is gone changes nothing.
     assert_eq!(refresh(&r, Some(&reading(10 * MIN, false, 10 * MIN))), r);
+    assert_eq!(refresh(&r, Some(&reading(3 * MIN, false, 9 * MIN))), r);
     assert_eq!(refresh(&r, None), r);
+    // A save of the same millisecond with a later position counts.
+    let same = refresh(&r, Some(&reading(12 * MIN, false, 10 * MIN)));
+    assert_eq!(same.end_position_ms, 12 * MIN);
     // The player saved 20:00 at 20 min with no media request.
     let later = refresh(&r, Some(&reading(20 * MIN, false, 20 * MIN)));
     assert_eq!(later.end_position_ms, 20 * MIN);

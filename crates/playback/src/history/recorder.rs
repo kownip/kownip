@@ -190,27 +190,28 @@ impl Recorder {
             }
         }
 
-        // The end readings, off the lock.
-        let mut ends = Vec::with_capacity(closing.len());
+        // The saved positions, off the lock. A row that a later session
+        // ends needs none.
+        let mut currents = Vec::with_capacity(closing.len());
         for close in &closing {
-            let current = match close.later_start {
+            currents.push(match close.later_start {
                 Some(_) => None,
                 None => {
                     self.reading(&close.user_id, &close.owner_kind, &close.owner_id)
                         .await
                 }
-            };
-            ends.push(logic::end_reading(
-                close.started_at,
-                close.later_start,
-                current,
-            ));
+            });
         }
 
         // The close values, then the writes.
         let writes: Vec<(String, u64, Row)> = {
             let mut tracked = self.lock();
-            for (close, end) in closing.iter().zip(&ends) {
+            for (close, current) in closing.iter().zip(&currents) {
+                // A session of the title that opened while the position was
+                // read ends this one too: its start reading, not the
+                // position now, which its player may have moved.
+                let later = close.later_start.or_else(|| later_start(&tracked, close));
+                let end = logic::end_reading(close.started_at, later, *current);
                 // Only a pass changes a followed row, so the row is still
                 // the one the decision saw.
                 let Some(entry) = tracked.get_mut(&close.id) else {

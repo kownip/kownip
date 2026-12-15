@@ -283,7 +283,9 @@ impl Registry {
         true
     }
 
-    /// Adds `n` bytes served at `now` to the session. An unknown id is ignored.
+    /// Adds `n` bytes served at `now` to the session. An unknown id is ignored,
+    /// and so is a session the history recorder read as [`Liveness::Over`]:
+    /// its counts are final from that read on.
     /// Bytes are kept per second and the samples outside the rate window are
     /// dropped, so the memory per session stays bounded.
     pub fn add_bytes(&self, id: &str, n: u64, now: Timestamp) {
@@ -291,6 +293,9 @@ impl Registry {
         let Some(session) = inner.sessions.get_mut(id) else {
             return;
         };
+        if session.final_read {
+            return;
+        }
         session.bytes += n;
         let second = Timestamp(now.0.div_euclid(1000) * 1000);
         match session.window.last_mut() {

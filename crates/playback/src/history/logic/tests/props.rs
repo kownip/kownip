@@ -267,7 +267,7 @@ proptest! {
         prop_assert_eq!(reason, want);
     }
 
-    /// `refresh` leaves an open row alone, never moves a closed row back, keeps its reason, and changes it only for a save newer than the row.
+    /// `refresh` leaves an open row alone, never moves a closed row back, keeps its reason, and changes it only for a save not older than the row.
     #[test]
     fn prop_refresh_only_moves_a_closed_row_forward(
         row in tracked_row(),
@@ -284,7 +284,7 @@ proptest! {
             prop_assert_eq!(next.ended_at, Some(next.last_seen_at));
             prop_assert!(next.watch_ms <= next.last_seen_at.0 - next.started_at.0);
             prop_assert_eq!(next.end_reason.as_str(), REASON_IDLE);
-            if end.is_none_or(|r| r.updated_at <= row.last_seen_at) {
+            if end.is_none_or(|r| r.updated_at < row.last_seen_at) {
                 prop_assert_eq!(&next, &row);
             }
         }
