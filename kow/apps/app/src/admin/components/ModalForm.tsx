@@ -1,4 +1,4 @@
-import { cloneElement, useId, useRef, type CSSProperties, type KeyboardEvent, type ReactElement, type ReactNode } from 'react'
+import { cloneElement, useEffect, useId, useRef, type CSSProperties, type KeyboardEvent, type ReactElement, type ReactNode } from 'react'
 import { Collapse, FoldToggle, Switch } from '@kow/shared'
 import './ModalForm.css'
 
@@ -92,8 +92,9 @@ export function FormNotice({ tone, children }: { tone: 'positive' | 'negative' |
   return <div className="mform-notice" data-tone={tone} role={tone === 'negative' ? 'alert' : 'status'}>{children}</div>
 }
 
-/** One section of a FormSections dialog. `invalid` marks its tab while a field in it has an error. */
-export interface FormSection { id: string; title: string; invalid?: boolean; content: ReactNode }
+/** One section of a FormSections dialog. `invalid` marks its tab while a field in it has an error. `icon` goes before
+    the title in the tab, and `count` (how many items the section holds) at its end, unless the error mark is there. */
+export interface FormSection { id: string; title: string; icon?: ReactNode; count?: number; invalid?: boolean; content: ReactNode }
 
 /** A long dialog form split into sections, like the settings of an app: a list of the sections at the left (a row
     of tabs on a phone) picks the one section the body shows. The body keeps the height of the tallest section, so
@@ -110,6 +111,18 @@ export function FormSections({ label, sections, value, onChange, aside, head }: 
   const frame = useRef<HTMLDivElement>(null)
   // A section can go away (Connection, for an engine with no connection); then the first one shows.
   const current = sections.some((s) => s.id === value) ? value : sections[0]?.id
+
+  // On a phone the tabs are a row that scrolls sideways: keep the chosen one in view, also when the caller chooses it
+  // (the section of an error).
+  useEffect(() => {
+    const tab = current ? document.getElementById(`${current}-tab`) : null
+    const nav = tab?.parentElement
+    if (!tab || !nav || nav.scrollWidth <= nav.clientWidth) return
+    const t = tab.getBoundingClientRect()
+    const n = nav.getBoundingClientRect()
+    if (t.left < n.left) nav.scrollLeft -= n.left - t.left
+    else if (t.right > n.right) nav.scrollLeft += t.right - n.right
+  }, [current])
 
   // Focus goes to the tab, so it never stays in a section that is now hidden.
   const choose = (id: string) => {
@@ -139,7 +152,9 @@ export function FormSections({ label, sections, value, onChange, aside, head }: 
                 <button key={section.id} type="button" role="tab" id={`${section.id}-tab`} aria-controls={section.id} aria-selected={selected}
                   tabIndex={selected ? 0 : -1} data-invalid={section.invalid || undefined}
                   aria-label={section.invalid ? `${section.title}, has an error` : undefined} onClick={() => choose(section.id)} onKeyDown={onKeyDown}>
-                  {section.title}
+                  {section.icon && <span className="mform-nav-icon" aria-hidden="true">{section.icon}</span>}
+                  <span className="mform-nav-title">{section.title}</span>
+                  {section.count !== undefined && !section.invalid && <span className="mform-nav-count" aria-hidden="true">{section.count}</span>}
                 </button>
               )
             })}
