@@ -1,0 +1,6 @@
+:where(html[data-app="admin"]) {
+/* A user's activity: the history card, then the devices and the addresses side by side. */
+.usr-activity { display: grid; gap: var(--space-md); min-width: 0; }
+.usr-sk { display: grid; gap: var(--space-2xs); }
+.usr-address { min-width: 0; overflow-wrap: anywhere; }
+}

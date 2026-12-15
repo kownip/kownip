@@ -13,7 +13,7 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
   **Activity** (watch history, devices, IP addresses), **Downloads** and **Preferences**. moss gets the endpoints it
   lacks (spec first). A tab whose feature kownip does not have says so in an empty state; nothing is invented. Gate:
   moss tests + spec gate, kow checks, the page at ultrawide/desktop/phone in verify-kownip.
-  Branch: kow/user-page.
+  Branch: t3/users-page-replace-modal, worktree: ~/.t3/worktrees/kownip-server/t3-e88a886f-626144c14d84a7f3.
 
 - [ ] **Manual checks owed (from merged work, collected 2026-12-10).** Each needs a person, a real moss, or a device.
   - Ask moss for sized images: a real moss and TMDB; dpr above 1 in a browser.

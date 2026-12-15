@@ -9,6 +9,7 @@ import { jobDescription, jobStateLabel } from '../jobsModel'
 import { formatBytes } from '../librariesModel'
 import { Item } from '../insights/InsightsParts'
 import { plural } from '../insights/insightsModel'
+import { userPath } from '../user/userTabs'
 import { ago, jobName, pillClass, progressOf, sum, when } from './model'
 import { clock, countsLine, episodeTitle, streamTitle, type Watch } from './series'
 import { Widget } from './Widget'
@@ -126,7 +127,7 @@ export function UsersWidget() {
               key={u.id}
               className="ins-person"
               icon={<Avatar name={u.display_name || u.username} />}
-              name={u.display_name || u.username}
+              name={<Link className="ins-link" to={userPath(u.id)}>{u.display_name || u.username}</Link>}
               badge={u.disabled ? <Pill tone="warning">Disabled</Pill> : u.is_admin ? <Pill tone="neutral">Administrator</Pill> : undefined}
               meta={u.last_seen_at ? <>Last seen <time dateTime={u.last_seen_at} title={when(u.last_seen_at)}>{ago(u.last_seen_at, now)}</time></> : 'Never signed in'}
             />

@@ -4,7 +4,7 @@ import { loginLink, useCreateLoginCode, type LoginCode, type User } from '../api
 
 const EXPIRY: Record<string, number> = { '1 hour': 60, '24 hours': 24 * 60, '7 days': 7 * 24 * 60 }
 
-/** Makes a one-time sign-in link for one person. The link lives in this component's state only: closing the
+/** The body of the Sign-in link card: makes a one-time sign-in link for one person. The link lives in this component's state only: closing the
     drawer, or "Done", forgets it, and moss cannot show it again. */
 export function SignInLink({ user }: { user: User }) {
   const [expiry, setExpiry] = useState('1 hour')
@@ -30,9 +30,7 @@ export function SignInLink({ user }: { user: User }) {
   }
 
   return (
-    <section className="mform-group user-signin-group" aria-label="Sign-in link">
-      <h3 className="mform-title">Sign-in link</h3>
-      <div className="mform-body">
+    <div className="mform-body">
         {made ? (
           <div className="signin-link">
             <p className="mform-lead">
@@ -60,7 +58,6 @@ export function SignInLink({ user }: { user: User }) {
             </div>
           </div>
         )}
-      </div>
-    </section>
+    </div>
   )
 }

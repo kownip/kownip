@@ -1,0 +1,7 @@
+:where(html[data-app="admin"]) {
+/* The saved preferences: one card for each area, a name and its value on each row. */
+.usr-prefs { display: grid; gap: var(--space-md); min-width: 0; }
+.usr-pref { justify-content: space-between; flex-wrap: nowrap; align-items: baseline; gap: var(--space-2xs) var(--gap); }
+.usr-pref-label { min-width: 0; font-size: var(--fs-sm); }
+.usr-pref-value { min-width: 0; color: var(--muted); font-size: var(--fs-sm); text-align: end; overflow-wrap: anywhere; }
+}

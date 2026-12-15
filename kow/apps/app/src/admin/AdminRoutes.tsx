@@ -17,6 +17,7 @@ import { SegmentsSeries } from './pages/SegmentsSeries'
 import { SegmentsFile, SegmentsItem } from './pages/SegmentsFile'
 import { Setup } from './pages/Setup'
 import { Users } from './pages/Users'
+import { UserPage } from './pages/user/UserPage'
 import { Apps } from './pages/Apps'
 import { AccessKeys } from './pages/AccessKeys'
 import { Developer } from './pages/Developer'
@@ -143,6 +144,7 @@ export function AdminPages() {
           <Route path="playback/settings/:area" element={<PlaybackSettings />} />
           <Route path="segments/*" element={<FromSegments />} />
           <Route path="users" element={<Users />} />
+          <Route path="users/:id" element={<UserPage />} />
           <Route path="apps" element={<Apps />} />
           <Route path="apps/keys" element={<AccessKeys />} />
           {/* These pages are the Sharing tab of the Library settings view now. */}

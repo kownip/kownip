@@ -1,12 +1,19 @@
 /* User admin (`/api/v1/admin/users`, `/api/v1/admin/users/{id}/libraries`). */
-import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { api, useAuth, type ApiBody, type components } from '@kow/shared'
 import { markOld } from '../../../changed'
 import { oidcKeys } from './oidc'
 import { accessKeyKeys } from './otherApps'
 import { useGuardedMutation } from '../recentSignIn'
 
-export const userKeys = { all: ['users'] as const }
+/** Every key starts with `users`, so a change to any account reads the list and the open user page again. */
+export const userKeys = {
+  all: ['users'] as const,
+  one: (id: string) => ['users', id] as const,
+  addresses: (id: string) => ['users', id, 'addresses'] as const,
+  preferences: (id: string) => ['users', id, 'preferences'] as const,
+  passkeys: (id: string) => ['users', id, 'passkeys'] as const,
+}
 
 export type User = components['schemas']['AdminUser']
 
@@ -68,6 +75,33 @@ function invalidate(client: QueryClient) {
 
 export const useUsers = () => useQuery({ queryKey: userKeys.all, queryFn: allUsers })
 export const useUserList = useUsers
+
+/** One account, for its page. A 404 (`not_found`) means the account does not exist. */
+export const useUser = (id: string) =>
+  useQuery({ queryKey: userKeys.one(id), queryFn: () => api.get('/api/v1/admin/users/{id}', { path: { id } }) })
+
+export type UserAddress = components['schemas']['UserAddress']
+/** The client addresses in the user's play history, the latest first. */
+export const useUserAddresses = (id: string) =>
+  useQuery({ queryKey: userKeys.addresses(id), queryFn: () => api.get('/api/v1/admin/users/{id}/addresses', { path: { id } }).then((r) => r.items) })
+
+export type UserPreferences = components['schemas']['UserPreferences']
+/** What the user saved for the account. A key that is absent was never saved. */
+export const useUserPreferences = (id: string) =>
+  useQuery({ queryKey: userKeys.preferences(id), queryFn: () => api.get('/api/v1/admin/users/{id}/preferences', { path: { id } }) })
+
+export type Passkey = components['schemas']['Passkey']
+export const useUserPasskeys = (id: string) =>
+  useQuery({ queryKey: userKeys.passkeys(id), queryFn: () => api.get('/api/v1/admin/users/{id}/passkeys', { path: { id } }).then((r) => r.items) })
+
+export function useDeleteUserPasskey(id: string) {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (passkeyId: string) =>
+      api.delete('/api/v1/admin/users/{id}/passkeys/{passkey_id}', { path: { id, passkey_id: passkeyId } }),
+    onSettled: () => client.invalidateQueries({ queryKey: userKeys.passkeys(id) }),
+  })
+}
 
 /* Creating a user, and some edits (see the spec of updateUser), need a recent sign-in: they ask "Confirm it's you". */
 export function useCreateUser() {

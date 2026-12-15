@@ -429,25 +429,41 @@ The same people carry a warning "No access" pill (`.pill.warn`, in `ListPage.css
 - **Columns:** User (display name over `@username` in mono; "You" marks the signed-in row), Access (Admin, up
   to two library names then +n, or No access), Status (a Disabled pill, nothing when active), Last seen,
   Created (ISO day), then the pinned row menu. Disabled rows stay but read as switched off (muted name).
-- **Row menu:** Edit, Reset password (opens the modal on the Account section with the password field focused),
-  Make or Remove admin, Disable or Enable. Disabling asks first and names the consequence; so does removing
-  your own admin access. Enabling and making someone admin do not ask.
-- **Modal (`UserModal.tsx`):** centered modal (`Drawer variant="modal"`) with a `FormSections` side rail:
-  `Account` (username, display name, password, and the Admin toggle; validation refusals switch back to
-  `Account` and mark the tab invalid), `Library access` (per-library switches with Allow all / Clear actions,
-  or an Admin notice when Admin is on), and on edit `Sign-in` (`SignInLink.tsx` and `UserSignInLinks.tsx`).
-  Footer puts Disable on `drawer-foot-start` for active users. Rules sit beside their field; moss's refusals
-  (`username_taken`, `invalid_user`, `last_admin`) show beside the field via `refusalFor` in `usersModel.ts`.
-  Unlinking an outside account asks first and warns to hand over a sign-in link if it was their only way in.
+- **Opening a user:** a click on a row, and Open in the row menu, go to the user's page (below). The row menu also has
+  Reset password (`ResetPasswordDialog`), Make or Remove admin, Disable or Enable. Disabling asks first and names the
+  consequence; so does removing your own admin access. Enabling and making someone admin do not ask.
+- **Add user (`AddUserModal.tsx`):** a centred dialog (`Drawer variant="modal"`) with `FormSections`: Account and
+  Library access. It only adds; a user is edited on their page, which opens after the add. moss's refusals
+  (`username_taken`, `invalid_user`) show beside the field via `refusalFor` in `usersModel.ts`.
 - **Accounts waiting for approval** (`SignInApprovals.tsx`): a provider set to "Wait for approval" makes a locked
   account at a first outside sign-in. A panel above the table lists them, oldest first, with Approve and Refuse.
   Refuse deletes the account (it was never used) after a confirm. The panel is absent when nobody waits. The Users
   item in the side rail shows the count as a badge (`badge: 'approvals'`, the same query: asked once, and every 30 s only while the server info lists a provider).
 - **Phone:** the shared card layout, four lines: name and menu, username, last seen, access and status.
-  Created leaves the card and stays in table settings. `FormSections` collapses the side rail into horizontal tabs.
+  Created leaves the card and stays in table settings.
 - **Data:** real admin routes (`/api/v1/admin/users`, whose `AdminUser` payload already carries `library_ids`,
   and `PUT /api/v1/admin/users/{id}/libraries`). Create and update save the user record and update library access.
   "Last seen" shows a dash until the server reports it (`MOSS-REQUESTS.md` item 15).
+
+### One user (`/users/<id>`)
+
+`pages/user/UserPage.tsx`, modelled on the Silo media server's account page. The header (`UserHeader.tsx`) says who the
+account is: the picture, name, Admin and Active or Disabled pills, then username, email, joined, last active and ways to
+sign in, with Reset password and a `⋯` menu (Create sign-in link, Disable or Enable). Under it `LineTabs`, kept in
+`?tab=` (Overview has no parameter). `userPath(id, tab)` in `userTabs.ts` makes the address; every link to a user uses it.
+
+- The page is an `.ins-page` (the Insights size container and `--data-page-w`) and its cards are Insights' `Card`: a
+  content surface, never glass. Only the menu, the dialogs and the shell are glass.
+- **Overview:** five figures (streams, transcodes, libraries, requests, watched in the last 30 days), Recently watched,
+  Access and Details. **Activity:** the watch history with a range, the devices in it, and every address
+  (`GET /admin/users/{id}/addresses`). **Sign-in:** password, sign-in link, passkeys, linked accounts.
+- **Access & limits:** Profile, Permissions and Libraries are a form each, with their own draft; Discard and Save show
+  while the draft differs, and Save sends only what changed. The tab stays mounted once opened, so a look at another
+  tab loses no edit.
+- **Preferences** is read-only (`GET /admin/users/{id}/preferences`; `preferencesModel.ts` puts each saved field in
+  words). moss never sends the user's recent searches.
+- **Profiles** and **Downloads** say that kownip does not have them, and so does the Limits card. Do not draw a control
+  for a feature that does not exist.
 
 ## Errors on any page
 

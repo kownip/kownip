@@ -75,7 +75,7 @@ export const DEFAULT_SORT = { key: 'name' as SortKey, dir: 'asc' as const }
 /** A fixed ISO day, as the other tables show dates. */
 export const day = (iso: string) => iso.slice(0, 10)
 
-export type FieldName = 'username' | 'display_name' | 'password'
+export type FieldName = 'username' | 'display_name' | 'password' | 'email'
 
 /** moss's `invalid_user` can name the field it refused; branch on codes, never on messages. */
 export function fieldOf(details: unknown): FieldName | undefined {
@@ -102,6 +102,10 @@ export function refusalFor(error: unknown): Refusal {
       if (field === 'password') return { field, text: PASSWORD_HINT }
       return { text: 'The server refused those details.' }
     }
+    case 'invalid_email':
+      return { field: 'email', text: 'Enter a valid email address.' }
+    case 'email_taken':
+      return { field: 'email', text: 'Another user has that email.' }
     case 'last_admin':
       return { text: 'This is the only enabled admin. Make someone else an admin first.' }
     case 'forbidden':

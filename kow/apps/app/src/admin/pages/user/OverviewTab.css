@@ -1,0 +1,19 @@
+:where(html[data-app="admin"]) {
+/* The Overview tab: the row of five figures, then the activity at the left and the account at the right. The page is the
+   `ins` container, so the columns follow its width. */
+.user-overview-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-md); align-items: start; }
+.user-overview-col { display: grid; gap: var(--space-md); min-width: 0; }
+.user-overview .ins-item-icon { color: var(--muted); }
+.user-overview .ins-item-icon svg { inline-size: var(--icon); block-size: var(--icon); }
+.user-facts .ins-item-end { flex: 0 1 auto; min-inline-size: 0; color: var(--muted); font-size: var(--fs-sm); text-align: end; overflow-wrap: anywhere; }
+.user-facts .ins-item-text { flex: none; }
+.user-sk-row { display: block; inline-size: 100%; block-size: var(--fs-md); }
+
+/* Between two and five figures wide, the fifth would sit alone: it takes the whole last row. */
+@container ins (min-width: 560px) and (max-width: 959px) {
+  .user-overview .ins-kpis[data-count='5'] > :last-child { grid-column: 1 / -1; }
+}
+@container ins (min-width: 960px) {
+  .user-overview-grid { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
+}
+}

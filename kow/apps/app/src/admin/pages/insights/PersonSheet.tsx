@@ -6,6 +6,7 @@ import { when } from '../librariesModel'
 import { PlaysOverTime, rangeText } from './DetailParts'
 import { Card, Kpis, TabBody, TitleLink } from './InsightsParts'
 import { CLIENT_UNKNOWN } from './historyModel'
+import { userPath } from '../user/userTabs'
 import { count, formatDuration, formatShare, plural } from './insightsModel'
 
 /** One person over the range: their figures, plays over time, the titles they watched most and the clients they used.
@@ -31,6 +32,7 @@ export function PersonSheet({ userId, filters, all, historyTo, onClose }: {
     >
       <div className="ins-sheet">
         <div className="ins-sheet-actions">
+          <Link className="btn" to={userPath(userId)}>Account</Link>
           <Link className="btn" to={historyTo}>Play history</Link>
           {query.data?.user.live && <Pill tone="positive">Watching now</Pill>}
         </div>

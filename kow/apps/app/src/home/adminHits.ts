@@ -17,7 +17,7 @@ export function adminHitPath(hit: AdminSearchHit): string {
     case 'setting':
       return '/admin/settings'
     case 'user':
-      return '/admin/users'
+      return `/admin/users/${encodeURIComponent(hit.id)}`
     case 'file':
       return '/admin/library'
     case 'job':
