@@ -195,6 +195,51 @@ async fn titles_page_by_offset_with_a_total() {
 }
 
 #[tokio::test]
+async fn the_title_list_searches_one_library_and_keeps_the_other_filters() {
+    let env = env().await;
+    let (films, films_b, _) = seed_titles(&env).await;
+
+    let hit = env
+        .get(&format!("/api/v1/titles?library_id={}&q=alp", films.id))
+        .await;
+    assert_eq!(hit.status, 200, "{}", hit.text());
+    assert_eq!(hit.titles(), ["Alpha"]);
+
+    // Another library holds no match; the search never leaves its library.
+    let other = env
+        .get(&format!("/api/v1/titles?library_id={}&q=alp", films_b.id))
+        .await;
+    assert_eq!(other.item_count(), 0);
+
+    // The search follows the other filters and the total.
+    let none = env
+        .get(&format!(
+            "/api/v1/titles?library_id={}&q=alp&genre=Nope&total=true",
+            films.id
+        ))
+        .await;
+    assert_eq!(none.item_count(), 0);
+    assert_eq!(none.json()["total"], 0);
+
+    // Without exactly one library there is no index to read.
+    for target in [
+        "/api/v1/titles?q=alp".to_string(),
+        format!(
+            "/api/v1/titles?q=alp&library_id={}&library_id={}",
+            films.id, films_b.id
+        ),
+    ] {
+        let reply = env.get(&target).await;
+        assert_eq!(
+            (reply.status, reply.error_code().as_str()),
+            (400, "invalid_query"),
+            "{target}: {}",
+            reply.text()
+        );
+    }
+}
+
+#[tokio::test]
 async fn movie_detail() {
     let env = env().await;
     let library = films(&env.store).await;

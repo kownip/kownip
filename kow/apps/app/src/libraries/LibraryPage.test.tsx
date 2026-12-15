@@ -48,3 +48,13 @@ test('Latest episode added asks moss for sort=episode_added_desc', async () => {
   await waitFor(() => expect(titleUrls.some((u) => u.includes('sort=episode_added_desc'))).toBe(true))
   expect(screen.getByRole('button', { name: /^Sort by:/ })).toHaveAccessibleName('Sort by: Latest episode added')
 })
+
+test('the Find box asks moss to search the whole library, after a pause in typing', async () => {
+  await open('/library/l2')
+  titleUrls.length = 0
+  const box = screen.getByRole('searchbox', { name: 'Find in Anime' })
+  fireEvent.change(box, { target: { value: 'fri' } })
+  fireEvent.change(box, { target: { value: 'frie' } })
+  await waitFor(() => expect(titleUrls.some((u) => u.includes('q=frie') && u.includes('library_id=l2'))).toBe(true))
+  expect(titleUrls.some((u) => u.endsWith('q=fri'))).toBe(false)
+})

@@ -5,6 +5,12 @@ done, verified (its gate passes), committed and merged, **delete it from this
 file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 `docs/backlog.md`. An item needs its gate written before it starts.
 
+- [ ] **FS. The library's "Find in" box searches the whole library** (owner, 2026-12-15). It filters only the loaded pages
+  in the browser. Accept `q` on `GET /api/v1/titles` (moss already searches on the library list) and send it from kow,
+  debounced, so Load more and the A-Z bar follow the results. Gate: moss browse tests for `q` with the other filters,
+  kow tests, kow checks, a check in the app. Branch: kow/search-all-results,
+  worktree: /Users/littlerandom/.worktrees/kownip-server/t3-ca4ac76d-9b74530e8bb6d340
+
 - [ ] **LW. Add library: more options, and a status column that fits** (owner, 2026-12-15). (1) The Options step of the
   wizard gets checkboxes: scan right away (single libraries too; now only a folder of libraries), look up metadata
   (`auto_metadata`), detect intros and outros (the library's segment scope, `off` when unchecked); applied to each library
