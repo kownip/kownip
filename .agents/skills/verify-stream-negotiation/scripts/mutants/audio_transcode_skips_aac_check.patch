@@ -1,0 +1,12 @@
+diff --git a/crates/playback/src/selection/mod.rs b/crates/playback/src/selection/mod.rs
+index 250e10e4..fc293966 100644
+--- a/crates/playback/src/selection/mod.rs
++++ b/crates/playback/src/selection/mod.rs
+@@ -857,7 +857,6 @@ impl Picker<'_> {
+         let transcode = self.caps.transcode.as_ref()?;
+         if audio == 0
+             || !contains_string(&transcode.audio_only, AUDIO_ONLY_CODEC)
+-            || !codec_list_allows(&self.profile.audio_codecs, &[AUDIO_ONLY_CODEC, "mp4a.40.2"])
+             || !profile_allows(self.profile, PROTOCOL_HLS, PACKAGER_FMP4)
+             || !transcode_supports(self.caps, PROTOCOL_HLS, PACKAGER_FMP4)
+         {
