@@ -697,21 +697,21 @@ proptest! {
         prop_assert_eq!(by_weekday.len(), 7);
         prop_assert_eq!(by_hour.iter().sum::<i64>(), plays.len() as i64);
         prop_assert_eq!(by_weekday.iter().sum::<i64>(), plays.len() as i64);
-        for h in 0..24usize {
+        for (h, got) in by_hour.iter().enumerate() {
             let direct = plays
                 .iter()
                 .filter(|p| tz.timestamp_millis_opt(p.started_at.0).unwrap().hour() as usize == h)
                 .count() as i64;
-            prop_assert_eq!(by_hour[h], direct);
+            prop_assert_eq!(*got, direct);
         }
-        for d in 0..7usize {
+        for (d, got) in by_weekday.iter().enumerate() {
             let direct = plays
                 .iter()
                 .filter(|p| {
                     tz.timestamp_millis_opt(p.started_at.0).unwrap().weekday().num_days_from_monday() as usize == d
                 })
                 .count() as i64;
-            prop_assert_eq!(by_weekday[d], direct);
+            prop_assert_eq!(*got, direct);
         }
     }
 
