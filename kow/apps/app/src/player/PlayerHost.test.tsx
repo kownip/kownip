@@ -505,6 +505,33 @@ describe('PlayerHost', () => {
     }
   })
 
+  it('Other settings turns the debug info on and off, keeps the choice on this device, and describes the file moss chose', async () => {
+    const file = (id: string, codec: string) => ({ id, container: 'matroska', playable: true, size: 2_000_000_000, duration_ms: 4_000_000, tracks: [{ type: 'video', number: 1, codec, width: 1920, height: 1080, default: true, forced: false }] })
+    vi.mocked(loadFiles).mockResolvedValue({ kind: 'movie', files: [file('f1', 'h264'), file('f2', 'av1')] } as never)
+    answerWith({ file_id: 'f2', protocol: 'hls', packager: 'fmp4', processing: { video: 'remux' } })
+    try {
+      await opened()
+      expect(screen.queryByRole('region', { name: 'Debug info' })).toBeNull()
+      key('v')
+      fireEvent.click(screen.getByRole('tab', { name: 'Other settings' }))
+      fireEvent.click(screen.getByRole('switch', { name: 'Debug info' }))
+      const panel = screen.getByRole('region', { name: 'Debug info' })
+      expect(within(panel).getByRole('region', { name: 'Source file' })).toHaveTextContent('4.0 Mbps')
+      expect(within(panel).getByRole('region', { name: 'Source file' })).toHaveTextContent('AV1')
+      expect(within(panel).getByRole('region', { name: 'Stream' })).toHaveTextContent('AV1 · Direct play')
+      expect(localStorage.getItem('kow.player.debugInfo')).toBe('true')
+
+      fireEvent.click(within(panel).getByRole('button', { name: 'Close debug info' }))
+      expect(screen.queryByRole('region', { name: 'Debug info' })).toBeNull()
+      expect(localStorage.getItem('kow.player.debugInfo')).toBe('false')
+      expect(document.activeElement).toBe(document.querySelector('.pl'))
+    } finally {
+      localStorage.removeItem('kow.player.debugInfo')
+      vi.mocked(loadFiles).mockResolvedValue({ files: [] } as never)
+      answerWith({})
+    }
+  })
+
   it('shows unavailable toasts when A or S is pressed without multiple audio tracks or subtitles', async () => {
     await opened()
     key('a')
