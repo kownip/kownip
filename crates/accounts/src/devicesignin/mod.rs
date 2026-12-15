@@ -356,6 +356,7 @@ impl Service {
                     token,
                     expires_at: session.expires_at,
                     user,
+                    session,
                 },
                 device,
             }),

@@ -179,6 +179,7 @@ async fn counts_and_helpers() {
         expires_at: Timestamp(3_000),
         revoked_at: None,
         signed_in_at: Timestamp(1_000),
+        device_id: None,
     };
     store
         .create_session(&session, &hash_token("token"), None)

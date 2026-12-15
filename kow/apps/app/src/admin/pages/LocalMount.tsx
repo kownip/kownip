@@ -8,8 +8,9 @@ import { useId, useMemo } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ErrorPanel, SettingsGroup, SettingsSection, Surface, Switch, useNow } from '@kow/shared'
 import { useSettings } from '../api/queries/settings'
-import { scheduleKeys, MOUNT_TIMER, NFS_TIMER, useSchedule, type ListenerStatus, type MountStatus } from '../api/queries/otherApps'
+import { scheduleKeys, MOUNT_TIMER, NFS_TIMER, useSchedule, type MountStatus } from '../api/queries/otherApps'
 import { ago } from '../../title/acquisition'
+import { ListenerPill } from './ListenerPill'
 import { MOUNT_KEYS, plainReason } from './otherAppsModel'
 import { parseDraft } from './settingsModel'
 import { AccessKeyRow, OptionRow, settingText, TextSetting } from './settingRows'
@@ -24,18 +25,6 @@ const MOUNT_STATE: Record<MountStatus['state'], { label: string; tone: string }>
   mounted: { label: 'Mounted', tone: 'positive' },
   error: { label: 'Error', tone: 'negative' },
   unsupported: { label: 'Not supported', tone: 'warning' },
-}
-
-/** The NFS listener in a pill, with why it does not listen when it is on. */
-function Listener({ on, listener }: { on: boolean; listener: ListenerStatus | undefined }) {
-  if (!listener) return null
-  const [label, tone] = !on ? ['Off', ''] : listener.listening ? [`Listening on port ${listener.port}`, 'positive'] : ['Not listening', 'negative']
-  return (
-    <span className="kow-set-desc oa-listener">
-      <span className={`pill ${tone}`}>{label}</span>
-      {on && listener.error && <span className="oa-listener-error">{plainReason(listener.error)}</span>}
-    </span>
-  )
 }
 
 /** The mount's state: a pill, since when, the folder, and why it failed or what to know about it. */
@@ -148,7 +137,7 @@ export function LocalMount() {
             desc="Serve the library over NFS, read-only, on 127.0.0.1 only. Turning it off unmounts the folder on macOS."
             error={saver.errors[MOUNT_KEYS.nfs]}
             saved={saver.savedKey === MOUNT_KEYS.nfs}
-            extra={<Listener on={nfsOn} listener={nfsQ.data?.listener} />}
+            extra={<ListenerPill on={nfsOn} listener={nfsQ.data?.listener} />}
           >
             <Switch label={nfsOn ? 'On' : 'Off'} checked={nfsOn} disabled={locked(MOUNT_KEYS.nfs)} onChange={(on) => saver.save(MOUNT_KEYS.nfs, on ? 'true' : 'false')} />
           </OptionRow>

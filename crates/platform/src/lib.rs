@@ -25,6 +25,7 @@ pub mod registry;
 pub mod schedule;
 pub mod sealed;
 pub mod secrets;
+pub mod server_values;
 #[cfg(any(test, feature = "testing"))]
 pub mod testlog;
 pub mod timestamp;

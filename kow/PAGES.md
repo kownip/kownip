@@ -332,8 +332,13 @@ logic is in `otherAppsModel.ts`.
   platform the server runs on, so the NFS block shows everywhere and says that only macOS needs it. A refusal for a key
   with no field on the page shows under the folder. The State block shows the mount state (Off, Mounting, Mounted,
   Error, Not supported), since when, the folder, the error or note, and the last error after a recovery.
+- Jellyfin apps (`JellyfinApps.tsx`): the switch with the listener pill, and the port. "Connect a Jellyfin app"
+  shows the address (the host of the public URL, or of this page, plus the port) with a copy button, a note that the
+  apps send the password as plain text, and a note when moss listens only on this computer
+  (`KOWNIP_SERVER_HTTP_ADDR` is a loopback address; it cannot be changed on the page). The listener pill
+  (`ListenerPill.tsx`) is shared with the NFS export.
 - Status comes from the schedule list (`useSchedule(id)` in `api/otherApps.ts`: `export.strm`, `export.nfs`,
-  `export.mount`). It polls every 10 s, every 2 s while a mount is in progress; a saved mount setting refetches it.
+  `export.jellyfin`, `export.mount`). It polls every 10 s, every 2 s while a mount is in progress; a saved mount setting refetches it.
 
 ## A library's own page
 

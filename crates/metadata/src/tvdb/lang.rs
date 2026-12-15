@@ -3,41 +3,7 @@
 //! countries (`usa`). The tables cover the languages people actually use; an
 //! unknown code passes through unchanged.
 
-/// ISO 639-1, ISO 639-2 as TVDB writes it, and the English name.
-const LANGUAGES: &[(&str, &str, &str)] = &[
-    ("en", "eng", "English"),
-    ("ja", "jpn", "Japanese"),
-    ("de", "deu", "German"),
-    ("fr", "fra", "French"),
-    ("es", "spa", "Spanish"),
-    ("it", "ita", "Italian"),
-    ("pt", "por", "Portuguese"),
-    ("ru", "rus", "Russian"),
-    ("ko", "kor", "Korean"),
-    ("zh", "zho", "Chinese"),
-    ("nl", "nld", "Dutch"),
-    ("sv", "swe", "Swedish"),
-    ("da", "dan", "Danish"),
-    ("no", "nor", "Norwegian"),
-    ("fi", "fin", "Finnish"),
-    ("pl", "pol", "Polish"),
-    ("cs", "ces", "Czech"),
-    ("hu", "hun", "Hungarian"),
-    ("tr", "tur", "Turkish"),
-    ("el", "ell", "Greek"),
-    ("he", "heb", "Hebrew"),
-    ("ar", "ara", "Arabic"),
-    ("hi", "hin", "Hindi"),
-    ("th", "tha", "Thai"),
-    ("id", "ind", "Indonesian"),
-    ("vi", "vie", "Vietnamese"),
-    ("uk", "ukr", "Ukrainian"),
-    ("ro", "ron", "Romanian"),
-    ("bg", "bul", "Bulgarian"),
-    ("hr", "hrv", "Croatian"),
-    ("sk", "slk", "Slovak"),
-    ("ca", "cat", "Catalan"),
-];
+use moss_platform::languagecode::NAMED as LANGUAGES;
 
 /// ISO 3166-1 alpha-2 and the alpha-3 code TVDB uses for content ratings.
 const COUNTRIES: &[(&str, &str)] = &[
