@@ -26,7 +26,7 @@ Preconditions:
 
 - `doctor` is all `ok`.
 - The copied data has `JUJUTSU KAISEN (2020)` in `Anime`, with S01E01 as a local file. Its tracks include
-  `English [ASS]`. The witch series (`Hello, I Am a Witch…`) has ASS too, but it streams from Usenet and a run has no
+  `English` with the tag `ASS`. The witch series (`Hello, I Am a Witch…`) has ASS too, but it streams from Usenet and a run has no
   download clients, so it does not play.
 - The viewer's subtitle design keeps **Override embedded styling** on (the default for a new viewer).
 
@@ -42,3 +42,5 @@ Run: `drive player-subtitle-size` (desktop; the journey sets its own window size
 - The cue layer and the cue have no accessible handle (`aria-hidden`): the journey reads `.pl-subs`, `.kow-subtitle`
   and `.pl-video`.
 - The cue must stay on screen across the resizes: the journey pauses the video on the first cue.
+- The menu shows the format as a tag (`.pm-opt-badge`), not in brackets, since 2026-12-15: the journey picks the row by
+  `.pm-opt-label` `English` and `.pm-opt-badge` `ASS`.
