@@ -812,6 +812,9 @@ pub struct TitleFilter {
     pub collection_id: String,
     /// Also list titles with no live file while they are monitored (a library's own list; a request makes the row and monitors it).
     pub include_wanted: bool,
+    /// Leave out unmatched titles that metadata has not looked up yet, so a new title waits for its first lookup
+    /// (Home). A title of a library whose automatic lookup is off never waits.
+    pub looked_up: bool,
 }
 
 /// The libraries a caller may see.

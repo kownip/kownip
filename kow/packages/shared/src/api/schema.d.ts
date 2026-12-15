@@ -8870,6 +8870,10 @@ export interface components {
             kind: "movies" | "shows";
             /** @example local */
             storage_type: string;
+            /**
+             * @description Where the library's files are on the server. Empty for a user who is
+             *     not an administrator.
+             */
             root_path: string;
             /** @description Seconds between periodic scans; 0 means manual only, or a cron schedule (see `scan_schedule`). */
             scan_interval_s: number;
@@ -14743,6 +14747,8 @@ export interface components {
         FilterYear: number;
         /** @description Only movies in this collection. Series never match. */
         FilterCollectionId: string;
+        /** @description Leave out the unmatched titles that metadata has not looked up yet, so a new title is listed only once its first lookup has ended, matched or not. A title of a library with `auto_metadata` off is always listed. Home sets it; a library page leaves it off. */
+        FilterLookedUp: boolean;
         /** @description Also list monitored titles that have no video file yet, such as a request that is still downloading; their `available` is false. A library page sets it; Home rows leave it off. */
         FilterRequested: boolean;
     };
@@ -20486,6 +20492,8 @@ export interface operations {
                 collection_id?: components["parameters"]["FilterCollectionId"];
                 /** @description Also list monitored titles that have no video file yet, such as a request that is still downloading; their `available` is false. A library page sets it; Home rows leave it off. */
                 requested?: components["parameters"]["FilterRequested"];
+                /** @description Leave out the unmatched titles that metadata has not looked up yet, so a new title is listed only once its first lookup has ended, matched or not. A title of a library with `auto_metadata` off is always listed. Home sets it; a library page leaves it off. */
+                looked_up?: components["parameters"]["FilterLookedUp"];
             };
             header?: never;
             path?: never;
@@ -20686,6 +20694,8 @@ export interface operations {
                 year?: components["parameters"]["FilterYear"];
                 /** @description Only movies in this collection. Series never match. */
                 collection_id?: components["parameters"]["FilterCollectionId"];
+                /** @description Leave out the unmatched titles that metadata has not looked up yet, so a new title is listed only once its first lookup has ended, matched or not. A title of a library with `auto_metadata` off is always listed. Home sets it; a library page leaves it off. */
+                looked_up?: components["parameters"]["FilterLookedUp"];
             };
             header?: never;
             path: {
@@ -20741,6 +20751,8 @@ export interface operations {
                  *     sort does not work with another.
                  */
                 sort?: components["parameters"]["TitleSort"];
+                /** @description Leave out the unmatched titles that metadata has not looked up yet, so a new title is listed only once its first lookup has ended, matched or not. A title of a library with `auto_metadata` off is always listed. Home sets it; a library page leaves it off. */
+                looked_up?: components["parameters"]["FilterLookedUp"];
             };
             header?: never;
             path: {
