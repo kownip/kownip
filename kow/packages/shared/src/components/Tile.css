@@ -6,3 +6,6 @@
 .kow-tile-note { font-size: var(--fs-xs); color: var(--muted); }
 .kow-tile--positive .kow-tile-value { color: var(--pill-positive-ink); }
 .kow-tile--negative .kow-tile-value { color: var(--pill-negative-ink); }
+.kow-tile-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-2xs); }
+.kow-tile-icon { display: flex; flex: none; color: var(--faint); }
+.kow-tile-icon svg { width: var(--icon); height: var(--icon); }

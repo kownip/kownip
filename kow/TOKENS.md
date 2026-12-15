@@ -187,7 +187,9 @@ Components on top:
 - **`Panel`** (`Panel.tsx`) — a `Surface` panel with an optional `title` (an h2,
   also the region name). The old `header` vignette and fading divider are gone;
   a table panel draws one plain hairline under its header row instead.
-- **`Tile`** (`Tile.tsx`) — a `tile` surface with a label, value and optional note.
+- **`Tile`** (`Tile.tsx`) — a `tile` surface with a label, value and optional note, and an optional `icon` at the top
+  right (decoration; the dashboard's figures use it). The dashboard's widgets are `panel` surfaces (`Widget`, with the
+  Insights card look) and its Now playing cards are `tile` surfaces.
   A "Not available yet" figure is a `Surface` with `variant="pending"`.
 - **`Hero`** (`Hero.tsx`, with `HeroActions`, `HeroButton`, `HeroIconButton`, `HeroMenu`,
   `HeroSelector`, `HeroDivider`) — the billboard at the top of Home and of a movie's and a

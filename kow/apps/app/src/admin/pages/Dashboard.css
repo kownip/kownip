@@ -1,18 +1,17 @@
 :where(html[data-app="admin"]) {
-/* The dashboard, in the settings layout: each section's intro at the left, its panels at the right, the page kept to a
-   reading width (.kow-set-page). The first section is a row of figures, the rest are lists of rows on panels.
-   Only dashboard rules live here; the layout is the shared Settings.css. */
-
-.dash-page .kow-set-area { padding-top: 4px; }
+/* The dashboard, laid out as the Silo media server's: a 12-column grid of widgets under the header and the "Needs
+   attention" band. Six figures (2 columns each), the health strip (12), what is playing (12), then the charts and lists
+   (6 and 6, 6 and 6, 7 and 5, 12). The page is a size container, so the grid follows the page's width, not the window's:
+   one column on a phone, two figures across and then three on a narrow page, the full layout from 1100px. Widgets are
+   panels (the Insights card look); their heads are small bold titles with the range in them. */
+.dash-page { container: dash / inline-size; width: 100%; max-width: var(--data-page-w); margin-inline: auto; }
 .dash-muted { color: var(--muted); }
 .dash-value { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.dash-row-link { color: var(--text); text-decoration: none; }
-.dash-row-link:hover { text-decoration: underline; }
-.dash-more-note { margin: 0; color: var(--faint); font-size: var(--fs-xs); }
-.dash-more { justify-self: start; color: var(--muted); font-size: var(--fs-sm); }
-.dash-more:hover { color: var(--text); }
-.dash-event-error { color: var(--pill-negative-ink); overflow-wrap: anywhere; }
-.dash-attributions { margin-top: 12px; }
+.dash-mono { font-family: var(--mono); }
+.dash-link { color: var(--text); text-decoration: none; }
+.dash-link:hover { text-decoration: underline; }
+.dash-note { margin: 0; font-size: var(--fs-xs); }
+.dash-sr { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* the header: the age of the data, then the buttons */
 .dash-actions { flex-wrap: nowrap; }
@@ -20,39 +19,74 @@
 .dash-actions .btn svg { width: var(--icon); height: var(--icon); flex: none; }
 .dash-updated { margin-right: 4px; font-size: var(--fs-xs); white-space: nowrap; }
 
-/* the figures: four across on a wide screen, two on a narrow one */
-.dash-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+/* the band over the grid: a warning hairline, one row per problem */
+.dash-attention { display: grid; gap: var(--space-2xs); margin-bottom: var(--space-md); padding: var(--pad); border: 1px solid var(--pill-warning-ink); }
+.dash-attention h2 { margin: 0; color: var(--pill-warning-ink); font-size: var(--fs-md); font-weight: 600; }
+.dash-attention-list { display: grid; gap: var(--space-2xs); margin: 0; padding: 0; list-style: none; }
+.dash-attention-list li { display: flex; align-items: center; justify-content: space-between; gap: var(--gap); padding: var(--space-2xs) var(--gap); border: 1px solid var(--surface-line); border-radius: var(--radius-tile); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.dash-attention-list .pill { flex: none; }
 
-/* a section that has problems: its title takes the warning ink */
-.dash-alert .kow-set-intro h2 { color: var(--pill-warning-ink); }
+/* the grid */
+.dash-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: var(--space-md); min-width: 0; }
+.dash-grid > * { grid-column: span 12; min-width: 0; }
 
-/* a row's pills sit together at the right; a running job's bar spans the row under its name */
-.kow-set-row .kow-set-control:has(> .pill + .pill) { flex-wrap: wrap; }
-.dash-job .kow-set-extra { min-width: 0; }
+/* the six figures: two across on a phone */
+.dash-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); }
+.dash-stats .kow-tile-value { white-space: nowrap; }
 
-/* how full the data disk is */
-.dash-meter { display: block; block-size: 4px; border-radius: 999px; background: var(--surface-line); overflow: hidden; }
-.dash-meter > span { display: block; block-size: 100%; border-radius: inherit; background: var(--pill-positive-ink); }
-.dash-meter[data-tone='warning'] > span { background: var(--pill-warning-ink); }
-.dash-meter[data-tone='negative'] > span { background: var(--pill-negative-ink); }
+/* the health strip: a panel holding its own tiles */
+.dash-health { padding: var(--gap); }
+.dash-health-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); }
+.dash-health .kow-tile-value { font-size: var(--fs-lg); }
 
-/* recently watched: the person's disc, the accent fill of the account button, a little smaller */
-.dash-watch .avatar-disc { width: 36px; height: 36px; border: 0; background: var(--accent); color: var(--surface); font-size: var(--fs-xs); letter-spacing: 0.04em; }
+/* now playing: on the page, not on a panel */
+.dash-now { display: grid; gap: var(--gap); padding-block: var(--gap); }
+.dash-now-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2xs) var(--gap); }
+.dash-now-head h2 { margin: 0; font-size: var(--fs-md); font-weight: 600; }
+.dash-now-head .dash-w-link { margin-inline-start: auto; }
+.dash-streams { display: grid; grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr)); gap: var(--gap); margin: 0; padding: 0; list-style: none; }
+.dash-stream { display: grid; gap: var(--space-2xs); height: 100%; padding: var(--gap); }
+.dash-stream-title { font-size: var(--fs-sm); font-weight: 600; overflow-wrap: anywhere; }
+.dash-stream-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs) var(--gap); }
 
-/* loading: the page's real shape in flat grey bars */
-.dash-sk-title { display: block; width: 140px; height: 20px; margin-bottom: 10px; }
-.dash-sk-line { display: block; width: 100%; }
-.kow-set-intro .dash-sk-line { margin-top: 8px; }
-.kow-set-intro .dash-sk-line:last-child { width: 70%; }
-.dash-sk-tile { display: block; height: 84px; border-radius: var(--radius-tile); }
-.dash-sk-panel { display: grid; gap: 14px; padding: 22px; }
-.dash-sk-panel .dash-sk-line:nth-child(2n) { width: 70%; }
+/* a widget: a small bold title with the range in it at the left of its head; its figures, the Insights link and the range
+   picker at the right */
+.dash-w { display: grid; align-content: start; gap: var(--space-md); padding: var(--pad); }
+.dash-w-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2xs) var(--gap); }
+.dash-w-head h2 { margin: 0; font-size: var(--fs-md); font-weight: 600; }
+.dash-w-range { color: var(--muted); font-weight: 500; }
+.dash-w-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2xs) var(--gap); min-width: 0; }
+.dash-w-stats { color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dash-w-link { color: var(--muted); font-size: var(--fs-xs); text-decoration: none; white-space: nowrap; }
+.dash-w-link:hover { color: var(--text); }
+.dash-w-body { min-width: 0; transition: opacity var(--dur-base) var(--ease-soft); }
+.dash-w-body[data-stale] { opacity: 0.55; }
+.dash-w .preset-group { flex-wrap: nowrap; }
 
-@media (max-width: 1100px) {
-  .dash-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+/* a list in a widget, and the two lists of Recent activity */
+.dash-pills { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2xs); }
+.dash-recent { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-md) var(--space-lg); }
+.dash-recent-col { display: grid; align-content: start; gap: var(--space-2xs); min-width: 0; }
+.dash-recent-col h3 { margin: 0; color: var(--muted); font-size: var(--fs-sm); font-weight: 500; }
+
+/* from 560px: three figures across, and the health strip three across */
+@container dash (min-width: 560px) {
+  .dash-stats, .dash-health-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+/* from 1100px: Silo's spans. Figures 2 of 12 columns each; charts 6; libraries 7 and users 5; recent activity 12 */
+@container dash (min-width: 1100px) {
+  .dash-stats { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .dash-health-tiles { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .dash-grid > [data-size='half'] { grid-column: span 6; }
+  .dash-grid > [data-size='wide'] { grid-column: span 7; }
+  .dash-grid > [data-size='narrow'] { grid-column: span 5; }
+  .dash-recent { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 760px) {
   .dash-actions { flex-wrap: wrap; margin-bottom: 8px; }
   .dash-updated { display: none; }
+  .dash-w { padding: var(--space-md); }
+  /* the range picker stays one row and scrolls sideways when the head is narrower than it */
+  .dash-w .preset-group { max-inline-size: 100%; overflow-x: auto; scrollbar-width: none; }
 }
 }

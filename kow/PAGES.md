@@ -523,37 +523,42 @@ line. The behaviour contract (gate, `next`, 401 handling) is in `AUTH.md`.
 
 ## Dashboard
 
-`apps/app/src/admin/pages/Dashboard.tsx` (route `/dashboard`) is the page for the server's state, modelled on the
-Silo media server's admin dashboard (a row of figures, server health, what is playing, libraries, activity) and laid
-out as a settings page: each section is a `SettingsSection` (title and intro at the left, sticky; panels at the right),
-and the page is a `.kow-set-page` (at most `--set-page-w`, centred). Every figure comes from `useDashboard`
-(`GET /api/v1/admin/dashboard`).
+`apps/app/src/admin/pages/Dashboard.tsx` (route `/dashboard`) copies the layout of the Silo media server's admin
+dashboard: no settings sections, no section titles. Under the page header and an optional "Needs attention" band is a
+12-column grid of widgets in Silo's default order and widths. The layout is fixed (no Customize). The page is a size
+container (`.dash-page`, at most `--data-page-w`, centred), so the grid follows the page width: one column on a phone,
+three figures across from 560px, Silo's spans from 1100px. The widgets are in `pages/dashboard/` (`Widget.tsx`,
+`Charts.tsx`, `Lists.tsx`; words and sums in `model.ts` and `series.ts`).
 
-- Header: `PageHeader` "Dashboard" with the `dashboard` lead. At the right: "Updated <age>" (ticking through `useNow`,
-  the full date in the tooltip; hidden on a phone), **Refresh** (refetches) and **Scan all libraries** (primary,
-  `useScanAllLibraries`).
-- Sections, in order, each a region named by its title:
-  - **Overview**: eight `Tile`s, four across (two under 1100px): video files, library size, playing now, not probed,
-    not matched, running jobs, queued jobs, uptime.
-  - **Needs attention**: one `SettingsRow` per problem, its text linking to where it is fixed, a pill at the right.
-    With problems, the title takes the warning ink. Rows come from the data only (failed jobs, failed scan files and
-    lookups, unprobed and unmatched items, unreadable roots, unconfigured providers, an unhealthy database, and each
-    section moss could not build), so "Nothing needs attention." is never said about data KOW does not have.
-  - **Playing now** (only when moss sends streams): "N open · N transcoding" over one row per stream.
-  - **Jobs**: a **Running** group (the shared `ProgressBar` under each job) and a **Recent** group (five rows with a
-    state pill), then "All jobs". Each row's line under the title is `jobDescription` (see Jobs wording below).
-  - **Libraries**: six rows (name linking to the library, counts, last scan, pills), then "All N libraries".
-  - **Server**: database, version and spec, uptime; **Resources** (memory, data disk with a fill bar);
-    **Metadata providers**. The data licences (`Attributions`) sit under the intro.
-  - **Recently watched** (when moss sends `watching`): the person's `Avatar` (initials; moss keeps no photos) as the
-    row's `icon`, the title, who and how long ago, and "Watched to 17:32" (where they stopped; moss keeps the
-    position, not the time spent) or a Finished pill. It replaces the stream event list: single stream
-    requests (segments, playlists) are not shown on the dashboard.
-  - **Not available yet**: `planned` rows for each gap (MOSS-REQUESTS.md).
-- States: a skeleton of the sections while the first response comes (`role="status"`); a full error inside the page;
-  partial failures in place, each also named in attention.
-- Phone: the shared settings layout stacks each intro over its panels; the buttons wrap under the title.
-- Page CSS: `Dashboard.css` (tiles, meter, header actions, skeleton). The layout is the shared `Settings.css`.
+- Header: `PageHeader` "Dashboard", "Updated <age>" (hidden on a phone), **Refresh** (reads the dashboard, the metrics
+  history and the insights again) and **Scan all libraries**.
+- **Needs attention** (`AttentionBand`, over the grid, only with problems): one row per problem, linking to where it is
+  fixed, with a Failed or Check pill. Rows come from `attentionOf` (failed jobs and scan files, unprobed and unmatched
+  items, unreadable roots, unconfigured providers, an unhealthy database, each section moss could not build).
+- A widget (`Widget`) is an Insights-style panel. Its head has a small bold title with the range in it ("Playback
+  activity · last 24 h"); at the right the figures, an "Insights ›" link and the range picker (`PresetGroup`). Its body
+  loads by itself (`QueryBody`): flat bars, then the chart, or an error with Retry in that widget only.
+- The grid, in order (columns of 12):
+
+| Widget | Columns | Source |
+| --- | --- | --- |
+| Six figures: Active streams, Egress now, People in the last 24 h, Total movies, Total shows, Storage | 2 each | dashboard `streams`, `library_counts`; metrics (newest sample); insights people (last 24 h) |
+| Server health: version, uptime, database, metadata providers, data disk free, problems | 12 | dashboard `server`, `health`, `resources`, `metadata_providers`, `attentionOf` |
+| Now playing (on the page, no panel) | 12 | dashboard `streams` |
+| Playback activity, 1h / 24h / 7d / 30d, direct play against transcode | 6 | 1h, 24h: `GET /admin/metrics` (`streams`, `transcodes`, peak per minute or hour); 7d, 30d: insights playback (`direct_plays`, `transcode_plays` per day) |
+| Egress, 1h / 24h / 7d / 30d, a line in Mbps; total and peak in the head | 6 | 1h, 24h: metrics `net.out_bytes_per_s`; 7d, 30d: insights bandwidth (`peak_bytes_per_s` per day; summary for the head) |
+| Top titles, 7d / 30d / 90d / 1y / All | 6 | insights titles (movies and shows merged by plays, top 5) |
+| Most active people, same ranges | 6 | insights people (top 5 by watch time) |
+| Libraries | 7 | dashboard `libraries`, `library_counts` |
+| Users | 5 | `GET /admin/users` |
+| Recent activity: recently watched and recent jobs | 12 | dashboard `watching`, `jobs` |
+
+- Health has no Redis or Nodes (moss has neither) and no database latency (moss does not report it).
+- Row heights follow the content (Silo's row counts are not copied); the two widgets of a row are equally tall.
+- States: a skeleton of the grid before the first answer (`role="status"`); one error if the dashboard fails; a failed
+  widget shows its own error while the rest stays.
+- Page CSS: `Dashboard.css`. The panel, rows and charts come from the Insights page's styles (`Insights.css`,
+  `components/charts/`).
 
 ## Insights
 
