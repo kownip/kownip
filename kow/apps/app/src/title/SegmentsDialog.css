@@ -1,0 +1,39 @@
+/* The Intro and credits dialog (SegmentsDialog.tsx): the episode as a bar with its times, the check and its job, then
+   whether kownip checks the series by itself. */
+.sgd { display: flex; flex-direction: column; gap: var(--space-lg); }
+.sgd-part { display: grid; gap: 12px; min-width: 0; }
+.sgd-part > * { margin: 0; }
+.sgd-part h3 { font-size: var(--fs-md); font-weight: 600; }
+.sgd-about { color: var(--muted); font-size: var(--fs-sm); }
+.btn.sgd-small { flex: none; height: 32px; padding: 0 14px; font-size: var(--fs-sm); }
+.btn.sgd-small svg { width: 14px; height: 14px; }
+
+/* The same hues as the portal's Segments pages: fixed, as the accent follows the user's theme. */
+:is(.sgd, .sgd-wide) [data-kind='recap'] { --sgd-kind: var(--muted); }
+:is(.sgd, .sgd-wide) [data-kind='intro'] { --sgd-kind: var(--positive); }
+:is(.sgd, .sgd-wide) [data-kind='credits'] { --sgd-kind: var(--warning); }
+:is(.sgd, .sgd-wide) [data-kind='post_credits'] { --sgd-kind: var(--negative); }
+:is(.sgd, .sgd-wide) [data-kind='preview'] { --sgd-kind: var(--text); }
+.sgd-bar { position: relative; height: 12px; overflow: hidden; border-radius: var(--radius-item); background: var(--surface-line); }
+.sgd-bar i { position: absolute; top: 0; bottom: 0; background: var(--sgd-kind); }
+.sgd-under { display: flex; align-items: center; justify-content: space-between; gap: 12px 20px; }
+.sgd-empty { margin: 0; color: var(--muted); font-size: var(--fs-sm); }
+.sgd-times { display: flex; flex-wrap: wrap; gap: 12px 32px; min-width: 0; margin: 0; }
+.sgd-times dt { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: var(--fs-sm); }
+.sgd-times dt::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--sgd-kind); }
+.sgd-times dd { margin: 2px 0 0; font-weight: 500; font-variant-numeric: tabular-nums; }
+.sgd-lock { display: inline-flex; }
+.sgd-lock svg { width: 12px; height: 12px; }
+
+.sgd-acts { display: flex; flex-wrap: wrap; gap: 10px; }
+.sgd-acts .btn svg { flex: none; width: 18px; height: 18px; }
+.sgd-job { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 12px 12px 14px; overflow: hidden; border-radius: var(--radius-nested); }
+.sgd-job-text { display: grid; gap: 2px; min-width: 0; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.sgd-job-text b { color: var(--muted); font-size: var(--fs-xs); font-weight: 500; }
+.sgd-progress { position: absolute; right: 0; bottom: 0; left: 0; height: 3px; background: var(--surface-line); }
+.sgd-progress i { display: block; height: 100%; background: var(--accent); transition: width var(--dur-fast) var(--ease-out); }
+.sgd-auto { justify-items: start; padding-top: var(--space-lg); border-top: 1px solid var(--surface-line); }
+
+@media (max-width: 760px) {
+  .sgd-acts .btn { flex: 1 1 auto; justify-content: center; }
+}

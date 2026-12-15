@@ -1,0 +1,104 @@
+/* The times editor of the Intro and credits dialog: the sound with its marks and edges (SegmentsTrack.tsx), then the
+   fields and what kownip found (SegmentsEditor.tsx). --sgd-kind is the hue of the kind (SegmentsDialog.css). */
+.drawer.tdlg.sgd-wide { --modal-w: var(--modal-w-form-nav); }
+.sge-foot { display: contents; }
+.sge { display: grid; gap: var(--space-md); min-width: 0; }
+.sge > * { min-width: 0; margin: 0; }
+
+.sgt { display: grid; gap: 8px; }
+/* The room at the sides is for the edges: one at 0:00 or at the end can still be held. */
+.sgt-scroll { touch-action: pan-x pan-y; /* two fingers zoom the timeline, not the page */ position: relative; padding-inline: 28px; overflow-x: auto; overflow-y: hidden; border-radius: var(--radius-nested); overscroll-behavior-x: contain; }
+.sgt-track { position: relative; padding-bottom: 10px; }
+.sgt-ticks { position: relative; height: 28px; color: var(--muted); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; }
+.sgt-ticks span { position: absolute; bottom: 4px; padding-left: 5px; white-space: nowrap; }
+.sgt-ticks span::before { content: ''; position: absolute; bottom: -4px; left: 0; width: 1px; height: 12px; background: var(--surface-line); }
+.sgt-marks { padding-block: 6px; border-top: 1px solid var(--surface-faint); }
+.sgt-marks div { position: relative; height: 22px; }
+.sgt-marks i { position: absolute; bottom: 0; height: 4px; border-radius: var(--radius-control); background: var(--sgd-kind); }
+.sgt-marks span { position: absolute; top: 0; color: var(--muted); font-size: var(--fs-2xs); line-height: 16px; white-space: nowrap; }
+/* The pictures are tiles 16:9 with a gap between them; the empty tiles show where the pictures will come. */
+.sgt-line { --gap: 3px; position: relative; border-top: 1px solid var(--surface-faint); background: linear-gradient(to right, var(--surface-faint) calc(100% - var(--gap)), transparent 0) 0 0 / calc(100% / var(--slots)) calc(100% - var(--gap)) repeat-x; }
+.sgt-chunk { position: absolute; top: 0; bottom: var(--gap); display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; }
+.sgt-chunk i { margin-right: var(--gap); border-radius: var(--radius-item); background-repeat: no-repeat; }
+.sgt-missing { margin: 0; color: var(--muted); font-size: var(--fs-sm); }
+/* The picture under the pointer, over the tabs above if it must. */
+.sgt { position: relative; }
+.sgt-peek { position: absolute; z-index: 2; display: grid; align-items: end; justify-items: center; width: 160px; height: 90px; border-radius: var(--radius-item); box-shadow: 0 0 0 1px var(--surface-edge), var(--shadow-float); pointer-events: none; }
+.sgt-peek span { margin-bottom: 4px; padding: 1px 8px; border-radius: var(--radius-control); background: var(--glass-heavy); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.sgt-mark { position: absolute; top: 0; bottom: 0; border-inline: 1px dashed var(--sgd-kind); pointer-events: none; z-index: 1; }
+/* The pictures sit under a 20px strip for the clip's title and the tops of its handles. */
+.sgt-stage { position: relative; padding-top: 20px; }
+.sgt-dim { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--ground) 62%, transparent); pointer-events: none; }
+.sgt-clip { position: absolute; z-index: 1; top: 0; bottom: 0; min-width: 2px; border: 2px solid var(--sgd-kind); border-radius: var(--radius-item) var(--radius-item) 0 0; pointer-events: none; }
+.sgt-clip span { position: absolute; top: 0; right: 0; left: 0; height: 18px; padding: 0 8px; overflow: hidden; background: var(--sgd-kind); color: var(--ground); font-size: var(--fs-2xs); font-weight: 600; line-height: 18px; white-space: nowrap; text-overflow: ellipsis; }
+/* A trim handle, outside the clip like a bracket: it is 14px wide, and the pointer also takes 10px beyond it. */
+.sgt-edge { position: absolute; z-index: 2; top: 0; bottom: 0; width: 14px; padding: 0; border: 0; background: none; cursor: ew-resize; touch-action: none; }
+.sgt-edge[data-edge='start'] { transform: translateX(calc(-100% - 2px)); }
+.sgt-edge[data-edge='end'] { transform: translateX(2px); }
+.sgt-edge::before { content: ''; position: absolute; top: 0; bottom: 0; width: 24px; }
+.sgt-edge[data-edge='start']::before { right: 0; }
+.sgt-edge[data-edge='end']::before { left: 0; }
+.sgt-edge i { position: absolute; inset: 0; display: grid; place-items: center; background: var(--sgd-kind); transition: filter var(--dur-fast) var(--ease-soft); }
+.sgt-edge[data-edge='start'] i { border-radius: var(--radius-item) 0 0 var(--radius-item); }
+.sgt-edge[data-edge='end'] i { border-radius: 0 var(--radius-item) var(--radius-item) 0; }
+/* The grip: two lines. */
+.sgt-edge i::after { content: ''; width: 4px; height: 18px; border-inline: 1.5px solid color-mix(in srgb, var(--ground) 55%, transparent); }
+.sgt-edge:is(:hover, :active) i { filter: brightness(1.2); }
+.sgt-edge:focus-visible:where([data-input-mode="keyboard"] *) { outline: 0; }
+.sgt-edge:focus-visible:where([data-input-mode="keyboard"] *) i { box-shadow: 0 0 0 2px var(--text); }
+.sgt-foot { display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap; }
+.sgt-overview { position: relative; height: 22px; border-radius: var(--radius-item); background: var(--surface-faint); touch-action: none; cursor: pointer; overflow: hidden; }
+.sgt-overview i { position: absolute; top: 0; bottom: 0; }
+.sgt-ov-mark { top: auto !important; height: 4px; bottom: 0 !important; background: var(--sgd-kind); opacity: 0.6; }
+.sgt-ov-range { background: color-mix(in srgb, var(--sgd-kind) 45%, transparent); }
+.sgt-ov-view { border: 1px solid var(--text); border-radius: var(--radius-item); box-shadow: 0 0 0 100vmax color-mix(in srgb, var(--ground) 45%, transparent); }
+.sgt-zoomer { display: flex; align-items: center; }
+.sgt-foot .icon-btn { width: 32px; height: 32px; margin: 0; }
+.sgt-foot .icon-btn svg { width: 18px; height: 18px; }
+.sgt-foot .icon-btn:disabled { opacity: 0.4; cursor: default; }
+.sgt-zoom { min-width: 3ch; text-align: center; color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.sgt-key { display: flex; flex: 1; flex-wrap: wrap; gap: 4px 20px; margin: 0; padding: 0; color: var(--muted); font-size: var(--fs-xs); list-style: none; }
+.sgt-key li { display: flex; align-items: center; gap: 8px; }
+.sgt-key li::before { content: ''; width: 14px; height: 12px; }
+.sgt-key [data-key='range']::before { border: 2px solid var(--sgd-kind); border-top-width: 5px; border-radius: 2px; }
+.sgt-key [data-key='mark']::before { border-inline: 1px dashed var(--sgd-kind); border-bottom: 3px solid var(--sgd-kind); }
+
+.sge-says { color: var(--muted); font-size: var(--fs-sm); }
+.sge-link { padding: 0; border: 0; background: none; color: var(--text); font: inherit; text-decoration: underline; cursor: pointer; }
+.sge-error { color: var(--pill-negative-ink); font-size: var(--fs-sm); }
+.sge-found { padding-top: var(--space-md); border-top: 1px solid var(--surface-line); }
+.sge-found h3 { margin: 0 0 4px; font-size: var(--fs-md); font-weight: 600; }
+.sge-found ul { margin: 0; padding: 0; list-style: none; }
+.sge-found li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; }
+.sge-found li + li { border-top: 1px solid var(--surface-faint); }
+.sge-found b { display: block; font-weight: 500; font-variant-numeric: tabular-nums; }
+.sge-found small { color: var(--muted); font-size: var(--fs-xs); }
+.sge-used { color: var(--muted); font-size: var(--fs-sm); }
+
+
+.sge-panel { display: grid; gap: var(--space-md); min-width: 0; }
+
+.sge-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.sge-head .kow-tabs { margin: 0; }
+.sge-state { color: var(--muted); font-size: var(--fs-sm); }
+.sge-state[data-state='hand'] { color: var(--text); }
+.sge-state { font-size: var(--fs-md); }
+
+.sge-times { display: grid; grid-template-columns: 1fr 1fr; gap: var(--gap); }
+/* A card: the picture at the time on the left, the time and its buttons on the right. */
+.sge-card { display: grid; grid-template: 'name name' auto 'frame time' auto / 160px 1fr; align-items: center; gap: 8px 14px; padding: 12px; border-radius: var(--radius-nested); }
+.sge-card-name { grid-area: name; color: var(--muted); font-size: var(--fs-sm); }
+.sge-frame { grid-area: frame; width: 100%; aspect-ratio: 16 / 9; border-radius: var(--radius-item); background: var(--surface-faint) center / cover no-repeat; }
+.sge-card-time { grid-area: time; display: flex; align-items: center; gap: 4px; min-width: 0; }
+.sge-card-time .icon-btn { width: 36px; height: 36px; margin: 0; }
+.sge-card-time .kow-input { flex: 1; min-width: 0; padding-inline: 6px; text-align: center; font-variant-numeric: tabular-nums; }
+.sge-empty { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 16px; border-radius: var(--radius-nested); }
+.sge-empty p { margin: 0; color: var(--muted); font-size: var(--fs-sm); }
+.sge-foot-start { display: flex; flex-wrap: wrap; gap: 10px; }
+.sge-foot-start .btn svg { flex: none; width: 16px; height: 16px; }
+
+@media (max-width: 760px) {
+  .sge-times { grid-template-columns: 1fr; }
+  .sge-card { grid-template-columns: 120px 1fr; }
+  .sge-foot-start { flex: 1 1 100%; }
+  }

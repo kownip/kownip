@@ -3,7 +3,7 @@
 import { useId, useRef, useState } from 'react'
 import { useParams, useSearchParams } from 'react-router'
 import { ApiError, BackIcon, Checkbox, Drawer, ErrorPanel, LockIcon, Surface, TextInput, useErrorToast, usePhoneLayout } from '@kow/shared'
-import { useChangeSegmentFile, useFileChanging, useItemFiles, useSegmentFile, type AdminSegment, type FileChange, type SegmentFile, type SegmentKind } from '../api/queries/segments'
+import { useChangeSegmentFile, useFileChanging, useItemFiles, useSegmentFile, type AdminSegment, type FileChange, type SegmentFile, type SegmentKind } from '../../queries/segments'
 import { FormNotice } from '../components/ModalForm'
 import { SEGMENTS_PATH } from '../components/navItems'
 import { Link, Navigate } from '../router'

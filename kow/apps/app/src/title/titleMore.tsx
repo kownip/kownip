@@ -12,6 +12,7 @@ import { useTitleActionEntries, type TitleAction } from './TitleActions'
 import { MovieMonitoringDialog, SeriesMonitoringDialog } from './MonitoringDialog'
 import { ManageFilesDialog } from './ManageFilesDialog'
 import { HistoryDialog } from './HistoryDialog'
+import { SegmentsDialog } from './SegmentsDialog'
 import { EditTitleDialog } from './EditTitleDialog'
 import { DeleteTitleDialog } from './DeleteTitleDialog'
 import { movieTarget, useTitleSearch, useWantedCount } from './searches'
@@ -71,11 +72,11 @@ export function useTitleMore({ kind, id, name, title, fileId, onDeleted }: {
   const onSearchMonitored = () => void startSearch(kind, id)
   const wanted = useWantedCount(kind === 'series' ? id : undefined)
   const [manualMovie, setManualMovie] = useState(false)
-  // The title editing dialog that is open (Manage files, History, Monitoring, Edit, Delete).
+  // The title editing dialog that is open (Manage files, History, Intro and credits, Monitoring, Edit, Delete).
   const [dialog, setDialog] = useState<TitleAction | null>(null)
   const closeDialog = () => setDialog(null)
   const openAction: Partial<Record<TitleAction, () => void>> = {
-    files: () => setDialog('files'), history: () => setDialog('history'), monitoring: () => setDialog('monitoring'), edit: () => setDialog('edit'), delete: () => setDialog('delete'),
+    files: () => setDialog('files'), history: () => setDialog('history'), segments: () => setDialog('segments'), monitoring: () => setDialog('monitoring'), edit: () => setDialog('edit'), delete: () => setDialog('delete'),
   }
   const ref = { kind, id, title: name }
   const overview = useOverviewSetting()
@@ -105,6 +106,7 @@ export function useTitleMore({ kind, id, name, title, fileId, onDeleted }: {
     {reporting && <ReportProblemDialog kind={kind} id={id} name={movieName} onClose={() => setReporting(false)} />}
     {dialog === 'files' && <ManageFilesDialog title={ref} onClose={closeDialog} />}
     {dialog === 'history' && <HistoryDialog title={ref} onClose={closeDialog} />}
+    {dialog === 'segments' && <SegmentsDialog series={{ id, title: name, library_id: title?.kind === 'series' ? title.series.library_id : undefined }} onClose={closeDialog} />}
     {dialog === 'edit' && <EditTitleDialog title={ref} onClose={closeDialog} />}
     {dialog === 'delete' && <DeleteTitleDialog title={ref} onClose={closeDialog} onDeleted={() => { closeDialog(); onDeleted() }} />}
   </>

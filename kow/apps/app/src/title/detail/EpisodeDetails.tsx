@@ -25,11 +25,11 @@ export function episodeLinks(series: Series, ep: EpisodeListItem, full?: Episode
     and fades out; the title, "date · length", Play and Watched sit on it. Under it: the full overview, then the
     credits, the file and the links. Previous and Next in its header step through the season and
     select that row in the list. Playing closes the panel first, so the player is not under it. */
-export function EpisodeDetails({ items, current, onStep, series, season, progress, play, onClose, rememberReturn, searches }: {
+export function EpisodeDetails({ items, current, onStep, series, season, progress, play, onClose, rememberReturn, adminEntries }: {
   items: EpisodeListItem[]; current: string; onStep: (key: string) => void; series: Series; season: Season
   progress: Map<string, Progress>; play: Play; onClose: () => void; rememberReturn: (id: string) => void
-  /** An administrator's searches for an episode (none for anyone else). */
-  searches: (ep: EpisodeListItem) => MenuEntry[]
+  /** An administrator's entries for an episode: the searches, and Intro and credits for one with a file (none for anyone else). */
+  adminEntries: (ep: EpisodeListItem) => MenuEntry[]
 }) {
   const index = items.findIndex((e) => episodeKey(e) === current)
   const ep = items[index]!
@@ -45,14 +45,14 @@ export function EpisodeDetails({ items, current, onStep, series, season, progres
   const after = items[index + 1]
   const start = (at: number) => { if (!owned) return; onClose(); play(ep.id, at, title, episodeEyebrow(series.title, season, ep), () => rememberReturn(ep.id)) }
   const toggle = () => { if (owned) toggleWatched(ep.id, p, (ep.runtime_s ?? 0) * 1000, ep.series_id) }
-  const episodeSearches = searches(ep)
-  // More holds what is not a button in the hero: Play from beginning (part watched only), Download, then the searches.
+  const forAdmin = adminEntries(ep)
+  // More holds what is not a button in the hero: Play from beginning (part watched only), Download, then the administrator's entries.
   const fileDownload = owned ? download(mainFile(ep.files)) : undefined
   const playing: MenuEntry[] = [
     ...(partial ? [{ label: 'Play from beginning', icon: <RefreshIcon />, onSelect: () => start(0) }] : []),
     ...(fileDownload ? [{ label: 'Download', icon: <DownloadIcon />, onSelect: fileDownload }] : []),
   ]
-  const more: MenuEntry[] = owned ? (playing.length ? [...playing, ...withSeparator(episodeSearches)] : episodeSearches) : []
+  const more: MenuEntry[] = owned ? (playing.length ? [...playing, ...withSeparator(forAdmin)] : forAdmin) : []
   // The header floats over the picture, so its buttons are glass.
   const actions = (
     <>
@@ -78,9 +78,9 @@ export function EpisodeDetails({ items, current, onStep, series, season, progres
               <HeroButton aria-pressed={watched} onClick={toggle}><CheckIcon />{watched ? 'Watched' : 'Mark watched'}</HeroButton>
               {more.length > 0 && <HeroMenu label="More for this episode" items={more}><DotsIcon /></HeroMenu>}
             </HeroActions>
-          ) : episodeSearches.length > 0 && (
+          ) : forAdmin.length > 0 && (
             <HeroActions className="td-hero-acts">
-              {episodeSearches.flatMap((entry, i) => (typeof entry === 'object' && 'onSelect' in entry
+              {forAdmin.flatMap((entry, i) => (typeof entry === 'object' && 'onSelect' in entry
                 ? [<HeroButton key={entry.label} primary={i === 0} disabled={entry.disabled} onClick={entry.onSelect}>{entry.icon}{entry.label.replace('…', '')}</HeroButton>]
                 : []))}
             </HeroActions>

@@ -2,7 +2,7 @@
 // detection reads the series.
 import { useParams } from 'react-router'
 import { ApiError, BackIcon, ErrorPanel, Segmented, useErrorToast } from '@kow/shared'
-import { useSegmentScope, useSegmentSeries, useSeriesInfo, useSetSeriesScope } from '../api/queries/segments'
+import { useSegmentScope, useSegmentSeries, useSeriesInfo, useSetSeriesScope } from '../../queries/segments'
 import { SEGMENTS_PATH } from '../components/navItems'
 import { Link } from '../router'
 import { RULE_LABEL, filePath, groupBySeason, includeOf, ruleOf, type SeriesRule } from './segmentsModel'
