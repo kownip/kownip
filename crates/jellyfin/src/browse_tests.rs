@@ -18,7 +18,7 @@ use crate::tests::{request, Answer, Harness};
 
 /// The probe of Dune's file: HEVC HDR10, two audio tracks, a text and an
 /// image subtitle.
-const DUNE_PROBE: &str = r#"{
+pub(crate) const DUNE_PROBE: &str = r#"{
   "container": "matroska", "size_bytes": 100, "duration_ms": 7200000, "bitrate_bps": 20000000,
   "tracks": [
     {"index": 0, "number": 1, "type": "video", "codec": "hvc1.2.4.L150.B0", "codec_name": "hevc",
@@ -562,8 +562,21 @@ async fn media_streams_share_one_numbering() {
     assert_eq!(streams[1]["Language"], json!("eng"));
     assert_eq!(streams[3]["Codec"], json!("subrip"));
     assert_eq!(streams[3]["IsTextSubtitleStream"], json!(true));
-    assert_eq!(streams[3]["DeliveryMethod"], json!("Embed"));
+    // A text subtitle is offered as a file of its own, as PlaybackInfo
+    // offers it; it stays in the file.
+    assert_eq!(streams[3]["DeliveryMethod"], json!("External"));
+    assert_eq!(
+        streams[3]["DeliveryUrl"],
+        json!(format!(
+            "/Videos/{}/{}/Subtitles/3/0/Stream.srt?ApiKey={}",
+            f.dune.id,
+            crate::ids::media_source(&f.dune_file.id),
+            f.token
+        ))
+    );
     assert_eq!(streams[3]["IsExternal"], json!(false));
+    assert_eq!(streams[4]["DeliveryMethod"], json!("Embed"));
+    assert!(streams[4].get("DeliveryUrl").is_none());
     assert_eq!(streams[4]["Codec"], json!("PGSSUB"));
     assert_eq!(streams[4]["IsTextSubtitleStream"], json!(false));
     assert_eq!(streams[4]["SupportsExternalStream"], json!(false));

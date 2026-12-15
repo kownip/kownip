@@ -186,12 +186,7 @@ async fn delete(
     CurrentUser(user): CurrentUser,
     Path(id): Path<String>,
 ) -> Result<Response, Failure> {
-    let kind = h.guard_item(&user, &id).await?;
-    h.service
-        .store
-        .delete(&user.id, &kind, &id)
-        .await
-        .map_err(internal)?;
+    h.service.clear(&user, &id).await.map_err(service_failure)?;
     // Cannot fail: the status is a literal and no header value is set.
     Ok(Response::builder()
         .status(StatusCode::NO_CONTENT)

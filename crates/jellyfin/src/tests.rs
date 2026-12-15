@@ -39,6 +39,106 @@ pub(crate) struct Harness {
     pub(crate) db: dbtest::TestDb,
 }
 
+/// The WebVTT document [`TestEngine`] answers for every subtitle track.
+pub(crate) const TEST_VTT: &str =
+    "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nOne\n\n00:00:03.000 --> 00:00:04.500\n<i>Two</i>\n";
+
+/// The engine of the tests: moss-mock's canned engine, which also answers
+/// the whole WebVTT and ASS documents of every subtitle track.
+pub(crate) struct TestEngine(moss_mock::vod::Engine);
+
+#[async_trait::async_trait]
+impl moss_vodengine::Engine for TestEngine {
+    async fn serve(&self, request: moss_vodengine::VodRequest) -> moss_vodengine::VodResponse {
+        let body = if request.path.starts_with("/dash/") && request.path.ends_with(".vtt") {
+            TEST_VTT.as_bytes().to_vec()
+        } else if request.path.starts_with("/hls/") && request.path.ends_with(".ass") {
+            b"[Script Info]\nTitle: test\n".to_vec()
+        } else {
+            return self.0.serve(request).await;
+        };
+        moss_vodengine::VodResponse {
+            status: 200,
+            body,
+            ..moss_vodengine::VodResponse::default()
+        }
+    }
+    async fn probe(
+        &self,
+        id: &str,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> moss_vodengine::Result<moss_vodengine::MediaInfo> {
+        self.0.probe(id, cancel).await
+    }
+    async fn capabilities(&self) -> moss_vodengine::Capabilities {
+        self.0.capabilities().await
+    }
+    async fn can_serve(
+        &self,
+        info: &moss_vodengine::MediaInfo,
+        target: &moss_vodengine::Target,
+    ) -> moss_vodengine::Result<moss_vodengine::Verdict> {
+        self.0.can_serve(info, target).await
+    }
+    async fn location(
+        &self,
+        id: &str,
+        target: &moss_vodengine::Target,
+    ) -> moss_vodengine::Result<String> {
+        self.0.location(id, target).await
+    }
+    async fn with_engine(
+        &self,
+        task: moss_vodengine::EngineTask,
+    ) -> moss_vodengine::Result<moss_vodengine::TaskOutput> {
+        self.0.with_engine(task).await
+    }
+    async fn invalidate(&self, id: &str) {
+        self.0.invalidate(id).await
+    }
+    async fn release(&self, id: &str) {
+        self.0.release(id).await
+    }
+    async fn set_hardware(
+        &self,
+        settings: &moss_vodengine::HWSettings,
+    ) -> moss_vodengine::Result<()> {
+        self.0.set_hardware(settings).await
+    }
+    async fn close(&self) -> moss_vodengine::Result<()> {
+        self.0.close().await
+    }
+}
+
+/// Opens a registry session for each playback start, as the app does.
+struct RegistrySessions(Arc<moss_playback::sessions::Registry>);
+
+#[async_trait::async_trait]
+impl moss_playback::start::Sessions for RegistrySessions {
+    async fn open(
+        &self,
+        opened: moss_playback::start::OpenedSession,
+        now: Timestamp,
+    ) -> Result<String, String> {
+        use moss_playback::sessions;
+        let mut session = sessions::Session::default();
+        session.user = sessions::User {
+            id: opened.user_id,
+            name: String::new(),
+        };
+        session.item = sessions::Item {
+            id: opened.item_id,
+            kind: opened.kind,
+            ..sessions::Item::default()
+        };
+        session.file_id = opened.file_id;
+        session.mode = opened.mode;
+        session.expires_at = opened.expires_at;
+        session.client_name = opened.client_name;
+        Ok(self.0.start(session, now))
+    }
+}
+
 /// Library grants a test sets.
 #[derive(Default)]
 pub(crate) struct Grants(std::sync::Mutex<std::collections::HashMap<String, Vec<String>>>);
@@ -131,6 +231,45 @@ impl Harness {
             Arc::new(|| "Living room".to_string()),
             Arc::new(move || url.clone()),
         );
+        let engine = Arc::new(TestEngine(
+            moss_mock::vod::new(std::collections::BTreeMap::new()).build(),
+        ));
+        let signer = Arc::new(
+            moss_playback::signedlink::Signer::new(&moss_platform::secrets::Secret::new(
+                "test-signing-key-0123456789",
+            ))
+            .expect("signer"),
+        );
+        let registry = Arc::new(moss_playback::sessions::Registry::new(
+            Duration(60 * 1_000_000_000),
+            Duration(600 * 1_000_000_000),
+        ));
+        let ttl = Duration(3600 * 1_000_000_000);
+        let start = moss_playback::start::Service::new(
+            Arc::clone(&store) as Arc<dyn moss_playback::start::Items>,
+            Arc::clone(&engine) as Arc<dyn moss_playback::start::Engine>,
+            Arc::clone(&signer) as Arc<dyn moss_playback::start::Signer>,
+            ttl,
+        )
+        .with_access(
+            Arc::clone(&grants) as Arc<dyn moss_platform::identity::Access>,
+            Arc::clone(&store) as Arc<dyn moss_playback::start::OwnerLibraries>,
+        )
+        .with_sessions(Arc::new(RegistrySessions(Arc::clone(&registry))));
+        let downloads =
+            moss_files::download::Downloads::new(Arc::clone(&store), signer, Arc::new(move || ttl))
+                .with_access(Arc::clone(&grants) as Arc<dyn moss_platform::identity::Access>);
+        let playback = Arc::new(Playback {
+            start,
+            downloads,
+            sessions: Arc::clone(&registry),
+            stopper: moss_playback::sessions::Stopper::new(
+                Arc::clone(&registry),
+                Arc::clone(&engine) as Arc<dyn moss_vodengine::Engine>,
+            ),
+            engine: Arc::clone(&engine) as Arc<dyn moss_vodengine::Engine>,
+            counter: moss_playback::mediabytes::Counter::new(None),
+        });
         let context = Context {
             auth,
             users: Arc::clone(&users),
@@ -138,6 +277,7 @@ impl Harness {
             server: Arc::new(server),
             trusted_proxies: Arc::new(TrustedProxies::from_text("")),
             media,
+            playback,
         };
         Harness {
             context,

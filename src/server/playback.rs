@@ -1,6 +1,7 @@
 //! The server-level adapters between the playback packages: the playback
-//! session registry as the start endpoint's sessions. Port of the non-HTTP half
-//! of `internal/server/sessions.go`.
+//! start built from the app's services, and the playback session registry
+//! as the start endpoint's sessions. Port of the non-HTTP half of
+//! `internal/server/sessions.go`.
 
 use std::sync::Arc;
 
@@ -15,6 +16,73 @@ use moss_platform::identity::CurrentUser;
 use moss_platform::timestamp::Timestamp;
 use moss_playback::sessions::{self, Audio, Output, Registry, Video};
 use moss_playback::start;
+
+/// The services a playback start is built from.
+pub(crate) struct StartParts {
+    pub store: Arc<moss_catalog::Store>,
+    pub engine: Arc<dyn moss_vodengine::Engine>,
+    pub signer: Arc<moss_playback::signedlink::Signer>,
+    /// The link lifetime, read at every start.
+    pub ttl: Arc<dyn Fn() -> moss_platform::timestamp::Duration + Send + Sync>,
+    pub progress: Arc<moss_playback::progress::Store>,
+    pub thresholds: Arc<moss_playback::progress::Thresholds>,
+    pub defaults: Arc<moss_playback::selection::DefaultsHolder>,
+    pub preferences: Arc<moss_accounts::preferences::Store>,
+    pub db: moss_platform::db::Db,
+    pub access: Arc<dyn moss_platform::identity::Access>,
+    pub prober: Arc<dyn moss_catalog::probe::Prober>,
+    pub opener: Arc<dyn moss_vodengine::storage::stream::Opener>,
+    pub admission: Arc<moss_playback::admission::Limiter>,
+    pub sessions: Arc<Registry>,
+}
+
+/// The playback start with every collaborator the app holds but the Lounge
+/// Room passes, which only `/api/v1` adds. Every client layer starts
+/// playback through one built here.
+pub(crate) fn start_service(parts: StartParts) -> start::Service {
+    let ttl = (parts.ttl)();
+    start::Service::new(
+        Arc::clone(&parts.store) as Arc<dyn start::Items>,
+        Arc::new(StartEngine {
+            inner: parts.engine,
+        }) as Arc<dyn start::Engine>,
+        parts.signer as Arc<dyn start::Signer>,
+        ttl,
+    )
+    .with_progress(Arc::new(
+        moss_playback::progress::resume::ResumeLookup::new(parts.progress)
+            .with_thresholds(Some(parts.thresholds)),
+    ))
+    .with_defaults(parts.defaults)
+    .with_user_preferences(Arc::new(start::StoredPreferences::new(parts.preferences)))
+    .with_db(parts.db)
+    .with_segments()
+    .with_access(
+        parts.access,
+        Arc::clone(&parts.store) as Arc<dyn start::OwnerLibraries>,
+    )
+    .with_prober(parts.prober, start::DEFAULT_PROBE_TIMEOUT)
+    .with_sources(Arc::new(
+        moss_playback::sources::StreamSources::new(Arc::clone(&parts.store))
+            .with_opener(parts.opener),
+    ))
+    .with_admission(parts.admission as Arc<dyn start::Admission>)
+    .with_ttl_provider(parts.ttl)
+    .with_sessions(Arc::new(StartSessions::new(parts.sessions)))
+}
+
+/// The playback start's view of the engine: the one conversation it has with
+/// it (O31).
+struct StartEngine {
+    inner: Arc<dyn moss_vodengine::Engine>,
+}
+
+#[async_trait]
+impl start::Engine for StartEngine {
+    async fn plan(&self, plan: start::EnginePlan) -> moss_vodengine::Result<start::EngineAnswers> {
+        moss_vodengine::run_on_engine(&*self.inner, move |sync| start::plan_on(sync, plan)).await
+    }
+}
 
 /// Opens a playback session for each answer of the start endpoint.
 pub struct StartSessions {
@@ -93,25 +161,22 @@ fn session_output(facts: &start::OutputFacts) -> Output {
 /// listed session plays the same file, vod stops the file's transcode runs
 /// that no request is reading from, instead of waiting for its idle reaper.
 pub struct PlaybackStop {
-    registry: Arc<Registry>,
-    engine: Arc<dyn moss_vodengine::Engine>,
-    now: Arc<dyn Fn() -> Timestamp + Send + Sync>,
+    stopper: moss_playback::sessions::Stopper,
 }
 
 impl PlaybackStop {
     /// Stops sessions of `registry`, releasing runs through `engine`.
     pub fn new(registry: Arc<Registry>, engine: Arc<dyn moss_vodengine::Engine>) -> PlaybackStop {
         PlaybackStop {
-            registry,
-            engine,
-            now: Arc::new(Timestamp::now),
+            stopper: moss_playback::sessions::Stopper::new(registry, engine),
         }
     }
 
     /// Overrides the time source.
-    pub fn with_clock(mut self, now: Arc<dyn Fn() -> Timestamp + Send + Sync>) -> PlaybackStop {
-        self.now = now;
-        self
+    pub fn with_clock(self, now: Arc<dyn Fn() -> Timestamp + Send + Sync>) -> PlaybackStop {
+        PlaybackStop {
+            stopper: self.stopper.with_clock(now),
+        }
     }
 
     /// Registers the route.
@@ -129,37 +194,12 @@ async fn stop(
     CurrentUser(user): CurrentUser,
     Path(id): Path<String>,
 ) -> Result<Response, Failure> {
-    let Some(stopped) = h.registry.stop(&id, &user.id, (h.now)()) else {
+    if !h.stopper.stop(&user, &id).await {
         return Err(api::not_found("session", &id, "playback session not found").into());
-    };
-    let session = &stopped.session;
-    tracing::info!(
-        user = %user.username,
-        item = %session.item.id,
-        file = %session.file_id,
-        mode = %session.mode,
-        released = !stopped.file_still_played,
-        "playback: {} stopped watching {}",
-        user.username,
-        watched_title(&session.item)
-    );
-    if !stopped.file_still_played && session.mode == moss_vodengine::MODE_TRANSCODE {
-        h.engine.release(&session.file_id).await;
     }
     let mut response = Response::new(axum::body::Body::empty());
     *response.status_mut() = StatusCode::NO_CONTENT;
     Ok(response)
-}
-
-/// The title a log line names: "Alien (1979)" or "Lost S1E1".
-fn watched_title(item: &sessions::Item) -> String {
-    if !item.series_title.is_empty() {
-        return format!("{} S{}E{}", item.series_title, item.season, item.episode);
-    }
-    if item.year > 0 {
-        return format!("{} ({})", item.title, item.year);
-    }
-    item.title.clone()
 }
 
 // --- the streams section's source --------------------------------------

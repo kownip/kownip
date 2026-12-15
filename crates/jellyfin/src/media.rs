@@ -53,6 +53,8 @@ pub struct MediaSource {
     pub media_attachments: Vec<serde_json::Value>,
     pub transcoding_sub_protocol: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub direct_stream_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub bitrate: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_audio_stream_index: Option<i64>,
@@ -118,12 +120,80 @@ impl MediaSource {
             required_http_headers: BTreeMap::new(),
             media_attachments: Vec::new(),
             transcoding_sub_protocol: "http",
+            direct_stream_url: None,
             bitrate,
             default_audio_stream_index: default_audio,
             default_subtitle_stream_index: default_subtitle,
             media_streams: streams,
         }
     }
+}
+
+impl MediaSource {
+    /// Offers each text subtitle of the source as a file of its own,
+    /// converted to the format `format` picks for its codec (see
+    /// [`subtitle_format`]): `External`, with the `DeliveryUrl` of the
+    /// subtitle route for item `item_id`, signed with `token`. The track stays
+    /// in the file (`IsExternal` is false). Picture subtitles stay `Embed`.
+    pub fn deliver_subtitles(
+        &mut self,
+        item_id: &str,
+        token: &str,
+        format: impl Fn(&str) -> Option<&'static str>,
+    ) {
+        for stream in &mut self.media_streams {
+            if stream.kind != "Subtitle" || !stream.is_text_subtitle_stream {
+                continue;
+            }
+            let Some(format) = format(&stream.codec) else {
+                continue;
+            };
+            stream.delivery_method = Some("External");
+            stream.delivery_url = Some(with_token(
+                format!(
+                    "/Videos/{item_id}/{}/Subtitles/{}/0/Stream.{format}",
+                    self.id, stream.index
+                ),
+                token,
+                '?',
+            ));
+        }
+    }
+}
+
+/// `url` with `ApiKey={token}` added after `join` (`?` or `&`); as it is
+/// when `token` is empty.
+pub fn with_token(url: String, token: &str, join: char) -> String {
+    if token.is_empty() {
+        return url;
+    }
+    let encoded: String = url::form_urlencoded::byte_serialize(token.as_bytes()).collect();
+    format!("{url}{join}ApiKey={encoded}")
+}
+
+/// The format a text subtitle with the Jellyfin codec `codec` is served
+/// in, among `accepted` (`None`: any): its own format when accepted, else
+/// SRT, else WebVTT. `None` when none fits or moss cannot convert it.
+pub fn subtitle_format(codec: &str, accepted: Option<&[String]>) -> Option<&'static str> {
+    let own = match codec.to_ascii_lowercase().as_str() {
+        "subrip" | "srt" | "mov_text" => "srt",
+        "ass" | "ssa" => "ass",
+        "webvtt" | "vtt" => "vtt",
+        _ => return None,
+    };
+    let Some(accepted) = accepted else {
+        return Some(own);
+    };
+    let takes = |format: &str| {
+        accepted.iter().any(|a| {
+            let a = a.to_ascii_lowercase();
+            a == format
+                || (format == "srt" && a == "subrip")
+                || (format == "vtt" && a == "webvtt")
+                || (format == "ass" && a == "ssa")
+        })
+    };
+    [own, "srt", "vtt"].into_iter().find(|f| takes(f))
 }
 
 /// The sources of the files of an item that can play: probed files only.
@@ -184,6 +254,8 @@ pub struct MediaStream {
     pub supports_external_stream: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub delivery_method: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivery_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "IsAVC")]
     pub is_avc: Option<bool>,
@@ -255,6 +327,15 @@ pub fn stream_track(file: &FileDetail, index: i64) -> Option<StreamTrack> {
         number: track.number,
         codec: track.codec_name,
     })
+}
+
+/// The stream index of the track of `kind` numbered `number` among its
+/// kind (vod's numbering); `None` when `file` has no such track.
+pub fn stream_index(file: &FileDetail, kind: TrackKind, number: i64) -> Option<i64> {
+    tracks(file)
+        .iter()
+        .position(|t| t.kind == kind && t.number == number)
+        .and_then(|at| i64::try_from(at).ok())
 }
 
 /// The streams of `file`, numbered from 0.
@@ -408,6 +489,7 @@ fn stream(index: i64, track: Track) -> MediaStream {
         is_text_subtitle_stream: false,
         supports_external_stream: false,
         delivery_method: None,
+        delivery_url: None,
         is_avc: None,
         profile: None,
         level: None,

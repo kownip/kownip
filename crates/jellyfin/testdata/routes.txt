@@ -2,6 +2,11 @@
 # The routes match without the case of their words, after an /emby or
 # /jellyfin prefix, and with trailing slashes. A change here is a change of
 # what the apps can call: the test fails until this file says the same.
+DELETE /UserFavoriteItems/{id}
+DELETE /UserPlayedItems/{id}
+DELETE /Users/{id}/FavoriteItems/{item}
+DELETE /Users/{id}/PlayedItems/{item}
+DELETE /Videos/ActiveEncodings
 GET /
 GET /Branding/Configuration
 GET /Branding/Css
@@ -11,10 +16,12 @@ GET /Items
 GET /Items/Latest
 GET /Items/{id}
 GET /Items/{id}/Ancestors
+GET /Items/{id}/Download
 GET /Items/{id}/Images
 GET /Items/{id}/Images/{kind}
 GET /Items/{id}/Images/{kind}/{index}
 GET /Items/{id}/LocalTrailers
+GET /Items/{id}/PlaybackInfo
 GET /Items/{id}/Similar
 GET /Items/{id}/SpecialFeatures
 GET /Library/VirtualFolders
@@ -52,16 +59,34 @@ GET /Users/{id}/Items/{item}/LocalTrailers
 GET /Users/{id}/Items/{item}/SpecialFeatures
 GET /Users/{id}/Items/{item}/UserData
 GET /Users/{id}/Views
+GET /Videos/{id}/stream
+GET /Videos/{id}/stream.{container}
+GET /Videos/{id}/{source}/Subtitles/{index}/Stream.{format}
+GET /Videos/{id}/{source}/Subtitles/{index}/{ticks}/Stream.{format}
 HEAD /
+HEAD /Items/{id}/Download
 HEAD /Items/{id}/Images/{kind}
 HEAD /Items/{id}/Images/{kind}/{index}
 HEAD /System/Ping
 HEAD /Users/{id}/Images/Primary
+HEAD /Videos/{id}/stream
+HEAD /Videos/{id}/stream.{container}
+POST /Items/{id}/PlaybackInfo
 POST /QuickConnect/Authorize
 POST /QuickConnect/Initiate
 POST /Sessions/Capabilities
 POST /Sessions/Capabilities/Full
 POST /Sessions/Logout
+POST /Sessions/Playing
+POST /Sessions/Playing/Ping
+POST /Sessions/Playing/Progress
+POST /Sessions/Playing/Stopped
 POST /System/Ping
+POST /UserFavoriteItems/{id}
+POST /UserItems/{id}/UserData
+POST /UserPlayedItems/{id}
 POST /Users/AuthenticateByName
 POST /Users/AuthenticateWithQuickConnect
+POST /Users/{id}/FavoriteItems/{item}
+POST /Users/{id}/Items/{item}/UserData
+POST /Users/{id}/PlayedItems/{item}
