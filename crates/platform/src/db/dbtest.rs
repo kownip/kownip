@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 
 use sqlx::postgres::PgPoolOptions;
 
-use super::{open, Db};
+use super::Db;
 
 /// The Postgres server the suite runs against. It must allow `CREATE SCHEMA`
 /// and `DROP SCHEMA` for the given user.
@@ -60,11 +60,22 @@ fn cleanup_runtime() -> &'static tokio::runtime::Runtime {
 /// Opens a database with the current schema applied. It is SQLite in memory
 /// unless `KOWNIP_TEST_POSTGRES_DSN` is set.
 pub async fn open_test_db() -> TestDb {
+    open(true).await
+}
+
+/// Opens a database with no migration applied, for tests that run the
+/// migrations themselves (an upgrade from an older schema, a refusal). The
+/// same database as [`open_test_db`] otherwise.
+pub async fn open_empty_db() -> TestDb {
+    open(false).await
+}
+
+async fn open(migrate: bool) -> TestDb {
     let dsn = std::env::var(ENV_POSTGRES_DSN).unwrap_or_default();
     let db = if dsn.is_empty() {
-        open_sqlite().await
+        open_sqlite(migrate).await
     } else {
-        open_postgres_schema(&dsn).await
+        open_postgres_schema(&dsn, migrate).await
     };
     // A running moss always has a sealing key (`platform::sealed`).
     db.db()
@@ -72,11 +83,13 @@ pub async fn open_test_db() -> TestDb {
     db
 }
 
-async fn open_sqlite() -> TestDb {
-    let db = open("sqlite", ":memory:")
+async fn open_sqlite(migrate: bool) -> TestDb {
+    let db = super::open("sqlite", ":memory:")
         .await
         .expect("dbtest: open sqlite");
-    db.migrate().await.expect("dbtest: migrate sqlite");
+    if migrate {
+        db.migrate().await.expect("dbtest: migrate sqlite");
+    }
     TestDb {
         db: Some(db),
         admin: None,
@@ -100,7 +113,7 @@ async fn open_admin(dsn: &str) -> Db {
     Db::from_postgres_pool(pool)
 }
 
-async fn open_postgres_schema(dsn: &str) -> TestDb {
+async fn open_postgres_schema(dsn: &str, migrate: bool) -> TestDb {
     let schema = new_schema_name();
     let admin = open_admin(dsn).await;
     sweep_stale_schemas(&admin).await;
@@ -132,7 +145,9 @@ async fn open_postgres_schema(dsn: &str) -> TestDb {
         .expect("dbtest: connect postgres");
 
     let db = Db::from_postgres_pool(pool);
-    db.migrate().await.expect("dbtest: migrate postgres");
+    if migrate {
+        db.migrate().await.expect("dbtest: migrate postgres");
+    }
 
     TestDb {
         db: Some(db),
