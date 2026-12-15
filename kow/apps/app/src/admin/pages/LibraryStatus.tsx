@@ -99,3 +99,13 @@ export function StatePill({ state, label }: { state: string; label?: string }) {
 export function JobPill({ job }: { job: Job }) {
   return <StatePill state={job.state} />
 }
+
+/** A job's state as a small dot, for a narrow column. The word is its title and its text for screen readers. */
+export function JobDot({ state }: { state: string }) {
+  const label = jobStateLabel(state)
+  return (
+    <span className="job-dot" data-state={jobStateKey(state)} title={label}>
+      <span className="sr">{label}</span>
+    </span>
+  )
+}

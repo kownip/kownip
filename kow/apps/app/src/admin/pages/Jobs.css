@@ -3,8 +3,40 @@
 .list-page .jobs-top { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 32px; margin-bottom: 24px; align-items: stretch; }
 @media (max-width: 860px) { .list-page .jobs-top { grid-template-columns: minmax(0, 1fr); } }
 /* Jobs: the page-specific bits. The table, toolbar and states come from the shared pieces. */
+.list-page .jobs-table td.state { padding-left: 16px; padding-right: 0; }
+.list-page .jobs-table .job-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; vertical-align: middle; background: var(--faint); }
+.list-page .jobs-table .job-dot[data-state='succeeded'] { background: var(--positive); }
+.list-page .jobs-table .job-dot[data-state='failed'] { background: var(--negative); }
+.list-page .jobs-table .job-dot[data-state='running'] { background: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); }
+.list-page .jobs-table .job-dot:is([data-state='queued'], [data-state='paused']) { background: none; box-shadow: inset 0 0 0 1.5px var(--faint); }
+.list-page .jobs-table .job-dot[data-state='canceled'] { background: var(--faint); opacity: 0.5; }
+.list-page .jobs-table .job-sub { display: flex; align-items: center; gap: 8px; min-width: 0; margin-top: 3px; }
+.list-page .jobs-table .kind-chip { flex: none; max-width: 100%; padding: 1px 8px; border-radius: 999px; background: var(--pill-neutral-bg); color: var(--pill-neutral-ink); font-size: var(--fs-xs); font-weight: 500; line-height: 18px; white-space: nowrap; }
+.list-page .jobs-table .job-path { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; color: var(--faint); font-size: var(--fs-sm); }
 .list-page .jobs-table td.result { white-space: normal; }
+.list-page .jobs-table .result-text { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.list-page .jobs-table .result-text.nothing { color: var(--faint); }
 .list-page .jobs-table .job-error { color: var(--pill-negative-ink); }
+.list-page .jobs-table td.when { text-align: right; }
+.list-page .jobs-table .when-main, .list-page .jobs-table .when-sub { display: block; overflow: hidden; text-overflow: ellipsis; }
+.list-page .jobs-table .when-main { color: var(--muted); }
+.list-page .jobs-table .when-sub { margin-top: 1px; color: var(--faint); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+
+/* Card layout (the DataTable's narrow layout): the dot, the name and the menu share line 1; the kind and path are
+   line 2 under the name; the result and then the time follow in full width. */
+@media (max-width: 1320px) {
+  .list-page .jobs-table.dt-flat tbody tr { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: 'state name act' 'state name .' '. result result' '. when when'; column-gap: 10px; align-items: start; }
+  .list-page .jobs-table.dt-flat tbody td { padding: 0; }
+  .list-page .jobs-table td.state { grid-area: state; justify-self: start; margin-top: 8px; }
+  .list-page .jobs-table td.name { grid-area: name; }
+  .list-page .jobs-table td.name .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .list-page .jobs-table td.act { grid-area: act; justify-self: end; align-self: start; }
+  .list-page .jobs-table td.result { grid-area: result; }
+  .list-page .jobs-table td.result .result-text { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+  .list-page .jobs-table td.when { display: block; grid-area: when; text-align: left; }
+  .list-page .jobs-table .when-main, .list-page .jobs-table .when-sub { display: inline; }
+  .list-page .jobs-table .when-sub::before { content: ' · '; }
+}
 
 /* The log: one line per entry, the level as a word so colour is never the only signal. */
 .list-page .job-log { list-style: none; align-content: start; margin: 0; padding: 0; display: grid; gap: 2px; max-height: 320px; overflow: auto; border-radius: var(--radius-nested); background: var(--well); padding: 8px 0; }

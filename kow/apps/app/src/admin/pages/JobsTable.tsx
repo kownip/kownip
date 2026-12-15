@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { DataTable, type DataTableColumn } from '../components/DataTable'
 import { DotsIcon, Menu, type MenuEntry } from '@kow/shared'
 import type { TablePrefsController } from '../components/tablePrefs'
-import { Dash, JobPill } from './LibraryStatus'
+import { Dash, JobDot } from './LibraryStatus'
 import { duration, when } from './librariesModel'
 import type { Job } from '../api/queries/jobs'
 import { Progress } from '../components/JobProgress'
@@ -12,31 +12,43 @@ import {
   elapsedSeconds,
   formatElapsed,
   jobStart,
-  jobStateKey,
-  jobStateLabel,
   jobStateRank,
   canRerun,
   jobTarget,
-  jobDescription,
   jobTitle,
-  KIND_ABOUT,
+  KIND_SHORT,
+  hadNothingToDo,
   resultSummary,
   type JobRow,
   type JobSortKey,
 } from './jobsModel'
 
-export type JobColumnId = JobSortKey | 'progress' | 'result' | 'act'
+export type JobColumnId = JobSortKey | 'result' | 'act'
 type JobColumn = DataTableColumn<JobRow, JobColumnId>
 type JobColumnInfo = Omit<JobColumn, 'render' | 'sortValue'>
 
 export const JOB_COLUMNS: readonly JobColumnInfo[] = [
-  { id: 'job', header: 'Job', hideable: false, label: false, cellClassName: 'name', minWidth: 140 },
-  { id: 'kind', header: 'Kind', defaultWidth: 96, cellClassName: 'kind' },
-  { id: 'started', header: 'Started', defaultWidth: 158, cellClassName: 'last dim', cellTitle: (row) => jobStart(row.job) },
-  { id: 'elapsed', header: 'Elapsed', numeric: true, defaultWidth: 92, cellClassName: 'dim' },
-  { id: 'progress', header: 'Progress', defaultWidth: 150, cellClassName: 'live-progress' },
-  { id: 'result', header: 'Result', defaultWidth: 300, cellClassName: 'dim result' },
-  { id: 'state', header: 'State', defaultWidth: 152, cellClassName: 'state', cellTitle: (row) => jobStateLabel(row.job.state) },
+  {
+    id: 'state',
+    header: 'State',
+    defaultWidth: 40,
+    minWidth: 40,
+    hideable: false,
+    resizable: false,
+    headerHidden: true,
+    label: false,
+    cellClassName: 'state',
+  },
+  { id: 'job', header: 'Job', hideable: false, label: false, cellClassName: 'name', minWidth: 200 },
+  { id: 'result', header: 'Result', defaultWidth: 300, minWidth: 160, cellClassName: 'dim result' },
+  {
+    id: 'started',
+    header: 'When',
+    numeric: true,
+    defaultWidth: 120,
+    cellClassName: 'last when',
+    cellTitle: (row) => jobStart(row.job),
+  },
   {
     id: 'act',
     header: 'Actions',
@@ -71,54 +83,46 @@ interface ColumnContext {
 }
 
 const CELLS: Record<JobColumnId, (ctx: ColumnContext) => Pick<JobColumn, 'render' | 'sortValue'>> = {
-  job: ({ now }) => ({
+  state: () => ({
+    sortValue: (row) => jobStateRank(row.job.state),
+    render: (row) => <JobDot state={row.job.state} />,
+  }),
+  job: () => ({
     sortValue: (row) => jobTitle(row).toLowerCase(),
     render: (row) => (
       <>
-        <span className="nm">{jobTitle(row)}</span>
-        {row.library
-          ? <span className="p mono" title={row.library.root_path}>{row.library.root_path}</span>
-          : <span className="p">{KIND_ABOUT[row.job.kind]}</span>}
-        <span className="meta2">
-          Started {when(jobStart(row.job), now)}
-          <span className="meta2-scan">{jobDescription(row.job)}</span>
+        <span className="nm">{jobTarget(row.job, row.library)}</span>
+        <span className="job-sub">
+          <span className="kind-chip" title={KIND_WORD[row.job.kind]}>{KIND_SHORT[row.job.kind]}</span>
+          {row.library && (
+            <span className="job-path mono" title={row.library.root_path}><bdi>{row.library.root_path}</bdi></span>
+          )}
         </span>
       </>
     ),
   }),
-  kind: () => ({
-    sortValue: (row) => row.job.kind,
-    render: (row) => KIND_WORD[row.job.kind],
+  result: () => ({
+    render: (row) => {
+      const { job } = row
+      if (job.state === 'running') return <Progress job={job} library={jobTarget(job, row.library)} />
+      if (job.state === 'failed' && job.error) return <span className="job-error result-text" title={job.error}>{job.error}</span>
+      const text = resultSummary(job)
+      if (text) return <span className="result-text" title={text}>{text}</span>
+      return hadNothingToDo(job) ? <span className="result-text nothing">Nothing to do</span> : <Dash />
+    },
   }),
   started: ({ now }) => ({
     sortValue: (row) => jobStart(row.job),
-    render: (row) => when(jobStart(row.job), now),
-  }),
-  elapsed: ({ now }) => ({
-    sortValue: (row) => elapsedSeconds(row.job, now),
-    render: (row) =>
-      row.job.finished_at
-        ? duration(jobStart(row.job), row.job.finished_at)
-        : formatElapsed(elapsedSeconds(row.job, now)),
-  }),
-  progress: () => ({
-    render: (row) =>
-      row.job.state === 'running'
-        ? <Progress job={row.job} library={jobTarget(row.job, row.library)} />
-        : <Dash />,
-  }),
-  result: () => ({
-    render: (row) => {
-      const text = resultSummary(row.job)
-      if (row.job.state === 'failed' && row.job.error) return <span className="job-error">{row.job.error}</span>
-      if (text) return text
-      // A finished job without a result had nothing to do; a queued or running one has no result yet.
-      return jobStateKey(row.job.state) === 'succeeded' && row.job.tasks.total <= 1 ? 'Nothing to do' : <Dash />
-    },
-  }),
-  state: () => ({
-    sortValue: (row) => jobStateRank(row.job.state),
-    render: (row) => <JobPill job={row.job} />,
+    render: (row) => (
+      <>
+        <span className="when-main">{when(jobStart(row.job), now)}</span>
+        <span className="when-sub">
+          {row.job.finished_at
+            ? duration(jobStart(row.job), row.job.finished_at)
+            : formatElapsed(elapsedSeconds(row.job, now))}
+        </span>
+      </>
+    ),
   }),
   act: ({ actions, selectedIds, runningSelected, bulk }) => ({
     render: (row) => {

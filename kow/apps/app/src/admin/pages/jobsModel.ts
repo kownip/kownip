@@ -24,6 +24,18 @@ export const KIND_WORD: Record<Job['kind'], string> = {
   'requests.sweep': 'Request search sweep',
 }
 
+/** A kind's short name, for the chip under a job's name; `KIND_WORD` is the full name (the chip's title). */
+export const KIND_SHORT: Record<Job['kind'], string> = {
+  scan: 'Scan', metadata: 'Metadata', reindex: 'Search reindex', 'title-search': 'Title search', 'title-move': 'Title move',
+  'request-search': 'Request search', 'wanted-missing': 'Missing search', 'wanted-cutoff': 'Cutoff search', 'rss-sync': 'RSS sync',
+  'fast-start': 'Fast start', 'usenet-health': 'Usenet health', 'download-client-redownload': 'Redownload',
+  export_strm: '.strm export', segments: 'Intro & credits', 'segments.now': 'Intro & credits (now)',
+  'segments.community': 'Community segments',
+  'tasks.prune': 'History cleanup', 'metadata.sweep': 'Title data cleanup', 'logs.purge': 'Log cleanup',
+  'db.backup': 'DB snapshot', 'usenet.layouts': 'Usenet post lists', 'downloads.refresh': 'Queue refresh',
+  'requests.sweep': 'Request sweep',
+}
+
 /** Every state a job presents as. */
 export type JobStateKey = 'running' | 'queued' | 'paused' | 'succeeded' | 'failed' | 'canceled'
 export type JobFilter = 'all' | Job['kind'] | JobStateKey
@@ -147,6 +159,10 @@ export function jobTarget(job: Job, library: Library | undefined): string {
 }
 
 export const jobTitle = (row: JobRow) => `${KIND_WORD[row.job.kind]} · ${jobTarget(row.job, row.library)}`
+
+/** A finished job with no result and no more than its planning task: nothing had changed. */
+export const hadNothingToDo = (job: Job): boolean =>
+  jobStateKey(job.state) === 'succeeded' && !resultSummary(job) && job.tasks.total <= 1
 
 /** When a job started; a queued job has not, so it shows when it was queued. */
 export const jobStart = (job: Job): string => job.started_at ?? job.created_at
@@ -337,7 +353,7 @@ export function jobDescription(job: Job): string {
   return `${KIND_ABOUT[job.kind]}.`
 }
 
-export type JobSortKey = 'job' | 'kind' | 'started' | 'elapsed' | 'state'
+export type JobSortKey = 'job' | 'started' | 'state'
 
 /** Where a job's progress stands, in words and, once there is a count, a bar. */
 export interface ProgressView {

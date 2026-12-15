@@ -17,7 +17,7 @@ import {
 } from '@kow/shared'
 import { Tip, Toolbar, ToolDivider, ToolGroup } from '../components/Toolbar'
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
-import { ADMIN_TABLES } from '../storageKeys'
+import { ADMIN_KEYS, ADMIN_TABLES } from '../storageKeys'
 import { useRowSelection } from '../hooks/useRowSelection'
 import { QueueCard } from './QueueCard'
 import { RunningJobs } from './RunningJobs'
@@ -26,6 +26,7 @@ import { JOB_COLUMNS, JobsTable } from './JobsTable'
 import {
   FILTER_GROUPS,
   FILTER_LABEL,
+  hadNothingToDo,
   matchesFilter,
   type JobFilter,
   type JobRow,
@@ -45,6 +46,15 @@ const DEFAULT_HIDDEN = JOB_COLUMNS.filter((column) => column.defaultHidden).map(
 const JOB_PAGE_SIZES = [10, 25, 50, 100, 'all'] as const
 type JobPageSize = (typeof JOB_PAGE_SIZES)[number]
 
+/** Whether jobs that had nothing to do stay out of the table. On unless the user turned it off. */
+function readHideIdle(): boolean {
+  try {
+    return localStorage.getItem(ADMIN_KEYS.jobsHideIdle) !== 'false'
+  } catch {
+    return true
+  }
+}
+
 const jobWord = (n: number) => `${n} ${n === 1 ? 'job' : 'jobs'}`
 
 export function Jobs() {
@@ -57,6 +67,17 @@ export function Jobs() {
   const rerun = useRerunJob()
   const tablePrefs = useTablePrefs(TABLE_STORE, DEFAULT_HIDDEN)
   const [filter, setFilter] = useState<JobFilter>('all')
+  const [hideIdle, setHideIdle] = useState(readHideIdle)
+  const toggleHideIdle = () => {
+    const next = !hideIdle
+    setHideIdle(next)
+    setPage(0)
+    try {
+      localStorage.setItem(ADMIN_KEYS.jobsHideIdle, String(next))
+    } catch {
+      // Storage is off: the choice lasts until the page closes.
+    }
+  }
   // Which page of jobs shows: the table owns the rows, the toolbar's arrows turn the page.
   const [page, setPage] = useState(0)
   const [pageSize, setPageSize] = useState<JobPageSize>(10)
@@ -76,7 +97,7 @@ export function Jobs() {
     return (jobsQ.data?.items ?? []).map((job) => ({ job, library: libraries.get(job.key) }))
   }, [jobsQ.data, libsQ.data])
 
-  const shown = rows.filter((r) => matchesFilter(r.job, filter))
+  const shown = rows.filter((r) => matchesFilter(r.job, filter) && !(hideIdle && hadNothingToDo(r.job)))
   const select = useRowSelection(shown.map((r) => r.job.id))
   const selectedCount = select.selection.size
   const runningSelected = shown.filter((r) => select.selection.has(r.job.id) && r.job.state === 'running')
@@ -149,6 +170,7 @@ export function Jobs() {
       })
     }
   })
+  filterItems.push('separator', { label: 'Hide jobs with nothing to do', toggle: true, checked: hideIdle, onSelect: toggleHideIdle })
   const filterLabel = filter === 'all' ? 'Filter jobs' : `Filter: ${FILTER_LABEL[filter]}`
 
   const columnChoices = JOB_COLUMNS.filter((column) => column.hideable !== false)
@@ -177,7 +199,7 @@ export function Jobs() {
         : `Select all ${jobsWord}`
   const cancelLabel = `Cancel ${jobWord(runningSelected.length)} running`
   const resultCount = [
-    filter === 'all' ? jobWord(shown.length) : `${shown.length} of ${jobWord(rows.length)}`,
+    filter === 'all' && shown.length === rows.length ? jobWord(shown.length) : `${shown.length} of ${jobWord(rows.length)}`,
     runningNow > 0 ? `${runningNow} running` : undefined,
   ].filter(Boolean).join(' · ')
 
