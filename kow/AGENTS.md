@@ -1,6 +1,6 @@
 # Notes for agents working in kow
 
-Also read `../../AGENTS.md` (the folder above the repo): it holds the rules shared by all kownip projects. It points to notes (delegation, git/worktrees/commits) to read when the task needs them.
+Also read `../AGENTS.md` (the repo above kow): it holds the rules shared by all kownip projects. It points to notes (delegation, git/worktrees/commits) to read when the task needs them. This host's local setup is in `../../AGENTS.md`.
 
 ## Project overview
 
