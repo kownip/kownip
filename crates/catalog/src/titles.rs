@@ -13,9 +13,18 @@ struct TitleBranch {
     library: String,
 }
 
+/// The rows one branch query reads: `limit` rows (every row when `None`)
+/// after skipping `offset`. An offset needs a limit.
+#[derive(Debug, Clone, Copy)]
+struct Window {
+    limit: Option<i64>,
+    offset: i64,
+}
+
 impl Store {
-    /// Returns up to `q.limit` titles in `q`'s order. A caller who wants to know
-    /// whether another page exists asks for one more row than it shows.
+    /// Returns up to `q.limit` titles in `q`'s order, after the cursor and the
+    /// offset. A caller who wants to know whether another page exists asks for
+    /// one more row than it shows.
     pub async fn list_titles(&self, q: &TitleQuery) -> Result<Vec<TitleListing>> {
         let mut db = DbRef::Db(&self.db);
         self.list_titles_on(&mut db, q).await
@@ -27,23 +36,72 @@ impl Store {
         db: &mut DbRef<'_>,
         q: &TitleQuery,
     ) -> Result<Vec<TitleListing>> {
-        if q.limit <= 0 {
+        if q.limit.is_some_and(|limit| limit <= 0) {
             return Ok(Vec::new());
         }
         let sort = parse_title_sort(&q.sort).ok_or(Error::BadCursor)?;
-        if !q.search.is_empty() && q.scope.all && q.filter.library_ids.is_empty() {
-            return Err(Error::Message(
-                "list titles: search needs one library".to_string(),
-            ));
-        }
+        check_search(q)?;
+        let branches = title_branches(q);
+        let offset = q.offset.max(0);
+        // One branch pages in SQL. Several are merged here, so each reads to
+        // the end of the page and the offset is skipped after the merge.
+        let (window, skip) = match q.limit {
+            Some(limit) if branches.len() == 1 => (
+                Window {
+                    limit: Some(limit),
+                    offset,
+                },
+                0,
+            ),
+            limit => (
+                Window {
+                    limit: limit.map(|limit| limit.saturating_add(offset)),
+                    offset: 0,
+                },
+                offset,
+            ),
+        };
         let mut out = Vec::new();
-        for branch in title_branches(q) {
-            let mut rows = self.title_branch_rows_on(db, q, sort, &branch).await?;
+        for branch in &branches {
+            let mut rows = self
+                .title_branch_rows_on(db, q, sort, branch, window)
+                .await?;
             out.append(&mut rows);
         }
         out.sort_by(|a, b| compare_title_listings(sort, a, b));
-        out.truncate(q.limit as usize);
+        let skip = usize::try_from(skip).unwrap_or(usize::MAX);
+        let mut out: Vec<TitleListing> = out.into_iter().skip(skip).collect();
+        if let Some(limit) = q.limit {
+            out.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+        }
         Ok(out)
+    }
+
+    /// How many titles `q` lists in all: its scope, filters and search,
+    /// without its cursor, offset or limit.
+    pub async fn count_titles(&self, q: &TitleQuery) -> Result<i64> {
+        let mut db = DbRef::Db(&self.db);
+        self.count_titles_on(&mut db, q).await
+    }
+
+    /// As [`Self::count_titles`], on one held connection.
+    pub(crate) async fn count_titles_on(&self, db: &mut DbRef<'_>, q: &TitleQuery) -> Result<i64> {
+        check_search(q)?;
+        let mut total = 0;
+        for branch in title_branches(q) {
+            let (table, filter, args) = self.title_branch_where(q, &branch)?;
+            let query = format!(
+                "SELECT COUNT(*) AS total FROM {} WHERE {filter}",
+                table.as_sql()
+            );
+            let mut builder = db.query(&query);
+            for arg in args {
+                builder = builder.bind(arg);
+            }
+            let row = builder.fetch_one_on(db).await?;
+            total += row.get::<i64>("total")?;
+        }
+        Ok(total)
     }
 
     /// Runs one branch query on one held connection.
@@ -53,8 +111,9 @@ impl Store {
         q: &TitleQuery,
         sort: TitleSort,
         branch: &TitleBranch,
+        window: Window,
     ) -> Result<Vec<TitleListing>> {
-        let (query, args) = self.title_branch_sql(q, sort, branch)?;
+        let (query, args) = self.title_branch_sql(q, sort, branch, window)?;
         let mut builder = db.query(&query);
         for arg in args {
             builder = builder.bind(arg);
@@ -111,17 +170,107 @@ impl Store {
     }
 
     /// The query of one branch: the kind's listing columns, the sort key, the
-    /// live-file rule, the filters, the cursor and the limit.
+    /// filters, the cursor and the window.
     fn title_branch_sql(
         &self,
         q: &TitleQuery,
         sort: TitleSort,
         branch: &TitleBranch,
+        window: Window,
     ) -> Result<(String, Vec<db::Value>)> {
         let key = title_sort_key(sort, &branch.kind);
-        let (columns, owner_kind, owner_table) = match branch.kind.as_str() {
-            TITLE_MOVIE => (MOVIE_SELECT_COLS_PUB, OWNER_MOVIE, TitleTable::Movies),
-            TITLE_SERIES => (SERIES_SELECT_COLS_PUB, OWNER_SERIES, TitleTable::Series),
+        let (table, filter, filter_args) = self.title_branch_where(q, branch)?;
+        let mut query = String::new();
+        let mut args: Vec<db::Value> = Vec::new();
+        match table {
+            TitleTable::Movies => {
+                let has_poster = super::image_owner::has_image_sql("movies");
+                query.push_str(&format!(
+                    "SELECT {MOVIE_SELECT_COLS_PUB}, \
+                     EXISTS (SELECT 1 FROM video_files f \
+                         WHERE f.owner_kind = ? AND f.owner_id = movies.id AND f.removed_at IS NULL AND f.probed_at IS NOT NULL) AS playable, \
+                     EXISTS (SELECT 1 FROM video_files f \
+                         WHERE f.owner_kind = ? AND f.owner_id = movies.id AND f.removed_at IS NULL) AS available, \
+                     {has_poster} AS has_poster, \
+                     {key} AS sort_key \
+                     FROM movies"
+                ));
+                args.push(OWNER_MOVIE.into());
+                args.push(OWNER_MOVIE.into());
+                args.extend(super::image_owner::has_image_args(
+                    OWNER_MOVIE,
+                    IMAGE_POSTER,
+                ));
+            }
+            _ => {
+                // Go's join-shaped form (`JOIN video_files f ON f.owner_id =
+                // e.id`) with only `owner_kind` bound drove the plan from
+                // `video_files_owner (owner_kind, owner_id)`, so every series
+                // scanned every episode file (O30). The nested EXISTS is the
+                // same question in the order the indexes answer it: the series'
+                // episodes from `episodes_series (series_id, number)`, then each
+                // of their files with both columns bound.
+                let has_poster = super::image_owner::has_image_sql("series");
+                query.push_str(&format!(
+                    "SELECT {SERIES_SELECT_COLS_PUB}, \
+                     EXISTS (SELECT 1 FROM episodes e \
+                         WHERE e.series_id = series.id \
+                           AND EXISTS (SELECT 1 FROM video_files f \
+                               WHERE f.owner_kind = ? AND f.owner_id = e.id \
+                                 AND f.removed_at IS NULL AND f.probed_at IS NOT NULL)) AS playable, \
+                     EXISTS (SELECT 1 FROM episodes e \
+                         WHERE e.series_id = series.id \
+                           AND EXISTS (SELECT 1 FROM video_files f \
+                               WHERE f.owner_kind = ? AND f.owner_id = e.id \
+                                 AND f.removed_at IS NULL)) AS available, \
+                     {has_poster} AS has_poster, \
+                     {key} AS sort_key \
+                     FROM series"
+                ));
+                args.push(OWNER_EPISODE.into());
+                args.push(OWNER_EPISODE.into());
+                args.extend(super::image_owner::has_image_args(
+                    OWNER_SERIES,
+                    IMAGE_POSTER,
+                ));
+            }
+        }
+        query.push_str(" WHERE ");
+        query.push_str(&filter);
+        args.extend(filter_args);
+        if let Some(after) = &q.after {
+            if after.sort != sort_as_str(sort) {
+                return Err(Error::BadCursor);
+            }
+            let value = parse_title_key(sort, &after.key).ok_or(Error::BadCursor)?;
+            let op = if sort_is_desc(sort) { "<" } else { ">" };
+            query.push_str(&format!(" AND ({key} {op} ? OR ({key} = ? AND id {op} ?))"));
+            args.extend([value.clone().into(), value.into(), after.id.clone().into()]);
+        }
+        let dir = if sort_is_desc(sort) { " DESC" } else { "" };
+        query.push_str(&format!(" ORDER BY {key}{dir}, id{dir}"));
+        if let Some(limit) = window.limit {
+            query.push_str(" LIMIT ?");
+            args.push(limit.into());
+            if window.offset > 0 {
+                query.push_str(" OFFSET ?");
+                args.push(window.offset.into());
+            }
+        }
+        Ok((query, args))
+    }
+
+    /// The table and the WHERE clause of one branch: the live-file rule, the
+    /// filters and the search. The cursor is not part of it, so a total counts
+    /// the whole list.
+    fn title_branch_where(
+        &self,
+        q: &TitleQuery,
+        branch: &TitleBranch,
+    ) -> Result<(TitleTable, String, Vec<db::Value>)> {
+        let (owner_kind, owner_table) = match branch.kind.as_str() {
+            TITLE_MOVIE => (OWNER_MOVIE, TitleTable::Movies),
+            TITLE_SERIES => (OWNER_SERIES, TitleTable::Series),
             other => {
                 return Err(Error::Message(format!(
                     "list titles: unknown kind {other:?}"
@@ -136,64 +285,21 @@ impl Store {
         } else {
             String::new()
         };
-        match branch.kind.as_str() {
-            TITLE_MOVIE => {
-                let has_poster = super::image_owner::has_image_sql("movies");
+        match owner_table {
+            TitleTable::Movies => {
                 query.push_str(&format!(
-                    "SELECT {columns}, \
-                     EXISTS (SELECT 1 FROM video_files f \
-                         WHERE f.owner_kind = ? AND f.owner_id = movies.id AND f.removed_at IS NULL AND f.probed_at IS NOT NULL) AS playable, \
-                     EXISTS (SELECT 1 FROM video_files f \
-                         WHERE f.owner_kind = ? AND f.owner_id = movies.id AND f.removed_at IS NULL) AS available, \
-                     {has_poster} AS has_poster, \
-                     {key} AS sort_key \
-                     FROM movies \
-                     WHERE (EXISTS (SELECT 1 FROM video_files f \
+                    "(EXISTS (SELECT 1 FROM video_files f \
                          WHERE f.owner_kind = ? AND f.owner_id = movies.id AND f.removed_at IS NULL){wanted})"
-                ));
-                args.push(OWNER_MOVIE.into());
-                args.push(OWNER_MOVIE.into());
-                args.extend(super::image_owner::has_image_args(
-                    OWNER_MOVIE,
-                    IMAGE_POSTER,
                 ));
                 args.push(OWNER_MOVIE.into());
             }
             _ => {
-                // Go's join-shaped form (`JOIN video_files f ON f.owner_id =
-                // e.id`) with only `owner_kind` bound drove the plan from
-                // `video_files_owner (owner_kind, owner_id)`, so every series
-                // scanned every episode file (O30). The nested EXISTS is the
-                // same question in the order the indexes answer it: the series'
-                // episodes from `episodes_series (series_id, number)`, then each
-                // of their files with both columns bound.
-                let has_poster = super::image_owner::has_image_sql("series");
                 query.push_str(&format!(
-                    "SELECT {columns}, \
-                     EXISTS (SELECT 1 FROM episodes e \
-                         WHERE e.series_id = series.id \
-                           AND EXISTS (SELECT 1 FROM video_files f \
-                               WHERE f.owner_kind = ? AND f.owner_id = e.id \
-                                 AND f.removed_at IS NULL AND f.probed_at IS NOT NULL)) AS playable, \
-                     EXISTS (SELECT 1 FROM episodes e \
-                         WHERE e.series_id = series.id \
-                           AND EXISTS (SELECT 1 FROM video_files f \
-                               WHERE f.owner_kind = ? AND f.owner_id = e.id \
-                                 AND f.removed_at IS NULL)) AS available, \
-                     {has_poster} AS has_poster, \
-                     {key} AS sort_key \
-                     FROM series \
-                     WHERE (EXISTS (SELECT 1 FROM episodes e \
+                    "(EXISTS (SELECT 1 FROM episodes e \
                          WHERE e.series_id = series.id \
                            AND EXISTS (SELECT 1 FROM video_files f \
                                WHERE f.owner_kind = ? AND f.owner_id = e.id \
                                  AND f.removed_at IS NULL)){wanted})"
-                ));
-                args.push(OWNER_EPISODE.into());
-                args.push(OWNER_EPISODE.into());
-                args.extend(super::image_owner::has_image_args(
-                    OWNER_SERIES,
-                    IMAGE_POSTER,
                 ));
                 args.push(OWNER_EPISODE.into());
             }
@@ -241,21 +347,7 @@ impl Store {
                 self.title_search_public(owner_kind, &branch.library, &q.search);
             add(clause, search_args);
         }
-        if let Some(after) = &q.after {
-            if after.sort != sort_as_str(sort) {
-                return Err(Error::BadCursor);
-            }
-            let value = parse_title_key(sort, &after.key).ok_or(Error::BadCursor)?;
-            let op = if sort_is_desc(sort) { "<" } else { ">" };
-            add(
-                format!("({key} {op} ? OR ({key} = ? AND id {op} ?))"),
-                vec![value.clone().into(), value.into(), after.id.clone().into()],
-            );
-        }
-        let dir = if sort_is_desc(sort) { " DESC" } else { "" };
-        query.push_str(&format!(" ORDER BY {key}{dir}, id{dir} LIMIT ?"));
-        args.push(q.limit.into());
-        Ok((query, args))
+        Ok((owner_table, query, args))
     }
 
     fn title_search_public(
@@ -288,6 +380,10 @@ impl Store {
                 kind: kind.to_string(),
                 library: library.to_string(),
             },
+            Window {
+                limit: q.limit,
+                offset: if q.limit.is_some() { q.offset } else { 0 },
+            },
         )
     }
 }
@@ -300,6 +396,16 @@ impl From<TitleKey> for db::Value {
             TitleKey::Text(v) => db::Value::Text(v),
         }
     }
+}
+
+/// A search reads one library's index, so it needs one library.
+fn check_search(q: &TitleQuery) -> Result<()> {
+    if !q.search.is_empty() && q.scope.all && q.filter.library_ids.is_empty() {
+        return Err(Error::Message(
+            "list titles: search needs one library".to_string(),
+        ));
+    }
+    Ok(())
 }
 
 /// Lists the queries a page needs.

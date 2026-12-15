@@ -2447,8 +2447,8 @@ fn scan_library(row: &db::Row) -> Result<Library> {
         root_path: row.get("root_path")?,
         scan_interval_s: row.get("scan_interval_s")?,
         scan_schedule: row.get("scan_schedule")?,
-        auto_metadata: row.get::<i64>("auto_metadata")? != 0,
-        lounge_sharing: row.get::<i64>("lounge_sharing")? != 0,
+        auto_metadata: row.get("auto_metadata")?,
+        lounge_sharing: row.get("lounge_sharing")?,
         last_scan_at: Timestamp(row.get::<Option<i64>>("last_scan_at")?.unwrap_or(0)),
         created_at: Timestamp(row.get("created_at")?),
     })
