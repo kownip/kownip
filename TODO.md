@@ -215,11 +215,6 @@ The core services (playback start, progress, catalog reads, offset paging, share
   then progress with an unknown `PlaySessionId`, dashless `MediaSourceId`, subtitle `Content-Length`,
   `NoCompatibleStream`); Infuse plays and seeks a movie and an on-demand episode and its progress shows in kow; same
   for Plezy; `make check`.
-- [ ] **JF10. Quick Connect.** On JF6's device sign-in: `Enabled` (bare bool), `Initiate` (GET and POST, 6 digits,
-  10 min, `no-store`), `Connect` (pending false; approved true with the same code on every poll; denied, expired or
-  unknown 404), `Authorize` (signed-in session only; 403, 404, 409, 429), `AuthenticateWithQuickConnect` (answers like
-  `AuthenticateByName`, a retry gets the same session). Users approve the code in kow's Preferences. After JF6 and
-  JF7. Gate: Plezy signs in a passkey-only user through Quick Connect; contract tests for each answer; `make check`.
 
 ## In-house Usenet engine (decided 2026-11-26: replace InfiniDysk)
 
