@@ -179,8 +179,8 @@ test('a title on the history page opens its sheet, and a viewer in it opens the 
   expect(text()).toContain('These figures count only the plays of the person chosen in the User filter.')
   expect(text()).toContain('Reached 1 h of 2 h (50%)')
   expect(text()).toContain('Reached 10 min')
-  expect(within(sheet).getByRole('link', { name: 'Open its page in the app' })).toHaveAttribute('href', '/title/m1')
-  const every = within(sheet).getByRole('link', { name: 'Every play of it' })
+  expect(within(sheet).getByRole('link', { name: 'Title page' })).toHaveAttribute('href', '/title/m1')
+  const every = within(sheet).getByRole('link', { name: 'Plays in History' })
   expect(every.getAttribute('href')).toContain('/history?range=7d&user=u1&title_kind=movie&title_id=m1')
   const call = asked.find((u) => u.pathname === '/api/v1/admin/insights/titles/movie/m1')!
   expect(call.searchParams.get('user_id')).toBe('u1')
@@ -226,7 +226,7 @@ test('a person row on the People tab opens the person sheet with their figures, 
   const clients = within(sheet).getByRole('list', { name: 'Clients Ada used' })
   expect(clients).toHaveTextContent('Apple TV')
   expect(clients).toHaveTextContent('Unknown client')
-  expect(within(sheet).getByRole('link', { name: 'Every play by this person' }).getAttribute('href')).toContain('/history?library=l1&user=u1')
+  expect(within(sheet).getByRole('link', { name: 'Plays in History' }).getAttribute('href')).toContain('/history?library=l1&user=u1')
   // the page's User filter does not narrow a person, and the path names the user
   const call = asked.find((u) => u.pathname === '/api/v1/admin/insights/people/u1')!
   expect(call.searchParams.get('user_id')).toBeNull()

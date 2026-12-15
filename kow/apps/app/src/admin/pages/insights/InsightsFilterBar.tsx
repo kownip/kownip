@@ -3,7 +3,7 @@ import { Select, Surface, TextInput, type MenuEntry } from '@kow/shared'
 import { useLibraries } from '../../api/queries/libraries'
 import { useUsers } from '../../api/queries/users'
 import { PresetGroup } from '../../components/PresetGroup'
-import { RANGES, RANGE_LABEL, parseDay, zoneChoices, zoneName } from './insightsModel'
+import { RANGES, RANGE_LABEL, parseDay, zoneChoices, zoneName, zonePlace } from './insightsModel'
 import type { InsightsView } from './useInsightsView'
 
 /** One choice of a filter menu, ticked when it is the current one. */
@@ -21,7 +21,7 @@ export function InsightsFilterBar({ view, children }: { view: InsightsView; chil
   const user = users.find((u) => u.id === userId)
   const userName = (u: (typeof users)[number]) => u.display_name || u.username
   // The button names only the place ("New York"), so the filter row fits on one line; the menu has the full names.
-  const zoneValue = zoneName(tz).split('/').pop() ?? tz
+  const zoneValue = zonePlace(tz)
   return (
     <Surface variant="panel" className="ins-filters" role="group" aria-label="Filters">
       <PresetGroup label="Range" options={RANGES} labels={RANGE_LABEL} value={range} onChange={chooseRange} />

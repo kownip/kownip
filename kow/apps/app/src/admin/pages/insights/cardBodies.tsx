@@ -2,7 +2,7 @@
    the same data, so a pinned card never differs from its original. */
 import type { InsightsCount, InsightsLibrary, InsightsPlayback } from '../../api/queries/insights'
 import { BarList, ColumnChart } from '../../components/charts'
-import { HOURS, WEEKDAYS, WEEKDAYS_SHORT, count, countTick, formatShare, plural } from './insightsModel'
+import { HOURS, WEEKDAYS, WEEKDAYS_SHORT, count, countTick, formatShare, plural, zonePlace } from './insightsModel'
 
 const PLAYS = [{ id: 'plays', name: 'Plays', color: 'accent' }] as const
 
@@ -113,7 +113,7 @@ export function CoverageBody({ items }: { items: InsightsLibrary['coverage'] }) 
 
 /** What each card says it shows. The Dashboard repeats it under the title of a pinned card. */
 export const CARD_ABOUT = {
-  'viewing-time': (tz: string) => `Plays by the hour of the day and by the day of the week they started, in the ${tz} time zone, added over the whole range.`,
+  'viewing-time': (tz: string) => `Plays by the hour of the day and by the day of the week they started, in the ${zonePlace(tz)} time zone, added over the whole range.`,
   'first-play': () => 'The movies and shows added in the range, by how long after being added each was first played. Only plays in the range count.',
   ratings: () => 'Plays in this range per content rating of the title, most first, at most 12. A title with none is Not rated.',
   decades: () => 'Plays in this range per release decade of the title, oldest first. A title with no year is left out.',

@@ -6,7 +6,7 @@ import { CARD_ABOUT, ViewingTimeBody } from './cardBodies'
 import { Card, Kpis, Pair, TabBody, type TabProps } from './InsightsParts'
 import {
   BUCKET_WORD, HOURS, WEEKDAYS_SHORT, bucketNames, count, countTick, directPeak, durationTick, formatDuration, hourName, momentText,
-  plural, shareOf, sinceHistory, utcDay,
+  plural, shareOf, sinceHistory, utcDay, zonePlace,
 } from './insightsModel'
 
 type Metric = 'plays' | 'watch'
@@ -88,7 +88,7 @@ export function PlaybackTab({ filters, all }: TabProps) {
               />
             </Card>
             <Pair>
-              <Card title="When people watch" about={`Plays by the hour of the week they started, in the ${range.tz} time zone. A darker cell had more plays.`}>
+              <Card title="When people watch" about={`Plays by the hour of the week they started, in the ${zonePlace(range.tz)} time zone. A darker cell had more plays.`}>
                 <Heatmap
                   label="Plays by hour of the week"
                   rows={[...WEEKDAYS_SHORT]}

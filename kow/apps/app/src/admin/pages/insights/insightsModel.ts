@@ -91,6 +91,8 @@ export function zoneChoices(browser: string): { common: string[]; other: string[
 
 /** A zone's name for a person: "America/Los Angeles". */
 export const zoneName = (tz: string) => tz.replaceAll('_', ' ')
+/** The place of a time zone ("New York" for America/New_York), for a button or a sentence; the menus use `zoneName`. */
+export const zonePlace = (tz: string) => zoneName(tz).split('/').pop() ?? tz
 
 type Day = { y: number; m: number; d: number }
 

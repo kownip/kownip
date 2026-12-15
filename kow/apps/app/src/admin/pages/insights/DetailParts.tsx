@@ -3,7 +3,7 @@ import { Segmented } from '@kow/shared'
 import type { InsightsRange } from '../../api/queries/insights'
 import { ColumnChart, durationTicks, type Column } from '../../components/charts'
 import { Card } from './InsightsParts'
-import { BUCKET_WORD, bucketNames, count, countTick, dateText, durationTick, formatDuration, sinceHistory } from './insightsModel'
+import { BUCKET_WORD, bucketNames, count, countTick, dateText, durationTick, formatDuration, sinceHistory, zonePlace } from './insightsModel'
 
 type Point = { start: string; plays: number; watch_ms: number }
 type Metric = 'plays' | 'watch'
@@ -25,7 +25,7 @@ export function PlaysOverTime({ series, range, all, what, empty }: { series: Poi
   return (
     <Card
       title="Plays over time"
-      about={`${metric === 'plays' ? 'Plays' : 'Watch time'} of ${what} that started in each ${unit}, in the ${range.tz} time zone.`}
+      about={`${metric === 'plays' ? 'Plays' : 'Watch time'} of ${what} that started in each ${unit}, in the ${zonePlace(range.tz)} time zone.`}
       actions={<Segmented label="Show" options={['plays', 'watch']} labels={METRIC_LABEL} value={metric} onChange={(v) => setMetric(v as Metric)} />}
     >
       <ColumnChart

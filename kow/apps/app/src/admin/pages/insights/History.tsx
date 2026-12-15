@@ -71,7 +71,7 @@ export function History() {
 
   const columns = useMemo<DataTableColumn<InsightsHistoryItem>[]>(() => [
     {
-      id: 'person', header: 'Person', hideable: false, label: false, minWidth: 160, defaultWidth: 190,
+      id: 'person', header: 'Person', hideable: false, label: false, minWidth: 140, defaultWidth: 160,
       render: (s) => (
         <span className="ins-person-cell">
           <Avatar name={s.user_name} />
@@ -80,7 +80,7 @@ export function History() {
       ),
     },
     {
-      id: 'title', header: 'Title', minWidth: 220,
+      id: 'title', header: 'Title', minWidth: 180,
       render: (s) => {
         const played = playedText(s)
         return (
@@ -92,22 +92,22 @@ export function History() {
       },
     },
     {
-      id: 'started', header: 'Started', numeric: true, defaultWidth: 170, cellClassName: 'dim',
+      id: 'started', header: 'Started', numeric: true, defaultWidth: 140, cellClassName: 'dim',
       cellTitle: (s) => `Last request ${momentText(s.last_seen_at, tz)}`,
       render: (s) => <time dateTime={s.started_at}>{momentText(s.started_at, tz)}</time>,
     },
     {
-      id: 'duration', header: 'Duration', numeric: true, defaultWidth: 110,
+      id: 'duration', header: 'Duration', numeric: true, defaultWidth: 90,
       headerTitle: 'The time from the start of the session to its end, or to its last request when it did not close',
       render: (s) => formatDuration(sessionMs(s)),
     },
     {
-      id: 'watch', header: 'Watch time', numeric: true, defaultWidth: 120,
+      id: 'watch', header: 'Watch time', numeric: true, defaultWidth: 100,
       headerTitle: 'How far the picture moved forward in this session',
       render: (s) => formatDuration(s.watch_ms),
     },
     {
-      id: 'method', header: 'Method', defaultWidth: 200,
+      id: 'method', header: 'Method', defaultWidth: 140,
       render: (s) => (
         <span className="ins-live-playback">
           <span>{methodText(s.mode)}</span>
@@ -115,9 +115,9 @@ export function History() {
         </span>
       ),
     },
-    { id: 'client', header: 'Client', defaultWidth: 150, render: (s) => s.client_name || CLIENT_UNKNOWN },
+    { id: 'client', header: 'Client', defaultWidth: 130, render: (s) => s.client_name || CLIENT_UNKNOWN },
     {
-      id: 'result', header: 'Completion', defaultWidth: 140,
+      id: 'result', header: 'Completion', defaultWidth: 120,
       render: (s) => (s.ended_at === null ? <Pill tone="positive">Watching now</Pill> : s.completed ? <Pill>Finished</Pill> : <span className="ins-muted">Not finished</span>),
     },
   ], [tz])
