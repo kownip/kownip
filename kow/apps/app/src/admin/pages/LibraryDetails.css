@@ -1,5 +1,5 @@
 :where(html[data-app="admin"]) {
-/* The details under an expanded library row: counts, the library's own facts beside its schedule, then the actions. */
+/* The details under an expanded library row: counts, what needs attention, the library's facts, then the actions. */
 .lib-details { display: grid; gap: var(--space-md); padding: 14px 18px 18px; white-space: normal; user-select: text; -webkit-user-select: text; }
 .lib-details h3 { margin: 0 0 var(--space-2xs); font-size: var(--fs-sm); font-weight: 600; }
 .lib-section { display: grid; align-content: start; gap: 8px; min-width: 0; }
@@ -8,21 +8,29 @@
 .lib-metrics > div { min-width: 0; padding-inline: 12px; border-inline-start: 1px solid var(--glass-line); }
 .lib-metrics > div:first-child { padding-inline-start: 0; border-inline-start: 0; }
 .lib-metrics dt { color: var(--faint); font-size: var(--fs-sm); }
-.lib-metrics dd { margin: 0; font-size: var(--fs-title); font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.lib-metrics dd { margin: 0; font-size: var(--fs-xl); font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .lib-checks { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; color: var(--faint); font-size: var(--fs-sm); }
 .lib-checks b { color: var(--text); font-weight: 500; font-variant-numeric: tabular-nums; }
-.lib-status-notes { margin: 0; padding-inline-start: 20px; color: var(--muted); font-size: var(--fs-sm); }
-.lib-split { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: var(--space-md); }
-.lib-rail { padding-inline-start: var(--space-md); border-inline-start: 1px solid var(--glass-line); gap: 12px; }
-.list-page .lib-details .facts { grid-template-columns: minmax(0, 1fr); gap: 6px; }
-.list-page .lib-details .facts div { grid-template-columns: 80px minmax(0, 1fr); }
-.list-page .lib-details .facts div:first-child { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+/* What needs attention: one row for each thing, an icon and a sentence; a link at the end when a page shows it. */
+.lib-attention > li { justify-content: flex-start; color: var(--muted); font-size: var(--fs-sm); }
+.lib-attention > li > svg { width: 10px; height: 10px; flex: none; }
+.lib-attention > li > span { flex: 1; min-width: 0; color: var(--text); }
+.lib-attention > li[data-tone="negative"] > svg { color: var(--pill-negative-ink); }
+.lib-attention > li > a { flex: none; margin-inline-start: auto; color: var(--text); text-underline-offset: 3px; }
+/* The facts of the library, read only (the Edit library window changes them). */
+/* The folder gets the widest column: a path is the longest fact, and it breaks after a slash. */
+.lib-facts { display: grid; grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr)); gap: var(--space-2xs) var(--space-md); margin: 0; }
+.lib-facts > div { min-width: 0; }
+.lib-facts dt { color: var(--faint); font-size: var(--fs-sm); }
+.lib-facts dd { margin: 0; overflow-wrap: break-word; }
+.lib-facts dd.sub { color: var(--muted); font-size: var(--fs-xs); }
 .lib-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px var(--space-md); padding-top: var(--space-md); border-top: 1px solid var(--glass-line); }
 .lib-actions-group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .lib-actions .btn svg { width: var(--icon); height: var(--icon); flex: none; }
 /* The phone's bottom sheet: the kind and status, Overview / Schedule / Details chips, then Scan and Refresh pinned below. */
-.lib-sheet-body { padding: 0; gap: var(--space-sm); }
+.lib-sheet-body { padding: 0; gap: var(--space-2xs); }
 .lib-sheet-id { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 0; color: var(--muted); font-size: var(--fs-xs); }
+.lib-sheet-progress { margin: 0; text-align: center; }
 .lib-sheet-tabs { display: grid; }
 .lib-sheet-panel { display: grid; align-content: start; gap: var(--space-md); min-height: 300px; animation: lib-panel-in var(--dur-base) var(--ease-out); --reduced-animation: var(--reduced-fade); }
 .lib-sheet-bar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; width: 100%; }
@@ -44,7 +52,6 @@
 .lib-group dd { margin: 0; min-width: 0; text-align: right; }
 .lib-group .stack { display: grid; justify-content: stretch; gap: 2px; }
 .lib-group .stack dd { text-align: left; overflow-wrap: anywhere; font-size: var(--fs-xs); }
-.lib-group .schedule-input { flex: 1; max-width: none; }
 }
 
 @keyframes lib-panel-in { from { opacity: 0; translate: 0 4px; } }

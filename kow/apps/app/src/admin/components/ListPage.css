@@ -35,8 +35,12 @@
 .list-page .drawer-section > .btn { justify-self: start; }
 
 /* Status pills, the row menu button, progress cells, job and failed-file lists. */
-.list-page .pill { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px 0 8px; border-radius: 999px; font-size: 14.5px; font-weight: 500; background: var(--pill-neutral-bg); color: var(--pill-neutral-ink); white-space: nowrap; }
+.list-page .pill { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px 0 8px; max-inline-size: 100%; border-radius: 999px; font-size: 14.5px; font-weight: 500; background: var(--pill-neutral-bg); color: var(--pill-neutral-ink); white-space: nowrap; }
 .list-page .pill svg { width: 10px; height: 10px; flex: none; }
+/* A running pill with a known total: a determinate ring (the share done in the accent on a faint track, the technique of the
+   downloads ring) in place of the half ring, and the percentage after the label. */
+.list-page .pill .pill-ring { flex: none; width: 14px; height: 14px; border-radius: 50%; background: conic-gradient(var(--accent) calc(var(--pill-p) * 1turn), var(--glass-line) 0); -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px)); mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px)); }
+.list-page .pill .pill-pct { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
 /* The tones repeat the shared ones (pages.css: positive, negative, warning) at this rule's weight, so a toned pill
    keeps its colour whichever stylesheet loads last. */
 .list-page .pill.positive { background: var(--pill-positive-bg); color: var(--pill-positive-ink); }

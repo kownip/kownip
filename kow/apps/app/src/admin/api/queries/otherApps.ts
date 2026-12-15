@@ -3,6 +3,7 @@
 import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { POLL, api, pollWhile, type ApiBody, type components } from '@kow/shared'
 import { jobsChanged } from '../../../changed'
+import { schedulesKey, schedulesQuery, type Schedules } from './jobs'
 import { useGuardedMutation } from '../recentSignIn'
 
 export type AccessKey = components['schemas']['AccessKey']
@@ -24,10 +25,8 @@ export const accessKeyKeys = { all: ['access-keys'] as const }
 export const accessKeysQuery = () =>
   queryOptions({ queryKey: accessKeyKeys.all, queryFn: () => api.get('/api/v1/admin/access-keys').then((r) => r.items) })
 
-/** All entries of the schedule list share one query. */
-export const scheduleKeys = { all: ['schedules'] as const }
-export const schedulesQuery = () =>
-  queryOptions({ queryKey: scheduleKeys.all, queryFn: () => api.get('/api/v1/admin/schedules').then((r) => r.items) })
+/** All entries of the schedule list share one query: the list in `jobs.ts`, so the cache holds one shape. */
+export const scheduleKeys = { all: schedulesKey }
 
 export function useAccessKeys() {
   return useQuery(accessKeysQuery())
@@ -60,8 +59,8 @@ export function useRevokeAccessKey() {
 export function useSchedule(id: string) {
   return useQuery({
     ...schedulesQuery(),
-    select: (items) => items.find((s) => s.id === id),
-    refetchInterval: pollWhile<Schedule[]>((items) => !!items?.some((s) => s.mount?.state === 'mounting'), POLL.live, POLL.active),
+    select: (list) => list.items.find((s) => s.id === id),
+    refetchInterval: pollWhile<Schedules>((list) => !!list?.items.some((s) => s.mount?.state === 'mounting'), POLL.live, POLL.active),
   })
 }
 

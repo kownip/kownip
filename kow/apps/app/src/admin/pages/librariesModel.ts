@@ -95,21 +95,20 @@ export function runningJob(libraryId: string, jobs: Job[]): Job | undefined {
   return running[0]
 }
 
+/** What a running library shows, as data: the UI words it (the card's subtitle, the pill and the progress line). */
 export interface LibraryProgressView {
   key: string
-  text: string
+  /** The name of the progress line for assistive technology. */
   label: string
-  bar?: { done: number; total: number }
+  /** Set once a total is known: the tasks done of all that the active jobs hold, and the ones that failed. */
+  counts?: { done: number; total: number; failed: number }
+  /** The walk of the scan, which has no total: "Walking files · 120 found". Set when `counts` is not. */
+  walk?: string
 }
 
-function progressPhase(primary: Job, batch: Job[]): string {
-  if (primary.kind === 'scan') return batch.length > 1 ? 'Scanning' : 'Probing'
-  if (primary.kind === 'metadata') return 'Matching metadata'
-  if (primary.kind === 'segments' || primary.kind === 'segments.now' || primary.kind === 'segments.community') {
-    return 'Detecting segments'
-  }
-  return 'Working'
-}
+/** The share done, a whole number from 0 to 100. */
+export const progressPercent = ({ done, total }: { done: number; total: number }): number =>
+  total > 0 ? Math.min(100, Math.max(0, Math.round((done / total) * 100))) : 0
 
 /** Combined progress across all active jobs for a library (scan walk + probes, metadata, segments), keeping
     sibling jobs that finished within the active batch so the bar never jumps backwards. */
@@ -134,7 +133,7 @@ export function libraryProgress(libraryId: string, libraryName: string, jobs: Jo
   const label = `${libraryName} progress`
   const primaryView = progressView(primary)
   if (primary.kind === 'scan' && primaryView && !primaryView.bar) {
-    return { key: batchKey, text: primaryView.text, label }
+    return { key: batchKey, label, walk: primaryView.text }
   }
 
   let done = 0
@@ -148,16 +147,9 @@ export function libraryProgress(libraryId: string, libraryName: string, jobs: Jo
     failed += job.tasks.failed
   }
   if (total <= 0) {
-    return primaryView ? { key: batchKey, text: primaryView.text, label } : undefined
+    return primaryView ? { key: batchKey, label, walk: primaryView.text } : undefined
   }
-  const num = (n: number) => n.toLocaleString('en-GB')
-  const failedSuffix = failed > 0 ? ` · ${num(failed)} failed` : ''
-  return {
-    key: batchKey,
-    text: `${progressPhase(primary, batch)} · ${num(done)} of ${num(total)}${failedSuffix}`,
-    label,
-    bar: { done, total },
-  }
+  return { key: batchKey, label, counts: { done, total, failed } }
 }
 
 /** The library's state. `healthy` needs known counts: with none, a scanned library stays `ok`. */
