@@ -815,7 +815,7 @@ impl Service {
     }
 
     /// Records each start that is refused with a reason (see [`Refusals`]).
-    pub fn with_refusals(mut self, refusals: Arc<dyn Refusals>) -> Handler {
+    pub fn with_refusals(mut self, refusals: Arc<dyn Refusals>) -> Service {
         self.refusals = Some(refusals);
         self
     }
@@ -931,24 +931,23 @@ impl Service {
 impl Service {
     /// Starts playback of `item_id` for `user` (`None` when no one is signed
     /// in): checks the request, picks the file, probes it when needed, plans
-    /// the target with the engine, opens the session and signs the URL.
-    ///
-    /// A start refused for a reason a person can act on is recorded for the
-    /// admin insights (see [`Refusals`]).
+    /// the target with the engine, opens the session and signs the URL. A
+    /// start refused for a reason a person can act on (see
+    /// [`StartError::refusal_code`]) is recorded with the
+    /// [`Service::with_refusals`] recorder.
     pub async fn start(
         &self,
         user: Option<&identity::User>,
         item_id: &str,
         request: StartRequest,
     ) -> Result<StartResponse, StartError> {
-        let user_id = user.map(|user| user.id.clone()).unwrap_or_default();
         let client_name = request.client_name.trim().to_string();
         let result = self.start_item(user, item_id, request).await;
         if let (Err(error), Some(refusals)) = (&result, &self.refusals) {
-            if let Some(code) = refusal_code(error) {
+            if let Some(code) = error.refusal_code() {
                 refusals
                     .refused(crate::history::refusals::Refusal {
-                        user_id,
+                        user_id: user.map(|user| user.id.clone()).unwrap_or_default(),
                         title_id: item_id.to_string(),
                         reason: code.as_str().to_string(),
                         client_name,
@@ -1345,24 +1344,9 @@ impl Service {
 
 /// The longest `client_name` a start takes, in characters.
 pub const MAX_CLIENT_NAME: usize = 64;
+
 /// The longest `client_version` a start takes, in characters.
 pub const MAX_CLIENT_VERSION: usize = 64;
-
-/// The error codes of a start that was refused for a reason a person can act
-/// on (not a malformed request): they are recorded as refused starts.
-fn refusal_code(error: &StartError) -> Option<moss_platform::api::ErrorCode> {
-    match error {
-        StartError::CannotPlay(_) => Some(crate::codes::CANNOT_PLAY),
-        StartError::NoPlayableFile(_) => Some(crate::codes::NO_PLAYABLE_FILE),
-        StartError::FileNotInItem(_) => Some(crate::codes::FILE_NOT_FOUND),
-        StartError::NotProbed(_) => Some(moss_metadata::codes::NOT_PROBED),
-        StartError::ProbeFailed(_) => Some(crate::codes::PROBE_FAILED),
-        StartError::SourceUnavailable { .. } => Some(crate::codes::SOURCE_UNAVAILABLE),
-        StartError::InvalidStreamLayout => Some(crate::codes::INVALID_STREAM_LAYOUT),
-        StartError::TranscodeBusy(_) => Some(crate::codes::TRANSCODE_BUSY),
-        _ => None,
-    }
-}
 
 /// What a playback start asks for.
 #[derive(Debug, Clone, Default)]
@@ -1384,7 +1368,8 @@ pub struct StartRequest {
     pub client_name: String,
     /// The version of the app that plays. Blank means none.
     pub client_version: String,
-    /// The client's address; `None` when unknown.
+    /// The client's address, as the transport resolved it; `None` when
+    /// unknown.
     pub client_ip: Option<std::net::IpAddr>,
     /// A Lounge Room id: a member with a room pass may play its current item.
     pub lounge: String,
@@ -1468,6 +1453,30 @@ pub enum InvalidRequest {
     ClientName,
     /// `client_version` is longer than [`MAX_CLIENT_VERSION`].
     ClientVersion,
+}
+
+impl StartError {
+    /// The error code under which a start refused for a reason a person can
+    /// act on (not a malformed request, an unknown item or an internal
+    /// failure) is recorded as a refused start; `None` for every other
+    /// error.
+    pub fn refusal_code(&self) -> Option<moss_platform::api::ErrorCode> {
+        match self {
+            StartError::CannotPlay(_) => Some(crate::codes::CANNOT_PLAY),
+            StartError::NoPlayableFile(_) => Some(crate::codes::NO_PLAYABLE_FILE),
+            StartError::FileNotInItem(_) => Some(crate::codes::FILE_NOT_FOUND),
+            StartError::NotProbed(_) => Some(moss_metadata::codes::NOT_PROBED),
+            StartError::ProbeFailed(_) => Some(crate::codes::PROBE_FAILED),
+            StartError::SourceUnavailable { .. } => Some(crate::codes::SOURCE_UNAVAILABLE),
+            StartError::InvalidStreamLayout => Some(crate::codes::INVALID_STREAM_LAYOUT),
+            StartError::TranscodeBusy(_) => Some(crate::codes::TRANSCODE_BUSY),
+            StartError::Invalid(_)
+            | StartError::ItemNotFound(_)
+            | StartError::Preparing { .. }
+            | StartError::FileNotFound(_)
+            | StartError::Internal(_) => None,
+        }
+    }
 }
 
 /// How each selected track is served: `direct`, `remux` or `transcode`. Empty

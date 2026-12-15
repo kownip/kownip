@@ -28,7 +28,7 @@ pub(crate) struct StartParts {
     pub opener: Arc<dyn moss_vodengine::storage::stream::Opener>,
     pub admission: Arc<moss_playback::admission::Limiter>,
     pub sessions: Arc<Registry>,
-    /// Records each playback in the history.
+    /// Records each opened session in the playback history.
     pub history: Arc<moss_playback::history::Recorder>,
 }
 
@@ -37,7 +37,6 @@ pub(crate) struct StartParts {
 /// playback through one built here.
 pub(crate) fn start_service(parts: StartParts) -> start::Service {
     let ttl = (parts.ttl)();
-    let refusals = moss_playback::history::refusals::Store::new(parts.db.clone());
     start::Service::new(
         Arc::clone(&parts.store) as Arc<dyn start::Items>,
         Arc::new(StartEngine {
@@ -52,7 +51,7 @@ pub(crate) fn start_service(parts: StartParts) -> start::Service {
     ))
     .with_defaults(parts.defaults)
     .with_user_preferences(Arc::new(start::StoredPreferences::new(parts.preferences)))
-    .with_db(parts.db)
+    .with_db(parts.db.clone())
     .with_segments()
     .with_access(
         parts.access,
@@ -68,7 +67,9 @@ pub(crate) fn start_service(parts: StartParts) -> start::Service {
     .with_sessions(Arc::new(
         StartSessions::new(parts.sessions).with_history(parts.history),
     ))
-    .with_refusals(Arc::new(refusals))
+    .with_refusals(Arc::new(moss_playback::history::refusals::Store::new(
+        parts.db.clone(),
+    )))
 }
 
 /// The playback start's view of the engine: the one conversation it has with
@@ -239,22 +240,10 @@ impl PlaybackStop {
         })
     }
 
-    /// Logs the stop and releases the file's runs when nobody else plays it.
+    /// Logs the stop and releases the file's runs when nobody else plays it
+    /// (see [`sessions::after_stop`]).
     pub async fn stopped(&self, username: &str, stopped: &sessions::Stopped) {
-        let session = &stopped.session;
-        tracing::info!(
-            user = %username,
-            item = %session.item.id,
-            file = %session.file_id,
-            mode = %session.mode,
-            released = !stopped.file_still_played,
-            "playback: {} stopped watching {}",
-            username,
-            sessions::watched_title(&session.item)
-        );
-        if !stopped.file_still_played && session.mode == moss_vodengine::MODE_TRANSCODE {
-            self.engine.release(&session.file_id).await;
-        }
+        sessions::after_stop(self.engine.as_ref(), username, stopped).await;
     }
 }
 

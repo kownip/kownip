@@ -22,7 +22,7 @@ use moss_platform::identity;
 use moss_platform::timestamp::Timestamp;
 use moss_playback::mediabytes::Sink;
 use moss_playback::selection::MODE_DIRECT;
-use moss_playback::start::{self, StartError, StartRequest, MAX_CLIENT_NAME};
+use moss_playback::start::{self, StartError, StartRequest, MAX_CLIENT_NAME, MAX_CLIENT_VERSION};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -234,6 +234,17 @@ fn client_name(caller: &Caller) -> String {
         .collect()
 }
 
+/// The version of the caller's app, as the playback history keeps it.
+fn client_version(caller: &Caller) -> String {
+    caller
+        .client
+        .version
+        .trim()
+        .chars()
+        .take(MAX_CLIENT_VERSION)
+        .collect()
+}
+
 /// `GET|POST /Items/{id}/PlaybackInfo`: the source to play `id` (a movie,
 /// an episode or a media source) directly, and the session.
 async fn playback_info(
@@ -265,6 +276,8 @@ async fn playback_info(
         profile: client,
         file_id: file.file.id.clone(),
         client_name: client_name(&caller),
+        client_version: client_version(&caller),
+        client_ip: caller.client.address,
         ..StartRequest::default()
     };
     let started = match context

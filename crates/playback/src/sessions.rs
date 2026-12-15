@@ -284,7 +284,8 @@ impl Registry {
         id
     }
 
-    /// Whether `id` is a listed session of the user `user_id` at `now`.
+    /// Whether `id` is a listed session of the user `user_id` at `now`. A
+    /// stopped session is not: [`Registry::stop`] expires it.
     pub fn is_listed_for(&self, id: &str, user_id: &str, now: Timestamp) -> bool {
         let inner = self.inner.lock().expect("sessions: lock");
         inner
@@ -522,32 +523,39 @@ impl Stopper {
         self
     }
 
-    /// Ends the session `id` of `user`. `false` when it is unknown, gone or
-    /// another user's (see [`Registry::stop`]).
+    /// Ends the session `id` of `user`. `false` when it is unknown, already
+    /// stopped or expired, or another user's (see [`Registry::stop`]).
     pub async fn stop(&self, user: &moss_platform::identity::User, id: &str) -> bool {
         let Some(stopped) = self.registry.stop(id, &user.id, (self.now)()) else {
             return false;
         };
-        let session = &stopped.session;
-        tracing::info!(
-            user = %user.username,
-            item = %session.item.id,
-            file = %session.file_id,
-            mode = %session.mode,
-            released = !stopped.file_still_played,
-            "playback: {} stopped watching {}",
-            user.username,
-            watched_title(&session.item)
-        );
-        if !stopped.file_still_played && session.mode == moss_vodengine::MODE_TRANSCODE {
-            self.engine.release(&session.file_id).await;
-        }
+        after_stop(self.engine.as_ref(), &user.username, &stopped).await;
         true
     }
 }
 
+/// What follows every stop, whichever client layer asked for it: a log line,
+/// and when no other listed session plays the same file, vod stops the file's
+/// transcode runs that no request reads from.
+pub async fn after_stop(engine: &dyn moss_vodengine::Engine, username: &str, stopped: &Stopped) {
+    let session = &stopped.session;
+    tracing::info!(
+        user = %username,
+        item = %session.item.id,
+        file = %session.file_id,
+        mode = %session.mode,
+        released = !stopped.file_still_played,
+        "playback: {} stopped watching {}",
+        username,
+        watched_title(&session.item)
+    );
+    if !stopped.file_still_played && session.mode == moss_vodengine::MODE_TRANSCODE {
+        engine.release(&session.file_id).await;
+    }
+}
+
 /// The title a log line names: "Alien (1979)" or "Lost S1E1".
-pub fn watched_title(item: &Item) -> String {
+fn watched_title(item: &Item) -> String {
     if !item.series_title.is_empty() {
         return format!("{} S{}E{}", item.series_title, item.season, item.episode);
     }
