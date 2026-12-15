@@ -195,16 +195,22 @@ default, a live setting like NFS), its own router and auth layer, not in `api/op
 play only; Quick Connect is in the first version. The layer only translates: every rule lives in a moss service.
 The core services (playback start, progress, catalog reads, offset paging, shared auth, device sign-in) are in place.
 
-- [ ] **JF9. Playback and watch state.** PlaybackInfo (one direct-play `MediaSource` from VS1's selection, one
-  `MediaStreams` index numbering shared with the subtitle URLs, `DirectStreamUrl`, `CanDownload: true`, 200 with
-  `NoCompatibleStream` and `[]` when nothing plays), `Videos/{id}/stream?Static=true` also **without** a PlaybackInfo
-  first (Infuse), Download, subtitles with `Content-Length` and no compression, the `Sessions/Playing*` reports and
-  `Ping` (always 204), `PlayedItems` and `UserData`, `DELETE /Videos/ActiveEncodings` (204). Progress is written by
-  `ItemId` and user through JF2, never needs a known play session, and a zero or missing position keeps the bookmark;
-  the play session only feeds the streams list and VS3's stop. After JF1 and JF2. Gate: contract tests (static play
-  then progress with an unknown `PlaySessionId`, dashless `MediaSourceId`, subtitle `Content-Length`,
-  `NoCompatibleStream`); Infuse plays and seeks a movie and an on-demand episode and its progress shows in kow; same
-  for Plezy; `make check`.
+- [ ] **JF11. Owner checks with Infuse and Plezy.** Needs a person and the real apps; moss's Jellyfin port must be
+  reachable from the device (`KOWNIP_SERVER_HTTP_ADDR` not on 127.0.0.1). In each app: add the server on port 8096
+  and sign in (also as "Name" with a capital letter); Plezy: Quick Connect for a passkey-only user (approve in kow
+  Preferences); browse a movie library and a series (all seasons appear; detail pages open); play an HEVC/HDR movie
+  and an h264 one, seek anywhere; a text subtitle stays in sync after a seek, a PGS one is drawn by the app; the kow
+  streams list shows the Plezy session; stop halfway and the position shows in kow and the other app; mark a movie,
+  a season and a series played and unplayed; a watched episode replayed briefly stays watched; download a movie;
+  favorite does nothing and breaks nothing; a low bitrate on a remote network. Gate: each step passes or becomes an
+  item here.
+- [ ] **JF12. Jellyfin layer gaps found while building it.** Fix those the owner checks (JF11) show matter: episode
+  lists across series (`IncludeItemTypes=Episode` with no series parent is empty; needs a catalog query); Latest on a
+  TV library returns series, not episodes; Next Up only offers started shows; lists with heavy `Fields` read each
+  item one by one; libraries have no images; static streams Infuse opens without PlaybackInfo are not in the streams
+  list; every media URL needs the token (Jellyfin serves subtitles without one); ASS subtitles ignore a start
+  offset; mov_text subtitles untested; item lists mark text subtitles Embed; no `-1` default subtitle index. Gate:
+  contract test per fix; `make check`.
 
 ## In-house Usenet engine (decided 2026-11-26: replace InfiniDysk)
 
