@@ -1,4 +1,5 @@
 import { getConfig, type components } from '@kow/shared'
+import pkg from '../../package.json'
 import { deleteProgress, fileDownload, putProgress, startPlayback, type PlaybackRequest, type Progress } from '../queries/playback'
 import { loadPreference, savePreference } from '../queries/preferences'
 import { randomId } from '../randomId'
@@ -76,10 +77,27 @@ export function preferencesOf(choice: PlayChoice): Pick<PlaybackRequest, 'prefer
   }
 }
 
+/** The browser's name from its user agent: the order matters, as Edge and Opera also say Chrome, and Chrome says Safari. */
+export function browserName(userAgent = typeof navigator === 'undefined' ? '' : navigator.userAgent): string {
+  if (/Edg\//.test(userAgent)) return 'Edge'
+  if (/OPR\/|Opera/.test(userAgent)) return 'Opera'
+  if (/Firefox\/|FxiOS\//.test(userAgent)) return 'Firefox'
+  if (/Chrome\/|Chromium\/|CriOS\//.test(userAgent)) return 'Chrome'
+  if (/Safari\//.test(userAgent)) return 'Safari'
+  return ''
+}
+
+/** Who asks, for the streams list and the playback history ("kownip Web (Chrome)"). moss accepts 64 characters at most. */
+export function clientIdentity(userAgent?: string): { client_name: string; client_version: string } {
+  const browser = browserName(userAgent)
+  return { client_name: (browser ? `kownip Web (${browser})` : 'kownip Web').slice(0, 64), client_version: String(pkg.version).slice(0, 64) }
+}
+
 /** Asks moss how to play an item with the viewer's choices. */
 export function requestPlayback(itemId: string, choice: PlayChoice = {}) {
   return startPlayback(itemId, {
     profile: PROFILE,
+    ...clientIdentity(),
     ...(choice.burn === undefined ? {} : { burn_subtitle: choice.burn }),
     ...(choice.fileId ? { file_id: choice.fileId } : {}),
     ...preferencesOf(choice),
@@ -167,3 +185,5 @@ export function clearItemAudio(itemId: string): Promise<unknown> {
 export function saveItemAudio(itemId: string, audioLanguage: string): Promise<unknown> {
   return updateItemChoices(itemId, { audioLanguage })
 }
+
+export { reportPlayback, stopPlayback, type PlaybackReport } from '../queries/playback'

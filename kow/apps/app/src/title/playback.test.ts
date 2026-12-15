@@ -1,5 +1,6 @@
 import { expect, test, vi } from 'vitest'
-import { clearItemAudio, clearItemSubtitle, loadItemAudio, loadSubtitle, preferencesOf, saveItemAudio, saveSubtitle } from './playback'
+import pkg from '../../package.json'
+import { browserName, clearItemAudio, clearItemSubtitle, clientIdentity, loadItemAudio, loadSubtitle, preferencesOf, requestPlayback, saveItemAudio, saveSubtitle } from './playback'
 
 
 test('a subtitle pick can select a specific track, a language, off, or a burned-in track', () => {
@@ -32,5 +33,33 @@ test('no saved choice (moss answers 404 no_preference) loads as null, not undefi
   try {
     expect(await loadSubtitle('episode-2')).toBeNull()
     expect(await loadItemAudio('episode-2')).toBeNull()
+  } finally { vi.unstubAllGlobals() }
+})
+
+const UA = {
+  chrome: 'Mozilla/5.0 (Macintosh) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36',
+  edge: 'Mozilla/5.0 (Windows NT 10.0) AppleWebKit/537.36 Chrome/130.0 Safari/537.36 Edg/130.0',
+  firefox: 'Mozilla/5.0 (X11; Linux x86_64; rv:130.0) Gecko/20100101 Firefox/130.0',
+  safari: 'Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15',
+}
+
+test('the browser is named from its user agent', () => {
+  expect(Object.values(UA).map((ua) => browserName(ua))).toEqual(['Chrome', 'Edge', 'Firefox', 'Safari'])
+  expect(browserName('')).toBe('')
+})
+
+test('the client identity is the app name with the browser, and the app version', () => {
+  expect(clientIdentity(UA.chrome)).toEqual({ client_name: 'kownip Web (Chrome)', client_version: pkg.version })
+  expect(clientIdentity('')).toMatchObject({ client_name: 'kownip Web' })
+  expect(clientIdentity(UA.chrome).client_name.length).toBeLessThanOrEqual(64)
+})
+
+test('a playback request sends the client name and version', async () => {
+  const fetch = vi.fn(async () => new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } }))
+  vi.stubGlobal('fetch', fetch)
+  try {
+    await requestPlayback('item-1')
+    const body = JSON.parse((fetch.mock.calls[0] as unknown as [string, RequestInit])[1].body as string)
+    expect(body).toMatchObject({ client_name: expect.stringMatching(/^kownip Web/), client_version: pkg.version })
   } finally { vi.unstubAllGlobals() }
 })

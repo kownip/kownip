@@ -1,7 +1,8 @@
 // The one owner of the player's video element: the engine, the media events, the commands and the saved progress.
 // React reads it with useSyncExternalStore and calls its methods. Every timer and listener it starts ends in dispose().
 import { ApiError, getConfig } from '@kow/shared'
-import type { Quality, SubtitlePick, requestPlayback } from '../../title/playback'
+import type { PlaybackReport, Quality, SubtitlePick, requestPlayback } from '../../title/playback'
+import { sessionOf } from '../sessionClaim'
 import { attachPlayback } from '../engine'
 import { mediaFailure, type PlaybackFailure } from '../mediaError'
 import { PREPARING_TEXT, PrepareAborted, PrepareTimeout, startWhenPrepared } from '../preparing'
@@ -94,6 +95,10 @@ export interface PlayerOptions {
   save(positionMs: number, durationMs: number): void
   /** A short message for the viewer. */
   notify(text: string): void
+  /** Tells moss what the player saw in a session. Fire and forget: the controller ignores how it ends. */
+  report?(session: string, report: PlaybackReport): Promise<unknown> | void
+  /** Tells moss the player stopped a session. Fire and forget. */
+  stop?(session: string): Promise<unknown> | void
 }
 
 const MEDIA_EVENTS = ['loadedmetadata', 'timeupdate', 'loadeddata', 'play', 'pause', 'ended', 'volumechange', 'waiting', 'seeking', 'seeked', 'playing', 'canplay', 'error'] as const
@@ -131,6 +136,8 @@ export class PlayerController implements EventListenerObject {
   private wantSub: number | undefined // the track the viewer picked, to tell when moss chose another
   private wantAudio: number | undefined
   private upNext = false // the end of the file offers the next episode here (not in a room)
+  private session: string | undefined // the playback session of the loaded stream
+  private reported: string | undefined // the session whose failure was reported: one report for each
   private reportFailure: ((reason: string) => void) | undefined
   private scrimHost: HTMLElement | null = null
   private stopScrim: (() => void) | null = null
@@ -202,6 +209,7 @@ export class PlayerController implements EventListenerObject {
     this.seekSave = undefined
     this.stopRequest?.abort()
     this.stopRequest = null
+    this.endSession()
     if (this.state.preparing) this.set({ preparing: false })
     this.scrim(null)
     this.detachSync()
@@ -255,7 +263,7 @@ export class PlayerController implements EventListenerObject {
         break
       case 'playing': this.set({ waiting: false, seeking: false, started: true, rolls: this.state.rolls + 1 }); break
       case 'canplay': this.set({ waiting: false }); break
-      case 'error': this.set({ failed: mediaFailure(el.error) }); break
+      case 'error': this.fail(mediaFailure(el.error)); break
     }
   }
 
@@ -346,7 +354,10 @@ export class PlayerController implements EventListenerObject {
       segments: res.segments,
     })
     this.findSegment()
-    if (restream) this.load(`${base}${res.url}`, !!was) // a new stream supersedes the error on the old one
+    if (restream) {
+      this.session = sessionOf(res.url) // the new link names the session that failures and the stop belong to
+      this.load(`${base}${res.url}`, !!was) // a new stream supersedes the error on the old one
+    }
   }
 
   private refused(err: unknown, c: Choice, was: Choice | null, signal: AbortSignal): void {
@@ -385,6 +396,25 @@ export class PlayerController implements EventListenerObject {
       : "The server didn't start the stream. Check that it is reachable.")
   }
 
+  /** Shows a failure of the loaded stream, and tells moss once for the session. */
+  private fail(failed: PlaybackFailure): void {
+    this.set({ failed })
+    const session = this.session
+    if (!session || this.reported === session) return
+    this.reported = session
+    const code = failed.details?.slice(0, 64)
+    const report: PlaybackReport = { first_frame: this.state.started, error: { ...(code ? { code } : {}), message: failed.message.slice(0, 500) } }
+    try { void Promise.resolve(this.options.report?.(session, report)).catch(() => {}) } catch { /* a report never disturbs playback */ }
+  }
+
+  /** The loaded stream's session ends: tells moss, once. */
+  private endSession(): void {
+    const session = this.session
+    if (!session) return
+    this.session = undefined
+    try { void Promise.resolve(this.options.stop?.(session)).catch(() => {}) } catch { /* a stop never disturbs playback */ }
+  }
+
   /** Plays `src`. `keepPlace`: a new stream of the same title, which goes on where the old one was. */
   private load(src: string, keepPlace: boolean): void {
     const el = this.el
@@ -401,7 +431,7 @@ export class PlayerController implements EventListenerObject {
   private attach(src: string): void {
     this.placed = false
     this.detachEngine?.()
-    this.detachEngine = attachPlayback(this.el!, src, (failed) => this.set({ failed }))
+    this.detachEngine = attachPlayback(this.el!, src, (failed) => this.fail(failed))
   }
 
   /** After a failure: asks for the stream again, with the ring until it plays. */
