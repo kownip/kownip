@@ -390,6 +390,47 @@ async function walkAddForm(dialog: HTMLElement, values: { name?: string; kind?: 
   }
 }
 
+/** The folder stage's line about the open folder: it arrives a moment after the folder opens. */
+async function peekLine(dialog: HTMLElement, text: RegExp | string) {
+  await within(dialog).findByRole('button', { name: 'Parent folder' })
+  return within(dialog).findByText(text)
+}
+async function openPicker(preview: () => Response) {
+  stub({
+    '/api/v1/admin/fs': fsAt('/srv/media/documentaries'),
+    [PREVIEW]: preview,
+    '/api/v1/libraries': () => json({ items: [] }),
+    '/api/v1/jobs': () => json({ items: [] }),
+  })
+  renderLibraries()
+  return openAddForm()
+}
+
+test('the folder stage says it looks like a Series library when moss is sure of one library', async () => {
+  const dialog = await openPicker(detection('library'))
+  expect(await peekLine(dialog, /Looks like a Series library\. 3 of 3 sampled folders hold Season folders\./)).toBeInTheDocument()
+})
+
+test('the folder stage softens the guess when moss is less sure', async () => {
+  const medium = await openPicker(detection('library', { kind: 'movies', confidence: 'medium', reason: '5 of 8 sampled folders hold one big video' }))
+  expect(await peekLine(medium, /Probably a Movie library\. 5 of 8 sampled folders hold one big video\./)).toBeInTheDocument()
+})
+
+test('the folder stage says when a folder has no video to go on', async () => {
+  const dialog = await openPicker(detection('empty'))
+  expect(await peekLine(dialog, 'No video files found here yet, so you will pick the type yourself.')).toBeInTheDocument()
+})
+
+test('the folder stage still announces a folder of libraries and a folder that is already a library', async () => {
+  const dialog = await openPicker(detection('collection'))
+  expect(await peekLine(dialog, /A folder of 3 libraries detected/)).toBeInTheDocument()
+})
+
+test('the folder stage says when the folder is already a library', async () => {
+  const dialog = await openPicker(detection('library', { existing_library: { id: 'a', name: 'Documentaries' } }))
+  expect(await peekLine(dialog, 'Already the library “Documentaries”.')).toBeInTheDocument()
+})
+
 test('a folder another library uses shows the moss error and keeps the form open', async () => {
   stub(
     {
