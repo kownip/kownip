@@ -22,7 +22,7 @@ export const AREAS: { id: SettingArea; title: string; about: string }[] = [
   { id: 'metadata', title: 'Metadata', about: 'Where kownip looks up titles, and the keys it uses. Secrets are never sent to kownip; it only says whether one is configured.' },
   { id: 'segments', title: 'Segments', about: 'How kownip finds intros, recaps and credits in the files themselves, so the player can skip them. It reads files in the quiet hours, and never while someone watches.' },
   { id: 'naming', title: 'Naming', about: 'How kownip names movie and episode files and their folders. A library is renamed from its menu on the Library page.' },
-  { id: 'sharing', title: 'Sharing', about: 'How other apps read the library: a folder of .strm files, a WebDAV share, and a read-only folder on the server.' },
+  { id: 'sharing', title: 'Sharing', about: 'How other apps read the library: a folder of .strm files, a WebDAV share, a read-only folder on the server, and Jellyfin apps.' },
   { id: 'tasks', title: 'Tasks', about: 'How many background tasks run at once, how long finished jobs and their logs are kept, and how fast kownip may ask TMDB.' },
   { id: 'transcoding', title: 'Transcoding', about: 'How kownip runs FFmpeg and cuts segments.' },
   { id: 'logs', title: 'Logs', about: 'How big the server log may grow, how long it keeps each kind of line, and debug logging. Job logs have their own limits under Tasks. The log itself is on the Logs page.' },

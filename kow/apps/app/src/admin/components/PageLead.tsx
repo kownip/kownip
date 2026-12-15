@@ -22,7 +22,7 @@ export const PAGE_LEADS = {
   dashboard: { description: 'The state of the server: what needs attention, the libraries and the jobs.', summary: 'The state of the server at a glance.' },
   library: { description: 'The libraries on this server: their folders, counts and scans.', summary: 'The libraries on this server.' },
   'library.settings': { description: 'How kownip reads, names and describes the files of every library.', summary: 'How kownip reads and names the library files.' },
-  'library.sharing': { description: 'Other apps can read the library three ways: a folder of .strm files, a WebDAV share or a folder on the server. Each one uses an access key and shows the libraries that key\'s user may see.', summary: 'How other apps read the library.' },
+  'library.sharing': { description: 'Other apps can read the library four ways: a folder of .strm files, a WebDAV share, a folder on the server, or as a Jellyfin server for Jellyfin apps such as Infuse and Plezy. Each one shows only the libraries that its user may see: an access key\'s user, or the person who signs in to the Jellyfin app.', summary: 'How other apps read the library.' },
   users: { description: 'The people who can sign in, and what each one can do.', summary: 'The people who can sign in.' },
   apps: { description: 'The apps that can sign in with kownip, and their keys.', summary: 'The apps that can sign in with kownip.' },
   'apps.keys': { description: 'An access key lets another app read the library as one user. The app sees the libraries that user may see.', summary: 'Keys that let other apps read the library.' },

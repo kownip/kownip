@@ -17,6 +17,8 @@ export const STRM_TIMER = 'export.strm'
 /** The NFS export's entry (its `listener`) and the library mount's (its `mount`). */
 export const NFS_TIMER = 'export.nfs'
 export const MOUNT_TIMER = 'export.mount'
+/** The listener for Jellyfin apps (its `listener`). */
+export const JELLYFIN_TIMER = 'export.jellyfin'
 
 export const accessKeyKeys = { all: ['access-keys'] as const }
 export const accessKeysQuery = () =>
