@@ -9,7 +9,9 @@ use axum::response::Response;
 use http::StatusCode;
 use serde::Deserialize;
 
-use super::{InvalidRequest, Service, StartError, StartRequest, MAX_CLIENT_NAME};
+use super::{
+    InvalidRequest, Service, StartError, StartRequest, MAX_CLIENT_NAME, MAX_CLIENT_VERSION,
+};
 use crate::selection::{self, ClientProfile, Preferences};
 use moss_platform::api::{self, Error, Failure, Level};
 use moss_platform::identity::CurrentUser;
@@ -31,6 +33,7 @@ async fn start(
     request: Request,
 ) -> Result<Response, Failure> {
     let user = user.map(|CurrentUser(user)| user);
+    let client_ip = moss_platform::http::client_addr::client_addr(&request);
     let body: StartBody = api::decode_json(request).await?;
     let Some(profile) = body.profile else {
         return Err(
@@ -47,6 +50,8 @@ async fn start(
         burn_subtitle: body.burn_subtitle,
         subtitle_track: body.subtitle_track,
         client_name: body.client_name,
+        client_version: body.client_version,
+        client_ip,
         lounge: body.lounge,
     };
     let response = service
@@ -186,6 +191,14 @@ fn invalid_request(invalid: InvalidRequest) -> Error {
                     format!("client_name must be at most {MAX_CLIENT_NAME} characters"),
                 )
         }
+        InvalidRequest::ClientVersion => {
+            api::Invalid::new("client_version", api::Expected::String, api::Got::TooLong)
+                .max(MAX_CLIENT_VERSION)
+                .error(
+                    crate::codes::INVALID_CLIENT_VERSION,
+                    format!("client_version must be at most {MAX_CLIENT_VERSION} characters"),
+                )
+        }
     }
 }
 
@@ -250,6 +263,9 @@ struct StartBody {
     /// Labels the session in the streams list. Blank means none.
     #[serde(default)]
     client_name: String,
+    /// The version of the app that plays. Blank means none.
+    #[serde(default)]
+    client_version: String,
     /// A Lounge Room id: a member with a room pass may play its current item.
     #[serde(default)]
     lounge: String,

@@ -118,6 +118,8 @@ fuser = "0.19"
 
 # Tests only.
 tempfile = "3"
+# Generated inputs for the property tests (verify-playback-history).
+proptest = "1"
 zstd = { version = "0.13", default-features = false }
 # Certificates for the HTTPS and TLS tests.
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }

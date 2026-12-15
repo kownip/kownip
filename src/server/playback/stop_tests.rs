@@ -1,16 +1,7 @@
 use std::collections::BTreeMap;
 
 use super::*;
-use moss_platform::identity::User;
 use moss_platform::timestamp::Duration;
-
-fn user(id: &str) -> CurrentUser {
-    CurrentUser(User {
-        id: id.to_string(),
-        username: id.to_string(),
-        ..User::default()
-    })
-}
 
 fn open(registry: &Registry, user: &str, file: &str, mode: &str, now: Timestamp) -> String {
     let mut session = sessions::Session::default();
@@ -22,41 +13,24 @@ fn open(registry: &Registry, user: &str, file: &str, mode: &str, now: Timestamp)
 }
 
 /// The last viewer of a transcoded file releases its runs; a viewer with
-/// company, a remux and another user's session do not.
+/// company and a remux do not.
 #[tokio::test]
 async fn stop_releases_only_after_the_last_transcode_viewer() {
     let now = Timestamp(1_793_275_200_000);
-    let registry = Arc::new(Registry::new(
-        Duration(30 * 1_000_000_000),
-        Duration(300 * 1_000_000_000),
-    ));
+    let registry = Registry::new(Duration(30 * 1_000_000_000), Duration(300 * 1_000_000_000));
     let engine = Arc::new(moss_mock::vod::new(BTreeMap::new()).build());
-    let h = Arc::new(
-        PlaybackStop::new(Arc::clone(&registry), engine.clone()).with_clock(Arc::new(move || now)),
-    );
+    let h = PlaybackStop::new(engine.clone());
     let ada_1 = open(&registry, "ada", "f1", "transcode", now);
     let ada_2 = open(&registry, "ada", "f1", "transcode", now);
     let bo = open(&registry, "bo", "f2", "remux", now);
 
-    let status = |r: Result<Response, Failure>| match r {
-        Ok(response) => response.status().as_u16(),
-        Err(failure) => axum::response::IntoResponse::into_response(failure)
-            .status()
-            .as_u16(),
-    };
-    let call = |who: &str, id: &str| stop(State(Arc::clone(&h)), user(who), Path(id.to_string()));
+    let stop = |who: &str, id: &str| registry.stop(id, who, now).expect("stopped");
 
-    assert_eq!(
-        status(call("bo", &ada_1).await),
-        404,
-        "another user's session"
-    );
-    assert_eq!(status(call("ada", &ada_1).await), 204);
+    h.stopped("ada", &stop("ada", &ada_1)).await;
     assert!(engine.released().is_empty(), "ada still plays f1 elsewhere");
-    assert_eq!(status(call("ada", &ada_1).await), 404, "already stopped");
-    assert_eq!(status(call("ada", &ada_2).await), 204);
+    h.stopped("ada", &stop("ada", &ada_2)).await;
     assert_eq!(engine.released(), vec!["f1".to_string()]);
-    assert_eq!(status(call("bo", &bo).await), 204);
+    h.stopped("bo", &stop("bo", &bo)).await;
     assert_eq!(
         engine.released(),
         vec!["f1".to_string()],

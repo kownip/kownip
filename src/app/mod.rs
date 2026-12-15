@@ -39,7 +39,9 @@ use moss_platform::secrets::Secret;
 
 use moss_platform::live::Live;
 use moss_platform::timestamp::{Duration, Timestamp};
-use moss_playback::{activity, admission, mediabytes, progress, selection, sessions, signedlink};
+use moss_playback::{
+    activity, admission, history, mediabytes, progress, selection, sessions, signedlink,
+};
 use moss_search::online::OnlinePolicy;
 use moss_vodengine::storage::local;
 use tokio_util::sync::CancellationToken;
@@ -236,6 +238,8 @@ pub struct App {
     pub history: Arc<Ring>,
     /// The open playback sessions.
     pub sessions: Arc<sessions::Registry>,
+    /// The playback history recorder.
+    pub playback_history: Arc<history::Recorder>,
     /// The transcode admission limiter.
     pub transcode_limit: Arc<admission::Limiter>,
     /// The live settings.
@@ -469,6 +473,11 @@ impl App {
             let (active, transcodes) = sampled_sessions.counts(Timestamp::now());
             (active as i64, transcodes as i64)
         }));
+        // The daily record folds every sample and keeps the day's peaks and
+        // bytes in the database.
+        let daily = Arc::new(metricshistory::Daily::new(database.clone()));
+        let daily_sink = Arc::clone(&daily);
+        sampler.on_recorded = Some(Box::new(move |sample| daily_sink.record(sample)));
         let sampler = Arc::new(sampler);
 
         // 13. the admission limiter. The last viewer leaving wakes the
@@ -830,6 +839,20 @@ impl App {
         let progress_store = Arc::new(
             progress::Store::new(database.clone(), None).with_saved(Arc::clone(&prefetch_wake)),
         );
+        // The playback history: the rows a crash left open close first, then
+        // the recorder follows the session registry.
+        let playback_history = Arc::new(
+            history::Recorder::new(
+                history::Store::new(database.clone()),
+                Arc::clone(&session_reg),
+                Arc::clone(&progress_store),
+            )
+            .with_refusals(history::refusals::Store::new(database.clone())),
+        );
+        if let Err(error) = playback_history.close_left_open().await {
+            tracing::warn!(%error, "playback history: closing the rows left open failed");
+        }
+        playback_history.start(&background);
         // The .strm export; a catalog tree change, a scan or an access
         // change wakes it.
         let export_strm = Arc::new(
@@ -1122,8 +1145,9 @@ impl App {
             )
         };
 
-        // 26. start the sampler.
+        // 26. start the sampler and the daily record.
         sampler.start(&background);
+        daily.start(&background);
 
         // 27. the metadata max age and the title sweep.
         let metadata_max_age = Arc::new(AtomicI64::new(cfg.title_metadata_max_age.nanos()));
@@ -1213,6 +1237,7 @@ impl App {
                 opener: Arc::clone(&opener),
                 admission: Arc::clone(&limit),
                 sessions: Arc::clone(&session_reg),
+                history: Arc::clone(&playback_history),
             }),
             downloads: moss_files::download::Downloads::new(
                 Arc::clone(&store),
@@ -1463,6 +1488,7 @@ impl App {
             opener,
             history,
             sessions: session_reg,
+            playback_history,
             transcode_limit: limit,
             settings: settings_service,
             metadata_providers: provider_infos,
@@ -1550,6 +1576,7 @@ impl App {
             opener: Arc::clone(&self.opener),
             admission: Arc::clone(&self.transcode_limit),
             sessions: Arc::clone(&self.sessions),
+            history: Arc::clone(&self.playback_history),
         }
     }
 

@@ -542,37 +542,201 @@ line. The behaviour contract (gate, `next`, 401 handling) is in `AUTH.md`.
 
 ## Dashboard
 
-`apps/app/src/admin/pages/Dashboard.tsx` (route `/dashboard`) is the page for the server's state, modelled on the
-Silo media server's admin dashboard (a row of figures, server health, what is playing, libraries, activity) and laid
-out as a settings page: each section is a `SettingsSection` (title and intro at the left, sticky; panels at the right),
-and the page is a `.kow-set-page` (at most `--set-page-w`, centred). Every figure comes from `useDashboard`
-(`GET /api/v1/admin/dashboard`).
+`apps/app/src/admin/pages/Dashboard.tsx` (route `/dashboard`) copies the layout of the Silo media server's admin
+dashboard: no settings sections, no section titles. Under the page header and an optional "Needs attention" band is a
+12-column grid of widgets in Silo's default order and widths. The layout is fixed (no Customize). The page is a size
+container (`.dash-page`, at most `--data-page-w`, centred), so the grid follows the page width: one column on a phone,
+three figures across from 560px, Silo's spans from 1100px. The widgets are in `pages/dashboard/` (`Widget.tsx`,
+`Charts.tsx`, `Lists.tsx`; words and sums in `model.ts` and `series.ts`).
 
-- Header: `PageHeader` "Dashboard" with the `dashboard` lead. At the right: "Updated <age>" (ticking through `useNow`,
-  the full date in the tooltip; hidden on a phone), **Refresh** (refetches) and **Scan all libraries** (primary,
-  `useScanAllLibraries`).
-- Sections, in order, each a region named by its title:
-  - **Overview**: eight `Tile`s, four across (two under 1100px): video files, library size, playing now, not probed,
-    not matched, running jobs, queued jobs, uptime.
-  - **Needs attention**: one `SettingsRow` per problem, its text linking to where it is fixed, a pill at the right.
-    With problems, the title takes the warning ink. Rows come from the data only (failed jobs, failed scan files and
-    lookups, unprobed and unmatched items, unreadable roots, unconfigured providers, an unhealthy database, and each
-    section moss could not build), so "Nothing needs attention." is never said about data KOW does not have.
-  - **Playing now** (only when moss sends streams): "N open · N transcoding" over one row per stream.
-  - **Jobs**: a **Running** group (the shared `ProgressBar` under each job) and a **Recent** group (five rows with a
-    state pill), then "All jobs". Each row's line under the title is `jobDescription` (see Jobs wording below).
-  - **Libraries**: six rows (name linking to the library, counts, last scan, pills), then "All N libraries".
-  - **Server**: database, version and spec, uptime; **Resources** (memory, data disk with a fill bar);
-    **Metadata providers**. The data licences (`Attributions`) sit under the intro.
-  - **Recently watched** (when moss sends `watching`): the person's `Avatar` (initials; moss keeps no photos) as the
-    row's `icon`, the title, who and how long ago, and "Watched to 17:32" (where they stopped; moss keeps the
-    position, not the time spent) or a Finished pill. It replaces the stream event list: single stream
-    requests (segments, playlists) are not shown on the dashboard.
-  - **Not available yet**: `planned` rows for each gap (MOSS-REQUESTS.md).
-- States: a skeleton of the sections while the first response comes (`role="status"`); a full error inside the page;
-  partial failures in place, each also named in attention.
-- Phone: the shared settings layout stacks each intro over its panels; the buttons wrap under the title.
-- Page CSS: `Dashboard.css` (tiles, meter, header actions, skeleton). The layout is the shared `Settings.css`.
+- Header: `PageHeader` "Dashboard", "Updated <age>" (hidden on a phone), **Refresh** (reads the dashboard, the metrics
+  history and the insights again) and **Scan all libraries**.
+- **Needs attention** (`AttentionBand`, over the grid, only with problems): one row per problem, linking to where it is
+  fixed, with a Failed or Check pill. Rows come from `attentionOf` (failed jobs and scan files, unprobed and unmatched
+  items, unreadable roots, unconfigured providers, an unhealthy database, each section moss could not build).
+- A widget (`Widget`) is an Insights-style panel. Its head has a small bold title with the range in it ("Playback
+  activity · last 24 h"); at the right the figures, an "Insights ›" link and the range picker (`PresetGroup`). Its body
+  loads by itself (`QueryBody`): flat bars, then the chart, or an error with Retry in that widget only.
+- The grid, in order (columns of 12):
+
+| Widget | Columns | Source |
+| --- | --- | --- |
+| Six figures: Active streams, Egress now, People in the last 24 h, Total movies, Total shows, Storage | 2 each | dashboard `streams`, `library_counts`; metrics (newest sample); insights people (last 24 h) |
+| Server health: version, uptime, database, metadata providers, data disk free, problems | 12 | dashboard `server`, `health`, `resources`, `metadata_providers`, `attentionOf` |
+| Now playing (on the page, no panel) | 12 | dashboard `streams` |
+| Playback activity, 1h / 24h / 7d / 30d, direct play against transcode | 6 | 1h, 24h: `GET /admin/metrics` (`streams`, `transcodes`, peak per minute or hour); 7d, 30d: insights playback (`direct_plays`, `direct_stream_plays`, `transcode_plays` per day: three series, Direct stream added). The live 1h and 24h charts stay two series: the metrics sample has no direct-stream count |
+| Egress, 1h / 24h / 7d / 30d, a line in Mbps; total and peak in the head | 6 | 1h, 24h: metrics `net.out_bytes_per_s`; 7d, 30d: insights bandwidth (`peak_bytes_per_s` per day; summary for the head) |
+| Top titles, 7d / 30d / 90d / 1y / All | 6 | insights titles (movies and shows merged by plays, top 5) |
+| Most active people, same ranges | 6 | insights people (top 5 by watch time) |
+| Libraries | 7 | dashboard `libraries`, `library_counts` |
+| Users | 5 | `GET /admin/users` |
+| Recent activity: recently watched and recent jobs | 12 | dashboard `watching`, `jobs` |
+| Pinned from Insights: one widget per pinned card, under a heading; only while a card is pinned | 6 each | insights playback or library, last 30 days |
+
+- **Pinned from Insights** (`dashboard/Pinned.tsx`, `PinnedWidgets`): the cards an admin pinned on the Insights page, in the
+  order pinned. The pins are only card ids in this browser's localStorage (`kow.admin.dashboard.pins`, `insights/pins.ts`);
+  they are not kept on the server and do not follow the admin to another browser. Each widget draws the same body as the card
+  (`insights/cardBodies.tsx`) over the Insights default range (30 days, the browser's time zone), with the card's description
+  under the head, an "Insights ›" link to the card's tab, and a close button named "Remove <card> from the dashboard". The
+  layout stays fixed: there is no Customize mode and no drag. An id this version does not know is dropped.
+
+- Health has no Redis or Nodes (moss has neither) and no database latency (moss does not report it).
+- Row heights follow the content (Silo's row counts are not copied); the two widgets of a row are equally tall.
+- States: a skeleton of the grid before the first answer (`role="status"`); one error if the dashboard fails; a failed
+  widget shows its own error while the rest stays.
+- Page CSS: `Dashboard.css`. The panel, rows and charts come from the Insights page's styles (`Insights.css`,
+  `components/charts/`).
+
+## Insights
+
+`apps/app/src/admin/pages/insights/Insights.tsx` (route `/insights`, after Dashboard in the side rail and the phone's
+More list) shows what people watched and how the server delivered it over a range, modelled on the Silo media
+server's admin Insights page. moss records one playback history row per session and a daily record of peaks; the
+`InsightsRange` schema in `api/openapi.yaml` defines a play, watch time and completion. The hooks are in
+`admin/api/queries/insights.ts` (`GET /api/v1/admin/insights/<tab>`).
+
+It is a page of data, not a settings page: no `SettingsTabs`, no `SettingsSection`, no `.kow-set-page`. The layout
+follows Silo's Insights page. The page (`.ins-page`) caps at `--data-page-w` and is a size container, so its grids
+follow the page's width.
+
+- Header: `PageHeader` "Insights" with the `insights` lead. At the right: **Reset** (`.btn.ghost`, only while a filter
+  differs from its default; it clears the range, its days, the time zone, the library and the user, and keeps the tab;
+  not shown on Live) and **Refresh** (outlined `.btn`; it says "Refreshing…" and turns its arrow while it reads again;
+  on Live it reads the sessions and the metrics again). A **Play history** button opens the Playback page.
+- Tabs: `LineTabs` (`components/LineTabs.tsx`), real `tab` and `tabpanel` roles: **Live** (first, the default),
+  **Playback**, **Titles**, **Library**, **People**, **Devices**, **Bandwidth**, **Problems**. On a narrow page the bar
+  scrolls sideways. `?tab=` with no value, or no `tab`, opens Live; the other tabs keep their ids (`?tab=playback`).
+- Range (not shown on Live: live data has no range): a **range menu** in the header (`RangeMenu` in
+  `InsightsFilterBar.tsx`, a shared `Menu` on an outlined `.btn` with `CalendarIcon`, the range in words and a chevron;
+  its name says the range and the time zone). Rows: Last 24 hours, Last 7 days, Last 30 days (default), Last 90 days,
+  Last 12 months, All time, Custom range…; then a **Time zone** group (This browser (zone), UTC, the zone in use, Other
+  time zone…). The footer gives the dates in words ("Nov 15, 2026 to now, New York time"). Last 24 hours starts 23 hours
+  before the current whole hour and the charts use hour buckets. Custom range and Other time zone show `RangeDetails`
+  under the header at the right: the First day and Last day fields, and the full **Time zone** `Select` (UTC, common
+  zones, then every zone the browser lists). A range starts at midnight in that zone, so the request stays the same all
+  day. A Custom range ends at the end of its last day; while that day has not ended, `to` is left out and moss ends the
+  range now.
+- Filters: on the tab line (`.ins-tabline`: the tabs at the left, the filters pushed right, one hairline under both;
+  the filters go to a second line when the row is full). **Library** and **User** (`ScopeFilters`, `Select`), and on
+  Devices, Bandwidth and Problems **Minimum sessions** (Any, At least 2, 5, 10, 25). On a phone the filters move behind a
+  **Filters** button in the header (with the number set) that opens a bottom `Drawer` titled "Filters".
+- Under the tab line, one quiet muted line (`.ins-note`, no box) says since when kownip records playback.
+- The address holds the view: `?tab=titles&range=custom&from=2026-11-01&to=2026-11-30&tz=UTC&library=…&user=…&sort=watch`. The People tab also keeps `q` and `page`; its `sort` is one of `watch`, `plays`, `last_seen`, `name`.
+  A value at its default is left out; `tz` is left out while it is the browser's zone.
+- Each tab: first a row of figures (`Kpis`, shared `Tile`s; a region named "Overview", with a line under it that says
+  what the figures count): four go two across, and four across from 960px; three share the row from 560px. Then cards
+  (`Card`: a `Surface` panel and a region named by its title; title and description at the top left, the card's
+  toggles at the top right, the chart or list under them). `Pair` puts two cards side by side from 960px:
+  - Live (`LiveTab.tsx`, `liveModel.ts`, hooks in `api/queries/liveActivity.ts`): the open sessions from
+    `GET /api/v1/admin/streams`, read every 5 seconds while the tab is open (the event stream has no kind for sessions,
+    so it polls), and the 24 hour metrics from `GET /api/v1/admin/metrics` (5 minute buckets, every 30 seconds).
+    Figures: Send speed (the listed sessions' rates added up), Streams, Direct play, Transcoding, Idle (five across
+    from 960px). **Open sessions** is a `DataTable` (User, Title, Playback with its reason, Client, Bitrate, Started,
+    Last request; it becomes cards on a narrow page) with a search box (user, title or client) and a Group toggle (No
+    grouping, By user, By title; each group is its own table under a heading, all sharing the one sort, which the
+    table takes as the `sort` and `onSortChange` props). A click or Enter on a row opens a `Drawer` (side; bottom sheet
+    on a phone): session, source video and audio, output, protocol and packager, times and id. If the session closes
+    while the drawer is open, the drawer keeps its last details and says so. Under the table: Send speed and Open
+    streams over the last 24 hours.
+  - Playback: Plays over time (Measure and Split toggles; By method splits into Direct play, Direct stream and Transcode, in `--chart-1`, `--chart-3`, `--chart-2`); Viewing time (plays by hour of the day and by day of the
+    week, side by side, from `by_hour` and `by_weekday`, which moss cuts in the chosen time zone); When people watch | Peak streams
+    (View toggle: Lines is streams and transcodes, Stacked is direct play plus transcodes as columns, Total is one
+    line); Active people.
+  - Titles: the "Rank the lists by" toggle at the right; Movies | Shows; Libraries | Often left unfinished.
+  - Library: Coverage; Plays by genre | Titles added; Time to first play | Plays by content rating (`first_play`,
+    `ratings`: lists of name and count; the five `first_play` names are shown as "Within 1 day" to "Not played in this
+    range" with their share of the titles added); Plays by release decade (`decades`, oldest first); Newest unplayed.
+  - People: People, a `DataTable` (Person, Plays, Watch time, Direct play, Finished, Watched most, Last seen) with a name
+    search and a pager of 25. moss does all three: `q`, `sort` (`watch`, `plays`, `last_seen`, `name`), `limit` and `offset`,
+    and `total` counts the matches. Only Person, Plays, Watch time and Last seen sort (the table shows moss's order and does
+    not reorder rows: `sortedByServer`); each order has one direction (names A to Z, the rest most first). The search waits
+    300 ms after the last key. The address keeps `q`, `sort` and `page` (1-based) and drops them when the tab changes;
+    `peopleModel.ts` maps columns, orders and pages to the call.
+- **Pin to dashboard**: a card with a twin on the Dashboard (`Card`'s `pin` prop) has a small icon button at the top right
+  of its head: a toggle named "Pin <card> to the dashboard" with `aria-pressed`, lit in the accent colour while pinned.
+  The cards that can be pinned are the ones in `PIN_CARDS` (`insights/pins.ts`): Viewing time, Time to first play, Plays by
+  content rating, Plays by release decade, Plays by genre and Coverage. A new pinnable card needs an entry there, a body in
+  `cardBodies.tsx` and a case in `dashboard/Pinned.tsx`.
+  - Devices (`DevicesTab.tsx`): four figures (Sessions, Direct play, Direct stream, Transcode, each a share of the
+    sessions); **Play method by client** (a `MiniTable`, the direct-play matrix: a row per client, a column per
+    method, and the share that did not transcode); Clients | Client versions (`client_versions`: "Safari 18.2"); Transcode
+    reasons; Resolution | Video codec. Every list says its method split ("1 direct play · 3 direct stream · 2
+    transcode").
+  - Bandwidth (`BandwidthTab.tsx`): Per day (Measure toggle); Video encoder (hardware or software encoder, and the
+    encoder name) | Tone mapping (tone mapped or not, among the transcodes); Subtitle burn-ins (how subtitles reached
+    the player, and the formats burned in) | Delivered resolution (what the transcodes sent); Audio (sent as it is or
+    converted) | Remote and local players (sessions and bytes); Data per person. moss does not record which sessions
+    are downloads, so there is no playback-versus-downloads split.
+  - Problems (`ProblemsTab.tsx`): four figures (Issues reported, Open issues, Failed starts, Refused starts); Over
+    time; How sessions ended (`end_reasons`, in words: "No request for 5 minutes") | Why streams transcoded;
+    **Refused starts** (a Group by toggle: Reason, Client, Person; a `MiniTable` of the groups, then the 10 newest
+    refusals; the toggle sends `group_by`); **Player reports** (reports received, reports that never showed a picture,
+    the median time to the first picture, stalls; the error codes; the 10 newest reports); Issues by code; Recent
+    issues (with "All issues"); Recent failed starts.
+  - **Minimum sessions** (`?min=5`): a menu next to Library and User on Devices, Bandwidth and Problems only (Any
+    number, At least 2, 5, 10, 25). It sends `min_sessions`, which leaves out of the lists the rows with fewer
+    sessions (a client, a version, a resolution, a codec, a reason, a person); the figures at the top still count
+    every session. Reset clears it. The other tabs have no such menu.
+  Lists of rows use `Rows` (`components/Rows.tsx`) inside the card.
+- One file per tab (`PlaybackTab.tsx` …); shared parts (figures row, card, pair, list row, history notes, the error
+  panel with Retry, the skeleton) are in `InsightsParts.tsx`; formats, ranges, days, zones and the tab list in
+  `insightsModel.ts`.
+- Recorded history: with `history_since` null a tab says nothing has been recorded yet; when the range starts earlier it says
+  when history starts, and history charts drop the buckets before it. Peaks and bandwidth days are UTC days and the
+  page says so (moss keeps the daily record in UTC).
+- States: a skeleton per tab on first load (the figures row, a card, two cards); a new range keeps the old figures,
+  dimmed, until the answer comes; each tab has its own error panel.
+- Phone: the actions take their own line under the title, the filter row wraps (the selects go under the presets),
+  the tab bar scrolls, and every card is full width.
+
+### Playback (the play history) and the detail sheets
+
+**Playback** (`pages/insights/History.tsx`, route `/playback`; lead `history`) is the play history. Like Jobs and
+Library, it keeps its settings behind a **Settings** button on the title row (`SettingsToggle`; the gear on a phone). The
+settings view is `/playback/settings/<tab>` (`playback`, `transcoding`). In the side rail, Playback unfolds to list
+**Settings** and its tabs while you are on it (`PlaybackSettingsNav`, as `LibrarySettingsNav`). The old `/history` and
+`/playback?area=<tab>` links redirect there. The page is laid out as Silo's History page: one row per playback session that started in the
+range, newest first, from `GET /api/v1/admin/insights/history`. A session is not a play (see the spec): Watch time and
+Completion are the session's own.
+
+- Header like Insights: **Reset** (only while a filter differs from its default), **Insights** (link back), the range
+  menu and **Refresh**. Under the header, `RangeDetails` and the `ScopeFilters` (**Library**, **User**), plus **Method** (Direct play, Direct stream, Transcode: `play_method`), **Result** (Sent media, Never sent media: `failed_start`) and
+  **Client** (the clients of the Devices figures). All of them are in the address (`?range=…&user=…&library=…&tz=…
+  &method=direct_stream&result=failed&client=Apple%20TV&title_kind=movie&title_id=…`). `useInsightsView` reads the shared
+  part; Insights and Playback both use it. A title narrowing (from a sheet's "Play history") shows a note with
+  **Show every title**.
+- The table (`DataTable`, no column sort: moss sorts by start): Person, Title (an episode shows its code and name under
+  it), Started, Duration (start to end, or to the last request when the session did not close), Watch time, Method (Direct play, Direct stream or Transcode, with
+  the transcode reason under it), Client (with its version under it), Completion (Finished, Not finished, or Watching now while the session is open, with why the session closed under it).
+  Column widths and visibility are kept per browser. On a narrow page the table becomes cards, as on People.
+- Paging is by cursor: **Previous** and **Next** with "Page n". moss gives no total, so there is no "of m". A new filter
+  starts again at page 1. The API has no search parameter, so there is no search box.
+
+**Title and person sheets** (`TitleSheet.tsx`, `PersonSheet.tsx`, mounted by `DetailHost` in `InsightsDetail.tsx`) open
+over Insights and Playback: a side `Drawer` on a wide page, a bottom sheet on a phone. The address says which is open:
+`?title=movie:<id>`, `?title=series:<id>` or `?person=<id>`; a link pushes a history entry, so Back closes the sheet.
+`TitleLink` (and, on People, a click on a row) opens a sheet wherever `DetailHost` is mounted; on the Dashboard, which
+has none, `TitleLink` still goes to the title's page in the app (`detailContext.tsx`). The sheets use the page's range,
+time zone and Library filter. The title sheet also uses the User filter (and says so); the person sheet does not,
+because it names the person.
+
+- Title sheet: Plays (with the direct-play share), Viewers, Watch time, Finished; Plays over time (Plays or Watch time
+  toggle, `DetailParts.tsx`); Who watched (people, each opening their sheet, with how far they got and the last episode
+  of a show); for a show, Episodes played. Buttons: **Title page**, **Play history** (Playback, same
+  range, narrowed to the title).
+- Person sheet: Plays (sessions and titles), Watch time, Finished, Direct play; Plays over time; Watched most (titles,
+  each opening its sheet); Clients used. Buttons: **Play history** (Playback, narrowed to the person); a "Watching now" pill.
+- Both use `TabBody`, so they show the skeleton, the error panel with Retry and the history notes. The figures row
+  goes two across at every width (the sheet is outside the page's size container).
+
+### Charts
+
+`apps/app/src/admin/components/charts/` holds the admin's charts: `ColumnChart` (columns, stacked when given two
+series), `LineChart`, `Heatmap` (the 7 × 24 hour-of-week grid) and `BarList` (ranked rows with a thin bar; it draws no surface of its own and sits in its card). They
+draw in SVG or CSS and share `ChartFrame`: a named `figure`, a legend for two series, a plot that takes the focus and
+moves its pick with the arrow keys (read out through a live line), a tooltip, and "Show the numbers", a scrolling table
+of every value. A chart of one series uses `--accent`; a split in two uses `--chart-1` then `--chart-2`; a split in three adds `--chart-3`. Text never
+takes a chart colour. Use these for a new chart; do not add a chart library.
 
 ## Jobs wording
 

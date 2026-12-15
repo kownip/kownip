@@ -1072,3 +1072,5 @@ async fn select_limits_rule_out_direct_play() {
     assert_eq!(over.mode, MODE_TRANSCODE);
     assert_eq!(over.transcode_reason, TRANSCODE_REASON_BITRATE);
 }
+
+mod negotiation;

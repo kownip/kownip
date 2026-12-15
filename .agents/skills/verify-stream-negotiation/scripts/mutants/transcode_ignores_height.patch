@@ -1,0 +1,15 @@
+diff --git a/crates/playback/src/selection/mod.rs b/crates/playback/src/selection/mod.rs
+index 250e10e4..4256bad0 100644
+--- a/crates/playback/src/selection/mod.rs
++++ b/crates/playback/src/selection/mod.rs
+@@ -984,9 +984,7 @@ fn video_fits_profile(tracks: &[Track], video: i64, profile: &ClientProfile) ->
+ /// preset height and lets vod keep the source height within the profile's cap.
+ fn transcode_spec(preset: Option<Preset>, profile: ClientProfile, burn: i64) -> TranscodeSpec {
+     let mut height = preset.map(|p| p.height).unwrap_or(0);
+-    if height == 0 || (profile.max_height > 0 && profile.max_height < height) {
+-        height = profile.max_height;
+-    }
++
+     height = transcode_height(height);
+     let mut bitrate = preset.map(|p| p.bitrate).unwrap_or(0);
+     let cap = video_bitrate_cap(&profile);

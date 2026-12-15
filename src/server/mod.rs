@@ -94,6 +94,9 @@ pub struct Deps {
     /// The playback start handler; when set, `POST /api/v1/items/{id}/playback`
     /// is served.
     pub playback: Option<Arc<moss_playback::start::Handler>>,
+    /// The playback session handler; when set, a player can stop its session
+    /// and report how it went.
+    pub playback_sessions: Option<Arc<moss_playback::session_http::Handler>>,
     /// The watch-progress handler; when set, the progress and
     /// continue-watching routes are served.
     pub progress: Option<Arc<moss_playback::progress::http::Handler>>,
@@ -105,9 +108,6 @@ pub struct Deps {
     /// The original-file downloads; when set, `POST /api/v1/files/{id}/download`
     /// is served (the link it issues is served by `video`).
     pub downloads: Option<Arc<moss_files::download::Downloads>>,
-    /// Ends playback sessions; when set, `DELETE /api/v1/playback/sessions/{id}`
-    /// is served.
-    pub playback_stop: Option<Arc<crate::server::playback::PlaybackStop>>,
     /// Other apps' access: when set, the `/x/` per-file URLs and the
     /// access-key admin routes are served.
     pub exports: Option<Arc<moss_files::Exports>>,
@@ -163,6 +163,9 @@ pub struct Deps {
     pub streams_positions: Option<Arc<dyn moss_admin::streams::Positions>>,
     /// The dashboard's recently watched section; `None` leaves it out.
     pub watching_source: Option<moss_admin::dashboard::http::WatchingSource>,
+    /// The users with an open playback session; when set, the insights routes
+    /// (`/api/v1/admin/insights/...`) are served.
+    pub insights_live: Option<moss_admin::insights::LiveFn>,
     /// Mounts the user administration routes. It needs `access`.
     pub useradmin: bool,
     /// The Lounge Rooms, told when access or a library changes.
@@ -511,11 +514,11 @@ impl Server {
         if let Some(playback) = deps.playback.clone() {
             playback.routes(&mut mux);
         }
+        if let Some(sessions) = deps.playback_sessions.clone() {
+            sessions.routes(&mut mux);
+        }
         if let Some(progress) = deps.progress.clone() {
             progress.routes(&mut mux);
-        }
-        if let Some(stop) = deps.playback_stop.clone() {
-            stop.routes(&mut mux);
         }
         if let Some(activity) = deps.activity.clone() {
             activity.routes(&mut mux);
@@ -608,6 +611,9 @@ impl Server {
         }
         moss_admin::dashboard::Handler::new(dashboard_sources(&deps, jobs.as_ref()))
             .routes(&mut mux);
+        if let Some(live) = deps.insights_live.clone() {
+            moss_admin::insights::Handler::new(deps.db.clone(), live).routes(&mut mux);
+        }
         if let Some(diagnostics) = deps.diagnostics.clone() {
             moss_admin::diagnostics::http::Handler::new(diagnostics).routes(&mut mux);
         }
@@ -998,6 +1004,19 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         crate::server::playback::start_service(app.start_parts())
             .with_room_passes(Arc::clone(&app.lounges) as Arc<dyn start::RoomPasses>),
     );
+    let playback_sessions = Arc::new(
+        moss_playback::session_http::Handler::new(
+            Arc::clone(&app.sessions),
+            moss_playback::history::Store::new(app.db.clone()),
+            moss_playback::history::reports::Store::new(app.db.clone()),
+        )
+        .with_on_stop(
+            Arc::new(crate::server::playback::PlaybackStop::new(Arc::clone(
+                &app.engine,
+            )))
+            .hook(),
+        ),
+    );
 
     let progress = Arc::new(
         playback_progress::http::Handler::new(
@@ -1124,14 +1143,11 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
             ),
         ))),
         playback: Some(playback),
+        playback_sessions: Some(playback_sessions),
         progress: Some(progress),
         activity: Some(Arc::clone(&app.activity)),
         video: Some(video),
         downloads: Some(downloads),
-        playback_stop: Some(Arc::new(crate::server::playback::PlaybackStop::new(
-            Arc::clone(&app.sessions),
-            Arc::clone(&app.engine),
-        ))),
         exports: Some(exports),
         access: Some(Arc::clone(&app.access)),
         data_dir: app.config.data_dir.clone(),
@@ -1173,6 +1189,16 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
             Arc::clone(&app.store),
             Arc::clone(&app.users),
         ))),
+        insights_live: Some({
+            let registry = Arc::clone(&app.sessions);
+            Arc::new(move |now| {
+                registry
+                    .snapshot(now)
+                    .into_iter()
+                    .map(|view| view.session.user.id)
+                    .collect()
+            })
+        }),
         useradmin: true,
         lounges: Some(app.lounges.as_ref().clone()),
         accessadmin: true,

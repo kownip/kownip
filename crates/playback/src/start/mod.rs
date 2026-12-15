@@ -5,6 +5,7 @@
 //! vod engine and the signer is a small consumer-defined trait so the rules
 //! can be tested without a real engine. Port of `internal/playback/start`.
 
+pub mod delivery;
 pub mod facts;
 pub mod routes;
 pub mod user_defaults;
@@ -24,6 +25,7 @@ use moss_platform::identity;
 use moss_platform::timestamp::{Duration, Timestamp};
 use moss_vodengine::{MediaInfo, Target, TranscodeSpec};
 
+pub use delivery::Delivery;
 pub use facts::{
     audio_facts, find_track, output_facts, video_facts, AudioFacts, OutputFacts, VideoFacts,
 };
@@ -234,6 +236,9 @@ pub struct EngineAnswers {
     /// The manifest's relative path. Present exactly when `selection` is `Ok`
     /// and not a direct play, which has no manifest.
     pub location: Option<moss_vodengine::Result<String>>,
+    /// The backend the engine's new transcodes use; empty for software or
+    /// when the engine cannot transcode.
+    pub hwaccel: String,
 }
 
 /// Asks `sync` everything one start needs, in Go's order: capabilities, then a
@@ -263,6 +268,11 @@ pub fn plan_on(sync: &dyn moss_vodengine::SyncEngine, plan: EnginePlan) -> Engin
     EngineAnswers {
         selection,
         location,
+        hwaccel: capabilities
+            .transcode
+            .as_ref()
+            .map(|transcode| transcode.hwaccel.clone())
+            .unwrap_or_default(),
     }
 }
 
@@ -499,8 +509,12 @@ pub struct OpenedSession {
     pub item_id: String,
     /// The item's display data.
     pub item: ItemInfo,
+    /// The series of an episode; empty for a movie.
+    pub series_id: String,
     /// The file being served.
     pub file_id: String,
+    /// The library the file belongs to.
+    pub library_id: String,
     /// "direct", "remux" or "transcode".
     pub mode: String,
     /// Set for transcodes only.
@@ -515,12 +529,38 @@ pub struct OpenedSession {
     pub duration_ms: i64,
     /// Empty when the client sent none.
     pub client_name: String,
+    /// The client's version; empty when it sent none.
+    pub client_version: String,
+    /// The client's address; empty when unknown.
+    pub client_ip: String,
+    /// Whether the address is outside the server's local networks.
+    pub remote: bool,
+    /// How the stream is made: the play method, the encoder and the rest.
+    pub delivery: Delivery,
     /// The source video track.
     pub video: Option<VideoFacts>,
     /// The chosen audio track.
     pub audio: Option<AudioFacts>,
     /// Transcodes only.
     pub output: Option<OutputFacts>,
+}
+
+/// Records the starts that were refused with a reason, for the admin
+/// insights. A failure to record is the recorder's to log; it never changes
+/// the answer.
+#[async_trait]
+pub trait Refusals: Send + Sync {
+    /// Records one refused start.
+    async fn refused(&self, refusal: crate::history::refusals::Refusal);
+}
+
+#[async_trait]
+impl Refusals for crate::history::refusals::Store {
+    async fn refused(&self, refusal: crate::history::refusals::Refusal) {
+        if let Err(error) = self.add(&refusal).await {
+            tracing::warn!(%error, "history: record a refused start");
+        }
+    }
 }
 
 /// Optional saved-position lookup. `None` leaves `resume_position_ms` null.
@@ -612,6 +652,7 @@ pub struct Service {
     progress: Option<Arc<dyn Progress>>,
     admission: Option<Arc<dyn Admission>>,
     sessions: Option<Arc<dyn Sessions>>,
+    refusals: Option<Arc<dyn Refusals>>,
     prober: Option<Arc<dyn Prober>>,
     sources: Option<Arc<dyn Sources>>,
     probe_timeout: Duration,
@@ -652,6 +693,7 @@ impl Service {
             progress: None,
             admission: None,
             sessions: None,
+            refusals: None,
             prober: None,
             sources: None,
             probe_timeout: DEFAULT_PROBE_TIMEOUT,
@@ -772,6 +814,12 @@ impl Service {
         self
     }
 
+    /// Records each start that is refused with a reason (see [`Refusals`]).
+    pub fn with_refusals(mut self, refusals: Arc<dyn Refusals>) -> Handler {
+        self.refusals = Some(refusals);
+        self
+    }
+
     /// Makes the link lifetime read at issue time, so a change applies to links
     /// issued afterwards without a restart.
     pub fn with_ttl_provider(
@@ -884,7 +932,35 @@ impl Service {
     /// Starts playback of `item_id` for `user` (`None` when no one is signed
     /// in): checks the request, picks the file, probes it when needed, plans
     /// the target with the engine, opens the session and signs the URL.
+    ///
+    /// A start refused for a reason a person can act on is recorded for the
+    /// admin insights (see [`Refusals`]).
     pub async fn start(
+        &self,
+        user: Option<&identity::User>,
+        item_id: &str,
+        request: StartRequest,
+    ) -> Result<StartResponse, StartError> {
+        let user_id = user.map(|user| user.id.clone()).unwrap_or_default();
+        let client_name = request.client_name.trim().to_string();
+        let result = self.start_item(user, item_id, request).await;
+        if let (Err(error), Some(refusals)) = (&result, &self.refusals) {
+            if let Some(code) = refusal_code(error) {
+                refusals
+                    .refused(crate::history::refusals::Refusal {
+                        user_id,
+                        title_id: item_id.to_string(),
+                        reason: code.as_str().to_string(),
+                        client_name,
+                        refused_at: (self.now)(),
+                    })
+                    .await;
+            }
+        }
+        result
+    }
+
+    async fn start_item(
         &self,
         user: Option<&identity::User>,
         item_id: &str,
@@ -899,6 +975,8 @@ impl Service {
             burn_subtitle,
             subtitle_track,
             client_name,
+            client_version,
+            client_ip,
             lounge,
         } = request;
 
@@ -928,6 +1006,10 @@ impl Service {
         let client_name = client_name.trim().to_string();
         if client_name.chars().count() > MAX_CLIENT_NAME {
             return Err(StartError::Invalid(InvalidRequest::ClientName));
+        }
+        let client_version = client_version.trim().to_string();
+        if client_version.chars().count() > MAX_CLIENT_VERSION {
+            return Err(StartError::Invalid(InvalidRequest::ClientVersion));
         }
 
         // One connection for the reads before the engine hop (O34): the item,
@@ -1118,6 +1200,12 @@ impl Service {
         if let Some(sessions) = &self.sessions {
             let video = video_facts(&info, selection.video);
             let output = output_facts(selection.target.transcode.as_ref(), video.as_ref());
+            let delivery = delivery::delivery(
+                &info,
+                &selection,
+                &answers.hwaccel,
+                subtitle_document(&info, &selection).is_some(),
+            );
             session_id = sessions
                 .open(
                     OpenedSession {
@@ -1125,7 +1213,9 @@ impl Service {
                         kind: kind_name(&item.owner_kind).to_string(),
                         item_id: item_id.to_string(),
                         item: item.info.clone(),
+                        series_id: item.series_id.clone(),
                         file_id: file.id.clone(),
+                        library_id: file.library_id.clone(),
                         mode: selection.mode.clone(),
                         transcode_reason: selection.transcode_reason.clone(),
                         expires_at: expires,
@@ -1133,6 +1223,11 @@ impl Service {
                         packager: selection.target.packager.clone(),
                         duration_ms: info.duration_ms as i64,
                         client_name: client_name.clone(),
+                        client_version,
+                        client_ip: client_ip.map(|ip| ip.to_string()).unwrap_or_default(),
+                        remote: client_ip
+                            .is_some_and(|ip| !moss_platform::http::address::is_refused(ip)),
+                        delivery,
                         video,
                         audio: audio_facts(&info, selection.audio),
                         output,
@@ -1250,6 +1345,24 @@ impl Service {
 
 /// The longest `client_name` a start takes, in characters.
 pub const MAX_CLIENT_NAME: usize = 64;
+/// The longest `client_version` a start takes, in characters.
+pub const MAX_CLIENT_VERSION: usize = 64;
+
+/// The error codes of a start that was refused for a reason a person can act
+/// on (not a malformed request): they are recorded as refused starts.
+fn refusal_code(error: &StartError) -> Option<moss_platform::api::ErrorCode> {
+    match error {
+        StartError::CannotPlay(_) => Some(crate::codes::CANNOT_PLAY),
+        StartError::NoPlayableFile(_) => Some(crate::codes::NO_PLAYABLE_FILE),
+        StartError::FileNotInItem(_) => Some(crate::codes::FILE_NOT_FOUND),
+        StartError::NotProbed(_) => Some(moss_metadata::codes::NOT_PROBED),
+        StartError::ProbeFailed(_) => Some(crate::codes::PROBE_FAILED),
+        StartError::SourceUnavailable { .. } => Some(crate::codes::SOURCE_UNAVAILABLE),
+        StartError::InvalidStreamLayout => Some(crate::codes::INVALID_STREAM_LAYOUT),
+        StartError::TranscodeBusy(_) => Some(crate::codes::TRANSCODE_BUSY),
+        _ => None,
+    }
+}
 
 /// What a playback start asks for.
 #[derive(Debug, Clone, Default)]
@@ -1269,6 +1382,10 @@ pub struct StartRequest {
     pub subtitle_track: Option<i64>,
     /// Labels the session in the streams list. Blank means none.
     pub client_name: String,
+    /// The version of the app that plays. Blank means none.
+    pub client_version: String,
+    /// The client's address; `None` when unknown.
+    pub client_ip: Option<std::net::IpAddr>,
     /// A Lounge Room id: a member with a room pass may play its current item.
     pub lounge: String,
 }
@@ -1349,6 +1466,8 @@ pub enum InvalidRequest {
     },
     /// `client_name` is longer than [`MAX_CLIENT_NAME`].
     ClientName,
+    /// `client_version` is longer than [`MAX_CLIENT_VERSION`].
+    ClientVersion,
 }
 
 /// How each selected track is served: `direct`, `remux` or `transcode`. Empty
@@ -1704,3 +1823,6 @@ pub(crate) mod tests;
 
 #[cfg(test)]
 mod user_defaults_tests;
+
+#[cfg(test)]
+mod delivery_tests;

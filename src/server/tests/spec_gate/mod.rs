@@ -30,6 +30,7 @@ mod events;
 mod exports;
 mod external;
 mod images;
+mod insights;
 mod jobs;
 mod libraries;
 mod logs;
@@ -102,6 +103,7 @@ areas! {
     outside_sign_in: external::run,
     grabs: acquisition::grabs,
     images: images::run,
+    insights: insights::run,
     indexers: acquisition::indexers,
     jobs_and_queue: jobs::run,
     library_administration: libraries::run,

@@ -3,14 +3,17 @@
 moss_platform::error_codes! {
     // 400
     INVALID_CLIENT_NAME = "invalid_client_name", BAD_REQUEST, "The client name is too long.";
+    INVALID_CLIENT_VERSION = "invalid_client_version", BAD_REQUEST, "The client version is too long.";
     INVALID_PREFERENCES = "invalid_preferences", BAD_REQUEST, "The preferences document is invalid.";
     INVALID_PROFILE = "invalid_profile", BAD_REQUEST, "The quality profile is invalid.";
+    INVALID_PLAYER_REPORT = "invalid_player_report", BAD_REQUEST, "The player report is invalid.";
     INVALID_QUALITY = "invalid_quality", BAD_REQUEST, "The quality definition is invalid.";
     INVALID_SUBTITLE = "invalid_subtitle", BAD_REQUEST, "The subtitle track is invalid.";
     // 403
     FORBIDDEN_ORIGIN = "forbidden_origin", FORBIDDEN, "A page of another site sent the request: a WebSocket, or a POST, PUT, PATCH or DELETE under /api/ without a bearer token.";
     // 404
     FILE_NOT_FOUND = "file_not_found", NOT_FOUND, "The file does not belong to the item.";
+    SESSION_NOT_FOUND = "session_not_found", NOT_FOUND, "The playback session does not exist, or belongs to another user.";
     NO_PROGRESS = "no_progress", NOT_FOUND, "No progress is stored for the item.";
     // 409
     NO_PLAYABLE_FILE = "no_playable_file", CONFLICT, "The item has no file to play.";

@@ -187,7 +187,9 @@ Components on top:
 - **`Panel`** (`Panel.tsx`) — a `Surface` panel with an optional `title` (an h2,
   also the region name). The old `header` vignette and fading divider are gone;
   a table panel draws one plain hairline under its header row instead.
-- **`Tile`** (`Tile.tsx`) — a `tile` surface with a label, value and optional note.
+- **`Tile`** (`Tile.tsx`) — a `tile` surface with a label, value and optional note, and an optional `icon` at the top
+  right (decoration; the dashboard's figures use it). The dashboard's widgets are `panel` surfaces (`Widget`, with the
+  Insights card look) and its Now playing cards are `tile` surfaces.
   A "Not available yet" figure is a `Surface` with `variant="pending"`.
 - **`Hero`** (`Hero.tsx`, with `HeroActions`, `HeroButton`, `HeroIconButton`, `HeroMenu`,
   `HeroSelector`, `HeroDivider`) — the billboard at the top of Home and of a movie's and a
@@ -362,6 +364,7 @@ surfaces with a hairline and a lit top edge, and chrome is glass, not 8px flat
 - Content width: tables use the full width; forms and prose cap at 720px. A settings page (`.kow-set-page`: admin
   Settings, Playback and the other settings pages, Developer, Preferences) caps at `--set-page-w` (1200px) and is centred,
   so on a wide screen a control stays near its name.
+  A page of figures and charts (Insights, `.ins-page`) caps at `--data-page-w` (1560px) and is centred.
   A title page's season chips and episode rows cap at `--title-list-w` (1440px) and are centred the same way. Their side
   padding grows, not a max-width, so the list still scrolls when the pointer is beside the rows.
 
@@ -610,3 +613,30 @@ DataTable with the `dl-table` class:
 - A linked title or episode underlines on hover; its focus ring is a 2px `--text` outline.
 - Pause, Resume and Remove (and the blocklist's Remove) are `.icon-btn` at `--control-height`. With a pointer at table width they fade in
   (`--dur-fast`, `--ease-soft`) on the hovered or focused row.
+
+## Added with the Insights charts
+
+- `--chart-1` (#338ced) and `--chart-2` (#e76624): the two hues of a chart that splits a figure in two (movies and
+  episodes, direct play and transcode), in that order. They pass the dataviz palette checks on the content surface.
+  A chart of one series and the heatmap use `--accent`. Marks only, never text.
+- `--chart-3` (#34b98a): the third hue, for a split in three (direct play, direct stream and transcode, in that
+  order, in the Insights playback chart and the Dashboard's playback activity). Marks only, never text.
+- `--chart-h` (200px): the plot height of a column or line chart. `--chart-bar-h` (8px): the bar of a ranked list.
+- `--chart-tip-w` (240px): the widest a chart tooltip grows. `--chart-gap` (2px): the gap between touching marks
+  (stacked parts, heatmap cells). `--chart-key` (10px): a legend swatch. `--radius-mark` (4px): the rounded end of a
+  mark (a column top, a heatmap cell, a swatch).
+
+## Added with the Insights page layout
+
+- `--data-page-w` (1560px): the widest a page of figures and charts grows (Insights), centred on a wide screen.
+- `.btn.ghost` (`styles/controls.css`): a text button with no line at rest and `--muted` ink, `--text` and the
+  `--raised` wash on hover. It sits beside an outlined `.btn` for the quieter action (Reset beside Refresh).
+- `LineTabs` (`admin/components/LineTabs.tsx`): text tabs at `--fs-md` on a `--surface-line` hairline, `--muted` ink,
+  `--text` for the open tab, with a `--chart-gap` line in `--text` under it that slides (`--dur-slow`, `--ease-in-out`).
+  While a mouse drags across the bar the line is the magnifier's lens in `--accent`. The bar scrolls sideways when the
+  tabs do not fit, and an edge that hides tabs fades out over `--space-lg` (a mask). For a page of data; a settings
+  page keeps `SettingsTabs`.
+- `PresetGroup` (`admin/components/PresetGroup.tsx`): a row of preset buttons (`aria-pressed`) in one `--control`
+  hairline capsule at `--control-height`; the pressed one has an `--accent` wash (28%) and `--text` ink. For more
+  presets than `Segmented` holds.
+- `CalendarIcon` (`packages/shared/src/icons/`): the range menu's button on Insights and Playback.

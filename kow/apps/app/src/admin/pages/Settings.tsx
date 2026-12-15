@@ -8,7 +8,7 @@ import { LibrarySettingsToggle } from '../components/LibrarySettingsToggle'
 import { SectionGear } from '../components/SectionNav'
 import { NamingPanel } from '../components/NamingPanel'
 import { SettingsToggle } from '../components/SettingsToggle'
-import { JOBS_PATH, JOBS_SETTINGS, LIBRARY_PATH, LIBRARY_SETTINGS, REQUESTS_SETTINGS } from '../components/navItems'
+import { JOBS_PATH, JOBS_SETTINGS, LIBRARY_PATH, LIBRARY_SETTINGS, PLAYBACK_PATH, PLAYBACK_SETTINGS, REQUESTS_SETTINGS } from '../components/navItems'
 import { Attributions } from '../components/Attributions'
 import { SegmentLibraryScopes } from './SegmentScopes'
 import { SegmentSeriesRules, SegmentTitleSearch } from './Segments'
@@ -57,13 +57,16 @@ function areaPath(area: SettingArea, params: URLSearchParams) {
   if (JOBS_AREAS.includes(area)) {
     return `${JOBS_SETTINGS}${next.size ? `?${next}` : ''}`
   }
+  if (PLAYBACK_AREAS.includes(area)) {
+    return `${PLAYBACK_SETTINGS}/${area}${next.size ? `?${next}` : ''}`
+  }
   next.set('area', area)
-  return `${PLAYBACK_AREAS.includes(area) ? '/playback' : '/settings'}?${next}`
+  return `/settings?${next}`
 }
 
 export function Settings({ scope = 'server' }: { scope?: 'server' | 'library' }) {
   const [params] = useSearchParams()
-  if (scope === 'library') return <SettingsPage title="Library" areas={LIBRARY_AREAS} library titleAction={<LibrarySettingsToggle open />} />
+  if (scope === 'library') return <SettingsPage title="Library" areas={LIBRARY_AREAS} library routeBase={LIBRARY_SETTINGS} titleAction={<LibrarySettingsToggle open />} />
   const area = params.get('area')?.toLowerCase()
   if (area === 'libraries' || area === 'defaults') return <Navigate to={areaPath('defaults', params)} replace />
   if (area === 'metadata' || area === 'playback' || area === 'transcoding' || area === 'tasks' || area === 'segments') {
@@ -79,7 +82,15 @@ export function envKeyOf(name: string): string {
 }
 
 export function PlaybackSettings() {
-  return <SettingsPage title="Playback" areas={PLAYBACK_AREAS} />
+  return (
+    <SettingsPage
+      title="Playback"
+      areas={PLAYBACK_AREAS}
+      routeBase={PLAYBACK_SETTINGS}
+      section={PLAYBACK_PATH}
+      titleAction={<SettingsToggle open page={PLAYBACK_PATH} settings={PLAYBACK_SETTINGS} title="Playback settings" />}
+    />
+  )
 }
 
 export function JobsSettings() {
@@ -87,15 +98,21 @@ export function JobsSettings() {
     <SettingsPage
       title="Jobs"
       areas={JOBS_AREAS}
+      section={JOBS_PATH}
       titleAction={<SettingsToggle open page={JOBS_PATH} settings={JOBS_SETTINGS} title="Jobs settings" />}
     />
   )
 }
 
-function SettingsPage({ title, areas, library = false, titleAction }: {
+function SettingsPage({ title, areas, library = false, routeBase, section, titleAction }: {
   title: string
   areas: readonly SettingArea[]
   library?: boolean
+  /** Each tab is a route under this path (`/library/settings/naming`), so the side rail can list the tabs. Without it
+      the tab is `?area=`. */
+  routeBase?: string
+  /** The section whose phone gear goes back to its page (`/jobs`); Library's is implied. */
+  section?: string
   titleAction?: ReactNode
 }) {
   const hasTabs = areas.length > 1
@@ -108,9 +125,9 @@ function SettingsPage({ title, areas, library = false, titleAction }: {
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
   const routeArea = useParams().area
-  const wanted = hasTabs ? (library ? routeArea : params.get('area')) : areas[0]
+  const wanted = hasTabs ? (routeBase ? routeArea : params.get('area')) : areas[0]
   const chooseArea = (id: string) => {
-    if (library) navigate(`${LIBRARY_SETTINGS}/${id}`, { replace: true })
+    if (routeBase) navigate(`${routeBase}/${id}`, { replace: true })
     else setParams({ area: id }, { replace: true })
   }
 
@@ -466,7 +483,7 @@ function SettingsPage({ title, areas, library = false, titleAction }: {
         lead={loading || failed || ownLead ? lead.description : `${changeable} of ${visibleItems.length} settings can be changed here. ${lead.description}`}
         summary={lead.summary}
         actions={titleAction}
-        phoneActions={titleAction && <SectionGear page={library ? LIBRARY_PATH : JOBS_PATH} />}
+        phoneActions={titleAction && <SectionGear page={library ? LIBRARY_PATH : section ?? JOBS_PATH} />}
       >
         {!loading && !failed && <Switch label="Advanced" checked={advanced} onChange={setAdvanced} />}
       </PageHeader>

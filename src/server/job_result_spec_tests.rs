@@ -352,7 +352,15 @@ fn kinds() -> Vec<(&'static str, &'static str, Vec<Value>)> {
 }
 
 /// Job kinds that never set a result.
-const NO_RESULT: [&str; 0] = [];
+const NO_RESULT: [&str; 7] = [
+    "tasks.prune",
+    "metadata.sweep",
+    "logs.purge",
+    "db.backup",
+    "usenet.layouts",
+    "downloads.refresh",
+    "requests.sweep",
+];
 
 #[test]
 fn every_job_result_matches_its_schema() {
