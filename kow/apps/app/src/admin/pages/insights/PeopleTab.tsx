@@ -5,6 +5,7 @@ import { DataTable, type DataTableColumn } from '../../components/DataTable'
 import { Pagination } from '../../components/Pagination'
 import { localStorageTablePrefs, useTablePrefs } from '../../components/tablePrefs'
 import { when } from '../librariesModel'
+import { useOpenPerson } from './detailContext'
 import { Card, CardEmpty, Kpis, TabBody, TitleLink, type TabProps } from './InsightsParts'
 import { count, formatDuration, formatShare, plural } from './insightsModel'
 import { PEOPLE_PAGE_SIZE, PEOPLE_SORT_VALUE, viewPeople, type PeopleSort, type PeopleSortId, type Person } from './peopleModel'
@@ -15,6 +16,7 @@ const TABLE_STORE = localStorageTablePrefs('kow.admin.insights.people.table')
     browser on the list moss sent (`viewPeople`). */
 export function PeopleTab({ filters, all }: TabProps) {
   const query = useInsightsPeople(filters)
+  const openPerson = useOpenPerson()
   const now = useNow()
   const prefs = useTablePrefs(TABLE_STORE, [])
   const [search, setSearch] = useState('')
@@ -63,7 +65,7 @@ export function PeopleTab({ filters, all }: TabProps) {
             </Kpis>
             <Card
               title="People"
-              about="Each person's plays and watch time. Click a column to sort by it. Direct play is the share of plays sent as the file is, without a transcode. Live means the person is watching now."
+              about="Each person's plays and watch time. Click a person for their figures. Click a column to sort by it. Direct play is the share of plays sent as the file is, without a transcode. Live means the person is watching now."
               actions={
                 <TextInput
                   type="search"
@@ -92,6 +94,8 @@ export function PeopleTab({ filters, all }: TabProps) {
                     sort={sort}
                     onSortChange={(next) => { setSort({ id: next.id as PeopleSortId, dir: next.dir }); setPage(0) }}
                     prefs={prefs}
+                    plainClickOpens={!!openPerson}
+                    onRowOpen={openPerson}
                   />
                   <Pagination
                     label="People pages"

@@ -13,6 +13,11 @@ export type InsightsProblems = components['schemas']['InsightsProblems']
 export type InsightsTitleRef = components['schemas']['InsightsTitleRef']
 export type InsightsTitleStat = components['schemas']['InsightsTitleStat']
 export type InsightsDay = components['schemas']['InsightsDay']
+export type InsightsHistory = components['schemas']['InsightsHistory']
+export type InsightsHistoryItem = InsightsHistory['items'][number]
+export type InsightsEpisodeRef = components['schemas']['InsightsEpisodeRef']
+export type InsightsTitle = components['schemas']['InsightsTitle']
+export type InsightsPerson = components['schemas']['InsightsPerson']
 export type InsightsSort = NonNullable<ApiQuery<'get', '/api/v1/admin/insights/titles'>['sort']>
 
 /** The parameters every insights call takes: the start of the range, its end (left out: now), the time zone that cuts
@@ -45,6 +50,35 @@ export const insightsBandwidthQuery = (query: InsightsFilters) =>
 export const insightsProblemsQuery = (query: InsightsFilters) =>
   queryOptions({ queryKey: insightsKeys.tab('problems', query), queryFn: () => api.get('/api/v1/admin/insights/problems', { query }) })
 
+/** What the History page narrows the list by, besides the range filters. */
+export type InsightsHistoryFilters = InsightsFilters & Pick<ApiQuery<'get', '/api/v1/admin/insights/history'>, 'title_kind' | 'title_id' | 'client_name' | 'mode' | 'failed_start'>
+
+/** One page of the play history; `cursor` is the `next_cursor` of the page before it. */
+export const insightsHistoryQuery = (query: InsightsHistoryFilters, cursor: string | undefined, limit: number) =>
+  queryOptions({
+    queryKey: insightsKeys.tab('history', query, `${limit}:${cursor ?? ''}`),
+    queryFn: () => api.get('/api/v1/admin/insights/history', { query: { ...query, limit, ...(cursor ? { cursor } : {}) } }),
+  })
+
+export type InsightsTitleKind = InsightsTitleRef['kind']
+
+/** One movie or show. The user filter narrows it to one person's plays. */
+export const insightsTitleQuery = (kind: InsightsTitleKind, id: string, query: InsightsFilters) =>
+  queryOptions({
+    queryKey: insightsKeys.tab('title', query, `${kind}:${id}`),
+    queryFn: () => api.get('/api/v1/admin/insights/titles/{kind}/{id}', { path: { kind, id }, query }),
+  })
+
+/** One person. The path names the user, so the query has no `user_id`. */
+export const insightsPersonQuery = (userId: string, filters: InsightsFilters) => {
+  const query: InsightsFilters = { ...filters }
+  delete query.user_id
+  return queryOptions({
+    queryKey: insightsKeys.tab('person', query, userId),
+    queryFn: () => api.get('/api/v1/admin/insights/people/{user_id}', { path: { user_id: userId }, query }),
+  })
+}
+
 /* A change of range or filter keeps the last answer on screen until the new one arrives, so the charts do not drop to a
    skeleton and back (`isPlaceholderData` says the figures are the old ones). Insights do not poll: history only grows
    while people watch, and the page has a Refresh button. */
@@ -57,6 +91,11 @@ export const useInsightsPeople = (query: InsightsFilters) => useQuery({ ...insig
 export const useInsightsDevices = (query: InsightsFilters) => useQuery({ ...insightsDevicesQuery(query), ...keep })
 export const useInsightsBandwidth = (query: InsightsFilters) => useQuery({ ...insightsBandwidthQuery(query), ...keep })
 export const useInsightsProblems = (query: InsightsFilters) => useQuery({ ...insightsProblemsQuery(query), ...keep })
+
+export const useInsightsHistory = (query: InsightsHistoryFilters, cursor: string | undefined, limit: number) =>
+  useQuery({ ...insightsHistoryQuery(query, cursor, limit), ...keep })
+export const useInsightsTitle = (kind: InsightsTitleKind, id: string, query: InsightsFilters) => useQuery({ ...insightsTitleQuery(kind, id, query), staleTime: 60_000 })
+export const useInsightsPerson = (userId: string, query: InsightsFilters) => useQuery({ ...insightsPersonQuery(userId, query), staleTime: 60_000 })
 
 /** Refresh: asks moss again for the tab on screen (the others are read again when they open), and whether a read is
     under way. */

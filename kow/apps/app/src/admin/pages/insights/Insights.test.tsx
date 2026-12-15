@@ -240,7 +240,7 @@ test('the titles tab ranks movies, shows and libraries, and the sort goes into t
   const asked = stub({ '/api/v1/admin/insights/titles': () => json(titles('plays')) })
   renderAt('/insights?tab=titles')
   const movies = await screen.findByRole('list', { name: 'Movies by plays' })
-  expect(within(movies).getByRole('link', { name: 'Heat (1995)' })).toHaveAttribute('href', '/title/m1')
+  expect(within(movies).getByRole('link', { name: 'Heat (1995)' })).toHaveAttribute('href', '/admin/insights?tab=titles&title=movie%3Am1')
   expect(within(movies).getByText('6 plays')).toBeInTheDocument()
   expect(within(movies).getByText('2 h · 3 viewers · 50% finished')).toBeInTheDocument()
   expect(within(screen.getByRole('list', { name: 'Shows by plays' })).getByRole('link', { name: 'Severance' })).toBeInTheDocument()
