@@ -197,7 +197,7 @@ are merged. X3 and U7 share one WebDAV server (design 6.4).
   gets a mount on clean macOS and Ubuntu in under 5 minutes. Draft: `docs/local-mount-setup.md` (local, written
   2026-12-01, not yet tried by anyone). Before it ships: Linux release builds and any official Docker image need
   `--features fuse` (the Makefile builds with no features today), and the compose file needs a real image name.
-  Decided 2026-12-09: the image is `ghcr.io/kownip/kownip` (GitHub Container Registry, in the `kownip` org we own;
+  Decided 2026-12-09: the image is `ghcr.io/kownip/kownip-server` (renamed from `ghcr.io/kownip/kownip` 2026-12-15 with the repo; GitHub Container Registry, in the `kownip` org we own;
   no Docker Hub for now, no paid registry). Tags: `:unstable` = rebuilt on every push to `main` (the docs use this; was `:edge`,
   renamed 2026-12-14; no nightly build for now); `:sha-<7 chars>` per commit for pinning; `:stable` and version tags are held until versioning starts
   (backlog, "Versioning from commit messages"). The org namespace is already

@@ -1,5 +1,5 @@
 # Builds the kownip image on every push to main and pushes it to
-# ghcr.io/kownip/kownip as :unstable and :sha-<7 chars>, for amd64 and arm64.
+# ghcr.io/kownip/kownip-server as :unstable and :sha-<7 chars>, for amd64 and arm64.
 # No :stable or version tags until versioning starts (docs/backlog.md,
 # "Versioning from commit messages").
 name: image
@@ -43,7 +43,7 @@ jobs:
       - id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
-          images: ghcr.io/kownip/kownip
+          images: ghcr.io/kownip/kownip-server
           tags: |
             type=raw,value=unstable
             type=sha,prefix=sha-,format=short
