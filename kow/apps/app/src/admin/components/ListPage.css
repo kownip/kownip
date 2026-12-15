@@ -116,6 +116,9 @@
 .lib-preview .lib-cols { display: grid; gap: 24px; align-items: start; }
 .lib-preview .lib-side { display: grid; gap: 16px; align-content: start; }
 .lib-preview .folder-peek { margin: -8px 0 0; min-height: 22px; color: var(--accent); font-size: var(--fs-md); }
+.lib-preview .folder-peek:has(.folder-peek-spin) { color: var(--faint); }
+.lib-preview .folder-peek-spin { width: 14px; height: 14px; margin-inline-end: 8px; vertical-align: -2px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; animation: folder-peek-spin var(--dur-loop) linear infinite; --reduced-animation: var(--reduced-pulse); }
+@keyframes folder-peek-spin { to { transform: rotate(360deg); } }
 .lib-preview .folder-peek em { font-style: italic; color: inherit; }
 .lib-preview .lib-main { min-width: 0; }
 .lib-preview .lib-count { margin: 0; color: var(--faint); font-size: var(--fs-md); font-variant-numeric: tabular-nums; }
