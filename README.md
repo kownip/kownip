@@ -288,7 +288,9 @@ KOWNIP_METADATA_TMDB_BASE_URL=http://127.0.0.1:18090/3 KOWNIP_METADATA_TMDB_API_
 
 ## License
 
-kownip is licensed under the [MIT License](LICENSE). Copyright (c) 2026 the kownip contributors.
+kownip is licensed under the [GNU Affero General Public License, version 3](LICENSE) (AGPL-3.0-only). Copyright (c) 2026
+the kownip contributors. If you run a modified kownip as a service for other people, the AGPL requires you to offer them
+your source.
 
 Third-party code and assets listed under "Credits and third-party code" keep their own licenses; their texts are in
 `LICENSES/` or next to the files.
