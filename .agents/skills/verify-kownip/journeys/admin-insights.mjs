@@ -22,11 +22,12 @@ export default async function adminInsights({ page, open, app, api, expect, step
   const player = page.getByLabel('Player', { exact: true })
   await expect(player).toBeVisible()
   await expect(player).not.toHaveAttribute('data-boot', /.*/, { timeout: 30_000 })
-  // The film is 20 s long: wait for the player to reach its end (the position is saved as it plays).
-  await expect.poll(() => page.evaluate(() => {
-    const v = document.querySelector('video')
-    return v ? v.ended || v.currentTime >= v.duration - 1 : false
-  }), { timeout: 60_000, intervals: [1000] }).toBe(true)
+  // The film is 20 s long. The player saves every 10 s of play and on pause; its remux of this file stalls at 20.02 s of
+  // a declared 20.08 s with no pause or ended event (the end save never comes). So the viewer pauses in the last second,
+  // and that pause save (over 90%) marks the film finished.
+  await expect.poll(() => page.evaluate(() => document.querySelector('video')?.currentTime ?? 0), { timeout: 60_000, intervals: [250] }).toBeGreaterThanOrEqual(19)
+  await page.keyboard.press('k')
+  await expect.poll(() => page.evaluate(() => document.querySelector('video')?.paused)).toBe(true)
   await evidence(page, 'ins-record.player')
 
   step('ins-record: within one recorder pass (30 s) the admin API counts one completed play')
