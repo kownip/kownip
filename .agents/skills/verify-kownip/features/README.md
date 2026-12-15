@@ -1,7 +1,7 @@
 # kownip verification map
 
 This folder is the maintained list of what kownip does for a user and what proves that it works. Read this index,
-then use the feature file as the recipe. The map covers search, the Home layout on wide windows, the settings pages at every width, the Segments tab, the Reduce motion preference, player seeking, the Player settings page, the player subtitle size, the player's quality names and PGS subtitles, the player's debug info, the acquisition switch, what the app hides while acquisition is off, reporting problems to the admin (issues), and a 4K film from Usenet on demand on a new server. Add other features with the
+then use the feature file as the recipe. The map covers search, the Home layout on wide windows, the ultrawide layout, the settings pages at every width, the Segments tab, the Reduce motion preference, player seeking, the Player settings page, the player subtitle size, the player's quality names and PGS subtitles, the player's debug info, the acquisition switch, what the app hides while acquisition is off, reporting problems to the admin (issues), signing in a device with a code, a 4K film from Usenet on demand on a new server, and the admin Insights page. Add other features with the
 same shape.
 
 ## Baseline preconditions
@@ -55,8 +55,13 @@ Each feature file starts with an H1 and one paragraph on what the user sees. The
 | Player quality names (4K, Original tag) and PGS subtitles drawn in the browser | [player-quality-pgs.md](./player-quality-pgs.md) | `player-quality-pgs` | passes (2026-12-14) |
 | Player debug info: the Other settings tab and the panel, desktop and phone | [player-debug-info.md](./player-debug-info.md) | `player-debug-info`, and `player-debug-info --phone`, after `launch --fresh` | passes (2026-12-14) |
 | Settings pages at ultrawide, desktop and phone: layout, width, no errors | [settings-pages.md](./settings-pages.md) | `settings-pages` | passes (2026-12-14) |
+| Ultrawide: Home and title heroes as the page backdrop, 2560x1080 and 3440x1440 | [ultrawide.md](./ultrawide.md) | `ultrawide`, `ultrawide --webkit`, then the Safari pass in the file | passes in Chrome and WebKit; Safari pass done by hand (2026-12-14) |
 | Segments tab of the Library settings, desktop and phone | [segments.md](./segments.md) | `segments`, and `segments --phone`, after `launch --fresh` | passes (2026-12-14) |
 | The acquisition switch (off, on, off) | [acquisition.md](./acquisition.md) | `acquisition`, after `launch --fresh` | fails at `acq-default` on the `usenet.layouts` app bug (2026-12-14, Gotchas); passes past it |
 | Nothing of acquisition while it is off, desktop and phone | [acquisition-hidden.md](./acquisition-hidden.md) | `acquisition-hidden`, and Bombadil `fuzz acquisition-off`, after `launch --fresh` | fails at `/admin/jobs` and in the admin fuzz on the `usenet.layouts` app bug (2026-12-14, see acquisition.md); passes past it, viewer fuzz passes |
+| Admin Insights: a play is recorded and every tab lays out at three widths | [admin-insights.md](./admin-insights.md) | `admin-insights`, after `launch --fresh` | passes (2026-12-14) |
 | Issues: report a problem with a title or a playback error, and the admin reads it | [issues.md](./issues.md) | `issues`, and `issues --phone`, after `launch --fresh` | passes, desktop and `--phone` (2026-12-14) |
+| Device sign-in: approve a TV with a code in Preferences, desktop and phone | [device-sign-in.md](./device-sign-in.md) | `device-sign-in`, and `device-sign-in --phone`, after `launch --fresh` | passes, desktop and `--phone` (2026-12-15) |
+| Restart prompt: a setting that needs a restart shows a prompt on every admin page; Restart now restarts moss in place | [restart-prompt.md](./restart-prompt.md) | `restart-prompt`, and `restart-prompt --phone`, after `launch --fresh` (a fresh launch for each drive) | passes, desktop and `--phone` (2026-12-15) |
+| Home waits for a title's first metadata lookup, then fills in live | [home-waits-for-lookup.md](./home-waits-for-lookup.md) | `home-waits-for-lookup`, after `launch --fresh` | passes (2026-12-15) |
 | A new server gets a 4K film on demand and plays it (Chrome, WebKit) | [watch-on-demand-4k.md](./watch-on-demand-4k.md) | `watch-on-demand-4k`, after `launch --usenet`; `VERIFY_BROWSER=webkit` for Safari's engine | passes in Chrome and WebKit (2026-12-14, after the HDR10 fix in Gotchas); Safari is checked by hand |

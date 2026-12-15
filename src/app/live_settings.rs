@@ -1,7 +1,7 @@
 //! Sends a saved setting to the component that uses it, without a restart.
 
 use moss_admin::settings::service::Applier;
-use moss_platform::config::{nfs, Resolved, SettingValue, LOGS_DEBUG_UNTIL};
+use moss_platform::config::{jellyfin, nfs, Resolved, SettingValue, LOGS_DEBUG_UNTIL};
 use moss_platform::logging::Level;
 use moss_platform::secrets::Secret;
 use moss_platform::timestamp::Duration;
@@ -25,6 +25,7 @@ enum Target {
     Strm,
     Webdav,
     Nfs,
+    Jellyfin,
     Hardware,
     Secret,
 }
@@ -90,6 +91,7 @@ fn target(key: &str) -> Option<Target> {
         | "KOWNIP_EXPORT_STRM_FILES" => Target::Strm,
         "KOWNIP_EXPORT_WEBDAV_ENABLED" => Target::Webdav,
         nfs::ENABLED_KEY | nfs::PORT_KEY | nfs::MOUNT_KEY_KEY | nfs::PATH_KEY => Target::Nfs,
+        jellyfin::ENABLED_KEY | jellyfin::PORT_KEY => Target::Jellyfin,
         "KOWNIP_TRANSCODE_HWACCEL"
         | "KOWNIP_TRANSCODE_HWACCEL_DEVICE"
         | "KOWNIP_TRANSCODE_HWACCEL_DECODE"
@@ -145,6 +147,9 @@ pub(super) trait Components: Send + Sync {
     /// `KOWNIP_EXPORT_NFS_PORT`, `KOWNIP_EXPORT_MOUNT_KEY` or
     /// `KOWNIP_EXPORT_MOUNT_PATH`.
     fn set_nfs_setting(&self, key: &str, value: &SettingValue);
+    /// A setting of the listener for Jellyfin apps:
+    /// `KOWNIP_EXPORT_JELLYFIN_ENABLED` or `KOWNIP_EXPORT_JELLYFIN_PORT`.
+    fn set_jellyfin_setting(&self, key: &str, value: &SettingValue);
 }
 
 /// Sends each saved setting to its component.
@@ -180,6 +185,7 @@ impl<C: Components> Applier for LiveSettings<C> {
                 Target::Strm => to.set_export_setting(key, value),
                 Target::Webdav => to.set_webdav_enabled(text == "true"),
                 Target::Nfs => to.set_nfs_setting(key, value),
+                Target::Jellyfin => to.set_jellyfin_setting(key, value),
                 Target::Hardware => hardware = true,
                 // A resolved secret carries no value; set_secret has it.
                 Target::Secret => {}

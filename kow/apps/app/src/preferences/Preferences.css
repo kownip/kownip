@@ -67,3 +67,5 @@
 .pf-link-actions { margin-top: 12px; }
 .pf-apps + .pf-form, .pf-error + .pf-form, .pf-list + .pf-error { margin-top: 12px; }
 @media (max-width: 480px) { .pf-app { flex-wrap: wrap; } }
+.pf-device-code { max-width: 12ch; font-variant-numeric: tabular-nums; letter-spacing: .2em; }
+.pf-device-ask { margin: 0; overflow-wrap: anywhere; }

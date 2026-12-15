@@ -8,7 +8,7 @@ use axum::response::Response;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
-use super::{signed_in, Deps};
+use super::{session_refused, signed_in, Deps};
 use moss_accounts::auth;
 use moss_accounts::logincodes::{self, Error};
 use moss_accounts::users;
@@ -112,6 +112,6 @@ async fn redeem(State(ctx): State<Ctx>, request: Request) -> Result<Response, Fa
         .auth
         .issue_session(&user)
         .await
-        .map_err(Failure::internal)?;
+        .map_err(session_refused)?;
     Ok(signed_in(cookie, result))
 }

@@ -5,7 +5,7 @@ import { jobsChanged } from '../changed'
 export type Library = components['schemas']['Library']
 export type TitleSort = components['parameters']['TitleSort']
 
-export const loadLibraryTitles = (id: string, query: { limit: number; sort?: TitleSort }, priority?: RequestPriority) =>
+export const loadLibraryTitles = (id: string, query: { limit: number; sort?: TitleSort; looked_up?: boolean }, priority?: RequestPriority) =>
   api.get('/api/v1/libraries/{id}/titles', { path: { id }, query, priority })
 
 /** A library's newest titles, for a poster strip. */

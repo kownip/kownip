@@ -5,13 +5,15 @@ import type { ComponentProps, ReactNode } from 'react'
 import { Drawer, usePhoneLayout } from '@kow/shared'
 import './TitleDialog.css'
 
-export function TitleDialog({ title, description, footer, className, back, bodyRef, onClose, children }: {
+export function TitleDialog({ title, description, footer, className, wide, back, bodyRef, onClose, children }: {
   title: string
   /** A short line under the title (the title's name). Only the modal shows it. */
   description?: ReactNode
   /** The actions under the scrolling body, for example Cancel and Save. */
   footer?: ReactNode
   className?: string
+  /** A list to read (History, Manage files) rather than a form: a wider modal. */
+  wide?: boolean
   /** A view inside the dialog: a back arrow in place of the X. See the Drawer's `back`. */
   back?: ComponentProps<typeof Drawer>['back']
   /** The scrolling body. */
@@ -22,7 +24,7 @@ export function TitleDialog({ title, description, footer, className, back, bodyR
   const phone = usePhoneLayout()
   return (
     <Drawer variant={phone ? 'bottom' : 'modal'} title={title} description={description} footer={footer} back={back} bodyRef={bodyRef} onClose={onClose}
-      className={`tdlg${className ? ` ${className}` : ''}`}>
+      className={`tdlg${wide ? ' tdlg-wide' : ''}${className ? ` ${className}` : ''}`}>
       {children}
     </Drawer>
   )

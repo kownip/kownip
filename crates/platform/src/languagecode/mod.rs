@@ -9,6 +9,55 @@
 
 mod table;
 
+/// The languages people use most: the ISO 639-1 code, the ISO 639-2/T code
+/// (as TVDB writes it) and the English name.
+pub const NAMED: &[(&str, &str, &str)] = &[
+    ("en", "eng", "English"),
+    ("ja", "jpn", "Japanese"),
+    ("de", "deu", "German"),
+    ("fr", "fra", "French"),
+    ("es", "spa", "Spanish"),
+    ("it", "ita", "Italian"),
+    ("pt", "por", "Portuguese"),
+    ("ru", "rus", "Russian"),
+    ("ko", "kor", "Korean"),
+    ("zh", "zho", "Chinese"),
+    ("nl", "nld", "Dutch"),
+    ("sv", "swe", "Swedish"),
+    ("da", "dan", "Danish"),
+    ("no", "nor", "Norwegian"),
+    ("fi", "fin", "Finnish"),
+    ("pl", "pol", "Polish"),
+    ("cs", "ces", "Czech"),
+    ("hu", "hun", "Hungarian"),
+    ("tr", "tur", "Turkish"),
+    ("el", "ell", "Greek"),
+    ("he", "heb", "Hebrew"),
+    ("ar", "ara", "Arabic"),
+    ("hi", "hin", "Hindi"),
+    ("th", "tha", "Thai"),
+    ("id", "ind", "Indonesian"),
+    ("vi", "vie", "Vietnamese"),
+    ("uk", "ukr", "Ukrainian"),
+    ("ro", "ron", "Romanian"),
+    ("bg", "bul", "Bulgarian"),
+    ("hr", "hrv", "Croatian"),
+    ("sk", "slk", "Slovak"),
+    ("ca", "cat", "Catalan"),
+];
+
+/// Every three-letter code that names the language with the ISO 639-1 code
+/// `two`: its ISO 639-2/T and /B codes and the other aliases, sorted.
+pub fn three_letter_codes(two: &str) -> Vec<&'static str> {
+    let mut codes: Vec<&'static str> = table::THREE_LETTER
+        .iter()
+        .filter(|(_, base)| *base == two)
+        .map(|(three, _)| *three)
+        .collect();
+    codes.sort_unstable();
+    codes
+}
+
 /// Folds ISO language aliases and ignores regional or script suffixes. Empty
 /// and undetermined languages are not useful for track selection.
 pub fn normalize(code: &str) -> String {

@@ -4,7 +4,7 @@
 use async_trait::async_trait;
 use serde::Deserialize;
 
-use super::Handler;
+use super::Service;
 use crate::selection::Defaults;
 use moss_accounts::preferences as userprefs;
 use moss_vodengine::{MediaInfo, TRACK_AUDIO};
@@ -159,7 +159,7 @@ pub(crate) struct UserChoices {
     subtitle_language: String,
 }
 
-impl Handler {
+impl Service {
     /// Reads the signed-in user's saved choices. The playback document wins
     /// field by field; the audio-language and subtitle-language keys fill in
     /// the languages it leaves out. A document that cannot be read or is

@@ -30,7 +30,7 @@ const scanJob = (key: string, result: object, extra: object = {}) => ({
   tasks: { total: 5, done: 5, failed: 0 },
   started_at: hoursAgo(2), finished_at: hoursAgo(1.9), result, ...extra,
 })
-const okResult = { found: 5, added: 5, updated: 0, unchanged: 0, restored: 0, removed: 0, purged: 0, failed: [], failed_total: 0 }
+const okResult = { found: 5, added: 5, updated: 0, unchanged: 0, restored: 0, removed: 0, purged: 0, failed: [], failed_total: 0, skipped: [], skipped_total: 0 }
 
 const countOf = (libraryId: string, values: { movies?: number; series?: number; seasons?: number; episodes?: number; size_bytes?: number; files?: number; unprobed?: number; unmatched?: number } = {}) => ({
   library_id: libraryId, movies: 0, series: 0, episodes: 0, files: 0, unprobed: 0, unmatched: 0, ...values,
@@ -152,6 +152,23 @@ test('expanded details show facts, library counts, and status notes', async () =
   }
 })
 
+test('a scan that left out video files says so, with an example and why', async () => {
+  const skippedScan = scanJob('b', {
+    ...okResult, found: 3, added: 1,
+    skipped: [{ path: 'Clips/a.mp4', message: 'no episode number in the name' }], skipped_total: 2,
+  })
+  stub({
+    '/api/v1/libraries': () => json({ items: [lib('b', 'Series', { kind: 'shows', last_scan_at: hoursAgo(1.9) })] }),
+    '/api/v1/jobs': () => json({ items: [skippedScan] }),
+    '/api/v1/admin/dashboard': () => json(dashboard([countOf('b', { series: 1, episodes: 1, files: 1 })])),
+  })
+  renderLibraries()
+  await screen.findByText('Series')
+  fireEvent.click(rowOf('Series'))
+  const details = await screen.findByRole('group', { name: 'Series details' })
+  expect(within(details).getByText(/left out 2 video files \(not named like episodes\), such as Clips\/a\.mp4\. no episode number/)).toBeInTheDocument()
+})
+
 test('changes in expanded details save and the row actions target that library', async () => {
   const films = lib('a', 'Films')
   stub({
@@ -189,7 +206,7 @@ test('changes in expanded details save and the row actions target that library',
   ]))
 
   fireEvent.click(details.getByRole('button', { name: 'Edit library' }))
-  const drawer = await screen.findByRole('dialog', { name: 'Edit Films' })
+  const drawer = await screen.findByRole('dialog', { name: 'Edit library' })
   fireEvent.keyDown(drawer, { key: 'Escape' })
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   fireEvent.click(details.getByRole('button', { name: 'Open library' }))
@@ -390,6 +407,65 @@ async function walkAddForm(dialog: HTMLElement, values: { name?: string; kind?: 
   }
 }
 
+/** The folder stage's line about the open folder: it arrives a moment after the folder opens. */
+async function peekLine(dialog: HTMLElement, text: RegExp | string) {
+  await within(dialog).findByRole('button', { name: 'Parent folder' })
+  return within(dialog).findByText(text)
+}
+async function openPicker(preview: () => Response) {
+  stub({
+    '/api/v1/admin/fs': fsAt('/srv/media/documentaries'),
+    [PREVIEW]: preview,
+    '/api/v1/libraries': () => json({ items: [] }),
+    '/api/v1/jobs': () => json({ items: [] }),
+  })
+  renderLibraries()
+  return openAddForm()
+}
+
+test('the folder stage says it looks like a Series library when moss is sure of one library', async () => {
+  const dialog = await openPicker(detection('library'))
+  expect(await peekLine(dialog, /Looks like a Series library\. 3 of 3 sampled folders hold Season folders\./)).toBeInTheDocument()
+})
+
+test('the folder stage softens the guess when moss is less sure', async () => {
+  const medium = await openPicker(detection('library', { kind: 'movies', confidence: 'medium', reason: '5 of 8 sampled folders hold one big video' }))
+  expect(await peekLine(medium, /Probably a Movie library\. 5 of 8 sampled folders hold one big video\./)).toBeInTheDocument()
+})
+
+test('the folder stage says when a folder has no video to go on', async () => {
+  const dialog = await openPicker(detection('empty'))
+  expect(await peekLine(dialog, 'No video files found here yet, so you will pick the type yourself.')).toBeInTheDocument()
+})
+
+test('the folder stage still announces a folder of libraries and a folder that is already a library', async () => {
+  const dialog = await openPicker(detection('collection'))
+  expect(await peekLine(dialog, /A folder of 3 libraries detected/)).toBeInTheDocument()
+})
+
+test('the folder stage says when the folder is already a library', async () => {
+  const dialog = await openPicker(detection('library', { existing_library: { id: 'a', name: 'Documentaries' } }))
+  expect(await peekLine(dialog, 'Already the library “Documentaries”.')).toBeInTheDocument()
+})
+
+test('picking Series for a folder with no episode names warns and offers Movies', async () => {
+  const dialog = await openPicker(detection('library', { kind: 'movies', confidence: 'medium', reason: '4 of 5 sampled folders hold films named with a year' }))
+  await chooseFolder(dialog)
+  expect(within(dialog).queryByText(/found no episode numbers/)).toBeNull()
+  fireEvent.click(within(dialog).getByRole('radio', { name: /Series/ }))
+  expect(await within(dialog).findByText(/found no episode numbers/)).toBeInTheDocument()
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Use Movies' }))
+  expect(within(dialog).getByRole('radio', { name: /Movies/ })).toBeChecked()
+  expect(within(dialog).queryByText(/found no episode numbers/)).toBeNull()
+})
+
+test('a folder moss takes for Series gets no warning when Series is picked', async () => {
+  const dialog = await openPicker(detection('library'))
+  await chooseFolder(dialog)
+  expect(within(dialog).getByRole('radio', { name: /Series/ })).toBeChecked()
+  expect(within(dialog).queryByText(/found no episode numbers/)).toBeNull()
+})
+
 test('a folder another library uses shows the moss error and keeps the form open', async () => {
   stub(
     {
@@ -526,11 +602,13 @@ test('the Lounge sharing switch saves lounge_sharing, and a rename alone leaves 
   await screen.findByText('Films')
   fireEvent.click(screen.getByRole('button', { name: 'Actions for Films' }))
   fireEvent.click(screen.getByRole('menuitem', { name: 'Edit library' }))
-  const dialog = await screen.findByRole('dialog', { name: 'Edit Films' })
+  const dialog = await screen.findByRole('dialog', { name: 'Edit library' })
+  expect(dialog).toHaveAccessibleDescription('Configure how “Films” is scanned and matched.')
+  fireEvent.click(within(dialog).getByRole('tab', { name: 'Sharing' }))
   const sharing = within(dialog).getByRole('switch', { name: /Allow sharing in Lounge Rooms/ })
   expect(sharing).not.toBeChecked()
   fireEvent.click(sharing)
-  fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }))
   await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(true))
   const patch = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === 'PATCH')
   expect(JSON.parse(String(patch?.[1]?.body))).toEqual({ name: 'Films', scan_schedule: '6h', auto_metadata: true, lounge_sharing: true })
@@ -642,4 +720,26 @@ test('a library walking files shows found count, and segments-only shows Detecti
   const anime = rowOf('Anime').closest('li')!
   expect(within(anime).getByText('Detecting segments')).toBeInTheDocument()
   expect(within(anime).getByText('Detecting segments · 2 of 5')).toBeInTheDocument()
+})
+
+test('Edit library splits its settings into sections and opens General for a name error', async () => {
+  stub({
+    '/api/v1/libraries': () => json({ items: [lib('a', 'Films')] }),
+    '/api/v1/jobs': () => json({ items: [] }),
+  })
+  renderLibraries()
+  await screen.findByText('Films')
+  fireEvent.click(screen.getByRole('button', { name: 'Actions for Films' }))
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Edit library' }))
+  const dialog = await screen.findByRole('dialog', { name: 'Edit library' })
+  const tabs = within(dialog).getByRole('tablist', { name: 'Library settings' })
+  expect(within(tabs).getAllByRole('tab').map((t) => t.textContent)).toEqual(['General', 'Folders1', 'Metadata', 'Sharing'])
+
+  fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: '  ' } })
+  fireEvent.click(within(dialog).getByRole('tab', { name: 'Folders' }))
+  expect(within(dialog).getByText('/media/a')).toBeInTheDocument()
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }))
+  expect(within(dialog).getByRole('tab', { name: 'General, has an error' })).toHaveAttribute('aria-selected', 'true')
+  expect(within(dialog).getByRole('alert')).toHaveTextContent('Give the library a name.')
+  expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(false)
 })

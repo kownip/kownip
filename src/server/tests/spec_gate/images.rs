@@ -4,7 +4,7 @@
 use serde_json::json;
 
 use super::world::World;
-use super::{get, patch, Report};
+use super::{get, patch, put, Report};
 
 pub(super) async fn run() -> Report {
     let w = World::build().await;
@@ -62,6 +62,19 @@ pub(super) async fn run() -> Report {
     let on = json!({"KOWNIP_SIGNIN_ARTWORK": "posters"});
     g.send(patch("/api/v1/admin/config").json(on), 200).await;
     g.send(get("/api/v1/server").anon(), 200).await;
+    // The page shows posters only from libraries every user may see, and
+    // the viewer has no library yet.
+    g.send(poster.clone(), 404).await;
+    let libraries = g.env.app.store.list_libraries().await.expect("libraries");
+    let ids: Vec<&str> = libraries.iter().map(|l| l.id.as_str()).collect();
+    let viewer = g.env.user_id("viewer").await;
+    g.send(
+        put("/api/v1/admin/users/{id}/libraries")
+            .p("id", &viewer)
+            .json(json!({"library_ids": ids})),
+        200,
+    )
+    .await;
     g.send(poster.clone(), 200).await;
     g.send(poster.q("w=0"), 400).await;
     g.send(get("/api/v1/admin/images/usage"), 200).await;

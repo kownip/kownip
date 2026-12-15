@@ -139,6 +139,62 @@ async fn titles_sort_and_filter_errors() {
 // --- movie detail ------------------------------------------------------
 
 #[tokio::test]
+async fn titles_page_by_offset_with_a_total() {
+    let env = env().await;
+    seed_titles(&env).await;
+
+    let reply = env
+        .get("/api/v1/titles?sort=title&offset=1&limit=2&total=true")
+        .await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert_eq!(reply.titles(), ["Bravo", "Charlie"]);
+    assert_eq!(reply.json()["total"], 4);
+    assert_eq!(reply.json()["has_more"], true);
+    let cursor = reply.next_cursor().expect("a cursor after the page");
+    let rest = env
+        .get(&format!("/api/v1/titles?sort=title&cursor={cursor}"))
+        .await;
+    assert_eq!(rest.titles(), ["Delta"]);
+
+    let past = env.get("/api/v1/titles?sort=title&offset=10").await;
+    assert_eq!(past.status, 200, "{}", past.text());
+    assert_eq!(past.item_count(), 0);
+    assert_eq!(past.json()["has_more"], false);
+
+    // The total is sent only when asked for, and follows the filters.
+    let plain = env.get("/api/v1/titles?sort=title").await;
+    assert!(plain.json().get("total").is_none(), "{}", plain.text());
+    let movies = env
+        .get("/api/v1/titles?kind=movie&total=true&limit=1")
+        .await;
+    assert_eq!(movies.json()["total"], 3);
+
+    let first = env.get("/api/v1/titles?sort=title&limit=1").await;
+    let cursor = first.next_cursor().expect("cursor");
+    for (target, code) in [
+        (
+            format!("/api/v1/titles?sort=title&cursor={cursor}&offset=1"),
+            "invalid_offset",
+        ),
+        (
+            format!("/api/v1/titles?sort=title&cursor={cursor}&offset=0"),
+            "invalid_offset",
+        ),
+        ("/api/v1/titles?offset=-1".to_string(), "invalid_offset"),
+        ("/api/v1/titles?offset=two".to_string(), "invalid_offset"),
+        ("/api/v1/titles?total=maybe".to_string(), "invalid_query"),
+    ] {
+        let reply = env.get(&target).await;
+        assert_eq!(
+            (reply.status, reply.error_code().as_str()),
+            (400, code),
+            "{target}: {}",
+            reply.text()
+        );
+    }
+}
+
+#[tokio::test]
 async fn movie_detail() {
     let env = env().await;
     let library = films(&env.store).await;
@@ -1614,4 +1670,99 @@ async fn person_photo_route() {
         .get_as("stranger", "/images/people/nobody/profile")
         .await;
     assert_eq!(reply.status, 404, "{}", reply.text());
+}
+
+/// `looked_up` (Home) leaves out an unmatched title until its first lookup has
+/// ended; a library with automatic lookup off never waits. A recorded lookup
+/// moves the library's stamp, so Home's copy is refetched.
+#[tokio::test]
+async fn looked_up_waits_for_the_first_lookup() {
+    let env = env().await;
+    let films = films(&env.store).await;
+    let shows = shows(&env.store).await;
+    let manual = library_named(&env.store, "Home videos", KIND_MOVIES).await;
+    env.store
+        .update_library(
+            &manual.id,
+            &LibraryPatch {
+                auto_metadata: Some(false),
+                ..LibraryPatch::default()
+            },
+        )
+        .await
+        .expect("auto metadata off");
+    let add = |library: Library, title: &'static str| {
+        let store = Arc::clone(&env.store);
+        async move {
+            let movie = super::movie(&store, &library, title, 0).await;
+            super::file(&store, &library, &movie, &format!("{title}.mkv")).await;
+            movie
+        }
+    };
+    let matched = add(films.clone(), "Matched").await;
+    set_movie_fields(&env.db, &matched.id, "", None, &[], true).await;
+    add(films.clone(), "Waiting").await;
+    let tried = add(films.clone(), "Tried").await;
+    env.store
+        .mark_match_tried(OWNER_MOVIE, &tried.id)
+        .await
+        .expect("mark tried");
+    playable_series(&env.store, &shows, "Waiting show").await;
+    add(manual.clone(), "Never looked up").await;
+
+    let sorted = |mut names: Vec<String>| {
+        names.sort();
+        names
+    };
+    let all = env.get("/api/v1/rows/just_added").await;
+    assert_eq!(all.status, 200, "{}", all.text());
+    assert_eq!(
+        all.titles().len(),
+        5,
+        "without looked_up: {:?}",
+        all.titles()
+    );
+
+    let row = "/api/v1/rows/just_added?looked_up=true";
+    let home = env.get(row).await;
+    assert_eq!(home.status, 200, "{}", home.text());
+    assert_eq!(
+        sorted(home.titles()),
+        ["Matched", "Never looked up", "Tried"]
+    );
+    let library = env
+        .get(&format!(
+            "/api/v1/libraries/{}/titles?looked_up=true",
+            films.id
+        ))
+        .await;
+    assert_eq!(library.status, 200, "{}", library.text());
+    assert_eq!(sorted(library.titles()), ["Matched", "Tried"]);
+
+    // The waiting show's lookup ends without a match: Home lists it, and the
+    // row's old ETag no longer answers 304.
+    let old = home.header(http::header::ETAG);
+    let show = env
+        .store
+        .find_series(&shows.id, "Waiting show", 0)
+        .await
+        .expect("series");
+    env.store
+        .mark_match_tried(OWNER_SERIES, &show.id)
+        .await
+        .expect("mark tried");
+    let after = conditional(&env, "", row, &old).await;
+    assert_eq!(after.status, 200, "a stale ETag must not answer 304");
+    assert!(after.titles().contains(&"Waiting show".to_string()));
+
+    // Only the first lookup counts: a second leaves the stamp alone.
+    let fresh = after.header(http::header::ETAG);
+    env.store
+        .mark_match_tried(OWNER_SERIES, &show.id)
+        .await
+        .expect("mark again");
+    assert_eq!(conditional(&env, "", row, &fresh).await.status, 304);
+
+    let bad = env.get("/api/v1/rows/just_added?looked_up=yes").await;
+    assert_eq!(bad.status, 400, "{}", bad.text());
 }

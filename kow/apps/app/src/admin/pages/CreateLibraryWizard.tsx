@@ -68,6 +68,15 @@ function detectedLine(d: LibraryImportPreview): string {
   if (d.confidence === 'medium') return `think it's probably ${what}.`
   return `are not sure, but it might be ${what}.`
 }
+/** What the folder stage says about the folder that is open: the kind moss guessed for a single library, softened when
+    it was less sure, or that there is no video to go on. A folder of libraries and one that is already a library have
+    their own lines. */
+function peekKindLine(d: LibraryImportPreview): string {
+  if (d.shape === 'empty' || !d.kind) return 'No video files found here yet, so you will pick the type yourself.'
+  const what = `${d.kind === 'shows' ? 'a Series' : 'a Movie'} library`
+  const lead = d.confidence === 'high' ? `Looks like ${what}.` : d.confidence === 'medium' ? `Probably ${what}.` : `Might be ${what}.`
+  return `${lead} ${sentence(d.reason)}`
+}
 const sentence = (text: string) => (/[.!?]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`)
 const kindWord = (k: Kind) => (k === 'shows' ? 'Series' : 'Movies')
 
@@ -86,7 +95,7 @@ export function CreateLibraryWizard({ onClose, onCreated, onImported }: CreateLi
   const detect = useDetectFolder()
   const detectRef = useRef(detect)
   useEffect(() => { detectRef.current = detect })
-  const [peek, setPeek] = useState<{ path: string; shape: LibraryImportPreview['shape']; count: number; existing?: string }>()
+  const [peek, setPeek] = useState<{ path: string; preview: LibraryImportPreview }>()
   const kindName = useId()
   const [idx, setIdx] = useState(0)
   const [reached, setReached] = useState(0)
@@ -181,13 +190,13 @@ export function CreateLibraryWizard({ onClose, onCreated, onImported }: CreateLi
     let live = true
     const timer = setTimeout(() => {
       detectRef.current(folder).then(
-        (d) => { if (live) setPeek({ path: folder, shape: d.shape, count: d.items.length, existing: d.existing_library?.name }) },
+        (d) => { if (live) setPeek({ path: folder, preview: d }) },
         () => { if (live) setPeek(undefined) },
       )
     }, 350)
     return () => { live = false; clearTimeout(timer) }
   }, [folder])
-  const peeked = step === 'folder' && peek?.path === folder ? peek : undefined
+  const peeked = step === 'folder' && peek?.path === folder ? peek.preview : undefined
 
   const next = () => {
     const why = blocker(step)
@@ -310,11 +319,13 @@ export function CreateLibraryWizard({ onClose, onCreated, onImported }: CreateLi
                   <p>Open folders until you are in the one that holds your media. Kownip looks inside it for you: a folder of movies, a folder of series, or a folder holding several libraries.</p>
                 </header>
                 <p className="folder-peek" role="status" aria-live="polite">
-                  {peeked?.existing
-                    ? `Already the library “${peeked.existing}”.`
-                    : peeked?.shape === 'collection'
-                      ? <>A folder of {peeked.count} libraries detected. You can add them all at once by hitting <em>Next</em>.</>
-                      : null}
+                  {!peeked
+                    ? null
+                    : peeked.existing_library
+                      ? `Already the library “${peeked.existing_library.name}”.`
+                      : peeked.shape === 'collection'
+                        ? <>A folder of {peeked.items.length} libraries detected. You can add them all at once by hitting <em>Next</em>.</>
+                        : peekKindLine(peeked)}
                 </p>
                 {/* Wait for the settings, so the picker opens at the media folder and does not jump there later. */}
                 {settings.isPending ? null : <FolderPicker onChange={pickFolder} start={mediaDir} />}
@@ -335,6 +346,15 @@ export function CreateLibraryWizard({ onClose, onCreated, onImported }: CreateLi
                   <div className="wiz-banner" role="status">
                     <span>This folder holds {detected.items.length} folders that look like libraries of their own.</span>
                     <button className="btn" type="button" onClick={() => { setMode('multi'); edit() }}>Add them separately</button>
+                  </div>
+                )}
+                {kind === 'shows' && detected?.shape === 'library' && detected.kind === 'movies' && (
+                  <div className="wiz-banner" role="status">
+                    <span>
+                      Kownip found no episode numbers in these files (S01E02, 1x02, Episode 4). A Series library leaves out
+                      every file that is not an episode.
+                    </span>
+                    <button className="btn" type="button" onClick={() => { setKind('movies'); edit() }}>Use Movies</button>
                   </div>
                 )}
                 <label className="wiz-field">

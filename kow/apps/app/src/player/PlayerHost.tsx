@@ -5,7 +5,7 @@ import type { ErrorDescription } from '@kow/shared'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { readStored, writeStored, useStored, AudioIcon, BackIcon, CastIcon, FullscreenIcon, MiniPlayerIcon, MutedIcon, NextEpisodeIcon, OpenPlayerIcon, PauseIcon, PlayIcon, PrevEpisodeIcon, ResizeIcon, SkipBackIcon, SkipForwardIcon, CloseIcon, ConfirmDialog, DisclosureChevronIcon, ErrorDialog, Preview, WarningIcon, QualityIcon, SettingsIcon, SubtitlesIcon, VolumeIcon, serverInfoQuery, reducedMotion } from '@kow/shared'
 import { KeyList } from '../help/KeyList'
-import { PROFILE, QUALITIES, requestPlayback, saveProgress, saveSubtitle, saveItemAudio, type Quality, type SubtitlePick } from '../title/playback'
+import { PROFILE, QUALITIES, reportPlayback, requestPlayback, saveProgress, stopPlayback, saveSubtitle, saveItemAudio, type Quality, type SubtitlePick } from '../title/playback'
 import { audioChoices, heightClass, resolution, subtitleChoices } from '../title/specs'
 import { OpenItemContext, PlayContext, PlayLoadingContext, useRawPlay, type PlayFn } from './context'
 import { adjacentEpisodes, nextUpOf, targetFromNext, type EpisodeTarget } from './upNext'
@@ -28,12 +28,11 @@ import { canControl, findMe, isHostLike, sameId } from '../lounge/roster'
 import { PlayerLounge } from '../lounge/PlayerLounge'
 import { useRoomPresence } from '../lounge/presence'
 import { episodeQuery, filesQuery, itemAudioKeys, itemAudioQuery, itemSubtitleKeys, itemSubtitleQuery, progressKeys, seriesEpisodesQuery, seriesProgressKeys, seriesQuery } from '../queries/titles'
-import { stopPlayback } from '../queries/playback'
 import { DEFAULT_HIDE_CONTROLS, PLAYBACK_DEFAULTS, playbackDocQuery } from '../preferences/playbackDoc'
 import { PLAYER_DEBUG_INFO, PLAYER_VOLUME } from '../storageKeys'
 import './PlayerHost.css'
 import { enterFullscreen, useCast, useNativeFullscreen, useNowPlaying, useStreamSubtitles, useZoomCompensation } from './host/hooks'
-import { CLOSE_MS, FADE_MS, HOLD_MS, LATE_MS, POP_MS, ROOM_HOLD_MAX, SHORTCUTS, SKIP, TALLY_FADE_MS, TALLY_MS, TURN_MS, isTextEntry, playerKeys } from './host/constants'
+import { CLOSE_MS, FADE_MS, HOLD_MS, LATE_MS, ROOM_HOLD_MAX, SHORTCUTS, SKIP, TALLY_FADE_MS, TALLY_MS, TURN_MS, isTextEntry, playerKeys } from './host/constants'
 import { useMiniBox } from './host/useMiniBox'
 import { usePictureTap } from './host/usePictureTap'
 import { Btn, CornerLine, EpisodeStepBtn, SeekBar } from './host/controls'
@@ -91,7 +90,8 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
     kindOf: () => queryClient.fetchQuery(filesQuery(session.id)).then((f) => f.kind, () => undefined),
     onDemandOff: () => queryClient.getQueryData(serverInfoQuery().queryKey)?.acquisition === false,
     notify: setToast,
-    stop: (sessionId) => void stopPlayback(sessionId).catch(() => {}),
+    report: reportPlayback,
+    stop: stopPlayback,
     save: (positionMs, durationMs) => void saveProgress(session.id, positionMs, durationMs).then(() => {
       void queryClient.invalidateQueries({ queryKey: progressKeys.item(session.id) })
       void queryClient.invalidateQueries({ queryKey: seriesProgressKeys.all })
@@ -140,16 +140,16 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   // screen and starts when it is gone.
   const [intro, setIntro] = useState(true)
   const [settled, setSettled] = useState(false) // the droplets have orbited their minimum
-  // After the loading screen the page is bare: just the play button over the picture, which fades in and starts, and then
-  // the button bounces out. 'in' = the button is up, 'out' = it is bouncing out, 'gone' = for a frame, so the controls'
-  // own fade does not show it again; the controls come with the next mouse move.
-  const [opening, setOpening] = useState<'in' | 'out' | 'gone' | false>('in')
+  // After the loading screen the page is bare: just the play button over the picture, which fades in and starts. Once the
+  // picture is really playing the same button turns into Pause in place and the other controls fade in around it: from there
+  // the controls are the ordinary ones (shown while the mouse moves, hidden after the idle time). `opening` is true until then.
+  const [opening, setOpening] = useState(true)
   const [rollMark, setRollMark] = useState(0)
   const rolling = snap.rolls > rollMark // the picture is moving (the video's own `playing` event) since the screen began
   const [confirmExit, setConfirmExit] = useState(false) // Escape asks before it closes the player
   const [wasFull, setWasFull] = useState(full)
   const [holdOver, setHoldOver] = useState(false) // the room hold (below) ran out
-  if (full !== wasFull) { setWasFull(full); if (full) { setIntro(true); setSettled(false); setOpening('in'); setRollMark(snap.rolls); setHoldOver(false) } else setConfirmExit(false) }
+  if (full !== wasFull) { setWasFull(full); if (full) { setIntro(true); setSettled(false); setOpening(true); setRollMark(snap.rolls); setHoldOver(false) } else setConfirmExit(false) }
   // In a Lounge Room the loading screen stays until the picture shows what the room shows: a joiner does not see the
   // warm-up and the seeks that bring it there. After ROOM_HOLD_MAX it ends anyway.
   const roomHold = driven && !!lounge?.room && !lounge.inPlace
@@ -280,12 +280,10 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
     later(() => controller.resume(() => setOpening(false)), FADE_MS)
     return () => ts.forEach((t) => window.clearTimeout(t))
   }, [intro, started, controller, sync])
-  // The button bounces out only once the picture is really playing, HOLD_MS after the first frame moves.
+  // The button turns into Pause only once the picture is really playing, HOLD_MS after the first frame moves.
   useEffect(() => {
-    if (opening === false || intro || !rolling) return
-    const next = opening === 'in' ? 'out' : opening === 'out' ? 'gone' : false
-    const ms = opening === 'in' ? HOLD_MS : opening === 'out' ? POP_MS : 100
-    const t = window.setTimeout(() => setOpening(next), reducedMotion() ? 0 : ms)
+    if (!opening || intro || !rolling) return
+    const t = window.setTimeout(() => setOpening(false), reducedMotion() ? 0 : HOLD_MS)
     return () => window.clearTimeout(t)
   }, [opening, intro, rolling])
 
@@ -346,7 +344,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
 
   // Grace period: while the loading screen and the opening play button are still at it, a click or a space cannot pause
   // the picture that has just started (a click before it starts, when the browser held it back, still starts it).
-  const locked = intro || (opening !== false && playing)
+  const locked = intro || (opening && playing)
   // While a seek or a rebuffer shows the ring, the play and skip buttons stay away so they do not sit on it. A click on the picture
   // then pauses, and the paused picture stays paused when the load ends: the buttons come back (`peek`) until it plays again.
   const [peek, setPeek] = useState(false)
@@ -477,7 +475,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
 
   return (
     // eslint-disable-next-line jsx-a11y/no-static-element-interactions -- it holds the controls and is not one itself: the handlers wake them, take the shortcuts and drag the corner card
-    <div ref={root} className="pl" data-mode={full ? 'full' : 'mini'} data-up={!!failed || up || !playing || (opening && opening !== 'gone') || undefined} data-opening={opening || undefined} data-locked={locked || undefined} data-hush={hush || undefined} data-late={late || undefined} data-boot={booting ? '' : undefined} data-pour={pouring ? '' : undefined} data-failed={failed ? '' : undefined}
+    <div ref={root} className="pl" data-mode={full ? 'full' : 'mini'} data-up={!!failed || up || !playing || opening || undefined} data-opening={opening || undefined} data-locked={locked || undefined} data-hush={hush || undefined} data-late={late || undefined} data-boot={booting ? '' : undefined} data-pour={pouring ? '' : undefined} data-failed={failed ? '' : undefined}
       style={full ? undefined : mini.style} onPointerDown={full ? undefined : mini.start}
       onPointerMove={full ? (e) => { if (e.pointerType === 'mouse') wake() } : undefined} onKeyDown={full ? key : undefined} onKeyUp={full ? spaceUp : undefined} tabIndex={-1} aria-label="Player">
       {/* eslint-disable-next-line jsx-a11y/media-has-caption -- the page draws the subtitles in its own layer */}

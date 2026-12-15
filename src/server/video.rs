@@ -11,21 +11,134 @@
 //! A signed path whose protocol segment is `download` is an original-file
 //! download ([`moss_files::download`]), and one whose segment is `file` is a
 //! direct play: the same token check, then the file's bytes instead of vod
-//! (an attachment for a download, inline for a player).
+//! (an attachment for a download, inline for a player). Only a link made for
+//! a download fetches the original as a download; a link made to play the
+//! file does not.
+//!
+//! A signed link is valid for hours, and the user's rights can end sooner.
+//! So the mount asks its [`Gate`] whether the user of the link may still
+//! have the file: the user is enabled and sees the file's library (or
+//! watches it through a Lounge Room pass). The answer is kept for
+//! [`GATE_TTL_MS`], so a disabled user and a removed library stop within
+//! that time.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use axum::body::Body;
 use axum::extract::Request;
 use axum::response::Response;
 use http::{header, HeaderName, HeaderValue, StatusCode};
 
-use moss_files::download::Downloads;
+use moss_accounts::users;
+use moss_files::download::{self, Downloads};
+use moss_platform::identity;
 use moss_platform::timestamp::Timestamp;
 use moss_playback::mediabytes::{self, Counter};
 use moss_playback::sessions::Registry;
 use moss_playback::signedlink::{Reject, Signer};
 use moss_vodengine::{Headers, VodRequest, VodResponse};
+
+/// How long the [`Gate`] keeps an answer, in milliseconds. A player asks for
+/// a segment every few seconds; this bounds the database reads to one check
+/// per link in this time.
+pub const GATE_TTL_MS: i64 = 15_000;
+/// Past this many kept answers, the old ones are dropped first.
+const GATE_PRUNE_AT: usize = 4096;
+
+/// Decides whether the user of a signed link may still have its file.
+pub struct Gate {
+    users: Arc<users::Service>,
+    store: Arc<moss_catalog::Store>,
+    access: Arc<dyn identity::Access>,
+    /// Per link (session id, or download claim and file): when it was
+    /// checked and the answer.
+    answers: Mutex<HashMap<String, (Timestamp, bool)>>,
+}
+
+impl Gate {
+    /// A gate over the accounts, the catalog and the library grants.
+    pub fn new(
+        users: Arc<users::Service>,
+        store: Arc<moss_catalog::Store>,
+        access: Arc<dyn identity::Access>,
+    ) -> Gate {
+        Gate {
+            users,
+            store,
+            access,
+            answers: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn answers(&self) -> std::sync::MutexGuard<'_, HashMap<String, (Timestamp, bool)>> {
+        self.answers.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Whether `user_id` may have `file_id` at `now`. `via_pass` is a
+    /// Lounge Room pass: it covers the file without the library. `key` names
+    /// the link, for the kept answer.
+    ///
+    /// When the check itself fails (the database is busy), the last answer
+    /// stands, and a link never checked is let through: the start that made
+    /// it has just checked the same thing. The failure is logged.
+    pub(super) async fn allows(
+        &self,
+        key: &str,
+        user_id: &str,
+        file_id: &str,
+        via_pass: bool,
+        now: Timestamp,
+    ) -> bool {
+        let last = self.answers().get(key).copied();
+        if let Some((at, answer)) = last {
+            if now.since_ms(at) < GATE_TTL_MS {
+                return answer;
+            }
+        }
+        let answer = match self.check(user_id, file_id, via_pass).await {
+            Ok(answer) => answer,
+            Err(error) => {
+                tracing::warn!(%error, user_id, file_id, "video: access check failed");
+                return last.is_none_or(|(_, answer)| answer);
+            }
+        };
+        let mut answers = self.answers();
+        if answers.len() > GATE_PRUNE_AT {
+            answers.retain(|_, (at, _)| now.since_ms(*at) < GATE_TTL_MS);
+        }
+        answers.insert(key.to_string(), (now, answer));
+        answer
+    }
+
+    async fn check(&self, user_id: &str, file_id: &str, via_pass: bool) -> Result<bool, String> {
+        let user = match self.users.by_id(user_id).await {
+            Ok(user) => user,
+            Err(users::Error::NotFound) => return Ok(false),
+            Err(e) => return Err(e.to_string()),
+        };
+        if user.disabled {
+            return Ok(false);
+        }
+        if user.is_admin || via_pass {
+            return Ok(true);
+        }
+        let file = match self.store.get_video_file(file_id).await {
+            Ok(file) => file,
+            Err(moss_catalog::Error::NotFound) => return Ok(false),
+            Err(e) => return Err(e.to_string()),
+        };
+        let viewer = identity::User {
+            id: user.id,
+            username: user.username,
+            display_name: user.display_name,
+            is_admin: false,
+        };
+        identity::can_see(Some(&viewer), Some(self.access.as_ref()), &file.library_id)
+            .await
+            .map_err(|e| e.to_string())
+    }
+}
 
 /// Serve `/video/` requests: verify, track, then let vod answer.
 pub struct VideoMount {
@@ -36,6 +149,8 @@ pub struct VideoMount {
     /// Serves `/video/<token>/download/...` and `/video/<token>/file/...`;
     /// `None` leaves those paths to vod.
     downloads: Option<Arc<Downloads>>,
+    /// Checks the link's user on every request; `None` checks nothing.
+    gate: Option<Arc<Gate>>,
     now: Arc<dyn Fn() -> Timestamp + Send + Sync>,
 }
 
@@ -53,6 +168,7 @@ impl VideoMount {
             counter,
             sessions,
             downloads: None,
+            gate: None,
             now: Arc::new(Timestamp::now),
         }
     }
@@ -61,6 +177,13 @@ impl VideoMount {
     /// is `download` goes to `downloads` instead of vod.
     pub fn with_downloads(mut self, downloads: Arc<Downloads>) -> VideoMount {
         self.downloads = Some(downloads);
+        self
+    }
+
+    /// Checks with `gate` that the user of each link may still have its
+    /// file.
+    pub fn with_gate(mut self, gate: Arc<Gate>) -> VideoMount {
+        self.gate = Some(gate);
         self
     }
 
@@ -94,6 +217,52 @@ impl VideoMount {
             Err(reject) => return reject_page(reject, request.method()),
         };
 
+        // A download is served only to a link made for one, and a link
+        // made for a download serves nothing else.
+        let download_file = self.downloads.as_ref().and_then(|_| {
+            let rest = authorized
+                .path
+                .strip_prefix(&format!("/{}/", download::PROTOCOL))?;
+            Some(rest.split('/').next().unwrap_or_default().to_string())
+        });
+        let download_user = download::claim_user(&authorized.session_id);
+        if download_file.is_some() != download_user.is_some() {
+            return reject_page(Reject::Forbidden, request.method());
+        }
+        // The user of the link may have lost the file since it was made.
+        if let Some(gate) = &self.gate {
+            let allowed = match (&download_file, download_user) {
+                (Some(file_id), Some(user_id)) => {
+                    let key = format!("{}/{file_id}", authorized.session_id);
+                    gate.allows(&key, user_id, file_id, false, now).await
+                }
+                _ => {
+                    let viewer = self
+                        .sessions
+                        .as_ref()
+                        .and_then(|sessions| sessions.viewer(&authorized.session_id));
+                    match viewer {
+                        Some(viewer) => {
+                            gate.allows(
+                                &authorized.session_id,
+                                &viewer.user_id,
+                                &viewer.file_id,
+                                viewer.via_pass,
+                                now,
+                            )
+                            .await
+                        }
+                        // A link with no session, or one the registry does
+                        // not know, names no user to check.
+                        None => true,
+                    }
+                }
+            };
+            if !allowed {
+                return reject_page(Reject::Forbidden, request.method());
+            }
+        }
+
         // The session tracker needs the verified claim and sets the
         // per-session byte sink. A request without a session claim, or for a
         // session the registry does not know, is served unchanged.
@@ -110,17 +279,15 @@ impl VideoMount {
             }
         }
 
-        // An original-file download or a direct play: the token names the
-        // file, and the signer checked that the path's file id is that file.
+        // An original-file download: the token names the file, and the
+        // signer checked that the path's file id is that file.
+        if let (Some(downloads), Some(file_id)) = (&self.downloads, &download_file) {
+            let response = downloads.serve(file_id, request).await;
+            return self.counter.wrap(sink, response);
+        }
+        // A direct play: the same check, with the file served inline. Its
+        // link carries a play session, so the gate above checked its user.
         if let Some(downloads) = &self.downloads {
-            if let Some(rest) = authorized
-                .path
-                .strip_prefix(&format!("/{}/", moss_files::download::PROTOCOL))
-            {
-                let file_id = rest.split('/').next().unwrap_or_default();
-                let response = downloads.serve(file_id, request).await;
-                return self.counter.wrap(sink, response);
-            }
             if let Some(rest) = authorized
                 .path
                 .strip_prefix(&format!("/{}/", moss_playback::selection::PROTOCOL_FILE))

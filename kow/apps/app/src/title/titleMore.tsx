@@ -9,6 +9,7 @@ import type { LoadedTitle } from '../queries/titleCalls'
 import { downloadFile } from './playback'
 import { fileRows } from './EpisodeFacts'
 import { useTitleActionEntries, type TitleAction } from './TitleActions'
+import { RequestCard } from '../search/RequestCard'
 import { MovieMonitoringDialog, SeriesMonitoringDialog } from './MonitoringDialog'
 import { ManageFilesDialog } from './ManageFilesDialog'
 import { HistoryDialog } from './HistoryDialog'
@@ -55,19 +56,22 @@ export function FileInfoDialog({ file, pending, label, what, onClose }: { file?:
     the entries are all there, File info shows Loading…, and Manual Search and the Monitoring dialog wait for it, and Download (which
     needs the file) appears once it has loaded. `fileId` is the movie version to download (the Version menu's pick);
     without it, the one Play starts with. */
-export function useTitleMore({ kind, id, name, title, fileId, onDeleted }: {
+export function useTitleMore({ kind, id, name, title, fileId, canOpenInfo = true, onDeleted }: {
   kind: 'movie' | 'series'
   id: string
   name: string
   title?: LoadedTitle
   fileId?: string
+  /** Whether Get Info… has an Open button for a title in a library. The title's own page turns it off. */
+  canOpenInfo?: boolean
   onDeleted: () => void
-}): { more: MenuEntry[]; dialogs: ReactNode } {
+}): { more: MenuEntry[]; dialogs: ReactNode; /** Opens the title's information modal (Get Info…). */ openInfo: () => void } {
   const download = useDownload()
   const movie = title?.kind === 'movie' ? title.movie : undefined
   const movieFile = movie ? movie.files.find((f) => f.id === fileId) ?? mainFile(movie.files) : undefined
   const downloadMovie = movie ? download(movieFile) : undefined
   const [showInfo, setShowInfo] = useState(false)
+  const [titleInfo, setTitleInfo] = useState(false)
   const startSearch = useTitleSearch()
   const onSearchMonitored = () => void startSearch(kind, id)
   const wanted = useWantedCount(kind === 'series' ? id : undefined)
@@ -92,10 +96,15 @@ export function useTitleMore({ kind, id, name, title, fileId, onDeleted }: {
   // An administrator finds the title actions at the top, with the general items below them. Search Movie there is the
   // film's one automatic search, with Manual Search after it.
   const adminMenu = useTitleActionEntries({ kind, onSearchMonitored, wanted, open: openAction, searchExtras: kind === 'movie' ? [manualMovieEntry] : [] })
-  const more = adminMenu.entries.length ? [...adminMenu.entries.slice(1), ...(baseMore.length ? ['separator' as const, ...baseMore] : [])] : baseMore
+  const rest = adminMenu.entries.length ? [...adminMenu.entries.slice(1), ...(baseMore.length ? ['separator' as const, ...baseMore] : [])] : baseMore
+  // Get Info… is first, for everyone: the same modal as a search result's.
+  const infoEntry: MenuEntry = { label: 'Get Info…', icon: <InfoIcon />, onSelect: () => setTitleInfo(true) }
+  const more: MenuEntry[] = [infoEntry, ...(rest.length ? ['separator' as const, ...rest] : [])]
   const movieName = movie ? (movie.year ? `${movie.title} (${movie.year})` : movie.title) : name
 
+  const poster = title ? (title.kind === 'movie' ? title.movie : title.series).poster_url : undefined
   const dialogs = <>
+    {titleInfo && <RequestCard hit={{ id, kind, title: name, poster_url: poster }} libraryItem canOpen={canOpenInfo} onClose={() => setTitleInfo(false)} />}
     {showInfo && <FileInfoDialog file={movieFile} pending={!title} label={movieName} what="movie" onClose={() => setShowInfo(false)} />}
     {manualMovie && movie && <ReleaseSearch what={movieName} queryKey={['movie', id]}
       load={(refresh) => searchMovieReleases(id, refresh)} target={movieTarget(movie)} onClose={() => setManualMovie(false)} />}
@@ -110,5 +119,5 @@ export function useTitleMore({ kind, id, name, title, fileId, onDeleted }: {
     {dialog === 'edit' && <EditTitleDialog title={ref} onClose={closeDialog} />}
     {dialog === 'delete' && <DeleteTitleDialog title={ref} onClose={closeDialog} onDeleted={() => { closeDialog(); onDeleted() }} />}
   </>
-  return { more, dialogs }
+  return { more, dialogs, openInfo: () => setTitleInfo(true) }
 }

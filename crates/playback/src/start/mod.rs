@@ -1,31 +1,31 @@
-//! Serves the playback start endpoint: it picks a file for a movie or an
-//! episode, asks the selection package for a target, and returns a signed URL
-//! the player can open. Everything it needs from storage, the vod engine and
-//! the signer is a small consumer-defined trait so the HTTP rules can be tested
-//! without a real engine. Port of `internal/playback/start`.
+//! Starts playback: [`Service::start`] picks a file for a movie or an episode,
+//! asks the selection package for a target, opens the session and returns a
+//! signed URL the player can open. [`routes`] serves it as
+//! `POST /api/v1/items/{id}/playback`. Everything it needs from storage, the
+//! vod engine and the signer is a small consumer-defined trait so the rules
+//! can be tested without a real engine. Port of `internal/playback/start`.
 
+pub mod delivery;
 pub mod facts;
+pub mod routes;
 pub mod user_defaults;
 
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use axum::extract::{Path, Request, State};
-use axum::response::Response;
-use http::StatusCode;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::selection::{self, ClientProfile, DefaultsHolder, Preferences};
 use crate::{NextLookup, SkippedEpisode};
 use moss_catalog::probe::Prober;
 use moss_catalog::VideoFile;
 use moss_metadata::segments::store::PlaybackSegment;
-use moss_platform::api::{self, Error, Failure, Level};
 use moss_platform::db::{Db, DbConn, DbRef};
-use moss_platform::identity::{self, CurrentUser};
+use moss_platform::identity;
 use moss_platform::timestamp::{Duration, Timestamp};
 use moss_vodengine::{MediaInfo, Target, TranscodeSpec};
 
+pub use delivery::Delivery;
 pub use facts::{
     audio_facts, find_track, output_facts, video_facts, AudioFacts, OutputFacts, VideoFacts,
 };
@@ -236,6 +236,9 @@ pub struct EngineAnswers {
     /// The manifest's relative path. Present exactly when `selection` is `Ok`
     /// and not a direct play, which has no manifest.
     pub location: Option<moss_vodengine::Result<String>>,
+    /// The backend the engine's new transcodes use; empty for software or
+    /// when the engine cannot transcode.
+    pub hwaccel: String,
 }
 
 /// Asks `sync` everything one start needs, in Go's order: capabilities, then a
@@ -265,6 +268,11 @@ pub fn plan_on(sync: &dyn moss_vodengine::SyncEngine, plan: EnginePlan) -> Engin
     EngineAnswers {
         selection,
         location,
+        hwaccel: capabilities
+            .transcode
+            .as_ref()
+            .map(|transcode| transcode.hwaccel.clone())
+            .unwrap_or_default(),
     }
 }
 
@@ -291,35 +299,20 @@ pub trait Sources: Send + Sync {
     ) -> Result<(), moss_vodengine::storage::stream::CheckError>;
 }
 
-/// The answer to a source check failure (`503 source_unavailable` or
-/// `422 invalid_stream_layout`).
-fn source_check_failure(
-    file_id: &str,
-    why: moss_vodengine::storage::stream::CheckError,
-) -> Failure {
+/// The refusal for a file whose source check failed.
+fn check_failure(file_id: &str, why: moss_vodengine::storage::stream::CheckError) -> StartError {
     match why {
         moss_vodengine::storage::stream::CheckError::Unavailable(why) => {
-            source_unavailable(file_id, why)
+            StartError::SourceUnavailable {
+                file_id: file_id.to_string(),
+                why,
+            }
         }
         moss_vodengine::storage::stream::CheckError::InvalidLayout(reason) => {
             tracing::warn!(file = %file_id, error = %reason, "playback: invalid stream layout");
-            api::error(
-                crate::codes::INVALID_STREAM_LAYOUT,
-                "This on-demand file's post list cannot be read, so it cannot be played.",
-            )
-            .into()
+            StartError::InvalidStreamLayout
         }
     }
-}
-
-/// The answer to a file whose source is not available.
-fn source_unavailable(file_id: &str, why: moss_vodengine::storage::stream::Unavailable) -> Failure {
-    api::error(
-        crate::codes::SOURCE_UNAVAILABLE,
-        format!("file {file_id}: {}", why.message()),
-    )
-    .with_details(serde_json::json!({ "reason": why.reason() }))
-    .into()
 }
 
 /// How long a start waits for an on-demand probe.
@@ -366,7 +359,7 @@ pub trait Sessions: Send + Sync {
 }
 
 /// Where one section of a start runs its reads: on one connection held for the
-/// section, or, when the handler has no database, on whatever each collaborator
+/// section, or, when the service has no database, on whatever each collaborator
 /// opens itself.
 ///
 /// A section never spans the engine hop: a connection that sits idle while vod
@@ -516,8 +509,12 @@ pub struct OpenedSession {
     pub item_id: String,
     /// The item's display data.
     pub item: ItemInfo,
+    /// The series of an episode; empty for a movie.
+    pub series_id: String,
     /// The file being served.
     pub file_id: String,
+    /// The library the file belongs to.
+    pub library_id: String,
     /// "direct", "remux" or "transcode".
     pub mode: String,
     /// Set for transcodes only.
@@ -532,12 +529,41 @@ pub struct OpenedSession {
     pub duration_ms: i64,
     /// Empty when the client sent none.
     pub client_name: String,
+    /// The client's version; empty when it sent none.
+    pub client_version: String,
+    /// The client's address; empty when unknown.
+    pub client_ip: String,
+    /// Whether the address is outside the server's local networks.
+    pub remote: bool,
+    /// How the stream is made: the play method, the encoder and the rest.
+    pub delivery: Delivery,
     /// The source video track.
     pub video: Option<VideoFacts>,
     /// The chosen audio track.
     pub audio: Option<AudioFacts>,
     /// Transcodes only.
     pub output: Option<OutputFacts>,
+    /// Whether only a Lounge Room pass covers the file: the user does not
+    /// see its library.
+    pub via_pass: bool,
+}
+
+/// Records the starts that were refused with a reason, for the admin
+/// insights. A failure to record is the recorder's to log; it never changes
+/// the answer.
+#[async_trait]
+pub trait Refusals: Send + Sync {
+    /// Records one refused start.
+    async fn refused(&self, refusal: crate::history::refusals::Refusal);
+}
+
+#[async_trait]
+impl Refusals for crate::history::refusals::Store {
+    async fn refused(&self, refusal: crate::history::refusals::Refusal) {
+        if let Err(error) = self.add(&refusal).await {
+            tracing::warn!(%error, "history: record a refused start");
+        }
+    }
 }
 
 /// Optional saved-position lookup. `None` leaves `resume_position_ms` null.
@@ -619,8 +645,9 @@ pub trait RoomPasses: Send + Sync {
     async fn pass_file(&self, lounge_id: &str, user_id: &str, item_id: &str) -> Option<String>;
 }
 
-/// Serves `POST /api/v1/items/{id}/playback`.
-pub struct Handler {
+/// Starts playback of movies and episodes, for `/api/v1` and any other client
+/// layer. Built once with the collaborators the app holds.
+pub struct Service {
     items: Arc<dyn Items>,
     engine: Arc<dyn Engine>,
     signer: Arc<dyn Signer>,
@@ -628,6 +655,7 @@ pub struct Handler {
     progress: Option<Arc<dyn Progress>>,
     admission: Option<Arc<dyn Admission>>,
     sessions: Option<Arc<dyn Sessions>>,
+    refusals: Option<Arc<dyn Refusals>>,
     prober: Option<Arc<dyn Prober>>,
     sources: Option<Arc<dyn Sources>>,
     probe_timeout: Duration,
@@ -648,16 +676,19 @@ pub struct Handler {
     segments: bool,
 }
 
-impl Handler {
-    /// Builds a playback start handler. `ttl` is how long the issued URL stays
+/// The playback start routes are served by the service itself (see [`routes`]).
+pub type Handler = Service;
+
+impl Service {
+    /// Builds a playback start service. `ttl` is how long the issued URL stays
     /// valid.
     pub fn new(
         items: Arc<dyn Items>,
         engine: Arc<dyn Engine>,
         signer: Arc<dyn Signer>,
         ttl: Duration,
-    ) -> Handler {
-        Handler {
+    ) -> Service {
+        Service {
             items,
             engine,
             signer,
@@ -665,6 +696,7 @@ impl Handler {
             progress: None,
             admission: None,
             sessions: None,
+            refusals: None,
             prober: None,
             sources: None,
             probe_timeout: DEFAULT_PROBE_TIMEOUT,
@@ -683,45 +715,45 @@ impl Handler {
 
     /// Lets the start hold one connection for the reads before the engine hop
     /// and one for the reads after it (handoff O34, two acquires).
-    pub fn with_db(mut self, db: Db) -> Handler {
+    pub fn with_db(mut self, db: Db) -> Service {
         self.db = Some(db);
         self
     }
 
     /// Adds the file's skip segments to the start response (read on the
-    /// second held connection; needs [`Handler::with_db`]).
-    pub fn with_segments(mut self) -> Handler {
+    /// second held connection; needs [`Service::with_db`]).
+    pub fn with_segments(mut self) -> Service {
         self.segments = true;
         self
     }
 
-    /// The connection one section of the start holds, or none when the handler
+    /// The connection one section of the start holds, or none when the service
     /// has no database.
-    async fn held(&self) -> Result<Held, Failure> {
+    async fn held(&self) -> Result<Held, StartError> {
         match &self.db {
             Some(db) => Ok(Held::One(db.acquire().await.map_err(|e| {
-                Failure::internal(StartError(format!("acquire a connection: {e}")))
+                StartError::Internal(format!("acquire a connection: {e}"))
             })?)),
             None => Ok(Held::None),
         }
     }
 
     /// Adds saved-position lookup.
-    pub fn with_progress(mut self, progress: Arc<dyn Progress>) -> Handler {
+    pub fn with_progress(mut self, progress: Arc<dyn Progress>) -> Service {
         self.progress = Some(progress);
         self
     }
 
     /// Applies the server-wide track defaults to requests that leave their
     /// preferences open.
-    pub fn with_defaults(mut self, defaults: Arc<DefaultsHolder>) -> Handler {
+    pub fn with_defaults(mut self, defaults: Arc<DefaultsHolder>) -> Service {
         self.defaults = Some(defaults);
         self
     }
 
     /// Lets the signed-in user's saved track choices stand between the request
     /// and the server defaults.
-    pub fn with_user_preferences(mut self, prefs: Arc<dyn UserPreferences>) -> Handler {
+    pub fn with_user_preferences(mut self, prefs: Arc<dyn UserPreferences>) -> Service {
         self.prefs = Some(prefs);
         self
     }
@@ -730,7 +762,7 @@ impl Handler {
     /// `not_probed`. A probe that outlives `timeout` goes on in the
     /// background and the start answers 503 `preparing`. A timeout of zero or
     /// less means [`DEFAULT_PROBE_TIMEOUT`].
-    pub fn with_prober(mut self, prober: Arc<dyn Prober>, timeout: Duration) -> Handler {
+    pub fn with_prober(mut self, prober: Arc<dyn Prober>, timeout: Duration) -> Service {
         self.prober = Some(prober);
         if timeout.nanos() > 0 {
             self.probe_timeout = timeout;
@@ -740,14 +772,14 @@ impl Handler {
 
     /// Checks each file's source before the probe and the play (see
     /// [`Sources`]).
-    pub fn with_sources(mut self, sources: Arc<dyn Sources>) -> Handler {
+    pub fn with_sources(mut self, sources: Arc<dyn Sources>) -> Service {
         self.sources = Some(sources);
         self
     }
 
     /// Sets how long a probe goes on in the background after the start gave
     /// up waiting (default [`DEFAULT_PROBE_HAND_OFF`]).
-    pub fn with_probe_hand_off(mut self, max: Duration) -> Handler {
+    pub fn with_probe_hand_off(mut self, max: Duration) -> Service {
         self.probe_hand_off = max;
         self
     }
@@ -758,7 +790,7 @@ impl Handler {
         mut self,
         access: Arc<dyn identity::Access>,
         owners: Arc<dyn OwnerLibraries>,
-    ) -> Handler {
+    ) -> Service {
         self.access = Some(access);
         self.owners = Some(owners);
         self
@@ -766,22 +798,28 @@ impl Handler {
 
     /// Lets a request that names a Lounge Room play the room's current item
     /// with a room pass, without library access.
-    pub fn with_room_passes(mut self, passes: Arc<dyn RoomPasses>) -> Handler {
+    pub fn with_room_passes(mut self, passes: Arc<dyn RoomPasses>) -> Service {
         self.passes = Some(passes);
         self
     }
 
     /// Adds the transcode admission limiter. It applies only to transcode
     /// answers; a remux is never refused.
-    pub fn with_admission(mut self, admission: Arc<dyn Admission>) -> Handler {
+    pub fn with_admission(mut self, admission: Arc<dyn Admission>) -> Service {
         self.admission = Some(admission);
         self
     }
 
     /// Adds the playback session registry. Without one no session opens, and
     /// the link then carries an empty session claim.
-    pub fn with_sessions(mut self, sessions: Arc<dyn Sessions>) -> Handler {
+    pub fn with_sessions(mut self, sessions: Arc<dyn Sessions>) -> Service {
         self.sessions = Some(sessions);
+        self
+    }
+
+    /// Records each start that is refused with a reason (see [`Refusals`]).
+    pub fn with_refusals(mut self, refusals: Arc<dyn Refusals>) -> Service {
+        self.refusals = Some(refusals);
         self
     }
 
@@ -790,27 +828,21 @@ impl Handler {
     pub fn with_ttl_provider(
         mut self,
         provider: Arc<dyn Fn() -> Duration + Send + Sync>,
-    ) -> Handler {
+    ) -> Service {
         self.ttl_provider = Some(provider);
         self
     }
 
     /// Overrides the time source, so tests can pin `expires_at`.
-    pub fn with_clock(mut self, now: Arc<dyn Fn() -> Timestamp + Send + Sync>) -> Handler {
+    pub fn with_clock(mut self, now: Arc<dyn Fn() -> Timestamp + Send + Sync>) -> Service {
         self.now = now;
         self
     }
 
-    /// Registers the endpoint on `mux`.
-    pub fn routes(self: &Arc<Self>, mux: &mut api::Mux) {
-        api::routes(mux, Arc::clone(self))
-            .add("POST /api/v1/items/{id}/playback", Level::User, start)
-            .add("GET /api/v1/items/{id}/segments", Level::User, segments);
-    }
-
     /// Checks that the user may play the item. `Ok(None)`: the user sees its
-    /// library (or the handler checks no access). `Ok(Some(file_id))`: only a
-    /// Lounge Room pass covers it, and only that one file. Otherwise 404.
+    /// library (or the service checks no access). `Ok(Some(file_id))`: only a
+    /// Lounge Room pass covers it, and only that one file. Otherwise the item
+    /// is not found.
     async fn check_access(
         &self,
         held: &mut Held,
@@ -819,7 +851,7 @@ impl Handler {
         owner_kind: &str,
         item_id: &str,
         lounge: &str,
-    ) -> Result<Option<String>, Failure> {
+    ) -> Result<Option<String>, StartError> {
         if self.access.is_none() {
             return Ok(None);
         }
@@ -833,7 +865,7 @@ impl Handler {
                 let visible = held
                     .can_see(current_user, self.access.as_deref(), &library_id)
                     .await
-                    .map_err(|e| Failure::internal(StartError(e.to_string())))?;
+                    .map_err(|e| StartError::Internal(e.to_string()))?;
                 if visible {
                     return Ok(None);
                 }
@@ -843,25 +875,25 @@ impl Handler {
                 };
                 match pass {
                     Some(file_id) => Ok(Some(file_id)),
-                    None => Err(api::not_found("item", item_id, "item not found").into()),
+                    None => Err(StartError::ItemNotFound(item_id.to_string())),
                 }
             }
             Err(moss_catalog::Error::NotFound) => {
-                Err(api::not_found("item", item_id, "item not found").into())
+                Err(StartError::ItemNotFound(item_id.to_string()))
             }
-            Err(e) => Err(Failure::internal(StartError(format!(
+            Err(e) => Err(StartError::Internal(format!(
                 "library of item {item_id}: {e}"
-            )))),
+            ))),
         }
     }
 
     /// Probes `file` and returns the saved row. It waits at most the probe
-    /// timeout. A failure is reported as 422 `probe_failed`; the cause goes to
-    /// the log, not to the client. A source that could not be read is 503
-    /// `source_unavailable` with the reason. On a timeout the probe goes on in the
-    /// background and the answer is 503 `preparing` with a `Retry-After`.
-    async fn probe_now(&self, file: &VideoFile) -> Result<VideoFile, Failure> {
-        // Cannot fail: probe_now is only reached from a handler built with
+    /// timeout. A failure is [`StartError::ProbeFailed`]; the cause goes to
+    /// the log. A source that could not be read is
+    /// [`StartError::SourceUnavailable`]. On a timeout the probe goes on in the
+    /// background and the answer is [`StartError::Preparing`].
+    async fn probe_now(&self, file: &VideoFile) -> Result<VideoFile, StartError> {
+        // Cannot fail: probe_now is only reached from a service built with
         // with_prober (choose_file refuses an unprobed file otherwise).
         let prober = self.prober.as_ref().expect("caller checks");
         let probe = prober.probe_now(&file.id);
@@ -872,613 +904,702 @@ impl Handler {
                 // Hand the probe over while this start still waits for it,
                 // so it never runs without a waiter.
                 prober.probe_in_background(&file.id, self.probe_hand_off).await;
-                return Err(api::error(
-                    crate::codes::PREPARING,
-                    format!("file {} is being prepared; retry shortly", file.id),
-                )
-                .with_retry_after(PREPARING_RETRY_AFTER)
-                .into());
+                return Err(StartError::Preparing {
+                    file_id: file.id.clone(),
+                    retry_after_s: PREPARING_RETRY_AFTER,
+                });
             }
         };
         match probed_row {
             Ok(got) if probed(&got) => Ok(got),
             Err(moss_catalog::Error::SourceUnavailable(why)) => {
                 tracing::warn!(file = %file.id, reason = why.reason(), "start: the file's source is not available");
-                Err(source_unavailable(&file.id, why))
+                Err(StartError::SourceUnavailable {
+                    file_id: file.id.clone(),
+                    why,
+                })
             }
             Err(e) => {
                 tracing::warn!(file = %file.id, error = %e, "start: probe failed");
-                Err(api::error(
-                    crate::codes::PROBE_FAILED,
-                    format!("failed to probe file {}", file.id),
-                )
-                .into())
+                Err(StartError::ProbeFailed(file.id.clone()))
             }
             Ok(_) => {
                 tracing::warn!(file = %file.id, "start: probe failed: the file changed or went away");
-                Err(api::error(
-                    crate::codes::PROBE_FAILED,
-                    format!("failed to probe file {}", file.id),
-                )
-                .into())
+                Err(StartError::ProbeFailed(file.id.clone()))
             }
         }
     }
 }
 
-async fn start(
-    State(h): State<Arc<Handler>>,
-    user: Option<CurrentUser>,
-    Path(item_id): Path<String>,
-    request: Request,
-) -> Result<Response, Failure> {
-    let current_user = user.map(|CurrentUser(user)| user);
-    let user_id = current_user
-        .as_ref()
-        .map(|user| user.id.clone())
-        .unwrap_or_default();
-    let mut body: StartRequest = api::decode_json(request).await?;
-
-    let Some(profile) = body.profile.take() else {
-        return Err(
-            api::Invalid::new("profile", api::Expected::Object, api::Got::Missing)
-                .error(crate::codes::INVALID_PROFILE, "profile is required")
-                .into(),
-        );
-    };
-    profile.validate().map_err(|e| {
-        api::Invalid::new("profile", api::Expected::Object, api::Got::Invalid)
-            .error(crate::codes::INVALID_PROFILE, e.to_string())
-    })?;
-    body.preferences.validate().map_err(|e| {
-        api::Invalid::new("preferences", api::Expected::Object, api::Got::Invalid)
-            .error(crate::codes::INVALID_PREFERENCES, e.to_string())
-    })?;
-    let quality = selection::parse_quality(&body.quality).map_err(|e| {
-        api::Invalid::new("quality", api::Expected::OneOf, api::Got::Unknown)
-            .allowed(["original", "1080p", "720p", "480p"])
-            .error(crate::codes::INVALID_QUALITY, e.to_string())
-    })?;
-    let mut burn = 0;
-    if let Some(requested) = body.burn_subtitle {
-        burn = requested;
-        if burn < 1 {
-            return Err(api::Invalid::new(
-                "burn_subtitle",
-                api::Expected::Integer,
-                api::Got::OutOfRange,
-            )
-            .min(1)
-            .error(
-                crate::codes::INVALID_SUBTITLE,
-                "burn_subtitle must be a subtitle track number",
-            )
-            .into());
+impl Service {
+    /// Starts playback of `item_id` for `user` (`None` when no one is signed
+    /// in): checks the request, picks the file, probes it when needed, plans
+    /// the target with the engine, opens the session and signs the URL. A
+    /// start refused for a reason a person can act on (see
+    /// [`StartError::refusal_code`]) is recorded with the
+    /// [`Service::with_refusals`] recorder.
+    pub async fn start(
+        &self,
+        user: Option<&identity::User>,
+        item_id: &str,
+        request: StartRequest,
+    ) -> Result<StartResponse, StartError> {
+        let client_name = request.client_name.trim().to_string();
+        let result = self.start_item(user, item_id, request).await;
+        if let (Err(error), Some(refusals)) = (&result, &self.refusals) {
+            if let Some(code) = error.refusal_code() {
+                refusals
+                    .refused(crate::history::refusals::Refusal {
+                        user_id: user.map(|user| user.id.clone()).unwrap_or_default(),
+                        title_id: item_id.to_string(),
+                        reason: code.as_str().to_string(),
+                        client_name,
+                        refused_at: (self.now)(),
+                    })
+                    .await;
+            }
         }
-    }
-    if let Some(requested) = body.subtitle_track {
-        if requested < 1 || body.burn_subtitle.is_some() {
-            let got = if requested < 1 {
-                api::Got::OutOfRange
-            } else {
-                api::Got::Invalid
-            };
-            return Err(api::Invalid::new("subtitle_track", api::Expected::Integer, got)
-                .min(1)
-                .error(
-                    crate::codes::INVALID_SUBTITLE,
-                    "subtitle_track must be a subtitle track number and cannot be combined with burn_subtitle",
-                )
-                .into());
-        }
-        body.preferences.subtitle_track = requested;
+        result
     }
 
-    let client_name = body.client_name.trim().to_string();
-    if client_name.chars().count() > MAX_CLIENT_NAME {
-        return Err(
-            api::Invalid::new("client_name", api::Expected::String, api::Got::TooLong)
-                .max(MAX_CLIENT_NAME)
-                .error(
-                    crate::codes::INVALID_CLIENT_NAME,
-                    format!("client_name must be at most {MAX_CLIENT_NAME} characters"),
-                )
-                .into(),
-        );
-    }
-
-    // One connection for the reads before the engine hop (O34): the item,
-    // the library check and the user's saved choices. It is released
-    // before the probe and the hop, which are engine work.
-    let mut held = h.held().await?;
-    let item = match held.item_files(h.items.as_ref(), &item_id).await {
-        Ok(item) => item,
-        Err(moss_catalog::Error::NotFound) => {
-            return Err(api::not_found("item", &item_id, "item not found").into())
-        }
-        Err(e) => {
-            return Err(Failure::internal(StartError(format!(
-                "item {item_id}: {e}"
-            ))))
-        }
-    };
-    if let Some(file_id) = h
-        .check_access(
-            &mut held,
-            current_user.as_ref(),
-            &user_id,
-            &item.owner_kind,
-            &item_id,
-            &body.lounge,
-        )
-        .await?
-    {
-        // The room's file is the only one the pass covers.
-        body.file_id = file_id;
-    }
-    if item.files.is_empty() {
-        return Err(api::conflict(
-            crate::codes::NO_PLAYABLE_FILE,
-            format!("{} has no files", kind_name(&item.owner_kind)),
-        )
-        .into());
-    }
-
-    // The user's saved choices are read on the same connection as the item.
-    // They used to be read after the probe; the values are the same and the
-    // responses do not change, but the reads now sit on this section's
-    // connection.
-    let user_choices = h.user_choices(&mut held, &user_id).await;
-    let series_choices = h.series_choices(&mut held, &user_id, &item.series_id).await;
-    // The probe and the engine hop are engine work: the connection is let
-    // go first, so it never sits idle while vod runs (O34).
-    drop(held);
-
-    let mut file = choose_file(&item.files, &body.file_id, h.prober.is_some())?;
-    if let Some(sources) = &h.sources {
-        sources
-            .check(&file)
-            .await
-            .map_err(|why| source_check_failure(&file.id, why))?;
-    }
-    if !probed(&file) {
-        file = h.probe_now(&file).await?;
-    }
-
-    let info: MediaInfo = serde_json::from_str(&file.media_info).map_err(|e| {
-        Failure::internal(StartError(format!(
-            "decode media info for file {}: {e}",
-            file.id
-        )))
-    })?;
-
-    let mut defaults = h
-        .defaults
-        .as_ref()
-        .map(|holder| holder.get())
-        .unwrap_or_default();
-    // The user's choices sit between the server defaults and the request:
-    // the request's own preferences still win inside selection.
-    defaults = user_choices.overlay(defaults, &info);
-    defaults = series_choices.overlay(defaults, &info);
-
-    // One hop for the whole conversation: capabilities, the verdict per
-    // target selection tries, and the manifest location (O31). The calls and
-    // their order are Go's; only the thread changes.
-    let answers = h
-        .engine
-        .plan(EnginePlan {
-            file_id: file.id.clone(),
-            info: info.clone(),
+    async fn start_item(
+        &self,
+        user: Option<&identity::User>,
+        item_id: &str,
+        request: StartRequest,
+    ) -> Result<StartResponse, StartError> {
+        let user_id = user.map(|user| user.id.clone()).unwrap_or_default();
+        let StartRequest {
             profile,
-            preferences: body.preferences.clone(),
+            mut preferences,
+            mut file_id,
             quality,
-            burn,
-            defaults,
-        })
-        .await
-        .map_err(|e| {
-            Failure::internal(StartError(format!(
-                "plan playback of file {}: {e}",
-                file.id
-            )))
+            burn_subtitle,
+            subtitle_track,
+            client_name,
+            client_version,
+            client_ip,
+            lounge,
+        } = request;
+
+        profile
+            .validate()
+            .map_err(|e| StartError::Invalid(InvalidRequest::Profile(e.to_string())))?;
+        preferences
+            .validate()
+            .map_err(|e| StartError::Invalid(InvalidRequest::Preferences(e.to_string())))?;
+        let quality = selection::parse_quality(&quality)
+            .map_err(|e| StartError::Invalid(InvalidRequest::Quality(e.to_string())))?;
+        let mut burn = 0;
+        if let Some(requested) = burn_subtitle {
+            if requested < 1 {
+                return Err(StartError::Invalid(InvalidRequest::BurnSubtitleRange));
+            }
+            burn = requested;
+        }
+        if let Some(requested) = subtitle_track {
+            if requested < 1 || burn_subtitle.is_some() {
+                return Err(StartError::Invalid(InvalidRequest::SubtitleTrack {
+                    out_of_range: requested < 1,
+                }));
+            }
+            preferences.subtitle_track = requested;
+        }
+        let client_name = client_name.trim().to_string();
+        if client_name.chars().count() > MAX_CLIENT_NAME {
+            return Err(StartError::Invalid(InvalidRequest::ClientName));
+        }
+        let client_version = client_version.trim().to_string();
+        if client_version.chars().count() > MAX_CLIENT_VERSION {
+            return Err(StartError::Invalid(InvalidRequest::ClientVersion));
+        }
+
+        // One connection for the reads before the engine hop (O34): the item,
+        // the library check and the user's saved choices. It is released
+        // before the probe and the hop, which are engine work.
+        let mut held = self.held().await?;
+        let item = match held.item_files(self.items.as_ref(), item_id).await {
+            Ok(item) => item,
+            Err(moss_catalog::Error::NotFound) => {
+                return Err(StartError::ItemNotFound(item_id.to_string()))
+            }
+            Err(e) => return Err(StartError::Internal(format!("item {item_id}: {e}"))),
+        };
+        let mut via_pass = false;
+        if let Some(pass_file) = self
+            .check_access(
+                &mut held,
+                user,
+                &user_id,
+                &item.owner_kind,
+                item_id,
+                &lounge,
+            )
+            .await?
+        {
+            // The room's file is the only one the pass covers.
+            file_id = pass_file;
+            via_pass = true;
+        }
+        if item.files.is_empty() {
+            return Err(StartError::NoPlayableFile(kind_name(&item.owner_kind)));
+        }
+
+        // The user's saved choices are read on the same connection as the item.
+        let user_choices = self.user_choices(&mut held, &user_id).await;
+        let series_choices = self
+            .series_choices(&mut held, &user_id, &item.series_id)
+            .await;
+        // The probe and the engine hop are engine work: the connection is let
+        // go first, so it never sits idle while vod runs (O34).
+        drop(held);
+
+        let mut file = choose_file(&item.files, &file_id, self.prober.is_some())?;
+        if let Some(sources) = &self.sources {
+            sources
+                .check(&file)
+                .await
+                .map_err(|why| check_failure(&file.id, why))?;
+        }
+        if !probed(&file) {
+            file = self.probe_now(&file).await?;
+        }
+
+        let info: MediaInfo = serde_json::from_str(&file.media_info).map_err(|e| {
+            StartError::Internal(format!("decode media info for file {}: {e}", file.id))
         })?;
-    let selection = match answers.selection {
-        Ok(selection) => selection,
-        Err(selection::Error::InvalidSubtitle(e)) => {
-            // Only a burn request is checked against the file's tracks.
-            return Err(api::Invalid::new(
-                "burn_subtitle",
-                api::Expected::Integer,
-                api::Got::Invalid,
-            )
-            .error(crate::codes::INVALID_SUBTITLE, e)
-            .into());
-        }
-        Err(selection::Error::CannotPlay(e)) => return Err(cannot_play(&e).into()),
-        // Profile and preference validation already happened above, so this
-        // is an engine or programming failure and not the client's fault.
-        Err(e) => {
-            return Err(Failure::internal(StartError(format!(
-                "select target for file {}: {e}",
-                file.id
-            ))))
-        }
-    };
 
-    let direct = selection.mode == selection::MODE_DIRECT;
-    // plan_on answers the location exactly when selection chose vod.
-    let location = if direct {
-        Some(Ok(direct_location(&file, &info)))
-    } else {
-        answers.location
-    };
-    let Some(location) = location else {
-        return Err(Failure::internal(StartError(format!(
-            "location for file {}: the engine answered no selection",
-            file.id
-        ))));
-    };
-    let location = match location {
-        Ok(location) => location,
-        Err(e) if e.is(&moss_vodengine::ERR_NOT_FOUND) => {
-            return Err(api::not_found("file", &file.id, "file not found").into())
-        }
-        Err(e)
-            if e.is(&moss_vodengine::ERR_UNSUPPORTED_FORMAT)
-                || e.is(&moss_vodengine::ERR_UNSUPPORTED_CODEC) =>
-        {
-            return Err(cannot_play(&selection::CannotPlayError {
-                reasons: Vec::new(),
-                cause: Some(e.message().to_string()),
-                message: String::new(),
+        let mut defaults = self
+            .defaults
+            .as_ref()
+            .map(|holder| holder.get())
+            .unwrap_or_default();
+        // The user's choices sit between the server defaults and the request:
+        // the request's own preferences still win inside selection.
+        defaults = user_choices.overlay(defaults, &info);
+        defaults = series_choices.overlay(defaults, &info);
+
+        // One hop for the whole conversation: capabilities, the verdict per
+        // target selection tries, and the manifest location (O31).
+        let answers = self
+            .engine
+            .plan(EnginePlan {
+                file_id: file.id.clone(),
+                info: info.clone(),
+                profile,
+                preferences,
+                quality,
+                burn,
+                defaults,
             })
-            .into())
-        }
-        Err(e) => {
-            return Err(Failure::internal(StartError(format!(
-                "location for file {}: {e}",
-                file.id
-            ))))
-        }
-    };
-
-    let now = (h.now)();
-    let ttl = h.ttl_provider.as_ref().map(|f| f()).unwrap_or(h.ttl);
-    let expires = now.add(ttl);
-    let unavailable = selection.unavailable.clone();
-    // The second connection: the reads after the hop, and nothing else. A
-    // start with nothing to read there (a movie with no saved position)
-    // takes none, because a pooled connection costs a round trip both ways.
-    let mut held = if h.progress.is_some() || item.owner_kind == OWNER_EPISODE || h.segments {
-        h.held().await?
-    } else {
-        Held::None
-    };
-    let resume_ms = match &h.progress {
-        None => None,
-        Some(progress) => {
-            let (ms, ok) = held
-                .resume_position(progress.as_ref(), &user_id, &item.owner_kind, &item_id)
-                .await;
-            if ok {
-                Some(ms)
-            } else {
-                None
-            }
-        }
-    };
-    let next = if item.owner_kind == OWNER_EPISODE {
-        match held.next_episode(h.items.as_ref(), &item_id).await {
-            Ok(lookup) => lookup,
-            Err(e) => {
-                return Err(Failure::internal(StartError(format!(
-                    "next episode after {item_id}: {e}"
-                ))))
-            }
-        }
-    } else {
-        NextLookup::default()
-    };
-    let segments = if h.segments {
-        held.segments(&file).await
-    } else {
-        Vec::new()
-    };
-    drop(held);
-    // Admission runs last, once every other answer is ready, so a refusal
-    // leaves no slot behind. A remux is never refused, and neither is an
-    // audio-only conversion: the video is not re-encoded, so it is not the
-    // load the caps bound.
-    if selection.mode == moss_vodengine::MODE_TRANSCODE {
-        if let (Some(admission), Some(spec)) =
-            (h.admission.as_ref(), selection.target.transcode.as_ref())
-        {
-            let (retry_after, admitted) = admission.admit(&file.id, Some(spec));
-            if !admitted {
-                return Err(transcode_busy(retry_after).into());
-            }
-        }
-    }
-    // The session opens only now, for the same reason: a refused start must
-    // not leave a session behind. Its id is the claim the link carries.
-    let mut session_id = String::new();
-    if let Some(sessions) = &h.sessions {
-        let video = video_facts(&info, selection.video);
-        let output = output_facts(selection.target.transcode.as_ref(), video.as_ref());
-        session_id = sessions
-            .open(
-                OpenedSession {
-                    user_id: user_id.clone(),
-                    kind: kind_name(&item.owner_kind).to_string(),
-                    item_id: item_id.clone(),
-                    item: item.info.clone(),
-                    file_id: file.id.clone(),
-                    mode: selection.mode.clone(),
-                    transcode_reason: selection.transcode_reason.clone(),
-                    expires_at: expires,
-                    protocol: selection.target.protocol.clone(),
-                    packager: selection.target.packager.clone(),
-                    duration_ms: info.duration_ms as i64,
-                    client_name: client_name.clone(),
-                    video,
-                    audio: audio_facts(&info, selection.audio),
-                    output,
-                },
-                now,
-            )
             .await
-            .map_err(|e| {
-                Failure::internal(StartError(format!(
-                    "open session for file {}: {e}",
+            .map_err(|e| StartError::Internal(format!("plan playback of file {}: {e}", file.id)))?;
+        let selection = match answers.selection {
+            Ok(selection) => selection,
+            Err(selection::Error::InvalidSubtitle(e)) => {
+                // Only a burn request is checked against the file's tracks.
+                return Err(StartError::Invalid(InvalidRequest::BurnSubtitleTrack(e)));
+            }
+            Err(selection::Error::CannotPlay(e)) => return Err(StartError::CannotPlay(e)),
+            // Profile and preference validation already happened above, so this
+            // is an engine or programming failure and not the client's fault.
+            Err(e) => {
+                return Err(StartError::Internal(format!(
+                    "select target for file {}: {e}",
                     file.id
                 )))
-            })?;
-    }
-    // One token serves both URLs, so the signed-link check accepts either
-    // and they share the single expires_at.
-    let token = h.signer.issue_session(&file.id, &session_id, ttl, now);
-    let rel = location.trim_start_matches('/').to_string();
-    // The track is offered from the probed metadata alone: the start
-    // reads nothing from the source for it, so a source that fails now
-    // (a refused download connection) does not take the track away. A
-    // subtitle fetch that fails later is the client's to report.
-    // A direct play's subtitles are in the file, read by the client itself.
-    let subtitle = if direct {
-        None
-    } else {
-        subtitle_document(&info, &selection)
-            .and_then(|document| document.reference(&rel, &token, &file.id, &selection.target))
-    };
-    let mut processing = TrackProcessing::default();
-    if direct {
-        if selection.video != 0 {
-            processing.video = selection::MODE_DIRECT.to_string();
-        }
-        if selection.audio != 0 {
-            processing.audio = selection::MODE_DIRECT.to_string();
-        }
-    } else if selection.video != 0 {
-        processing.video = moss_vodengine::MODE_REMUX.to_string();
-        if selection.target.transcode.is_some() {
-            processing.video = moss_vodengine::MODE_TRANSCODE.to_string();
-        }
-    }
-    if selection.audio != 0 && !direct {
-        processing.audio = moss_vodengine::MODE_REMUX.to_string();
-        if selection.target.transcode.is_some() || selection.target.audio_transcode.is_some() {
-            processing.audio = moss_vodengine::MODE_TRANSCODE.to_string();
-        }
-    }
-    let response = StartResponse {
-        session_id: session_id.clone(),
-        url: format!("/video/{token}/{rel}"),
-        expires_at: expires.rfc3339(),
-        file_id: file.id.clone(),
-        protocol: selection.target.protocol.clone(),
-        packager: selection.target.packager.clone(),
-        mode: selection.mode.clone(),
-        transcode_reason: selection.transcode_reason.clone(),
-        container: if direct {
-            info.container.clone()
+            }
+        };
+
+        let direct = selection.mode == selection::MODE_DIRECT;
+        // plan_on answers the location exactly when selection chose vod.
+        let location = if direct {
+            Some(Ok(direct_location(&file, &info)))
         } else {
-            String::new()
-        },
-        tracks: TrackSelection {
-            video: selection.video,
-            audio: selection.audio,
-            subtitle: selection.subtitle,
-        },
-        processing,
-        subtitle,
-        unavailable,
-        resume_position_ms: resume_ms,
-        next_missing: next.missing(),
-        next_episode: next.next,
-        segments,
-    };
-    Ok(api::write_json(StatusCode::OK, &response))
-}
+            answers.location
+        };
+        let Some(location) = location else {
+            return Err(StartError::Internal(format!(
+                "location for file {}: the engine answered no selection",
+                file.id
+            )));
+        };
+        let location = match location {
+            Ok(location) => location,
+            Err(e) if e.is(&moss_vodengine::ERR_NOT_FOUND) => {
+                return Err(StartError::FileNotFound(file.id.clone()))
+            }
+            Err(e)
+                if e.is(&moss_vodengine::ERR_UNSUPPORTED_FORMAT)
+                    || e.is(&moss_vodengine::ERR_UNSUPPORTED_CODEC) =>
+            {
+                return Err(StartError::CannotPlay(Box::new(
+                    selection::CannotPlayError {
+                        reasons: Vec::new(),
+                        cause: Some(e.message().to_string()),
+                        message: String::new(),
+                    },
+                )))
+            }
+            Err(e) => {
+                return Err(StartError::Internal(format!(
+                    "location for file {}: {e}",
+                    file.id
+                )))
+            }
+        };
 
-/// `GET /api/v1/items/{id}/segments`: the skip segments of the file a
-/// start would play (or `?file_id=`), with the same access check. A
-/// Lounge Room member passes `?lounge=`.
-async fn segments(
-    State(h): State<Arc<Handler>>,
-    user: Option<CurrentUser>,
-    Path(item_id): Path<String>,
-    request: Request,
-) -> Result<Response, Failure> {
-    let current_user = user.map(|CurrentUser(user)| user);
-    let user_id = current_user
-        .as_ref()
-        .map(|user| user.id.clone())
-        .unwrap_or_default();
-    let query = api::Query::parse(request.uri().query().unwrap_or_default())?;
-    let mut file_id = query.get("file_id").unwrap_or_default().to_string();
-    let lounge = query.get("lounge").unwrap_or_default().to_string();
+        let now = (self.now)();
+        let ttl = self.ttl_provider.as_ref().map(|f| f()).unwrap_or(self.ttl);
+        let expires = now.add(ttl);
+        let unavailable = selection.unavailable.clone();
+        // The second connection: the reads after the hop, and nothing else. A
+        // start with nothing to read there (a movie with no saved position)
+        // takes none, because a pooled connection costs a round trip both ways.
+        let mut held =
+            if self.progress.is_some() || item.owner_kind == OWNER_EPISODE || self.segments {
+                self.held().await?
+            } else {
+                Held::None
+            };
+        let resume_ms = match &self.progress {
+            None => None,
+            Some(progress) => {
+                let (ms, ok) = held
+                    .resume_position(progress.as_ref(), &user_id, &item.owner_kind, item_id)
+                    .await;
+                ok.then_some(ms)
+            }
+        };
+        let next = if item.owner_kind == OWNER_EPISODE {
+            held.next_episode(self.items.as_ref(), item_id)
+                .await
+                .map_err(|e| StartError::Internal(format!("next episode after {item_id}: {e}")))?
+        } else {
+            NextLookup::default()
+        };
+        let segments = if self.segments {
+            held.segments(&file).await
+        } else {
+            Vec::new()
+        };
+        drop(held);
+        // Admission runs last, once every other answer is ready, so a refusal
+        // leaves no slot behind. A remux is never refused, and neither is an
+        // audio-only conversion: the video is not re-encoded, so it is not the
+        // load the caps bound.
+        if selection.mode == moss_vodengine::MODE_TRANSCODE {
+            if let (Some(admission), Some(spec)) =
+                (self.admission.as_ref(), selection.target.transcode.as_ref())
+            {
+                let (retry_after, admitted) = admission.admit(&file.id, Some(spec));
+                if !admitted {
+                    return Err(StartError::TranscodeBusy(retry_after));
+                }
+            }
+        }
+        // The session opens only now, for the same reason: a refused start must
+        // not leave a session behind. Its id is the claim the link carries.
+        let mut session_id = String::new();
+        if let Some(sessions) = &self.sessions {
+            let video = video_facts(&info, selection.video);
+            let output = output_facts(selection.target.transcode.as_ref(), video.as_ref());
+            let delivery = delivery::delivery(
+                &info,
+                &selection,
+                &answers.hwaccel,
+                subtitle_document(&info, &selection).is_some(),
+            );
+            session_id = sessions
+                .open(
+                    OpenedSession {
+                        user_id: user_id.clone(),
+                        kind: kind_name(&item.owner_kind).to_string(),
+                        item_id: item_id.to_string(),
+                        item: item.info.clone(),
+                        series_id: item.series_id.clone(),
+                        file_id: file.id.clone(),
+                        library_id: file.library_id.clone(),
+                        mode: selection.mode.clone(),
+                        transcode_reason: selection.transcode_reason.clone(),
+                        expires_at: expires,
+                        protocol: selection.target.protocol.clone(),
+                        packager: selection.target.packager.clone(),
+                        duration_ms: info.duration_ms as i64,
+                        client_name: client_name.clone(),
+                        client_version,
+                        client_ip: client_ip.map(|ip| ip.to_string()).unwrap_or_default(),
+                        remote: client_ip
+                            .is_some_and(|ip| !moss_platform::http::address::is_refused(ip)),
+                        delivery,
+                        video,
+                        audio: audio_facts(&info, selection.audio),
+                        output,
+                        via_pass,
+                    },
+                    now,
+                )
+                .await
+                .map_err(|e| {
+                    StartError::Internal(format!("open session for file {}: {e}", file.id))
+                })?;
+        }
+        // One token serves both URLs, so the signed-link check accepts either
+        // and they share the single expires_at.
+        let token = self.signer.issue_session(&file.id, &session_id, ttl, now);
+        let rel = location.trim_start_matches('/').to_string();
+        // The track is offered from the probed metadata alone: the start
+        // reads nothing from the source for it, so a source that fails now
+        // (a refused download connection) does not take the track away. A
+        // subtitle fetch that fails later is the client's to report.
+        // A direct play's subtitles are in the file, read by the client itself.
+        let subtitle = if direct {
+            None
+        } else {
+            subtitle_document(&info, &selection)
+                .and_then(|document| document.reference(&rel, &token, &file.id, &selection.target))
+        };
+        let mut processing = TrackProcessing::default();
+        if direct {
+            if selection.video != 0 {
+                processing.video = selection::MODE_DIRECT.to_string();
+            }
+            if selection.audio != 0 {
+                processing.audio = selection::MODE_DIRECT.to_string();
+            }
+        } else if selection.video != 0 {
+            processing.video = moss_vodengine::MODE_REMUX.to_string();
+            if selection.target.transcode.is_some() {
+                processing.video = moss_vodengine::MODE_TRANSCODE.to_string();
+            }
+        }
+        if selection.audio != 0 && !direct {
+            processing.audio = moss_vodengine::MODE_REMUX.to_string();
+            if selection.target.transcode.is_some() || selection.target.audio_transcode.is_some() {
+                processing.audio = moss_vodengine::MODE_TRANSCODE.to_string();
+            }
+        }
+        Ok(StartResponse {
+            session_id,
+            url: format!("/video/{token}/{rel}"),
+            expires_at: expires.rfc3339(),
+            file_id: file.id.clone(),
+            protocol: selection.target.protocol.clone(),
+            packager: selection.target.packager.clone(),
+            mode: selection.mode.clone(),
+            transcode_reason: selection.transcode_reason.clone(),
+            container: if direct {
+                info.container.clone()
+            } else {
+                String::new()
+            },
+            tracks: TrackSelection {
+                video: selection.video,
+                audio: selection.audio,
+                subtitle: selection.subtitle,
+            },
+            processing,
+            subtitle,
+            unavailable,
+            resume_position_ms: resume_ms,
+            next_missing: next.missing(),
+            next_episode: next.next,
+            segments,
+        })
+    }
 
-    let mut held = h.held().await?;
-    let item = match held.item_files(h.items.as_ref(), &item_id).await {
-        Ok(item) => item,
-        Err(moss_catalog::Error::NotFound) => {
-            return Err(api::not_found("item", &item_id, "item not found").into())
+    /// The skip segments of the file a start would play, or of `file_id` when
+    /// it is not empty, with the start's access check. A Lounge Room member
+    /// names the room in `lounge`.
+    pub async fn segments(
+        &self,
+        user: Option<&identity::User>,
+        item_id: &str,
+        file_id: &str,
+        lounge: &str,
+    ) -> Result<Segments, StartError> {
+        let user_id = user.map(|user| user.id.clone()).unwrap_or_default();
+        let mut file_id = file_id.to_string();
+        let mut held = self.held().await?;
+        let item = match held.item_files(self.items.as_ref(), item_id).await {
+            Ok(item) => item,
+            Err(moss_catalog::Error::NotFound) => {
+                return Err(StartError::ItemNotFound(item_id.to_string()))
+            }
+            Err(e) => return Err(StartError::Internal(format!("item {item_id}: {e}"))),
+        };
+        if let Some(pass_file) = self
+            .check_access(&mut held, user, &user_id, &item.owner_kind, item_id, lounge)
+            .await?
+        {
+            file_id = pass_file;
         }
-        Err(e) => {
-            return Err(Failure::internal(StartError(format!(
-                "item {item_id}: {e}"
-            ))))
+        if item.files.is_empty() {
+            return Err(StartError::NoPlayableFile(kind_name(&item.owner_kind)));
         }
-    };
-    if let Some(pass_file) = h
-        .check_access(
-            &mut held,
-            current_user.as_ref(),
-            &user_id,
-            &item.owner_kind,
-            &item_id,
-            &lounge,
-        )
-        .await?
-    {
-        file_id = pass_file;
-    }
-    if item.files.is_empty() {
-        return Err(api::conflict(
-            crate::codes::NO_PLAYABLE_FILE,
-            format!("{} has no files", kind_name(&item.owner_kind)),
-        )
-        .into());
-    }
-    // No probe here: a file that was never probed has no segments yet.
-    let file = choose_file(&item.files, &file_id, true)?;
-    let segments = held.segments(&file).await;
-    drop(held);
-    Ok(api::write_json(
-        StatusCode::OK,
-        &SegmentsResponse {
+        // No probe here: a file that was never probed has no segments yet.
+        let file = choose_file(&item.files, &file_id, true)?;
+        let segments = held.segments(&file).await;
+        drop(held);
+        Ok(Segments {
             file_id: file.id.clone(),
             segments,
-        },
-    ))
+        })
+    }
 }
 
-/// A failure start reports only through the log.
-#[derive(Debug, thiserror::Error)]
-#[error("start: {0}")]
-struct StartError(String);
+/// The longest `client_name` a start takes, in characters.
+pub const MAX_CLIENT_NAME: usize = 64;
 
-const MAX_CLIENT_NAME: usize = 64;
+/// The longest `client_version` a start takes, in characters.
+pub const MAX_CLIENT_VERSION: usize = 64;
 
-#[derive(Debug, Default, Deserialize)]
-struct StartRequest {
-    #[serde(default)]
-    profile: Option<ClientProfile>,
-    #[serde(default)]
-    preferences: Preferences,
-    #[serde(default)]
-    file_id: String,
-    #[serde(default)]
-    quality: String,
-    /// The subtitle track number drawn into the picture; absent leaves the
-    /// stream unburned.
-    #[serde(default)]
-    burn_subtitle: Option<i64>,
+/// What a playback start asks for.
+#[derive(Debug, Clone, Default)]
+pub struct StartRequest {
+    /// What the client can play.
+    pub profile: ClientProfile,
+    /// The track choices; open fields fall back to the user's and the server's
+    /// defaults.
+    pub preferences: Preferences,
+    /// The file to play; empty picks one.
+    pub file_id: String,
+    /// `"original"` or a quality preset; empty means original.
+    pub quality: String,
+    /// The subtitle track number drawn into the picture; `None` burns nothing.
+    pub burn_subtitle: Option<i64>,
     /// An explicit subtitle track selection.
-    #[serde(default)]
-    subtitle_track: Option<i64>,
+    pub subtitle_track: Option<i64>,
     /// Labels the session in the streams list. Blank means none.
-    #[serde(default)]
-    client_name: String,
+    pub client_name: String,
+    /// The version of the app that plays. Blank means none.
+    pub client_version: String,
+    /// The client's address, as the transport resolved it; `None` when
+    /// unknown.
+    pub client_ip: Option<std::net::IpAddr>,
     /// A Lounge Room id: a member with a room pass may play its current item.
-    #[serde(default)]
-    lounge: String,
+    pub lounge: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-struct TrackProcessing {
-    #[serde(skip_serializing_if = "String::is_empty")]
-    video: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    audio: String,
+/// Why a playback start or a segments read was refused.
+#[derive(Debug, thiserror::Error)]
+pub enum StartError {
+    /// A request field is invalid.
+    #[error("invalid request: {0:?}")]
+    Invalid(InvalidRequest),
+    /// The item does not exist, or the user may not see it.
+    #[error("item {0} not found")]
+    ItemNotFound(String),
+    /// The item has no files. Holds the item's noun ("movie" or "episode").
+    #[error("{0} has no files")]
+    NoPlayableFile(&'static str),
+    /// The requested file is not one of the item's files.
+    #[error("file {0} not found")]
+    FileNotInItem(String),
+    /// The file has no probe data and cannot be probed now. `None` when no
+    /// file was named and none of the item's files is probed.
+    #[error("not probed")]
+    NotProbed(Option<String>),
+    /// The file's download source cannot be read now.
+    #[error("file {file_id}: {}", why.message())]
+    SourceUnavailable {
+        /// The file.
+        file_id: String,
+        /// Why the source is not available.
+        why: moss_vodengine::storage::stream::Unavailable,
+    },
+    /// An on-demand file's post list cannot be read, so it cannot be played.
+    #[error("invalid stream layout")]
+    InvalidStreamLayout,
+    /// An on-demand probe still runs: retry after `retry_after_s` seconds.
+    #[error("file {file_id} is being prepared")]
+    Preparing {
+        /// The file being probed.
+        file_id: String,
+        /// When to ask again, in seconds.
+        retry_after_s: i64,
+    },
+    /// Probing the file failed; the cause is in the log.
+    #[error("failed to probe file {0}")]
+    ProbeFailed(String),
+    /// No target fits the client's profile.
+    #[error("cannot play")]
+    CannotPlay(Box<selection::CannotPlayError>),
+    /// The engine does not know the file.
+    #[error("file {0} not found")]
+    FileNotFound(String),
+    /// Transcoding is at capacity; the hint says when to retry.
+    #[error("transcoding is at capacity")]
+    TranscodeBusy(Duration),
+    /// A failure the client cannot fix. The text is for the log.
+    #[error("{0}")]
+    Internal(String),
 }
 
+/// The request field a start refuses, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InvalidRequest {
+    /// The profile cannot describe a real client.
+    Profile(String),
+    /// The preferences are out of bounds.
+    Preferences(String),
+    /// The quality is not a known preset.
+    Quality(String),
+    /// `burn_subtitle` is below 1.
+    BurnSubtitleRange,
+    /// `burn_subtitle` names no subtitle track the file can burn.
+    BurnSubtitleTrack(String),
+    /// `subtitle_track` is below 1 (`out_of_range`) or comes with
+    /// `burn_subtitle`.
+    SubtitleTrack {
+        /// The track number is below 1.
+        out_of_range: bool,
+    },
+    /// `client_name` is longer than [`MAX_CLIENT_NAME`].
+    ClientName,
+    /// `client_version` is longer than [`MAX_CLIENT_VERSION`].
+    ClientVersion,
+}
+
+impl StartError {
+    /// The error code under which a start refused for a reason a person can
+    /// act on (not a malformed request, an unknown item or an internal
+    /// failure) is recorded as a refused start; `None` for every other
+    /// error.
+    pub fn refusal_code(&self) -> Option<moss_platform::api::ErrorCode> {
+        match self {
+            StartError::CannotPlay(_) => Some(crate::codes::CANNOT_PLAY),
+            StartError::NoPlayableFile(_) => Some(crate::codes::NO_PLAYABLE_FILE),
+            StartError::FileNotInItem(_) => Some(crate::codes::FILE_NOT_FOUND),
+            StartError::NotProbed(_) => Some(moss_metadata::codes::NOT_PROBED),
+            StartError::ProbeFailed(_) => Some(crate::codes::PROBE_FAILED),
+            StartError::SourceUnavailable { .. } => Some(crate::codes::SOURCE_UNAVAILABLE),
+            StartError::InvalidStreamLayout => Some(crate::codes::INVALID_STREAM_LAYOUT),
+            StartError::TranscodeBusy(_) => Some(crate::codes::TRANSCODE_BUSY),
+            StartError::Invalid(_)
+            | StartError::ItemNotFound(_)
+            | StartError::Preparing { .. }
+            | StartError::FileNotFound(_)
+            | StartError::Internal(_) => None,
+        }
+    }
+}
+
+/// How each selected track is served: `direct`, `remux` or `transcode`. Empty
+/// for a track that is not played.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-pub(crate) struct TrackSelection {
-    video: i64,
-    audio: i64,
-    subtitle: i64,
+pub struct TrackProcessing {
+    /// The video track's mode.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub video: String,
+    /// The audio track's mode.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub audio: String,
+}
+
+/// The per-type track numbers a start chose; 0 is none.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct TrackSelection {
+    /// The video track.
+    pub video: i64,
+    /// The audio track.
+    pub audio: i64,
+    /// The subtitle track.
+    pub subtitle: i64,
 }
 
 /// Names the source subtitles of the selected track for the client to render:
 /// the segmented routes of a text track, or the raw document of a PGS track.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-pub(crate) struct SubtitleRef {
-    number: i64,
-    format: String,
-    codec: String,
+pub struct SubtitleRef {
+    /// The track number.
+    pub number: i64,
+    /// `vtt`, `ass` or `pgs`.
+    pub format: String,
+    /// The source codec.
+    pub codec: String,
+    /// The track's language, if known.
     #[serde(skip_serializing_if = "String::is_empty")]
-    language: String,
+    pub language: String,
     /// The whole raw document (`sub-tN.sup`), for a PGS track only.
     #[serde(skip_serializing_if = "Option::is_none")]
-    url: Option<String>,
+    pub url: Option<String>,
     /// The segmented routes, for a text track (`ass` and `vtt`).
     #[serde(skip_serializing_if = "Option::is_none")]
-    segments: Option<SubtitleSegments>,
+    pub segments: Option<SubtitleSegments>,
 }
 
 /// The segmented routes of a text subtitle track. A segment holds the cues
 /// that start in it; the playlist's `#EXTINF` lines give the grid. Every URL
 /// shares the session's token.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-pub(crate) struct SubtitleSegments {
+pub struct SubtitleSegments {
     /// The subtitle playlist (`index-tN.m3u8`).
-    playlist_url: String,
+    pub playlist_url: String,
     /// One segment, with `{index}` where the segment's number goes: the
     /// WebVTT cues of a `vtt` track, the `[Events]` lines of an `ass` track.
-    segment_url: String,
+    pub segment_url: String,
     /// The number of the playlist's first segment.
-    first_index: u32,
+    pub first_index: u32,
     /// After a seek, the client also fetches the segments this far before
     /// the target: a cue on screen there started up to this much earlier.
-    lookback_ms: u64,
+    pub lookback_ms: u64,
     /// The ASS header (script info and styles), for an `ass` track only.
     #[serde(skip_serializing_if = "Option::is_none")]
-    header_url: Option<String>,
+    pub header_url: Option<String>,
 }
 
+/// What a playback start answers.
 #[derive(Debug, Clone, Default, Serialize)]
-struct StartResponse {
-    url: String,
+pub struct StartResponse {
+    /// The signed URL, relative to the server: the manifest, or the file for
+    /// a direct play.
+    pub url: String,
     /// The session the link was issued for: the id a player stops it by.
     /// Empty (and left out) when the server keeps no sessions.
     #[serde(skip_serializing_if = "String::is_empty")]
-    session_id: String,
-    expires_at: String,
-    file_id: String,
-    protocol: String,
-    packager: String,
-    mode: String,
+    pub session_id: String,
+    /// When the link stops working, RFC 3339.
+    pub expires_at: String,
+    /// The file being served.
+    pub file_id: String,
+    /// `file`, `hls` or `dash`.
+    pub protocol: String,
+    /// `mpegts`, `fmp4` or `webm`; empty for a direct play.
+    pub packager: String,
+    /// `direct`, `remux` or `transcode`.
+    pub mode: String,
+    /// Why the start transcodes; empty otherwise.
     #[serde(skip_serializing_if = "String::is_empty")]
-    transcode_reason: String,
+    pub transcode_reason: String,
     /// The file's container, for a direct play only.
     #[serde(skip_serializing_if = "String::is_empty")]
-    container: String,
-    tracks: TrackSelection,
-    processing: TrackProcessing,
-    subtitle: Option<SubtitleRef>,
-    unavailable: Vec<selection::UnavailableTrack>,
-    resume_position_ms: Option<i64>,
-    next_episode: Option<crate::NextEpisode>,
-    next_missing: Option<SkippedEpisode>,
+    pub container: String,
+    /// The chosen tracks.
+    pub tracks: TrackSelection,
+    /// How each chosen track is served.
+    pub processing: TrackProcessing,
+    /// The selected subtitle track the client renders itself.
+    pub subtitle: Option<SubtitleRef>,
+    /// The tracks the client must not choose.
+    pub unavailable: Vec<selection::UnavailableTrack>,
+    /// Where to resume; `None` when the item starts from the beginning.
+    pub resume_position_ms: Option<i64>,
+    /// The episode that follows, for an episode.
+    pub next_episode: Option<crate::NextEpisode>,
+    /// The first episode without a file when no later episode has one.
+    pub next_missing: Option<SkippedEpisode>,
     /// Skip segments of the file (intro, credits, ...), in time order.
-    segments: Vec<PlaybackSegment>,
+    pub segments: Vec<PlaybackSegment>,
 }
 
+/// The skip segments of one file.
 #[derive(Debug, Clone, Default, Serialize)]
-struct SegmentsResponse {
-    file_id: String,
-    segments: Vec<PlaybackSegment>,
+pub struct Segments {
+    /// The file the segments belong to.
+    pub file_id: String,
+    /// In time order.
+    pub segments: Vec<PlaybackSegment>,
 }
 
 /// The signed path of a direct play, after the token:
@@ -1524,26 +1645,18 @@ pub fn choose_file(
     files: &[VideoFile],
     file_id: &str,
     probeable: bool,
-) -> Result<VideoFile, Failure> {
+) -> Result<VideoFile, StartError> {
     if !file_id.is_empty() {
         for file in files {
             if file.id != file_id {
                 continue;
             }
             if !probed(file) && !probeable {
-                return Err(api::conflict(
-                    moss_metadata::codes::NOT_PROBED,
-                    format!("file {} has not been probed", file.id),
-                )
-                .into());
+                return Err(StartError::NotProbed(Some(file.id.clone())));
             }
             return Ok(file.clone());
         }
-        return Err(api::error(
-            crate::codes::FILE_NOT_FOUND,
-            format!("file {file_id} not found"),
-        )
-        .into());
+        return Err(StartError::FileNotInItem(file_id.to_string()));
     }
 
     let mut first: Option<&VideoFile> = None;
@@ -1570,14 +1683,12 @@ pub fn choose_file(
         return Ok(file.clone());
     }
     if !probeable {
-        return Err(
-            api::conflict(moss_metadata::codes::NOT_PROBED, "no file has been probed").into(),
-        );
+        return Err(StartError::NotProbed(None));
     }
     if let Some(file) = plain_unprobed.or(first_unprobed) {
         return Ok(file.clone());
     }
-    Err(api::conflict(moss_metadata::codes::NOT_PROBED, "no file has been probed").into())
+    Err(StartError::NotProbed(None))
 }
 
 /// Whether the file has usable probe data. `media_info` is stored as JSON, so a
@@ -1686,41 +1797,6 @@ impl SubtitleDocument<'_> {
     }
 }
 
-/// The `details` of the cannot-play answer: Go's
-/// `map[string]any{"reasons": reasons}` over a struct slice, so each reason
-/// keeps its field order.
-#[derive(serde::Serialize)]
-struct CannotPlayDetails<'a> {
-    reasons: &'a [selection::UnavailableTrack],
-}
-
-/// Turns a selection refusal into a final 422. There is no retry hint because
-/// another request with the same profile cannot succeed.
-fn cannot_play(cannot: &selection::CannotPlayError) -> Error {
-    let message = if cannot.message.is_empty() {
-        "no supported playback target".to_string()
-    } else {
-        cannot.message.clone()
-    };
-    api::error(crate::codes::CANNOT_PLAY, message).with_details(CannotPlayDetails {
-        reasons: &cannot.reasons,
-    })
-}
-
-/// The 503 for a start over an admission cap. `Retry-After` and
-/// `details.retry_after_s` carry the same whole-second hint; a sub-second wait
-/// is rounded up to 1 because `Retry-After` has no smaller unit.
-fn transcode_busy(retry_after: Duration) -> Error {
-    let millis = retry_after.nanos().max(0) + 999_999_999;
-    let mut seconds = millis / 1_000_000_000;
-    if seconds < 1 {
-        seconds = 1;
-    }
-    api::error(crate::codes::TRANSCODE_BUSY, "transcoding is at capacity")
-        .with_retry_after(seconds)
-        .with_details(serde_json::json!({ "retry_after_s": seconds }))
-}
-
 /// Go's `path.Dir`.
 fn path_dir(path: &str) -> String {
     if path.is_empty() {
@@ -1756,7 +1832,12 @@ fn path_join(parts: &str, name: &str) -> String {
 #[cfg(test)]
 mod hand_off_tests;
 #[cfg(test)]
+mod service_tests;
+#[cfg(test)]
 pub(crate) mod tests;
 
 #[cfg(test)]
 mod user_defaults_tests;
+
+#[cfg(test)]
+mod delivery_tests;

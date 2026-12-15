@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, useLocation } from 'react-router'
 import { PlayerProvider } from './PlayerHost'
 import { attachPlayback } from './engine'
-import { loadItemAudio, loadSubtitle, requestPlayback } from '../title/playback'
+import { loadItemAudio, loadSubtitle, reportPlayback, requestPlayback, stopPlayback } from '../title/playback'
 import { useLoadingId } from './context'
 import { loadEpisode, loadFiles, loadSeriesEpisodes } from '../queries/titleCalls'
 import { ApiError, serverInfoKeys } from '@kow/shared'
@@ -52,6 +52,8 @@ vi.mock('../title/playback', async (importOriginal) => ({
   loadSubtitle: vi.fn(async () => null),
   loadItemAudio: vi.fn(async () => null),
   saveProgress: vi.fn(async () => ({})),
+  reportPlayback: vi.fn(async () => undefined),
+  stopPlayback: vi.fn(async () => undefined),
 }))
 
 const NEXT = { id: 'e2', series_id: 's1', season_id: 'z1', season_number: 1, number: 2, title: 'Two', skipped: [] }
@@ -61,7 +63,7 @@ const answerWith = (more: object) => vi.mocked(requestPlayback).mockImplementati
 
 // The timings of PlayerHost.tsx: TURN_MS 1100, then CLOSE_MS + 300 (220 + 300), then FADE_MS 220.
 const TURN_MS = 1100, CLOSE_MS = 220, FADE_MS = 220
-const HOLD_MS = 300, POP_MS = 380
+const HOLD_MS = 300
 
 interface Fake { paused: boolean; currentTime: number; duration: number; readyState: number; volume: number; muted: boolean }
 const state = new WeakMap<HTMLMediaElement, Fake>()
@@ -170,7 +172,7 @@ async function open(path = '/watch/m1?title=Movie', sync: RoomSync | null = null
   return client
 }
 /** The whole opening, in the slow (not reduced) timings, and a little more. */
-const OPENING_MS = TURN_MS + CLOSE_MS + 300 + FADE_MS + HOLD_MS + POP_MS + 100 + 20
+const OPENING_MS = TURN_MS + CLOSE_MS + 300 + FADE_MS + HOLD_MS + 20
 /** Open and run the whole intro until the picture plays and the opening button is gone. */
 async function opened(path?: string, lounge: Lounge | null = null, before: string[] = []) {
   await open(path, null, lounge, before)
@@ -187,6 +189,8 @@ beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
   vi.mocked(attachPlayback).mockClear()
   vi.mocked(requestPlayback).mockClear()
+  vi.mocked(reportPlayback).mockClear()
+  vi.mocked(stopPlayback).mockClear()
   answerWith({})
 })
 afterEach(() => {
@@ -207,6 +211,27 @@ describe('PlayerHost', () => {
     expect(root()).toHaveAttribute('data-up')
     await advanceUntil(() => !root().hasAttribute('data-up'), IDLE_WAIT)
     expect(root()).not.toHaveAttribute('data-up')
+  })
+
+  it('turns the opening Play button into Pause in place: it never spins away and comes back', async () => {
+    reduce(false)
+    await open()
+    await fire(video(), 'loadeddata')
+    // Every change of the opening and of the controls' state from the first frame of the opening on.
+    const opening: (string | null)[] = []
+    const up: boolean[] = []
+    const watch = new MutationObserver((records) => records.forEach((r) => {
+      if (r.attributeName === 'data-opening') opening.push(root().getAttribute('data-opening'))
+      else up.push(root().hasAttribute('data-up'))
+    }))
+    watch.observe(root(), { attributes: true, attributeFilter: ['data-opening', 'data-up'] })
+    await advanceUntil(() => !root().hasAttribute('data-opening'), OPENING_MS)
+    expect(root()).toHaveAttribute('data-up')
+    expect(screen.getByRole('button', { name: 'Pause' })).toBeTruthy()
+    await advanceUntil(() => !root().hasAttribute('data-up'), IDLE_WAIT)
+    watch.disconnect()
+    expect(opening).toEqual([null]) // one step: the Play button, then Pause; no bounce-out phase in between
+    expect(up).toEqual([false]) // up all through the opening, then only the idle hide
   })
 
   describe('the saved tracks', () => {
@@ -238,6 +263,17 @@ describe('PlayerHost', () => {
       await advance(50)
       expect(asked()).toEqual([{ subtitle: { track: 1 }, audio: undefined }])
     })
+  })
+
+  it('reports a failure and stops the session through the controller it builds', async () => {
+    answerWith({ session_id: 's9' })
+    await open()
+    await fire(video(), 'error')
+    expect(reportPlayback).toHaveBeenCalledTimes(1)
+    expect(reportPlayback).toHaveBeenCalledWith('s9', expect.objectContaining({ first_frame: false, error: expect.objectContaining({ message: expect.any(String) }) }))
+    expect(stopPlayback).not.toHaveBeenCalled()
+    cleanup()
+    expect(stopPlayback).toHaveBeenCalledWith('s9')
   })
 
   it('a playback error can be reported: the report names the title and what the player knows', async () => {
@@ -276,7 +312,7 @@ describe('PlayerHost', () => {
     expect(playMock).toHaveBeenCalledTimes(1)
     key(' ') // the opening button is still up
     expect(pauseMock).toHaveBeenCalledTimes(1)
-    await advance(HOLD_MS + POP_MS + 100 + 10)
+    await advance(HOLD_MS + 10)
     key(' ')
     expect(pauseMock).toHaveBeenCalledTimes(2)
     expect(video().paused).toBe(true)

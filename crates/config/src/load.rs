@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use crate::registry::{self, lookup_setting};
 use moss_platform::config::{
-    default_log_dir, nfs, publicurl, tls, Error, SigninArtwork, SigninMethods,
+    default_log_dir, jellyfin, nfs, publicurl, tls, Error, SigninArtwork, SigninMethods,
     DEFAULT_AUTH_SESSION_MAX_AGE, DEFAULT_AUTH_SESSION_TTL, DEFAULT_LOGS_MAX_AGE_HIGH,
     DEFAULT_LOGS_MAX_AGE_LOW, DEFAULT_LOGS_MAX_AGE_NORMAL, DEFAULT_LOGS_MAX_SIZE_MB,
     DEFAULT_MEDIA_CACHE_BYTES, LOGS_DEBUG_UNTIL,
@@ -355,6 +355,11 @@ pub struct Config {
     /// KOWNIP_EXPORT_MOUNT_PATH, writable: the folder moss mounts the NFS
     /// export at (canonical). Empty for no mount.
     pub export_mount_path: String,
+    /// KOWNIP_EXPORT_JELLYFIN_ENABLED, writable: the listener for Jellyfin
+    /// apps is on.
+    pub export_jellyfin_enabled: bool,
+    /// KOWNIP_EXPORT_JELLYFIN_PORT, writable: the port of that listener.
+    pub export_jellyfin_port: u16,
 }
 
 impl Default for Config {
@@ -463,6 +468,8 @@ impl Default for Config {
             export_webdav_enabled: false,
             export_nfs_enabled: false,
             export_nfs_port: nfs::DEFAULT_PORT,
+            export_jellyfin_enabled: false,
+            export_jellyfin_port: jellyfin::DEFAULT_PORT,
             export_mount_key: String::new(),
             export_mount_path: String::new(),
         }
@@ -559,6 +566,8 @@ pub fn load_with(env: &dyn Env) -> Result<Config, Error> {
         "KOWNIP_EXPORT_NFS_PORT",
         "KOWNIP_EXPORT_MOUNT_KEY",
         "KOWNIP_EXPORT_MOUNT_PATH",
+        "KOWNIP_EXPORT_JELLYFIN_ENABLED",
+        "KOWNIP_EXPORT_JELLYFIN_PORT",
         "KOWNIP_SERVER_TLS",
         "KOWNIP_SERVER_TLS_PORT",
         "KOWNIP_SERVER_TLS_CERT",

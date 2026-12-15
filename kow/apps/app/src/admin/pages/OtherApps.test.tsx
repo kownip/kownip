@@ -27,6 +27,7 @@ let patchAnswer: ((body: Record<string, unknown>) => Response | undefined) | und
 let rebuildAnswer: () => Response
 let strmStatus: unknown
 let nfsListener: unknown
+let jellyfinListener: unknown
 let mountStatus: unknown
 let acquisition: boolean
 
@@ -39,6 +40,7 @@ beforeEach(() => {
   rebuildAnswer = () => json(202, { id: 'j1', kind: 'export_strm', promoted: false })
   strmStatus = { state: 'ok', message: 'Wrote 12 files.', files_written: 12, files_removed: 3, errors: 0 }
   nfsListener = { listening: false, port: 11111, error: null }
+  jellyfinListener = { listening: false, port: 8096, error: null }
   mountStatus = { state: 'off', path: null, since: new Date(Date.now() - 60 * 60_000).toISOString(), error: null, note: null, last_error: null, last_error_at: null }
   keys = [
     key('k-jelly', 'Jellyfin', { last_used_at: new Date(Date.now() - 5 * 60_000).toISOString() }),
@@ -56,6 +58,9 @@ beforeEach(() => {
     setting('KOWNIP_EXPORT_NFS_PORT', undefined, { type: 'integer', minimum: 1, default: 11111 }),
     setting('KOWNIP_EXPORT_MOUNT_KEY'),
     setting('KOWNIP_EXPORT_MOUNT_PATH'),
+    setting('KOWNIP_EXPORT_JELLYFIN_ENABLED', 'false', { type: 'enum', options: ['true', 'false'] }),
+    setting('KOWNIP_EXPORT_JELLYFIN_PORT', undefined, { type: 'integer', minimum: 1, default: 8096 }),
+    setting('KOWNIP_SERVER_HTTP_ADDR', '0.0.0.0:8080', { writable: false }),
   ]
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     const path = url.split('?')[0]!
@@ -95,6 +100,7 @@ beforeEach(() => {
         { id: 'export.strm', label: '.strm export', scope: 'server', schedule: '1h0m0s', cadence_s: 3600, last_run: new Date(Date.now() - 2 * 60_000).toISOString(), next_run: null, runs_as_task: false, status: strmStatus },
         { id: 'export.nfs', label: 'NFS export', ...manual, listener: nfsListener },
         { id: 'export.mount', label: 'Library mount', ...manual, mount: mountStatus },
+        { id: 'export.jellyfin', label: 'Jellyfin apps', ...manual, listener: jellyfinListener },
       ] })
     }
     if (path === '/api/v1/admin/exports/strm/rebuild' && method === 'POST') return rebuildAnswer()
@@ -249,4 +255,36 @@ test.each(['strm', 'webdav', 'mount'])('an old /apps/%s link opens the Sharing t
   renderAt(`/apps/${id}`)
   expect(await screen.findByRole('tab', { name: 'Sharing' })).toHaveAttribute('aria-selected', 'true')
   expect(screen.getByRole('heading', { level: 1, name: 'Library' })).toBeTruthy()
+})
+
+/* Jellyfin apps */
+
+test('the Jellyfin switch and port save, and the address uses the public URL host and the port', async () => {
+  renderAt('/library/settings/sharing')
+  expect((await screen.findByLabelText('Jellyfin address')).textContent).toBe('http://media.example.com:8096')
+  fireEvent.click(within(rowNamed('Jellyfin apps')).getByRole('switch'))
+  await waitFor(() => expect(sent('PATCH /api/v1/admin/config')).toHaveLength(1))
+  expect(sent('PATCH /api/v1/admin/config')[0]!.body).toEqual({ KOWNIP_EXPORT_JELLYFIN_ENABLED: 'true' })
+  await waitFor(() => expect(within(rowNamed('Jellyfin apps')).getByRole('switch').getAttribute('aria-checked')).toBe('true'))
+
+  jellyfinListener = { listening: true, port: 8097, error: null }
+  const port = within(rowNamed('Jellyfin port')).getByRole('textbox')
+  fireEvent.change(port, { target: { value: '8097' } })
+  fireEvent.blur(port)
+  await waitFor(() => expect(sent('PATCH /api/v1/admin/config')).toHaveLength(2))
+  expect(sent('PATCH /api/v1/admin/config')[1]!.body).toEqual({ KOWNIP_EXPORT_JELLYFIN_PORT: 8097 })
+  await waitFor(() => expect(screen.getByLabelText('Jellyfin address').textContent).toBe('http://media.example.com:8097'))
+  expect(await within(rowNamed('Jellyfin apps')).findByText('Listening on port 8097')).toBeTruthy()
+  expect(screen.queryByText(/listens only on this computer/)).toBeNull()
+})
+
+test('a taken Jellyfin port shows why, and a server on 127.0.0.1 says other devices cannot connect', async () => {
+  withSetting('KOWNIP_EXPORT_JELLYFIN_ENABLED', 'true')
+  withSetting('KOWNIP_SERVER_HTTP_ADDR', '127.0.0.1:8080')
+  jellyfinListener = { listening: false, port: 8096, error: 'cannot listen on 127.0.0.1:8096: address in use' }
+  renderAt('/library/settings/sharing')
+  await screen.findByLabelText('Jellyfin address')
+  expect(await within(rowNamed('Jellyfin apps')).findByText('Not listening')).toBeTruthy()
+  expect(within(rowNamed('Jellyfin apps')).getByText('Cannot listen on 127.0.0.1:8096: address in use.')).toBeTruthy()
+  expect(screen.getByText(/listens only on this computer/)).toBeTruthy()
 })

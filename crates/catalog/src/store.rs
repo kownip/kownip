@@ -89,6 +89,14 @@ pub struct Store {
     merges: Arc<std::sync::atomic::AtomicU64>,
 }
 
+/// The ids of the libraries that some enabled user who is not an
+/// administrator has no grant for. Binds `false` twice.
+const RESTRICTED: &str = "SELECT l.id FROM libraries l JOIN users u \
+     ON u.is_admin = ? AND u.disabled = ? \
+     WHERE NOT EXISTS (SELECT 1 FROM access_grants g \
+       WHERE g.principal_type = 'user' AND g.principal_id = u.id \
+       AND g.scope_type = 'library' AND g.scope_id = l.id)";
+
 impl Store {
     /// A store over `db`.
     pub fn new(db: Db) -> Store {
@@ -680,17 +688,22 @@ impl Store {
                  WHERE f.owner_kind = ? AND f.owner_id = movies.id AND f.removed_at IS NULL AND f.probed_at IS NOT NULL) AS playable, \
              EXISTS (SELECT 1 FROM video_files f \
                  WHERE f.owner_kind = ? AND f.owner_id = movies.id AND f.removed_at IS NULL) AS available, \
-             {} AS has_poster \
+             {image} AS poster_id, \
+             {image} AS backdrop_id \
              FROM movies \
              WHERE library_id = ? \
                AND EXISTS (SELECT 1 FROM video_files f \
                  WHERE f.owner_kind = ? AND f.owner_id = movies.id AND f.removed_at IS NULL)",
-            super::image_owner::has_image_sql("movies"),
+            image = super::image_owner::first_image_sql("movies"),
         );
         let mut args: Vec<db::Value> = vec![OWNER_MOVIE.into(), OWNER_MOVIE.into()];
         args.extend(super::image_owner::has_image_args(
             OWNER_MOVIE,
             IMAGE_POSTER,
+        ));
+        args.extend(super::image_owner::has_image_args(
+            OWNER_MOVIE,
+            IMAGE_BACKDROP,
         ));
         args.extend([q.library_id.clone().into(), OWNER_MOVIE.into()]);
         if !q.search.is_empty() {
@@ -719,7 +732,8 @@ impl Store {
                 movie: scan_movie(row)?,
                 playable: row.get("playable")?,
                 available: row.get("available")?,
-                has_poster: row.get("has_poster")?,
+                poster: row.get("poster_id")?,
+                backdrop: row.get("backdrop_id")?,
             });
         }
         Ok(out)
@@ -977,7 +991,8 @@ impl Store {
                    AND EXISTS (SELECT 1 FROM video_files f \
                        WHERE f.owner_kind = ? AND f.owner_id = e.id \
                          AND f.removed_at IS NULL)) AS available, \
-             {} AS has_poster \
+             {image} AS poster_id, \
+             {image} AS backdrop_id \
              FROM series \
              WHERE library_id = ? \
                AND EXISTS (SELECT 1 FROM episodes e \
@@ -985,12 +1000,16 @@ impl Store {
                    AND EXISTS (SELECT 1 FROM video_files f \
                        WHERE f.owner_kind = ? AND f.owner_id = e.id \
                          AND f.removed_at IS NULL))",
-            super::image_owner::has_image_sql("series"),
+            image = super::image_owner::first_image_sql("series"),
         );
         let mut args: Vec<db::Value> = vec![OWNER_EPISODE.into(), OWNER_EPISODE.into()];
         args.extend(super::image_owner::has_image_args(
             OWNER_SERIES,
             IMAGE_POSTER,
+        ));
+        args.extend(super::image_owner::has_image_args(
+            OWNER_SERIES,
+            IMAGE_BACKDROP,
         ));
         args.extend([q.library_id.clone().into(), OWNER_EPISODE.into()]);
         if !q.search.is_empty() {
@@ -1019,7 +1038,8 @@ impl Store {
                 series: scan_series(row)?,
                 playable: row.get("playable")?,
                 available: row.get("available")?,
-                has_poster: row.get("has_poster")?,
+                poster: row.get("poster_id")?,
+                backdrop: row.get("backdrop_id")?,
             });
         }
         Ok(out)
@@ -1801,16 +1821,40 @@ impl Store {
 
     // --- images, external ids and credits ------------------------------
 
+    /// The libraries that some enabled user who is not an administrator has
+    /// no grant for, in id order.
+    pub async fn restricted_libraries(&self) -> Result<Vec<String>> {
+        let mut db = DbRef::Db(&self.db);
+        let rows = db
+            .query(&format!(
+                "SELECT DISTINCT id FROM ({RESTRICTED}) r ORDER BY id"
+            ))
+            .bind(false)
+            .bind(false)
+            .fetch_all_on(&mut db)
+            .await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in &rows {
+            out.push(row.get("id")?);
+        }
+        Ok(out)
+    }
+
     /// Up to `limit` movies and series that have a poster, in random order,
-    /// as `(owner_kind, owner_id)`.
+    /// as `(owner_kind, owner_id)`. The sign-in page shows them to anyone,
+    /// so they come only from libraries that every enabled user may see: a
+    /// library that some user is not granted stays out, and a visitor
+    /// learns nothing about it.
     pub async fn random_poster_owners(&self, limit: i64) -> Result<Vec<(String, String)>> {
         let mut db = DbRef::Db(&self.db);
         let has_poster = |alias| super::image_owner::has_image_sql(alias);
         let mut query = db.query(&format!(
             "SELECT owner_kind, owner_id FROM ( \
-               SELECT ? AS owner_kind, m.id AS owner_id FROM movies m WHERE {} \
+               SELECT ? AS owner_kind, m.id AS owner_id FROM movies m \
+               WHERE {} AND m.library_id NOT IN ({RESTRICTED}) \
                UNION ALL \
-               SELECT ? AS owner_kind, s.id AS owner_id FROM series s WHERE {}) art \
+               SELECT ? AS owner_kind, s.id AS owner_id FROM series s \
+               WHERE {} AND s.library_id NOT IN ({RESTRICTED})) art \
              ORDER BY RANDOM() LIMIT ?",
             has_poster("m"),
             has_poster("s"),
@@ -1820,6 +1864,7 @@ impl Store {
             for value in super::image_owner::has_image_args(owner_kind, IMAGE_POSTER) {
                 query = query.bind(value);
             }
+            query = query.bind(false).bind(false);
         }
         let rows = query.bind(limit).fetch_all_on(&mut db).await?;
         let mut out = Vec::with_capacity(rows.len());
@@ -2447,8 +2492,8 @@ fn scan_library(row: &db::Row) -> Result<Library> {
         root_path: row.get("root_path")?,
         scan_interval_s: row.get("scan_interval_s")?,
         scan_schedule: row.get("scan_schedule")?,
-        auto_metadata: row.get::<i64>("auto_metadata")? != 0,
-        lounge_sharing: row.get::<i64>("lounge_sharing")? != 0,
+        auto_metadata: row.get("auto_metadata")?,
+        lounge_sharing: row.get("lounge_sharing")?,
         last_scan_at: Timestamp(row.get::<Option<i64>>("last_scan_at")?.unwrap_or(0)),
         created_at: Timestamp(row.get("created_at")?),
     })

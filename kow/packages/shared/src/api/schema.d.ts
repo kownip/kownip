@@ -312,6 +312,267 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/insights/playback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Insights, playback
+         * @description Plays and watch time in the range, split by media type and by play
+         *     method, per bucket; when plays start (a week of hours in `tz`); the people
+         *     who watched per bucket; and the daily peak of concurrent streams.
+         *     `peaks` is whole-server and in UTC days: `library_id` and `user_id` do not
+         *     apply to it.
+         *
+         *     See `InsightsRange` for the range, buckets and what a play is.
+         */
+        get: operations["getInsightsPlayback"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/insights/titles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Insights, titles
+         * @description The most watched movies, shows and libraries in the range, and the
+         *     titles people most often leave unfinished (at least 3 plays). Each list
+         *     holds at most 10 entries, ranked by `sort`.
+         *
+         *     See `InsightsRange` for the range, buckets and what a play is.
+         */
+        get: operations["getInsightsTitles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/insights/library": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Insights, library
+         * @description How the library grows and how much of it is watched: titles added per
+         *     bucket, the share of each library played in the range, the newest titles
+         *     nobody has started, how soon after being added titles were first played,
+         *     and plays per genre, content rating and release decade. "Never started"
+         *     counts since the history began (`range.history_since`), not only in the
+         *     range.
+         *
+         *     See `InsightsRange` for the range, buckets and what a play is.
+         */
+        get: operations["getInsightsLibrary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/insights/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Insights, people
+         * @description One row per user who played something in the range, in the order of
+         *     `sort` (most watch time first by default). `live` is true while the user
+         *     has an open playback session. `q` keeps the users whose name contains
+         *     it; `limit` and `offset` cut the sorted list. `summary` counts everyone
+         *     who played, not only the matches.
+         *
+         *     See `InsightsRange` for the range, buckets and what a play is.
+         */
+        get: operations["getInsightsPeople"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/insights/devices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Insights, devices and quality
+         * @description How sessions were delivered: direct play, direct stream (a new
+         *     container or converted audio, the video copied) and transcode (the
+         *     video re-encoded), why streams transcoded, and the clients with their
+         *     versions, source resolutions and video codecs. Everything here counts
+         *     sessions, not plays. A session recorded without a play method counts
+         *     as direct play when its mode is `remux`.
+         *
+         *     See `InsightsRange` for the range, buckets and what a play is.
+         */
+        get: operations["getInsightsDevices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/insights/bandwidth": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Insights, bandwidth
+         * @description Media bytes sent per UTC day and the day's peak speed, from the
+         *     daily record. `days` and `summary` are whole-server: `library_id` and
+         *     `user_id` do not apply to them. `users`, `transcodes` and `networks`
+         *     come from the sessions of the range and do follow the filters.
+         *     Moss does not record which sessions are downloads, so there is no
+         *     playback-versus-downloads split.
+         *
+         *     See `InsightsRange` for the range, buckets and what a play is.
+         */
+        get: operations["getInsightsBandwidth"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/insights/problems": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Insights, problems
+         * @description Issues users reported in the range, playback sessions that never
+         *     got their first media bytes (the player gave up before a picture),
+         *     why sessions ended, why they transcoded, the refused starts and what
+         *     players reported. Reported issues, refused starts and player reports
+         *     do not follow `library_id`.
+         *
+         *     See `InsightsRange` for the range, buckets and what a play is.
+         */
+        get: operations["getInsightsProblems"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/insights/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Insights, playback history
+         * @description The playback sessions that started in the range, newest first (by
+         *     start, then session id). Unlike the other insights it lists sessions,
+         *     not plays: `watch_ms` and `completed` are the session's own. Filters
+         *     combine with AND. Pass `next_cursor` back as `cursor` for the next
+         *     page; it is null on the last page. The insights cards link here with
+         *     the same filters.
+         *
+         *     See `InsightsRange` for the range and what a play is.
+         */
+        get: operations["getInsightsHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/insights/titles/{kind}/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Insights, one title
+         * @description What the range holds for one movie or show: its plays, watch time,
+         *     completion and direct-play rate, plays per bucket, who watched (at most
+         *     100 people, most watch time first) and, for a show, which episodes were
+         *     played (at most 500, in season and episode order). `user_id` narrows
+         *     everything to one person. 404 when the title does not exist.
+         *
+         *     See `InsightsRange` for the range, buckets and what a play is.
+         */
+        get: operations["getInsightsTitle"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/insights/people/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Insights, one person
+         * @description What the range holds for one user: plays, watch time, completion and
+         *     direct-play rate, plays per bucket, the 10 titles watched most (by watch
+         *     time) and the clients used. The `user_id` query parameter does not
+         *     exist here: the path names the user. 404 when the user does not exist.
+         *
+         *     See `InsightsRange` for the range, buckets and what a play is.
+         */
+        get: operations["getInsightsPerson"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/streams": {
         parameters: {
             query?: never;
@@ -2565,6 +2826,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/server/restart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restart the server
+         * @description Starts a restart of the whole server and answers `202` at once. The
+         *     server then stops taking requests, finishes the ones open (at most 15
+         *     seconds), closes its listeners, files and database, and starts again
+         *     from the same program with the same arguments and environment. On
+         *     Unix the new process replaces the old one, so the process id stays
+         *     (a container keeps running). Settings stored since the last start are
+         *     read at that start: this is how a setting with `restart_required` takes
+         *     effect. Playback links and sessions from before the restart end.
+         *
+         *     Served only when `GET /api/v1/admin/config` says `can_restart`. A client
+         *     that restarts the server reads `server.started_at` from
+         *     `GET /api/v1/admin/dashboard` first, then asks again until the answer
+         *     carries a different one.
+         */
+        post: operations["restartServer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/transcode/hardware": {
         parameters: {
             query?: never;
@@ -3762,8 +4055,11 @@ export interface paths {
          *     Only titles with a live video file are listed, unless `requested` is
          *     true: then monitored titles with no file yet are listed too.
          *     Each entry carries `kind` (`movie` or `series`) and `library_id`.
-         *     Paging is by cursor only: `has_more` says whether another page exists,
-         *     and there is no total. Sorts are `added_desc` (the default),
+         *     A page starts after a `cursor` or after skipping `offset` rows, not
+         *     both (`invalid_offset`). `has_more` says whether another page exists,
+         *     and `next_cursor` continues after the page either way. With
+         *     `total=true` the response also carries `total`, the number of titles
+         *     the filters match. Sorts are `added_desc` (the default),
          *     `release_desc`, `rating_desc`, `episode_added_desc`,
          *     `episode_aired_desc` and `title`. There is no free-form query;
          *     `q` is accepted only on a library's list.
@@ -5403,6 +5699,69 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/playback/sessions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The playback session id (the `session` claim of the signed media link). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Stop a playback session
+         * @description The player says it stopped (`session_id` of the playback response).
+         *     The session leaves the streams list at once, and its playback history
+         *     row closes with the end reason `stopped`. When no other listed session
+         *     plays the same file, the server also stops that file's transcodes that
+         *     no request is reading from, instead of waiting about a minute for them
+         *     to go idle; segments already made stay cached. The signed link keeps
+         *     working until it expires, so a late request is still served, but it is
+         *     not listed or counted. Only the session's own user may call it;
+         *     another user's session answers 404 as if it did not exist. A session
+         *     that already ended is not an error for its own user. Players call it
+         *     when the user closes the player or moves on to another title; a player
+         *     that never calls it is handled as before: the session goes idle, then
+         *     drops.
+         */
+        delete: operations["stopPlaybackSession"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/playback/sessions/{id}/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The playback session id (the `session` claim of the signed media link). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report how a playback session went
+         * @description The player tells the server what it saw: whether it showed a first
+         *     frame and how long that took, a player error, how often playback
+         *     stalled, and how long it played. The admin Insights page lists the
+         *     problems. A newer report of the same session replaces the one before,
+         *     so a player can send one when playback starts and another when it ends.
+         *     Only the session's own user may report (`session_not_found` otherwise).
+         */
+        post: operations["reportPlaybackSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/files/{id}/download": {
         parameters: {
             query?: never;
@@ -5433,35 +5792,6 @@ export interface paths {
          */
         post: operations["startFileDownload"];
         delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/playback/sessions/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: components["parameters"]["Id"];
-            };
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /**
-         * Stop a playback session
-         * @description A player that closes ends its session (`session_id` of the playback
-         *     response). The session leaves the streams list at once. When no
-         *     other listed session plays the same file, the server also stops that
-         *     file's transcodes that no request is reading from, instead of
-         *     waiting about a minute for them to go idle; segments already made stay
-         *     cached. The signed link keeps working until it expires, so a late
-         *     request is still served (unlisted). Players that never call this are
-         *     handled as before: the session goes idle, then drops.
-         */
-        delete: operations["stopPlaybackSession"];
         options?: never;
         head?: never;
         patch?: never;
@@ -5688,8 +6018,8 @@ export interface paths {
         put?: never;
         /**
          * Sign in with a username and password
-         * @description Returns a session token and sets the `moss_session` cookie. Every
-         *     failure, including an unknown user and a disabled account, answers the
+         * @description Returns a session token and sets the `moss_session` cookie. The
+         *     username matches in any case. Every failure, including an unknown user and a disabled account, answers the
          *     same 401 body. After ten consecutive failures a username answers 429
          *     for a while, even with the right password. When
          *     `KOWNIP_ACCOUNTS_SIGNIN_METHODS` is `passkey` and passkeys work, every
@@ -5977,6 +6307,144 @@ export interface paths {
          *     same 401 `invalid_login_code`.
          */
         post: operations["redeemLoginCode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/device-sign-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start a device sign-in
+         * @description For a device with no keyboard, such as a TV app. The device keeps
+         *     `secret` and shows `code`. A signed-in user approves the code with
+         *     `approveDeviceSignIn`. The device polls with `pollDeviceSignIn` and
+         *     then gets a session with `redeemDeviceSignIn`. The sign-in expires 10
+         *     minutes after it starts, or 2 minutes after the approval when that is
+         *     later. One client address may start 10 sign-ins in
+         *     10 minutes, and at most 1,000 sign-ins may wait on the server; past
+         *     either limit the start gets 429 `rate_limited`.
+         */
+        post: operations["startDeviceSignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/device-sign-in/poll": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check whether a device sign-in is approved
+         * @description The device sends its secret every few seconds. The answer is
+         *     `pending` until a user approves the code, then `approved` on every
+         *     poll. Stop polling at 404.
+         */
+        post: operations["pollDeviceSignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/device-sign-in/redeem": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Get the session of an approved device sign-in
+         * @description Returns a session of the user who approved the code, from the
+         *     `device_id` the sign-in started with: it ends the user's other session
+         *     from that device. It sets no cookie. A retry before the sign-in expires returns the same session;
+         *     one sign-in never gives a second session. When that session has
+         *     ended, the answer is 404.
+         */
+        post: operations["redeemDeviceSignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/device-sign-in/{code}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * See the device that waits with a code
+         * @description Shows the app and device names, so the user knows what they approve.
+         *     Needs a sign-in session. An unknown code counts as a wrong code: after
+         *     10 wrong codes the user gets 429 `too_many_attempts`, also for a right
+         *     code, until the wait ends.
+         */
+        get: operations["getDeviceSignIn"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/device-sign-in/{code}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Let a device sign in as you
+         * @description The device can then get a session of the signed-in user, for at least
+         *     2 minutes. Needs a sign-in session. Wrong codes count as for `getDeviceSignIn`.
+         */
+        post: operations["approveDeviceSignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/device-sign-in/{code}/deny": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refuse a device sign-in
+         * @description Deletes the waiting sign-in: the device gets 404 on its next poll.
+         *     Needs a sign-in session. Wrong codes count as for `getDeviceSignIn`.
+         */
+        post: operations["denyDeviceSignIn"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7951,9 +8419,11 @@ export interface components {
          *     - `invalid_client` (400): A field of the client info is too long.
          *     - `invalid_client_field` (400): A client field is invalid; the message names it.
          *     - `invalid_client_name` (400): The client name is too long.
+         *     - `invalid_client_version` (400): The client version is too long.
          *     - `invalid_collection_id` (400): The collection filter is too long.
          *     - `invalid_cursor` (400): The pagination cursor is malformed.
          *     - `invalid_dependents` (400): The `dependents` value is not one the route allows (`keep` or `redownload`; `remove` for a sign-in provider).
+         *     - `invalid_device` (400): A device field is empty, longer than 128 characters or has a control character; `details.field` names it.
          *     - `invalid_download_client` (400): The download client settings are invalid.
          *     - `invalid_email` (400): The email address is not valid.
          *     - `invalid_format` (400): The custom format is invalid.
@@ -7972,10 +8442,12 @@ export interface components {
          *     - `invalid_name` (400): The name is empty or too long.
          *     - `invalid_naming` (400): The naming settings break a rule; `details` lists every violation.
          *     - `invalid_note` (400): The note is too long.
+         *     - `invalid_offset` (400): The offset is not a whole number of 0 or more, or came with a cursor.
          *     - `invalid_passkey_name` (400): The passkey name must be 1 to 64 characters.
          *     - `invalid_password` (400): The new password does not meet the rules.
          *     - `invalid_path` (400): The path is missing or invalid.
          *     - `invalid_path_mapping` (400): The remote path mapping is invalid.
+         *     - `invalid_player_report` (400): The player report is invalid.
          *     - `invalid_position` (400): The position is out of range.
          *     - `invalid_preference` (400): The preference value is invalid.
          *     - `invalid_preferences` (400): The preferences document is invalid.
@@ -8029,11 +8501,13 @@ export interface components {
          *     - `permission_denied` (403): The server may not read the path.
          *     - `public_url_mismatch` (403): Outside sign-ins start only from a page on KOWNIP_SERVER_PUBLIC_URL; `details.public_url` names it.
          *     - `recent_sign_in_required` (403): The action (adding a passkey, creating a user, an access key or a login code, making a user an admin, setting a password, changing or verifying an email, changing a setting that controls access, adding or changing an app or its secrets, linking an outside account, changing a sign-in provider, approving or refusing a waiting account, unlinking a user's outside account) needs a sign-in in the last 10 minutes; confirm with POST /api/v1/auth/reauthenticate and retry.
+         *     - `device_sign_in_not_found` (404): No device sign-in has the code or secret: it is unknown, denied or expired.
          *     - `file_not_found` (404): The file does not belong to the item.
          *     - `no_preference` (404): Nothing is stored for the preference.
          *     - `no_progress` (404): No progress is stored for the item.
          *     - `not_found` (404): The resource does not exist; `details` names it.
          *     - `path_not_found` (404): The directory does not exist.
+         *     - `session_not_found` (404): The playback session does not exist, or belongs to another user.
          *     - `unknown_preference` (404): No preference has that name.
          *     - `body_timeout` (408): The request body did not arrive in time.
          *     - `already_running` (409): The same job is already running.
@@ -8041,6 +8515,8 @@ export interface components {
          *     - `client_has_dependents` (409): Library files stream from the source this download client provides; choose `dependents=keep` or `dependents=redownload`. `details` has the counts.
          *     - `client_is_public` (409): A public client has no secrets.
          *     - `detection_off` (409): Intro and credits detection is off, or ffmpeg is missing.
+         *     - `device_sign_in_approved` (409): The device sign-in is approved already.
+         *     - `device_sign_in_pending` (409): Nobody approved the device sign-in yet; poll again.
          *     - `download_client_name_taken` (409): Another download client has that name.
          *     - `email_taken` (409): Another user has this email address.
          *     - `export_off` (409): The .strm export is off; turn on KOWNIP_EXPORT_STRM_ENABLED first.
@@ -8110,7 +8586,7 @@ export interface components {
          *     - `unhealthy` (503): The database is unreachable.
          * @enum {string}
          */
-        ErrorCode: "dotted_setting_name" | "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_field" | "invalid_client_name" | "invalid_collection_id" | "invalid_cursor" | "invalid_dependents" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_provider_field" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_reason" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_segments" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_stream_layout" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_width" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "dav_needs_https" | "files_not_writable" | "forbidden" | "forbidden_origin" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "public_url_mismatch" | "recent_sign_in_required" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "body_timeout" | "already_running" | "already_set_up" | "client_has_dependents" | "client_is_public" | "detection_off" | "download_client_name_taken" | "email_taken" | "export_off" | "folder_taken" | "format_name_taken" | "frames_unreadable" | "grab_closed" | "grab_exists" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "issuer_has_links" | "issuer_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "library_busy" | "library_exists" | "no_download_client" | "no_playable_file" | "no_profile" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_runnable" | "not_running" | "not_usenet_client" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "path_mapping_taken" | "pause_unsupported" | "profile_name_taken" | "provider_has_dependents" | "provider_label_taken" | "public_url_required" | "reauthentication_required" | "request_exists" | "request_state" | "signin_provider_off" | "too_many_secrets" | "user_in_room" | "username_taken" | "body_too_large" | "unsupported_media_type" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "signin_provider_unreachable" | "no_providers" | "preparing" | "signin_busy" | "source_unavailable" | "transcode_busy" | "unhealthy";
+        ErrorCode: "dotted_setting_name" | "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_field" | "invalid_client_name" | "invalid_client_version" | "invalid_collection_id" | "invalid_cursor" | "invalid_dependents" | "invalid_device" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_offset" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_player_report" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_provider_field" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_reason" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_segments" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_stream_layout" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_width" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "dav_needs_https" | "files_not_writable" | "forbidden" | "forbidden_origin" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "public_url_mismatch" | "recent_sign_in_required" | "device_sign_in_not_found" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "session_not_found" | "unknown_preference" | "body_timeout" | "already_running" | "already_set_up" | "client_has_dependents" | "client_is_public" | "detection_off" | "device_sign_in_approved" | "device_sign_in_pending" | "download_client_name_taken" | "email_taken" | "export_off" | "folder_taken" | "format_name_taken" | "frames_unreadable" | "grab_closed" | "grab_exists" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "issuer_has_links" | "issuer_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "library_busy" | "library_exists" | "no_download_client" | "no_playable_file" | "no_profile" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_runnable" | "not_running" | "not_usenet_client" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "path_mapping_taken" | "pause_unsupported" | "profile_name_taken" | "provider_has_dependents" | "provider_label_taken" | "public_url_required" | "reauthentication_required" | "request_exists" | "request_state" | "signin_provider_off" | "too_many_secrets" | "user_in_room" | "username_taken" | "body_too_large" | "unsupported_media_type" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "signin_provider_unreachable" | "no_providers" | "preparing" | "signin_busy" | "source_unavailable" | "transcode_busy" | "unhealthy";
         User: {
             id: string;
             username: string;
@@ -8377,6 +8853,40 @@ export interface components {
             expires_at: string;
             user: components["schemas"]["User"];
         };
+        /** @description What a device says about itself. Each field is 1 to 128 characters after trimming, with no control characters. */
+        DeviceSignInStart: {
+            /** @example Infuse */
+            app_name: string;
+            app_version: string;
+            /** @description An id the device keeps for itself. */
+            device_id: string;
+            /** @example Living room TV */
+            device_name: string;
+        };
+        DeviceSignInStarted: {
+            /** @description Keep it on the device; it polls and redeems with it. Do not show it. */
+            secret: string;
+            /** @description Show it to the user. */
+            code: string;
+            /** Format: date-time */
+            expires_at: string;
+        };
+        DeviceSignInSecret: {
+            secret: string;
+        };
+        DeviceSignIn: {
+            /** @enum {string} */
+            state: "pending" | "approved";
+            code: string;
+            app_name: string;
+            app_version: string;
+            device_id: string;
+            device_name: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            expires_at: string;
+        };
         /** @description Pass as `cursor` for the next page; null on the last page. */
         NextCursor: string | null;
         Library: {
@@ -8386,6 +8896,10 @@ export interface components {
             kind: "movies" | "shows";
             /** @example local */
             storage_type: string;
+            /**
+             * @description Where the library's files are on the server. Empty for a user who is
+             *     not an administrator.
+             */
             root_path: string;
             /** @description Seconds between periodic scans; 0 means manual only, or a cron schedule (see `scan_schedule`). */
             scan_interval_s: number;
@@ -8610,10 +9124,17 @@ export interface components {
              *     the files of a deleted or changed download client and searching
              *     again); `export_strm` (a pass of the `.strm` export);
              *     `segments`, `segments.now` and `segments.community` (intro and
-             *     credits detection). `progress` and `result` follow the kind.
+             *     credits detection). The timed upkeep: `tasks.prune` (deletes old
+             *     job history), `metadata.sweep` (deletes stored title data nothing
+             *     uses), `logs.purge` (deletes old stored logs), `db.backup` (the
+             *     daily database snapshot), `usenet.layouts` (keeps the Usenet post
+             *     lists and the catalog in step), `downloads.refresh` (reads the
+             *     download clients' queues) and `requests.sweep` (searches again
+             *     for wanted requests); these set no `result`. `progress` and
+             *     `result` follow the kind.
              * @enum {string}
              */
-            kind: "scan" | "metadata" | "reindex" | "title-search" | "title-move" | "request-search" | "wanted-missing" | "wanted-cutoff" | "rss-sync" | "fast-start" | "usenet-health" | "download-client-redownload" | "export_strm" | "segments" | "segments.now" | "segments.community";
+            kind: "scan" | "metadata" | "reindex" | "title-search" | "title-move" | "request-search" | "wanted-missing" | "wanted-cutoff" | "rss-sync" | "fast-start" | "usenet-health" | "download-client-redownload" | "export_strm" | "segments" | "segments.now" | "segments.community" | "tasks.prune" | "metadata.sweep" | "logs.purge" | "db.backup" | "usenet.layouts" | "downloads.refresh" | "requests.sweep";
             /**
              * @description What the job runs on: the library id for `scan` and `metadata`
              *     (`changes:<provider>` for the timed metadata refresh), `search` for
@@ -8865,6 +9386,11 @@ export interface components {
         Config: {
             items: components["schemas"]["ConfigSetting"][];
             /**
+             * @description Whether `POST /api/v1/admin/server/restart` is served. False when
+             *     the process cannot start itself again (`--ephemeral`).
+             */
+            can_restart: boolean;
+            /**
              * @description The last address that sent an `X-Forwarded-For` header but is not
              *     in `KOWNIP_SERVER_TRUSTED_PROXIES`, so kownip ignored the header and
              *     took that address as the client. Kept in memory: only the last one,
@@ -8924,7 +9450,7 @@ export interface components {
              *     know a key should still follow this flag.
              */
             advanced: boolean;
-            /** @description The value in effect differs from the one the running process uses, so a change takes effect only after a restart. True for `KOWNIP_TRANSCODE_WORK_DIR` while the value in effect differs from the one the process started with (it goes false again if the value is changed back); false for every other key today. */
+            /** @description The value in effect differs from the one the running process uses, so a change takes effect only after a restart. True for a setting that kownip reads once at start (and for `KOWNIP_TRANSCODE_WORK_DIR`) while the value in effect differs from the one the process started with; it goes false again if the value is changed back. False for every other key. `POST /api/v1/admin/server/restart` restarts the server when `can_restart` is true. */
             restart_required: boolean;
             /** @description Only on `integer` rows. The smallest accepted value. */
             minimum?: number;
@@ -9208,6 +9734,21 @@ export interface components {
              */
             KOWNIP_EXPORT_MOUNT_PATH?: string | null;
             /**
+             * @description Turns the listener for Jellyfin apps (Infuse, Plezy) on (`true`) or
+             *     off (`false`, the default). Live: on starts listening at once on
+             *     `KOWNIP_EXPORT_JELLYFIN_PORT`, on the host of
+             *     `KOWNIP_SERVER_HTTP_ADDR`; off stops the listener and every
+             *     connection. The apps sign in with a kownip user name and password
+             *     and see the libraries that user may see. Its routes are Jellyfin's
+             *     and are not in this spec. The listener's state is the
+             *     `export.jellyfin` entry of `GET /api/v1/admin/schedules`
+             *     (`listener`).
+             * @enum {string|null}
+             */
+            KOWNIP_EXPORT_JELLYFIN_ENABLED?: "true" | "false" | null;
+            /** @description The port of the listener for Jellyfin apps. Default 8096, the port of a Jellyfin server, which the apps try first. Live; a port that is taken shows in the `export.jellyfin` listener `error`. */
+            KOWNIP_EXPORT_JELLYFIN_PORT?: number | null;
+            /**
              * @description Serve HTTPS and HTTP/2 on a port of its own. The HTTP port stays on. Default `false`. Applies after a restart.
              * @enum {string|null}
              */
@@ -9325,7 +9866,11 @@ export interface components {
         };
         /**
          * @description What one scan did. `failed` is capped at 100 entries; `failed_total`
-         *     counts every failure, including those beyond the cap.
+         *     counts every failure, including those beyond the cap. `skipped` lists
+         *     video files the scan saw and left out, at most 100 (`skipped_total` counts
+         *     them all): in a shows library, a file that is no episode (no `S01E02`,
+         *     `1x02`, `Episode 4` or run of numbered files in its name) or has no series
+         *     title. A skipped file is no failure and does not change `outcome`.
          */
         ScanResult: {
             found: number;
@@ -9342,6 +9887,13 @@ export interface components {
             }[];
             /** @description Count of all failed files, at least `len(failed)`. */
             failed_total: number;
+            /** @description Files seen and not added, with why; at most 100. */
+            skipped: {
+                path: string;
+                message: string;
+            }[];
+            /** @description Count of all skipped files, at least `len(skipped)`. */
+            skipped_total: number;
             /**
              * @description `ok` = no file failed; `partial` = some files failed and some
              *     succeeded; `all_failed` = every file that was processed failed
@@ -9691,6 +10243,8 @@ export interface components {
             /** @description True when another page follows; `next_cursor` is then set. */
             has_more: boolean;
             next_cursor: components["schemas"]["NextCursor"];
+            /** @description Every title the filters match. Only when `listAllTitles` is asked with `total=true`. */
+            total?: number;
         };
         /** @description One entry of `listTitles`. `kind` says which list-item shape it is. */
         Title: components["schemas"]["MovieListItem"] | components["schemas"]["SeriesListItem"];
@@ -9761,6 +10315,8 @@ export interface components {
             episode_count: number;
         };
         Movie: {
+            /** @description The linked guide row (`getTitleMetadata`). Absent when the title is unmatched. */
+            metadata_id?: string;
             cast: components["schemas"]["Credit"][];
             crew: components["schemas"]["Credit"][];
             id: string;
@@ -9851,6 +10407,8 @@ export interface components {
             crew: components["schemas"]["Credit"][];
         };
         Series: {
+            /** @description The linked guide row (`getTitleMetadata`). Absent when the title is unmatched. */
+            metadata_id?: string;
             cast: components["schemas"]["Credit"][];
             crew: components["schemas"]["Credit"][];
             id: string;
@@ -10116,9 +10674,47 @@ export interface components {
              *     the streams. Surrounding whitespace is trimmed, and a blank name
              *     means none. More than 64 characters (after trimming) is rejected
              *     with `invalid_client_name`; the name is not truncated. Only the name
-             *     is sent: a client address waits for accounts and auth.
+             *     is sent: the client address is the one the request came from (see
+             *     the trusted proxies setting).
              */
             client_name?: string;
+            /**
+             * @description The version of the app that plays, kept in the playback history.
+             *     Surrounding whitespace is trimmed, and a blank version means none.
+             *     More than 64 characters (after trimming) is rejected with
+             *     `invalid_client_version`.
+             */
+            client_version?: string;
+        };
+        /**
+         * @description What a player reports about one playback session. `first_frame` says
+         *     whether the player showed a picture; `first_frame_ms` is the time from
+         *     the start of playback to it, and only goes with `first_frame: true`.
+         *     `error` is the player's own error, if it had one. Every number is 0 or
+         *     more; times are at most 7 days (604800000 ms) and `stall_count` is at
+         *     most 1000000.
+         */
+        PlaybackReport: {
+            first_frame: boolean;
+            first_frame_ms?: number;
+            error?: {
+                /** @description The player's error code. */
+                code?: string;
+                /** @description The player's error message. */
+                message?: string;
+            };
+            /** @default 0 */
+            stall_count?: number;
+            /**
+             * @description The total time stalled.
+             * @default 0
+             */
+            stall_ms?: number;
+            /**
+             * @description The time played.
+             * @default 0
+             */
+            played_ms?: number;
         };
         UnavailableTrack: {
             type: string;
@@ -10182,11 +10778,14 @@ export interface components {
              */
             transcode_reason?: "codec_unsupported" | "resolution" | "quality" | "burn_subtitle" | "codec_profile" | "codec_level" | "bit_depth" | "hdr" | "bitrate" | "audio_channels";
             /**
-             * @description The playback session the link was issued for. A player that
-             *     closes passes it to `stopPlaybackSession`. It is not the link
-             *     token and opens nothing.
+             * @description The playback session this start opened: the same id the signed
+             *     link in `url` carries as its `session` claim. Pass it as `{id}` to
+             *     `reportPlaybackSession` (`POST /api/v1/playback/sessions/{id}/report`)
+             *     and `stopPlaybackSession` (`DELETE /api/v1/playback/sessions/{id}`).
+             *     Clients never read the link to find it. Left out when the server
+             *     opened no session.
              */
-            session_id?: string;
+            session_id: string;
             /**
              * @description Signed, relative to the server origin. Open it as it is. The
              *     stream lists every text subtitle track the engine serves, and the
@@ -10879,6 +11478,592 @@ export interface components {
             } | null)[];
         };
         /**
+         * @description The range an insights answer covers, as the server used it.
+         *
+         *     moss writes one playback history row per playback session: who, what,
+         *     which client, remux or transcode and why, when it started and was last
+         *     seen, the bytes sent and the positions at start and end. A **viewing**
+         *     is the sessions of one user on one movie or episode that follow each
+         *     other: a session starts a new viewing when it starts more than 24 hours
+         *     after the previous one was last seen, or after a session that
+         *     completed. A **play** is a viewing that completed or has at least 30
+         *     seconds of watch time; it counts in the bucket and library of its first
+         *     session, and takes the play method of its session with the most watch
+         *     time. **Watch time** of a session is how far the position moved
+         *     forward, capped at the session's wall-clock time (last seen minus
+         *     started, where last seen is the session's last media request or
+         *     progress save); when the position did not move forward it is 0. A session
+         *     **completed** when the title was marked watched while it was open, or
+         *     its end position is at or past 90% of the duration.
+         *
+         *     `bucket` is `hour` for ranges up to 48 hours, `day` for ranges up to
+         *     62 days, `week` (starting Monday) up to 275 days, else `month`. Buckets are cut in `tz`. `history_since`
+         *     is the start of the oldest history row, `null` when there is none yet:
+         *     nothing before it was recorded.
+         */
+        InsightsRange: {
+            /** Format: date-time */
+            from: string;
+            /** Format: date-time */
+            to: string;
+            tz: string;
+            /** @enum {string} */
+            bucket: "hour" | "day" | "week" | "month";
+            /** Format: date-time */
+            history_since: string | null;
+        };
+        /** @description A movie or a show. `year` is 0 when unknown. */
+        InsightsTitleRef: {
+            /** @enum {string} */
+            kind: "movie" | "series";
+            id: string;
+            title: string;
+            year: number;
+        };
+        /** @description One label and how many times it was seen. */
+        InsightsCount: {
+            name: string;
+            count: number;
+        };
+        /** @description Body of `getInsightsPlayback`. */
+        InsightsPlayback: {
+            range: components["schemas"]["InsightsRange"];
+            summary: {
+                plays: number;
+                movie_plays: number;
+                episode_plays: number;
+                watch_ms: number;
+                /** @description Plays that completed. */
+                completed: number;
+                /** @description The highest daily peak in `peaks`. */
+                peak_streams: number;
+                /**
+                 * Format: date-time
+                 * @description When that peak was seen; null when no peak was recorded.
+                 */
+                peak_at: string | null;
+            };
+            /** @description One entry per bucket, oldest first, every bucket of the range present. */
+            series: {
+                /**
+                 * Format: date-time
+                 * @description The bucket's start in `tz`.
+                 */
+                start: string;
+                movie_plays: number;
+                episode_plays: number;
+                movie_watch_ms: number;
+                episode_watch_ms: number;
+                /** @description Plays whose play method is direct play. */
+                direct_plays: number;
+                /** @description Plays whose play method is direct stream. */
+                direct_stream_plays: number;
+                transcode_plays: number;
+                direct_watch_ms: number;
+                direct_stream_watch_ms: number;
+                transcode_watch_ms: number;
+                /** @description Distinct users with a play that started in the bucket. */
+                people: number;
+            }[];
+            /**
+             * @description Plays by the hour of the week they started, in `tz`: 168 numbers,
+             *     Monday 00:00–01:00 first, Sunday 23:00–24:00 last.
+             */
+            hours: number[];
+            /** @description Plays by the hour of the day they started, in `tz`: 24 numbers, 00:00 first. The sum over the days of `hours`. */
+            by_hour: number[];
+            /** @description Plays by the day of the week they started, in `tz`: 7 numbers, Monday first. The sum over the hours of `hours`. */
+            by_weekday: number[];
+            /** @description Whole-server, one entry per UTC day of the range that has a daily record, oldest first. */
+            peaks: components["schemas"]["InsightsDay"][];
+        };
+        /**
+         * @description One UTC day of the daily record: the most streams and transcodes open
+         *     at once, the peak send speed, and the media bytes sent. Taken from the
+         *     10-second metrics samples, so a shorter burst can be missed.
+         */
+        InsightsDay: {
+            /** Format: date */
+            day: string;
+            peak_streams: number;
+            peak_transcodes: number;
+            peak_bytes_per_s: number;
+            bytes: number;
+        };
+        InsightsTitleStat: {
+            title: components["schemas"]["InsightsTitleRef"];
+            plays: number;
+            watch_ms: number;
+            /** @description Distinct users with a play. */
+            viewers: number;
+            /** @description Plays that completed. For a show, plays of its episodes. */
+            completed: number;
+        };
+        /** @description Body of `getInsightsTitles`. Each list holds at most 10 entries. */
+        InsightsTitles: {
+            range: components["schemas"]["InsightsRange"];
+            /** @enum {string} */
+            sort: "plays" | "watch" | "viewers";
+            movies: components["schemas"]["InsightsTitleStat"][];
+            /** @description A show adds up the plays of its episodes. */
+            shows: components["schemas"]["InsightsTitleStat"][];
+            libraries: {
+                id: string;
+                name: string;
+                plays: number;
+                watch_ms: number;
+                viewers: number;
+            }[];
+            /** @description Titles with at least 3 plays, the largest share of plays that did not complete first. */
+            unfinished: components["schemas"]["InsightsTitleStat"][];
+        };
+        /** @description Body of `getInsightsLibrary`. */
+        InsightsLibrary: {
+            range: components["schemas"]["InsightsRange"];
+            summary: {
+                /** @description Movies and shows with a play in the range. */
+                titles_played: number;
+                /** @description Movies and shows added in the range. */
+                added: number;
+                /** @description Of those, how many have a play since. */
+                added_played: number;
+                /** @description For titles added in the range that were played: the median time from added to first play. Null when none was. */
+                median_first_play_ms: number | null;
+                /** @description Movies and shows with no history row at all. */
+                never_started: number;
+            };
+            /** @description One entry per bucket, oldest first, every bucket present. */
+            added: {
+                /** Format: date-time */
+                start: string;
+                movies: number;
+                shows: number;
+                episodes: number;
+                /** @description Size of the video files added. */
+                bytes: number;
+            }[];
+            /** @description Per library, how many of its movies or shows had a play in the range. A show counts when any episode was played. */
+            coverage: {
+                id: string;
+                name: string;
+                titles: number;
+                played: number;
+            }[];
+            /** @description The 10 newest movies and shows nobody has started. */
+            unplayed: {
+                title: components["schemas"]["InsightsTitleRef"];
+                /** Format: date-time */
+                added_at: string;
+            }[];
+            /**
+             * @description For the movies and shows added in the range: how long after being
+             *     added each was first played, counting plays in the range that
+             *     started at or after it was added. Always five entries in this
+             *     order: `day` (within 1 day), `week` (within 7 days), `month`
+             *     (within 30 days), `longer`, and `never` (no such play). The counts
+             *     add up to `summary.added`.
+             */
+            first_play: components["schemas"]["InsightsCount"][];
+            /** @description Plays per genre, most first, at most 12. A play counts once for each genre of its title. */
+            genres: components["schemas"]["InsightsCount"][];
+            /** @description Plays per content rating of the title (`PG-13`, `TV-MA`), most first, at most 12. A title with none is `Not rated`. */
+            ratings: components["schemas"]["InsightsCount"][];
+            /** @description Plays per release decade of the title (`1990s`), oldest first. A title with no year is left out. */
+            decades: components["schemas"]["InsightsCount"][];
+        };
+        /** @description Body of `getInsightsPeople`. */
+        InsightsPeople: {
+            range: components["schemas"]["InsightsRange"];
+            summary: {
+                active_users: number;
+                plays: number;
+                watch_ms: number;
+            };
+            /** @description Users that match `q`, before `limit` and `offset`. */
+            total: number;
+            /** @description The page of users, in the order of `sort`. */
+            users: {
+                id: string;
+                name: string;
+                plays: number;
+                watch_ms: number;
+                /** @description Share of the user's plays that were direct (remux). */
+                direct_pct: number;
+                completed_pct: number;
+                /**
+                 * Format: date-time
+                 * @description The user's latest session in the range, last seen.
+                 */
+                last_seen_at: string;
+                live: boolean;
+                /** @description The movie or show the user watched most in the range, by watch time. */
+                top_title: components["schemas"]["InsightsTitleRef"] | null;
+            }[];
+        };
+        /** @description Body of `getInsightsHistory`. */
+        InsightsHistory: {
+            range: components["schemas"]["InsightsRange"];
+            items: {
+                session_id: string;
+                user_id: string;
+                /** @description The user's name; the id when the user no longer exists. */
+                user_name: string;
+                /** @description The movie, or the show of an episode; null when it no longer exists. */
+                title: components["schemas"]["InsightsTitleRef"] | null;
+                /** @description The episode played; null for a movie or an episode that no longer exists. */
+                episode: components["schemas"]["InsightsEpisodeRef"] | null;
+                /** @description Empty when the client sent none. */
+                client_name: string;
+                /** @description Empty when the client sent none. */
+                client_version: string;
+                /** @enum {string} */
+                mode: "direct" | "remux" | "transcode";
+                /**
+                 * @description How the session was delivered. A row recorded without one is `direct_play` unless it transcoded.
+                 * @enum {string}
+                 */
+                play_method: "direct_play" | "direct_stream" | "transcode";
+                /** @description Empty unless the session transcoded. */
+                transcode_reason: string;
+                /**
+                 * @description Why the session closed: the player said stop, no request for 5 minutes, the signed link expired, the same user opened the title again on the same client, or a crash. Empty while the session is open.
+                 * @enum {string}
+                 */
+                end_reason: "" | "stopped" | "idle" | "expired" | "replaced" | "crashed";
+                /** Format: date-time */
+                started_at: string;
+                /** Format: date-time */
+                last_seen_at: string;
+                /**
+                 * Format: date-time
+                 * @description Null while the session is open.
+                 */
+                ended_at: string | null;
+                /** @description The session's own watch time. */
+                watch_ms: number;
+                completed: boolean;
+                /** @description Media bytes sent to the session. */
+                bytes: number;
+            }[];
+            next_cursor: components["schemas"]["NextCursor"];
+        };
+        /** @description An episode of a show. */
+        InsightsEpisodeRef: {
+            id: string;
+            season: number;
+            number: number;
+            title: string;
+        };
+        /** @description Plays that started in one bucket. */
+        InsightsPlaysPoint: {
+            /**
+             * Format: date-time
+             * @description The bucket's start in `tz`.
+             */
+            start: string;
+            plays: number;
+            watch_ms: number;
+        };
+        /** @description Body of `getInsightsTitle`. */
+        InsightsTitle: {
+            range: components["schemas"]["InsightsRange"];
+            title: components["schemas"]["InsightsTitleRef"];
+            summary: {
+                plays: number;
+                watch_ms: number;
+                /** @description Distinct users with a play. */
+                viewers: number;
+                completed: number;
+                /** @description Share of the plays that completed. */
+                completed_pct: number;
+                /** @description Share of the plays that were direct (remux). */
+                direct_pct: number;
+            };
+            /** @description One entry per bucket, oldest first, every bucket of the range present. */
+            series: components["schemas"]["InsightsPlaysPoint"][];
+            /** @description The users with a play, most watch time first, at most 100. */
+            viewers: {
+                user_id: string;
+                name: string;
+                plays: number;
+                watch_ms: number;
+                /**
+                 * Format: date-time
+                 * @description The user's latest session on the title in the range, last seen.
+                 */
+                last_seen_at: string;
+                /** @description The furthest end position among the user's sessions on the title in the range. For a show, among the sessions of its last episode. */
+                furthest_position_ms: number;
+                /** @description The title's duration as the user's latest session saw it; 0 when unknown. */
+                duration_ms: number;
+                /** @description For a show, the episode of the user's latest session; null for a movie. */
+                last_episode: components["schemas"]["InsightsEpisodeRef"] | null;
+            }[];
+            /** @description For a show, the episodes with at least one play, in season and episode order, at most 500. Empty for a movie. */
+            episodes: {
+                episode: components["schemas"]["InsightsEpisodeRef"];
+                plays: number;
+                watch_ms: number;
+                viewers: number;
+                completed: number;
+            }[];
+        };
+        /** @description Body of `getInsightsPerson`. */
+        InsightsPerson: {
+            range: components["schemas"]["InsightsRange"];
+            user: {
+                id: string;
+                name: string;
+                /** @description True while the user has an open playback session. */
+                live: boolean;
+            };
+            summary: {
+                plays: number;
+                watch_ms: number;
+                completed: number;
+                completed_pct: number;
+                direct_pct: number;
+                /** @description Sessions that started in the range. */
+                sessions: number;
+                /** @description Movies and shows with a play. */
+                titles: number;
+                /**
+                 * Format: date-time
+                 * @description The user's latest session in the range, last seen; null when there is none.
+                 */
+                last_seen_at: string | null;
+            };
+            /** @description One entry per bucket, oldest first, every bucket of the range present. */
+            series: components["schemas"]["InsightsPlaysPoint"][];
+            /** @description The 10 movies and shows watched most, by watch time. */
+            top_titles: components["schemas"]["InsightsTitleStat"][];
+            /** @description The clients the user's sessions came from, most sessions first, at most 20. */
+            clients: {
+                name: string;
+                sessions: number;
+                /** @description Share of the client's sessions that were direct (remux). */
+                direct_pct: number;
+            }[];
+        };
+        /** @description Body of `getInsightsDevices`. Counts sessions. */
+        InsightsDevices: {
+            range: components["schemas"]["InsightsRange"];
+            summary: {
+                sessions: number;
+                /** @description Sessions that remuxed: `direct_play` plus `direct_stream`. */
+                direct: number;
+                /** @description Sessions sent in the source's own container and codecs. */
+                direct_play: number;
+                /** @description Sessions with a new container or converted audio and the video copied. */
+                direct_stream: number;
+                /** @description Sessions whose video was re-encoded. */
+                transcode: number;
+            };
+            /** @description Per client name, most sessions first, at most 20. A session with no client name counts as "Unknown client". The three play-method counts add up to `sessions`. */
+            clients: {
+                name: string;
+                sessions: number;
+                direct_play: number;
+                direct_stream: number;
+                transcode: number;
+                /** Format: date-time */
+                last_seen_at: string;
+            }[];
+            /** @description Per client name and version, most sessions first, at most 20. `version` is empty when the client sent none. */
+            client_versions: {
+                name: string;
+                version: string;
+                sessions: number;
+                direct_play: number;
+                direct_stream: number;
+                transcode: number;
+                /** Format: date-time */
+                last_seen_at: string;
+            }[];
+            /** @description Why sessions transcoded, most first. Counts sessions. */
+            reasons: components["schemas"]["InsightsCount"][];
+            /**
+             * @description The source picture size: `2160p`, `1080p`, `720p`, `SD` or
+             *     `Unknown`, in that order, only the ones seen.
+             */
+            resolutions: {
+                name: string;
+                sessions: number;
+                direct_play: number;
+                direct_stream: number;
+                transcode: number;
+            }[];
+            /** @description The source video codec, most sessions first. */
+            codecs: {
+                name: string;
+                sessions: number;
+                direct_play: number;
+                direct_stream: number;
+                transcode: number;
+            }[];
+        };
+        /** @description Body of `getInsightsBandwidth`. */
+        InsightsBandwidth: {
+            range: components["schemas"]["InsightsRange"];
+            summary: {
+                bytes: number;
+                /** @description `bytes` over the days in `days`. */
+                daily_avg_bytes: number;
+                peak_bytes_per_s: number;
+                /** Format: date */
+                peak_day: string | null;
+            };
+            days: components["schemas"]["InsightsDay"][];
+            /** @description Bytes per user from their sessions in the range, most first, at most 10. */
+            users: {
+                id: string;
+                name: string;
+                bytes: number;
+            }[];
+            /**
+             * @description What the transcodes of the range did, from the sessions that
+             *     follow the filters. Every list counts sessions, most first, and
+             *     leaves out the sessions that recorded nothing for it.
+             */
+            transcodes: {
+                /** @description Sessions whose play method is transcode. */
+                sessions: number;
+                /** @description Of those, sessions that mapped an HDR picture down to SDR. */
+                tone_mapped: number;
+                /** @description Transcodes by `hardware` or `software` video encoder. */
+                encoder_kinds: components["schemas"]["InsightsCount"][];
+                /** @description Transcodes by video encoder name, such as `h264_videotoolbox` or `libx264`. */
+                encoders: components["schemas"]["InsightsCount"][];
+                /** @description Transcodes by the picture size the player received: `2160p`, `1080p`, `720p`, `SD` or `Unknown`, in that order. */
+                delivered: components["schemas"]["InsightsCount"][];
+                /** @description All sessions, not only transcodes, by how subtitles reached the player: `none`, `burned` (drawn into the picture), `stream` (a track the manifest lists) or `file` (a document beside the stream). */
+                subtitles: components["schemas"]["InsightsCount"][];
+                /** @description All sessions that burned a subtitle, by the format of the burned track. */
+                burned_formats: components["schemas"]["InsightsCount"][];
+                /** @description All sessions, by what happened to the audio: `copy` or `convert`. */
+                audio: components["schemas"]["InsightsCount"][];
+            };
+            /** @description Sessions and their media bytes by where the player was: `remote` (outside the server's local networks) and `local`. A session whose address is unknown counts as local. Always two entries. */
+            networks: {
+                /** @enum {string} */
+                name: "remote" | "local";
+                sessions: number;
+                bytes: number;
+            }[];
+        };
+        /** @description Body of `getInsightsProblems`. */
+        InsightsProblems: {
+            range: components["schemas"]["InsightsRange"];
+            summary: {
+                /** @description Playback starts in the range that were refused with a reason. */
+                refused_starts: number;
+                /** @description Issues reported in the range. */
+                reported: number;
+                /** @description Of those, still open. */
+                open: number;
+                /** @description Sessions in the range that ended without any media bytes. */
+                failed_starts: number;
+                /** @description All sessions in the range, for the rate. */
+                sessions: number;
+            };
+            /** @description One entry per bucket, oldest first, every bucket present. */
+            series: {
+                /** Format: date-time */
+                start: string;
+                reported: number;
+                failed_starts: number;
+            }[];
+            /** @description Reported issues per error code, most first. */
+            codes: components["schemas"]["InsightsCount"][];
+            /** @description The 10 newest issues reported in the range. */
+            recent: {
+                id: string;
+                code: string;
+                title: string;
+                reporter: string;
+                /** @enum {string} */
+                status: "open" | "resolved";
+                /** Format: date-time */
+                created_at: string;
+            }[];
+            /** @description The 10 newest sessions that ended without media bytes. */
+            failed_starts: {
+                /** @description The user's display name. */
+                user: string;
+                /** @description "Show S1E2" for an episode, "Title (Year)" for a movie. */
+                title: string;
+                client_name: string;
+                /** @enum {string} */
+                mode: "direct" | "remux" | "transcode";
+                /** Format: date-time */
+                started_at: string;
+            }[];
+            /** @description Why the sessions of the range closed (`stopped`, `idle`, `expired`, `replaced`, `crashed`), most first. Sessions still open are left out. */
+            end_reasons: components["schemas"]["InsightsCount"][];
+            /** @description Why sessions transcoded, most first; `Unknown` when none was recorded. */
+            transcode_reasons: components["schemas"]["InsightsCount"][];
+            /** @description Playback starts that were refused with a reason. Follows `user_id`, not `library_id`. */
+            refusals: {
+                /**
+                 * @description What `groups` counts by; the `group_by` parameter.
+                 * @enum {string}
+                 */
+                group_by: "reason" | "client" | "user";
+                /** @description Refused starts per group, most first. The name is the error code, the client name (`Unknown client` when none) or the user's name. */
+                groups: {
+                    name: string;
+                    count: number;
+                    /** Format: date-time */
+                    last_refused_at: string;
+                }[];
+                /** @description The 10 newest refused starts. */
+                recent: {
+                    user: string;
+                    /** @description "Show S1E2" for an episode, "Title (Year)" for a movie, "Unknown title" when it no longer exists. */
+                    title: string;
+                    /** @description Empty when the client sent none. */
+                    client_name: string;
+                    /** @description The error code of the refusal, such as `cannot_play`. */
+                    reason: string;
+                    /** Format: date-time */
+                    refused_at: string;
+                }[];
+            };
+            /** @description What players reported about their own sessions, in the range of the report's arrival. Follows `user_id`, not `library_id`. A session has one report; a newer one replaces the older. */
+            player_reports: {
+                reports: number;
+                /** @description Reports of a player that never showed a picture. */
+                without_first_frame: number;
+                /** @description Reports that carry a player error code. */
+                with_error: number;
+                /** @description Times playback stalled, summed over the reports. */
+                stalls: number;
+                /** @description Time spent stalled, summed over the reports. */
+                stalled_ms: number;
+                /** @description The median time to the first picture; null when no report gave one. */
+                median_first_frame_ms: number | null;
+                /** @description Reports per player error code, most first. */
+                errors: components["schemas"]["InsightsCount"][];
+                /** @description The 10 newest reports. */
+                recent: {
+                    session_id: string;
+                    user: string;
+                    /** @description `Unknown client` when the session is not in the range's history. */
+                    client_name: string;
+                    /** Format: date-time */
+                    reported_at: string;
+                    first_frame: boolean;
+                    first_frame_ms: number | null;
+                    /** @description Empty when the player had none. */
+                    error_code: string;
+                    error_message: string;
+                    stall_count: number;
+                    stall_ms: number;
+                    played_ms: number;
+                }[];
+            };
+        };
+        /**
          * @description One directory and its subdirectories, from `listDirectories`. `entries`
          *     is always an array, empty when the directory has no subdirectories.
          */
@@ -10977,7 +12162,7 @@ export interface components {
             runs_as_task: boolean;
             /** @description How the last pass went. Only on timers that report it (the `.strm` export, `export.strm`); absent before the first pass. */
             status?: components["schemas"]["RunStatus"];
-            /** @description The state of a server that listens rather than runs passes. Only on the NFS export (`export.nfs`). */
+            /** @description The state of a server that listens rather than runs passes. Only on the NFS export (`export.nfs`) and the listener for Jellyfin apps (`export.jellyfin`). */
             listener?: components["schemas"]["ListenerStatus"];
             /** @description The state of the library mount. Only on `export.mount`. */
             mount?: components["schemas"]["MountStatus"];
@@ -13425,6 +14610,20 @@ export interface components {
             };
         };
         /**
+         * @description The user sent too many wrong device codes (`too_many_attempts`). The
+         *     wait applies even to a right code.
+         */
+        TooManyDeviceCodes: {
+            headers: {
+                /** @description Seconds to wait. */
+                "Retry-After"?: number;
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /**
          * @description The caller is not allowed to do this (`forbidden`: the operation needs
          *     an administrator).
          */
@@ -13494,6 +14693,30 @@ export interface components {
     };
     parameters: {
         /**
+         * @description The start of the range, inclusive. Default: 30 days before `to`. A
+         *     range longer than 3660 days, or one whose `from` is not before `to`,
+         *     is a 400.
+         */
+        InsightsFrom: string;
+        /** @description The end of the range, exclusive. Default and maximum is now. */
+        InsightsTo: string;
+        /**
+         * @description An IANA time zone such as `Europe/Berlin`. Buckets and the hour-of-week
+         *     grid are cut in this zone. An unknown zone is a 400.
+         */
+        InsightsTz: string;
+        /** @description Only titles in this library. An unknown id gives empty lists, not a 404. */
+        InsightsLibraryId: string;
+        /** @description Only this user's playback. An unknown id gives empty lists, not a 404. */
+        InsightsUserId: string;
+        /**
+         * @description Leave out of the lists of sessions the rows that stand for fewer than
+         *     this many sessions (a client, a version, a resolution, a codec, a
+         *     reason, a person). Totals in `summary` still count every session.
+         *     Default 0: leave nothing out.
+         */
+        InsightsMinSessions: number;
+        /**
          * @description The width in pixels the client wants; the height keeps the aspect
          *     ratio. It snaps up to the smallest of 320, 640, 960, 1280 and 1920
          *     that is at least `w` (`w=1` gives 320, `w=700` gives 960). A `w`
@@ -13506,6 +14729,8 @@ export interface components {
          */
         ImageWidth: number;
         Id: string;
+        /** @description The six-digit code the device shows. */
+        DeviceSignInCode: string;
         /**
          * @description What to do with the library files that stream from a source the
          *     request takes away (see `getDownloadClientDependents`). `keep`: the
@@ -13559,6 +14784,8 @@ export interface components {
         FilterYear: number;
         /** @description Only movies in this collection. Series never match. */
         FilterCollectionId: string;
+        /** @description Leave out the unmatched titles that metadata has not looked up yet, so a new title is listed only once its first lookup has ended, matched or not. A title of a library with `auto_metadata` off is always listed. Home sets it; a library page leaves it off. */
+        FilterLookedUp: boolean;
         /** @description Also list monitored titles that have no video file yet, such as a request that is still downloading; their `available` is false. A library page sets it; Home rows leave it off. */
         FilterRequested: boolean;
     };
@@ -13815,6 +15042,516 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
+        };
+    };
+    getInsightsPlayback: {
+        parameters: {
+            query?: {
+                /**
+                 * @description The start of the range, inclusive. Default: 30 days before `to`. A
+                 *     range longer than 3660 days, or one whose `from` is not before `to`,
+                 *     is a 400.
+                 */
+                from?: components["parameters"]["InsightsFrom"];
+                /** @description The end of the range, exclusive. Default and maximum is now. */
+                to?: components["parameters"]["InsightsTo"];
+                /**
+                 * @description An IANA time zone such as `Europe/Berlin`. Buckets and the hour-of-week
+                 *     grid are cut in this zone. An unknown zone is a 400.
+                 */
+                tz?: components["parameters"]["InsightsTz"];
+                /** @description Only titles in this library. An unknown id gives empty lists, not a 404. */
+                library_id?: components["parameters"]["InsightsLibraryId"];
+                /** @description Only this user's playback. An unknown id gives empty lists, not a 404. */
+                user_id?: components["parameters"]["InsightsUserId"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The playback insights. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InsightsPlayback"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getInsightsTitles: {
+        parameters: {
+            query?: {
+                /**
+                 * @description The start of the range, inclusive. Default: 30 days before `to`. A
+                 *     range longer than 3660 days, or one whose `from` is not before `to`,
+                 *     is a 400.
+                 */
+                from?: components["parameters"]["InsightsFrom"];
+                /** @description The end of the range, exclusive. Default and maximum is now. */
+                to?: components["parameters"]["InsightsTo"];
+                /**
+                 * @description An IANA time zone such as `Europe/Berlin`. Buckets and the hour-of-week
+                 *     grid are cut in this zone. An unknown zone is a 400.
+                 */
+                tz?: components["parameters"]["InsightsTz"];
+                /** @description Only titles in this library. An unknown id gives empty lists, not a 404. */
+                library_id?: components["parameters"]["InsightsLibraryId"];
+                /** @description Only this user's playback. An unknown id gives empty lists, not a 404. */
+                user_id?: components["parameters"]["InsightsUserId"];
+                /** @description How the top lists are ranked. */
+                sort?: "plays" | "watch" | "viewers";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The titles insights. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InsightsTitles"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getInsightsLibrary: {
+        parameters: {
+            query?: {
+                /**
+                 * @description The start of the range, inclusive. Default: 30 days before `to`. A
+                 *     range longer than 3660 days, or one whose `from` is not before `to`,
+                 *     is a 400.
+                 */
+                from?: components["parameters"]["InsightsFrom"];
+                /** @description The end of the range, exclusive. Default and maximum is now. */
+                to?: components["parameters"]["InsightsTo"];
+                /**
+                 * @description An IANA time zone such as `Europe/Berlin`. Buckets and the hour-of-week
+                 *     grid are cut in this zone. An unknown zone is a 400.
+                 */
+                tz?: components["parameters"]["InsightsTz"];
+                /** @description Only titles in this library. An unknown id gives empty lists, not a 404. */
+                library_id?: components["parameters"]["InsightsLibraryId"];
+                /** @description Only this user's playback. An unknown id gives empty lists, not a 404. */
+                user_id?: components["parameters"]["InsightsUserId"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The library insights. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InsightsLibrary"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getInsightsPeople: {
+        parameters: {
+            query?: {
+                /**
+                 * @description The start of the range, inclusive. Default: 30 days before `to`. A
+                 *     range longer than 3660 days, or one whose `from` is not before `to`,
+                 *     is a 400.
+                 */
+                from?: components["parameters"]["InsightsFrom"];
+                /** @description The end of the range, exclusive. Default and maximum is now. */
+                to?: components["parameters"]["InsightsTo"];
+                /**
+                 * @description An IANA time zone such as `Europe/Berlin`. Buckets and the hour-of-week
+                 *     grid are cut in this zone. An unknown zone is a 400.
+                 */
+                tz?: components["parameters"]["InsightsTz"];
+                /** @description Only titles in this library. An unknown id gives empty lists, not a 404. */
+                library_id?: components["parameters"]["InsightsLibraryId"];
+                /** @description Only this user's playback. An unknown id gives empty lists, not a 404. */
+                user_id?: components["parameters"]["InsightsUserId"];
+                /** @description Only users whose name contains this text, ignoring case. At most 200 characters. */
+                q?: string;
+                /**
+                 * @description `watch` (most watch time first), `plays` (most plays first),
+                 *     `last_seen` (latest session first) or `name` (A to Z). Ties break by
+                 *     the other counts, then name, then id.
+                 */
+                sort?: "watch" | "plays" | "last_seen" | "name";
+                /** @description Users per page. */
+                limit?: number;
+                /** @description Users to skip in the sorted list. */
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The people insights. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InsightsPeople"];
+                };
+            };
+            /**
+             * @description A range parameter is invalid (`invalid_time`, `invalid_window`), or
+             *     `invalid_sort`, `invalid_query` (`q` too long) or `invalid_limit`
+             *     (`limit` out of range, or `offset` negative or not a number).
+             */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getInsightsDevices: {
+        parameters: {
+            query?: {
+                /**
+                 * @description The start of the range, inclusive. Default: 30 days before `to`. A
+                 *     range longer than 3660 days, or one whose `from` is not before `to`,
+                 *     is a 400.
+                 */
+                from?: components["parameters"]["InsightsFrom"];
+                /** @description The end of the range, exclusive. Default and maximum is now. */
+                to?: components["parameters"]["InsightsTo"];
+                /**
+                 * @description An IANA time zone such as `Europe/Berlin`. Buckets and the hour-of-week
+                 *     grid are cut in this zone. An unknown zone is a 400.
+                 */
+                tz?: components["parameters"]["InsightsTz"];
+                /** @description Only titles in this library. An unknown id gives empty lists, not a 404. */
+                library_id?: components["parameters"]["InsightsLibraryId"];
+                /** @description Only this user's playback. An unknown id gives empty lists, not a 404. */
+                user_id?: components["parameters"]["InsightsUserId"];
+                /**
+                 * @description Leave out of the lists of sessions the rows that stand for fewer than
+                 *     this many sessions (a client, a version, a resolution, a codec, a
+                 *     reason, a person). Totals in `summary` still count every session.
+                 *     Default 0: leave nothing out.
+                 */
+                min_sessions?: components["parameters"]["InsightsMinSessions"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The devices insights. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InsightsDevices"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getInsightsBandwidth: {
+        parameters: {
+            query?: {
+                /**
+                 * @description The start of the range, inclusive. Default: 30 days before `to`. A
+                 *     range longer than 3660 days, or one whose `from` is not before `to`,
+                 *     is a 400.
+                 */
+                from?: components["parameters"]["InsightsFrom"];
+                /** @description The end of the range, exclusive. Default and maximum is now. */
+                to?: components["parameters"]["InsightsTo"];
+                /**
+                 * @description An IANA time zone such as `Europe/Berlin`. Buckets and the hour-of-week
+                 *     grid are cut in this zone. An unknown zone is a 400.
+                 */
+                tz?: components["parameters"]["InsightsTz"];
+                /** @description Only titles in this library. An unknown id gives empty lists, not a 404. */
+                library_id?: components["parameters"]["InsightsLibraryId"];
+                /** @description Only this user's playback. An unknown id gives empty lists, not a 404. */
+                user_id?: components["parameters"]["InsightsUserId"];
+                /**
+                 * @description Leave out of the lists of sessions the rows that stand for fewer than
+                 *     this many sessions (a client, a version, a resolution, a codec, a
+                 *     reason, a person). Totals in `summary` still count every session.
+                 *     Default 0: leave nothing out.
+                 */
+                min_sessions?: components["parameters"]["InsightsMinSessions"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The bandwidth insights. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InsightsBandwidth"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getInsightsProblems: {
+        parameters: {
+            query?: {
+                /**
+                 * @description The start of the range, inclusive. Default: 30 days before `to`. A
+                 *     range longer than 3660 days, or one whose `from` is not before `to`,
+                 *     is a 400.
+                 */
+                from?: components["parameters"]["InsightsFrom"];
+                /** @description The end of the range, exclusive. Default and maximum is now. */
+                to?: components["parameters"]["InsightsTo"];
+                /**
+                 * @description An IANA time zone such as `Europe/Berlin`. Buckets and the hour-of-week
+                 *     grid are cut in this zone. An unknown zone is a 400.
+                 */
+                tz?: components["parameters"]["InsightsTz"];
+                /** @description Only titles in this library. An unknown id gives empty lists, not a 404. */
+                library_id?: components["parameters"]["InsightsLibraryId"];
+                /** @description Only this user's playback. An unknown id gives empty lists, not a 404. */
+                user_id?: components["parameters"]["InsightsUserId"];
+                /**
+                 * @description Leave out of the lists of sessions the rows that stand for fewer than
+                 *     this many sessions (a client, a version, a resolution, a codec, a
+                 *     reason, a person). Totals in `summary` still count every session.
+                 *     Default 0: leave nothing out.
+                 */
+                min_sessions?: components["parameters"]["InsightsMinSessions"];
+                /** @description What `refusals.groups` counts refused starts by. */
+                group_by?: "reason" | "client" | "user";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The problems insights. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InsightsProblems"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getInsightsHistory: {
+        parameters: {
+            query?: {
+                /**
+                 * @description The start of the range, inclusive. Default: 30 days before `to`. A
+                 *     range longer than 3660 days, or one whose `from` is not before `to`,
+                 *     is a 400.
+                 */
+                from?: components["parameters"]["InsightsFrom"];
+                /** @description The end of the range, exclusive. Default and maximum is now. */
+                to?: components["parameters"]["InsightsTo"];
+                /**
+                 * @description An IANA time zone such as `Europe/Berlin`. Buckets and the hour-of-week
+                 *     grid are cut in this zone. An unknown zone is a 400.
+                 */
+                tz?: components["parameters"]["InsightsTz"];
+                /** @description Only titles in this library. An unknown id gives empty lists, not a 404. */
+                library_id?: components["parameters"]["InsightsLibraryId"];
+                /** @description Only this user's playback. An unknown id gives empty lists, not a 404. */
+                user_id?: components["parameters"]["InsightsUserId"];
+                /**
+                 * @description Only sessions of this movie or show (all of a show's episodes).
+                 *     Needs `title_id`.
+                 */
+                title_kind?: "movie" | "series";
+                /** @description The movie or show id. Needs `title_kind`. An unknown id gives an empty list. */
+                title_id?: string;
+                /** @description Only sessions of the client with exactly this name. `Unknown client` matches sessions that sent none. */
+                client_name?: string;
+                /** @description Only sessions with this mode (`direct`, direct play; `remux`, direct stream; `transcode`). */
+                mode?: "direct" | "remux" | "transcode";
+                /** @description Only sessions with this play method. */
+                play_method?: "direct_play" | "direct_stream" | "transcode";
+                /**
+                 * @description `true`: only sessions that ended without any media bytes (see
+                 *     `InsightsProblems`). `false`: only the others. Absent: all.
+                 */
+                failed_start?: boolean;
+                /** @description The `next_cursor` of the previous page. */
+                cursor?: string;
+                /** @description Sessions per page. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of sessions. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InsightsHistory"];
+                };
+            };
+            /**
+             * @description A range parameter is invalid (`invalid_time`, `invalid_window`), or
+             *     `invalid_kind` (`title_kind` or `mode`, or only one of `title_kind`
+             *     and `title_id`), `invalid_query` (`failed_start`, `client_name`),
+             *     `invalid_cursor` or `invalid_limit`.
+             */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getInsightsTitle: {
+        parameters: {
+            query?: {
+                /**
+                 * @description The start of the range, inclusive. Default: 30 days before `to`. A
+                 *     range longer than 3660 days, or one whose `from` is not before `to`,
+                 *     is a 400.
+                 */
+                from?: components["parameters"]["InsightsFrom"];
+                /** @description The end of the range, exclusive. Default and maximum is now. */
+                to?: components["parameters"]["InsightsTo"];
+                /**
+                 * @description An IANA time zone such as `Europe/Berlin`. Buckets and the hour-of-week
+                 *     grid are cut in this zone. An unknown zone is a 400.
+                 */
+                tz?: components["parameters"]["InsightsTz"];
+                /** @description Only titles in this library. An unknown id gives empty lists, not a 404. */
+                library_id?: components["parameters"]["InsightsLibraryId"];
+                /** @description Only this user's playback. An unknown id gives empty lists, not a 404. */
+                user_id?: components["parameters"]["InsightsUserId"];
+            };
+            header?: never;
+            path: {
+                kind: "movie" | "series";
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The title's insights. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InsightsTitle"];
+                };
+            };
+            /**
+             * @description A range parameter is invalid (`invalid_time`, `invalid_window`), or
+             *     `invalid_kind` (`kind` is not `movie` or `series`).
+             */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getInsightsPerson: {
+        parameters: {
+            query?: {
+                /**
+                 * @description The start of the range, inclusive. Default: 30 days before `to`. A
+                 *     range longer than 3660 days, or one whose `from` is not before `to`,
+                 *     is a 400.
+                 */
+                from?: components["parameters"]["InsightsFrom"];
+                /** @description The end of the range, exclusive. Default and maximum is now. */
+                to?: components["parameters"]["InsightsTo"];
+                /**
+                 * @description An IANA time zone such as `Europe/Berlin`. Buckets and the hour-of-week
+                 *     grid are cut in this zone. An unknown zone is a 400.
+                 */
+                tz?: components["parameters"]["InsightsTz"];
+                /** @description Only titles in this library. An unknown id gives empty lists, not a 404. */
+                library_id?: components["parameters"]["InsightsLibraryId"];
+            };
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The person's insights. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InsightsPerson"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     getStreams: {
@@ -16877,6 +18614,37 @@ export interface operations {
             403: components["responses"]["Forbidden"];
         };
     };
+    restartServer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The restart has started. The body is an empty object. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            /** @description The process cannot restart (`can_restart` is false). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     getTranscodeHardware: {
         parameters: {
             query?: never;
@@ -18773,6 +20541,10 @@ export interface operations {
                 limit?: components["parameters"]["Limit"];
                 /** @description The opaque `next_cursor` of the previous page. */
                 cursor?: components["parameters"]["Cursor"];
+                /** @description Rows to skip from the top of the list. Not with `cursor`. */
+                offset?: number;
+                /** @description Also answer `total`, the number of titles the filters match. */
+                total?: boolean;
                 /**
                  * @description The order of the page. `added_desc` (newest added first), `release_desc`
                  *     (newest release first; titles with no date last), `rating_desc` (best
@@ -18806,6 +20578,8 @@ export interface operations {
                 collection_id?: components["parameters"]["FilterCollectionId"];
                 /** @description Also list monitored titles that have no video file yet, such as a request that is still downloading; their `available` is false. A library page sets it; Home rows leave it off. */
                 requested?: components["parameters"]["FilterRequested"];
+                /** @description Leave out the unmatched titles that metadata has not looked up yet, so a new title is listed only once its first lookup has ended, matched or not. A title of a library with `auto_metadata` off is always listed. Home sets it; a library page leaves it off. */
+                looked_up?: components["parameters"]["FilterLookedUp"];
             };
             header?: never;
             path?: never;
@@ -19006,6 +20780,8 @@ export interface operations {
                 year?: components["parameters"]["FilterYear"];
                 /** @description Only movies in this collection. Series never match. */
                 collection_id?: components["parameters"]["FilterCollectionId"];
+                /** @description Leave out the unmatched titles that metadata has not looked up yet, so a new title is listed only once its first lookup has ended, matched or not. A title of a library with `auto_metadata` off is always listed. Home sets it; a library page leaves it off. */
+                looked_up?: components["parameters"]["FilterLookedUp"];
             };
             header?: never;
             path: {
@@ -19061,6 +20837,8 @@ export interface operations {
                  *     sort does not work with another.
                  */
                 sort?: components["parameters"]["TitleSort"];
+                /** @description Leave out the unmatched titles that metadata has not looked up yet, so a new title is listed only once its first lookup has ended, matched or not. A title of a library with `auto_metadata` off is always listed. Home sets it; a library page leaves it off. */
+                looked_up?: components["parameters"]["FilterLookedUp"];
             };
             header?: never;
             path: {
@@ -20611,6 +22389,81 @@ export interface operations {
             };
         };
     };
+    stopPlaybackSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The playback session id (the `session` claim of the signed media link). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Stopped, or it had already ended. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            /** @description No such session for this user (`session_not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    reportPlaybackSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The playback session id (the `session` claim of the signed media link). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlaybackReport"];
+            };
+        };
+        responses: {
+            /** @description Stored. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The body is malformed or has an unknown field (`invalid_json`), or a value is out of range (`invalid_player_report`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            /** @description No such session for this user (`session_not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     startFileDownload: {
         parameters: {
             query?: never;
@@ -20635,39 +22488,6 @@ export interface operations {
             /**
              * @description Unknown or removed file, a file no longer on disk, or a file in a
              *     library the user may not see (`not_found`).
-             */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    stopPlaybackSession: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: components["parameters"]["Id"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Stopped. */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            401: components["responses"]["Unauthenticated"];
-            /**
-             * @description No open session with this id for the caller (`not_found`): unknown,
-             *     already stopped or gone, or another user's.
              */
             404: {
                 headers: {
@@ -21723,6 +23543,261 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+        };
+    };
+    startDeviceSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeviceSignInStart"];
+            };
+        };
+        responses: {
+            /** @description The sign-in started. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceSignInStarted"];
+                };
+            };
+            /**
+             * @description The body is malformed (`invalid_json`), or a device field is
+             *     empty, longer than 128 characters or has a control character
+             *     (`invalid_device`; `details.field` names it).
+             */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Too many sign-ins started (`rate_limited`). Wait `Retry-After` seconds. */
+            429: {
+                headers: {
+                    /** @description Seconds to wait. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    pollDeviceSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeviceSignInSecret"];
+            };
+        };
+        responses: {
+            /** @description The sign-in. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceSignIn"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            /** @description The sign-in is unknown, denied or expired (`device_sign_in_not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    redeemDeviceSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeviceSignInSecret"];
+            };
+        };
+        responses: {
+            /** @description Signed in. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            /**
+             * @description The sign-in is unknown, denied or expired, its user is disabled,
+             *     or its session ended (`device_sign_in_not_found`).
+             */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Nobody approved the sign-in yet (`device_sign_in_pending`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getDeviceSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The six-digit code the device shows. */
+                code: components["parameters"]["DeviceSignInCode"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The waiting sign-in. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceSignIn"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            /** @description No sign-in waits with the code (`device_sign_in_not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The sign-in is approved already (`device_sign_in_approved`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["TooManyDeviceCodes"];
+        };
+    };
+    approveDeviceSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The six-digit code the device shows. */
+                code: components["parameters"]["DeviceSignInCode"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The approved sign-in. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceSignIn"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            /** @description No sign-in waits with the code (`device_sign_in_not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The sign-in is approved already (`device_sign_in_approved`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["TooManyDeviceCodes"];
+        };
+    };
+    denyDeviceSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The six-digit code the device shows. */
+                code: components["parameters"]["DeviceSignInCode"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Refused. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            /** @description No sign-in waits with the code (`device_sign_in_not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The sign-in is approved already (`device_sign_in_approved`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["TooManyDeviceCodes"];
         };
     };
     listMyPasskeys: {

@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use super::probe::probe_task;
 use super::shows::ShowIndex;
-use super::{add_failures, FileError, Owner, Progress, Result as ScanResult, Scanner};
+use super::{add_failures, add_skipped, FileError, Owner, Progress, Result as ScanResult, Scanner};
 use moss_catalog::parse::is_video_file;
 use moss_catalog::{Library, VideoFile};
 use moss_jobs::tasks::{self, NewTask, Priority, Runtime, Task, TaskFailure};
@@ -127,6 +127,7 @@ pub(crate) async fn walk(
         state,
         prio: task.priority,
         show: None,
+        read: HashMap::new(),
         movies: HashMap::new(),
         movie_merges: scanner.store.merge_count(),
         created: Vec::new(),
@@ -260,6 +261,9 @@ struct Walker<'a> {
     state: WalkState,
     prio: Priority,
     show: Option<ShowIndex>,
+    /// How the files of the directory being walked read, for a shows library:
+    /// a file's own name and its folder's other files both count.
+    read: HashMap<String, moss_catalog::parse::ParsedShow>,
     /// The movie ids found or created by this walk, keyed by parsed title and
     /// year.
     movies: HashMap<String, String>,
@@ -359,6 +363,14 @@ impl Walker<'_> {
                 .filter(|e| !e.is_dir && is_video_file(&e.name) && !self.skipped(rel, &e.name))
                 .map(|e| e.name.clone())
                 .collect();
+            if self.show.is_some() {
+                let shows = moss_catalog::parse::episodes_in_folder(rel, &names);
+                self.read = names
+                    .iter()
+                    .map(|name| moss_catalog::parse::path_join(rel, name))
+                    .zip(shows)
+                    .collect();
+            }
             let batch = enqueue_batch();
             let mut start = 0;
             while start < names.len() {
@@ -503,6 +515,7 @@ impl Walker<'_> {
             match ex {
                 None => {
                     let Some(owner) = self.resolve(&disk.rel).await? else {
+                        self.skip(&disk.rel);
                         continue;
                     };
                     let mut file = VideoFile {
@@ -611,11 +624,33 @@ impl Walker<'_> {
         result.map_err(|e| TaskFailure::plain(format!("scan: {e}")))
     }
 
+    /// Notes a file of a shows library that is no episode, so the result says
+    /// what the scan saw and did not add.
+    fn skip(&mut self, rel: &str) {
+        let parsed = self
+            .read
+            .get(rel)
+            .cloned()
+            .unwrap_or_else(|| moss_catalog::parse::parse_show(rel));
+        let why = if parsed.episodes.is_empty() {
+            "no episode number in the name (S01E02, 1x02, Episode 4, or a run of numbered files)"
+        } else {
+            "no series title: put the file in a folder named for the show"
+        };
+        add_skipped(&mut self.state.result, rel, why);
+    }
+
     /// Resolves one new file to its owner, creating rows as needed.
     async fn resolve(&mut self, rel: &str) -> std::result::Result<Option<Owner>, TaskFailure> {
         if let Some(show) = &mut self.show {
+            // A file of the directory being walked reads with its folder in
+            // view; an on-demand file (no directory listing) reads alone.
+            let parsed = match self.read.get(rel) {
+                Some(parsed) => parsed.clone(),
+                None => moss_catalog::parse::parse_show(rel),
+            };
             let owner = show
-                .owner_for(rel)
+                .owner_of(rel, parsed)
                 .await
                 .map_err(|e| TaskFailure::plain(format!("scan: {e}")))?;
             for id in show.created.drain(..) {

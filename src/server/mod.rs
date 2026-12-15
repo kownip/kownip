@@ -7,6 +7,7 @@
 //! browser endpoints. Anything else is left for the
 //! web UI.
 
+mod device_signin;
 pub mod events;
 mod external;
 mod https_redirect;
@@ -63,6 +64,8 @@ pub struct Deps {
     pub passkeys: Arc<moss_accounts::passkeys::Service>,
     /// The one-time login codes service.
     pub login_codes: Arc<moss_accounts::logincodes::Service>,
+    /// Device sign-in.
+    pub device_signin: Arc<moss_accounts::devicesignin::Service>,
     /// The live sign-in settings: the public URL, passkeys and the OpenID
     /// Connect provider. Read per request, so a settings change shows at once.
     pub signin: Arc<moss_accounts::signin::SignIn>,
@@ -91,6 +94,9 @@ pub struct Deps {
     /// The playback start handler; when set, `POST /api/v1/items/{id}/playback`
     /// is served.
     pub playback: Option<Arc<moss_playback::start::Handler>>,
+    /// The playback session handler; when set, a player can stop its session
+    /// and report how it went.
+    pub playback_sessions: Option<Arc<moss_playback::session_http::Handler>>,
     /// The watch-progress handler; when set, the progress and
     /// continue-watching routes are served.
     pub progress: Option<Arc<moss_playback::progress::http::Handler>>,
@@ -102,9 +108,6 @@ pub struct Deps {
     /// The original-file downloads; when set, `POST /api/v1/files/{id}/download`
     /// is served (the link it issues is served by `video`).
     pub downloads: Option<Arc<moss_files::download::Downloads>>,
-    /// Ends playback sessions; when set, `DELETE /api/v1/playback/sessions/{id}`
-    /// is served.
-    pub playback_stop: Option<Arc<crate::server::playback::PlaybackStop>>,
     /// Other apps' access: when set, the `/x/` per-file URLs and the
     /// access-key admin routes are served.
     pub exports: Option<Arc<moss_files::Exports>>,
@@ -137,6 +140,10 @@ pub struct Deps {
     /// The settings service; when set, `GET` and `PATCH
     /// /api/v1/admin/config` are served.
     pub settings: Option<Arc<moss_admin::settings::service::Service>>,
+    /// Restarts the whole process; when set, `POST
+    /// /api/v1/admin/server/restart` is served and the settings answer says
+    /// `can_restart`.
+    pub restart: Option<moss_admin::settings::http::Restart>,
     /// The metrics history; when set, `GET /api/v1/admin/metrics` is served.
     pub metrics_history: Option<Arc<moss_admin::metricshistory::Ring>>,
     /// Mounts the admin file browser at `GET /api/v1/admin/fs`.
@@ -156,6 +163,9 @@ pub struct Deps {
     pub streams_positions: Option<Arc<dyn moss_admin::streams::Positions>>,
     /// The dashboard's recently watched section; `None` leaves it out.
     pub watching_source: Option<moss_admin::dashboard::http::WatchingSource>,
+    /// The users with an open playback session; when set, the insights routes
+    /// (`/api/v1/admin/insights/...`) are served.
+    pub insights_live: Option<moss_admin::insights::LiveFn>,
     /// Mounts the user administration routes. It needs `access`.
     pub useradmin: bool,
     /// The Lounge Rooms, told when access or a library changes.
@@ -390,6 +400,7 @@ impl Server {
             .add("POST /api/v1/auth/setup", Level::Public, setup);
         passkeys::routes(&mut mux, &deps);
         login_codes::routes(&mut mux, &deps);
+        device_signin::routes(&mut mux, &deps);
         oidc::routes(&mut mux, &deps);
         external::routes(&mut mux, &deps);
 
@@ -503,11 +514,11 @@ impl Server {
         if let Some(playback) = deps.playback.clone() {
             playback.routes(&mut mux);
         }
+        if let Some(sessions) = deps.playback_sessions.clone() {
+            sessions.routes(&mut mux);
+        }
         if let Some(progress) = deps.progress.clone() {
             progress.routes(&mut mux);
-        }
-        if let Some(stop) = deps.playback_stop.clone() {
-            stop.routes(&mut mux);
         }
         if let Some(activity) = deps.activity.clone() {
             activity.routes(&mut mux);
@@ -519,10 +530,13 @@ impl Server {
             Arc::new(moss_catalog::Store::new(deps.db.clone())),
         );
         if let Some(settings) = deps.settings.clone() {
-            moss_admin::settings::http::Handler::new(settings)
+            let mut handler = moss_admin::settings::http::Handler::new(settings)
                 .with_passkeys(Arc::clone(&deps.passkeys))
-                .with_proxies(Arc::clone(&deps.trusted_proxies))
-                .routes(&mut mux);
+                .with_proxies(Arc::clone(&deps.trusted_proxies));
+            if let Some(restart) = deps.restart.clone() {
+                handler = handler.with_restart(restart);
+            }
+            handler.routes(&mut mux);
         }
         if let Some(history) = deps.metrics_history.clone() {
             moss_admin::metricshistory::http::Handler::new(history).routes(&mut mux);
@@ -597,6 +611,9 @@ impl Server {
         }
         moss_admin::dashboard::Handler::new(dashboard_sources(&deps, jobs.as_ref()))
             .routes(&mut mux);
+        if let Some(live) = deps.insights_live.clone() {
+            moss_admin::insights::Handler::new(deps.db.clone(), live).routes(&mut mux);
+        }
         if let Some(diagnostics) = deps.diagnostics.clone() {
             moss_admin::diagnostics::http::Handler::new(diagnostics).routes(&mut mux);
         }
@@ -692,12 +709,53 @@ impl Server {
                 Arc::clone(&self.metrics),
                 moss_platform::metrics::http::track,
             ))
+            .layer(axum::middleware::from_fn(browser_headers))
             .layer(axum::middleware::from_fn(api::requestid::assign))
             .layer(axum::middleware::from_fn_with_state(
                 self.trusted_proxies,
                 client_addr::assign,
             ))
     }
+}
+
+/// The mounts whose answers go out as their handler made them: vod's bytes
+/// and headers are compared with fixed files, and the players and WebDAV
+/// clients that read the other two are not browsers showing pages.
+const BYTE_MOUNTS: &[&str] = &["/video/", "/x/", "/dav/"];
+
+/// Adds the headers that tell a browser how far to trust an answer, to
+/// every answer outside [`BYTE_MOUNTS`] that does not set them itself:
+///
+/// - `X-Content-Type-Options: nosniff`: the declared type is the type, so an
+///   image or a subtitle file from a library is never run as a page or a
+///   script.
+/// - `X-Frame-Options: SAMEORIGIN` and `Content-Security-Policy:
+///   frame-ancestors 'self'`: only kownip's own pages may show kownip in a
+///   frame. A page on a sibling host (same home domain, so the session
+///   cookie is sent) could otherwise lay the admin pages under its own
+///   buttons. An answer with its own policy keeps it.
+/// - `Referrer-Policy: same-origin`: a link out of kownip does not tell the
+///   other site where it came from.
+async fn browser_headers(request: Request, next: Next) -> Response {
+    let exact = BYTE_MOUNTS
+        .iter()
+        .any(|mount| request.uri().path().starts_with(mount));
+    let mut response = next.run(request).await;
+    if exact {
+        return response;
+    }
+    let headers = response.headers_mut();
+    for (name, value) in [
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        (header::X_FRAME_OPTIONS, "SAMEORIGIN"),
+        (header::REFERRER_POLICY, "same-origin"),
+        (header::CONTENT_SECURITY_POLICY, "frame-ancestors 'self'"),
+    ] {
+        if !headers.contains_key(&name) {
+            headers.insert(name, HeaderValue::from_static(value));
+        }
+    }
+    response
 }
 
 /// Turns a handler panic into a JSON 500 and a log entry instead of a dropped
@@ -984,45 +1042,21 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
 
     // The playback start, with every collaborator the app holds.
     let playback = Arc::new(
-        start::Handler::new(
-            Arc::clone(&app.store) as Arc<dyn start::Items>,
-            Arc::new(StartEngine {
-                inner: Arc::clone(&app.engine),
-            }) as Arc<dyn start::Engine>,
-            Arc::clone(&app.signer) as Arc<dyn start::Signer>,
-            app.playback_link_ttl(),
-        )
-        .with_progress(Arc::new(
-            playback_progress::resume::ResumeLookup::new(Arc::clone(&app.progress))
-                .with_thresholds(Some(Arc::clone(&app.thresholds))),
-        ))
-        .with_defaults(Arc::clone(&app.playback_defaults))
-        .with_user_preferences(Arc::new(start::StoredPreferences::new(Arc::clone(
-            &app.preferences,
-        ))))
-        .with_db(app.db.clone())
-        .with_segments()
-        .with_access(
-            Arc::clone(&access),
-            Arc::clone(&app.store) as Arc<dyn start::OwnerLibraries>,
-        )
-        .with_prober(
-            Arc::clone(&app.scanner) as Arc<dyn moss_catalog::probe::Prober>,
-            start::DEFAULT_PROBE_TIMEOUT,
-        )
-        .with_sources(Arc::new(
-            moss_playback::sources::StreamSources::new(Arc::clone(&app.store))
-                .with_opener(Arc::clone(&app.opener)),
-        ))
-        .with_room_passes(Arc::clone(&app.lounges) as Arc<dyn start::RoomPasses>)
-        .with_admission(Arc::clone(&app.transcode_limit) as Arc<dyn start::Admission>)
-        .with_ttl_provider({
-            let app = Arc::clone(app);
-            Arc::new(move || app.playback_link_ttl())
-        })
-        .with_sessions(Arc::new(crate::server::playback::StartSessions::new(
+        crate::server::playback::start_service(app.start_parts())
+            .with_room_passes(Arc::clone(&app.lounges) as Arc<dyn start::RoomPasses>),
+    );
+    let playback_sessions = Arc::new(
+        moss_playback::session_http::Handler::new(
             Arc::clone(&app.sessions),
-        ))),
+            moss_playback::history::Store::new(app.db.clone()),
+            moss_playback::history::reports::Store::new(app.db.clone()),
+        )
+        .with_on_stop(
+            Arc::new(crate::server::playback::PlaybackStop::new(Arc::clone(
+                &app.engine,
+            )))
+            .hook(),
+        ),
     );
 
     let progress = Arc::new(
@@ -1054,7 +1088,12 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
             Arc::clone(&app.media_bytes),
             Some(Arc::clone(&app.sessions)),
         )
-        .with_downloads(Arc::clone(&downloads)),
+        .with_downloads(Arc::clone(&downloads))
+        .with_gate(Arc::new(video::Gate::new(
+            Arc::clone(&app.users),
+            Arc::clone(&app.store),
+            Arc::clone(&access),
+        ))),
     );
     let exports = Arc::new(
         moss_files::Exports::new(Arc::clone(&app.store), Arc::clone(&app.media_bytes))
@@ -1080,26 +1119,10 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         crate::server::playback::SessionViews::new(Arc::clone(&app.sessions), names),
     );
 
-    // The sign-in service.
-    let auth_service = Arc::new(auth::Service::new(
-        Arc::clone(&app.users),
-        auth::Config::new(
-            app.config.auth_session_ttl,
-            app.config.auth_session_max_age,
-            app.config.cookie_secure,
-        ),
-    ));
-
     let passkeys_service = Arc::new(moss_accounts::passkeys::Service::new(
         app.db.clone(),
         Arc::clone(&app.users),
         Arc::clone(&app.signin),
-        Arc::new(Timestamp::now),
-    ));
-
-    let login_codes_service = Arc::new(moss_accounts::logincodes::Service::new(
-        app.db.clone(),
-        Arc::clone(&app.users),
         Arc::new(Timestamp::now),
     ));
 
@@ -1132,9 +1155,10 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
     let deps = Deps {
         db: app.db.clone(),
         users: Arc::clone(&app.users),
-        auth: auth_service,
+        auth: Arc::clone(&app.auth),
         passkeys: passkeys_service,
-        login_codes: login_codes_service,
+        login_codes: Arc::clone(&app.login_codes),
+        device_signin: Arc::clone(&app.device_signin),
         signin: Arc::clone(&app.signin),
         oidc_clients: Arc::new(moss_accounts::oidc::clients::Clients::new(
             app.db.clone(),
@@ -1165,14 +1189,11 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
             ),
         ))),
         playback: Some(playback),
+        playback_sessions: Some(playback_sessions),
         progress: Some(progress),
         activity: Some(Arc::clone(&app.activity)),
         video: Some(video),
         downloads: Some(downloads),
-        playback_stop: Some(Arc::new(crate::server::playback::PlaybackStop::new(
-            Arc::clone(&app.sessions),
-            Arc::clone(&app.engine),
-        ))),
         exports: Some(exports),
         access: Some(Arc::clone(&app.access)),
         data_dir: app.config.data_dir.clone(),
@@ -1195,6 +1216,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         scrape_access: Arc::clone(&app.scrape_access),
         memory: Some(Arc::clone(&app.memory)),
         settings: Some(Arc::clone(&app.settings)),
+        restart: app.restart.clone(),
         metrics_history: Some(Arc::clone(&app.history)),
         fs: true,
         schedules: Some((
@@ -1213,6 +1235,16 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
             Arc::clone(&app.store),
             Arc::clone(&app.users),
         ))),
+        insights_live: Some({
+            let registry = Arc::clone(&app.sessions);
+            Arc::new(move |now| {
+                registry
+                    .snapshot(now)
+                    .into_iter()
+                    .map(|view| view.session.user.id)
+                    .collect()
+            })
+        }),
         useradmin: true,
         lounges: Some(app.lounges.as_ref().clone()),
         accessadmin: true,
@@ -1313,25 +1345,6 @@ fn id_attrs(ids: &RequestId) -> Vec<(&'static str, String)> {
         attrs.push(("client_request_id", client.clone()));
     }
     attrs
-}
-
-/// The playback start's view of the engine: the one conversation it has with
-/// it (O31).
-struct StartEngine {
-    inner: Arc<dyn moss_vodengine::Engine>,
-}
-
-#[async_trait::async_trait]
-impl moss_playback::start::Engine for StartEngine {
-    async fn plan(
-        &self,
-        plan: moss_playback::start::EnginePlan,
-    ) -> moss_vodengine::Result<moss_playback::start::EngineAnswers> {
-        moss_vodengine::run_on_engine(&*self.inner, move |sync| {
-            moss_playback::start::plan_on(sync, plan)
-        })
-        .await
-    }
 }
 
 /// The hardware section over the engine's capabilities.
@@ -1724,6 +1737,18 @@ fn login_response(result: auth::LoginResult) -> LoginResponse {
     }
 }
 
+/// The answer when a checked sign-in gets no session. The user was disabled
+/// or removed between the check and the session, which is the same 401 as
+/// any other refused sign-in.
+fn session_refused(e: auth::Error) -> Failure {
+    match e {
+        auth::Error::Users(users::Error::InvalidCredentials) => {
+            api::error(crate::codes::INVALID_CREDENTIALS, "sign-in failed").into()
+        }
+        e => Failure::internal(e),
+    }
+}
+
 /// The answer to a sign-in: the session as JSON and as a cookie.
 fn signed_in(cookie: auth::SessionCookie, result: auth::LoginResult) -> Response {
     let cookie = cookie.set(&result.token, result.expires_at);
@@ -2052,6 +2077,8 @@ mod app_tests_acquisition;
 #[cfg(test)]
 mod app_tests_enforce;
 #[cfg(test)]
+mod app_tests_jellyfin;
+#[cfg(test)]
 mod app_tests_lounge;
 #[cfg(test)]
 mod app_tests_lounge_socket;
@@ -2062,9 +2089,15 @@ mod app_tests_nfs;
 #[cfg(test)]
 mod app_tests_online;
 #[cfg(test)]
+mod hardening_tests;
+#[cfg(test)]
+mod hostile_input_tests;
+#[cfg(test)]
 mod https_tests;
 #[cfg(test)]
 mod job_result_spec_tests;
+#[cfg(test)]
+mod link_gate_tests;
 #[cfg(test)]
 mod oidc_logout_tests;
 #[cfg(test)]

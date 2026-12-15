@@ -1,6 +1,6 @@
 ---
 name: verify-kownip
-description: Drive the real kownip web app (kow on a private moss) in a browser to prove that a feature works as a user sees it, with screenshots, ARIA snapshots and API answers as evidence. Use it after a change to kow or moss that a user can see (the map covers search, the Home layout on wide windows, the settings pages at every width, the Segments tab of the Library settings, reduce motion, player seeking, the Player settings page and the player following it, the player's quality names and PGS subtitles drawn in the browser, the player's debug info panel, the acquisition switch, what is hidden while it is off, reporting a problem with a title or a playback error to the admin's Issues page, and a new server that requests a 4K film from Usenet on demand and plays it), when asked to "verify in the app", or to check a bug report. Never use it against the developer's own servers on 8080, 5174 or 4174.
+description: Drive the real kownip web app (kow on a private moss) in a browser to prove that a feature works as a user sees it, with screenshots, ARIA snapshots and API answers as evidence. Use it after a change to kow or moss that a user can see (the map covers search, the Home layout on wide windows, the settings pages at every width, the Segments tab of the Library settings, reduce motion, player seeking, the Player settings page and the player following it, the player's quality names and PGS subtitles drawn in the browser, the player's debug info panel, the acquisition switch, what is hidden while it is off, reporting a problem with a title or a playback error to the admin's Issues page, signing in a TV with a code from Preferences, a new server that requests a 4K film from Usenet on demand and plays it, and the admin Insights page after a recorded play), when asked to "verify in the app", or to check a bug report. Never use it against the developer's own servers on 8080, 5174 or 4174.
 ---
 
 # verify-kownip
@@ -18,7 +18,9 @@ node --no-warnings $V launch --usenet  # a new server with the seed's Usenet cli
 node --no-warnings $V doctor    # read-only: is this run worth driving?
 node --no-warnings $V drive search-pane          # run journeys/search-pane.mjs, desktop 1280x800
 node --no-warnings $V drive search-page --phone  # the same at 390x844 with touch
+node --no-warnings $V drive ultrawide --webkit  # in Playwright's WebKit (Safari's engine) instead of Chrome
 node --no-warnings $V drive /path/to/my-journey.mjs
+node --no-warnings $V measure shot.png '[["blur","edges",{"x":0,"y":160,"width":900,"height":100}]]'  # pixel checks on any PNG
 VERIFY_BROWSER=webkit node --no-warnings $V drive watch-on-demand-4k   # chrome (default), chromium or webkit
 node --no-warnings $V fuzz acquisition-off --admin --phone --time 4m   # Bombadil: random exploration against properties
 node --no-warnings $V stop      # stop this run, delete its data copy, keep the evidence
@@ -107,7 +109,8 @@ If one line is `FAIL`, do not drive. Fix the cause or `stop` and `launch` again.
 A journey is an ES module with a default export. `drive` gives it these arguments:
 
 - `page`: a Playwright page, signed in as the viewer, desktop size (phone size with `--phone`).
-- `open(who, { phone })`: a new signed-in page in its own browser context. `who` is `'viewer'` or `'admin'`.
+- `open(who, { phone, viewport })`: a new signed-in page in its own browser context. `who` is `'viewer'` or `'admin'`.
+  `viewport` (`{ width, height }`) sets a desktop size other than 1280x800.
 - `app(route)`: the URL of a hash route, for example `app('/search?q=Frieren')`. kow uses the hash router.
 - `expect`: Playwright's `expect`. It works outside the test runner.
 - `step(text)`: writes a line to `steps.log`. Give each step the sub-feature id from the map.
@@ -120,7 +123,7 @@ A journey is an ES module with a default export. `drive` gives it these argument
 - `api(who)`: a moss API session, the admin's if you leave `who` out: `get`, `post`, `put`, `patch`, `del`, and
   `status(path)` for a route that can be absent. Sign in again after a restart.
 - `restartMoss()`: stops this run's moss and starts it on the same data and port, for a setting that applies at start.
-- `phone`.
+- `phone`, `webkit` (true when the engine is WebKit), `state` (`appUrl`, `mossUrl`, `fresh`, `usenet`, `root`).
 
 `VERIFY_BROWSER` chooses the engine: `chrome` (Google Chrome, the default when it is installed), `chromium`
 (Playwright's build, without H.264/HEVC, so moss converts the video) or `webkit` (Safari's engine; kow then uses
@@ -142,6 +145,13 @@ Rules for journeys:
   reason goes in that feature's Gotchas.
 
 Existing journeys are in `journeys/`. Each one names its feature file.
+
+Some layout bugs show only in the pixels (a blur drawn tile by tile, a black square behind a button, art that is not
+drawn). `bin/pixels.mjs` measures a screenshot: `edges` (the sharpest column step against the typical step), `mean`
+(luminance) and `corners` (a box's corners against the page around it). A journey passes its source to
+`page.evaluate` (see `journeys/ultrawide.mjs`). For a browser that `drive` cannot run, such as real Safari through
+the Safari MCP tools, save a screenshot and score it with `measure <png> <jobs>`. Prove a new pixel check against a
+screenshot of the bug before you trust it.
 
 ## Fuzz
 

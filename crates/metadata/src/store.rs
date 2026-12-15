@@ -48,6 +48,9 @@ pub trait Store: Send + Sync {
         movie_id: &str,
         u: &MovieUpdate,
     ) -> moss_catalog::Result<()>;
+    /// Records that a lookup of the movie or series ended without a match;
+    /// see [`moss_catalog::Store::mark_match_tried`].
+    async fn mark_match_tried(&self, owner_kind: &str, id: &str) -> moss_catalog::Result<()>;
     /// Inserts or replaces the id for `(owner, provider)`.
     async fn set_external_id(
         &self,
@@ -264,6 +267,10 @@ impl Store for moss_catalog::Store {
         u: &MovieUpdate,
     ) -> moss_catalog::Result<()> {
         moss_catalog::Store::apply_movie_metadata(self, movie_id, u).await
+    }
+
+    async fn mark_match_tried(&self, owner_kind: &str, id: &str) -> moss_catalog::Result<()> {
+        moss_catalog::Store::mark_match_tried(self, owner_kind, id).await
     }
 
     async fn set_external_id(

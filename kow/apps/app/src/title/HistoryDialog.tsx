@@ -79,7 +79,7 @@ export function HistoryDialog({ title, onClose }: { title: TitleRef; onClose: ()
   )
 
   return (
-    <TitleDialog title="History" description={title.title} onClose={onClose}
+    <TitleDialog wide title="History" description={title.title} onClose={onClose}
       footer={<>
         {refusal && <p className="tdf-error drawer-foot-start" role="alert">{refusal}</p>}
         {history.hasNextPage && <button type="button" className="btn" disabled={history.isFetchingNextPage} onClick={() => void history.fetchNextPage()}>{history.isFetchingNextPage ? 'Loading…' : 'Load more'}</button>}

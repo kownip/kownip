@@ -20,7 +20,7 @@ import { activityLabel, episodeActivity, useAcquisitionActions, useImportRefresh
 import { FilmAcquisition, FilmAcquisitionCard, SheetAcquisition, AcquisitionCard } from './AcquisitionStatus'
 import { usePhoneLayout } from '../phone/PhoneChrome'
 import './TitleDetail.css'
-import { useEpisode, usePlayer, useProgress, useWatchedToggle } from './detail/hooks'
+import { useEpisode, usePlayer, useProgress, useSeriesWatchedToggle, useWatchedToggle } from './detail/hooks'
 import { type OwnedEpisode, type Season, episodeEyebrow, left, share } from './detail/model'
 import { MovieMenus, MovieSelectors } from './detail/MovieMenus'
 import { MoreTitles, MovieDetails, PhoneTitleHeader, TitleHero } from './detail/TitleHeader'
@@ -38,6 +38,7 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
   useOriginName(title.kind === 'movie' ? 'Movie' : 'Show')
   const info = title.kind === 'movie' ? title.movie : title.series
   const toggleWatched = useWatchedToggle()
+  const showWatched = useSeriesWatchedToggle(title.kind === 'series' ? title.series.id : '')
   const { play, player, burn, setBurn, fileId, setFileId, audio, setAudio } = usePlayer(title.kind === 'movie' ? info.id : undefined)
   const [search] = useSearchParams()
   const focus = useEpisode(search.get('episode') ?? undefined).data
@@ -84,15 +85,18 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
   const filmAcq = title.kind === 'movie' ? episodeActivity(filmAcquisition.data?.items ?? [], null, null, playable) : null
   const code = hero ? `S${hero.season.number}·E${hero.ep.number}` : ''
   const label = title.kind === 'movie' ? 'Play' : `${isPartial(progress) ? 'Resume' : 'Play'} ${code}`
-  const watched = !!progress?.watched
+  // A show's check marks every episode; a film's marks the film.
+  const watched = title.kind === 'series' ? showWatched.watched : !!progress?.watched
+  const toggleHeroWatched = () => title.kind === 'series' ? showWatched.toggle() : itemId && toggleWatched(itemId, progress, durationMs)
+  const canToggleWatched = title.kind === 'series' ? showWatched.enabled : !!itemId
   const durationMs = (title.kind === 'movie' ? title.movie.runtime_s : hero?.ep.runtime_s ?? 0) * 1000
-  const watchedLabel = title.kind === 'movie' ? (watched ? 'Mark unwatched' : 'Mark watched') : `${watched ? 'Mark unwatched' : 'Mark watched'} ${code}`.trim()
+  const watchedLabel = title.kind === 'movie' ? (watched ? 'Mark unwatched' : 'Mark watched') : watched ? 'Mark show unwatched' : 'Mark show watched'
   const { state: auth } = useAuth()
   const admin = auth.status === 'signedIn' && auth.user.is_admin
   const overview = useOverviewSetting()
   // More: the admin title actions first, then the general items (titleMore.tsx). Download saves the version picked in
   // the Version menu, else the one Play starts with.
-  const { more, dialogs } = useTitleMore({ kind: title.kind, id: info.id, name: info.title, title, fileId, onDeleted: () => closeTitle(navigate) })
+  const { more, dialogs, openInfo } = useTitleMore({ kind: title.kind, id: info.id, name: info.title, title, fileId, canOpenInfo: false, onDeleted: () => closeTitle(navigate) })
 
   const playFrom = (at: number) => {
     if (!itemId) return
@@ -107,7 +111,7 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
         <PlayIcon filled /><span className="td-play-label">{label}</span>{title.kind === 'movie' && isPartial(progress) && <span className="td-left">{left(progress)}</span>}
       </HeroButton>
     )}
-    {itemId && <HeroIconButton label={watchedLabel} tip aria-pressed={watched} onClick={() => toggleWatched(itemId, progress, durationMs, title.kind === 'series' ? title.series.id : undefined)}><CheckIcon /></HeroIconButton>}
+    {canToggleWatched && <HeroIconButton label={watchedLabel} tip aria-pressed={watched} onClick={toggleHeroWatched}><CheckIcon /></HeroIconButton>}
   </>
   const moreAction = more.length > 0 ? <HeroMenu label="More actions" items={more}><DotsIcon /></HeroMenu> : null
   // The phone's header: the Play row, then the labelled icon row (From start when part watched, Watched, a movie's Subtitles and Audio, More).
@@ -122,7 +126,7 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
     )}
     <ActionRow label="Title actions">
       {playable && itemId && isPartial(progress) && <LabelledAction label="From start" name="Play from beginning" icon={<RefreshIcon />} onClick={() => playFrom(0)} />}
-      {itemId && <LabelledAction label={watched ? 'Unwatched' : 'Watched'} name={watchedLabel} icon={<CheckIcon />} pressed={watched} onClick={() => toggleWatched(itemId, progress, durationMs, title.kind === 'series' ? title.series.id : undefined)} />}
+      {canToggleWatched && <LabelledAction label={watched ? 'Unwatched' : 'Watched'} name={watchedLabel} icon={<CheckIcon />} pressed={watched} onClick={toggleHeroWatched} />}
       {title.kind === 'movie' && <MovieMenus movie={title.movie} fileId={fileId} onFile={setFileId} audio={audio} onAudio={setAudio} subtitle={burn} onSubtitle={setBurn} more={more} />}
       {title.kind === 'series' && more.length > 0 && <LabelledMenu label="More" menuLabel="More actions" items={more} icon={<DotsIcon />} />}
     </ActionRow>
@@ -135,9 +139,9 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
         {!inSheet && <TopBar onBack={() => closeTitle(navigate)} />}
         <main>
           {phone ? (
-            <PhoneTitleHeader info={info} kind={title.kind}>{phoneActions}</PhoneTitleHeader>
+            <PhoneTitleHeader info={info} kind={title.kind} onInfo={openInfo}>{phoneActions}</PhoneTitleHeader>
           ) : <TitleHero info={info} kind={title.kind} library={lib.data?.name} collapsed={heroCollapsed}
-            onToggle={(animate) => toggleTitleHero(() => setHeroCollapsed((value) => !value), animate)} more={more}>
+            onToggle={(animate) => toggleTitleHero(() => setHeroCollapsed((value) => !value), animate)} more={more} onInfo={openInfo}>
             {(collapse) => title.kind === 'series' ? (
               <HeroActions className="td-series-actions">
                 <div className="td-series-buttons">{actions}</div>

@@ -5,6 +5,16 @@ done, verified (its gate passes), committed and merged, **delete it from this
 file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 `docs/backlog.md`. An item needs its gate written before it starts.
 
+- [ ] **Admin user page, as Silo's** (2026-12-14). A page for one account (`/users/<id>`, opened from a row on Users),
+  with the layout and tabs of Silo's account page (`../reference/silo/web/src/pages/AdminUserDetail.tsx` and
+  `pages/admin-users/detail/`): a header (avatar, name, role and status pills, email, joined, last active, sign-in
+  method; actions), then the tabs **Overview** (figures: streams now, transcodes now, profiles, requests, watched in the
+  last 30 days; Recently watched; Access summary; Profiles), **Profiles**, **Access & limits**, **Sign-in**,
+  **Activity** (watch history, devices, IP addresses), **Downloads** and **Preferences**. moss gets the endpoints it
+  lacks (spec first). A tab whose feature kownip does not have says so in an empty state; nothing is invented. Gate:
+  moss tests + spec gate, kow checks, the page at ultrawide/desktop/phone in verify-kownip.
+  Branch: kow/user-page.
+
 - [ ] **Manual checks owed (from merged work, collected 2026-12-10).** Each needs a person, a real moss, or a device.
   - Ask moss for sized images: a real moss and TMDB; dpr above 1 in a browser.
   - Space used by full-size stills: a real moss.
@@ -58,9 +68,9 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 
 ## Home progressive loading
 
-Status (2026-12-08): the code for every item below is in place (see `kownip/docs/todo-check-2026-12-08.md`); the machine checks run in
+Status (2026-12-08): the code for every item below is in place (see `kownip-server/docs/todo-check-2026-12-08.md`); the machine checks run in
 `kownip-worktrees/home-cache/kow` on top of K-X5. Status (2026-12-09): machine checks done in Chromium and WebKit at 390, 1440 and
-3440x1440 (evidence in the agent's report and `kownip/docs/kow-image-sizes.md`); two failures fixed: the wide Home page scrolled
+3440x1440 (evidence in the agent's report and `kownip-server/docs/kow-image-sizes.md`); two failures fixed: the wide Home page scrolled
 sideways (`581f3e2`), and with reduced motion a card picture stayed under its skeleton (`057c773`). Owed: real Safari (K24, K26, the
 Safari part of K25), the feel-check of the poster-to-hero opening (a person), a real ultrawide display; the hero's middle on a phone
 does not open the title (check whether that is intended).
@@ -180,21 +190,28 @@ Plan: `../docs/lounge-rooms.md` (local only). L1 to L13 and the phone, presence 
   yes. Error 3 was a decode error, probably from MKV segment bugs vod fixed after 11-21. No code changed. Waits: the owner plays the
   title in Safari 27 by hand on a current build (playback answer `"mode": "remux"`); if it plays, delete this item. Harness:
   `/private/tmp/claude-501/s/581655002082/scratchpad/hdr/`.
-
-- [ ] **VS2 follow-up. Fill device limits from MediaCapabilities.** (2026-12-14) moss's `ClientProfile` now takes `video_limits` (profile, maximum level, bit depth, HDR), `audio_limits` (maximum channels) and `max_bitrate_bps`. kow sends none yet. Fill them from `navigator.mediaCapabilities.decodingInfo` in the player's profile. Gate: unit tests for the profile builder; kow checks; a check in the app that a 4K HDR file the browser cannot decode starts as a transcode with its reason named.
+  Status (2026-12-14): **reproduced and fixed in branch `kownip/verify-on-demand-playback` (not committed).** Safari 27 on an SDR display
+  (`dynamic-range: high` false) fails "Avengers: Endgame" (HDR10 MKV remux) with error 3. Two causes: (1) Safari's native HLS treats
+  a variant with no `VIDEO-RANGE` as SDR and cannot decode PQ, and drops a `VIDEO-RANGE=PQ` variant on an SDR display, so an
+  HDR-only master has nothing to play; (2) moss wrote no `VIDEO-RANGE` for an MKV without a Matroska Colour element (it did not read
+  the HEVC parameter sets for MKV). Fix: vod `codec::track_transfer` reads the parameter sets when the MKV has no Colour transfer (probe
+  `hdr`, transcode HDR check and master `VIDEO-RANGE`); kow `player/engine.ts`, in Safari on an SDR display only, reads the master and
+  plays an HDR-only stream with hls.js (ManagedMediaSource); other streams keep native HLS. verify-kownip `watch-on-demand-4k`: WebKit
+  now passes at 3840x2160 and seeks; Chrome unchanged (video remux). Waits: the owner plays it in Safari 27 by hand; if it plays,
+  delete this item.
 
 ## Optimization report items (agreed 2026-12-08)
 
 Spec: the section with the same id in `optimizations.md`, or in `optimizations-ext.md` for the `-X` ids (local files). Read
 the decision line under its heading first. Take them in this order. "Common gate": app and shared tests, lint and typecheck; a
-UI change also needs a browser check at 390px and desktop. Each item also gets its entry in `kownip/docs/`.
+UI change also needs a browser check at 390px and desktop. Each item also gets its entry in `kownip-server/docs/`.
 
 - [ ] **K-T1. A Home test that failed once** (found 2026-12-08). "keyboard navigation tracks the hero title in its source row" in
   `HomePage.test.tsx` failed in one full run. Not reproduced: 31 runs alone, 12 of the file and one full run under heavy load passed.
   Guess, not confirmed: the test waits for the marker only, then uses elements it read before the hero changed. If it fails again, keep
   the failure text first. Gate: the cause is known; no retry and no longer timeout.
   Status (2026-12-09): still not reproduced (30 runs alone, 20 of the file under load 100 to 200); no test change. Evidence in
-  kownip/docs/kow-home-keyboard-and-hero.md. Stays open until it fails again with its text. Lead from K-T2: a timed-out earlier test in
+  kownip-server/docs/kow-home-keyboard-and-hero.md. Stays open until it fails again with its text. Lead from K-T2: a timed-out earlier test in
   the same file makes later ones fail the same way; look for a slow test before it in `HomePage.test.tsx`. The checks done with it on perf/home-cache:
   K05, K08, K35 pass (Chromium and WebKit, 390 and 1440); K33 found two phone defects, fixed in `aa3b222`; the Home test mock answers
   unknown paths with 404 (`8417fbf`). Found, not fixed: sidebar count badges touch their label; Jobs shows "Nothing is running" above a

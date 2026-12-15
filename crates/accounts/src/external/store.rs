@@ -163,6 +163,15 @@ pub struct Store {
     db: Db,
 }
 
+/// What deleting a provider ended.
+#[derive(Debug, Default)]
+pub struct Ended {
+    /// The revoked sessions.
+    pub sessions: Vec<String>,
+    /// The users whose links went.
+    pub users: Vec<String>,
+}
+
 impl Store {
     /// A store over `db`.
     pub fn new(db: Db) -> Store {
@@ -370,13 +379,9 @@ impl Store {
     /// Refused with [`Error::HasDependents`] when some user would be left
     /// with no way to sign in, unless `remove_dependents`. The sessions that
     /// signed in through its links are revoked at `at`; the answer is their
-    /// ids, for the caller to end after the commit.
-    pub async fn delete(
-        &self,
-        id: &str,
-        remove_dependents: bool,
-        at: Timestamp,
-    ) -> Result<Vec<String>> {
+    /// ids and the users the links belonged to, for the caller to end after
+    /// the commit ([`crate::users::Service::link_ended`]).
+    pub async fn delete(&self, id: &str, remove_dependents: bool, at: Timestamp) -> Result<Ended> {
         let mut tx = self.db.begin().await?;
         let found = tx
             .fetch_optional(
@@ -421,16 +426,21 @@ impl Store {
             let user_id: String = row.get("id")?;
             delete_pending_user_on(&mut tx, &user_id).await?;
         }
-        let links = tx
+        let rows = tx
             .fetch_all(
-                tx.query("SELECT id FROM signin_links WHERE provider_id = ?")
+                tx.query("SELECT id, user_id FROM signin_links WHERE provider_id = ?")
                     .bind(id.to_string()),
             )
-            .await?
-            .iter()
-            .map(|row| row.get("id"))
-            .collect::<std::result::Result<Vec<String>, _>>()?;
-        let ended = crate::users::revoke_link_sessions_on(&mut tx, &links, at).await?;
+            .await?;
+        let mut links = Vec::with_capacity(rows.len());
+        let mut users = Vec::with_capacity(rows.len());
+        for row in &rows {
+            links.push(row.get::<String>("id")?);
+            users.push(row.get::<String>("user_id")?);
+        }
+        users.sort();
+        users.dedup();
+        let sessions = crate::users::revoke_link_sessions_on(&mut tx, &links, at).await?;
         for sql in [
             "DELETE FROM signin_links WHERE provider_id = ?",
             "DELETE FROM signin_providers WHERE id = ?",
@@ -438,7 +448,7 @@ impl Store {
             tx.execute(tx.query(sql).bind(id.to_string())).await?;
         }
         tx.commit().await?;
-        Ok(ended)
+        Ok(Ended { sessions, users })
     }
 
     /// How many users can sign in only through provider `id`.

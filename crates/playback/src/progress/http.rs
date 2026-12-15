@@ -1,5 +1,5 @@
-//! Serves the watch-progress and continue-watching endpoints. Port of
-//! `internal/playback/progress/http.go`.
+//! Serves the watch-progress and continue-watching endpoints over
+//! [`Service`]. Port of `internal/playback/progress/http.go`.
 
 use std::sync::Arc;
 
@@ -9,9 +9,9 @@ use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
 use super::items::{CardArt, Items, Summary};
-use super::row::{self, MAX_CONTINUE_SCAN};
 use super::series::series_progress;
-use super::thresholds::{self, Thresholds};
+use super::service::{Save, Service, ServiceError};
+use super::thresholds::Thresholds;
 use super::{Error, SaveOrder, Store, KIND_EPISODE};
 use crate::{NextEpisode, NextLookup, SkippedEpisode};
 use moss_platform::api::{self, Failure, Level};
@@ -46,25 +46,20 @@ impl OwnerLibraries for moss_catalog::Store {
 
 /// Serves the watch-progress and continue-watching endpoints.
 pub struct Handler {
-    pub(super) store: Arc<Store>,
-    pub(super) items: Arc<dyn Items>,
-    pub(super) access: Option<Arc<dyn identity::Access>>,
-    owners: Option<Arc<dyn OwnerLibraries>>,
-    /// Decides what counts as watched and what resumes. `None` means the
-    /// built-in thresholds.
-    thresholds: Option<Arc<Thresholds>>,
+    pub(super) service: Service,
 }
 
 impl Handler {
     /// Builds a progress handler.
     pub fn new(store: Arc<Store>, items: Arc<dyn Items>) -> Handler {
         Handler {
-            store,
-            items,
-            access: None,
-            owners: None,
-            thresholds: None,
+            service: Service::new(store, items),
         }
+    }
+
+    /// The service the routes write through, for other client layers.
+    pub fn service(&self) -> &Service {
+        &self.service
     }
 
     /// Sets the resume and watched percentages. A heartbeat at or above the
@@ -72,7 +67,7 @@ impl Handler {
     /// otherwise; continue-watching leaves out positions below the resume
     /// minimum.
     pub fn with_thresholds(mut self, thresholds: Option<Arc<Thresholds>>) -> Handler {
-        self.thresholds = thresholds;
+        self.service = self.service.with_thresholds(thresholds);
         self
     }
 
@@ -84,8 +79,7 @@ impl Handler {
         access: Arc<dyn identity::Access>,
         owners: Arc<dyn OwnerLibraries>,
     ) -> Handler {
-        self.access = Some(access);
-        self.owners = Some(owners);
+        self.service = self.service.with_access(access, owners);
         self
     }
 
@@ -114,27 +108,19 @@ impl Handler {
         kind: &str,
         id: &str,
     ) -> Result<bool, Failure> {
-        row::can_see(self.owners.as_deref(), visible, kind, id)
+        self.service
+            .can_see(visible, kind, id)
             .await
-            .map_err(|e| Failure::internal(ProgressError(e.to_string())))
+            .map_err(service_failure)
     }
 
     /// The kind of the item. Answers not found for an unknown item and for one
     /// in a library the user may not see.
     async fn guard_item(&self, user: &identity::User, id: &str) -> Result<String, Failure> {
-        let not_found =
-            || -> Failure { api::not_found("item", id, format!("item {id:?} not found")).into() };
-        let (kind, exists) = self.items.item_kind(id).await.map_err(catalog_internal)?;
-        if !exists {
-            return Err(not_found());
-        }
-        let visible = identity::visible(Some(user), self.access.as_deref())
+        self.service
+            .item_kind(user, id)
             .await
-            .map_err(boxed)?;
-        if self.access.is_some() && !self.can_see_item(&visible, &kind, id).await? {
-            return Err(not_found());
-        }
-        Ok(kind)
+            .map_err(service_failure)
     }
 }
 
@@ -160,78 +146,47 @@ async fn put(
                 .into(),
         );
     };
-    if position < 0 || duration <= 0 || position > duration {
-        // The field to fix: a bad duration first, since position is
-        // checked against it.
-        let invalid = if duration <= 0 {
-            api::Invalid::new("duration_ms", api::Expected::Integer, api::Got::OutOfRange).min(1)
-        } else {
-            api::Invalid::new("position_ms", api::Expected::Integer, api::Got::OutOfRange)
-                .range(0, duration)
-        };
-        return Err(invalid
-            .error(
-                moss_catalog::codes::INVALID_POSITION,
-                "duration_ms must be positive and position_ms must be between 0 and duration_ms",
-            )
-            .into());
-    }
-
-    let kind = h.guard_item(&user, &id).await?;
-    if !body.file_id.is_empty() {
-        let ok = h
-            .items
-            .file_exists(&kind, &id, &body.file_id)
-            .await
-            .map_err(catalog_internal)?;
-        if !ok {
-            return Err(api::error(
-                crate::codes::FILE_NOT_FOUND,
-                format!("file {:?} not found for item {id:?}", body.file_id),
-            )
-            .into());
-        }
-    }
-
-    // A heartbeat is idempotent: reaching the watched percentage marks the
-    // item watched unless the client says otherwise.
-    let mut watched = thresholds::or_default(h.thresholds.as_ref()).watched(position, duration);
-    if let Some(explicit) = body.watched {
-        watched = explicit;
-    }
-
-    let entry = super::Entry {
-        user_id: user.id,
-        owner_kind: kind,
-        owner_id: id,
-        video_file_id: body.file_id,
+    let save = Save {
         position_ms: position,
         duration_ms: duration,
-        watched,
-        updated_at: Timestamp::ZERO,
+        file_id: body.file_id,
+        watched: body.watched,
+        order: body.player,
     };
-    h.store
-        .save(entry.clone(), body.player.as_ref())
-        .await
-        .map_err(internal)?;
     let stored = h
-        .store
-        .get(&entry.user_id, &entry.owner_kind, &entry.owner_id)
+        .service
+        .save(&user, &id, save)
         .await
-        .map_err(internal)?;
+        .map_err(|e| match e {
+            // The field to fix: a bad duration first, since position is
+            // checked against it.
+            ServiceError::InvalidDuration => {
+                api::Invalid::new("duration_ms", api::Expected::Integer, api::Got::OutOfRange)
+                    .min(1)
+                    .error(moss_catalog::codes::INVALID_POSITION, POSITION_RULE)
+                    .into()
+            }
+            ServiceError::InvalidPosition => {
+                api::Invalid::new("position_ms", api::Expected::Integer, api::Got::OutOfRange)
+                    .range(0, duration)
+                    .error(moss_catalog::codes::INVALID_POSITION, POSITION_RULE)
+                    .into()
+            }
+            e => service_failure(e),
+        })?;
     Ok(api::write_json(StatusCode::OK, &state_from(&stored)))
 }
+
+/// What a heartbeat's position and duration must be.
+const POSITION_RULE: &str =
+    "duration_ms must be positive and position_ms must be between 0 and duration_ms";
 
 async fn delete(
     State(h): State<Arc<Handler>>,
     CurrentUser(user): CurrentUser,
     Path(id): Path<String>,
 ) -> Result<Response, Failure> {
-    let kind = h.guard_item(&user, &id).await?;
-    h.store
-        .delete(&user.id, &kind, &id)
-        .await
-        .map_err(internal)?;
+    h.service.clear(&user, &id).await.map_err(service_failure)?;
     // Cannot fail: the status is a literal and no header value is set.
     Ok(Response::builder()
         .status(StatusCode::NO_CONTENT)
@@ -249,12 +204,14 @@ async fn get(
     // One connection for the read (handoff O34). The item and access checks
     // above are asked of their own sources.
     let mut conn = h
+        .service
         .store
         .db()
         .acquire()
         .await
         .map_err(|e| internal(Error::Db(e)))?;
     let stored = match h
+        .service
         .store
         .get_on(&mut db::DbRef::Conn(&mut conn), &user.id, &kind, &id)
         .await
@@ -282,26 +239,14 @@ async fn continue_watching(
     let query = api::Query::parse(request.uri().query().unwrap_or_default())?;
     let limit = parse_limit(query.get("limit"))?;
 
-    let visible = identity::visible(Some(&user), h.access.as_deref())
+    let row = h
+        .service
+        .continue_row(&user, limit as usize)
         .await
-        .map_err(boxed)?;
-    // Entries can be filtered or grouped by series after the query, so read
-    // further than limit and stop once limit distinct items are kept.
-    let entries = h
-        .store
-        .list_continue(&user.id, MAX_CONTINUE_SCAN)
-        .await
-        .map_err(internal)?;
-    let thresholds = thresholds::or_default(h.thresholds.as_ref());
-    let viewer = h.access.is_some().then_some(row::Viewer {
-        visible: &visible,
-        owners: h.owners.as_deref(),
-    });
-    let row = row::continue_row(entries, &*h.items, &thresholds, limit as usize, viewer)
-        .await
-        .map_err(|e| Failure::internal(ProgressError(e.to_string())))?;
+        .map_err(service_failure)?;
     let summaries: Vec<&Summary> = row.iter().map(|r| &r.summary).collect();
     let art = h
+        .service
         .items
         .card_art(&summaries)
         .await
@@ -326,14 +271,26 @@ fn internal(error: Error) -> Failure {
     }
 }
 
-/// The catalog failures a progress route reports only through the log.
-fn catalog_internal(error: moss_catalog::Error) -> Failure {
-    Failure::internal(ProgressError(error.to_string()))
+/// The answer for a refused progress write or check.
+fn service_failure(error: ServiceError) -> Failure {
+    match error {
+        ServiceError::ItemNotFound(id) => {
+            api::not_found("item", &id, format!("item {id:?} not found")).into()
+        }
+        ServiceError::FileNotFound { item_id, file_id } => api::error(
+            crate::codes::FILE_NOT_FOUND,
+            format!("file {file_id:?} not found for item {item_id:?}"),
+        )
+        .into(),
+        ServiceError::Store(e) => internal(e),
+        ServiceError::InvalidDuration
+        | ServiceError::InvalidPosition
+        | ServiceError::Internal(_) => Failure::internal(ProgressError(error.to_string())),
+    }
 }
 
-/// The identity layer's boxed failure, which `Failure::internal` cannot take
-/// directly.
-fn boxed(error: identity::Error) -> Failure {
+/// The catalog failures a progress route reports only through the log.
+fn catalog_internal(error: moss_catalog::Error) -> Failure {
     Failure::internal(ProgressError(error.to_string()))
 }
 

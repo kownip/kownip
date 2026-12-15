@@ -43,8 +43,16 @@ function statusNotes(row: LibraryRow, counts: LibraryCounts | undefined, jobs: J
 
   const result = row.scan?.result
   const failed = isScanResult(result) ? result.failed_total : 0
+  const skipped = isScanResult(result) ? result.skipped_total : 0
   if (!row.lib.last_scan_at) notes.push('This library has never been scanned.')
   if (failed) notes.push(`The last scan failed to process ${num(failed)} ${failed === 1 ? 'file' : 'files'}.`)
+  if (skipped) {
+    const first = isScanResult(result) ? result.skipped[0] : undefined
+    const what = row.lib.kind === 'shows' ? 'not named like episodes' : 'not added'
+    notes.push(
+      `The last scan left out ${num(skipped)} video ${skipped === 1 ? 'file' : 'files'} (${what})${first ? `, such as ${first.path}` : ''}. ${first?.message ?? ''}`.trim(),
+    )
+  }
   if (!counts) notes.push(NO_COUNTS)
   if (counts?.unmatched) notes.push(`${num(counts.unmatched)} ${counts.unmatched === 1 ? 'item has' : 'items have'} no metadata match.`)
   if (counts?.unprobed) notes.push(`${num(counts.unprobed)} ${counts.unprobed === 1 ? 'file needs' : 'files need'} probing.`)

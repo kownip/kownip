@@ -31,6 +31,7 @@ use tower::ServiceExt as _;
 use crate::app::App;
 use crate::tls::Certificate;
 use moss_platform::config::Source;
+use moss_platform::http::client_addr::TrustedProxies;
 use moss_platform::http::{LocalAddr, OverTls};
 
 use super::https_redirect::{dav_needs_https, to_https, Redirect};
@@ -62,7 +63,11 @@ pub(super) struct Limits {
 
 impl Limits {
     pub(super) fn of(app: &App) -> Limits {
-        let proxies = Arc::clone(&app.trusted_proxies);
+        Limits::trusting(Arc::clone(&app.trusted_proxies))
+    }
+
+    /// The limits of a port, with `proxies` exempt.
+    fn trusting(proxies: Arc<TrustedProxies>) -> Limits {
         Limits {
             total: MAX_CONNECTIONS,
             per_address: MAX_PER_ADDRESS,
@@ -219,6 +224,35 @@ impl Listeners {
         tokio::join!(plain, https, rooms);
         Ok(())
     }
+}
+
+/// Serves `router` on another plain port (the port for Jellyfin apps) as the
+/// main plain port serves: the same limits and timeouts. When the token is
+/// cancelled, the port closes and its open connections end at once.
+pub(crate) fn serve_other_port(
+    router: Router,
+    proxies: Arc<TrustedProxies>,
+) -> moss_jellyfin::listener::Serve {
+    Arc::new(move |listener: TcpListener, stop: CancellationToken| {
+        let router = router.clone();
+        let limits = Limits::trusting(Arc::clone(&proxies));
+        Box::pin(async move {
+            let http1 = http1_builder();
+            let connection_stop = stop.clone();
+            accept_loop(
+                listener,
+                stop,
+                Duration::ZERO,
+                limits,
+                move |stream, peer| {
+                    let local = stream.local_addr().ok();
+                    let client = Client::new(router.clone(), peer, local, false);
+                    serve_http1(http1.clone(), stream, client, connection_stop.clone())
+                },
+            )
+            .await;
+        })
+    })
 }
 
 /// How the plain and the HTTPS port serve HTTP/1.1.

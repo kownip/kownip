@@ -21,3 +21,7 @@ Kept from the old `PLAN.md` (full copy: `../../../.dev/archive/kow-PLAN.md`). Co
   buttons on click, so it almost always says yes). A click then showed a ring. `installInputModality` tracks keyboard
   against pointer reliably and styles use `:focus-visible:where([data-input-mode="keyboard"] *)`; text fields keep the plain
   rule. `focusRing.test.ts` guards it.
+- Home waits for a title's first metadata lookup (2026-12-15; this replaces the 2026-12-11 choice to show a title
+  right after the scan and fill it in live). Home's shelves ask moss for `looked_up=true`: an unmatched title is left
+  out until a lookup has ended, matched or not (moss stamps `match_tried_at`, migration 0002; a provider outage or a
+  cancel does not count), and a library with `auto_metadata` off never waits. Library pages still list every title at once.

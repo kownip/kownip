@@ -60,6 +60,9 @@ pub struct AuthSession {
     /// When the user last proved who they are on this session: the sign-in
     /// that issued it, or a later [`Service::confirm_sign_in`].
     pub signed_in_at: Timestamp,
+    /// The id an app gave for the device it runs on; `None` for a sign-in
+    /// that names no device. A user has one open session per device.
+    pub device_id: Option<String>,
 }
 
 /// A users error.
@@ -128,6 +131,14 @@ pub fn validate_username(s: &str) -> Result<()> {
     Err(Error::InvalidUsername(format!(
         "{MIN_USERNAME_CHARS}-{MAX_USERNAME_CHARS} characters of a-z, 0-9, dot, underscore or dash"
     )))
+}
+
+/// `typed`, a username a person typed to sign in, in the form usernames are
+/// stored in. A stored username is lower case ([`validate_username`]), so a
+/// username matches in any case, as Jellyfin matches it (Apple TV types the
+/// first letter in upper case).
+pub fn fold_username(typed: &str) -> String {
+    typed.to_ascii_lowercase()
 }
 
 const MAX_EMAIL_BYTES: usize = 254;
@@ -364,7 +375,7 @@ fn parse_password_hash(hash: &str) -> Option<ArgonParams> {
 const USER_COLUMNS: &str =
     "id, username, display_name, is_admin, disabled, created_at, updated_at, email, email_verified";
 const SESSION_COLUMNS: &str =
-    "id, user_id, created_at, last_seen_at, expires_at, revoked_at, signed_in_at";
+    "id, user_id, created_at, last_seen_at, expires_at, revoked_at, signed_in_at, device_id";
 
 /// A flag column of `users` that [`Store::set_admin`] and
 /// [`Store::set_disabled`] write.
@@ -708,17 +719,44 @@ impl Store {
         Ok(())
     }
 
-    /// Inserts `session`, storing only `token_hash`.
+    /// Inserts `session`, storing only `token_hash`. It is
+    /// [`Store::create_session_checked`] with no password to check.
     pub async fn create_session(
         &self,
         session: &AuthSession,
         token_hash: &str,
         signin_link_id: Option<&str>,
     ) -> Result<()> {
-        self.db
-            .query(
-                "INSERT INTO auth_sessions (id, user_id, token_hash, created_at, last_seen_at, expires_at, revoked_at, signed_in_at, signin_link_id) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        self.create_session_checked(session, token_hash, signin_link_id, None)
+            .await
+    }
+
+    /// Inserts `session` when its user may still sign in: the user exists
+    /// and is enabled and, for a password sign-in, `verified_hash` (the hash
+    /// the password was checked against) is still the stored one. Otherwise
+    /// [`Error::InvalidCredentials`].
+    ///
+    /// The check and the insert are one transaction that first holds the
+    /// user's row. A password change and a disable write that row before
+    /// they revoke the user's sessions, so each one either runs first, and
+    /// the check here refuses, or runs after, and revokes this session. A
+    /// sign-in checked against the old password can therefore not open a
+    /// session that outlives the change (`NoSessionFromOldProof` in
+    /// `docs/tla/SignInSessions.tla`).
+    pub async fn create_session_checked(
+        &self,
+        session: &AuthSession,
+        token_hash: &str,
+        signin_link_id: Option<&str>,
+        verified_hash: Option<&str>,
+    ) -> Result<()> {
+        let mut tx = self.db.begin().await?;
+        self.check_may_sign_in(&mut tx, &session.user_id, verified_hash)
+            .await?;
+        tx.execute(
+            tx.query(
+                "INSERT INTO auth_sessions (id, user_id, token_hash, created_at, last_seen_at, expires_at, revoked_at, signed_in_at, signin_link_id, device_id) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(session.id.clone())
             .bind(session.user_id.clone())
@@ -729,9 +767,133 @@ impl Store {
             .bind(session.revoked_at.map(|t| t.0))
             .bind(session.signed_in_at.0)
             .bind(signin_link_id.map(str::to_string))
-            .execute(&self.db)
-            .await?;
+            .bind(session.device_id.clone()),
+        )
+        .await?;
+        tx.commit().await?;
         Ok(())
+    }
+
+    /// In `tx`: holds the row of `user_id`, then refuses with
+    /// [`Error::InvalidCredentials`] unless the user exists, is enabled and,
+    /// when `verified_hash` is given, still has that password hash.
+    async fn check_may_sign_in(
+        &self,
+        tx: &mut moss_platform::db::Tx,
+        user_id: &str,
+        verified_hash: Option<&str>,
+    ) -> Result<()> {
+        crate::ways_in::lock_user(tx, user_id).await?;
+        let user = tx
+            .fetch_optional(
+                tx.query("SELECT disabled FROM users WHERE id = ?")
+                    .bind(user_id.to_string()),
+            )
+            .await?;
+        let enabled = match user {
+            Some(row) => !row.get::<bool>("disabled")?,
+            None => false,
+        };
+        if !enabled {
+            return Err(Error::InvalidCredentials);
+        }
+        if let Some(verified) = verified_hash {
+            let stored = tx
+                .fetch_optional(
+                    tx.query("SELECT password_hash FROM credentials WHERE user_id = ?")
+                        .bind(user_id.to_string()),
+                )
+                .await?
+                .map(|row| row.get::<String>("password_hash"))
+                .transpose()?;
+            if stored.as_deref() != Some(verified) {
+                return Err(Error::InvalidCredentials);
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether `user_id` has a session from device `device_id` that is open at
+    /// `now`.
+    pub async fn device_session_open(
+        &self,
+        user_id: &str,
+        device_id: &str,
+        now: Timestamp,
+    ) -> Result<bool> {
+        let row = self
+            .db
+            .query(
+                "SELECT 1 FROM auth_sessions \
+                 WHERE user_id = ? AND device_id = ? AND revoked_at IS NULL AND expires_at > ?",
+            )
+            .bind(user_id.to_string())
+            .bind(device_id.to_string())
+            .bind(now.0)
+            .fetch_optional(&self.db)
+            .await?;
+        Ok(row.is_some())
+    }
+
+    /// Stores `session`, a session from a device, when its user may sign in
+    /// ([`Store::create_session_checked`]), and in the same transaction
+    /// revokes at `session.created_at` the other open sessions of its user
+    /// from that device. It answers the ids it revoked.
+    pub async fn replace_device_session(
+        &self,
+        session: &AuthSession,
+        token_hash: &str,
+        verified_hash: Option<&str>,
+    ) -> Result<Vec<String>> {
+        let device_id = session
+            .device_id
+            .clone()
+            .ok_or_else(|| Error::Message("a device session needs a device id".to_string()))?;
+        let mut tx = self.db.begin().await?;
+        self.check_may_sign_in(&mut tx, &session.user_id, verified_hash)
+            .await?;
+        let rows = tx
+            .fetch_all(
+                tx.query(
+                    "SELECT id FROM auth_sessions \
+                     WHERE user_id = ? AND device_id = ? AND revoked_at IS NULL",
+                )
+                .bind(session.user_id.clone())
+                .bind(device_id.clone()),
+            )
+            .await?;
+        let mut revoked = Vec::with_capacity(rows.len());
+        for row in rows {
+            revoked.push(row.get::<String>("id")?);
+        }
+        tx.execute(
+            tx.query(
+                "UPDATE auth_sessions SET revoked_at = ? \
+                 WHERE user_id = ? AND device_id = ? AND revoked_at IS NULL",
+            )
+            .bind(session.created_at.0)
+            .bind(session.user_id.clone())
+            .bind(device_id),
+        )
+        .await?;
+        tx.execute(
+            tx.query(
+                "INSERT INTO auth_sessions (id, user_id, token_hash, created_at, last_seen_at, expires_at, revoked_at, signed_in_at, signin_link_id, device_id) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)",
+            )
+            .bind(session.id.clone())
+            .bind(session.user_id.clone())
+            .bind(token_hash.to_string())
+            .bind(session.created_at.0)
+            .bind(session.last_seen_at.0)
+            .bind(session.expires_at.0)
+            .bind(session.revoked_at.map(|t| t.0))
+            .bind(session.signed_in_at.0)
+            .bind(session.device_id.clone()),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(revoked)
     }
 
     /// Sets `signed_in_at` of an open session. A revoked or unknown id
@@ -902,6 +1064,7 @@ fn scan_session(row: &db::Row) -> Result<AuthSession> {
         expires_at: Timestamp(row.get("expires_at")?),
         revoked_at: row.get::<Option<i64>>("revoked_at")?.map(Timestamp),
         signed_in_at: Timestamp(row.get("signed_in_at")?),
+        device_id: row.get("device_id")?,
     })
 }
 
@@ -943,7 +1106,10 @@ pub struct Service {
     /// Serialises changes that can remove an administrator, so the last-admin
     /// check and the write cannot interleave.
     admin_mu: tokio::sync::Mutex<()>,
-    cache: Mutex<HashMap<String, CachedSession>>,
+    /// Serialises sign-ins from devices, so two at the same time cannot each
+    /// end the other's session.
+    device_mu: tokio::sync::Mutex<()>,
+    cache: SessionCache,
     /// Told whenever sessions end, for connections that outlive a request.
     ended: tokio::sync::broadcast::Sender<SessionEnd>,
     /// Run whenever every session of a user is revoked.
@@ -967,6 +1133,98 @@ struct CachedSession {
     cached_at: Timestamp,
 }
 
+/// The resolved sessions, by token hash, each reused for
+/// [`SESSION_CACHE_TTL_MS`].
+///
+/// A lookup that misses reads the database and then inserts what it read. A
+/// revocation can run between the two: its write lands after the read and
+/// its eviction before the insert, and the insert would then put the ended
+/// session back for the whole TTL. So the cache counts evictions: a miss
+/// carries the count ([`Miss`]) and [`SessionCache::insert`] keeps the entry
+/// only when the count has not moved (`NoAuthAfterEnd` in
+/// `docs/tla/SignInSessions.tla`).
+#[derive(Default)]
+struct SessionCache(Mutex<CacheState>);
+
+#[derive(Default)]
+struct CacheState {
+    entries: HashMap<String, CachedSession>,
+    evictions: u64,
+}
+
+/// A cache miss: the eviction count when the lookup began.
+struct Miss(u64);
+
+impl SessionCache {
+    fn state(&self) -> MutexGuard<'_, CacheState> {
+        match self.0.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        }
+    }
+
+    /// The fresh entry of `hash` at `now`, or the [`Miss`] to insert with.
+    fn get(&self, hash: &str, now: Timestamp) -> std::result::Result<(AuthSession, User), Miss> {
+        let state = self.state();
+        if let Some(hit) = state.entries.get(hash) {
+            if now.0 - hit.cached_at.0 < SESSION_CACHE_TTL_MS && hit.session.expires_at > now {
+                return Ok((hit.session.clone(), hit.user.clone()));
+            }
+        }
+        Err(Miss(state.evictions))
+    }
+
+    /// Stores what a lookup read after `miss`, unless anything was evicted
+    /// since: the read may be older than the write that evicted.
+    fn insert(&self, miss: Miss, hash: String, session: AuthSession, user: User, now: Timestamp) {
+        let mut state = self.state();
+        if state.evictions != miss.0 {
+            return;
+        }
+        if state.entries.len() > SESSION_CACHE_PRUNE_AT {
+            state
+                .entries
+                .retain(|_, hit| now.since_ms(hit.cached_at) < SESSION_CACHE_TTL_MS);
+        }
+        state.entries.insert(
+            hash,
+            CachedSession {
+                session,
+                user,
+                cached_at: now,
+            },
+        );
+    }
+
+    /// Drops the entries `gone` matches and counts the eviction, also when
+    /// nothing matched: a lookup may be between its read and its insert.
+    fn evict(&self, gone: impl Fn(&CachedSession) -> bool) {
+        let mut state = self.state();
+        state.evictions = state.evictions.wrapping_add(1);
+        state.entries.retain(|_, c| !gone(c));
+    }
+
+    /// Drops the entry of `hash` without counting an eviction.
+    fn forget(&self, hash: &str) {
+        self.state().entries.remove(hash);
+    }
+
+    /// Changes the cached copy of session `id` after the same change was
+    /// written to its row.
+    fn update(&self, id: &str, change: impl Fn(&mut AuthSession)) {
+        for c in self.state().entries.values_mut() {
+            if c.session.id == id {
+                change(&mut c.session);
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.state().entries.len()
+    }
+}
+
 impl Service {
     /// A service over `store` that reads the system clock.
     pub fn new(store: Store) -> Service {
@@ -981,7 +1239,8 @@ impl Service {
             now,
             dummy_hash: hash_password("dummy-password-for-timing").unwrap_or_default(),
             admin_mu: tokio::sync::Mutex::new(()),
-            cache: Mutex::new(HashMap::new()),
+            device_mu: tokio::sync::Mutex::new(()),
+            cache: SessionCache::default(),
             ended: tokio::sync::broadcast::channel(256).0,
             revoked: std::sync::RwLock::new(Vec::new()),
         }
@@ -1038,14 +1297,7 @@ impl Service {
 
     #[cfg(test)]
     fn cached_sessions(&self) -> usize {
-        self.cache().len()
-    }
-
-    fn cache(&self) -> MutexGuard<'_, HashMap<String, CachedSession>> {
-        match self.cache.lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => poisoned.into_inner(),
-        }
+        self.cache.len()
     }
 
     /// Validates `username` and `password`, hashes the password and inserts the
@@ -1114,9 +1366,9 @@ impl Service {
         self.store.user_by_id_on(db, id).await
     }
 
-    /// The user with `username`, or [`Error::NotFound`].
+    /// The user with `username` in any case, or [`Error::NotFound`].
     pub async fn by_username(&self, username: &str) -> Result<User> {
-        self.store.user_by_username(username).await
+        self.store.user_by_username(&fold_username(username)).await
     }
 
     /// Every user, ordered by username.
@@ -1285,11 +1537,17 @@ impl Service {
         self.update(id, update).await.map(drop)
     }
 
-    /// Checks a username and password. An unknown user, a wrong password and a
-    /// disabled account all report [`Error::InvalidCredentials`], and all spend
-    /// one hash verification.
+    /// Checks a username and password and returns the user. It is
+    /// [`Service::verify_password`] without the proof.
     pub async fn verify(&self, username: &str, password: &str) -> Result<User> {
-        let user = match self.store.user_by_username(username).await {
+        Ok(self.verify_password(username, password).await?.user)
+    }
+
+    /// Checks a username (in any case) and password. An unknown user, a wrong
+    /// password and a disabled account all report
+    /// [`Error::InvalidCredentials`], and all spend one hash verification.
+    pub async fn verify_password(&self, username: &str, password: &str) -> Result<Verified> {
+        let user = match self.store.user_by_username(&fold_username(username)).await {
             Ok(user) => user,
             Err(Error::NotFound) => {
                 self.spend_dummy_hash(password).await;
@@ -1306,12 +1564,15 @@ impl Service {
             Err(e) => return Err(e),
         };
         if password.len() > MAX_PASSWORD_BYTES
-            || !verify_password_off_runtime(hash, password).await
+            || !verify_password_off_runtime(hash.clone(), password).await
             || user.disabled
         {
             return Err(Error::InvalidCredentials);
         }
-        Ok(user)
+        Ok(Verified {
+            user,
+            password_hash: hash,
+        })
     }
 
     /// Runs one hash verification that decides nothing, so a caller cannot time
@@ -1338,6 +1599,22 @@ impl Service {
         ttl: moss_platform::timestamp::Duration,
         signin_link_id: Option<&str>,
     ) -> Result<NewSession> {
+        self.create_session_for(user_id, ttl, signin_link_id, None)
+            .await
+    }
+
+    /// Issues a token for `user_id` after a sign-in. `proof` is what a
+    /// password sign-in verified; the session is refused with
+    /// [`Error::InvalidCredentials`] when the password has changed since, or
+    /// when the user is disabled or gone (see
+    /// [`Store::create_session_checked`]).
+    pub async fn create_session_for(
+        &self,
+        user_id: &str,
+        ttl: moss_platform::timestamp::Duration,
+        signin_link_id: Option<&str>,
+        proof: Option<&Verified>,
+    ) -> Result<NewSession> {
         let token = URL_SAFE_NO_PAD.encode(random::bytes::<TOKEN_BYTES>());
         let id = random::hex(SESSION_ID_BYTES);
         let now = (self.now)();
@@ -1349,11 +1626,71 @@ impl Service {
             expires_at: now.add(ttl),
             revoked_at: None,
             signed_in_at: now,
+            device_id: None,
         };
         self.store
-            .create_session(&session, &hash_token(&token), signin_link_id)
+            .create_session_checked(
+                &session,
+                &hash_token(&token),
+                signin_link_id,
+                proof.map(|verified| verified.password_hash.as_str()),
+            )
             .await?;
         Ok(NewSession { token, session })
+    }
+
+    /// Issues a token for `user_id` from device `device_id` that expires after
+    /// `ttl`, and ends the user's other sessions from that device: a user has
+    /// one open session per device. Sign-ins from one device run one at a
+    /// time, so sign-ins sent at the same time leave exactly one open session.
+    /// `proof` is as in [`Service::create_session_for`].
+    pub async fn create_device_session(
+        &self,
+        user_id: &str,
+        ttl: moss_platform::timestamp::Duration,
+        device_id: &str,
+        proof: Option<&Verified>,
+    ) -> Result<NewSession> {
+        let token = URL_SAFE_NO_PAD.encode(random::bytes::<TOKEN_BYTES>());
+        let _one_at_a_time = self.device_mu.lock().await;
+        let now = (self.now)();
+        let session = AuthSession {
+            id: random::hex(SESSION_ID_BYTES),
+            user_id: user_id.to_string(),
+            created_at: now,
+            last_seen_at: now,
+            expires_at: now.add(ttl),
+            revoked_at: None,
+            signed_in_at: now,
+            device_id: Some(device_id.to_string()),
+        };
+        let revoked = self
+            .store
+            .replace_device_session(
+                &session,
+                &hash_token(&token),
+                proof.map(|verified| verified.password_hash.as_str()),
+            )
+            .await?;
+        self.sessions_ended(revoked);
+        Ok(NewSession { token, session })
+    }
+
+    /// Whether `user_id` has an open session from device `device_id`.
+    pub async fn device_session_open(&self, user_id: &str, device_id: &str) -> Result<bool> {
+        self.store
+            .device_session_open(user_id, device_id, (self.now)())
+            .await
+    }
+
+    /// Whether `user_id` has a password: a user who signs in only with a
+    /// passkey or an outside account has none.
+    pub async fn has_password(&self, user_id: &str) -> Result<bool> {
+        match self.store.password_hash(user_id).await {
+            Ok(_) => Ok(true),
+            Err(Error::NotFound) => Ok(false),
+            Err(e) => Err(e),
+        }
     }
 
     /// The session and user a token belongs to. An unknown, revoked or expired
@@ -1361,14 +1698,10 @@ impl Service {
     pub async fn lookup_session(&self, token: &str) -> Result<(AuthSession, User)> {
         let hash = hash_token(token);
         let now = (self.now)();
-        {
-            let cache = self.cache();
-            if let Some(hit) = cache.get(&hash) {
-                if now.0 - hit.cached_at.0 < SESSION_CACHE_TTL_MS && hit.session.expires_at > now {
-                    return Ok((hit.session.clone(), hit.user.clone()));
-                }
-            }
-        }
+        let miss = match self.cache.get(&hash, now) {
+            Ok(hit) => return Ok(hit),
+            Err(miss) => miss,
+        };
         let session = self.store.session_by_token_hash(&hash).await?;
         if session.revoked_at.is_some() || session.expires_at <= now {
             self.evict_token(&hash);
@@ -1383,31 +1716,24 @@ impl Service {
             self.evict_token(&hash);
             return Err(Error::NotFound);
         }
-        let mut cache = self.cache();
-        if cache.len() > SESSION_CACHE_PRUNE_AT {
-            cache.retain(|_, hit| now.since_ms(hit.cached_at) < SESSION_CACHE_TTL_MS);
-        }
-        cache.insert(
-            hash,
-            CachedSession {
-                session: session.clone(),
-                user: user.clone(),
-                cached_at: now,
-            },
-        );
+        self.cache
+            .insert(miss, hash, session.clone(), user.clone(), now);
         Ok((session, user))
     }
 
+    /// Drops the entry of a token whose lookup found it ended. Nothing was
+    /// written here, so it is not counted as an eviction: the write that
+    /// ended the session counts its own.
     fn evict_token(&self, hash: &str) {
-        self.cache().remove(hash);
+        self.cache.forget(hash);
     }
 
     fn evict_session(&self, id: &str) {
-        self.cache().retain(|_, c| c.session.id != id);
+        self.cache.evict(|c| c.session.id == id);
     }
 
     fn evict_user(&self, id: &str) {
-        self.cache().retain(|_, c| c.user.id != id);
+        self.cache.evict(|c| c.user.id == id);
     }
 
     /// Records that the user of session `id` proved who they are just now.
@@ -1417,11 +1743,7 @@ impl Service {
             self.evict_session(id);
             return Err(e);
         }
-        for c in self.cache().values_mut() {
-            if c.session.id == id {
-                c.session.signed_in_at = now;
-            }
-        }
+        self.cache.update(id, |session| session.signed_in_at = now);
         Ok(())
     }
 
@@ -1442,6 +1764,22 @@ impl Service {
             self.evict_session(&id);
             self.announce(SessionEnd::Session(id));
         }
+    }
+
+    /// Ends what an outside account link gave, once the transaction that
+    /// removed the link committed: the sessions `session_ids` that signed in
+    /// through it ([`Service::sessions_ended`]), and for each of `user_ids`
+    /// (the users the links belonged to) the other sign-ins the
+    /// [`SessionsRevoked`] hooks end, which are the refresh tokens of apps.
+    /// A refresh token does not record the session that made it, so every
+    /// one of the user's ends: a link an administrator no longer trusts may
+    /// have made any of them.
+    pub async fn link_ended(&self, session_ids: Vec<String>, user_ids: &[String]) -> Result<()> {
+        self.sessions_ended(session_ids);
+        for user_id in user_ids {
+            self.sessions_revoked(user_id).await?;
+        }
+        Ok(())
     }
 
     /// Revokes every session of `user_id` that is still open.
@@ -1467,12 +1805,10 @@ impl Service {
             self.evict_session(id);
             return Err(e);
         }
-        for c in self.cache().values_mut() {
-            if c.session.id == id {
-                c.session.last_seen_at = last_seen;
-                c.session.expires_at = expires;
-            }
-        }
+        self.cache.update(id, |session| {
+            session.last_seen_at = last_seen;
+            session.expires_at = expires;
+        });
         Ok(())
     }
 }
@@ -1534,6 +1870,16 @@ fn sensitive_change(
         return Some(SensitiveChange::Email);
     }
     None
+}
+
+/// A checked password sign-in: the user, and the stored hash the password
+/// matched, so the session can be refused when the password changed between
+/// the check and the insert.
+#[derive(Debug, Clone)]
+pub struct Verified {
+    /// The user who signed in.
+    pub user: User,
+    password_hash: String,
 }
 
 /// A freshly issued login: the token handed to the client and the session row

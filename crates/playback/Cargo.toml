@@ -35,6 +35,7 @@ tower = { workspace = true, optional = true }
 tracing.workspace = true
 
 [dev-dependencies]
+proptest.workspace = true
 moss-catalog = { workspace = true, features = ["testing"] }
 moss-metadata = { workspace = true, features = ["testing"] }
 moss-platform = { workspace = true, features = ["testing"] }

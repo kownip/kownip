@@ -38,6 +38,9 @@ pub const DEFAULT_PURGE_GRACE: Duration = Duration(30 * 24 * moss_platform::time
 /// unbounded response.
 pub const MAX_FAILED: usize = 100;
 
+/// Caps `Result::skipped` the same way.
+pub const MAX_SKIPPED: usize = 100;
+
 /// A hook the walk runs after each directory's checkpoint is saved; a test
 /// holds a walk at a known place with it. Go's `afterDir` func field took the
 /// context, which its tests blocked on; the async method is the same seam.
@@ -145,6 +148,11 @@ pub struct Result {
     pub failed: Vec<FileError>,
     /// Every failed file, including those beyond the cap.
     pub failed_total: i64,
+    /// At most [`MAX_SKIPPED`] video files the scan saw and did not add, with
+    /// why: a file of a shows library that is no episode.
+    pub skipped: Vec<FileError>,
+    /// Every skipped file, including those beyond the cap.
+    pub skipped_total: i64,
     /// `ok`, `partial` or `all_failed`; empty on a result that never ran.
     pub outcome: String,
 }
@@ -155,7 +163,7 @@ impl serde::Serialize for Result {
         serializer: S,
     ) -> std::result::Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        let mut out = serializer.serialize_struct("Result", 10)?;
+        let mut out = serializer.serialize_struct("Result", 12)?;
         out.serialize_field("found", &self.found)?;
         out.serialize_field("added", &self.added)?;
         out.serialize_field("updated", &self.updated)?;
@@ -167,6 +175,8 @@ impl serde::Serialize for Result {
         // can always iterate it.
         out.serialize_field("failed", &self.failed)?;
         out.serialize_field("failed_total", &self.failed_total)?;
+        out.serialize_field("skipped", &self.skipped)?;
+        out.serialize_field("skipped_total", &self.skipped_total)?;
         if !self.outcome.is_empty() {
             out.serialize_field("outcome", &self.outcome)?;
         }
@@ -183,6 +193,18 @@ pub(crate) fn add_failures(result: &mut Result, errs: Vec<FileError>) {
         return;
     }
     result.failed.extend(errs.into_iter().take(room));
+}
+
+/// Records a file the walk saw and did not add, counting every one in
+/// `skipped_total` but keeping at most [`MAX_SKIPPED`] entries.
+pub(crate) fn add_skipped(result: &mut Result, rel_path: &str, message: &str) {
+    result.skipped_total += 1;
+    if result.skipped.len() < MAX_SKIPPED {
+        result.skipped.push(FileError {
+            rel_path: rel_path.to_string(),
+            message: message.to_string(),
+        });
+    }
 }
 
 /// One file a walk or a probe could not handle.
