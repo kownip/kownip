@@ -5,6 +5,12 @@ done, verified (its gate passes), committed and merged, **delete it from this
 file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 `docs/backlog.md`. An item needs its gate written before it starts.
 
+- [ ] **SEC1. Sign-in verification and hardening** (owner, 2026-12-14). A TLA+ model of sessions against sign-out,
+  disable and password change (`docs/tla/SignInSessions.tla`), the fixes it led to (session cache, session insert,
+  sign-in limiter keys), a hostile-input sweep over every route, and the skill `verify-sign-in`. Open findings from
+  the same review are listed in the skill. Gate: `bash .agents/skills/verify-sign-in/scripts/check.sh`; `make check`.
+  Branch: kow/security-access-verification, worktree: .worktrees/kownip/t3-fc56f17e-1294b66f5a071aa0
+
 - [ ] **SL. On-demand files in the database, post lists in a blob store** (owner, 2026-12-14). Replaces the
   `.kownip-stream` marker files. Plan (local): `docs/stream-layouts-plan.md` in the main checkout. Measured on a 6.6 MB
   marker: 57 ms and 56.5 MB per open with 4 readers; every scan reads every marker in full.

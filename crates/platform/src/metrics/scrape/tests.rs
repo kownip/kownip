@@ -54,3 +54,47 @@ fn an_empty_token_matches_nothing_and_a_new_one_applies() {
     access.set_token(Secret::default());
     assert!(!access.allows(false, ip("203.0.113.9"), &with_bearer("fresh")));
 }
+
+fn with(name: &'static str, value: &'static str) -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    headers.insert(name, HeaderValue::from_static(value));
+    headers
+}
+
+/// A proxy on this computer connects from loopback too. A request that shows
+/// a proxy is not local, so a visitor behind one needs the token.
+#[test]
+fn a_request_through_a_proxy_on_this_computer_is_not_local() {
+    let access = ScrapeAccess::new(Secret::default());
+    for host in [
+        "localhost",
+        "localhost:8080",
+        "127.0.0.1:8080",
+        "[::1]:8080",
+        "LOCALHOST",
+    ] {
+        assert!(
+            access.allows(false, ip("127.0.0.1"), &with("host", host)),
+            "{host}"
+        );
+    }
+    for host in [
+        "kownip.example.com",
+        "192.168.1.5:8080",
+        "localhost.example.com",
+        "bad host",
+    ] {
+        assert!(
+            !access.allows(false, ip("127.0.0.1"), &with("host", host)),
+            "{host}"
+        );
+    }
+    for name in PROXY_HEADERS {
+        assert!(
+            !access.allows(false, ip("127.0.0.1"), &with(name, "127.0.0.1")),
+            "{name}"
+        );
+    }
+    // An administrator and the token are let in through a proxy as before.
+    assert!(access.allows(true, ip("127.0.0.1"), &with("host", "kownip.example.com")));
+}

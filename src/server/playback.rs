@@ -42,6 +42,7 @@ impl start::Sessions for StartSessions {
             year: opened.item.year,
         };
         session.file_id = opened.file_id;
+        session.via_pass = opened.via_pass;
         session.mode = opened.mode;
         session.transcode_reason = opened.transcode_reason;
         session.expires_at = opened.expires_at;

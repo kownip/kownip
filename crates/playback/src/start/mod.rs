@@ -536,6 +536,9 @@ pub struct OpenedSession {
     pub audio: Option<AudioFacts>,
     /// Transcodes only.
     pub output: Option<OutputFacts>,
+    /// Whether only a Lounge Room pass covers the file: the user does not
+    /// see its library.
+    pub via_pass: bool,
 }
 
 /// Optional saved-position lookup. `None` leaves `resume_position_ms` null.
@@ -1000,6 +1003,7 @@ async fn start(
             ))))
         }
     };
+    let mut via_pass = false;
     if let Some(file_id) = h
         .check_access(
             &mut held,
@@ -1013,6 +1017,7 @@ async fn start(
     {
         // The room's file is the only one the pass covers.
         body.file_id = file_id;
+        via_pass = true;
     }
     if item.files.is_empty() {
         return Err(api::conflict(
@@ -1216,6 +1221,7 @@ async fn start(
                     video,
                     audio: audio_facts(&info, selection.audio),
                     output,
+                    via_pass,
                 },
                 now,
             )

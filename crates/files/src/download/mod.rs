@@ -5,7 +5,8 @@
 //! same lifetime as a playback link. The link is
 //! `/video/<token>/download/<fileID>/<name>`, so the `/video/` mount's
 //! signed-link check authorizes it as it does a playback path; the mount then
-//! hands it to [`Downloads::serve`] instead of vod. The name segment is only
+//! hands it to [`Downloads::serve`] instead of vod, when the link carries a
+//! download claim ([`claim_for`]) and its user may still have the file. The name segment is only
 //! there so a browser saving the URL picks a sensible name; the
 //! `Content-Disposition` the server sends is built from the catalog.
 //!
@@ -29,6 +30,25 @@ use moss_vodengine::storage::stream::Opener;
 
 /// The protocol segment of a download link: `/video/<token>/download/...`.
 pub const PROTOCOL: &str = "download";
+
+/// What a download link carries where a playback link carries its session:
+/// this prefix and the id of the user the link was made for. A playback
+/// session id is hex, so it never starts with it. The `/video/` mount serves
+/// a download only for such a claim, so a link made to play a file (also one
+/// from a Lounge Room pass) cannot fetch the original, and it checks the
+/// user again on every request.
+const CLAIM_PREFIX: &str = "download.";
+
+/// The claim of a download link made for `user_id`.
+pub fn claim_for(user_id: &str) -> String {
+    format!("{CLAIM_PREFIX}{user_id}")
+}
+
+/// The user a download link was made for; `None` when `claim` is not a
+/// download claim.
+pub fn claim_user(claim: &str) -> Option<&str> {
+    claim.strip_prefix(CLAIM_PREFIX).filter(|id| !id.is_empty())
+}
 
 /// The answer of `POST /api/v1/files/{id}/download`.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -181,7 +201,9 @@ async fn start(
         }
     };
 
-    let token = h.signer.issue(&file.id, (h.ttl)(), (h.now)());
+    let token = h
+        .signer
+        .issue_session(&file.id, &claim_for(&user.id), (h.ttl)(), (h.now)());
     let answer = FileDownload {
         url: format!(
             "/video/{token}/{PROTOCOL}/{}/{}",

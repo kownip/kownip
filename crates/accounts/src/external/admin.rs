@@ -368,9 +368,11 @@ impl Service {
             .store
             .delete(id, remove_dependents, (self.now)())
             .await?;
-        self.users.sessions_ended(ended);
         self.metadata.forget(id);
-        Ok(())
+        self.users
+            .link_ended(ended.sessions, &ended.users)
+            .await
+            .map_err(Error::Users)
     }
 
     /// Runs discovery and fetches the keys of provider `id` now.

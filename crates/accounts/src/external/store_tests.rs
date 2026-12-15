@@ -108,7 +108,11 @@ async fn delete_refuses_dependents_unless_told_and_removes_links() {
         Err(Error::HasDependents(1))
     ));
     let ended = store.delete("p1", true, Timestamp(7)).await.unwrap();
-    assert_eq!(ended, ["s1"], "only the open session of a deleted link");
+    assert_eq!(
+        ended.sessions,
+        ["s1"],
+        "only the open session of a deleted link"
+    );
     for (session, want) in [("s1", Some(7)), ("s2", None), ("s3", Some(5))] {
         let row = db
             .query("SELECT revoked_at FROM auth_sessions WHERE id = ?")
