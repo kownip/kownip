@@ -15,6 +15,9 @@ use crate::users;
 pub const TTL_MS: i64 = 10 * 60 * 1000;
 /// The most pending logouts held at once.
 pub const MAX_PENDING: usize = 10_000;
+/// The most pending logouts of one user. One more replaces that user's
+/// oldest, so one user cannot fill the table and block everyone's sign-out.
+pub const MAX_PENDING_PER_USER: usize = 8;
 
 /// A logout waiting for the user's answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,6 +62,18 @@ impl Logouts {
         let id = URL_SAFE_NO_PAD.encode(moss_platform::random::bytes::<32>());
         let now = (self.now)().0;
         let mut table = self.table();
+        let mut own: Vec<(i64, String)> = table
+            .iter()
+            .filter(|(_, (expires, p))| *expires > now && p.user_id == pending.user_id)
+            .map(|(id, (expires, _))| (*expires, id.clone()))
+            .collect();
+        if own.len() >= MAX_PENDING_PER_USER {
+            own.sort();
+            let excess = own.len() + 1 - MAX_PENDING_PER_USER;
+            for (_, id) in own.into_iter().take(excess) {
+                table.remove(&id);
+            }
+        }
         if table.len() >= MAX_PENDING {
             table.retain(|_, (expires, _)| *expires > now);
         }
@@ -87,5 +102,44 @@ impl Logouts {
             return None;
         }
         table.remove(id).map(|(_, pending)| pending)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use moss_platform::timestamp::Timestamp;
+    use std::sync::atomic::{AtomicI64, Ordering};
+    use std::sync::Arc;
+
+    fn pending(user: &str) -> Pending {
+        Pending {
+            user_id: user.to_string(),
+            client_id: None,
+            destination: "/".to_string(),
+        }
+    }
+
+    /// One user holds at most [`MAX_PENDING_PER_USER`] logouts: one more
+    /// replaces that user's oldest and takes nothing from another user.
+    #[test]
+    fn one_user_cannot_fill_the_table() {
+        let clock = Arc::new(AtomicI64::new(1_000));
+        let now = Arc::clone(&clock);
+        let logouts = Logouts::new(Arc::new(move || {
+            Timestamp(now.fetch_add(1, Ordering::SeqCst))
+        }));
+        let other = logouts.create(pending("bob")).unwrap();
+        let ids: Vec<String> = (0..MAX_PENDING_PER_USER + 3)
+            .map(|_| logouts.create(pending("alice")).unwrap())
+            .collect();
+        let kept = ids
+            .iter()
+            .filter(|id| logouts.get(id, "alice").is_some())
+            .count();
+        assert_eq!(kept, MAX_PENDING_PER_USER);
+        assert!(logouts.get(&ids[0], "alice").is_none(), "the oldest went");
+        assert!(logouts.get(ids.last().unwrap(), "alice").is_some());
+        assert!(logouts.get(&other, "bob").is_some());
     }
 }

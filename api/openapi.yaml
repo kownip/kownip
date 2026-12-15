@@ -13816,7 +13816,11 @@ components:
         name: { type: string }
         kind: { type: string, enum: [movies, shows] }
         storage_type: { type: string, examples: [local] }
-        root_path: { type: string }
+        root_path:
+          type: string
+          description: |
+            Where the library's files are on the server. Empty for a user who is
+            not an administrator.
         scan_interval_s:
           type: integer
           description: Seconds between periodic scans; 0 means manual only, or a cron schedule (see `scan_schedule`).

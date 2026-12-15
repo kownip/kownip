@@ -530,6 +530,63 @@ fn a_slot_given_back_is_not_a_failure() {
     );
 }
 
+/// A sign-in with a name no account can have (after the case is folded) is
+/// refused before it reaches the limiters: it holds no key (a request body may be a megabyte, and a
+/// limiter keeps its keys), counts nothing, and is never told to wait.
+#[tokio::test]
+async fn a_name_no_account_can_have_never_becomes_a_limiter_key() {
+    let h = Harness::new(ten_hours(), thirty_hours()).await;
+    h.create_user("alice", false).await;
+    let megabyte = "a".repeat(1 << 20);
+    for name in [megabyte.as_str(), "", "al", "alice smith", "alice@"] {
+        for _ in 0..(ADDRESS_FREE_FAILURES + 5) {
+            let got = h.service.login_from(name, "wrong", ip("203.0.113.9")).await;
+            assert!(
+                matches!(got, Err(Error::Users(users::Error::InvalidCredentials))),
+                "{} bytes: {got:?}",
+                name.len()
+            );
+        }
+    }
+    for limiter in [
+        &h.service.limiter,
+        &h.service.addresses,
+        &h.service.usernames,
+    ] {
+        assert_eq!(limiter.entries().len(), 0);
+    }
+    // The address was never counted, so a real sign-in from it still works.
+    h.service
+        .login_from("alice", TEST_PASSWORD, ip("203.0.113.9"))
+        .await
+        .expect("sign in");
+}
+
+/// Every key the sign-in limiters hold is short, whatever is sent: the
+/// username rule caps the name and the address key is an address.
+#[tokio::test]
+async fn limiter_keys_stay_short() {
+    let h = Harness::new(ten_hours(), thirty_hours()).await;
+    let longest = "z".repeat(32);
+    let _ = h
+        .service
+        .login_from(
+            &longest,
+            "wrong",
+            ip("2001:db8:ffff:ffff:ffff:ffff:ffff:ffff"),
+        )
+        .await;
+    for limiter in [
+        &h.service.limiter,
+        &h.service.addresses,
+        &h.service.usernames,
+    ] {
+        let entries = limiter.entries();
+        assert_eq!(entries.len(), 1);
+        assert!(entries.keys().all(|key| key.len() <= 32 + 1 + 45));
+    }
+}
+
 // --- devices -----------------------------------------------------------
 
 const DEVICE: &str = "5f0c3a3c-7b1e-4c55-9a52-2f6b1c0e8d11";

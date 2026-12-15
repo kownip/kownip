@@ -86,8 +86,15 @@ impl Service {
                 .map_err(super::store::Error::from)?
         };
         tx.commit().await.map_err(super::store::Error::from)?;
-        self.users.sessions_ended(ended);
-        Ok(())
+        if keep_a_way_in {
+            return Ok(());
+        }
+        // An admin unlinks an account they no longer trust: what it signed
+        // in to ends too, also the apps.
+        self.users
+            .link_ended(ended, &[user_id.to_string()])
+            .await
+            .map_err(Error::Users)
     }
 }
 

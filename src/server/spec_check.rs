@@ -101,6 +101,36 @@ impl Spec {
         out
     }
 
+    /// The names of the query parameters an operation documents.
+    pub(crate) fn query_parameters(&self, method: &str, template: &str) -> Vec<String> {
+        let Some((pointer, op)) = self.operation(method, template) else {
+            return Vec::new();
+        };
+        // The path item's parameters apply to each of its operations.
+        let shared = pointer
+            .rsplit_once('/')
+            .and_then(|(item, _)| self.doc.pointer(item))
+            .map(|item| &item["parameters"]);
+        let mut out = Vec::new();
+        for list in shared.into_iter().chain([&op["parameters"]]) {
+            for parameter in list.as_array().into_iter().flatten() {
+                let parameter = match parameter["$ref"].as_str() {
+                    Some(reference) => {
+                        let name = reference.rsplit('/').next().unwrap_or_default();
+                        &self.doc["components"]["parameters"][name]
+                    }
+                    None => parameter,
+                };
+                if parameter["in"] == "query" {
+                    if let Some(name) = parameter["name"].as_str() {
+                        out.push(name.to_string());
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// The statuses an operation documents.
     pub(crate) fn statuses(&self, method: &str, template: &str) -> Vec<u16> {
         self.operation(method, template)
