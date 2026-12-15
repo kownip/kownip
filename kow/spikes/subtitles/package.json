@@ -1,6 +1,7 @@
 {
   "name": "kow-subtitle-spike",
   "private": true,
+  "license": "MIT",
   "version": "0.0.0",
   "type": "module",
   "description": "Throwaway experiment: ASS and PGS subtitle rendering in the browser. Not a workspace, not part of any build.",
