@@ -503,7 +503,7 @@ describe('PlayerHost', () => {
       const panel = screen.getByRole('region', { name: 'Debug info' })
       expect(within(panel).getByRole('region', { name: 'Source file' })).toHaveTextContent('4.0 Mbps')
       expect(within(panel).getByRole('region', { name: 'Source file' })).toHaveTextContent('AV1')
-      expect(within(panel).getByRole('region', { name: 'Stream' })).toHaveTextContent('AV1 · Direct play')
+      expect(within(panel).getByRole('region', { name: 'Stream' })).toHaveTextContent('AV1 · Direct stream')
       expect(localStorage.getItem('kow.player.debugInfo')).toBe('true')
 
       fireEvent.click(within(panel).getByRole('button', { name: 'Close debug info' }))
