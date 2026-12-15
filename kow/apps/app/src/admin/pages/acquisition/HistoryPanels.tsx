@@ -1,11 +1,11 @@
 import '../AcquisitionDownloads.css'
-import { ErrorPanel, useErrorToast, useToast, EmptyState } from '@kow/shared'
+import { ErrorPanel, useErrorToast, useToast, EmptyState, TrashIcon } from '@kow/shared'
 import { useHistory, useBlocklist, useDeleteBlocked, type Grab } from '../../api/queries/downloads'
 import { DataTable, type DataTableColumn } from '../../components/DataTable'
 import { useTablePrefs } from '../../components/tablePrefs'
 import { episodeLabel, episodeSort, historySummary, shortDate, targetTitle, when } from './queueModel'
 import { BLOCKED_TABLE, HISTORY_TABLE } from './tables'
-import { EPISODE_COLUMN, EpisodeCell, FORMATS_COLUMN, FormatsCell, Part, QUALITY_COLUMN, QualityCell, Summary, TITLE_COLUMN, TitleCell, formatScore, formatsTitle } from './DownloadCells'
+import { ACT_COLUMN, EPISODE_COLUMN, EpisodeCell, FORMATS_COLUMN, FormatsCell, Part, QUALITY_COLUMN, QualityCell, Summary, TITLE_COLUMN, TitleCell, formatScore, formatsTitle } from './DownloadCells'
 
 const RESULT_LABEL: Record<string, string> = {
   imported: 'Imported',
@@ -24,7 +24,7 @@ const RESULT_TONE: Record<string, string> = {
   removed: 'neutral',
 }
 
-/** The Grabbed cell: the short date, then the client, faint. */
+/** The Grabbed cell: the short date, then the client, faint (on the card layout; the table shows them on hover). */
 export const GRABBED_COLUMN: DataTableColumn<Grab, 'when'> = {
   id: 'when',
   header: 'Grabbed',
@@ -37,7 +37,7 @@ export const GRABBED_COLUMN: DataTableColumn<Grab, 'when'> = {
       <span className="dl-t2">{g.client_name}</span>
     </>
   ),
-  cellTitle: (g) => when(g.created_at),
+  cellTitle: (g) => `${when(g.created_at)} · ${g.client_name}`,
   sortValue: (g) => g.created_at,
 }
 
@@ -61,10 +61,10 @@ export function HistoryPanel() {
       cellClassName: 'dl-result',
       label: false,
       render: (g) => (
-        <>
+        <span className="dl-st">
           <span className={`pill ${RESULT_TONE[g.state] ?? 'neutral'}`}>{RESULT_LABEL[g.state] ?? g.state}</span>
-          {g.message && <span className="dl-t2">{g.message}</span>}
-        </>
+          {g.message && <span className="dl-t3">{g.message}</span>}
+        </span>
       ),
       cellTitle: (g) => g.message ?? undefined,
       sortValue: (g) => g.state,
@@ -100,9 +100,10 @@ export function HistoryPanel() {
   )
 }
 
-type BlockColumn = 'title' | 'reason' | 'when' | 'remove'
+type BlockColumn = 'title' | 'reason' | 'when' | 'act'
 
-/** The releases kownip does not grab again. */
+/** The releases kownip does not grab again: one line each, the release as the indexer named it, why, and when. A
+    cell cut short shows whole on hover. */
 export function BlocklistPanel() {
   const toast = useToast()
   const showError = useErrorToast()
@@ -111,22 +112,52 @@ export function BlocklistPanel() {
   const blockPrefs = useTablePrefs(BLOCKED_TABLE, [])
   const blocked = blockedQ.data?.items ?? []
   const blockColumns: DataTableColumn<(typeof blocked)[number], BlockColumn>[] = [
-    { id: 'title', header: 'Release', render: (b) => b.release_title, sortValue: (b) => b.release_title, defaultWidth: 420 },
-    { id: 'reason', header: 'Reason', render: (b) => b.reason, sortValue: (b) => b.reason },
-    { id: 'when', header: 'Added', render: (b) => when(b.created_at), sortValue: (b) => b.created_at },
     {
-      id: 'remove',
-      header: 'Remove',
-      headerHidden: true,
+      id: 'title',
+      header: 'Release',
+      hideable: false,
+      minWidth: 280,
+      cellClassName: 'dl-title',
+      label: false,
+      render: (b) => <span className="dl-t1">{b.release_title}</span>,
+      cellTitle: (b) => b.release_title,
+      sortValue: (b) => b.release_title.toLowerCase(),
+    },
+    {
+      id: 'reason',
+      header: 'Reason',
+      defaultWidth: 360,
+      cellClassName: 'dl-reason',
+      label: false,
+      render: (b) => <span className="dl-t3">{b.reason}</span>,
+      cellTitle: (b) => b.reason,
+      sortValue: (b) => b.reason,
+    },
+    {
+      id: 'when',
+      header: 'Added',
+      defaultWidth: 172,
+      cellClassName: 'dl-when',
+      label: false,
+      render: (b) => <span className="dl-t1 dl-date">{shortDate(b.created_at)}</span>,
+      cellTitle: (b) => when(b.created_at),
+      sortValue: (b) => b.created_at,
+    },
+    {
+      ...ACT_COLUMN,
+      defaultWidth: 64,
       render: (b) => (
-        <button
-          type="button"
-          className="btn text"
-          aria-label={`Remove ${b.release_title} from the blocklist`}
-          onClick={() => unblock.mutate(b.id, { onSuccess: () => toast('The release can be grabbed again.'), onError: (e) => showError(e, "Couldn't remove the entry") })}
-        >
-          Remove
-        </button>
+        <span className="dl-acts">
+          <button
+            type="button"
+            className="icon-btn dl-ib"
+            aria-label={`Remove ${b.release_title} from the blocklist`}
+            title="Remove from the blocklist"
+            onClick={() => unblock.mutate(b.id, { onSuccess: () => toast('The release can be grabbed again.'), onError: (e) => showError(e, "Couldn't remove the entry") })}
+          >
+            <TrashIcon />
+          </button>
+        </span>
       ),
     },
   ]
@@ -134,5 +165,5 @@ export function BlocklistPanel() {
     return <ErrorPanel error={blockedQ.error} title="Couldn't load the blocklist" onRetry={() => void blockedQ.refetch()} />
   }
   if (blocked.length === 0 && !blockedQ.isPending) return <EmptyState className="acq-empty">No release is blocked.</EmptyState>
-  return <DataTable rows={blocked} columns={blockColumns} rowKey={(b) => b.id} label="Blocklist" prefs={blockPrefs} pageSize={25} loading={blockedQ.isPending} />
+  return <DataTable className="dl-table dt-flat" rows={blocked} columns={blockColumns} rowKey={(b) => b.id} label="Blocklist" prefs={blockPrefs} pageSize={25} loading={blockedQ.isPending} initialSort={{ id: 'when', dir: 'desc' }} />
 }

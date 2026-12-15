@@ -574,10 +574,16 @@ impl UsenetEngine {
             let check_ms = checked.duration_since(started).as_millis() as u64;
             let import_plan = match result {
                 Ok(p) => p,
-                Err(PlanError::Refused(e) | PlanError::Unavailable(e)) => {
+                Err(e) => {
                     tracing::info!(job = %job.name, steps = %steps, total_ms = check_ms,
                         outcome = "failed", reason = %e, "usenet engine: check finished");
-                    engine.set(&job_id, State::Failed(e));
+                    // The job's message is the reason alone: the queue, the history and
+                    // the blocklist show it. The log above names the file.
+                    let message = match e {
+                        PlanError::Refused(refusal) => refusal.reason,
+                        PlanError::Unavailable(e) => e,
+                    };
+                    engine.set(&job_id, State::Failed(message));
                     return;
                 }
             };

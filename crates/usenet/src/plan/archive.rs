@@ -70,10 +70,10 @@ impl Volume {
     /// Maps `range` (in this volume's coordinates) onto `(Arc<Layout>, Part)` slices.
     pub fn slice(&self, range: Range<u64>) -> Result<Vec<(Arc<Layout>, Part)>, PlanError> {
         if range.end > self.len {
-            return Err(PlanError::Refused(format!(
-                "{}: archive headers point past the end of the volume",
-                self.name
-            )));
+            return Err(PlanError::refused_in(
+                &self.name,
+                "archive headers point past the end of the volume",
+            ));
         }
         if range.is_empty() {
             return Ok(Vec::new());
@@ -155,7 +155,7 @@ impl ProbeReader {
             ReaderOpts::probe(),
             budget.clone(),
         )
-        .map_err(|e| PlanError::Refused(format!("{}: {e}", vol.name)))?;
+        .map_err(|e| PlanError::refused_in(&vol.name, e.to_string()))?;
         Ok(Self::Member(reader))
     }
 
@@ -172,7 +172,7 @@ impl ProbeReader {
             vols.iter().map(Volume::is_whole_single_layout).collect();
         if let Some(layouts) = all_whole {
             let combined = Layout::concat(layouts.iter().map(Arc::as_ref))
-                .map_err(|e| PlanError::Refused(format!("{name}: {e}")))?;
+                .map_err(|e| PlanError::refused_in(name, e.to_string()))?;
             let reader = SegmentReader::new(
                 Arc::clone(client),
                 Arc::new(combined),
@@ -208,7 +208,7 @@ impl ProbeReader {
             ReaderOpts::probe(),
             budget.clone(),
         )
-        .map_err(|e| PlanError::Refused(format!("{name}: {e}")))?;
+        .map_err(|e| PlanError::refused_in(name, e.to_string()))?;
         Ok(Self::Member(reader))
     }
 
@@ -252,7 +252,7 @@ async fn read_exact_at<R: AsyncRead + AsyncSeek + Unpin>(
         .seek(SeekFrom::Start(offset))
         .await
         .map_err(io_to_plan_error)?;
-    let cap = usize::try_from(len).map_err(|_| PlanError::Refused("header too large".into()))?;
+    let cap = usize::try_from(len).map_err(|_| PlanError::refused("header too large"))?;
     let mut buf = vec![0u8; cap];
     let mut filled = 0;
     while filled < cap {
@@ -278,7 +278,7 @@ pub(crate) fn io_to_plan_error(error: io::Error) -> PlanError {
     {
         return nntp_to_plan_error(nntp_err);
     }
-    PlanError::Refused(error.to_string())
+    PlanError::refused(error.to_string())
 }
 
 pub(crate) fn nntp_to_plan_error(error: &nntp::Error) -> PlanError {
@@ -287,7 +287,7 @@ pub(crate) fn nntp_to_plan_error(error: &nntp::Error) -> PlanError {
         | nntp::Error::CrcMismatch { .. }
         | nntp::Error::Yenc(_)
         | nntp::Error::TooLarge
-        | nntp::Error::InvalidArgument(_) => PlanError::Refused(format!(
+        | nntp::Error::InvalidArgument(_) => PlanError::refused(format!(
             "Missing articles: {error}. The NZB may be incomplete or expired."
         )),
         nntp::Error::Unavailable
@@ -335,22 +335,26 @@ struct RarMember {
 }
 
 fn encrypted_error(name: &str) -> PlanError {
-    PlanError::Refused(format!(
-        "{name}: archive is encrypted and password-protected archives are not supported."
-    ))
+    PlanError::refused_in(
+        name,
+        "archive is encrypted and password-protected archives are not supported.",
+    )
 }
 
 fn compressed_error(name: &str, kind: &str) -> PlanError {
-    PlanError::Refused(format!(
-        "{name}: compressed {kind} archives cannot be streamed; \
-         only stored (uncompressed) archive contents are supported."
-    ))
+    PlanError::refused_in(
+        name,
+        format!(
+            "compressed {kind} archives cannot be streamed; \
+             only stored (uncompressed) archive contents are supported."
+        ),
+    )
 }
 
 fn archive_error(name: &str, error: &crate::archive::Error) -> PlanError {
     match error {
         crate::archive::Error::WrongPassword => encrypted_error(name),
-        other => PlanError::Refused(format!("{name}: {other}")),
+        other => PlanError::refused_in(name, other.to_string()),
     }
 }
 
@@ -376,18 +380,18 @@ async fn scan_rar(
                 }
                 let have = buf.len() as u64;
                 if offset == at && (have >= len || at + have >= vol.len) {
-                    return Err(PlanError::Refused(format!(
-                        "{}: RAR headers run past the end of the volume",
-                        vol.name
-                    )));
+                    return Err(PlanError::refused_in(
+                        &vol.name,
+                        "RAR headers run past the end of the volume",
+                    ));
                 }
                 let to_read = len.min(vol.len - offset);
                 buf = reader.read_range(offset, to_read, progress).await?;
                 if buf.is_empty() {
-                    return Err(PlanError::Refused(format!(
-                        "{}: RAR volume ended unexpectedly",
-                        vol.name
-                    )));
+                    return Err(PlanError::refused_in(
+                        &vol.name,
+                        "RAR volume ended unexpectedly",
+                    ));
                 }
                 at = offset;
             }
@@ -467,10 +471,7 @@ pub(crate) async fn rar_set(
                 );
                 continue;
             }
-            return Err(PlanError::Refused(format!(
-                "{}: RAR volumes are missing",
-                m.name
-            )));
+            return Err(PlanError::refused_in(&m.name, "RAR volumes are missing"));
         }
         if m.encrypted {
             return Err(encrypted_error(&m.name));
@@ -484,10 +485,10 @@ pub(crate) async fn rar_set(
             .map(|(_, p)| p.data.end - p.data.start)
             .sum();
         if m.size.is_some_and(|size| size != len) {
-            return Err(PlanError::Refused(format!(
-                "{}: RAR volumes are missing or inconsistent",
-                m.name
-            )));
+            return Err(PlanError::refused_in(
+                &m.name,
+                "RAR volumes are missing or inconsistent",
+            ));
         }
         let path = names::path_of(&m.name);
         if !path.is_empty() {
@@ -511,9 +512,7 @@ pub(crate) async fn sevenzip_set(
 ) -> Result<Vec<PlannedEntry>, PlanError> {
     let name = vols.first().map_or_default(|v| v.name.clone());
     if numbers.iter().enumerate().any(|(i, n)| *n as usize != i) {
-        return Err(PlanError::Refused(format!(
-            "{name}: 7z volumes are missing"
-        )));
+        return Err(PlanError::refused_in(&name, "7z volumes are missing"));
     }
     let starts: Vec<u64> = vols
         .iter()
@@ -535,15 +534,17 @@ pub(crate) async fn sevenzip_set(
         {
             sevenzip::Step::Need { offset, len } => {
                 if offset.saturating_add(len) > total || (offset == at && buf.len() as u64 >= len) {
-                    return Err(PlanError::Refused(format!(
-                        "{name}: 7z headers point past the end of the archive"
-                    )));
+                    return Err(PlanError::refused_in(
+                        &name,
+                        "7z headers point past the end of the archive",
+                    ));
                 }
                 buf = probe.read_range(offset, len, progress).await?;
                 if (buf.len() as u64) < len {
-                    return Err(PlanError::Refused(format!(
-                        "{name}: 7z archive ended unexpectedly"
-                    )));
+                    return Err(PlanError::refused_in(
+                        &name,
+                        "7z archive ended unexpectedly",
+                    ));
                 }
                 at = offset;
             }
@@ -595,9 +596,7 @@ pub(crate) fn split_set(
         return Ok(None);
     };
     if numbers.first().is_some_and(|&n| n > 1) || numbers.windows(2).any(|w| w[1] != w[0] + 1) {
-        return Err(PlanError::Refused(format!(
-            "{stem}: split file parts are missing"
-        )));
+        return Err(PlanError::refused_in(stem, "split file parts are missing"));
     }
     let path = names::path_of(stem);
     if path.is_empty() {
@@ -605,7 +604,7 @@ pub(crate) fn split_set(
     }
     let layouts: Vec<Arc<Layout>> = vols.into_iter().flat_map(|v| v.layout_volumes).collect();
     let combined = Layout::concat(layouts.iter().map(Arc::as_ref))
-        .map_err(|e| PlanError::Refused(format!("{stem}: {e}")))?;
+        .map_err(|e| PlanError::refused_in(stem, e.to_string()))?;
     Ok(Some(PlannedEntry {
         path,
         source: Source::Plain {

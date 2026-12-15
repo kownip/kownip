@@ -22,7 +22,7 @@ html:has(.pl[data-mode="full"]) body { overflow: hidden; overscroll-behavior: no
 .pl-pgs { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
 .pl[data-boot] .pl-pgs { opacity: 0; }
 .pl[data-mode="full"] .pl-video { touch-action: none; }
-.pl[data-mode="full"] :is(.pm-scroll, .lg-glass, .lg-set-scroll, .lg-list, .lg-people, .preview-body, .drawer-body) { touch-action: pan-y; }
+.pl[data-mode="full"] :is(.pm-scroll, .pl-debug-scroll, .lg-glass, .lg-set-scroll, .lg-list, .lg-people, .preview-body, .drawer-body) { touch-action: pan-y; }
 .pl[data-mode="full"] .pl-vol input { touch-action: pan-x; }
 .pl[data-mode="mini"] .pl-video { cursor: inherit; }
 
@@ -101,7 +101,7 @@ html:has(.pl[data-mode="full"]) body { overflow: hidden; overscroll-behavior: no
 /* Delayed hover preview card on Previous / Next episode buttons. */
 .pl-ep-wrap { position: relative; display: inline-flex; }
 .pl-ep-card { position: absolute; bottom: calc(100% + 12px); right: 0; z-index: 30; width: min(272px, calc(100vw - 32px)); display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: var(--radius-nested); pointer-events: none; animation: pl-ep-in var(--dur-base) var(--ease-out); --reduced-animation: var(--reduced-fade); }
-.pl-ep-card[data-material="menu"] { background: var(--mat-chrome-live, linear-gradient(color-mix(in srgb, var(--ground) 52%, transparent), color-mix(in srgb, var(--ground) 52%, transparent)), linear-gradient(var(--mat-menu-base), var(--mat-menu-base)), var(--mat-menu-fill)) var(--mat-chrome-solid, var(--mat-menu-fallback)); }
+:is(.pl-ep-card, .pl-debug)[data-material="menu"] { background: var(--mat-chrome-live, linear-gradient(color-mix(in srgb, var(--ground) 52%, transparent), color-mix(in srgb, var(--ground) 52%, transparent)), linear-gradient(var(--mat-menu-base), var(--mat-menu-base)), var(--mat-menu-fill)) var(--mat-chrome-solid, var(--mat-menu-fallback)); }
 @keyframes pl-ep-in { from { opacity: 0; translate: 0 4px; } }
 .pl-ep-thumb { display: grid; place-items: center; flex: none; width: 92px; aspect-ratio: 16 / 9; overflow: hidden; border-radius: var(--radius-item); background: var(--well); color: var(--muted); }
 .pl-ep-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -109,6 +109,20 @@ html:has(.pl[data-mode="full"]) body { overflow: hidden; overscroll-behavior: no
 .pl-ep-meta { display: grid; gap: 2px; min-width: 0; }
 .pl-ep-meta span { color: var(--muted); font-size: var(--fs-2xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pl-ep-meta b { color: var(--text); font-size: var(--fs-xs); font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* Debug info: stays while the controls hide, under the title and clear of the seek bar. Its text can be selected, to copy it into a report. */
+.pl-debug { position: absolute; top: calc(max(24px, env(safe-area-inset-top)) + 52px); left: max(28px, env(safe-area-inset-left)); display: flex; flex-direction: column; width: min(320px, calc(100% - 56px)); max-height: calc(100% - 210px); border-radius: var(--radius-nested); font-size: var(--fs-xs); cursor: default; animation: pl-fade var(--dur-fast) var(--ease-out); --reduced-animation: var(--reduced-fade); }
+.pl-debug-head { display: flex; align-items: center; justify-content: space-between; flex: none; padding: 6px 6px 0 14px; font-weight: 600; }
+.pl-debug-close { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--radius-item); background: none; color: var(--muted); cursor: pointer; }
+.pl-debug-close:hover { background: color-mix(in srgb, var(--text) 12%, transparent); color: var(--text); }
+.pl-debug-close:focus-visible:where([data-input-mode="keyboard"] *) { outline: 0; box-shadow: inset 0 0 0 2px var(--text); }
+.pl-debug-close svg { width: 14px; height: 14px; }
+.pl-debug-scroll { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 14px 12px; scrollbar-width: thin; scrollbar-color: var(--control) transparent; user-select: text; }
+.pl-debug h3 { margin: 8px 0 2px; color: var(--faint); font-size: var(--fs-2xs); font-weight: 500; }
+.pl-debug dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 16px; margin: 0; line-height: 18px; }
+.pl-debug dl > div { display: contents; }
+.pl-debug dt { color: var(--muted); }
+.pl-debug dd { margin: 0; text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 
 .pl-toast { position: absolute; top: 18px; left: 50%; transform: translateX(-50%); padding: 8px 16px; border-radius: var(--radius-control); font-size: var(--fs-xs); pointer-events: none; }
 /* Loading: a ring exactly where the play button is, on its circumference, with the title under it. It turns until the
@@ -191,13 +205,15 @@ html[data-reduced-motion] .pl-ring:not([data-closing]) .pl-ring-arc { stroke-das
 .pl-corner-line i { display: block; height: 100%; width: var(--played); background: var(--text); }
 
 /* The controls keep their physical size at any browser zoom (PlayerHost useZoomCompensation). */
-.pl-head, .pl-mid, .pl-foot, .pl-toast, .pl-side-hop { zoom: var(--pl-ui, 1); }
+.pl-head, .pl-mid, .pl-foot, .pl-toast, .pl-side-hop, .pl-debug { zoom: var(--pl-ui, 1); }
 
 @media (max-width: 700px) {
   .pl[data-mode="full"] { --pl-big: 64px; }
   .pl-mid > * { width: 44px; height: 44px; }
   .pl-btn { width: 38px; height: 38px; }
   .pl-text { width: auto; }
+  /* Above the centre buttons, which are as wide as the panel here. */
+  .pl-debug { max-height: calc(50% - 124px); }
   .pl-text.pl-next-pill { width: 38px; min-width: 38px; padding: 0; }
   .pl-next-label { display: none; }
 }

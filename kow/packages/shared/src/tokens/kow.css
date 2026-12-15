@@ -185,6 +185,6 @@
   --card-px: clamp(1px, min(100vw / 1600, 100vh / 900), 2px);
   --page-x-wide: clamp(24px, 3vw, 96px); /* a page's side margin on an ultrawide screen (21:9 and wider; .hm's --page-x) */
   --row-h: 64px;             /* table row */
-  --row-h-tall: 84px;        /* a table row of two or three lines (the Download page's queue and history) */
+  --row-h-dense: 48px;       /* a one-line table row (the Download page's queue, history and blocklist) */
   --head-h: 48px;            /* table header row */
 }

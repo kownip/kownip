@@ -2,7 +2,7 @@ import { trackNote } from './trackNote'
 import { lazy, Suspense, useContext, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { matchPath, useLocation, useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { readStored, writeStored, AudioIcon, BackIcon, CastIcon, FullscreenIcon, MiniPlayerIcon, MutedIcon, NextEpisodeIcon, OpenPlayerIcon, PauseIcon, PlayIcon, PrevEpisodeIcon, ResizeIcon, SkipBackIcon, SkipForwardIcon, CloseIcon, ConfirmDialog, Preview, QualityIcon, SubtitlesIcon, VolumeIcon, serverInfoQuery, reducedMotion } from '@kow/shared'
+import { readStored, writeStored, useStored, AudioIcon, BackIcon, CastIcon, FullscreenIcon, MiniPlayerIcon, MutedIcon, NextEpisodeIcon, OpenPlayerIcon, PauseIcon, PlayIcon, PrevEpisodeIcon, ResizeIcon, SkipBackIcon, SkipForwardIcon, CloseIcon, ConfirmDialog, Preview, QualityIcon, SettingsIcon, SubtitlesIcon, VolumeIcon, serverInfoQuery, reducedMotion } from '@kow/shared'
 import { KeyList } from '../help/KeyList'
 import { PROFILE, QUALITIES, requestPlayback, saveProgress, saveSubtitle, saveItemAudio, type Quality, type SubtitlePick } from '../title/playback'
 import { audioChoices, heightClass, resolution, subtitleChoices } from '../title/specs'
@@ -28,13 +28,14 @@ import { useRoomPresence } from '../lounge/presence'
 import { episodeQuery, filesQuery, itemAudioKeys, itemAudioQuery, itemSubtitleKeys, itemSubtitleQuery, progressKeys, seriesEpisodesQuery, seriesProgressKeys, seriesQuery } from '../queries/titles'
 import { stopPlayback } from '../queries/playback'
 import { DEFAULT_HIDE_CONTROLS, PLAYBACK_DEFAULTS, playbackDocQuery } from '../preferences/playbackDoc'
-import { PLAYER_VOLUME } from '../storageKeys'
+import { PLAYER_DEBUG_INFO, PLAYER_VOLUME } from '../storageKeys'
 import './PlayerHost.css'
 import { enterFullscreen, useCast, useNativeFullscreen, useNowPlaying, useStreamSubtitles, useZoomCompensation } from './host/hooks'
 import { CLOSE_MS, FADE_MS, HOLD_MS, LATE_MS, POP_MS, ROOM_HOLD_MAX, SHORTCUTS, SKIP, TALLY_FADE_MS, TALLY_MS, TURN_MS, isTextEntry, playerKeys } from './host/constants'
 import { useMiniBox } from './host/useMiniBox'
 import { usePictureTap } from './host/usePictureTap'
 import { Btn, CornerLine, EpisodeStepBtn, SeekBar } from './host/controls'
+import { DebugInfo } from './host/DebugInfo'
 import { PlaybackMenu, type PlaybackMenuHandle, type PlaybackTab } from './host/PlaybackMenu'
 
 /** What is playing. The id is moss's item id; the rest is what the page says about it. */
@@ -219,6 +220,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   ]
   const shownQuality = snap.noOriginal && quality === 'original' ? qualities[0]?.id : quality
   const audioNote = trackNote(stream, 'audio', audioWhy)
+  const [debugInfo, setDebugInfo] = useStored(PLAYER_DEBUG_INFO)
   const [up, setUp] = useState(true)
   // A pause brings the controls up.
   const [seenPlaying, setSeenPlaying] = useState(playing)
@@ -294,7 +296,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
     if (!full) return
     const el = root.current
     if (!el) return
-    const scrollable = '.pm-scroll, .lg-glass, .lg-set-scroll, .lg-list, .lg-people, .preview-body, .drawer-body, input[type="range"]'
+    const scrollable = '.pm-scroll, .pl-debug-scroll, .lg-glass, .lg-set-scroll, .lg-list, .lg-people, .preview-body, .drawer-body, input[type="range"]'
     const block = (e: Event) => {
       const target = e.target as Element | null
       if (target?.closest(scrollable)) return
@@ -515,6 +517,17 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
       {full ? (
         <>
           <div className="pl-fade pl-top" /><div className="pl-fade pl-bottom" />
+          {debugInfo && (
+            <DebugInfo
+              video={video}
+              file={files.data?.files.find((f) => f.id === stream?.fileId) ?? file}
+              stream={stream}
+              audioNumber={activeAudio}
+              videoNote={videoNote}
+              audioNote={audioNote}
+              onClose={() => { setDebugInfo(false); root.current?.focus({ preventScroll: true }) }} // the button goes away: keep the keys working
+            />
+          )}
 
           <div className="pl-head">
             <Btn label="Back" tip onClick={stop}><BackIcon /></Btn>
@@ -629,6 +642,12 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
                       { key: 'off', label: 'Off', checked: activeSub === 0, onSelect: () => pickSub('off') },
                       ...choices.map((c) => ({ key: String(c.number), label: c.burn ? `${c.name} · burned in` : c.name, badge: c.format, checked: activeSub === c.number, onSelect: () => pickSub(c) })),
                     ],
+                  },
+                  {
+                    id: 'other',
+                    label: 'Other settings',
+                    icon: <SettingsIcon />,
+                    switches: [{ key: 'debug', label: 'Debug info', hint: 'Video specs and player stats', checked: debugInfo, onChange: setDebugInfo }],
                   },
                 ]}
               />

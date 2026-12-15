@@ -27,7 +27,15 @@ export interface Choice { quality: Quality; subtitle: SubtitlePick | undefined; 
 export interface ShownSubtitle { format: 'ass' | 'pgs' | 'vtt'; segments?: SubtitleSegments; url?: string }
 
 type Processing = 'direct' | 'remux' | 'transcode'
-export interface StreamMode { mode: Processing; reason?: string; processing?: { video?: Processing; audio?: Processing } }
+export interface StreamMode {
+  mode: Processing
+  reason?: string
+  processing?: { video?: Processing; audio?: Processing }
+  /** The file moss chose, and the form it sends it in. */
+  fileId?: string
+  protocol?: string
+  packager?: string
+}
 
 type Answer = Awaited<ReturnType<typeof requestPlayback>>
 
@@ -347,7 +355,7 @@ export class PlayerController implements EventListenerObject {
     this.wantSub = undefined
     this.set({
       activeAudio: res.tracks.audio,
-      stream: { mode: res.mode, reason: res.transcode_reason, processing: res.processing },
+      stream: { mode: res.mode, reason: res.transcode_reason, processing: res.processing, fileId: res.file_id, protocol: res.protocol, packager: res.packager },
       subtitle: !s ? null : s.segments ? { format: s.format, segments: absoluteSegments(s.segments, base) } : { format: s.format, url: s.url === undefined ? undefined : `${base}${s.url}` },
       activeSub: shown,
       next: res.next_episode,

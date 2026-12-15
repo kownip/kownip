@@ -18,6 +18,9 @@ export const LIBRARIES_PANE = defineKey<number>('kow.libraries.pane', 240, (raw)
 export const PLAYER_VOLUME = defineKey<number>('kow.player.volume', 1, (raw) =>
   (typeof raw === 'number' && raw >= 0 && raw <= 1 ? raw : undefined))
 
+/** Whether the player shows its debug info panel, on this device. */
+export const PLAYER_DEBUG_INFO = defineKey<boolean>('kow.player.debugInfo', false, (raw) => (typeof raw === 'boolean' ? raw : undefined))
+
 /** The keys whose check needs a type of their own module: each is defined there, from this string. A key with an id in it
     (a user, a kind of stream) is a prefix. */
 export const APP_KEYS = {

@@ -616,3 +616,26 @@ async fn concurrent_sync_providers_and_engine_calls_converge_to_synced() {
         assert_eq!(runtime.client_provider_keys(), synced);
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_refused_post_fails_with_the_reason_alone() {
+    let data = mkv(100_000);
+    let articles = post("m", "movie.mkv", &data, ARTICLE);
+    let xml = nzb("movie.mkv", &articles, data.len());
+    let mut served = articles.clone();
+    served.remove(2);
+    let nntp = LoopbackServer::start(served).await.unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let (_runtime, engine) =
+        start_runtime(&server(nntp.addr().port()), folder.path().to_path_buf()).await;
+
+    let id = engine
+        .add(&xml, "The.Movie.2021", "kownip", false, Verify::Full)
+        .unwrap();
+    let item = wait_done(&engine, &id).await;
+    assert_eq!(item.status, ItemStatus::Failed);
+    // The message is the reason alone, without the file it names.
+    let message = item.message.expect("a message");
+    assert!(message.starts_with("Missing articles"), "{message}");
+    assert!(!message.contains(".mkv"), "{message}");
+}
