@@ -50,7 +50,7 @@ export function usePlayer(movieId?: string) {
   const selectSubtitle = (n: number | undefined, choices: SubtitleChoice[]) => {
     setBurn(n)
     const choice = choices.find((c) => c.number === n)
-    setSubtitlePick(n === undefined ? { off: true } : choice?.picture ? { burn: n } : { track: n })
+    setSubtitlePick(n === undefined ? { off: true } : choice?.burn ? { burn: n } : { track: n })
   }
   const [fileId, setFileId] = useState<string>()
   const [audio, setAudio] = useState<string>()
@@ -148,7 +148,7 @@ export function useEpisodeSubtitle(ep: OwnedEpisode, on: boolean) {
   const subtitle = savedPick && ('track' in savedPick ? savedPick.track : 'burn' in savedPick ? savedPick.burn : undefined)
   const selectSubtitle = (n: number | undefined) => {
     const choice = subtitleChoices(file).find((c) => c.number === n)
-    const pick: SavedPick = n === undefined ? { off: true } : choice?.picture ? { burn: n } : { track: n }
+    const pick: SavedPick = n === undefined ? { off: true } : choice?.burn ? { burn: n } : { track: n }
     void client.cancelQueries({ queryKey: itemSubtitleKeys.one(ep.id) })
     client.setQueryData(itemSubtitleKeys.one(ep.id), { pick, fileId: file?.id })
     void saveSubtitle(ep.id, pick, file?.id).catch(() => { toast("Couldn't save subtitle choice"); void client.invalidateQueries({ queryKey: itemSubtitleKeys.one(ep.id) }) })

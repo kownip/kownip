@@ -62,11 +62,16 @@ export interface SubtitleChoice {
   label: string
   /** The track's language code, when it has one: the only way to ask moss for a text track. */
   language?: string
-  /** A picture track (PGS, VobSub): it cannot be drawn from text, so the server burns it in. */
+  /** A picture track (PGS, VobSub): it is not text, so it is never in the stream for a native player to show. */
   picture: boolean
+  /** The server burns it into the video: a picture track that the player cannot draw itself. */
+  burn: boolean
 }
 
 const PICTURE = /pgs|vobsub|dvd_sub|dvb_sub|xsub/i
+const PGS = /^(hdmv_pgs_subtitle|pgssub|pgs)$/i
+/** moss serves a PGS track as a raw `.sup` document only from Matroska and WebM; the player draws it with libpgs. */
+const drawsPgs = (file: VideoFile | undefined, t: Track) => PGS.test(t.codec ?? '') && /matroska|webm/i.test(file?.container ?? '')
 
 const names = typeof Intl !== 'undefined' && 'DisplayNames' in Intl ? new Intl.DisplayNames(['en'], { type: 'language' }) : undefined
 
@@ -99,6 +104,7 @@ export function subtitleChoices(file: VideoFile | undefined): SubtitleChoice[] {
       number: t.number,
       language: t.language,
       picture: PICTURE.test(t.codec ?? ''),
+      burn: PICTURE.test(t.codec ?? '') && !drawsPgs(file, t),
       code: (t.language ?? '?').slice(0, 2).toUpperCase(),
       label: plain[i]! + suffix,
     }
