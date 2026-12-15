@@ -12,6 +12,7 @@
 
 mod browse;
 mod collections;
+mod frame_art;
 mod import;
 mod libraries;
 mod metadata_store;

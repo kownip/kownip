@@ -34,13 +34,27 @@ pub fn art_owner(
 
 /// SQL that is true when the row `alias` (a `movies`, `series`, `seasons` or
 /// `episodes` row, with `id` and `metadata_id` columns) has an image of one kind, on
-/// its metadata row or on itself. Bind [`has_image_args`] at its place.
+/// its metadata row or on itself, a frame of its video included. Bind
+/// [`has_image_args`] at its place.
 pub fn has_image_sql(alias: &'static str) -> String {
     format!(
         "(EXISTS (SELECT 1 FROM images i \
              WHERE i.owner_kind = ? AND i.owner_id = {alias}.metadata_id AND i.kind = ?) \
           OR EXISTS (SELECT 1 FROM images i \
              WHERE i.owner_kind = ? AND i.owner_id = {alias}.id AND i.kind = ?))"
+    )
+}
+
+/// As [`has_image_sql`], counting provider art only (not a frame of the
+/// video). Bind [`has_image_args`] at its place.
+pub fn has_art_sql(alias: &'static str) -> String {
+    format!(
+        "(EXISTS (SELECT 1 FROM images i \
+             WHERE i.owner_kind = ? AND i.owner_id = {alias}.metadata_id AND i.kind = ? \
+               AND i.origin <> 'frame') \
+          OR EXISTS (SELECT 1 FROM images i \
+             WHERE i.owner_kind = ? AND i.owner_id = {alias}.id AND i.kind = ? \
+               AND i.origin <> 'frame'))"
     )
 }
 
@@ -57,8 +71,8 @@ pub fn has_image_args(owner_kind: &str, kind: &str) -> [db::Value; 4] {
 
 /// SQL that gives the id of the image of one kind of the row `alias` (as in
 /// [`has_image_sql`]), or NULL when it has none: the one the image routes
-/// serve, its metadata row's before its own. Bind [`has_image_args`] at its
-/// place.
+/// serve, its metadata row's before its own, and on its own row provider art
+/// before a frame of the video. Bind [`has_image_args`] at its place.
 pub fn first_image_sql(alias: &'static str) -> String {
     format!(
         "COALESCE((SELECT i.id FROM images i \
@@ -66,6 +80,6 @@ pub fn first_image_sql(alias: &'static str) -> String {
              ORDER BY i.created_at, i.id LIMIT 1), \
           (SELECT i.id FROM images i \
              WHERE i.owner_kind = ? AND i.owner_id = {alias}.id AND i.kind = ? \
-             ORDER BY i.created_at, i.id LIMIT 1))"
+             ORDER BY CASE WHEN i.origin = 'frame' THEN 1 ELSE 0 END, i.created_at, i.id LIMIT 1))"
     )
 }

@@ -18,10 +18,16 @@ use super::{migrate_with, plan_with, Db, MIGRATIONS};
 /// checksum and refuses the build otherwise. To change the schema, add the
 /// next numbered file and its line here. When a squash replaces migrations
 /// with a new baseline, replace their lines with the baseline's.
-const FROZEN: &[(&str, &str)] = &[(
-    "0001_baseline",
-    "090b432cc7179d7debb54bc5a6ad66b7117dc1cdaea21aa45b8d2bd9beea6d6d",
-)];
+const FROZEN: &[(&str, &str)] = &[
+    (
+        "0001_baseline",
+        "090b432cc7179d7debb54bc5a6ad66b7117dc1cdaea21aa45b8d2bd9beea6d6d",
+    ),
+    (
+        "0002_image_origin",
+        "0e1896a54dd3ea48185cf86fa175a5eb608573477e7ddb74e3bbc9243493ac8b",
+    ),
+];
 
 type Migrations = Vec<(&'static str, &'static str)>;
 
@@ -143,6 +149,42 @@ async fn a_pending_migration_runs_on_a_database_with_rows() {
         .unwrap();
     assert_eq!(recorded.len(), all.len());
     assert!(plan_with(db, &all).await.unwrap().pending.is_empty());
+}
+
+/// 0002 keeps every stored image and marks it as provider art; frame art is
+/// refused under any other name.
+#[tokio::test]
+async fn image_origin_keeps_stored_images_as_provider_art() {
+    let test = dbtest::open_empty_db().await;
+    let db = test.db();
+    migrate_with(db, &MIGRATIONS[..1]).await.unwrap();
+    exec(
+        db,
+        "INSERT INTO images (id, owner_kind, owner_id, kind, file_path, created_at) \
+         VALUES ('img', 'movie', 'mov', 'poster', 'images/mov/poster.jpg', 1)",
+    )
+    .await;
+    migrate_with(db, MIGRATIONS).await.unwrap();
+    let row = db
+        .query("SELECT file_path, origin FROM images WHERE id = 'img'")
+        .fetch_one(db)
+        .await
+        .unwrap();
+    assert_eq!(row.get::<String>("file_path").unwrap(), "images/mov/poster.jpg");
+    assert_eq!(row.get::<String>("origin").unwrap(), "provider");
+    exec(
+        db,
+        "INSERT INTO images (id, owner_kind, owner_id, kind, file_path, created_at, origin) \
+         VALUES ('frame', 'movie', 'mov', 'poster', 'images/mov/frame-poster.jpg', 2, 'frame')",
+    )
+    .await;
+    assert!(db
+        .execute(
+            "INSERT INTO images (id, owner_kind, owner_id, kind, file_path, created_at, origin) \
+             VALUES ('bad', 'movie', 'mov', 'poster', 'x.jpg', 3, 'guess')"
+        )
+        .await
+        .is_err());
 }
 
 /// A migration that fails halfway leaves no trace: not its first statement,

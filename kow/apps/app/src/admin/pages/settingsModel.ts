@@ -136,6 +136,7 @@ const LABELS: Record<string, string> = {
   KOWNIP_METADATA_CHANGES_SCHEDULE: 'Metadata Change Check Schedule',
   KOWNIP_METADATA_SWEEP_SCHEDULE: 'Stored Title Data Sweep Schedule',
   KOWNIP_METADATA_STILLS: 'Full-size Episode Stills',
+  KOWNIP_METADATA_FRAME_POSTERS: 'Posters from the Video',
   KOWNIP_METADATA_STILLS_MAX_SIZE: 'Episode Still Size Limit (GB)',
   KOWNIP_METADATA_STILLS_MAX_AGE: 'Episode Still Age Limit',
   KOWNIP_JOBS_PRUNE_SCHEDULE: 'Job History Prune Schedule',

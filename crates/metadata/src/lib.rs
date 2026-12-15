@@ -7,6 +7,7 @@
 #![deny(unsafe_code)]
 
 pub mod codes;
+pub mod frameposter;
 pub mod segments;
 pub mod tmdb;
 pub mod tvdb;

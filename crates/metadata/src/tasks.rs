@@ -84,6 +84,9 @@ pub struct Tasks {
     replan: tokio::sync::Notify,
     /// Called with the time of the next timed pass each time it is planned.
     plan_hook: std::sync::Mutex<Option<PlanHook>>,
+    /// Frame posters, when they are on: each title's lookup hands the title
+    /// over when it ends ([`super::frameposter::tasks::Tasks::after_title`]).
+    frame_posters: std::sync::OnceLock<Arc<super::frameposter::tasks::Tasks>>,
 }
 
 impl std::fmt::Debug for Tasks {
@@ -107,15 +110,18 @@ pub fn register(scheduler: &Arc<Scheduler>, svc: Arc<Service>, deps: Deps) -> Ar
         zone: deps.zone.unwrap_or_default(),
         replan: tokio::sync::Notify::new(),
         plan_hook: std::sync::Mutex::new(None),
+        frame_posters: std::sync::OnceLock::new(),
     });
     for (name, series) in [(KIND_MOVIE, false), (KIND_SERIES, true)] {
         let service = Arc::clone(&svc);
+        let me = Arc::clone(&tasks);
         let kind = Kind {
             lanes: vec![tasks::LANE_TMDB.to_string()],
             timeout: TASK_TIMEOUT,
             backoff: Some(metadata_backoff()),
             ..Kind::new(name, move |task, rt| {
                 let service = Arc::clone(&service);
+                let me = Arc::clone(&me);
                 Box::pin(async move {
                     let cancel = rt.cancel_token();
                     // A library job shows every title first and leaves the
@@ -156,6 +162,16 @@ pub fn register(scheduler: &Arc<Scheduler>, svc: Arc<Service>, deps: Deps) -> Ar
                     }
                     if let Some(outcome) = outcome {
                         add_counts(&rt, outcome).await;
+                    }
+                    // The lookup stored the title's art, if it has any: one
+                    // without a poster gets a frame of its video.
+                    if let Some(frames) = me.frame_posters.get() {
+                        let owner = if series {
+                            moss_catalog::OWNER_SERIES
+                        } else {
+                            moss_catalog::OWNER_MOVIE
+                        };
+                        frames.after_title(&rt, owner, &task.key).await;
                     }
                     Ok(())
                 })
@@ -357,6 +373,12 @@ pub async fn hand_off(
 }
 
 impl Tasks {
+    /// Hands each title to `frames` when its lookup ends. Call it once, at
+    /// start-up.
+    pub fn set_frame_posters(&self, frames: Arc<super::frameposter::tasks::Tasks>) {
+        let _ = self.frame_posters.set(frames);
+    }
+
     /// Starts the library's metadata job with one task per title that is not a
     /// manual match, or joins and raises the active one.
     pub async fn start_library(

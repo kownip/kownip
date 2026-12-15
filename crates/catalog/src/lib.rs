@@ -9,6 +9,7 @@ pub mod codes;
 pub mod collections;
 pub mod file_quality;
 pub mod folderimport;
+pub mod frame_art;
 pub mod fs;
 mod guide_rows;
 pub mod history;
@@ -132,6 +133,13 @@ pub const IMAGE_THUMB: &str = "thumb";
 pub const IMAGE_STILL: &str = "still";
 /// A person's profile photo.
 pub const IMAGE_PROFILE: &str = "profile";
+
+/// An image's origin: artwork a provider gave (or an administrator set).
+pub const ORIGIN_PROVIDER: &str = "provider";
+/// An image's origin: a frame of the title's own video, made because the
+/// title had no artwork of that kind. Provider art of the same kind comes
+/// first, and the frame image is dropped once it is there.
+pub const ORIGIN_FRAME: &str = "frame";
 
 /// The index kind of a library.
 pub const INDEX_LIBRARY: &str = "library";
@@ -483,6 +491,16 @@ pub struct Image {
     pub last_viewed_at: Option<Timestamp>,
     /// File length in bytes, when known.
     pub size_bytes: Option<i64>,
+    /// [`ORIGIN_FRAME`] for a frame of the title's video; anything else
+    /// ([`ORIGIN_PROVIDER`], or empty before it is stored) is provider art.
+    pub origin: String,
+}
+
+impl Image {
+    /// Whether this is a frame of the title's own video.
+    pub fn is_frame(&self) -> bool {
+        self.origin == ORIGIN_FRAME
+    }
 }
 
 /// One file on disk. Its id is the id handed to vod.

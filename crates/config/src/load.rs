@@ -203,6 +203,9 @@ pub struct Config {
     pub metadata_changes_schedule: String,
     /// KOWNIP_METADATA_SWEEP_SCHEDULE: an interval or cron text. Empty means the default.
     pub metadata_sweep_schedule: String,
+    /// KOWNIP_METADATA_FRAME_POSTERS=false stops posters taken from the
+    /// video for titles without artwork.
+    pub metadata_frame_posters_off: bool,
     /// KOWNIP_SEGMENTS_DETECT=false turns intro and credits detection off.
     pub segments_detect_off: bool,
     /// KOWNIP_SEGMENTS_QUIET_HOURS: `HH:MM-HH:MM` server time when detection
@@ -405,6 +408,7 @@ impl Default for Config {
             task_age_after: Duration::ZERO,
             metadata_changes_schedule: String::new(),
             metadata_sweep_schedule: String::new(),
+            metadata_frame_posters_off: false,
             segments_detect_off: false,
             segments_quiet_hours: String::new(),
             segments_schedule: String::new(),
@@ -724,6 +728,14 @@ pub fn load_with(env: &dyn Env) -> Result<Config, Error> {
             ))
         })?;
         cfg.search_online_users_denied = !b;
+    }
+    if let Some(raw) = non_empty(env, "KOWNIP_METADATA_FRAME_POSTERS") {
+        let b = parse_bool(&raw).ok_or_else(|| {
+            Error::msg(format!(
+                "config: KOWNIP_METADATA_FRAME_POSTERS {raw:?}: invalid syntax"
+            ))
+        })?;
+        cfg.metadata_frame_posters_off = !b;
     }
     if let Some(raw) = non_empty(env, "KOWNIP_SEGMENTS_DETECT") {
         let b = parse_bool(&raw).ok_or_else(|| {

@@ -268,11 +268,16 @@ impl Service {
         kinds: Vec<ImageKinds>,
         cancel: &tokio_util::sync::CancellationToken,
     ) -> Result<()> {
-        let existing = self
+        // Frames of the video are not provider art: they stay until the
+        // frame-poster plan drops them for the art stored here.
+        let existing: Vec<Image> = self
             .store
             .list_images(owner_kind, owner_id)
             .await
-            .map_err(|e| Error::Catalog(e).context("metadata: list images"))?;
+            .map_err(|e| Error::Catalog(e).context("metadata: list images"))?
+            .into_iter()
+            .filter(|image| !image.is_frame())
+            .collect();
         for kind in kinds {
             let old = existing.iter().find(|image| image.kind == kind.kind);
             if kind.kind == moss_catalog::IMAGE_STILL && self.still_policy.load().off {

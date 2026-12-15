@@ -1814,10 +1814,11 @@ impl Store {
     // --- images, external ids and credits ------------------------------
 
     /// Up to `limit` movies and series that have a poster, in random order,
-    /// as `(owner_kind, owner_id)`.
+    /// as `(owner_kind, owner_id)`. A frame of the video does not count: the
+    /// sign-in wall shows artwork.
     pub async fn random_poster_owners(&self, limit: i64) -> Result<Vec<(String, String)>> {
         let mut db = DbRef::Db(&self.db);
-        let has_poster = |alias| super::image_owner::has_image_sql(alias);
+        let has_poster = |alias| super::image_owner::has_art_sql(alias);
         let mut query = db.query(&format!(
             "SELECT owner_kind, owner_id FROM ( \
                SELECT ? AS owner_kind, m.id AS owner_id FROM movies m WHERE {} \
@@ -1891,8 +1892,9 @@ impl Store {
     ) -> Result<Vec<Image>> {
         let rows = db
             .query(
-                "SELECT id, owner_kind, owner_id, kind, file_path, source_url, created_at, last_viewed_at, size_bytes \
-                 FROM images WHERE owner_kind = ? AND owner_id = ? ORDER BY kind, created_at, id",
+                "SELECT id, owner_kind, owner_id, kind, file_path, source_url, created_at, last_viewed_at, size_bytes, origin \
+                 FROM images WHERE owner_kind = ? AND owner_id = ? \
+                 ORDER BY kind, CASE WHEN origin = 'frame' THEN 1 ELSE 0 END, created_at, id",
             )
             .bind(owner_kind)
             .bind(owner_id.to_string())
@@ -1910,6 +1912,7 @@ impl Store {
                 created_at: Timestamp(row.get("created_at")?),
                 last_viewed_at: row.get::<Option<i64>>("last_viewed_at")?.map(Timestamp),
                 size_bytes: row.get("size_bytes")?,
+                origin: row.get("origin")?,
             });
         }
         Ok(out)
@@ -2004,10 +2007,11 @@ impl Store {
         };
         let rows = db
             .query(&format!(
-                "SELECT id, owner_kind, owner_id, kind, file_path, source_url, created_at, last_viewed_at, size_bytes \
+                "SELECT id, owner_kind, owner_id, kind, file_path, source_url, created_at, last_viewed_at, size_bytes, origin \
                  FROM images WHERE (owner_kind = ? AND owner_id = (SELECT metadata_id FROM {} WHERE id = ?)) \
                  OR (owner_kind = ? AND owner_id = ?) \
-                 ORDER BY kind, CASE WHEN owner_kind = ? THEN 0 ELSE 1 END, created_at, id",
+                 ORDER BY kind, CASE WHEN origin = 'frame' THEN 1 ELSE 0 END, \
+                 CASE WHEN owner_kind = ? THEN 0 ELSE 1 END, created_at, id",
                 table.as_sql()
             ))
             .bind(OWNER_METADATA)
@@ -2029,6 +2033,7 @@ impl Store {
                 created_at: Timestamp(row.get("created_at")?),
                 last_viewed_at: row.get::<Option<i64>>("last_viewed_at")?.map(Timestamp),
                 size_bytes: row.get("size_bytes")?,
+                origin: row.get("origin")?,
             };
             // Rows come metadata owner first within a kind; the row's own
             // images of a kind its metadata row has are shadowed.

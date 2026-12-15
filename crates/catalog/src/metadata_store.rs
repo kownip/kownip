@@ -393,7 +393,9 @@ impl Store {
 
     // --- provider data --------------------------------------------------
 
-    /// Replaces the owner's images of `image_kind` in one transaction.
+    /// Replaces the owner's provider images of `image_kind` in one
+    /// transaction. Frame images ([`ORIGIN_FRAME`]) are left alone: they have
+    /// their own writer ([`Self::replace_frame_images`]).
     pub async fn replace_images(
         &self,
         owner_kind: &str,
@@ -402,12 +404,15 @@ impl Store {
         images: &[Image],
     ) -> Result<()> {
         let mut tx = self.db.begin().await?;
-        tx.query(&self.q("DELETE FROM images WHERE owner_kind = ? AND owner_id = ? AND kind = ?"))
-            .bind(owner_kind)
-            .bind(owner_id.to_string())
-            .bind(image_kind)
-            .execute_tx(&mut tx)
-            .await?;
+        tx.query(&self.q(
+            "DELETE FROM images WHERE owner_kind = ? AND owner_id = ? AND kind = ? AND origin <> ?",
+        ))
+        .bind(owner_kind)
+        .bind(owner_id.to_string())
+        .bind(image_kind)
+        .bind(ORIGIN_FRAME)
+        .execute_tx(&mut tx)
+        .await?;
         let now = self.now();
         for (i, img) in images.iter().enumerate() {
             // created_at is offset by 1ms per image so list_images (ordered by
@@ -436,7 +441,7 @@ impl Store {
 
     /// Stored stills with files.
     pub async fn stored_stills(&self) -> Result<Vec<Image>> {
-        let rows = self.db.query(&self.q("SELECT id, owner_kind, owner_id, kind, file_path, source_url, created_at, last_viewed_at, size_bytes FROM images WHERE kind = ? AND file_path <> ''"))
+        let rows = self.db.query(&self.q("SELECT id, owner_kind, owner_id, kind, file_path, source_url, created_at, last_viewed_at, size_bytes, origin FROM images WHERE kind = ? AND file_path <> ''"))
             .bind(IMAGE_STILL).fetch_all(&self.db).await?;
         rows.iter()
             .map(|row| {
@@ -450,6 +455,7 @@ impl Store {
                     created_at: Timestamp(row.get("created_at")?),
                     last_viewed_at: row.get::<Option<i64>>("last_viewed_at")?.map(Timestamp),
                     size_bytes: row.get("size_bytes")?,
+                    origin: row.get("origin")?,
                 })
             })
             .collect()

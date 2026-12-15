@@ -13,6 +13,17 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
   kow checks, a check in the app at 390px and desktop. Branch: kow/library-wizard-options,
   worktree: /Users/littlerandom/.worktrees/kownip/library-wizard-options
 
+- [ ] **FP. Posters from the video when no art is found** (owner, 2026-12-15). For a title with no poster after
+  metadata, pick a frame from the video: about 40 keyframes between 8% and 80% of the runtime, reject black, flat,
+  text-card and blurry frames, rank the rest within the file by sharpness, exposure and colourfulness, crop 2:3 around
+  the detail (or a blurred fill when the detail is spread out). Same file, same frame. No face detection (owner's call).
+  On this branch: the picker in `crates/metadata/src/frameposter/`, the dev command `poster-dev` (HTML contact sheet),
+  and the job `frame_posters` (plan per library after a scan and daily; one make per title, also handed over at the
+  end of each metadata lookup). Frames are stored as images with `origin = 'frame'` (migration 0002); provider art
+  sorts first and replaces them. Setting `KOWNIP_METADATA_FRAME_POSTERS`. Not yet: episode stills, skipping detected
+  intro and credits spans. Gate: picker, store and job tests, `make check`, kow checks.
+  Branch: kownip/video-frame-posters, worktree: /Users/littlerandom/.worktrees/kownip-server/t3-bf1fcc55-59ebc3d9ab0fb857
+
 - [ ] **IB. Faster image builds** (owner, 2026-12-15). `.github/workflows/image.yml`: a registry build cache in GHCR
   (`:buildcache-amd64`, `:buildcache-arm64`, written on `main` only) instead of the 10 GB GitHub Actions cache; amd64 and
   arm64 built in parallel jobs (arm64 on `ubuntu-24.04-arm`) and merged into one `:unstable` and `:sha-<7>` manifest.

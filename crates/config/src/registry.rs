@@ -928,6 +928,16 @@ static REGISTRY: LazyLock<Vec<Entry>> = LazyLock::new(|| {
             |c| c.metadata_stills_max_age,
         )
         .default_value("0s").advanced().writable(|c, v| c.metadata_stills_max_age = v),
+        flag(
+            "admin.settings.metadata.frame_posters",
+            "Posters from the video",
+            "metadata",
+            "Give a title that has no poster after the metadata lookup a poster and a backdrop taken from its own video: kownip reads about 40 keyframes, skips black, blurry and text frames, and picks the sharpest, best-lit one. Artwork from a provider always replaces it. Applies after a restart.",
+            |c| !c.metadata_frame_posters_off,
+        )
+        .startup()
+        .writable(|c, v| c.metadata_frame_posters_off = !v)
+        .default_value("true"),
         text("admin.settings.metadata.episodes_without_files", "Episodes without files", "metadata", SettingType::Enum, "keep lists every episode the provider knows, also the ones you do not have, and shows them as missing. off lists only the episodes that have a file, and switching to off deletes the details, stills and credits of the others.",
             |c| c.metadata_episodes_without_files.clone(),
         )
