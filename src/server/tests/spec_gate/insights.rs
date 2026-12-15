@@ -63,6 +63,36 @@ fn closed(
         watch_ms: watch_min * MIN,
         completed,
         bytes: 1_000_000,
+        end_reason: "idle".to_string(),
+        play_method: if mode == "transcode" {
+            "transcode"
+        } else {
+            "direct_play"
+        }
+        .to_string(),
+        client_version: "2.4".to_string(),
+        remote: mode == "transcode",
+        encoder_kind: if mode == "transcode" { "hardware" } else { "" }.to_string(),
+        encoder: if mode == "transcode" {
+            "h264_videotoolbox"
+        } else {
+            ""
+        }
+        .to_string(),
+        tone_mapped: mode == "transcode",
+        subtitle_delivery: if mode == "transcode" {
+            "burned"
+        } else {
+            "none"
+        }
+        .to_string(),
+        burned_subtitle_format: if mode == "transcode" { "pgs" } else { "" }.to_string(),
+        out_video_codec: "h264".to_string(),
+        out_width: 1920,
+        out_height: 1080,
+        audio_language: "eng".to_string(),
+        audio_action: "copy".to_string(),
+        audio_channels: 6,
         ..Row::default()
     }
 }
@@ -154,6 +184,32 @@ pub(super) async fn run() -> Report {
     .await
     .expect("issue");
 
+    history::refusals::Store::new(db.clone())
+        .add(&history::refusals::Refusal {
+            user_id: a.clone(),
+            title_id: w.batman.clone(),
+            reason: "cannot_play".to_string(),
+            client_name: "Living room TV".to_string(),
+            refused_at: Timestamp(Timestamp::now().0 - HOUR),
+        })
+        .await
+        .expect("refusal");
+    history::reports::Store::new(db.clone())
+        .save(&history::reports::Report {
+            session_id: "x5".to_string(),
+            user_id: a.clone(),
+            reported_at: Timestamp(Timestamp::now().0 - HOUR),
+            first_frame: false,
+            first_frame_ms: None,
+            error_code: "decode_error".to_string(),
+            error_message: "the decoder gave up".to_string(),
+            stall_count: 1,
+            stall_ms: 800,
+            played_ms: 5_000,
+        })
+        .await
+        .expect("report");
+
     for path in PATHS {
         let answer = g.send(get(path), 200).await;
         assert_ne!(answer.json["range"]["history_since"], Value::Null, "{path}");
@@ -161,6 +217,24 @@ pub(super) async fn run() -> Report {
         g.send(get(path).q("tz=Europe/Berlin&library_id=none"), 200)
             .await;
     }
+    // The filters of the new lists.
+    for path in &PATHS[4..] {
+        g.send(get(path).q("min_sessions=1"), 200).await;
+        g.send(get(path).q("min_sessions=-1"), 400).await;
+    }
+    let by_user = g.send(get(PATHS[6]).q("group_by=user"), 200).await;
+    assert_eq!(by_user.json["refusals"]["group_by"], json!("user"));
+    g.send(get(PATHS[6]).q("group_by=title"), 400).await;
+    g.send(
+        get("/api/v1/admin/insights/history").q("play_method=transcode"),
+        200,
+    )
+    .await;
+    g.send(
+        get("/api/v1/admin/insights/history").q("play_method=remux"),
+        400,
+    )
+    .await;
     // The new lists: every one holds something.
     let playback = g.send(get(PATHS[0]), 200).await;
     assert_eq!(playback.json["by_hour"].as_array().map(Vec::len), Some(24));

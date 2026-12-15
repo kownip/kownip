@@ -72,6 +72,38 @@ impl Store {
         Ok(())
     }
 
+    /// The reports that arrived in `[from, to)`, oldest first.
+    pub async fn range(&self, from: Timestamp, to: Timestamp) -> Result<Vec<Report>, Error> {
+        let rows = self
+            .db
+            .query(
+                "SELECT session_id, user_id, reported_at, first_frame, first_frame_ms, \
+                 error_code, error_message, stall_count, stall_ms, played_ms \
+                 FROM playback_reports WHERE reported_at >= ? AND reported_at < ? \
+                 ORDER BY reported_at, session_id",
+            )
+            .bind(from.0)
+            .bind(to.0)
+            .fetch_all(&self.db)
+            .await?;
+        rows.iter()
+            .map(|row| {
+                Ok(Report {
+                    session_id: row.get_index(0)?,
+                    user_id: row.get_index(1)?,
+                    reported_at: Timestamp(row.get_index(2)?),
+                    first_frame: row.get_index(3)?,
+                    first_frame_ms: row.get_index(4)?,
+                    error_code: row.get_index(5)?,
+                    error_message: row.get_index(6)?,
+                    stall_count: row.get_index(7)?,
+                    stall_ms: row.get_index(8)?,
+                    played_ms: row.get_index(9)?,
+                })
+            })
+            .collect()
+    }
+
     /// The report of a session, if the player sent one.
     pub async fn get(&self, session_id: &str) -> Result<Option<Report>, Error> {
         let rows = self

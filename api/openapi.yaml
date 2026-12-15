@@ -639,9 +639,12 @@ paths:
       operationId: getInsightsDevices
       summary: "Insights, devices and quality"
       description: |
-        How sessions were delivered: direct play (`remux`) against transcode,
-        why streams transcoded, and the clients, source resolutions and video
-        codecs. Everything here counts sessions, not plays.
+        How sessions were delivered: direct play, direct stream (a new
+        container or converted audio, the video copied) and transcode (the
+        video re-encoded), why streams transcoded, and the clients with their
+        versions, source resolutions and video codecs. Everything here counts
+        sessions, not plays. A session recorded without a play method counts
+        as direct play when its mode is `remux`.
 
         See `InsightsRange` for the range, buckets and what a play is.
       tags: [admin]
@@ -654,6 +657,7 @@ paths:
         - $ref: "#/components/parameters/InsightsTz"
         - $ref: "#/components/parameters/InsightsLibraryId"
         - $ref: "#/components/parameters/InsightsUserId"
+        - $ref: "#/components/parameters/InsightsMinSessions"
       responses:
         "401":
           $ref: "#/components/responses/Unauthenticated"
@@ -673,8 +677,10 @@ paths:
       description: |
         Media bytes sent per UTC day and the day's peak speed, from the
         daily record. `days` and `summary` are whole-server: `library_id` and
-        `user_id` do not apply to them. `users` is the bytes each user's
-        sessions received in the range and does follow the filters.
+        `user_id` do not apply to them. `users`, `transcodes` and `networks`
+        come from the sessions of the range and do follow the filters.
+        Moss does not record which sessions are downloads, so there is no
+        playback-versus-downloads split.
 
         See `InsightsRange` for the range, buckets and what a play is.
       tags: [admin]
@@ -687,6 +693,7 @@ paths:
         - $ref: "#/components/parameters/InsightsTz"
         - $ref: "#/components/parameters/InsightsLibraryId"
         - $ref: "#/components/parameters/InsightsUserId"
+        - $ref: "#/components/parameters/InsightsMinSessions"
       responses:
         "401":
           $ref: "#/components/responses/Unauthenticated"
@@ -704,9 +711,11 @@ paths:
       operationId: getInsightsProblems
       summary: "Insights, problems"
       description: |
-        Issues users reported in the range, and playback sessions that never
-        got their first media bytes (the player gave up before a picture). Reported
-        issues do not follow `library_id`.
+        Issues users reported in the range, playback sessions that never
+        got their first media bytes (the player gave up before a picture),
+        why sessions ended, why they transcoded, the refused starts and what
+        players reported. Reported issues, refused starts and player reports
+        do not follow `library_id`.
 
         See `InsightsRange` for the range, buckets and what a play is.
       tags: [admin]
@@ -719,6 +728,11 @@ paths:
         - $ref: "#/components/parameters/InsightsTz"
         - $ref: "#/components/parameters/InsightsLibraryId"
         - $ref: "#/components/parameters/InsightsUserId"
+        - $ref: "#/components/parameters/InsightsMinSessions"
+        - name: group_by
+          in: query
+          description: What `refusals.groups` counts refused starts by.
+          schema: { type: string, enum: [reason, client, user], default: reason }
       responses:
         "401":
           $ref: "#/components/responses/Unauthenticated"
@@ -770,8 +784,12 @@ paths:
           schema: { type: string, maxLength: 200 }
         - name: mode
           in: query
-          description: Only sessions with this play method.
+          description: Only sessions with this mode (`remux` covers direct play and direct stream).
           schema: { type: string, enum: [remux, transcode] }
+        - name: play_method
+          in: query
+          description: Only sessions with this play method.
+          schema: { type: string, enum: [direct_play, direct_stream, transcode] }
         - name: failed_start
           in: query
           description: |
@@ -11694,6 +11712,15 @@ components:
       in: query
       description: Only this user's playback. An unknown id gives empty lists, not a 404.
       schema: { type: string }
+    InsightsMinSessions:
+      name: min_sessions
+      in: query
+      description: |
+        Leave out of the lists of sessions the rows that stand for fewer than
+        this many sessions (a client, a version, a resolution, a codec, a
+        reason, a person). Totals in `summary` still count every session.
+        Default 0: leave nothing out.
+      schema: { type: integer, minimum: 0, maximum: 1000000, default: 0 }
     ImageWidth:
       name: w
       in: query
@@ -16332,16 +16359,18 @@ components:
           type: array
           items:
             type: object
-            required: [start, movie_plays, episode_plays, movie_watch_ms, episode_watch_ms, direct_plays, transcode_plays, direct_watch_ms, transcode_watch_ms, people]
+            required: [start, movie_plays, episode_plays, movie_watch_ms, episode_watch_ms, direct_plays, direct_stream_plays, transcode_plays, direct_watch_ms, direct_stream_watch_ms, transcode_watch_ms, people]
             properties:
               start: { type: string, format: date-time, description: "The bucket's start in `tz`." }
               movie_plays: { type: integer, minimum: 0 }
               episode_plays: { type: integer, minimum: 0 }
               movie_watch_ms: { type: integer, minimum: 0 }
               episode_watch_ms: { type: integer, minimum: 0 }
-              direct_plays: { type: integer, minimum: 0 }
+              direct_plays: { type: integer, minimum: 0, description: "Plays whose play method is direct play." }
+              direct_stream_plays: { type: integer, minimum: 0, description: "Plays whose play method is direct stream." }
               transcode_plays: { type: integer, minimum: 0 }
               direct_watch_ms: { type: integer, minimum: 0 }
+              direct_stream_watch_ms: { type: integer, minimum: 0 }
               transcode_watch_ms: { type: integer, minimum: 0 }
               people: { type: integer, minimum: 0, description: "Distinct users with a play that started in the bucket." }
         hours:
@@ -16534,7 +16563,7 @@ components:
           type: array
           items:
             type: object
-            required: [session_id, user_id, user_name, title, episode, client_name, mode, transcode_reason, started_at, last_seen_at, ended_at, watch_ms, completed, bytes]
+            required: [session_id, user_id, user_name, title, episode, client_name, client_version, mode, play_method, transcode_reason, end_reason, started_at, last_seen_at, ended_at, watch_ms, completed, bytes]
             properties:
               session_id: { type: string }
               user_id: { type: string }
@@ -16550,8 +16579,11 @@ components:
                   - { $ref: "#/components/schemas/InsightsEpisodeRef" }
                   - { type: "null" }
               client_name: { type: string, description: "Empty when the client sent none." }
+              client_version: { type: string, description: "Empty when the client sent none." }
               mode: { type: string, enum: [remux, transcode] }
+              play_method: { type: string, enum: [direct_play, direct_stream, transcode], description: "How the session was delivered. A row recorded without one is `direct_play` for a remux." }
               transcode_reason: { type: string, description: "Empty for a remux." }
+              end_reason: { type: string, enum: ["", stopped, idle, expired, replaced, crashed], description: "Why the session closed: the player said stop, no request for 5 minutes, the signed link expired, the same user opened the title again on the same client, or a crash. Empty while the session is open." }
               started_at: { type: string, format: date-time }
               last_seen_at: { type: string, format: date-time }
               ended_at: { type: [string, "null"], format: date-time, description: "Null while the session is open." }
@@ -16674,29 +16706,47 @@ components:
     InsightsDevices:
       description: Body of `getInsightsDevices`. Counts sessions.
       type: object
-      required: [range, summary, clients, reasons, resolutions, codecs]
+      required: [range, summary, clients, client_versions, reasons, resolutions, codecs]
       properties:
         range: { $ref: "#/components/schemas/InsightsRange" }
         summary:
           type: object
-          required: [sessions, direct, transcode]
+          required: [sessions, direct, direct_play, direct_stream, transcode]
           properties:
             sessions: { type: integer, minimum: 0 }
-            direct: { type: integer, minimum: 0, description: "Sessions that remuxed (direct play)." }
-            transcode: { type: integer, minimum: 0 }
+            direct: { type: integer, minimum: 0, description: "Sessions that remuxed: `direct_play` plus `direct_stream`." }
+            direct_play: { type: integer, minimum: 0, description: "Sessions sent in the source's own container and codecs." }
+            direct_stream: { type: integer, minimum: 0, description: "Sessions with a new container or converted audio and the video copied." }
+            transcode: { type: integer, minimum: 0, description: "Sessions whose video was re-encoded." }
         clients:
-          description: Per client name, most sessions first, at most 20. A session with no client name counts as "Unknown client".
+          description: Per client name, most sessions first, at most 20. A session with no client name counts as "Unknown client". The three play-method counts add up to `sessions`.
           type: array
           items:
             type: object
-            required: [name, sessions, transcode, last_seen_at]
+            required: [name, sessions, direct_play, direct_stream, transcode, last_seen_at]
             properties:
               name: { type: string }
               sessions: { type: integer, minimum: 0 }
+              direct_play: { type: integer, minimum: 0 }
+              direct_stream: { type: integer, minimum: 0 }
+              transcode: { type: integer, minimum: 0 }
+              last_seen_at: { type: string, format: date-time }
+        client_versions:
+          description: Per client name and version, most sessions first, at most 20. `version` is empty when the client sent none.
+          type: array
+          items:
+            type: object
+            required: [name, version, sessions, direct_play, direct_stream, transcode, last_seen_at]
+            properties:
+              name: { type: string }
+              version: { type: string }
+              sessions: { type: integer, minimum: 0 }
+              direct_play: { type: integer, minimum: 0 }
+              direct_stream: { type: integer, minimum: 0 }
               transcode: { type: integer, minimum: 0 }
               last_seen_at: { type: string, format: date-time }
         reasons:
-          description: Why sessions transcoded, most first.
+          description: Why sessions transcoded, most first. Counts sessions.
           type: array
           items: { $ref: "#/components/schemas/InsightsCount" }
         resolutions:
@@ -16706,25 +16756,29 @@ components:
           type: array
           items:
             type: object
-            required: [name, sessions, transcode]
+            required: [name, sessions, direct_play, direct_stream, transcode]
             properties:
               name: { type: string }
               sessions: { type: integer, minimum: 0 }
+              direct_play: { type: integer, minimum: 0 }
+              direct_stream: { type: integer, minimum: 0 }
               transcode: { type: integer, minimum: 0 }
         codecs:
           description: The source video codec, most sessions first.
           type: array
           items:
             type: object
-            required: [name, sessions, transcode]
+            required: [name, sessions, direct_play, direct_stream, transcode]
             properties:
               name: { type: string }
               sessions: { type: integer, minimum: 0 }
+              direct_play: { type: integer, minimum: 0 }
+              direct_stream: { type: integer, minimum: 0 }
               transcode: { type: integer, minimum: 0 }
     InsightsBandwidth:
       description: Body of `getInsightsBandwidth`.
       type: object
-      required: [range, summary, days, users]
+      required: [range, summary, days, users, transcodes, networks]
       properties:
         range: { $ref: "#/components/schemas/InsightsRange" }
         summary:
@@ -16748,16 +16802,43 @@ components:
               id: { type: string }
               name: { type: string }
               bytes: { type: integer, minimum: 0 }
+        transcodes:
+          description: |
+            What the transcodes of the range did, from the sessions that
+            follow the filters. Every list counts sessions, most first, and
+            leaves out the sessions that recorded nothing for it.
+          type: object
+          required: [sessions, tone_mapped, encoder_kinds, encoders, delivered, subtitles, burned_formats, audio]
+          properties:
+            sessions: { type: integer, minimum: 0, description: "Sessions whose play method is transcode." }
+            tone_mapped: { type: integer, minimum: 0, description: "Of those, sessions that mapped an HDR picture down to SDR." }
+            encoder_kinds: { type: array, items: { $ref: "#/components/schemas/InsightsCount" }, description: "Transcodes by `hardware` or `software` video encoder." }
+            encoders: { type: array, items: { $ref: "#/components/schemas/InsightsCount" }, description: "Transcodes by video encoder name, such as `h264_videotoolbox` or `libx264`." }
+            delivered: { type: array, items: { $ref: "#/components/schemas/InsightsCount" }, description: "Transcodes by the picture size the player received: `2160p`, `1080p`, `720p`, `SD` or `Unknown`, in that order." }
+            subtitles: { type: array, items: { $ref: "#/components/schemas/InsightsCount" }, description: "All sessions, not only transcodes, by how subtitles reached the player: `none`, `burned` (drawn into the picture), `stream` (a track the manifest lists) or `file` (a document beside the stream)." }
+            burned_formats: { type: array, items: { $ref: "#/components/schemas/InsightsCount" }, description: "All sessions that burned a subtitle, by the format of the burned track." }
+            audio: { type: array, items: { $ref: "#/components/schemas/InsightsCount" }, description: "All sessions, by what happened to the audio: `copy` or `convert`." }
+        networks:
+          description: "Sessions and their media bytes by where the player was: `remote` (outside the server's local networks) and `local`. A session whose address is unknown counts as local. Always two entries."
+          type: array
+          items:
+            type: object
+            required: [name, sessions, bytes]
+            properties:
+              name: { type: string, enum: [remote, local] }
+              sessions: { type: integer, minimum: 0 }
+              bytes: { type: integer, minimum: 0 }
     InsightsProblems:
       description: Body of `getInsightsProblems`.
       type: object
-      required: [range, summary, series, codes, recent, failed_starts]
+      required: [range, summary, series, codes, recent, failed_starts, end_reasons, transcode_reasons, refusals, player_reports]
       properties:
         range: { $ref: "#/components/schemas/InsightsRange" }
         summary:
           type: object
-          required: [reported, open, failed_starts, sessions]
+          required: [reported, open, failed_starts, sessions, refused_starts]
           properties:
+            refused_starts: { type: integer, minimum: 0, description: "Playback starts in the range that were refused with a reason." }
             reported: { type: integer, minimum: 0, description: "Issues reported in the range." }
             open: { type: integer, minimum: 0, description: "Of those, still open." }
             failed_starts: { type: integer, minimum: 0, description: "Sessions in the range that ended without any media bytes." }
@@ -16801,6 +16882,72 @@ components:
               client_name: { type: string }
               mode: { type: string, enum: [remux, transcode] }
               started_at: { type: string, format: date-time }
+        end_reasons:
+          description: Why the sessions of the range closed (`stopped`, `idle`, `expired`, `replaced`, `crashed`), most first. Sessions still open are left out.
+          type: array
+          items: { $ref: "#/components/schemas/InsightsCount" }
+        transcode_reasons:
+          description: Why sessions transcoded, most first; `Unknown` when none was recorded.
+          type: array
+          items: { $ref: "#/components/schemas/InsightsCount" }
+        refusals:
+          description: Playback starts that were refused with a reason. Follows `user_id`, not `library_id`.
+          type: object
+          required: [group_by, groups, recent]
+          properties:
+            group_by: { type: string, enum: [reason, client, user], description: "What `groups` counts by; the `group_by` parameter." }
+            groups:
+              description: Refused starts per group, most first. The name is the error code, the client name (`Unknown client` when none) or the user's name.
+              type: array
+              items:
+                type: object
+                required: [name, count, last_refused_at]
+                properties:
+                  name: { type: string }
+                  count: { type: integer, minimum: 0 }
+                  last_refused_at: { type: string, format: date-time }
+            recent:
+              description: The 10 newest refused starts.
+              type: array
+              items:
+                type: object
+                required: [user, title, client_name, reason, refused_at]
+                properties:
+                  user: { type: string }
+                  title: { type: string, description: "\"Show S1E2\" for an episode, \"Title (Year)\" for a movie, \"Unknown title\" when it no longer exists." }
+                  client_name: { type: string, description: "Empty when the client sent none." }
+                  reason: { type: string, description: "The error code of the refusal, such as `cannot_play`." }
+                  refused_at: { type: string, format: date-time }
+        player_reports:
+          description: What players reported about their own sessions, in the range of the report's arrival. Follows `user_id`, not `library_id`. A session has one report; a newer one replaces the older.
+          type: object
+          required: [reports, without_first_frame, with_error, stalls, stalled_ms, median_first_frame_ms, errors, recent]
+          properties:
+            reports: { type: integer, minimum: 0 }
+            without_first_frame: { type: integer, minimum: 0, description: "Reports of a player that never showed a picture." }
+            with_error: { type: integer, minimum: 0, description: "Reports that carry a player error code." }
+            stalls: { type: integer, minimum: 0, description: "Times playback stalled, summed over the reports." }
+            stalled_ms: { type: integer, minimum: 0, description: "Time spent stalled, summed over the reports." }
+            median_first_frame_ms: { type: [integer, "null"], description: "The median time to the first picture; null when no report gave one." }
+            errors: { type: array, items: { $ref: "#/components/schemas/InsightsCount" }, description: "Reports per player error code, most first." }
+            recent:
+              description: The 10 newest reports.
+              type: array
+              items:
+                type: object
+                required: [session_id, user, client_name, reported_at, first_frame, first_frame_ms, error_code, error_message, stall_count, stall_ms, played_ms]
+                properties:
+                  session_id: { type: string }
+                  user: { type: string }
+                  client_name: { type: string, description: "`Unknown client` when the session is not in the range's history." }
+                  reported_at: { type: string, format: date-time }
+                  first_frame: { type: boolean }
+                  first_frame_ms: { type: [integer, "null"] }
+                  error_code: { type: string, description: "Empty when the player had none." }
+                  error_message: { type: string }
+                  stall_count: { type: integer, minimum: 0 }
+                  stall_ms: { type: integer, minimum: 0 }
+                  played_ms: { type: integer, minimum: 0 }
     DirectoryListing:
       type: object
       description: |
