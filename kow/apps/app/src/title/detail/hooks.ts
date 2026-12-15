@@ -2,12 +2,12 @@ import { type RefObject, useLayoutEffect, useMemo, useRef, useState } from 'reac
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAcquisition, useErrorToast, useServerInfo, useToast } from '@kow/shared'
 import { useRoomPlay } from '../../lounge/roomPlay'
-import { episodeQuery, itemSubtitleKeys, seasonQuery, itemSubtitleQuery, progressKeys, progressQuery, seriesEpisodesQuery, seriesProgressKeys } from '../../queries/titles'
+import { episodeQuery, itemSubtitleKeys, seasonQuery, itemSubtitleQuery, progressKeys, progressQuery, seriesEpisodesQuery, seriesProgressKeys, seriesProgressQuery } from '../../queries/titles'
 import { saveSubtitle, setWatched, type Progress, type SavedPick, type SubtitlePick } from '../playback'
 import { subtitleChoices, type SubtitleChoice } from '../specs'
 import { mainFile } from '../titleMore'
 import { watchChanged } from '../../changed'
-import { type OwnedEpisode, type Play, type Series, heldOnly, isHeldSeason } from './model'
+import { type OwnedEpisode, type Play, type Series, heldOnly, isHeldSeason, isOwned } from './model'
 
 export function useProgress(id: string | undefined) {
   return useQuery(progressQuery(id))
@@ -62,11 +62,31 @@ export function useWatchedToggle() {
   const client = useQueryClient()
   const showError = useErrorToast()
   return (itemId: string, progress: Progress | null | undefined, durationMs: number, seriesId?: string) => {
-    setWatched(itemId, !progress?.watched, durationMs)
+    // An episode with no runtime still needs a positive duration: moss refuses a save of 0.
+    setWatched(itemId, !progress?.watched, durationMs > 0 ? durationMs : progress?.duration_ms || 1)
       .then(() => { watchChanged(client) })
       .then(() => Promise.all([client.invalidateQueries({ queryKey: progressKeys.item(itemId) }), ...(seriesId ? [client.invalidateQueries({ queryKey: seriesProgressKeys.series(seriesId) })] : [])]))
       .catch((err: unknown) => showError(err, "Couldn't save the watched state"))
   }
+}
+
+/** Marks every episode the server holds watched, or clears them all when each one already is watched. */
+export function useSeriesWatchedToggle(seriesId: string) {
+  const client = useQueryClient()
+  const showError = useErrorToast()
+  const guide = useSeriesGuide(seriesId).data
+  const progress = useQuery(seriesProgressQuery(seriesId)).data
+  const byId = new Map(progress?.items.map((entry) => [entry.episode_id, entry]) ?? [])
+  const episodes = (guide?.items ?? []).filter(isOwned)
+  const watched = episodes.length > 0 && episodes.every((e) => byId.get(e.id)?.watched)
+  const toggle = () => {
+    const changes = watched ? episodes : episodes.filter((e) => !byId.get(e.id)?.watched)
+    Promise.all(changes.map((e) => setWatched(e.id, !watched, (e.runtime_s ?? 0) * 1000 || byId.get(e.id)?.duration_ms || 1)))
+      .then(() => { watchChanged(client) })
+      .catch((err: unknown) => showError(err, "Couldn't save the watched state"))
+      .finally(() => Promise.all([client.invalidateQueries({ queryKey: seriesProgressKeys.series(seriesId) }), client.invalidateQueries({ queryKey: progressKeys.all })]))
+  }
+  return { watched, toggle, enabled: episodes.length > 0 }
 }
 
 /** Folds a selected episode row's action labels into icons, one at a time, until the actions fit on one row: Details
