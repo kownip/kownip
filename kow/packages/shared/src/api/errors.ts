@@ -22,6 +22,11 @@ export interface ErrorDescription {
   request?: RequestInfo
   /** The `details` moss sent. */
   details?: unknown
+  /** What kow knows about an error the browser met on its own (a video it could not decode), as lines of text. With
+      it the error can be sent to the admin without a request id. */
+  context?: string[]
+  /** The film, series or episode the error is about. */
+  itemId?: string
 }
 
 /** A wait as text: "1 second", "30 seconds", "2 minutes". */

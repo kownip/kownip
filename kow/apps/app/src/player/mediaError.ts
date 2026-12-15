@@ -2,6 +2,8 @@
 export interface PlaybackFailure {
   message: string
   details?: string
+  /** The id moss gave the request that failed, when a request failed (not the browser on its own). */
+  requestId?: string
 }
 
 /** MediaError codes describe broad failure categories, not a diagnosis of the source file. */

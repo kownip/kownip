@@ -148,13 +148,15 @@ async fn env() -> Env {
 
 fn body(request_id: &str, note: &str) -> SendBody {
     SendBody {
-        request_id: request_id.to_string(),
+        request_id: Some(request_id.to_string()),
+        item_id: None,
         note: Some(note.to_string()),
         client: Some(Client {
             build: Some("kow-test".to_string()),
             route: Some("#/movies/42".to_string()),
             user_agent: Some("TestBrowser/1".to_string()),
             message: Some("Couldn't load the movie.".to_string()),
+            details: None,
         }),
     }
 }
@@ -302,4 +304,160 @@ async fn admin_routes_list_resolve_and_delete() {
     .await;
     assert_eq!(gone.status, ::http::StatusCode::NOT_FOUND);
     assert_eq!(gone.body["error"]["details"]["resource"], "issue");
+}
+
+#[tokio::test]
+async fn a_browser_error_without_a_request_is_an_issue() {
+    let env = env().await;
+    let mut sent_body = body("", "it stopped at the start");
+    sent_body.request_id = None;
+    if let Some(client) = sent_body.client.as_mut() {
+        client.message = Some("The browser could not decode the video.".to_string());
+        client.details = Some("media error: 3 PIPELINE_ERROR_DECODE\nmode: transcode".to_string());
+    }
+    let sent = env
+        .svc
+        .send(&env.alice, sent_body.clone())
+        .await
+        .expect("send");
+    assert!(!sent.updated);
+    let issue = env
+        .svc
+        .store()
+        .get(&sent.id)
+        .await
+        .expect("get")
+        .expect("issue");
+    assert_eq!(issue.code, super::CLIENT_ERROR);
+    assert_eq!(issue.request_id, None);
+    assert_eq!(
+        issue.title,
+        "client_error: The browser could not decode the video."
+    );
+    assert!(issue.report.contains("## Sent by"), "{}", issue.report);
+    assert!(
+        issue.report.contains("PIPELINE_ERROR_DECODE"),
+        "{}",
+        issue.report
+    );
+    assert!(issue.report.contains("mode: transcode"), "{}", issue.report);
+    assert!(issue.report.contains("## System"), "{}", issue.report);
+    assert!(!issue.report.contains("## Summary"), "{}", issue.report);
+
+    // A second send is a second issue: there is no request to match it by.
+    let again = env
+        .svc
+        .send(&env.alice, sent_body)
+        .await
+        .expect("send again");
+    assert_ne!(again.id, sent.id);
+
+    // Without a request id the message must say what failed.
+    let mut bare = body("", "");
+    bare.request_id = None;
+    bare.client = None;
+    let err = env.svc.send(&env.alice, bare).await.expect_err("refused");
+    assert_eq!(code_of(&err), "invalid_id");
+
+    let mut long = body("req-a", "");
+    if let Some(client) = long.client.as_mut() {
+        client.details = Some("x".repeat(super::MAX_DETAILS_CHARS + 1));
+    }
+    let err = env.svc.send(&env.alice, long).await.expect_err("too long");
+    assert_eq!(code_of(&err), "invalid_client");
+}
+
+fn code_of(failure: &api::Failure) -> String {
+    match failure {
+        api::Failure::Api(error) => error.code.to_string(),
+        api::Failure::Internal(error) => panic!("internal: {error}"),
+    }
+}
+
+#[tokio::test]
+async fn a_report_about_an_episode_names_it_and_lists_its_files() {
+    use moss_catalog::testing as cat;
+    let env = env().await;
+    let db = env._db.db().clone();
+    let catalog = moss_catalog::Store::new(db.clone());
+    let shows = cat::show_library(&catalog).await;
+    let show = cat::series(&catalog, &shows, "Show", 2004).await;
+    let season = cat::season(&catalog, &show, 1).await;
+    let pilot = cat::episode(&catalog, &season, 2, "Pilot").await;
+    cat::file_of(
+        &catalog,
+        "episode",
+        &pilot.id,
+        &shows,
+        "Show/S01E02.mkv",
+        true,
+    )
+    .await;
+
+    let report = |item: &str| {
+        let mut sent = body("", "the English track is Spanish");
+        sent.request_id = None;
+        sent.item_id = Some(item.to_string());
+        if let Some(client) = sent.client.as_mut() {
+            client.message = Some("Subtitles are wrong".to_string());
+        }
+        sent
+    };
+
+    // Alice has no grant on the library: the title is not there for her.
+    let err = env
+        .svc
+        .send(&env.alice, report(&pilot.id))
+        .await
+        .expect_err("hidden");
+    assert_eq!(code_of(&err), "not_found");
+
+    moss_accounts::access::Store::new(db.clone())
+        .set_library_access(&shows.id, std::slice::from_ref(&env.alice.id))
+        .await
+        .expect("grant");
+    let sent = env
+        .svc
+        .send(&env.alice, report(&pilot.id))
+        .await
+        .expect("send");
+    let issue = env
+        .svc
+        .store()
+        .get(&sent.id)
+        .await
+        .expect("get")
+        .expect("issue");
+    assert_eq!(issue.item_id.as_deref(), Some(pilot.id.as_str()));
+    assert_eq!(issue.code, super::CLIENT_ERROR);
+    assert_eq!(issue.title, "Show S01E02 Pilot: Subtitles are wrong");
+    assert!(issue.report.contains("## Title"), "{}", issue.report);
+    assert!(issue.report.contains("Show/S01E02.mkv"), "{}", issue.report);
+    assert!(
+        issue.report.contains("the English track is Spanish"),
+        "{}",
+        issue.report
+    );
+
+    // A series is named by its title and year, with no files.
+    let sent = env
+        .svc
+        .send(&env.admin, report(&show.id))
+        .await
+        .expect("series");
+    let issue = env
+        .svc
+        .store()
+        .get(&sent.id)
+        .await
+        .expect("get")
+        .expect("issue");
+    assert_eq!(issue.title, "Show (2004): Subtitles are wrong");
+
+    let err = env
+        .svc
+        .send(&env.admin, report("no-such-item"))
+        .await
+        .expect_err("missing");
+    assert_eq!(code_of(&err), "not_found");
 }

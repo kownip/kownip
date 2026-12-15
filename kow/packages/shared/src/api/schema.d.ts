@@ -2787,6 +2787,18 @@ export interface paths {
          *     send for any request. `client` is shown to the admin and never
          *     trusted.
          *
+         *     An error the browser met without a failed request (a video it could
+         *     not decode) is sent without `request_id`; `client.message` is then
+         *     required, and `client.details` says what kow knows about it. The
+         *     issue's code is `client_error`, its report holds the sender, the end
+         *     of moss.log and the system, and each such send is a new issue.
+         *
+         *     `item_id` names the film, series or episode the issue is about (a
+         *     viewer reports a problem with a title, or a playback error). The
+         *     report then has a "Title" section with the title's files and their
+         *     tracks, and an issue without a request is titled with the title's
+         *     name and `client.message`.
+         *
          *     A second send for the same request while its issue is open updates
          *     that issue (the note is added) and answers 200 with
          *     `updated: true`. Each user may send 10 issues per hour. At most 500
@@ -7230,7 +7242,10 @@ export interface components {
             total_bytes: number;
         };
         IssueSend: {
-            request_id: string;
+            /** @description The failed request. Left out for an error the browser met on its own. */
+            request_id?: string;
+            /** @description The film, series or episode the issue is about. */
+            item_id?: string;
             note?: string;
             /** @description What the browser says about itself. Shown only. */
             client?: {
@@ -7239,6 +7254,12 @@ export interface components {
                 user_agent?: string;
                 /** @description The error message kow showed. */
                 message?: string;
+                /**
+                 * @description What kow knows about the error, as lines of text (for a
+                 *     playback error: the stream, the choice and what the browser
+                 *     said).
+                 */
+                details?: string;
             };
         };
         IssueSent: {
@@ -7283,8 +7304,10 @@ export interface components {
             reporter_id: string | null;
             reporter_name: string;
             request_id: string | null;
+            /** @description The film, series or episode the issue is about. The title may be gone since. */
+            item_id: string | null;
             job_id: string | null;
-            /** @description The error code of the request, or `unknown`. */
+            /** @description The error code of the request, `unknown`, or `client_error` for an error the browser met without a request. */
             code: string;
             /** @enum {string} */
             status: "open" | "resolved";
@@ -17009,9 +17032,10 @@ export interface operations {
                 };
             };
             /**
-             * @description `invalid_json`, `invalid_id` (`request_id` missing or not a valid
-             *     id), `invalid_note` (over 1000 characters) or `invalid_client` (a
-             *     `client` field over 300 characters). `error.details` is a
+             * @description `invalid_json`, `invalid_id` (`request_id` not a valid id, or
+             *     missing without a `client.message`), `invalid_note` (over 1000
+             *     characters) or `invalid_client` (a `client` field over 300
+             *     characters, or `client.details` over 4000). `error.details` is a
              *     `ValidationDetails`.
              */
             400: {
@@ -17025,7 +17049,9 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             /**
              * @description No stored request with this id was made by the user
-             *     (`not_found`, `details.resource = "request"`).
+             *     (`not_found`, `details.resource = "request"`), or `item_id` names
+             *     no title in a library the user may see (`details.resource =
+             *     "item"`).
              */
             404: {
                 headers: {

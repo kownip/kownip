@@ -1,8 +1,9 @@
 import { trackNote } from './trackNote'
-import { lazy, Suspense, useContext, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
+import { lazy, Suspense, useContext, useEffect, useEffectEvent, useId, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { matchPath, useLocation, useNavigate } from 'react-router'
+import type { ErrorDescription } from '@kow/shared'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { readStored, writeStored, useStored, AudioIcon, BackIcon, CastIcon, FullscreenIcon, MiniPlayerIcon, MutedIcon, NextEpisodeIcon, OpenPlayerIcon, PauseIcon, PlayIcon, PrevEpisodeIcon, ResizeIcon, SkipBackIcon, SkipForwardIcon, CloseIcon, ConfirmDialog, Preview, QualityIcon, SettingsIcon, SubtitlesIcon, VolumeIcon, serverInfoQuery, reducedMotion } from '@kow/shared'
+import { readStored, writeStored, useStored, AudioIcon, BackIcon, CastIcon, FullscreenIcon, MiniPlayerIcon, MutedIcon, NextEpisodeIcon, OpenPlayerIcon, PauseIcon, PlayIcon, PrevEpisodeIcon, ResizeIcon, SkipBackIcon, SkipForwardIcon, CloseIcon, ConfirmDialog, DisclosureChevronIcon, ErrorDialog, Preview, WarningIcon, QualityIcon, SettingsIcon, SubtitlesIcon, VolumeIcon, serverInfoQuery, reducedMotion } from '@kow/shared'
 import { KeyList } from '../help/KeyList'
 import { PROFILE, QUALITIES, requestPlayback, saveProgress, saveSubtitle, saveItemAudio, type Quality, type SubtitlePick } from '../title/playback'
 import { audioChoices, heightClass, resolution, subtitleChoices } from '../title/specs'
@@ -11,6 +12,7 @@ import { adjacentEpisodes, nextUpOf, targetFromNext, type EpisodeTarget } from '
 import { watchChanged } from '../changed'
 import { MissingNextPrompt, UpNextPrompt } from './UpNextPrompt'
 import { PlayerController } from './controller/PlayerController'
+import type { PlaybackFailure } from './mediaError'
 import { PREPARING_TEXT } from './preparing'
 import { Subtitles } from './subtitles/Subtitles'
 import { ManifestSubtitles } from './subtitles/ManifestSubtitles'
@@ -76,6 +78,10 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const autoClaim = full && !!lounge?.room && sameId(lounge.room.item_id, session.id)
   const driven = !lounge?.room || (sameId(lounge.room.item_id, session.id) && (!roomSession.entered?.auto || autoClaim))
   const sync = driven ? roomSync : null
+  const [report, setReport] = useState<ErrorDescription | null>(null) // the failure, frozen when the viewer chose Report problem
+  // The failure whose technical details are open: a new failure starts with them closed.
+  const [detailsFor, setDetailsFor] = useState<PlaybackFailure | null>(null)
+  const detailsId = useId()
   const [toast, setToast] = useState<string | undefined>(() => (session.start > 1000 ? `Resuming at ${stamp(session.start / 1000)}` : undefined))
   const [controller] = useState(() => new PlayerController({
     startMs: session.start,
@@ -98,6 +104,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   useEffect(() => (sync ? controller.attachSync(sync) : undefined), [controller, sync])
   const snap = useSyncExternalStore(controller.subscribe, controller.snapshot)
   const { playing, waiting, seeking, started, failed, muted, preparing, stream, activeAudio, subtitle, activeSub } = snap
+  const detailsOpen = !!failed && detailsFor === failed
   const { quality, audio: audioPick } = snap.choice
   useRoomPresence(session.id, driven)
 
@@ -677,19 +684,46 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
           <p>Playback will stop.</p>
         </ConfirmDialog>
       )}
+      {report && <ErrorDialog error={report} onClose={() => setReport(null)} onDone={setToast} />}
       {failed && (
         <div className="pl-error" role="alert">
-          <div><h2>Can't play this</h2><p>{failed.message}</p>
-            {failed.details && <details className="pl-error-details"><summary>Technical details</summary><p>{failed.details}</p></details>}
+          <div className="pl-error-card">
+            <span className="pl-error-mark" aria-hidden="true"><WarningIcon /></span>
+            <h2>Can't play this</h2><p>{failed.message}</p>
             <div className="pl-actions">
               <button type="button" className="btn primary" onClick={() => controller.retry()}>Retry</button>
               <button type="button" className="btn" onClick={stop}>Close</button>
             </div>
+            {/* The panel opens above the links, so they stay the last line. */}
+            {detailsOpen && <pre className="pl-error-details" id={detailsId}>{failed.details}</pre>}
+            {(failed.details || full) && (
+              <div className="pl-error-more">
+                {failed.details && (
+                  <button type="button" className="pl-error-link" aria-expanded={detailsOpen} aria-controls={detailsId} onClick={() => setDetailsFor(detailsOpen ? null : failed)}>
+                    Technical details<DisclosureChevronIcon className="pl-error-chev" />
+                  </button>
+                )}
+                {full && <button type="button" className="pl-error-link" onClick={() => setReport(playbackError(failed, session, controller.diagnostics()))}>Report problem</button>}
+              </div>
+            )}
           </div>
         </div>
       )}
     </div>
   )
+}
+
+/** A playback failure as an error the viewer can send to the admin: what failed, the title, and what the player knows. */
+function playbackError(failed: PlaybackFailure, session: Session, player: string[]): ErrorDescription {
+  return {
+    title: "Can't play this",
+    message: failed.message,
+    kind: failed.requestId ? 'api' : 'unknown',
+    ...(failed.requestId ? { requestId: failed.requestId } : {}),
+    at: new Date(),
+    itemId: session.id,
+    context: [`item: ${session.id}`, `title: ${[session.title, session.sub].filter(Boolean).join(' - ') || '(unknown)'}`, ...player],
+  }
 }
 
 /** The one player. It sits above the routes, so a stream outlives the page: on `#/watch/:id` it fills the window, and on
