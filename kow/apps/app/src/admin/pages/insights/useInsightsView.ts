@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { useNow } from '@kow/shared'
 import type { InsightsFilters } from '../../api/queries/insights'
@@ -54,9 +54,18 @@ export function useInsightsView(extraKeys: readonly string[] = []) {
     }
   })
   const filtered = range !== DEFAULT_RANGE || tz !== browser || !!libraryId || !!userId
-  const reset = () => update((p) => { for (const key of [...FILTER_KEYS, ...extraKeys]) p.delete(key) })
+  // "Other time zone…" in the range menu shows the full list of zones (RangeDetails) until a short-list zone is chosen
+  // or the filters are reset.
+  const [zonePicker, setZonePicker] = useState(false)
+  const reset = () => {
+    setZonePicker(false)
+    update((p) => { for (const key of [...FILTER_KEYS, ...extraKeys]) p.delete(key) })
+  }
 
-  return { params, set, update, range, all: range === 'all', libraryId, userId, browser, tz, today, fromDay, toDay, filters, filtered, chooseRange, reset }
+  return {
+    params, set, update, range, all: range === 'all', libraryId, userId, browser, tz, today, fromDay, toDay, filters, filtered,
+    chooseRange, reset, zonePicker, setZonePicker,
+  }
 }
 
 export type InsightsView = ReturnType<typeof useInsightsView>

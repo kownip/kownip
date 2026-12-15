@@ -2,12 +2,13 @@
    a title are written. */
 import type { InsightsFilters, InsightsRange, InsightsSort, InsightsTitleRef } from '../../api/queries/insights'
 
-export const RANGES = ['7d', '30d', '90d', '1y', 'all', 'custom'] as const
+export const RANGES = ['24h', '7d', '30d', '90d', '1y', 'all', 'custom'] as const
 export type RangeId = (typeof RANGES)[number]
 export const DEFAULT_RANGE: RangeId = '30d'
 
 /** The words on the range presets. */
 export const RANGE_LABEL: Record<RangeId, string> = {
+  '24h': '24 hours',
   '7d': '7 days',
   '30d': '30 days',
   '90d': '90 days',
@@ -16,9 +17,20 @@ export const RANGE_LABEL: Record<RangeId, string> = {
   custom: 'Custom',
 }
 
+/** The words on the range menu and its button. A Custom range shows its days on the button instead. */
+export const RANGE_MENU_LABEL: Record<RangeId, string> = {
+  '24h': 'Last 24 hours',
+  '7d': 'Last 7 days',
+  '30d': 'Last 30 days',
+  '90d': 'Last 90 days',
+  '1y': 'Last 12 months',
+  all: 'All time',
+  custom: 'Custom range',
+}
+
 /** Days back from today, today included. "All time" asks for ten years: moss refuses a range longer than 3660 days,
     and the API has no way to ask for the whole history. */
-const RANGE_DAYS: Record<Exclude<RangeId, 'custom'>, number> = { '7d': 7, '30d': 30, '90d': 90, '1y': 365, all: 3650 }
+const RANGE_DAYS: Record<Exclude<RangeId, 'custom' | '24h'>, number> = { '7d': 7, '30d': 30, '90d': 90, '1y': 365, all: 3650 }
 
 export const TABS = [
   { id: 'live', label: 'Live' },
@@ -144,9 +156,14 @@ export function parseDay(text: string | null): Day | null {
 
 /* ---- ranges ---- */
 
+const HOUR_MS = 3_600_000
+
 /** The start of a preset range: midnight at the start of the first of its days, in the zone. It changes once a day, so
     the query stays the same while the page is open the same day. */
 export function rangeStart(range: Exclude<RangeId, 'custom'>, now: Date, tz = browserZone()): string {
+  // The last 24 hours start on the hour, 23 hours before the current one, so the query changes once an hour and moss
+  // cuts whole hours.
+  if (range === '24h') return new Date(Math.floor(now.getTime() / HOUR_MS) * HOUR_MS - 23 * HOUR_MS).toISOString()
   const today = dayIn(now, tz)
   return midnight({ ...today, d: today.d - (RANGE_DAYS[range] - 1) }, tz).toISOString()
 }

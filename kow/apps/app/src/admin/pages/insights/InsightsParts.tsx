@@ -140,7 +140,7 @@ export function HistoryNotes({ range, all }: { range: InsightsRange; all: boolea
     return (
       <p className="ins-note" role="note">
         <InfoIcon />
-        <span>No playback has been recorded yet. kownip records each playback session from now on, so these figures fill in as people watch.</span>
+        <span>Nothing recorded yet. kownip records each playback session from now on.</span>
       </p>
     )
   }
@@ -151,8 +151,8 @@ export function HistoryNotes({ range, all }: { range: InsightsRange; all: boolea
       <InfoIcon />
       <span>
         {all
-          ? `Playback history starts on ${since}, so "All time" starts there. Nothing was recorded before that date.`
-          : `Playback history starts on ${since}. Nothing was recorded before that date, so the days before it show no playback.`}
+          ? `Recorded since ${since}, so "All time" starts there.`
+          : `Recorded since ${since}. The days before it show no playback.`}
       </span>
     </p>
   )

@@ -634,4 +634,5 @@ DataTable with the `dl-table` class:
   page keeps `SettingsTabs`.
 - `PresetGroup` (`admin/components/PresetGroup.tsx`): a row of preset buttons (`aria-pressed`) in one `--control`
   hairline capsule at `--control-height`; the pressed one has an `--accent` wash (28%) and `--text` ink. For more
-  presets than `Segmented` holds (the Insights ranges).
+  presets than `Segmented` holds.
+- `CalendarIcon` (`packages/shared/src/icons/`): the range menu's button on Insights and Playback.

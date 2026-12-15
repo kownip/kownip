@@ -1,6 +1,6 @@
 :where(html[data-app="admin"]) {
-/* The Insights page, laid out as a page of data (not as settings): the header, the line tabs with the filters under
-   them, then the open tab's row of figures and its cards, some two across. The page is at most --data-page-w wide,
+/* The Insights page, laid out as a page of data (not as settings): the header with the range menu, the line tabs with
+   the filters at their end, then the open tab's row of figures and its cards, some two across. The page is at most --data-page-w wide,
    centred. It is a size container, so the grids follow the page's width, not the window's. Only the page's own rules
    live here; the charts are components/charts/Charts.css. */
 .ins-page { container: ins / inline-size; width: 100%; max-width: var(--data-page-w); margin-inline: auto; }
@@ -12,14 +12,27 @@
 .ins-refresh[aria-busy] svg { animation: ins-spin var(--dur-loop) var(--ease-in-out) infinite; --reduced-animation: var(--reduced-pulse); }
 
 /* the tabs, the filters and the open tab, one under the other */
-.ins-view { display: grid; gap: var(--space-md); min-width: 0; }
+.ins-view { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-md); min-width: 0; }
 
-/* the filters: the range presets (and the days of a Custom range) at the left, the selects pushed to the right; the
-   row wraps on a narrow page */
-.ins-filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs) var(--gap); padding: var(--gap); }
+/* the range menu's button in the header: the calendar, the range in words, a chevron */
+.ins-range { gap: var(--space-2xs); }
+.ins-range-chevron { inline-size: var(--icon); block-size: var(--icon); rotate: 90deg; color: var(--muted); }
+/* what a Custom range or another time zone needs, right under the header, at its right */
+.ins-range-details { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2xs); }
 .ins-days { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs); color: var(--muted); }
 .ins-days .kow-input { inline-size: auto; }
-.ins-selects { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs); margin-inline-start: auto; }
+
+/* the tab line: the tabs, then the filters at its end, on one hairline; the filters go under the tabs when the page is
+   too narrow for both */
+.ins-tabline { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs) var(--gap); border-bottom: 1px solid var(--surface-line); }
+.ins-tabline .line-tabs { flex: 1 1 auto; min-inline-size: 0; max-inline-size: 100%; border-bottom: 0; }
+.ins-scope { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs); }
+.ins-tabline .ins-scope { margin-inline-start: auto; padding-block: var(--space-2xs); }
+/* the filters in the phone sheet: one under the other, each as wide as the sheet */
+.ins-scope-sheet { display: grid; gap: var(--space-2xs); padding-block: var(--space-2xs); }
+.ins-scope-sheet .kow-select { justify-content: space-between; inline-size: 100%; }
+/* the number of filters set, on the phone's Filters button */
+.ins-filter-count { display: inline-grid; place-items: center; min-inline-size: 1.4em; padding-inline: 0.35em; border: 1px solid var(--surface-line); border-radius: var(--radius-control); color: var(--text); font-size: var(--fs-xs); font-weight: 600; }
 
 /* one tab: the figures and cards one under the other; old figures dim while a new range loads */
 .ins-tab { display: grid; gap: var(--space-md); min-width: 0; transition: opacity var(--dur-base) var(--ease-soft); }
@@ -46,7 +59,8 @@
 .ins-rank { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2xs) var(--gap); color: var(--muted); font-size: var(--fs-sm); }
 
 /* what the history does not cover: an information line over the figures, on a hairline */
-.ins-note { display: flex; align-items: flex-start; gap: var(--space-2xs); margin: 0; padding: var(--space-2xs) var(--gap); border: 1px solid var(--surface-line); border-radius: var(--radius-tile); color: var(--muted); font-size: var(--fs-sm); line-height: var(--lh-base); }
+/* a note about the figures (what the history does not cover): one quiet line, no box */
+.ins-note { display: flex; align-items: flex-start; gap: var(--space-2xs); margin: 0; color: var(--muted); font-size: var(--fs-xs); line-height: var(--lh-base); }
 .ins-note svg { flex: none; width: var(--icon); height: var(--icon); margin-top: calc((var(--lh-base) - var(--icon)) / 2); color: var(--faint); }
 
 /* a row of a card's list (Rows): the picture, the text, the figure or pill at the right */
@@ -141,11 +155,8 @@
 }
 @media (max-width: 760px) {
   .ins-card { padding: var(--space-md); }
-  .ins-filters { padding: var(--space-2xs); }
-  .ins-selects { margin-inline-start: 0; }
   .ins-actions { margin-bottom: 8px; }
-  /* the presets stay one row and scroll sideways, as the tab bar does */
-  .ins-filters .preset-group { flex-wrap: nowrap; max-inline-size: 100%; overflow-x: auto; scrollbar-width: none; }
+  .ins-range-details { justify-content: flex-start; }
 }
 }
 

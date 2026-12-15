@@ -587,12 +587,21 @@ follow the page's width.
 - Tabs: `LineTabs` (`components/LineTabs.tsx`), real `tab` and `tabpanel` roles: **Live** (first, the default),
   **Playback**, **Titles**, **Library**, **People**, **Devices**, **Bandwidth**, **Problems**. On a narrow page the bar
   scrolls sideways. `?tab=` with no value, or no `tab`, opens Live; the other tabs keep their ids (`?tab=playback`).
-- Filters (not shown on Live: live data has no range), under the tabs, on one `Surface` panel that wraps on a narrow page: at the left the range presets
-  (`PresetGroup`: 7 days, 30 days (default), 90 days, 1 year, All time, Custom); Custom adds two date fields (first and
-  last day). Pushed to the right: **Library**, **User** and **Time zone** (`Select`). The time zone is the browser's by
-  default; the menu offers UTC, common zones, then every zone the browser lists. A range starts at midnight in that
-  zone, so the request stays the same all day. A Custom range ends at the end of its last day; while that day has not
-  ended, `to` is left out and moss ends the range now.
+- Range (not shown on Live: live data has no range): a **range menu** in the header (`RangeMenu` in
+  `InsightsFilterBar.tsx`, a shared `Menu` on an outlined `.btn` with `CalendarIcon`, the range in words and a chevron;
+  its name says the range and the time zone). Rows: Last 24 hours, Last 7 days, Last 30 days (default), Last 90 days,
+  Last 12 months, All time, Custom range…; then a **Time zone** group (This browser (zone), UTC, the zone in use, Other
+  time zone…). The footer gives the dates in words ("Nov 15, 2026 to now, New York time"). Last 24 hours starts 23 hours
+  before the current whole hour and the charts use hour buckets. Custom range and Other time zone show `RangeDetails`
+  under the header at the right: the First day and Last day fields, and the full **Time zone** `Select` (UTC, common
+  zones, then every zone the browser lists). A range starts at midnight in that zone, so the request stays the same all
+  day. A Custom range ends at the end of its last day; while that day has not ended, `to` is left out and moss ends the
+  range now.
+- Filters: on the tab line (`.ins-tabline`: the tabs at the left, the filters pushed right, one hairline under both;
+  the filters go to a second line when the row is full). **Library** and **User** (`ScopeFilters`, `Select`), and on
+  Devices, Bandwidth and Problems **Minimum sessions** (Any, At least 2, 5, 10, 25). On a phone the filters move behind a
+  **Filters** button in the header (with the number set) that opens a bottom `Drawer` titled "Filters".
+- Under the tab line, one quiet muted line (`.ins-note`, no box) says since when kownip records playback.
 - The address holds the view: `?tab=titles&range=custom&from=2026-11-01&to=2026-11-30&tz=UTC&library=…&user=…&sort=watch`. The People tab also keeps `q` and `page`; its `sort` is one of `watch`, `plays`, `last_seen`, `name`.
   A value at its default is left out; `tz` is left out while it is the browser's zone.
 - Each tab: first a row of figures (`Kpis`, shared `Tile`s; a region named "Overview", with a line under it that says
@@ -671,9 +680,8 @@ settings view is `/playback/settings/<tab>` (`playback`, `transcoding`). In the 
 range, newest first, from `GET /api/v1/admin/insights/history`. A session is not a play (see the spec): Watch time and
 Completion are the session's own.
 
-- Header like Insights: **Reset** (only while a filter differs from its default), **Insights** (link back) and
-  **Refresh**. The filters are the shared `InsightsFilterBar` (range presets, Custom days, **Library**, **User**, **Time
-  zone**), plus **Method** (Direct play, Direct stream, Transcode: `play_method`), **Result** (Sent media, Never sent media: `failed_start`) and
+- Header like Insights: **Reset** (only while a filter differs from its default), **Insights** (link back), the range
+  menu and **Refresh**. Under the header, `RangeDetails` and the `ScopeFilters` (**Library**, **User**), plus **Method** (Direct play, Direct stream, Transcode: `play_method`), **Result** (Sent media, Never sent media: `failed_start`) and
   **Client** (the clients of the Devices figures). All of them are in the address (`?range=…&user=…&library=…&tz=…
   &method=direct_stream&result=failed&client=Apple%20TV&title_kind=movie&title_id=…`). `useInsightsView` reads the shared
   part; Insights and Playback both use it. A title narrowing (from a sheet's "Play history") shows a note with

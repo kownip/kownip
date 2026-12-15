@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Avatar, PageHeader, Pill, RefreshIcon, ResetIcon, Select } from '@kow/shared'
+import { Avatar, PageHeader, Pill, RefreshIcon, ResetIcon, Select, usePhoneLayout } from '@kow/shared'
 import {
   useInsightsDevices, useInsightsHistory, useRefreshInsights, type InsightsHistoryFilters, type InsightsHistoryItem,
 } from '../../api/queries/insights'
@@ -12,7 +12,7 @@ import { Pagination } from '../../components/Pagination'
 import { localStorageTablePrefs, useTablePrefs } from '../../components/tablePrefs'
 import { Link } from '../../router'
 import { PersonLink } from './detailContext'
-import { choice, InsightsFilterBar } from './InsightsFilterBar'
+import { choice, RangeDetails, RangeMenu, ScopeFilters } from './InsightsFilterBar'
 import { DetailHost, parseTitleParam } from './InsightsDetail'
 import { Card, CardEmpty, TabBody, TitleLink } from './InsightsParts'
 import { CLIENT_UNKNOWN, HISTORY_KEYS, HISTORY_PAGE_SIZE, playedText, sessionMs } from './historyModel'
@@ -68,6 +68,8 @@ export function History() {
   const prefs = useTablePrefs(TABLE_STORE, [])
 
   const filtered = view.filtered || !!method || !!result || !!client || !!narrowed
+  const phone = usePhoneLayout()
+  const own = (method ? 1 : 0) + (result ? 1 : 0) + (client ? 1 : 0)
 
   const columns = useMemo<DataTableColumn<InsightsHistoryItem>[]>(() => [
     {
@@ -136,6 +138,36 @@ export function History() {
     },
   ], [tz])
 
+  const ownFilters = (
+    <>
+      <Select
+        name="Method"
+        value={method ? PLAY_METHOD_LABEL[method] : 'All methods'}
+        items={[
+          choice('All methods', !method, () => set('method', null)),
+          ...PLAY_METHODS.map((m) => choice(PLAY_METHOD_LABEL[m], m === method, () => set('method', m))),
+        ]}
+      />
+      <Select
+        name="Result"
+        value={result ? RESULT_LABEL[result] : 'All sessions'}
+        items={[
+          choice('All sessions', !result, () => set('result', null)),
+          ...(['started', 'failed'] as const).map((r) => choice(RESULT_LABEL[r], r === result, () => set('result', r))),
+        ]}
+      />
+      <Select
+        name="Client"
+        value={client ?? 'All clients'}
+        items={[
+          choice('All clients', !client, () => set('client', null)),
+          ...(client && !clients.some((c) => c.name === client) ? [choice(client, true, () => undefined)] : []),
+          ...clients.map((c) => choice(c.name, c.name === client, () => set('client', c.name))),
+        ]}
+      />
+    </>
+  )
+
   return (
     <DetailHost filters={filters} all={all}>
       <div className="page-head ins-page">
@@ -151,6 +183,8 @@ export function History() {
                 </button>
               )}
               <Link className="btn" to="/insights">Insights</Link>
+              <RangeMenu view={view} />
+              {phone && <ScopeFilters view={view} sheet active={own}>{ownFilters}</ScopeFilters>}
               <button
                 type="button"
                 className="btn ins-refresh"
@@ -168,33 +202,8 @@ export function History() {
           }
         />
         <div className="ins-view">
-          <InsightsFilterBar view={view}>
-            <Select
-              name="Method"
-              value={method ? PLAY_METHOD_LABEL[method] : 'All methods'}
-              items={[
-                choice('All methods', !method, () => set('method', null)),
-                ...PLAY_METHODS.map((m) => choice(PLAY_METHOD_LABEL[m], m === method, () => set('method', m))),
-              ]}
-            />
-            <Select
-              name="Result"
-              value={result ? RESULT_LABEL[result] : 'All sessions'}
-              items={[
-                choice('All sessions', !result, () => set('result', null)),
-                ...(['started', 'failed'] as const).map((r) => choice(RESULT_LABEL[r], r === result, () => set('result', r))),
-              ]}
-            />
-            <Select
-              name="Client"
-              value={client ?? 'All clients'}
-              items={[
-                choice('All clients', !client, () => set('client', null)),
-                ...(client && !clients.some((c) => c.name === client) ? [choice(client, true, () => undefined)] : []),
-                ...clients.map((c) => choice(c.name, c.name === client, () => set('client', c.name))),
-              ]}
-            />
-          </InsightsFilterBar>
+          <RangeDetails view={view} />
+          {!phone && <ScopeFilters view={view}>{ownFilters}</ScopeFilters>}
           {narrowed && (
             <p className="ins-note ins-narrowed" role="note">
               <span>

@@ -73,6 +73,14 @@ const show: S['InsightsTitleRef'] = { kind: 'series', id: 's1', title: 'Severanc
 
 const tile = (name: string) => screen.getByRole('group', { name })
 
+/** The range menu's button, named by the range it shows ("Last 30 days"). */
+const rangeButton = (label: string) => screen.getByRole('button', { name: new RegExp(`^Range: ${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')},`) })
+/** Opens the range menu and picks one of its rows. */
+const pickInRangeMenu = async (row: string) => {
+  fireEvent.click(screen.getByRole('button', { name: /^Range: / }))
+  fireEvent.click(await screen.findByRole('menuitemradio', { name: row }))
+}
+
 test('the playback tab shows its figures and charts, and asks for the range, time zone and filters in the address', async () => {
   const asked = stub({ '/api/v1/admin/insights/playback': () => json(playback()) })
   renderAt('/insights?tab=playback&range=7d&library=l1&user=u1')
@@ -98,7 +106,7 @@ test('the playback tab shows its figures and charts, and asks for the range, tim
   // the filters show what the address chose, by name
   expect(await screen.findByRole('button', { name: 'Library: Films' })).toBeInTheDocument()
   expect(await screen.findByRole('button', { name: 'User: Ada' })).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: '7 days', pressed: true })).toBeInTheDocument()
+  expect(rangeButton('Last 7 days')).toBeInTheDocument()
   // a filter differs from its default, so the page offers Reset
   expect(screen.getByRole('button', { name: 'Reset' })).toBeInTheDocument()
 })
@@ -111,8 +119,9 @@ test('the default range is the last 30 days with no filters', async () => {
   expect(asked[0]!.searchParams.has('library_id')).toBe(false)
   expect(asked[0]!.searchParams.has('user_id')).toBe(false)
   expect(asked[0]!.searchParams.has('to')).toBe(false)
-  expect(screen.getByRole('button', { name: '30 days', pressed: true })).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: 'Time zone: ' + (browserZone().replaceAll('_', ' ').split('/').pop() ?? '') })).toBeInTheDocument()
+  // The range button names the range and the zone that cuts its days; the full zone menu shows only on request.
+  expect(rangeButton('Last 30 days')).toHaveAccessibleName(`Range: Last 30 days, days cut in the ${browserZone().replaceAll('_', ' ').split('/').pop()} time zone`)
+  expect(screen.queryByRole('button', { name: /^Time zone: / })).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Reset' })).not.toBeInTheDocument()
   expect(screen.getByRole('heading', { level: 1, name: 'Insights' })).toBeInTheDocument()
   expect(screen.getByRole('tabpanel')).toHaveAccessibleName('Playback')
@@ -122,10 +131,22 @@ test('choosing a range preset asks again for that range', async () => {
   const asked = stub({ '/api/v1/admin/insights/playback': () => json(playback()) })
   renderAt('/insights?tab=playback')
   await screen.findByRole('region', { name: 'Overview' })
-  fireEvent.click(screen.getByRole('button', { name: '90 days' }))
+  await pickInRangeMenu('Last 90 days')
   await waitFor(() => expect(asked.at(-1)!.searchParams.get('from')).toBe(rangeStart('90d', new Date())))
-  expect(screen.getByRole('button', { name: '90 days', pressed: true })).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: '30 days', pressed: false })).toBeInTheDocument()
+  expect(rangeButton('Last 90 days')).toBeInTheDocument()
+})
+
+test('the last 24 hours start on the hour, 23 hours before the current one', async () => {
+  const asked = stub({ '/api/v1/admin/insights/playback': () => json(playback()) })
+  renderAt('/insights?tab=playback')
+  await screen.findByRole('region', { name: 'Overview' })
+  await pickInRangeMenu('Last 24 hours')
+  await waitFor(() => expect(asked.at(-1)!.searchParams.get('from')).toBe(rangeStart('24h', new Date())))
+  const from = new Date(asked.at(-1)!.searchParams.get('from')!)
+  expect(from.getUTCMinutes()).toBe(0)
+  expect(Date.now() - from.getTime()).toBeGreaterThanOrEqual(23 * 3_600_000)
+  expect(Date.now() - from.getTime()).toBeLessThan(24 * 3_600_000)
+  expect(rangeButton('Last 24 hours')).toBeInTheDocument()
 })
 
 test('a Custom range sends the start of its first day and the end of its last day, in the chosen time zone', async () => {
@@ -136,7 +157,7 @@ test('a Custom range sends the start of its first day and the end of its last da
   expect(call.searchParams.get('from')).toBe('2026-10-31T15:00:00.000Z')
   expect(call.searchParams.get('to')).toBe('2026-11-30T15:00:00.000Z')
   expect(call.searchParams.get('tz')).toBe('Asia/Tokyo')
-  expect(screen.getByRole('button', { name: 'Custom', pressed: true })).toBeInTheDocument()
+  expect(rangeButton('Nov 1 – Nov 30, 2026')).toBeInTheDocument()
   expect(screen.getByLabelText('First day')).toHaveValue('2026-11-01')
   expect(screen.getByLabelText('Last day')).toHaveValue('2026-11-30')
 
@@ -148,7 +169,7 @@ test('choosing Custom shows the days of the range before it, and a last day of t
   const asked = stub({ '/api/v1/admin/insights/playback': () => json(playback()) })
   renderAt('/insights?tab=playback&range=7d')
   await screen.findByRole('region', { name: 'Overview' })
-  fireEvent.click(screen.getByRole('button', { name: 'Custom' }))
+  await pickInRangeMenu('Custom range…')
   expect(await screen.findByLabelText('First day')).toHaveValue(dayText(new Date(rangeStart('7d', new Date())), browserZone()))
   expect(screen.getByLabelText('Last day')).toHaveValue(dayText(new Date(), browserZone()))
   const call = asked.at(-1)!
@@ -160,7 +181,8 @@ test('choosing a time zone asks for the range cut in that zone', async () => {
   const asked = stub({ '/api/v1/admin/insights/playback': () => json(playback()) })
   renderAt('/insights?tab=playback')
   await screen.findByRole('region', { name: 'Overview' })
-  fireEvent.click(screen.getByRole('button', { name: /^Time zone: / }))
+  await pickInRangeMenu('Other time zone…')
+  fireEvent.click(await screen.findByRole('button', { name: /^Time zone: / }))
   fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Pacific/Honolulu' }))
   await waitFor(() => expect(asked.at(-1)!.searchParams.get('tz')).toBe('Pacific/Honolulu'))
   expect(asked.at(-1)!.searchParams.get('from')).toBe(rangeStart('30d', new Date(), 'Pacific/Honolulu'))
@@ -180,7 +202,7 @@ test('Reset clears the range, the time zone and the filters, and keeps the tab',
   expect(call.searchParams.has('to')).toBe(false)
   expect(call.searchParams.has('library_id')).toBe(false)
   expect(call.searchParams.has('user_id')).toBe(false)
-  expect(screen.getByRole('button', { name: '30 days', pressed: true })).toBeInTheDocument()
+  expect(rangeButton('Last 30 days')).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Reset' })).not.toBeInTheDocument()
   expect(screen.getByRole('tab', { name: 'Titles' })).toHaveAttribute('aria-selected', 'true')
 })
@@ -188,13 +210,13 @@ test('Reset clears the range, the time zone and the filters, and keeps the tab',
 test('with no history yet the tab says that recording starts now', async () => {
   stub({ '/api/v1/admin/insights/playback': () => json(playback({ range: range({ history_since: null }) })) })
   renderAt('/insights?tab=playback')
-  expect(await screen.findByRole('note')).toHaveTextContent('No playback has been recorded yet. kownip records each playback session from now on')
+  expect(await screen.findByRole('note')).toHaveTextContent('Nothing recorded yet. kownip records each playback session from now on.')
 })
 
 test('a range that starts before the history says when the history starts', async () => {
   stub({ '/api/v1/admin/insights/playback': () => json(playback({ range: range({ history_since: '2026-12-10T08:00:00Z' }) })) })
   renderAt('/insights?tab=playback')
-  expect(await screen.findByRole('note')).toHaveTextContent('Playback history starts on Dec 10, 2026. Nothing was recorded before that date')
+  expect(await screen.findByRole('note')).toHaveTextContent('Recorded since Dec 10, 2026. The days before it show no playback.')
 })
 
 test('a range inside the history has no note', async () => {
@@ -843,13 +865,13 @@ test('the minimum-sessions filter goes into the devices request, and Reset clear
   renderAt('/insights?tab=devices')
   await screen.findByText('No client played anything in this range.')
   expect(asked.at(-1)!.searchParams.has('min_sessions')).toBe(false)
-  fireEvent.click(screen.getByRole('button', { name: 'Minimum sessions: Any number' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Minimum sessions: Any' }))
   fireEvent.click(await screen.findByRole('menuitemradio', { name: 'At least 5 sessions' }))
   await waitFor(() => expect(asked.at(-1)!.searchParams.get('min_sessions')).toBe('5'))
   expect(screen.getByRole('button', { name: 'Minimum sessions: At least 5' })).toBeInTheDocument()
   expect(await screen.findByText('No client reached the minimum number of sessions.')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'Reset' }))
-  expect(await screen.findByRole('button', { name: 'Minimum sessions: Any number' })).toBeInTheDocument()
+  expect(await screen.findByRole('button', { name: 'Minimum sessions: Any' })).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Reset' })).not.toBeInTheDocument()
 })
 

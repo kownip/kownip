@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { PageHeader, RefreshIcon, ResetIcon, Select } from '@kow/shared'
+import { PageHeader, RefreshIcon, ResetIcon, Select, usePhoneLayout } from '@kow/shared'
 import { useRefreshInsights, type InsightsSort } from '../../api/queries/insights'
 import { LineTabs, lineTabIds } from '../../components/LineTabs'
 import { pageLead } from '../../components/PageLead'
@@ -7,7 +7,7 @@ import { Link } from '../../router'
 import { BandwidthTab } from './BandwidthTab'
 import { DevicesTab } from './DevicesTab'
 import { DetailHost } from './InsightsDetail'
-import { InsightsFilterBar, choice } from './InsightsFilterBar'
+import { RangeDetails, RangeMenu, ScopeFilters, choice } from './InsightsFilterBar'
 import { LibraryTab } from './LibraryTab'
 import { LiveTab } from './LiveTab'
 import { PeopleTab } from './PeopleTab'
@@ -34,8 +34,9 @@ const parseMin = (v: string | null) => {
 }
 
 /** The admin Insights page: what people watched and how the server delivered it, over a range. It is laid out as a page
-    of data, not as settings: the header, a row of line tabs, the filters under them, then the open tab's figures and
-    cards. The view lives in the address (`?tab=titles&range=custom&from=2026-11-01&to=2026-11-30&tz=UTC&library=…
+    of data, not as settings. The range sets the scope of the whole page, so its menu is in the header (RangeMenu); the
+    filters that slice the data (Library, User, Minimum sessions) end the tab line; then the open tab's figures and
+    cards. On a phone the filters are one Filters button in the header that opens a sheet. The view lives in the address (`?tab=titles&range=custom&from=2026-11-01&to=2026-11-30&tz=UTC&library=…
     &user=…&sort=watch`), so a reload or a shared link opens the same view. A parameter at its default is left out; the
     time zone is left out while it is the browser's. `?title=movie:<id>` and `?person=<id>` open the detail sheet of a
     title or a person over the page. */
@@ -47,6 +48,7 @@ export function Insights() {
   const tab: TabId = isTab(tabParam) ? tabParam : 'live'
   // Live data has no range, so the filters (and Reset, which clears them) are left out on that tab.
   const live = tab === 'live'
+  const phone = usePhoneLayout()
   const sessionTab = SESSION_TABS.includes(tab)
   const min = sessionTab ? parseMin(params.get('min')) : 0
   const filters = min > 0 ? { ...view.filters, min_sessions: min } : view.filters
@@ -61,6 +63,18 @@ export function Insights() {
   const [refreshing, setRefreshing] = useState(false)
   const props: TabProps = { filters, all: range === 'all' }
   const ids = lineTabIds('ins', tab)
+
+  const minSelect = sessionTab && (
+    <Select
+      name="Minimum sessions"
+      value={min > 0 ? `At least ${min.toLocaleString()}` : 'Any'}
+      items={[
+        choice('Any number of sessions', min === 0, () => set('min', null)),
+        ...(min > 0 && !MIN_CHOICES.some((n) => n === min) ? [choice(`At least ${min.toLocaleString()} sessions`, true, () => undefined)] : []),
+        ...MIN_CHOICES.map((n) => choice(`At least ${n} sessions`, n === min, () => set('min', String(n)))),
+      ]}
+    />
+  )
 
   const body = () => {
     switch (tab) {
@@ -102,6 +116,8 @@ export function Insights() {
                 </button>
               )}
               <Link className="btn" to="/playback">Play history</Link>
+              {!live && <RangeMenu view={view} />}
+              {!live && phone && <ScopeFilters view={view} sheet active={min > 0 ? 1 : 0}>{minSelect}</ScopeFilters>}
               <button
                 type="button"
                 className="btn ins-refresh"
@@ -118,27 +134,16 @@ export function Insights() {
           }
         />
         <div className="ins-view">
-          <LineTabs label="Insights" prefix="ins" tabs={TABS.map((t) => ({ id: t.id, label: t.label }))} value={tab} onChange={(id) => update((p) => {
-            if (id === 'live') p.delete('tab')
-            else p.set('tab', id)
-            // The sort, the name search and the page belong to one tab: a new tab starts with its own.
-            for (const key of TAB_KEYS) p.delete(key)
-          })} />
-          {!live && (
-            <InsightsFilterBar view={view}>
-              {sessionTab && (
-                <Select
-                  name="Minimum sessions"
-                  value={min > 0 ? `At least ${min.toLocaleString()}` : 'Any number'}
-                  items={[
-                    choice('Any number of sessions', min === 0, () => set('min', null)),
-                    ...(min > 0 && !MIN_CHOICES.some((n) => n === min) ? [choice(`At least ${min.toLocaleString()} sessions`, true, () => undefined)] : []),
-                    ...MIN_CHOICES.map((n) => choice(`At least ${n} sessions`, n === min, () => set('min', String(n)))),
-                  ]}
-                />
-              )}
-            </InsightsFilterBar>
-          )}
+          {!live && <RangeDetails view={view} />}
+          <div className="ins-tabline">
+            <LineTabs label="Insights" prefix="ins" tabs={TABS.map((t) => ({ id: t.id, label: t.label }))} value={tab} onChange={(id) => update((p) => {
+              if (id === 'live') p.delete('tab')
+              else p.set('tab', id)
+              // The sort, the name search and the page belong to one tab: a new tab starts with its own.
+              for (const key of TAB_KEYS) p.delete(key)
+            })} />
+            {!live && !phone && <ScopeFilters view={view}>{minSelect}</ScopeFilters>}
+          </div>
           <div className="ins-panel" role="tabpanel" id={ids.panel} aria-labelledby={ids.tab}>
             {body()}
           </div>
