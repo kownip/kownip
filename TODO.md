@@ -195,16 +195,6 @@ default, a live setting like NFS), its own router and auth layer, not in `api/op
 play only; Quick Connect is in the first version. The layer only translates: every rule lives in a moss service.
 The core services (playback start, progress, catalog reads, offset paging, shared auth, device sign-in) are in place.
 
-- [ ] **JF8. Browse.** Views and `Library/VirtualFolders` (`CollectionFolder`, `movies`/`tvshows`), `/Items/{libraryId}`,
-  Items (filters, sort, `StartIndex`, `Limit` absent = all, `Limit=0` = count only, `TotalRecordCount`), item detail
-  (`/Items/{id}` resolves library, title, season, episode, then media-source id), Latest (type from the library when
-  `IncludeItemTypes` is absent), Resume (with `MediaSources` when `Fields` asks), Next Up, seasons, episodes (whole
-  series), ancestors, images with tags (bytes, never a redirect), `Items/{id}/Images`; bare `[]` from `LocalTrailers`,
-  `SpecialFeatures`, `Similar`, `GroupingOptions`; `MediaSegments/{id}` from moss's segments; `IsFavorite: false`
-  (favorites: decide here). Ids: items keep moss's dashed UUID, media sources are file ids without dashes, users 32
-  hex; both forms accepted everywhere. Ticks = ms × 10 000. After JF3 and JF5. Gate: contract tests (id forms, `[]`
-  list fields, library grants, whole series without `Limit`); both apps browse a movie library and a series, and
-  Infuse opens a detail page; `make check`.
 - [ ] **JF9. Playback and watch state.** PlaybackInfo (one direct-play `MediaSource` from VS1's selection, one
   `MediaStreams` index numbering shared with the subtitle URLs, `DirectStreamUrl`, `CanDownload: true`, 200 with
   `NoCompatibleStream` and `[]` when nothing plays), `Videos/{id}/stream?Static=true` also **without** a PlaybackInfo
