@@ -5,6 +5,9 @@ import {
 } from '../../api/queries/insights'
 import { DataTable, type DataTableColumn } from '../../components/DataTable'
 import { pageLead } from '../../components/PageLead'
+import { PLAYBACK_PATH, PLAYBACK_SETTINGS } from '../../components/navItems'
+import { SectionGear } from '../../components/SectionNav'
+import { SettingsToggle } from '../../components/SettingsToggle'
 import { Pagination } from '../../components/Pagination'
 import { localStorageTablePrefs, useTablePrefs } from '../../components/tablePrefs'
 import { Link } from '../../router'
@@ -89,12 +92,12 @@ export function History() {
       },
     },
     {
-      id: 'started', header: 'Started', numeric: true, defaultWidth: 140, cellClassName: 'dim',
+      id: 'started', header: 'Started', numeric: true, defaultWidth: 130, cellClassName: 'dim',
       cellTitle: (s) => `Last request ${momentText(s.last_seen_at, tz)}`,
       render: (s) => <time dateTime={s.started_at}>{momentText(s.started_at, tz)}</time>,
     },
     {
-      id: 'duration', header: 'Duration', numeric: true, defaultWidth: 90,
+      id: 'duration', header: 'Duration', numeric: true, defaultWidth: 80,
       headerTitle: 'The time from the start of the session to its end, or to its last request when it did not close',
       render: (s) => formatDuration(sessionMs(s)),
     },
@@ -104,7 +107,7 @@ export function History() {
       render: (s) => formatDuration(s.watch_ms),
     },
     {
-      id: 'method', header: 'Method', defaultWidth: 140,
+      id: 'method', header: 'Method', defaultWidth: 130,
       render: (s) => (
         <span className="ins-live-playback">
           <span>{methodText(s.play_method)}</span>
@@ -122,13 +125,14 @@ export function History() {
       ),
     },
     {
-      id: 'ended', header: 'Ended', defaultWidth: 170,
-      headerTitle: 'Why the session closed',
-      render: (s) => (s.end_reason === '' ? <span className="ins-muted">{endReasonText('')}</span> : endReasonText(s.end_reason)),
-    },
-    {
-      id: 'result', header: 'Completion', defaultWidth: 120,
-      render: (s) => (s.ended_at === null ? <Pill tone="positive">Watching now</Pill> : s.completed ? <Pill>Finished</Pill> : <span className="ins-muted">Not finished</span>),
+      id: 'result', header: 'Completion', defaultWidth: 150,
+      headerTitle: 'If the person finished the title, and why the session closed',
+      render: (s) => (
+        <span className="ins-live-playback">
+          <span>{s.ended_at === null ? <Pill tone="positive">Watching now</Pill> : s.completed ? <Pill>Finished</Pill> : 'Not finished'}</span>
+          {s.ended_at !== null && <span className="ins-muted">{endReasonText(s.end_reason)}</span>}
+        </span>
+      ),
     },
   ], [tz])
 
@@ -136,8 +140,9 @@ export function History() {
     <DetailHost filters={filters} all={all}>
       <div className="page-head ins-page">
         <PageHeader
-          title="History"
+          title="Playback"
           {...pageLead('history')}
+          phoneActions={<SectionGear page={PLAYBACK_PATH} />}
           actions={
             <div className="kow-page-actions ins-actions">
               {filtered && (
@@ -158,6 +163,7 @@ export function History() {
               >
                 <RefreshIcon />{refreshing ? 'Refreshing…' : 'Refresh'}
               </button>
+              <SettingsToggle open={false} page={PLAYBACK_PATH} settings={PLAYBACK_SETTINGS} title="Playback settings" />
             </div>
           }
         />

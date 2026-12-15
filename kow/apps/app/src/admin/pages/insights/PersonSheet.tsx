@@ -31,7 +31,7 @@ export function PersonSheet({ userId, filters, all, historyTo, onClose }: {
     >
       <div className="ins-sheet">
         <div className="ins-sheet-actions">
-          <Link className="btn" to={historyTo}>Plays in History</Link>
+          <Link className="btn" to={historyTo}>Play history</Link>
           {query.data?.user.live && <Pill tone="positive">Watching now</Pill>}
         </div>
         <TabBody query={query} what="this person's figures" all={all}>

@@ -101,7 +101,7 @@ export function Insights() {
                   <ResetIcon />Reset
                 </button>
               )}
-              <Link className="btn" to="/history">Play history</Link>
+              <Link className="btn" to="/playback">Play history</Link>
               <button
                 type="button"
                 className="btn ins-refresh"

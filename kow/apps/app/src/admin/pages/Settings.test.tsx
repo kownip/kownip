@@ -115,7 +115,7 @@ const hwItems = (): Record<string, unknown>[] => [
   setting({ key: 'KOWNIP_PLAYBACK_LINK_TTL', type: 'duration', value: '6h', advanced: false }),
 ]
 const hwMount = (hardware: unknown, rows = hwItems()) =>
-  mount((url) => (url.includes('/transcode/hardware') ? json(hardware) : json({ items: rows })), '/playback')
+  mount((url) => (url.includes('/transcode/hardware') ? json(hardware) : json({ items: rows })), '/playback/settings/playback')
 
 const probe = {
   enabled: true,
@@ -133,7 +133,7 @@ test('switching it off saves none', async () => {
   mount((url, init) => {
     if (init?.method === 'PATCH') patched.push(JSON.parse(String(init.body)))
     return url.includes('/transcode/hardware') ? json(probe) : json({ items: hwItems() })
-  }, '/playback')
+  }, '/playback/settings/playback')
   fireEvent.click(await screen.findByRole('tab', { name: 'Transcoding' }))
   fireEvent.click(await screen.findByRole('switch', { name: 'On' }))
   await waitFor(() => expect(patched).toEqual([{ KOWNIP_TRANSCODE_HWACCEL: 'none' }]))
@@ -203,7 +203,7 @@ test('a cache size is typed with a unit and saved to kownip in bytes', async () 
   mount((_url, init) => {
     if (init?.method === 'PATCH') bodies.push(JSON.parse(String(init.body)))
     return json({ items: [row] })
-  }, '/playback')
+  }, '/playback/settings/playback')
   const field = await screen.findByRole<HTMLInputElement>('textbox', { name: 'Media Cache Size' })
   expect(field.value).toBe('2G')
   expect(screen.getByText('Default 1G')).toBeTruthy()

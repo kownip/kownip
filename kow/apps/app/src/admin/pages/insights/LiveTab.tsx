@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react'
-import { Drawer, EmptyState, ErrorPanel, Pill, Segmented, Tile, TextInput, usePhoneLayout, useNow } from '@kow/shared'
+import { Drawer, ErrorPanel, Pill, PlayIcon, Segmented, Tile, TextInput, usePhoneLayout, useNow } from '@kow/shared'
 import { useMetricsHistory, useStreams, type MetricsHistory, type StreamSession } from '../../api/queries/liveActivity'
 import { ColumnChart, LineChart } from '../../components/charts'
 import { DataTable, type DataTableColumn } from '../../components/DataTable'
@@ -100,9 +100,9 @@ export function LiveTab() {
       </Kpis>
       <Card
         title="Open sessions"
-        about="Who is playing what right now. Click a session for everything moss knows about it. Click a column to sort by it."
-        actions={
-          <>
+        about={items.length === 0 ? 'Who is playing what right now.' : `${plural(items.length, 'session', 'sessions')} open now. Click one for its details.`}
+        actions={items.length > 0 && (
+          <div className="ins-live-tools">
             <TextInput
               type="search"
               aria-label="Search sessions by user, title or client"
@@ -111,11 +111,17 @@ export function LiveTab() {
               onChange={(e) => setSearch(e.target.value)}
             />
             <Segmented label="Group" options={GROUPS} labels={GROUP_LABEL} value={group} onChange={(v) => setGroup(v as LiveGroup)} />
-          </>
-        }
+          </div>
+        )}
       >
         {items.length === 0 ? (
-          <EmptyState className="empty">Nobody is watching right now. A session shows here when someone starts a playback.</EmptyState>
+          <div className="ins-live-empty" role="status">
+            <span className="ins-live-empty-icon" data-material="control" aria-hidden="true"><PlayIcon /></span>
+            <div className="ins-live-empty-text">
+              <p className="ins-live-empty-title">Nobody is watching right now</p>
+              <p>A session shows here as soon as someone presses play.</p>
+            </div>
+          </div>
         ) : shown.length === 0 ? (
           <CardEmpty>{`No open session has a user, title or client that contains "${search.trim()}".`}</CardEmpty>
         ) : group === 'none' ? (

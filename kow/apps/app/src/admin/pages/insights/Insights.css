@@ -79,6 +79,17 @@
 .ins-live-playback .ins-muted { font-size: var(--fs-xs); }
 .ins-card-actions .kow-input[type='search'] { inline-size: min(18rem, 100%); }
 
+/* Live: the search and the grouping switch on one line while there is room. */
+.ins-live-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2xs); }
+.ins-live-tools .kow-input[type='search'] { inline-size: 15rem; max-inline-size: 100%; }
+/* Live with no session: the play mark in a round chip, a short heading and one line under it. */
+.ins-live-empty { display: flex; align-items: center; gap: var(--space-md); padding-block: var(--space-2xs); }
+.ins-live-empty-icon { display: grid; place-items: center; flex: none; inline-size: 44px; block-size: 44px; border-radius: 50%; color: var(--muted); }
+.ins-live-empty-icon svg { inline-size: 20px; block-size: 20px; }
+.ins-live-empty-text { display: grid; gap: 2px; min-width: 0; }
+.ins-live-empty-text p { margin: 0; color: var(--muted); font-size: var(--fs-sm); }
+.ins-live-empty-text .ins-live-empty-title { color: var(--text); font-size: var(--fs-md); font-weight: 600; }
+
 /* the pin button of a card: small, and lit while the card is on the Dashboard */
 .ins-pin { inline-size: var(--control-height-sm); block-size: var(--control-height-sm); margin: 0; }
 .ins-pin[aria-pressed='true'] { color: var(--accent); }

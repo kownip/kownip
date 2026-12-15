@@ -818,7 +818,9 @@ test('Refresh on the Live tab reads the sessions again', async () => {
 test('with nobody watching the Live tab says so', async () => {
   liveStub({ active: 0, transcodes: 0, items: [] })
   renderAt('/insights')
-  expect(await screen.findByText('Nobody is watching right now. A session shows here when someone starts a playback.')).toBeInTheDocument()
+  expect(await screen.findByText('Nobody is watching right now')).toBeInTheDocument()
+  // With nothing open there is nothing to search or group.
+  expect(screen.queryByRole('searchbox', { name: 'Search sessions by user, title or client' })).not.toBeInTheDocument()
   expect(within(tile('Streams')).getByText('0')).toBeInTheDocument()
 })
 

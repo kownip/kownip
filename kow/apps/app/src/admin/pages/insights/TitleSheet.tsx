@@ -40,7 +40,7 @@ export function TitleSheet({ kind, id, filters, all, historyTo, onClose }: {
       <div className="ins-sheet">
         <div className="ins-sheet-actions">
           <AppLink className="btn" to={`/title/${encodeURIComponent(id)}`}>Title page</AppLink>
-          <Link className="btn" to={historyTo}>Plays in History</Link>
+          <Link className="btn" to={historyTo}>Play history</Link>
         </div>
         {filters.user_id && <p className="ins-note" role="note">These figures count only the plays of the person chosen in the User filter.</p>}
         <TabBody query={query} what="this title's figures" all={all}>

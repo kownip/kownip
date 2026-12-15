@@ -55,5 +55,5 @@ export function historyHref(current: URLSearchParams, narrow: { title: Pick<Insi
     next.set('user', narrow.userId)
   }
   const query = next.toString()
-  return `/history${query ? `?${query}` : ''}`
+  return `/playback${query ? `?${query}` : ''}`
 }

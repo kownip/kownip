@@ -8,6 +8,9 @@ export { JOBS_PATH, navGroups, NAV_GROUP_LABELS, type NavItem } from '../../syst
 import { JOBS_PATH } from '../../systemNav'
 
 export const JOBS_SETTINGS = '/jobs/settings'
+/** The Playback page (the play history), and the settings view its Settings button opens. */
+export const PLAYBACK_PATH = '/playback'
+export const PLAYBACK_SETTINGS = '/playback/settings'
 
 /** The four destinations in the tab bar above 760px (the 761 to 860px rail); everything else is reached from the More
     screen. */
@@ -75,6 +78,7 @@ export interface SubPage { label: string; icon: ComponentType<IconProps>; to: st
     under the title, and puts the `settings` one behind the gear (SectionNav.tsx). */
 export const SECTION_PAGES: Record<string, SubPage[]> = {
   [JOBS_PATH]: [{ label: 'Jobs', icon: JobsIcon, to: JOBS_PATH }, { label: 'Jobs settings', icon: SettingsIcon, to: JOBS_SETTINGS, settings: true }],
+  [PLAYBACK_PATH]: [{ label: 'Play history', icon: HistoryIcon, to: PLAYBACK_PATH }, { label: 'Playback settings', icon: SettingsIcon, to: PLAYBACK_SETTINGS, settings: true }],
   [LIBRARY_PATH]: [{ label: 'Libraries', icon: LibrariesIcon, to: LIBRARY_PATH }, { label: 'Library settings', icon: SettingsIcon, to: LIBRARY_SETTINGS, settings: true }],
   [REQUESTS_PATH]: [
     { label: 'Requests', icon: RequestsIcon, to: REQUESTS_PATH },

@@ -27,11 +27,29 @@ import { ReleaseRules } from './pages/ReleaseSettings'
 import { Releases } from './pages/Releases'
 import { RequestSettings, Requests } from './pages/Requests'
 import { Placeholder } from './pages/Placeholder'
-import { SEGMENTS_PATH } from './components/navItems'
+import { PLAYBACK_PATH, PLAYBACK_SETTINGS, SEGMENTS_PATH } from './components/navItems'
 import { Navigate, libraryPath } from './router'
 
 function ToLibrary() {
   return <AppNavigate to={libraryPath(useParams().id ?? '')} replace />
+}
+
+/** An old History link keeps its filters on the Playback page. */
+function ToPlayback() {
+  return <Navigate to={`${PLAYBACK_PATH}${useLocation().search}`} replace />
+}
+
+/** The Playback page is the play history. An old link to a settings tab (`/playback?area=transcoding`) opens the
+    settings view. */
+function PlaybackPage() {
+  const { search } = useLocation()
+  const params = new URLSearchParams(search)
+  const area = params.get('area')
+  if (area) {
+    params.delete('area')
+    return <Navigate to={`${PLAYBACK_SETTINGS}/${area}${params.size ? `?${params}` : ''}`} replace />
+  }
+  return <History />
 }
 
 /** Where each tab of the old Acquisition page lives now. */
@@ -103,7 +121,8 @@ export function AdminPages() {
           <Route index element={<Navigate to="/dashboard" replace />} />
           <Route path="dashboard" element={<Dashboard />} />
           <Route path="insights" element={<Insights />} />
-          <Route path="history" element={<History />} />
+          {/* The play history is the Playback page now; its settings are behind the Settings button. */}
+          <Route path="history" element={<ToPlayback />} />
           <Route path="library" element={<Libraries />} />
           <Route path="library/settings" element={<Navigate to="/library/settings/defaults" replace />} />
           <Route path="library/settings/:area" element={<Settings scope="library" />} />
@@ -119,7 +138,9 @@ export function AdminPages() {
           <Route path="queue" element={<Queue />} />
           <Route path="tasks/:id" element={<TaskPage />} />
           <Route path="settings" element={<Settings />} />
-          <Route path="playback" element={<PlaybackSettings />} />
+          <Route path="playback" element={<PlaybackPage />} />
+          <Route path="playback/settings" element={<Navigate to={`${PLAYBACK_SETTINGS}/playback`} replace />} />
+          <Route path="playback/settings/:area" element={<PlaybackSettings />} />
           <Route path="segments/*" element={<FromSegments />} />
           <Route path="users" element={<Users />} />
           <Route path="apps" element={<Apps />} />

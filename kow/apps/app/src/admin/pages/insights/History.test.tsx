@@ -84,7 +84,7 @@ test('the history page lists one row per session with who, what, when, duration,
       play('d', { title: null }),
     ])),
   })
-  renderAt('/history')
+  renderAt('/playback')
   const rows = within(await table()).getAllByRole('row').slice(1)
   expect(rows).toHaveLength(5)
   const first = rows[0]!
@@ -104,18 +104,18 @@ test('the history page lists one row per session with who, what, when, duration,
   expect(rows[1]).toHaveTextContent('No request for 5 minutes')
   expect(rows[1]).toHaveTextContent('Not finished')
   expect(rows[2]).toHaveTextContent('Watching now')
-  expect(rows[2]).toHaveTextContent('Still open')
+  expect(rows[2]).not.toHaveTextContent('Still open')
   expect(rows[3]).toHaveTextContent('Direct stream')
   expect(rows[4]).toHaveTextContent('Removed title')
   expect(asked.find((u) => u.pathname.endsWith('/history'))!.searchParams.get('limit')).toBe('50')
-  expect(screen.getByRole('heading', { name: 'History' })).toBeInTheDocument()
+  expect(screen.getByRole('heading', { name: 'Playback' })).toBeInTheDocument()
 })
 
 test('a filter goes into the request and the cursor pages forward and back', async () => {
   const asked = stub({
     '/api/v1/admin/insights/history': (u) => json(u.searchParams.get('cursor') === 'c1' ? historyBody([play('z', { user_name: 'Zed' })]) : historyBody([play('a')], 'c1')),
   })
-  renderAt('/history?method=transcode&result=failed&client=Safari&user=u1&library=l1')
+  renderAt('/playback?method=transcode&result=failed&client=Safari&user=u1&library=l1')
   await table()
   const first = asked.filter((u) => u.pathname.endsWith('/history'))[0]!
   expect(first.searchParams.get('play_method')).toBe('transcode')
@@ -137,7 +137,7 @@ test('a filter goes into the request and the cursor pages forward and back', asy
 
 test('Reset clears the range and the history filters, and an empty answer says why', async () => {
   stub({ '/api/v1/admin/insights/history': () => json(historyBody([])) })
-  renderAt('/history?range=7d&method=remux')
+  renderAt('/playback?range=7d&method=remux')
   expect(await screen.findByText('No session in this range matches the filters.')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'Reset' }))
   expect(await screen.findByText('No playback session started in this range.')).toBeInTheDocument()
@@ -146,7 +146,7 @@ test('Reset clears the range and the history filters, and an empty answer says w
 
 test('a history error offers Retry', async () => {
   stub({ '/api/v1/admin/insights/history': () => json({ error: { code: 'internal', message: 'disk gone' } }, 500) })
-  renderAt('/history')
+  renderAt('/playback')
   const alert = await screen.findByRole('alert')
   expect(alert).toHaveTextContent('Could not load the play history')
   expect(within(alert).getByRole('button', { name: 'Retry' })).toBeInTheDocument()
@@ -179,7 +179,7 @@ test('a title on the history page opens its sheet, and a viewer in it opens the 
     '/api/v1/admin/insights/titles/movie/m1': () => json(titleBody('movie')),
     '/api/v1/admin/insights/people/u2': () => json({ ...personBody(), user: { id: 'u2', name: 'Bob', live: false } }),
   })
-  renderAt('/history?user=u1&range=7d')
+  renderAt('/playback?user=u1&range=7d')
   fireEvent.click(within(await table()).getByRole('link', { name: 'Heat (1995)' }))
   const sheet = await screen.findByRole('dialog', { name: 'Heat (1995)' })
   const text = () => sheet.textContent ?? ''
@@ -191,8 +191,8 @@ test('a title on the history page opens its sheet, and a viewer in it opens the 
   expect(text()).toContain('Reached 1 h of 2 h (50%)')
   expect(text()).toContain('Reached 10 min')
   expect(within(sheet).getByRole('link', { name: 'Title page' })).toHaveAttribute('href', '/title/m1')
-  const every = within(sheet).getByRole('link', { name: 'Plays in History' })
-  expect(every.getAttribute('href')).toContain('/history?range=7d&user=u1&title_kind=movie&title_id=m1')
+  const every = within(sheet).getByRole('link', { name: 'Play history' })
+  expect(every.getAttribute('href')).toContain('/playback?range=7d&user=u1&title_kind=movie&title_id=m1')
   const call = asked.find((u) => u.pathname === '/api/v1/admin/insights/titles/movie/m1')!
   expect(call.searchParams.get('user_id')).toBe('u1')
   expect(call.searchParams.get('tz')).not.toBeNull()
@@ -237,7 +237,7 @@ test('a person row on the People tab opens the person sheet with their figures, 
   const clients = within(sheet).getByRole('list', { name: 'Clients Ada used' })
   expect(clients).toHaveTextContent('Apple TV')
   expect(clients).toHaveTextContent('Unknown client')
-  expect(within(sheet).getByRole('link', { name: 'Plays in History' }).getAttribute('href')).toContain('/history?library=l1&user=u1')
+  expect(within(sheet).getByRole('link', { name: 'Play history' }).getAttribute('href')).toContain('/playback?library=l1&user=u1')
   // the page's User filter does not narrow a person, and the path names the user
   const call = asked.find((u) => u.pathname === '/api/v1/admin/insights/people/u1')!
   expect(call.searchParams.get('user_id')).toBeNull()
@@ -252,7 +252,7 @@ test('a sheet that cannot load says so and offers Retry', async () => {
     '/api/v1/admin/insights/history': () => json(historyBody([play('a')])),
     '/api/v1/admin/insights/titles/movie/m1': () => json({ error: { code: 'not_found', message: 'gone' } }, 404),
   })
-  renderAt('/history?title=movie:m1')
+  renderAt('/playback?title=movie:m1')
   const sheet = await screen.findByRole('dialog')
   expect(await within(sheet).findByRole('alert')).toHaveTextContent("Could not load this title's figures")
 })
@@ -264,7 +264,7 @@ test('the model words an episode, a session length, how far a person got, and th
   expect(sessionMs({ started_at: '2026-12-13T20:00:00Z', last_seen_at: '2026-12-13T19:00:00Z', ended_at: null })).toBe(0)
   expect(reachedText(3_600_000, 7_200_000)).toBe('Reached 1 h of 2 h (50%)')
   expect(reachedText(600_000, 0)).toBe('Reached 10 min')
-  expect(historyHref(new URLSearchParams('tab=people&range=30d&sort=watch&title=movie:m1'), { userId: 'u9' })).toBe('/history?range=30d&user=u9')
+  expect(historyHref(new URLSearchParams('tab=people&range=30d&sort=watch&title=movie:m1'), { userId: 'u9' })).toBe('/playback?range=30d&user=u9')
   expect(parseTitleParam('series:s1')).toEqual({ kind: 'series', id: 's1' })
   expect(parseTitleParam('show:s1')).toBeNull()
   expect(parseTitleParam('movie:')).toBeNull()
@@ -273,7 +273,7 @@ test('the model words an episode, a session length, how far a person got, and th
 
 test('the Method filter offers direct play, direct stream and transcode, and sends the choice as the play method', async () => {
   const asked = stub({ '/api/v1/admin/insights/history': () => json(historyBody([play('a')])) })
-  renderAt('/history')
+  renderAt('/playback')
   await table()
   fireEvent.click(screen.getByRole('button', { name: 'Method: All methods' }))
   expect(await screen.findByRole('menuitemradio', { name: 'Direct play' })).toBeInTheDocument()
@@ -281,4 +281,10 @@ test('the Method filter offers direct play, direct stream and transcode, and sen
   fireEvent.click(screen.getByRole('menuitemradio', { name: 'Direct stream' }))
   await waitFor(() => expect(asked.filter((u) => u.pathname.endsWith('/history')).at(-1)!.searchParams.get('play_method')).toBe('direct_stream'))
   expect(screen.getByRole('button', { name: 'Method: Direct stream' })).toBeInTheDocument()
+})
+
+test('an old History link lands on the Playback page', async () => {
+  stub({})
+  renderAt('/history?user=u1')
+  expect(await screen.findByRole('heading', { name: 'Playback' })).toBeInTheDocument()
 })
