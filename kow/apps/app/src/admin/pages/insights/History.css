@@ -1,0 +1,15 @@
+:where(html[data-app="admin"]) {
+/* The History page and the detail sheets of a title and a person. History reuses the Insights page's layout
+   (Insights.css); only what is its own is here. */
+
+/* the line that says the list holds one title only, with the button that lifts it */
+.ins-narrowed { align-items: center; justify-content: space-between; flex-wrap: wrap; }
+
+/* a sheet: its own actions at the top, then the figures and cards one under the other. The sheet is a portal outside
+   the page, so it is not a size container: the figures go two across at every width. */
+.ins-sheet { display: grid; gap: var(--space-md); padding: var(--pad); min-width: 0; }
+.ins-sheet-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs); }
+.ins-sheet .ins-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ins-sheet .ins-card { padding: var(--space-md); }
+.ins-sheet .ins-card-text { flex-basis: 12rem; }
+}

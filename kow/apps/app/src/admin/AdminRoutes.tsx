@@ -4,6 +4,7 @@ import { useAdminRoot } from './adminRoot'
 import { RecentSignInProvider } from './api/recentSignIn'
 import { SystemShell } from './components/SystemShell'
 import { Dashboard } from './pages/Dashboard'
+import { History } from './pages/insights/History'
 import { Insights } from './pages/insights/Insights'
 import { Jobs } from './pages/Jobs'
 import { JobPage } from './pages/JobPage'
@@ -102,6 +103,7 @@ export function AdminPages() {
           <Route index element={<Navigate to="/dashboard" replace />} />
           <Route path="dashboard" element={<Dashboard />} />
           <Route path="insights" element={<Insights />} />
+          <Route path="history" element={<History />} />
           <Route path="library" element={<Libraries />} />
           <Route path="library/settings" element={<Navigate to="/library/settings/defaults" replace />} />
           <Route path="library/settings/:area" element={<Settings scope="library" />} />

@@ -5,6 +5,7 @@ import { DataTable, type DataTableColumn } from '../../components/DataTable'
 import { Pagination } from '../../components/Pagination'
 import { localStorageTablePrefs, useTablePrefs } from '../../components/tablePrefs'
 import { when } from '../librariesModel'
+import { useOpenPerson } from './detailContext'
 import { Card, CardEmpty, Kpis, TabBody, TitleLink, type TabProps } from './InsightsParts'
 import { count, formatDuration, formatShare, plural } from './insightsModel'
 import {
@@ -31,6 +32,7 @@ const SEARCH_DELAY_MS = 300
 export function PeopleTab({ filters, all, view }: TabProps & { view: PeopleView }) {
   const { q, sort, page, onQ, onSort, onPage } = view
   const query = useInsightsPeople(filters, peopleParams(q, sort, page))
+  const openPerson = useOpenPerson()
   const now = useNow()
   const prefs = useTablePrefs(TABLE_STORE, [])
   // The box shows what was typed; the address (and so the call) follows it after a short pause.
@@ -96,7 +98,7 @@ export function PeopleTab({ filters, all, view }: TabProps & { view: PeopleView 
             </Kpis>
             <Card
               title="People"
-              about="Each person's plays and watch time. Click Person, Plays, Watch time or Last seen to sort by it: names go A to Z, the others most first. Direct play is the share of plays sent as the file is, without a transcode. Live means the person is watching now."
+              about="Each person's plays and watch time. Click a person for their figures. Click Person, Plays, Watch time or Last seen to sort by it: names go A to Z, the others most first. Direct play is the share of plays sent as the file is, without a transcode. Live means the person is watching now."
               actions={
                 <TextInput
                   type="search"
@@ -128,6 +130,8 @@ export function PeopleTab({ filters, all, view }: TabProps & { view: PeopleView 
                       if (chosen && chosen !== sort) onSort(chosen)
                     }}
                     prefs={prefs}
+                    plainClickOpens={!!openPerson}
+                    onRowOpen={openPerson}
                   />
                   <Pagination
                     label="People pages"

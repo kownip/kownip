@@ -1,0 +1,261 @@
+import { afterEach, expect, test, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter } from 'react-router'
+import type { components } from '@kow/shared'
+import { PagesMount } from '../../testMount'
+import { adminPath } from '../../router'
+import { episodeCode, historyHref, playedText, reachedText, sessionMs } from './historyModel'
+import { parseTitleParam } from './InsightsDetail'
+
+type S = components['schemas']
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+
+/** A fake moss: one handler per path. It keeps every insights address it was asked for. */
+function stub(routes: Record<string, (url: URL) => Response>) {
+  const asked: URL[] = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      const u = new URL(String(url), 'http://moss')
+      if (u.pathname.startsWith('/api/v1/admin/insights/')) asked.push(u)
+      if (u.pathname === '/api/v1/libraries') return json({ items: [{ id: 'l1', name: 'Films', kind: 'movies', storage_type: 'local', root_path: '/m', scan_interval_s: 0, created_at: '2026-01-01T00:00:00Z' }] })
+      if (u.pathname === '/api/v1/admin/users') return json({ items: [{ id: 'u1', username: 'ada', display_name: 'Ada', is_admin: false }], next_cursor: null })
+      if (u.pathname === '/api/v1/admin/insights/devices') return json(devices())
+      const handler = routes[u.pathname]
+      return handler ? handler(u) : json({ error: { code: 'not_found', message: 'x' } }, 404)
+    }),
+  )
+  return asked
+}
+
+function renderAt(path: string) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[adminPath(path)]}>
+        <PagesMount />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+}
+
+const range = (over: Partial<S['InsightsRange']> = {}): S['InsightsRange'] => ({
+  from: '2026-11-15T00:00:00Z', to: '2026-12-14T12:00:00Z', tz: 'UTC', bucket: 'day', history_since: '2026-01-01T00:00:00Z', ...over,
+})
+
+const heat: S['InsightsTitleRef'] = { kind: 'movie', id: 'm1', title: 'Heat', year: 1995 }
+const show: S['InsightsTitleRef'] = { kind: 'series', id: 's1', title: 'Severance', year: 0 }
+
+const devices = (): S['InsightsDevices'] => ({
+  range: range(),
+  summary: { sessions: 3, direct: 2, transcode: 1 },
+  clients: [{ name: 'Apple TV', sessions: 2, transcode: 0, last_seen_at: '2026-12-13T20:00:00Z' }, { name: 'Safari', sessions: 1, transcode: 1, last_seen_at: '2026-12-12T20:00:00Z' }],
+  reasons: [], resolutions: [], codecs: [],
+} as S['InsightsDevices'])
+
+const play = (id: string, over: Partial<S['InsightsHistory']['items'][number]> = {}): S['InsightsHistory']['items'][number] => ({
+  session_id: id, user_id: 'u1', user_name: 'Ada', title: heat, episode: null, client_name: 'Apple TV', mode: 'remux', transcode_reason: '',
+  started_at: '2026-12-13T20:00:00Z', last_seen_at: '2026-12-13T21:00:00Z', ended_at: '2026-12-13T22:00:00Z', watch_ms: 5_400_000, completed: true, bytes: 1000, ...over,
+})
+
+const historyBody = (items: S['InsightsHistory']['items'], next: string | null = null): S['InsightsHistory'] => ({ range: range(), items, next_cursor: next })
+
+const table = () => screen.findByRole('table', { name: 'Playback sessions, newest first' })
+
+test('the history page lists one row per session with who, what, when, duration, watch time, method, client and completion', async () => {
+  const asked = stub({
+    '/api/v1/admin/insights/history': () => json(historyBody([
+      play('a'),
+      play('b', { user_id: 'u2', user_name: 'Bob', title: show, episode: { id: 'e1', season: 1, number: 2, title: 'Hello, Ms. Cobel' }, client_name: '', mode: 'transcode', transcode_reason: 'the player does not support the codec', completed: false, ended_at: '2026-12-13T20:30:00Z', last_seen_at: '2026-12-13T20:30:00Z', watch_ms: 600_000 }),
+      play('c', { ended_at: null, completed: false }),
+      play('d', { title: null }),
+    ])),
+  })
+  renderAt('/history')
+  const rows = within(await table()).getAllByRole('row').slice(1)
+  expect(rows).toHaveLength(4)
+  const first = rows[0]!
+  expect(first).toHaveTextContent('Ada')
+  expect(within(first).getByRole('link', { name: 'Heat (1995)' })).toBeInTheDocument()
+  expect(first).toHaveTextContent('2 h')
+  expect(first).toHaveTextContent('1 h 30 min')
+  expect(first).toHaveTextContent('Direct play')
+  expect(first).toHaveTextContent('Apple TV')
+  expect(first).toHaveTextContent('Finished')
+  expect(rows[1]).toHaveTextContent('S01E02 · Hello, Ms. Cobel')
+  expect(rows[1]).toHaveTextContent('Transcode')
+  expect(rows[1]).toHaveTextContent('Because the player does not support the codec')
+  expect(rows[1]).toHaveTextContent('Unknown client')
+  expect(rows[1]).toHaveTextContent('Not finished')
+  expect(rows[2]).toHaveTextContent('Watching now')
+  expect(rows[3]).toHaveTextContent('Removed title')
+  expect(asked.find((u) => u.pathname.endsWith('/history'))!.searchParams.get('limit')).toBe('50')
+  expect(screen.getByRole('heading', { name: 'History' })).toBeInTheDocument()
+})
+
+test('a filter goes into the request and the cursor pages forward and back', async () => {
+  const asked = stub({
+    '/api/v1/admin/insights/history': (u) => json(u.searchParams.get('cursor') === 'c1' ? historyBody([play('z', { user_name: 'Zed' })]) : historyBody([play('a')], 'c1')),
+  })
+  renderAt('/history?method=transcode&result=failed&client=Safari&user=u1&library=l1')
+  await table()
+  const first = asked.filter((u) => u.pathname.endsWith('/history'))[0]!
+  expect(first.searchParams.get('mode')).toBe('transcode')
+  expect(first.searchParams.get('failed_start')).toBe('true')
+  expect(first.searchParams.get('client_name')).toBe('Safari')
+  expect(first.searchParams.get('user_id')).toBe('u1')
+  expect(first.searchParams.get('library_id')).toBe('l1')
+  expect(first.searchParams.get('cursor')).toBeNull()
+  expect(screen.getByText('Page 1')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: /Next/ }))
+  expect(await screen.findByText('Zed')).toBeInTheDocument()
+  expect(screen.getByText('Page 2')).toBeInTheDocument()
+  expect(asked.filter((u) => u.pathname.endsWith('/history')).at(-1)!.searchParams.get('cursor')).toBe('c1')
+  fireEvent.click(screen.getByRole('button', { name: /Previous/ }))
+  await waitFor(() => expect(screen.getByText('Page 1')).toBeInTheDocument())
+  expect(await screen.findByRole('link', { name: 'Ada' })).toBeInTheDocument()
+})
+
+test('Reset clears the range and the history filters, and an empty answer says why', async () => {
+  stub({ '/api/v1/admin/insights/history': () => json(historyBody([])) })
+  renderAt('/history?range=7d&method=remux')
+  expect(await screen.findByText('No session in this range matches the filters.')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Reset' }))
+  expect(await screen.findByText('No playback session started in this range.')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Reset' })).not.toBeInTheDocument()
+})
+
+test('a history error offers Retry', async () => {
+  stub({ '/api/v1/admin/insights/history': () => json({ error: { code: 'internal', message: 'disk gone' } }, 500) })
+  renderAt('/history')
+  const alert = await screen.findByRole('alert')
+  expect(alert).toHaveTextContent('Could not load the play history')
+  expect(within(alert).getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+})
+
+const titleBody = (kind: 'movie' | 'series'): S['InsightsTitle'] => ({
+  range: range(),
+  title: kind === 'movie' ? heat : show,
+  summary: { plays: 6, watch_ms: 7_200_000, viewers: 2, completed: 3, completed_pct: 50, direct_pct: 75 },
+  series: [{ start: '2026-12-12T00:00:00Z', plays: 2, watch_ms: 1_000_000 }, { start: '2026-12-13T00:00:00Z', plays: 4, watch_ms: 2_000_000 }],
+  viewers: [
+    { user_id: 'u1', name: 'Ada', plays: 4, watch_ms: 5_400_000, last_seen_at: '2026-12-13T20:00:00Z', furthest_position_ms: 3_600_000, duration_ms: 7_200_000, last_episode: kind === 'series' ? { id: 'e2', season: 1, number: 3, title: 'In Perpetuity' } : null },
+    { user_id: 'u2', name: 'Bob', plays: 2, watch_ms: 1_800_000, last_seen_at: '2026-12-10T20:00:00Z', furthest_position_ms: 600_000, duration_ms: 0, last_episode: null },
+  ],
+  episodes: kind === 'series' ? [{ episode: { id: 'e1', season: 1, number: 2, title: 'Hello, Ms. Cobel' }, plays: 3, watch_ms: 900_000, viewers: 2, completed: 1 }] : [],
+})
+
+const personBody = (): S['InsightsPerson'] => ({
+  range: range(),
+  user: { id: 'u1', name: 'Ada', live: true },
+  summary: { plays: 8, watch_ms: 9_000_000, completed: 4, completed_pct: 50, direct_pct: 25, sessions: 9, titles: 3, last_seen_at: '2026-12-13T20:00:00Z' },
+  series: [{ start: '2026-12-13T00:00:00Z', plays: 4, watch_ms: 2_000_000 }],
+  top_titles: [{ title: heat, plays: 4, watch_ms: 5_400_000, viewers: 1, completed: 2 }],
+  clients: [{ name: 'Apple TV', sessions: 6, direct_pct: 100 }, { name: '', sessions: 3, direct_pct: 0 }],
+})
+
+test('a title on the history page opens its sheet, and a viewer in it opens the person sheet', async () => {
+  const asked = stub({
+    '/api/v1/admin/insights/history': () => json(historyBody([play('a')])),
+    '/api/v1/admin/insights/titles/movie/m1': () => json(titleBody('movie')),
+    '/api/v1/admin/insights/people/u2': () => json({ ...personBody(), user: { id: 'u2', name: 'Bob', live: false } }),
+  })
+  renderAt('/history?user=u1&range=7d')
+  fireEvent.click(within(await table()).getByRole('link', { name: 'Heat (1995)' }))
+  const sheet = await screen.findByRole('dialog', { name: 'Heat (1995)' })
+  const text = () => sheet.textContent ?? ''
+  await within(sheet).findByRole('group', { name: 'Plays' })
+  expect(within(within(sheet).getByRole('group', { name: 'Plays' })).getByText('6')).toBeInTheDocument()
+  expect(text()).toContain('75% direct play')
+  expect(text()).toContain('3 of 6 plays')
+  expect(text()).toContain('These figures count only the plays of the person chosen in the User filter.')
+  expect(text()).toContain('Reached 1 h of 2 h (50%)')
+  expect(text()).toContain('Reached 10 min')
+  expect(within(sheet).getByRole('link', { name: 'Open its page in the app' })).toHaveAttribute('href', '/title/m1')
+  const every = within(sheet).getByRole('link', { name: 'Every play of it' })
+  expect(every.getAttribute('href')).toContain('/history?range=7d&user=u1&title_kind=movie&title_id=m1')
+  const call = asked.find((u) => u.pathname === '/api/v1/admin/insights/titles/movie/m1')!
+  expect(call.searchParams.get('user_id')).toBe('u1')
+  expect(call.searchParams.get('tz')).not.toBeNull()
+  // a viewer opens the person sheet in place of the title sheet
+  fireEvent.click(within(sheet).getByRole('link', { name: 'Bob' }))
+  expect(await screen.findByRole('dialog', { name: 'Bob' })).toBeInTheDocument()
+  expect(screen.queryByRole('dialog', { name: 'Heat (1995)' })).not.toBeInTheDocument()
+})
+
+test('a show sheet lists its episodes and the last episode each person watched', async () => {
+  stub({
+    '/api/v1/admin/insights/titles': () => json({ range: range(), sort: 'plays', movies: [], shows: [{ title: show, plays: 4, watch_ms: 3_600_000, viewers: 2, completed: 4 }], libraries: [], unfinished: [] }),
+    '/api/v1/admin/insights/titles/series/s1': () => json(titleBody('series')),
+  })
+  renderAt('/insights?tab=titles')
+  const shows = await screen.findByRole('list', { name: 'Shows by plays' })
+  fireEvent.click(within(shows).getByRole('link', { name: 'Severance' }))
+  const sheet = await screen.findByRole('dialog', { name: 'Severance' })
+  const episodes = await within(sheet).findByRole('list', { name: 'Episodes of this show that were played' })
+  expect(episodes).toHaveTextContent('S01E02 · Hello, Ms. Cobel')
+  expect(episodes).toHaveTextContent('3 plays · 15 min · 2 viewers')
+  expect(episodes).toHaveTextContent('1 finished')
+  expect(sheet.textContent).toContain('Last watched S01E03 · In Perpetuity')
+})
+
+test('a person row on the People tab opens the person sheet with their figures, titles and clients', async () => {
+  const asked = stub({
+    '/api/v1/admin/insights/people': () => json({
+      range: range(), summary: { active_users: 1, plays: 8, watch_ms: 9_000_000 }, total: 1,
+      users: [{ id: 'u1', name: 'Ada', plays: 8, watch_ms: 9_000_000, direct_pct: 25, completed_pct: 50, last_seen_at: '2026-12-13T20:00:00Z', live: true, top_title: heat }],
+    }),
+    '/api/v1/admin/insights/people/u1': () => json(personBody()),
+    '/api/v1/admin/insights/titles/movie/m1': () => json(titleBody('movie')),
+  })
+  renderAt('/insights?tab=people&user=u1&library=l1')
+  fireEvent.click(within(await screen.findByRole('table', { name: 'People by plays and watch time' })).getByText('Ada'))
+  const sheet = await screen.findByRole('dialog', { name: 'Ada' })
+  await within(sheet).findByRole('group', { name: 'Watch time' })
+  expect(within(within(sheet).getByRole('group', { name: 'Plays' })).getByText('8')).toBeInTheDocument()
+  expect(sheet.textContent).toContain('9 sessions · 3 titles')
+  expect(sheet.textContent).toContain('Watching now')
+  const clients = within(sheet).getByRole('list', { name: 'Clients Ada used' })
+  expect(clients).toHaveTextContent('Apple TV')
+  expect(clients).toHaveTextContent('Unknown client')
+  expect(within(sheet).getByRole('link', { name: 'Every play by this person' }).getAttribute('href')).toContain('/history?library=l1&user=u1')
+  // the page's User filter does not narrow a person, and the path names the user
+  const call = asked.find((u) => u.pathname === '/api/v1/admin/insights/people/u1')!
+  expect(call.searchParams.get('user_id')).toBeNull()
+  expect(call.searchParams.get('library_id')).toBe('l1')
+  // a title in the sheet opens the title sheet
+  fireEvent.click(within(within(sheet).getByRole('list', { name: 'Titles Ada watched most' })).getByRole('link', { name: 'Heat (1995)' }))
+  expect(await screen.findByRole('dialog', { name: 'Heat (1995)' })).toBeInTheDocument()
+})
+
+test('a sheet that cannot load says so and offers Retry', async () => {
+  stub({
+    '/api/v1/admin/insights/history': () => json(historyBody([play('a')])),
+    '/api/v1/admin/insights/titles/movie/m1': () => json({ error: { code: 'not_found', message: 'gone' } }, 404),
+  })
+  renderAt('/history?title=movie:m1')
+  const sheet = await screen.findByRole('dialog')
+  expect(await within(sheet).findByRole('alert')).toHaveTextContent("Could not load this title's figures")
+})
+
+test('the model words an episode, a session length, how far a person got, and the History address of a sheet', () => {
+  expect(episodeCode({ season: 1, number: 12 })).toBe('S01E12')
+  expect(playedText({ title: heat, episode: null })).toEqual({ name: 'Heat', episode: null })
+  expect(sessionMs({ started_at: '2026-12-13T20:00:00Z', last_seen_at: '2026-12-13T20:30:00Z', ended_at: null })).toBe(1_800_000)
+  expect(sessionMs({ started_at: '2026-12-13T20:00:00Z', last_seen_at: '2026-12-13T19:00:00Z', ended_at: null })).toBe(0)
+  expect(reachedText(3_600_000, 7_200_000)).toBe('Reached 1 h of 2 h (50%)')
+  expect(reachedText(600_000, 0)).toBe('Reached 10 min')
+  expect(historyHref(new URLSearchParams('tab=people&range=30d&sort=watch&title=movie:m1'), { userId: 'u9' })).toBe('/history?range=30d&user=u9')
+  expect(parseTitleParam('series:s1')).toEqual({ kind: 'series', id: 's1' })
+  expect(parseTitleParam('show:s1')).toBeNull()
+  expect(parseTitleParam('movie:')).toBeNull()
+  expect(parseTitleParam(null)).toBeNull()
+})

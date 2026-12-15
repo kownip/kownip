@@ -1,7 +1,9 @@
 import { useId, type ReactNode } from 'react'
 import type { UseQueryResult } from '@tanstack/react-query'
 import { ErrorPanel, InfoIcon, PinIcon, SkeletonBar, Surface } from '@kow/shared'
+import { Link as RouterLink } from 'react-router'
 import { AppLink } from '../../router'
+import { useDetailLinks } from './detailContext'
 import type { InsightsFilters, InsightsRange, InsightsTitleRef } from '../../api/queries/insights'
 import { dateText, startsBeforeHistory, titleText } from './insightsModel'
 import { PIN_CARDS, usePins, type PinId } from './pins'
@@ -100,8 +102,11 @@ export function Item({ icon, name, badge, desc, details, meta, end, className }:
   )
 }
 
-/** A movie or show, linked to its page in the app. */
+/** A movie or show. On a page with detail sheets (Insights, History) it opens the title's sheet; elsewhere (the
+    Dashboard) it links to the title's page in the app. */
 export function TitleLink({ title }: { title: InsightsTitleRef }) {
+  const links = useDetailLinks()
+  if (links) return <RouterLink className="ins-link" to={links.title(title)}>{titleText(title)}</RouterLink>
   return <AppLink className="ins-link" to={`/title/${encodeURIComponent(title.id)}`}>{titleText(title)}</AppLink>
 }
 

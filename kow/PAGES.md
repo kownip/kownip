@@ -583,7 +583,7 @@ follow the page's width.
 - Header: `PageHeader` "Insights" with the `insights` lead. At the right: **Reset** (`.btn.ghost`, only while a filter
   differs from its default; it clears the range, its days, the time zone, the library and the user, and keeps the tab;
   not shown on Live) and **Refresh** (outlined `.btn`; it says "Refreshing…" and turns its arrow while it reads again;
-  on Live it reads the sessions and the metrics again).
+  on Live it reads the sessions and the metrics again). A **Play history** button opens the History page.
 - Tabs: `LineTabs` (`components/LineTabs.tsx`), real `tab` and `tabpanel` roles: **Live** (first, the default),
   **Playback**, **Titles**, **Library**, **People**, **Devices**, **Bandwidth**, **Problems**. On a narrow page the bar
   scrolls sideways. `?tab=` with no value, or no `tab`, opens Live; the other tabs keep their ids (`?tab=playback`).
@@ -643,6 +643,44 @@ follow the page's width.
   dimmed, until the answer comes; each tab has its own error panel.
 - Phone: the actions take their own line under the title, the filter row wraps (the selects go under the presets),
   the tab bar scrolls, and every card is full width.
+
+### History and the detail sheets
+
+**History** (`pages/insights/History.tsx`, route `/history`, in the side rail and the phone's More list right after
+Insights; lead `history`) is the play history, as Silo's History page: one row per playback session that started in the
+range, newest first, from `GET /api/v1/admin/insights/history`. A session is not a play (see the spec): Watch time and
+Completion are the session's own.
+
+- Header like Insights: **Reset** (only while a filter differs from its default), **Insights** (link back) and
+  **Refresh**. The filters are the shared `InsightsFilterBar` (range presets, Custom days, **Library**, **User**, **Time
+  zone**), plus **Method** (Direct play, Transcode), **Result** (Sent media, Never sent media: `failed_start`) and
+  **Client** (the clients of the Devices figures). All of them are in the address (`?range=…&user=…&library=…&tz=…
+  &method=transcode&result=failed&client=Apple%20TV&title_kind=movie&title_id=…`). `useInsightsView` reads the shared
+  part; Insights and History both use it. A title narrowing (from a sheet's "Every play of it") shows a note with
+  **Show every title**.
+- The table (`DataTable`, no column sort: moss sorts by start): Person, Title (an episode shows its code and name under
+  it), Started, Duration (start to end, or to the last request when the session did not close), Watch time, Method (with
+  the transcode reason under it), Client, Completion (Finished, Not finished, or Watching now while the session is open).
+  Column widths and visibility are kept per browser. On a narrow page the table becomes cards, as on People.
+- Paging is by cursor: **Previous** and **Next** with "Page n". moss gives no total, so there is no "of m". A new filter
+  starts again at page 1. The API has no search parameter, so there is no search box.
+
+**Title and person sheets** (`TitleSheet.tsx`, `PersonSheet.tsx`, mounted by `DetailHost` in `InsightsDetail.tsx`) open
+over Insights and History: a side `Drawer` on a wide page, a bottom sheet on a phone. The address says which is open:
+`?title=movie:<id>`, `?title=series:<id>` or `?person=<id>`; a link pushes a history entry, so Back closes the sheet.
+`TitleLink` (and, on People, a click on a row) opens a sheet wherever `DetailHost` is mounted; on the Dashboard, which
+has none, `TitleLink` still goes to the title's page in the app (`detailContext.tsx`). The sheets use the page's range,
+time zone and Library filter. The title sheet also uses the User filter (and says so); the person sheet does not,
+because it names the person.
+
+- Title sheet: Plays (with the direct-play share), Viewers, Watch time, Finished; Plays over time (Plays or Watch time
+  toggle, `DetailParts.tsx`); Who watched (people, each opening their sheet, with how far they got and the last episode
+  of a show); for a show, Episodes played. Buttons: **Open its page in the app**, **Every play of it** (History, same
+  range, narrowed to the title).
+- Person sheet: Plays (sessions and titles), Watch time, Finished, Direct play; Plays over time; Watched most (titles,
+  each opening its sheet); Clients used. Buttons: **Every play by this person**; a "Watching now" pill.
+- Both use `TabBody`, so they show the skeleton, the error panel with Retry and the history notes. The figures row
+  goes two across at every width (the sheet is outside the page's size container).
 
 ### Charts
 
