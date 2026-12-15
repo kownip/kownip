@@ -18,6 +18,26 @@ async fn signed_in_user(k: &Kit, name: &str) -> (String, String) {
     (user.id, session.session.id)
 }
 
+/// Records the users whose other sign-ins (the apps' refresh tokens) were
+/// ended.
+#[derive(Default)]
+struct AppsSignedOut(std::sync::Mutex<Vec<String>>);
+
+#[async_trait::async_trait]
+impl crate::users::SessionsRevoked for AppsSignedOut {
+    async fn sessions_revoked(&self, user_id: &str) -> crate::users::Result<()> {
+        self.0.lock().unwrap().push(user_id.to_string());
+        Ok(())
+    }
+}
+
+/// Puts the recorder on the kit's users.
+fn watch_apps(k: &Kit) -> std::sync::Arc<AppsSignedOut> {
+    let hook = std::sync::Arc::new(AppsSignedOut::default());
+    k.users.on_sessions_revoked(hook.clone());
+    hook
+}
+
 /// A whole link flow of `sub` for the user and session.
 async fn link(k: &Kit, user: &str, session: &str, sub: &str) -> std::result::Result<Done, Refusal> {
     let started = k
@@ -107,7 +127,10 @@ async fn an_admin_unlink_ends_the_sessions_the_link_made() {
     let other_way = k.users.create_session(&carol, HOUR).await.unwrap();
     let mut ended = k.users.subscribe_ended();
 
+    let apps = watch_apps(&k);
     k.service.unlink(&carol, &link_id, false).await.unwrap();
+    // The apps the account signed in to are signed out too.
+    assert_eq!(*apps.0.lock().unwrap(), vec![carol.clone()]);
     assert!(!k
         .users
         .session_open(&through_link.session.id)
@@ -131,7 +154,9 @@ async fn unlinking_ones_own_keeps_the_sessions() {
         .create_session_through(&erin, HOUR, Some(&link_id))
         .await
         .unwrap();
+    let apps = watch_apps(&k);
     k.service.unlink(&erin, &link_id, true).await.unwrap();
+    assert!(apps.0.lock().unwrap().is_empty(), "the apps stay signed in");
     assert!(k
         .users
         .session_open(&through_link.session.id)
@@ -161,7 +186,9 @@ async fn deleting_the_provider_ends_the_sessions_its_links_made() {
     let mut ended = k.users.subscribe_ended();
 
     // Erin keeps her password, so the delete needs no ?dependents=remove.
+    let apps = watch_apps(&k);
     k.service.delete(&k.provider_id, false).await.unwrap();
+    assert_eq!(*apps.0.lock().unwrap(), vec![erin.clone()]);
     assert!(!k
         .users
         .session_open(&through_link.session.id)

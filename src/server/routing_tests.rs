@@ -46,7 +46,7 @@ async fn send(env: &Env, method: &str, path: &str, authorization: Option<&str>) 
 }
 
 /// An app with every optional route, and the web app's directory.
-async fn full_env() -> (Env, tempfile::TempDir) {
+pub(super) async fn full_env() -> (Env, tempfile::TempDir) {
     let base = tempfile::tempdir().expect("temp dir");
     let web = base.path().join("web");
     std::fs::create_dir_all(web.join("assets")).expect("web dir");
@@ -63,7 +63,7 @@ async fn full_env() -> (Env, tempfile::TempDir) {
 }
 
 /// `path` with every `{name}` replaced by `value`.
-fn fill(path: &str, value: &str) -> String {
+pub(super) fn fill(path: &str, value: &str) -> String {
     path.split('/')
         .map(|segment| {
             if segment.starts_with('{') {
@@ -77,7 +77,7 @@ fn fill(path: &str, value: &str) -> String {
 }
 
 /// Every route in the table, as `(pattern, level, method, path)`.
-async fn table(env: &Env) -> Vec<(String, &'static str, String, String)> {
+pub(super) async fn table(env: &Env) -> Vec<(String, &'static str, String, String)> {
     from_app(&env.app)
         .await
         .routes_with_levels()

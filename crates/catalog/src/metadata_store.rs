@@ -309,6 +309,38 @@ impl Store {
         .await
     }
 
+    /// Records that a metadata lookup of the movie (`owner_kind`
+    /// [`OWNER_MOVIE`]) or series ([`OWNER_SERIES`]) `id` ended without a
+    /// match. Only the first time counts; it moves the library's stamp, so
+    /// Home, which waits for this on an unmatched title, lists it at once.
+    /// A title that is gone is no error.
+    pub async fn mark_match_tried(&self, owner_kind: &str, id: &str) -> Result<()> {
+        let table = match owner_kind {
+            OWNER_MOVIE => TitleTable::Movies,
+            OWNER_SERIES => TitleTable::Series,
+            other => {
+                return Err(Error::Message(format!(
+                    "catalog: mark match tried: unknown kind {other:?}"
+                )))
+            }
+        };
+        let mut tx = self.db.begin().await?;
+        let affected = tx
+            .query(&self.q(&format!(
+                "UPDATE {} SET match_tried_at = ? WHERE id = ? AND match_tried_at IS NULL",
+                table.as_sql()
+            )))
+            .bind(self.now())
+            .bind(id.to_string())
+            .execute_tx(&mut tx)
+            .await?;
+        if affected > 0 {
+            self.touch_row_library(&mut tx, table.into(), id).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
     async fn set_match_status_row(
         &self,
         table: TitleTable,

@@ -96,7 +96,7 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
   const overview = useOverviewSetting()
   // More: the admin title actions first, then the general items (titleMore.tsx). Download saves the version picked in
   // the Version menu, else the one Play starts with.
-  const { more, dialogs } = useTitleMore({ kind: title.kind, id: info.id, name: info.title, title, fileId, onDeleted: () => closeTitle(navigate) })
+  const { more, dialogs, openInfo } = useTitleMore({ kind: title.kind, id: info.id, name: info.title, title, fileId, canOpenInfo: false, onDeleted: () => closeTitle(navigate) })
 
   const playFrom = (at: number) => {
     if (!itemId) return
@@ -139,9 +139,9 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
         {!inSheet && <TopBar onBack={() => closeTitle(navigate)} />}
         <main>
           {phone ? (
-            <PhoneTitleHeader info={info} kind={title.kind}>{phoneActions}</PhoneTitleHeader>
+            <PhoneTitleHeader info={info} kind={title.kind} onInfo={openInfo}>{phoneActions}</PhoneTitleHeader>
           ) : <TitleHero info={info} kind={title.kind} library={lib.data?.name} collapsed={heroCollapsed}
-            onToggle={(animate) => toggleTitleHero(() => setHeroCollapsed((value) => !value), animate)} more={more}>
+            onToggle={(animate) => toggleTitleHero(() => setHeroCollapsed((value) => !value), animate)} more={more} onInfo={openInfo}>
             {(collapse) => title.kind === 'series' ? (
               <HeroActions className="td-series-actions">
                 <div className="td-series-buttons">{actions}</div>

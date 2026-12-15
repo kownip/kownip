@@ -18,10 +18,16 @@ use super::{migrate_with, plan_with, Db, MIGRATIONS};
 /// checksum and refuses the build otherwise. To change the schema, add the
 /// next numbered file and its line here. When a squash replaces migrations
 /// with a new baseline, replace their lines with the baseline's.
-const FROZEN: &[(&str, &str)] = &[(
-    "0001_baseline",
-    "090b432cc7179d7debb54bc5a6ad66b7117dc1cdaea21aa45b8d2bd9beea6d6d",
-)];
+const FROZEN: &[(&str, &str)] = &[
+    (
+        "0001_baseline",
+        "090b432cc7179d7debb54bc5a6ad66b7117dc1cdaea21aa45b8d2bd9beea6d6d",
+    ),
+    (
+        "0002_match_tried_at",
+        "ea7d8963abfdb663f78e793bc290457f63706c5ed8bc412d9246ed19cf8abe54",
+    ),
+];
 
 type Migrations = Vec<(&'static str, &'static str)>;
 

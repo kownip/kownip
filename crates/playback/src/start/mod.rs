@@ -543,6 +543,9 @@ pub struct OpenedSession {
     pub audio: Option<AudioFacts>,
     /// Transcodes only.
     pub output: Option<OutputFacts>,
+    /// Whether only a Lounge Room pass covers the file: the user does not
+    /// see its library.
+    pub via_pass: bool,
 }
 
 /// Records the starts that were refused with a reason, for the admin
@@ -1022,6 +1025,7 @@ impl Service {
             }
             Err(e) => return Err(StartError::Internal(format!("item {item_id}: {e}"))),
         };
+        let mut via_pass = false;
         if let Some(pass_file) = self
             .check_access(
                 &mut held,
@@ -1035,6 +1039,7 @@ impl Service {
         {
             // The room's file is the only one the pass covers.
             file_id = pass_file;
+            via_pass = true;
         }
         if item.files.is_empty() {
             return Err(StartError::NoPlayableFile(kind_name(&item.owner_kind)));
@@ -1230,6 +1235,7 @@ impl Service {
                         video,
                         audio: audio_facts(&info, selection.audio),
                         output,
+                        via_pass,
                     },
                     now,
                 )

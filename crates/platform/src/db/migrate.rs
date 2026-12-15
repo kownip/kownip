@@ -38,13 +38,22 @@ use super::{Db, Error};
 
 /// Every migration, in version order: the version (the file name without
 /// `.sql`) and its body.
-pub const MIGRATIONS: &[(&str, &str)] = &[(
-    "0001_baseline",
-    include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../migrations/0001_baseline.sql"
-    )),
-)];
+pub const MIGRATIONS: &[(&str, &str)] = &[
+    (
+        "0001_baseline",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../migrations/0001_baseline.sql"
+        )),
+    ),
+    (
+        "0002_match_tried_at",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../migrations/0002_match_tried_at.sql"
+        )),
+    ),
+];
 
 const CREATE_MIGRATIONS_TABLE: &str = "CREATE TABLE IF NOT EXISTS schema_migrations (\n\tversion    TEXT PRIMARY KEY,\n\tapplied_at TEXT NOT NULL,\n\tchecksum   TEXT NOT NULL\n)";
 

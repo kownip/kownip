@@ -329,6 +329,16 @@ impl Store {
                 vec![branch.library.clone().into()],
             );
         }
+        if q.filter.looked_up {
+            let table = owner_table.as_sql();
+            add(
+                format!(
+                    "({table}.match_status <> ? OR {table}.match_tried_at IS NOT NULL \
+                     OR NOT EXISTS (SELECT 1 FROM libraries l WHERE l.id = {table}.library_id AND l.auto_metadata))"
+                ),
+                vec![MATCH_UNMATCHED.into()],
+            );
+        }
         if q.filter.year != 0 {
             add("year = ?".to_string(), vec![q.filter.year.into()]);
         }

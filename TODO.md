@@ -5,15 +5,6 @@ done, verified (its gate passes), committed and merged, **delete it from this
 file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 `docs/backlog.md`. An item needs its gate written before it starts.
 
-- [ ] **SD. One definition of a show episode: detector and scanner agree, skipped files reported** (owner, 2026-12-15).
-  Incident: the Collection library (standalone clips) was guessed as Series at high confidence, then the scan dropped
-  every file silently ("0 series"). (1) `parse.rs`: one `episodes_in_folder` that the scanner and `guess_kind` both use;
-  more markers (`S01.E02`, `S01E01-03`, `Season 1 Episode 2`, `Episode 4`, `Ep 04`, `E04`, underscores), bare-number runs
-  of 3+ siblings, more season folder names. (2) `folderimport.rs`: drop the "nested folders" and "4+ videos" show rules;
-  only placed episodes or Season folders vote shows. (3) the scan result reports files it did not add and why.
-  Gate: parse and `guess_kind` tests from the real Collection tree and the common layouts, `make check`.
-  Branch: moss/unplayable-folder-files, worktree: /Users/littlerandom/.worktrees/kownip-server/t3-25ba6bb0-51e09f770f9c3744
-
 - [ ] **LW. Add library: more options, and a status column that fits** (owner, 2026-12-15). (1) The Options step of the
   wizard gets checkboxes: scan right away (single libraries too; now only a folder of libraries), look up metadata
   (`auto_metadata`), detect intros and outros (the library's segment scope, `off` when unchecked); applied to each library

@@ -129,6 +129,7 @@ impl start::Sessions for StartSessions {
         };
         let row = self.history.as_ref().map(|_| history_row(&opened, now));
         session.file_id = opened.file_id;
+        session.via_pass = opened.via_pass;
         session.mode = opened.mode;
         session.transcode_reason = opened.transcode_reason;
         session.expires_at = opened.expires_at;

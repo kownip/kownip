@@ -28,7 +28,9 @@ pub(super) struct MovieDetails {
     infos: Vec<MovieInfo>,
 }
 
-/// Matches movies and series to provider results and applies them.
+/// Matches movies and series to provider results and applies them. A clone shares
+/// the store, the providers and the settings.
+#[derive(Clone)]
 pub struct Service {
     pub(super) still_policy: Arc<moss_platform::live::Live<super::StillPolicy>>,
     /// Whether a series keeps rows for episodes without a file.
@@ -153,9 +155,15 @@ impl Service {
     ) -> (super::RefreshOutcome, Option<MovieDetails>) {
         let (outcome, infos) = match self.find_movie(movie_id).await {
             Ok(found) => found,
-            Err(e) => return ((None, Some(e)), None),
+            Err(e) => {
+                self.lookup_ended(moss_catalog::OWNER_MOVIE, movie_id, Some(&e), cancel)
+                    .await;
+                return ((None, Some(e)), None);
+            }
         };
         if infos.is_empty() {
+            self.lookup_ended(moss_catalog::OWNER_MOVIE, movie_id, None, cancel)
+                .await;
             return ((Some(outcome), None), None);
         }
         // From here the movie is matched: Go reports that outcome together
@@ -163,6 +171,32 @@ impl Service {
         match self.link_movie(movie_id, infos, cancel).await {
             Ok(details) => ((Some(outcome), None), Some(details)),
             Err(e) => ((Some(outcome), Some(e)), None),
+        }
+    }
+
+    /// Records a lookup of a title that ended without a match (none found,
+    /// none to ask, or `error`), so Home lists it. A cancelled lookup, a
+    /// provider outage (the lane waits and tries again) and a title that is
+    /// gone do not count. A failure to record is only logged: the next lookup
+    /// records it again.
+    pub(super) async fn lookup_ended(
+        &self,
+        owner_kind: &str,
+        id: &str,
+        error: Option<&Error>,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) {
+        if cancel.is_cancelled() {
+            return;
+        }
+        if let Some(e) = error {
+            if e.is_canceled() || e.is_unavailable() || e.is_not_found() {
+                return;
+            }
+        }
+        if let Err(e) = self.store.mark_match_tried(owner_kind, id).await {
+            tracing::warn!(kind = owner_kind, id, error = %e,
+                "metadata: cannot record the lookup");
         }
     }
 

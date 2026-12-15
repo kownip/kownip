@@ -9,7 +9,7 @@ import {
 import { useLibraries } from '../home/useHomeRows'
 import { AppShell } from '../AppShell'
 import { RequestCard } from './RequestCard'
-import { requestable } from './requests'
+import { hasInfo } from './requests'
 import { onlineSearchQuery, searchKeys, searchPageQuery } from '../queries/search'
 import { SEARCH_VIEW } from '../storageKeys'
 import { PHONE_QUERY, usePhoneLayout } from '../phone/PhoneChrome'
@@ -139,10 +139,10 @@ export function SearchPage() {
   const notInLibrary = acquisition ? unique([...onlineItems, ...catalogHits]).filter((h) => h.discovery) : []
   const places = catalogHits.filter((h) => !h.discovery && !TITLE_KINDS.includes(h.kind))
   const retried = online?.data?.retried_query
-  // A film or series that no library holds opens the request card; any other hit opens its page.
+  // A film or series opens its information modal (a library's too, with Open in it); any other hit opens its page.
   const [card, setCard] = useState<SearchHit | null>(null)
   const open = (h: SearchHit) => {
-    if (requestable(h)) { setCard(h); return }
+    if (hasInfo(h)) { setCard(h); return }
     const path = searchHitPath(h)
     if (path) navigate(path)
   }
@@ -150,7 +150,7 @@ export function SearchPage() {
   const titles = (items: SearchHit[], label: string) => view === 'cards'
     ? <PosterGrid label={label} items={items.map((h) => ({
         id: `${h.kind}:${h.id}`, title: h.title, detail: h.subtitle, posterUrl: h.poster_url,
-        ...(requestable(h) ? { onOpen: () => setCard(h) } : { href: searchHitPath(h) }),
+        ...(hasInfo(h) ? { onOpen: () => setCard(h) } : { href: searchHitPath(h) }),
       }))} />
     : list(items)
   const filters = (
@@ -222,7 +222,7 @@ export function SearchPage() {
       )}
       {places.length > 0 && <Panel className="sr-wide" title="Libraries and settings">{list(places)}</Panel>}
       {owned.hasNextPage && <button type="button" className="btn" disabled={owned.isFetchingNextPage} onClick={() => void owned.fetchNextPage()}>{owned.isFetchingNextPage ? 'Loading…' : 'Show more'}</button>}
-      {card && <RequestCard hit={card} onClose={() => setCard(null)} />}
+      {card && <RequestCard key={`${card.kind}:${card.id}`} hit={card} libraryItem={!card.discovery} onClose={() => setCard(null)} />}
     </Frame>
   )
 }

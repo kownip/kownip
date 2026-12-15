@@ -6579,6 +6579,7 @@ paths:
         - $ref: "#/components/parameters/FilterYear"
         - $ref: "#/components/parameters/FilterCollectionId"
         - $ref: "#/components/parameters/FilterRequested"
+        - $ref: "#/components/parameters/FilterLookedUp"
       responses:
         "401":
           $ref: "#/components/responses/Unauthenticated"
@@ -6773,6 +6774,7 @@ paths:
         - $ref: "#/components/parameters/FilterGenre"
         - $ref: "#/components/parameters/FilterYear"
         - $ref: "#/components/parameters/FilterCollectionId"
+        - $ref: "#/components/parameters/FilterLookedUp"
       responses:
         "401":
           $ref: "#/components/responses/Unauthenticated"
@@ -6820,6 +6822,7 @@ paths:
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Search"
         - $ref: "#/components/parameters/TitleSort"
+        - $ref: "#/components/parameters/FilterLookedUp"
       responses:
         "401":
           $ref: "#/components/responses/Unauthenticated"
@@ -12121,6 +12124,11 @@ components:
       in: query
       description: Only movies in this collection. Series never match.
       schema: { type: string }
+    FilterLookedUp:
+      name: looked_up
+      in: query
+      description: Leave out the unmatched titles that metadata has not looked up yet, so a new title is listed only once its first lookup has ended, matched or not. A title of a library with `auto_metadata` off is always listed. Home sets it; a library page leaves it off.
+      schema: { type: boolean, default: false }
     FilterRequested:
       name: requested
       in: query
@@ -13816,7 +13824,11 @@ components:
         name: { type: string }
         kind: { type: string, enum: [movies, shows] }
         storage_type: { type: string, examples: [local] }
-        root_path: { type: string }
+        root_path:
+          type: string
+          description: |
+            Where the library's files are on the server. Empty for a user who is
+            not an administrator.
         scan_interval_s:
           type: integer
           description: Seconds between periodic scans; 0 means manual only, or a cron schedule (see `scan_schedule`).
@@ -15436,6 +15448,7 @@ components:
         - added_at
         - files
       properties:
+        metadata_id: { type: string, description: The linked guide row (`getTitleMetadata`). Absent when the title is unmatched. }
         cast: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/Credit' } }
         crew: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/Credit' } }
         id: { type: string }
@@ -15553,6 +15566,7 @@ components:
         - added_at
         - seasons
       properties:
+        metadata_id: { type: string, description: The linked guide row (`getTitleMetadata`). Absent when the title is unmatched. }
         cast: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/Credit' } }
         crew: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/Credit' } }
         id: { type: string }

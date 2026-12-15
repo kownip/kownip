@@ -47,7 +47,7 @@ pub type Clock = Arc<dyn Fn() -> Instant + Send + Sync>;
 pub struct SigninArt {
     store: Arc<Store>,
     now: Clock,
-    current: Mutex<Option<(Instant, Pick)>>,
+    current: Mutex<Option<Kept>>,
 }
 
 impl SigninArt {
@@ -65,21 +65,34 @@ impl SigninArt {
         }
     }
 
-    /// The pick in effect; a new one when the last is older than [`KEEP`].
-    /// A database error gives an empty pick and is tried again next time.
+    /// The pick in effect; a new one when the last is older than [`KEEP`],
+    /// or when the libraries that not every user may see have changed: a
+    /// library that becomes restricted leaves the page at once. A database
+    /// error gives an empty pick and is tried again next time.
     pub async fn pick(&self) -> Pick {
         let now = (self.now)();
         let mut current = self.current.lock().await;
-        if let Some((at, pick)) = current.as_ref() {
-            if now.duration_since(*at) < KEEP {
-                return pick.clone();
+        let restricted = match self.store.restricted_libraries().await {
+            Ok(restricted) => restricted,
+            Err(error) => {
+                tracing::warn!(%error, "signin artwork: could not read library access");
+                return Pick::default();
+            }
+        };
+        if let Some(kept) = current.as_ref() {
+            if now.duration_since(kept.at) < KEEP && kept.restricted == restricted {
+                return kept.pick.clone();
             }
         }
-        let version = current.as_ref().map_or(1, |(_, p)| p.version + 1);
+        let version = current.as_ref().map_or(1, |kept| kept.pick.version + 1);
         match self.store.random_poster_owners(MAX as i64).await {
             Ok(owners) => {
                 let pick = Pick { owners, version };
-                *current = Some((now, pick.clone()));
+                *current = Some(Kept {
+                    at: now,
+                    restricted,
+                    pick: pick.clone(),
+                });
                 pick
             }
             Err(error) => {
@@ -88,6 +101,13 @@ impl SigninArt {
             }
         }
     }
+}
+
+/// A pick, when it was made, and the restricted libraries it was made under.
+struct Kept {
+    at: Instant,
+    restricted: Vec<String>,
+    pick: Pick,
 }
 
 #[cfg(test)]

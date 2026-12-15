@@ -203,14 +203,24 @@ impl Service {
         // The counts are kept per stored username, so a change of case is
         // not a new count.
         let username = &users::fold_username(username);
+        // A name no account can have is refused before it becomes a limiter
+        // key. A request body may hold a megabyte, the limiters keep every
+        // key they are given, and a slot given back leaves its key behind,
+        // so without this check anyone could pin MAX_ENTRIES megabytes in
+        // each limiter. No password is checked and nothing is counted: the
+        // answer says only what the username rule already says.
+        if users::validate_username(username).is_err() {
+            return Err(users::Error::InvalidCredentials.into());
+        }
         let address = peer.map(address_key);
         // Every sign-in key has an `@`, and an unknown address leaves it
         // empty, so no username typed at sign-in can name another key.
         let account = format!("{username}@{}", address.as_deref().unwrap_or(""));
-        let user = self
+        let verified = self
             .verify_limited(username, password, &account, address.as_deref(), true)
             .await?;
-        self.issue(&user).await
+        self.issue_through(&verified.user, None, Some(&verified))
+            .await
     }
 
     /// [`Service::login_from`] from the device `device_id` (the id an app
@@ -238,24 +248,36 @@ impl Service {
             return self.login_from(username, password, peer).await;
         }
         let username = &users::fold_username(username);
+        // A name no account can have is refused before it becomes a limiter
+        // key. A request body may hold a megabyte, the limiters keep every
+        // key they are given, and a slot given back leaves its key behind,
+        // so without this check anyone could pin MAX_ENTRIES megabytes in
+        // each limiter. No password is checked and nothing is counted: the
+        // answer says only what the username rule already says.
+        if users::validate_username(username).is_err() {
+            return Err(users::Error::InvalidCredentials.into());
+        }
         let address = peer.map(address_key);
         let account = format!("{username}@{}", address.as_deref().unwrap_or(""));
         let Some(known) = self.known_device_user(username, device_id).await? else {
-            let user = self
+            let verified = self
                 .verify_limited(username, password, &account, address.as_deref(), true)
                 .await?;
-            return self.issue_device_session(&user, device_id).await;
+            return self
+                .issue_device_session_through(&verified.user, device_id, Some(&verified))
+                .await;
         };
         let device = device_key(&known.id, device_id);
         let slot = self
             .devices
             .reserve(&device)
             .map_err(Error::TooManyAttempts)?;
-        match self.users.verify(username, password).await {
-            Ok(user) => {
+        match self.users.verify_password(username, password).await {
+            Ok(verified) => {
                 drop(slot);
                 self.devices.reset(&device);
-                self.issue_device_session(&user, device_id).await
+                self.issue_device_session_through(&verified.user, device_id, Some(&verified))
+                    .await
             }
             Err(e @ users::Error::InvalidCredentials) => {
                 slot.keep();
@@ -297,9 +319,21 @@ impl Service {
         user: &users::User,
         device_id: &str,
     ) -> Result<LoginResult> {
+        self.issue_device_session_through(user, device_id, None)
+            .await
+    }
+
+    /// [`Service::issue_device_session`] for a password sign-in: `proof` is
+    /// its password check, as in [`Service::issue_through`].
+    async fn issue_device_session_through(
+        &self,
+        user: &users::User,
+        device_id: &str,
+        proof: Option<&users::Verified>,
+    ) -> Result<LoginResult> {
         let issued = self
             .users
-            .create_device_session(&user.id, self.session_ttl(), device_id)
+            .create_device_session(&user.id, self.session_ttl(), device_id, proof)
             .await?;
         Ok(LoginResult {
             token: issued.token,
@@ -335,7 +369,7 @@ impl Service {
         account: &str,
         address: Option<&str>,
         sign_in: bool,
-    ) -> Result<users::User> {
+    ) -> Result<users::Verified> {
         let account_slot = match self.limiter.reserve(account) {
             Ok(slot) => slot,
             Err(wait) => {
@@ -356,8 +390,8 @@ impl Service {
             Ok(slot) => slot,
             Err(wait) => return Err(Error::TooManyAttempts(wait)),
         };
-        match self.users.verify(username, password).await {
-            Ok(user) => {
+        match self.users.verify_password(username, password).await {
+            Ok(verified) => {
                 drop(account_slot);
                 drop(username_slot);
                 // Only the account starts clean: a client that knows one
@@ -366,7 +400,7 @@ impl Service {
                 // strangers guessing the username a fresh count.
                 self.limiter.reset(account);
                 drop(address_slot);
-                Ok(user)
+                Ok(verified)
             }
             Err(e @ users::Error::InvalidCredentials) => {
                 account_slot.keep();
@@ -384,17 +418,22 @@ impl Service {
 
     /// Starts a session for `user`.
     async fn issue(&self, user: &users::User) -> Result<LoginResult> {
-        self.issue_through(user, None).await
+        self.issue_through(user, None, None).await
     }
 
+    /// Starts a session for `user`. `proof` is the password check of a
+    /// password sign-in. A user disabled since the sign-in was checked, or a
+    /// password changed since, reports
+    /// [`users::Error::InvalidCredentials`].
     async fn issue_through(
         &self,
         user: &users::User,
         signin_link_id: Option<&str>,
+        proof: Option<&users::Verified>,
     ) -> Result<LoginResult> {
         let issued = self
             .users
-            .create_session_through(&user.id, self.session_ttl(), signin_link_id)
+            .create_session_for(&user.id, self.session_ttl(), signin_link_id, proof)
             .await?;
         Ok(LoginResult {
             token: issued.token,
@@ -416,7 +455,7 @@ impl Service {
         user: &users::User,
         link_id: &str,
     ) -> Result<LoginResult> {
-        self.issue_through(user, Some(link_id)).await
+        self.issue_through(user, Some(link_id), None).await
     }
 
     /// Resolves `token` to an enabled user and records activity.
@@ -797,7 +836,7 @@ impl Drop for Slot<'_> {
 /// The limiter key of a client address. An IPv6 client is keyed by its /64,
 /// the block one host is normally given, so it cannot step around the limit by
 /// changing the low bits.
-pub(crate) fn address_key(ip: std::net::IpAddr) -> String {
+pub fn address_key(ip: std::net::IpAddr) -> String {
     match ip {
         std::net::IpAddr::V4(v4) => v4.to_string(),
         std::net::IpAddr::V6(v6) => match v6.to_ipv4_mapped() {

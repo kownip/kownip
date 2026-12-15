@@ -148,9 +148,15 @@ impl Service {
     ) -> (super::RefreshOutcome, Option<SeriesDetails>) {
         let (outcome, infos) = match self.find_series(series_id).await {
             Ok(found) => found,
-            Err(e) => return ((None, Some(e)), None),
+            Err(e) => {
+                self.lookup_ended(moss_catalog::OWNER_SERIES, series_id, Some(&e), cancel)
+                    .await;
+                return ((None, Some(e)), None);
+            }
         };
         if infos.is_empty() {
+            self.lookup_ended(moss_catalog::OWNER_SERIES, series_id, None, cancel)
+                .await;
             return ((Some(outcome), None), None);
         }
         // From here the series is matched: Go reports that outcome together
@@ -783,8 +789,20 @@ impl Service {
         metadata_id: &str,
         cancel: &tokio_util::sync::CancellationToken,
     ) -> Result<()> {
+        let stills = self.fetch_title_guide_deferred(metadata_id, cancel).await?;
+        self.download_title_stills(stills, cancel).await
+    }
+
+    /// Like [`Self::fetch_title_guide`], but stores the guide rows only and
+    /// returns the stills still to download, so the caller can answer first
+    /// and pass them to [`Self::download_title_stills`] later.
+    pub async fn fetch_title_guide_deferred(
+        &self,
+        metadata_id: &str,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<Vec<moss_catalog::GuideStill>> {
         let Some(titles) = self.store.titles() else {
-            return Ok(());
+            return Ok(Vec::new());
         };
         let title = titles
             .get_title_metadata(metadata_id)
@@ -815,14 +833,35 @@ impl Service {
             )
             .await?;
         let ids = self.guide_ids(&info, &plan);
-        self.store_guide(target, ids, &plan.seasons, &[], complete, cancel)
+        self.save_guide(target, ids, &plan.seasons, &[], complete, cancel)
             .await
     }
 
-    /// Saves the guide. For a library series every listed episode gets its own
-    /// row (see [`Self::store_library_guide`]). For a cached or wanted title it
-    /// downloads the still of every listed episode to its guide row. A failed
-    /// download is logged and leaves the episode without one.
+    /// Downloads the stills of guide rows [`Self::fetch_title_guide_deferred`]
+    /// stored. A cancel stops it between two stills.
+    pub async fn download_title_stills(
+        &self,
+        stills: Vec<moss_catalog::GuideStill>,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<()> {
+        for still in stills {
+            if cancel.is_cancelled() {
+                return Err(Error::Canceled);
+            }
+            self.refresh_images_for(
+                moss_catalog::OWNER_METADATA,
+                &still.id,
+                still_kinds(still.thumb_url, still.large_url),
+                cancel,
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
+    /// Saves the guide, and for a cached or wanted title downloads the still
+    /// of every listed episode to its guide row. A failed download is logged
+    /// and leaves the episode without one.
     ///
     /// `handled` lists the seasons `apply_season` already applied in this
     /// refresh. `complete` is false when the guide may miss listed seasons.
@@ -835,6 +874,25 @@ impl Service {
         complete: bool,
         cancel: &tokio_util::sync::CancellationToken,
     ) -> Result<()> {
+        let stills = self
+            .save_guide(target, ids, seasons, handled, complete, cancel)
+            .await?;
+        self.download_title_stills(stills, cancel).await
+    }
+
+    /// Saves the guide rows. For a library series every listed episode gets
+    /// its own row (see [`Self::store_library_guide`]). For a cached or wanted
+    /// title it returns the stills to download (see
+    /// [`Self::download_title_stills`]); a library series has none left.
+    async fn save_guide(
+        &self,
+        target: GuideTarget<'_>,
+        ids: GuideIds<'_>,
+        seasons: &[moss_catalog::GuideSeason],
+        handled: &[i64],
+        complete: bool,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<Vec<moss_catalog::GuideStill>> {
         let stored = match target {
             GuideTarget::Series(series_id) => {
                 self.store
@@ -853,23 +911,11 @@ impl Service {
         .map_err(|e| Error::Catalog(e).context("metadata: replace series guide"))?;
         self.remove_image_files(&stored.removed_paths);
         if let GuideTarget::Series(series_id) = target {
-            return self
-                .store_library_guide(series_id, seasons, handled, complete, cancel)
-                .await;
+            self.store_library_guide(series_id, seasons, handled, complete, cancel)
+                .await?;
+            return Ok(Vec::new());
         }
-        for still in stored.stills {
-            if cancel.is_cancelled() {
-                return Err(Error::Canceled);
-            }
-            self.refresh_images_for(
-                moss_catalog::OWNER_METADATA,
-                &still.id,
-                still_kinds(still.thumb_url, still.large_url),
-                cancel,
-            )
-            .await?;
-        }
-        Ok(())
+        Ok(stored.stills)
     }
 
     /// Gives a library series a row for every episode the guide lists, with or

@@ -476,7 +476,9 @@ async fn list_titles(
     Path(library_id): Path<String>,
     request: Request,
 ) -> R<Response> {
-    let lq = parse_list_query(request.uri().query().unwrap_or(""), TitleSort::Title)?;
+    let raw = request.uri().query().unwrap_or("");
+    let lq = parse_list_query(raw, TitleSort::Title)?;
+    let looked_up = parse_looked_up(&Query::parse(raw)?)?;
     // The connection is taken before the first read, so the library, the
     // access check, the stamps and the page share it (handoff O34).
     let mut conn = h.acquire().await?;
@@ -487,7 +489,10 @@ async fn list_titles(
         .await
         .map_err(read_failure)?;
     let page = TitleRequest {
-        filter: TitleFilter::default(),
+        filter: TitleFilter {
+            looked_up,
+            ..TitleFilter::default()
+        },
         sort: lq.sort,
         search: lq.search,
         start: lq.after.map(TitleStart::After).unwrap_or_default(),
@@ -515,6 +520,7 @@ async fn get_movie(
     let body = MovieJson {
         cast: credit_list(&detail.credits.cast),
         crew: credit_list(&detail.credits.crew),
+        metadata_id: (!movie.metadata_id.is_empty()).then(|| movie.metadata_id.clone()),
         library_id: movie.library_id,
         title: movie.title,
         original_title: movie.original_title,
@@ -566,6 +572,7 @@ async fn get_series(
     let body = SeriesJson {
         cast: credit_list(&detail.credits.cast),
         crew: credit_list(&detail.credits.crew),
+        metadata_id: (!series.metadata_id.is_empty()).then(|| series.metadata_id.clone()),
         library_id: series.library_id,
         title: series.title,
         original_title: series.original_title,
@@ -1278,6 +1285,8 @@ struct MovieJson {
     cast: Vec<CreditJson>,
     crew: Vec<CreditJson>,
     id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    metadata_id: Option<String>,
     library_id: String,
     title: String,
     original_title: String,
@@ -1362,6 +1371,8 @@ struct SeriesJson {
     cast: Vec<CreditJson>,
     crew: Vec<CreditJson>,
     id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    metadata_id: Option<String>,
     library_id: String,
     title: String,
     original_title: String,
@@ -1798,6 +1809,20 @@ fn parse_limit(raw: Option<&str>) -> R<i64> {
     }
 }
 
+/// `looked_up`: whether to leave out the unmatched titles that metadata has not looked up yet.
+fn parse_looked_up(query: &Query) -> R<bool> {
+    match query.get("looked_up").unwrap_or("") {
+        "" | "false" => Ok(false),
+        "true" => Ok(true),
+        _ => Err(
+            api::Invalid::new("looked_up", api::Expected::OneOf, api::Got::Unknown)
+                .allowed(["true", "false"])
+                .error(api::codes::INVALID_QUERY, "looked_up must be true or false")
+                .into(),
+        ),
+    }
+}
+
 fn parse_title_filter(raw: &str) -> R<TitleFilter> {
     let query = Query::parse(raw)?;
     let mut filter = TitleFilter::default();
@@ -1860,6 +1885,7 @@ fn parse_title_filter(raw: &str) -> R<TitleFilter> {
             );
         }
     }
+    filter.looked_up = parse_looked_up(&query)?;
     if let Some(raw_year) = query.get("year") {
         if !raw_year.is_empty() {
             match raw_year.parse::<i64>() {
