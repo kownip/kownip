@@ -148,9 +148,15 @@ impl Service {
     ) -> (super::RefreshOutcome, Option<SeriesDetails>) {
         let (outcome, infos) = match self.find_series(series_id).await {
             Ok(found) => found,
-            Err(e) => return ((None, Some(e)), None),
+            Err(e) => {
+                self.lookup_ended(moss_catalog::OWNER_SERIES, series_id, Some(&e), cancel)
+                    .await;
+                return ((None, Some(e)), None);
+            }
         };
         if infos.is_empty() {
+            self.lookup_ended(moss_catalog::OWNER_SERIES, series_id, None, cancel)
+                .await;
             return ((Some(outcome), None), None);
         }
         // From here the series is matched: Go reports that outcome together

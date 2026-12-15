@@ -6579,6 +6579,7 @@ paths:
         - $ref: "#/components/parameters/FilterYear"
         - $ref: "#/components/parameters/FilterCollectionId"
         - $ref: "#/components/parameters/FilterRequested"
+        - $ref: "#/components/parameters/FilterLookedUp"
       responses:
         "401":
           $ref: "#/components/responses/Unauthenticated"
@@ -6773,6 +6774,7 @@ paths:
         - $ref: "#/components/parameters/FilterGenre"
         - $ref: "#/components/parameters/FilterYear"
         - $ref: "#/components/parameters/FilterCollectionId"
+        - $ref: "#/components/parameters/FilterLookedUp"
       responses:
         "401":
           $ref: "#/components/responses/Unauthenticated"
@@ -6820,6 +6822,7 @@ paths:
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Search"
         - $ref: "#/components/parameters/TitleSort"
+        - $ref: "#/components/parameters/FilterLookedUp"
       responses:
         "401":
           $ref: "#/components/responses/Unauthenticated"
@@ -12121,6 +12124,11 @@ components:
       in: query
       description: Only movies in this collection. Series never match.
       schema: { type: string }
+    FilterLookedUp:
+      name: looked_up
+      in: query
+      description: Leave out the unmatched titles that metadata has not looked up yet, so a new title is listed only once its first lookup has ended, matched or not. A title of a library with `auto_metadata` off is always listed. Home sets it; a library page leaves it off.
+      schema: { type: boolean, default: false }
     FilterRequested:
       name: requested
       in: query

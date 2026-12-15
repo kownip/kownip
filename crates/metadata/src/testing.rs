@@ -41,6 +41,8 @@ pub struct FakeState {
     pub series_applied: Vec<SeriesUpdate>,
     pub episode_applied: Vec<EpisodeUpdate>,
     pub sync: BTreeMap<String, Timestamp>,
+    /// `(owner_kind, id)` of every [`Store::mark_match_tried`], in order.
+    pub tried: Vec<(String, String)>,
 }
 
 /// An in-memory `metadata::Store`, following the documented semantics of the
@@ -149,6 +151,11 @@ impl Store for FakeStore {
                 .cloned()
                 .collect())
         })
+    }
+
+    async fn mark_match_tried(&self, owner_kind: &str, id: &str) -> moss_catalog::Result<()> {
+        self.with(|state| state.tried.push((owner_kind.to_string(), id.to_string())));
+        Ok(())
     }
 
     async fn apply_movie_metadata(

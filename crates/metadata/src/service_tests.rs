@@ -131,10 +131,53 @@ async fn refresh_library() {
     let progress = progress.lock().expect("progress").clone();
     let want: Vec<Progress> = (0..=5).map(|done| Progress { done, total: 5 }).collect();
     assert_eq!(progress, want);
+    // Every lookup that ended without a match is recorded, so Home lists the
+    // title: none found, the manual one (skipped), and the failed read.
+    let tried: Vec<String> =
+        store.with(|state| state.tried.iter().map(|(_, id)| id.clone()).collect());
+    assert_eq!(tried, ["b", "c", "d", "e"]);
 
     // A nil report is fine.
     let (_, error) = svc.refresh_library("lib", &token(), &|_| {}).await;
     assert!(error.is_none(), "{error:?}");
+}
+
+/// A provider outage and a cancelled lookup are not a finished lookup: the
+/// title stays off Home until a lookup ends. Another failure counts.
+#[tokio::test]
+async fn an_outage_or_a_cancel_is_not_a_finished_lookup() {
+    let movie = Movie {
+        id: "a".to_string(),
+        library_id: "lib".to_string(),
+        title: "Alpha".to_string(),
+        year: 2000,
+        ..Movie::default()
+    };
+    let tried = |store: &FakeStore| store.with(|state| state.tried.len());
+
+    let store = Arc::new(FakeStore::new(vec![movie.clone()]));
+    let mut p = ScriptedProvider::new("tmdb");
+    p.search_fail = Some(crate::testing::Failure::Unavailable);
+    let svc = new_svc(Arc::clone(&store), vec![provider(p)]);
+    assert!(refresh(&svc, "a").await.is_err());
+    assert_eq!(tried(&store), 0, "an outage");
+
+    let store = Arc::new(FakeStore::new(vec![movie.clone()]));
+    let svc = new_svc(
+        Arc::clone(&store),
+        vec![provider(ScriptedProvider::new("tmdb"))],
+    );
+    let cancel = token();
+    cancel.cancel();
+    let _ = svc.refresh_movie("a", &cancel).await;
+    assert_eq!(tried(&store), 0, "a cancelled lookup");
+
+    let store = Arc::new(FakeStore::new(vec![movie]));
+    let mut p = ScriptedProvider::new("tmdb");
+    p.search_fail = Some(crate::testing::Failure::Other);
+    let svc = new_svc(Arc::clone(&store), vec![provider(p)]);
+    assert!(refresh(&svc, "a").await.is_err());
+    assert_eq!(tried(&store), 1, "a failed lookup");
 }
 
 // --- series ---------------------------------------------------------------

@@ -21,13 +21,13 @@ the data in the parent folder.
   `vod` (`scripts/check-vod-boundary.sh`). VM1 in `TODO.md` has the rest of vod's move. Run `make vod-check` for a change there.
 - **`api/openapi.yaml` is the spec** and is embedded into the binary. kow generates its types from it
   (`npm run gen:api` in `kow/`); there is no copy to update.
-- **Migrations** are in `migrations/` and embedded in `crates/platform/src/db/migrate.rs`.
-  In pre-alpha nothing migrates: no row conversion, no upgrade tests, and an
-  old database is recreated (see "No migrations in pre-alpha" in the kownip
-  `AGENTS.md`). Edit `migrations/0001_baseline.sql` in place. moss
-  then refuses a database made from an older baseline; recreate it with
-  `./dev reset`. If the change touches a table in the seed, update
-  `.secrets/moss-seed/seed.sql` too.
+- **Migrations** are in `migrations/` and embedded in `crates/platform/src/db/migrate.rs`
+  (`MIGRATIONS`). `0001_baseline.sql` is frozen and so is every merged migration: a server that
+  updates itself on every build has already recorded it, and a test pins its checksum. A schema
+  change adds the next numbered file (`0002_<what>.sql`), registers it in `MIGRATIONS`, and
+  pins its checksum in `FROZEN` in `migrate_tests.rs` (the test prints the line). Write SQL that
+  SQLite and Postgres both accept; see the module docs in `migrate.rs`. If the change touches a
+  table in the seed, update `.secrets/moss-seed/seed.sql` too.
 - Fixtures under `tests/fixtures/` were produced by the Go server (the oracle
   at `go-final`). Do not regenerate them from Rust.
 

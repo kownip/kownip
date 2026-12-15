@@ -51,7 +51,8 @@ and unreachable. Specific cases:
 - User with no libraries: an explicit empty state saying an admin grants access.
 - Title with `playable: false` or no files: poster dimmed, Play disabled, reason shown.
 - Missing artwork (`match_status` unmatched): a typographic placeholder with the
-  title, never a stock image.
+  title, never a stock image. Home shows such a title only once its metadata lookup
+  has ended without a match (`looked_up`, see `kow/docs/decisions.md`).
 - Expired session: handled by the shared 401 handler, then sign-in with `next`.
 
 ## Components

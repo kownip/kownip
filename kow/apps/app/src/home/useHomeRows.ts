@@ -55,13 +55,14 @@ const combineRows = (results: { data: Title[] | undefined; isPending: boolean }[
   ready: results.every((result) => !result.isPending),
 })
 
-/** moss `GET /api/v1/rows/{id}`; a row that fails or is empty is left out, so Home never shows an empty shelf. The saved
+/** moss `GET /api/v1/rows/{id}`; a row that fails or is empty is left out, so Home never shows an empty shelf. Every Home
+    shelf asks for `looked_up`, so a new title waits for its first metadata lookup instead of showing as a bare file. The saved
     copy of the scope's first cards paints at once and is loaded again in the background. */
 export function useHomeRows(scope: string): { rows: HomeRow[]; ready: boolean } {
   return useQueries({
     queries: HOME_ROWS.map((row) => ({
       queryKey: ['row', row.id],
-      queryFn: async () => (await loadRow(row.id, { limit: ROW_LIMIT }, 'low')).items.map(toCard),
+      queryFn: async () => (await loadRow(row.id, { limit: ROW_LIMIT, looked_up: true }, 'low')).items.map(toCard),
       initialData: () => readHomeCopy(scope)?.fixed[row.id],
       initialDataUpdatedAt: 0,
       staleTime: 60_000,
@@ -100,8 +101,8 @@ export function useDeferredRows(scope: string): DeferredRow[] {
 
 export async function fetchDeferredRow(row: DeferredRow, priority: RequestPriority): Promise<Title[]> {
   const page = row.kind === 'library'
-    ? await loadLibraryTitles(row.id, { limit: ROW_LIMIT }, priority)
-    : await loadRow('just_added', { limit: ROW_LIMIT, collection_id: row.id }, priority)
+    ? await loadLibraryTitles(row.id, { limit: ROW_LIMIT, looked_up: true }, priority)
+    : await loadRow('just_added', { limit: ROW_LIMIT, collection_id: row.id, looked_up: true }, priority)
   return page.items.slice(0, 8).map(toCard)
 }
 
