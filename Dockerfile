@@ -27,7 +27,7 @@ RUN npm run build -w @kow/app
 # --- moss: the server --------------------------------------------------------
 # cargo-chef splits the build in two layers: the dependencies (rebuilt only
 # when Cargo.lock or a manifest changes) and kownip's own crates. CI keeps the
-# layers in the GitHub Actions cache, so a push rebuilds only the second one.
+# layers in the registry (:buildcache-<arch>), so a push rebuilds only the second one.
 # No cache mounts here: a runner starts with none, and they would hide the
 # cooked dependencies from the layer cache.
 FROM --platform=$BUILDPLATFORM rust:${RUST_VERSION}-slim-${DEBIAN} AS chef
