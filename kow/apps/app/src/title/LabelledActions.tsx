@@ -4,7 +4,7 @@ import type { ReactNode } from 'react'
 import { Menu, type MenuEntry } from '@kow/shared'
 import './LabelledActions.css'
 
-/** The main row: Play or Resume across the width, and for Resume a round Play from beginning beside it, as tall. */
+/** The main row: Play or Resume across the width. */
 export function PlayRow({ children }: { children: ReactNode }) {
   return <div className="la-play">{children}</div>
 }
@@ -12,11 +12,6 @@ export function PlayRow({ children }: { children: ReactNode }) {
 /** Inside Resume, after its label: a short bar of how far in the viewer is (`share`, 0 to 1), then the time left. */
 export function PlayLeft({ share, left }: { share: number; left: string }) {
   return <span className="la-left"><i className="la-bar"><i style={{ width: `${Math.min(1, Math.max(0, share)) * 100}%` }} /></i>{left}</span>
-}
-
-/** The round side button of the Play row (Play from beginning). */
-export function PlaySide({ label, icon, onClick }: { label: string; icon: ReactNode; onClick: () => void }) {
-  return <button type="button" className="la-side" data-material="control" aria-label={label} title={label} onClick={onClick}>{icon}</button>
 }
 
 /** The icon row: equal columns across the width. */

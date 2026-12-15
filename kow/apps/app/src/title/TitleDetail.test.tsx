@@ -158,7 +158,7 @@ test('phone: a part watched episode shows its progress and time left once, insid
   expect(sheet.querySelectorAll('.td-prog')).toHaveLength(0) // no bar of its own: the one in Resume
   const bar = within(sheet).getByRole('button', { name: /^Resume/ }).querySelector<HTMLElement>('.la-bar > i')
   expect(bar?.style.width).toBe(`${(1_200_000 / 2_700_000) * 100}%`)
-  expect(within(sheet).getByRole('button', { name: 'Play from beginning' })).toHaveClass('la-side') // beside Resume
+  expect(within(sheet).getByRole('button', { name: 'Play from beginning' })).toHaveClass('la-act') // in the icon row, beside Watched
   // The file's facts are in the sheet's File section, not behind More.
   expect(within(sheet).getByRole('region', { name: 'File' })).toHaveTextContent('h264')
   fireEvent.click(within(sheet).getByRole('button', { name: 'More' }))

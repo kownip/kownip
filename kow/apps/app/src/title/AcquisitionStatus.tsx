@@ -86,6 +86,17 @@ export function SearchingLane() {
   )
 }
 
+/** The Search button of a selected row while its Search runs: the turning arc and "Searching" in the place of the
+    magnifier and "Search", over a hatched bar. It stands in for the lane, which the selected row does not show. */
+export function SearchingButton() {
+  return (
+    <button type="button" className="td-ibtn td-details quiet acq-searching" data-material="control" disabled title="Searching indexers…">
+      <Spinner /><span>Searching</span>
+      <BarMark kind="searching" mode="indeterminate" fill={1} className="acq-bar acq-sbar" />
+    </button>
+  )
+}
+
 /** A phone row's status line while its Search runs. */
 export function SearchingPhoneStatus() {
   return (

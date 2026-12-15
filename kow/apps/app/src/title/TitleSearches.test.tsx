@@ -144,6 +144,28 @@ test('phone: the episode sheet\u2019s Search shows Searching… until moss answe
   expect(within(sheet).getByRole('button', { name: 'Search' })).toBeEnabled()
 })
 
+test('the selected row\u2019s Search turns into Searching while it runs, and the row shows no lane at the right', async () => {
+  let answer!: (r: Response) => void
+  const moss = server(true)
+  const base = vi.mocked(fetch).getMockImplementation()!
+  vi.mocked(fetch).mockImplementation(async (url, init) => {
+    if (String(url).startsWith('/api/v1/admin/episodes/e2/search')) {
+      moss.calls.push({ method: 'POST', path: '/api/v1/admin/episodes/e2/search', body: undefined })
+      return new Promise<Response>((resolve) => { answer = resolve })
+    }
+    return base(url as string, init)
+  })
+  mount(series)
+  const row = await waitFor(() => { const li = document.getElementById('episode-1-2'); if (!li) throw new Error('no row'); return li })
+  fireEvent.click(row.querySelector('.td-pick')!)
+  fireEvent.click(await within(row).findByRole('button', { name: 'Search' }))
+  const busy = await within(row).findByRole('button', { name: 'Searching' })
+  expect(busy).toBeDisabled()
+  expect(row.querySelector('.acq-lane')).toBeNull()
+  answer(json([200, { outcome: 'no_results', reasons: [], releases_found: 0, indexers_asked: 2 }]))
+  await waitFor(() => expect(within(row).getByRole('button', { name: 'Search' })).toBeEnabled())
+})
+
 /* ---- Manual Search ---- */
 
 const release = (over: Partial<FoundRelease>): FoundRelease => ({

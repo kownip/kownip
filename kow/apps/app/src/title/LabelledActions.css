@@ -9,9 +9,6 @@
 .la-left { display: inline-flex; flex: none; align-items: center; gap: 8px; margin-left: 6px; font-weight: 400; color: color-mix(in srgb, currentColor 70%, transparent); }
 .la-bar { display: block; width: 40px; height: 4px; border-radius: 2px; background: color-mix(in srgb, currentColor 18%, transparent); overflow: hidden; }
 .la-bar > i { display: block; height: 100%; border-radius: inherit; background: currentColor; }
-.la-side { display: grid; place-items: center; flex: none; width: var(--phone-action); height: var(--phone-action); padding: 0; border: 0; border-radius: var(--radius-control); color: var(--text); cursor: pointer; transition: scale var(--dur-fast) var(--ease-out); }
-.la-side:active { scale: 0.94; }
-.la-side svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 
 .la-row { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); width: 100%; margin: var(--space-md) 0 var(--space-lg); }
 .la-row > .menu-wrap { display: flex; justify-content: center; min-width: 0; }
@@ -20,8 +17,7 @@
 .la-disc { display: grid; place-items: center; width: var(--phone-action); height: var(--phone-action); border-radius: 50%; color: var(--text); transition: scale var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-soft); }
 .la-act:active .la-disc { scale: 0.94; }
 .la-act:focus-visible:where([data-input-mode="keyboard"] *) { outline: none; }
-.la-act:focus-visible:where([data-input-mode="keyboard"] *) .la-disc, .la-side:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); outline-offset: 2px; }
-.la-act[aria-pressed="true"] .la-disc, .la-act[aria-expanded="true"] .la-disc { color: var(--accent); }
+.la-act:focus-visible:where([data-input-mode="keyboard"] *) .la-disc, .la-act[aria-pressed="true"] .la-disc, .la-act[aria-expanded="true"] .la-disc { color: var(--accent); }
 .la-disc svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 /* A busy action (a Search that is running): dimmed, its icon pulses, and it cannot be pressed again. */
 .la-act[aria-busy="true"] { cursor: progress; color: var(--text); }

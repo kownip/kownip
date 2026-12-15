@@ -90,8 +90,8 @@ settings Sharing tab) use one set of parts from `packages/shared/src/components/
   and secret rows show the value or "Configured" and have no control.
 - **Settings** has **General**, **Sign-in**, and **Maintenance**. General includes browser preferences
   and server settings. **Playback** has **Playback** and **Transcoding**. **Library settings** has
-  **General**, **Metadata**, **Naming** (the naming form, not setting rows) and **Sharing** (the .strm
-  export, WebDAV and Local mount), with routes under `/library/settings/`. Library keeps all four tabs visible. Settings and Playback hide tabs with no visible rows. `settingsModel.ts` assigns keys
+  **General**, **Metadata**, **Segments** (below), **Naming** (the naming form, not setting rows) and **Sharing** (the .strm
+  export, WebDAV and Local mount), with routes under `/library/settings/`. Library keeps all five tabs visible. Settings and Playback hide tabs with no visible rows. `settingsModel.ts` assigns keys
   to tabs. Unknown keys go to Maintenance and count as advanced. `ACQUISITION_` keys are shown on the Requests
   settings view. The **Tasks** area lives at `/jobs/settings`, without a tab strip. Open it from the Settings
   button on the Jobs title row or from the Settings link under Jobs in the side rail.
@@ -450,18 +450,18 @@ The same people carry a warning "No access" pill (`.pill.warn`, in `ListPage.css
 
 ## Segments
 
-`apps/app/src/admin/pages/Segments*.tsx` (routes `/segments`, `/segments/settings`, `/segments/series/:id`,
-`/segments/items/:id`, `/segments/files/:id`) show and fix the intro, recap and credits times the player's
+`apps/app/src/admin/pages/Segments*.tsx` are the **Segments** tab of the Library settings view
+(`/library/settings/segments`) and the pages under it (`series/:id`, `items/:id`, `files/:id`). They show and fix the intro, recap and credits times the player's
 skip buttons use. moss resolves the times; this page only shows them and sends hand edits.
 
-- **Segments:** a search for a series, movie or episode, and the series that have their own rule.
+- **Tab:** the detection switch and timing, each library's mode and daily budget, a search for a series, movie or
+  episode, the series that have their own rule, and the community sources with the data licence line moss sends in
+  `ServerInfo.attributions`. Old `/segments` links go to the same place here.
 - **Series:** the scheduled-detection rule (As the library, Always, Never), "Detect now", and per season a
   bar per episode with a block per segment, chips per kind, and "Detect season".
 - **File:** a panel per kind with the spans in use, the source and how sure it is, and "What each source
   found". Edit opens a modal (bottom drawer on a phone); saving locks the kind. Lock keeps the current times.
   Reset drops the hand edit and the lock. "Resolve again" asks moss to choose again; locked kinds stay.
-- **Settings:** the detection switch and timing, each library's mode and daily budget, and the community
-  sources with the data licence line moss sends in `ServerInfo.attributions`.
 - **Colours:** fixed status hues per kind, never `--accent` (it follows the theme). Preview is hollow.
 - **Header actions:** text buttons on a title row go in `.kow-page-actions` (shared `PageHeader.css`): at the right
   on a wide screen, on their own line under the title on a phone. Icon controls stay on the title line.
@@ -568,11 +568,13 @@ follows Silo's Insights page. The page (`.ins-page`) caps at `--data-page-w` and
 follow the page's width.
 
 - Header: `PageHeader` "Insights" with the `insights` lead. At the right: **Reset** (`.btn.ghost`, only while a filter
-  differs from its default; it clears the range, its days, the time zone, the library and the user, and keeps the tab)
-  and **Refresh** (outlined `.btn`; it says "Refreshing…" and turns its arrow while it reads again).
-- Tabs: `LineTabs` (`components/LineTabs.tsx`), real `tab` and `tabpanel` roles: **Playback**, **Titles**, **Library**,
-  **People**, **Devices**, **Bandwidth**, **Problems**. On a narrow page the bar scrolls sideways.
-- Filters, under the tabs, on one `Surface` panel that wraps on a narrow page: at the left the range presets
+  differs from its default; it clears the range, its days, the time zone, the library and the user, and keeps the tab;
+  not shown on Live) and **Refresh** (outlined `.btn`; it says "Refreshing…" and turns its arrow while it reads again;
+  on Live it reads the sessions and the metrics again).
+- Tabs: `LineTabs` (`components/LineTabs.tsx`), real `tab` and `tabpanel` roles: **Live** (first, the default),
+  **Playback**, **Titles**, **Library**, **People**, **Devices**, **Bandwidth**, **Problems**. On a narrow page the bar
+  scrolls sideways. `?tab=` with no value, or no `tab`, opens Live; the other tabs keep their ids (`?tab=playback`).
+- Filters (not shown on Live: live data has no range), under the tabs, on one `Surface` panel that wraps on a narrow page: at the left the range presets
   (`PresetGroup`: 7 days, 30 days (default), 90 days, 1 year, All time, Custom); Custom adds two date fields (first and
   last day). Pushed to the right: **Library**, **User** and **Time zone** (`Select`). The time zone is the browser's by
   default; the menu offers UTC, common zones, then every zone the browser lists. A range starts at midnight in that
@@ -584,10 +586,26 @@ follow the page's width.
   what the figures count): four go two across, and four across from 960px; three share the row from 560px. Then cards
   (`Card`: a `Surface` panel and a region named by its title; title and description at the top left, the card's
   toggles at the top right, the chart or list under them). `Pair` puts two cards side by side from 960px:
-  - Playback: Plays over time (Measure and Split toggles); When people watch | Peak streams; Active people.
+  - Live (`LiveTab.tsx`, `liveModel.ts`, hooks in `api/queries/liveActivity.ts`): the open sessions from
+    `GET /api/v1/admin/streams`, read every 5 seconds while the tab is open (the event stream has no kind for sessions,
+    so it polls), and the 24 hour metrics from `GET /api/v1/admin/metrics` (5 minute buckets, every 30 seconds).
+    Figures: Send speed (the listed sessions' rates added up), Streams, Direct play, Transcoding, Idle (five across
+    from 960px). **Open sessions** is a `DataTable` (User, Title, Playback with its reason, Client, Bitrate, Started,
+    Last request; it becomes cards on a narrow page) with a search box (user, title or client) and a Group toggle (No
+    grouping, By user, By title; each group is its own table under a heading, all sharing the one sort, which the
+    table takes as the `sort` and `onSortChange` props). A click or Enter on a row opens a `Drawer` (side; bottom sheet
+    on a phone): session, source video and audio, output, protocol and packager, times and id. If the session closes
+    while the drawer is open, the drawer keeps its last details and says so. Under the table: Send speed and Open
+    streams over the last 24 hours.
+  - Playback: Plays over time (Measure and Split toggles); Viewing time (plays by hour of the day and by day of the
+    week, side by side, added up from the 168-cell week grid in the chosen time zone); When people watch | Peak streams
+    (View toggle: Lines is streams and transcodes, Stacked is direct play plus transcodes as columns, Total is one
+    line); Active people.
   - Titles: the "Rank the lists by" toggle at the right; Movies | Shows; Libraries | Often left unfinished.
   - Library: Coverage; Plays by genre | Titles added; Newest unplayed.
-  - People: People (one row per person).
+  - People: People, a `DataTable` (Person, Plays, Watch time, Direct play, Finished, Watched most, Last seen) with a name
+    search, column sort and a pager of 25. Search, sort and paging run in the browser on the whole list in
+    `peopleModel.ts` (`viewPeople`); that is the one function to replace when moss pages the list.
   - Devices: Transcode reasons | Clients; Resolution | Video codec.
   - Bandwidth: Per day (Measure toggle); Data per person.
   - Problems: Over time; Issues by code; Recent issues (with "All issues"); Recent failed starts.

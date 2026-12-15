@@ -4,15 +4,18 @@ import { useInsightsPlayback, type InsightsPlayback } from '../../api/queries/in
 import { ColumnChart, Heatmap, LineChart, durationTicks, type ChartSeries, type Column } from '../../components/charts'
 import { Card, Kpis, Pair, TabBody, type TabProps } from './InsightsParts'
 import {
-  BUCKET_WORD, HOURS, WEEKDAYS_SHORT, bucketNames, count, countTick, durationTick, formatDuration, hourName, momentText, shareOf,
-  plural, sinceHistory, utcDay,
+  BUCKET_WORD, HOURS, WEEKDAYS, WEEKDAYS_SHORT, bucketNames, count, countTick, directPeak, durationTick, formatDuration, hourName, momentText,
+  playsByHour, playsByWeekday, plural, shareOf, sinceHistory, utcDay,
 } from './insightsModel'
 
 type Metric = 'plays' | 'watch'
 type Split = 'type' | 'method'
+type PeakView = 'lines' | 'stacked' | 'total'
 
 const METRIC_LABEL: Record<Metric, string> = { plays: 'Plays', watch: 'Watch time' }
 const SPLIT_LABEL: Record<Split, string> = { type: 'By type', method: 'By method' }
+
+const PEAK_VIEW_LABEL: Record<PeakView, string> = { lines: 'Lines', stacked: 'Stacked', total: 'Total' }
 
 const SERIES: Record<Split, ChartSeries[]> = {
   type: [{ id: 'movies', name: 'Movies', color: '1' }, { id: 'episodes', name: 'Episodes', color: '2' }],
@@ -27,6 +30,12 @@ function split(b: Bucket, metric: Metric, by: Split): number[] {
   return metric === 'plays' ? [b.direct_plays, b.transcode_plays] : [b.direct_watch_ms, b.transcode_watch_ms]
 }
 
+const PEAK_SERIES: Record<PeakView, ChartSeries[]> = {
+  lines: [{ id: 'streams', name: 'Streams', color: '1' }, { id: 'transcodes', name: 'Transcodes', color: '2' }],
+  stacked: [{ id: 'direct', name: 'Direct play', color: '1' }, { id: 'transcodes', name: 'Transcodes', color: '2' }],
+  total: [{ id: 'streams', name: 'Streams', color: 'accent' }],
+}
+
 /** The 7 by 24 grid: which hours of the week plays start in. Only every sixth hour is labelled over the grid. */
 const HOUR_MARKS = [0, 6, 12, 18]
 
@@ -35,6 +44,7 @@ export function PlaybackTab({ filters, all }: TabProps) {
   const query = useInsightsPlayback(filters)
   const [metric, setMetric] = useState<Metric>('plays')
   const [by, setBy] = useState<Split>('type')
+  const [peakView, setPeakView] = useState<PeakView>('lines')
   return (
     <TabBody query={query} what="the playback figures" all={all}>
       {(data) => {
@@ -92,25 +102,62 @@ export function PlaybackTab({ filters, all }: TabProps) {
               </Card>
               <Card
                 title="Peak streams"
-                about="The most streams open at once on each day (UTC), and how many of them transcoded. This counts the whole server: the library and user filters do not apply."
+                about="The most streams open at once on each day (UTC), and how many of them transcoded. Lines draw streams and transcodes; Stacked splits each day's peak into direct play and transcodes; Total draws the peak alone. This counts the whole server: the library and user filters do not apply."
+                actions={<Segmented label="View" options={['lines', 'stacked', 'total']} labels={PEAK_VIEW_LABEL} value={peakView} onChange={(v) => setPeakView(v as PeakView)} />}
               >
-                <ColumnChart
-                  label="Most streams open at once per day, whole server"
-                  category="Day"
-                  series={[{ id: 'streams', name: 'Streams', color: 'accent' }]}
-                  columns={data.peaks.map((d) => ({
-                    key: d.day,
-                    label: utcDay.short(d.day),
-                    long: utcDay.long(d.day),
-                    values: [d.peak_streams],
-                    extra: [{ name: 'Transcodes', value: count(d.peak_transcodes) }],
-                  }))}
-                  format={count}
-                  tick={countTick}
-                  empty="The server recorded no streams in this range."
-                />
+                {peakView === 'stacked' ? (
+                  <ColumnChart
+                    label="Most streams open at once per day, direct play and transcode, whole server"
+                    category="Day"
+                    series={PEAK_SERIES.stacked}
+                    columns={data.peaks.map((d) => ({ key: d.day, label: utcDay.short(d.day), long: utcDay.long(d.day), values: [directPeak(d), d.peak_transcodes] }))}
+                    format={count}
+                    tick={countTick}
+                    empty="The server recorded no streams in this range."
+                  />
+                ) : (
+                  <LineChart
+                    label={peakView === 'lines' ? 'Most streams and transcodes open at once per day, whole server' : 'Most streams open at once per day, whole server'}
+                    category="Day"
+                    series={PEAK_SERIES[peakView]}
+                    points={data.peaks.map((d) => ({
+                      key: d.day,
+                      label: utcDay.short(d.day),
+                      long: utcDay.long(d.day),
+                      values: peakView === 'lines' ? [d.peak_streams, d.peak_transcodes] : [d.peak_streams],
+                    }))}
+                    format={count}
+                    tick={countTick}
+                    empty="The server recorded no streams in this range."
+                  />
+                )}
               </Card>
             </Pair>
+            <Card
+              title="Viewing time"
+              about={`Plays by the hour of the day and by the day of the week they started, in the ${range.tz} time zone, added over the whole range.`}
+            >
+              <div className="ins-split">
+                <ColumnChart
+                  label="Plays by hour of the day"
+                  category="Hour"
+                  series={[{ id: 'plays', name: 'Plays', color: 'accent' }]}
+                  columns={playsByHour(data.hours).map((n, h) => ({ key: HOURS[h]!, label: HOURS[h]!, long: `${HOURS[h]}:00–${HOURS[(h + 1) % 24]}:00`, values: [n] }))}
+                  format={count}
+                  tick={countTick}
+                  empty="No plays started in this range."
+                />
+                <ColumnChart
+                  label="Plays by day of the week"
+                  category="Day"
+                  series={[{ id: 'plays', name: 'Plays', color: 'accent' }]}
+                  columns={playsByWeekday(data.hours).map((n, d) => ({ key: WEEKDAYS[d]!, label: WEEKDAYS_SHORT[d]!, long: WEEKDAYS[d]!, values: [n] }))}
+                  format={count}
+                  tick={countTick}
+                  empty="No plays started in this range."
+                />
+              </div>
+            </Card>
             <Card title="Active people" about={`How many different people played something each ${BUCKET_WORD[range.bucket].toLowerCase()}.`}>
               <LineChart
                 label={`People who played something per ${BUCKET_WORD[range.bucket].toLowerCase()}`}

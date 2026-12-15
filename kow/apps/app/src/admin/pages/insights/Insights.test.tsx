@@ -12,6 +12,7 @@ type S = components['schemas']
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
+  vi.useRealTimers()
 })
 
 const json = (body: unknown, status = 200) =>
@@ -72,7 +73,7 @@ const tile = (name: string) => screen.getByRole('group', { name })
 
 test('the playback tab shows its figures and charts, and asks for the range, time zone and filters in the address', async () => {
   const asked = stub({ '/api/v1/admin/insights/playback': () => json(playback()) })
-  renderAt('/insights?range=7d&library=l1&user=u1')
+  renderAt('/insights?tab=playback&range=7d&library=l1&user=u1')
   await screen.findByRole('region', { name: 'Overview' })
   expect(within(tile('Plays')).getByText('12')).toBeInTheDocument()
   expect(within(tile('Plays')).getByText('5 movies · 7 episodes')).toBeInTheDocument()
@@ -82,7 +83,7 @@ test('the playback tab shows its figures and charts, and asks for the range, tim
   expect(screen.getByRole('figure', { name: 'Plays per day, movies and episodes' })).toBeInTheDocument()
   expect(screen.getByRole('figure', { name: 'Plays by hour of the week' })).toBeInTheDocument()
   expect(screen.getByRole('figure', { name: 'People who played something per day' })).toBeInTheDocument()
-  expect(screen.getByRole('figure', { name: 'Most streams open at once per day, whole server' })).toBeInTheDocument()
+  expect(screen.getByRole('figure', { name: 'Most streams and transcodes open at once per day, whole server' })).toBeInTheDocument()
   expect(screen.getByRole('region', { name: 'Peak streams' })).toHaveTextContent('the library and user filters do not apply')
 
   const call = asked[0]!
@@ -102,7 +103,7 @@ test('the playback tab shows its figures and charts, and asks for the range, tim
 
 test('the default range is the last 30 days with no filters', async () => {
   const asked = stub({ '/api/v1/admin/insights/playback': () => json(playback()) })
-  renderAt('/insights')
+  renderAt('/insights?tab=playback')
   await screen.findByRole('region', { name: 'Overview' })
   expect(asked[0]!.searchParams.get('from')).toBe(rangeStart('30d', new Date()))
   expect(asked[0]!.searchParams.has('library_id')).toBe(false)
@@ -117,7 +118,7 @@ test('the default range is the last 30 days with no filters', async () => {
 
 test('choosing a range preset asks again for that range', async () => {
   const asked = stub({ '/api/v1/admin/insights/playback': () => json(playback()) })
-  renderAt('/insights')
+  renderAt('/insights?tab=playback')
   await screen.findByRole('region', { name: 'Overview' })
   fireEvent.click(screen.getByRole('button', { name: '90 days' }))
   await waitFor(() => expect(asked.at(-1)!.searchParams.get('from')).toBe(rangeStart('90d', new Date())))
@@ -127,7 +128,7 @@ test('choosing a range preset asks again for that range', async () => {
 
 test('a Custom range sends the start of its first day and the end of its last day, in the chosen time zone', async () => {
   const asked = stub({ '/api/v1/admin/insights/playback': () => json(playback()) })
-  renderAt('/insights?range=custom&from=2026-11-01&to=2026-11-30&tz=Asia/Tokyo')
+  renderAt('/insights?tab=playback&range=custom&from=2026-11-01&to=2026-11-30&tz=Asia/Tokyo')
   await screen.findByRole('region', { name: 'Overview' })
   const call = asked.at(-1)!
   expect(call.searchParams.get('from')).toBe('2026-10-31T15:00:00.000Z')
@@ -143,7 +144,7 @@ test('a Custom range sends the start of its first day and the end of its last da
 
 test('choosing Custom shows the days of the range before it, and a last day of today leaves the end to moss', async () => {
   const asked = stub({ '/api/v1/admin/insights/playback': () => json(playback()) })
-  renderAt('/insights?range=7d')
+  renderAt('/insights?tab=playback&range=7d')
   await screen.findByRole('region', { name: 'Overview' })
   fireEvent.click(screen.getByRole('button', { name: 'Custom' }))
   expect(await screen.findByLabelText('First day')).toHaveValue(dayText(new Date(rangeStart('7d', new Date())), browserZone()))
@@ -155,7 +156,7 @@ test('choosing Custom shows the days of the range before it, and a last day of t
 
 test('choosing a time zone asks for the range cut in that zone', async () => {
   const asked = stub({ '/api/v1/admin/insights/playback': () => json(playback()) })
-  renderAt('/insights')
+  renderAt('/insights?tab=playback')
   await screen.findByRole('region', { name: 'Overview' })
   fireEvent.click(screen.getByRole('button', { name: /^Time zone: / }))
   fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Pacific/Honolulu' }))
@@ -184,19 +185,19 @@ test('Reset clears the range, the time zone and the filters, and keeps the tab',
 
 test('with no history yet the tab says that recording starts now', async () => {
   stub({ '/api/v1/admin/insights/playback': () => json(playback({ range: range({ history_since: null }) })) })
-  renderAt('/insights')
+  renderAt('/insights?tab=playback')
   expect(await screen.findByRole('note')).toHaveTextContent('No playback has been recorded yet. kownip records each playback session from now on')
 })
 
 test('a range that starts before the history says when the history starts', async () => {
   stub({ '/api/v1/admin/insights/playback': () => json(playback({ range: range({ history_since: '2026-12-10T08:00:00Z' }) })) })
-  renderAt('/insights')
+  renderAt('/insights?tab=playback')
   expect(await screen.findByRole('note')).toHaveTextContent('Playback history starts on Dec 10, 2026. Nothing was recorded before that date')
 })
 
 test('a range inside the history has no note', async () => {
   stub({ '/api/v1/admin/insights/playback': () => json(playback()) })
-  renderAt('/insights')
+  renderAt('/insights?tab=playback')
   await screen.findByRole('region', { name: 'Overview' })
   expect(screen.queryByRole('note')).not.toBeInTheDocument()
 })
@@ -209,18 +210,18 @@ test('an empty range says so in place of each chart', async () => {
     peaks: [],
   })
   stub({ '/api/v1/admin/insights/playback': () => json(empty) })
-  renderAt('/insights')
+  renderAt('/insights?tab=playback')
   await screen.findByRole('region', { name: 'Overview' })
   expect(within(tile('Completion rate')).getByText('—')).toBeInTheDocument()
   expect(within(tile('Peak streams')).getByText('No peak recorded in this range')).toBeInTheDocument()
   expect(screen.getAllByText('Nobody played anything in this range.')).toHaveLength(2)
-  expect(screen.getByText('No plays started in this range.')).toBeInTheDocument()
+  expect(screen.getAllByText('No plays started in this range.')).toHaveLength(3)
   expect(screen.getByText('The server recorded no streams in this range.')).toBeInTheDocument()
 })
 
 test('a failed answer is the tab\'s own error, with Retry', async () => {
   stub({ '/api/v1/admin/insights/playback': () => json({ error: { code: 'internal', message: 'disk gone' } }, 500) })
-  renderAt('/insights')
+  renderAt('/insights?tab=playback')
   const alert = await screen.findByRole('alert')
   expect(alert).toHaveTextContent('Could not load the playback figures')
   expect(within(alert).getByRole('button', { name: 'Retry' })).toBeInTheDocument()
@@ -271,29 +272,6 @@ test('the library tab shows growth, coverage, the newest unplayed titles and gen
   expect(within(coverage).getByText('5 of 20 titles played')).toBeInTheDocument()
   expect(within(screen.getByRole('list', { name: 'Newest unplayed titles' })).getByRole('link', { name: 'Heat (1995)' })).toBeInTheDocument()
   expect(within(screen.getByRole('list', { name: 'Plays by genre' })).getByText('7 plays')).toBeInTheDocument()
-})
-
-test('the people tab has a row per person with a Live pill for who is watching now', async () => {
-  const people: S['InsightsPeople'] = {
-    range: range(),
-    summary: { active_users: 2, plays: 9, watch_ms: 9_000_000 },
-    users: [
-      { id: 'u1', name: 'Ada Lovelace', plays: 6, watch_ms: 7_200_000, direct_pct: 50, completed_pct: 83.3, last_seen_at: '2026-12-13T20:00:00Z', live: true, top_title: heat },
-      { id: 'u2', name: 'Bob', plays: 3, watch_ms: 1_800_000, direct_pct: 100, completed_pct: 0, last_seen_at: '2026-12-01T20:00:00Z', live: false, top_title: null },
-    ],
-  }
-  stub({ '/api/v1/admin/insights/people': () => json(people) })
-  renderAt('/insights?tab=people')
-  const rows = within(await screen.findByRole('list', { name: 'People by watch time' })).getAllByRole('listitem')
-  expect(rows).toHaveLength(2)
-  expect(rows[0]).toHaveTextContent('Ada Lovelace')
-  expect(rows[0]).toHaveTextContent('AL')
-  expect(rows[0]).toHaveTextContent('Live')
-  expect(rows[0]).toHaveTextContent('6 plays · 50% direct · 83% finished')
-  expect(within(rows[0]!).getByRole('link', { name: 'Heat (1995)' })).toBeInTheDocument()
-  expect(rows[0]).toHaveTextContent('Watch time 2 h')
-  expect(rows[1]).not.toHaveTextContent('Live')
-  expect(rows[1]).not.toHaveTextContent('Watched most')
 })
 
 test('the devices tab shows direct play against transcode, clients, reasons, resolutions and codecs', async () => {
@@ -366,11 +344,308 @@ test('the open tab is kept in the address, and a click on another tab asks for i
     '/api/v1/admin/insights/playback': () => json(playback()),
     '/api/v1/admin/insights/devices': () => json({ range: range(), summary: { sessions: 0, direct: 0, transcode: 0 }, clients: [], reasons: [], resolutions: [], codecs: [] }),
   })
-  renderAt('/insights')
+  renderAt('/insights?tab=playback')
   await screen.findByRole('region', { name: 'Overview' })
   fireEvent.click(screen.getByRole('tab', { name: 'Devices' }))
   expect(await screen.findByText('No client played anything in this range.')).toBeInTheDocument()
   expect(asked.map((u) => u.pathname)).toContain('/api/v1/admin/insights/devices')
   expect(screen.getByRole('tab', { name: 'Devices' })).toHaveAttribute('aria-selected', 'true')
   expect(screen.getByRole('tabpanel')).toHaveAccessibleName('Devices')
+})
+const person = (i: number, over: Partial<S['InsightsPeople']['users'][number]> = {}): S['InsightsPeople']['users'][number] => ({
+  id: `p${i}`, name: `Person ${String(i).padStart(2, '0')}`, plays: i, watch_ms: i * 600_000, direct_pct: 50, completed_pct: 50,
+  last_seen_at: `2026-12-${String((i % 28) + 1).padStart(2, '0')}T20:00:00Z`, live: false, top_title: null, ...over,
+})
+
+const peopleBody = (users: S['InsightsPeople']['users']): S['InsightsPeople'] => ({
+  range: range(),
+  summary: { active_users: users.length, plays: 9, watch_ms: 9_000_000 },
+  users,
+})
+
+/** The names in the People table, top to bottom. */
+const personNames = () =>
+  within(screen.getByRole('table', { name: 'People by plays and watch time' })).getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('cell')[0]!.textContent)
+
+test('the people tab has a row per person with a Live pill for who is watching now', async () => {
+  stub({
+    '/api/v1/admin/insights/people': () => json(peopleBody([
+      { id: 'u1', name: 'Ada Lovelace', plays: 6, watch_ms: 7_200_000, direct_pct: 50, completed_pct: 83.3, last_seen_at: '2026-12-13T20:00:00Z', live: true, top_title: heat },
+      { id: 'u2', name: 'Bob', plays: 3, watch_ms: 1_800_000, direct_pct: 100, completed_pct: 0, last_seen_at: '2026-12-01T20:00:00Z', live: false, top_title: null },
+    ])),
+  })
+  renderAt('/insights?tab=people')
+  const table = await screen.findByRole('table', { name: 'People by plays and watch time' })
+  const rows = within(table).getAllByRole('row').slice(1)
+  expect(rows).toHaveLength(2)
+  expect(rows[0]).toHaveTextContent('Ada Lovelace')
+  expect(rows[0]).toHaveTextContent('AL')
+  expect(rows[0]).toHaveTextContent('Live')
+  expect(within(rows[0]!).getAllByRole('cell').map((c) => c.textContent)).toEqual(expect.arrayContaining(['6', '2 h', '50%', '83%']))
+  expect(within(rows[0]!).getByRole('link', { name: 'Heat (1995)' })).toBeInTheDocument()
+  expect(rows[1]).not.toHaveTextContent('Live')
+})
+
+test('the people tab searches names, sorts by a column and pages in the browser', async () => {
+  const users = Array.from({ length: 30 }, (_, i) => person(i + 1))
+  const asked = stub({ '/api/v1/admin/insights/people': () => json(peopleBody(users)) })
+  renderAt('/insights?tab=people')
+  await screen.findByRole('table', { name: 'People by plays and watch time' })
+  // most watch time first, 25 to a page
+  expect(personNames()).toHaveLength(25)
+  expect(personNames()[0]).toContain('Person 30')
+  expect(screen.getByText('Page 1 of 2')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: /Next/ }))
+  expect(personNames()).toHaveLength(5)
+  expect(personNames()[0]).toContain('Person 05')
+  expect(screen.getByText('Page 2 of 2')).toBeInTheDocument()
+
+  // a click on a header sorts the whole list and goes back to the first page
+  fireEvent.click(screen.getByRole('button', { name: 'Person' }))
+  expect(personNames()[0]).toContain('Person 01')
+  expect(screen.getByText('Page 1 of 2')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Person' }))
+  expect(personNames()[0]).toContain('Person 30')
+
+  // search by name
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Search people by name' }), { target: { value: 'person 2' } })
+  expect(personNames()).toHaveLength(10)
+  expect(screen.getByRole('status')).toHaveTextContent('10 people match "person 2"')
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Search people by name' }), { target: { value: 'nobody' } })
+  expect(screen.getByText('No person\'s name contains "nobody".')).toBeInTheDocument()
+  // no second call: the list was read once
+  expect(asked.filter((u) => u.pathname.endsWith('/people'))).toHaveLength(1)
+})
+
+const hourCell = (day: number, hour: number) => day * 24 + hour
+
+test('the playback tab adds the week grid up by hour of the day and by day of the week', async () => {
+  const hours = Array.from({ length: 168 }, () => 0)
+  hours[hourCell(0, 20)] = 5 // Monday 20:00
+  hours[hourCell(2, 20)] = 4 // Wednesday 20:00
+  hours[hourCell(6, 3)] = 1 // Sunday 03:00
+  stub({ '/api/v1/admin/insights/playback': () => json(playback({ hours })) })
+  renderAt('/insights?tab=playback')
+  await screen.findByRole('region', { name: 'Viewing time' })
+  expect(screen.getByRole('region', { name: 'Viewing time' })).toHaveTextContent('in the UTC time zone')
+  const byHour = screen.getByRole('region', { name: 'Plays by hour of the day, as a table' })
+  expect(within(byHour).getAllByRole('row')).toHaveLength(25)
+  expect(within(within(byHour).getByRole('row', { name: /^20:00–21:00/ })).getAllByRole('cell')[0]).toHaveTextContent('9')
+  expect(within(within(byHour).getByRole('row', { name: /^03:00–04:00/ })).getAllByRole('cell')[0]).toHaveTextContent('1')
+  const byDay = screen.getByRole('region', { name: 'Plays by day of the week, as a table' })
+  expect(within(byDay).getAllByRole('row')).toHaveLength(8)
+  expect(within(within(byDay).getByRole('row', { name: /^Monday/ })).getAllByRole('cell')[0]).toHaveTextContent('5')
+  expect(within(within(byDay).getByRole('row', { name: /^Wednesday/ })).getAllByRole('cell')[0]).toHaveTextContent('4')
+  expect(within(within(byDay).getByRole('row', { name: /^Sunday/ })).getAllByRole('cell')[0]).toHaveTextContent('1')
+})
+
+test('peak streams switch between lines, stacked columns and one total line', async () => {
+  stub({
+    '/api/v1/admin/insights/playback': () => json(playback({
+      peaks: [{ day: '2026-12-01', peak_streams: 5, peak_transcodes: 2, peak_bytes_per_s: 1, bytes: 1 }],
+    })),
+  })
+  renderAt('/insights?tab=playback')
+  const card = await screen.findByRole('region', { name: 'Peak streams' })
+  // Lines: streams and transcodes
+  expect(screen.getByRole('radio', { name: 'Lines' })).toBeChecked()
+  let table = within(card).getByRole('region', { name: 'Most streams and transcodes open at once per day, whole server, as a table' })
+  expect(within(table).getAllByRole('columnheader').map((c) => c.textContent)).toEqual(['Day', 'Streams', 'Transcodes'])
+  expect(within(table).getAllByRole('cell').map((c) => c.textContent)).toEqual(['5', '2'])
+  // Stacked: direct play is streams minus transcodes
+  fireEvent.click(screen.getByRole('radio', { name: 'Stacked' }))
+  table = within(card).getByRole('region', { name: 'Most streams open at once per day, direct play and transcode, whole server, as a table' })
+  expect(within(table).getAllByRole('columnheader').map((c) => c.textContent)).toEqual(['Day', 'Direct play', 'Transcodes', 'Total'])
+  expect(within(table).getAllByRole('cell').map((c) => c.textContent)).toEqual(['3', '2', '5'])
+  // Total: one line
+  fireEvent.click(screen.getByRole('radio', { name: 'Total' }))
+  table = within(card).getByRole('region', { name: 'Most streams open at once per day, whole server, as a table' })
+  expect(within(table).getAllByRole('columnheader').map((c) => c.textContent)).toEqual(['Day', 'Streams'])
+  expect(within(table).getAllByRole('cell').map((c) => c.textContent)).toEqual(['5'])
+})
+
+const NOW = Date.now()
+const ago = (s: number) => new Date(NOW - s * 1000).toISOString()
+
+const session = (id: string, over: Partial<S['StreamSession']>): S['StreamSession'] => ({
+  id, user: { id: 'u1', name: 'Ada' }, item: { id: 'm1', kind: 'movie', title: 'Heat', year: 1995 }, started_at: ago(3600), last_seen_at: ago(2),
+  idle: false, mode: 'remux', client: { name: 'Living room TV' }, bitrate_bps: 8_000_000, ...over,
+})
+
+const streams = (): S['Streams'] => ({
+  active: 3,
+  transcodes: 1,
+  items: [
+    session('s1', {}),
+    session('s2', {
+      user: { id: 'u2', name: 'Bob' }, item: { id: 'e1', kind: 'episode', title: 'Hello, Ms. Cobel', series_title: 'Severance', season: 1, episode: 2 },
+      mode: 'transcode', transcode_reason: 'codec_unsupported', client: { name: 'Safari' }, bitrate_bps: 4_000_000, started_at: ago(600),
+      protocol: 'hls', packager: 'mpegts', duration_ms: 3_000_000, position_ms: 600_000,
+      video: { codec: 'hevc', width: 3840, height: 2160 }, audio: { codec: 'eac3', channels: 6, language: 'eng' }, output: { video_codec: 'h264', max_height: 1080, bitrate_bps: 6_000_000 },
+    }),
+    session('s3', {
+      item: { id: 'e2', kind: 'episode', title: 'Half Loop', series_title: 'Severance', season: 1, episode: 3 }, client: undefined, idle: true,
+      bitrate_bps: undefined, started_at: ago(1800), last_seen_at: ago(120),
+    }),
+  ],
+})
+
+const metrics = (): S['MetricsHistory'] => ({
+  window_s: 900,
+  step_s: 300,
+  samples: [
+    { time: '2026-12-14T10:05:00Z', cpu: { process_pct: 10 }, net: { out_bytes_per_s: 1_048_576 }, streams: 2, transcodes: 1 },
+    null,
+    { time: '2026-12-14T10:15:00Z', cpu: { process_pct: 20 }, net: { out_bytes_per_s: 2_097_152 }, streams: 3, transcodes: 1 },
+  ],
+})
+
+const liveStub = (body: S['Streams'] = streams()) =>
+  stub({ '/api/v1/admin/streams': () => json(body), '/api/v1/admin/metrics': () => json(metrics()) })
+
+/** The users in the Open sessions table, top to bottom. */
+const sessionUsers = (name = 'Open sessions') =>
+  within(screen.getByRole('table', { name })).getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('cell')[0]!.textContent)
+
+test('Live is the first tab and the default, with no filter row, and an empty tab value opens it too', async () => {
+  const asked = liveStub()
+  renderAt('/insights')
+  await screen.findByRole('table', { name: 'Open sessions' })
+  expect(screen.getAllByRole('tab').map((t) => t.textContent)[0]).toBe('Live')
+  expect(screen.getByRole('tab', { name: 'Live' })).toHaveAttribute('aria-selected', 'true')
+  expect(screen.getByRole('tabpanel')).toHaveAccessibleName('Live')
+  expect(screen.getByRole('heading', { level: 1, name: 'Insights' })).toBeInTheDocument()
+  expect(screen.queryByRole('group', { name: 'Filters' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Reset' })).not.toBeInTheDocument()
+  // no range call: live data has none
+  expect(asked).toHaveLength(0)
+  cleanup()
+  liveStub()
+  renderAt('/insights?tab=')
+  expect(await screen.findByRole('table', { name: 'Open sessions' })).toBeInTheDocument()
+  cleanup()
+  stub({ '/api/v1/admin/insights/playback': () => json(playback()) })
+  renderAt('/insights?tab=playback')
+  await screen.findByRole('region', { name: 'Overview' })
+  expect(screen.getByRole('group', { name: 'Filters' })).toBeInTheDocument()
+})
+
+test('the Live tab shows the summary and a row per open session', async () => {
+  // The ages are read against the clock: hold it at NOW, so a slow run does not turn "just now" into "5 s ago".
+  vi.useFakeTimers({ toFake: ['Date'], now: NOW })
+  liveStub()
+  renderAt('/insights')
+  const table = await screen.findByRole('table', { name: 'Open sessions' })
+  expect(within(tile('Send speed')).getByText('12 Mb/s')).toBeInTheDocument()
+  expect(within(tile('Streams')).getByText('3')).toBeInTheDocument()
+  expect(within(tile('Direct play')).getByText('2')).toBeInTheDocument()
+  expect(within(tile('Transcoding')).getByText('1')).toBeInTheDocument()
+  expect(within(tile('Idle')).getByText('1')).toBeInTheDocument()
+  expect(within(table).getAllByRole('columnheader').map((h) => h.textContent?.replace(/[↑↓]/g, ''))).toEqual(
+    ['User', 'Title', 'Playback', 'Client', 'Bitrate', 'Started', 'Last request'],
+  )
+  const rows = within(table).getAllByRole('row').slice(1)
+  expect(rows).toHaveLength(3)
+  // newest first: Bob (10 min ago), the idle session (30 min), then Ada (1 h)
+  expect(rows[0]).toHaveTextContent('Bob')
+  expect(rows[0]).toHaveTextContent('Severance S01E02 · Hello, Ms. Cobel')
+  expect(rows[0]).toHaveTextContent('TranscodeBecause the player does not support the codec')
+  expect(rows[0]).toHaveTextContent('Safari')
+  expect(rows[0]).toHaveTextContent('4 Mb/s')
+  expect(rows[0]).toHaveTextContent('just now')
+  expect(rows[1]).toHaveTextContent('Idle')
+  expect(rows[1]).toHaveTextContent('Not named')
+  expect(rows[1]).toHaveTextContent('2 min ago')
+  expect(rows[2]).toHaveTextContent('Ada')
+  expect(rows[2]).toHaveTextContent('Heat (1995)')
+  expect(rows[2]).toHaveTextContent('Direct play')
+  expect(rows[2]).toHaveTextContent('Living room TV')
+  expect(rows[2]).toHaveTextContent('8 Mb/s')
+  // the 24 hour history from the metrics
+  expect(await screen.findByRole('figure', { name: 'Media send speed over the last 24 hours' })).toBeInTheDocument()
+  expect(screen.getByRole('figure', { name: 'Open streams and transcodes over the last 24 hours' })).toBeInTheDocument()
+})
+
+test('the Live tab searches by user, title or client', async () => {
+  liveStub()
+  renderAt('/insights')
+  await screen.findByRole('table', { name: 'Open sessions' })
+  const search = screen.getByRole('searchbox', { name: 'Search sessions by user, title or client' })
+  fireEvent.change(search, { target: { value: 'safari' } })
+  expect(sessionUsers()).toEqual(['Bob'])
+  fireEvent.change(search, { target: { value: 'severance' } })
+  expect(sessionUsers()).toHaveLength(2)
+  fireEvent.change(search, { target: { value: 'ada' } })
+  expect(sessionUsers()).toEqual(['Ada', 'Ada'])
+  fireEvent.change(search, { target: { value: 'zzz' } })
+  expect(screen.getByText('No open session has a user, title or client that contains "zzz".')).toBeInTheDocument()
+})
+
+test('the Live tab sorts by a column', async () => {
+  liveStub()
+  renderAt('/insights')
+  await screen.findByRole('table', { name: 'Open sessions' })
+  fireEvent.click(screen.getByRole('button', { name: 'User' }))
+  expect(sessionUsers()).toEqual(['Ada', 'Ada', 'Bob'])
+  fireEvent.click(screen.getByRole('button', { name: /^User/ }))
+  expect(sessionUsers()).toEqual(['Bob', 'Ada', 'Ada'])
+  fireEvent.click(screen.getByRole('button', { name: 'Bitrate' }))
+  // ascending: 4 Mb/s, 8 Mb/s, and the idle session with no rate last
+  expect(sessionUsers()).toEqual(['Bob', 'Ada', 'Ada'])
+  fireEvent.click(screen.getByRole('button', { name: /^Bitrate/ }))
+  expect(sessionUsers()).toEqual(['Ada', 'Bob', 'Ada'])
+})
+
+test('the Live tab groups sessions by user or by title', async () => {
+  liveStub()
+  renderAt('/insights')
+  await screen.findByRole('table', { name: 'Open sessions' })
+  fireEvent.click(screen.getByRole('radio', { name: 'By user' }))
+  const ada = screen.getByRole('region', { name: 'Sessions of Ada' })
+  expect(within(ada).getByRole('heading', { level: 3 })).toHaveTextContent('Ada · 2 sessions, 0 transcoding')
+  expect(sessionUsers('Sessions of Ada')).toEqual(['Ada', 'Ada'])
+  expect(sessionUsers('Sessions of Bob')).toEqual(['Bob'])
+  fireEvent.click(screen.getByRole('radio', { name: 'By title' }))
+  // the two episodes gather under their show
+  expect(sessionUsers('Sessions of Severance')).toEqual(['Bob', 'Ada'])
+  expect(sessionUsers('Sessions of Heat (1995)')).toEqual(['Ada'])
+  fireEvent.click(screen.getByRole('radio', { name: 'No grouping' }))
+  expect(screen.getByRole('table', { name: 'Open sessions' })).toBeInTheDocument()
+})
+
+test('a click on a session opens everything the stream has in a drawer', async () => {
+  liveStub()
+  renderAt('/insights')
+  const table = await screen.findByRole('table', { name: 'Open sessions' })
+  fireEvent.click(within(table).getByText('Safari'))
+  const drawer = await screen.findByRole('dialog', { name: 'Bob is watching' })
+  const text = drawer.textContent ?? ''
+  expect(text).toContain('Severance S01E02 · Hello, Ms. Cobel')
+  expect(text).toContain('HEVC, 3840×2160 (2160p)')
+  expect(text).toContain('EAC3, 6 channels, eng')
+  expect(text).toContain('Transcoding because the player does not support the codec')
+  expect(text).toContain('H.264, up to 1080p, at most 6 Mb/s')
+  expect(text).toContain('4 Mb/s over the last 10 seconds')
+  expect(text).toContain('HLS, MPEG-TS packaging')
+  expect(text).toContain('50 min')
+  expect(text).toContain('10 min')
+})
+
+test('Refresh on the Live tab reads the sessions again', async () => {
+  const body = streams()
+  const fetched = liveStub(body)
+  expect(fetched).toHaveLength(0)
+  renderAt('/insights')
+  await screen.findByRole('table', { name: 'Open sessions' })
+  const calls = () => (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.filter(([u]) => String(u).includes('/admin/streams')).length
+  const before = calls()
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+  await waitFor(() => expect(calls()).toBeGreaterThan(before))
+})
+
+test('with nobody watching the Live tab says so', async () => {
+  liveStub({ active: 0, transcodes: 0, items: [] })
+  renderAt('/insights')
+  expect(await screen.findByText('Nobody is watching right now. A session shows here when someone starts a playback.')).toBeInTheDocument()
+  expect(within(tile('Streams')).getByText('0')).toBeInTheDocument()
 })
