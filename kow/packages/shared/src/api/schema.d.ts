@@ -322,12 +322,12 @@ export interface paths {
         /**
          * Playback streams
          * @description The open playback sessions: who is watching what, and whether each one
-         *     is a direct play (`remux`) or a transcode. The dashboard's `streams`
+         *     is a direct play (`direct`), a remux (`remux`) or a transcode. The dashboard's `streams`
          *     section holds the same body.
          *
          *     A session opens when a playback is started (`POST /api/v1/items/{id}/playback`)
-         *     and lasts as long as its signed link is in use. There is no stop call.
-         *     A session is `idle` after 30 seconds without a request for its media
+         *     and lasts until the player stops it (`stopPlaybackSession`) or its
+         *     signed link falls out of use. A session is `idle` after 30 seconds without a request for its media
          *     (`KOWNIP_ACCOUNTS_SESSION_IDLE`), is no longer listed after 5 minutes without one
          *     (`KOWNIP_ACCOUNTS_SESSION_DROP`), and is removed when its link expires, whichever
          *     comes first. A request on a still-valid link lists it again. Both gaps
@@ -5401,6 +5401,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/playback/sessions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Stop a playback session
+         * @description A player that closes ends its session (`session_id` of the playback
+         *     response). The session leaves the streams list at once. When no
+         *     other listed session plays the same file, the server also stops that
+         *     file's transcodes that no request is reading from, instead of
+         *     waiting about a minute for them to go idle; segments already made stay
+         *     cached. The signed link keeps working until it expires, so a late
+         *     request is still served (unlisted). Players that never call this are
+         *     handled as before: the session goes idle, then drops.
+         */
+        delete: operations["stopPlaybackSession"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/items/{id}/segments": {
         parameters: {
             query?: never;
@@ -7096,7 +7125,8 @@ export interface paths {
          *     the vod engine. The `token` is the signed link segment from the
          *     playback response, and `path` is the manifest or segment path. The
          *     link `startFileDownload` returns lives here too and serves the
-         *     original file (see that operation).
+         *     original file (see that operation), and so does a direct play's
+         *     (`mode: direct`): the file inline, with byte ranges.
          *     Clients must use the URL returned by `startPlayback` as it is; the
          *     exact paths under `path` belong to vod, not to this contract. The
          *     token is the only credential, so the operation sets no security
@@ -9889,8 +9919,12 @@ export interface components {
             metadata_updated_at?: string;
             files: components["schemas"]["VideoFile"][];
         };
-        /** @description What the client can decode and display. */
+        /**
+         * @description What the client can decode and display. At least one of `protocols`
+         *     and `direct_containers` must be non-empty.
+         */
         ClientProfile: {
+            /** @description The streaming protocols the client plays. May be empty for a client that only plays files directly. */
             protocols: ("hls" | "dash")[];
             packagers: ("mpegts" | "fmp4" | "webm")[];
             video_codecs: string[];
@@ -9906,6 +9940,64 @@ export interface components {
             /** @description The tallest picture the client can decode. Same rules as `max_width`. */
             max_height?: number;
             subtitle_formats?: string[];
+            /**
+             * @description The containers the client plays as files. A file in one of them
+             *     whose selected video and audio fit `video_codecs`, `audio_codecs`
+             *     and the size limits is played directly (`mode: direct`): the URL
+             *     serves the file's own bytes with byte ranges, and the client reads
+             *     every track, subtitles included, from the file. A quality preset
+             *     or `burn_subtitle` rules direct play out. Absent or empty: never
+             *     direct. Browsers that play through MSE leave it empty. `mkv` is
+             *     accepted for `matroska`; any other name is `invalid_profile`.
+             */
+            direct_containers?: ("mp4" | "matroska" | "mkv" | "webm")[];
+            /**
+             * @description Per video codec, what the decoder takes beyond the codec's name.
+             *     A selected video that exceeds one is transcoded, with
+             *     `transcode_reason` naming the limit (`codec_profile`,
+             *     `codec_level`, `bit_depth`, `hdr`), and is never played directly.
+             *     The file's facts come from its probe (profile, level and bit
+             *     depth from the RFC 6381 string; a fact the probe lacks fits). A
+             *     codec with no entry has no limits. Dolby Vision is admitted or
+             *     refused as a whole: the probe does not report its profile.
+             */
+            video_limits?: components["schemas"]["VideoLimit"][];
+            /**
+             * @description Per audio codec, the most channels the client plays. Audio over
+             *     it is converted to AAC (`transcode_reason: audio_channels`) with
+             *     at most the AAC entry's channels, and the video stays a remux.
+             */
+            audio_limits?: components["schemas"]["AudioLimit"][];
+            /**
+             * @description The highest file bitrate the client takes, in bits per second; 0
+             *     or absent means no limit. A file over it is transcoded
+             *     (`transcode_reason: bitrate`) with its video capped at nine tenths
+             *     of it (a lower quality preset's cap wins). A file whose bitrate
+             *     is unknown fits.
+             */
+            max_bitrate_bps?: number;
+        };
+        VideoLimit: {
+            /** @description The codec, in any spelling `video_codecs` takes (`hevc`, `hvc1`, `h265`). */
+            codec: string;
+            /**
+             * @description The profiles the decoder takes; empty or absent means any.
+             *     `h264`: baseline, main, extended, high, high10, high422, high444.
+             *     `hevc`: main, main10, mainstill, rext. `av1`: main, high,
+             *     professional. `vp9`: 0, 1, 2, 3.
+             */
+            profiles?: string[];
+            /** @description The highest level times ten (5.1 is 51; for HEVC the level itself, not the `L153` form). 0 or absent means any. */
+            max_level?: number;
+            /** @description The deepest bit depth (8, 10, 12). 0 or absent means any. */
+            max_bit_depth?: number;
+            /** @description The HDR formats the client shows. Absent means any; empty means SDR only. */
+            hdr?: ("hdr10" | "hlg" | "dolby_vision")[];
+        };
+        AudioLimit: {
+            codec: string;
+            /** @description The most channels (2 stereo, 6 for 5.1); 0 means any. */
+            max_channels: number;
         };
         Preferences: {
             audio_languages?: string[];
@@ -10013,25 +10105,39 @@ export interface components {
             /** @description Processing of selected tracks; a field is omitted when no track of that type is selected. */
             processing: {
                 /** @enum {string} */
-                video?: "remux" | "transcode";
+                video?: "direct" | "remux" | "transcode";
                 /** @enum {string} */
-                audio?: "remux" | "transcode";
+                audio?: "direct" | "remux" | "transcode";
             };
             /**
-             * @description How the stream is produced.
+             * @description How the stream is produced. `direct`: the file as it is (see
+             *     `ClientProfile.direct_containers`), with `protocol: file`.
+             *     `remux`: the engine copies the frames into HLS or DASH.
+             *     `transcode`: the engine re-encodes.
              * @enum {string}
              */
-            mode: "remux" | "transcode";
+            mode: "direct" | "remux" | "transcode";
             /**
              * @description Why kownip chose to transcode. Present only when `mode` is
              *     `transcode`. `codec_unsupported`: a selected track's codec is
-             *     outside the client's profile. `resolution`: only the video's size
-             *     is over the profile's `max_width` or `max_height`; a codec problem
-             *     on any track reports `codec_unsupported` instead. `burn_subtitle`
-             *     wins over `quality` when both are requested.
+             *     outside the client's profile. `resolution`: the video's size is
+             *     over the profile's `max_width` or `max_height`. `codec_profile`,
+             *     `codec_level`, `bit_depth`, `hdr`: the video exceeds its
+             *     `video_limits` entry. `audio_channels`: the audio exceeds its
+             *     `audio_limits` entry. `bitrate`: the file is over
+             *     `max_bitrate_bps`. When several apply, the first in that order
+             *     wins, and a codec problem on any track reports
+             *     `codec_unsupported`. `burn_subtitle` wins over `quality` when both
+             *     are requested.
              * @enum {string}
              */
-            transcode_reason?: "codec_unsupported" | "resolution" | "quality" | "burn_subtitle";
+            transcode_reason?: "codec_unsupported" | "resolution" | "quality" | "burn_subtitle" | "codec_profile" | "codec_level" | "bit_depth" | "hdr" | "bitrate" | "audio_channels";
+            /**
+             * @description The playback session the link was issued for. A player that
+             *     closes passes it to `stopPlaybackSession`. It is not the link
+             *     token and opens nothing.
+             */
+            session_id?: string;
             /**
              * @description Signed, relative to the server origin. Open it as it is. The
              *     stream lists every text subtitle track the engine serves, and the
@@ -10039,15 +10145,28 @@ export interface components {
              *     draws subtitles itself keeps the stream's subtitle tracks off; a
              *     native player (fullscreen, AirPlay) can show any of them without
              *     a new stream. Picture tracks (PGS) are never in the stream.
+             *     A direct play's URL is the file itself: every track is in it,
+             *     and `subtitle` is null.
              */
             url: string;
             /** Format: date-time */
             expires_at: string;
             file_id: string;
-            /** @enum {string} */
-            protocol: "hls" | "dash";
-            /** @enum {string} */
-            packager: "mpegts" | "fmp4" | "webm";
+            /**
+             * @description `file`: a direct play; `url` serves the file with byte ranges (GET and HEAD).
+             * @enum {string}
+             */
+            protocol: "file" | "hls" | "dash";
+            /**
+             * @description Empty for a direct play.
+             * @enum {string}
+             */
+            packager: "mpegts" | "fmp4" | "webm" | "";
+            /**
+             * @description The file's container. Present for a direct play only.
+             * @enum {string}
+             */
+            container?: "mp4" | "matroska" | "webm";
             /** @description Chosen per-type track numbers; 0 means none. */
             tracks: {
                 video: number;
@@ -12775,22 +12894,22 @@ export interface components {
             /** @description No request for the idle gap; see getStreams. */
             idle: boolean;
             /**
-             * @description `remux` is shown as direct play.
+             * @description `direct`: the file as it is; `remux`: the frames copied into HLS or DASH; `transcode`: re-encoded.
              * @enum {string}
              */
-            mode: "remux" | "transcode";
+            mode: "direct" | "remux" | "transcode";
             /**
              * @description Present only when `mode` is `transcode`.
              * @enum {string}
              */
-            transcode_reason?: "codec_unsupported" | "resolution" | "quality" | "burn_subtitle";
+            transcode_reason?: "codec_unsupported" | "resolution" | "quality" | "burn_subtitle" | "codec_profile" | "codec_level" | "bit_depth" | "hdr" | "bitrate" | "audio_channels";
             /**
-             * @description The protocol the playback was started with.
+             * @description The protocol the playback was started with (`file` for a direct play).
              * @enum {string}
              */
-            protocol?: "hls" | "dash";
+            protocol?: "file" | "hls" | "dash";
             /**
-             * @description The packager the playback was started with.
+             * @description The packager the playback was started with. Absent for a direct play.
              * @enum {string}
              */
             packager?: "mpegts" | "fmp4" | "webm";
@@ -20426,6 +20545,39 @@ export interface operations {
             };
         };
     };
+    stopPlaybackSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Stopped. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            /**
+             * @description No open session with this id for the caller (`not_found`): unknown,
+             *     already stopped or gone, or another user's.
+             */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     getItemSegments: {
         parameters: {
             query?: {
@@ -23325,7 +23477,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description A manifest, segment or subtitle file, or an original file. The type varies. */
+            /** @description A manifest, segment or subtitle file, or an original file (a download or a direct play). The type varies. */
             200: {
                 headers: {
                     [name: string]: unknown;

@@ -26,6 +26,7 @@ import { canControl, findMe, isHostLike, sameId } from '../lounge/roster'
 import { PlayerLounge } from '../lounge/PlayerLounge'
 import { useRoomPresence } from '../lounge/presence'
 import { episodeQuery, filesQuery, itemAudioKeys, itemAudioQuery, itemSubtitleKeys, itemSubtitleQuery, progressKeys, seriesEpisodesQuery, seriesProgressKeys, seriesQuery } from '../queries/titles'
+import { stopPlayback } from '../queries/playback'
 import { DEFAULT_HIDE_CONTROLS, PLAYBACK_DEFAULTS, playbackDocQuery } from '../preferences/playbackDoc'
 import { PLAYER_VOLUME } from '../storageKeys'
 import './PlayerHost.css'
@@ -83,6 +84,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
     kindOf: () => queryClient.fetchQuery(filesQuery(session.id)).then((f) => f.kind, () => undefined),
     onDemandOff: () => queryClient.getQueryData(serverInfoQuery().queryKey)?.acquisition === false,
     notify: setToast,
+    stop: (sessionId) => void stopPlayback(sessionId).catch(() => {}),
     save: (positionMs, durationMs) => void saveProgress(session.id, positionMs, durationMs).then(() => {
       void queryClient.invalidateQueries({ queryKey: progressKeys.item(session.id) })
       void queryClient.invalidateQueries({ queryKey: seriesProgressKeys.all })

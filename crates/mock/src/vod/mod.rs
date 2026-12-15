@@ -26,6 +26,7 @@ use moss_vodengine::{
 pub struct Engine {
     probes: Mutex<BTreeMap<String, MediaInfo>>,
     invalidated: Mutex<Vec<String>>,
+    released: Mutex<Vec<String>>,
     source: Option<std::sync::Arc<dyn moss_vodengine::Source>>,
 }
 
@@ -53,6 +54,7 @@ impl Builder {
         Engine {
             probes: Mutex::new(self.probes),
             invalidated: Mutex::new(Vec::new()),
+            released: Mutex::new(Vec::new()),
             source: self.source,
         }
     }
@@ -123,6 +125,14 @@ impl Engine {
     }
 
     /// The IDs passed to [`Engine::invalidate`], in order, for assertions.
+    /// The ids `release` was called with, in order.
+    pub fn released(&self) -> Vec<String> {
+        self.released
+            .lock()
+            .map(|list| list.clone())
+            .unwrap_or_default()
+    }
+
     pub fn invalidated(&self) -> Vec<String> {
         self.invalidated
             .lock()
@@ -232,6 +242,12 @@ impl moss_vodengine::Engine for Engine {
 
     async fn invalidate(&self, id: &str) {
         if let Ok(mut list) = self.invalidated.lock() {
+            list.push(id.to_string());
+        }
+    }
+
+    async fn release(&self, id: &str) {
+        if let Ok(mut list) = self.released.lock() {
             list.push(id.to_string());
         }
     }

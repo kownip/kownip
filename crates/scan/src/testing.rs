@@ -283,6 +283,8 @@ impl moss_vodengine::Engine for FakeEngine {
         Ok(task(self))
     }
 
+    async fn release(&self, _id: &str) {}
+
     async fn invalidate(&self, id: &str) {
         if let Ok(mut invalidated) = self.invalidated.lock() {
             invalidated.push(id.to_string());

@@ -156,6 +156,10 @@ impl moss_vodengine::Engine for ProbeAnything {
         self.stub.invalidate(id).await
     }
 
+    async fn release(&self, id: &str) {
+        self.stub.release(id).await
+    }
+
     async fn set_hardware(
         &self,
         settings: &moss_vodengine::HWSettings,

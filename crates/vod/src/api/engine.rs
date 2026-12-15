@@ -364,6 +364,13 @@ impl Engine {
         self.engine.invalidate(id.as_ref());
     }
 
+    /// Release stops the transcode runs of id that no request is reading from:
+    /// call it when the file's last viewer stopped watching. Returns how many
+    /// runs it stopped.
+    pub fn release(&self, id: impl AsRef<[u8]>) -> usize {
+        self.engine.release(id.as_ref())
+    }
+
     /// SetHardware changes the hardware settings of a running engine.
     pub fn set_hardware(&self, settings: &HWSettings) -> Result<()> {
         let Some(hw) = &self.hw else {

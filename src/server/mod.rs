@@ -102,6 +102,9 @@ pub struct Deps {
     /// The original-file downloads; when set, `POST /api/v1/files/{id}/download`
     /// is served (the link it issues is served by `video`).
     pub downloads: Option<Arc<moss_files::download::Downloads>>,
+    /// Ends playback sessions; when set, `DELETE /api/v1/playback/sessions/{id}`
+    /// is served.
+    pub playback_stop: Option<Arc<crate::server::playback::PlaybackStop>>,
     /// Other apps' access: when set, the `/x/` per-file URLs and the
     /// access-key admin routes are served.
     pub exports: Option<Arc<moss_files::Exports>>,
@@ -502,6 +505,9 @@ impl Server {
         }
         if let Some(progress) = deps.progress.clone() {
             progress.routes(&mut mux);
+        }
+        if let Some(stop) = deps.playback_stop.clone() {
+            stop.routes(&mut mux);
         }
         if let Some(activity) = deps.activity.clone() {
             activity.routes(&mut mux);
@@ -1163,6 +1169,10 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         activity: Some(Arc::clone(&app.activity)),
         video: Some(video),
         downloads: Some(downloads),
+        playback_stop: Some(Arc::new(crate::server::playback::PlaybackStop::new(
+            Arc::clone(&app.sessions),
+            Arc::clone(&app.engine),
+        ))),
         exports: Some(exports),
         access: Some(Arc::clone(&app.access)),
         data_dir: app.config.data_dir.clone(),

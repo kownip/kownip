@@ -11,7 +11,8 @@ CONSTANTS
   MaxRuns,      \* runs ever started; the next start is refused (ERR_BUSY)
   MaxFails,     \* source reads and launches that fail
   MaxReplans,   \* MAX_REPLANS
-  Bug           \* "none", "unwatched", "endsfinished", "seekwaited", "nojoin", "leakreserve"
+  Bug           \* "none", "unwatched", "endsfinished", "seekwaited", "nojoin", "leakreserve",
+                \* "releasewaited"
 
 VARIABLES cache, run, viewer, fails, badStop
 vars == <<cache, run, viewer, fails, badStop>>
@@ -199,6 +200,14 @@ Leaves(v) ==
   /\ Finish(v, "left")
   /\ UNCHANGED <<cache, run, fails, badStop>>
 
+(* --- Manager::release: moss stops the file's runs that nobody waits on ----- *)
+\* Any time: moss calls it when the last of its sessions of the file stops.
+Release(r) ==
+  /\ Listed(r) /\ (Waiting(r) = {} \/ Bug = "releasewaited")
+  /\ badStop' = (badStop \/ Waiting(r) # {})
+  /\ run' = [run EXCEPT ![r].stopping = TRUE, ![r].reason = "released"]
+  /\ UNCHANGED <<cache, viewer, fails>>
+
 Over == (\A v \in Viewers : viewer[v].pc = "done") /\ UNCHANGED vars
 
 RunStep(r) ==
@@ -207,7 +216,7 @@ RunStep(r) ==
 ViewerStep(v) == Plan(v) \/ Launched(v) \/ Answer(v) \/ RunEnded(v) \/ NotBusy(v)
 
 Next ==
-  \/ \E r \in Runs : RunStep(r) \/ SourceFails(r)
+  \/ \E r \in Runs : RunStep(r) \/ SourceFails(r) \/ Release(r)
   \/ \E v \in Viewers : ViewerStep(v) \/ LaunchFails(v) \/ Leaves(v)
   \/ Over
 
@@ -220,7 +229,7 @@ Spec == Init /\ [][Next]_vars
 NoCutSegmentCached == \A k \in Ks : cache[k] # "cut"
 \* No viewer is told that the file ends before a segment it has (404).
 NoFalsePastEnd == \A v \in Viewers : viewer[v].res # "pastend"
-\* A viewer's seek never stops a run that another viewer waits on.
+\* A viewer's seek, or moss's release, never stops a run that a viewer waits on.
 SeekSparesWaiters == ~badStop
 \* Viewers at one position share one run.
 OneRunPerPosition == \A a, b \in Runs :
