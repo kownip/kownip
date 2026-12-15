@@ -1,14 +1,34 @@
 //! The migration runner and the embedded migrations.
 //!
-//! `migrations/0001_baseline.sql` is the whole schema. In pre-alpha it is
-//! edited in place and old databases are recreated (`moss/AGENTS.md`,
-//! "Migrations"); after pre-alpha, a schema change adds the next numbered
-//! file and an applied migration is never edited.
+//! `migrations/` holds numbered SQL files, applied in order. `0001_baseline.sql`
+//! is the whole schema as it was when numbered migrations started; it is
+//! frozen. A schema change adds the next file (`0002_<what>.sql`) and registers
+//! it in [`MIGRATIONS`]. An applied migration is never edited, because a
+//! running server (one that updates itself on every build, for example) has
+//! already recorded it. `migrate_tests::applied_migrations_never_change` pins
+//! each one's checksum and fails when a file changes.
 //!
 //! `schema_migrations` records each applied migration with the SHA-256 of its
 //! body. A database whose recorded body differs from the embedded one was made
 //! from another version of that migration, and is refused: running on it
 //! would mean running on a schema this build does not match.
+//!
+//! One body runs on SQLite and on Postgres, so it uses the SQL both accept
+//! (`CREATE TABLE`, `ALTER TABLE ... ADD COLUMN`, `DROP COLUMN` on a plain
+//! column, `INSERT ... SELECT`, `CREATE INDEX`). SQLite cannot change a column
+//! type or drop a primary key in place; rebuild the table (create the new one,
+//! copy, drop the old, rename) and recreate its indexes. Never drop a table
+//! that other tables reference: SQLite's drop deletes their rows through the
+//! foreign keys. Each migration runs in one transaction.
+//!
+//! **Squashing.** Folding old migrations into a new baseline is allowed only
+//! when every database that matters is already at the latest migration, and is
+//! meant for a release boundary, at most once per release. A database from
+//! before the squash records versions the new build does not have and is
+//! refused with a message that says so; it has to upgrade through the last
+//! build that still had the old migrations. Write that build's version in the
+//! release notes. Pin the new baseline's checksum in the test, and drop the
+//! checksums of the migrations it replaced.
 
 use std::collections::{HashMap, HashSet};
 
@@ -101,7 +121,10 @@ async fn check_applied(
     if !has_checksum_column(db).await? {
         // An empty table from before the checksum column: no versions to
         // refuse, but the same older build made it.
-        return Err(other_build("schema_migrations has no checksum column"));
+        return Err(other_build(
+            "schema_migrations has no checksum column",
+            REMEDY_RECREATE,
+        ));
     }
     check_checksums(db, migrations).await?;
     Ok(applied)
@@ -125,16 +148,20 @@ async fn has_checksum_column(db: &Db) -> Result<bool, Error> {
 }
 
 /// The refusal for a database another moss build wrote; `detail` says how
-/// this one can tell.
-fn other_build(detail: &str) -> Error {
+/// this one can tell and `remedy` what to do about it.
+fn other_build(detail: &str, remedy: &str) -> Error {
     Error::Message(format!(
-        "{detail}: a different moss build wrote the database; recreate the data folder \
-         in pre-alpha (`./dev reset`), or restore a snapshot from the backups folder"
+        "{detail}: a different moss build wrote the database; {remedy}"
     ))
 }
 
+/// The remedy for a database that this build's migrations cannot reach: it
+/// predates the numbered migrations, so only a new data folder works.
+const REMEDY_RECREATE: &str = "recreate the data folder (`./dev reset`), or restore a snapshot \
+     from the backups folder";
+
 /// The SHA-256 of a migration body, in lowercase hex.
-fn checksum(body: &str) -> String {
+pub(super) fn checksum(body: &str) -> String {
     hex::encode(Sha256::digest(body.as_bytes()))
 }
 
@@ -155,10 +182,16 @@ fn check_known(
         return Ok(());
     }
     unknown.sort_unstable();
-    Err(other_build(&format!(
-        "the database records migrations this build does not have ({})",
-        unknown.join(", ")
-    )))
+    Err(other_build(
+        &format!(
+            "the database records migrations this build does not have ({})",
+            unknown.join(", ")
+        ),
+        "it is newer than this build (run a build that has them), or it was made before the \
+         current baseline (upgrade it through the last build that has its migrations, or \
+         recreate the data folder with `./dev reset`). A snapshot from the backups folder \
+         restores the state before the last migration",
+    ))
 }
 
 /// Fails when an applied migration's recorded checksum differs from the
@@ -187,7 +220,10 @@ async fn check_checksums(
             if *sum != checksum(body) {
                 return Err(Error::Message(format!(
                     "the database was made from a different version of migration {version}: \
-                     in pre-alpha, recreate the data folder (`./dev reset`)"
+                     an applied migration is never edited, so either this build changed the \
+                     file (add the next numbered migration instead) or the database came from \
+                     a build with another version of it; restore a snapshot from the backups \
+                     folder, or recreate the data folder (`./dev reset`)"
                 )));
             }
         }

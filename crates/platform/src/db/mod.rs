@@ -1157,4 +1157,6 @@ impl std::fmt::Debug for Db {
 }
 
 #[cfg(test)]
+mod migrate_tests;
+#[cfg(test)]
 mod tests;
