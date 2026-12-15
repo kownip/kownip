@@ -10,18 +10,6 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
   `playback` preference. Gate: moss shape tests, kow checks, a check in the app. Branch: kow/player-settings-features,
   worktree: /Users/littlerandom/.worktrees/kownip/t3-3d397459-2e92153fb37f1545
 
-- [ ] **DB1. Schema size and write cost** (owner, 2026-12-14). Measured on the dev database (25 titles, 31 MB):
-  `credits` and its indexes are 14 MB, a scan rewrites 10 KB of `media_info` per file to stamp `scan_id`, raw provider
-  payloads are 100-200 KB per title, and SQLite has no planner statistics. Edits `migrations/0001_baseline.sql` (needs
-  `./dev reset` after the merge) and `crates/catalog`, `crates/metadata`, `crates/platform/src/db`.
-  Written, targeted tests pass, not committed: `credits` has no `id` column (episode credits stay as they are: the
-  episode page reads them, also for an episode with no file); `media_info` is in `video_file_media`;
-  `movie_provider_data` and `series_provider_data` are gone with their writes (nothing read them); `PRAGMA optimize`
-  runs in the daily sweep; indexes on `title_history (grab_id)` and `seasons (metadata_id)`; the two `INTEGER` flags
-  on `libraries` are `BOOLEAN`. Left: commit and merge, then `./dev reset`.
-  Gate for all: `make check`. Branch: kownip/database-schema-optimization, worktree:
-  /Users/littlerandom/.worktrees/kownip/t3-b7da9bc4-c52f3b941ca1980b
-
 - [ ] **SL. On-demand files in the database, post lists in a blob store** (owner, 2026-12-14). Replaces the
   `.kownip-stream` marker files. Plan (local): `docs/stream-layouts-plan.md` in the main checkout. Measured on a 6.6 MB
   marker: 57 ms and 56.5 MB per open with 4 readers; every scan reads every marker in full.
