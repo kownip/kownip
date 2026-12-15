@@ -16,6 +16,8 @@ import {
 import { QueryBody, Widget } from './Widget'
 
 const METHODS: ChartSeries[] = [{ id: 'direct', name: 'Direct play', color: '1' }, { id: 'transcode', name: 'Transcode', color: '2' }]
+/** The plays of the last 7 or 30 days: the insights split them in three, so the chart has a Direct stream series. */
+const PLAY_METHODS: ChartSeries[] = [{ id: 'direct', name: 'Direct play', color: '1' }, { id: 'direct-stream', name: 'Direct stream', color: '3' }, { id: 'transcode', name: 'Transcode', color: '2' }]
 
 /** The range picker of a widget: its buttons are named by what the widget is. */
 function LivePicker({ what, value, onChange }: { what: string; value: LiveRange; onChange: (r: LiveRange) => void }) {
@@ -71,10 +73,10 @@ function PlaybackDays({ range, picker }: { range: '7d' | '30d'; picker: ReactNod
           const names = bucketNames(used)
           return (
             <ColumnChart
-              label={`Plays per ${BUCKET_WORD[used.bucket].toLowerCase()}, direct play and transcode`}
+              label={`Plays per ${BUCKET_WORD[used.bucket].toLowerCase()}, direct play, direct stream and transcode`}
               category={BUCKET_WORD[used.bucket]}
-              series={METHODS}
-              columns={series.map((b) => ({ key: b.start, label: names.short(b.start), long: names.long(b.start), values: [b.direct_plays, b.transcode_plays] }))}
+              series={PLAY_METHODS}
+              columns={series.map((b) => ({ key: b.start, label: names.short(b.start), long: names.long(b.start), values: [b.direct_plays, b.direct_stream_plays, b.transcode_plays] }))}
               format={count}
               tick={countTick}
               empty={`Nobody played anything in the ${LIVE_TITLE[range]}.`}
@@ -87,7 +89,7 @@ function PlaybackDays({ range, picker }: { range: '7d' | '30d'; picker: ReactNod
 }
 
 /** Playback activity: the streams open at once (1h, 24h, from the metrics history) or the plays per day (7d, 30d, from
-    the insights), split into direct play and transcode. */
+    the insights), split into direct play and transcode; the plays are split in three, with direct stream. */
 export function PlaybackWidget() {
   const [range, setRange] = useState<LiveRange>('24h')
   const picker = <LivePicker what="Playback activity" value={range} onChange={setRange} />

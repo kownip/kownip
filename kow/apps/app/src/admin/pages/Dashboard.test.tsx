@@ -84,8 +84,8 @@ const history = (stepS: number, n: number, taken: Record<string, unknown>[]) => 
 
 const range = { from: '2026-01-01T00:00:00Z', to: '2026-01-08T00:00:00Z', tz: 'UTC', bucket: 'day', history_since: '2025-12-01T00:00:00Z' }
 const day = (start: string, over: Record<string, unknown> = {}) => ({
-  start, movie_plays: 0, episode_plays: 0, movie_watch_ms: 0, episode_watch_ms: 0, direct_plays: 0, transcode_plays: 0,
-  direct_watch_ms: 0, transcode_watch_ms: 0, people: 0, ...over,
+  start, movie_plays: 0, episode_plays: 0, movie_watch_ms: 0, episode_watch_ms: 0, direct_plays: 0, direct_stream_plays: 0, transcode_plays: 0,
+  direct_watch_ms: 0, direct_stream_watch_ms: 0, transcode_watch_ms: 0, people: 0, ...over,
 })
 const stat = (id: string, title: string, plays: number, kind = 'movie') => ({ title: { kind, id, title, year: 2000 }, plays, watch_ms: plays * 60_000, viewers: 1, completed: plays })
 
@@ -198,7 +198,7 @@ test('playback activity over 24 hours reads the metrics history and names the pe
     '/api/v1/admin/metrics': () => json(history(60, 1440, [{ streams: 1, transcodes: 0 }, { streams: 3, transcodes: 1 }, { streams: 2, transcodes: 0 }])),
     '/api/v1/admin/insights/playback': () => json({
       range, summary: { plays: 5, movie_plays: 3, episode_plays: 2, watch_ms: 1, completed: 1, peak_streams: 1, peak_at: null },
-      series: [day('2026-01-01T00:00:00Z', { direct_plays: 3, transcode_plays: 2 })], hours: Array(168).fill(0), peaks: [],
+      series: [day('2026-01-01T00:00:00Z', { direct_plays: 3, direct_stream_plays: 1, transcode_plays: 2 })], hours: Array(168).fill(0), peaks: [],
     }),
   })
   renderDashboard()
@@ -211,6 +211,9 @@ test('playback activity over 24 hours reads the metrics history and names the pe
   expect(await within(week).findByText('5 plays')).toBeInTheDocument()
   expect(asked.some((u) => u.startsWith('/api/v1/admin/insights/playback?'))).toBe(true)
   expect(within(week).getByRole('button', { name: '7d' })).toHaveAttribute('aria-pressed', 'true')
+  // the plays are split in three: direct play, direct stream and transcode
+  expect(within(week).getByRole('figure', { name: 'Plays per day, direct play, direct stream and transcode' })).toBeInTheDocument()
+  expect(within(week).getAllByText('Direct stream').length).toBeGreaterThan(0)
 })
 
 test('egress over 24 hours shows the total sent and the peak, and 30d reads the daily bandwidth', async () => {

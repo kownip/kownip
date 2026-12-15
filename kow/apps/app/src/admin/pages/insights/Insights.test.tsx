@@ -51,7 +51,7 @@ const range = (over: Partial<S['InsightsRange']> = {}): S['InsightsRange'] => ({
 })
 
 const bucket = (start: string, over: Partial<S['InsightsPlayback']['series'][number]> = {}) => ({
-  start, movie_plays: 0, episode_plays: 0, movie_watch_ms: 0, episode_watch_ms: 0, direct_plays: 0, transcode_plays: 0, direct_watch_ms: 0, transcode_watch_ms: 0, people: 0, ...over,
+  start, movie_plays: 0, episode_plays: 0, movie_watch_ms: 0, episode_watch_ms: 0, direct_plays: 0, direct_stream_plays: 0, transcode_plays: 0, direct_watch_ms: 0, direct_stream_watch_ms: 0, transcode_watch_ms: 0, people: 0, ...over,
 })
 
 const playback = (over: Partial<S['InsightsPlayback']> = {}): S['InsightsPlayback'] => ({
@@ -306,21 +306,40 @@ test('a card with a pin button goes to the dashboard and comes off it, and the p
   expect(JSON.parse(localStorage.getItem('kow.admin.dashboard.pins') ?? '[]')).toEqual([])
 })
 
-test('the devices tab shows direct play against transcode, clients, reasons, resolutions and codecs', async () => {
+test('the devices tab splits sessions in three ways, by client and by version, with reasons, resolutions and codecs', async () => {
   const devices: S['InsightsDevices'] = {
     range: range(),
-    summary: { sessions: 10, direct: 7, transcode: 3 },
-    clients: [{ name: 'Safari', sessions: 6, transcode: 2, last_seen_at: '2026-12-13T20:00:00Z' }],
+    summary: { sessions: 10, direct: 7, direct_play: 4, direct_stream: 3, transcode: 3 },
+    clients: [
+      { name: 'Safari', sessions: 6, direct_play: 1, direct_stream: 3, transcode: 2, last_seen_at: '2026-12-13T20:00:00Z' },
+      { name: 'Apple TV', sessions: 4, direct_play: 3, direct_stream: 0, transcode: 1, last_seen_at: '2026-12-12T20:00:00Z' },
+    ],
+    client_versions: [
+      { name: 'Safari', version: '18.2', sessions: 5, direct_play: 1, direct_stream: 2, transcode: 2, last_seen_at: '2026-12-13T20:00:00Z' },
+      { name: 'Safari', version: '', sessions: 1, direct_play: 0, direct_stream: 1, transcode: 0, last_seen_at: '2026-12-10T20:00:00Z' },
+    ],
     reasons: [{ name: 'Audio codec not supported', count: 3 }],
-    resolutions: [{ name: '2160p', sessions: 4, transcode: 3 }],
-    codecs: [{ name: 'hevc', sessions: 4, transcode: 3 }],
+    resolutions: [{ name: '2160p', sessions: 4, direct_play: 1, direct_stream: 0, transcode: 3 }],
+    codecs: [{ name: 'hevc', sessions: 4, direct_play: 1, direct_stream: 0, transcode: 3 }],
   }
-  stub({ '/api/v1/admin/insights/devices': () => json(devices) })
+  const asked = stub({ '/api/v1/admin/insights/devices': () => json(devices) })
   renderAt('/insights?tab=devices')
   await screen.findByRole('region', { name: 'Overview' })
-  expect(within(tile('Direct play')).getByText('70%')).toBeInTheDocument()
+  expect(within(tile('Direct play')).getByText('40%')).toBeInTheDocument()
+  expect(within(tile('Direct stream')).getByText('30%')).toBeInTheDocument()
+  expect(within(tile('Direct stream')).getByText('3 sessions')).toBeInTheDocument()
   expect(within(tile('Transcode')).getByText('3 sessions')).toBeInTheDocument()
-  expect(within(screen.getByRole('list', { name: 'Clients by sessions' })).getByText(/2 transcoded \(33%\)/)).toBeInTheDocument()
+  // the matrix: one row per client, a column per method, and the share that did not transcode
+  const matrix = screen.getByRole('table', { name: 'Sessions by client and play method' })
+  const safari = within(matrix).getByRole('row', { name: /^Safari/ })
+  expect(within(safari).getAllByRole('cell').map((c) => c.textContent)).toEqual(['1', '3', '2', '67%'])
+  expect(within(within(matrix).getByRole('row', { name: /^Apple TV/ })).getAllByRole('cell').map((c) => c.textContent)).toEqual(['3', '0', '1', '75%'])
+  // clients and their versions
+  expect(within(screen.getByRole('list', { name: 'Clients by sessions' })).getByText(/1 direct play · 3 direct stream · 2 transcode/)).toBeInTheDocument()
+  const versions = screen.getByRole('list', { name: 'Client versions by sessions' })
+  expect(within(versions).getByText('Safari 18.2')).toBeInTheDocument()
+  expect(within(versions).getByText('Safari')).toBeInTheDocument()
+  expect(asked.at(-1)!.searchParams.has('min_sessions')).toBe(false)
   expect(within(screen.getByRole('list', { name: 'Transcode reasons by sessions' })).getByText('Audio codec not supported')).toBeInTheDocument()
   expect(within(screen.getByRole('list', { name: 'Sessions by source resolution' })).getByText('2160p')).toBeInTheDocument()
   expect(within(screen.getByRole('list', { name: 'Sessions by source video codec' })).getByText('hevc')).toBeInTheDocument()
@@ -335,6 +354,17 @@ test('the bandwidth tab shows totals, a chart per day that switches to peak spee
       { day: '2026-12-02', peak_streams: 1, peak_transcodes: 0, peak_bytes_per_s: 1024 ** 2, bytes: 4 * 1024 ** 3 },
     ],
     users: [{ id: 'u1', name: 'Ada', bytes: 8 * 1024 ** 3 }],
+    transcodes: {
+      sessions: 4,
+      tone_mapped: 1,
+      encoder_kinds: [{ name: 'hardware', count: 3 }, { name: 'software', count: 1 }],
+      encoders: [{ name: 'h264_videotoolbox', count: 3 }, { name: 'libx264', count: 1 }],
+      delivered: [{ name: '1080p', count: 3 }, { name: '720p', count: 1 }],
+      subtitles: [{ name: 'none', count: 6 }, { name: 'burned', count: 2 }],
+      burned_formats: [{ name: 'pgs', count: 2 }],
+      audio: [{ name: 'copy', count: 5 }, { name: 'convert', count: 3 }],
+    },
+    networks: [{ name: 'remote', sessions: 2, bytes: 3 * 1024 ** 3 }, { name: 'local', sessions: 6, bytes: 7 * 1024 ** 3 }],
   }
   stub({ '/api/v1/admin/insights/bandwidth': () => json(bandwidth) })
   renderAt('/insights?tab=bandwidth')
@@ -346,21 +376,72 @@ test('the bandwidth tab shows totals, a chart per day that switches to peak spee
   fireEvent.click(screen.getByRole('radio', { name: 'Peak speed' }))
   expect(screen.getByRole('figure', { name: 'Peak send speed per day, whole server' })).toBeInTheDocument()
   expect(within(screen.getByRole('list', { name: 'Data received per person' })).getByText('8.0 GB')).toBeInTheDocument()
+  // what the transcodes did
+  const kinds = screen.getByRole('list', { name: 'Transcoded sessions by kind of video encoder' })
+  expect(within(kinds).getByText('Hardware encoder')).toBeInTheDocument()
+  expect(within(kinds).getByText('Software (CPU) encoder')).toBeInTheDocument()
+  expect(within(screen.getByRole('list', { name: 'Transcoded sessions by video encoder' })).getByText('h264_videotoolbox')).toBeInTheDocument()
+  const tone = screen.getByRole('list', { name: 'Transcoded sessions by tone mapping' })
+  expect(within(tone).getByText('Tone mapped from HDR to SDR')).toBeInTheDocument()
+  expect(within(tone).getByText('25% of transcoded sessions')).toBeInTheDocument()
+  expect(within(screen.getByRole('list', { name: 'Sessions by how subtitles were delivered' })).getByText('Burned into the picture')).toBeInTheDocument()
+  expect(within(screen.getByRole('list', { name: 'Sessions with a burned-in subtitle, by subtitle format' })).getByText('pgs')).toBeInTheDocument()
+  expect(within(screen.getByRole('list', { name: 'Transcoded sessions by delivered resolution' })).getByText('720p')).toBeInTheDocument()
+  expect(within(screen.getByRole('list', { name: 'Sessions by audio handling' })).getByText('Audio converted')).toBeInTheDocument()
+  const network = screen.getByRole('list', { name: 'Data received by where the player was' })
+  expect(within(network).getByText('Remote, outside the local networks')).toBeInTheDocument()
+  expect(within(network).getByText('3.0 GB')).toBeInTheDocument()
 })
 
 test('the problems tab shows issues and failed starts, and links the recent issues to the Issues page', async () => {
   const problems: S['InsightsProblems'] = {
     range: range(),
-    summary: { reported: 3, open: 2, failed_starts: 4, sessions: 40 },
+    summary: { reported: 3, open: 2, failed_starts: 4, sessions: 40, refused_starts: 5 },
     series: [{ start: '2026-12-12T00:00:00Z', reported: 1, failed_starts: 2 }, { start: '2026-12-13T00:00:00Z', reported: 2, failed_starts: 2 }],
     codes: [{ name: 'playback_failed', count: 3 }],
     recent: [{ id: 'i1', code: 'playback_failed', title: 'The video stopped', reporter: 'Ada', status: 'open', created_at: '2026-12-13T20:00:00Z' }],
     failed_starts: [{ user: 'Bob', title: 'Severance S1E2', client_name: 'Safari', mode: 'transcode', started_at: '2026-12-13T21:00:00Z' }],
+    end_reasons: [{ name: 'idle', count: 9 }, { name: 'stopped', count: 4 }, { name: 'replaced', count: 1 }],
+    transcode_reasons: [{ name: 'audio_codec', count: 3 }],
+    refusals: {
+      group_by: 'reason',
+      groups: [{ name: 'cannot_play', count: 4, last_refused_at: '2026-12-13T19:00:00Z' }, { name: 'no_playable_file', count: 1, last_refused_at: '2026-12-12T19:00:00Z' }],
+      recent: [{ user: 'Ada', title: 'Heat (1995)', client_name: '', reason: 'cannot_play', refused_at: '2026-12-13T19:00:00Z' }],
+    },
+    player_reports: {
+      reports: 6, without_first_frame: 2, with_error: 2, stalls: 7, stalled_ms: 4_000, median_first_frame_ms: 1_500,
+      errors: [{ name: 'decode_error', count: 2 }],
+      recent: [{
+        session_id: 'x1', user: 'Bob', client_name: 'Safari', reported_at: '2026-12-13T21:05:00Z', first_frame: false, first_frame_ms: null,
+        error_code: 'decode_error', error_message: 'the decoder gave up', stall_count: 1, stall_ms: 800, played_ms: 5_000,
+      }],
+    },
   }
-  stub({ '/api/v1/admin/insights/problems': () => json(problems) })
+  const asked = stub({ '/api/v1/admin/insights/problems': () => json(problems) })
   renderAt('/insights?tab=problems')
   await screen.findByRole('region', { name: 'Overview' })
   expect(within(tile('Failed starts')).getByText('10% of 40 sessions')).toBeInTheDocument()
+  expect(within(tile('Refused starts')).getByText('5')).toBeInTheDocument()
+  expect(asked.at(-1)!.searchParams.get('group_by')).toBe('reason')
+  // how sessions ended, in words
+  const ended = screen.getByRole('list', { name: 'Sessions by the reason they ended' })
+  expect(within(ended).getByText('No request for 5 minutes')).toBeInTheDocument()
+  expect(within(ended).getByText('The title was opened again on the same client')).toBeInTheDocument()
+  expect(within(screen.getByRole('list', { name: 'Transcoded sessions by reason' })).getByText('audio_codec')).toBeInTheDocument()
+  // refused starts by reason, then by client
+  const refused = screen.getByRole('table', { name: 'Refused starts by reason' })
+  expect(within(refused).getByText('The client cannot play the file')).toBeInTheDocument()
+  expect(within(screen.getByRole('list', { name: 'Recent refused starts' })).getByText('Heat (1995)')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('radio', { name: 'Client' }))
+  await waitFor(() => expect(asked.at(-1)!.searchParams.get('group_by')).toBe('client'))
+  // player reports
+  expect(within(tile('Never showed a picture')).getByText('2')).toBeInTheDocument()
+  expect(within(tile('Time to first picture')).getByText('1,500 ms')).toBeInTheDocument()
+  expect(within(tile('Stalls')).getByText('7')).toBeInTheDocument()
+  expect(within(screen.getByRole('list', { name: 'Player reports by error code' })).getByText('decode_error')).toBeInTheDocument()
+  const reports = screen.getByRole('list', { name: 'Recent player reports' })
+  expect(within(reports).getByText('Bob · Safari · the decoder gave up')).toBeInTheDocument()
+  expect(within(reports).getByText('No picture')).toBeInTheDocument()
   expect(screen.getByRole('figure', { name: 'Issues reported and failed starts per day' })).toBeInTheDocument()
   const recent = screen.getByRole('list', { name: 'Recent issues' })
   expect(within(recent).getByRole('link', { name: 'The video stopped' })).toHaveAttribute('href', '/admin/issues')
@@ -374,7 +455,7 @@ test('the problems tab shows issues and failed starts, and links the recent issu
 test('the open tab is kept in the address, and a click on another tab asks for its figures', async () => {
   const asked = stub({
     '/api/v1/admin/insights/playback': () => json(playback()),
-    '/api/v1/admin/insights/devices': () => json({ range: range(), summary: { sessions: 0, direct: 0, transcode: 0 }, clients: [], reasons: [], resolutions: [], codecs: [] }),
+    '/api/v1/admin/insights/devices': () => json({ range: range(), summary: { sessions: 0, direct: 0, direct_play: 0, direct_stream: 0, transcode: 0 }, clients: [], client_versions: [], reasons: [], resolutions: [], codecs: [] }),
   })
   renderAt('/insights?tab=playback')
   await screen.findByRole('region', { name: 'Overview' })
@@ -739,4 +820,40 @@ test('with nobody watching the Live tab says so', async () => {
   renderAt('/insights')
   expect(await screen.findByText('Nobody is watching right now. A session shows here when someone starts a playback.')).toBeInTheDocument()
   expect(within(tile('Streams')).getByText('0')).toBeInTheDocument()
+})
+
+test('the plays chart splits by method into direct play, direct stream and transcode', async () => {
+  stub({
+    '/api/v1/admin/insights/playback': () => json(playback({
+      series: [bucket('2026-12-12T00:00:00Z', { movie_plays: 3, direct_plays: 1, direct_stream_plays: 1, transcode_plays: 1, direct_stream_watch_ms: 60_000 })],
+    })),
+  })
+  renderAt('/insights?tab=playback')
+  await screen.findByRole('region', { name: 'Overview' })
+  fireEvent.click(screen.getByRole('radio', { name: 'By method' }))
+  const chart = screen.getByRole('figure', { name: 'Plays per day, direct play, direct stream and transcode' })
+  for (const name of ['Direct play', 'Direct stream', 'Transcode']) expect(within(chart).getAllByText(name).length).toBeGreaterThan(0)
+})
+
+test('the minimum-sessions filter goes into the devices request, and Reset clears it', async () => {
+  const empty = { range: range(), summary: { sessions: 0, direct: 0, direct_play: 0, direct_stream: 0, transcode: 0 }, clients: [], client_versions: [], reasons: [], resolutions: [], codecs: [] }
+  const asked = stub({ '/api/v1/admin/insights/devices': () => json(empty) })
+  renderAt('/insights?tab=devices')
+  await screen.findByText('No client played anything in this range.')
+  expect(asked.at(-1)!.searchParams.has('min_sessions')).toBe(false)
+  fireEvent.click(screen.getByRole('button', { name: 'Minimum sessions: Any number' }))
+  fireEvent.click(await screen.findByRole('menuitemradio', { name: 'At least 5 sessions' }))
+  await waitFor(() => expect(asked.at(-1)!.searchParams.get('min_sessions')).toBe('5'))
+  expect(screen.getByRole('button', { name: 'Minimum sessions: At least 5' })).toBeInTheDocument()
+  expect(await screen.findByText('No client reached the minimum number of sessions.')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Reset' }))
+  expect(await screen.findByRole('button', { name: 'Minimum sessions: Any number' })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Reset' })).not.toBeInTheDocument()
+})
+
+test('the playback tab has no minimum-sessions filter', async () => {
+  stub({ '/api/v1/admin/insights/playback': () => json(playback()) })
+  renderAt('/insights?tab=playback&min=5')
+  await screen.findByRole('region', { name: 'Overview' })
+  expect(screen.queryByRole('button', { name: /^Minimum sessions/ })).not.toBeInTheDocument()
 })

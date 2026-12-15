@@ -12,7 +12,8 @@ import { PersonLink } from './detailContext'
 import { choice, InsightsFilterBar } from './InsightsFilterBar'
 import { DetailHost, parseTitleParam } from './InsightsDetail'
 import { Card, CardEmpty, TabBody, TitleLink } from './InsightsParts'
-import { CLIENT_UNKNOWN, HISTORY_KEYS, HISTORY_PAGE_SIZE, methodText, playedText, sessionMs } from './historyModel'
+import { CLIENT_UNKNOWN, HISTORY_KEYS, HISTORY_PAGE_SIZE, playedText, sessionMs } from './historyModel'
+import { PLAY_METHODS, PLAY_METHOD_LABEL, endReasonText, isPlayMethod, methodText } from './deliveryModel'
 import { formatDuration, momentText, plural } from './insightsModel'
 import { useInsightsView } from './useInsightsView'
 import '../pages.css'
@@ -21,14 +22,10 @@ import './History.css'
 
 const TABLE_STORE = localStorageTablePrefs('kow.admin.insights.history.table')
 
-type Method = NonNullable<InsightsHistoryFilters['mode']>
 type Result = 'started' | 'failed'
 
-const METHODS: Method[] = ['remux', 'transcode']
-const METHOD_LABEL: Record<Method, string> = { remux: 'Direct play', transcode: 'Transcode' }
 const RESULT_LABEL: Record<Result, string> = { started: 'Sent media', failed: 'Never sent media' }
 
-const isMethod = (v: string | null): v is Method => METHODS.includes(v as Method)
 const isResult = (v: string | null): v is Result => v === 'started' || v === 'failed'
 
 /** The play history: one row per playback session that started in the range, newest first, the page of sessions moss
@@ -40,7 +37,7 @@ export function History() {
   const { params, update, set, filters, tz, all } = view
   const methodParam = params.get('method')
   const resultParam = params.get('result')
-  const method = isMethod(methodParam) ? methodParam : null
+  const method = isPlayMethod(methodParam) ? methodParam : null
   const result = isResult(resultParam) ? resultParam : null
   const client = params.get('client') || null
   const kind = params.get('title_kind')
@@ -49,7 +46,7 @@ export function History() {
 
   const query: InsightsHistoryFilters = {
     ...filters,
-    ...(method ? { mode: method } : {}),
+    ...(method ? { play_method: method } : {}),
     ...(result ? { failed_start: result === 'failed' } : {}),
     ...(client ? { client_name: client } : {}),
     ...(narrowed ? { title_kind: narrowed.kind, title_id: narrowed.id } : {}),
@@ -110,12 +107,25 @@ export function History() {
       id: 'method', header: 'Method', defaultWidth: 140,
       render: (s) => (
         <span className="ins-live-playback">
-          <span>{methodText(s.mode)}</span>
+          <span>{methodText(s.play_method)}</span>
           {s.transcode_reason && <span className="ins-muted">{`Because ${s.transcode_reason}`}</span>}
         </span>
       ),
     },
-    { id: 'client', header: 'Client', defaultWidth: 130, render: (s) => s.client_name || CLIENT_UNKNOWN },
+    {
+      id: 'client', header: 'Client', defaultWidth: 150,
+      render: (s) => (
+        <span className="ins-live-playback">
+          <span>{s.client_name || CLIENT_UNKNOWN}</span>
+          {s.client_version && <span className="ins-muted">{`Version ${s.client_version}`}</span>}
+        </span>
+      ),
+    },
+    {
+      id: 'ended', header: 'Ended', defaultWidth: 170,
+      headerTitle: 'Why the session closed',
+      render: (s) => (s.end_reason === '' ? <span className="ins-muted">{endReasonText('')}</span> : endReasonText(s.end_reason)),
+    },
     {
       id: 'result', header: 'Completion', defaultWidth: 120,
       render: (s) => (s.ended_at === null ? <Pill tone="positive">Watching now</Pill> : s.completed ? <Pill>Finished</Pill> : <span className="ins-muted">Not finished</span>),
@@ -155,10 +165,10 @@ export function History() {
           <InsightsFilterBar view={view}>
             <Select
               name="Method"
-              value={method ? METHOD_LABEL[method] : 'All methods'}
+              value={method ? PLAY_METHOD_LABEL[method] : 'All methods'}
               items={[
                 choice('All methods', !method, () => set('method', null)),
-                ...METHODS.map((m) => choice(METHOD_LABEL[m], m === method, () => set('method', m))),
+                ...PLAY_METHODS.map((m) => choice(PLAY_METHOD_LABEL[m], m === method, () => set('method', m))),
               ]}
             />
             <Select

@@ -424,9 +424,12 @@ export interface paths {
         };
         /**
          * Insights, devices and quality
-         * @description How sessions were delivered: direct play (`remux`) against transcode,
-         *     why streams transcoded, and the clients, source resolutions and video
-         *     codecs. Everything here counts sessions, not plays.
+         * @description How sessions were delivered: direct play, direct stream (a new
+         *     container or converted audio, the video copied) and transcode (the
+         *     video re-encoded), why streams transcoded, and the clients with their
+         *     versions, source resolutions and video codecs. Everything here counts
+         *     sessions, not plays. A session recorded without a play method counts
+         *     as direct play when its mode is `remux`.
          *
          *     See `InsightsRange` for the range, buckets and what a play is.
          */
@@ -450,8 +453,10 @@ export interface paths {
          * Insights, bandwidth
          * @description Media bytes sent per UTC day and the day's peak speed, from the
          *     daily record. `days` and `summary` are whole-server: `library_id` and
-         *     `user_id` do not apply to them. `users` is the bytes each user's
-         *     sessions received in the range and does follow the filters.
+         *     `user_id` do not apply to them. `users`, `transcodes` and `networks`
+         *     come from the sessions of the range and do follow the filters.
+         *     Moss does not record which sessions are downloads, so there is no
+         *     playback-versus-downloads split.
          *
          *     See `InsightsRange` for the range, buckets and what a play is.
          */
@@ -473,9 +478,11 @@ export interface paths {
         };
         /**
          * Insights, problems
-         * @description Issues users reported in the range, and playback sessions that never
-         *     got their first media bytes (the player gave up before a picture). Reported
-         *     issues do not follow `library_id`.
+         * @description Issues users reported in the range, playback sessions that never
+         *     got their first media bytes (the player gave up before a picture),
+         *     why sessions ended, why they transcoded, the refused starts and what
+         *     players reported. Reported issues, refused starts and player reports
+         *     do not follow `library_id`.
          *
          *     See `InsightsRange` for the range, buckets and what a play is.
          */
@@ -11154,9 +11161,13 @@ export interface components {
                 episode_plays: number;
                 movie_watch_ms: number;
                 episode_watch_ms: number;
+                /** @description Plays whose play method is direct play. */
                 direct_plays: number;
+                /** @description Plays whose play method is direct stream. */
+                direct_stream_plays: number;
                 transcode_plays: number;
                 direct_watch_ms: number;
+                direct_stream_watch_ms: number;
                 transcode_watch_ms: number;
                 /** @description Distinct users with a play that started in the bucket. */
                 people: number;
@@ -11310,10 +11321,22 @@ export interface components {
                 episode: components["schemas"]["InsightsEpisodeRef"] | null;
                 /** @description Empty when the client sent none. */
                 client_name: string;
+                /** @description Empty when the client sent none. */
+                client_version: string;
                 /** @enum {string} */
                 mode: "remux" | "transcode";
+                /**
+                 * @description How the session was delivered. A row recorded without one is `direct_play` for a remux.
+                 * @enum {string}
+                 */
+                play_method: "direct_play" | "direct_stream" | "transcode";
                 /** @description Empty for a remux. */
                 transcode_reason: string;
+                /**
+                 * @description Why the session closed: the player said stop, no request for 5 minutes, the signed link expired, the same user opened the title again on the same client, or a crash. Empty while the session is open.
+                 * @enum {string}
+                 */
+                end_reason: "" | "stopped" | "idle" | "expired" | "replaced" | "crashed";
                 /** Format: date-time */
                 started_at: string;
                 /** Format: date-time */
@@ -11434,19 +11457,37 @@ export interface components {
             range: components["schemas"]["InsightsRange"];
             summary: {
                 sessions: number;
-                /** @description Sessions that remuxed (direct play). */
+                /** @description Sessions that remuxed: `direct_play` plus `direct_stream`. */
                 direct: number;
+                /** @description Sessions sent in the source's own container and codecs. */
+                direct_play: number;
+                /** @description Sessions with a new container or converted audio and the video copied. */
+                direct_stream: number;
+                /** @description Sessions whose video was re-encoded. */
                 transcode: number;
             };
-            /** @description Per client name, most sessions first, at most 20. A session with no client name counts as "Unknown client". */
+            /** @description Per client name, most sessions first, at most 20. A session with no client name counts as "Unknown client". The three play-method counts add up to `sessions`. */
             clients: {
                 name: string;
                 sessions: number;
+                direct_play: number;
+                direct_stream: number;
                 transcode: number;
                 /** Format: date-time */
                 last_seen_at: string;
             }[];
-            /** @description Why sessions transcoded, most first. */
+            /** @description Per client name and version, most sessions first, at most 20. `version` is empty when the client sent none. */
+            client_versions: {
+                name: string;
+                version: string;
+                sessions: number;
+                direct_play: number;
+                direct_stream: number;
+                transcode: number;
+                /** Format: date-time */
+                last_seen_at: string;
+            }[];
+            /** @description Why sessions transcoded, most first. Counts sessions. */
             reasons: components["schemas"]["InsightsCount"][];
             /**
              * @description The source picture size: `2160p`, `1080p`, `720p`, `SD` or
@@ -11455,12 +11496,16 @@ export interface components {
             resolutions: {
                 name: string;
                 sessions: number;
+                direct_play: number;
+                direct_stream: number;
                 transcode: number;
             }[];
             /** @description The source video codec, most sessions first. */
             codecs: {
                 name: string;
                 sessions: number;
+                direct_play: number;
+                direct_stream: number;
                 transcode: number;
             }[];
         };
@@ -11482,11 +11527,43 @@ export interface components {
                 name: string;
                 bytes: number;
             }[];
+            /**
+             * @description What the transcodes of the range did, from the sessions that
+             *     follow the filters. Every list counts sessions, most first, and
+             *     leaves out the sessions that recorded nothing for it.
+             */
+            transcodes: {
+                /** @description Sessions whose play method is transcode. */
+                sessions: number;
+                /** @description Of those, sessions that mapped an HDR picture down to SDR. */
+                tone_mapped: number;
+                /** @description Transcodes by `hardware` or `software` video encoder. */
+                encoder_kinds: components["schemas"]["InsightsCount"][];
+                /** @description Transcodes by video encoder name, such as `h264_videotoolbox` or `libx264`. */
+                encoders: components["schemas"]["InsightsCount"][];
+                /** @description Transcodes by the picture size the player received: `2160p`, `1080p`, `720p`, `SD` or `Unknown`, in that order. */
+                delivered: components["schemas"]["InsightsCount"][];
+                /** @description All sessions, not only transcodes, by how subtitles reached the player: `none`, `burned` (drawn into the picture), `stream` (a track the manifest lists) or `file` (a document beside the stream). */
+                subtitles: components["schemas"]["InsightsCount"][];
+                /** @description All sessions that burned a subtitle, by the format of the burned track. */
+                burned_formats: components["schemas"]["InsightsCount"][];
+                /** @description All sessions, by what happened to the audio: `copy` or `convert`. */
+                audio: components["schemas"]["InsightsCount"][];
+            };
+            /** @description Sessions and their media bytes by where the player was: `remote` (outside the server's local networks) and `local`. A session whose address is unknown counts as local. Always two entries. */
+            networks: {
+                /** @enum {string} */
+                name: "remote" | "local";
+                sessions: number;
+                bytes: number;
+            }[];
         };
         /** @description Body of `getInsightsProblems`. */
         InsightsProblems: {
             range: components["schemas"]["InsightsRange"];
             summary: {
+                /** @description Playback starts in the range that were refused with a reason. */
+                refused_starts: number;
                 /** @description Issues reported in the range. */
                 reported: number;
                 /** @description Of those, still open. */
@@ -11528,6 +11605,70 @@ export interface components {
                 /** Format: date-time */
                 started_at: string;
             }[];
+            /** @description Why the sessions of the range closed (`stopped`, `idle`, `expired`, `replaced`, `crashed`), most first. Sessions still open are left out. */
+            end_reasons: components["schemas"]["InsightsCount"][];
+            /** @description Why sessions transcoded, most first; `Unknown` when none was recorded. */
+            transcode_reasons: components["schemas"]["InsightsCount"][];
+            /** @description Playback starts that were refused with a reason. Follows `user_id`, not `library_id`. */
+            refusals: {
+                /**
+                 * @description What `groups` counts by; the `group_by` parameter.
+                 * @enum {string}
+                 */
+                group_by: "reason" | "client" | "user";
+                /** @description Refused starts per group, most first. The name is the error code, the client name (`Unknown client` when none) or the user's name. */
+                groups: {
+                    name: string;
+                    count: number;
+                    /** Format: date-time */
+                    last_refused_at: string;
+                }[];
+                /** @description The 10 newest refused starts. */
+                recent: {
+                    user: string;
+                    /** @description "Show S1E2" for an episode, "Title (Year)" for a movie, "Unknown title" when it no longer exists. */
+                    title: string;
+                    /** @description Empty when the client sent none. */
+                    client_name: string;
+                    /** @description The error code of the refusal, such as `cannot_play`. */
+                    reason: string;
+                    /** Format: date-time */
+                    refused_at: string;
+                }[];
+            };
+            /** @description What players reported about their own sessions, in the range of the report's arrival. Follows `user_id`, not `library_id`. A session has one report; a newer one replaces the older. */
+            player_reports: {
+                reports: number;
+                /** @description Reports of a player that never showed a picture. */
+                without_first_frame: number;
+                /** @description Reports that carry a player error code. */
+                with_error: number;
+                /** @description Times playback stalled, summed over the reports. */
+                stalls: number;
+                /** @description Time spent stalled, summed over the reports. */
+                stalled_ms: number;
+                /** @description The median time to the first picture; null when no report gave one. */
+                median_first_frame_ms: number | null;
+                /** @description Reports per player error code, most first. */
+                errors: components["schemas"]["InsightsCount"][];
+                /** @description The 10 newest reports. */
+                recent: {
+                    session_id: string;
+                    user: string;
+                    /** @description `Unknown client` when the session is not in the range's history. */
+                    client_name: string;
+                    /** Format: date-time */
+                    reported_at: string;
+                    first_frame: boolean;
+                    first_frame_ms: number | null;
+                    /** @description Empty when the player had none. */
+                    error_code: string;
+                    error_message: string;
+                    stall_count: number;
+                    stall_ms: number;
+                    played_ms: number;
+                }[];
+            };
         };
         /**
          * @description One directory and its subdirectories, from `listDirectories`. `entries`
@@ -14162,6 +14303,13 @@ export interface components {
         /** @description Only this user's playback. An unknown id gives empty lists, not a 404. */
         InsightsUserId: string;
         /**
+         * @description Leave out of the lists of sessions the rows that stand for fewer than
+         *     this many sessions (a client, a version, a resolution, a codec, a
+         *     reason, a person). Totals in `summary` still count every session.
+         *     Default 0: leave nothing out.
+         */
+        InsightsMinSessions: number;
+        /**
          * @description The width in pixels the client wants; the height keeps the aspect
          *     ratio. It snaps up to the smallest of 320, 640, 960, 1280 and 1920
          *     that is at least `w` (`w=1` gives 320, `w=700` gives 960). A `w`
@@ -14695,6 +14843,13 @@ export interface operations {
                 library_id?: components["parameters"]["InsightsLibraryId"];
                 /** @description Only this user's playback. An unknown id gives empty lists, not a 404. */
                 user_id?: components["parameters"]["InsightsUserId"];
+                /**
+                 * @description Leave out of the lists of sessions the rows that stand for fewer than
+                 *     this many sessions (a client, a version, a resolution, a codec, a
+                 *     reason, a person). Totals in `summary` still count every session.
+                 *     Default 0: leave nothing out.
+                 */
+                min_sessions?: components["parameters"]["InsightsMinSessions"];
             };
             header?: never;
             path?: never;
@@ -14736,6 +14891,13 @@ export interface operations {
                 library_id?: components["parameters"]["InsightsLibraryId"];
                 /** @description Only this user's playback. An unknown id gives empty lists, not a 404. */
                 user_id?: components["parameters"]["InsightsUserId"];
+                /**
+                 * @description Leave out of the lists of sessions the rows that stand for fewer than
+                 *     this many sessions (a client, a version, a resolution, a codec, a
+                 *     reason, a person). Totals in `summary` still count every session.
+                 *     Default 0: leave nothing out.
+                 */
+                min_sessions?: components["parameters"]["InsightsMinSessions"];
             };
             header?: never;
             path?: never;
@@ -14777,6 +14939,15 @@ export interface operations {
                 library_id?: components["parameters"]["InsightsLibraryId"];
                 /** @description Only this user's playback. An unknown id gives empty lists, not a 404. */
                 user_id?: components["parameters"]["InsightsUserId"];
+                /**
+                 * @description Leave out of the lists of sessions the rows that stand for fewer than
+                 *     this many sessions (a client, a version, a resolution, a codec, a
+                 *     reason, a person). Totals in `summary` still count every session.
+                 *     Default 0: leave nothing out.
+                 */
+                min_sessions?: components["parameters"]["InsightsMinSessions"];
+                /** @description What `refusals.groups` counts refused starts by. */
+                group_by?: "reason" | "client" | "user";
             };
             header?: never;
             path?: never;
@@ -14827,8 +14998,10 @@ export interface operations {
                 title_id?: string;
                 /** @description Only sessions of the client with exactly this name. `Unknown client` matches sessions that sent none. */
                 client_name?: string;
-                /** @description Only sessions with this play method. */
+                /** @description Only sessions with this mode (`remux` covers direct play and direct stream). */
                 mode?: "remux" | "transcode";
+                /** @description Only sessions with this play method. */
+                play_method?: "direct_play" | "direct_stream" | "transcode";
                 /**
                  * @description `true`: only sessions that ended without any media bytes (see
                  *     `InsightsProblems`). `false`: only the others. Absent: all.

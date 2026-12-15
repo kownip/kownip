@@ -29,8 +29,6 @@ export function sessionMs(item: Pick<InsightsHistoryItem, 'started_at' | 'last_s
   return Math.max(0, end - Date.parse(item.started_at))
 }
 
-/** "Direct play" for a remux, "Transcode" for the other. */
-export const methodText = (mode: InsightsHistoryItem['mode']) => (mode === 'remux' ? 'Direct play' : 'Transcode')
 
 export const CLIENT_UNKNOWN = 'Unknown client'
 

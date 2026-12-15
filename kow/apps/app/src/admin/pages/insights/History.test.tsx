@@ -56,13 +56,17 @@ const show: S['InsightsTitleRef'] = { kind: 'series', id: 's1', title: 'Severanc
 
 const devices = (): S['InsightsDevices'] => ({
   range: range(),
-  summary: { sessions: 3, direct: 2, transcode: 1 },
-  clients: [{ name: 'Apple TV', sessions: 2, transcode: 0, last_seen_at: '2026-12-13T20:00:00Z' }, { name: 'Safari', sessions: 1, transcode: 1, last_seen_at: '2026-12-12T20:00:00Z' }],
+  summary: { sessions: 3, direct: 2, direct_play: 2, direct_stream: 0, transcode: 1 },
+  clients: [
+    { name: 'Apple TV', sessions: 2, direct_play: 2, direct_stream: 0, transcode: 0, last_seen_at: '2026-12-13T20:00:00Z' },
+    { name: 'Safari', sessions: 1, direct_play: 0, direct_stream: 0, transcode: 1, last_seen_at: '2026-12-12T20:00:00Z' },
+  ],
+  client_versions: [],
   reasons: [], resolutions: [], codecs: [],
 } as S['InsightsDevices'])
 
 const play = (id: string, over: Partial<S['InsightsHistory']['items'][number]> = {}): S['InsightsHistory']['items'][number] => ({
-  session_id: id, user_id: 'u1', user_name: 'Ada', title: heat, episode: null, client_name: 'Apple TV', mode: 'remux', transcode_reason: '',
+  session_id: id, user_id: 'u1', user_name: 'Ada', title: heat, episode: null, client_name: 'Apple TV', client_version: '1.4', mode: 'remux', play_method: 'direct_play', transcode_reason: '', end_reason: 'stopped',
   started_at: '2026-12-13T20:00:00Z', last_seen_at: '2026-12-13T21:00:00Z', ended_at: '2026-12-13T22:00:00Z', watch_ms: 5_400_000, completed: true, bytes: 1000, ...over,
 })
 
@@ -74,14 +78,15 @@ test('the history page lists one row per session with who, what, when, duration,
   const asked = stub({
     '/api/v1/admin/insights/history': () => json(historyBody([
       play('a'),
-      play('b', { user_id: 'u2', user_name: 'Bob', title: show, episode: { id: 'e1', season: 1, number: 2, title: 'Hello, Ms. Cobel' }, client_name: '', mode: 'transcode', transcode_reason: 'the player does not support the codec', completed: false, ended_at: '2026-12-13T20:30:00Z', last_seen_at: '2026-12-13T20:30:00Z', watch_ms: 600_000 }),
-      play('c', { ended_at: null, completed: false }),
+      play('b', { user_id: 'u2', user_name: 'Bob', title: show, episode: { id: 'e1', season: 1, number: 2, title: 'Hello, Ms. Cobel' }, client_name: '', client_version: '', mode: 'transcode', play_method: 'transcode', transcode_reason: 'the player does not support the codec', end_reason: 'idle', completed: false, ended_at: '2026-12-13T20:30:00Z', last_seen_at: '2026-12-13T20:30:00Z', watch_ms: 600_000 }),
+      play('c', { ended_at: null, end_reason: '', completed: false }),
+      play('e', { mode: 'remux', play_method: 'direct_stream' }),
       play('d', { title: null }),
     ])),
   })
   renderAt('/history')
   const rows = within(await table()).getAllByRole('row').slice(1)
-  expect(rows).toHaveLength(4)
+  expect(rows).toHaveLength(5)
   const first = rows[0]!
   expect(first).toHaveTextContent('Ada')
   expect(within(first).getByRole('link', { name: 'Heat (1995)' })).toBeInTheDocument()
@@ -89,14 +94,19 @@ test('the history page lists one row per session with who, what, when, duration,
   expect(first).toHaveTextContent('1 h 30 min')
   expect(first).toHaveTextContent('Direct play')
   expect(first).toHaveTextContent('Apple TV')
+  expect(first).toHaveTextContent('Version 1.4')
+  expect(first).toHaveTextContent('The player stopped')
   expect(first).toHaveTextContent('Finished')
   expect(rows[1]).toHaveTextContent('S01E02 · Hello, Ms. Cobel')
   expect(rows[1]).toHaveTextContent('Transcode')
   expect(rows[1]).toHaveTextContent('Because the player does not support the codec')
   expect(rows[1]).toHaveTextContent('Unknown client')
+  expect(rows[1]).toHaveTextContent('No request for 5 minutes')
   expect(rows[1]).toHaveTextContent('Not finished')
   expect(rows[2]).toHaveTextContent('Watching now')
-  expect(rows[3]).toHaveTextContent('Removed title')
+  expect(rows[2]).toHaveTextContent('Still open')
+  expect(rows[3]).toHaveTextContent('Direct stream')
+  expect(rows[4]).toHaveTextContent('Removed title')
   expect(asked.find((u) => u.pathname.endsWith('/history'))!.searchParams.get('limit')).toBe('50')
   expect(screen.getByRole('heading', { name: 'History' })).toBeInTheDocument()
 })
@@ -108,7 +118,8 @@ test('a filter goes into the request and the cursor pages forward and back', asy
   renderAt('/history?method=transcode&result=failed&client=Safari&user=u1&library=l1')
   await table()
   const first = asked.filter((u) => u.pathname.endsWith('/history'))[0]!
-  expect(first.searchParams.get('mode')).toBe('transcode')
+  expect(first.searchParams.get('play_method')).toBe('transcode')
+  expect(first.searchParams.has('mode')).toBe(false)
   expect(first.searchParams.get('failed_start')).toBe('true')
   expect(first.searchParams.get('client_name')).toBe('Safari')
   expect(first.searchParams.get('user_id')).toBe('u1')
@@ -258,4 +269,16 @@ test('the model words an episode, a session length, how far a person got, and th
   expect(parseTitleParam('show:s1')).toBeNull()
   expect(parseTitleParam('movie:')).toBeNull()
   expect(parseTitleParam(null)).toBeNull()
+})
+
+test('the Method filter offers direct play, direct stream and transcode, and sends the choice as the play method', async () => {
+  const asked = stub({ '/api/v1/admin/insights/history': () => json(historyBody([play('a')])) })
+  renderAt('/history')
+  await table()
+  fireEvent.click(screen.getByRole('button', { name: 'Method: All methods' }))
+  expect(await screen.findByRole('menuitemradio', { name: 'Direct play' })).toBeInTheDocument()
+  expect(screen.getByRole('menuitemradio', { name: 'Transcode' })).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Direct stream' }))
+  await waitFor(() => expect(asked.filter((u) => u.pathname.endsWith('/history')).at(-1)!.searchParams.get('play_method')).toBe('direct_stream'))
+  expect(screen.getByRole('button', { name: 'Method: Direct stream' })).toBeInTheDocument()
 })

@@ -164,3 +164,34 @@ fn a_failed_start_ended_without_bytes() {
     r.ended_at = None;
     assert!(!failed_start(&r), "an open session may still get its bytes");
 }
+
+#[test]
+fn the_play_method_falls_back_to_the_mode() {
+    let mut r = row("a", "u", "m", 0, MIN, false);
+    assert_eq!(method(&r), METHOD_DIRECT_PLAY);
+    r.mode = MODE_TRANSCODE.to_string();
+    assert_eq!(method(&r), METHOD_TRANSCODE);
+    r.play_method = METHOD_DIRECT_STREAM.to_string();
+    assert_eq!(method(&r), METHOD_DIRECT_STREAM);
+}
+
+#[test]
+fn label_counts_leave_out_small_and_unlabelled_rows() {
+    let mut rows = [
+        row("a", "u", "m", 0, MIN, false),
+        row("b", "u", "m", 0, MIN, false),
+        row("c", "u", "m", 0, MIN, false),
+    ];
+    rows[0].end_reason = "idle".to_string();
+    rows[1].end_reason = "idle".to_string();
+    rows[2].end_reason = "stopped".to_string();
+    let all: Vec<&Row> = rows.iter().collect();
+    let label = |r: &Row| Some(r.end_reason.clone());
+    assert_eq!(
+        label_counts(&all, label, 0),
+        [("idle".to_string(), 2), ("stopped".to_string(), 1)]
+    );
+    assert_eq!(label_counts(&all, label, 2), [("idle".to_string(), 2)]);
+    assert!(label_counts(&all, |_| None, 0).is_empty());
+    assert_eq!(method_counts(&all), [3, 0, 0]);
+}

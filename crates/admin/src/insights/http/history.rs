@@ -46,7 +46,10 @@ struct SessionJson {
     episode: Option<EpisodeJson>,
     client_name: String,
     mode: String,
+    play_method: &'static str,
     transcode_reason: String,
+    end_reason: String,
+    client_version: String,
     started_at: Timestamp,
     last_seen_at: Timestamp,
     ended_at: Option<Timestamp>,
@@ -121,6 +124,21 @@ fn parse_filter(query: &Query) -> Result<HistoryFilter, Failure> {
         Some(mode @ (MODE_REMUX | MODE_TRANSCODE)) => Some(mode.to_string()),
         Some(_) => return Err(invalid_kind("mode", Got::Unknown, &["remux", "transcode"])),
     };
+    let method = match value("play_method").map(str::trim) {
+        None => None,
+        Some(
+            m @ (compute::METHOD_DIRECT_PLAY
+            | compute::METHOD_DIRECT_STREAM
+            | compute::METHOD_TRANSCODE),
+        ) => Some(m.to_string()),
+        Some(_) => {
+            return Err(invalid_kind(
+                "play_method",
+                Got::Unknown,
+                &["direct_play", "direct_stream", "transcode"],
+            ))
+        }
+    };
     let client = match value("client_name") {
         Some(name) if name.chars().count() > Q_MAX => {
             return Err(Invalid::new("client_name", Expected::String, Got::TooLong)
@@ -151,6 +169,7 @@ fn parse_filter(query: &Query) -> Result<HistoryFilter, Failure> {
         title,
         client,
         mode,
+        method,
         failed_start,
     })
 }
@@ -202,7 +221,10 @@ pub(super) async fn list(
                 }),
             client_name: row.client_name.clone(),
             mode: row.mode.clone(),
+            play_method: compute::method(row),
             transcode_reason: row.transcode_reason.clone(),
+            end_reason: row.end_reason.clone(),
+            client_version: row.client_version.clone(),
             started_at: row.started_at,
             last_seen_at: row.last_seen_at,
             ended_at: row.ended_at,

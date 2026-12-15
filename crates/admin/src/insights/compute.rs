@@ -9,6 +9,25 @@ use chrono_tz::Tz;
 use moss_platform::timestamp::Timestamp;
 use moss_playback::history::logic::{self, Row, MODE_REMUX, MODE_TRANSCODE};
 
+/// The play method of a source's own container and codecs.
+pub const METHOD_DIRECT_PLAY: &str = "direct_play";
+/// The play method of a new container or converted audio with the video copied.
+pub const METHOD_DIRECT_STREAM: &str = "direct_stream";
+/// The play method of a re-encoded video.
+pub const METHOD_TRANSCODE: &str = "transcode";
+
+/// How a session was delivered: its recorded `play_method`, or, for a row that
+/// has none, its `mode` (a remux is a direct play, as no finer fact is known).
+pub fn method(row: &Row) -> &'static str {
+    match row.play_method.as_str() {
+        METHOD_DIRECT_PLAY => METHOD_DIRECT_PLAY,
+        METHOD_DIRECT_STREAM => METHOD_DIRECT_STREAM,
+        METHOD_TRANSCODE => METHOD_TRANSCODE,
+        _ if row.mode == MODE_TRANSCODE => METHOD_TRANSCODE,
+        _ => METHOD_DIRECT_PLAY,
+    }
+}
+
 use super::buckets::{self, WEEK_HOURS};
 
 /// What a request narrows the history to.
@@ -69,6 +88,8 @@ pub struct Play {
     /// Whether the play method (the session with the most watch time) is a
     /// remux.
     pub direct: bool,
+    /// The play method of that session: one of the `METHOD_` constants.
+    pub method: &'static str,
 }
 
 impl Play {
@@ -109,6 +130,7 @@ pub fn plays(rows: &[Row], filter: &Filter) -> Vec<Play> {
                 watch_ms: viewing.watch_ms,
                 completed: viewing.completed,
                 direct: rows[viewing.method].mode == MODE_REMUX,
+                method: method(&rows[viewing.method]),
             }
         })
         .collect()
@@ -133,12 +155,16 @@ pub struct PlaybackPoint {
     pub movie_watch_ms: i64,
     /// Watch time of episode plays.
     pub episode_watch_ms: i64,
-    /// Plays whose method is a remux.
+    /// Plays whose method is a direct play.
     pub direct_plays: i64,
+    /// Plays whose method is a direct stream.
+    pub direct_stream_plays: i64,
     /// Plays whose method is a transcode.
     pub transcode_plays: i64,
     /// Watch time of direct plays.
     pub direct_watch_ms: i64,
+    /// Watch time of direct streams.
+    pub direct_stream_watch_ms: i64,
     /// Watch time of transcoded plays.
     pub transcode_watch_ms: i64,
     /// Distinct users with a play in the bucket.
@@ -150,7 +176,7 @@ pub struct PlaybackPoint {
 /// Invariants: one point per start; each play of `[from, to)` counts in
 /// exactly one point; the sum of `movie_plays + episode_plays` over the
 /// points is the number of plays, as is the sum of
-/// `direct_plays + transcode_plays`.
+/// `direct_plays + direct_stream_plays + transcode_plays`.
 pub fn playback_series(
     plays: &[Play],
     starts: &[Timestamp],
@@ -171,12 +197,19 @@ pub fn playback_series(
             point.episode_plays += 1;
             point.episode_watch_ms += play.watch_ms;
         }
-        if play.direct {
-            point.direct_plays += 1;
-            point.direct_watch_ms += play.watch_ms;
-        } else {
-            point.transcode_plays += 1;
-            point.transcode_watch_ms += play.watch_ms;
+        match play.method {
+            METHOD_DIRECT_PLAY => {
+                point.direct_plays += 1;
+                point.direct_watch_ms += play.watch_ms;
+            }
+            METHOD_DIRECT_STREAM => {
+                point.direct_stream_plays += 1;
+                point.direct_stream_watch_ms += play.watch_ms;
+            }
+            _ => {
+                point.transcode_plays += 1;
+                point.transcode_watch_ms += play.watch_ms;
+            }
         }
         people[i].insert(play.user_id.as_str());
     }
@@ -487,11 +520,15 @@ pub fn resolution(width: i64, height: i64) -> &'static str {
     }
 }
 
-/// Sessions and transcodes per label.
+/// Sessions, split by play method, per label.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Split {
     /// Sessions.
     pub sessions: i64,
+    /// Of those, direct plays (see [`method`]).
+    pub direct_play: i64,
+    /// Of those, direct streams.
+    pub direct_stream: i64,
     /// Of those, transcodes.
     pub transcode: i64,
     /// The latest last request.
@@ -507,7 +544,11 @@ pub fn split<'a>(
     for row in sessions {
         let entry = out.entry(label(row)).or_default();
         entry.sessions += 1;
-        entry.transcode += i64::from(row.mode == MODE_TRANSCODE);
+        match method(row) {
+            METHOD_DIRECT_PLAY => entry.direct_play += 1,
+            METHOD_DIRECT_STREAM => entry.direct_stream += 1,
+            _ => entry.transcode += 1,
+        }
         entry.last_seen_at = entry.last_seen_at.max(row.last_seen_at);
     }
     out
@@ -520,6 +561,41 @@ pub fn by_sessions(split: HashMap<String, Split>, limit: usize) -> Vec<(String, 
     out.sort_by(|(na, a), (nb, b)| b.sessions.cmp(&a.sessions).then_with(|| na.cmp(nb)));
     out.truncate(limit);
     out
+}
+
+/// The label of a session with no value for a detail.
+pub const NONE_RECORDED: &str = "Not recorded";
+
+/// Sessions per method, in the order direct play, direct stream, transcode.
+pub fn method_counts(sessions: &[&Row]) -> [i64; 3] {
+    let mut out = [0; 3];
+    for row in sessions {
+        out[match method(row) {
+            METHOD_DIRECT_PLAY => 0,
+            METHOD_DIRECT_STREAM => 1,
+            _ => 2,
+        }] += 1;
+    }
+    out
+}
+
+/// Sessions of each label of `label` (a `None` label is left out), most first,
+/// ties by label, of at least `min` sessions.
+pub fn label_counts<'a>(
+    sessions: &[&'a Row],
+    label: impl Fn(&'a Row) -> Option<String>,
+    min: i64,
+) -> Vec<(String, i64)> {
+    let mut counts: HashMap<String, i64> = HashMap::new();
+    for row in sessions {
+        if let Some(name) = label(row) {
+            *counts.entry(name).or_default() += 1;
+        }
+    }
+    counted(counts, usize::MAX)
+        .into_iter()
+        .filter(|(_, count)| *count >= min)
+        .collect()
 }
 
 /// Whether a session ended without media bytes: closed, and no byte sent.
@@ -767,6 +843,8 @@ pub struct HistoryFilter {
     pub client: Option<String>,
     /// Only sessions with this mode.
     pub mode: Option<String>,
+    /// Only sessions with this play method (see [`method`]).
+    pub method: Option<String>,
     /// `Some(true)`: only failed starts; `Some(false)`: only the others.
     pub failed_start: Option<bool>,
 }
@@ -791,6 +869,7 @@ impl HistoryFilter {
                 .as_ref()
                 .is_none_or(|client| *client == client_label(row))
             && self.mode.as_ref().is_none_or(|mode| *mode == row.mode)
+            && self.method.as_ref().is_none_or(|m| m == method(row))
             && self
                 .failed_start
                 .is_none_or(|failed| failed == failed_start(row))

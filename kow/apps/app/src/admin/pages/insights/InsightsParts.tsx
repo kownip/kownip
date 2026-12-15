@@ -4,12 +4,12 @@ import { ErrorPanel, InfoIcon, PinIcon, SkeletonBar, Surface } from '@kow/shared
 import { Link as RouterLink } from 'react-router'
 import { AppLink } from '../../router'
 import { useDetailLinks } from './detailContext'
-import type { InsightsFilters, InsightsRange, InsightsTitleRef } from '../../api/queries/insights'
+import type { InsightsRange, InsightsSessionFilters, InsightsTitleRef } from '../../api/queries/insights'
 import { dateText, startsBeforeHistory, titleText } from './insightsModel'
 import { PIN_CARDS, usePins, type PinId } from './pins'
 
 /** What every tab gets from the page: the parameters of its call, and whether the range is "All time". */
-export interface TabProps { filters: InsightsFilters; all: boolean }
+export interface TabProps { filters: InsightsSessionFilters; all: boolean }
 
 /** A tab's row of figures, over its cards. It is a region named "Overview"; `about` says what the figures count, in a
     line under them. Three figures share the row; four go two across on a narrow page and four across on a wide one. */
@@ -99,6 +99,28 @@ export function Item({ icon, name, badge, desc, details, meta, end, className }:
       </span>
       {end && <span className="ins-item-end">{end}</span>}
     </li>
+  )
+}
+
+/** A small table in a card: a caption for screen readers, the column heads and the rows. The first column names the
+    row; the others are figures, set at the right. On a narrow page it scrolls sideways inside its card. */
+export function MiniTable({ label, heads, rows }: { label: string; heads: string[]; rows: { key: string; cells: ReactNode[] }[] }) {
+  return (
+    <div className="ins-table-scroll">
+      <table className="ins-mini">
+        <caption className="ins-sr">{label}</caption>
+        <thead>
+          <tr>{heads.map((h, i) => <th key={h} scope="col" data-num={i > 0 || undefined}>{h}</th>)}</tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.key}>
+              {r.cells.map((cell, i) => (i === 0 ? <th key={i} scope="row">{cell}</th> : <td key={i} data-num>{cell}</td>))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   )
 }
 

@@ -6,6 +6,8 @@ use std::collections::HashMap;
 
 use moss_platform::db::{Db, Error, Value};
 use moss_platform::timestamp::Timestamp;
+use moss_playback::history::refusals::{self, Refusal};
+use moss_playback::history::reports::{self, Report};
 use moss_playback::history::{self, Row};
 
 use crate::metricshistory::daily::{self, DayRecord};
@@ -78,6 +80,8 @@ pub struct Issue {
 pub struct Store {
     db: Db,
     history: history::Store,
+    refusals: refusals::Store,
+    reports: reports::Store,
 }
 
 impl Store {
@@ -85,6 +89,8 @@ impl Store {
     pub fn new(db: Db) -> Store {
         Store {
             history: history::Store::new(db.clone()),
+            refusals: refusals::Store::new(db.clone()),
+            reports: reports::Store::new(db.clone()),
             db,
         }
     }
@@ -97,6 +103,16 @@ impl Store {
         user_id: Option<&str>,
     ) -> Result<Vec<Row>, Error> {
         self.history.range(from, to, user_id).await
+    }
+
+    /// The refused starts in `[from, to)`, oldest first.
+    pub async fn refusals(&self, from: Timestamp, to: Timestamp) -> Result<Vec<Refusal>, Error> {
+        self.refusals.range(from, to).await
+    }
+
+    /// The player reports that arrived in `[from, to)`, oldest first.
+    pub async fn reports(&self, from: Timestamp, to: Timestamp) -> Result<Vec<Report>, Error> {
+        self.reports.range(from, to).await
     }
 
     /// The start of the oldest history row.

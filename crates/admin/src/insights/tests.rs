@@ -217,8 +217,86 @@ async fn env() -> Env {
     rows[2].video_height = 0;
     rows[2].bytes = 0;
     rows[4].client_name = "Phone".to_string();
+    // How each session was delivered and how it ended.
+    rows[0].play_method = "direct_play".to_string();
+    rows[0].end_reason = "stopped".to_string();
+    rows[0].client_version = "1.0".to_string();
+    rows[0].subtitle_delivery = "none".to_string();
+    rows[0].audio_action = "copy".to_string();
+    rows[1].play_method = "transcode".to_string();
+    rows[1].end_reason = "idle".to_string();
+    rows[1].client_version = "2.1".to_string();
+    rows[1].remote = true;
+    rows[1].encoder_kind = "hardware".to_string();
+    rows[1].encoder = "h264_videotoolbox".to_string();
+    rows[1].tone_mapped = true;
+    rows[1].subtitle_delivery = "burned".to_string();
+    rows[1].burned_subtitle_format = "pgs".to_string();
+    rows[1].out_width = 1920;
+    rows[1].out_height = 1080;
+    rows[1].audio_action = "convert".to_string();
+    rows[3].play_method = "direct_stream".to_string();
+    rows[3].end_reason = "expired".to_string();
+    rows[3].client_version = "1.0".to_string();
+    rows[3].subtitle_delivery = "stream".to_string();
+    rows[3].audio_action = "convert".to_string();
+    rows[4].play_method = "transcode".to_string();
+    rows[4].end_reason = "idle".to_string();
+    rows[4].client_version = "2.0".to_string();
+    rows[4].encoder_kind = "software".to_string();
+    rows[4].encoder = "libx264".to_string();
+    rows[4].subtitle_delivery = "none".to_string();
+    rows[4].out_width = 1280;
+    rows[4].out_height = 720;
+    rows[4].audio_action = "copy".to_string();
     for row in &rows {
         store.save(row).await.expect("history row");
+    }
+
+    let refusals = history::refusals::Store::new(d.clone());
+    for (user, title, reason, client, time) in [
+        ("u1", "m1", "cannot_play", "Phone", "2026-03-02T09:00:00Z"),
+        ("u1", "e1", "cannot_play", "Phone", "2026-03-04T09:00:00Z"),
+        ("u2", "m2", "no_playable_file", "", "2026-03-05T09:00:00Z"),
+        // Before the range: not counted.
+        ("u2", "m2", "cannot_play", "TV", "2026-02-20T09:00:00Z"),
+    ] {
+        refusals
+            .add(&history::refusals::Refusal {
+                user_id: user.to_string(),
+                title_id: title.to_string(),
+                reason: reason.to_string(),
+                client_name: client.to_string(),
+                refused_at: at(time),
+            })
+            .await
+            .expect("refusal");
+    }
+    let reports = history::reports::Store::new(d.clone());
+    for (session, user, time, first, error, stalls) in [
+        ("h2", "u1", "2026-03-02T10:30:00Z", true, "", 2),
+        ("h3", "u2", "2026-03-03T09:01:00Z", false, "decode_error", 0),
+        ("h5", "u1", "2026-03-05T08:04:00Z", false, "decode_error", 1),
+    ] {
+        reports
+            .save(&history::reports::Report {
+                session_id: session.to_string(),
+                user_id: user.to_string(),
+                reported_at: at(time),
+                first_frame: first,
+                first_frame_ms: first.then_some(1200),
+                error_code: error.to_string(),
+                error_message: if error.is_empty() {
+                    String::new()
+                } else {
+                    "bad frame".to_string()
+                },
+                stall_count: stalls,
+                stall_ms: stalls * 500,
+                played_ms: 60_000,
+            })
+            .await
+            .expect("report");
     }
 
     let daily = Daily::new(d.clone());
@@ -308,9 +386,13 @@ async fn playback() {
         series[0],
         json!({"start": "2026-03-01T00:00:00Z", "movie_plays": 1, "episode_plays": 0,
                "movie_watch_ms": 85 * MIN, "episode_watch_ms": 0, "direct_plays": 1,
-               "transcode_plays": 0, "direct_watch_ms": 85 * MIN, "transcode_watch_ms": 0,
-               "people": 1})
+               "direct_stream_plays": 0, "transcode_plays": 0, "direct_watch_ms": 85 * MIN,
+               "direct_stream_watch_ms": 0, "transcode_watch_ms": 0, "people": 1})
     );
+    // The 4th: Bob's episode, sent as a direct stream.
+    assert_eq!(series[3]["direct_stream_plays"], 1);
+    assert_eq!(series[3]["direct_stream_watch_ms"], 20 * MIN);
+    assert_eq!(series[3]["direct_plays"], 0);
     // The 5th: Ann's transcode and Bob's direct play of Brazil.
     assert_eq!(series[4]["movie_plays"], 2);
     assert_eq!(series[4]["people"], 2);
@@ -475,16 +557,45 @@ async fn devices() {
     let body = env.ok("devices", RANGE).await;
     assert_eq!(
         body["summary"],
-        json!({"sessions": 7, "direct": 5, "transcode": 2})
+        json!({"sessions": 7, "direct": 5, "direct_play": 4, "direct_stream": 1, "transcode": 2})
     );
     assert_eq!(
         body["clients"],
         json!([
-            {"name": "TV", "sessions": 4, "transcode": 0, "last_seen_at": "2026-03-06T09:01:00Z"},
-            {"name": "Phone", "sessions": 2, "transcode": 2, "last_seen_at": "2026-03-05T08:05:00Z"},
-            {"name": "Unknown client", "sessions": 1, "transcode": 0, "last_seen_at": "2026-03-03T09:00:00Z"}
+            {"name": "TV", "sessions": 4, "direct_play": 3, "direct_stream": 1, "transcode": 0, "last_seen_at": "2026-03-06T09:01:00Z"},
+            {"name": "Phone", "sessions": 2, "direct_play": 0, "direct_stream": 0, "transcode": 2, "last_seen_at": "2026-03-05T08:05:00Z"},
+            {"name": "Unknown client", "sessions": 1, "direct_play": 1, "direct_stream": 0, "transcode": 0, "last_seen_at": "2026-03-03T09:00:00Z"}
         ])
     );
+    // The same clients by version: a client that sent none has an empty one.
+    let versions: Vec<(String, String, i64)> = body["client_versions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| {
+            (
+                v["name"].as_str().unwrap().to_string(),
+                v["version"].as_str().unwrap().to_string(),
+                v["sessions"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        versions,
+        [
+            ("TV".to_string(), String::new(), 2),
+            ("TV".to_string(), "1.0".to_string(), 2),
+            ("Phone".to_string(), "2.0".to_string(), 1),
+            ("Phone".to_string(), "2.1".to_string(), 1),
+            ("Unknown client".to_string(), String::new(), 1),
+        ]
+    );
+    // min_sessions leaves out the rows with fewer sessions, not the totals.
+    let busy = env.ok("devices", &format!("{RANGE}&min_sessions=2")).await;
+    assert_eq!(ids_of(&busy["clients"], "name"), ["TV", "Phone"]);
+    assert_eq!(busy["client_versions"].as_array().unwrap().len(), 2);
+    assert_eq!(busy["summary"]["sessions"], 7);
+    assert_eq!(busy["codecs"].as_array().unwrap().len(), 1);
     assert_eq!(
         body["reasons"],
         json!([{"name": "Unknown", "count": 1}, {"name": "video_codec", "count": 1}])
@@ -492,17 +603,17 @@ async fn devices() {
     assert_eq!(
         body["resolutions"],
         json!([
-            {"name": "2160p", "sessions": 1, "transcode": 1},
-            {"name": "1080p", "sessions": 5, "transcode": 1},
-            {"name": "Unknown", "sessions": 1, "transcode": 0}
+            {"name": "2160p", "sessions": 1, "direct_play": 0, "direct_stream": 0, "transcode": 1},
+            {"name": "1080p", "sessions": 5, "direct_play": 3, "direct_stream": 1, "transcode": 1},
+            {"name": "Unknown", "sessions": 1, "direct_play": 1, "direct_stream": 0, "transcode": 0}
         ])
     );
     assert_eq!(
         body["codecs"],
         json!([
-            {"name": "h264", "sessions": 5, "transcode": 1},
-            {"name": "Unknown", "sessions": 1, "transcode": 0},
-            {"name": "hevc", "sessions": 1, "transcode": 1}
+            {"name": "h264", "sessions": 5, "direct_play": 3, "direct_stream": 1, "transcode": 1},
+            {"name": "Unknown", "sessions": 1, "direct_play": 1, "direct_stream": 0, "transcode": 0},
+            {"name": "hevc", "sessions": 1, "direct_play": 0, "direct_stream": 0, "transcode": 1}
         ])
     );
 }
@@ -520,6 +631,42 @@ async fn bandwidth() {
         body["users"],
         json!([{"id": "u1", "name": "Ann", "bytes": 600}, {"id": "u2", "name": "Bob", "bytes": 200}])
     );
+    // What the transcodes did: two sessions, one on a hardware encoder.
+    let t = &body["transcodes"];
+    assert_eq!(t["sessions"], 2);
+    assert_eq!(t["tone_mapped"], 1);
+    assert_eq!(
+        t["encoder_kinds"],
+        json!([{"name": "hardware", "count": 1}, {"name": "software", "count": 1}])
+    );
+    assert_eq!(
+        t["encoders"],
+        json!([{"name": "h264_videotoolbox", "count": 1}, {"name": "libx264", "count": 1}])
+    );
+    assert_eq!(
+        t["delivered"],
+        json!([{"name": "1080p", "count": 1}, {"name": "720p", "count": 1}])
+    );
+    assert_eq!(
+        t["subtitles"],
+        json!([{"name": "none", "count": 2}, {"name": "burned", "count": 1}, {"name": "stream", "count": 1}])
+    );
+    assert_eq!(t["burned_formats"], json!([{"name": "pgs", "count": 1}]));
+    assert_eq!(
+        t["audio"],
+        json!([{"name": "convert", "count": 2}, {"name": "copy", "count": 2}])
+    );
+    // Only the first transcode came from outside the local networks.
+    assert_eq!(
+        body["networks"],
+        json!([{"name": "remote", "sessions": 1, "bytes": 300}, {"name": "local", "sessions": 6, "bytes": 500}])
+    );
+    // min_sessions keeps the people with that many sessions.
+    let busy = env
+        .ok("bandwidth", &format!("{RANGE}&min_sessions=5"))
+        .await;
+    assert_eq!(busy["users"], json!([]));
+    assert_eq!(busy["transcodes"]["encoders"], json!([]));
     // A range with no daily record.
     let empty = env
         .ok(
@@ -539,7 +686,7 @@ async fn problems() {
     let body = env.ok("problems", RANGE).await;
     assert_eq!(
         body["summary"],
-        json!({"reported": 3, "open": 2, "failed_starts": 1, "sessions": 7})
+        json!({"reported": 3, "open": 2, "failed_starts": 1, "sessions": 7, "refused_starts": 3})
     );
     let series = body["series"].as_array().expect("series");
     assert_eq!(series.len(), 7);
@@ -564,6 +711,70 @@ async fn problems() {
         json!([{"user": "Bob", "title": "Alien (1979)", "client_name": "", "mode": "remux",
                 "started_at": "2026-03-03T09:00:00Z"}])
     );
+    // Why sessions closed, and why they transcoded.
+    assert_eq!(
+        body["end_reasons"],
+        json!([{"name": "idle", "count": 2}, {"name": "expired", "count": 1}, {"name": "stopped", "count": 1}])
+    );
+    assert_eq!(
+        body["transcode_reasons"],
+        json!([{"name": "Unknown", "count": 1}, {"name": "video_codec", "count": 1}])
+    );
+    // Refused starts: by reason, then by client and by user; the one before the range is left out.
+    assert_eq!(body["refusals"]["group_by"], "reason");
+    assert_eq!(
+        body["refusals"]["groups"],
+        json!([
+            {"name": "cannot_play", "count": 2, "last_refused_at": "2026-03-04T09:00:00Z"},
+            {"name": "no_playable_file", "count": 1, "last_refused_at": "2026-03-05T09:00:00Z"}
+        ])
+    );
+    assert_eq!(
+        body["refusals"]["recent"][0],
+        json!({"user": "Bob", "title": "Brazil (1985)", "client_name": "",
+               "reason": "no_playable_file", "refused_at": "2026-03-05T09:00:00Z"})
+    );
+    assert_eq!(body["refusals"]["recent"][1]["title"], "Dark S1E1");
+    let by_client = env
+        .ok("problems", &format!("{RANGE}&group_by=client"))
+        .await;
+    assert_eq!(by_client["refusals"]["group_by"], "client");
+    assert_eq!(
+        ids_of(&by_client["refusals"]["groups"], "name"),
+        ["Phone", "Unknown client"]
+    );
+    let by_user = env.ok("problems", &format!("{RANGE}&group_by=user")).await;
+    assert_eq!(by_user["refusals"]["groups"][0]["name"], "Ann");
+    assert_eq!(by_user["refusals"]["groups"][0]["count"], 2);
+    // What players reported.
+    let reports = &body["player_reports"];
+    assert_eq!(
+        json!([
+            reports["reports"],
+            reports["without_first_frame"],
+            reports["with_error"],
+            reports["stalls"],
+            reports["stalled_ms"],
+            reports["median_first_frame_ms"]
+        ]),
+        json!([3, 2, 2, 3, 1500, 1200])
+    );
+    assert_eq!(
+        reports["errors"],
+        json!([{"name": "decode_error", "count": 2}])
+    );
+    assert_eq!(reports["recent"][0]["session_id"], "h5");
+    assert_eq!(reports["recent"][0]["client_name"], "Phone");
+    assert_eq!(reports["recent"][0]["user"], "Ann");
+    assert_eq!(reports["recent"][2]["first_frame"], true);
+    // The user filter narrows refusals and reports too.
+    let bob = env.ok("problems", &format!("{RANGE}&user_id=u2")).await;
+    assert_eq!(bob["summary"]["refused_starts"], 1);
+    assert_eq!(bob["player_reports"]["reports"], 1);
+    // min_sessions leaves out the reasons backed by fewer sessions.
+    let few = env.ok("problems", &format!("{RANGE}&min_sessions=2")).await;
+    assert_eq!(few["end_reasons"], json!([{"name": "idle", "count": 2}]));
+    assert_eq!(few["transcode_reasons"], json!([]));
     // Issues follow the user filter, not the library filter.
     let shows = env.ok("problems", &format!("{RANGE}&library_id=l2")).await;
     assert_eq!(shows["summary"]["reported"], 3);
@@ -638,6 +849,17 @@ async fn bad_parameters_are_400() {
     let (status, body) = env.get("titles", "sort=rating").await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["error"]["code"], "invalid_sort");
+    for (path, query, code) in [
+        ("devices", "min_sessions=-1", "invalid_limit"),
+        ("bandwidth", "min_sessions=many", "invalid_limit"),
+        ("problems", "min_sessions=1000001", "invalid_limit"),
+        ("problems", "group_by=title", "invalid_kind"),
+        ("history", "play_method=remux", "invalid_kind"),
+    ] {
+        let (status, body) = env.get(path, query).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{path}?{query}: {body}");
+        assert_eq!(body["error"]["code"], code, "{path}?{query}: {body}");
+    }
 }
 
 #[tokio::test]
@@ -659,6 +881,14 @@ async fn an_empty_history() {
     assert_eq!(library["summary"]["median_first_play_ms"], Value::Null);
     let people = env.ok("people", RANGE).await;
     assert_eq!(people["users"], json!([]));
+}
+
+fn ids_of(list: &Value, key: &str) -> Vec<String> {
+    list.as_array()
+        .expect("list")
+        .iter()
+        .map(|item| item[key].as_str().expect("name").to_string())
+        .collect()
 }
 
 fn ids(list: &Value) -> Vec<String> {
@@ -685,12 +915,27 @@ async fn history_lists_sessions_newest_first() {
             "session_id": "h4", "user_id": "u2", "user_name": "Bob",
             "title": {"kind": "series", "id": "s1", "title": "Dark", "year": 2017},
             "episode": {"id": "e1", "season": 1, "number": 1, "title": "Secrets"},
-            "client_name": "TV", "mode": "remux", "transcode_reason": "",
+            "client_name": "TV", "client_version": "1.0", "mode": "remux",
+            "play_method": "direct_stream", "transcode_reason": "", "end_reason": "expired",
             "started_at": "2026-03-04T21:00:00Z", "last_seen_at": "2026-03-04T21:25:00Z",
             "ended_at": "2026-03-04T21:25:00Z", "watch_ms": 20 * MIN, "completed": false,
             "bytes": 100
         })
     );
+    assert_eq!(all["items"][0]["play_method"], "direct_play");
+    assert_eq!(all["items"][0]["end_reason"], "");
+    let streamed = env
+        .ok("history", &format!("{RANGE}&play_method=direct_stream"))
+        .await;
+    assert_eq!(ids(&streamed["items"]), ["h4"]);
+    let transcoded = env
+        .ok("history", &format!("{RANGE}&play_method=transcode"))
+        .await;
+    assert_eq!(ids(&transcoded["items"]), ["h5", "h2"]);
+    let plain = env
+        .ok("history", &format!("{RANGE}&play_method=direct_play"))
+        .await;
+    assert_eq!(ids(&plain["items"]), ["h7", "h6", "h3", "h1"]);
     assert_eq!(all["items"][0]["episode"], Value::Null);
     assert_eq!(all["items"][0]["title"]["title"], "Brazil");
     assert_eq!(all["items"][5]["transcode_reason"], "video_codec");

@@ -12,7 +12,6 @@ use serde::Serialize;
 use moss_platform::api::{self, Expected, Failure, Got, Invalid, Level, Query};
 use moss_platform::db::Db;
 use moss_platform::timestamp::Timestamp;
-use moss_playback::history::logic::MODE_TRANSCODE;
 use moss_playback::history::Row;
 
 use super::buckets::{self, Bucket, RANGE_MAX_MS};
@@ -197,6 +196,8 @@ struct Loaded {
     filter: Filter,
     starts: Vec<Timestamp>,
     rows: Vec<Row>,
+    /// `min_sessions`: lists of sessions leave out rows with fewer; 0 keeps all.
+    min_sessions: i64,
 }
 
 impl Loaded {
@@ -225,6 +226,7 @@ async fn load(
     let query = Query::parse(request.uri().query().unwrap_or_default())?;
     drop(request);
     let mut range = parse_range(&query, (h.now)())?;
+    let min_sessions = int_param(&query, "min_sessions", 0, 0, MIN_SESSIONS_MAX)? as i64;
     if user.is_some() {
         range.user_id = user;
     }
@@ -248,6 +250,7 @@ async fn load(
             json,
             range,
             rows,
+            min_sessions,
         },
         query,
     ))
@@ -391,8 +394,10 @@ struct PlaybackPointJson {
     movie_watch_ms: i64,
     episode_watch_ms: i64,
     direct_plays: i64,
+    direct_stream_plays: i64,
     transcode_plays: i64,
     direct_watch_ms: i64,
+    direct_stream_watch_ms: i64,
     transcode_watch_ms: i64,
     people: i64,
 }
@@ -434,8 +439,10 @@ async fn playback(State(h): State<Arc<Handler>>, request: Request) -> Result<Res
                 movie_watch_ms: p.movie_watch_ms,
                 episode_watch_ms: p.episode_watch_ms,
                 direct_plays: p.direct_plays,
+                direct_stream_plays: p.direct_stream_plays,
                 transcode_plays: p.transcode_plays,
                 direct_watch_ms: p.direct_watch_ms,
+                direct_stream_watch_ms: p.direct_stream_watch_ms,
                 transcode_watch_ms: p.transcode_watch_ms,
                 people: p.people,
             })
@@ -797,6 +804,8 @@ fn pct(part: i64, whole: i64) -> f64 {
 pub const PEOPLE_DEFAULT: usize = 100;
 /// The most users a page of the people list holds.
 pub const PEOPLE_MAX: usize = 500;
+/// The largest `min_sessions`.
+pub const MIN_SESSIONS_MAX: usize = 1_000_000;
 /// The longest `q` of the people list.
 pub const Q_MAX: usize = 200;
 
@@ -924,6 +933,7 @@ struct DevicesJson {
     range: RangeJson,
     summary: DevicesSummaryJson,
     clients: Vec<ClientJson>,
+    client_versions: Vec<ClientVersionJson>,
     reasons: Vec<CountJson>,
     resolutions: Vec<SplitJson>,
     codecs: Vec<SplitJson>,
@@ -933,6 +943,8 @@ struct DevicesJson {
 struct DevicesSummaryJson {
     sessions: i64,
     direct: i64,
+    direct_play: i64,
+    direct_stream: i64,
     transcode: i64,
 }
 
@@ -940,6 +952,19 @@ struct DevicesSummaryJson {
 struct ClientJson {
     name: String,
     sessions: i64,
+    direct_play: i64,
+    direct_stream: i64,
+    transcode: i64,
+    last_seen_at: Timestamp,
+}
+
+#[derive(Serialize)]
+struct ClientVersionJson {
+    name: String,
+    version: String,
+    sessions: i64,
+    direct_play: i64,
+    direct_stream: i64,
     transcode: i64,
     last_seen_at: Timestamp,
 }
@@ -948,6 +973,8 @@ struct ClientJson {
 struct SplitJson {
     name: String,
     sessions: i64,
+    direct_play: i64,
+    direct_stream: i64,
     transcode: i64,
 }
 
@@ -959,58 +986,113 @@ fn or_unknown(text: &str, unknown: &str) -> String {
     }
 }
 
+/// The entries of `list` with at least `min` sessions.
+fn at_least(list: Vec<(String, compute::Split)>, min: i64) -> Vec<(String, compute::Split)> {
+    list.into_iter()
+        .filter(|(_, s)| s.sessions >= min)
+        .collect()
+}
+
+/// Separates a client name from its version in a split label.
+const VERSION_SEP: char = '\u{1f}';
+
 async fn devices(State(h): State<Arc<Handler>>, request: Request) -> Result<Response, Failure> {
     let (loaded, _) = load(&h, request, None).await?;
+    let min = loaded.min_sessions;
     let sessions = compute::sessions(&loaded.rows, &loaded.filter);
-    let transcode = sessions
-        .iter()
-        .filter(|row| row.mode == MODE_TRANSCODE)
-        .count() as i64;
-    let clients = compute::by_sessions(
-        compute::split(&sessions, |row| {
-            or_unknown(&row.client_name, compute::UNKNOWN_CLIENT)
-        }),
-        CLIENTS,
+    let [direct_play, direct_stream, transcode] = compute::method_counts(&sessions);
+    let clients = at_least(
+        compute::by_sessions(
+            compute::split(&sessions, |row| {
+                or_unknown(&row.client_name, compute::UNKNOWN_CLIENT)
+            }),
+            usize::MAX,
+        ),
+        min,
     );
-    let mut reasons: HashMap<String, i64> = HashMap::new();
-    for row in sessions.iter().filter(|row| row.mode == MODE_TRANSCODE) {
-        *reasons
-            .entry(or_unknown(&row.transcode_reason, compute::UNKNOWN))
-            .or_default() += 1;
-    }
+    let versions = at_least(
+        compute::by_sessions(
+            compute::split(&sessions, |row| {
+                format!(
+                    "{}{VERSION_SEP}{}",
+                    or_unknown(&row.client_name, compute::UNKNOWN_CLIENT),
+                    row.client_version
+                )
+            }),
+            usize::MAX,
+        ),
+        min,
+    );
+    let transcoded: Vec<&Row> = sessions
+        .iter()
+        .copied()
+        .filter(|row| compute::method(row) == compute::METHOD_TRANSCODE)
+        .collect();
+    let reasons = compute::label_counts(
+        &transcoded,
+        |row| Some(or_unknown(&row.transcode_reason, compute::UNKNOWN)),
+        min,
+    );
     let mut resolutions = compute::split(&sessions, |row| {
         compute::resolution(row.video_width, row.video_height).to_string()
     });
-    let codecs = compute::by_sessions(
-        compute::split(&sessions, |row| {
-            or_unknown(&row.video_codec, compute::UNKNOWN)
-        }),
-        usize::MAX,
+    let codecs = at_least(
+        compute::by_sessions(
+            compute::split(&sessions, |row| {
+                or_unknown(&row.video_codec, compute::UNKNOWN)
+            }),
+            usize::MAX,
+        ),
+        min,
     );
     let split_json = |(name, split): (String, compute::Split)| SplitJson {
         name,
         sessions: split.sessions,
+        direct_play: split.direct_play,
+        direct_stream: split.direct_stream,
         transcode: split.transcode,
     };
     let body = DevicesJson {
         summary: DevicesSummaryJson {
             sessions: sessions.len() as i64,
-            direct: sessions.len() as i64 - transcode,
+            direct: direct_play + direct_stream,
+            direct_play,
+            direct_stream,
             transcode,
         },
         clients: clients
             .into_iter()
+            .take(CLIENTS)
             .map(|(name, split)| ClientJson {
                 name,
                 sessions: split.sessions,
+                direct_play: split.direct_play,
+                direct_stream: split.direct_stream,
                 transcode: split.transcode,
                 last_seen_at: split.last_seen_at,
             })
             .collect(),
-        reasons: counts_list(reasons, usize::MAX),
+        client_versions: versions
+            .into_iter()
+            .take(CLIENTS)
+            .map(|(label, split)| {
+                let (name, version) = label.split_once(VERSION_SEP).unwrap_or((&label, ""));
+                ClientVersionJson {
+                    name: name.to_string(),
+                    version: version.to_string(),
+                    sessions: split.sessions,
+                    direct_play: split.direct_play,
+                    direct_stream: split.direct_stream,
+                    transcode: split.transcode,
+                    last_seen_at: split.last_seen_at,
+                }
+            })
+            .collect(),
+        reasons: counts(reasons),
         resolutions: compute::RESOLUTIONS
             .iter()
             .filter_map(|name| resolutions.remove(*name).map(|s| (name.to_string(), s)))
+            .filter(|(_, s)| s.sessions >= min)
             .map(split_json)
             .collect(),
         codecs: codecs.into_iter().map(split_json).collect(),
@@ -1027,6 +1109,27 @@ struct BandwidthJson {
     summary: BandwidthSummaryJson,
     days: Vec<DayJson>,
     users: Vec<UserBytesJson>,
+    transcodes: TranscodeDetailJson,
+    networks: Vec<NetworkJson>,
+}
+
+#[derive(Serialize)]
+struct TranscodeDetailJson {
+    sessions: i64,
+    tone_mapped: i64,
+    encoder_kinds: Vec<CountJson>,
+    encoders: Vec<CountJson>,
+    delivered: Vec<CountJson>,
+    subtitles: Vec<CountJson>,
+    burned_formats: Vec<CountJson>,
+    audio: Vec<CountJson>,
+}
+
+#[derive(Serialize)]
+struct NetworkJson {
+    name: &'static str,
+    sessions: i64,
+    bytes: i64,
 }
 
 #[derive(Serialize)]
@@ -1057,12 +1160,43 @@ async fn bandwidth(State(h): State<Arc<Handler>>, request: Request) -> Result<Re
                 Some(best) if best.peak_bytes_per_s >= day.peak_bytes_per_s => Some(best),
                 _ => Some(day),
             });
+    let min = loaded.min_sessions;
+    let sessions = compute::sessions(&loaded.rows, &loaded.filter);
     let mut per_user: HashMap<String, i64> = HashMap::new();
-    for row in compute::sessions(&loaded.rows, &loaded.filter) {
+    let mut user_sessions: HashMap<&str, i64> = HashMap::new();
+    for row in &sessions {
+        *user_sessions.entry(row.user_id.as_str()).or_default() += 1;
         if row.bytes > 0 {
             *per_user.entry(row.user_id.clone()).or_default() += row.bytes;
         }
     }
+    per_user.retain(|id, _| user_sessions.get(id.as_str()).copied().unwrap_or(0) >= min);
+    let transcoded: Vec<&Row> = sessions
+        .iter()
+        .copied()
+        .filter(|row| compute::method(row) == compute::METHOD_TRANSCODE)
+        .collect();
+    let non_empty = |text: &str| (!text.is_empty()).then(|| text.to_string());
+    let mut delivered: HashMap<String, i64> = HashMap::new();
+    for row in &transcoded {
+        *delivered
+            .entry(compute::resolution(row.out_width, row.out_height).to_string())
+            .or_default() += 1;
+    }
+    let delivered: Vec<(String, i64)> = compute::RESOLUTIONS
+        .iter()
+        .filter_map(|name| delivered.remove(*name).map(|n| (name.to_string(), n)))
+        .filter(|(_, n)| *n >= min)
+        .collect();
+    let networks = [("remote", true), ("local", false)].map(|(name, remote)| {
+        let mine = sessions.iter().filter(|row| row.remote == remote);
+        let (sessions, bytes) = mine.fold((0, 0), |(n, b), row| (n + 1, b + row.bytes));
+        NetworkJson {
+            name,
+            sessions,
+            bytes,
+        }
+    });
     let names = h.store.user_names().await.map_err(internal)?;
     let body = BandwidthJson {
         summary: BandwidthSummaryJson {
@@ -1084,6 +1218,37 @@ async fn bandwidth(State(h): State<Arc<Handler>>, request: Request) -> Result<Re
                 bytes,
             })
             .collect(),
+        transcodes: TranscodeDetailJson {
+            sessions: transcoded.len() as i64,
+            tone_mapped: transcoded.iter().filter(|row| row.tone_mapped).count() as i64,
+            encoder_kinds: counts(compute::label_counts(
+                &transcoded,
+                |row| non_empty(&row.encoder_kind),
+                min,
+            )),
+            encoders: counts(compute::label_counts(
+                &transcoded,
+                |row| non_empty(&row.encoder),
+                min,
+            )),
+            delivered: counts(delivered),
+            subtitles: counts(compute::label_counts(
+                &sessions,
+                |row| non_empty(&row.subtitle_delivery),
+                min,
+            )),
+            burned_formats: counts(compute::label_counts(
+                &sessions,
+                |row| non_empty(&row.burned_subtitle_format),
+                min,
+            )),
+            audio: counts(compute::label_counts(
+                &sessions,
+                |row| non_empty(&row.audio_action),
+                min,
+            )),
+        },
+        networks: networks.into_iter().collect(),
         range: loaded.json,
     };
     ok(&body)
@@ -1099,6 +1264,97 @@ struct ProblemsJson {
     codes: Vec<CountJson>,
     recent: Vec<IssueJson>,
     failed_starts: Vec<FailedStartJson>,
+    end_reasons: Vec<CountJson>,
+    transcode_reasons: Vec<CountJson>,
+    refusals: RefusalsJson,
+    player_reports: ReportsJson,
+}
+
+#[derive(Serialize)]
+struct RefusalsJson {
+    group_by: &'static str,
+    groups: Vec<RefusalGroupJson>,
+    recent: Vec<RefusalJson>,
+}
+
+#[derive(Serialize)]
+struct RefusalGroupJson {
+    name: String,
+    count: i64,
+    last_refused_at: Timestamp,
+}
+
+#[derive(Serialize)]
+struct RefusalJson {
+    user: String,
+    title: String,
+    client_name: String,
+    reason: String,
+    refused_at: Timestamp,
+}
+
+#[derive(Serialize)]
+struct ReportsJson {
+    reports: i64,
+    without_first_frame: i64,
+    with_error: i64,
+    stalls: i64,
+    stalled_ms: i64,
+    median_first_frame_ms: Option<i64>,
+    errors: Vec<CountJson>,
+    recent: Vec<ReportJson>,
+}
+
+#[derive(Serialize)]
+struct ReportJson {
+    session_id: String,
+    user: String,
+    client_name: String,
+    reported_at: Timestamp,
+    first_frame: bool,
+    first_frame_ms: Option<i64>,
+    error_code: String,
+    error_message: String,
+    stall_count: i64,
+    stall_ms: i64,
+    played_ms: i64,
+}
+
+/// How the refused starts are grouped.
+#[derive(Clone, Copy)]
+enum RefusalGroup {
+    Reason,
+    Client,
+    User,
+}
+
+impl RefusalGroup {
+    fn name(self) -> &'static str {
+        match self {
+            RefusalGroup::Reason => "reason",
+            RefusalGroup::Client => "client",
+            RefusalGroup::User => "user",
+        }
+    }
+
+    fn parse(query: &Query) -> Result<RefusalGroup, Failure> {
+        match query
+            .get("group_by")
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+        {
+            None | Some("reason") => Ok(RefusalGroup::Reason),
+            Some("client") => Ok(RefusalGroup::Client),
+            Some("user") => Ok(RefusalGroup::User),
+            Some(_) => Err(Invalid::new("group_by", Expected::OneOf, Got::Unknown)
+                .allowed(["reason", "client", "user"])
+                .error(
+                    api::codes::INVALID_KIND,
+                    "group_by is not one of reason, client, user",
+                )
+                .into()),
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -1107,6 +1363,7 @@ struct ProblemsSummaryJson {
     open: i64,
     failed_starts: i64,
     sessions: i64,
+    refused_starts: i64,
 }
 
 #[derive(Serialize)]
@@ -1156,9 +1413,47 @@ fn session_title(
     }
 }
 
+/// The label a refused start names its title by: the movie or episode the id
+/// points at, or "Unknown title".
+fn refused_title(
+    id: &str,
+    movies: &HashMap<String, Title>,
+    episodes: &HashMap<String, super::store::Episode>,
+) -> String {
+    if let Some(movie) = movies.get(id) {
+        return match movie.year {
+            0 => movie.title.clone(),
+            year => format!("{} ({year})", movie.title),
+        };
+    }
+    match episodes.get(id) {
+        Some(e) => format!("{} S{}E{}", e.series_title, e.season, e.number),
+        None => "Unknown title".to_string(),
+    }
+}
+
 async fn problems(State(h): State<Arc<Handler>>, request: Request) -> Result<Response, Failure> {
-    let (loaded, _) = load(&h, request, None).await?;
+    let (loaded, query) = load(&h, request, None).await?;
+    let group = RefusalGroup::parse(&query)?;
     let (from, to) = (loaded.range.from, loaded.range.to);
+    let min = loaded.min_sessions;
+    let user_filter = loaded.range.user_id.clone();
+    let refused: Vec<_> = h
+        .store
+        .refusals(from, to)
+        .await
+        .map_err(internal)?
+        .into_iter()
+        .filter(|r| user_filter.as_ref().is_none_or(|id| *id == r.user_id))
+        .collect();
+    let reports: Vec<_> = h
+        .store
+        .reports(from, to)
+        .await
+        .map_err(internal)?
+        .into_iter()
+        .filter(|r| user_filter.as_ref().is_none_or(|id| *id == r.user_id))
+        .collect();
     let issues = h
         .store
         .issues(from, to, loaded.range.user_id.as_deref())
@@ -1203,15 +1498,126 @@ async fn problems(State(h): State<Arc<Handler>>, request: Request) -> Result<Res
         .filter(|row| row.owner_kind != "movie")
         .map(|row| row.owner_id.clone())
         .collect();
+    let mut recent_refused: Vec<&moss_playback::history::refusals::Refusal> =
+        refused.iter().collect();
+    recent_refused.sort_by(|a, b| {
+        b.refused_at
+            .cmp(&a.refused_at)
+            .then_with(|| a.title_id.cmp(&b.title_id))
+    });
+    recent_refused.truncate(TOP);
+    let refused_ids: Vec<String> = recent_refused.iter().map(|r| r.title_id.clone()).collect();
+    let mut movie_ids = movie_ids;
+    let mut episode_ids = episode_ids;
+    movie_ids.extend(refused_ids.iter().cloned());
+    episode_ids.extend(refused_ids);
     let movies = h.store.movies(&movie_ids).await.map_err(internal)?;
     let episodes = h.store.episodes(&episode_ids).await.map_err(internal)?;
     let names = h.store.user_names().await.map_err(internal)?;
+    let mut groups: HashMap<String, (i64, Timestamp)> = HashMap::new();
+    for r in &refused {
+        let name = match group {
+            RefusalGroup::Reason => r.reason.clone(),
+            RefusalGroup::Client => or_unknown(&r.client_name, compute::UNKNOWN_CLIENT),
+            RefusalGroup::User => name_of(&names, &r.user_id),
+        };
+        let entry = groups.entry(name).or_insert((0, Timestamp(0)));
+        entry.0 += 1;
+        entry.1 = entry.1.max(r.refused_at);
+    }
+    let mut groups: Vec<(String, (i64, Timestamp))> = groups.into_iter().collect();
+    groups.sort_by(|(na, a), (nb, b)| b.0.cmp(&a.0).then_with(|| na.cmp(nb)));
+    let end_reasons = compute::label_counts(
+        &sessions,
+        |row| (!row.end_reason.is_empty()).then(|| row.end_reason.clone()),
+        min,
+    );
+    let transcoded: Vec<&Row> = sessions
+        .iter()
+        .copied()
+        .filter(|row| compute::method(row) == compute::METHOD_TRANSCODE)
+        .collect();
+    let transcode_reasons = compute::label_counts(
+        &transcoded,
+        |row| Some(or_unknown(&row.transcode_reason, compute::UNKNOWN)),
+        min,
+    );
+    let mut error_codes: HashMap<String, i64> = HashMap::new();
+    for r in reports.iter().filter(|r| !r.error_code.is_empty()) {
+        *error_codes.entry(r.error_code.clone()).or_default() += 1;
+    }
+    let mut first_frames: Vec<i64> = reports.iter().filter_map(|r| r.first_frame_ms).collect();
+    let client_of = |session_id: &str| {
+        loaded
+            .rows
+            .iter()
+            .find(|row| row.session_id == session_id)
+            .map_or_else(
+                || compute::UNKNOWN_CLIENT.to_string(),
+                |row| or_unknown(&row.client_name, compute::UNKNOWN_CLIENT),
+            )
+    };
+    let mut recent_reports: Vec<&moss_playback::history::reports::Report> =
+        reports.iter().collect();
+    recent_reports.sort_by(|a, b| {
+        b.reported_at
+            .cmp(&a.reported_at)
+            .then_with(|| a.session_id.cmp(&b.session_id))
+    });
+    recent_reports.truncate(TOP);
+    let player_reports = ReportsJson {
+        reports: reports.len() as i64,
+        without_first_frame: reports.iter().filter(|r| !r.first_frame).count() as i64,
+        with_error: reports.iter().filter(|r| !r.error_code.is_empty()).count() as i64,
+        stalls: reports.iter().map(|r| r.stall_count).sum(),
+        stalled_ms: reports.iter().map(|r| r.stall_ms).sum(),
+        median_first_frame_ms: compute::median(&mut first_frames),
+        errors: counts_list(error_codes, usize::MAX),
+        recent: recent_reports
+            .iter()
+            .map(|r| ReportJson {
+                session_id: r.session_id.clone(),
+                user: name_of(&names, &r.user_id),
+                client_name: client_of(&r.session_id),
+                reported_at: r.reported_at,
+                first_frame: r.first_frame,
+                first_frame_ms: r.first_frame_ms,
+                error_code: r.error_code.clone(),
+                error_message: r.error_message.clone(),
+                stall_count: r.stall_count,
+                stall_ms: r.stall_ms,
+                played_ms: r.played_ms,
+            })
+            .collect(),
+    };
+    let refusals = RefusalsJson {
+        group_by: group.name(),
+        groups: groups
+            .into_iter()
+            .map(|(name, (count, last))| RefusalGroupJson {
+                name,
+                count,
+                last_refused_at: last,
+            })
+            .collect(),
+        recent: recent_refused
+            .iter()
+            .map(|r| RefusalJson {
+                user: name_of(&names, &r.user_id),
+                title: refused_title(&r.title_id, &movies, &episodes),
+                client_name: r.client_name.clone(),
+                reason: r.reason.clone(),
+                refused_at: r.refused_at,
+            })
+            .collect(),
+    };
     let body = ProblemsJson {
         summary: ProblemsSummaryJson {
             reported: issues.len() as i64,
             open: issues.iter().filter(|i| i.status == "open").count() as i64,
             failed_starts: failed_count,
             sessions: sessions.len() as i64,
+            refused_starts: refused.len() as i64,
         },
         series: (0..loaded.starts.len())
             .map(|i| ProblemsPointJson {
@@ -1243,6 +1649,10 @@ async fn problems(State(h): State<Arc<Handler>>, request: Request) -> Result<Res
                 started_at: row.started_at,
             })
             .collect(),
+        end_reasons: counts(end_reasons),
+        transcode_reasons: counts(transcode_reasons),
+        refusals,
+        player_reports,
         range: loaded.json,
     };
     ok(&body)

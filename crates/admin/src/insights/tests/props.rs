@@ -405,7 +405,7 @@ proptest! {
         let series = compute::playback_series(&plays, &starts, filter.from, filter.to);
         prop_assert_eq!(series.len(), starts.len());
         let by_kind: i64 = series.iter().map(|p| p.movie_plays + p.episode_plays).sum();
-        let by_method: i64 = series.iter().map(|p| p.direct_plays + p.transcode_plays).sum();
+        let by_method: i64 = series.iter().map(|p| p.direct_plays + p.direct_stream_plays + p.transcode_plays).sum();
         prop_assert_eq!(by_kind, plays.len() as i64);
         prop_assert_eq!(by_method, plays.len() as i64);
         let watch: i64 = plays.iter().map(|p| p.watch_ms).sum();
@@ -863,7 +863,7 @@ proptest! {
         limit in 1..6usize,
     ) {
         let sessions = compute::sessions(&rows, &filter);
-        let hf = compute::HistoryFilter { title: None, client, mode, failed_start: failed };
+        let hf = compute::HistoryFilter { title: None, client, mode, method: None, failed_start: failed };
         let mut expected: Vec<&Row> = sessions.iter().copied().filter(|r| hf.admits(r)).collect();
         expected.sort_by_key(|r| std::cmp::Reverse(compute::history_key(r)));
         let mut seen: Vec<&Row> = Vec::new();

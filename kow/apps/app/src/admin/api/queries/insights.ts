@@ -28,6 +28,13 @@ export type InsightsSort = NonNullable<ApiQuery<'get', '/api/v1/admin/insights/t
     the buckets, and the optional library and user filters. */
 export type InsightsFilters = ApiQuery<'get', '/api/v1/admin/insights/playback'>
 
+/** The filters of the three tabs that list sessions by a label (devices, bandwidth, problems): the range filters and
+    `min_sessions`, which leaves out the rows with fewer sessions. */
+export type InsightsSessionFilters = ApiQuery<'get', '/api/v1/admin/insights/devices'>
+/** What the Problems tab adds: how the refused starts are grouped. */
+export type InsightsProblemFilters = ApiQuery<'get', '/api/v1/admin/insights/problems'>
+export type RefusalGroup = NonNullable<InsightsProblemFilters['group_by']>
+
 export const insightsKeys = {
   all: ['insights'] as const,
   tab: (tab: string, filters: InsightsFilters, extra?: string) => ['insights', tab, filters, extra ?? null] as const,
@@ -48,17 +55,17 @@ export const insightsPeopleQuery = (query: InsightsFilters, params: InsightsPeop
     queryFn: () => api.get('/api/v1/admin/insights/people', { query: { ...query, ...params } }),
   })
 
-export const insightsDevicesQuery = (query: InsightsFilters) =>
+export const insightsDevicesQuery = (query: InsightsSessionFilters) =>
   queryOptions({ queryKey: insightsKeys.tab('devices', query), queryFn: () => api.get('/api/v1/admin/insights/devices', { query }) })
 
-export const insightsBandwidthQuery = (query: InsightsFilters) =>
+export const insightsBandwidthQuery = (query: InsightsSessionFilters) =>
   queryOptions({ queryKey: insightsKeys.tab('bandwidth', query), queryFn: () => api.get('/api/v1/admin/insights/bandwidth', { query }) })
 
-export const insightsProblemsQuery = (query: InsightsFilters) =>
+export const insightsProblemsQuery = (query: InsightsProblemFilters) =>
   queryOptions({ queryKey: insightsKeys.tab('problems', query), queryFn: () => api.get('/api/v1/admin/insights/problems', { query }) })
 
 /** What the History page narrows the list by, besides the range filters. */
-export type InsightsHistoryFilters = InsightsFilters & Pick<ApiQuery<'get', '/api/v1/admin/insights/history'>, 'title_kind' | 'title_id' | 'client_name' | 'mode' | 'failed_start'>
+export type InsightsHistoryFilters = InsightsFilters & Pick<ApiQuery<'get', '/api/v1/admin/insights/history'>, 'title_kind' | 'title_id' | 'client_name' | 'play_method' | 'failed_start'>
 
 /** One page of the play history; `cursor` is the `next_cursor` of the page before it. */
 export const insightsHistoryQuery = (query: InsightsHistoryFilters, cursor: string | undefined, limit: number) =>
@@ -95,9 +102,9 @@ export const useInsightsPlayback = (query: InsightsFilters) => useQuery({ ...ins
 export const useInsightsTitles = (query: InsightsFilters, sort: InsightsSort) => useQuery({ ...insightsTitlesQuery(query, sort), ...keep })
 export const useInsightsLibrary = (query: InsightsFilters) => useQuery({ ...insightsLibraryQuery(query), ...keep })
 export const useInsightsPeople = (query: InsightsFilters, params?: InsightsPeopleParams) => useQuery({ ...insightsPeopleQuery(query, params), ...keep })
-export const useInsightsDevices = (query: InsightsFilters) => useQuery({ ...insightsDevicesQuery(query), ...keep })
-export const useInsightsBandwidth = (query: InsightsFilters) => useQuery({ ...insightsBandwidthQuery(query), ...keep })
-export const useInsightsProblems = (query: InsightsFilters) => useQuery({ ...insightsProblemsQuery(query), ...keep })
+export const useInsightsDevices = (query: InsightsSessionFilters) => useQuery({ ...insightsDevicesQuery(query), ...keep })
+export const useInsightsBandwidth = (query: InsightsSessionFilters) => useQuery({ ...insightsBandwidthQuery(query), ...keep })
+export const useInsightsProblems = (query: InsightsProblemFilters) => useQuery({ ...insightsProblemsQuery(query), ...keep })
 
 export const useInsightsHistory = (query: InsightsHistoryFilters, cursor: string | undefined, limit: number) =>
   useQuery({ ...insightsHistoryQuery(query, cursor, limit), ...keep })
