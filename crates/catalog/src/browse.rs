@@ -389,7 +389,15 @@ async fn list_all_titles(
 ) -> R<Response> {
     let query = request.uri().query().unwrap_or("").to_string();
     let lq = parse_list_query(&query, TitleSort::AddedDesc)?;
-    let filter = parse_title_filter(&query)?;
+    let filter = parse_title_filter(&query, true)?;
+    // A search reads one library's index.
+    if !lq.search.is_empty() && filter.library_ids.len() != 1 {
+        return Err(
+            api::Invalid::new("q", api::Expected::String, api::Got::Unknown)
+                .error(api::codes::INVALID_QUERY, "q needs exactly one library_id")
+                .into(),
+        );
+    }
     let paging = parse_offset_paging(&query, lq.after.is_some())?;
     let mut conn = h.acquire().await?;
     let mut db = DbRef::Conn(&mut conn);
@@ -449,7 +457,7 @@ async fn get_row(
         }
     }
     let lq = parse_list_query(&query, template.sort)?;
-    let filter = parse_title_filter(&query)?;
+    let filter = parse_title_filter(&query, false)?;
     let mut conn = h.acquire().await?;
     let mut db = DbRef::Conn(&mut conn);
     let set = h
@@ -1798,15 +1806,17 @@ fn parse_limit(raw: Option<&str>) -> R<i64> {
     }
 }
 
-fn parse_title_filter(raw: &str) -> R<TitleFilter> {
+/// `search_ok` is true only where `q` means a title search: the cross-library
+/// list. Elsewhere `q` is not a filter and is refused.
+fn parse_title_filter(raw: &str, search_ok: bool) -> R<TitleFilter> {
     let query = Query::parse(raw)?;
     let mut filter = TitleFilter::default();
-    if query.has("q") {
+    if !search_ok && query.has("q") {
         return Err(
             api::Invalid::new("q", api::Expected::String, api::Got::Unknown)
                 .error(
                     api::codes::INVALID_QUERY,
-                    "q is only accepted on a library's titles",
+                    "q is only accepted on a library's titles and on the title list",
                 )
                 .into(),
         );
@@ -2029,7 +2039,7 @@ fn check_shortcut(
             push("year", &filter.year.to_string());
         }
         push("collection_id", &filter.collection_id);
-        parse_title_filter(&query)?;
+        parse_title_filter(&query, false)?;
     }
     if let Some(position) = position {
         if !(0..=MAX_POSITION).contains(&position) {
