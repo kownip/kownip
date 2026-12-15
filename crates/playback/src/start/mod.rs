@@ -1377,6 +1377,7 @@ async fn start_item(
     }
     let response = StartResponse {
         url: format!("/video/{token}/{rel}"),
+        session_id,
         expires_at: expires.rfc3339(),
         file_id: file.id.clone(),
         protocol: selection.target.protocol.clone(),
@@ -1553,6 +1554,9 @@ pub(crate) struct SubtitleSegments {
 #[derive(Debug, Clone, Default, Serialize)]
 struct StartResponse {
     url: String,
+    /// The playback session the link's `session` claim names; empty when no
+    /// session was opened.
+    session_id: String,
     expires_at: String,
     file_id: String,
     protocol: String,

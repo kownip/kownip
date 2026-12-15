@@ -339,4 +339,79 @@ describe('a room', () => {
     expect(vid.pause).not.toHaveBeenCalled()
     expect(vid.currentTime).toBe(0)
   })
+
+  describe('the session', () => {
+    const link = (session: string) => answer('/video/t/hls/file-1/master.m3u8', { session_id: session })
+    let report: ReturnType<typeof vi.fn<NonNullable<PlayerOptions['report']>>>
+    let stop: ReturnType<typeof vi.fn<NonNullable<PlayerOptions['stop']>>>
+    beforeEach(() => {
+      report = vi.fn(async () => {})
+      stop = vi.fn(async () => {})
+      fetch.mockResolvedValue(link('s1'))
+    })
+
+    it('reports a media error once, with the session and the error', async () => {
+      await loaded({ report, stop })
+      vid.error = { code: 3, message: 'decode' } as MediaError
+      vid.fire('error')
+      vid.fire('error')
+      expect(report).toHaveBeenCalledTimes(1)
+      expect(report).toHaveBeenCalledWith('s1', { first_frame: false, error: { code: 'Media error 3: decode', message: expect.stringMatching(/could not decode/) } })
+    })
+
+    it('reports a failure of the engine, and says first_frame when a picture showed', async () => {
+      await loaded({ report, stop })
+      vid.fire('playing')
+      vi.mocked(attachPlayback).mock.calls[0]![2]({ message: 'Network', details: 'HLS.js: networkError (manifestLoadError)' })
+      expect(report).toHaveBeenCalledWith('s1', { first_frame: true, error: { code: 'HLS.js: networkError (manifestLoadError)', message: 'Network' } })
+    })
+
+    it('reports again for a new session after Retry', async () => {
+      await loaded({ report, stop })
+      vid.fire('error')
+      fetch.mockResolvedValue(link('s2'))
+      controller.retry()
+      await flush()
+      vid.fire('error')
+      expect(report.mock.calls.map(([s]) => s)).toEqual(['s1', 's2'])
+    })
+
+    it('sends nothing without a session, and a failing report changes nothing', async () => {
+      fetch.mockResolvedValue(answer('/a.m3u8', { session_id: '' }))
+      await loaded({ report, stop })
+      vid.fire('error')
+      expect(report).not.toHaveBeenCalled()
+      controller.dispose()
+      fetch.mockResolvedValue(link('s3'))
+      report.mockImplementation(() => { throw new Error('sync') })
+      await loaded({ report, stop })
+      vid.fire('error')
+      expect(report).toHaveBeenCalledTimes(1)
+      expect(controller.snapshot().failed).toBeDefined()
+    })
+
+    it('stops the session when the player is disposed, once', async () => {
+      await loaded({ report, stop })
+      controller.dispose()
+      controller.dispose()
+      expect(stop).toHaveBeenCalledTimes(1)
+      expect(stop).toHaveBeenCalledWith('s1')
+    })
+
+    it('sends nothing for an answer with an empty session id', async () => {
+      fetch.mockResolvedValue(link(''))
+      await loaded({ report, stop })
+      vid.fire('error')
+      controller.dispose()
+      expect(report).not.toHaveBeenCalled()
+      expect(stop).not.toHaveBeenCalled()
+    })
+
+    it('a stop that fails is ignored', async () => {
+      stop.mockRejectedValue(new Error('down'))
+      await loaded({ report, stop })
+      expect(() => controller.dispose()).not.toThrow()
+      await flush()
+    })
+  })
 })

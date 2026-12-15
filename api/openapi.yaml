@@ -15456,6 +15456,7 @@ components:
       type: object
       required:
         - url
+        - session_id
         - expires_at
         - file_id
         - protocol
@@ -15490,6 +15491,15 @@ components:
             is over the profile's `max_width` or `max_height`; a codec problem
             on any track reports `codec_unsupported` instead. `burn_subtitle`
             wins over `quality` when both are requested.
+        session_id:
+          type: string
+          description: |
+            The playback session this start opened: the same id the signed
+            link in `url` carries as its `session` claim. Pass it as `{id}` to
+            `reportPlaybackSession` (`POST /api/v1/playback/sessions/{id}/report`)
+            and `stopPlaybackSession` (`DELETE /api/v1/playback/sessions/{id}`).
+            Clients never read the link to find it. Empty when the server
+            opened no session.
         url:
           type: string
           description: |
