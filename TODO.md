@@ -189,45 +189,51 @@ are merged. X3 and U7 share one WebDAV server (design 6.4).
 ## Jellyfin clients: Infuse and Plezy (decided 2026-12-14: built in)
 
 Design: `docs/jellyfin-api.md` (local file, so a brief must carry what it needs: client facts in section 4, route
-list in section 5). Built into moss, not a plugin: its own crate (`crates/jellyfin`) and listener (port 8096, off by
+list in section 5, Silo parity in section 9; Silo's clone is at `../reference/silo/internal/jellycompat`, AGPLv3:
+facts only, no code). Built into moss, not a plugin: its own crate (`crates/jellyfin`) and listener (port 8096, off by
 default, a live setting like NFS), its own router and auth layer, not in `api/openapi.yaml`. Movies and series, direct
 play only; Quick Connect is in the first version. The layer only translates: every rule lives in a moss service.
-JF1 to JF6 are core changes that also serve `/api/v1`; they are independent of each other and of the crate.
+The core services (playback start, progress, catalog reads, offset paging, shared auth, device sign-in) are in place.
 
-- [ ] **JF1. Playback start as a service.** Move the body of `start::Handler::start` (`crates/playback/src/start`)
-  below HTTP: a Rust call that picks the file, plans and signs; the axum handler becomes a thin adapter. Gate: the
-  playback start tests pass unchanged; unit tests call the service directly; `make check`.
-- [ ] **JF2. The watched rule in the progress service.** Move the watched-threshold logic out of the private progress
-  `put` handler into `progress`, so every writer applies it. Gate: the progress route tests pass unchanged; service
-  tests for below, at and past the threshold, and a zero position not overwriting the bookmark; `make check`.
-- [ ] **JF3. A catalog read service.** Movie, series, season and episode detail assembly moves out of the private browse
-  handlers into a service that `/api/v1` and the Jellyfin layer share. Gate: browse route tests pass unchanged (JSON
-  identical); `make check`.
-- [ ] **JF4. `auth::Service` and `logincodes::Service` on `App`.** Built once in `App`, not inside
-  `Server::from_app`, so a second listener shares them and their rate limits. Gate: sign-in tests pass unchanged; a
-  test that two routers share one rate-limit count; `make check`.
-- [ ] **JF5. Offset paging and a total count for title lists.** `StartIndex`/`Limit` style paging plus a total,
-  beside the cursor. Gate: store tests on SQLite and Postgres (offset, past the end, total with filters); the route
-  accepts either; spec; `make check`.
-- [ ] **JF6. Device sign-in.** A device asks for a short code, a signed-in user approves it in kow, the device gets a
-  session token (for passkey- and OIDC-only users; also a future kownip TV app). Table in the baseline migration,
-  `/api/v1` routes, a kow approve screen. Gate: flow tests (expiry, single use, wrong user, rate limit, a denied code);
-  spec; `make check`; kow checks.
-- [ ] **JF7. Crate, listener, auth layer, system and users.** `crates/jellyfin`, the live setting and admin toggle,
-  token from `Authorization: MediaBrowser`, `X-Emby-Authorization`, `X-Emby-Token`, `X-MediaBrowser-Token`,
-  `ApiKey`/`api_key`; System, Branding, Users and `AuthenticateByName` routes; `[]` from `/Plugins` and `/Packages`.
-  After JF4. Gate: golden route-list test; contract tests from design section 4; Infuse and Plezy add the server and
-  sign in; `make check`.
-- [ ] **JF8. Browse.** Views, Items (filters, sort, `StartIndex`, `Limit` absent = all, `TotalRecordCount`), item
-  detail, Latest, Resume, Next Up, seasons, episodes, ancestors, images with tags; the empty answers of section 5.
-  After JF3 and JF5. Gate: contract tests (32-hex ids in and out, dashed ids accepted, library grants applied); both
-  apps browse a movie library and a series; `make check`.
-- [ ] **JF9. Playback and watch state.** PlaybackInfo (one direct-play `MediaSource` from VS1's selection,
-  `CanDownload: true`, `NoCompatibleStream` when nothing plays), static stream, Download, subtitles with
-  `Content-Length`, the `Sessions/Playing*` reports and played/unplayed. After VS1, JF1 and JF2. Gate: contract tests;
-  Infuse plays and seeks a movie and an on-demand episode and its progress shows in kow; same for Plezy; `make check`.
-- [ ] **JF10. Quick Connect.** The Quick Connect routes on JF6's device sign-in. After JF6 and JF7. Gate: Plezy signs in
-  a passkey-only user through Quick Connect; contract tests; `make check`.
+- [ ] **JF7. Crate, listener, auth layer, system and users.** `crates/jellyfin` on its own listener. Settings: a
+  "Jellyfin apps" card in Library → Settings → Sharing (beside .strm, WebDAV and the local mount), keys
+  `KOWNIP_EXPORT_JELLYFIN_ENABLED` (off by default) and `KOWNIP_EXPORT_JELLYFIN_PORT` (8096), live like NFS
+  (`Target::Jellyfin` in `src/app/live_settings.rs`); server name and public URL reuse the existing settings; the
+  server id (stored once) and the reported version (`10.11.x`) are fixed, not settings. Routing: strip `/emby` and
+  `/jellyfin`, case-insensitive path words, trailing slashes. Token from `Authorization`/`X-Emby-Authorization`
+  (`MediaBrowser`/`Emby` scheme, quoted values parsed like Jellyfin's `GetParts`, not split on commas), `X-Emby-Token`,
+  `X-MediaBrowser-Token`, `ApiKey`/`api_key` in any case; one session per (user, `DeviceId`), and a known `DeviceId`
+  never hits the sign-in rate limit (Infuse signs in several times at once). Routes: System Info and Info/Public,
+  Ping, Branding (and `Css.css`), `Users/Public` (`[]`), `Users/Me`, `Users` (the caller only), `AuthenticateByName`
+  (Pw or Password; full `User` and `Policy` with every list `[]`, `EnableContentDownloading: true`), `[]` from
+  `/Plugins` and `/Packages`, `Localization/Cultures`. After JF4. Gate: golden route-list test; contract tests
+  (design sections 4 and 9: prefixes and case, header forms, strict list fields, 401 body); Infuse and Plezy add the
+  server and sign in; `make check`; kow checks for the card.
+- [ ] **JF8. Browse.** Views and `Library/VirtualFolders` (`CollectionFolder`, `movies`/`tvshows`), `/Items/{libraryId}`,
+  Items (filters, sort, `StartIndex`, `Limit` absent = all, `Limit=0` = count only, `TotalRecordCount`), item detail
+  (`/Items/{id}` resolves library, title, season, episode, then media-source id), Latest (type from the library when
+  `IncludeItemTypes` is absent), Resume (with `MediaSources` when `Fields` asks), Next Up, seasons, episodes (whole
+  series), ancestors, images with tags (bytes, never a redirect), `Items/{id}/Images`; bare `[]` from `LocalTrailers`,
+  `SpecialFeatures`, `Similar`, `GroupingOptions`; `MediaSegments/{id}` from moss's segments; `IsFavorite: false`
+  (favorites: decide here). Ids: items keep moss's dashed UUID, media sources are file ids without dashes, users 32
+  hex; both forms accepted everywhere. Ticks = ms × 10 000. After JF3 and JF5. Gate: contract tests (id forms, `[]`
+  list fields, library grants, whole series without `Limit`); both apps browse a movie library and a series, and
+  Infuse opens a detail page; `make check`.
+- [ ] **JF9. Playback and watch state.** PlaybackInfo (one direct-play `MediaSource` from VS1's selection, one
+  `MediaStreams` index numbering shared with the subtitle URLs, `DirectStreamUrl`, `CanDownload: true`, 200 with
+  `NoCompatibleStream` and `[]` when nothing plays), `Videos/{id}/stream?Static=true` also **without** a PlaybackInfo
+  first (Infuse), Download, subtitles with `Content-Length` and no compression, the `Sessions/Playing*` reports and
+  `Ping` (always 204), `PlayedItems` and `UserData`, `DELETE /Videos/ActiveEncodings` (204). Progress is written by
+  `ItemId` and user through JF2, never needs a known play session, and a zero or missing position keeps the bookmark;
+  the play session only feeds the streams list and VS3's stop. After JF1 and JF2. Gate: contract tests (static play
+  then progress with an unknown `PlaySessionId`, dashless `MediaSourceId`, subtitle `Content-Length`,
+  `NoCompatibleStream`); Infuse plays and seeks a movie and an on-demand episode and its progress shows in kow; same
+  for Plezy; `make check`.
+- [ ] **JF10. Quick Connect.** On JF6's device sign-in: `Enabled` (bare bool), `Initiate` (GET and POST, 6 digits,
+  10 min, `no-store`), `Connect` (pending false; approved true with the same code on every poll; denied, expired or
+  unknown 404), `Authorize` (signed-in session only; 403, 404, 409, 429), `AuthenticateWithQuickConnect` (answers like
+  `AuthenticateByName`, a retry gets the same session). Users approve the code in kow's Preferences. After JF6 and
+  JF7. Gate: Plezy signs in a passkey-only user through Quick Connect; contract tests for each answer; `make check`.
 
 ## In-house Usenet engine (decided 2026-11-26: replace InfiniDysk)
 
