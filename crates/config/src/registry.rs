@@ -6,8 +6,9 @@ use std::sync::LazyLock;
 
 use crate::load::{Config, DEFAULT_PLAYBACK_LINK_TTL, DEFAULT_TASK_AGE_AFTER};
 use moss_platform::config::{
-    env_name, nfs, tls, Error, Resolved, Rule, Setting, SettingType, SettingValue, Settings,
-    SigninArtwork, SigninMethods, Source, DEFAULT_AUTH_SESSION_MAX_AGE, DEFAULT_AUTH_SESSION_TTL,
+    env_name, jellyfin, nfs, tls, Error, Resolved, Rule, Setting, SettingType, SettingValue,
+    Settings, SigninArtwork, SigninMethods, Source, DEFAULT_AUTH_SESSION_MAX_AGE,
+    DEFAULT_AUTH_SESSION_TTL,
 };
 use moss_platform::secrets::Secret;
 use moss_platform::timestamp::Duration;
@@ -1342,6 +1343,28 @@ static REGISTRY: LazyLock<Vec<Entry>> = LazyLock::new(|| {
         .rule(Rule::AbsolutePath)
         .canonical_dir()
         .writable(|c, v| c.export_mount_path = v),
+        flag(
+            "admin.settings.export.jellyfin.enabled",
+            "Jellyfin apps",
+            "export",
+            "Whether kownip answers Jellyfin apps (Infuse, Plezy) on a port of its own, on the same address as the web server (KOWNIP_SERVER_HTTP_ADDR). People sign in with their kownip account and see the libraries they may see. Turning it off stops the listener and every connection at once.",
+            |c| c.export_jellyfin_enabled,
+        )
+        .default_value("false")
+        .writable(|c, v| c.export_jellyfin_enabled = v),
+        int(
+            "admin.settings.export.jellyfin.port",
+            "Jellyfin port",
+            "export",
+            "The port Jellyfin apps connect to. 8096 is the port of a Jellyfin server, which the apps try first. A change moves the listener at once.",
+            |c| i64::from(c.export_jellyfin_port),
+        )
+        .default_value("8096")
+        .min(1)
+        .max(65535)
+        .writable(|c, v| {
+            c.export_jellyfin_port = u16::try_from(v).unwrap_or(jellyfin::DEFAULT_PORT)
+        }),
     ]
 });
 

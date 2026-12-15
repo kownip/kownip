@@ -3027,6 +3027,7 @@ dependencies = [
  "moss-config",
  "moss-download",
  "moss-files",
+ "moss-jellyfin",
  "moss-jobs",
  "moss-metadata",
  "moss-mock",
@@ -3282,6 +3283,28 @@ dependencies = [
  "tokio-util",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "moss-jellyfin"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "chrono",
+ "futures-util",
+ "http",
+ "http-body-util",
+ "moss-accounts",
+ "moss-jobs",
+ "moss-platform",
+ "percent-encoding",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "tower",
+ "tracing",
+ "url",
 ]
 
 [[package]]

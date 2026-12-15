@@ -1,0 +1,64 @@
+//! What every handler can reach: the moss services the layer translates for,
+//! and the facts about this server that the apps read.
+
+use std::sync::Arc;
+
+use moss_accounts::{auth, users};
+use moss_platform::config::publicurl::PublicUrl;
+use moss_platform::http::client_addr::TrustedProxies;
+
+/// The shared state of every handler. It holds only `Arc`s, so a clone is
+/// cheap. An area that needs another moss service adds a field here.
+#[derive(Clone)]
+pub struct Context {
+    /// Sign-in and sessions: the same service `/api/v1` uses, so the counts
+    /// of failed sign-ins are shared.
+    pub auth: Arc<auth::Service>,
+    /// The accounts.
+    pub users: Arc<users::Service>,
+    /// This server's name, id and address.
+    pub server: Arc<Server>,
+    /// The proxies whose `X-Forwarded-For` gives the client address.
+    pub trusted_proxies: Arc<TrustedProxies>,
+}
+
+/// Reads a live value.
+pub type Read<T> = Arc<dyn Fn() -> T + Send + Sync>;
+
+/// The facts about this server that the apps read.
+pub struct Server {
+    /// The id the apps keep the server by: 32 lower-case hex characters,
+    /// made once and stored.
+    pub id: String,
+    name: Read<String>,
+    public_url: Read<Option<PublicUrl>>,
+}
+
+impl Server {
+    /// A server with the stored `id`, whose name and public URL are read
+    /// live through `name` and `public_url`.
+    pub fn new(id: String, name: Read<String>, public_url: Read<Option<PublicUrl>>) -> Server {
+        Server {
+            id,
+            name,
+            public_url,
+        }
+    }
+
+    /// The name the apps show: the server name setting, or "kownip" when it
+    /// is empty (an app needs a name to show).
+    pub fn name(&self) -> String {
+        let name = (self.name)();
+        let name = name.trim();
+        if name.is_empty() {
+            "kownip".to_string()
+        } else {
+            name.to_string()
+        }
+    }
+
+    /// The public URL setting, when it is set.
+    pub fn public_url(&self) -> Option<PublicUrl> {
+        (self.public_url)()
+    }
+}

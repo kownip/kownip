@@ -590,12 +590,14 @@ async fn work_dir_patch_rejects_bad_paths() {
 async fn get_config_lists_every_setting() {
     let (handler, _, _) = new_test_handler();
     let items = config_items(get_config(&handler).await).await;
-    assert_eq!(items.len(), 100, "got {} settings", items.len());
+    assert_eq!(items.len(), 102, "got {} settings", items.len());
     for key in [
         "KOWNIP_EXPORT_NFS_ENABLED",
         "KOWNIP_EXPORT_NFS_PORT",
         "KOWNIP_EXPORT_MOUNT_KEY",
         "KOWNIP_EXPORT_MOUNT_PATH",
+        "KOWNIP_EXPORT_JELLYFIN_ENABLED",
+        "KOWNIP_EXPORT_JELLYFIN_PORT",
     ] {
         let item = find_setting(&items, key).unwrap_or_else(|| panic!("{key} missing"));
         assert_eq!(item["writable"], json!(true), "{key}");
@@ -605,6 +607,8 @@ async fn get_config_lists_every_setting() {
     let nfs_port = find_setting(&items, "KOWNIP_EXPORT_NFS_PORT").unwrap();
     assert_eq!(nfs_port["value"], json!(11111));
     assert_eq!(nfs_port["type"], json!("integer"));
+    let jellyfin_port = find_setting(&items, "KOWNIP_EXPORT_JELLYFIN_PORT").unwrap();
+    assert_eq!(jellyfin_port["value"], json!(8096));
     for key in [
         "KOWNIP_JOBS_WORKERS",
         "KOWNIP_JOBS_DISK_SLOTS",

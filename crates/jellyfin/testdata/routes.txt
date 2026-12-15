@@ -1,0 +1,25 @@
+# Every route of the layer for Jellyfin apps, as `METHOD /Path`, sorted.
+# The routes match without the case of their words, after an /emby or
+# /jellyfin prefix, and with trailing slashes. A change here is a change of
+# what the apps can call: the test fails until this file says the same.
+GET /
+GET /Branding/Configuration
+GET /Branding/Css
+GET /Branding/Css.css
+GET /Localization/Cultures
+GET /Packages
+GET /Plugins
+GET /System/Info
+GET /System/Info/Public
+GET /System/Ping
+GET /Users
+GET /Users/Me
+GET /Users/Public
+GET /Users/{id}
+HEAD /
+HEAD /System/Ping
+POST /Sessions/Capabilities
+POST /Sessions/Capabilities/Full
+POST /Sessions/Logout
+POST /System/Ping
+POST /Users/AuthenticateByName

@@ -165,6 +165,8 @@ pub struct App {
     pub webdav: Arc<moss_files::serve::dav::Switch>,
     /// The NFS export (`KOWNIP_EXPORT_NFS_*`, live).
     pub nfs: Arc<moss_files::serve::nfs::Nfs>,
+    /// The listener for Jellyfin apps (`KOWNIP_EXPORT_JELLYFIN_*`, live).
+    pub jellyfin: Arc<moss_jellyfin::listener::Listener>,
     /// Opens on-demand files through the download engines, on this app's
     /// runtime.
     pub opener: Arc<dyn moss_vodengine::storage::stream::Opener>,
@@ -1156,6 +1158,44 @@ impl App {
         let playback_ttl = Arc::new(AtomicI64::new(ttl.nanos()));
         let preferences_db = database.clone();
 
+        let auth = Arc::new(auth::Service::new(
+            Arc::clone(&user_service),
+            auth::Config::new(
+                cfg.auth_session_ttl,
+                cfg.auth_session_max_age,
+                cfg.cookie_secure,
+            ),
+        ));
+        // 28b. the listener for Jellyfin apps, on the sign-in service of every
+        // listener; it starts when the settings turn it on.
+        let jellyfin = match jellyfin_listener(
+            &cfg,
+            &database,
+            &auth,
+            &user_service,
+            &server_name,
+            &signin,
+            &trusted_proxies,
+            &background,
+        )
+        .await
+        {
+            Ok(jellyfin) => jellyfin,
+            Err(e) => {
+                return Err(fail_engine(
+                    format!("app: jellyfin: {e}"),
+                    &engine,
+                    owns_engine,
+                    &recorder,
+                    &database,
+                    &background,
+                )
+                .await);
+            }
+        };
+        jellyfin.set_schedules(Arc::clone(&schedules));
+        jellyfin.apply().await;
+
         // 29. the settings service with the applier: every setter from
         // `app.go` and `tasksettings.go`.
         let debug_window = Arc::new(tokio::sync::Notify::new());
@@ -1193,6 +1233,7 @@ impl App {
             export_strm: Arc::clone(&export_strm),
             webdav: Arc::clone(&webdav),
             nfs: Arc::clone(&nfs),
+            jellyfin: Arc::clone(&jellyfin),
             background: background.clone(),
         }));
         let tls = Arc::<crate::tls::Tls>::default();
@@ -1318,14 +1359,6 @@ impl App {
                 }
             });
         }
-        let auth = Arc::new(auth::Service::new(
-            Arc::clone(&user_service),
-            auth::Config::new(
-                cfg.auth_session_ttl,
-                cfg.auth_session_max_age,
-                cfg.cookie_secure,
-            ),
-        ));
         let login_codes = Arc::new(logincodes::Service::new(
             database.clone(),
             Arc::clone(&user_service),
@@ -1399,6 +1432,7 @@ impl App {
             export_strm,
             webdav,
             nfs,
+            jellyfin,
             background,
             closed: Mutex::new(false),
         });
@@ -1481,6 +1515,7 @@ impl App {
         self.background.cancel();
         self.lounges.shutdown().await;
         self.nfs.close().await;
+        self.jellyfin.close().await;
         self.tasks.close().await;
         let left = self.background.close(SHUTDOWN_GRACE).await;
         if !left.is_empty() {
@@ -1574,12 +1609,17 @@ struct SettingsApplier {
     export_strm: Arc<moss_files::jobs::strm::Export>,
     webdav: Arc<moss_files::serve::dav::Switch>,
     nfs: Arc<moss_files::serve::nfs::Nfs>,
+    jellyfin: Arc<moss_jellyfin::listener::Listener>,
     background: Background,
 }
 
 impl live_settings::Components for SettingsApplier {
     fn set_nfs_setting(&self, key: &str, value: &SettingValue) {
         self.nfs.set_setting(key, value);
+    }
+
+    fn set_jellyfin_setting(&self, key: &str, value: &SettingValue) {
+        self.jellyfin.set_setting(key, value);
     }
 
     fn set_export_setting(&self, key: &str, value: &SettingValue) {
@@ -1855,6 +1895,62 @@ fn nfs_settings(cfg: &Config) -> moss_files::serve::nfs::Settings {
         port: cfg.export_nfs_port,
         key: cfg.export_mount_key.clone(),
         mount_path: cfg.export_mount_path.clone(),
+    }
+}
+
+/// The listener for Jellyfin apps, over the app's services, on the host of
+/// the web server's address (`KOWNIP_SERVER_HTTP_ADDR`).
+#[allow(clippy::too_many_arguments)]
+async fn jellyfin_listener(
+    cfg: &Config,
+    database: &Db,
+    auth: &Arc<auth::Service>,
+    users: &Arc<users::Service>,
+    server_name: &Arc<Live<String>>,
+    signin: &Arc<moss_accounts::signin::SignIn>,
+    trusted_proxies: &Arc<TrustedProxies>,
+    background: &Background,
+) -> Result<Arc<moss_jellyfin::listener::Listener>> {
+    let id = moss_platform::server_values::server_id(database).await?;
+    let name = Arc::clone(server_name);
+    let public_url = Arc::clone(signin);
+    let context = moss_jellyfin::Context {
+        auth: Arc::clone(auth),
+        users: Arc::clone(users),
+        server: Arc::new(moss_jellyfin::Server::new(
+            id,
+            Arc::new(move || name.load().as_ref().clone()),
+            Arc::new(move || public_url.public_url()),
+        )),
+        trusted_proxies: Arc::clone(trusted_proxies),
+    };
+    let serve = crate::server::listener::serve_other_port(
+        moss_jellyfin::router(context),
+        Arc::clone(trusted_proxies),
+    );
+    Ok(Arc::new(moss_jellyfin::listener::Listener::new(
+        &listen_host(&cfg.http_addr),
+        moss_jellyfin::listener::Settings {
+            enabled: cfg.export_jellyfin_enabled,
+            port: cfg.export_jellyfin_port,
+        },
+        serve,
+        background.clone(),
+    )))
+}
+
+/// The host of a listen address (`127.0.0.1:8080`, `[::]:8080`, `:8080`):
+/// all IPv4 addresses when it names none.
+fn listen_host(addr: &str) -> String {
+    let host = match addr.rfind(':') {
+        Some(i) => &addr[..i],
+        None => addr,
+    };
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    if host.is_empty() {
+        "0.0.0.0".to_string()
+    } else {
+        host.to_string()
     }
 }
 

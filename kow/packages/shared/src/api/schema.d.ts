@@ -9360,6 +9360,21 @@ export interface components {
              */
             KOWNIP_EXPORT_MOUNT_PATH?: string | null;
             /**
+             * @description Turns the listener for Jellyfin apps (Infuse, Plezy) on (`true`) or
+             *     off (`false`, the default). Live: on starts listening at once on
+             *     `KOWNIP_EXPORT_JELLYFIN_PORT`, on the host of
+             *     `KOWNIP_SERVER_HTTP_ADDR`; off stops the listener and every
+             *     connection. The apps sign in with a kownip user name and password
+             *     and see the libraries that user may see. Its routes are Jellyfin's
+             *     and are not in this spec. The listener's state is the
+             *     `export.jellyfin` entry of `GET /api/v1/admin/schedules`
+             *     (`listener`).
+             * @enum {string|null}
+             */
+            KOWNIP_EXPORT_JELLYFIN_ENABLED?: "true" | "false" | null;
+            /** @description The port of the listener for Jellyfin apps. Default 8096, the port of a Jellyfin server, which the apps try first. Live; a port that is taken shows in the `export.jellyfin` listener `error`. */
+            KOWNIP_EXPORT_JELLYFIN_PORT?: number | null;
+            /**
              * @description Serve HTTPS and HTTP/2 on a port of its own. The HTTP port stays on. Default `false`. Applies after a restart.
              * @enum {string|null}
              */
@@ -11131,7 +11146,7 @@ export interface components {
             runs_as_task: boolean;
             /** @description How the last pass went. Only on timers that report it (the `.strm` export, `export.strm`); absent before the first pass. */
             status?: components["schemas"]["RunStatus"];
-            /** @description The state of a server that listens rather than runs passes. Only on the NFS export (`export.nfs`). */
+            /** @description The state of a server that listens rather than runs passes. Only on the NFS export (`export.nfs`) and the listener for Jellyfin apps (`export.jellyfin`). */
             listener?: components["schemas"]["ListenerStatus"];
             /** @description The state of the library mount. Only on `export.mount`. */
             mount?: components["schemas"]["MountStatus"];

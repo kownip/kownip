@@ -2041,6 +2041,8 @@ mod app_tests_acquisition;
 #[cfg(test)]
 mod app_tests_enforce;
 #[cfg(test)]
+mod app_tests_jellyfin;
+#[cfg(test)]
 mod app_tests_lounge;
 #[cfg(test)]
 mod app_tests_lounge_socket;
