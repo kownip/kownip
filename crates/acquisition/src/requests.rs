@@ -689,10 +689,26 @@ impl TitleDetails for moss_metadata::Service {
             .map_err(|e| e.to_string())
     }
 
+    /// Stores the guide rows and returns. The episode stills download in the
+    /// background: nothing that asks for the seasons waits for them.
     async fn fetch_guide(&self, id: &str) -> Result<(), String> {
-        self.fetch_title_guide(id, &CancellationToken::new())
+        let stills = self
+            .fetch_title_guide_deferred(id, &CancellationToken::new())
             .await
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())?;
+        if !stills.is_empty() {
+            let service = self.clone();
+            let id = id.to_string();
+            tokio::spawn(async move {
+                if let Err(e) = service
+                    .download_title_stills(stills, &CancellationToken::new())
+                    .await
+                {
+                    tracing::warn!(title = %id, error = %e, "requests: cannot download the episode stills");
+                }
+            });
+        }
+        Ok(())
     }
 
     async fn refresh_library_title(&self, movie: bool, id: &str) -> Result<(), String> {

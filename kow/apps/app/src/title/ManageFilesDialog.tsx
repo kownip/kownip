@@ -205,7 +205,7 @@ export function ManageFilesDialog({ title, onClose }: { title: TitleRef; onClose
   )
 
   return (
-    <TitleDialog title={title.kind === 'series' ? 'Manage Episodes' : 'Manage Files'} description={title.title} onClose={onClose}
+    <TitleDialog wide title={title.kind === 'series' ? 'Manage Episodes' : 'Manage Files'} description={title.title} onClose={onClose}
       footer={<>
         {result && (
           <div className="tdf-error drawer-foot-start" role="alert">

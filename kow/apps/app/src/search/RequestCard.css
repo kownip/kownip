@@ -1,5 +1,5 @@
 /* The request card (RequestCard.tsx), laid out as a request site's title page, in the episode details' panel
-   (title/TitleDetail.css) made narrower. Its height is fixed, up to the window, so details that arrive later never resize
+   (title/TitleDetail.css), as wide. Its height is fixed, up to the window, so details that arrive later never resize
    it. These rules name two classes, so they win over that sheet's whichever of the two loads first. */
 .td-details-panel.rqc-panel { --modal-w: var(--modal-w-title); --rqc-poster-w: 168px; --rqc-art-h: 440px; }
 .drawer-modal.rqc-panel { height: min(var(--modal-h-title), calc(100vh - 2 * var(--drawer-inset))); }
@@ -98,7 +98,7 @@
 
 @container (min-width: 600px) {
   .rqc-body {
-    grid-template-columns: minmax(0, 1fr) 250px; column-gap: 28px;
+    grid-template-columns: minmax(0, 1fr) clamp(280px, 30cqi, 400px); column-gap: 36px;
     grid-template-areas: "about side" "people people";
   }
   .rqc-about { grid-area: about; }

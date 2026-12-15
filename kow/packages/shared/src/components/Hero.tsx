@@ -205,10 +205,12 @@ export function HeroActions({ children, className }: { children: ReactNode; clas
   return <div className={['hero-actions', className].filter(Boolean).join(' ')}>{children}</div>
 }
 
-/** The artwork replaces the heading's text while preserving its accessible name. */
-export function HeroTitle({ title, src }: { title: string; src?: string }) {
+/** The artwork replaces the heading's text while preserving its accessible name. With `onOpen` the title is a button
+    (it opens the title's information), named by the title. */
+export function HeroTitle({ title, src, onOpen }: { title: string; src?: string; onOpen?: () => void }) {
   const [failed, setFailed] = useState(false)
-  return <h1>{src && !failed ? <img className="hero-logo" src={src} alt={title} onError={() => setFailed(true)} /> : title}</h1>
+  const content = src && !failed ? <img className="hero-logo" src={src} alt={title} onError={() => setFailed(true)} /> : title
+  return <h1>{onOpen ? <button type="button" className="hero-title-btn" aria-haspopup="dialog" title="Title information" onClick={onOpen}>{content}</button> : content}</h1>
 }
 
 export function HeroDivider() {

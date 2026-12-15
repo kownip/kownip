@@ -22,12 +22,12 @@ the data in the parent folder.
 - **`api/openapi.yaml` is the spec** and is embedded into the binary. kow generates its types from it
   (`npm run gen:api` in `kow/`); there is no copy to update.
 - **Migrations** are in `migrations/` and embedded in `crates/platform/src/db/migrate.rs`.
-  In pre-alpha nothing migrates: no row conversion, no upgrade tests, and an
-  old database is recreated (see "No migrations in pre-alpha" in the kownip
-  `AGENTS.md`). Edit `migrations/0001_baseline.sql` in place. moss
-  then refuses a database made from an older baseline; recreate it with
-  `./dev reset`. If the change touches a table in the seed, update
-  `.secrets/moss-seed/seed.sql` too.
+  `0001_baseline.sql` is frozen: never edit it. A schema change adds the next
+  numbered file (`0002_<what>.sql`, and so on) and existing databases upgrade
+  in place. moss records a checksum for each applied migration and refuses a
+  database whose recorded checksum differs. Only a database made before the
+  freeze needs `./dev reset`. If the change touches a table in the seed,
+  update `.secrets/moss-seed/seed.sql` too.
 - Fixtures under `tests/fixtures/` were produced by the Go server (the oracle
   at `go-final`). Do not regenerate them from Rust.
 

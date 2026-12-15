@@ -15419,6 +15419,7 @@ components:
         - added_at
         - files
       properties:
+        metadata_id: { type: string, description: The linked guide row (`getTitleMetadata`). Absent when the title is unmatched. }
         cast: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/Credit' } }
         crew: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/Credit' } }
         id: { type: string }
@@ -15536,6 +15537,7 @@ components:
         - added_at
         - seasons
       properties:
+        metadata_id: { type: string, description: The linked guide row (`getTitleMetadata`). Absent when the title is unmatched. }
         cast: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/Credit' } }
         crew: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/Credit' } }
         id: { type: string }

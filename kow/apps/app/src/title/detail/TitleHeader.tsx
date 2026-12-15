@@ -95,8 +95,10 @@ function LibraryLink({ info, library, fallback }: { info: Movie | Series; librar
   return <>{library ?? fallback}</>
 }
 
-export function TitleHero({ info, kind, library, collapsed, onToggle, more, children }: {
+export function TitleHero({ info, kind, library, collapsed, onToggle, more, onInfo, children }: {
   info: Movie | Series; kind: 'movie' | 'series'; library?: string
+  /** Opens the title's information: the clearart (or the name) is its button. */
+  onInfo?: () => void
   collapsed: boolean; onToggle: (animate: boolean) => void; children: (toggle: ReactNode) => ReactNode
   /** The More menu's entries, for the collapsed header's More button (the expanded hero has its own, in `children`). */
   more: MenuEntry[]
@@ -151,7 +153,7 @@ export function TitleHero({ info, kind, library, collapsed, onToggle, more, chil
   )
   if (collapsed) return (
     <CompactTitleHeader action={toggle} trailing={more.length > 0 ? <div className="td-hero-summary-more"><Menu label="More actions" items={more} triggerClassName="btn td-hero-summary-more-btn" triggerMaterial="control" triggerLabel="More actions"><DotsIcon /></Menu></div> : undefined}>
-      <HeroTitle key={logo ?? info.title} title={info.title} src={logo} />
+      <HeroTitle key={logo ?? info.title} title={info.title} src={logo} onOpen={onInfo} />
       <p className="td-facts">{library ? <span><LibraryLink info={info} library={library} /></span> : null}{info.year ? <span>{info.year}</span> : null}<span>{seasons}</span></p>
     </CompactTitleHeader>
   )
@@ -173,7 +175,7 @@ export function TitleHero({ info, kind, library, collapsed, onToggle, more, chil
         <span className="td-crumb"><LibraryLink info={info} library={library} fallback={kind === 'series' ? 'Series' : 'Movies'} /> › {info.title}</span>
       </>}
     >
-      <HeroTitle key={logo} title={info.title} src={logo} />
+      <HeroTitle key={logo} title={info.title} src={logo} onOpen={onInfo} />
       {info.tagline && <p className="hero-eyebrow td-tagline">“{info.tagline}”</p>}
       <p className="hero-meta td-facts">
         {shown.map(([f, cls], i) => <span key={i} className={cls}>{f}</span>)}
@@ -193,7 +195,7 @@ export function TitleHero({ info, kind, library, collapsed, onToggle, more, chil
     the ground, with the clear art (or the title) centred near its foot; then, centred, the facts, the genres and the
     actions; then the overview cut to three lines (a tap opens the rest). The backdrop lags and dims as the page scrolls,
     as Home's hero does (useBackdropScroll). There is no poster. */
-export function PhoneTitleHeader({ info, kind, children }: { info: Movie | Series; kind: 'movie' | 'series'; children: ReactNode }) {
+export function PhoneTitleHeader({ info, kind, onInfo, children }: { info: Movie | Series; kind: 'movie' | 'series'; onInfo?: () => void; children: ReactNode }) {
   const backdrop = heroSrc(info.backdrop_url ?? info.poster_url)
   const logo = logoSrc(info.logo_url)
   const rating = info.ratings[0]?.value
@@ -202,6 +204,7 @@ export function PhoneTitleHeader({ info, kind, children }: { info: Movie | Serie
   const top = useRef<HTMLDivElement>(null)
   const inSheet = useInTitleSheet()
   useBackdropScroll(top, true)
+  const face = logo && !logoFailed ? <img src={logo} alt={info.title} onError={() => setLogoFailed(true)} /> : info.title
   const peekPoster = titlePeek(info.id)?.poster
   const backdropReady = useDecoded(peekPoster ? backdrop : undefined)
   const [peekDone, setPeekDone] = useState(false)
@@ -226,7 +229,9 @@ export function PhoneTitleHeader({ info, kind, children }: { info: Movie | Serie
           {peekPoster && !peekDone && <PeekPoster src={peekPoster} gone={backdropReady} onGone={() => setPeekDone(true)} />}
         </div>
         <div className="td-ph-shade" aria-hidden="true" />
-        <h1 className="td-ph-title">{logo && !logoFailed ? <img src={logo} alt={info.title} onError={() => setLogoFailed(true)} /> : info.title}</h1>
+        <h1 className="td-ph-title">
+          {onInfo ? <button type="button" className="hero-title-btn" aria-haspopup="dialog" title="Title information" onClick={onInfo}>{face}</button> : face}
+        </h1>
       </div>
       <div className="td-ph-body">
         {facts.length > 0 && <p className="td-ph-facts">{facts.join(' · ')}</p>}
