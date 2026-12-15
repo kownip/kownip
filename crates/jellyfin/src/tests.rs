@@ -26,32 +26,88 @@ const DEVICE_ID: &str = "8d0f8f0e-4c1e-4d6a-9f4f-1b9e2f6c7a10";
 const INFUSE: &str = "MediaBrowser Client=\"Infuse-Direct\", Device=\"Apple TV\", \
     DeviceId=\"8d0f8f0e-4c1e-4d6a-9f4f-1b9e2f6c7a10\", Version=\"7.8.1\"";
 
-struct Harness {
-    context: Context,
-    users: Arc<users::Service>,
+pub(crate) struct Harness {
+    pub(crate) context: Context,
+    pub(crate) users: Arc<users::Service>,
     clock: Arc<Mutex<Timestamp>>,
-    _db: dbtest::TestDb,
+    /// The catalog of the test database.
+    pub(crate) store: Arc<moss_catalog::Store>,
+    /// The libraries each user may see; an administrator sees every one.
+    pub(crate) grants: Arc<Grants>,
+    /// The data folder the art is stored under.
+    pub(crate) data_dir: tempfile::TempDir,
+    pub(crate) db: dbtest::TestDb,
 }
 
-/// An answer: status, headers and the body as text.
-struct Answer {
-    status: StatusCode,
-    headers: http::HeaderMap,
-    body: String,
+/// Library grants a test sets.
+#[derive(Default)]
+pub(crate) struct Grants(std::sync::Mutex<std::collections::HashMap<String, Vec<String>>>);
+
+impl Grants {
+    pub(crate) fn set(&self, user: &str, libraries: &[&str]) {
+        self.0.lock().unwrap().insert(
+            user.to_string(),
+            libraries.iter().map(|l| l.to_string()).collect(),
+        );
+    }
+}
+
+#[async_trait::async_trait]
+impl moss_platform::identity::Access for Grants {
+    async fn libraries(
+        &self,
+        user_id: &str,
+    ) -> Result<Vec<String>, moss_platform::identity::Error> {
+        Ok(self
+            .0
+            .lock()
+            .unwrap()
+            .get(user_id)
+            .cloned()
+            .unwrap_or_default())
+    }
+}
+
+/// An answer: status, headers and the body.
+pub(crate) struct Answer {
+    pub(crate) status: StatusCode,
+    pub(crate) headers: http::HeaderMap,
+    pub(crate) body: String,
+    pub(crate) bytes: Vec<u8>,
 }
 
 impl Answer {
-    fn json(&self) -> Value {
+    pub(crate) fn json(&self) -> Value {
         serde_json::from_str(&self.body).unwrap_or_else(|e| panic!("{e}: {}", self.body))
     }
 }
 
 impl Harness {
-    async fn new(public_url: Option<&str>) -> Harness {
+    pub(crate) async fn new(public_url: Option<&str>) -> Harness {
         let db = dbtest::open_test_db().await;
         let clock = Arc::new(Mutex::new(Timestamp::now()));
         let read = Arc::clone(&clock);
         let now: users::Clock = Arc::new(move || *read.lock().expect("clock"));
+        let store = Arc::new(moss_catalog::Store::new(db.db().clone()));
+        let grants = Arc::new(Grants::default());
+        let access = Arc::clone(&grants) as Arc<dyn moss_platform::identity::Access>;
+        let data_dir = tempfile::tempdir().expect("data dir");
+        let progress = moss_playback::progress::Service::new(
+            Arc::new(moss_playback::progress::Store::new(db.db().clone(), None)),
+            Arc::new(moss_playback::progress::items::CatalogItems::new(
+                Arc::clone(&store),
+            )),
+        )
+        .with_access(
+            Arc::clone(&access),
+            Arc::clone(&store) as Arc<dyn moss_playback::progress::http::OwnerLibraries>,
+        );
+        let media = Arc::new(Media {
+            reads: moss_catalog::reads::Reads::new(Arc::clone(&store), Some(access)),
+            progress,
+            db: db.db().clone(),
+            data_dir: data_dir.path().to_path_buf(),
+        });
         let users = Arc::new(users::Service::with_clock(
             users::Store::new(db.db().clone()),
             Arc::clone(&now),
@@ -81,12 +137,16 @@ impl Harness {
             device_signin,
             server: Arc::new(server),
             trusted_proxies: Arc::new(TrustedProxies::from_text("")),
+            media,
         };
         Harness {
             context,
             users,
             clock,
-            _db: db,
+            store,
+            grants,
+            data_dir,
+            db,
         }
     }
 
@@ -95,7 +155,7 @@ impl Harness {
         *now = now.add(by);
     }
 
-    async fn user(&self, name: &str, admin: bool) -> users::User {
+    pub(crate) async fn user(&self, name: &str, admin: bool) -> users::User {
         self.users
             .create(name, "", PASSWORD, admin)
             .await
@@ -103,7 +163,7 @@ impl Harness {
     }
 
     /// Sends `request` from the client `from`.
-    async fn send_from(&self, mut request: Request<Body>, from: &str) -> Answer {
+    pub(crate) async fn send_from(&self, mut request: Request<Body>, from: &str) -> Answer {
         let peer: SocketAddr = format!("{from}:50000").parse().expect("peer");
         request.extensions_mut().insert(ConnectInfo(peer));
         request
@@ -125,14 +185,15 @@ impl Harness {
             status,
             headers,
             body: String::from_utf8_lossy(&bytes).into_owned(),
+            bytes: bytes.to_vec(),
         }
     }
 
-    async fn send(&self, request: Request<Body>) -> Answer {
+    pub(crate) async fn send(&self, request: Request<Body>) -> Answer {
         self.send_from(request, "192.0.2.10").await
     }
 
-    async fn get(&self, path: &str) -> Answer {
+    pub(crate) async fn get(&self, path: &str) -> Answer {
         self.send(request(Method::GET, path).body(Body::empty()).unwrap())
             .await
     }
@@ -156,7 +217,7 @@ impl Harness {
     }
 
     /// A token of `name`, from Infuse's device.
-    async fn token(&self, name: &str) -> String {
+    pub(crate) async fn token(&self, name: &str) -> String {
         let answer = self.sign_in_as(name, PASSWORD, "Pw", DEVICE_ID).await;
         assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
         answer.json()["AccessToken"]
@@ -166,7 +227,7 @@ impl Harness {
     }
 }
 
-fn request(method: Method, path: &str) -> http::request::Builder {
+pub(crate) fn request(method: Method, path: &str) -> http::request::Builder {
     Request::builder().method(method).uri(path)
 }
 
