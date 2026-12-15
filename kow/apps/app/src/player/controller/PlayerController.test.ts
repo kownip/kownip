@@ -204,6 +204,24 @@ describe('the stream', () => {
     expect(vid.play).toHaveBeenCalledTimes(2)
   })
 
+  it('ends the session of a stream it replaces, of one it does not load, and its own when it closes', async () => {
+    const stopped: string[] = []
+    fetch.mockResolvedValue(answer('/a.m3u8', { session_id: 's1' }))
+    await loaded({ stop: (id) => stopped.push(id) })
+    expect(stopped).toEqual([])
+    fetch.mockResolvedValue(answer('/b.m3u8', { mode: 'transcode', session_id: 's2' }))
+    controller.setQuality('720p')
+    await flush()
+    expect(stopped).toEqual(['s1'])
+    fetch.mockResolvedValue(answer('/b2.m3u8', { mode: 'transcode', session_id: 's3', tracks: { audio: 1, subtitle: 3 } }))
+    controller.setSubtitle({ track: 3 }, 3) // a text subtitle: the loaded stream stays
+    await flush()
+    expect(streams()).toEqual(['/a.m3u8', '/b.m3u8'])
+    expect(stopped).toEqual(['s1', 's3'])
+    controller.dispose()
+    expect(stopped).toEqual(['s1', 's3', 's2'])
+  })
+
   it('a text subtitle swaps the subtitle and keeps the stream; a burned-in one is a new stream', async () => {
     await loaded()
     fetch.mockResolvedValue(answer('/a2.m3u8', { tracks: { audio: 1, subtitle: 3 }, subtitle: { format: 'vtt', segments: { playlist_url: '/s.m3u8', segment_url: '/s/{index}.vtt', first_index: 0, lookback_ms: 0 } } }))
@@ -230,6 +248,29 @@ describe('the stream', () => {
     expect(controller.snapshot().choice.audio).toBeUndefined()
     expect(streams()).toEqual(['/a.m3u8'])
     expect(notes).toEqual(["This server can't change the quality", "Couldn't change the audio"])
+  })
+
+  it('a saved quality starts the first stream at that preset; a server that plays the file as it is shows Original', async () => {
+    fetch.mockResolvedValueOnce(answer('/a.m3u8', { mode: 'transcode' }))
+    make()
+    controller.begin({ quality: '720p' })
+    await flush()
+    expect(fetch).toHaveBeenLastCalledWith({ quality: '720p', subtitle: undefined, audio: undefined })
+    expect(controller.snapshot().choice.quality).toBe('720p')
+    controller.dispose()
+    make()
+    controller.begin({ quality: '720p' })
+    await flush()
+    expect(controller.snapshot().choice.quality).toBe('original')
+    expect(fetch).toHaveBeenCalledTimes(2) // no second request for Original
+  })
+
+  it('a volume change is in the state at once, before the element tells', () => {
+    make()
+    controller.setVolume(0.35)
+    expect(controller.snapshot().volume).toBe(0.35)
+    controller.setVolume(2)
+    expect(controller.snapshot().volume).toBe(1)
   })
 
   it('a file moss declines as it is plays converted, and Original is no longer offered', async () => {
@@ -315,5 +356,80 @@ describe('a room', () => {
     expect(vid.play).not.toHaveBeenCalled()
     expect(vid.pause).not.toHaveBeenCalled()
     expect(vid.currentTime).toBe(0)
+  })
+
+  describe('the session', () => {
+    const link = (session: string) => answer('/video/t/hls/file-1/master.m3u8', { session_id: session })
+    let report: ReturnType<typeof vi.fn<NonNullable<PlayerOptions['report']>>>
+    let stop: ReturnType<typeof vi.fn<NonNullable<PlayerOptions['stop']>>>
+    beforeEach(() => {
+      report = vi.fn(async () => {})
+      stop = vi.fn(async () => {})
+      fetch.mockResolvedValue(link('s1'))
+    })
+
+    it('reports a media error once, with the session and the error', async () => {
+      await loaded({ report, stop })
+      vid.error = { code: 3, message: 'decode' } as MediaError
+      vid.fire('error')
+      vid.fire('error')
+      expect(report).toHaveBeenCalledTimes(1)
+      expect(report).toHaveBeenCalledWith('s1', { first_frame: false, error: { code: 'Media error 3: decode', message: expect.stringMatching(/could not decode/) } })
+    })
+
+    it('reports a failure of the engine, and says first_frame when a picture showed', async () => {
+      await loaded({ report, stop })
+      vid.fire('playing')
+      vi.mocked(attachPlayback).mock.calls[0]![2]({ message: 'Network', details: 'HLS.js: networkError (manifestLoadError)' })
+      expect(report).toHaveBeenCalledWith('s1', { first_frame: true, error: { code: 'HLS.js: networkError (manifestLoadError)', message: 'Network' } })
+    })
+
+    it('reports again for a new session after Retry', async () => {
+      await loaded({ report, stop })
+      vid.fire('error')
+      fetch.mockResolvedValue(link('s2'))
+      controller.retry()
+      await flush()
+      vid.fire('error')
+      expect(report.mock.calls.map(([s]) => s)).toEqual(['s1', 's2'])
+    })
+
+    it('sends nothing without a session, and a failing report changes nothing', async () => {
+      fetch.mockResolvedValue(answer('/a.m3u8', { session_id: '' }))
+      await loaded({ report, stop })
+      vid.fire('error')
+      expect(report).not.toHaveBeenCalled()
+      controller.dispose()
+      fetch.mockResolvedValue(link('s3'))
+      report.mockImplementation(() => { throw new Error('sync') })
+      await loaded({ report, stop })
+      vid.fire('error')
+      expect(report).toHaveBeenCalledTimes(1)
+      expect(controller.snapshot().failed).toBeDefined()
+    })
+
+    it('stops the session when the player is disposed, once', async () => {
+      await loaded({ report, stop })
+      controller.dispose()
+      controller.dispose()
+      expect(stop).toHaveBeenCalledTimes(1)
+      expect(stop).toHaveBeenCalledWith('s1')
+    })
+
+    it('sends nothing for an answer with an empty session id', async () => {
+      fetch.mockResolvedValue(link(''))
+      await loaded({ report, stop })
+      vid.fire('error')
+      controller.dispose()
+      expect(report).not.toHaveBeenCalled()
+      expect(stop).not.toHaveBeenCalled()
+    })
+
+    it('a stop that fails is ignored', async () => {
+      stop.mockRejectedValue(new Error('down'))
+      await loaded({ report, stop })
+      expect(() => controller.dispose()).not.toThrow()
+      await flush()
+    })
   })
 })

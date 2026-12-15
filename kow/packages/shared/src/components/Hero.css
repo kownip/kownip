@@ -84,3 +84,8 @@ html[data-reduced-motion] .hero-next-disc { scale: none !important; }
   .btn.hero-icon { padding: 0; }
   .hero-vr { display: none; }
 }
+
+/* A title that opens its information (HeroTitle with onOpen): plain, as the heading is, with a dimmer on hover. */
+.hero-title-btn { display: block; max-width: 100%; margin: 0; padding: 0; border: 0; border-radius: var(--radius-control); background: none; color: inherit; font: inherit; letter-spacing: inherit; text-align: inherit; cursor: pointer; transition: opacity var(--dur-fast) var(--ease-out); }
+.hero-title-btn:hover { opacity: 0.85; }
+.hero-title-btn:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 4px; }

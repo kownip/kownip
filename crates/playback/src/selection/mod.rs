@@ -5,6 +5,7 @@
 //! `internal/playback/selection`.
 
 pub mod defaults;
+pub mod limits;
 
 use serde::{Deserialize, Serialize};
 
@@ -18,6 +19,11 @@ use moss_vodengine::{
 };
 
 pub use defaults::{Defaults, DefaultsHolder};
+pub use limits::{
+    AudioLimit, VideoLimit, TRANSCODE_REASON_AUDIO_CHANNELS, TRANSCODE_REASON_BITRATE,
+    TRANSCODE_REASON_BIT_DEPTH, TRANSCODE_REASON_CODEC_LEVEL, TRANSCODE_REASON_CODEC_PROFILE,
+    TRANSCODE_REASON_HDR,
+};
 
 /// No protocol/packager combination the client and the engine both support can
 /// serve the item; the [`Error::CannotPlay`] payload carries the per-track
@@ -116,6 +122,31 @@ pub const TRANSCODE_REASON_RESOLUTION: &str = "resolution";
 /// A subtitle track must be drawn into the picture.
 pub const TRANSCODE_REASON_BURN_SUBTITLE: &str = "burn_subtitle";
 
+/// The mode of a direct play: the client reads the file's own bytes, and vod
+/// takes no part. It is not one of vod's modes, because vod never serves it.
+pub const MODE_DIRECT: &str = "direct";
+/// The protocol of a direct play: the file over HTTP with byte ranges. It is
+/// also the protocol segment of the signed link
+/// (`/video/<token>/file/<fileID>/<name>`).
+pub const PROTOCOL_FILE: &str = "file";
+
+/// The containers a profile may list in `direct_containers`, in the names the
+/// probe reports ([`MediaInfo::container`]). `mkv` is accepted as a spelling of
+/// `matroska`.
+const DIRECT_CONTAINERS: [&str; 3] = ["mp4", "matroska", "webm"];
+
+/// The probe's name for a container spelling, or `None` for one it does not
+/// know.
+fn direct_container(spelling: &str) -> Option<&'static str> {
+    match spelling.trim().to_lowercase().as_str() {
+        "mkv" => Some("matroska"),
+        other => DIRECT_CONTAINERS
+            .iter()
+            .copied()
+            .find(|known| *known == other),
+    }
+}
+
 /// What the client says it can decode. It is deliberately small: the server
 /// intersects it with vod's capabilities, so it never has to mirror the
 /// capability matrix.
@@ -139,6 +170,22 @@ pub struct ClientProfile {
     /// The subtitle formats the client renders.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub subtitle_formats: Vec<String>,
+    /// The containers the client plays as files ("mp4", "matroska" or "mkv",
+    /// "webm"). A file in one of them whose selected video and audio fit the
+    /// profile is played directly, without vod. Empty: never direct.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub direct_containers: Vec<String>,
+    /// Per video codec, the profiles, level, bit depth and HDR formats the
+    /// decoder takes. A codec with no entry has no limits beyond its name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub video_limits: Vec<VideoLimit>,
+    /// Per audio codec, the most channels the client outputs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub audio_limits: Vec<AudioLimit>,
+    /// The highest bitrate the client takes, in bits per second; 0 means no
+    /// limit. A file over it is transcoded with its video capped under it.
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
+    pub max_bitrate_bps: i64,
 }
 
 fn is_zero_i64(value: &i64) -> bool {
@@ -149,12 +196,14 @@ impl ClientProfile {
     /// Rejects profiles that cannot describe a real client. Unknown protocol or
     /// packager names are errors rather than silently unusable entries.
     pub fn validate(&self) -> Result<(), Error> {
-        if self.protocols.is_empty() {
+        if self.protocols.is_empty() && self.direct_containers.is_empty() {
             return Err(Error::Invalid(
-                "selection: profile: at least one protocol is required".to_string(),
+                "selection: profile: at least one protocol or direct container is required"
+                    .to_string(),
             ));
         }
         if self.protocols.len() > MAX_LIST_LEN
+            || self.direct_containers.len() > MAX_LIST_LEN
             || self.packagers.len() > MAX_LIST_LEN
             || self.video_codecs.len() > MAX_LIST_LEN
             || self.audio_codecs.len() > MAX_LIST_LEN
@@ -182,6 +231,14 @@ impl ClientProfile {
                         "selection: profile: unknown packager {packager:?}"
                     )))
                 }
+            }
+        }
+        limits::validate(&self.video_limits, &self.audio_limits, self.max_bitrate_bps)?;
+        for container in &self.direct_containers {
+            if direct_container(container).is_none() {
+                return Err(Error::Invalid(format!(
+                    "selection: profile: unknown direct container {container:?}"
+                )));
             }
         }
         if self.max_width < 0 || self.max_height < 0 {
@@ -289,9 +346,10 @@ pub struct Selection {
     pub audio: i64,
     /// The chosen subtitle track number.
     pub subtitle: i64,
-    /// The engine's verdict.
+    /// The engine's verdict. A direct play asks the engine nothing: its
+    /// verdict is a plain `ok` with mode `direct`.
     pub verdict: Verdict,
-    /// "remux" or "transcode".
+    /// "direct", "remux" or "transcode".
     pub mode: Mode,
     /// Empty for a remux, set for a transcode.
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -397,6 +455,9 @@ pub fn select(
 /// Picks tracks and a packaging for `info`. `defaults` fills in what `prefs`
 /// leaves open.
 ///
+/// A file the client plays as it is (see [`ClientProfile::direct_containers`])
+/// is a direct play, before any remux is tried.
+///
 /// `quality` is the client's request: `original` tries a remux first and only
 /// transcodes when no remux target is playable; a preset transcodes at that
 /// preset and keeps the remux as a fallback. When the engine advertises no
@@ -432,7 +493,7 @@ pub fn select_with_defaults(
         &prefs.audio_languages,
         !defaults.audio_no_default_track,
     );
-    let mut subtitle = choose_subtitle(&info.tracks, audio, &prefs);
+    let mut subtitle = choose_subtitle(&info.tracks, audio, &prefs, false);
     if prefs.subtitle_track > 0 {
         subtitle = prefs.subtitle_track;
     }
@@ -464,6 +525,37 @@ pub fn select_with_defaults(
         // fetched beside the manifest; can-serve refuses either as a selected
         // track, so neither goes into the target.
         target.subtitle = 0;
+    }
+
+    // Direct play comes first: the file as it is needs nothing from vod. A
+    // quality preset or a burn-in asks for a new picture, which only a
+    // transcode makes, so either one rules it out.
+    if burn == 0 && preset.is_none() && direct_fits(info, profile, video, audio) {
+        // The client reads the subtitle from the file, so a picture track is
+        // as good a choice as a text one.
+        let subtitle = if prefs.subtitle_track > 0 {
+            prefs.subtitle_track
+        } else {
+            choose_subtitle(&info.tracks, audio, &prefs, true)
+        };
+        target.subtitle = subtitle;
+        target.protocol = PROTOCOL_FILE.to_string();
+        return Ok(Selection {
+            target,
+            video,
+            audio,
+            subtitle,
+            verdict: Verdict {
+                ok: true,
+                mode: MODE_DIRECT.to_string(),
+                ..Verdict::default()
+            },
+            mode: MODE_DIRECT.to_string(),
+            transcode_reason: String::new(),
+            // The client reads every track from the file itself, picture
+            // subtitles included, so nothing is unavailable.
+            unavailable: Vec::new(),
+        });
     }
 
     let mut picker = Picker {
@@ -531,18 +623,18 @@ pub fn select_with_defaults(
     // outside, it is converted alone and the video stays a remux; the full
     // transcode follows, and a refusal of both is cannot_play.
     let audio_excluded = !audio_fits_profile(&info.tracks, audio, profile);
-    let video_excluded = !video_fits_profile(&info.tracks, video, profile);
+    // A file over the bitrate cap needs its video re-encoded, whatever its
+    // codec.
+    let video_excluded =
+        !video_fits_profile(&info.tracks, video, profile) || bitrate_over(info, profile);
     let excluded = audio_excluded || video_excluded;
-    // A video that is only too large is a resolution transcode; any unsupported
-    // codec makes it a codec one.
-    let mut mismatch = TRANSCODE_REASON_CODEC_UNSUPPORTED;
-    if !audio_excluded && video_excluded && video_codec_fits(&info.tracks, video, profile) {
-        mismatch = TRANSCODE_REASON_RESOLUTION;
-    }
-    if !transcode_tried && !tracks_fit_profile(&info.tracks, video, audio, profile) {
+    // An unsupported codec on any track makes a codec transcode; otherwise the
+    // reason names the first limit the tracks exceed.
+    let mismatch = misfit_reason(info, video, audio, profile);
+    if !transcode_tried && excluded {
         transcode_tried = true;
-        if audio_excluded && video_fits_profile(&info.tracks, video, profile) {
-            if let Some(selection) = picker.try_audio_transcode(video, audio, subtitle) {
+        if audio_excluded && !video_excluded {
+            if let Some(selection) = picker.try_audio_transcode(video, audio, subtitle, mismatch) {
                 return Ok(selection);
             }
         }
@@ -619,7 +711,12 @@ pub fn select_with_defaults(
         if video_excluded {
             let mut video_reason = reason.to_string();
             if video_codec_fits(&info.tracks, video, profile) && caps.transcode.is_some() {
-                video_reason = REASON_RESOLUTION_EXCEEDED.to_string();
+                video_reason = match mismatch {
+                    TRANSCODE_REASON_RESOLUTION | TRANSCODE_REASON_CODEC_UNSUPPORTED => {
+                        REASON_RESOLUTION_EXCEEDED.to_string()
+                    }
+                    limit => limit.to_string(),
+                };
             }
             reasons.push(UnavailableTrack {
                 track_type: TRACK_VIDEO.to_string(),
@@ -628,10 +725,14 @@ pub fn select_with_defaults(
             });
         }
         if audio_excluded {
+            let mut audio_reason = reason.to_string();
+            if mismatch == TRANSCODE_REASON_AUDIO_CHANNELS && caps.transcode.is_some() {
+                audio_reason = mismatch.to_string();
+            }
             reasons.push(UnavailableTrack {
                 track_type: TRACK_AUDIO.to_string(),
                 number: audio,
-                reason: reason.to_string(),
+                reason: audio_reason,
             });
         }
     }
@@ -649,7 +750,7 @@ pub fn select_with_defaults(
         cannot.message = HDR_REFUSED_MESSAGE.to_string();
     } else if excluded {
         cannot.message = excluded_message(
-            &info.tracks,
+            info,
             video,
             audio,
             video_excluded,
@@ -746,7 +847,13 @@ impl Picker<'_> {
     /// Converts only the selected audio to AAC and leaves the video on the remux
     /// path. It is for a client whose profile excludes the audio codec but takes
     /// the video as it is.
-    fn try_audio_transcode(&mut self, video: i64, audio: i64, subtitle: i64) -> Option<Selection> {
+    fn try_audio_transcode(
+        &mut self,
+        video: i64,
+        audio: i64,
+        subtitle: i64,
+        reason: &str,
+    ) -> Option<Selection> {
         let transcode = self.caps.transcode.as_ref()?;
         if audio == 0
             || !contains_string(&transcode.audio_only, AUDIO_ONLY_CODEC)
@@ -761,7 +868,11 @@ impl Picker<'_> {
         let mut target = self.target.clone();
         target.protocol = PROTOCOL_HLS.to_string();
         target.packager = PACKAGER_FMP4.to_string();
-        target.audio_transcode = Some(audio_transcode_spec(&self.info.tracks, audio));
+        target.audio_transcode = Some(audio_transcode_spec(
+            &self.info.tracks,
+            audio,
+            limits::max_channels(&self.profile.audio_limits, AUDIO_ONLY_CODEC),
+        ));
         let verdict = match (self.can_serve)(self.info, &target) {
             Ok(verdict) => verdict,
             Err(e) => {
@@ -790,16 +901,17 @@ impl Picker<'_> {
             subtitle,
             verdict,
             mode,
-            transcode_reason: TRANSCODE_REASON_CODEC_UNSUPPORTED.to_string(),
+            transcode_reason: reason.to_string(),
             unavailable,
         })
     }
 }
 
 /// The AAC conversion of the audio track with the given number: the source's
-/// channel count up to 5.1 (stereo when the probe has none), at a bitrate that
-/// keeps AAC transparent for that layout.
-fn audio_transcode_spec(tracks: &[Track], audio: i64) -> AudioTranscodeSpec {
+/// channel count up to 5.1 (stereo when the probe has none) and up to
+/// `max_channels` when that is set, at a bitrate that keeps AAC transparent
+/// for that layout.
+fn audio_transcode_spec(tracks: &[Track], audio: i64, max_channels: i64) -> AudioTranscodeSpec {
     let mut channels = 2;
     for track in tracks {
         if track.track_type != TRACK_AUDIO || track.number != audio {
@@ -813,6 +925,9 @@ fn audio_transcode_spec(tracks: &[Track], audio: i64) -> AudioTranscodeSpec {
     }
     if channels > 6 {
         channels = 6;
+    }
+    if max_channels > 0 && channels > max_channels {
+        channels = max_channels;
     }
     let bitrate: u64 = match channels {
         c if c >= 6 => 384_000,
@@ -873,12 +988,27 @@ fn transcode_spec(preset: Option<Preset>, profile: ClientProfile, burn: i64) -> 
         height = profile.max_height;
     }
     height = transcode_height(height);
+    let mut bitrate = preset.map(|p| p.bitrate).unwrap_or(0);
+    let cap = video_bitrate_cap(&profile);
+    if cap > 0 && (bitrate == 0 || cap < bitrate) {
+        bitrate = cap;
+    }
     TranscodeSpec {
         video_codec: TRANSCODE_VIDEO_CODEC.to_string(),
         max_height: height,
-        max_bitrate_bps: preset.map(|p| p.bitrate).unwrap_or(0),
+        max_bitrate_bps: bitrate,
         burn_subtitle: burn,
     }
+}
+
+/// The video bitrate a transcode may use under the profile's
+/// `max_bitrate_bps`: nine tenths of it, the rest left for audio and the
+/// container. Zero is no cap.
+fn video_bitrate_cap(profile: &ClientProfile) -> u64 {
+    if profile.max_bitrate_bps <= 0 {
+        return 0;
+    }
+    (profile.max_bitrate_bps as u64) / 10 * 9
 }
 
 /// Checks that `burn` names a subtitle track. Zero means "burn nothing"; any
@@ -958,6 +1088,30 @@ fn transcode_supports(caps: &Capabilities, protocol: &str, packager: &str) -> bo
         .any(|target| target.protocol == protocol && target.packager == packager)
 }
 
+/// Whether the client can play the file as it is: its container is one of the
+/// profile's `direct_containers`, and the selected video and audio are in the
+/// profile's codecs and limits. Subtitles do not count: a client that reads the
+/// file renders or skips its subtitle tracks itself.
+fn direct_fits(info: &MediaInfo, profile: &ClientProfile, video: i64, audio: i64) -> bool {
+    let Some(container) = direct_container(&info.container) else {
+        return false;
+    };
+    profile
+        .direct_containers
+        .iter()
+        .any(|listed| direct_container(listed) == Some(container))
+        && tracks_fit_profile(&info.tracks, video, audio, profile)
+        && !bitrate_over(info, profile)
+}
+
+/// Whether the file's bitrate is over the profile's `max_bitrate_bps`. An
+/// unknown bitrate fits.
+fn bitrate_over(info: &MediaInfo, profile: &ClientProfile) -> bool {
+    profile.max_bitrate_bps > 0
+        && info.bitrate_bps > 0
+        && info.bitrate_bps > profile.max_bitrate_bps as u64
+}
+
 /// Returns the first video track the profile's codecs and limits allow, falling
 /// back to the first video track so a client with an incomplete profile still
 /// gets a stream the engine can refuse explicitly.
@@ -1020,8 +1174,10 @@ fn choose_audio(tracks: &[Track], languages: &[String], use_default: bool) -> i6
 
 /// Applies the three modes. Within one match a text track wins over a PGS track
 /// that vod serves raw; other image-based tracks are never returned and
-/// [`select`] reports them as unavailable.
-fn choose_subtitle(tracks: &[Track], audio: i64, prefs: &Preferences) -> i64 {
+/// [`select`] reports them as unavailable. With `any_format` (a direct play,
+/// where the client reads the file itself) the first match wins, whatever its
+/// format.
+fn choose_subtitle(tracks: &[Track], audio: i64, prefs: &Preferences, any_format: bool) -> i64 {
     let mut mode = prefs.subtitle_mode.as_str();
     if mode.is_empty() {
         mode = "off";
@@ -1046,7 +1202,7 @@ fn choose_subtitle(tracks: &[Track], audio: i64, prefs: &Preferences) -> i64 {
     }
 
     if mode == "forced" {
-        return first_subtitle(tracks, &|track: &Track| {
+        return first_subtitle(tracks, any_format, &|track: &Track| {
             track.forced && normalize_language(&track.language) == audio_language
         });
     }
@@ -1054,7 +1210,7 @@ fn choose_subtitle(tracks: &[Track], audio: i64, prefs: &Preferences) -> i64 {
     // On: first preferred language in preference order, then track order.
     for want in &prefs.subtitle_languages {
         let want = normalize_language(want);
-        let found = first_subtitle(tracks, &|track: &Track| {
+        let found = first_subtitle(tracks, any_format, &|track: &Track| {
             normalize_language(&track.language) == want
         });
         if found != 0 {
@@ -1063,14 +1219,15 @@ fn choose_subtitle(tracks: &[Track], audio: i64, prefs: &Preferences) -> i64 {
     }
     // An explicit "on" with no language list means "any subtitle".
     if prefs.subtitle_languages.is_empty() {
-        return first_subtitle(tracks, &|_| true);
+        return first_subtitle(tracks, any_format, &|_| true);
     }
     0
 }
 
 /// Returns the first servable subtitle track matching `matcher`, trying text
-/// tracks before raw PGS ones. Zero means none.
-fn first_subtitle<F>(tracks: &[Track], matcher: &F) -> i64
+/// tracks before raw PGS ones; with `any_format`, the first match. Zero means
+/// none.
+fn first_subtitle<F>(tracks: &[Track], any_format: bool, matcher: &F) -> i64
 where
     F: Fn(&Track) -> bool,
 {
@@ -1079,7 +1236,7 @@ where
         if track.track_type != TRACK_SUBTITLE || !matcher(track) {
             continue;
         }
-        if !is_image_subtitle(track) {
+        if any_format || !is_image_subtitle(track) {
             return track.number;
         }
         if pgs == 0 && is_raw_pgs(track) {
@@ -1189,13 +1346,16 @@ fn verdict_reasons(tracks: &[Track], verdict: &Verdict) -> Vec<UnavailableTrack>
 fn tracks_fit_profile(tracks: &[Track], video: i64, audio: i64, profile: &ClientProfile) -> bool {
     for track in tracks {
         if track.track_type == TRACK_VIDEO && track.number == video {
-            if !codec_allowed(track, &profile.video_codecs) || !video_within_limits(track, profile)
+            if !codec_allowed(track, &profile.video_codecs)
+                || !video_within_limits(track, profile)
+                || limits::video_misfit(track, &profile.video_limits).is_some()
             {
                 return false;
             }
         } else if track.track_type == TRACK_AUDIO
             && track.number == audio
-            && !codec_allowed(track, &profile.audio_codecs)
+            && (!codec_allowed(track, &profile.audio_codecs)
+                || limits::audio_misfit(track, &profile.audio_limits).is_some())
         {
             return false;
         }
@@ -1254,6 +1414,12 @@ fn codec_families(head: &str) -> &'static str {
     }
 }
 
+/// Whether moss knows the codec a client names (`hevc`, `avc1.640028`,
+/// `ec-3`): a [`VideoLimit`] or [`AudioLimit`] must name one.
+pub fn known_codec(spelling: &str) -> bool {
+    !codec_family(spelling).is_empty()
+}
+
 /// The short codec name behind a client or probe spelling, or `""` when the
 /// spelling is not one it knows.
 fn codec_family(spelling: &str) -> &'static str {
@@ -1307,6 +1473,48 @@ fn normalize_language(lang: &str) -> String {
 /// `max_width` or `max_height` when no downscale was available.
 pub const REASON_RESOLUTION_EXCEEDED: &str = "resolution_exceeded";
 
+/// Why the selected tracks do not fit the profile, as a transcode reason: a
+/// codec outside the lists on either track first, then the video's size, then
+/// the first codec limit the video exceeds, the audio's channels, and last the
+/// file's bitrate. A fit answers `codec_unsupported`, the reason a transcode
+/// had before there were limits.
+fn misfit_reason(
+    info: &MediaInfo,
+    video: i64,
+    audio: i64,
+    profile: &ClientProfile,
+) -> &'static str {
+    let selected = |track_type: &str, number: i64| {
+        info.tracks
+            .iter()
+            .find(|track| track.track_type == track_type && track.number == number)
+    };
+    let video_track = selected(TRACK_VIDEO, video);
+    let audio_track = selected(TRACK_AUDIO, audio);
+    if video_track.is_some_and(|track| !codec_allowed(track, &profile.video_codecs))
+        || audio_track.is_some_and(|track| !codec_allowed(track, &profile.audio_codecs))
+    {
+        return TRANSCODE_REASON_CODEC_UNSUPPORTED;
+    }
+    if let Some(track) = video_track {
+        if !video_within_limits(track, profile) {
+            return TRANSCODE_REASON_RESOLUTION;
+        }
+        if let Some(reason) = limits::video_misfit(track, &profile.video_limits) {
+            return reason;
+        }
+    }
+    if let Some(reason) =
+        audio_track.and_then(|track| limits::audio_misfit(track, &profile.audio_limits))
+    {
+        return reason;
+    }
+    if bitrate_over(info, profile) {
+        return TRANSCODE_REASON_BITRATE;
+    }
+    TRANSCODE_REASON_CODEC_UNSUPPORTED
+}
+
 /// Whether the selected video's codec is in the profile, whatever its size.
 fn video_codec_fits(tracks: &[Track], video: i64, profile: &ClientProfile) -> bool {
     for track in tracks {
@@ -1332,10 +1540,10 @@ fn hdr_refused(reasons: &[UnavailableTrack], video: i64) -> bool {
 }
 
 /// Says why a stream that the client cannot decode or show was refused rather
-/// than remuxed: which codec or size, and whether the server could have converted
-/// it.
+/// than remuxed: which codec, size or limit, and whether the server could have
+/// converted it. Each excluded track is named, so a refusal of both says both.
 fn excluded_message(
-    tracks: &[Track],
+    info: &MediaInfo,
     video: i64,
     audio: i64,
     video_excluded: bool,
@@ -1344,29 +1552,53 @@ fn excluded_message(
     profile: &ClientProfile,
 ) -> String {
     let mut parts = Vec::new();
-    for track in tracks {
+    for track in &info.tracks {
         if video_excluded && track.track_type == TRACK_VIDEO && track.number == video {
-            if let (true, Some(info)) = (
-                codec_allowed(track, &profile.video_codecs),
-                track.video.as_ref(),
-            ) {
-                parts.push(format!(
-                    "video is {}x{}, larger than the {} this client can show",
-                    info.width,
-                    info.height,
-                    limit_label(profile)
-                ));
-            } else if track.video.is_none() || !codec_allowed(track, &profile.video_codecs) {
-                parts.push(format!(
+            let size = track
+                .video
+                .as_ref()
+                .filter(|_| !video_within_limits(track, profile));
+            let limit = limits::video_misfit(track, &profile.video_limits);
+            parts.push(if !codec_allowed(track, &profile.video_codecs) {
+                format!(
                     "video {} isn't supported by this client",
+                    codec_label(track)
+                )
+            } else if let Some(size) = size {
+                format!(
+                    "video is {}x{}, larger than the {} this client can show",
+                    size.width,
+                    size.height,
+                    limit_label(profile)
+                )
+            } else if let Some(limit) = limit {
+                limit_phrase(track, limit)
+            } else if bitrate_over(info, profile) {
+                format!(
+                    "bitrate is {}, over this client's limit of {}",
+                    mbps(info.bitrate_bps),
+                    mbps(profile.max_bitrate_bps as u64)
+                )
+            } else {
+                format!(
+                    "video {} isn't supported by this client",
+                    codec_label(track)
+                )
+            });
+        } else if audio_excluded && track.track_type == TRACK_AUDIO && track.number == audio {
+            if limits::audio_misfit(track, &profile.audio_limits).is_some()
+                && codec_allowed(track, &profile.audio_codecs)
+            {
+                let channels = track.audio.as_ref().map(|a| a.channels).unwrap_or(0);
+                parts.push(format!(
+                    "audio has {channels} channels, more than this client plays"
+                ));
+            } else {
+                parts.push(format!(
+                    "audio {} isn't supported by this client",
                     codec_label(track)
                 ));
             }
-        } else if audio_excluded && track.track_type == TRACK_AUDIO && track.number == audio {
-            parts.push(format!(
-                "audio {} isn't supported by this client",
-                codec_label(track)
-            ));
         }
     }
     if parts.is_empty() {
@@ -1378,6 +1610,45 @@ fn excluded_message(
     } else {
         format!("This file's {what}, and transcoding is turned off on the server.")
     }
+}
+
+/// Words a codec limit the video exceeds, after "This file's ".
+fn limit_phrase(track: &Track, limit: &str) -> String {
+    let detail = limits::video_detail(&track.codec);
+    let codec = codec_label(track);
+    match limit {
+        TRANSCODE_REASON_CODEC_PROFILE => format!(
+            "video is {codec} in the {} profile, which this client can't decode",
+            detail.profile.unwrap_or_default()
+        ),
+        TRANSCODE_REASON_CODEC_LEVEL => {
+            let level = detail.level.unwrap_or_default();
+            format!(
+                "video is {codec} at level {}.{}, above what this client decodes",
+                level / 10,
+                level % 10
+            )
+        }
+        TRANSCODE_REASON_BIT_DEPTH => format!(
+            "video is {}-bit, deeper than this client decodes",
+            detail.bit_depth.unwrap_or_default()
+        ),
+        _ => {
+            let hdr = track.video.as_ref().map(|v| v.hdr.as_str()).unwrap_or("");
+            let name = match hdr {
+                "hdr10" => "HDR10",
+                "hlg" => "HLG",
+                "dolby_vision" => "Dolby Vision",
+                other => other,
+            };
+            format!("video is in {name}, which this client can't show")
+        }
+    }
+}
+
+/// A bitrate in megabits per second, one decimal.
+fn mbps(bps: u64) -> String {
+    format!("{:.1} Mbps", bps as f64 / 1_000_000.0)
 }
 
 /// Words the profile's size limit: "1920x1080", or one side when only one is

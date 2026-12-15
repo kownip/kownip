@@ -34,10 +34,12 @@ Preconditions:
 - The series `Frieren: Beyond Journey's End` is in `Anime`, and `Silver Screen` holds no Frieren title.
 - A TMDB key for `page-online`. Without one, the step must show the provider error and the run says "online not
   verified".
+- Acquisition is on (`launch` turns it on). With it off, the Year field, "Not in your library" and the online
+  search do not show.
 
 Run `node --no-warnings $V drive search-page`. The steps:
 
-- **Query.** Go to `app('/search')`. Heading `Search` and the hint `Type a title, library or setting.` show. Fill
+- **Query.** Go to `app('/search')`. Heading `Search` and a hint that starts `Type a title, library or setting.` show. Fill
   the searchbox `Search` in the `search` landmark with `Frieren`, choose button `Search`. The URL ends
   `#/search?q=Frieren`. The region `In your library` has a button whose name starts with the series title and that
   contains `In Anime` (`page-query.search.json`).
@@ -65,7 +67,7 @@ section, and the "No title matched … Showing results for …" status.
 
 - **Fixed bug (2026-12-09), `page-library` and `page-kind-offline`.** A filter that turns the online search off left the
   cached online answer on the page, because the online query's key does not hold the library, and with only Episodes
-  ticked it is the key of the unfiltered search. The fix (`eb7001f`, in `main`) reads the online answer only when the
+  ticked it is the key of the unfiltered search. The fix (`4ff277f1`, merged as `eead7748`) reads the online answer only when the
   search asks the providers. If either step fails again, that bug is back.
 - Two results can be in the same library (the series and an episode). Scope `In Anime` to the series' own button.
 - A library match can also come back from the online search. The page merges both lists, so do not count buttons.

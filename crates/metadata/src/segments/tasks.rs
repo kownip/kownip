@@ -68,6 +68,38 @@ use moss_platform::db::Db;
 use moss_platform::schedule::ServerZone;
 use moss_platform::timestamp::{Duration, Timestamp, MINUTE};
 
+/// The result of a detection job (`segments`, `segments.now`,
+/// `segments.community`): what its finished comparisons and lookups found.
+/// Each one adds its counts, so the job says what it found and not only how
+/// many tasks ran.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FoundCounts {
+    /// Files compared or looked up.
+    pub files: i64,
+    /// Of those, files that have at least one segment now.
+    pub with_segments: i64,
+    /// Segments (intros, recaps, credits, previews) those files have now.
+    pub segments: i64,
+}
+
+/// Adds one comparison's or lookup's counts to the job result. `per_file` is
+/// the number of segments of each file it decided.
+pub(crate) async fn add_found(rt: &Runtime, per_file: &[usize]) {
+    let files = per_file.len() as i64;
+    let with_segments = per_file.iter().filter(|n| **n > 0).count() as i64;
+    let segments = per_file.iter().sum::<usize>() as i64;
+    rt.set_result(|previous| {
+        let mut counts = previous
+            .and_then(|value| serde_json::from_str::<FoundCounts>(value.get()).ok())
+            .unwrap_or_default();
+        counts.files += files;
+        counts.with_segments += with_segments;
+        counts.segments += segments;
+        tasks::to_raw(&counts)
+    })
+    .await;
+}
+
 /// The library's detection job; its key is the library id.
 pub const JOB_KIND: &str = "segments";
 /// Plans a library; its key is the library id.
@@ -699,6 +731,13 @@ pub enum Target {
 }
 
 impl Target {
+    /// The id of the series, season, movie or file.
+    pub fn id(&self) -> &str {
+        match self {
+            Target::Series(id) | Target::Season(id) | Target::Movie(id) | Target::File(id) => id,
+        }
+    }
+
     /// The job and task key.
     pub fn key(&self) -> String {
         match self {
@@ -733,11 +772,13 @@ impl Tasks {
             .await
     }
 
-    /// Starts (or joins) a "detect now" job for `target`. The caller checks
+    /// Starts (or joins) a "detect now" job for `target`, named by `subject`
+    /// (the target in words, see [`super::store::subject`]). The caller checks
     /// that the target exists.
     pub async fn detect_now(
         &self,
         target: &Target,
+        subject: Option<String>,
         created_by: &str,
     ) -> tasks::Result<(tasks::Job, bool)> {
         let key = target.key();
@@ -746,7 +787,7 @@ impl Tasks {
                 &JobSpec {
                     kind: JOB_KIND_NOW.to_string(),
                     key: key.clone(),
-                    subject: None,
+                    subject,
                     priority: Priority::Requested,
                     created_by: created_by.to_string(),
                     params: serde_json::to_value(target).ok(),
@@ -1377,6 +1418,7 @@ impl Tasks {
             "segments: detected movie",
             vec![("segments", segments.into())],
         );
+        add_found(&rt, &[segments]).await;
         Ok(())
     }
 
@@ -1413,6 +1455,7 @@ impl Tasks {
         .await
         .map_err(|e| TaskFailure::plain(format!("segments: compare: {e}")))?;
         let mut segments = 0;
+        let mut per_file = Vec::with_capacity(found.len());
         for (file_id, key, cands) in &found {
             for source in [Source::Fingerprint, Source::Visual] {
                 let mine: Vec<super::Candidate> = cands
@@ -1424,10 +1467,12 @@ impl Tasks {
                     .await
                     .map_err(failure("segments: compare"))?;
             }
-            segments += store::resolve_file(&self.db, file_id)
+            let resolved = store::resolve_file(&self.db, file_id)
                 .await
                 .map_err(failure("segments: compare"))?
                 .len();
+            per_file.push(resolved);
+            segments += resolved;
         }
         store::set_season_run(&self.db, &task.key, &input)
             .await
@@ -1489,6 +1534,7 @@ impl Tasks {
             "segments: compared season",
             vec![("files", found.len().into()), ("segments", segments.into())],
         );
+        add_found(&rt, &per_file).await;
         Ok(())
     }
 }

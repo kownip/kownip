@@ -470,7 +470,7 @@ async fn title_list_pages_by_key_without_repeats() {
             .list_titles(&TitleQuery {
                 scope: all_scope(),
                 sort: sort.to_string(),
-                limit: 10,
+                limit: Some(10),
                 ..TitleQuery::default()
             })
             .await
@@ -483,7 +483,7 @@ async fn title_list_pages_by_key_without_repeats() {
                     scope: all_scope(),
                     sort: sort.to_string(),
                     after: after.clone(),
-                    limit: 1,
+                    limit: Some(1),
                     ..TitleQuery::default()
                 })
                 .await
@@ -501,6 +501,127 @@ async fn title_list_pages_by_key_without_repeats() {
         }
         assert_eq!(got, title_names(&full), "{sort} paged");
     }
+}
+
+#[tokio::test]
+async fn title_list_pages_by_offset() {
+    let (store, db) = clock_store().await;
+    title_world(&store, &db).await;
+    let page = |kind: &str, offset: i64, limit: Option<i64>| TitleQuery {
+        scope: all_scope(),
+        filter: TitleFilter {
+            kind: kind.to_string(),
+            ..TitleFilter::default()
+        },
+        sort: "title".to_string(),
+        offset,
+        limit,
+        ..TitleQuery::default()
+    };
+    let names = |q: TitleQuery| {
+        let store = std::sync::Arc::clone(&store);
+        async move { title_names(&store.list_titles(&q).await.expect("page")) }
+    };
+
+    assert_eq!(
+        names(page("", 0, None)).await,
+        ["Alpha", "Bravo", "Charlie", "Delta"],
+        "no limit: every row"
+    );
+    // Movies and series merge, so the offset counts across both.
+    assert_eq!(names(page("", 1, Some(2))).await, ["Bravo", "Charlie"]);
+    assert_eq!(names(page("", 3, Some(5))).await, ["Delta"]);
+    assert_eq!(names(page("", 2, None)).await, ["Charlie", "Delta"]);
+    // One kind is one query, paged in SQL.
+    assert_eq!(names(page(TITLE_MOVIE, 1, Some(1))).await, ["Bravo"]);
+    assert_eq!(names(page(TITLE_MOVIE, 2, None)).await, ["Charlie"]);
+    // Past the end, and limit 0.
+    assert!(names(page("", 4, Some(2))).await.is_empty());
+    assert!(names(page(TITLE_MOVIE, 9, Some(2))).await.is_empty());
+    assert!(names(page("", 0, Some(0))).await.is_empty());
+
+    // An offset counts from the cursor.
+    let first = store
+        .list_titles(&page("", 0, Some(1)))
+        .await
+        .expect("first");
+    let after = TitleCursor {
+        sort: "title".to_string(),
+        key: first[0].key.clone(),
+        id: first[0].id().to_string(),
+    };
+    let mut q = page("", 1, Some(1));
+    q.after = Some(after);
+    assert_eq!(names(q).await, ["Charlie"]);
+}
+
+#[tokio::test]
+async fn title_count_follows_the_filters_not_the_page() {
+    let (store, db) = clock_store().await;
+    title_world(&store, &db).await;
+    let count = |filter: TitleFilter, scope: TitleScope| {
+        let store = std::sync::Arc::clone(&store);
+        async move {
+            store
+                .count_titles(&TitleQuery {
+                    scope,
+                    filter,
+                    sort: "title".to_string(),
+                    // The page does not change the total.
+                    offset: 2,
+                    limit: Some(1),
+                    ..TitleQuery::default()
+                })
+                .await
+                .expect("count")
+        }
+    };
+    assert_eq!(count(TitleFilter::default(), all_scope()).await, 4);
+    let anime = TitleFilter {
+        genre: "Anime".to_string(),
+        ..TitleFilter::default()
+    };
+    assert_eq!(count(anime.clone(), all_scope()).await, 3);
+    assert_eq!(
+        count(
+            TitleFilter {
+                kind: TITLE_MOVIE.to_string(),
+                ..anime
+            },
+            all_scope()
+        )
+        .await,
+        2
+    );
+    assert_eq!(
+        count(
+            TitleFilter {
+                year: 2005,
+                ..TitleFilter::default()
+            },
+            all_scope()
+        )
+        .await,
+        2
+    );
+    // Only the libraries in scope count.
+    let films = store
+        .list_libraries()
+        .await
+        .expect("libraries")
+        .into_iter()
+        .find(|l| l.name == "Films")
+        .expect("films");
+    let scope = TitleScope {
+        all: false,
+        libraries: vec![films.id.clone()],
+    };
+    assert_eq!(count(TitleFilter::default(), scope.clone()).await, 2);
+    let hidden = TitleFilter {
+        library_ids: vec!["not-in-scope".to_string()],
+        ..TitleFilter::default()
+    };
+    assert_eq!(count(hidden, scope).await, 0);
 }
 
 // --- benchmark ---------------------------------------------------------
@@ -563,4 +684,64 @@ async fn stamp_files_500k() {
         elapsed.as_secs_f64(),
         elapsed.as_micros() as f64 / ROWS as f64
     );
+}
+
+/// The probe is stored apart from the file row: a file reads back with it, a
+/// stamp leaves it alone, a save without it removes it, and it goes with the
+/// file.
+#[tokio::test]
+async fn media_info_lives_in_its_own_table() {
+    let (store, db) = clock_store().await;
+    let library = library(&store).await;
+    let dune = movie(&store, &library, "Dune", 2021).await;
+    let mut file = file(&store, &library, &dune, "Dune (2021)/Dune.mkv").await;
+
+    let file_id = file.id.clone();
+    let count = || async {
+        let row = db
+            .query("SELECT COUNT(*) AS n FROM video_file_media WHERE file_id = ?")
+            .bind(file_id.clone())
+            .fetch_one(&db)
+            .await
+            .expect("count");
+        row.get::<i64>("n").expect("n")
+    };
+    assert_eq!(count().await, 0, "an unprobed file has no probe row");
+
+    file.media_info = r#"{"container":"matroska"}"#.to_string();
+    store
+        .save_video_file(&mut file, &mut [])
+        .await
+        .expect("save");
+    let got = store.get_video_file(&file.id).await.expect("get");
+    assert_eq!(got.media_info, file.media_info);
+    assert_eq!(count().await, 1);
+
+    store
+        .stamp_files(&[file.id.clone()], "scan-1")
+        .await
+        .expect("stamp");
+    let got = store.get_video_file(&file.id).await.expect("get");
+    assert_eq!(got.media_info, file.media_info, "a stamp keeps the probe");
+
+    file.media_info.clear();
+    store
+        .save_video_file(&mut file, &mut [])
+        .await
+        .expect("save");
+    let got = store.get_video_file(&file.id).await.expect("get");
+    assert!(got.media_info.is_empty());
+    assert_eq!(count().await, 0);
+
+    file.media_info = "{}".to_string();
+    store
+        .save_video_file(&mut file, &mut [])
+        .await
+        .expect("save");
+    db.query("DELETE FROM video_files WHERE id = ?")
+        .bind(file.id.clone())
+        .execute(&db)
+        .await
+        .expect("delete");
+    assert_eq!(count().await, 0, "the probe goes with its file");
 }

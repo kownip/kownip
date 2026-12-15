@@ -225,10 +225,7 @@ pub struct VideoInfo {
 
     /// The container's own transfer_characteristics when it is carried outside
     /// the bitstream (Matroska Colour, 0x55B0 > TransferCharacteristics
-    /// 0x55BA) and is used only by Probe. It is deliberately separate from
-    /// `transfer_chr`: the HLS VIDEO-RANGE builder reads `transfer_chr`, and
-    /// populating it from Matroska Colour would change existing master
-    /// playlists.
+    /// 0x55BA). `codec::track_transfer` prefers it over the parameter sets.
     pub colour_transfer: u8,
 }
 

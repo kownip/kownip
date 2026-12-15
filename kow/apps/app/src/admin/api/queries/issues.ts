@@ -1,7 +1,7 @@
 /* The issues users send. Admin only. */
 import { useEffect, useRef } from 'react'
 import { queryOptions, skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { POLL, api, issueKeys, issueSummaryKeys, issuesKeys, type components } from '@kow/shared'
+import { POLL, api, issueKeys, issueSummaryKeys, issuesKeys, on404, type components } from '@kow/shared'
 
 export type Issue = components['schemas']['Issue']
 export type IssueStatus = Issue['status']
@@ -32,6 +32,19 @@ export function useIssues(status: IssueStatus | 'all') {
   }, [counts, queryClient])
   return useQuery(issuesQuery(status))
 }
+
+/** Where the title of an issue opens in the app: a film or a series by its id, an episode on its series' page. Null
+    when the title is gone. */
+async function titlePathOf(id: string): Promise<string | null> {
+  const path = { path: { id } }
+  if (await api.get('/api/v1/movies/{id}', path).catch(on404(null))) return `/title/${encodeURIComponent(id)}`
+  if (await api.get('/api/v1/series/{id}', path).catch(on404(null))) return `/title/${encodeURIComponent(id)}`
+  const episode = await api.get('/api/v1/episodes/{id}', path).catch(on404(null))
+  return episode ? `/title/${encodeURIComponent(episode.series_id)}?episode=${encodeURIComponent(id)}` : null
+}
+
+export const issueTitleQuery = (itemId: string | null | undefined) =>
+  queryOptions({ queryKey: ['issue-title', itemId], queryFn: itemId ? () => titlePathOf(itemId) : skipToken, staleTime: Infinity, retry: false })
 
 export function useIssue(id: string | undefined) {
   return useQuery(issueQuery(id))

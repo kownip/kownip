@@ -1,10 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, useLocation } from 'react-router'
 import { PlayerProvider } from './PlayerHost'
 import { attachPlayback } from './engine'
-import { loadItemAudio, loadSubtitle, requestPlayback } from '../title/playback'
+import { loadItemAudio, loadSubtitle, reportPlayback, requestPlayback, stopPlayback } from '../title/playback'
 import { useLoadingId } from './context'
 import { loadEpisode, loadFiles, loadSeriesEpisodes } from '../queries/titleCalls'
 import { ApiError, serverInfoKeys } from '@kow/shared'
@@ -29,6 +29,16 @@ vi.mock('../lounge/session', async (importOriginal) => {
     }),
   }
 })
+const pgs = vi.hoisted(() => ({ made: [] as { canvas: HTMLCanvasElement; buffer?: ArrayBuffer; disposed: boolean }[], fail: false }))
+vi.mock('libpgs', () => ({
+  PgsRenderer: class {
+    entry: { canvas: HTMLCanvasElement; buffer?: ArrayBuffer; disposed: boolean }
+    constructor(options: { canvas: HTMLCanvasElement }) { this.entry = { canvas: options.canvas, disposed: false }; pgs.made.push(this.entry) }
+    loadFromBuffer(buffer: ArrayBuffer) { this.entry.buffer = buffer; return pgs.fail ? Promise.reject(new Error('Invalid magic number!')) : Promise.resolve() }
+    renderAtTimestamp() {}
+    dispose() { this.entry.disposed = true }
+  },
+}))
 vi.mock('./engine', async (importOriginal) => ({ ...(await importOriginal<typeof import('./engine')>()), attachPlayback: vi.fn(() => () => {}) }))
 vi.mock('../queries/titleCalls', () => ({
   loadFiles: vi.fn(async () => ({ files: [] })),
@@ -42,6 +52,8 @@ vi.mock('../title/playback', async (importOriginal) => ({
   loadSubtitle: vi.fn(async () => null),
   loadItemAudio: vi.fn(async () => null),
   saveProgress: vi.fn(async () => ({})),
+  reportPlayback: vi.fn(async () => undefined),
+  stopPlayback: vi.fn(async () => undefined),
 }))
 
 const NEXT = { id: 'e2', series_id: 's1', season_id: 'z1', season_number: 1, number: 2, title: 'Two', skipped: [] }
@@ -177,6 +189,8 @@ beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
   vi.mocked(attachPlayback).mockClear()
   vi.mocked(requestPlayback).mockClear()
+  vi.mocked(reportPlayback).mockClear()
+  vi.mocked(stopPlayback).mockClear()
   answerWith({})
 })
 afterEach(() => {
@@ -228,6 +242,32 @@ describe('PlayerHost', () => {
       await advance(50)
       expect(asked()).toEqual([{ subtitle: { track: 1 }, audio: undefined }])
     })
+  })
+
+  it('reports a failure and stops the session through the controller it builds', async () => {
+    answerWith({ session_id: 's9' })
+    await open()
+    await fire(video(), 'error')
+    expect(reportPlayback).toHaveBeenCalledTimes(1)
+    expect(reportPlayback).toHaveBeenCalledWith('s9', expect.objectContaining({ first_frame: false, error: expect.objectContaining({ message: expect.any(String) }) }))
+    expect(stopPlayback).not.toHaveBeenCalled()
+    cleanup()
+    expect(stopPlayback).toHaveBeenCalledWith('s9')
+  })
+
+  it('a playback error can be reported: the report names the title and what the player knows', async () => {
+    await opened()
+    Object.defineProperty(video(), 'error', { configurable: true, value: { code: 3, message: 'PIPELINE_ERROR_DECODE' } })
+    await fire(video(), 'error')
+    expect(screen.getByRole('heading', { name: "Can't play this" })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Report problem' }))
+    fireEvent.click(screen.getByRole('button', { name: 'View report' }))
+    const report = document.querySelector('.error-report')!.textContent!
+    expect(report).toContain('item: m1')
+    expect(report).toContain('title: Movie')
+    expect(report).toContain('browser said: Media error 3: PIPELINE_ERROR_DECODE')
+    expect(report).toContain('stream: mode remux')
+    expect(report).toContain('stream path: /stream/a.m3u8')
   })
 
   it('shows the room farewell in the player', async () => {
@@ -370,7 +410,10 @@ describe('PlayerHost', () => {
       const n = pick && 'track' in pick ? pick.track : 2
       return { url: '/stream/a.m3u8', mode: 'remux', segments: NO_SEGMENTS, tracks: { audio: 1, subtitle: n }, subtitle: { format: 'vtt', segments: { playlist_url: `/s${n}.m3u8`, segment_url: `/s${n}-{index}.vtt`, first_index: 0, lookback_ms: 30000 } } } as Awaited<ReturnType<typeof requestPlayback>>
     })
-    vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise(() => {})) // the page's WebVTT layer never gets its segments
+    // The page's WebVTT layer never gets its segments; the viewer has no playback preference stored.
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => String(input instanceof Request ? input.url : input).includes('/me/preferences/')
+      ? Promise.resolve(new Response('{"error":{"code":"not_found"}}', { status: 404 }))
+      : new Promise(() => {}))
     await opened()
     const eng = { kind: 'subtitles', language: 'eng', mode: 'disabled' as TextTrackMode }
     const spa = { kind: 'subtitles', language: 'spa', mode: 'disabled' as TextTrackMode }
@@ -474,6 +517,33 @@ describe('PlayerHost', () => {
       expect(screen.queryByRole('dialog', { name: 'Playback settings' })).toBeNull()
     } finally {
       vi.mocked(loadFiles).mockResolvedValue({ files: [] } as never)
+    }
+  })
+
+  it('Other settings turns the debug info on and off, keeps the choice on this device, and describes the file moss chose', async () => {
+    const file = (id: string, codec: string) => ({ id, container: 'matroska', playable: true, size: 2_000_000_000, duration_ms: 4_000_000, tracks: [{ type: 'video', number: 1, codec, width: 1920, height: 1080, default: true, forced: false }] })
+    vi.mocked(loadFiles).mockResolvedValue({ kind: 'movie', files: [file('f1', 'h264'), file('f2', 'av1')] } as never)
+    answerWith({ file_id: 'f2', protocol: 'hls', packager: 'fmp4', processing: { video: 'remux' } })
+    try {
+      await opened()
+      expect(screen.queryByRole('region', { name: 'Debug info' })).toBeNull()
+      key('v')
+      fireEvent.click(screen.getByRole('tab', { name: 'Other settings' }))
+      fireEvent.click(screen.getByRole('switch', { name: 'Debug info' }))
+      const panel = screen.getByRole('region', { name: 'Debug info' })
+      expect(within(panel).getByRole('region', { name: 'Source file' })).toHaveTextContent('4.0 Mbps')
+      expect(within(panel).getByRole('region', { name: 'Source file' })).toHaveTextContent('AV1')
+      expect(within(panel).getByRole('region', { name: 'Stream' })).toHaveTextContent('AV1 · Direct stream')
+      expect(localStorage.getItem('kow.player.debugInfo')).toBe('true')
+
+      fireEvent.click(within(panel).getByRole('button', { name: 'Close debug info' }))
+      expect(screen.queryByRole('region', { name: 'Debug info' })).toBeNull()
+      expect(localStorage.getItem('kow.player.debugInfo')).toBe('false')
+      expect(document.activeElement).toBe(document.querySelector('.pl'))
+    } finally {
+      localStorage.removeItem('kow.player.debugInfo')
+      vi.mocked(loadFiles).mockResolvedValue({ files: [] } as never)
+      answerWith({})
     }
   })
 
@@ -688,6 +758,194 @@ describe('PlayerHost', () => {
 
     key('?')
     expect(screen.getAllByText('Back or forward 30 seconds')).toHaveLength(2)
+  })
+})
+
+describe('the playback preference', () => {
+  const prefs = (value: object) => vi.stubGlobal('fetch', vi.fn(async (url: string) => url === '/api/v1/me/preferences/playback'
+    ? new Response(JSON.stringify({ value: { version: 1, ...value }, updated_at: '2026-01-01T00:00:00Z' }), { status: 200 })
+    : new Response(JSON.stringify({ error: { code: 'not_found', message: 'not found' } }), { status: 404 })))
+  afterEach(() => localStorage.clear())
+
+  it('the first stream asks for the preferred quality', async () => {
+    prefs({ quality: '720p' })
+    answerWith({ mode: 'transcode', transcode_reason: 'quality' })
+    await opened()
+    expect(vi.mocked(requestPlayback).mock.calls.map(([, c]) => c?.quality)).toEqual(['720p'])
+    fireEvent.click(screen.getByRole('button', { name: 'Playback settings' }))
+    expect(screen.getByRole('menuitemradio', { name: '720p' })).toHaveAttribute('aria-checked', 'true')
+  })
+
+  it('a preferred quality the server cannot transcode to shows Original', async () => {
+    prefs({ quality: '720p' })
+    await opened()
+    fireEvent.click(screen.getByRole('button', { name: 'Playback settings' }))
+    expect(screen.getByRole('menuitemradio', { name: 'Original' })).toHaveAttribute('aria-checked', 'true')
+  })
+
+  describe('a 4K file', () => {
+    const video4k = { type: 'video', number: 1, codec: 'h264', width: 3840, height: 1600, default: true, forced: false }
+    const audio = (codec: string) => ({ type: 'audio', number: 1, language: 'en', codec, default: true, forced: false })
+    const pgs = { type: 'subtitle', number: 1, language: 'en', codec: 'hdmv_pgs_subtitle', default: false, forced: false }
+    const withFile = (audioCodec: string) => vi.mocked(loadFiles).mockResolvedValue({ kind: 'movie', files: [{ id: 'f1', playable: true, tracks: [video4k, audio(audioCodec), pgs] }] } as never)
+    const options = () => screen.getAllByRole('menuitemradio').map((o) => [o.querySelector('.pm-opt-label')!.textContent, o.querySelector('.pm-opt-badge')?.textContent ?? null, o.getAttribute('aria-checked')])
+    afterEach(() => vi.mocked(loadFiles).mockResolvedValue({ files: [] } as never))
+
+    it('names the file as 4K, tagged Original, above the presets', async () => {
+      prefs({})
+      withFile('aac')
+      await opened()
+      fireEvent.click(screen.getByRole('button', { name: 'Playback settings' }))
+      expect(options()).toEqual([['4K', 'Original', 'true'], ['1080p', null, 'false'], ['720p', null, 'false'], ['480p', null, 'false']])
+    })
+
+    it('keeps 4K Original when only the audio is converted', async () => {
+      prefs({})
+      withFile('truehd')
+      answerWith({ mode: 'transcode', transcode_reason: 'codec_unsupported', processing: { video: 'remux', audio: 'transcode' } })
+      await opened()
+      fireEvent.click(screen.getByRole('button', { name: 'Playback settings' }))
+      expect(options()[0]).toEqual(['4K', 'Original', 'true'])
+    })
+
+    it('drops the Original tag when moss converts the video at its own height', async () => {
+      prefs({})
+      withFile('aac')
+      answerWith({ mode: 'transcode', transcode_reason: 'codec_unsupported', processing: { video: 'transcode', audio: 'remux' } })
+      await opened()
+      fireEvent.click(screen.getByRole('button', { name: 'Playback settings' }))
+      expect(options()[0]).toEqual(['4K', null, 'true'])
+    })
+
+    it('tags a subtitle with its format, not brackets', async () => {
+      prefs({})
+      withFile('aac')
+      await opened()
+      fireEvent.click(screen.getByRole('button', { name: 'Playback settings' }))
+      fireEvent.click(screen.getByRole('tab', { name: 'Subtitles' }))
+      expect(options()[1]).toEqual(['English · burned in', 'PGS', 'false'])
+    })
+  })
+
+  describe('a PGS track', () => {
+    const pgsTrack = { type: 'subtitle', number: 3, language: 'en', codec: 'hdmv_pgs_subtitle', default: false, forced: false }
+    const withFile = (container: string) => vi.mocked(loadFiles).mockResolvedValue({ kind: 'movie', files: [{ id: 'f1', playable: true, container, tracks: [pgsTrack] }] } as never)
+    const sup = '/video/tok/m/sub-t3.sup'
+    const stubFetch = () => vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => url.endsWith('.sup')
+      ? new Response(new Uint8Array([0x50, 0x47]), { status: 200 })
+      : init?.method === 'PUT'
+        ? new Response(JSON.stringify({ value: JSON.parse(String(init.body)), updated_at: '2026-01-01T00:00:00Z' }), { status: 200 })
+        : new Response(JSON.stringify({ error: { code: 'not_found', message: 'not found' } }), { status: 404 })))
+    const pickEnglish = async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Playback settings' }))
+      fireEvent.click(screen.getByRole('tab', { name: 'Subtitles' }))
+      fireEvent.click(screen.getByRole('menuitemradio', { name: /English/ }))
+      await advance(0)
+    }
+    // The layer is a lazy chunk: load it on the real clock first, or the fake clock runs out before the import ends.
+    beforeAll(async () => { await import('./subtitles/PgsLayer') })
+    beforeEach(() => { pgs.made = []; pgs.fail = false; stubFetch() })
+    afterEach(() => vi.mocked(loadFiles).mockResolvedValue({ files: [] } as never))
+
+    it('from Matroska is asked as a track and drawn over the video, not burned in', async () => {
+      withFile('matroska')
+      await opened()
+      answerWith({ tracks: { audio: 1, subtitle: 3 }, subtitle: { number: 3, format: 'pgs', codec: 'hdmv_pgs_subtitle', url: sup } })
+      expect(screen.queryByText(/burned in/)).toBeNull()
+      await pickEnglish()
+      await advanceUntil(() => pgs.made.length > 0 && !!pgs.made[0]!.buffer, 1000)
+      expect(vi.mocked(requestPlayback).mock.calls.at(-1)?.[1]?.subtitle).toEqual({ track: 3 })
+      const canvas = pgs.made[0]!.canvas
+      expect(canvas).toHaveClass('pl-pgs')
+      expect(canvas.previousElementSibling).toBe(video()) // under the controls
+      expect(pgs.made[0]!.buffer!.byteLength).toBe(2)
+    })
+
+    it('that libpgs cannot read is burned in instead, with a note', async () => {
+      withFile('matroska')
+      pgs.fail = true
+      await opened()
+      answerWith({ tracks: { audio: 1, subtitle: 3 }, subtitle: { number: 3, format: 'pgs', codec: 'hdmv_pgs_subtitle', url: sup } })
+      await pickEnglish()
+      await advanceUntil(() => vi.mocked(requestPlayback).mock.calls.length >= 3, 1000)
+      expect(vi.mocked(requestPlayback).mock.calls.at(-1)?.[1]?.subtitle).toEqual({ burn: 3 })
+      expect(document.querySelector(".pl-toast")?.textContent).toBe("Couldn't draw the subtitles. They are burned into the video instead")
+    })
+
+    it('from MP4 has no raw document, so it is burned in', async () => {
+      withFile('mov,mp4,m4a,3gp,3g2,mj2')
+      await opened()
+      await pickEnglish()
+      expect(vi.mocked(requestPlayback).mock.calls.at(-1)?.[1]?.subtitle).toEqual({ burn: 3 })
+    })
+  })
+
+  it('a saved cap at or above the file height plays the file as it is', async () => {
+    prefs({ quality: '1080p' })
+    vi.mocked(loadFiles).mockResolvedValue({ kind: 'movie', files: [{ id: 'f1', playable: true, tracks: [{ type: 'video', number: 1, codec: 'h264', width: 1920, height: 800, default: true, forced: false }] }] } as never)
+    await opened()
+    expect(vi.mocked(requestPlayback).mock.calls.map(([, c]) => c?.quality)).toEqual(['original'])
+    fireEvent.click(screen.getByRole('button', { name: 'Playback settings' }))
+    expect(screen.getAllByRole('menuitemradio').map((o) => o.querySelector('.pm-opt-label')!.textContent)).toEqual(['1080p', '720p', '480p'])
+    vi.mocked(loadFiles).mockResolvedValue({ files: [] } as never)
+  })
+
+  it('Hide controls after Never keeps the controls up while the picture plays', async () => {
+    prefs({ hide_controls_seconds: 0 })
+    await opened()
+    await advance(IDLE_WAIT * 3)
+    expect(root()).toHaveAttribute('data-up')
+  })
+
+  it('Hide controls after 5 s keeps them up for 5 seconds', async () => {
+    prefs({ hide_controls_seconds: 5 })
+    await opened()
+    fireEvent.pointerMove(root(), { pointerType: 'mouse' })
+    await advance(4900)
+    expect(root()).toHaveAttribute('data-up')
+    await advance(200)
+    expect(root()).not.toHaveAttribute('data-up')
+  })
+
+  it('with Skip intro button off, an intro offers no skip button', async () => {
+    prefs({ skip_buttons: false })
+    answerWith({ segments: [{ kind: 'intro', start_ms: 0, end_ms: 60_000, final: false }] })
+    await opened()
+    setTime(video(), 10)
+    await fire(video(), 'timeupdate')
+    expect(screen.queryByRole('button', { name: 'Skip intro' })).toBeNull()
+  })
+
+  it('with Play next episode off, the next episode is offered and waits for the viewer', async () => {
+    prefs({ autoplay_next_episode: false })
+    answerWith({ next_episode: NEXT })
+    await opened('/watch/e1?title=One')
+    await fire(video(), 'ended')
+    const dialog = screen.getByRole('alertdialog', { name: 'Up next' })
+    expect(dialog).not.toHaveTextContent('10 s')
+    await advance(15_000)
+    expect(screen.getByTestId('where')).toHaveTextContent('/watch/e1')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Play now' }))
+    await advance(0)
+    expect(screen.getByTestId('where')).toHaveTextContent('/watch/e2')
+  })
+
+  it('Remember volume starts at the volume last used here, and keeps the one the viewer sets', async () => {
+    localStorage.setItem('kow.player.volume', '0.4')
+    prefs({})
+    await opened()
+    expect(video().volume).toBe(0.4)
+    fireEvent.change(screen.getByRole('slider', { name: 'Volume' }), { target: { value: '0.7' } })
+    expect(localStorage.getItem('kow.player.volume')).toBe('0.7')
+  })
+
+  it('with Remember volume off, the stream starts at full volume and nothing is kept', async () => {
+    localStorage.setItem('kow.player.volume', '0.4')
+    prefs({ remember_volume: false })
+    await opened()
+    expect(video().volume).toBe(1)
+    fireEvent.change(screen.getByRole('slider', { name: 'Volume' }), { target: { value: '0.7' } })
+    expect(localStorage.getItem('kow.player.volume')).toBe('0.4')
   })
 })
 

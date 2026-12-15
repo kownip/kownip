@@ -33,6 +33,19 @@ use tokio_util::sync::CancellationToken;
 /// with the URL vod would build.
 #[cfg(any(test, feature = "testing"))]
 pub use vod::api::location;
+
+/// vod's own rules for what a target serves and what a transcode puts out,
+/// for tests that check playback selection against the real engine
+/// (`.agents/skills/verify-stream-negotiation`).
+#[cfg(any(test, feature = "testing"))]
+pub mod real {
+    pub use vod::api::{
+        can_serve_with, capability_matrix, pick_track, sort_capability_entries,
+        transcode_capabilities_for, transcode_entries,
+    };
+    pub use vod::transcode::ffargs::Info as FfmpegInfo;
+    pub use vod::transcode::spec::{codecs_attr, default_bitrate, level, output_size};
+}
 pub use vod::api::{subtitle_location, SubtitleLocation, SUBTITLE_SEGMENT_INDEX};
 pub use vod::api::{
     AudioInfo, AudioTranscodeSpec, Authorizer, Capabilities, CapabilityEntry, Extra,
@@ -165,6 +178,11 @@ pub trait Engine: Send + Sync {
     /// Drops what vod cached for `id`; call when a file changes, is replaced
     /// or is deleted.
     async fn invalidate(&self, id: &str);
+
+    /// Stops the transcode runs of `id` that no request is reading from; call
+    /// when the file's last viewer stopped watching. A run with a request in
+    /// flight ends through vod's idle reaper.
+    async fn release(&self, id: &str);
 
     /// Changes the hardware settings of a running engine.
     async fn set_hardware(&self, settings: &HWSettings) -> Result<()>;

@@ -1,39 +1,15 @@
-// The Segments page: find a series, movie or episode and open its segments, and the series with a rule of their own.
-// What detection reads per library and when it runs are in the settings view (SegmentsSettings in Settings.tsx).
+// Two sections of the Segments tab of the Library settings: find a series, movie or episode and open its segments, and
+// the series with a rule of their own. Detection and what it reads per library are in Settings.tsx and SegmentScopes.tsx.
 import { useEffect, useState } from 'react'
 import { useQueries } from '@tanstack/react-query'
-import { PageHeader, Panel, TextInput } from '@kow/shared'
+import { TextInput } from '@kow/shared'
 import { useSegmentScope, useSegmentTitleSearch, seriesInfoQuery } from '../api/queries/segments'
-import { PAGE_LEADS } from '../components/PageLead'
-import { SectionGear } from '../components/SectionNav'
-import { SettingsToggle } from '../components/SettingsToggle'
-import { SEGMENTS_PATH, SEGMENTS_SETTINGS } from '../components/navItems'
 import { Link } from '../router'
 import { RULE_LABEL, itemPath, ruleOf, seriesPath } from './segmentsModel'
-import { DetectionOffNote, useDetectionOn } from './SegmentsParts'
-import '../components/ListPage.css'
 import './Segments.css'
 
-export function Segments() {
-  const on = useDetectionOn()
-  const lead = PAGE_LEADS.segments
-  const toggle = <SettingsToggle open={false} page={SEGMENTS_PATH} settings={SEGMENTS_SETTINGS} title="Segments settings" />
-  return (
-    <div className="list-page page-head seg-page">
-      <PageHeader title="Segments" lead={lead.description} summary={lead.summary} actions={toggle} phoneActions={<SectionGear page={SEGMENTS_PATH} />} />
-      {on === false && <DetectionOffNote />}
-      <Panel title="Open a title" className="seg-panel">
-        <TitleSearch />
-      </Panel>
-      <Panel title="Series with their own rule" className="seg-panel">
-        <SeriesRules />
-      </Panel>
-    </div>
-  )
-}
-
 /** Find a series, a movie or an episode by name, and open its segments. */
-function TitleSearch() {
+export function SegmentTitleSearch() {
   const [q, setQ] = useState('')
   const [debounced, setDebounced] = useState('')
   useEffect(() => {
@@ -66,7 +42,7 @@ function TitleSearch() {
 }
 
 /** The series whose rule differs from their library's. The rule changes on the series' page. */
-function SeriesRules() {
+export function SegmentSeriesRules() {
   const scope = useSegmentScope()
   const series = scope.data?.series ?? []
   const infos = useQueries({ queries: series.map((s) => seriesInfoQuery(s.series_id)) })

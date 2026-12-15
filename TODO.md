@@ -5,6 +5,27 @@ done, verified (its gate passes), committed and merged, **delete it from this
 file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 `docs/backlog.md`. An item needs its gate written before it starts.
 
+- [ ] **LW. Add library: more options, and a status column that fits** (owner, 2026-12-15). (1) The Options step of the
+  wizard gets checkboxes: scan right away (single libraries too; now only a folder of libraries), look up metadata
+  (`auto_metadata`), detect intros and outros (the library's segment scope, `off` when unchecked); applied to each library
+  right after it is created, before its scan. (2) The library list's status column is 120px and "Not scanned yet" runs into
+  the menu button; widen it and keep a pill inside its column. Gate: kow tests for each option and for what is sent,
+  kow checks, a check in the app at 390px and desktop. Branch: kow/library-wizard-options,
+  worktree: /Users/littlerandom/.worktrees/kownip/library-wizard-options
+
+- [ ] **IB. Faster image builds** (owner, 2026-12-15). `.github/workflows/image.yml`: a registry build cache in GHCR
+  (`:buildcache-amd64`, `:buildcache-arm64`, written on `main` only) instead of the 10 GB GitHub Actions cache; amd64 and
+  arm64 built in parallel jobs (arm64 on `ubuntu-24.04-arm`) and merged into one `:unstable` and `:sha-<7>` manifest.
+  Gate: a real run on `main`; the manifest lists amd64 and arm64; a second run shows the cooked dependency layer
+  `CACHED`; kn-unstable pulls it. Follow-ups: time `cargo build --release --timings` and check `lto = "thin"` with
+  `codegen-units = 1`; credit Jellyfin for jellyfin-ffmpeg and check the GPL notice duty (`docs/backlog.md`, ffmpeg).
+  Branch: ci/image-build-cache, worktree: /Users/littlerandom/.worktrees/kownip/image-build-cache
+
+- [ ] **PS. Player settings that work** (2026-12-14). Remove Picture fit, Resume, Button style and Control size; make
+  Preferred quality, Play next episode, Hide controls after, Skip intro button and Remember volume work, saved in the
+  `playback` preference. Gate: moss shape tests, kow checks, a check in the app. Branch: kow/player-settings-features,
+  worktree: /Users/littlerandom/.worktrees/kownip/t3-3d397459-2e92153fb37f1545
+
 - [ ] **SL. On-demand files in the database, post lists in a blob store** (owner, 2026-12-14). Replaces the
   `.kownip-stream` marker files. Plan (local): `docs/stream-layouts-plan.md` in the main checkout. Measured on a 6.6 MB
   marker: 57 ms and 56.5 MB per open with 4 readers; every scan reads every marker in full.
@@ -21,7 +42,7 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
     home and public setup.
   - M-N2: the sealing tests of indexer and client secrets on Postgres.
 
-- [ ] **MR. One repo for moss, vod and kow** (owner, 2026-12-10). Plan: `kownip/docs/monorepo-plan.md` (local). Full tests run
+- [ ] **MR. One repo for moss, vod and kow** (owner, 2026-12-10). Plan: `kownip-server/docs/monorepo-plan.md` (local). Full tests run
   once, when the parts are joined. Worktrees are under `/Users/littlerandom/development/kownip-worktrees/`.
   - [ ] MR5. Join, test and merge; rename this folder to `kownip`; point `./dev public` at it. Gate: `make check`, the kow
     checks, and a title plays on the live server.
@@ -61,7 +82,7 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 ## Media segments (skip intro, recap and credits)
 
 Design: `docs/media-segments.md` (read it first; local file). Client skip buttons: `kow/TODO.md` and
-`nip-apple/TODO.md`, after S4 is in the pinned spec. Decided 2026-11-24: off by default, native detection is the only
+`kownip-apple/TODO.md`, after S4 is in the pinned spec. Decided 2026-11-24: off by default, native detection is the only
 default source, community databases opt-in; tune on the starr FUSE mounts against Plex x IntroDB. Deferred parts: `docs/backlog.md` "Media segments". Opt-in
 submission to the community databases: GitHub issue #7 (low priority).
 
@@ -180,11 +201,37 @@ are merged. X3 and U7 share one WebDAV server (design 6.4).
   gets a mount on clean macOS and Ubuntu in under 5 minutes. Draft: `docs/local-mount-setup.md` (local, written
   2026-12-01, not yet tried by anyone). Before it ships: Linux release builds and any official Docker image need
   `--features fuse` (the Makefile builds with no features today), and the compose file needs a real image name.
-  Decided 2026-12-09: the image is `ghcr.io/kownip/kownip` (GitHub Container Registry, in the `kownip` org we own;
+  Decided 2026-12-09: the image is `ghcr.io/kownip/kownip-server` (renamed from `ghcr.io/kownip/kownip` 2026-12-15 with the repo; GitHub Container Registry, in the `kownip` org we own;
   no Docker Hub for now, no paid registry). Tags: `:unstable` = rebuilt on every push to `main` (the docs use this; was `:edge`,
   renamed 2026-12-14; no nightly build for now); `:sha-<7 chars>` per commit for pinning; `:stable` and version tags are held until versioning starts
   (backlog, "Versioning from commit messages"). The org namespace is already
   ours, but push a first image (or placeholder) before the docs are published so the pull line works.
+
+## Jellyfin clients: Infuse and Plezy (decided 2026-12-14: built in)
+
+Design: `docs/jellyfin-api.md` (local file, so a brief must carry what it needs: client facts in section 4, route
+list in section 5, Silo parity in section 9; Silo's clone is at `../reference/silo/internal/jellycompat`, AGPLv3:
+facts only, no code). Built into moss, not a plugin: its own crate (`crates/jellyfin`) and listener (port 8096, off by
+default, a live setting like NFS), its own router and auth layer, not in `api/openapi.yaml`. Movies and series, direct
+play only; Quick Connect is in the first version. The layer only translates: every rule lives in a moss service.
+The core services (playback start, progress, catalog reads, offset paging, shared auth, device sign-in) are in place.
+
+- [ ] **JF11. Owner checks with Infuse and Plezy.** Needs a person and the real apps; moss's Jellyfin port must be
+  reachable from the device (`KOWNIP_SERVER_HTTP_ADDR` not on 127.0.0.1). In each app: add the server on port 8096
+  and sign in (also as "Name" with a capital letter); Plezy: Quick Connect for a passkey-only user (approve in kow
+  Preferences); browse a movie library and a series (all seasons appear; detail pages open); play an HEVC/HDR movie
+  and an h264 one, seek anywhere; a text subtitle stays in sync after a seek, a PGS one is drawn by the app; the kow
+  streams list shows the Plezy session; stop halfway and the position shows in kow and the other app; mark a movie,
+  a season and a series played and unplayed; a watched episode replayed briefly stays watched; download a movie;
+  favorite does nothing and breaks nothing; a low bitrate on a remote network. Gate: each step passes or becomes an
+  item here.
+- [ ] **JF12. Jellyfin layer gaps found while building it.** Fix those the owner checks (JF11) show matter: episode
+  lists across series (`IncludeItemTypes=Episode` with no series parent is empty; needs a catalog query); Latest on a
+  TV library returns series, not episodes; Next Up only offers started shows; lists with heavy `Fields` read each
+  item one by one; libraries have no images; static streams Infuse opens without PlaybackInfo are not in the streams
+  list; every media URL needs the token (Jellyfin serves subtitles without one); ASS subtitles ignore a start
+  offset; mov_text subtitles untested; item lists mark text subtitles Embed; no `-1` default subtitle index. Gate:
+  contract test per fix; `make check`.
 
 ## In-house Usenet engine (decided 2026-11-26: replace InfiniDysk)
 
@@ -224,6 +271,17 @@ time, after the current title-management and kow work. Each step keeps moss work
 - [ ] **U8. SABnzbd API.** nzbdav's modes over moss's queue and history (version, status, get_cats, get_config,
   fullstatus, addfile, addurl, queue, history, with deletes). Gate: a test per mode, Sonarr's add-and-poll sequence
   replayed; `make check`.
+- [ ] **UC. Active jobs.** A setting on the built-in Usenet client (`ClientSettings`, next to `connections` and
+  `verify`), SABnzbd style: how many grab jobs are active at once: 1, 2, 3, 4 or all; default 2, and 2 for a client
+  saved before the setting. A job takes a slot when its check (`plan()`) starts and keeps it through its download
+  (and, after U5, its repair and extraction); it frees it when it finishes, fails, is cancelled, or waits to try the
+  providers again. The others wait in the order they were added, also across a restart. A change applies without a
+  restart. Library health checks and PAR2 repairs stay outside (they already run one at a time and give way). A
+  waiting job shows its wait in kow ("Waiting to verify" / waiting to download), not "Verifying". Playing before the
+  check ends is impossible today, so no jump-ahead. Gate: engine tests (at most N active; FIFO, also after a restart;
+  the slot is held through download; a retry wait frees it; cancel of a waiting and of an active job; a setting
+  change applies), with no sleep-polling; spec and kow types updated; `make check` and kow's checks.
+  Branch: feat/usenet-check-limit, worktree: /Users/littlerandom/.worktrees/kownip/usenet-check-limit
 
 ## Importer (Sonarr, Radarr, Prowlarr)
 
@@ -283,7 +341,7 @@ number at merge (title management and media segments both claim 0048). Take the 
 ## Optimization report items (agreed 2026-12-04)
 
 Source: `optimizations.md` in this repo (local file; each item's section is the spec). Each item also gets its
-entry in `kownip/docs/` (README section "Recording decisions, changes and verifications"). One commit per item on
+entry in `kownip-server/docs/` (README section "Recording decisions, changes and verifications"). One commit per item on
 the branch; merge into `main` only when the user asks.
 
 - [ ] **FU1. Follow-ups decided 2026-12-04 (after the merge of the four optimization branches).** Gate per line; `make check`.
@@ -378,7 +436,7 @@ The time is setup repeated per test, not test count. Details, file names and con
   in its own process may expose shared-state assumptions; fix the cause), and use it in `make check` if it is faster. Gate:
   suite time with `cargo test` and with nextest; `make check`.
 
-### Agreed 2026-12-09 (answers to the night questions, `kownip/docs/night-questions-2026-12-08.md`)
+### Agreed 2026-12-09 (answers to the night questions, `kownip-server/docs/night-questions-2026-12-08.md`)
 
 Each item starts from `perf/optimization-high` on its own branch. One commit per part. Not merged until the owner says so.
 

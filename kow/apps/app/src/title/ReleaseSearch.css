@@ -18,7 +18,6 @@
 .rs-table th, .rs-table td { padding: 8px 10px; border-bottom: 1px solid var(--surface-line); text-align: start; vertical-align: middle; white-space: nowrap; }
 .rs-table th { padding-block: 4px; color: var(--faint); font-size: var(--fs-xs); font-weight: 500; }
 .rs-table .rs-num { text-align: end; }
-.rs-table tbody tr[data-refused] td:not(.rs-verdict, .rs-grab-col) { color: var(--faint); }
 
 .rs-sort { display: inline-flex; align-items: center; gap: 4px; padding: 4px 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
 .rs-sort:hover, th[aria-sort] .rs-sort { color: var(--text); }
@@ -36,8 +35,6 @@
 .rs-tag { display: inline-flex; align-items: center; max-width: 100%; padding: 1px 9px; border-radius: var(--radius-control); background: var(--pill-neutral-bg); color: var(--pill-neutral-ink); font-size: var(--fs-xs); font-weight: 500; white-space: nowrap; }
 /* The badges of one cell sit on one line, as a column nowrap table keeps them. */
 .rs-tags { display: flex; align-items: center; gap: 4px; }
-/* A refused release stays readable but quiet, its badges too. */
-.rs-table tbody tr[data-refused] .rs-tag { opacity: 0.6; }
 
 .rs-dim { display: block; color: var(--faint); font-size: var(--fs-xs); }
 

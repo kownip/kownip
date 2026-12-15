@@ -33,6 +33,12 @@
      player's own white time */
   --debug-room: #6cc7e8;
   --debug-delta: #c9a2ff;
+  /* charts (admin Insights): a chart of one series draws in --accent. A chart that splits a figure in two (movies and
+     episodes, direct play and transcode) uses these two hues, in this order; the pair passes the dataviz palette checks
+     on the content surface (colour-blind separation, contrast). Text never takes them: they colour marks only. */
+  --chart-1: #338ced;
+  --chart-2: #e76624;
+  --chart-3: #34b98a;       /* the third part of a split in three (direct play, direct stream, transcode) */
   --pill-positive-bg: #1b260e; --pill-positive-ink: #9fd35c;
   --pill-negative-bg: #2c1a20; --pill-negative-ink: #e5566f;
   --pill-warning-bg: #2b2414;  --pill-warning-ink: #e5a93b;
@@ -155,11 +161,14 @@
   --field-h: 40px;           /* a text field or select in a form panel (ModalForm): a little taller than a control, for calm */
   --drawer-w: 460px;
   --set-page-w: 1200px;             /* a settings page (.kow-set-page): its widest, centred on a wide screen */
+  --data-page-w: 1560px;            /* a page of figures and charts (Insights): its widest, centred on a wide screen */
+  --title-list-w: 1440px;           /* a title page's season chips and episode rows: their widest, centred on a wide screen */
   --modal-w-form: 680px;            /* a centred form panel (Drawer variant="modal"): two columns of fields where they fit */
   --modal-w-form-nav: 880px;        /* a form panel with section tabs (FormSections) at the left */
   --modal-h-form-nav: 940px;        /* its fixed height (up to the window), so a choice in it never resizes it */
-  --modal-w-title: 760px;           /* the request card: a title's details, narrower than the episode details */
-  --modal-h-title: 860px;           /* its fixed height (up to the window), so details that arrive never resize it */
+  --modal-w-title: clamp(1040px, 86vw, 1600px); /* a title's information modal (the request card): wide, like the episode details, since it shows a lot */
+  --modal-w-list: 960px;            /* an information list in a modal (a title's History, Manage Files): wider than a form, narrower than the title's information */
+  --modal-h-title: 92vh;            /* an information modal's (episode, season, request card) fixed height: most of the window, so details that arrive never resize it */
   --stage-inset-x: 10vw;     /* a stage panel (Preview) is 80% of the window wide and tall, so the page still shows around it */
   --stage-inset-y: 10vh;
   --drawer-inset: 10px;      /* the drawer floats this far from the window edge, like the header */
@@ -179,7 +188,17 @@
   --icon: 20px;
   --gap: 14px;
   --pad: 24px;
+  /* One pixel of a poster card, which grows with the window: 1px up to a 1600x900 window, then the smaller of
+     width / 1600 and height / 900, at most 2px. A card's size is written as a count of it (cardSize.ts has the same rule). */
+  --card-px: clamp(1px, min(100vw / 1600, 100vh / 900), 2px);
+  --page-x-wide: clamp(24px, 3vw, 96px); /* a page's side margin on an ultrawide screen (21:9 and wider; .hm's --page-x) */
   --row-h: 64px;             /* table row */
-  --row-h-tall: 84px;        /* a table row of two or three lines (the Download page's queue and history) */
+  --row-h-dense: 48px;       /* a one-line table row (the Download page's queue, history and blocklist) */
   --head-h: 48px;            /* table header row */
+  --chart-h: 200px;          /* the plot of a chart (columns, lines) in an Insights panel */
+  --chart-bar-h: 8px;        /* a thin bar beside a figure (Insights' ranked lists) */
+  --chart-tip-w: 240px;      /* the widest a chart's tooltip grows */
+  --chart-gap: 2px;          /* the gap between two touching marks (stacked parts, heatmap cells): the surface shows through */
+  --chart-key: 10px;         /* a series swatch in a legend, a line key in a tooltip */
+  --radius-mark: 4px;        /* the rounded end of a data mark (a column's top, a heatmap cell, a swatch) */
 }

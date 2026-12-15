@@ -1006,6 +1006,18 @@ impl Db {
         }
     }
 
+    /// Refreshes the query planner's statistics for the tables that changed
+    /// much since they were last analysed. On SQLite nothing else does this
+    /// (`PRAGMA optimize`: every table, with a bounded amount of work per
+    /// table); without statistics the planner picks an index by its shape
+    /// alone. Postgres analyses on its own, so this does nothing there.
+    pub async fn optimize(&self) -> Result<(), Error> {
+        if self.is_postgres() {
+            return Ok(());
+        }
+        self.execute("PRAGMA optimize=0x10002").await.map(|_| ())
+    }
+
     /// Rewrites `?` placeholders to `$1, $2, ...` on Postgres, so queries can
     /// be written once. The query must not contain a literal `?`.
     pub fn rebind(&self, query: &str) -> String {
@@ -1144,5 +1156,7 @@ impl std::fmt::Debug for Db {
     }
 }
 
+#[cfg(test)]
+mod migrate_tests;
 #[cfg(test)]
 mod tests;

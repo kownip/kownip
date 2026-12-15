@@ -38,6 +38,7 @@ pub(super) async fn run() -> Report {
         g,
         &w.batman,
         json!({"profile": profile(), "file_id": w.batman_file, "client_name": "gate",
+               "client_version": "1.2.3",
                "preferences": {"audio_languages": ["ger"], "subtitle_languages": ["eng"], "subtitle_mode": "on"}}),
         200,
     )
@@ -51,6 +52,14 @@ pub(super) async fn run() -> Report {
         200,
     )
     .await;
+    started(
+        g,
+        &w.batman,
+        json!({"profile": profile(), "client_version": "v".repeat(65)}),
+        400,
+    )
+    .await;
+    session_calls(&w).await;
     // Burning in needs ffmpeg.
     started(
         g,
@@ -60,6 +69,34 @@ pub(super) async fn run() -> Report {
     )
     .await;
     started(g, &w.batman, json!({"profile": {"protocols": []}}), 400).await;
+    // Device limits: H.264 High at level 4.0 with stereo AAC fits these; a
+    // level 3.1 decoder gets a transcode that names the limit.
+    let mut limited = profile();
+    limited["video_limits"] = json!([{"codec": "h264", "profiles": ["main", "high"],
+        "max_level": 41, "max_bit_depth": 8, "hdr": []}]);
+    limited["audio_limits"] = json!([{"codec": "aac", "max_channels": 2}]);
+    limited["max_bitrate_bps"] = json!(20_000_000);
+    let fits = started(
+        g,
+        &w.batman,
+        json!({"profile": limited.clone(), "file_id": w.batman_file}),
+        200,
+    )
+    .await;
+    assert_eq!(fits.json["mode"], "remux", "{}", fits.json);
+    limited["video_limits"][0]["max_level"] = json!(31);
+    let over = started(
+        g,
+        &w.batman,
+        json!({"profile": limited, "file_id": w.batman_file}),
+        200,
+    )
+    .await;
+    assert_eq!(
+        over.json["transcode_reason"], "codec_level",
+        "{}",
+        over.json
+    );
     started(
         g,
         &w.batman,
@@ -85,6 +122,23 @@ pub(super) async fn run() -> Report {
         200,
     )
     .await;
+    // The dashboard's recently watched names both: a film part-way, an episode finished.
+    let dash = g
+        .send(get("/api/v1/admin/dashboard").q("watching=5"), 200)
+        .await;
+    let watching = dash.json["watching"]["items"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(watching.len(), 2, "{}", dash.json["watching"]);
+    assert_eq!(
+        watching[0]["item"]["kind"], "episode",
+        "newest first: {}",
+        dash.json["watching"]
+    );
+    assert_eq!(watching[0]["watched"], true);
+    assert_eq!(watching[1]["item"]["id"], json!(w.batman));
+    assert_eq!(watching[1]["position_ms"], 120_000);
     g.send(
         put("/api/v1/items/{id}/progress")
             .p("id", &w.batman)
@@ -156,6 +210,48 @@ pub(super) async fn run() -> Report {
     g.send(link(&format!("/video/x{token}/{path}")), 401).await;
     g.send(link(&url.replace(&w.batman_file, &w.episode_file)), 403)
         .await;
+    // Direct play: a profile that plays Matroska files gets the file itself,
+    // on the same kind of signed link, and the streams list says direct.
+    let mut direct_profile = profile();
+    direct_profile["direct_containers"] = json!(["mkv"]);
+    let direct = started(
+        g,
+        &w.batman,
+        json!({"profile": direct_profile, "file_id": w.batman_file, "client_name": "gate"}),
+        200,
+    )
+    .await;
+    assert_eq!(direct.json["mode"], "direct", "{}", direct.json);
+    assert_eq!(direct.json["protocol"], "file", "{}", direct.json);
+    assert_eq!(direct.json["container"], "matroska", "{}", direct.json);
+    let played = direct.s("url");
+    let whole = g.send(link(&played), 200).await;
+    assert!(
+        !whole
+            .header("content-disposition")
+            .starts_with("attachment"),
+        "a player's file is not a download: {:?}",
+        whole.header("content-disposition")
+    );
+    let part = g
+        .send(link(&played).header("range", "bytes=0-3"), 206)
+        .await;
+    assert_eq!(part.bytes.len(), 4);
+    g.send(link(&played.replace(&w.batman_file, &w.episode_file)), 403)
+        .await;
+    let streams = g.send(get("/api/v1/admin/streams"), 200).await;
+    let modes: Vec<&Value> = streams.json["items"]
+        .as_array()
+        .map(|items| items.iter().map(|item| &item["mode"]).collect())
+        .unwrap_or_default();
+    assert!(modes.contains(&&json!("direct")), "{}", streams.json);
+    // The player closes: its session ends, only for its own user; a second
+    // stop of a session that ended is not an error.
+    let session = direct.s("session_id");
+    let stop = || delete("/api/v1/playback/sessions/{id}").p("id", &session);
+    g.send(stop().viewer(), 404).await;
+    g.send(stop(), 204).await;
+    g.send(stop(), 204).await;
     // An on-demand file whose source is gone.
     let gone = g
         .send(
@@ -186,4 +282,49 @@ pub(super) async fn real_engine() -> Report {
     let (folder, _) = url.rsplit_once('/').expect("a path");
     g.send(link(&format!("{folder}/index-v9.m3u8")), 400).await;
     g.report()
+}
+
+/// The calls a player makes about its own session: a report, and stop.
+async fn session_calls(w: &World) {
+    let g = &w.g;
+    let views = g
+        .env
+        .app
+        .sessions
+        .snapshot(moss_platform::timestamp::Timestamp::now());
+    let id = views.first().expect("a session").session.id.clone();
+    let report = |id: &str, body: Value| {
+        post("/api/v1/playback/sessions/{id}/report")
+            .p("id", id)
+            .json(body)
+    };
+    g.send(
+        report(
+            &id,
+            json!({"first_frame": true, "first_frame_ms": 640, "stall_count": 1,
+                   "stall_ms": 900, "played_ms": 120_000,
+                   "error": {"code": "MEDIA_ERR_NETWORK", "message": "segment failed"}}),
+        ),
+        204,
+    )
+    .await;
+    g.send(report(&id, json!({"first_frame": false})), 204)
+        .await;
+    g.send(report(&id, json!({"first_frame_ms": 5})), 400).await;
+    g.send(
+        report(&id, json!({"first_frame": true, "stall_count": -1})),
+        400,
+    )
+    .await;
+    g.send(report("no-such-session", json!({"first_frame": true})), 404)
+        .await;
+    g.send(
+        delete("/api/v1/playback/sessions/{id}").p("id", "no-such-session"),
+        404,
+    )
+    .await;
+    g.send(delete("/api/v1/playback/sessions/{id}").p("id", &id), 204)
+        .await;
+    g.send(delete("/api/v1/playback/sessions/{id}").p("id", &id), 204)
+        .await;
 }

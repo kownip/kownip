@@ -1,7 +1,8 @@
 import { useState, type CSSProperties, type ReactNode, type Ref } from 'react'
 import { CheckIcon, DotsIcon, Drawer, PlayIcon, RefreshIcon, SearchIcon, SubtitlesIcon, type MenuEntry } from '@kow/shared'
 import { sheetStillSrc, thumbSrc } from '../titleImages'
-import { ActionRow, LabelledAction, LabelledMenu, PlayLeft, PlayRow, PlaySide } from '../LabelledActions'
+import { ActionRow, LabelledAction, LabelledMenu, PlayLeft, PlayRow } from '../LabelledActions'
+import { ReportProblemDialog } from '../ReportProblemDialog'
 import { isPartial, resumeAt, type Progress } from '../playback'
 import { mainFile, useDownload } from '../titleMore'
 import { type AcquisitionActions, type EpisodeActivity } from '../acquisition'
@@ -75,7 +76,7 @@ export function PhoneEpisodeRow({ ep, progress, onOpen, monitor, swipes = {}, ha
 /** The bottom sheet for one episode, tall (just under the top inset): the phone's episode details. Each fact appears
     once: the still at the top, running to the sheet's edge and fading out, with the season and episode, the title,
     "date · length" and the only progress bar over its foot, then Play or "Resume · time left"
-    (the only time left) with Play from beginning beside it when part watched, round actions (Watched, Subtitles, More:
+    (the only time left), round actions (From start when part watched, Watched, Subtitles, More:
     the rest of the wide screen's "…" menu), the overview (four lines, a tap opens the rest), then the credits, the file
     and the links. Playing closes the sheet first, so the player is not under it. */
 export function EpisodeSheet({ ep, season, links, progress, eyebrow, play, onClose, rememberReturn, searches = [], acq, admin = false, actions, onChoose }: {
@@ -134,14 +135,16 @@ function SheetActions({ ep, progress, title, eyebrow, play, onClose, rememberRet
   const partial = isPartial(progress)
   const watched = !!progress?.watched
   const start = (at: number) => { onClose(); play(ep.id, at, title, eyebrow, rememberReturn) }
+  const [reporting, setReporting] = useState(false)
   const entries = episodeMenu({
     watched,
     playFromStart: () => start(0),
     toggleWatched: () => toggleWatched(ep.id, progress, (ep.runtime_s ?? 0) * 1000, ep.series_id),
     onDetails: () => {},
     download: download(mainFile(ep.files)),
+    onReport: () => setReporting(true),
   }).flatMap((entry) => (entry !== 'separator' && 'onSelect' in entry && entry.label !== 'Details…' ? [entry] : []))
-  // Play from beginning sits beside Play (part watched only); Watched and Subtitles are round actions; the rest of the
+  // Play from beginning (part watched only), Watched and Subtitles are round actions; the rest of the
   // menu is behind More.
   const [fromStart, markWatched, ...more] = entries
   const active = choices.find((c) => c.number === subtitle)
@@ -151,14 +154,15 @@ function SheetActions({ ep, progress, title, eyebrow, play, onClose, rememberRet
         <button type="button" className="btn primary td-sheet-play" data-autofocus onClick={() => start(resumeAt(progress ?? null))}>
           <PlayIcon filled />{partial ? <><span className="td-play-label">Resume</span>{' '}<PlayLeft share={share(progress)} left={left(progress)} /></> : 'Play'}
         </button>
-        {partial && <PlaySide label={fromStart!.label} icon={<RefreshIcon />} onClick={fromStart!.onSelect} />}
       </PlayRow>
       <ActionRow label="Episode actions">
+        {partial && <LabelledAction label="From start" name={fromStart!.label} icon={<RefreshIcon />} onClick={fromStart!.onSelect} />}
         <LabelledAction label={watched ? 'Unwatched' : 'Watched'} name={markWatched!.label} icon={<CheckIcon />} pressed={watched} onClick={markWatched!.onSelect} />
         <LabelledMenu label="Subtitles" selection="single" items={subtitleItems(choices, subtitle, selectSubtitle)} triggerLabel={`Subtitles: ${active?.label ?? 'Off'}`} icon={<SubtitlesIcon />} />
         <LabelledMenu label="More" menuLabel="More for this episode" items={menuGroups(partial ? [] : [fromStart!], searches, more)} icon={<DotsIcon />} />
       </ActionRow>
       {overview}
+      {reporting && <ReportProblemDialog kind="episode" id={ep.id} name={`${eyebrow} · ${title}`} onClose={() => setReporting(false)} />}
     </>
   )
 }

@@ -1,7 +1,6 @@
 # Settings pages at every width
 
-Every settings page (the admin's Settings, Playback, Library settings, Jobs settings, Segments settings and
-Developer, and the viewer's Preferences) shows rows of a setting's name and its control. Each tab lays out cleanly at
+Every settings page (the admin's Settings, Playback, Library settings, Jobs settings and Developer, and the viewer's Preferences) shows rows of a setting's name and its control. Each tab lays out cleanly at
 ultrawide, desktop and phone width. On a wide screen the page keeps its width (`--set-page-w`, 1200px) and sits in the
 middle, so a control stays near its name. A Preferences section marked narrow (Sign-in & security) keeps 720px.
 
@@ -16,7 +15,7 @@ middle, so a control stays near its name. A Preferences section marked narrow (S
 
 ## How to get to it (user POV)
 
-Admin: the side rail's Settings, Playback, Developer, and the Settings button on Library, Jobs and Segments. Viewer:
+Admin: the side rail's Settings, Playback, Developer, and the Settings button on Library and Jobs. Viewer:
 the account menu's Preferences, then each section in its side navigation. Each page has tabs (General, Sign-in, Logs;
 Playback, Transcoding; and so on).
 
@@ -42,14 +41,14 @@ node --no-warnings $V drive settings-pages   # about 2 minutes, 72 states
 ## Gotchas
 
 - The checks are by geometry, so they find a layout fault on any page without a list of what to look for. The control
-  (2026-12-14): with the narrow-width rules for `.kow-segmented` in `Settings.css` removed, the journey fails on
+  (2026-12-14): with the narrow-width rules for `.kow-segmented` in `kow/packages/shared/src/components/Settings.css` removed, the journey fails on
   three real faults, so the checks are not blind.
 - 2026-12-14, fixed: at phone width the Subtitle Default Mode choice (off, forced_only, foreign_only, always) ran
   12px past its card, and the Sign-in Methods and Poster size options wrapped to two lines in a one-line height. In a
-  settings row under 860px a choice now fits its row and an option can take two lines (`Settings.css`).
+  settings row under 860px a choice now fits its row and an option can take two lines (`kow/packages/shared/src/components/Settings.css`, not the admin one).
 - Preferences keeps a switch's label for screen readers only (1px, clipped). The spill check skips text that is not
   seen.
 - At phone width the page scrolls inside the app shell, not the document, so a "full height" shot is one screen. The
   geometry checks cover the whole page; the shot shows only its top.
-- The area fades for about 300 ms when the tab changes. The journey waits 500 ms after the network is idle before a
+- The area fades when the tab changes (220 ms in, 150 ms out). The journey waits 500 ms after the network is idle before a
   shot.

@@ -9,8 +9,9 @@
 //! runs off the async runtime (handoff O4).
 //!
 //! A signed path whose protocol segment is `download` is an original-file
-//! download ([`moss_files::download`]): the same token check, then the
-//! file's bytes instead of vod.
+//! download ([`moss_files::download`]), and one whose segment is `file` is a
+//! direct play: the same token check, then the file's bytes instead of vod
+//! (an attachment for a download, inline for a player).
 
 use std::sync::Arc;
 
@@ -32,7 +33,8 @@ pub struct VideoMount {
     engine: Arc<dyn moss_vodengine::Engine>,
     counter: Arc<Counter>,
     sessions: Option<Arc<Registry>>,
-    /// Serves `/video/<token>/download/...`; `None` leaves those paths to vod.
+    /// Serves `/video/<token>/download/...` and `/video/<token>/file/...`;
+    /// `None` leaves those paths to vod.
     downloads: Option<Arc<Downloads>>,
     now: Arc<dyn Fn() -> Timestamp + Send + Sync>,
 }
@@ -108,8 +110,8 @@ impl VideoMount {
             }
         }
 
-        // An original-file download: the token names the file, and the
-        // signer checked that the path's file id is that file.
+        // An original-file download or a direct play: the token names the
+        // file, and the signer checked that the path's file id is that file.
         if let Some(downloads) = &self.downloads {
             if let Some(rest) = authorized
                 .path
@@ -117,6 +119,14 @@ impl VideoMount {
             {
                 let file_id = rest.split('/').next().unwrap_or_default();
                 let response = downloads.serve(file_id, request).await;
+                return self.counter.wrap(sink, response);
+            }
+            if let Some(rest) = authorized
+                .path
+                .strip_prefix(&format!("/{}/", moss_playback::selection::PROTOCOL_FILE))
+            {
+                let file_id = rest.split('/').next().unwrap_or_default();
+                let response = downloads.play(file_id, request).await;
                 return self.counter.wrap(sink, response);
             }
         }

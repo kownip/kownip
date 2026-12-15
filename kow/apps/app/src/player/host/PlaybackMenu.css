@@ -207,6 +207,18 @@
   color: var(--text);
 }
 
+.pm-switch .kow-switch {
+  flex-direction: row-reverse;
+  justify-content: space-between;
+  width: 100%;
+  height: auto;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: var(--radius-item);
+}
+.pm-switch .kow-switch:hover { background: color-mix(in srgb, var(--text) 12%, transparent); }
+.pm-switch .kow-switch-label { color: var(--text); }
+
 .pm-empty {
   padding: 20px 10px;
   color: var(--faint);

@@ -1100,21 +1100,7 @@ pub fn hls_tracks(asset: &Asset, tracks: &[media::Track]) -> Vec<crate::hls::Tra
                 && info.media_type == media::MediaType::Subtitle;
             if let Some(video) = &info.video {
                 out.is_dovi = video.dovi_profile != 0 || video.dovi_level != 0;
-                out.transfer_chr = if asset.format == media::FormatId::MP4
-                    && (info.codec_id == media::CodecId::AVC
-                        || info.codec_id == media::CodecId::HEVC)
-                {
-                    crate::codec::transfer_characteristics(info.codec_id, &info.extra_data)
-                        .unwrap_or(0)
-                } else if asset.format == media::FormatId::MKV {
-                    if video.colour_transfer != 0 {
-                        video.colour_transfer
-                    } else {
-                        video.transfer_chr
-                    }
-                } else {
-                    0
-                };
+                out.transfer_chr = crate::codec::track_transfer(asset.format, info);
             }
             out
         })

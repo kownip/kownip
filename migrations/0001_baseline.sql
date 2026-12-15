@@ -19,6 +19,14 @@ CREATE TABLE settings (
 	updated_at BIGINT NOT NULL
 );
 
+-- Values the server makes once and keeps, such as the id it reports to
+-- Jellyfin apps (key server_id). They are not settings: nobody changes them.
+CREATE TABLE server_values (
+	key        TEXT PRIMARY KEY,
+	value      TEXT NOT NULL,
+	created_at BIGINT NOT NULL
+);
+
 -- Local accounts: users, their password credentials and their login sessions.
 -- A session stores only the hash of the token handed to the client, so a
 -- database read cannot mint a login.
@@ -60,10 +68,15 @@ CREATE TABLE auth_sessions (
 	signed_in_at BIGINT NOT NULL DEFAULT 0,
 	-- The outside account link the session signed in through, so an admin
 	-- unlink ends the sessions it made. NULL for every other way in.
-	signin_link_id TEXT
+	signin_link_id TEXT,
+	-- The id an app gave for the device it runs on (a Jellyfin app's DeviceId).
+	-- A user has one open session per device: a new sign-in from the device
+	-- ends the old one. NULL for a sign-in that names no device.
+	device_id TEXT
 );
 CREATE INDEX auth_sessions_user_id ON auth_sessions (user_id);
 CREATE INDEX auth_sessions_signin_link ON auth_sessions (signin_link_id);
+CREATE INDEX auth_sessions_device ON auth_sessions (user_id, device_id);
 
 -- Outside OpenID Connect providers people sign in to kownip with (Pocket ID,
 -- Authelia, Authentik, a second moss). `secret` is the client secret, sealed
@@ -247,8 +260,11 @@ CREATE TABLE people (
     UNIQUE (provider, provider_id)
 );
 
+-- A credit has no id of its own: an owner's credits are replaced as a set and
+-- read by owner, and this is the largest table (about 1,300 rows per series
+-- with its seasons and episodes), so a key nothing reads is not worth its
+-- column and index.
 CREATE TABLE credits (
-    id TEXT PRIMARY KEY,
     owner_kind TEXT NOT NULL CHECK (owner_kind IN ('movie', 'series', 'season', 'episode')),
     owner_id TEXT NOT NULL,
     provider TEXT NOT NULL,
@@ -310,17 +326,17 @@ CREATE TABLE libraries (
 	-- of the libraries the user may see, so a revalidation answers 304 without a
 	-- title query.
 	updated_at BIGINT NOT NULL DEFAULT 0,
-	-- auto_metadata is the per-library automatic-lookup switch: when 0, a scan does
+	-- auto_metadata is the per-library automatic-lookup switch: when off, a scan does
 	-- not hand its new titles to metadata (docs/task-scheduler.md). It defaults
 	-- to on.
-	auto_metadata INTEGER NOT NULL DEFAULT 1,
+	auto_metadata BOOLEAN NOT NULL DEFAULT TRUE,
 	-- A library's scan schedule as text: an interval such as `6h0m0s`, a cron
 	-- schedule such as `0 3 * * *`, or empty for the interval in scan_interval_s.
 	-- scan_interval_s keeps the interval in seconds, and is 0 for cron or manual.
 	scan_schedule TEXT NOT NULL DEFAULT '',
 	-- lounge_sharing: whether members of a Lounge Room may watch this library's
 	-- titles through a room pass. It defaults to on.
-	lounge_sharing INTEGER NOT NULL DEFAULT 1
+	lounge_sharing BOOLEAN NOT NULL DEFAULT TRUE
 );
 
 -- Collections (KOW request 18). A collection is a provider's grouping of
@@ -421,15 +437,6 @@ CREATE INDEX movies_year_title ON movies (year, sort_title, id);
 CREATE INDEX movies_collection_added ON movies (collection_id, added_at, id);
 CREATE UNIQUE INDEX movies_library_metadata ON movies (library_id, metadata_id);
 
--- Raw provider payload, so new columns can be filled without refetching.
-CREATE TABLE movie_provider_data (
-	movie_id   TEXT NOT NULL REFERENCES movies (id) ON DELETE CASCADE,
-	provider   TEXT NOT NULL,
-	fetched_at BIGINT NOT NULL,
-	payload    TEXT NOT NULL,
-	PRIMARY KEY (movie_id, provider)
-);
-
 -- Shows: series, seasons and episodes. These mirror the movie columns that
 -- apply, so metadata refreshes and browse work the same way.
 CREATE TABLE series (
@@ -502,6 +509,7 @@ CREATE TABLE seasons (
 	monitored BOOLEAN NOT NULL DEFAULT FALSE,
 	UNIQUE (series_id, number)
 );
+CREATE INDEX seasons_metadata ON seasons (metadata_id);
 
 CREATE TABLE episodes (
 	id                  TEXT PRIMARY KEY,
@@ -536,16 +544,6 @@ CREATE INDEX episodes_absolute ON episodes (series_id, absolute_number);
 CREATE INDEX episodes_metadata ON episodes (metadata_id);
 CREATE INDEX episodes_season_has_file ON episodes (season_id, has_file);
 
--- Raw provider payload for a series, so new columns can be filled without
--- refetching. Mirrors movie_provider_data.
-CREATE TABLE series_provider_data (
-	series_id  TEXT NOT NULL REFERENCES series (id) ON DELETE CASCADE,
-	provider   TEXT NOT NULL,
-	fetched_at BIGINT NOT NULL,
-	payload    TEXT NOT NULL,
-	PRIMARY KEY (series_id, provider)
-);
-
 -- Tags for titles. Read support only: nothing writes this table yet, so it
 -- stays empty until a write path exists. added_at copies the title's added_at
 -- so a tag filter can walk (tag, added_at) in order. A row whose title is gone
@@ -576,6 +574,7 @@ CREATE TABLE title_history (
 	created_at   BIGINT NOT NULL
 );
 CREATE INDEX title_history_title ON title_history (title_kind, title_id, created_at);
+CREATE INDEX title_history_grab ON title_history (grab_id);
 
 -- Folders the scan walk skips: a title deleted with its files kept.
 CREATE TABLE scan_exclusions (
@@ -624,7 +623,6 @@ CREATE TABLE video_files (
 	edition     TEXT,
 	container   TEXT,
 	duration_ms BIGINT,
-	media_info  TEXT, -- full vodengine.MediaInfo JSON
 	probed_at   BIGINT,
 	added_at    BIGINT NOT NULL,
 	removed_at  BIGINT, -- soft delete, so a returning file is recognised
@@ -651,6 +649,15 @@ CREATE TABLE video_files (
 	UNIQUE (library_id, rel_path)
 );
 CREATE INDEX video_files_owner ON video_files (owner_kind, owner_id);
+
+-- The probe of a file: the full vodengine.MediaInfo JSON, about 10 KB. It has
+-- its own table so a write to video_files (every scan stamps scan_id on every
+-- file) does not rewrite it, and a read of video_files does not pass over it.
+-- No row means the file is not probed.
+CREATE TABLE video_file_media (
+	file_id    TEXT PRIMARY KEY REFERENCES video_files (id) ON DELETE CASCADE,
+	media_info TEXT NOT NULL
+);
 
 -- Queryable copy of MediaInfo.Tracks.
 CREATE TABLE tracks (
@@ -701,6 +708,131 @@ CREATE INDEX watch_progress_continue ON watch_progress (user_id, updated_at);
 CREATE TABLE progress_revisions (
     user_id TEXT PRIMARY KEY,
     revision BIGINT NOT NULL
+);
+
+-- Playback history: one row per playback session, for the admin insights. The
+-- start endpoint writes the row when the session opens; the history recorder
+-- (crates/playback/src/history) moves last_seen_at and bytes, and closes the
+-- row when the session goes quiet or its link expires: ended_at is then the
+-- last request, end_position_ms and completed come from watch_progress, and
+-- watch_ms is how far the position moved forward, capped at last_seen_at minus
+-- started_at. A request after the close reopens the row (ended_at back to
+-- NULL); the next close computes the values again. A row a crash left open is
+-- closed at the next start. owner_id points at movies.id or episodes.id and
+-- series_id at series.id, with no foreign keys, so the history outlives a
+-- deleted title. mode is `remux` or `transcode`; transcode_reason is empty
+-- for a remux. video_* describe the source picture, 0 or empty when unknown.
+CREATE TABLE playback_history (
+	session_id        TEXT PRIMARY KEY,
+	user_id           TEXT NOT NULL,
+	owner_kind        TEXT NOT NULL CHECK (owner_kind IN ('movie', 'episode')),
+	owner_id          TEXT NOT NULL,
+	series_id         TEXT,
+	library_id        TEXT NOT NULL,
+	file_id           TEXT NOT NULL,
+	client_name       TEXT NOT NULL,
+	mode              TEXT NOT NULL CHECK (mode IN ('remux', 'transcode')),
+	transcode_reason  TEXT NOT NULL,
+	video_codec       TEXT NOT NULL,
+	video_width       INTEGER NOT NULL,
+	video_height      INTEGER NOT NULL,
+	duration_ms       BIGINT NOT NULL,
+	started_at        BIGINT NOT NULL,
+	last_seen_at      BIGINT NOT NULL,
+	ended_at          BIGINT,
+	start_position_ms BIGINT NOT NULL,
+	end_position_ms   BIGINT NOT NULL,
+	watch_ms          BIGINT NOT NULL,
+	completed         BOOLEAN NOT NULL DEFAULT FALSE,
+	bytes             BIGINT NOT NULL,
+	-- Why the row closed; empty while it is open. stopped: the player said
+	-- stop. idle: no request for the drop gap (5 minutes). expired: the signed
+	-- link expired. replaced: the same user opened the same title on the same
+	-- client again. crashed: closed by the next start after a crash.
+	end_reason        TEXT NOT NULL DEFAULT '' CHECK (end_reason IN
+		('', 'stopped', 'idle', 'expired', 'replaced', 'crashed')),
+	-- (Values are written by the recorder; empty means unknown.)
+	-- direct_play: the source's own container and codecs, only cut into
+	-- segments. direct_stream: a new container or converted audio, video
+	-- copied. transcode: the video is re-encoded.
+	play_method       TEXT NOT NULL DEFAULT '',
+	client_version    TEXT NOT NULL DEFAULT '',
+	-- The client address (see the trusted proxies) and whether it is outside
+	-- the server's local networks.
+	client_ip         TEXT NOT NULL DEFAULT '',
+	remote            BOOLEAN NOT NULL DEFAULT FALSE,
+	-- The transcode, as the start decided it. encoder_kind is hardware or
+	-- software for a video transcode, empty otherwise.
+	encoder_kind      TEXT NOT NULL DEFAULT '',
+	encoder           TEXT NOT NULL DEFAULT '',
+	tone_mapped       BOOLEAN NOT NULL DEFAULT FALSE,
+	-- none, burned, stream (a track the manifest lists) or file (a document
+	-- beside the stream).
+	subtitle_delivery TEXT NOT NULL DEFAULT 'none',
+	burned_subtitle_format TEXT NOT NULL DEFAULT '',
+	-- What the player receives.
+	out_video_codec   TEXT NOT NULL DEFAULT '',
+	out_width         INTEGER NOT NULL DEFAULT 0,
+	out_height        INTEGER NOT NULL DEFAULT 0,
+	audio_language    TEXT NOT NULL DEFAULT '',
+	audio_action      TEXT NOT NULL DEFAULT '',
+	audio_channels    INTEGER NOT NULL DEFAULT 0,
+	-- The saved position row read when the session opened, as the recorder
+	-- needs it to end an earlier session of the same title (NULL: none).
+	start_saved_at          BIGINT,
+	start_saved_position_ms BIGINT NOT NULL DEFAULT 0,
+	start_saved_duration_ms BIGINT NOT NULL DEFAULT 0,
+	start_saved_watched     BOOLEAN NOT NULL DEFAULT FALSE
+);
+-- The insights read a range of start times, for everyone or for one user.
+CREATE INDEX playback_history_started ON playback_history (started_at);
+CREATE INDEX playback_history_user_started ON playback_history (user_id, started_at);
+-- "Never started" asks whether a movie or a show has any row.
+CREATE INDEX playback_history_owner ON playback_history (owner_id);
+CREATE INDEX playback_history_series ON playback_history (series_id);
+
+-- A playback start that was refused with a reason (not supported, no file,
+-- policy, source not available): the admin insights list them. Kept 90 days;
+-- the history recorder prunes older rows. title_id points at movies.id or
+-- episodes.id with no foreign key.
+CREATE TABLE playback_refusals (
+	id          TEXT PRIMARY KEY,
+	user_id     TEXT NOT NULL,
+	title_id    TEXT NOT NULL,
+	reason      TEXT NOT NULL,
+	client_name TEXT NOT NULL DEFAULT '',
+	refused_at  BIGINT NOT NULL
+);
+CREATE INDEX playback_refusals_at ON playback_refusals (refused_at);
+
+-- What a player reported about its session (POST
+-- /api/v1/playback/sessions/{id}/report): one row per session, the newest
+-- report replaces the one before.
+CREATE TABLE playback_reports (
+	session_id    TEXT PRIMARY KEY,
+	user_id       TEXT NOT NULL,
+	reported_at   BIGINT NOT NULL,
+	first_frame   BOOLEAN NOT NULL,
+	first_frame_ms BIGINT,
+	error_code    TEXT NOT NULL DEFAULT '',
+	error_message TEXT NOT NULL DEFAULT '',
+	stall_count   INTEGER NOT NULL DEFAULT 0,
+	stall_ms      BIGINT NOT NULL DEFAULT 0,
+	played_ms     BIGINT NOT NULL DEFAULT 0
+);
+
+-- The daily record: per UTC day (`YYYY-MM-DD`), the most playback sessions and
+-- transcodes open at once, the peak send speed and the media bytes sent, folded
+-- from the 10-second metrics samples. peak_at is the first sample that saw
+-- peak_streams. Rows are written about once a minute with MAX for the peaks
+-- and + for bytes, so a restart adds to the day instead of replacing it.
+CREATE TABLE playback_daily (
+	day              TEXT PRIMARY KEY,
+	peak_streams     BIGINT NOT NULL,
+	peak_transcodes  BIGINT NOT NULL,
+	peak_bytes_per_s BIGINT NOT NULL,
+	bytes            BIGINT NOT NULL,
+	peak_at          BIGINT NOT NULL
 );
 
 -- ========================================================================
@@ -1121,6 +1253,8 @@ CREATE UNIQUE INDEX requests_open_unique
 -- troubleshooting report, so it outlives the stored log. Deleting the user
 -- keeps the issue: `reporter_id` becomes NULL and `reporter_name` stays.
 -- `status` is `open` or `resolved`. Times are epoch milliseconds.
+-- `item_id` is the film, series or episode the issue is about (no foreign
+-- key: the issue outlives the title).
 CREATE TABLE issues (
     id TEXT PRIMARY KEY,
     created_at BIGINT NOT NULL,
@@ -1135,7 +1269,8 @@ CREATE TABLE issues (
     note TEXT NOT NULL,
     report TEXT NOT NULL,
     resolved_at BIGINT,
-    resolved_by TEXT
+    resolved_by TEXT,
+    item_id TEXT
 );
 CREATE INDEX issues_status ON issues (status, id);
 CREATE INDEX issues_reporter_request ON issues (reporter_id, request_id);
@@ -1225,6 +1360,26 @@ CREATE TABLE login_codes (
 	used_at    BIGINT
 );
 CREATE INDEX login_codes_user_id ON login_codes (user_id);
+
+-- Devices with no keyboard (a TV app) that wait to sign in. The device keeps
+-- the secret (only its SHA-256 is stored) and shows the code; a signed-in user
+-- approves the code, which sets user_id. session_seal is the session token the
+-- redeem issued, sealed with a key made from the secret, so a retry gives the
+-- same session. A row goes when it expires.
+CREATE TABLE device_signins (
+	id           TEXT PRIMARY KEY,
+	secret_hash  TEXT NOT NULL UNIQUE,
+	code         TEXT NOT NULL UNIQUE,
+	app_name     TEXT NOT NULL,
+	app_version  TEXT NOT NULL,
+	device_id    TEXT NOT NULL,
+	device_name  TEXT NOT NULL,
+	created_at   BIGINT NOT NULL,
+	expires_at   BIGINT NOT NULL,
+	user_id      TEXT REFERENCES users (id) ON DELETE CASCADE,
+	approved_at  BIGINT,
+	session_seal TEXT
+);
 
 -- OIDC token signing keys. Only the public half is stored here (as a JWK);
 -- the private key is a file under <data dir>/oidc/, so a database read cannot

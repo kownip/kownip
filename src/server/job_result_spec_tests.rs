@@ -12,6 +12,7 @@ use moss_acquisition::wanted::{RssIndexer, RssResult, WantedGrab, WantedResult};
 use moss_admin::jobsapi::collaborators::MetadataResultJson;
 use moss_admin::titles::moving::{self, FileOutcome, MoveResult};
 use moss_files::jobs::strm;
+use moss_metadata::segments::{community, tasks as segments, tasks::FoundCounts};
 
 // --- representative results --------------------------------------------------
 
@@ -286,6 +287,18 @@ fn strm_results() -> Vec<Value> {
         .collect()
 }
 
+fn segments_results() -> Vec<Value> {
+    vec![
+        serde_json::to_value(FoundCounts::default()).unwrap(),
+        serde_json::to_value(FoundCounts {
+            files: 4,
+            with_segments: 3,
+            segments: 7,
+        })
+        .unwrap(),
+    ]
+}
+
 /// Each job kind that has a result: the kind, its schema and representative
 /// results of the real Rust type the job stores (or, for `scan` and
 /// `metadata`, the one the API renders from it).
@@ -328,14 +341,25 @@ fn kinds() -> Vec<(&'static str, &'static str, Vec<Value>)> {
             redownload_results(),
         ),
         (strm::JOB, "StrmExportJobResult", strm_results()),
+        (segments::JOB_KIND, "SegmentsJobResult", segments_results()),
+        (
+            segments::JOB_KIND_NOW,
+            "SegmentsJobResult",
+            segments_results(),
+        ),
+        (community::JOB_KIND, "SegmentsJobResult", segments_results()),
     ]
 }
 
 /// Job kinds that never set a result.
-const NO_RESULT: [&str; 3] = [
-    moss_metadata::segments::tasks::JOB_KIND,
-    moss_metadata::segments::tasks::JOB_KIND_NOW,
-    moss_metadata::segments::community::JOB_KIND,
+const NO_RESULT: [&str; 7] = [
+    "tasks.prune",
+    "metadata.sweep",
+    "logs.purge",
+    "db.backup",
+    "usenet.layouts",
+    "downloads.refresh",
+    "requests.sweep",
 ];
 
 #[test]

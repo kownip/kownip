@@ -1,0 +1,13 @@
+diff --git a/crates/playback/src/selection/mod.rs b/crates/playback/src/selection/mod.rs
+index 250e10e4..66e90d07 100644
+--- a/crates/playback/src/selection/mod.rs
++++ b/crates/playback/src/selection/mod.rs
+@@ -1107,7 +1107,7 @@ fn direct_fits(info: &MediaInfo, profile: &ClientProfile, video: i64, audio: i64
+ /// Whether the file's bitrate is over the profile's `max_bitrate_bps`. An
+ /// unknown bitrate fits.
+ fn bitrate_over(info: &MediaInfo, profile: &ClientProfile) -> bool {
+-    profile.max_bitrate_bps > 0
++    false && profile.max_bitrate_bps > 0
+         && info.bitrate_bps > 0
+         && info.bitrate_bps > profile.max_bitrate_bps as u64
+ }

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router'
 import { AppLink, Link, libraryPath } from '../router'
-import { ApiError, BackIcon, ErrorPanel, isActiveState, Surface, useAcquisition, useNow, useServerInfo } from '@kow/shared'
+import { ApiError, BackIcon, ErrorPanel, isActiveState, Surface, useAcquisition, useNow, useServerInfo, type components } from '@kow/shared'
 import { JobReportActions } from '../components/JobReportActions'
 import { useCancelJob, useJob, useJobLogs, useJobTasks, usePromoteJob, useSchedulerQueue, useRetryTask } from '../api/queries/jobs'
 import { useLibraries } from '../api/queries/libraries'
@@ -14,7 +14,7 @@ import { Dash, JobPill } from './LibraryStatus'
 import { Progress } from '../components/JobProgress'
 import { duration, hms, isMetadataResult, isScanResult, when } from './librariesModel'
 import {
-  KIND_WORD, PRIORITY_LABEL, elapsedSeconds, jobStart, formatElapsed, isSearchCounts, isSearchResult, jobTarget, jobTitle,
+  KIND_ABOUT, KIND_WORD, PRIORITY_LABEL, elapsedSeconds, jobStateKey, resultSummary, jobStart, formatElapsed, isSearchCounts, isSearchResult, jobTarget, jobTitle,
   searchLabel, searchOutcome, type JobRow, type SearchResult,
 } from './jobsModel'
 import './pages.css'
@@ -166,8 +166,22 @@ function ServerName() {
   return data?.name || 'kownip'
 }
 
-function JobResult({ result }: { result: JobRow['job']['result'] }) {
-  if (!result) return <p className="drawer-note">This job reported no result.</p>
+function JobResult({ job }: { job: JobRow['job'] }) {
+  const result = job.result
+  if (!result) {
+    return <p className="drawer-note">{jobStateKey(job.state) === 'succeeded' && job.tasks.total <= 1 ? 'Nothing to do: nothing changed since the last run.' : 'This job reported no result.'}</p>
+  }
+  if (job.kind === 'segments' || job.kind === 'segments.now' || job.kind === 'segments.community') {
+    // Spec: a detection job's result is SegmentsJobResult.
+    const found = result as components['schemas']['SegmentsJobResult']
+    return (
+      <div className="stats">
+        <Stat label="Files checked" value={found.files} />
+        <Stat label="With segments" value={found.with_segments} />
+        <Stat label="Segments found" value={found.segments} />
+      </div>
+    )
+  }
   if (isScanResult(result)) {
     return (
       <div className="stats">
@@ -203,7 +217,8 @@ function JobResult({ result }: { result: JobRow['job']['result'] }) {
       </div>
     )
   }
-  return <Dash />
+  const text = resultSummary(job)
+  return text ? <p className="job-result-text">{text}</p> : <Dash />
 }
 
 /** Every search in order, season packs first: what it was for and how it ended. A grab links to its download. */
@@ -267,6 +282,7 @@ export function JobPage() {
             <h1>{title}</h1>
             {job && <JobPill job={job} />}
           </div>
+          {job && <p className="job-about">{KIND_ABOUT[job.kind]}.</p>}
           {job && (
             <p className="job-duration">
               {job.finished_at
@@ -314,7 +330,7 @@ export function JobPage() {
                     {job.state === 'paused' ? 'This job is paused.' : running ? 'No progress reported yet.' : 'Waiting to start.'}
                   </p>
                 )
-              ) : <JobResult result={job.result} />}
+              ) : <JobResult job={job} />}
               <div className="stats job-task-stats" role="group" aria-label="Task counts">
                 <Stat label="Total tasks" value={job.tasks.total} />
                 <Stat label="Done" value={job.tasks.done} />
@@ -362,7 +378,7 @@ export function JobPage() {
           )}
           {active && <RetryingTasks jobId={job.id} active={active} />}
 
-          {active && job.result && <PageSection title="Result"><JobResult result={job.result} /></PageSection>}
+          {active && job.result && <PageSection title="Result"><JobResult job={job} /></PageSection>}
 
           {job.result && isScanResult(job.result) && job.result.failed.length > 0 && (
             <PageSection title="Failed files">

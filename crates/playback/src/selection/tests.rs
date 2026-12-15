@@ -567,3 +567,510 @@ async fn select_hdr_refusal_message_names_the_video() {
         "This file's video is HDR, and the server can't tone-map it to SDR for this client."
     );
 }
+
+// --- direct play --------------------------------------------------------
+
+/// A profile that plays Matroska files directly and streams HLS otherwise.
+fn direct_profile() -> ClientProfile {
+    ClientProfile {
+        direct_containers: vec!["mkv".to_string()],
+        ..test_profile()
+    }
+}
+
+/// The engine must not be asked anything for a direct play.
+fn never_asked() -> impl Fn(&MediaInfo, &Target) -> moss_vodengine::Result<Verdict> {
+    |_info, target| panic!("can-serve asked about {target:?} for a direct play")
+}
+
+fn h264_aac_with_pgs() -> MediaInfo {
+    let mut pgs = track(2, 1, TRACK_SUBTITLE, "hdmv_pgs_subtitle", "eng");
+    pgs.subtitle_format = "pgs".to_string();
+    test_info(vec![
+        track(0, 1, TRACK_VIDEO, "h264", "und"),
+        track(1, 1, TRACK_AUDIO, "aac", "eng"),
+        pgs,
+    ])
+}
+
+#[tokio::test]
+async fn select_direct_when_container_and_tracks_fit() {
+    let judge = never_asked();
+    let got = select(
+        &h264_aac_with_pgs(),
+        &transcode_caps(),
+        &direct_profile(),
+        Preferences {
+            subtitle_mode: "on".to_string(),
+            ..Preferences::default()
+        },
+        QUALITY_ORIGINAL,
+        0,
+        &judge,
+    )
+    .expect("direct play");
+    assert_eq!(got.mode, MODE_DIRECT);
+    assert_eq!(got.target.protocol, PROTOCOL_FILE);
+    assert_eq!(got.target.packager, "");
+    assert!(got.target.transcode.is_none());
+    assert_eq!((got.video, got.audio, got.subtitle), (1, 1, 1));
+    assert!(got.transcode_reason.is_empty());
+    // The PGS track is in the file the client reads, so it is not unavailable.
+    assert!(got.unavailable.is_empty(), "{:?}", got.unavailable);
+}
+
+/// Each case misses direct play for one reason and falls through to what the
+/// profile streams instead.
+#[tokio::test]
+async fn select_direct_refusals_fall_through() {
+    let mut dts = h264_aac_with_pgs();
+    dts.tracks[1] = track(1, 1, TRACK_AUDIO, "dts", "eng");
+    let mut mp4 = h264_aac_with_pgs();
+    mp4.container = "mp4".to_string();
+    let mut big = sized_info(3840, 2160);
+    big.container = "matroska".to_string();
+    let cases: Vec<(&str, MediaInfo, ClientProfile, &str, i64, &str)> = vec![
+        (
+            "container not listed",
+            mp4,
+            direct_profile(),
+            QUALITY_ORIGINAL,
+            0,
+            MODE_REMUX,
+        ),
+        (
+            "audio outside the codecs",
+            dts,
+            direct_profile(),
+            QUALITY_ORIGINAL,
+            0,
+            MODE_TRANSCODE,
+        ),
+        (
+            "video over the size limit",
+            big,
+            ClientProfile {
+                max_width: 1920,
+                max_height: 1080,
+                ..direct_profile()
+            },
+            QUALITY_ORIGINAL,
+            0,
+            MODE_TRANSCODE,
+        ),
+        (
+            "a quality preset",
+            h264_aac_with_pgs(),
+            direct_profile(),
+            QUALITY_720P,
+            0,
+            MODE_TRANSCODE,
+        ),
+        (
+            "a burn-in",
+            h264_aac_with_pgs(),
+            direct_profile(),
+            QUALITY_ORIGINAL,
+            1,
+            MODE_TRANSCODE,
+        ),
+        (
+            "no direct containers",
+            h264_aac_with_pgs(),
+            test_profile(),
+            QUALITY_ORIGINAL,
+            0,
+            MODE_REMUX,
+        ),
+    ];
+    for (name, info, profile, quality, burn, want_mode) in cases {
+        let judge = |_info: &MediaInfo, target: &Target| {
+            Ok(Verdict {
+                ok: true,
+                mode: if target.transcode.is_some() || target.audio_transcode.is_some() {
+                    MODE_TRANSCODE.to_string()
+                } else {
+                    MODE_REMUX.to_string()
+                },
+                ..Verdict::default()
+            })
+        };
+        let got = select(
+            &info,
+            &transcode_caps(),
+            &profile,
+            Preferences::default(),
+            quality,
+            burn,
+            &judge,
+        )
+        .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        assert_eq!(got.mode, want_mode, "{name}");
+        assert_ne!(got.target.protocol, PROTOCOL_FILE, "{name}");
+    }
+}
+
+/// A client that only plays files gets cannot_play for a file it cannot read,
+/// never a stream it did not ask for.
+#[tokio::test]
+async fn select_direct_only_profile_refuses_what_does_not_fit() {
+    let profile = ClientProfile {
+        protocols: Vec::new(),
+        packagers: Vec::new(),
+        ..direct_profile()
+    };
+    let mut dts = h264_aac_with_pgs();
+    dts.tracks[1] = track(1, 1, TRACK_AUDIO, "dts", "eng");
+    let judge = playable();
+    let err = select(
+        &dts,
+        &transcode_caps(),
+        &profile,
+        Preferences::default(),
+        QUALITY_ORIGINAL,
+        0,
+        &judge,
+    )
+    .expect_err("cannot play");
+    assert!(matches!(err, Error::CannotPlay(_)), "{err:?}");
+
+    let judge = never_asked();
+    let got = select(
+        &h264_aac_with_pgs(),
+        &transcode_caps(),
+        &profile,
+        Preferences::default(),
+        QUALITY_ORIGINAL,
+        0,
+        &judge,
+    )
+    .expect("direct play");
+    assert_eq!(got.mode, MODE_DIRECT);
+}
+
+#[test]
+fn profile_direct_containers_validation() {
+    let direct_only = ClientProfile {
+        direct_containers: vec![
+            "mp4".to_string(),
+            "matroska".to_string(),
+            "webm".to_string(),
+        ],
+        ..ClientProfile::default()
+    };
+    direct_only
+        .validate()
+        .expect("direct containers alone are a profile");
+
+    let neither = ClientProfile::default();
+    assert!(
+        neither.validate().is_err(),
+        "no protocol and no direct container"
+    );
+
+    let unknown = ClientProfile {
+        direct_containers: vec!["avi".to_string()],
+        ..test_profile()
+    };
+    let err = unknown.validate().expect_err("unknown container");
+    assert!(err.to_string().contains("avi"), "{err}");
+}
+
+// --- device limits ------------------------------------------------------
+
+/// A 4K HEVC Main 10 file at level 5.1 in HDR10 with E-AC-3 5.1 at 40 Mb/s.
+fn uhd_info() -> MediaInfo {
+    let mut video = track(0, 1, TRACK_VIDEO, "hevc", "und");
+    video.codec = "hvc1.2.4.L153.90".to_string();
+    video.video = Some(VideoInfo {
+        width: 3840,
+        height: 2160,
+        hdr: "hdr10".to_string(),
+        ..VideoInfo::default()
+    });
+    let mut audio = track(1, 1, TRACK_AUDIO, "eac3", "eng");
+    audio.audio = Some(AudioInfo {
+        channels: 6,
+        ..AudioInfo::default()
+    });
+    MediaInfo {
+        bitrate_bps: 40_000_000,
+        ..test_info(vec![video, audio])
+    }
+}
+
+/// A client that names HEVC and E-AC-3 with no limits, before any are added.
+fn uhd_profile() -> ClientProfile {
+    ClientProfile {
+        protocols: vec![PROTOCOL_HLS.to_string()],
+        packagers: vec![PACKAGER_FMP4.to_string()],
+        video_codecs: vec!["hevc".to_string(), "h264".to_string()],
+        audio_codecs: vec!["eac3".to_string(), "aac".to_string()],
+        ..ClientProfile::default()
+    }
+}
+
+fn hevc_limit() -> VideoLimit {
+    VideoLimit {
+        codec: "hevc".to_string(),
+        ..VideoLimit::default()
+    }
+}
+
+/// Each limit, set so the file fits, then so it exceeds it: a fit is a remux,
+/// an excess is a transcode whose reason names the limit. No limit at all is a
+/// remux too.
+#[tokio::test]
+async fn select_applies_each_device_limit() {
+    type Edit = fn(&mut ClientProfile, bool);
+    let cases: [(&str, Edit, &str); 6] = [
+        (
+            TRANSCODE_REASON_CODEC_PROFILE,
+            |p, exceed| {
+                let profiles = if exceed {
+                    vec!["main"]
+                } else {
+                    vec!["main", "main10"]
+                };
+                p.video_limits = vec![VideoLimit {
+                    profiles: profiles.into_iter().map(String::from).collect(),
+                    ..hevc_limit()
+                }];
+            },
+            MODE_TRANSCODE,
+        ),
+        (
+            TRANSCODE_REASON_CODEC_LEVEL,
+            |p, exceed| {
+                p.video_limits = vec![VideoLimit {
+                    max_level: if exceed { 41 } else { 51 },
+                    ..hevc_limit()
+                }];
+            },
+            MODE_TRANSCODE,
+        ),
+        (
+            TRANSCODE_REASON_BIT_DEPTH,
+            |p, exceed| {
+                p.video_limits = vec![VideoLimit {
+                    max_bit_depth: if exceed { 8 } else { 10 },
+                    ..hevc_limit()
+                }];
+            },
+            MODE_TRANSCODE,
+        ),
+        (
+            TRANSCODE_REASON_HDR,
+            |p, exceed| {
+                let hdr = if exceed {
+                    vec!["hlg"]
+                } else {
+                    vec!["hdr10", "hlg"]
+                };
+                p.video_limits = vec![VideoLimit {
+                    hdr: Some(hdr.into_iter().map(String::from).collect()),
+                    ..hevc_limit()
+                }];
+            },
+            MODE_TRANSCODE,
+        ),
+        (
+            TRANSCODE_REASON_BITRATE,
+            |p, exceed| p.max_bitrate_bps = if exceed { 20_000_000 } else { 60_000_000 },
+            MODE_TRANSCODE,
+        ),
+        (
+            TRANSCODE_REASON_AUDIO_CHANNELS,
+            |p, exceed| {
+                p.audio_limits = vec![AudioLimit {
+                    codec: "eac3".to_string(),
+                    max_channels: if exceed { 2 } else { 6 },
+                }];
+            },
+            MODE_TRANSCODE,
+        ),
+    ];
+    let judge = vod_like(true, true);
+    let none = select(
+        &uhd_info(),
+        &audio_only_caps(),
+        &uhd_profile(),
+        Preferences::default(),
+        QUALITY_ORIGINAL,
+        0,
+        &judge,
+    )
+    .expect("no limits");
+    assert_eq!(none.mode, MODE_REMUX, "no limit stated");
+    for (reason, edit, want_mode) in cases {
+        for exceed in [false, true] {
+            let mut profile = uhd_profile();
+            edit(&mut profile, exceed);
+            let got = select(
+                &uhd_info(),
+                &audio_only_caps(),
+                &profile,
+                Preferences::default(),
+                QUALITY_ORIGINAL,
+                0,
+                &judge,
+            )
+            .unwrap_or_else(|e| panic!("{reason} exceed={exceed}: {e:?}"));
+            if exceed {
+                assert_eq!(got.mode, want_mode, "{reason}");
+                assert_eq!(got.transcode_reason, reason, "{reason}");
+            } else {
+                assert_eq!(got.mode, MODE_REMUX, "{reason} fits");
+                assert!(got.transcode_reason.is_empty(), "{reason} fits");
+            }
+        }
+    }
+}
+
+/// Too many channels converts only the audio, down to the AAC limit; a bitrate
+/// cap re-encodes the video under it.
+#[tokio::test]
+async fn select_limits_shape_the_conversion() {
+    let judge = vod_like(true, true);
+    let mut profile = uhd_profile();
+    profile.audio_limits = vec![
+        AudioLimit {
+            codec: "eac3".to_string(),
+            max_channels: 2,
+        },
+        AudioLimit {
+            codec: "aac".to_string(),
+            max_channels: 2,
+        },
+    ];
+    let got = select(
+        &uhd_info(),
+        &audio_only_caps(),
+        &profile,
+        Preferences::default(),
+        QUALITY_ORIGINAL,
+        0,
+        &judge,
+    )
+    .expect("audio only");
+    assert!(got.target.transcode.is_none(), "the video stays a remux");
+    let audio = got.target.audio_transcode.expect("audio conversion");
+    assert_eq!(audio.channels, 2);
+
+    let mut profile = uhd_profile();
+    profile.max_bitrate_bps = 20_000_000;
+    let got = select(
+        &uhd_info(),
+        &audio_only_caps(),
+        &profile,
+        Preferences::default(),
+        QUALITY_ORIGINAL,
+        0,
+        &judge,
+    )
+    .expect("bitrate transcode");
+    let spec = got.target.transcode.expect("video transcode");
+    assert_eq!(spec.max_bitrate_bps, 18_000_000, "nine tenths of the cap");
+
+    let got = select(
+        &uhd_info(),
+        &audio_only_caps(),
+        &profile,
+        Preferences::default(),
+        QUALITY_720P,
+        0,
+        &judge,
+    )
+    .expect("preset under the cap");
+    let spec = got.target.transcode.expect("video transcode");
+    assert_eq!(
+        spec.max_bitrate_bps, 4_000_000,
+        "the preset is already lower"
+    );
+}
+
+/// A limit the server cannot convert around is cannot_play, and the message
+/// names the limit, not the codec.
+#[tokio::test]
+async fn select_limit_refusal_names_the_limit() {
+    let judge = playable();
+    let mut profile = uhd_profile();
+    profile.video_limits = vec![VideoLimit {
+        max_level: 41,
+        ..hevc_limit()
+    }];
+    let err = select(
+        &uhd_info(),
+        &test_caps(),
+        &profile,
+        Preferences::default(),
+        QUALITY_ORIGINAL,
+        0,
+        &judge,
+    )
+    .expect_err("cannot play");
+    let Error::CannotPlay(cannot) = err else {
+        panic!("err = {err:?}, want CannotPlay");
+    };
+    assert_eq!(
+        cannot.message,
+        "This file's video is hevc codec at level 5.1, above what this client decodes, and transcoding is turned off on the server."
+    );
+
+    let mut profile = uhd_profile();
+    profile.max_bitrate_bps = 20_000_000;
+    let err = select(
+        &uhd_info(),
+        &test_caps(),
+        &profile,
+        Preferences::default(),
+        QUALITY_ORIGINAL,
+        0,
+        &judge,
+    )
+    .expect_err("cannot play");
+    let Error::CannotPlay(cannot) = err else {
+        panic!("err = {err:?}, want CannotPlay");
+    };
+    assert!(
+        cannot
+            .message
+            .contains("bitrate is 40.0 Mbps, over this client's limit of 20.0 Mbps"),
+        "{}",
+        cannot.message
+    );
+}
+
+/// Limits apply to direct play too: a file over one is not played as it is.
+#[tokio::test]
+async fn select_limits_rule_out_direct_play() {
+    let judge = vod_like(true, true);
+    let mut profile = uhd_profile();
+    profile.direct_containers = vec!["matroska".to_string()];
+    let fits = select(
+        &uhd_info(),
+        &audio_only_caps(),
+        &profile,
+        Preferences::default(),
+        QUALITY_ORIGINAL,
+        0,
+        &judge,
+    )
+    .expect("direct");
+    assert_eq!(fits.mode, MODE_DIRECT);
+    profile.max_bitrate_bps = 20_000_000;
+    let over = select(
+        &uhd_info(),
+        &audio_only_caps(),
+        &profile,
+        Preferences::default(),
+        QUALITY_ORIGINAL,
+        0,
+        &judge,
+    )
+    .expect("transcode");
+    assert_eq!(over.mode, MODE_TRANSCODE);
+    assert_eq!(over.transcode_reason, TRANSCODE_REASON_BITRATE);
+}
+
+mod negotiation;

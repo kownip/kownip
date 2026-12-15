@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use moss_accounts::{access, preferences, users};
+use moss_accounts::{access, auth, devicesignin, logincodes, preferences, users};
 use moss_admin::metricshistory::{self, Ring, Sampler};
 use moss_admin::settings::{self, service::Applier, service::Service as Settings};
 use moss_catalog::Store;
@@ -39,7 +39,9 @@ use moss_platform::secrets::Secret;
 
 use moss_platform::live::Live;
 use moss_platform::timestamp::{Duration, Timestamp};
-use moss_playback::{activity, admission, mediabytes, progress, selection, sessions, signedlink};
+use moss_playback::{
+    activity, admission, history, mediabytes, progress, selection, sessions, signedlink,
+};
 use moss_search::online::OnlinePolicy;
 use moss_vodengine::storage::local;
 use tokio_util::sync::CancellationToken;
@@ -138,6 +140,10 @@ pub struct Deps {
     pub tmdb_base_url: String,
     /// The dashboard's process memory figures; `None` reports none.
     pub memory: Option<Arc<dyn moss_admin::dashboard::MemoryStats>>,
+    /// Restarts the whole process. `None` means the process cannot: the
+    /// settings answer says `can_restart: false` and the restart route is
+    /// not served.
+    pub restart: Option<moss_admin::settings::http::Restart>,
 }
 
 /// One metadata source, for the dashboard.
@@ -165,6 +171,8 @@ pub struct App {
     pub webdav: Arc<moss_files::serve::dav::Switch>,
     /// The NFS export (`KOWNIP_EXPORT_NFS_*`, live).
     pub nfs: Arc<moss_files::serve::nfs::Nfs>,
+    /// The listener for Jellyfin apps (`KOWNIP_EXPORT_JELLYFIN_*`, live).
+    pub jellyfin: Arc<moss_jellyfin::listener::Listener>,
     /// Opens on-demand files through the download engines, on this app's
     /// runtime.
     pub opener: Arc<dyn moss_vodengine::storage::stream::Opener>,
@@ -172,6 +180,15 @@ pub struct App {
     pub users: Arc<users::Service>,
     /// The live sign-in settings: public URL, passkeys, OpenID Connect provider.
     pub signin: Arc<moss_accounts::signin::SignIn>,
+    /// Sign-in sessions and the counts of failed sign-ins. One for the app,
+    /// so every listener shares the counts.
+    pub auth: Arc<auth::Service>,
+    /// One-time login codes.
+    pub login_codes: Arc<logincodes::Service>,
+    /// Device sign-in: a device with no keyboard signs in as a user who
+    /// approves its code. One for the app, so every listener shares its
+    /// rate limits.
+    pub device_signin: Arc<devicesignin::Service>,
     /// Library grants.
     pub access: Arc<access::Service>,
     /// Probes and packages media.
@@ -221,6 +238,8 @@ pub struct App {
     pub history: Arc<Ring>,
     /// The open playback sessions.
     pub sessions: Arc<sessions::Registry>,
+    /// The playback history recorder.
+    pub playback_history: Arc<history::Recorder>,
     /// The transcode admission limiter.
     pub transcode_limit: Arc<admission::Limiter>,
     /// The live settings.
@@ -255,6 +274,8 @@ pub struct App {
     metadata_max_age: Arc<AtomicI64>,
     /// The dashboard's process memory figures.
     pub memory: Arc<dyn moss_admin::dashboard::MemoryStats>,
+    /// Restarts the whole process; see [`Deps::restart`].
+    pub restart: Option<moss_admin::settings::http::Restart>,
     /// Finding and downloading new media; `None` when it is off.
     pub acquisition: Option<acquisition::Acquisition>,
     /// The shared built-in Usenet runtime (NNTP pool, segment cache, jobs).
@@ -452,6 +473,11 @@ impl App {
             let (active, transcodes) = sampled_sessions.counts(Timestamp::now());
             (active as i64, transcodes as i64)
         }));
+        // The daily record folds every sample and keeps the day's peaks and
+        // bytes in the database.
+        let daily = Arc::new(metricshistory::Daily::new(database.clone()));
+        let daily_sink = Arc::clone(&daily);
+        sampler.on_recorded = Some(Box::new(move |sample| daily_sink.record(sample)));
         let sampler = Arc::new(sampler);
 
         // 13. the admission limiter. The last viewer leaving wakes the
@@ -813,6 +839,20 @@ impl App {
         let progress_store = Arc::new(
             progress::Store::new(database.clone(), None).with_saved(Arc::clone(&prefetch_wake)),
         );
+        // The playback history: the rows a crash left open close first, then
+        // the recorder follows the session registry.
+        let playback_history = Arc::new(
+            history::Recorder::new(
+                history::Store::new(database.clone()),
+                Arc::clone(&session_reg),
+                Arc::clone(&progress_store),
+            )
+            .with_refusals(history::refusals::Store::new(database.clone())),
+        );
+        if let Err(error) = playback_history.close_left_open().await {
+            tracing::warn!(%error, "playback history: closing the rows left open failed");
+        }
+        playback_history.start(&background);
         // The .strm export; a catalog tree change, a scan or an access
         // change wakes it.
         let export_strm = Arc::new(
@@ -1105,8 +1145,9 @@ impl App {
             )
         };
 
-        // 26. start the sampler.
+        // 26. start the sampler and the daily record.
         sampler.start(&background);
+        daily.start(&background);
 
         // 27. the metadata max age and the title sweep.
         let metadata_max_age = Arc::new(AtomicI64::new(cfg.title_metadata_max_age.nanos()));
@@ -1145,7 +1186,101 @@ impl App {
         );
         let library_scan_schedule = Arc::new(Live::new(cfg.library_scan_schedule.clone()));
         let playback_ttl = Arc::new(AtomicI64::new(ttl.nanos()));
-        let preferences_db = database.clone();
+        let preferences_store = Arc::new(preferences::Store::new(database.clone(), None));
+
+        let auth = Arc::new(auth::Service::new(
+            Arc::clone(&user_service),
+            auth::Config::new(
+                cfg.auth_session_ttl,
+                cfg.auth_session_max_age,
+                cfg.cookie_secure,
+            ),
+        ));
+        let device_signin = Arc::new(devicesignin::Service::new(
+            database.clone(),
+            Arc::clone(&user_service),
+            Arc::clone(&auth),
+            Arc::new(Timestamp::now),
+        ));
+        // 28b. the listener for Jellyfin apps, on the sign-in services of
+        // every listener; it starts when the settings turn it on.
+        let jellyfin_media = Arc::new(moss_jellyfin::Media {
+            reads: moss_catalog::reads::Reads::new(
+                Arc::clone(&store),
+                Some(Arc::clone(&access_service) as Arc<dyn moss_platform::identity::Access>),
+            ),
+            progress: progress::Service::new(
+                Arc::clone(&progress_store),
+                Arc::new(progress::items::CatalogItems::new(Arc::clone(&store))),
+            )
+            .with_thresholds(Some(Arc::clone(&thresholds)))
+            .with_access(
+                Arc::clone(&access_service) as Arc<dyn moss_platform::identity::Access>,
+                Arc::clone(&store) as Arc<dyn progress::http::OwnerLibraries>,
+            ),
+            db: database.clone(),
+            data_dir: std::path::PathBuf::from(&cfg.data_dir),
+        });
+        let jellyfin_playback = Arc::new(moss_jellyfin::Playback {
+            start: crate::server::playback::start_service(crate::server::playback::StartParts {
+                store: Arc::clone(&store),
+                engine: Arc::clone(&engine),
+                signer: Arc::clone(&signer),
+                ttl: link_ttl(&playback_ttl),
+                progress: Arc::clone(&progress_store),
+                thresholds: Arc::clone(&thresholds),
+                defaults: Arc::clone(&playback_defaults),
+                preferences: Arc::clone(&preferences_store),
+                db: database.clone(),
+                access: Arc::clone(&access_service) as Arc<dyn moss_platform::identity::Access>,
+                prober: Arc::clone(&scanner) as Arc<dyn moss_catalog::probe::Prober>,
+                opener: Arc::clone(&opener),
+                admission: Arc::clone(&limit),
+                sessions: Arc::clone(&session_reg),
+                history: Arc::clone(&playback_history),
+            }),
+            downloads: moss_files::download::Downloads::new(
+                Arc::clone(&store),
+                Arc::clone(&signer),
+                link_ttl(&playback_ttl),
+            )
+            .with_access(Arc::clone(&access_service) as Arc<dyn moss_platform::identity::Access>)
+            .with_opener(Arc::clone(&opener)),
+            sessions: Arc::clone(&session_reg),
+            stopper: sessions::Stopper::new(Arc::clone(&session_reg), Arc::clone(&engine)),
+            engine: Arc::clone(&engine),
+            counter: Arc::clone(&media_bytes),
+        });
+        let jellyfin = match jellyfin_listener(
+            &cfg,
+            &database,
+            &auth,
+            &user_service,
+            &device_signin,
+            &server_name,
+            &signin,
+            &trusted_proxies,
+            jellyfin_media,
+            jellyfin_playback,
+            &background,
+        )
+        .await
+        {
+            Ok(jellyfin) => jellyfin,
+            Err(e) => {
+                return Err(fail_engine(
+                    format!("app: jellyfin: {e}"),
+                    &engine,
+                    owns_engine,
+                    &recorder,
+                    &database,
+                    &background,
+                )
+                .await);
+            }
+        };
+        jellyfin.set_schedules(Arc::clone(&schedules));
+        jellyfin.apply().await;
 
         // 29. the settings service with the applier: every setter from
         // `app.go` and `tasksettings.go`.
@@ -1184,6 +1319,7 @@ impl App {
             export_strm: Arc::clone(&export_strm),
             webdav: Arc::clone(&webdav),
             nfs: Arc::clone(&nfs),
+            jellyfin: Arc::clone(&jellyfin),
             background: background.clone(),
         }));
         let tls = Arc::<crate::tls::Tls>::default();
@@ -1309,6 +1445,11 @@ impl App {
                 }
             });
         }
+        let login_codes = Arc::new(logincodes::Service::new(
+            database.clone(),
+            Arc::clone(&user_service),
+            Arc::new(Timestamp::now),
+        ));
         let app = Arc::new(App {
             config: cfg,
             log,
@@ -1316,6 +1457,9 @@ impl App {
             store,
             users: user_service,
             signin,
+            auth,
+            login_codes,
+            device_signin,
             access: access_service,
             engine,
             search: search_index,
@@ -1337,13 +1481,14 @@ impl App {
             progress: progress_store,
             thresholds,
             playback_defaults,
-            preferences: Arc::new(preferences::Store::new(preferences_db, None)),
+            preferences: preferences_store,
             activity: recorder,
             metrics: registry,
             media_bytes,
             opener,
             history,
             sessions: session_reg,
+            playback_history,
             transcode_limit: limit,
             settings: settings_service,
             metadata_providers: provider_infos,
@@ -1363,11 +1508,13 @@ impl App {
                 .memory
                 .clone()
                 .unwrap_or_else(|| Arc::new(moss_admin::dashboard::NoMemory)),
+            restart: deps.restart.clone(),
             acquisition,
             usenet_runtime,
             export_strm,
             webdav,
             nfs,
+            jellyfin,
             background,
             closed: Mutex::new(false),
         });
@@ -1412,6 +1559,27 @@ impl App {
         Duration(self.playback_ttl.load(Ordering::Relaxed))
     }
 
+    /// What the playback start of `/api/v1` is built from.
+    pub(crate) fn start_parts(&self) -> crate::server::playback::StartParts {
+        crate::server::playback::StartParts {
+            store: Arc::clone(&self.store),
+            engine: Arc::clone(&self.engine),
+            signer: Arc::clone(&self.signer),
+            ttl: link_ttl(&self.playback_ttl),
+            progress: Arc::clone(&self.progress),
+            thresholds: Arc::clone(&self.thresholds),
+            defaults: Arc::clone(&self.playback_defaults),
+            preferences: Arc::clone(&self.preferences),
+            db: self.db.clone(),
+            access: Arc::clone(&self.access) as Arc<dyn moss_platform::identity::Access>,
+            prober: Arc::clone(&self.scanner) as Arc<dyn moss_catalog::probe::Prober>,
+            opener: Arc::clone(&self.opener),
+            admission: Arc::clone(&self.transcode_limit),
+            sessions: Arc::clone(&self.sessions),
+            history: Arc::clone(&self.playback_history),
+        }
+    }
+
     /// Whether a scan, metadata job or title move is queued, running or
     /// paused for the library. A store failure counts as busy.
     pub async fn busy(&self, library_id: &str) -> bool {
@@ -1450,6 +1618,7 @@ impl App {
         self.background.cancel();
         self.lounges.shutdown().await;
         self.nfs.close().await;
+        self.jellyfin.close().await;
         self.tasks.close().await;
         let left = self.background.close(SHUTDOWN_GRACE).await;
         if !left.is_empty() {
@@ -1543,12 +1712,17 @@ struct SettingsApplier {
     export_strm: Arc<moss_files::jobs::strm::Export>,
     webdav: Arc<moss_files::serve::dav::Switch>,
     nfs: Arc<moss_files::serve::nfs::Nfs>,
+    jellyfin: Arc<moss_jellyfin::listener::Listener>,
     background: Background,
 }
 
 impl live_settings::Components for SettingsApplier {
     fn set_nfs_setting(&self, key: &str, value: &SettingValue) {
         self.nfs.set_setting(key, value);
+    }
+
+    fn set_jellyfin_setting(&self, key: &str, value: &SettingValue) {
+        self.jellyfin.set_setting(key, value);
     }
 
     fn set_export_setting(&self, key: &str, value: &SettingValue) {
@@ -1824,6 +1998,74 @@ fn nfs_settings(cfg: &Config) -> moss_files::serve::nfs::Settings {
         port: cfg.export_nfs_port,
         key: cfg.export_mount_key.clone(),
         mount_path: cfg.export_mount_path.clone(),
+    }
+}
+
+/// The listener for Jellyfin apps, over the app's services, on the host of
+/// the web server's address (`KOWNIP_SERVER_HTTP_ADDR`).
+#[allow(clippy::too_many_arguments)]
+async fn jellyfin_listener(
+    cfg: &Config,
+    database: &Db,
+    auth: &Arc<auth::Service>,
+    users: &Arc<users::Service>,
+    device_signin: &Arc<devicesignin::Service>,
+    server_name: &Arc<Live<String>>,
+    signin: &Arc<moss_accounts::signin::SignIn>,
+    trusted_proxies: &Arc<TrustedProxies>,
+    media: Arc<moss_jellyfin::Media>,
+    playback: Arc<moss_jellyfin::Playback>,
+    background: &Background,
+) -> Result<Arc<moss_jellyfin::listener::Listener>> {
+    let id = moss_platform::server_values::server_id(database).await?;
+    let name = Arc::clone(server_name);
+    let public_url = Arc::clone(signin);
+    let context = moss_jellyfin::Context {
+        auth: Arc::clone(auth),
+        users: Arc::clone(users),
+        device_signin: Arc::clone(device_signin),
+        server: Arc::new(moss_jellyfin::Server::new(
+            id,
+            Arc::new(move || name.load().as_ref().clone()),
+            Arc::new(move || public_url.public_url()),
+        )),
+        trusted_proxies: Arc::clone(trusted_proxies),
+        media,
+        playback,
+    };
+    let serve = crate::server::listener::serve_other_port(
+        moss_jellyfin::router(context),
+        Arc::clone(trusted_proxies),
+    );
+    Ok(Arc::new(moss_jellyfin::listener::Listener::new(
+        &listen_host(&cfg.http_addr),
+        moss_jellyfin::listener::Settings {
+            enabled: cfg.export_jellyfin_enabled,
+            port: cfg.export_jellyfin_port,
+        },
+        serve,
+        background.clone(),
+    )))
+}
+
+/// Reads the playback link lifetime at every call.
+fn link_ttl(ttl: &Arc<AtomicI64>) -> Arc<dyn Fn() -> Duration + Send + Sync> {
+    let ttl = Arc::clone(ttl);
+    Arc::new(move || Duration(ttl.load(Ordering::Relaxed)))
+}
+
+/// The host of a listen address (`127.0.0.1:8080`, `[::]:8080`, `:8080`):
+/// all IPv4 addresses when it names none.
+fn listen_host(addr: &str) -> String {
+    let host = match addr.rfind(':') {
+        Some(i) => &addr[..i],
+        None => addr,
+    };
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    if host.is_empty() {
+        "0.0.0.0".to_string()
+    } else {
+        host.to_string()
     }
 }
 

@@ -54,6 +54,23 @@ test('a user sends the error with a note and sees what is sent', async () => {
   expect(sent.client.message).toContain('The server had a problem')
 })
 
+test('an error the browser met on its own is sent with what kow knows and no request id', async () => {
+  const calls = server({ is_admin: false })
+  const done = vi.fn()
+  const error = { title: "Can't play this", message: 'The browser could not decode the video.', kind: 'unknown' as const, at: new Date(), context: ['item: m1', 'stream: mode transcode'] }
+  render(signedIn(<ErrorDialog error={error} onClose={() => {}} onDone={done} />))
+  expect(screen.queryByText(/cannot be sent to the admin/)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'View report' }))
+  expect(screen.getByText(/stream: mode transcode/)).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Send to admin' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+  await waitFor(() => expect(done).toHaveBeenCalledWith('Sent to the admin.'))
+  const sent = JSON.parse(calls.find((c) => c.url.endsWith('/api/v1/issues'))?.body ?? '{}')
+  expect(sent.request_id).toBeUndefined()
+  expect(sent.client).toMatchObject({ message: 'The browser could not decode the video.', details: 'item: m1\nstream: mode transcode' })
+})
+
 test('an admin sees Save as issue and the server log in the report', async () => {
   server({ is_admin: true })
   render(signedIn(<ErrorDialog error={failed('req-1')} onClose={() => {}} />))

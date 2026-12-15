@@ -51,10 +51,10 @@ fn failure(context: &str, error: impl std::fmt::Display) -> Failure {
 impl Handler {
     /// Answers not found for a series in a library the user may not see.
     async fn guard_series(&self, user: &identity::User, id: &str) -> Result<(), Failure> {
-        if self.access.is_none() {
+        if self.service.access.is_none() {
             return Ok(());
         }
-        let visible = identity::visible(Some(user), self.access.as_deref())
+        let visible = identity::visible(Some(user), self.service.access.as_deref())
             .await
             .map_err(|e| Failure::internal(SeriesError(e.to_string())))?;
         if !self
@@ -75,6 +75,7 @@ pub(super) async fn series_progress(
     request: Request,
 ) -> Result<Response, Failure> {
     let (episodes, ok) = h
+        .service
         .items
         .series_episodes(&id)
         .await
@@ -84,12 +85,14 @@ pub(super) async fn series_progress(
     }
     h.guard_series(&user, &id).await?;
     let missing = h
+        .service
         .items
         .series_missing(&id)
         .await
         .map_err(|e| failure("missing episodes", e))?;
     // One connection for the two reads (handoff O34).
     let mut conn = h
+        .service
         .store
         .db()
         .acquire()
@@ -97,6 +100,7 @@ pub(super) async fn series_progress(
         .map_err(|e| failure("acquire", e))?;
     let mut db = moss_platform::db::DbRef::Conn(&mut conn);
     let revision = h
+        .service
         .store
         .revision_on(&mut db, &user.id)
         .await
@@ -123,6 +127,7 @@ pub(super) async fn series_progress(
         Revalidate::Proceed(headers) => headers,
     };
     let entries = h
+        .service
         .store
         .list_for_owners_on(&mut db, &user.id, KIND_EPISODE, &episodes)
         .await

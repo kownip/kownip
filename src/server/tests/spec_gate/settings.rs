@@ -3,8 +3,12 @@
 
 use serde_json::json;
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+
 use super::world::World;
-use super::{get, patch, post, put, Report};
+use super::{get, patch, post, put, Gate, Report};
+use crate::app::Deps;
 use crate::tls::{self, testing::TestCert};
 use moss_platform::background::Background;
 
@@ -40,11 +44,38 @@ async fn tls(g: &super::Gate) {
     background.close(std::time::Duration::ZERO).await;
 }
 
+/// A process that can restart itself: the route calls the hook once for an
+/// admin and never for anyone else.
+pub(super) async fn restart() -> Report {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&calls);
+    let deps = Deps {
+        restart: Some(Arc::new(move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+        })),
+        ..Deps::default()
+    };
+    let g = Gate::with(deps, |_| {}).await;
+    let config = g.send(get("/api/v1/admin/config"), 200).await;
+    assert_eq!(config.json["can_restart"], true);
+    g.send(post("/api/v1/admin/server/restart").anon(), 401)
+        .await;
+    g.send(post("/api/v1/admin/server/restart").viewer(), 403)
+        .await;
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    g.send(post("/api/v1/admin/server/restart"), 202).await;
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    g.report()
+}
+
 pub(super) async fn run() -> Report {
     let w = World::build().await;
     let g = &w.g;
     let config = g.send(get("/api/v1/admin/config"), 200).await;
     assert!(config.json["settings"].is_array() || config.json.is_object());
+    // This process cannot restart itself: the route is not there.
+    assert_eq!(config.json["can_restart"], false);
+    g.send(post("/api/v1/admin/server/restart"), 404).await;
     g.send(
         patch("/api/v1/admin/config").json(json!({"KOWNIP_SEARCH_ONLINE_PER_MINUTE": 7})),
         200,

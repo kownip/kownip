@@ -14,6 +14,9 @@ use moss_platform::timestamp::{Duration, Timestamp};
 /// sample covers the longer gap.
 const MIN_ELAPSED: Duration = Duration(moss_platform::timestamp::SECOND.0);
 
+/// Receives each recorded sample.
+pub type SampleSink = Box<dyn Fn(&Sample) + Send + Sync>;
+
 /// Writes one sample into a [`Ring`] per interval. It is the only writer.
 pub struct Sampler {
     ring: Arc<Ring>,
@@ -26,6 +29,8 @@ pub struct Sampler {
     /// Receives the cumulative process CPU after every recorded sample. The
     /// `/metrics` counter is fed from it.
     pub on_sample: Option<Box<dyn Fn(Duration) + Send + Sync>>,
+    /// Receives every recorded sample; the daily record folds them.
+    pub on_recorded: Option<SampleSink>,
     state: Mutex<State>,
 }
 
@@ -52,6 +57,7 @@ impl Sampler {
             now: Mutex::new(Box::new(Timestamp::now)),
             streams: None,
             on_sample: None,
+            on_recorded: None,
             state: Mutex::new(State::default()),
         }
     }
@@ -165,6 +171,7 @@ impl Sampler {
             time: at,
             process_pct: 100.0 * (fresh.0 as f64 / 1e9) / elapsed_seconds,
             out_bytes_per_s: (bytes.saturating_sub(prev_bytes)) as f64 / elapsed_seconds,
+            bytes: Some(bytes.saturating_sub(prev_bytes)),
             ..Sample::default()
         };
         if let Some(host) = self.read_host() {
@@ -176,6 +183,9 @@ impl Sampler {
             sample.transcodes = Some(transcodes);
         }
 
+        if let Some(on_recorded) = &self.on_recorded {
+            on_recorded(&sample);
+        }
         self.ring.put(sample);
         {
             let mut state = self.state.lock().expect("metricshistory: state lock");

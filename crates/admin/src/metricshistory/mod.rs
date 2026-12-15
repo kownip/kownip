@@ -3,13 +3,16 @@
 //! `/video/` as a rate. Port of `internal/admin/metricshistory`.
 //!
 //! A sampler writes one sample every [`INTERVAL`] into a [`Ring`];
-//! `GET /api/v1/admin/metrics` reads it. History is lost on restart.
+//! `GET /api/v1/admin/metrics` reads it. The ring is lost on restart; the
+//! per-day peaks and bytes are kept in the database by [`daily`].
 
 pub mod cpu;
+pub mod daily;
 pub mod http;
 pub mod sampler;
 
 pub use cpu::{new_cpu, CpuSource};
+pub use daily::Daily;
 pub use sampler::Sampler;
 
 use std::sync::Mutex;
@@ -37,6 +40,9 @@ pub struct Sample {
     /// The media bytes moss sent on `/video/` per second since the previous
     /// sample.
     pub out_bytes_per_s: f64,
+    /// The media bytes moss sent since the previous sample, from the byte
+    /// counter; absent when it was not read (an averaged bucket).
+    pub bytes: Option<u64>,
     /// Playback viewers, absent until the count is wired in.
     pub streams: Option<i64>,
     /// Running transcodes, absent until the count is wired in.

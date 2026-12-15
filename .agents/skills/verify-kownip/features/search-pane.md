@@ -10,7 +10,8 @@ Enter opens the first result. The pane keeps recent searches and leads to the fu
 - `pane-enter` Enter on a query opens the first result's page and closes the pane.
 - `pane-recent` lists recent searches when the field is empty. Clear removes them.
 - `pane-miss` a query with no match shows `Titles 0` and still offers the full search.
-- `pane-chip` the filters (All, Titles, Libraries, My requests, Settings, and System for an admin) limit the groups.
+- `pane-chip` the filters (All, Titles, Libraries, Settings, My requests while acquisition is on, and System for an
+  admin) limit the groups.
 - `pane-page` Enter on an empty field, or the round search button, opens the full search page.
 - `pane-tip` the first time the pane opens, a tip about `/` shows once.
 
@@ -26,6 +27,8 @@ Preconditions:
 
 - `doctor` is all `ok`.
 - The movie `The Biggest Little Farm: The Return` and the library `Silver Screen` are in the copy.
+- The search index has the copy's libraries. If `pane-chip` finds no `Silver Screen`, the copied index lacks its
+  library rows: `POST /api/v1/admin/search/reindex` as the admin rebuilds it. Report it as a product gap.
 
 Run `node --no-warnings $V drive search-pane`. The steps:
 
@@ -34,7 +37,8 @@ Run `node --no-warnings $V drive search-pane`. The steps:
 - **Titles.** Fill `biggest little`. The answer of `GET /api/v1/search?q=biggest little` holds the movie
   (`pane-titles.search.json`). The pane shows a button whose name starts with the movie title, and the button
   `See all results for “biggest little”`.
-- **Enter.** Press Enter in the field. The pane closes. The URL is `#/title/<id>` and the page shows the title.
+- **Enter.** Press Enter in the field. The pane closes and the first answer opens: `#/title/<id>` for a held
+  title, or the request card (a dialog, closed with `Close`) when the first answer is a title no library holds.
 - **Recent.** Go to Home and choose the Search button in toolbar "Main". The pane shows `Recent searches` and a
   button `biggest little`. Choose `Clear`: `Recent searches` goes away.
 - **Miss.** Fill `qzxvykw`. The label `Titles 0` and `See all results for “qzxvykw”` show.
@@ -59,4 +63,6 @@ Not in the journey yet: the round search button with a query, the arrow keys thr
 - `/` does nothing while a text field has focus or a modal dialog is open. Click the page body first.
 - The `Titles` filter button and the `Titles` label have the same text. Use `.hm-lab` for the label.
 - Results come 180 ms after the last key. Wait for the answer or the element.
+- moss ranks by match first, so a title no library holds can come before the held one. Take the first item from
+  the saved answer, not from this file.
 - `My requests` shows "No requests in this mock" (2026-12-09). It is not a feature to prove yet.

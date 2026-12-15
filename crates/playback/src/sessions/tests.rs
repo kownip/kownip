@@ -89,3 +89,95 @@ fn readers_hide_expired_sessions_without_a_sweep() {
         "the sweep dropped the expired session"
     );
 }
+
+#[test]
+fn a_followed_registry_keeps_an_expired_session_until_a_read_after_its_grace() {
+    let registry = new_registry();
+    registry.follow();
+    let id = start_at(&registry, t0(), "remux");
+    let expiry = t0().add(secs(3600));
+    // Hidden from the readers at once, but still held for the recorder.
+    let after = |ms: i64| Timestamp(expiry.0 + ms);
+    assert_eq!(registry.counts(after(1_000)), (0, 0));
+    assert!(registry.snapshot(after(2_000)).is_empty());
+    let state = |ms: i64| registry.states(after(ms));
+    assert_eq!(state(3_000)[0].liveness, Liveness::Expired);
+    registry.add_bytes(&id, 7, after(4_000));
+    assert_eq!(state(5_000)[0].bytes, 7);
+    // The read after the grace is the last: it says Over, then the session goes.
+    assert_eq!(state(GRACE_MS)[0].liveness, Liveness::Over);
+    assert!(state(GRACE_MS + 2_000).is_empty());
+}
+
+#[test]
+fn an_unfollowed_registry_drops_an_expired_session_at_once() {
+    let registry = new_registry();
+    start_at(&registry, t0(), "remux");
+    let late = Timestamp(t0().add(secs(3600)).0 + 2_000);
+    registry.counts(late);
+    assert!(registry.states(late).is_empty());
+}
+
+#[test]
+fn only_the_owner_stops_a_session_and_it_stays_stopped() {
+    let registry = new_registry();
+    registry.follow();
+    let id = start_at(&registry, t0(), "remux");
+    let now = Timestamp(t0().0 + 10_000);
+    assert!(registry.stop(&id, "someone-else", now).is_none());
+    assert!(registry.stop("nope", "local", now).is_none());
+    assert_eq!(registry.counts(now), (1, 0));
+    assert!(registry.stop(&id, "local", now).is_some());
+    // Gone from the readers, not credited, and reported stopped.
+    assert_eq!(registry.counts(now), (0, 0));
+    assert!(!registry.touch(&id, now));
+    let states = registry.states(now);
+    assert_eq!(
+        (states[0].liveness, states[0].stopped),
+        (Liveness::Expired, true)
+    );
+    // A second stop changes nothing.
+    assert!(registry
+        .stop(&id, "local", Timestamp(now.0 + 5_000))
+        .is_none());
+    assert_eq!(registry.owner(&id).as_deref(), Some("local"));
+    assert_eq!(
+        registry.states(Timestamp(now.0 + GRACE_MS))[0].liveness,
+        Liveness::Over
+    );
+}
+
+#[test]
+fn stop_ends_the_callers_session_and_says_whether_the_file_plays_on() {
+    let registry = new_registry();
+    let first = start_at(&registry, t0(), "transcode");
+    let second = start_at(&registry, t0(), "transcode");
+
+    assert!(
+        registry.stop(&first, "someone-else", t0()).is_none(),
+        "another user's"
+    );
+    assert!(registry.stop("unknown", "local", t0()).is_none());
+
+    let stopped = registry.stop(&first, "local", t0()).expect("stopped");
+    assert_eq!(stopped.session.file_id, "file-1");
+    assert!(
+        stopped.file_still_played,
+        "the second session plays the file"
+    );
+    assert_eq!(registry.snapshot(t0()).len(), 1);
+    assert!(registry.stop(&first, "local", t0()).is_none(), "only once");
+
+    // A session that went quiet past the drop gap is not a viewer any more.
+    let later = t0().add(secs(TEST_DROP + 1));
+    assert!(registry.touch(&second, later.sub(secs(TEST_DROP + 1))));
+    let third = start_at(&registry, later, "transcode");
+    let stopped = registry.stop(&third, "local", later).expect("stopped");
+    assert!(
+        !stopped.file_still_played,
+        "the quiet session does not count"
+    );
+    // A quiet session whose link is still valid still stops: the history
+    // records that the player stopped it.
+    assert!(registry.stop(&second, "local", later).is_some(), "dropped");
+}

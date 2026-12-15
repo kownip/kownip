@@ -139,6 +139,62 @@ async fn titles_sort_and_filter_errors() {
 // --- movie detail ------------------------------------------------------
 
 #[tokio::test]
+async fn titles_page_by_offset_with_a_total() {
+    let env = env().await;
+    seed_titles(&env).await;
+
+    let reply = env
+        .get("/api/v1/titles?sort=title&offset=1&limit=2&total=true")
+        .await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert_eq!(reply.titles(), ["Bravo", "Charlie"]);
+    assert_eq!(reply.json()["total"], 4);
+    assert_eq!(reply.json()["has_more"], true);
+    let cursor = reply.next_cursor().expect("a cursor after the page");
+    let rest = env
+        .get(&format!("/api/v1/titles?sort=title&cursor={cursor}"))
+        .await;
+    assert_eq!(rest.titles(), ["Delta"]);
+
+    let past = env.get("/api/v1/titles?sort=title&offset=10").await;
+    assert_eq!(past.status, 200, "{}", past.text());
+    assert_eq!(past.item_count(), 0);
+    assert_eq!(past.json()["has_more"], false);
+
+    // The total is sent only when asked for, and follows the filters.
+    let plain = env.get("/api/v1/titles?sort=title").await;
+    assert!(plain.json().get("total").is_none(), "{}", plain.text());
+    let movies = env
+        .get("/api/v1/titles?kind=movie&total=true&limit=1")
+        .await;
+    assert_eq!(movies.json()["total"], 3);
+
+    let first = env.get("/api/v1/titles?sort=title&limit=1").await;
+    let cursor = first.next_cursor().expect("cursor");
+    for (target, code) in [
+        (
+            format!("/api/v1/titles?sort=title&cursor={cursor}&offset=1"),
+            "invalid_offset",
+        ),
+        (
+            format!("/api/v1/titles?sort=title&cursor={cursor}&offset=0"),
+            "invalid_offset",
+        ),
+        ("/api/v1/titles?offset=-1".to_string(), "invalid_offset"),
+        ("/api/v1/titles?offset=two".to_string(), "invalid_offset"),
+        ("/api/v1/titles?total=maybe".to_string(), "invalid_query"),
+    ] {
+        let reply = env.get(&target).await;
+        assert_eq!(
+            (reply.status, reply.error_code().as_str()),
+            (400, code),
+            "{target}: {}",
+            reply.text()
+        );
+    }
+}
+
+#[tokio::test]
 async fn movie_detail() {
     let env = env().await;
     let library = films(&env.store).await;

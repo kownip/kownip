@@ -14,6 +14,26 @@ const COLUMNS: &str =
 /// Bounds the ids sent in one IN list.
 const OWNER_BATCH: usize = 500;
 
+/// What [`Store::episode_counts`] counts by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EpisodeGroup {
+    /// By series.
+    Series,
+    /// By season.
+    Season,
+}
+
+/// The episodes of one series or season.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct EpisodeCounts {
+    /// Episodes with a file.
+    pub episodes: i64,
+    /// Of those, the ones watched.
+    pub watched: i64,
+    /// The seasons those episodes are in.
+    pub seasons: i64,
+}
+
 /// Reads and writes the `watch_progress` table.
 pub struct Store {
     conn: Db,
@@ -214,6 +234,100 @@ impl Store {
                 out.push(scan_entry(&row)?);
             }
             start = end;
+        }
+        Ok(out)
+    }
+
+    /// Returns the newest entries of every user that record a playback (a
+    /// position or a finish), newest first: the dashboard's recently watched.
+    pub async fn list_recent(&self, limit: i64) -> Result<Vec<Entry>> {
+        let rows = self
+            .conn
+            .query(&format!(
+                "SELECT {COLUMNS}
+		FROM watch_progress
+		WHERE position_ms > 0 OR watched = TRUE
+		ORDER BY updated_at DESC, user_id, owner_id
+		LIMIT ?"
+            ))
+            .bind(limit)
+            .fetch_all(&self.conn)
+            .await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in rows {
+            out.push(scan_entry(&row)?);
+        }
+        Ok(out)
+    }
+
+    /// Returns the entries of `kind` of `user` that record a playback (a
+    /// position or a finish), newest first.
+    pub async fn list_played(&self, user: &str, kind: &str, limit: i64) -> Result<Vec<Entry>> {
+        let rows = self
+            .conn
+            .query(&format!(
+                "SELECT {COLUMNS}
+		FROM watch_progress
+		WHERE user_id = ? AND owner_kind = ? AND (position_ms > 0 OR watched = TRUE)
+		ORDER BY updated_at DESC, owner_id
+		LIMIT ?"
+            ))
+            .bind(user.to_string())
+            .bind(kind.to_string())
+            .bind(limit)
+            .fetch_all(&self.conn)
+            .await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in rows {
+            out.push(scan_entry(&row)?);
+        }
+        Ok(out)
+    }
+
+    /// For each of `ids` (series or seasons, as `group` says): how many of
+    /// its episodes have a file, and how many of those `user` has watched.
+    /// An id with no such episode is left out.
+    pub async fn episode_counts(
+        &self,
+        user: &str,
+        group: EpisodeGroup,
+        ids: &[String],
+    ) -> Result<std::collections::HashMap<String, EpisodeCounts>> {
+        let column = match group {
+            EpisodeGroup::Series => "series_id",
+            EpisodeGroup::Season => "season_id",
+        };
+        let mut out = std::collections::HashMap::new();
+        for batch in ids.chunks(OWNER_BATCH) {
+            let marks: Vec<&str> = batch.iter().map(|_| "?").collect();
+            let mut query = self
+                .conn
+                .query(&format!(
+                    "SELECT e.{column} AS id, COUNT(*) AS episodes,
+			COUNT(DISTINCT e.season_id) AS seasons,
+			COALESCE(SUM(CASE WHEN p.watched = TRUE THEN 1 ELSE 0 END), 0) AS watched
+		FROM episodes e
+		LEFT JOIN watch_progress p
+			ON p.user_id = ? AND p.owner_kind = ? AND p.owner_id = e.id
+		WHERE e.has_file = TRUE AND e.{column} IN ({})
+		GROUP BY e.{column}",
+                    marks.join(", ")
+                ))
+                .bind(user.to_string())
+                .bind(super::KIND_EPISODE);
+            for id in batch {
+                query = query.bind(id.clone());
+            }
+            for row in query.fetch_all(&self.conn).await? {
+                out.insert(
+                    row.get("id")?,
+                    EpisodeCounts {
+                        episodes: row.get("episodes")?,
+                        watched: row.get("watched")?,
+                        seasons: row.get("seasons")?,
+                    },
+                );
+            }
         }
         Ok(out)
     }

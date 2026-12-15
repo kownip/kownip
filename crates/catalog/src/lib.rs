@@ -3,6 +3,7 @@
 //! with their own steps).
 #![deny(unsafe_code)]
 
+pub mod art_files;
 pub mod browse;
 pub mod codes;
 pub mod collections;
@@ -18,6 +19,7 @@ pub mod metadata_store;
 pub mod monitoring;
 pub mod parse;
 pub mod probe;
+pub mod reads;
 pub mod signin_art;
 pub mod tables;
 mod title_delete;
@@ -255,8 +257,10 @@ pub struct MovieListing {
     pub playable: bool,
     /// At least one live file exists (a monitored title may have none yet).
     pub available: bool,
-    /// A poster image record exists.
-    pub has_poster: bool,
+    /// The id of the poster image, when it has one.
+    pub poster: Option<String>,
+    /// The id of the backdrop image, when it has one.
+    pub backdrop: Option<String>,
 }
 
 /// A show.
@@ -327,8 +331,10 @@ pub struct SeriesListing {
     pub playable: bool,
     /// At least one live file exists (a monitored title may have none yet).
     pub available: bool,
-    /// A poster image record exists.
-    pub has_poster: bool,
+    /// The id of the poster image, when it has one.
+    pub poster: Option<String>,
+    /// The id of the backdrop image, when it has one.
+    pub backdrop: Option<String>,
 }
 
 /// What saving a guide left for the caller to do.
@@ -675,19 +681,26 @@ pub trait Indexer: Send + Sync {
     ) -> (String, Vec<String>);
 }
 
-/// The two flags and sort key a listing query appends.
+/// The order of a title list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TitleSort {
+pub enum TitleSort {
+    /// Newest added first.
     AddedDesc,
+    /// Newest release first.
     ReleaseDesc,
+    /// Best rated first.
     RatingDesc,
+    /// By sort title.
     Title,
+    /// Newest arrival first: a movie's first file, a series' newest episode.
     EpisodeAddedDesc,
+    /// Newest air date first: a movie's release, a series' newest episode.
     EpisodeAiredDesc,
 }
 
 impl TitleSort {
-    fn parse(value: &str) -> Option<TitleSort> {
+    /// The sort a query value names.
+    pub fn parse(value: &str) -> Option<TitleSort> {
         match value {
             "added_desc" => Some(TitleSort::AddedDesc),
             "release_desc" => Some(TitleSort::ReleaseDesc),
@@ -699,7 +712,8 @@ impl TitleSort {
         }
     }
 
-    fn as_str(self) -> &'static str {
+    /// The query value of the sort.
+    pub fn as_str(self) -> &'static str {
         match self {
             TitleSort::AddedDesc => "added_desc",
             TitleSort::ReleaseDesc => "release_desc",
@@ -877,8 +891,10 @@ pub struct TitleQuery {
     pub search: String,
     /// Where the page starts.
     pub after: Option<TitleCursor>,
-    /// Rows returned at most.
-    pub limit: i64,
+    /// Rows skipped after the cursor.
+    pub offset: i64,
+    /// Rows returned at most; `None` returns every row.
+    pub limit: Option<i64>,
 }
 
 /// Which columns a [`SortKey`] carries.

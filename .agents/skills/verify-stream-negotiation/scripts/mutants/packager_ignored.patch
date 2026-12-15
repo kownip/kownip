@@ -1,0 +1,12 @@
+diff --git a/crates/playback/src/selection/mod.rs b/crates/playback/src/selection/mod.rs
+index 250e10e4..7265b209 100644
+--- a/crates/playback/src/selection/mod.rs
++++ b/crates/playback/src/selection/mod.rs
+@@ -1317,7 +1317,6 @@ fn caps_supports(caps: &Capabilities, protocol: &str, packager: &str) -> bool {
+ 
+ fn profile_allows(profile: &ClientProfile, protocol: &str, packager: &str) -> bool {
+     profile.protocols.iter().any(|value| value == protocol)
+-        && profile.packagers.iter().any(|value| value == packager)
+ }
+ 
+ fn verdict_reasons(tracks: &[Track], verdict: &Verdict) -> Vec<UnavailableTrack> {

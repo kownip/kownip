@@ -1,13 +1,13 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type RefObject, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAcquisition, useErrorToast, useServerInfo, useToast } from '@kow/shared'
 import { useRoomPlay } from '../../lounge/roomPlay'
-import { episodeQuery, itemSubtitleKeys, seasonQuery, itemSubtitleQuery, progressKeys, progressQuery, seriesEpisodesQuery, seriesProgressKeys } from '../../queries/titles'
+import { episodeQuery, itemSubtitleKeys, seasonQuery, itemSubtitleQuery, progressKeys, progressQuery, seriesEpisodesQuery, seriesProgressKeys, seriesProgressQuery } from '../../queries/titles'
 import { saveSubtitle, setWatched, type Progress, type SavedPick, type SubtitlePick } from '../playback'
 import { subtitleChoices, type SubtitleChoice } from '../specs'
 import { mainFile } from '../titleMore'
 import { watchChanged } from '../../changed'
-import { type OwnedEpisode, type Play, type Series, heldOnly, isHeldSeason } from './model'
+import { type OwnedEpisode, type Play, type Series, heldOnly, isHeldSeason, isOwned } from './model'
 
 export function useProgress(id: string | undefined) {
   return useQuery(progressQuery(id))
@@ -50,7 +50,7 @@ export function usePlayer(movieId?: string) {
   const selectSubtitle = (n: number | undefined, choices: SubtitleChoice[]) => {
     setBurn(n)
     const choice = choices.find((c) => c.number === n)
-    setSubtitlePick(n === undefined ? { off: true } : choice?.picture ? { burn: n } : { track: n })
+    setSubtitlePick(n === undefined ? { off: true } : choice?.burn ? { burn: n } : { track: n })
   }
   const [fileId, setFileId] = useState<string>()
   const [audio, setAudio] = useState<string>()
@@ -62,11 +62,31 @@ export function useWatchedToggle() {
   const client = useQueryClient()
   const showError = useErrorToast()
   return (itemId: string, progress: Progress | null | undefined, durationMs: number, seriesId?: string) => {
-    setWatched(itemId, !progress?.watched, durationMs)
+    // An episode with no runtime still needs a positive duration: moss refuses a save of 0.
+    setWatched(itemId, !progress?.watched, durationMs > 0 ? durationMs : progress?.duration_ms || 1)
       .then(() => { watchChanged(client) })
       .then(() => Promise.all([client.invalidateQueries({ queryKey: progressKeys.item(itemId) }), ...(seriesId ? [client.invalidateQueries({ queryKey: seriesProgressKeys.series(seriesId) })] : [])]))
       .catch((err: unknown) => showError(err, "Couldn't save the watched state"))
   }
+}
+
+/** Marks every episode the server holds watched, or clears them all when each one already is watched. */
+export function useSeriesWatchedToggle(seriesId: string) {
+  const client = useQueryClient()
+  const showError = useErrorToast()
+  const guide = useSeriesGuide(seriesId).data
+  const progress = useQuery(seriesProgressQuery(seriesId)).data
+  const byId = new Map(progress?.items.map((entry) => [entry.episode_id, entry]) ?? [])
+  const episodes = (guide?.items ?? []).filter(isOwned)
+  const watched = episodes.length > 0 && episodes.every((e) => byId.get(e.id)?.watched)
+  const toggle = () => {
+    const changes = watched ? episodes : episodes.filter((e) => !byId.get(e.id)?.watched)
+    Promise.all(changes.map((e) => setWatched(e.id, !watched, (e.runtime_s ?? 0) * 1000 || byId.get(e.id)?.duration_ms || 1)))
+      .then(() => { watchChanged(client) })
+      .catch((err: unknown) => showError(err, "Couldn't save the watched state"))
+      .finally(() => Promise.all([client.invalidateQueries({ queryKey: seriesProgressKeys.series(seriesId) }), client.invalidateQueries({ queryKey: progressKeys.all })]))
+  }
+  return { watched, toggle, enabled: episodes.length > 0 }
 }
 
 /** Folds a selected episode row's action labels into icons, one at a time, until the actions fit on one row: Details
@@ -77,10 +97,13 @@ export function useFoldedLabels(active: boolean, labels: string) {
   useLayoutEffect(() => {
     const row = ref.current
     if (!row || !active) return
+    // The last action (Subtitles) sits at the row's right edge, so the actions always fill the row exactly. The browser
+    // rounds scrollWidth and clientWidth in different ways, and at a fractional width (a scaled display, page zoom) a
+    // full row can read 1px over: without the 1px allowance every label folds. A real overflow is wider than a pixel.
     const fit = () => {
       for (let fold = 0; fold <= 3; fold++) {
         row.dataset.fold = String(fold)
-        if (row.scrollWidth <= row.clientWidth) return
+        if (row.scrollWidth <= row.clientWidth + 1) return
       }
     }
     fit()
@@ -89,6 +112,47 @@ export function useFoldedLabels(active: boolean, labels: string) {
     return () => watch?.disconnect()
   }, [active, labels])
   return ref
+}
+
+/** The element that scrolls the page around `el`: the nearest scrolling ancestor (the drawer body of a sheet), else the document. */
+function pageScroller(el: HTMLElement): HTMLElement {
+  for (let up = el.parentElement; up; up = up.parentElement) {
+    const { overflowY } = getComputedStyle(up)
+    if ((overflowY === 'auto' || overflowY === 'scroll') && up.scrollHeight > up.clientHeight) return up
+  }
+  return (document.scrollingElement as HTMLElement | null) ?? document.documentElement
+}
+
+/**
+ * Wheel scrolling over the episode list moves the page first. Down: the list scrolls only after the page is at its
+ * end. Up: the list goes back to its top before the page moves. What one wheel event does not use on the first goes
+ * to the second. Off while `on` is false (the list fills the window, or a phone, where the page alone scrolls).
+ */
+export function useListAfterPage(list: RefObject<HTMLElement | null>, on: boolean, key: unknown) {
+  useLayoutEffect(() => {
+    const el = list.current
+    if (!el || !on) return
+    const wheel = (event: WheelEvent) => {
+      if (event.ctrlKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return
+      const page = pageScroller(el)
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? page.clientHeight : 1
+      const delta = event.deltaY * unit
+      const pageRoom = page.scrollHeight - page.clientHeight - page.scrollTop
+      if (delta > 0 && pageRoom > 1) {
+        event.preventDefault()
+        const used = Math.min(delta, pageRoom)
+        page.scrollBy({ top: used, behavior: 'instant' })
+        if (delta > used) el.scrollBy({ top: delta - used, behavior: 'instant' })
+      } else if (delta < 0 && el.scrollTop > 0) {
+        event.preventDefault()
+        const used = Math.min(-delta, el.scrollTop)
+        el.scrollBy({ top: -used, behavior: 'instant' })
+        if (-delta > used) page.scrollBy({ top: delta + used, behavior: 'instant' })
+      }
+    }
+    el.addEventListener('wheel', wheel, { passive: false })
+    return () => el.removeEventListener('wheel', wheel)
+  }, [list, on, key])
 }
 
 /** The dialog behind "File info…": what is on disk, for the person who asks. */
@@ -104,7 +168,7 @@ export function useEpisodeSubtitle(ep: OwnedEpisode, on: boolean) {
   const subtitle = savedPick && ('track' in savedPick ? savedPick.track : 'burn' in savedPick ? savedPick.burn : undefined)
   const selectSubtitle = (n: number | undefined) => {
     const choice = subtitleChoices(file).find((c) => c.number === n)
-    const pick: SavedPick = n === undefined ? { off: true } : choice?.picture ? { burn: n } : { track: n }
+    const pick: SavedPick = n === undefined ? { off: true } : choice?.burn ? { burn: n } : { track: n }
     void client.cancelQueries({ queryKey: itemSubtitleKeys.one(ep.id) })
     client.setQueryData(itemSubtitleKeys.one(ep.id), { pick, fileId: file?.id })
     void saveSubtitle(ep.id, pick, file?.id).catch(() => { toast("Couldn't save subtitle choice"); void client.invalidateQueries({ queryKey: itemSubtitleKeys.one(ep.id) }) })

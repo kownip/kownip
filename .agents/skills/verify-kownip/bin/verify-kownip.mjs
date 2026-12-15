@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // verify-kownip: start a private moss and kow, check them, drive journeys in a browser, and stop them.
 // Usage (from anywhere):
-//   node <skill>/bin/verify-kownip.mjs launch [--fresh]
+//   node <skill>/bin/verify-kownip.mjs launch [--fresh | --usenet]
 //   node <skill>/bin/verify-kownip.mjs doctor
 //   node <skill>/bin/verify-kownip.mjs drive <journey name or path to .mjs> [--phone] [--webkit]
 //   node <skill>/bin/verify-kownip.mjs stop
@@ -9,7 +9,7 @@
 // Read SKILL.md next to this folder before you use it.
 import { spawn, spawnSync, execFileSync } from 'node:child_process'
 import { once } from 'node:events'
-import { closeSync, cpSync, createWriteStream, openSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, closeSync, cpSync, createWriteStream, openSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -27,16 +27,29 @@ const RESERVED = new Set([8080, 5174, 4174, 5175, 18080, 18090, 23976])
 const ADMIN = { username: process.env.VERIFY_ADMIN_USER ?? 'admin', password: process.env.VERIFY_ADMIN_PASSWORD ?? 'password12341234' }
 // The data that moss needs to show the catalog. Not copied: backups, logs, the Usenet cache, transcode output.
 const COPIED = ['settings.toml', 'oidc', 'segments', 'images']
+// --usenet: the most Usenet connections this run may configure. The provider allows 100 over every client, and the
+// developer's own moss holds 50 of them.
+const USENET_CAP = 4
+// --usenet: the seed tables a new server gets. Libraries are left out: theirs point at the real media.
+const USENET_SEED_TABLES = ['download_clients', 'indexers', 'custom_formats', 'quality_profiles', 'quality_sizes']
 // What the moss binary is built from, from the repo root. A commit that changes nothing here needs no rebuild.
 const MOSS_SOURCES = ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'src', 'crates', 'vendor', 'migrations', 'api']
 
 function die(msg) { console.error(`verify-kownip: ${msg}`); process.exit(1) }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-/** Walks up from the served kow folder, then from this skill's own checkout, until `rel` exists. A worktree often has
-    no moss build and no `.data` above it; the skill's checkout (the main one) does. */
+/** The main checkout of this repo (the folder that holds the shared `.git`), when the skill runs from a worktree. */
+function mainCheckout() {
+  try {
+    const common = execFileSync('git', ['-C', SKILL, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+    return dirname(common)
+  } catch { return undefined }
+}
+
+/** Walks up from the served kow folder, then from this skill's own checkout, then from the main checkout, until `rel`
+    exists. A worktree often has no moss build and no `.data` above it; the main checkout does. */
 function findUp(rel) {
-  for (const start of [KOW, resolve(SKILL, '..', '..', '..')]) {
+  for (const start of [KOW, resolve(SKILL, '..', '..', '..'), mainCheckout()].filter(Boolean)) {
     for (let dir = start; ; dir = dirname(dir)) {
       if (existsSync(join(dir, rel))) return join(dir, rel)
       if (dirname(dir) === dir) break
@@ -45,6 +58,7 @@ function findUp(rel) {
   return undefined
 }
 const mossBinary = () => process.env.VERIFY_MOSS_BIN ?? findUp('target/debug/moss') ?? die('no moss binary: run `cargo build -p moss --bin moss` in the repo root, or set VERIFY_MOSS_BIN')
+const seedSource = () => process.env.VERIFY_SEED_DIR ?? findUp('.secrets/moss-seed/seed.sql')?.replace(/\/seed\.sql$/, '') ?? die('no seed: set VERIFY_SEED_DIR to the folder with seed.sql and secret.key (./dev seed-export writes it)')
 const dataSource = () => process.env.VERIFY_DATA_SRC ?? findUp('.data/moss.db')?.replace(/\/moss\.db$/, '') ?? die('no data folder with moss.db: set VERIFY_DATA_SRC')
 
 const readState = () => (existsSync(STATE_FILE) ? JSON.parse(readFileSync(STATE_FILE, 'utf8')) : null)
@@ -146,6 +160,53 @@ async function setUpFresh(s) {
   }
 }
 
+/** --usenet, before moss's first start: the seed's key, so moss can open the seed's sealed passwords. */
+function seedKey(seed, data) {
+  const key = join(seed, 'secret.key')
+  if (!existsSync(key)) throw new Error(`the seed has no secret.key (${key}): its passwords cannot be opened`)
+  mkdirSync(data, { recursive: true })
+  cpSync(key, join(data, 'secret.key'))
+  chmodSync(join(data, 'secret.key'), 0o600)
+}
+
+/** --usenet, with moss stopped: the seed's download clients, indexers and quality settings, each Usenet client capped
+    at USENET_CAP connections with the quick `header` check, and nothing else of the seed. */
+async function seedAccounts(seed, data) {
+  const { DatabaseSync } = await import('node:sqlite')
+  const lines = readFileSync(join(seed, 'seed.sql'), 'utf8').split('\n')
+  const wanted = lines.filter((l) => USENET_SEED_TABLES.some((t) => l.startsWith(`DELETE FROM ${t};`) || l.startsWith(`INSERT INTO ${t} (`)))
+  if (!wanted.some((l) => l.startsWith('INSERT INTO download_clients ('))) throw new Error('the seed has no download client')
+  const db = new DatabaseSync(join(data, 'moss.db'))
+  try {
+    db.exec('PRAGMA foreign_keys = ON; BEGIN')
+    for (const l of wanted) db.exec(l)
+    const clients = db.prepare("SELECT id, body FROM download_clients WHERE json_extract(body, '$.kind') = 'usenet'").all()
+    const cap = Math.max(1, Math.floor(USENET_CAP / Math.max(1, clients.length)))
+    for (const c of clients) db.prepare("UPDATE download_clients SET body = json_set(body, '$.connections', CAST(? AS INTEGER), '$.verify', 'header', '$.on_demand', json('true')) WHERE id = ?").run(cap, c.id)
+    db.exec('COMMIT')
+  } catch (e) {
+    try { db.exec('ROLLBACK') } catch { /* not in a transaction */ }
+    throw e
+  } finally { db.close() }
+}
+
+/** --usenet: the movie library a request imports into. Its folder stays empty: an on-demand file has nothing on disk. */
+async function setUpUsenet(s) {
+  const res = await fetch(`${s.mossUrl}/api/v1/auth/setup`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...ADMIN, display_name: 'Admin' }) })
+  if (!res.ok) throw new Error(`first-run setup failed: ${res.status}`)
+  const admin = await session(s.mossUrl, ADMIN)
+  mkdirSync(join(s.root, 'movies'), { recursive: true })
+  await admin.post('/api/v1/libraries', { name: USENET_LIBRARY, kind: 'movies', root_path: join(s.root, 'movies') })
+}
+const USENET_LIBRARY = 'Movies 4K'
+
+/** The Usenet connections a moss process group holds open. */
+function usenetSockets(pid) {
+  let out = ''
+  try { out = execFileSync('lsof', ['-nP', '-a', '-g', String(pid), '-iTCP', '-sTCP:ESTABLISHED'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }) } catch { /* none */ }
+  return out.split('\n').filter((l) => /->\S+:(119|563)\b/.test(l))
+}
+
 /** A consistent copy of the data, without download clients and indexers (as `./dev clean` does): moss starts
     background work by itself, and on a copy it would use the real accounts (the Usenet account has a hard limit). */
 async function copyData(src, dest) {
@@ -168,23 +229,27 @@ async function copyData(src, dest) {
   }
 }
 
-async function launch(fresh) {
+async function launch(mode) {
+  const fresh = mode === 'fresh'
+  const usenet = mode === 'usenet'
   const old = readState()
   if (old && old.pids.some(groupAlive)) die(`run ${old.run} is still up (${old.appUrl}). Run \`stop\` first.`)
   if (old) rmSync(STATE_FILE)
   const bin = mossBinary()
-  const src = fresh ? null : dataSource()
+  const src = fresh || usenet ? null : dataSource()
+  const seed = usenet ? seedSource() : null
   const stubBin = fresh && (findUp('target/debug/tmdb-stub') ?? die('no tmdb-stub binary: run `make tmdb-stub` in the repo root'))
   const run = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
   const evidence = join(STATE_DIR, 'evidence', run)
   mkdirSync(evidence, { recursive: true })
   const root = mkdtempSync(join(tmpdir(), ROOT_PREFIX))
   const data = join(root, 'data')
-  const state = { run, root, evidence, pids: [], mossBin: bin, mossBinMtime: statSync(bin).mtimeMs, dataSrc: src, fresh }
+  const state = { run, root, evidence, pids: [], mossBin: bin, mossBinMtime: statSync(bin).mtimeMs, dataSrc: src, fresh, usenet }
   const save = () => writeFileSync(STATE_FILE, JSON.stringify(state, null, 2))
   save()
   try {
     if (fresh) makeMedia(root)
+    else if (usenet) seedKey(seed, data)
     else await copyData(src, data)
     const mossPort = await freePort()
     const appPort = await freePort()
@@ -202,10 +267,23 @@ async function launch(fresh) {
     } else {
       state.mossEnv.KOWNIP_ACQUISITION_ENABLED = 'true' // the other journeys use requests; a copy without clients would start with them off
     }
-    const moss = await spawnMoss(state)
+    let moss = await spawnMoss(state)
     state.pids.push(moss.pid)
     save()
     await waitOk(`${state.mossUrl}/healthz`, 'moss', 120_000, moss)
+    if (usenet) {
+      // The first start made the schema and the defaults. The accounts go in with moss stopped, so it never runs
+      // with a client that has more than USENET_CAP connections; then the admin and the library.
+      process.kill(-moss.pid, 'SIGTERM')
+      for (let i = 0; i < 160 && groupAlive(moss.pid); i++) await sleep(250)
+      if (groupAlive(moss.pid)) process.kill(-moss.pid, 'SIGKILL')
+      await seedAccounts(seed, data)
+      moss = await spawnMoss(state)
+      state.pids[0] = moss.pid
+      save()
+      await waitOk(`${state.mossUrl}/healthz`, 'moss', 120_000, moss)
+      await setUpUsenet(state)
+    }
     const kow = await start(join(KOW, 'node_modules', '.bin', 'vite'), ['--host', '127.0.0.1', '--port', String(appPort), '--strictPort'],
       { KOW_API_TARGET: state.mossUrl, FORCE_COLOR: '0' }, join(KOW, 'apps', 'app'), join(evidence, 'kow.log'))
     state.pids.push(kow.pid)
@@ -222,8 +300,9 @@ async function launch(fresh) {
     // Usable means: the admin can sign in, nothing can download, a viewer exists and search answers for them.
     const admin = await session(state.mossUrl, ADMIN)
     const acquisition = await acquisitionOn(state.mossUrl)
-    if (acquisition !== !fresh) throw new Error(`moss says acquisition is ${acquisition}: a fresh install starts with it off, a copy with it on`)
-    if (acquisition && await acquisitionAccounts(admin)) throw new Error('the copy has download clients or indexers')
+    if (acquisition !== !fresh) throw new Error(`moss says acquisition is ${acquisition}: a fresh install starts with it off, a copy and --usenet with it on`)
+    if (usenet) await usenetCapped(admin)
+    else if (acquisition && await acquisitionAccounts(admin)) throw new Error('the copy has download clients or indexers')
     const username = `verify${run.replace(/\D/g, '').slice(-10)}`
     const viewer = { username, password: `${username}pass1234` }
     const made = await admin.post('/api/v1/admin/users', viewer)
@@ -249,7 +328,17 @@ async function launch(fresh) {
     await stop({ quiet: true })
     process.exit(1)
   }
-  console.log(JSON.stringify({ run, fresh, appUrl: state.appUrl, mossUrl: state.mossUrl, mossBin: bin, evidence, viewer: state.viewer.username, admin: ADMIN.username }, null, 2))
+  console.log(JSON.stringify({ run, mode, appUrl: state.appUrl, mossUrl: state.mossUrl, mossBin: bin, evidence, viewer: state.viewer.username, admin: ADMIN.username }, null, 2))
+}
+
+/** --usenet: the clients moss reports hold USENET_CAP connections at most, all together. */
+async function usenetCapped(admin) {
+  const body = await admin.get('/api/v1/admin/download-clients')
+  const usenet = (body.items ?? body).filter((c) => c.kind === 'usenet')
+  if (!usenet.length) throw new Error('no Usenet download client')
+  const total = usenet.reduce((n, c) => n + (c.connections ?? 0), 0)
+  if (total > USENET_CAP) throw new Error(`the Usenet clients have ${total} connections, more than ${USENET_CAP}`)
+  return `${usenet.length} client(s), ${total} connection(s)`
 }
 
 async function doctor() {
@@ -283,17 +372,24 @@ async function doctor() {
     if (s.mossBinMtime < committed) throw new Error(`moss has commits after this build: run \`cargo build -p moss --bin moss\` in ${repo}, then stop and launch. If cargo compiles nothing, the build already has them: \`touch ${s.mossBin}\``)
   })
   await check('admin and viewer sign-in', async () => { await session(s.mossUrl, s.admin); await session(s.mossUrl, s.viewer) })
-  await check('no download clients or indexers', async () => {
-    if (!await acquisitionOn(s.mossUrl)) return 'acquisition is off'
-    const n = await acquisitionAccounts(await session(s.mossUrl, s.admin))
-    if (n) throw new Error(`${n} configured`)
-  })
-  await check('moss has no Usenet connection', () => {
-    let out = ''
-    try { out = execFileSync('lsof', ['-nP', '-a', '-g', String(s.pids[0]), '-iTCP', '-sTCP:ESTABLISHED'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }) } catch { /* none */ }
-    const nntp = out.split('\n').filter((l) => /->\S+:(119|563)\b/.test(l))
-    if (nntp.length) throw new Error(nntp.join(' | '))
-  })
+  if (s.usenet) {
+    await check('Usenet clients capped', async () => usenetCapped(await session(s.mossUrl, s.admin)))
+    await check(`moss holds at most ${USENET_CAP} Usenet connections`, () => {
+      const open = usenetSockets(s.pids[0])
+      if (open.length > USENET_CAP) throw new Error(`${open.length} open`)
+      return `${open.length} open`
+    })
+  } else {
+    await check('no download clients or indexers', async () => {
+      if (!await acquisitionOn(s.mossUrl)) return 'acquisition is off'
+      const n = await acquisitionAccounts(await session(s.mossUrl, s.admin))
+      if (n) throw new Error(`${n} configured`)
+    })
+    await check('moss has no Usenet connection', () => {
+      const nntp = usenetSockets(s.pids[0])
+      if (nntp.length) throw new Error(nntp.join(' | '))
+    })
+  }
   if (problems.length) { console.log(`doctor: ${problems.length} problem(s). Do not drive this instance.`); process.exit(1) }
   console.log(`doctor: run ${s.run} is ready at ${s.appUrl}`)
 }
@@ -304,15 +400,21 @@ async function drive(name, phone, webkit) {
   const file = name.endsWith('.mjs') ? (isAbsolute(name) ? name : resolve(name)) : join(SKILL, 'journeys', `${name}.mjs`)
   if (!existsSync(file)) die(`no journey at ${file}`)
   // Playwright is installed in kow, and this file is outside kow: resolve it from there.
-  const { chromium, webkit: webkitType, expect } = createRequire(join(KOW, 'package.json'))('@playwright/test')
-  const out = join(s.evidence, `${basename(file, '.mjs')}${phone ? '-phone' : ''}${webkit ? '-webkit' : ''}`)
+  const playwright = createRequire(join(KOW, 'package.json'))('@playwright/test')
+  const { expect } = playwright
+  // VERIFY_BROWSER: chrome (Google Chrome, the default when installed), chromium (Playwright's, without the
+  // proprietary codecs) or webkit (Safari's engine). Codec support differs between them.
+  // --webkit is the short form of VERIFY_BROWSER=webkit.
+  const engine = webkit ? 'webkit' : (process.env.VERIFY_BROWSER ?? 'chrome')
+  if (!['chrome', 'chromium', 'webkit'].includes(engine)) die(`VERIFY_BROWSER must be chrome, chromium or webkit, not ${engine}`)
+  const out = join(s.evidence, `${basename(file, '.mjs')}${phone ? '-phone' : ''}${webkit || process.env.VERIFY_BROWSER ? `-${engine}` : ''}`)
   rmSync(out, { recursive: true, force: true }) // a new drive of a journey replaces its old evidence, never mixes with it
   mkdirSync(out, { recursive: true })
   const log = createWriteStream(join(out, 'steps.log'))
   const step = (msg) => { const line = `${new Date().toISOString()} ${msg}`; console.log(line); log.write(`${line}\n`) }
-  const chrome = ['/Applications/Google Chrome.app', '/opt/google/chrome/chrome'].some(existsSync)
-  // --webkit drives Playwright's WebKit, Safari's engine, for bugs that only Safari draws.
-  const browser = webkit ? await webkitType.launch({ headless: true }) : await chromium.launch({ headless: true, ...(chrome ? { channel: 'chrome' } : {}) })
+  const chrome = engine === 'chrome' && ['/Applications/Google Chrome.app', '/opt/google/chrome/chrome'].some(existsSync)
+  const browser = await playwright[engine === 'webkit' ? 'webkit' : 'chromium'].launch({ headless: true, ...(chrome ? { channel: 'chrome' } : {}) })
+  step(`browser ${engine === 'webkit' ? 'webkit' : chrome ? 'chrome' : 'chromium'} ${browser.version()}`)
   const app = (route = '/') => `${s.appUrl}/app/#${route}`
   let page // the page opened last: the one a failure shows
   /** A signed-in page for `who` ('viewer' or 'admin'), desktop 1280x800 or phone 390x844, or `opts.viewport`. */
@@ -337,7 +439,7 @@ async function drive(name, phone, webkit) {
   try {
     const journey = (await import(pathToFileURL(file).href)).default
     const first = await open()
-    await journey({ page: first, open, app, expect, step, evidence, saveJson, api, restartMoss: () => restartMoss(s), phone, webkit, evidenceDir: out, state: { fresh: !!s.fresh, appUrl: s.appUrl, mossUrl: s.mossUrl } })
+    await journey({ page: first, open, app, expect, step, evidence, saveJson, api, restartMoss: () => restartMoss(s), phone, webkit: engine === 'webkit', evidenceDir: out, state: { fresh: !!s.fresh, usenet: !!s.usenet, appUrl: s.appUrl, mossUrl: s.mossUrl, root: s.root } })
     step('PASS')
   } catch (err) {
     step(`FAIL ${err.message.split('\n')[0]}`)
@@ -427,7 +529,10 @@ async function stop({ quiet = false } = {}) {
 }
 
 const [cmd, ...rest] = process.argv.slice(2)
-if (cmd === 'launch') await launch(rest.includes('--fresh'))
+if (cmd === 'launch') {
+  if (rest.includes('--fresh') && rest.includes('--usenet')) die('choose one of --fresh and --usenet')
+  await launch(rest.includes('--fresh') ? 'fresh' : rest.includes('--usenet') ? 'usenet' : 'copy')
+}
 else if (cmd === 'doctor') await doctor()
 else if (cmd === 'measure') await measurePng(rest[0], rest[1])
 else if (cmd === 'drive') await drive(rest.find((a) => !a.startsWith('--')), rest.includes('--phone'), rest.includes('--webkit'))
@@ -436,4 +541,4 @@ else if (cmd === 'fuzz') {
   await fuzz(rest.find((a, i) => !a.startsWith('--') && rest[i - 1] !== '--time'), { admin: rest.includes('--admin'), phone: rest.includes('--phone'),
     time: rest.includes('--time') ? time : '3m', expectViolation: rest.includes('--expect-violation') })
 } else if (cmd === 'stop') await stop()
-else die('usage: verify-kownip.mjs launch [--fresh] | doctor | drive <journey> [--phone] [--webkit] | measure <png> <jobs> | fuzz <spec> [--admin] [--phone] [--time 3m] [--expect-violation] | stop')
+else die('usage: verify-kownip.mjs launch [--fresh | --usenet] | doctor | drive <journey> [--phone] [--webkit] | measure <png> <jobs> | fuzz <spec> [--admin] [--phone] [--time 3m] [--expect-violation] | stop')

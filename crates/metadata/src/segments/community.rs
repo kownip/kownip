@@ -947,6 +947,7 @@ impl Community {
                 ("segments", segments.into()),
             ],
         );
+        super::tasks::add_found(&rt, &[segments]).await;
         Ok(())
     }
 }

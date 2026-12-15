@@ -39,6 +39,20 @@ pub(super) async fn run() -> Report {
         200,
     )
     .await;
+    let counted = g
+        .send(get("/api/v1/titles").q("offset=1&limit=1&total=true"), 200)
+        .await;
+    assert!(
+        counted.json["total"].as_i64().is_some(),
+        "total=true answers a total: {}",
+        counted.json
+    );
+    g.send(
+        get("/api/v1/titles").q(&format!("cursor={cursor}&offset=1")),
+        400,
+    )
+    .await;
+    g.send(get("/api/v1/titles").q("offset=-1"), 400).await;
     g.send(get("/api/v1/titles").q("limit=0"), 400).await;
     g.send(get("/api/v1/titles").q("sort=sideways"), 400).await;
     g.send(get("/api/v1/titles").anon(), 401).await;

@@ -42,6 +42,11 @@ html[data-reduced-motion] .kow-set-fade { translate: none; }
 .kow-set-control { position: relative; display: flex; align-items: center; justify-content: flex-end; gap: 10px; min-width: 0; }
 .kow-set-control .kow-input { width: 168px; text-align: right; }
 .kow-set-extra { grid-column: 1 / -1; display: grid; min-width: 0; }
+/* A row with an icon: the icon, the text, the control; what spans the row starts under the text. */
+.kow-set-row[data-icon] { grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 14px; }
+.kow-set-row[data-icon] > .kow-set-control { margin-left: 14px; }
+.kow-set-row[data-icon] > .kow-set-extra { grid-column: 2 / -1; }
+.kow-set-icon { display: flex; }
 /* The stamp hangs under the control, out of the layout, so showing it moves nothing. */
 .kow-set-stamp { position: absolute; top: calc(100% + 4px); right: 0; color: var(--accent); font-size: var(--fs-xs); font-weight: 500; white-space: nowrap; pointer-events: none; }
 .kow-set-stamp:not(:empty) { animation: kow-set-stamp-in var(--dur-base) var(--ease-out); --reduced-animation: var(--reduced-fade); }
@@ -73,3 +78,8 @@ html[data-reduced-motion] .kow-set-fade { translate: none; }
 }
 
 @keyframes kow-set-stamp-in { from { opacity: 0; } }
+/* Narrow, with an icon: the icon keeps its column; the control drops under the text. */
+@media (max-width: 860px) {
+  .kow-set-row[data-icon] { grid-template-columns: auto minmax(0, 1fr); }
+  .kow-set-row[data-icon] > .kow-set-control { grid-column: 2; margin-left: 0; }
+}

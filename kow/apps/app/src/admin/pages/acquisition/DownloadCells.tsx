@@ -68,13 +68,15 @@ export const formatsTitle = (g: Pick<Grab, 'custom_formats' | 'languages'>) =>
 /** The total custom format score, for sorting. */
 export const formatScore = (g: Pick<Grab, 'custom_formats'>) => g.custom_formats.reduce((sum, f) => sum + f.score, 0)
 
-/** The Status cell: the word in its tone with the percent, the bar while the percent is known, and the detail line. */
+/** The Status cell, one line: the word in its tone, the detail (cut short; the cell's hover text has it whole), the
+    percent, and a thin bar under them while the percent is known. */
 export function StatusCell({ word, tone, percent, detail }: { word: string; tone: StatusTone; percent: number | null; detail: { text: string; error: boolean } }) {
   const bar = percent != null && !detail.error
   return (
     <>
       <span className="dl-st">
         <span className={`dl-word tone-${tone}`}>{word}</span>
+        {detail.text && <span className={detail.error ? 'dl-t3 dl-error' : 'dl-t3'}>{detail.text}</span>}
         {bar && <span className="dl-pct">{percent}%</span>}
       </span>
       {bar && (
@@ -82,7 +84,6 @@ export function StatusCell({ word, tone, percent, detail }: { word: string; tone
           <span style={{ width: `${Math.min(100, Math.max(0, percent))}%` }} />
         </span>
       )}
-      {detail.text && <span className={detail.error ? 'dl-t3 dl-error' : 'dl-t3'}>{detail.text}</span>}
     </>
   )
 }
@@ -154,7 +155,7 @@ export const Summary = ({ children }: { children: ReactNode }) => <p className="
 // The columns the queue and one request's downloads share. Title takes the slack.
 export const TITLE_COLUMN = { id: 'title', header: 'Title', hideable: false, minWidth: 240, cellClassName: 'dl-title', label: false } as const
 
-export const EPISODE_COLUMN = { id: 'episode', header: 'Episode', defaultWidth: 136, cellClassName: 'dl-episode', label: false } as const
+export const EPISODE_COLUMN = { id: 'episode', header: 'Episode', defaultWidth: 240, cellClassName: 'dl-episode', label: false } as const
 
 export const QUALITY_COLUMN = { id: 'quality', header: 'Quality', defaultWidth: 156, cellClassName: 'dl-quality', label: false } as const
 

@@ -1,4 +1,4 @@
-import { queryOptions, useQueryClient, useQuery } from '@tanstack/react-query'
+import { queryOptions, useMutation, useQueryClient, useQuery } from '@tanstack/react-query'
 import { api, POLL, pollWhile, serverInfoKeys, type ApiAnswer, type components } from '@kow/shared'
 import { useRefreshInterval } from '../../prefs'
 import { useGuardedMutation } from '../recentSignIn'
@@ -73,5 +73,32 @@ export function usePatchSettings() {
       // A reset sends null for the key, so `in` covers a reset too.
       if (['KOWNIP_SERVER_NAME', 'KOWNIP_SERVER_PUBLIC_URL', 'KOWNIP_ACCOUNTS_SIGNIN_METHODS', 'KOWNIP_SIGNIN_ARTWORK'].some((k) => k in patch)) void queryClient.invalidateQueries({ queryKey: serverInfoKeys.all })
     },
+  })
+}
+
+/** How long a restart may take before kow gives up: a start can read every library again. */
+const RESTART_WAIT_MS = 120_000
+/** When the running process started. It is the only sign of a new process. */
+const startedAt = async () => (await api.get('/api/v1/admin/dashboard', { query: { jobs: 0, activity: 0, watching: 0 } })).server.started_at
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+/** Restart the server and wait until the new process answers (a different `started_at`). While the server is stopped
+    the check fails, as expected, and is asked again. Every answer is read again afterwards: a start reads the settings
+    anew. Rejects when the server does not answer in time. */
+export function useRestartServer() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async () => {
+      const before = await startedAt()
+      await api.post('/api/v1/admin/server/restart')
+      const until = Date.now() + RESTART_WAIT_MS
+      while (Date.now() < until) {
+        await sleep(POLL.live / 2)
+        const now = await startedAt().catch(() => before)
+        if (now !== before) return
+      }
+      throw new Error('The server did not answer again. Check that it runs.')
+    },
+    onSuccess: () => queryClient.invalidateQueries(),
   })
 }

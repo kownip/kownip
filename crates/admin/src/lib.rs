@@ -12,6 +12,7 @@ pub mod dashboard;
 pub mod diagnostics;
 pub mod hardware;
 pub mod images;
+pub mod insights;
 pub mod issues;
 pub mod jobsapi;
 pub mod metricshistory;

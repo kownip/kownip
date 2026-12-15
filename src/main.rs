@@ -1,5 +1,6 @@
 //! Command moss runs the media server. Port of `cmd/moss`.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use moss::app::{App, Deps, SHUTDOWN_GRACE};
@@ -19,14 +20,32 @@ mod tests;
 static ALLOC: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
 fn main() {
-    if let Err(error) = run(std::env::args().skip(1).collect()) {
-        // A failure after logging started is in the log already, and on
-        // stderr unless stderr is off.
-        if error.print {
-            eprintln!("system: {}", error.message);
+    match run(std::env::args().skip(1).collect()) {
+        Ok(Ended::Stopped) => {}
+        // Logging and the data directory are closed by now. The call returns
+        // only when the new process could not start.
+        Ok(Ended::Restart) => {
+            eprintln!("system: restart: {}", restart_process());
+            std::process::exit(1);
         }
-        std::process::exit(1);
+        Err(error) => {
+            // A failure after logging started is in the log already, and on
+            // stderr unless stderr is off.
+            if error.print {
+                eprintln!("system: {}", error.message);
+            }
+            std::process::exit(1);
+        }
     }
+}
+
+/// How a run of the server ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ended {
+    /// A signal stopped it.
+    Stopped,
+    /// An admin asked for a restart (`POST /api/v1/admin/server/restart`).
+    Restart,
 }
 
 /// Why [`run`] failed, and whether `main` still has to print it.
@@ -48,7 +67,7 @@ impl From<String> for RunError {
 /// Reads the flags, sets the data directory, starts logging and serves until
 /// a signal. Logging starts before the configuration is read, so a
 /// configuration error reaches `moss.log` and `logs.db` too.
-fn run(args: Vec<String>) -> Result<(), RunError> {
+fn run(args: Vec<String>) -> Result<Ended, RunError> {
     let mut ephemeral = false;
     for arg in &args {
         match arg.as_str() {
@@ -69,7 +88,9 @@ fn run(args: Vec<String>) -> Result<(), RunError> {
     let stderr = opts.stderr;
     let (levels, guard) = logs::init(opts);
     logs::install_panic_hook();
-    let result = run_server(levels);
+    // A restart starts the process again with the same arguments, which would
+    // make a new temporary data directory: an ephemeral server cannot restart.
+    let result = run_server(levels, !ephemeral);
     if let Err(error) = &result {
         tracing::error!(target: logs::STARTUP_TARGET, "system: {error}");
     }
@@ -127,7 +148,7 @@ fn moss_temp_suffix() -> u128 {
 
 /// Loads the configuration and serves until a signal. The app sets the level
 /// and the other log settings once the stored settings are read.
-fn run_server(handle: Arc<logs::Levels>) -> Result<(), String> {
+fn run_server(handle: Arc<logs::Levels>, can_restart: bool) -> Result<Ended, String> {
     let cfg = moss_config::load().map_err(|e| e.to_string())?;
     cfg.validate().map_err(|e| e.to_string())?;
     let handle: Arc<dyn Handle> = handle;
@@ -142,30 +163,40 @@ fn run_server(handle: Arc<logs::Levels>) -> Result<(), String> {
             tracing::info!("{line}");
         }
     });
-    runtime.block_on(serve(cfg, handle, note))
+    runtime.block_on(serve(cfg, handle, note, can_restart))
 }
 
 /// Where the three startup lines go: Go's injected `*slog.Logger` in tests.
 pub type Note = Arc<dyn Fn(&str, bool) + Send + Sync>;
 
-/// Serves HTTP until `shutdown` ends, then shuts down in order: stop taking
-/// requests, then stop the engine and the database.
-async fn serve(cfg: Config, handle: Arc<dyn Handle>, note: Note) -> Result<(), String> {
-    serve_until(cfg, handle, note, CancellationToken::new()).await
+/// Serves HTTP until a signal or a restart request, then shuts down in order:
+/// stop taking requests, then stop the engine and the database.
+async fn serve(
+    cfg: Config,
+    handle: Arc<dyn Handle>,
+    note: Note,
+    can_restart: bool,
+) -> Result<Ended, String> {
+    serve_until(cfg, handle, note, CancellationToken::new(), can_restart).await
 }
 
-/// [`serve`], also until `shutdown` is cancelled.
+/// [`serve`], also until `shutdown` is cancelled. With `can_restart`, an
+/// admin can end the run with [`Ended::Restart`].
 async fn serve_until(
     cfg: Config,
     handle: Arc<dyn Handle>,
     note: Note,
     shutdown: CancellationToken,
-) -> Result<(), String> {
+    can_restart: bool,
+) -> Result<Ended, String> {
+    let restarting = Arc::new(AtomicBool::new(false));
+    let restart = can_restart.then(|| restart_hook(&restarting, &shutdown));
     let app = App::new(
         cfg.clone(),
         Deps {
             log_handle: Some(Arc::clone(&handle)),
             memory: Some(Arc::new(JemallocStats)),
+            restart,
             ..Deps::default()
         },
     )
@@ -200,9 +231,73 @@ async fn serve_until(
         .serve(&app, router, shutdown, SHUTDOWN_GRACE)
         .await;
 
-    note("shutting down", false);
+    let restart = restarting.load(Ordering::SeqCst);
+    note(
+        if restart {
+            "restarting"
+        } else {
+            "shutting down"
+        },
+        false,
+    );
     app.close().await?;
-    served
+    served?;
+    Ok(if restart {
+        Ended::Restart
+    } else {
+        Ended::Stopped
+    })
+}
+
+/// The hook the admin restart route calls: it marks the run as a restart and
+/// stops the server, which then shuts down as for a signal.
+fn restart_hook(
+    restarting: &Arc<AtomicBool>,
+    shutdown: &CancellationToken,
+) -> moss_admin::settings::http::Restart {
+    let (restarting, stop) = (Arc::clone(restarting), shutdown.clone());
+    Arc::new(move || {
+        restarting.store(true, Ordering::SeqCst);
+        stop.cancel();
+    })
+}
+
+/// Starts this program again with the same arguments, in place of this
+/// process where the system allows it (Unix: same process id, so a container
+/// stays up). Returns only the reason it could not.
+fn restart_process() -> String {
+    let exe = match std::env::current_exe() {
+        Ok(exe) => exe,
+        Err(e) => return format!("cannot find this program: {e}"),
+    };
+    // Linux names a replaced file "<path> (deleted)": the path is the new one.
+    let exe = match exe.to_str().and_then(|s| s.strip_suffix(" (deleted)")) {
+        Some(path) => std::path::PathBuf::from(path),
+        None => exe,
+    };
+    let mut args = std::env::args_os();
+    let name = args.next();
+    let mut command = std::process::Command::new(&exe);
+    command.args(args);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        if let Some(name) = name {
+            command.arg0(name);
+        }
+        // Returns only on failure.
+        format!("cannot start {}: {}", exe.display(), command.exec())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = name;
+        match command.spawn() {
+            // The listeners and the database are closed already: the new
+            // process can take them.
+            Ok(_) => std::process::exit(0),
+            Err(e) => format!("cannot start {}: {e}", exe.display()),
+        }
+    }
 }
 
 /// Waits for SIGINT or SIGTERM.

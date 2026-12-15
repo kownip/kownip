@@ -3,7 +3,9 @@
 // Run: node <skill>/bin/verify-kownip.mjs drive player-subtitle-size
 const SERIES = /JUJUTSU KAISEN/i
 const QUERY = 'jujutsu'
-const TRACK = /^English \[ASS\]$/
+// The menu shows the format as a tag beside the language (`.pm-opt-badge`), not in brackets.
+const LANGUAGE = /^English$/
+const FORMAT = /^ASS$/
 // Width x height, and a label. The tall and the very wide windows put bars around the 16:9 picture.
 const WINDOWS = [[1280, 720, 'wide'], [700, 1100, 'tall'], [1500, 500, 'very-wide'], [1280, 720, 'wide-again']]
 
@@ -27,7 +29,7 @@ export default async function playerSubtitleSize({ page, app, expect, step, evid
   saveJson('sub-size-track.options', await options.allInnerTexts())
   await evidence(page, 'sub-size-track')
   // Picking an option closes the menu. Escape would ask to close the player.
-  await options.filter({ hasText: TRACK }).first().click()
+  await options.filter({ has: page.locator('.pm-opt-label', { hasText: LANGUAGE }) }).filter({ has: page.locator('.pm-opt-badge', { hasText: FORMAT }) }).first().click()
 
   step('sub-size-cue: wait for a cue in the viewer\'s style, then pause on it')
   const cue = player.locator('.kow-subtitle').first()

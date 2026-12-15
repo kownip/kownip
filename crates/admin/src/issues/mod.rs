@@ -1,9 +1,15 @@
 //! Issues: errors a user sent to the admin. The server builds and keeps a
 //! scrubbed snapshot of the troubleshooting report, so an issue outlives the
 //! stored log. Any signed-in user may send one for their own request; an
-//! admin may send one for any request. Admins read, resolve and delete them.
+//! admin may send one for any request. An error the browser met without a
+//! failed request (a video it could not decode) is sent with no request id:
+//! the browser describes it, and the report holds the end of the log. An
+//! issue may name the title it is about (`item_id`): a viewer reports a
+//! problem with a film or an episode, and the report lists its files. Admins
+//! read, resolve and delete issues.
 
 pub mod http;
+mod item;
 
 #[cfg(test)]
 mod tests;
@@ -37,6 +43,10 @@ const RATE_MAX_USERS: usize = 10_000;
 pub const RESOLVED_MAX_AGE_MS: i64 = 30 * DAY.0 / 1_000_000;
 /// The longest value of a `client` field.
 const MAX_CLIENT_CHARS: usize = 300;
+/// The longest `client.details`.
+pub const MAX_DETAILS_CHARS: usize = 4000;
+/// The code of an issue sent without a request.
+pub const CLIENT_ERROR: &str = "client_error";
 /// The longest request id.
 const MAX_ID: usize = 128;
 
@@ -84,14 +94,24 @@ pub struct Client {
     /// The error message kow showed.
     #[serde(default)]
     pub message: Option<String>,
+    /// What kow knows about the error, as lines of text (for a playback
+    /// error: the stream, the choice and what the browser said).
+    #[serde(default)]
+    pub details: Option<String>,
 }
 
 /// The body of `POST /api/v1/issues`.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SendBody {
-    /// The request that failed: the `X-Request-Id` moss sent.
-    pub request_id: String,
+    /// The request that failed: the `X-Request-Id` moss sent. Left out for
+    /// an error the browser met on its own; `client.message` then says what
+    /// it was.
+    #[serde(default)]
+    pub request_id: Option<String>,
+    /// The film, series or episode the issue is about.
+    #[serde(default)]
+    pub item_id: Option<String>,
     /// What the user wants to add.
     #[serde(default)]
     pub note: Option<String>,
@@ -115,6 +135,8 @@ pub struct Issue {
     pub reporter_name: String,
     /// The request that failed.
     pub request_id: Option<String>,
+    /// The film, series or episode the issue is about.
+    pub item_id: Option<String>,
     /// The job the request started, if any.
     pub job_id: Option<String>,
     /// The error code of the request, or `unknown`.
@@ -150,9 +172,10 @@ pub struct Store {
 }
 
 const COLUMNS: &str = "id, created_at, updated_at, reporter_id, reporter_name, request_id, \
-                       job_id, code, status, title, note, report, resolved_at, resolved_by";
+                       job_id, code, status, title, note, report, resolved_at, resolved_by, item_id";
 const LIST_COLUMNS: &str = "id, created_at, updated_at, reporter_id, reporter_name, request_id, \
-                            job_id, code, status, title, note, '' AS report, resolved_at, resolved_by";
+                            job_id, code, status, title, note, '' AS report, resolved_at, resolved_by, \
+                            item_id";
 
 impl Store {
     /// A store over the main database.
@@ -182,6 +205,7 @@ impl Store {
                 .map_err(db_failure)?
                 .map(Timestamp),
             resolved_by: get_opt(13)?,
+            item_id: get_opt(14)?,
         })
     }
 
@@ -267,7 +291,7 @@ impl Store {
     async fn insert(&self, issue: &Issue) -> Result<(), Failure> {
         self.db
             .query(&format!(
-                "INSERT INTO issues ({COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                "INSERT INTO issues ({COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             ))
             .bind(issue.id.as_str())
             .bind(issue.created_at.0)
@@ -283,6 +307,7 @@ impl Store {
             .bind(issue.report.as_str())
             .bind(issue.resolved_at.map(|t| t.0))
             .bind(issue.resolved_by.clone())
+            .bind(issue.item_id.clone())
             .execute(&self.db)
             .await
             .map_err(db_failure)?;
@@ -418,15 +443,24 @@ impl Service {
             .map_err(ratelimit::retry_after_secs)
     }
 
-    /// Sends an issue for `body.request_id` as `user`.
+    /// Sends an issue for `body.request_id` as `user`, or for an error the
+    /// browser met on its own when there is no request id.
     pub async fn send(&self, user: &User, body: SendBody) -> Result<Sent, Failure> {
-        let request_id = body.request_id.trim().to_string();
+        let client = body.client.unwrap_or_default();
+        let request_id = body.request_id.unwrap_or_default().trim().to_string();
         let plain = request_id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'));
-        if request_id.is_empty() {
+        let has_message = client
+            .message
+            .as_deref()
+            .is_some_and(|m| !m.trim().is_empty());
+        if request_id.is_empty() && !has_message {
             return Err(Invalid::new("request_id", Expected::String, Got::Missing)
-                .error(moss_catalog::codes::INVALID_ID, "request_id is required")
+                .error(
+                    moss_catalog::codes::INVALID_ID,
+                    "request_id is required unless client.message says what failed",
+                )
                 .into());
         }
         if request_id.len() > MAX_ID || !plain {
@@ -438,6 +472,21 @@ impl Service {
                 )
                 .into());
         }
+        let item_id = body
+            .item_id
+            .map(|id| id.trim().to_string())
+            .filter(|id| !id.is_empty());
+        if let Some(id) = &item_id {
+            let plain = id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'));
+            if id.len() > MAX_ID || !plain {
+                return Err(Invalid::new("item_id", Expected::String, Got::Invalid)
+                    .max(MAX_ID)
+                    .error(moss_catalog::codes::INVALID_ID, "item_id is not a valid id")
+                    .into());
+            }
+        }
         let note = body.note.unwrap_or_default().trim().to_string();
         if note.chars().count() > MAX_NOTE_CHARS {
             return Err(Invalid::new("note", Expected::String, Got::TooLong)
@@ -445,7 +494,6 @@ impl Service {
                 .error(crate::codes::INVALID_NOTE, "note is too long")
                 .into());
         }
-        let client = body.client.unwrap_or_default();
         for (field, value) in [
             ("client.build", &client.build),
             ("client.route", &client.route),
@@ -462,6 +510,18 @@ impl Service {
                     .into());
             }
         }
+        if client
+            .details
+            .as_deref()
+            .is_some_and(|v| v.chars().count() > MAX_DETAILS_CHARS)
+        {
+            return Err(
+                Invalid::new("client.details", Expected::String, Got::TooLong)
+                    .max(MAX_DETAILS_CHARS)
+                    .error(crate::codes::INVALID_CLIENT, "client.details is too long")
+                    .into(),
+            );
+        }
 
         let now = Timestamp::now();
         if let Err(wait) = self.take_send(&user.id) {
@@ -471,6 +531,17 @@ impl Service {
             )
             .with_retry_after(wait)
             .into());
+        }
+
+        let item = match &item_id {
+            Some(id) => Some(item::describe(&self.store.db, user, id).await?),
+            None => None,
+        };
+
+        if request_id.is_empty() {
+            return self
+                .send_client_error(user, note, client, item_id.zip(item), now)
+                .await;
         }
 
         self.check_owner(user, &request_id).await?;
@@ -511,6 +582,9 @@ impl Service {
         built
             .sections
             .insert(0, sender_section(user, &note, &client, now));
+        if let Some(item) = item {
+            built.sections.insert(1, item.section);
+        }
         let text = built.text_within(MAX_REPORT_BYTES);
 
         if let Some(issue) = existing {
@@ -523,20 +597,7 @@ impl Service {
             });
         }
 
-        // Make room: drop the oldest resolved issues, or refuse.
-        let total = self.store.count(None).await?;
-        if total >= MAX_ISSUES {
-            self.store
-                .delete_oldest_resolved(total - MAX_ISSUES + 1)
-                .await?;
-            if self.store.count(None).await? >= MAX_ISSUES {
-                return Err(api::error(
-                    crate::codes::ISSUES_FULL,
-                    "the issue list is full; an admin must resolve or delete issues first",
-                )
-                .into());
-            }
-        }
+        self.make_room().await?;
 
         let issue = Issue {
             id: api::requestid::new_id(),
@@ -545,6 +606,7 @@ impl Service {
             reporter_id: Some(user.id.clone()),
             reporter_name: display_name(user),
             request_id: Some(request_id),
+            item_id,
             job_id: built.job_id.clone(),
             code,
             status: Status::Open,
@@ -559,6 +621,75 @@ impl Service {
             id: issue.id,
             updated: false,
         })
+    }
+
+    /// An error the browser met without a failed request, or a problem a
+    /// viewer reports with a title: the report holds what the browser said,
+    /// the title and its files, and the end of the log. Each send is a new
+    /// issue.
+    async fn send_client_error(
+        &self,
+        user: &User,
+        note: String,
+        client: Client,
+        item: Option<(String, item::Item)>,
+        now: Timestamp,
+    ) -> Result<Sent, Failure> {
+        let title = match (&item, client.message.as_deref()) {
+            (Some((_, item)), Some(message)) => item_title(&item.name, message),
+            _ => title_of(None, CLIENT_ERROR, client.message.as_deref()),
+        };
+        let mut built = self.diagnostics.report(&Target::default()).await?;
+        built
+            .sections
+            .insert(0, sender_section(user, &note, &client, now));
+        let item_id = item.map(|(id, item)| {
+            built.sections.insert(1, item.section);
+            id
+        });
+        let text = built.text_within(MAX_REPORT_BYTES);
+        self.make_room().await?;
+        let issue = Issue {
+            id: api::requestid::new_id(),
+            created_at: now,
+            updated_at: now,
+            reporter_id: Some(user.id.clone()),
+            reporter_name: display_name(user),
+            request_id: None,
+            item_id,
+            job_id: None,
+            code: CLIENT_ERROR.to_string(),
+            status: Status::Open,
+            title,
+            note,
+            report: text,
+            resolved_at: None,
+            resolved_by: None,
+        };
+        self.store.insert(&issue).await?;
+        Ok(Sent {
+            id: issue.id,
+            updated: false,
+        })
+    }
+
+    /// Makes room for one more issue: drops the oldest resolved ones, or
+    /// refuses when none is resolved.
+    async fn make_room(&self) -> Result<(), Failure> {
+        let total = self.store.count(None).await?;
+        if total >= MAX_ISSUES {
+            self.store
+                .delete_oldest_resolved(total - MAX_ISSUES + 1)
+                .await?;
+            if self.store.count(None).await? >= MAX_ISSUES {
+                return Err(api::error(
+                    crate::codes::ISSUES_FULL,
+                    "the issue list is full; an admin must resolve or delete issues first",
+                )
+                .into());
+            }
+        }
+        Ok(())
     }
 
     /// A user may send an issue only for their own request; an admin for any.
@@ -603,6 +734,14 @@ fn title_of(line: Option<&report::RequestLine>, code: &str, message: Option<&str
     out.chars().take(200).collect()
 }
 
+/// `Show S01E02 Pilot: Subtitles are wrong`.
+fn item_title(name: &str, message: &str) -> String {
+    let clean = report::clean(&format!("{name}: {}", message.trim()), None);
+    let mut out = String::new();
+    moss_platform::logs::escape_into(&mut out, &clean);
+    out.chars().take(200).collect()
+}
+
 /// The first section of an issue's report: who sent it, their note and what
 /// the browser said.
 fn sender_section(user: &User, note: &str, client: &Client, now: Timestamp) -> Section {
@@ -631,6 +770,16 @@ fn sender_section(user: &User, note: &str, client: &Client, now: Timestamp) -> S
     if !note.is_empty() {
         body.push_str("note:\n");
         body.push_str(note);
+        body.push('\n');
+    }
+    if let Some(details) = client
+        .details
+        .as_deref()
+        .map(str::trim)
+        .filter(|d| !d.is_empty())
+    {
+        body.push_str("details from the browser:\n");
+        body.push_str(details);
         body.push('\n');
     }
     Section {

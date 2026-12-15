@@ -1,0 +1,13 @@
+:where(html[data-app="admin"]) {
+/* A row of presets (PresetGroup.tsx): one hairline capsule at the control height, the pressed preset lit with the
+   accent. */
+.preset-group { display: inline-flex; flex-wrap: wrap; gap: var(--chart-gap); min-height: var(--control-height); padding: 3px; border: 1px solid var(--control); border-radius: var(--radius-control); }
+.preset-group button {
+  height: calc(var(--control-height) - 8px); padding: 0 12px; border: 0; border-radius: var(--radius-control); background: none;
+  color: var(--muted); font: inherit; font-size: var(--fs-sm); font-weight: 500; white-space: nowrap; cursor: pointer;
+  transition: color var(--dur-fast) var(--ease-soft), background-color var(--dur-fast) var(--ease-soft);
+}
+.preset-group button:hover { color: var(--text); background: var(--active); }
+.preset-group button[aria-pressed='true'] { color: var(--text); background: color-mix(in srgb, var(--accent) 28%, transparent); }
+.preset-group button:focus-visible:where([data-input-mode="keyboard"] *) { outline: 0; box-shadow: 0 0 0 2px var(--text); }
+}

@@ -8,9 +8,6 @@ Go era; names such as `SelectWithDefaults` now live in Rust).
 
 ## API spec
 
-- **License.** `info.license` is a placeholder (`Unlicensed (placeholder)`)
-  because the license is undecided. Pick one, or decide the project is not
-  free, then replace the placeholder in `api/openapi.yaml`.
 - **Servers entry.** `servers` only lists `http://localhost:8080`. Add a real
   base URL, or document why there is none.
 - **`/healthz` promise.** It is tagged `admin` and `ops` and needs no
@@ -484,3 +481,12 @@ Not planned (owner, 2026-12-09): left for the community to propose. Sign-in with
   the grab to `removed` before it asks the download client; if the client call fails (502 `download_client_error`), the job or
   torrent stays in the client and moss cannot retry it (a second DELETE gives 409 by design). Proposed: store a "client removal
   pending" flag on the grab when the call fails; the poller, which holds the client adapters, retries it and clears the flag.
+
+## Jellyfin clients: transcoding (Swiftfin, Findroid, Jellyfin Web)
+
+The first version (TODO, JF1 to JF10) is direct play only, for Infuse and Plezy. Clients that cannot decode
+everything need `TranscodingUrl`: PlaybackInfo translates the Jellyfin `DeviceProfile` into a `ClientProfile`, runs the
+same selection, and returns moss's own signed `/video/<token>/…` HLS URL (no Jellyfin-style `/videos/{id}/hls1/…`
+routes); `DELETE /Videos/ActiveEncodings` answers 204 (idle reaping and VS3 end runs). Needs VS2 (device limits) first.
+Check per client whether it edits parameters in the URL before relying on it as opaque. Design:
+`docs/jellyfin-api.md` (local).

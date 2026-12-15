@@ -1,7 +1,7 @@
 // The one owner of the player's video element: the engine, the media events, the commands and the saved progress.
 // React reads it with useSyncExternalStore and calls its methods. Every timer and listener it starts ends in dispose().
 import { ApiError, getConfig } from '@kow/shared'
-import type { Quality, SubtitlePick, requestPlayback } from '../../title/playback'
+import type { PlaybackReport, Quality, SubtitlePick, requestPlayback } from '../../title/playback'
 import { attachPlayback } from '../engine'
 import { mediaFailure, type PlaybackFailure } from '../mediaError'
 import { PREPARING_TEXT, PrepareAborted, PrepareTimeout, startWhenPrepared } from '../preparing'
@@ -26,7 +26,16 @@ export interface Choice { quality: Quality; subtitle: SubtitlePick | undefined; 
 /** The subtitle moss chose: a text track (ass, vtt) in segments, or a pgs track as one raw document at `url`. */
 export interface ShownSubtitle { format: 'ass' | 'pgs' | 'vtt'; segments?: SubtitleSegments; url?: string }
 
-export interface StreamMode { mode: 'remux' | 'transcode'; reason?: string; processing?: { video?: 'remux' | 'transcode'; audio?: 'remux' | 'transcode' } }
+type Processing = 'direct' | 'remux' | 'transcode'
+export interface StreamMode {
+  mode: Processing
+  reason?: string
+  processing?: { video?: Processing; audio?: Processing }
+  /** The file moss chose, and the form it sends it in. */
+  fileId?: string
+  protocol?: string
+  packager?: string
+}
 
 type Answer = Awaited<ReturnType<typeof requestPlayback>>
 
@@ -94,6 +103,10 @@ export interface PlayerOptions {
   save(positionMs: number, durationMs: number): void
   /** A short message for the viewer. */
   notify(text: string): void
+  /** Tells moss what the player saw in a session. Fire and forget: the controller ignores how it ends. */
+  report?(session: string, report: PlaybackReport): Promise<unknown> | void
+  /** Tells moss the player stopped a session. Fire and forget. */
+  stop?(session: string): unknown
 }
 
 const MEDIA_EVENTS = ['loadedmetadata', 'timeupdate', 'loadeddata', 'play', 'pause', 'ended', 'volumechange', 'waiting', 'seeking', 'seeked', 'playing', 'canplay', 'error'] as const
@@ -131,6 +144,8 @@ export class PlayerController implements EventListenerObject {
   private wantSub: number | undefined // the track the viewer picked, to tell when moss chose another
   private wantAudio: number | undefined
   private upNext = false // the end of the file offers the next episode here (not in a room)
+  private session: string | undefined // the playback session of the loaded stream
+  private reported: string | undefined // the session whose failure was reported: one report for each
   private reportFailure: ((reason: string) => void) | undefined
   private scrimHost: HTMLElement | null = null
   private stopScrim: (() => void) | null = null
@@ -202,6 +217,10 @@ export class PlayerController implements EventListenerObject {
     this.seekSave = undefined
     this.stopRequest?.abort()
     this.stopRequest = null
+    // The player closes: its session ends. Started again (strict mode), it asks for a new stream.
+    this.endSession(this.session)
+    this.session = undefined
+    this.applied = null
     if (this.state.preparing) this.set({ preparing: false })
     this.scrim(null)
     this.detachSync()
@@ -255,18 +274,18 @@ export class PlayerController implements EventListenerObject {
         break
       case 'playing': this.set({ waiting: false, seeking: false, started: true, rolls: this.state.rolls + 1 }); break
       case 'canplay': this.set({ waiting: false }); break
-      case 'error': this.set({ failed: mediaFailure(el.error) }); break
+      case 'error': this.fail(mediaFailure(el.error)); break
     }
   }
 
   // The stream
 
-  /** The saved choices are in: asks for the first stream. `audio` and `subtitle` replace the choice where given. */
-  begin(saved: { audio?: string; subtitle?: SubtitlePick }): void {
+  /** The saved choices are in: asks for the first stream. `quality`, `audio` and `subtitle` replace the choice where given. */
+  begin(saved: { quality?: Quality; audio?: string; subtitle?: SubtitlePick }): void {
     if (this.begun) return
     this.begun = true
     const c = this.state.choice
-    this.set({ choice: { ...c, audio: saved.audio ?? c.audio, subtitle: saved.subtitle ?? c.subtitle } })
+    this.set({ choice: { ...c, quality: saved.quality ?? c.quality, audio: saved.audio ?? c.audio, subtitle: saved.subtitle ?? c.subtitle } })
     this.request()
   }
 
@@ -313,11 +332,18 @@ export class PlayerController implements EventListenerObject {
     })
   }
 
-  private answer(res: Answer, c: Choice, was: Choice | null): void {
+  private answer(res: Answer, asked: Choice, was: Choice | null): void {
     this.set({ preparing: false })
+    let c = asked
+    // A first stream at a saved preset that comes back as the file itself: the server has transcoding off. Show Original.
+    if (!was && !this.state.noOriginal && c.quality !== 'original' && res.mode === 'remux') {
+      c = { ...c, quality: 'original' }
+      this.set({ choice: { ...this.state.choice, quality: 'original' } })
+    }
     const restream = !was || was.quality !== c.quality || was.audio !== c.audio || burnOf(was.subtitle) !== burnOf(c.subtitle)
     // With transcoding off the server plays the file as it is whatever was asked; keep the stream that is loaded.
     if (was && was.quality !== c.quality && c.quality !== 'original' && res.mode === 'remux') {
+      this.endSession(res.session_id) // the new stream is not used
       this.set({ choice: { ...this.state.choice, quality: was.quality } })
       this.options.notify("This server can't change the quality")
       return
@@ -332,7 +358,7 @@ export class PlayerController implements EventListenerObject {
     this.wantSub = undefined
     this.set({
       activeAudio: res.tracks.audio,
-      stream: { mode: res.mode, reason: res.transcode_reason, processing: res.processing },
+      stream: { mode: res.mode, reason: res.transcode_reason, processing: res.processing, fileId: res.file_id, protocol: res.protocol, packager: res.packager },
       subtitle: !s ? null : s.segments ? { format: s.format, segments: absoluteSegments(s.segments, base) } : { format: s.format, url: s.url === undefined ? undefined : `${base}${s.url}` },
       activeSub: shown,
       next: res.next_episode,
@@ -340,7 +366,20 @@ export class PlayerController implements EventListenerObject {
       segments: res.segments,
     })
     this.findSegment()
-    if (restream) this.load(`${base}${res.url}`, !!was) // a new stream supersedes the error on the old one
+    // Only the loaded stream's session stays open: a replaced stream's, or a new one that is not loaded, ends.
+    if (restream) {
+      this.endSession(this.session)
+      this.session = res.session_id || undefined // the session that failures and the stop belong to
+      this.load(`${base}${res.url}`, !!was) // a new stream supersedes the error on the old one
+    } else {
+      this.endSession(res.session_id)
+    }
+  }
+
+  /** Tells moss that a session ended. Fire and forget: a stop never disturbs playback. */
+  private endSession(id: string | undefined): void {
+    if (!id) return
+    try { void Promise.resolve(this.options.stop?.(id)).catch(() => {}) } catch { /* a stop never disturbs playback */ }
   }
 
   private refused(err: unknown, c: Choice, was: Choice | null, signal: AbortSignal): void {
@@ -359,8 +398,9 @@ export class PlayerController implements EventListenerObject {
       this.choose({ quality: '1080p' })
       return
     }
+    const requestId = err instanceof ApiError ? err.requestId : undefined
     const fail = (message: string, details?: string) => {
-      this.set({ failed: details ? { message, details } : { message } })
+      this.set({ failed: { message, ...(details ? { details } : {}), ...(requestId ? { requestId } : {}) } })
       this.reportFailure?.(message)
     }
     // The file's source is gone or down: say why, as an episode or a film. No retry: the source comes back only when
@@ -379,6 +419,17 @@ export class PlayerController implements EventListenerObject {
       : "The server didn't start the stream. Check that it is reachable.")
   }
 
+  /** Shows a failure of the loaded stream, and tells moss once for the session. */
+  private fail(failed: PlaybackFailure): void {
+    this.set({ failed })
+    const session = this.session
+    if (!session || this.reported === session) return
+    this.reported = session
+    const code = failed.details?.slice(0, 64)
+    const report: PlaybackReport = { first_frame: this.state.started, error: { ...(code ? { code } : {}), message: failed.message.slice(0, 500) } }
+    try { void Promise.resolve(this.options.report?.(session, report)).catch(() => {}) } catch { /* a report never disturbs playback */ }
+  }
+
   /** Plays `src`. `keepPlace`: a new stream of the same title, which goes on where the old one was. */
   private load(src: string, keepPlace: boolean): void {
     const el = this.el
@@ -395,7 +446,48 @@ export class PlayerController implements EventListenerObject {
   private attach(src: string): void {
     this.placed = false
     this.detachEngine?.()
-    this.detachEngine = attachPlayback(this.el!, src, (failed) => this.set({ failed }))
+    this.detachEngine = attachPlayback(this.el!, src, (failed) => this.fail(failed))
+  }
+
+  /** What the player knows about the stream and the element, as lines of text for an issue sent to the admin. No
+      signed query values: the stream is given by its path only. */
+  diagnostics(): string[] {
+    const s = this.state
+    const el = this.el
+    const lines: string[] = []
+    if (s.failed) {
+      lines.push(`failure: ${s.failed.message}`)
+      if (s.failed.details) lines.push(`browser said: ${s.failed.details}`)
+    }
+    const c = s.choice
+    const sub = !c.subtitle ? 'default' : JSON.stringify(c.subtitle)
+    lines.push(`asked: quality ${c.quality}, audio ${c.audio ?? 'default'}, subtitle ${sub}${s.noOriginal ? ', original declined' : ''}`)
+    if (s.stream) {
+      const p = s.stream.processing
+      const parts = [`mode ${s.stream.mode}`]
+      if (s.stream.reason) parts.push(`reason ${s.stream.reason}`)
+      if (p?.video) parts.push(`video ${p.video}`)
+      if (p?.audio) parts.push(`audio ${p.audio}`)
+      lines.push(`stream: ${parts.join(', ')}`)
+      lines.push(`tracks: audio ${s.activeAudio}, subtitle ${s.activeSub}${s.subtitle ? ` (${s.subtitle.format})` : ''}`)
+    } else {
+      lines.push('stream: none was started')
+    }
+    if (this.src) {
+      try {
+        lines.push(`stream path: ${new URL(this.src, location.href).pathname}`)
+      } catch {
+        // An unreadable address says nothing useful.
+      }
+    }
+    if (el) {
+      const secs = (n: number) => (Number.isFinite(n) ? n.toFixed(1) : String(n))
+      lines.push(`position: ${secs(el.currentTime)} s of ${secs(el.duration)} s, buffered to ${secs(this.line.buffered)} s`)
+      lines.push(`element: ready state ${el.readyState}, network state ${el.networkState}, picture ${el.videoWidth}x${el.videoHeight}${el.paused ? ', paused' : ''}`)
+      if (el.error) lines.push(`media error: ${el.error.code}${el.error.message ? ` ${el.error.message}` : ''}`)
+    }
+    lines.push(`started: ${s.started ? 'yes' : 'no'}, preparing: ${s.preparing ? 'yes' : 'no'}`)
+    return lines
   }
 
   /** After a failure: asks for the stream again, with the ring until it plays. */
@@ -526,8 +618,12 @@ export class PlayerController implements EventListenerObject {
     this.set({ muted })
   }
 
+  /** The state changes at once, as with `setMuted`: the volume slider is controlled, and a draw before `volumechange`
+      would put its old value back. */
   setVolume(volume: number): void {
-    if (this.el) this.el.volume = Math.min(1, Math.max(0, volume))
+    if (!this.el) return
+    this.el.volume = Math.min(1, Math.max(0, volume))
+    this.set({ volume: this.el.volume })
   }
 
   get volume(): number { return this.el?.volume ?? 1 }

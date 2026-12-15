@@ -1,5 +1,5 @@
-//! `GET` and `PATCH /api/v1/admin/config`. Port of
-//! `internal/admin/settings/http.go`.
+//! `GET` and `PATCH /api/v1/admin/config`, and `POST
+//! /api/v1/admin/server/restart`. Port of `internal/admin/settings/http.go`.
 
 use std::sync::Arc;
 
@@ -18,11 +18,17 @@ use super::service::Service;
 
 const SIGNIN_METHODS_KEY: &str = "KOWNIP_ACCOUNTS_SIGNIN_METHODS";
 
-/// Serves `GET` and `PATCH /api/v1/admin/config`.
+/// Starts a restart of the whole server. It returns at once: the server
+/// stops after the answer to the request that asked for it.
+pub type Restart = Arc<dyn Fn() + Send + Sync>;
+
+/// Serves `GET` and `PATCH /api/v1/admin/config`, and `POST
+/// /api/v1/admin/server/restart` when the process can restart itself.
 pub struct Handler {
     svc: Arc<Service>,
     passkeys: Option<Arc<moss_accounts::passkeys::Service>>,
     proxies: Option<Arc<TrustedProxies>>,
+    restart: Option<Restart>,
 }
 
 impl Handler {
@@ -32,7 +38,16 @@ impl Handler {
             svc,
             passkeys: None,
             proxies: None,
+            restart: None,
         }
+    }
+
+    /// Lets an admin restart the server: serves `POST
+    /// /api/v1/admin/server/restart`, which calls `restart`, and reports
+    /// `can_restart` in the settings answer.
+    pub fn with_restart(mut self, restart: Restart) -> Handler {
+        self.restart = Some(restart);
+        self
     }
 
     /// Reports the last untrusted address that sent `X-Forwarded-For`.
@@ -49,6 +64,7 @@ impl Handler {
                 .as_ref()
                 .and_then(|proxies| proxies.untrusted_forwarder())
                 .map(|ip| ip.to_string()),
+            can_restart: self.restart.is_some(),
         }
     }
 
@@ -89,9 +105,18 @@ impl Handler {
 
     /// Registers the endpoints on `mux`.
     pub fn routes(self, mux: &mut api::Mux) {
-        api::routes(mux, Arc::new(self))
+        let restartable = self.restart.is_some();
+        let mut routes = api::routes(mux, Arc::new(self));
+        routes
             .add("GET /api/v1/admin/config", Level::Admin, get)
             .add("PATCH /api/v1/admin/config", Level::Admin, patch);
+        if restartable {
+            routes.add(
+                "POST /api/v1/admin/server/restart",
+                Level::Admin,
+                restart_server,
+            );
+        }
     }
 }
 
@@ -133,6 +158,18 @@ pub(super) async fn patch(
     Ok(api::write_json(StatusCode::OK, &h.to_json(&resolved)))
 }
 
+/// Starts the restart and answers `202`. The server stops taking requests
+/// after this answer is sent, so the caller sees the answer.
+pub(super) async fn restart_server(State(h): State<Arc<Handler>>) -> Result<Response, Failure> {
+    if let Some(restart) = &h.restart {
+        restart();
+    }
+    Ok(api::write_json(
+        StatusCode::ACCEPTED,
+        &serde_json::json!({}),
+    ))
+}
+
 /// The wire shape of one resolved setting. Field order and `omitempty` follow
 /// Go's `settingJSON`.
 #[derive(Serialize)]
@@ -167,6 +204,7 @@ struct ConfigJson {
     items: Vec<SettingJson>,
     #[serde(skip_serializing_if = "Option::is_none")]
     untrusted_proxy: Option<String>,
+    can_restart: bool,
 }
 
 fn item_json(r: &Resolved) -> SettingJson {

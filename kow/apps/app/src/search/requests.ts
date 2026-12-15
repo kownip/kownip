@@ -12,9 +12,12 @@ export type Monitor = RequestBody['monitor'] & string
 /** The key of the request mutation for one title. Every request button for the title is disabled while one runs. */
 export const createRequestKey = (metadataId: string) => ['create-request', metadataId] as const
 
-/** Whether a search hit is a film or series that no library holds: it opens the request card. Any other hit opens its
-    page. */
-export const requestable = (hit: SearchHit) => !!hit.discovery && (hit.kind === 'movie' || hit.kind === 'series')
+/** Whether a search hit is a film or series: it opens the title's information modal, whether a library holds it or not.
+    Any other hit opens its page. */
+export const hasInfo = (hit: SearchHit) => hit.kind === 'movie' || hit.kind === 'series'
+
+/** Whether a search hit is a film or series that no library holds. */
+export const requestable = (hit: SearchHit) => !!hit.discovery && hasInfo(hit)
 
 /** A season's name: the provider's, else "Season 2" or "Specials". */
 export const seasonName = (s: { number: number; name?: string | null }) => s.name || (s.number === 0 ? 'Specials' : `Season ${s.number}`)

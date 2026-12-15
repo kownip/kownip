@@ -1,7 +1,17 @@
 # Builds the kownip image on every push to main and pushes it to
-# ghcr.io/kownip/kownip as :unstable and :sha-<7 chars>, for amd64 and arm64.
+# ghcr.io/kownip/kownip-server as :unstable and :sha-<7 chars>, for amd64 and arm64.
 # No :stable or version tags until versioning starts (docs/backlog.md,
 # "Versioning from commit messages").
+#
+# Each platform is built on its own native runner, in parallel (the Dockerfile
+# then compiles natively: no cross compiler, no emulation). Each build pushes its
+# image by digest only; the last job joins the two digests into the one
+# multi-platform :unstable and :sha-<7> tags.
+#
+# The build cache is in the registry, one tag per platform
+# (:buildcache-amd64, :buildcache-arm64), overwritten on every build from main.
+# It has no 10 GB limit like the GitHub Actions cache. Any other ref reads it
+# and never writes it.
 name: image
 
 on:
@@ -20,17 +30,79 @@ concurrency:
   group: image
   cancel-in-progress: false
 
+env:
+  IMAGE: ghcr.io/kownip/kownip-server
+
 jobs:
-  image:
-    runs-on: ubuntu-24.04
+  build:
+    name: build ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # moss is cross-compiled; emulation runs only the arm64 runtime stage.
-      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
-          platforms: arm64
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Labels only: the tags are put on the joined image in the next job.
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.IMAGE }}
+
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          labels: ${{ steps.meta.outputs.labels }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          # The first run, and a run after the cache tag is deleted, finds
+          # nothing and builds cold.
+          cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache-${{ matrix.arch }}
+          # image-manifest and oci-mediatypes: GHCR rejects the default
+          # cache manifest. Written from main only.
+          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=registry,ref={0}:buildcache-{1},mode=max,image-manifest=true,oci-mediatypes=true', env.IMAGE, matrix.arch) || '' }}
+
+      - name: Keep the digest
+        run: |
+          mkdir -p "$RUNNER_TEMP/digests"
+          digest="${{ steps.build.outputs.digest }}"
+          touch "$RUNNER_TEMP/digests/${digest#sha256:}"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digest-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge:
+    name: publish :unstable
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: ${{ runner.temp }}/digests
+          pattern: digest-*
+          merge-multiple: true
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
@@ -43,19 +115,19 @@ jobs:
       - id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
-          images: ghcr.io/kownip/kownip
+          images: ${{ env.IMAGE }}
           tags: |
             type=raw,value=unstable
             type=sha,prefix=sha-,format=short
 
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          # The layers, the cargo-chef dependency layer of each platform
-          # included, are kept in the GitHub Actions cache between runs.
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+      - name: Join the platforms into one tag
+        working-directory: ${{ runner.temp }}/digests
+        run: |
+          set -eu
+          test "$(ls | wc -l)" -eq 2
+          docker buildx imagetools create \
+            $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
+            $(printf "$IMAGE@sha256:%s " *)
+
+      - name: Show the result
+        run: docker buildx imagetools inspect "$IMAGE:unstable"

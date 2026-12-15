@@ -1,0 +1,13 @@
+diff --git a/crates/playback/src/selection/mod.rs b/crates/playback/src/selection/mod.rs
+index 250e10e4..7117576c 100644
+--- a/crates/playback/src/selection/mod.rs
++++ b/crates/playback/src/selection/mod.rs
+@@ -627,7 +627,7 @@ pub fn select_with_defaults(
+     // codec.
+     let video_excluded =
+         !video_fits_profile(&info.tracks, video, profile) || bitrate_over(info, profile);
+-    let excluded = audio_excluded || video_excluded;
++    let excluded = video_excluded;
+     // An unsupported codec on any track makes a codec transcode; otherwise the
+     // reason names the first limit the tracks exceed.
+     let mismatch = misfit_reason(info, video, audio, profile);

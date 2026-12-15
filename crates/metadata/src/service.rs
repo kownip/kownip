@@ -28,7 +28,9 @@ pub(super) struct MovieDetails {
     infos: Vec<MovieInfo>,
 }
 
-/// Matches movies and series to provider results and applies them.
+/// Matches movies and series to provider results and applies them. A clone shares
+/// the store, the providers and the settings.
+#[derive(Clone)]
 pub struct Service {
     pub(super) still_policy: Arc<moss_platform::live::Live<super::StillPolicy>>,
     /// Whether a series keeps rows for episodes without a file.
@@ -305,15 +307,6 @@ impl Service {
                     .map_err(|e| {
                         Error::Catalog(e)
                             .context(&format!("metadata: set external id {}", info.provider))
-                    })?;
-            }
-            if !info.raw.is_empty() {
-                self.store
-                    .save_provider_data(movie_id, &info.provider, (self.now)(), &info.raw)
-                    .await
-                    .map_err(|e| {
-                        Error::Catalog(e)
-                            .context(&format!("metadata: save provider data {}", info.provider))
                     })?;
             }
         }

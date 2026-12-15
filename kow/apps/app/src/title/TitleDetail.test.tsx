@@ -158,7 +158,7 @@ test('phone: a part watched episode shows its progress and time left once, insid
   expect(sheet.querySelectorAll('.td-prog')).toHaveLength(0) // no bar of its own: the one in Resume
   const bar = within(sheet).getByRole('button', { name: /^Resume/ }).querySelector<HTMLElement>('.la-bar > i')
   expect(bar?.style.width).toBe(`${(1_200_000 / 2_700_000) * 100}%`)
-  expect(within(sheet).getByRole('button', { name: 'Play from beginning' })).toHaveClass('la-side') // beside Resume
+  expect(within(sheet).getByRole('button', { name: 'Play from beginning' })).toHaveClass('la-act') // in the icon row, beside Watched
   // The file's facts are in the sheet's File section, not behind More.
   expect(within(sheet).getByRole('region', { name: 'File' })).toHaveTextContent('h264')
   fireEvent.click(within(sheet).getByRole('button', { name: 'More' }))
@@ -324,7 +324,7 @@ test('without acquisition a title has no search and no monitoring, and moss is a
   mount(movie, null, undefined, { acquisition: false })
   await waitFor(() => expect(server.calls.some((c) => c.path.endsWith('/auth/me'))).toBe(true))
   let menu = await openDesktopMore()
-  await waitFor(() => expect(itemLabels(menu).slice(0, 4)).toEqual(['Manage Files', 'History', 'Edit', 'Delete']))
+  await waitFor(() => expect(itemLabels(menu).slice(0, 5)).toEqual(['Get Info…', 'Manage Files', 'History', 'Edit', 'Delete']))
   for (const name of ['Search Movie', 'Manual Search…', 'Monitoring']) expect(itemLabels(menu)).not.toContain(name)
   expect(menu.firstElementChild).not.toHaveAttribute('role', 'separator')
   expect(within(menu).queryByRole('menuitemcheckbox', { name: 'Download overview' })).toBeNull()
@@ -332,8 +332,8 @@ test('without acquisition a title has no search and no monitoring, and moss is a
   mount(twoSeasons, null, undefined, { acquisition: false })
   await screen.findByRole('button', { name: 'Play Pilot' })
   menu = await openDesktopMore()
-  await waitFor(() => expect(itemLabels(menu)).toEqual(['Manage Episodes', 'History', 'Edit', 'Delete']))
-  // The series has no general items without acquisition, so no divider closes the menu.
+  await waitFor(() => expect(itemLabels(menu)).toEqual(['Get Info…', 'Manage Episodes', 'History', 'Edit', 'Delete', 'Report a problem…']))
+  // Without acquisition Report a problem is the series' one general item: no divider starts or ends the menu.
   expect(menu.firstElementChild).not.toHaveAttribute('role', 'separator')
   expect(menu.lastElementChild).not.toHaveAttribute('role', 'separator')
   expect(document.querySelector('.is-unmonitored')).toBeNull()
@@ -354,7 +354,7 @@ test('phone: a film gets the film actions in More', async () => {
   mount(movie, null)
   await waitFor(() => expect(fetch).toHaveBeenCalled())
   const menu = await openMore()
-  await waitFor(() => expect(menuLabels(menu).slice(0, 7)).toEqual(['Search Movie', 'Manual Search…', 'Manage Files', 'History', 'Monitoring', 'Edit', 'Delete']))
+  await waitFor(() => expect(menuLabels(menu).slice(0, 8)).toEqual(['Get Info…', 'Search Movie', 'Manual Search…', 'Manage Files', 'History', 'Monitoring', 'Edit', 'Delete']))
   fireEvent.click(within(menu).getByRole('menuitem', { name: 'Search Movie' }))
   expect(await screen.findByRole('alertdialog', { name: 'Search Movie' })).toHaveTextContent('Search for this movie?')
 })

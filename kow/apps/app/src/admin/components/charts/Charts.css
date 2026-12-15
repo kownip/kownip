@@ -1,0 +1,101 @@
+:where(html[data-app="admin"]) {
+/* The admin charts (ColumnChart, LineChart, Heatmap, BarList). The data is the only loud thing: marks take a series
+   hue, everything else is text inks and hairlines. A chart of one series draws in --accent; a split in two takes
+   --chart-1 and --chart-2, in that order. Text never takes a series hue: a swatch or a line key beside it does. */
+
+.chart { display: grid; gap: var(--gap); min-width: 0; margin: 0; }
+
+/* a series' hue, read by every mark, swatch and key through --c */
+[data-c='accent'] { --c: var(--accent); }
+[data-c='1'] { --c: var(--chart-1); }
+[data-c='2'] { --c: var(--chart-2); }
+[data-c='3'] { --c: var(--chart-3); }
+
+/* the controls (toggles) and the legend: one row over the drawing, wrapping on a narrow panel */
+.chart-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2xs) var(--gap); }
+.chart-controls { display: flex; flex-wrap: wrap; gap: var(--space-2xs); }
+.chart-legend { display: flex; flex-wrap: wrap; gap: var(--space-2xs) var(--gap); margin: 0; padding: 0; list-style: none; color: var(--muted); font-size: var(--fs-xs); }
+.chart-legend li { display: inline-flex; align-items: center; gap: var(--space-2xs); }
+.chart-swatch { inline-size: var(--chart-key); block-size: var(--chart-key); border-radius: var(--radius-mark); background: var(--c); }
+
+/* the drawing: as wide as its panel, --chart-h tall; it takes the focus, so the arrow keys can read it */
+.chart-plot { position: relative; block-size: var(--chart-h); min-width: 0; border-radius: var(--radius-item); touch-action: pan-y; }
+.chart-plot svg { display: block; overflow: visible; }
+.chart-grid { stroke: var(--surface-faint); stroke-width: 1; shape-rendering: crispEdges; }
+.chart-base { stroke: var(--surface-line); stroke-width: 1; shape-rendering: crispEdges; }
+.chart-tick { fill: var(--faint); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; }
+.chart-band { fill: var(--surface-faint); }
+.chart-cross { stroke: var(--muted); stroke-width: 1; shape-rendering: crispEdges; }
+.chart-col [data-c] { fill: var(--c); transition: filter var(--dur-fast) var(--ease-soft); }
+.chart-col.is-active [data-c] { filter: brightness(1.2); }
+.chart-line { fill: none; stroke: var(--c); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart-area { fill: color-mix(in srgb, var(--c) 10%, transparent); stroke: none; }
+.chart-dot { fill: var(--c); stroke: var(--surface); stroke-width: 2; }
+
+/* the tooltip: the value first and strong, its series after it with a short line key */
+.chart-tip {
+  position: absolute; top: var(--space-2xs); z-index: 5; display: grid; gap: var(--chart-gap); max-inline-size: var(--chart-tip-w);
+  padding: var(--space-2xs) var(--gap); color: var(--text); font-size: var(--fs-xs); pointer-events: none;
+}
+.chart-tip[data-side='right'] { top: 50%; left: calc(100% + var(--space-2xs)); translate: 0 -50%; }
+.chart-tip[data-side='left'] { top: 50%; right: calc(100% + var(--space-2xs)); translate: 0 -50%; }
+.chart-tip-title { color: var(--muted); white-space: nowrap; }
+.chart-tip-row { display: flex; align-items: center; gap: var(--space-2xs); white-space: nowrap; }
+.chart-tip-value { font-weight: 600; font-variant-numeric: tabular-nums; }
+.chart-tip-key { inline-size: var(--chart-key); block-size: var(--chart-gap); border-radius: var(--radius-control); background: var(--c); }
+.chart-tip-name { color: var(--muted); }
+
+/* the heatmap: a grid of cells as wide as the panel, a row per day; it grows with its width instead of --chart-h */
+.chart-heat .chart-plot { block-size: auto; display: grid; gap: var(--gap); }
+.chart-heat-grid { display: grid; gap: var(--chart-gap); align-items: center; }
+.chart-heat-row { display: contents; }
+.chart-heat-label, .chart-heat-col { color: var(--faint); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; }
+.chart-heat-label { padding-inline-end: var(--space-2xs); white-space: nowrap; }
+.chart-heat-col { white-space: nowrap; overflow: visible; }
+.chart-heat-cell { position: relative; display: block; aspect-ratio: 1; border-radius: var(--radius-mark); background: var(--surface-faint); }
+.chart-heat-cell[data-level='1'] { background: color-mix(in srgb, var(--accent) 18%, var(--surface-faint)); }
+.chart-heat-cell[data-level='2'] { background: color-mix(in srgb, var(--accent) 36%, var(--surface-faint)); }
+.chart-heat-cell[data-level='3'] { background: color-mix(in srgb, var(--accent) 56%, var(--surface-faint)); }
+.chart-heat-cell[data-level='4'] { background: color-mix(in srgb, var(--accent) 78%, var(--surface-faint)); }
+.chart-heat-cell[data-level='5'] { background: var(--accent); }
+.chart-heat-cell[data-active] { z-index: 4; outline: 2px solid var(--text); }
+.chart-heat-key { display: flex; align-items: center; justify-content: flex-end; gap: var(--chart-gap); color: var(--faint); font-size: var(--fs-2xs); }
+.chart-heat-key .chart-heat-cell { inline-size: calc(var(--chart-key) + var(--chart-gap)); }
+.chart-heat-key span:first-child { margin-inline-end: var(--space-2xs); }
+.chart-heat-key span:last-child { margin-inline-start: var(--space-2xs); }
+
+/* nothing to draw: one quiet line where the drawing would be */
+.chart-empty { margin: 0; padding: var(--space-lg) 0; color: var(--faint); font-size: var(--fs-sm); text-align: center; }
+.chart-empty-list { padding: var(--space-md) 0; text-align: start; }
+
+/* the numbers behind a chart, folded under it */
+.chart-table summary { inline-size: fit-content; color: var(--muted); font-size: var(--fs-xs); cursor: pointer; }
+.chart-table summary:hover { color: var(--text); }
+.chart-table-scroll { max-block-size: calc(var(--chart-h) * 1.6); margin-top: var(--space-2xs); overflow: auto; }
+.chart-table table { inline-size: 100%; border-collapse: collapse; font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.chart-table th, .chart-table td { padding: calc(var(--chart-gap) * 2) var(--space-2xs); border-bottom: 1px solid var(--surface-faint); white-space: nowrap; text-align: end; }
+.chart-table th { color: var(--muted); font-weight: 500; }
+.chart-table :is(thead th:first-child, tbody th) { text-align: start; }
+.chart-table thead th { position: sticky; top: 0; background: var(--surface); }
+
+/* a ranked list: the name and the figure on a line, the detail under them, a thin bar under all. It sits in its card,
+   flush with the card's padding. */
+.chart-bars { display: grid; margin: 0; padding: 0; list-style: none; counter-reset: rank; }
+.chart-bar-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: calc(var(--chart-gap) * 2) var(--gap); align-items: baseline; padding: var(--gap) 0; }
+.chart-bar-row:first-child { padding-top: 0; }
+.chart-bar-row:last-child { padding-bottom: 0; }
+.chart-bar-row + .chart-bar-row { border-top: 1px solid var(--surface-faint); }
+.chart-bars[data-ordered] .chart-bar-row { counter-increment: rank; }
+.chart-bars[data-ordered] .chart-bar-name::before { content: counter(rank) '. ' / ''; color: var(--faint); font-variant-numeric: tabular-nums; }
+.chart-bar-name { min-width: 0; overflow-wrap: anywhere; font-size: var(--fs-sm); font-weight: 500; }
+.chart-bar-name a { color: var(--text); text-decoration: none; }
+.chart-bar-name a:hover { text-decoration: underline; }
+.chart-bar-value { color: var(--text); font-size: var(--fs-sm); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.chart-bar-detail { grid-column: 1 / -1; color: var(--muted); font-size: var(--fs-xs); }
+.chart-bar-track { grid-column: 1 / -1; display: block; block-size: var(--chart-bar-h); margin-top: var(--chart-gap); border-radius: var(--radius-control); background: var(--surface-faint); overflow: hidden; }
+.chart-bar-fill { display: block; block-size: 100%; border-radius: inherit; background: var(--accent); }
+
+/* only for screen readers: the live line of a picked value, the table's caption */
+.chart-sr { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+}

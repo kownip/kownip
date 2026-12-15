@@ -18,7 +18,7 @@ use std::time::{Duration, Instant, SystemTime};
 use crate::context::Context;
 use crate::error::{Error, Result, CONTEXT_CANCELED};
 use crate::gotime::Time;
-use crate::source::File;
+use crate::source::{Access, File};
 
 use super::ffargs;
 use super::initcache;
@@ -51,7 +51,13 @@ pub const REASON_CLOSED: &str = "closed";
 pub const REASON_INIT: &str = "init";
 pub const REASON_FINISHED: &str = "finished";
 pub const REASON_ERROR: &str = "error";
+/// A source read failed and ffmpeg could not go on: the output it wrote last is
+/// cut short, which says nothing about the encoder or the length of the file.
+pub const REASON_SOURCE: &str = "source";
 pub const REASON_BUSY: &str = "busy";
+/// The media server said the file's last viewer stopped watching
+/// ([`Manager::release`]).
+pub const REASON_RELEASED: &str = "released";
 /// End reason of a run whose source open or ffmpeg start failed (or panicked)
 /// before it ran. Internal: such a run has no start event, so no end event.
 const START_FAILED: &str = "start_failed";
@@ -255,6 +261,15 @@ impl StreamKey {
         out
     }
 
+    /// The name the encoder choice is pinned under: the stream before an
+    /// encoder and its tone mapping are chosen.
+    fn pin_hash(&self) -> String {
+        let mut base = self.clone();
+        base.encoder = ffargs::Profile::default();
+        base.tone_map = String::new();
+        base.hash()
+    }
+
     pub fn audio_only(&self) -> bool {
         !self.audio.codec.is_empty()
     }
@@ -453,12 +468,90 @@ struct Run {
     unregister: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
     release: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     done: Arc<Done>,
+    source: Arc<SourceHealth>,
+    /// The last segment, when the source was broken as its upload ended. It is
+    /// whole if ffmpeg goes on to another segment, and cut if ffmpeg exits.
+    held: Mutex<Option<(i64, store::Upload)>>,
     started_at: SystemTime,
     fmp4: bool,
     init_key: initcache::Key,
     up_mu: Mutex<()>,
     fields: Mutex<RunFields>,
 }
+
+/// Whether the latest read of a run's source failed. ffmpeg sees a failed read
+/// only as an early end of its input: it retries for a few seconds, then writes
+/// the segment it has and exits 0. Only the read itself tells that apart from
+/// the real end of the file.
+#[derive(Default)]
+struct SourceHealth(Mutex<SourceReads>);
+
+#[derive(Default)]
+struct SourceReads {
+    started: u64,
+    /// The latest started read that finished, and whether it failed.
+    finished: u64,
+    broken: bool,
+}
+impl SourceHealth {
+    fn broken(&self) -> bool {
+        self.0.lock().unwrap().broken
+    }
+    fn start(&self) -> u64 {
+        let mut reads = self.0.lock().unwrap();
+        reads.started += 1;
+        reads.started
+    }
+    /// A read that an abandoned connection finishes late says nothing.
+    fn finish(&self, read: u64, broken: bool) {
+        let mut reads = self.0.lock().unwrap();
+        if read > reads.finished {
+            reads.finished = read;
+            reads.broken = broken;
+        }
+    }
+}
+
+/// The run's source, recording in its [`SourceHealth`] how each read went.
+struct WatchedFile {
+    inner: Arc<dyn File>,
+    health: Arc<SourceHealth>,
+}
+impl WatchedFile {
+    fn watch(
+        &self,
+        off: i64,
+        read: impl FnOnce() -> (usize, Option<Error>),
+    ) -> (usize, Option<Error>) {
+        let id = self.health.start();
+        let (n, err) = read();
+        let short = n == 0 || err.is_some();
+        self.health
+            .finish(id, short && off + (n as i64) < self.inner.size());
+        (n, err)
+    }
+}
+impl File for WatchedFile {
+    fn read_at(&self, buf: &mut [u8], off: i64) -> (usize, Option<Error>) {
+        self.watch(off, || self.inner.read_at(buf, off))
+    }
+    fn read_at_access(&self, buf: &mut [u8], off: i64, access: Access) -> (usize, Option<Error>) {
+        self.watch(off, || self.inner.read_at_access(buf, off, access))
+    }
+    fn close(&self) -> Result<()> {
+        self.inner.close()
+    }
+    fn size(&self) -> i64 {
+        self.inner.size()
+    }
+    fn mod_time(&self) -> Time {
+        self.inner.mod_time()
+    }
+    fn version(&self) -> String {
+        self.inner.version()
+    }
+}
+
 impl Run {
     fn fields(&self) -> std::sync::MutexGuard<'_, RunFields> {
         self.fields.lock().unwrap()
@@ -785,6 +878,8 @@ impl Manager {
             unregister: Mutex::new(None),
             release: Mutex::new(None),
             done: Done::new(),
+            source: Arc::new(SourceHealth::default()),
+            held: Mutex::new(None),
             started_at: now,
             fmp4: key.fmp4,
             init_key: self.init_key(key, hash),
@@ -865,6 +960,10 @@ impl Manager {
             })
         })?;
         *r.release.lock().unwrap() = Some(release);
+        let f: Arc<dyn File> = Arc::new(WatchedFile {
+            inner: f,
+            health: r.source.clone(),
+        });
         let upload = self.upload_func(r);
         let (lr, unregister) = self.registrar.register(f, mod_time, Some(upload));
         *r.unregister.lock().unwrap() = Some(unregister);
@@ -977,11 +1076,9 @@ impl Manager {
     }
 
     fn why_locked(&self, state: &State, key: &StreamKey) -> String {
-        let mut base = key.clone();
-        base.encoder = ffargs::Profile::default();
         state
             .pinned
-            .get(&base.hash())
+            .get(&key.pin_hash())
             .map(|p| p.reason.clone())
             .unwrap_or_default()
     }
@@ -1060,9 +1157,7 @@ impl Manager {
         if !key.encoder.hardware() || key.spec.video_codec != "h264" {
             return None;
         }
-        let mut base = key.clone();
-        base.encoder = ffargs::Profile::default();
-        base.tone_map = String::new();
+        let pin = key.pin_hash();
         let mut state = self.state.lock().unwrap();
         if state
             .streams
@@ -1073,15 +1168,17 @@ impl Manager {
         }
         let sw = state
             .pinned
-            .get(&base.hash())
+            .get(&pin)
             .map(|p| p.sw_tm.clone())
             .unwrap_or_default();
         if key.hdr && sw.is_empty() {
             return None;
         }
+        let mut base = key.clone();
+        base.encoder = ffargs::Profile::default();
         base.tone_map = sw.clone();
         state.pinned.insert(
-            base.hash(),
+            pin,
             PinnedEncoder {
                 profile: ffargs::Profile::default(),
                 reason: policy::REASON_HARDWARE_FAILED.into(),
@@ -1269,6 +1366,31 @@ impl Manager {
         }
     }
 
+    /// Stops every run of `id` that no request is reading from, with reason
+    /// [`REASON_RELEASED`]: the media server's last viewer of the file stopped
+    /// watching, so no request will come for it. A run with a request in flight
+    /// keeps going and ends through the idle reaper as before, so a release can
+    /// never cut off a segment someone is waiting for. The segments already
+    /// written stay in the cache. Returns how many runs it stopped.
+    pub fn release(&self, id: &crate::source::Id) -> usize {
+        let mut state = self.state.lock().unwrap();
+        let runs: Vec<_> = state.runs.clone();
+        let mut stopped = 0;
+        for r in runs {
+            if r.s.key.id != *id {
+                continue;
+            }
+            let f = r.fields();
+            if f.stopping || f.waiters > 0 || f.init_waiters > 0 {
+                continue;
+            }
+            drop(f);
+            self.stop_locked(&mut state, &r, REASON_RELEASED);
+            stopped += 1;
+        }
+        stopped
+    }
+
     pub fn running(&self) -> i64 {
         self.state.lock().unwrap().runs.len() as i64
     }
@@ -1408,11 +1530,21 @@ impl Manager {
         if let Some(release) = r.release.lock().unwrap().take() {
             release();
         }
+        // No upload is in flight after `unregister`. Dropping a cut segment
+        // deletes what it staged.
+        let held = r.held.lock().unwrap().take();
+        if let Some((k, upload)) = held {
+            if wait_err.is_none() && !r.source.broken() {
+                let _ = self.store_segment(&r, k, upload);
+            }
+        }
         let mut state = self.state.lock().unwrap();
         let reason = r.fields().stop_reason.clone();
         let mut reason = reason;
         let mut err = None;
+        let unfinished = r.fields().next < r.segs;
         match (reason.as_str(), &wait_err) {
+            ("", _) if unfinished && r.source.broken() => reason = REASON_SOURCE.into(),
             ("", Some(e)) => {
                 reason = REASON_ERROR.into();
                 err = Some(self.exit_error(&r, e));
@@ -1803,6 +1935,10 @@ impl Manager {
             );
         }
         let _up = r.up_mu.lock().unwrap();
+        let held = r.held.lock().unwrap().take();
+        if let Some((held_k, upload)) = held.filter(|(held_k, _)| *held_k < k) {
+            let _ = self.store_segment(r, held_k, upload);
+        }
 
         if r.fields().stopping {
             let mut discard = Vec::new();
@@ -1841,26 +1977,23 @@ impl Manager {
             }
         }
 
-        let (stored, _, err) = self.cache.put(&r.hash, k, body);
-        if let Some(err) = err {
-            self.logger.debug(
-                "transcode: segment upload discarded",
-                &format!(
-                    "{} {} {}",
-                    super::log::attr("stream", &r.hash),
-                    super::log::attr_int("k", k),
-                    super::log::attr("err", err.message())
-                ),
-            );
-            if err.is(&store::ERR_TOO_LARGE) {
-                return 413;
-            }
-            if err.is(&store::ERR_CLOSED) {
-                return 503;
-            }
-            return 400;
+        let upload = match self.cache.stage(&r.hash, k, body) {
+            Ok(upload) => upload,
+            Err(err) => return self.refused_segment(r, k, &err),
+        };
+        if r.source.broken() {
+            *r.held.lock().unwrap() = Some((k, upload));
+            return 201;
         }
-        if !stored {
+        match self.store_segment(r, k, upload) {
+            Ok(()) => 201,
+            Err(err) => self.refused_segment(r, k, &err),
+        }
+    }
+
+    /// Makes an uploaded segment visible to every viewer of the stream.
+    fn store_segment(&self, r: &Arc<Run>, k: i64, upload: store::Upload) -> Result<()> {
+        if !self.cache.commit(upload)? {
             self.logger.debug(
                 "transcode: duplicate segment kept first copy",
                 &format!(
@@ -1872,7 +2005,26 @@ impl Manager {
         }
         let mut state = self.state.lock().unwrap();
         self.segment_done_locked(&mut state, r, k);
-        201
+        Ok(())
+    }
+
+    fn refused_segment(&self, r: &Arc<Run>, k: i64, err: &Error) -> i32 {
+        self.logger.debug(
+            "transcode: segment upload discarded",
+            &format!(
+                "{} {} {}",
+                super::log::attr("stream", &r.hash),
+                super::log::attr_int("k", k),
+                super::log::attr("err", err.message())
+            ),
+        );
+        if err.is(&store::ERR_TOO_LARGE) {
+            return 413;
+        }
+        if err.is(&store::ERR_CLOSED) {
+            return 503;
+        }
+        400
     }
 
     fn segment_done_locked(&self, state: &mut State, r: &Arc<Run>, k: i64) {
@@ -2204,9 +2356,16 @@ impl Manager {
         }
         for hash in drop_streams {
             if let Some(s) = state.streams.remove(&hash) {
-                let mut key = s.key.clone();
-                key.encoder = ffargs::Profile::default();
-                state.pinned.remove(&key.hash());
+                // The pin may name another stream by now: after a downgrade the
+                // software stream is in use while the failed one is dropped.
+                let pin = s.key.pin_hash();
+                if state
+                    .pinned
+                    .get(&pin)
+                    .is_some_and(|p| p.profile == s.key.encoder && p.tone_map == s.key.tone_map)
+                {
+                    state.pinned.remove(&pin);
+                }
             }
         }
     }

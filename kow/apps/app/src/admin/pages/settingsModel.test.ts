@@ -36,6 +36,8 @@ test.each([
   ['KOWNIP_EXPORT_NFS_PORT', 'sharing'],
   ['KOWNIP_EXPORT_MOUNT_KEY', 'sharing'],
   ['KOWNIP_EXPORT_MOUNT_PATH', 'sharing'],
+  ['KOWNIP_EXPORT_JELLYFIN_ENABLED', 'sharing'],
+  ['KOWNIP_EXPORT_JELLYFIN_PORT', 'sharing'],
 ])('%s is shown under %s', (key, area) => {
   expect(areaOf({ key })).toBe(area)
 })

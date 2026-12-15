@@ -82,9 +82,11 @@ export type SettingsTone = 'planned' | 'advanced'
       `advanced` is smaller and italic. `badge` goes after the tag (a pill with a state).
     - `details` are more lines under the description; `meta` is the faint line under them.
     - `saved` reserves the "Saved" stamp under the control (true shows it). It takes no height.
-    - `extra` spans the whole row under the text and the control. */
-export function SettingsRow({ id, name, nameId, desc, tag, tone, badge, details, meta, metaId, error, saved, extra, className, children }: {
+    - `extra` spans the whole row under the text and the control.
+    - `icon` sits before the text, centred on it (a person's Avatar, a poster). */
+export function SettingsRow({ id, icon, name, nameId, desc, tag, tone, badge, details, meta, metaId, error, saved, extra, className, children }: {
   id?: string
+  icon?: ReactNode
   name: ReactNode
   nameId?: string
   desc?: ReactNode
@@ -101,7 +103,8 @@ export function SettingsRow({ id, name, nameId, desc, tag, tone, badge, details,
   children?: ReactNode
 }) {
   return (
-    <li className={className ? `kow-set-row ${className}` : 'kow-set-row'} data-setting={id} data-tone={tone}>
+    <li className={className ? `kow-set-row ${className}` : 'kow-set-row'} data-setting={id} data-tone={tone} data-icon={icon ? '' : undefined}>
+      {icon && <div className="kow-set-icon">{icon}</div>}
       <div className="kow-set-text">
         <span className="kow-set-namerow">
           <span className="kow-set-name" id={nameId}>{name}</span>

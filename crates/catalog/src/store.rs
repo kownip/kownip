@@ -39,9 +39,17 @@ const EPISODE_COLS: &str = "id, season_id, series_id, number, absolute_number, t
     air_date, runtime_s, match_status, locked_fields, metadata_updated_at, added_at, updated_at, \
     has_file";
 
+/// The columns of `video_files` a file write sets, in bind order.
+const FILE_TABLE_COLS: &str = "id, owner_kind, owner_id, library_id, rel_path, size, mtime_ms, \
+    version, edition, container, duration_ms, probed_at, added_at, removed_at";
+
+/// What [`scan_file`] reads, for a `SELECT ... FROM video_files` with no
+/// alias. The probe is in `video_file_media`, so that a write to a file row
+/// does not rewrite it.
 pub(crate) const FILE_COLS: &str =
     "id, owner_kind, owner_id, library_id, rel_path, size, mtime_ms, version, \
-    edition, container, duration_ms, media_info, probed_at, added_at, removed_at";
+    edition, container, duration_ms, probed_at, added_at, removed_at, \
+    (SELECT m.media_info FROM video_file_media m WHERE m.file_id = video_files.id) AS media_info";
 
 const COLLECTION_COLS: &str = "c.id, c.library_id, c.provider, c.provider_id, c.name, c.overview, c.poster_url, c.backdrop_url, \
     (SELECT COUNT(*) FROM movies m WHERE m.collection_id = c.id)";
@@ -277,7 +285,7 @@ impl Store {
         tx.execute(
             tx.query(
                 "INSERT INTO libraries (id, name, kind, storage_type, root_path, scan_interval_s, scan_schedule, last_scan_at, created_at, auto_metadata, lounge_sharing) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1)",
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, TRUE, TRUE)",
             )
             .bind(library.id.clone())
             .bind(library.name.clone())
@@ -359,12 +367,11 @@ impl Store {
         }
         if let Some(auto) = patch.auto_metadata {
             sets.push("auto_metadata = ?");
-            // The column is an INTEGER 0/1, as Go wrote it.
-            args.push(db::Value::I64(i64::from(auto)));
+            args.push(db::Value::Bool(auto));
         }
         if let Some(share) = patch.lounge_sharing {
             sets.push("lounge_sharing = ?");
-            args.push(db::Value::I64(i64::from(share)));
+            args.push(db::Value::Bool(share));
         }
         if !sets.is_empty() {
             let query = format!("UPDATE libraries SET {} WHERE id = ?", sets.join(", "));
@@ -673,17 +680,22 @@ impl Store {
                  WHERE f.owner_kind = ? AND f.owner_id = movies.id AND f.removed_at IS NULL AND f.probed_at IS NOT NULL) AS playable, \
              EXISTS (SELECT 1 FROM video_files f \
                  WHERE f.owner_kind = ? AND f.owner_id = movies.id AND f.removed_at IS NULL) AS available, \
-             {} AS has_poster \
+             {image} AS poster_id, \
+             {image} AS backdrop_id \
              FROM movies \
              WHERE library_id = ? \
                AND EXISTS (SELECT 1 FROM video_files f \
                  WHERE f.owner_kind = ? AND f.owner_id = movies.id AND f.removed_at IS NULL)",
-            super::image_owner::has_image_sql("movies"),
+            image = super::image_owner::first_image_sql("movies"),
         );
         let mut args: Vec<db::Value> = vec![OWNER_MOVIE.into(), OWNER_MOVIE.into()];
         args.extend(super::image_owner::has_image_args(
             OWNER_MOVIE,
             IMAGE_POSTER,
+        ));
+        args.extend(super::image_owner::has_image_args(
+            OWNER_MOVIE,
+            IMAGE_BACKDROP,
         ));
         args.extend([q.library_id.clone().into(), OWNER_MOVIE.into()]);
         if !q.search.is_empty() {
@@ -712,7 +724,8 @@ impl Store {
                 movie: scan_movie(row)?,
                 playable: row.get("playable")?,
                 available: row.get("available")?,
-                has_poster: row.get("has_poster")?,
+                poster: row.get("poster_id")?,
+                backdrop: row.get("backdrop_id")?,
             });
         }
         Ok(out)
@@ -970,7 +983,8 @@ impl Store {
                    AND EXISTS (SELECT 1 FROM video_files f \
                        WHERE f.owner_kind = ? AND f.owner_id = e.id \
                          AND f.removed_at IS NULL)) AS available, \
-             {} AS has_poster \
+             {image} AS poster_id, \
+             {image} AS backdrop_id \
              FROM series \
              WHERE library_id = ? \
                AND EXISTS (SELECT 1 FROM episodes e \
@@ -978,12 +992,16 @@ impl Store {
                    AND EXISTS (SELECT 1 FROM video_files f \
                        WHERE f.owner_kind = ? AND f.owner_id = e.id \
                          AND f.removed_at IS NULL))",
-            super::image_owner::has_image_sql("series"),
+            image = super::image_owner::first_image_sql("series"),
         );
         let mut args: Vec<db::Value> = vec![OWNER_EPISODE.into(), OWNER_EPISODE.into()];
         args.extend(super::image_owner::has_image_args(
             OWNER_SERIES,
             IMAGE_POSTER,
+        ));
+        args.extend(super::image_owner::has_image_args(
+            OWNER_SERIES,
+            IMAGE_BACKDROP,
         ));
         args.extend([q.library_id.clone().into(), OWNER_EPISODE.into()]);
         if !q.search.is_empty() {
@@ -1012,7 +1030,8 @@ impl Store {
                 series: scan_series(row)?,
                 playable: row.get("playable")?,
                 available: row.get("available")?,
-                has_poster: row.get("has_poster")?,
+                poster: row.get("poster_id")?,
+                backdrop: row.get("backdrop_id")?,
             });
         }
         Ok(out)
@@ -1402,8 +1421,8 @@ impl Store {
             }
             file.added_at = Timestamp(self.now());
             let insert = format!(
-                "INSERT INTO video_files ({FILE_COLS}) VALUES ({})",
-                placeholders(15)
+                "INSERT INTO video_files ({FILE_TABLE_COLS}) VALUES ({})",
+                placeholders(14)
             );
             tx.execute(
                 tx.query(&insert)
@@ -1418,7 +1437,6 @@ impl Store {
                     .bind(str_or_null(&file.edition))
                     .bind(str_or_null(&file.container))
                     .bind(int_or_null(file.duration_ms))
-                    .bind(str_or_null(&file.media_info))
                     .bind(ms_or_null(file.probed_at))
                     .bind(file.added_at.0)
                     .bind(ms_or_null(file.removed_at)),
@@ -1447,7 +1465,7 @@ impl Store {
                     tx.query(
                         "UPDATE video_files SET owner_kind = ?, owner_id = ?, rel_path = ?, size = ?, \
                          mtime_ms = ?, version = ?, edition = ?, container = ?, duration_ms = ?, \
-                         media_info = ?, probed_at = ?, removed_at = ? WHERE id = ?",
+                         probed_at = ?, removed_at = ? WHERE id = ?",
                     )
                     .bind(file.owner_kind.clone())
                     .bind(file.owner_id.clone())
@@ -1458,7 +1476,6 @@ impl Store {
                     .bind(str_or_null(&file.edition))
                     .bind(str_or_null(&file.container))
                     .bind(int_or_null(file.duration_ms))
-                    .bind(str_or_null(&file.media_info))
                     .bind(ms_or_null(file.probed_at))
                     .bind(ms_or_null(file.removed_at))
                     .bind(file.id.clone()),
@@ -1467,6 +1484,25 @@ impl Store {
             if n == 0 {
                 return Err(Error::NotFound);
             }
+        }
+        if !file.media_info.is_empty() {
+            // An unchanged probe is not written again.
+            tx.execute(
+                tx.query(
+                    "INSERT INTO video_file_media (file_id, media_info) VALUES (?, ?) \
+                     ON CONFLICT (file_id) DO UPDATE SET media_info = excluded.media_info \
+                     WHERE video_file_media.media_info <> excluded.media_info",
+                )
+                .bind(file.id.clone())
+                .bind(file.media_info.clone()),
+            )
+            .await?;
+        } else if !insert {
+            tx.execute(
+                tx.query("DELETE FROM video_file_media WHERE file_id = ?")
+                    .bind(file.id.clone()),
+            )
+            .await?;
         }
         tx.execute(
             tx.query("DELETE FROM tracks WHERE video_file_id = ?")
@@ -2423,8 +2459,8 @@ fn scan_library(row: &db::Row) -> Result<Library> {
         root_path: row.get("root_path")?,
         scan_interval_s: row.get("scan_interval_s")?,
         scan_schedule: row.get("scan_schedule")?,
-        auto_metadata: row.get::<i64>("auto_metadata")? != 0,
-        lounge_sharing: row.get::<i64>("lounge_sharing")? != 0,
+        auto_metadata: row.get("auto_metadata")?,
+        lounge_sharing: row.get("lounge_sharing")?,
         last_scan_at: Timestamp(row.get::<Option<i64>>("last_scan_at")?.unwrap_or(0)),
         created_at: Timestamp(row.get("created_at")?),
     })

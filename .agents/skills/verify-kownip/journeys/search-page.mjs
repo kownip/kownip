@@ -5,7 +5,8 @@ const QUERY = 'Frieren'
 const MISS = 'qzxvykw'
 
 export default async function searchPage({ page, app, expect, step, evidence, saveJson }) {
-  const owned = page.getByRole('region', { name: 'In your library' })
+  // exact: a region name matches by substring, and "Not in your library" contains it.
+  const owned = page.getByRole('region', { name: 'In your library', exact: true })
   const online = page.getByRole('region', { name: 'Not in your library' })
   const form = page.getByRole('search')
 

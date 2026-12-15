@@ -14,8 +14,10 @@ const DENY = [
   /Torrent/, /\bMonitor(ed|ing)\b/, /Quality profiles?/, /Search (Movie|Monitored|Online)/, /\bWanted\b/, /\bGrab(bed|s)?\b/,
   /Blocklist/, /Custom formats?/, /Cutoff/, /on[- ]demand/i,
 ]
-/** The routes of acquisition and online search. The app must not even ask for them while it is off. */
-const ASK = /^\/api\/v1\/(requests|fast-start|search\/online|admin\/(indexers|download-clients|download-queue|grabs|blocklist|quality-profiles|custom-formats|library-profiles|remote-path-mappings))(\/|$)|^\/api\/v1\/titles\/[^/]+\/acquisition/
+/** The routes of acquisition and online search (the list in src/server/app_tests_acquisition.rs). The app must not
+    even ask for them while it is off. The path alone says it: PATCH of a season or an episode and the qualities
+    routes are left out, because their paths are not acquisition's only. */
+const ASK = /^\/api\/v1\/(requests|fast-start|search\/online|items\/[^/]+\/warm|admin\/(indexers|indexer-tests|download-clients|download-queue|grabs|blocklist|quality-profiles|custom-formats|custom-format-tests|library-profiles|remote-path-mappings|release-searches|requests\/|tags|libraries\/[^/]+\/quality-profile|series\/[^/]+\/(monitoring|search)|movies\/[^/]+\/(search|release-search)|episodes\/([^/]+\/search|monitored)|history\/[^/]+\/failed|files\/[^/]+\/health-check))(\/|$)|^\/api\/v1\/titles\/[^/]+\/acquisition/
 /** An error panel or a missing page. */
 const BROKEN = /^(Not found|Couldn't load.*|Could not load.*|Something went wrong.*)$/m
 
@@ -29,16 +31,19 @@ const VIEWER_PAGES = (ids) => [
 ]
 /** The admin portal, every page of the side rail and its settings tabs. */
 const ADMIN_PAGES = (ids) => [
-  ...['dashboard', 'library', 'library/settings/defaults', 'library/settings/metadata', 'library/settings/naming', 'jobs',
-    'jobs/settings', 'queue', 'settings', 'settings?area=signin', 'settings?area=logs', 'playback', 'playback?area=transcoding',
-    'segments', 'segments/settings', 'users', 'apps', 'apps/strm', 'apps/webdav', 'apps/mount', 'apps/keys', 'issues', 'logs',
+  ...['dashboard', 'library', 'library/settings/defaults', 'library/settings/metadata', 'library/settings/segments', 'library/settings/naming', 'jobs',
+    'jobs/settings', 'queue', 'settings', 'settings?area=signin', 'settings?area=logs', 'playback', 'playback/settings/playback', 'playback/settings/transcoding',
+    'users', 'apps', 'library/settings/sharing', 'apps/keys', 'issues', 'logs',
     'developer'].map((p) => [`admin-${p.replace(/\W+/g, '-')}`, `/admin/${p}`]),
   ...(ids.job ? [['admin-job', `/admin/jobs/${ids.job}`]] : []),
   ['more-system', '/more/system', 'phone'],
 ]
 
-/** Pages of acquisition, and aliases of them: an address that a bookmark can still hold. Each is Not found. */
-const GONE = ['/admin/activity', '/admin/requests', '/admin/releases', '/admin/download', '/admin/download/history', '/admin/download/clients']
+/** The acquisition pages of the portal (ACQUISITION_ROUTES in kow/apps/app/src/admin/AdminRoutes.tsx). Each is Not
+    found while acquisition is off. */
+const GONE = ['/admin/requests', '/admin/requests/settings', '/admin/releases', '/admin/releases/profiles',
+  '/admin/releases/formats', '/admin/releases/sizes', '/admin/download', '/admin/download/history',
+  '/admin/download/blocklist', '/admin/download/indexers', '/admin/download/clients', '/admin/acquisition']
 
 export default async function acquisitionHidden(t) {
   const { open, app, expect, step, evidence, saveJson, api, restartMoss, evidenceDir, state } = t
@@ -180,6 +185,10 @@ export default async function acquisitionHidden(t) {
       }
       await evidence(page, `${who}-${device}.gone`)
     }
+    step(`hidden-discover: ${who}-${device}, a request card link (#/discover/<id>) goes to Home`)
+    await visit(page, '/discover/tmdb-movie-1')
+    await expect(page).toHaveURL(/#\/$/)
+    expect(acquisitionText(await visibleText(page)), `${who}-${device}: /discover/<id> acquisition text`).toEqual([])
     step(`hidden-menus: ${who}-${device}, the More menu of a movie and a series`)
     await titleMenu(page, who, device, 'movie', `/title/${ids.movie}`)
     await titleMenu(page, who, device, 'series', `/title/${ids.series}`)

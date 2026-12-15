@@ -1,7 +1,7 @@
 import type { Job } from '../api/queries/jobs'
 import type { Library } from '../api/queries/libraries'
 import type { components } from '@kow/shared'
-import { isMetadataResult, isScanResult } from './librariesModel'
+import { formatBytes, isMetadataResult, isScanResult } from './librariesModel'
 
 /** One row of the jobs table: the job and the library it runs on, if that library still exists. */
 export interface JobRow {
@@ -19,6 +19,9 @@ export const KIND_WORD: Record<Job['kind'], string> = {
   'fast-start': 'Fast start', 'usenet-health': 'Usenet health check', 'download-client-redownload': 'Client redownload',
   export_strm: '.strm export', segments: 'Intro and credits detection', 'segments.now': 'Intro and credits detection (now)',
   'segments.community': 'Community segments',
+  'tasks.prune': 'Job history cleanup', 'metadata.sweep': 'Title data cleanup', 'logs.purge': 'Log cleanup',
+  'db.backup': 'Database snapshot', 'usenet.layouts': 'Usenet post list check', 'downloads.refresh': 'Download queue refresh',
+  'requests.sweep': 'Request search sweep',
 }
 
 /** Every state a job presents as. */
@@ -79,6 +82,13 @@ export const FILTER_LABEL: Record<JobFilter, string> = {
   segments: 'Intro and credits detection',
   'segments.now': 'Intro and credits detection (now)',
   'segments.community': 'Community segments',
+  'tasks.prune': 'Job history cleanups',
+  'metadata.sweep': 'Title data cleanups',
+  'logs.purge': 'Log cleanups',
+  'db.backup': 'Database snapshots',
+  'usenet.layouts': 'Usenet post list checks',
+  'downloads.refresh': 'Download queue refreshes',
+  'requests.sweep': 'Request search sweeps',
   running: 'Running',
   queued: 'Queued',
   paused: 'Paused',
@@ -99,13 +109,39 @@ export const matchesFilter = (job: Job, filter: JobFilter) =>
 export const providerOf = (job: Job): string | undefined =>
   job.key.startsWith('changes:') ? job.key.slice('changes:'.length) : undefined
 
+/** What a job runs on, for a kind whose key is not a library, a title or a request: moss sets no subject for these. */
+const KIND_TARGET: Partial<Record<Job['kind'], string>> = {
+  reindex: 'Search index',
+  'wanted-missing': 'Monitored titles',
+  'wanted-cutoff': 'Monitored titles',
+  'rss-sync': 'Enabled indexers',
+  'fast-start': 'Usenet streams',
+  'usenet-health': 'Usenet streams',
+  'download-client-redownload': 'A removed download client',
+  export_strm: 'Every library',
+  'segments.community': 'Community databases',
+  'tasks.prune': 'Job history',
+  'metadata.sweep': 'Stored title data',
+  'logs.purge': 'Stored logs',
+  'db.backup': 'The database',
+  'usenet.layouts': 'Usenet post lists',
+  'downloads.refresh': 'Download clients',
+  'requests.sweep': 'Wanted requests',
+}
+
+/** A detect-now job from a moss that sends no subject: what its key (`series:<id>`, `file:<id>`, …) names. */
+const NOW_TARGET: Record<string, string> = { series: 'A series', season: 'A season', movie: 'A film', file: 'A file' }
+
 /** What a job runs on: the subject moss names (a title or a request), its library, "TMDB changes" for a provider
-    job, else a removed library. */
+    job, what a kind without a library works through ("Enabled indexers"), else a removed library. */
 export function jobTarget(job: Job, library: Library | undefined): string {
   if (job.subject) return job.subject
   if (library) return library.name
+  const fixed = KIND_TARGET[job.kind]
+  if (fixed) return fixed
   if (job.kind === 'request-search') return 'A request'
   if (job.kind === 'title-search' || job.kind === 'title-move') return 'A title'
+  if (job.kind === 'segments.now') return NOW_TARGET[job.key.split(':')[0] ?? ''] ?? 'A title'
   const provider = providerOf(job)
   return provider ? `${provider.toUpperCase()} changes` : 'Removed library'
 }
@@ -164,30 +200,141 @@ function searchUnit(r: SearchResult | WantedResult): string {
   return r.searches.every((s) => s.kind !== 'movie') ? 'episodes' : 'items'
 }
 
-/** The result in the words of the trade, or undefined while the job has reported nothing. */
+type Schemas = components['schemas']
+
+/** What a job does, said before it has a result: a queued job, or one that ended with nothing to report. */
+export const KIND_ABOUT: Record<Job['kind'], string> = {
+  scan: 'Finds new, changed and removed files, and reads each new file',
+  metadata: 'Matches titles to TMDB and TVDB and fetches their details',
+  reindex: 'Rebuilds the search index from the library',
+  'title-search': 'Searches the indexers for the wanted items of one title',
+  'title-move': 'Moves a title\'s files to a new folder or library',
+  'request-search': 'Searches the indexers for what a request asks for',
+  'wanted-missing': 'Searches for monitored items that have no file',
+  'wanted-cutoff': 'Searches for better releases of items below their quality cutoff',
+  'rss-sync': 'Reads the newest releases of every indexer and grabs wanted ones',
+  'fast-start': 'Stores the start of Usenet streams so they play at once',
+  'usenet-health': 'Checks that the articles of Usenet streams are still there',
+  'download-client-redownload': 'Removes the files of a gone download client and searches again',
+  export_strm: 'Writes a .strm file for every title, for other players',
+  segments: 'Finds intros, recaps and credits in new or changed episodes and films',
+  'segments.now': 'Finds intros, recaps and credits in this title now',
+  'segments.community': 'Fetches intro and credits times from the community databases',
+  'tasks.prune': 'Deletes the history of old finished jobs',
+  'metadata.sweep': 'Deletes stored title data that no library uses',
+  'logs.purge': 'Deletes stored logs older than the log retention',
+  'db.backup': 'Saves the daily copy of the database',
+  'usenet.layouts': 'Keeps the Usenet post lists in step with the library',
+  'downloads.refresh': 'Reads the download clients\' queues and imports finished downloads',
+  'requests.sweep': 'Searches again for wanted requests not searched recently',
+}
+
+/** How a fast-start fetch ended, by `outcome`. */
+const FAST_START: Record<Schemas['FastStartJobResult']['outcome'], string> = {
+  gone: 'The file left the library',
+  not_usenet: 'Not a Usenet stream',
+  no_provider: 'No Usenet client is on',
+  off: 'Fast start is off',
+  poisoned: 'The file is marked broken',
+  full: 'Everything was already stored',
+  no_room: 'No room left in the store',
+  filled: 'Stored the start',
+  cancelled: 'Stopped',
+  in_progress: 'Another fetch of the file was running',
+}
+
+const parts = (...p: (string | false | undefined)[]) => p.filter(Boolean).join(' · ')
+/** "1 file", "3 files": a count with its noun. */
+const count = (n: number, one: string, many = `${one}s`) => `${num(n)} ${n === 1 ? one : many}`
+
+/** The result in the words of the trade, or undefined while the job has reported nothing. The result's schema follows
+    the job's kind (see `Job.result` in the spec), so the kind picks the reading. */
 export function resultSummary(job: Job): string | undefined {
   const r = job.result
   if (!r) return undefined
   if (isScanResult(r)) {
-    const parts = [`${num(r.found)} found`, `${num(r.added)} added`, `${num(r.updated)} updated`]
-    if (r.removed) parts.push(`${num(r.removed)} removed`)
-    if (r.failed.length) parts.push(`${num(r.failed.length)} failed`)
-    return parts.join(' · ')
+    return parts(`${num(r.found)} found`, `${num(r.added)} added`, `${num(r.updated)} updated`,
+      r.removed > 0 && `${num(r.removed)} removed`, r.failed.length > 0 && `${num(r.failed.length)} failed`)
   }
   if (isMetadataResult(r)) {
-    const parts = [`${num(r.matched)} matched`, `${num(r.unmatched)} unmatched`]
-    if (r.skipped) parts.push(`${num(r.skipped)} skipped`)
-    if (r.failed) parts.push(`${num(r.failed)} failed`)
-    return parts.join(' · ')
+    return parts(`${num(r.matched)} matched`, `${num(r.unmatched)} unmatched`,
+      r.skipped > 0 && `${num(r.skipped)} skipped`, r.failed > 0 && `${num(r.failed)} failed`)
   }
   if (isSearchCounts(r)) {
-    const parts: string[] = []
-    if (r.grabbed) parts.push(`${num(r.grabbed)} grabbed`)
-    if (r.nothing_found) parts.push(`${num(r.nothing_found)} not found`)
-    if (r.failed) parts.push(`${num(r.failed)} failed`)
-    return parts.length ? parts.join(' · ') : r.wanted === 0 ? 'Nothing wanted' : `${num(r.searched)} searched`
+    const found = parts(r.grabbed > 0 && `${num(r.grabbed)} grabbed`, r.nothing_found > 0 && `${num(r.nothing_found)} not found`,
+      r.failed > 0 && `${num(r.failed)} failed`)
+    return found || (r.wanted === 0 ? 'Nothing was wanted' : `${num(r.searched)} searched, nothing grabbed`)
+  }
+  switch (job.kind) {
+    case 'reindex': {
+      const p = r as Schemas['MetadataProgress']
+      return `${num(p.done)} of ${count(p.total, 'title')} indexed`
+    }
+    case 'title-move': {
+      const m = r as Schemas['TitleMoveJobResult']
+      return parts(`${num(m.moved)} of ${count(m.total, 'file')} moved`, m.unchanged > 0 && `${num(m.unchanged)} already in place`,
+        m.sidecars_moved > 0 && `${count(m.sidecars_moved, 'other file')} moved`, m.failed > 0 && `${num(m.failed)} failed`,
+        m.folder_removed && 'old folder removed')
+    }
+    case 'rss-sync': {
+      const x = r as Schemas['RssSyncJobResult']
+      const read = x.indexers.filter((i) => i.outcome === 'read').length
+      return parts(`${num(read)} of ${num(x.indexers.length)} indexers read`, count(x.new_items, 'new release'),
+        x.matched > 0 && `${num(x.matched)} for wanted items`, `${num(x.grabbed)} grabbed`,
+        x.nothing_accepted > 0 && `${num(x.nothing_accepted)} nothing accepted`, x.failed > 0 && `${num(x.failed)} failed`)
+    }
+    case 'fast-start': {
+      const f = r as Schemas['FastStartJobResult']
+      return f.outcome === 'filled' && f.bytes ? `Stored the first ${formatBytes(f.bytes)}` : FAST_START[f.outcome]
+    }
+    case 'usenet-health': {
+      const u = r as Schemas['UsenetHealthJobResult']
+      return parts(`${count(u.checked, 'file')} checked`, `${num(u.healthy)} healthy`, u.missing > 0 && `${num(u.missing)} missing articles`,
+        u.inconclusive > 0 && `${num(u.inconclusive)} undecided`, u.left > 0 && `${num(u.left)} left for later`)
+    }
+    case 'download-client-redownload': {
+      const d = r as Schemas['DownloadClientRedownloadJobResult']
+      return parts(`${num(d.removed)} of ${count(d.files, 'file')} removed`, `${count(d.searched, 'title')} searched again`,
+        d.failed > 0 && `${num(d.failed)} could not be removed`)
+    }
+    case 'export_strm': {
+      const e = r as Schemas['StrmExportJobResult']
+      if (e.state === 'off') return 'The .strm export is off'
+      if (e.state === 'error') return e.message || 'The export failed'
+      return parts(`${count(e.written, 'file')} written`, `${count(e.removed, 'old file')} removed`,
+        e.errors.length > 0 && `${num(e.errors.length)} failed`)
+    }
+    case 'segments':
+    case 'segments.now':
+    case 'segments.community': {
+      const g = r as Schemas['SegmentsJobResult']
+      return parts(`${count(g.files, 'file')} checked`, `${num(g.with_segments)} with segments`,
+        `${count(g.segments, 'segment')} found`)
+    }
   }
   return undefined
+}
+
+/** One specific line about a job, never a bare placeholder: its progress while it runs, its error when it failed, its
+    result when it has one, else what this kind of job does (and, when it finished, that there was nothing to do). */
+export function jobDescription(job: Job): string {
+  if (job.state === 'running') {
+    const v = progressView(job)
+    const so_far = resultSummary(job)
+    if (v && so_far && v.text !== so_far) return `${v.text} · ${so_far}`
+    if (v) return v.text
+    return so_far ?? `Starting: ${KIND_ABOUT[job.kind].toLowerCase()}`
+  }
+  if (job.state === 'failed') return job.error ? `Failed: ${job.error}` : `Failed: ${KIND_ABOUT[job.kind].toLowerCase()}`
+  const result = resultSummary(job)
+  if (result) return result
+  if (jobStateKey(job.state) === 'succeeded') {
+    // Only its planning task ran: nothing had changed. More tasks ran on a server that does not report their result.
+    return job.tasks.total > 1
+      ? `${count(job.tasks.done, 'task')} done. ${KIND_ABOUT[job.kind]}.`
+      : `Nothing to do. ${KIND_ABOUT[job.kind]}.`
+  }
+  return `${KIND_ABOUT[job.kind]}.`
 }
 
 export type JobSortKey = 'job' | 'kind' | 'started' | 'elapsed' | 'state'

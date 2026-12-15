@@ -162,7 +162,7 @@ shows under the header only while the body is scrolled (`data-scrolled`). The pa
 short slide and fade (only a fade under reduced motion). `actions` puts buttons in the header before the close X (the
 episode details' Previous and Next). The centred variant (`variant="modal"`) is `--modal-w` (1240px) wide; a panel sets
 `--drawer-w` or `--modal-w` on its own class to change the width (the episode details modal uses 1040px). A form dialog
-sets it to `--modal-w-form` (680px). A form with section tabs at the left (`FormSections`) uses `--modal-w-form-nav` (880px) and a fixed height, `--modal-h-form-nav` (940px, up to the window), so a choice in it never resizes it. The request card is `--modal-w-title` (760px) wide, with a fixed height, `--modal-h-title` (860px, up to the window), so details that load later never resize it. Under 520px the centred variant fades in only, because its slide
+sets it to `--modal-w-form` (680px). A form with section tabs at the left (`FormSections`) uses `--modal-w-form-nav` (880px). A form whose sections change what they hold (the download client form) also gets a fixed height, `--modal-h-form-nav` (940px, up to the window), so a choice in it never resizes it; FormSections alone already keeps the body at the height of its tallest section (Edit library). A title's information modal (the request card: a search result's, the title page's Get Info…) is `--modal-w-title` wide, as wide as the episode details (1040px up to 1600px, 86vw between). A list to read in a modal (a title's History and Manage Files) is `--modal-w-list` (960px). Forms and settings stay narrow, information is wide. The information modals (the episode and season details and the request card) have a fixed height, `--modal-h-title` (92vh: most of the window), so details that load later never resize them. Under 520px the centred variant fades in only, because its slide
 uses the centring offset. Behind a modal the page dims with `--scrim`, and the page does not scroll; behind a side drawer it dims with `--scrim-stage`. With `back` set, a side or centred panel shows a back arrow before the title and no close
 button; Escape and the backdrop still call `onClose`.
 
@@ -187,7 +187,9 @@ Components on top:
 - **`Panel`** (`Panel.tsx`) — a `Surface` panel with an optional `title` (an h2,
   also the region name). The old `header` vignette and fading divider are gone;
   a table panel draws one plain hairline under its header row instead.
-- **`Tile`** (`Tile.tsx`) — a `tile` surface with a label, value and optional note.
+- **`Tile`** (`Tile.tsx`) — a `tile` surface with a label, value and optional note, and an optional `icon` at the top
+  right (decoration; the dashboard's figures use it). The dashboard's widgets are `panel` surfaces (`Widget`, with the
+  Insights card look) and its Now playing cards are `tile` surfaces.
   A "Not available yet" figure is a `Surface` with `variant="pending"`.
 - **`Hero`** (`Hero.tsx`, with `HeroActions`, `HeroButton`, `HeroIconButton`, `HeroMenu`,
   `HeroSelector`, `HeroDivider`) — the billboard at the top of Home and of a movie's and a
@@ -349,10 +351,22 @@ surfaces with a hairline and a lit top edge, and chrome is glass, not 8px flat
   No shadows.
 - Panels: padding 16px. No panel inside a panel.
 - Density levels (between Grafana and Sonarr): table row 32px by default, 28px
-  compact. Controls 32px tall. Page padding 16px on narrow screens, 24px above.
+  compact. Controls 32px tall. Page padding 16px on narrow screens, 24px above. The client's pages (`.hm`: Home,
+  the title page, the Lounge) set their side margin as `--page-x`. On an ultrawide screen (21:9 and wider, above 820px)
+  it is `--page-x-wide` (3% of the width, 24px to 96px), so the text and the rows are not against the edges. The header
+  bar keeps `--pad` from the edges, so it is wider than the page under it. The art and the rows that run to the
+  window's edges bleed by `--page-x`.
+- Poster cards grow with the window. `--card-px` is 1px up to a 1600x900 window, then the smaller of width / 1600 and
+  height / 900, at most 2px. A card's size is a count of it (`168 * var(--card-px) * var(--cs)` for a Home poster), and
+  `cardSize.ts` uses the same rule for the width of the image it asks for. The library grid's least column width is
+  `148 * var(--card-px)`. `--window-scale` (set on the root by `installWindowScale` in `cardSize.ts`) is the same scale as
+  a number. The Home hero's text, clear art and buttons are zoomed by it.
 - Content width: tables use the full width; forms and prose cap at 720px. A settings page (`.kow-set-page`: admin
   Settings, Playback and the other settings pages, Developer, Preferences) caps at `--set-page-w` (1200px) and is centred,
   so on a wide screen a control stays near its name.
+  A page of figures and charts (Insights, `.ins-page`) caps at `--data-page-w` (1560px) and is centred.
+  A title page's season chips and episode rows cap at `--title-list-w` (1440px) and are centred the same way. Their side
+  padding grows, not a max-width, so the list still scrolls when the pointer is beside the rows.
 
 ## Motion
 
@@ -554,7 +568,8 @@ The file is generated by `design/branding/export_react.py` (as JSX, through `svg
 `.positive`, `.negative` and `.warning` (it used to override them by load order). Icons reused: `KeyIcon`, `LinkIcon`,
 `FolderIcon`; new: `DriveIcon` (Local mount). The status block classes are `oa-status-*` (they were `oa-run-*`), for
 the export's last run and the mount state. The NFS listener pill sits in `.oa-listener`, its error in
-`--pill-negative-ink` at `--fs-sm`; the mounted folder (`.oa-path`) is `--text` at `--fs-sm` and breaks anywhere.
+`--pill-negative-ink` at `--fs-sm`; the mounted folder (`.oa-path`) is `--text` at `--fs-sm` and breaks anywhere. Jellyfin apps
+(`JellyfinApps.tsx`) adds no classes: it uses `.oa-listener`, `.oa-connect`, `.oa-facts`, `.oa-url` and `.oa-warning`.
 
 ## Shared settings parts
 
@@ -577,21 +592,51 @@ name, tag, desc, meta, error, control, stamp, extra) and `kow-page-*` (title, le
 
 ## Added with the Download tables
 
-`AcquisitionDownloads.css` (admin; the Download page's Queue, History and one request's downloads), on a `dt-flat`
+`AcquisitionDownloads.css` (admin; the Download page's Queue, History, Blocklist and one request's downloads), on a `dt-flat`
 DataTable with the `dl-table` class:
 
-- `--row-h-tall`: `84px`, a table row of two or three lines. Cells are padded `--space-md` by `--gap`.
-- Title and Grabbed: a `--text` line at weight 600, then a `--faint` line at `--fs-xs`. The anime number of an
-  episode is `--muted`. Quality is the neutral `.pill` (`--pill-neutral-bg` / `--pill-neutral-ink`); a result is a
-  toned `.pill`.
-- Status: the word at `--fs-sm` in its tone (`--pill-positive-ink`, `--pill-warning-ink`, `--pill-negative-ink` or
-  `--muted`, set as `--tone` by `.tone-*`), the percent `--muted` in tabular numbers; a 6px bar at
-  `--radius-control` with a `--surface-line` track and a `--tone` fill (its width moves over `--dur-base` with
-  `--ease-soft`); the detail line `--faint` at `--fs-xs`, or `--pill-negative-ink` for an error.
+- `--row-h-dense`: `48px`, a one-line table row, as in sonarr. Cells are padded `--space-2xs` by `--gap`, text at
+  `--fs-sm`. Text that does not fit ends in an ellipsis; the cell's hover text has it whole.
+- A cell's main text is `--text` at weight 500. The table leaves out the second line of Title (the release name)
+  and Grabbed (the client); the card layout shows them. Episode shows `3x12 (60) · Episode title` on one line, the
+  title `--faint`. The anime number of an episode is `--muted`. Quality is the neutral `.pill` (`--pill-neutral-bg` /
+  `--pill-neutral-ink`) at 24px and `--fs-xs`; a result is a toned `.pill` of the same size, then the reason
+  `--faint`. A blocklist reason is `--muted` at `--fs-sm`.
+- Status, on one line: the word in its tone (`--pill-positive-ink`, `--pill-warning-ink`, `--pill-negative-ink` or
+  `--muted`, set as `--tone` by `.tone-*`), the detail `--faint` at `--fs-xs` (`--pill-negative-ink` at 80% for an
+  error), the percent `--muted` in tabular numbers at the end. Under them, a 3px bar at `--radius-control` with a
+  `--surface-line` track and a `--tone` fill (its width moves over `--dur-base` with `--ease-soft`).
 - The summary line over a table: `--faint` at `--fs-sm`, the numbers `--text` at weight 600 (needs you in
   `--pill-negative-ink`), the parts split by 1px `--surface-line` rules.
-- Formats: chips at `--radius-control` and `--fs-xs`. A custom format is `--pill-positive-bg` / `--pill-positive-ink`
+- Formats: chips on one line (22px), at `--radius-control` and `--fs-xs`. A custom format is `--pill-positive-bg` / `--pill-positive-ink`
   with its score at `--fs-2xs`, opacity .75; a language has a `--surface-line` border and `--muted` text.
 - A linked title or episode underlines on hover; its focus ring is a 2px `--text` outline.
-- Pause, Resume and Remove are `.icon-btn` at `--control-height`. With a pointer at table width they fade in
+- Pause, Resume and Remove (and the blocklist's Remove) are `.icon-btn` at `--control-height`. With a pointer at table width they fade in
   (`--dur-fast`, `--ease-soft`) on the hovered or focused row.
+
+## Added with the Insights charts
+
+- `--chart-1` (#338ced) and `--chart-2` (#e76624): the two hues of a chart that splits a figure in two (movies and
+  episodes, direct play and transcode), in that order. They pass the dataviz palette checks on the content surface.
+  A chart of one series and the heatmap use `--accent`. Marks only, never text.
+- `--chart-3` (#34b98a): the third hue, for a split in three (direct play, direct stream and transcode, in that
+  order, in the Insights playback chart and the Dashboard's playback activity). Marks only, never text.
+- `--chart-h` (200px): the plot height of a column or line chart. `--chart-bar-h` (8px): the bar of a ranked list.
+- `--chart-tip-w` (240px): the widest a chart tooltip grows. `--chart-gap` (2px): the gap between touching marks
+  (stacked parts, heatmap cells). `--chart-key` (10px): a legend swatch. `--radius-mark` (4px): the rounded end of a
+  mark (a column top, a heatmap cell, a swatch).
+
+## Added with the Insights page layout
+
+- `--data-page-w` (1560px): the widest a page of figures and charts grows (Insights), centred on a wide screen.
+- `.btn.ghost` (`styles/controls.css`): a text button with no line at rest and `--muted` ink, `--text` and the
+  `--raised` wash on hover. It sits beside an outlined `.btn` for the quieter action (Reset beside Refresh).
+- `LineTabs` (`admin/components/LineTabs.tsx`): text tabs at `--fs-md` on a `--surface-line` hairline, `--muted` ink,
+  `--text` for the open tab, with a `--chart-gap` line in `--text` under it that slides (`--dur-slow`, `--ease-in-out`).
+  While a mouse drags across the bar the line is the magnifier's lens in `--accent`. The bar scrolls sideways when the
+  tabs do not fit, and an edge that hides tabs fades out over `--space-lg` (a mask). For a page of data; a settings
+  page keeps `SettingsTabs`.
+- `PresetGroup` (`admin/components/PresetGroup.tsx`): a row of preset buttons (`aria-pressed`) in one `--control`
+  hairline capsule at `--control-height`; the pressed one has an `--accent` wash (28%) and `--text` ink. For more
+  presets than `Segmented` holds.
+- `CalendarIcon` (`packages/shared/src/icons/`): the range menu's button on Insights and Playback.

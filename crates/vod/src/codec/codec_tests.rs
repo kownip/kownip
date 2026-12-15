@@ -12,7 +12,7 @@
 //! ```
 
 use super::*;
-use crate::media::{AudioInfo, VideoInfo};
+use crate::media::{AudioInfo, FormatId, VideoInfo};
 
 fn must_decode_hex(s: &str) -> Vec<u8> {
     let s: String = s.split_whitespace().collect();
@@ -431,4 +431,31 @@ fn bit_reader_numbers_have_32_bits() {
     let mut r = BitReader::new(&[]);
     r.skip(i64::MAX);
     assert!(r.eof);
+}
+
+/// An MKV track without a Matroska Colour transfer takes the one in its
+/// parameter sets; a Colour transfer still wins when it names one.
+#[test]
+fn mkv_track_transfer_falls_back_to_the_parameter_sets() {
+    let track = |colour_transfer: u8, sps_transfer: u8| crate::media::MediaInfo {
+        codec_id: CodecId::HEVC,
+        extra_data: wrap_hvcc(&[craft_hevc_sps(sps_transfer, true)]),
+        video: Some(Box::new(VideoInfo {
+            colour_transfer,
+            ..Default::default()
+        })),
+        ..Default::default()
+    };
+    const MKV: FormatId = FormatId::MKV;
+    const MP4: FormatId = FormatId::MP4;
+    assert_eq!(track_transfer(MKV, &track(0, 16)), 16);
+    assert_eq!(track_transfer(MKV, &track(2, 18)), 18);
+    assert_eq!(track_transfer(MKV, &track(1, 16)), 1);
+    assert_eq!(track_transfer(MKV, &track(16, 1)), 16);
+    assert_eq!(track_transfer(MP4, &track(1, 16)), 16);
+    let no_vui = crate::media::MediaInfo {
+        extra_data: wrap_hvcc(&[craft_hevc_sps(16, false)]),
+        ..track(0, 16)
+    };
+    assert_eq!(track_transfer(MKV, &no_vui), 0);
 }

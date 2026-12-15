@@ -428,7 +428,6 @@ impl Client {
             production_companies: names(&d.production_companies),
             production_countries: names(&d.production_countries),
             networks: names(&d.networks),
-            raw: body,
             ..SeriesInfo::default()
         };
         for language in &d.spoken_languages {

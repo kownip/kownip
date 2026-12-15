@@ -1,71 +1,101 @@
 :where(html[data-app="admin"]) {
-/* The dashboard. A status band over two columns: the wide one holds what needs a person and the
-   lists, the narrow one the totals, activity and what moss cannot give yet. On a phone the one
-   column runs in the order that matters, attention first. Only dashboard rules live here. */
-
-.dash { display: grid; gap: var(--gap); }
+/* The dashboard, laid out as the Silo media server's: a 12-column grid of widgets under the header and the "Needs
+   attention" band. Six figures (2 columns each), the health strip (12), what is playing (12), then the charts and lists
+   (6 and 6, 6 and 6, 7 and 5, 12). The page is a size container, so the grid follows the page's width, not the window's:
+   one column on a phone, two figures across and then three on a narrow page, the full layout from 1100px. Widgets are
+   panels (the Insights card look); their heads are small bold titles with the range in them. */
+.dash-page { container: dash / inline-size; width: 100%; max-width: var(--data-page-w); margin-inline: auto; }
 .dash-muted { color: var(--muted); }
-.dash-calm { margin: 0; color: var(--muted); }
-.dash-heading { margin: 0 0 12px; font-size: var(--fs-lg); font-weight: 600; }
-.dash-row-link { color: var(--text); text-decoration: none; }
-.dash-row-link:hover { text-decoration: underline; }
-.dash-pills { display: inline-flex; flex-wrap: wrap; gap: 6px; }
-.dash-more-note { margin: 8px 0 0; color: var(--muted); font-size: var(--fs-xs); }
-.dash-more { display: inline-block; margin-top: 10px; color: var(--muted); font-size: var(--fs-xs); }
-.dash-more:hover { color: var(--text); }
+.dash-value { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dash-mono { font-family: var(--mono); }
+.dash-link { color: var(--text); text-decoration: none; }
+.dash-link:hover { text-decoration: underline; }
+.dash-note { margin: 0; font-size: var(--fs-xs); }
+.dash-sr { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-/* the status band: database tone, moss version and spec, uptime, and the age of the data */
-.dash-status { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; padding: 16px var(--pad); }
-.dash-attributions { flex: 1 1 100%; } /* the licence lines of outside data, under the facts */
-.dash-status time { margin-left: auto; font-size: var(--fs-xs); }
-.dash-facts { display: flex; flex-wrap: wrap; gap: 12px 24px; margin: 0; }
-.dash-facts > div { display: flex; align-items: baseline; gap: 8px; }
-.dash-facts dt { color: var(--muted); font-size: var(--fs-xs); }
-.dash-facts dd { margin: 0; font-weight: 600; }
+/* the header: the age of the data, then the buttons */
+.dash-actions { flex-wrap: nowrap; }
+.dash-actions .btn { white-space: nowrap; }
+.dash-actions .btn svg { width: var(--icon); height: var(--icon); flex: none; }
+.dash-updated { margin-right: 4px; font-size: var(--fs-xs); white-space: nowrap; }
 
-.dash-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 340px); gap: var(--gap); align-items: start; }
-.dash-main, .dash-side { display: grid; gap: var(--gap); min-width: 0; align-content: start; }
-.dash-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); }
-.dash-totals .dash-heading { margin-bottom: 10px; }
+/* the band over the grid: a warning hairline, one row per problem */
+.dash-attention { display: grid; gap: var(--space-2xs); margin-bottom: var(--space-md); padding: var(--pad); border: 1px solid var(--pill-warning-ink); }
+.dash-attention h2 { margin: 0; color: var(--pill-warning-ink); font-size: var(--fs-md); font-weight: 600; }
+.dash-attention-list { display: grid; gap: var(--space-2xs); margin: 0; padding: 0; list-style: none; }
+.dash-attention-list li { display: flex; align-items: center; justify-content: space-between; gap: var(--gap); padding: var(--space-2xs) var(--gap); border: 1px solid var(--surface-line); border-radius: var(--radius-tile); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.dash-attention-list .pill { flex: none; }
 
-/* libraries: one aligned row each (name, counts, last scan, warning pills) */
-.dash-libs > li { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.6fr) minmax(0, 1fr) auto; align-items: center; gap: 4px 16px; }
+/* the grid */
+.dash-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: var(--space-md); min-width: 0; }
+.dash-grid > * { grid-column: span 12; min-width: 0; }
 
-/* a running job: its title over the shared progress bar */
-.dash-job { display: grid; gap: 8px; }
+/* the six figures: two across on a phone */
+.dash-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); }
+.dash-stats .kow-tile-value { white-space: nowrap; }
 
-/* resources: one label over its figure */
-.dash-figures { display: grid; gap: 10px; margin: 0; }
-.dash-figures dt { color: var(--muted); font-size: var(--fs-xs); }
-.dash-figures dd { margin: 0; font-weight: 600; }
-.dash-figures dd .dash-muted { font-weight: 400; }
+/* the health strip: a panel holding its own tiles */
+.dash-health { padding: var(--gap); }
+.dash-health-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); }
+.dash-health .kow-tile-value { font-size: var(--fs-lg); }
 
-/* what moss cannot provide yet: dashed and quiet, one list, no ghost chart or table */
-.dash-na { padding: 16px var(--pad); }
-.dash-na .dash-heading { font-size: var(--fs-md); color: var(--muted); }
+/* now playing: on the page, not on a panel */
+.dash-now { display: grid; gap: var(--gap); padding-block: var(--gap); }
+.dash-now-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2xs) var(--gap); }
+.dash-now-head h2 { margin: 0; font-size: var(--fs-md); font-weight: 600; }
+.dash-now-head .dash-w-link { margin-inline-start: auto; }
+.dash-streams { display: grid; grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr)); gap: var(--gap); margin: 0; padding: 0; list-style: none; }
+.dash-stream { display: grid; gap: var(--space-2xs); height: 100%; padding: var(--gap); }
+.dash-stream-title { font-size: var(--fs-sm); font-weight: 600; overflow-wrap: anywhere; }
+.dash-stream-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs) var(--gap); }
 
-/* loading: the page's real shape in flat grey bars */
-.dash-sk-pill { width: 140px; height: 24px; border-radius: var(--radius-control); }
-.dash-sk-line { display: block; width: 180px; }
-.dash-sk-tile { display: block; height: 84px; border-radius: var(--radius-tile); }
-.dash-sk-panel { display: grid; gap: 14px; padding: var(--pad); }
-.dash-sk-panel .dash-sk-line { width: 100%; }
-.dash-sk-panel .dash-sk-line:nth-child(2n) { width: 70%; }
+/* a widget: a small bold title with the range in it at the left of its head; its figures, the Insights link and the range
+   picker at the right */
+.dash-w { display: grid; align-content: start; gap: var(--space-md); padding: var(--pad); }
+.dash-w-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2xs) var(--gap); }
+.dash-w-head h2 { margin: 0; font-size: var(--fs-md); font-weight: 600; }
+.dash-w-range { color: var(--muted); font-weight: 500; }
+.dash-w-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2xs) var(--gap); min-width: 0; }
+.dash-w-stats { color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dash-w-link { color: var(--muted); font-size: var(--fs-xs); text-decoration: none; white-space: nowrap; }
+.dash-w-link:hover { color: var(--text); }
+.dash-w-body { min-width: 0; transition: opacity var(--dur-base) var(--ease-soft); }
+.dash-w-body[data-stale] { opacity: 0.55; }
+.dash-w .preset-group { flex-wrap: nowrap; }
 
-@media (max-width: 860px) {
-  .dash-body { display: flex; flex-direction: column; }
-  .dash-main, .dash-side { display: contents; }
-  .dash-attention { order: 1; }
-  .dash-totals { order: 2; }
-  .dash-running { order: 3; }
-  .dash-libraries { order: 4; }
-  .dash-jobs { order: 5; }
-  .dash-streams { order: 6; }
-  .dash-resources { order: 7; }
-  .dash-providers { order: 8; }
-  .dash-activity { order: 9; }
-  .dash-na { order: 10; }
-  .dash-status time { margin-left: 0; }
-  .dash-libs > li { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+/* the cards pinned from Insights: a heading over widgets that sit on the same 12-column grid, so they take the same spans */
+.dash-pinned { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: var(--space-md); min-width: 0; }
+.dash-pinned > * { grid-column: span 12; min-width: 0; }
+.dash-pinned-title { margin: 0; font-size: var(--fs-md); font-weight: 600; }
+.dash-pinned-about { margin: 0; color: var(--muted); font-size: var(--fs-xs); line-height: var(--lh-base); }
+.dash-unpin { inline-size: var(--control-height-sm); block-size: var(--control-height-sm); margin: 0; }
+
+/* a list in a widget, and the two lists of Recent activity */
+.dash-pills { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2xs); }
+.dash-recent { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-md) var(--space-lg); }
+.dash-recent-col { display: grid; align-content: start; gap: var(--space-2xs); min-width: 0; }
+.dash-recent-col h3 { margin: 0; color: var(--muted); font-size: var(--fs-sm); font-weight: 500; }
+
+/* from 560px: three figures across, and the health strip three across */
+@container dash (min-width: 560px) {
+  .dash-stats, .dash-health-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+/* from 1100px: Silo's spans. Figures 2 of 12 columns each; charts 6; libraries 7 and users 5; recent activity 12 */
+@container dash (min-width: 1100px) {
+  .dash-stats { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .dash-health-tiles { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .dash-grid > [data-size='half'] { grid-column: span 6; }
+  .dash-grid > [data-size='wide'] { grid-column: span 7; }
+  .dash-grid > [data-size='narrow'] { grid-column: span 5; }
+  .dash-pinned > [data-size='half'] { grid-column: span 6; }
+  .dash-recent { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
+  .dash-actions { flex-wrap: wrap; margin-bottom: 8px; }
+  .dash-updated { display: none; }
+  .dash-w { padding: var(--space-md); }
+  .dash-actions { margin-bottom: 8px; }
+  /* the range picker stays one row and scrolls sideways when the head is narrower than it */
+  .dash-w .preset-group { max-inline-size: 100%; overflow-x: auto; scrollbar-width: none; }
 }
 }

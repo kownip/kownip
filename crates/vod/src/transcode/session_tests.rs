@@ -167,6 +167,8 @@ impl proc::Process for FakeProc {
 
 struct FakeRun {
     id: i64,
+    /// The source the manager handed to the loopback.
+    file: Arc<dyn source::File>,
     on_upload: Option<UploadFunc>,
     run: loopback::Run,
     gone: Mutex<bool>,
@@ -228,7 +230,7 @@ impl FakeRegistrar {
 impl Registrar for FakeRegistrar {
     fn register(
         &self,
-        _file: Arc<dyn source::File>,
+        file: Arc<dyn source::File>,
         _mod_time: Time,
         on_upload: Option<UploadFunc>,
     ) -> (loopback::Run, Box<dyn Fn() + Send + Sync>) {
@@ -240,6 +242,7 @@ impl Registrar for FakeRegistrar {
         };
         let fr = Arc::new(FakeRun {
             id,
+            file,
             on_upload,
             run: run.clone(),
             gone: Mutex::new(false),
@@ -524,7 +527,7 @@ impl Harness {
             .cloned()
     }
     fn wait_end(&self, item: &str) -> Event {
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + Duration::from_secs(25);
         loop {
             if let Some(e) = self
                 .events
@@ -1289,4 +1292,293 @@ fn a_slow_launch_does_not_block_another_file() {
         "the joined request started its own run"
     );
     h.finish();
+}
+
+// ---- Several viewers of one file ----
+
+/// A source whose reads inside `bad` fail while `down` is set, as an
+/// on-demand Usenet file does when its providers stop answering.
+struct FlakyFile {
+    data: Arc<Vec<u8>>,
+    bad: std::ops::Range<i64>,
+    down: Arc<AtomicBool>,
+}
+impl source::File for FlakyFile {
+    fn read_at(&self, buf: &mut [u8], off: i64) -> (usize, Option<Error>) {
+        if self.down.load(Ordering::SeqCst)
+            && off < self.bad.end
+            && off + buf.len() as i64 > self.bad.start
+        {
+            return (0, Some(Error::new("usenet: no provider answered")));
+        }
+        MemFile(self.data[..].to_vec()).read_at(buf, off)
+    }
+    fn close(&self) -> VodResult<()> {
+        Ok(())
+    }
+    fn size(&self) -> i64 {
+        self.data.len() as i64
+    }
+    fn mod_time(&self) -> Time {
+        Time::zero()
+    }
+    fn version(&self) -> String {
+        "1".into()
+    }
+}
+
+impl Harness {
+    /// Like `request_key`, with the source `file` opens.
+    fn request_source(
+        &self,
+        k: i64,
+        data: &Arc<Vec<u8>>,
+        bad: std::ops::Range<i64>,
+        down: &Arc<AtomicBool>,
+    ) -> std::sync::mpsc::Receiver<VodResult<store::Segment>> {
+        let (data, down) = (data.clone(), down.clone());
+        let opener: Opener = Arc::new(move |_ctx| {
+            let file = FlakyFile {
+                data: data.clone(),
+                bad: bad.clone(),
+                down: down.clone(),
+            };
+            Ok((
+                Arc::new(file) as Arc<dyn source::File>,
+                Time::zero(),
+                Box::new(|| {}) as Box<dyn FnOnce() + Send>,
+            ))
+        });
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (m, key) = (self.m.clone(), self.key.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(m.segment(&Context::background(), key, opener, k));
+        });
+        rx
+    }
+}
+
+/// ffmpeg ends its output early and exits 0 when its input breaks off. The
+/// short segment it then uploads must not enter the cache that every viewer
+/// reads, and no viewer may be told that the file ends there.
+#[test]
+fn a_failed_source_read_is_not_the_end_of_the_file() {
+    for_each_storage(|storage| {
+        let h = Harness::new(storage, None);
+        let data = Arc::new(vec![7u8; 64]);
+        let down = Arc::new(AtomicBool::new(false));
+        let first = h.request_source(0, &data, 32..64, &down);
+        let fr = h.run(0);
+        let mut buf = [0u8; 32];
+        assert_eq!(fr.file.read_at(&mut buf, 0).0, 32);
+        fr.emit(0);
+        assert_eq!(h.body(first), "run1:0");
+
+        let whole = h.request_source(1, &data, 32..64, &down);
+        let next = h.request_source(2, &data, 32..64, &down);
+        let later = h.request_source(3, &data, 32..64, &down);
+        h.wait_for("the viewers to wait on the run", || h.waiters_of(&fr) == 3);
+        down.store(true, Ordering::SeqCst);
+        assert!(fr.file.read_at(&mut buf, 32).1.is_some());
+        // ffmpeg still had the input of segment 1, as its next upload shows.
+        fr.emit(1);
+        assert!(!h.cache.has(&h.key.hash(), 1));
+        fr.emit(2);
+        assert_eq!(h.body(whole), "run1:1");
+        assert!(!h.cache.has(&h.key.hash(), 2), "a cut segment was cached");
+        h.proc_of(&fr).finish(None, "");
+        down.store(false, Ordering::SeqCst);
+
+        let again = h.run(1);
+        again.emit(2);
+        again.emit(3);
+        assert_eq!(h.body(next), "run2:2");
+        assert_eq!(h.body(later), "run2:3");
+        assert_eq!(h.wait_end_id(1).reason, "source");
+        h.finish();
+    });
+}
+
+/// A source that comes back while ffmpeg retries costs the viewers nothing.
+#[test]
+fn a_source_that_recovers_keeps_the_run() {
+    let h = Harness::new("memory", None);
+    let data = Arc::new(vec![7u8; 64]);
+    let down = Arc::new(AtomicBool::new(true));
+    let first = h.request_source(0, &data, 32..64, &down);
+    let fr = h.run(0);
+    let mut buf = [0u8; 32];
+    assert!(fr.file.read_at(&mut buf, 32).1.is_some());
+    fr.emit(0);
+    down.store(false, Ordering::SeqCst);
+    assert_eq!(fr.file.read_at(&mut buf, 32).0, 32);
+    h.proc_of(&fr).finish(None, "");
+    assert_eq!(h.body(first), "run1:0");
+    assert_eq!(h.wait_end_id(1).reason, "finished");
+    h.finish();
+}
+
+/// A failed hardware stream must not take the software pin of the viewers that
+/// moved to software with it when the reaper drops it.
+#[test]
+fn reaping_a_failed_hardware_stream_keeps_the_software_pin() {
+    let h = Harness::with("memory", None, |cfg, _| {
+        cfg.policy = Some(Arc::new(|_: &policy::Input| policy::Decision {
+            profile: vt_profile(),
+            reason: policy::REASON_HARDWARE.into(),
+            tone_map: String::new(),
+        }));
+    });
+    let first = h.request(0);
+    h.proc_of(&h.run(0))
+        .finish(Some(Error::new("exit status 187")), "boom");
+    h.run(1).emit(0);
+    assert_eq!(h.body(first), "run2:0");
+
+    h.clock.add(FAILURE_MEMO + Duration::from_secs(1));
+    h.m.touch(h.key.clone());
+    h.m.reap();
+    let second = h.request(1);
+    h.wait_for("the next segment to be waited for", || {
+        h.m.test_run_states().iter().any(|r| r.waiters == 1)
+    });
+    assert_eq!(h.starter.start_count(), 2, "a third run was started");
+    h.run(1).emit(1);
+    assert_eq!(h.body(second), "run2:1");
+    h.finish();
+}
+
+/// An idle HDR stream gives its hardware session back (`max_sessions`).
+#[test]
+fn reaping_an_hdr_stream_drops_its_pin() {
+    let in_use = Arc::new(AtomicI64::new(-1));
+    let seen = in_use.clone();
+    let h = Harness::with("memory", None, move |cfg, _| {
+        cfg.policy = Some(Arc::new(move |input: &policy::Input| {
+            seen.store(input.hw_in_use, Ordering::SeqCst);
+            policy::Decision {
+                profile: vt_profile(),
+                reason: policy::REASON_HARDWARE.into(),
+                tone_map: "zscale".into(),
+            }
+        }));
+    });
+    let hdr = |id| StreamKey {
+        hdr: true,
+        ..test_key(id)
+    };
+    let first = h.request_key(hdr("A"), 0);
+    h.run(0).emit(0);
+    h.body(first);
+    h.clock.add(Duration::from_secs(61));
+    h.m.reap();
+    h.wait_for("the idle run to end", || h.m.running() == 0);
+    h.m.reap();
+    let second = h.request_key(hdr("B"), 0);
+    h.run(1).emit(0);
+    h.body(second);
+    assert_eq!(in_use.load(Ordering::SeqCst), 0);
+    h.finish();
+}
+
+/// The same source failure as above with the real ffmpeg and loopback. Slow
+/// (ffmpeg retries the input for about 7 s), so `verify-shared-playback` runs
+/// it and the normal test run does not.
+#[test]
+#[ignore]
+fn real_ffmpeg_never_caches_a_segment_cut_by_a_failed_read() {
+    let Some((ffmpeg, ffprobe)) = real_ffmpeg() else {
+        panic!("this test needs ffmpeg and ffprobe");
+    };
+    let data = Arc::new(make_source(&ffmpeg));
+    let mut key = test_key("real-cut");
+    key.spec.max_height = 180;
+    (key.src_width, key.src_height) = (320, 180);
+    key.duration_ms = 12_000;
+    let program = ffmpeg.clone();
+    let h = Harness::with_full("memory", 0, None, "", key, move |cfg, _| {
+        cfg.ffmpeg = program;
+        cfg.starter = None;
+        cfg.loopback = Some(Arc::new(loopback::Server::new().unwrap()));
+    });
+    let bad = data.len() as i64 / 2..data.len() as i64 / 2 + 1;
+    let down = Arc::new(AtomicBool::new(true));
+    let ask = |k| (k, h.request_source(k, &data, bad.clone(), &down));
+    let mut viewers = vec![ask(0), ask(0), ask(0)];
+    // Held until ffmpeg stops retrying its input, longer than `wait_for` waits.
+    let deadline = std::time::Instant::now() + Duration::from_secs(25);
+    while !h.cache.has(&h.key.hash(), 0) {
+        assert!(std::time::Instant::now() < deadline, "no segment 0");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    viewers.extend([1, 1, 1, 2, 2, 2].map(ask));
+    h.wait_end("real-cut");
+    down.store(false, Ordering::SeqCst);
+    for (k, rx) in viewers {
+        let mut seg = rx
+            .recv_timeout(Duration::from_secs(40))
+            .unwrap()
+            .unwrap_or_else(|err| panic!("segment {k}: {err}"));
+        let mut bytes = Vec::new();
+        seg.read_to_end(&mut bytes).unwrap();
+        seg.close();
+        assert_eq!(video_packets(&ffprobe, &bytes), 100, "segment {k}");
+    }
+    h.finish();
+}
+
+fn video_packets(ffprobe: &str, seg: &[u8]) -> usize {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("seg.ts");
+    std::fs::write(&path, seg).unwrap();
+    let out = std::process::Command::new(ffprobe)
+        .args(["-v", "error", "-select_streams", "v:0", "-count_packets"])
+        .args(["-show_entries", "stream=nb_read_packets", "-of", "csv=p=0"])
+        .arg(&path)
+        .output()
+        .expect("run ffprobe");
+    let text = String::from_utf8_lossy(&out.stdout);
+    let count = text.lines().next().unwrap_or("").trim_end_matches(',');
+    count
+        .parse()
+        .unwrap_or_else(|_| panic!("ffprobe packets {text:?}"))
+}
+
+/// A release stops the file's runs that nobody is reading from, with reason
+/// `released`, and leaves other files' runs alone.
+#[test]
+fn release_stops_the_files_idle_runs_only() {
+    for_each_storage(|storage| {
+        let h = Harness::new(storage, None);
+        let a = h.request_key(test_key("A"), 0);
+        h.wait_runs(1);
+        h.reg.get(0).emit(0);
+        assert_eq!(h.body(a), "run1:0");
+        let b = h.request_key(test_key("B"), 0);
+        h.wait_runs(2);
+        h.reg.get(1).emit(0);
+        assert_eq!(h.body(b), "run2:0");
+
+        assert_eq!(h.m.release(&"A".into()), 1);
+        assert_eq!(h.wait_end_id(1).reason, REASON_RELEASED);
+        assert_eq!(h.stop_count(1), 0, "another file's run keeps going");
+        assert_eq!(h.m.release(&"A".into()), 0, "nothing left to release");
+        h.finish();
+    });
+}
+
+/// A run a request is waiting on is not released: the request gets its
+/// segment, and the run ends later through the reaper.
+#[test]
+fn release_keeps_a_run_with_a_waiter() {
+    for_each_storage(|storage| {
+        let h = Harness::new(storage, None);
+        let waiting = h.request(0);
+        h.wait_runs(1);
+        assert_eq!(h.m.release(&h.key.id), 0);
+        h.reg.get(0).emit(0);
+        assert_eq!(h.body(waiting), "run1:0");
+        assert_eq!(h.stop_count(0), 0);
+        h.finish();
+    });
 }

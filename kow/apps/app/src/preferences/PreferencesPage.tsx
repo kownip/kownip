@@ -10,6 +10,7 @@ import { PreferencesShell } from './PreferencesShell'
 import { PreferenceTabs, TabSection } from './PreferenceTabs'
 import { Passkeys } from './Passkeys'
 import { ConnectedApps } from './ConnectedApps'
+import { DeviceSignIn } from './DeviceSignIn'
 import { LinkedAccounts } from './LinkedAccounts'
 import { SettingPreview } from './SettingPreview'
 import { SwipeSetting } from './SwipeSettings'
@@ -48,7 +49,7 @@ const SECTIONS: Section[] = [
   },
   {
     key: 'security', label: 'Sign-in & security', short: 'Security', icon: <LockIcon />, narrow: true, body: () => <Security />,
-    lead: 'Keep your account safe: change your password, add or remove passkeys, link accounts at other services, and sign out apps and devices you no longer use.', summary: 'Password, passkeys, linked accounts and apps.',
+    lead: 'Keep your account safe: change your password, add or remove passkeys, sign in a TV with a code, link accounts at other services, and sign out apps and devices you no longer use.', summary: 'Password, passkeys, devices, linked accounts and apps.',
   },
 ]
 
@@ -177,6 +178,7 @@ function Security() {
     <>
       <Passkeys hasPassword={hasPassword} onHasPassword={setHasPassword} />
       {hasPassword && <ChangePassword />}
+      <DeviceSignIn />
       <LinkedAccounts />
       <ConnectedApps />
     </>

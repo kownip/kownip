@@ -1,20 +1,24 @@
-// The card of a film or series that no library holds: from a search result, the header's Search or `#/discover/:id`.
+// The title's information modal: a film or series that no library holds (from a search result, the header's Search or
+// `#/discover/:id`), or one a library holds (a search result in a library, the title page's clearart and its Get Info…).
 // It is laid out as a request site's title page: the backdrop behind the top, the poster with the title, the seasons
 // and genres and the request buttons beside it; under them the overview, the key crew, the cast and the seasons, and a
 // table of facts with links out at the side. The panel takes the poster's colour. The stored row
 // shows at once; what the provider says beyond it (the backdrop, the cast, the seasons) fills in when it arrives. A
 // title that is not requested has two actions: Quick request (only `metadata_id`, so moss takes every default and
-// searches now) and Request…, which opens the Request dialog. Neither waits for the provider.
+// searches now) and Request…, which opens the Request dialog. Neither waits for the provider. The buttons follow the
+// state: a requested title has Cancel request; a title in a library has Open, and none on the title's own page
+// (`canOpen={false}`), where the title is already open.
 import { useEffect, useState, type CSSProperties } from 'react'
 import { Link } from 'react-router'
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Drawer, HeroActions, HeroButton, getConfig, imageWidthFor, posterSrc, titleDetailsQuery, titleMetadataQuery, usePhoneLayout, type SearchHit, type components } from '@kow/shared'
 import { CrewFolds, EpisodeFacts, Fold } from '../title/EpisodeFacts'
 import { heroSrc } from '../title/titleImages'
 import { usePosterTint } from '../title/posterTint'
 import { RequestDialog } from './RequestDialog'
 import { openRequest, requestRefusal, requestStateText, seasonFacts, seasonName, useCreateRequest, useRequestInFlight } from './requests'
-import { myRequestsQuery } from '../queries/requests'
+import { cancelRequest, myRequestsQuery } from '../queries/requests'
+import { titleQuery } from '../queries/titles'
 // The hero's own CSS (TitleDetail.css) is always loaded: App.tsx imports the title page.
 import './RequestCard.css'
 
@@ -104,13 +108,25 @@ function Seasons({ seasons }: { seasons: Season[] }) {
   return <section className="rqc-sec" aria-label="Seasons"><h4>Seasons</h4>{list}</section>
 }
 
-export function RequestCard({ hit, onClose }: { hit: Pick<SearchHit, 'id' | 'kind' | 'title' | 'year' | 'poster_url'>; onClose: () => void }) {
+export function RequestCard({ hit, libraryItem, canOpen = true, onClose }: {
+  hit: Pick<SearchHit, 'id' | 'kind' | 'title' | 'year' | 'poster_url'>
+  /** `hit.id` is a library film or series, not a metadata row. The modal reads the row it is linked to. */
+  libraryItem?: boolean
+  /** A title in a library has Open, which goes to its page. The title's own page sets this to false. */
+  canOpen?: boolean
+  onClose: () => void
+}) {
   const phone = usePhoneLayout()
-  const meta = useQuery(titleMetadataQuery(hit.id))
-  const details = useQuery(titleDetailsQuery(hit.id))
+  const queryClient = useQueryClient()
+  // A library title is linked to a metadata row; an unmatched one has none, and the modal shows what the hit knows.
+  const library = useQuery({ ...titleQuery(hit.id), enabled: !!libraryItem })
+  const linked = library.data ? (library.data.kind === 'movie' ? library.data.movie : library.data.series).metadata_id : undefined
+  const metadataId = libraryItem ? linked : hit.id
+  const meta = useQuery(titleMetadataQuery(metadataId))
+  const details = useQuery({ ...titleDetailsQuery(metadataId ?? ''), enabled: !!metadataId })
   const mine = useQuery(myRequestsQuery())
-  const quick = useCreateRequest(hit.id)
-  const inFlight = useRequestInFlight(hit.id)
+  const quick = useCreateRequest(metadataId ?? '')
+  const inFlight = useRequestInFlight(metadataId ?? '')
   const [granular, setGranular] = useState(false)
   const t: Title | undefined = details.data ?? meta.data
   const posterUrl = posterSrc(t?.poster_url ?? hit.poster_url, getConfig().apiBase, imageWidthFor(POSTER_W))
@@ -118,16 +134,21 @@ export function RequestCard({ hit, onClose }: { hit: Pick<SearchHit, 'id' | 'kin
   const tint = usePosterTint(poster)
   const backdrop = useLoaded(heroSrc(details.data?.backdrop_url))
   const name = t?.title ?? hit.title
+  const request = openRequest(mine.data?.items, metadataId ?? '')
+  const cancel = useMutation({
+    mutationFn: () => cancelRequest(request!.id),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: myRequestsQuery().queryKey }),
+  })
 
-  if (granular) return <RequestDialog metadataId={hit.id} title={name} onClose={() => setGranular(false)} />
+  if (granular && metadataId) return <RequestDialog metadataId={metadataId} title={name} onClose={() => setGranular(false)} />
 
   const series = (t?.kind ?? hit.kind) === 'series'
   // The stored row says who holds the title: a request reads it again (recordCreated), the details stay as they are.
-  const owned = meta.data?.library_items.find((i) => i.kind !== 'episode')
-  const request = openRequest(mine.data?.items, hit.id)
+  const owned = libraryItem ? { id: hit.id } : meta.data?.library_items.find((i) => i.kind !== 'episode')
   const state = owned ? 'available' : request ? 'requested' : 'none'
-  const loading = meta.isPending || mine.isPending
+  const loading = !owned && (meta.isPending || mine.isPending)
   const stateText = owned ? 'In your library.' : request ? requestStateText(request) : loading ? 'Checking your library…' : 'Not in your library. Not requested.'
+  const cancelable = request && (request.state === 'pending' || request.state === 'wanted')
 
   const seasons = details.data?.seasons ?? []
   const count = seasons.filter((s) => s.number > 0).length
@@ -165,18 +186,27 @@ export function RequestCard({ hit, onClose }: { hit: Pick<SearchHit, 'id' | 'kin
           </div>
           <div className="rqc-acts-row">
             {owned ? (
-              <HeroActions className="td-hero-acts">
-                <Link className="btn hero-btn primary" to={`/title/${owned.id}`}>Open</Link>
-              </HeroActions>
-            ) : !request && (
+              canOpen && (
+                <HeroActions className="td-hero-acts">
+                  <Link className="btn hero-btn primary" to={`/title/${owned.id}`}>Open</Link>
+                </HeroActions>
+              )
+            ) : request ? (
+              cancelable && (
+                <HeroActions className="td-hero-acts rqc-acts">
+                  <HeroButton disabled={cancel.isPending} onClick={() => cancel.mutate()}>{cancel.isPending ? 'Canceling…' : 'Cancel request'}</HeroButton>
+                </HeroActions>
+              )
+            ) : (
               <HeroActions className="td-hero-acts rqc-acts">
                 <HeroButton disabled={loading || inFlight} onClick={() => setGranular(true)}>Request…</HeroButton>
-                <HeroButton primary disabled={loading || inFlight} onClick={() => quick.mutate({ metadata_id: hit.id })}>
+                <HeroButton primary disabled={loading || inFlight} onClick={() => quick.mutate({ metadata_id: metadataId ?? '' })}>
                   {quick.isPending ? 'Requesting…' : 'Quick request'}
                 </HeroButton>
               </HeroActions>
             )}
             {state === 'none' && quick.isError && <p className="tdf-error rqc-error" role="alert">{requestRefusal(quick.error)}</p>}
+            {cancel.isError && <p className="tdf-error rqc-error" role="alert">{requestRefusal(cancel.error)}</p>}
             <p className="rqc-state" data-state={state} role="status">{stateText}</p>
           </div>
         </div>

@@ -529,3 +529,208 @@ fn a_slot_given_back_is_not_a_failure() {
         "locked after the free ones"
     );
 }
+
+// --- devices -----------------------------------------------------------
+
+const DEVICE: &str = "5f0c3a3c-7b1e-4c55-9a52-2f6b1c0e8d11";
+
+#[tokio::test]
+async fn a_device_has_one_open_session() {
+    let h = Harness::new(ten_hours(), thirty_hours()).await;
+    let alice = h.create_user("alice", false).await;
+    let first = h
+        .service
+        .login_device("alice", TEST_PASSWORD, ip("192.0.2.10"), DEVICE)
+        .await
+        .expect("first sign-in");
+    let other = h
+        .service
+        .login_device("alice", TEST_PASSWORD, ip("192.0.2.10"), "another-device")
+        .await
+        .expect("other device");
+    let second = h
+        .service
+        .login_device("alice", TEST_PASSWORD, ip("192.0.2.10"), DEVICE)
+        .await
+        .expect("second sign-in");
+    assert!(
+        h.service.authenticate(&first.token).await.is_err(),
+        "the old session ended"
+    );
+    let now = h
+        .service
+        .authenticate(&second.token)
+        .await
+        .expect("new session");
+    assert_eq!(now.session.device_id.as_deref(), Some(DEVICE));
+    h.service
+        .authenticate(&other.token)
+        .await
+        .expect("other device kept");
+    assert!(h
+        .users
+        .device_session_open(&alice.id, DEVICE)
+        .await
+        .unwrap());
+}
+
+#[tokio::test]
+async fn sign_ins_at_once_from_one_device_leave_one_session() {
+    let h = Harness::new(ten_hours(), thirty_hours()).await;
+    h.create_user("alice", false).await;
+    let service = &h.service;
+    let results = futures_util::future::join_all(
+        (0..4).map(|_| service.login_device("alice", TEST_PASSWORD, ip("192.0.2.10"), DEVICE)),
+    )
+    .await;
+    let mut open = 0;
+    for result in results {
+        let login = result.expect("sign-in");
+        if service.authenticate(&login.token).await.is_ok() {
+            open += 1;
+        }
+    }
+    assert_eq!(open, 1);
+}
+
+#[tokio::test]
+async fn a_known_device_signs_in_while_the_account_is_blocked() {
+    let h = Harness::new(ten_hours(), thirty_hours()).await;
+    h.create_user("alice", false).await;
+    let from = ip("192.0.2.10");
+    h.service
+        .login_device("alice", TEST_PASSWORD, from, DEVICE)
+        .await
+        .expect("first sign-in");
+    for _ in 0..FREE_FAILURES {
+        let _ = h
+            .service
+            .login_from("alice", "wrong password!!", from)
+            .await;
+    }
+    assert!(matches!(
+        h.service.login_from("alice", TEST_PASSWORD, from).await,
+        Err(Error::TooManyAttempts(_))
+    ));
+    assert!(matches!(
+        h.service
+            .login_device("alice", TEST_PASSWORD, from, "unknown-device")
+            .await,
+        Err(Error::TooManyAttempts(_))
+    ));
+    // The known device gets in, again and again, and takes no slot.
+    for _ in 0..3 {
+        h.service
+            .login_device("alice", TEST_PASSWORD, from, DEVICE)
+            .await
+            .expect("known device");
+    }
+    let account = format!("alice@{}", address_key(from.unwrap()));
+    assert_eq!(failures(&h.service.limiter, &account), FREE_FAILURES);
+    // A wrong password from it still counts on the account.
+    assert!(matches!(
+        h.service
+            .login_device("alice", "wrong password!!", from, DEVICE)
+            .await,
+        Err(Error::Users(users::Error::InvalidCredentials))
+    ));
+    assert_eq!(failures(&h.service.limiter, &account), FREE_FAILURES + 1);
+}
+
+#[tokio::test]
+async fn wrong_passwords_from_a_known_device_block_that_device() {
+    let h = Harness::new(ten_hours(), thirty_hours()).await;
+    h.create_user("alice", false).await;
+    let from = ip("192.0.2.10");
+    h.service
+        .login_device("alice", TEST_PASSWORD, from, DEVICE)
+        .await
+        .expect("first sign-in");
+    for _ in 0..FREE_FAILURES {
+        assert!(matches!(
+            h.service
+                .login_device("alice", "wrong password!!", ip("198.51.100.7"), DEVICE)
+                .await,
+            Err(Error::Users(users::Error::InvalidCredentials))
+        ));
+    }
+    assert!(matches!(
+        h.service
+            .login_device("alice", TEST_PASSWORD, from, DEVICE)
+            .await,
+        Err(Error::TooManyAttempts(_))
+    ));
+    h.advance(16 * MINUTE);
+    h.service
+        .login_device("alice", TEST_PASSWORD, from, DEVICE)
+        .await
+        .expect("after the wait");
+}
+
+#[tokio::test]
+async fn a_device_whose_session_ended_is_not_known() {
+    let h = Harness::new(ten_hours(), thirty_hours()).await;
+    h.create_user("alice", false).await;
+    let from = ip("192.0.2.10");
+    let first = h
+        .service
+        .login_device("alice", TEST_PASSWORD, from, DEVICE)
+        .await
+        .expect("first sign-in");
+    h.service.logout(&first.token).await.expect("logout");
+    for _ in 0..FREE_FAILURES {
+        let _ = h
+            .service
+            .login_from("alice", "wrong password!!", from)
+            .await;
+    }
+    assert!(matches!(
+        h.service
+            .login_device("alice", TEST_PASSWORD, from, DEVICE)
+            .await,
+        Err(Error::TooManyAttempts(_))
+    ));
+}
+
+// --- usernames ---------------------------------------------------------
+
+#[tokio::test]
+async fn a_username_matches_in_any_case() {
+    let h = Harness::new(ten_hours(), thirty_hours()).await;
+    let alice = h.create_user("alice", false).await;
+    for typed in ["alice", "Alice", "ALICE"] {
+        let login = h
+            .service
+            .login_from(typed, TEST_PASSWORD, ip("192.0.2.10"))
+            .await
+            .expect(typed);
+        assert_eq!(login.user.id, alice.id, "{typed}");
+        let device = h
+            .service
+            .login_device(typed, TEST_PASSWORD, ip("192.0.2.10"), DEVICE)
+            .await
+            .expect(typed);
+        assert_eq!(device.user.id, alice.id, "{typed}");
+    }
+}
+
+#[tokio::test]
+async fn a_change_of_case_is_not_a_new_count() {
+    let h = Harness::new(ten_hours(), thirty_hours()).await;
+    h.create_user("alice", false).await;
+    for n in 0..FREE_FAILURES {
+        let typed = if n % 2 == 0 { "Alice" } else { "aLiCe" };
+        assert!(matches!(
+            h.service
+                .login_from(typed, "wrong password", ip("203.0.113.9"))
+                .await,
+            Err(Error::Users(users::Error::InvalidCredentials))
+        ));
+    }
+    assert!(matches!(
+        h.service
+            .login_from("ALICE", TEST_PASSWORD, ip("203.0.113.9"))
+            .await,
+        Err(Error::TooManyAttempts(_))
+    ));
+}

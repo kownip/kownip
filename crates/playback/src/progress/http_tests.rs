@@ -233,3 +233,32 @@ async fn a_heartbeat_not_sent_as_json_is_refused() {
         (415, "unsupported_media_type")
     );
 }
+
+#[tokio::test]
+async fn list_recent_spans_users_newest_first() {
+    let env = Env::new().await;
+    let entry = |user: &str, id: &str, position_ms: i64, watched: bool| Entry {
+        user_id: user.to_string(),
+        owner_kind: KIND_MOVIE.to_string(),
+        owner_id: id.to_string(),
+        position_ms,
+        duration_ms: 100_000,
+        watched,
+        ..Entry::default()
+    };
+    env.upsert(entry("ada", "m1", 5_000, false)).await;
+    env.upsert(entry("bo", "m2", 0, false)).await; // opened, never played: not listed
+    env.upsert(entry("bo", "m3", 0, true)).await; // marked watched: listed
+    env.upsert(entry("ada", "m4", 9_000, false)).await;
+
+    let recent = env.store.list_recent(10).await.expect("list_recent");
+    let got: Vec<(&str, &str)> = recent
+        .iter()
+        .map(|e| (e.user_id.as_str(), e.owner_id.as_str()))
+        .collect();
+    assert_eq!(got, vec![("ada", "m4"), ("bo", "m3"), ("ada", "m1")]);
+
+    let first = env.store.list_recent(1).await.expect("list_recent");
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].owner_id, "m4");
+}
