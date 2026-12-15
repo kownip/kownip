@@ -716,6 +716,60 @@ describe('the playback preference', () => {
     expect(screen.getByRole('menuitemradio', { name: 'Original' })).toHaveAttribute('aria-checked', 'true')
   })
 
+  describe('a 4K file', () => {
+    const video4k = { type: 'video', number: 1, codec: 'h264', width: 3840, height: 1600, default: true, forced: false }
+    const audio = (codec: string) => ({ type: 'audio', number: 1, language: 'en', codec, default: true, forced: false })
+    const pgs = { type: 'subtitle', number: 1, language: 'en', codec: 'hdmv_pgs_subtitle', default: false, forced: false }
+    const withFile = (audioCodec: string) => vi.mocked(loadFiles).mockResolvedValue({ kind: 'movie', files: [{ id: 'f1', playable: true, tracks: [video4k, audio(audioCodec), pgs] }] } as never)
+    const options = () => screen.getAllByRole('menuitemradio').map((o) => [o.querySelector('.pm-opt-label')!.textContent, o.querySelector('.pm-opt-badge')?.textContent ?? null, o.getAttribute('aria-checked')])
+    afterEach(() => vi.mocked(loadFiles).mockResolvedValue({ files: [] } as never))
+
+    it('names the file as 4K, tagged Original, above the presets', async () => {
+      prefs({})
+      withFile('aac')
+      await opened()
+      fireEvent.click(screen.getByRole('button', { name: 'Playback settings' }))
+      expect(options()).toEqual([['4K', 'Original', 'true'], ['1080p', null, 'false'], ['720p', null, 'false'], ['480p', null, 'false']])
+    })
+
+    it('keeps 4K Original when only the audio is converted', async () => {
+      prefs({})
+      withFile('truehd')
+      answerWith({ mode: 'transcode', transcode_reason: 'codec_unsupported', processing: { video: 'remux', audio: 'transcode' } })
+      await opened()
+      fireEvent.click(screen.getByRole('button', { name: 'Playback settings' }))
+      expect(options()[0]).toEqual(['4K', 'Original', 'true'])
+    })
+
+    it('drops the Original tag when moss converts the video at its own height', async () => {
+      prefs({})
+      withFile('aac')
+      answerWith({ mode: 'transcode', transcode_reason: 'codec_unsupported', processing: { video: 'transcode', audio: 'remux' } })
+      await opened()
+      fireEvent.click(screen.getByRole('button', { name: 'Playback settings' }))
+      expect(options()[0]).toEqual(['4K', null, 'true'])
+    })
+
+    it('tags a subtitle with its format, not brackets', async () => {
+      prefs({})
+      withFile('aac')
+      await opened()
+      fireEvent.click(screen.getByRole('button', { name: 'Playback settings' }))
+      fireEvent.click(screen.getByRole('tab', { name: 'Subtitles' }))
+      expect(options()[1]).toEqual(['English · burned in', 'PGS', 'false'])
+    })
+  })
+
+  it('a saved cap at or above the file height plays the file as it is', async () => {
+    prefs({ quality: '1080p' })
+    vi.mocked(loadFiles).mockResolvedValue({ kind: 'movie', files: [{ id: 'f1', playable: true, tracks: [{ type: 'video', number: 1, codec: 'h264', width: 1920, height: 800, default: true, forced: false }] }] } as never)
+    await opened()
+    expect(vi.mocked(requestPlayback).mock.calls.map(([, c]) => c?.quality)).toEqual(['original'])
+    fireEvent.click(screen.getByRole('button', { name: 'Playback settings' }))
+    expect(screen.getAllByRole('menuitemradio').map((o) => o.querySelector('.pm-opt-label')!.textContent)).toEqual(['1080p', '720p', '480p'])
+    vi.mocked(loadFiles).mockResolvedValue({ files: [] } as never)
+  })
+
   it('Hide controls after Never keeps the controls up while the picture plays', async () => {
     prefs({ hide_controls_seconds: 0 })
     await opened()

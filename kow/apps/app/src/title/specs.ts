@@ -8,10 +8,21 @@ const VIDEO: Record<string, string> = { h264: 'H.264', hevc: 'HEVC', h265: 'HEVC
 const AUDIO: Record<string, string> = { ac3: 'AC-3', eac3: 'E-AC-3', aac: 'AAC', dts: 'DTS', truehd: 'TrueHD', flac: 'FLAC', opus: 'Opus', mp3: 'MP3' }
 const LAYOUT: Record<number, string> = { 1: '1.0', 2: '2.0', 6: '5.1', 7: '6.1', 8: '7.1' }
 
-function resolution(t: Track): string | undefined {
-  if (!t.height) return undefined
-  if ((t.width ?? 0) >= 3400 || t.height >= 2160) return '4K'
-  return `${t.height}p`
+/** The height class of a video track: 2160, 1080 or 720, or its own height below those. A wide film is cropped in height
+    (1920x800), so its width also counts. */
+export function heightClass(t: Track | undefined): number | undefined {
+  if (!t?.height) return undefined
+  const w = t.width ?? 0
+  if (w >= 3400 || t.height >= 2160) return 2160
+  if (w >= 1800 || t.height >= 1080) return 1080
+  if (w >= 1200 || t.height >= 720) return 720
+  return t.height
+}
+
+/** "4K", "1080p" or "576p": the resolution of a video track as people know it. */
+export function resolution(t: Track | undefined): string | undefined {
+  const h = heightClass(t)
+  return h === undefined ? undefined : h === 2160 ? '4K' : `${h}p`
 }
 
 /** The playback line of a file: resolution, video codec, then the default audio track, e.g.
@@ -43,7 +54,11 @@ export interface SubtitleChoice {
   number: number
   /** Short code for the button, "EN". */
   code: string
-  /** Full label for the menu, "English (SDH)". */
+  /** Language with its notes, "English · forced". */
+  name: string
+  /** The format as people know it, "PGS", for a tag beside the name. */
+  format?: string
+  /** Full label for a menu without tags, "English · PGS". */
   label: string
   /** The track's language code, when it has one: the only way to ask moss for a text track. */
   language?: string
@@ -62,22 +77,25 @@ const FORMATS: Record<string, string> = {
 }
 const formatOf = (codec?: string) => (codec ? (FORMATS[codec.toLowerCase()] ?? codec.toUpperCase()) : undefined)
 
-/** The file's subtitle tracks as menu choices, labelled by language and format ("English [ASS]"). A track's own title is
+/** The file's subtitle tracks as menu choices, labelled by language and format ("English · ASS"). A track's own title is
     mostly the release group's tag, so it stays out unless tracks would read the same: then each gets its title when the titles
     differ ("Signs", "Full"), and a count (1, 2) when they do not. */
 export function subtitleChoices(file: VideoFile | undefined): SubtitleChoice[] {
   const tracks = (file?.tracks ?? []).filter((t) => t.type === 'subtitle')
   const plain = tracks.map((t) => {
     const lang = t.language ? (names?.of(t.language) ?? t.language) : 'Unknown'
-    const format = formatOf(t.codec)
-    return [format ? `${lang} [${format}]` : lang, t.forced ? 'forced' : undefined].filter(Boolean).join(' · ')
+    return [lang, formatOf(t.codec), t.forced ? 'forced' : undefined].filter(Boolean).join(' · ')
   })
   return tracks.map((t, i) => {
     const same = tracks.filter((_, j) => plain[j] === plain[i])
     const titles = same.map((o) => o.title?.trim())
     const apart = same.length > 1 && titles.every((x) => x) && new Set(titles).size === titles.length
     const suffix = same.length < 2 ? '' : apart ? ` · ${t.title!.trim()}` : ` · ${same.indexOf(t) + 1}`
+    const lang = t.language ? (names?.of(t.language) ?? t.language) : 'Unknown'
+    const format = formatOf(t.codec)
     return {
+      name: [lang, t.forced ? 'forced' : undefined].filter(Boolean).join(' · ') + suffix,
+      format,
       number: t.number,
       language: t.language,
       picture: PICTURE.test(t.codec ?? ''),
