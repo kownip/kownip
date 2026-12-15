@@ -11,9 +11,9 @@ use serde::Deserialize;
 
 use crate::history::reports::{Report, Store as ReportStore};
 use crate::history::store::Store as HistoryStore;
-use crate::sessions::Registry;
+use crate::sessions::{Registry, Stopped};
 use moss_platform::api::{self, Failure, Level};
-use moss_platform::identity::CurrentUser;
+use moss_platform::identity::{CurrentUser, User};
 use moss_platform::timestamp::Timestamp;
 
 /// The longest error code a report may carry.
@@ -25,12 +25,18 @@ pub const MAX_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 /// The largest stall count a report may state.
 pub const MAX_STALLS: i64 = 1_000_000;
 
+/// What runs after a player stops its session, with the user who stopped it:
+/// the server logs it and releases the file's transcode runs.
+pub type OnStop =
+    Arc<dyn Fn(User, Stopped) -> futures_util::future::BoxFuture<'static, ()> + Send + Sync>;
+
 /// Serves `DELETE /api/v1/playback/sessions/{id}` and
 /// `POST /api/v1/playback/sessions/{id}/report`.
 pub struct Handler {
     registry: Arc<Registry>,
     history: HistoryStore,
     reports: ReportStore,
+    on_stop: Option<OnStop>,
     now: Arc<dyn Fn() -> Timestamp + Send + Sync>,
 }
 
@@ -42,8 +48,16 @@ impl Handler {
             registry,
             history,
             reports,
+            on_stop: None,
             now: Arc::new(Timestamp::now),
         }
+    }
+
+    /// Runs `on_stop` after each session a player stops. A session that had
+    /// already ended does not run it.
+    pub fn with_on_stop(mut self, on_stop: OnStop) -> Handler {
+        self.on_stop = Some(on_stop);
+        self
     }
 
     /// Replaces the clock; the tests pin it.
@@ -102,7 +116,11 @@ async fn stop(
     if !h.owns(&id, &user.id).await? {
         return Err(not_found(&id));
     }
-    h.registry.stop(&id, &user.id, (h.now)());
+    if let Some(stopped) = h.registry.stop(&id, &user.id, (h.now)()) {
+        if let Some(on_stop) = &h.on_stop {
+            on_stop(user, stopped).await;
+        }
+    }
     Ok(no_content())
 }
 

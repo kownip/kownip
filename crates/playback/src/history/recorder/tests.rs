@@ -314,7 +314,7 @@ async fn the_player_stopping_closes_the_row_with_that_reason() {
     let id = env.open("m1").await;
     env.at(MIN);
     env.request(&id, 10);
-    assert!(env.registry.stop(&id, "u1", env.now()));
+    assert!(env.registry.stop(&id, "u1", env.now()).is_some());
     env.at(MIN + 1_000);
     env.recorder.tick().await;
     let row = env.stored(&id).await;

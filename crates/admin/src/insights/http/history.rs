@@ -10,7 +10,7 @@ use serde::Serialize;
 
 use moss_platform::api::{self, Expected, Failure, Got, Invalid, Query};
 use moss_platform::timestamp::Timestamp;
-use moss_playback::history::logic::{MODE_REMUX, MODE_TRANSCODE};
+use moss_playback::history::logic::{MODE_DIRECT, MODE_REMUX, MODE_TRANSCODE};
 
 use super::super::compute::{self, HistoryCursor, HistoryFilter, TitleKey};
 use super::{
@@ -121,8 +121,14 @@ fn parse_filter(query: &Query) -> Result<HistoryFilter, Failure> {
     };
     let mode = match value("mode").map(str::trim) {
         None => None,
-        Some(mode @ (MODE_REMUX | MODE_TRANSCODE)) => Some(mode.to_string()),
-        Some(_) => return Err(invalid_kind("mode", Got::Unknown, &["remux", "transcode"])),
+        Some(mode @ (MODE_DIRECT | MODE_REMUX | MODE_TRANSCODE)) => Some(mode.to_string()),
+        Some(_) => {
+            return Err(invalid_kind(
+                "mode",
+                Got::Unknown,
+                &["direct", "remux", "transcode"],
+            ))
+        }
     };
     let method = match value("play_method").map(str::trim) {
         None => None,

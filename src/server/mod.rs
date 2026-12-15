@@ -1034,11 +1034,19 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
             app.db.clone(),
         ))),
     );
-    let playback_sessions = Arc::new(moss_playback::session_http::Handler::new(
-        Arc::clone(&app.sessions),
-        moss_playback::history::Store::new(app.db.clone()),
-        moss_playback::history::reports::Store::new(app.db.clone()),
-    ));
+    let playback_sessions = Arc::new(
+        moss_playback::session_http::Handler::new(
+            Arc::clone(&app.sessions),
+            moss_playback::history::Store::new(app.db.clone()),
+            moss_playback::history::reports::Store::new(app.db.clone()),
+        )
+        .with_on_stop(
+            Arc::new(crate::server::playback::PlaybackStop::new(Arc::clone(
+                &app.engine,
+            )))
+            .hook(),
+        ),
+    );
 
     let progress = Arc::new(
         playback_progress::http::Handler::new(

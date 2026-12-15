@@ -177,7 +177,7 @@ export function ProblemsTab({ filters, all }: TabProps) {
                       name={f.title}
                       desc={`${f.user} · ${f.client_name}`}
                       meta={<time dateTime={f.started_at}>{momentText(f.started_at)}</time>}
-                      end={<Pill>{f.mode === 'remux' ? 'Direct play or stream' : 'Transcode'}</Pill>}
+                      end={<Pill>{f.mode === 'direct' ? 'Direct play' : f.mode === 'remux' ? 'Direct stream' : 'Transcode'}</Pill>}
                     />
                   ))}
                 </Rows>

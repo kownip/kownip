@@ -1543,3 +1543,42 @@ fn video_packets(ffprobe: &str, seg: &[u8]) -> usize {
         .parse()
         .unwrap_or_else(|_| panic!("ffprobe packets {text:?}"))
 }
+
+/// A release stops the file's runs that nobody is reading from, with reason
+/// `released`, and leaves other files' runs alone.
+#[test]
+fn release_stops_the_files_idle_runs_only() {
+    for_each_storage(|storage| {
+        let h = Harness::new(storage, None);
+        let a = h.request_key(test_key("A"), 0);
+        h.wait_runs(1);
+        h.reg.get(0).emit(0);
+        assert_eq!(h.body(a), "run1:0");
+        let b = h.request_key(test_key("B"), 0);
+        h.wait_runs(2);
+        h.reg.get(1).emit(0);
+        assert_eq!(h.body(b), "run2:0");
+
+        assert_eq!(h.m.release(&"A".into()), 1);
+        assert_eq!(h.wait_end_id(1).reason, REASON_RELEASED);
+        assert_eq!(h.stop_count(1), 0, "another file's run keeps going");
+        assert_eq!(h.m.release(&"A".into()), 0, "nothing left to release");
+        h.finish();
+    });
+}
+
+/// A run a request is waiting on is not released: the request gets its
+/// segment, and the run ends later through the reaper.
+#[test]
+fn release_keeps_a_run_with_a_waiter() {
+    for_each_storage(|storage| {
+        let h = Harness::new(storage, None);
+        let waiting = h.request(0);
+        h.wait_runs(1);
+        assert_eq!(h.m.release(&h.key.id), 0);
+        h.reg.get(0).emit(0);
+        assert_eq!(h.body(waiting), "run1:0");
+        assert_eq!(h.stop_count(0), 0);
+        h.finish();
+    });
+}

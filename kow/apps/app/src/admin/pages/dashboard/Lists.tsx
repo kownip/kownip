@@ -46,7 +46,7 @@ export function NowPlaying({ streams }: { streams: DashboardData['streams'] }) {
                 <span className="dash-stream-title">{streamTitle(s.item)}</span>
                 <span className="dash-muted">{s.user.name}{s.client ? ` · ${s.client.name}` : ''}</span>
                 <span className="dash-stream-meta">
-                  <Pill tone={s.idle ? 'neutral' : 'positive'}>{s.idle ? 'Idle' : s.mode === 'remux' ? 'Direct play' : 'Transcoding'}</Pill>
+                  <Pill tone={s.idle ? 'neutral' : 'positive'}>{s.idle ? 'Idle' : s.mode === 'direct' ? 'Direct play' : s.mode === 'remux' ? 'Direct stream' : 'Transcoding'}</Pill>
                   {s.bitrate_bps !== undefined && <span className="dash-muted dash-value">{(s.bitrate_bps / 1e6).toFixed(1)} Mbps</span>}
                 </span>
                 {s.position_ms !== undefined && s.duration_ms !== undefined && (

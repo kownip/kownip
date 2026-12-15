@@ -24,11 +24,18 @@ export const REASON_TEXT: Record<NonNullable<StreamSession['transcode_reason']>,
   resolution: 'the picture is above the resolution the player asked for',
   quality: 'a lower bitrate was asked for',
   burn_subtitle: 'subtitles are burned into the picture',
+  codec_profile: 'the player does not support the video\'s codec profile',
+  codec_level: 'the player does not support the video\'s codec level',
+  bit_depth: 'the player does not support the video\'s bit depth',
+  hdr: 'the player cannot show HDR',
+  bitrate: 'the file is over the player\'s bitrate limit',
+  audio_channels: 'the audio has more channels than the player takes',
 }
 
-/** "Direct play", or "Transcode" with its reason when moss named one. */
+/** "Direct play", "Direct stream", or "Transcode" with its reason when moss named one. */
 export function playbackText(s: StreamSession): { mode: string; reason?: string } {
-  if (s.mode === 'remux') return { mode: 'Direct play' }
+  if (s.mode === 'direct') return { mode: 'Direct play' }
+  if (s.mode === 'remux') return { mode: 'Direct stream' }
   return { mode: 'Transcode', reason: s.transcode_reason ? REASON_TEXT[s.transcode_reason] : undefined }
 }
 
@@ -77,9 +84,10 @@ export function videoText(v: StreamSession['video']): string | undefined {
   return text || undefined
 }
 
-/** What a transcode produces: "H.264, up to 720p, at most 4 Mb/s". Direct play converts nothing. */
+/** What a transcode produces: "H.264, up to 720p, at most 4 Mb/s". Direct play and direct stream convert nothing. */
 export function outputText(s: StreamSession): string {
-  if (s.mode === 'remux') return 'The file is sent as it is. Nothing is converted.'
+  if (s.mode === 'direct') return 'The file is sent as it is. Nothing is converted.'
+  if (s.mode === 'remux') return 'The video and audio are copied into a new container. Nothing is converted.'
   const o = s.output
   if (!o) return 'Converted on the server. moss did not report the output.'
   const parts = [

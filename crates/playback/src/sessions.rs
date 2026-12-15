@@ -1,6 +1,6 @@
 //! The in-memory registry of open playback sessions: who is watching what, and
-//! whether the stream is still being fetched. A player can stop its session
-//! ([`Registry::stop`]); otherwise it is idle after a gap with no request, not
+//! whether the stream is still being fetched. A player that closes stops its
+//! session ([`Registry::stop`]); otherwise it is idle after a gap with no request, not
 //! listed after a longer gap (dropped), and its signed link expires. An expired
 //! session is kept for [`GRACE_MS`] (see [`Liveness::Over`]) so the playback
 //! history reads its last requests, then removed. The delivered bitrate is the bytes
@@ -189,6 +189,16 @@ pub struct State {
     pub stopped: bool,
 }
 
+/// A session [`Registry::stop`] ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stopped {
+    /// The session as it was.
+    pub session: Session,
+    /// Whether another listed session plays the same file, so its transcode
+    /// runs may still be in use.
+    pub file_still_played: bool,
+}
+
 /// Holds the sessions. It is safe for concurrent use.
 pub struct Registry {
     idle: i64,
@@ -225,24 +235,31 @@ impl Registry {
             .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
-    /// Stops a session at `now` for its own user: its link no longer counts
-    /// as valid, so it leaves the listings and every later request is not
-    /// credited. Returns false when `user_id` has no such session.
-    pub fn stop(&self, id: &str, user_id: &str, now: Timestamp) -> bool {
+    /// Stops the session `id` of the user `user_id` at `now`: its link no
+    /// longer counts as valid, so it leaves the listings and a later request
+    /// is not credited. The session stays in the registry, expired, so the
+    /// playback history reads its last requests (see [`GRACE_MS`]).
+    ///
+    /// Returns the session as it was, with whether another listed session
+    /// still plays the same file. `None` when the session is unknown, already
+    /// stopped or expired, or another user's: a caller cannot learn other
+    /// users' session ids by trying them.
+    pub fn stop(&self, id: &str, user_id: &str, now: Timestamp) -> Option<Stopped> {
         let mut inner = self.inner.lock().expect("sessions: lock");
-        let Some(session) = inner.sessions.get_mut(id) else {
-            return false;
-        };
-        if session.user.id != user_id {
-            return false;
+        let session = inner.sessions.get_mut(id)?;
+        if session.user.id != user_id || session.stopped || expired(session, now) {
+            return None;
         }
-        if !session.stopped {
-            session.stopped = true;
-            if now.0 < session.expires_at.0 {
-                session.expires_at = now;
-            }
-        }
-        true
+        session.stopped = true;
+        session.expires_at = now;
+        let session = session.clone();
+        let file_still_played = inner.sessions.iter().any(|(other_id, other)| {
+            other_id != id && other.file_id == session.file_id && !gone(other, now, self.drop)
+        });
+        Some(Stopped {
+            session,
+            file_still_played,
+        })
     }
 
     /// The user a session belongs to, `None` when the registry does not hold

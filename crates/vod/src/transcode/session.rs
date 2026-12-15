@@ -55,6 +55,9 @@ pub const REASON_ERROR: &str = "error";
 /// cut short, which says nothing about the encoder or the length of the file.
 pub const REASON_SOURCE: &str = "source";
 pub const REASON_BUSY: &str = "busy";
+/// The media server said the file's last viewer stopped watching
+/// ([`Manager::release`]).
+pub const REASON_RELEASED: &str = "released";
 /// End reason of a run whose source open or ffmpeg start failed (or panicked)
 /// before it ran. Internal: such a run has no start event, so no end event.
 const START_FAILED: &str = "start_failed";
@@ -1361,6 +1364,31 @@ impl Manager {
         for r in s.runs.lock().unwrap().iter() {
             r.fields().last_used = now;
         }
+    }
+
+    /// Stops every run of `id` that no request is reading from, with reason
+    /// [`REASON_RELEASED`]: the media server's last viewer of the file stopped
+    /// watching, so no request will come for it. A run with a request in flight
+    /// keeps going and ends through the idle reaper as before, so a release can
+    /// never cut off a segment someone is waiting for. The segments already
+    /// written stay in the cache. Returns how many runs it stopped.
+    pub fn release(&self, id: &crate::source::Id) -> usize {
+        let mut state = self.state.lock().unwrap();
+        let runs: Vec<_> = state.runs.clone();
+        let mut stopped = 0;
+        for r in runs {
+            if r.s.key.id != *id {
+                continue;
+            }
+            let f = r.fields();
+            if f.stopping || f.waiters > 0 || f.init_waiters > 0 {
+                continue;
+            }
+            drop(f);
+            self.stop_locked(&mut state, &r, REASON_RELEASED);
+            stopped += 1;
+        }
+        stopped
     }
 
     pub fn running(&self) -> i64 {

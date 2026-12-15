@@ -23,7 +23,8 @@ use moss_platform::timestamp::Timestamp;
 
 pub use report::{Report, Section};
 
-/// What the report is about. At least one is set.
+/// What the report is about. With neither set the report holds only the end
+/// of the log and the system (an issue the browser sent without a request).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Target {
     /// A request id.
@@ -183,12 +184,15 @@ impl Diagnostics {
             return Err(api::not_found("job", id, "job not found").into());
         }
 
-        sections.push(Section {
-            id: "summary",
-            title: "Summary",
-            body: clean(&report::summary_text(&request_rows, job.as_ref())),
-            note: None,
-        });
+        // A report about neither (an issue the browser sent without a request) has no summary to give.
+        if target.request_id.is_some() || target.job_id.is_some() {
+            sections.push(Section {
+                id: "summary",
+                title: "Summary",
+                body: clean(&report::summary_text(&request_rows, job.as_ref())),
+                note: None,
+            });
+        }
 
         if target.request_id.is_some() {
             sections.push(Section {

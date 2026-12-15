@@ -166,6 +166,11 @@ pub trait Engine: Send + Sync {
     /// or is deleted.
     async fn invalidate(&self, id: &str);
 
+    /// Stops the transcode runs of `id` that no request is reading from; call
+    /// when the file's last viewer stopped watching. A run with a request in
+    /// flight ends through vod's idle reaper.
+    async fn release(&self, id: &str);
+
     /// Changes the hardware settings of a running engine.
     async fn set_hardware(&self, settings: &HWSettings) -> Result<()>;
 

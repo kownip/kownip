@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use chrono_tz::Tz;
 
 use moss_platform::timestamp::Timestamp;
-use moss_playback::history::logic::{self, Row, MODE_REMUX, MODE_TRANSCODE};
+use moss_playback::history::logic::{self, Row, MODE_TRANSCODE};
 
 /// The play method of a source's own container and codecs.
 pub const METHOD_DIRECT_PLAY: &str = "direct_play";
@@ -129,7 +129,7 @@ pub fn plays(rows: &[Row], filter: &Filter) -> Vec<Play> {
                 started_at: first.started_at,
                 watch_ms: viewing.watch_ms,
                 completed: viewing.completed,
-                direct: rows[viewing.method].mode == MODE_REMUX,
+                direct: rows[viewing.method].mode != MODE_TRANSCODE,
                 method: method(&rows[viewing.method]),
             }
         })

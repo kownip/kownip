@@ -124,10 +124,10 @@ fn only_the_owner_stops_a_session_and_it_stays_stopped() {
     registry.follow();
     let id = start_at(&registry, t0(), "remux");
     let now = Timestamp(t0().0 + 10_000);
-    assert!(!registry.stop(&id, "someone-else", now));
-    assert!(!registry.stop("nope", "local", now));
+    assert!(registry.stop(&id, "someone-else", now).is_none());
+    assert!(registry.stop("nope", "local", now).is_none());
     assert_eq!(registry.counts(now), (1, 0));
-    assert!(registry.stop(&id, "local", now));
+    assert!(registry.stop(&id, "local", now).is_some());
     // Gone from the readers, not credited, and reported stopped.
     assert_eq!(registry.counts(now), (0, 0));
     assert!(!registry.touch(&id, now));
@@ -137,10 +137,47 @@ fn only_the_owner_stops_a_session_and_it_stays_stopped() {
         (Liveness::Expired, true)
     );
     // A second stop changes nothing.
-    assert!(registry.stop(&id, "local", Timestamp(now.0 + 5_000)));
+    assert!(registry
+        .stop(&id, "local", Timestamp(now.0 + 5_000))
+        .is_none());
     assert_eq!(registry.owner(&id).as_deref(), Some("local"));
     assert_eq!(
         registry.states(Timestamp(now.0 + GRACE_MS))[0].liveness,
         Liveness::Over
     );
+}
+
+#[test]
+fn stop_ends_the_callers_session_and_says_whether_the_file_plays_on() {
+    let registry = new_registry();
+    let first = start_at(&registry, t0(), "transcode");
+    let second = start_at(&registry, t0(), "transcode");
+
+    assert!(
+        registry.stop(&first, "someone-else", t0()).is_none(),
+        "another user's"
+    );
+    assert!(registry.stop("unknown", "local", t0()).is_none());
+
+    let stopped = registry.stop(&first, "local", t0()).expect("stopped");
+    assert_eq!(stopped.session.file_id, "file-1");
+    assert!(
+        stopped.file_still_played,
+        "the second session plays the file"
+    );
+    assert_eq!(registry.snapshot(t0()).len(), 1);
+    assert!(registry.stop(&first, "local", t0()).is_none(), "only once");
+
+    // A session that went quiet past the drop gap is not a viewer any more.
+    let later = t0().add(secs(TEST_DROP + 1));
+    assert!(registry.touch(&second, later.sub(secs(TEST_DROP + 1))));
+    let third = start_at(&registry, later, "transcode");
+    let stopped = registry.stop(&third, "local", later).expect("stopped");
+    assert!(
+        !stopped.file_still_played,
+        "the quiet session does not count"
+    );
+    // A quiet session whose link is still valid still stops: the history
+    // records that the player stopped it.
+    assert!(registry.stop(&second, "local", later).is_some(), "dropped");
 }

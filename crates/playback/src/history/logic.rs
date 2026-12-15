@@ -18,7 +18,10 @@ pub const PLAY_MIN_WATCH_MS: i64 = 30_000;
 /// A session whose end position is at or past this share of the duration
 /// completed.
 pub const COMPLETE_PERCENT: i64 = 90;
-/// The mode of a session that sends the source as it is (direct play).
+/// The mode of a session that sends the file as it is (direct play).
+pub const MODE_DIRECT: &str = "direct";
+/// The mode of a session that copies the streams into a new container
+/// (direct stream).
 pub const MODE_REMUX: &str = "remux";
 /// The mode of a session that re-encodes.
 pub const MODE_TRANSCODE: &str = "transcode";
@@ -53,7 +56,7 @@ pub struct Row {
     pub file_id: String,
     /// The client's name; empty when it sent none.
     pub client_name: String,
-    /// [`MODE_REMUX`] or [`MODE_TRANSCODE`].
+    /// [`MODE_DIRECT`], [`MODE_REMUX`] or [`MODE_TRANSCODE`].
     pub mode: String,
     /// Why it transcodes; empty for a remux.
     pub transcode_reason: String,

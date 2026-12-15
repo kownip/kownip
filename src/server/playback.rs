@@ -140,6 +140,61 @@ fn session_output(facts: &start::OutputFacts) -> Output {
     }
 }
 
+// --- stopping a session ------------------------------------------------
+
+/// What happens after a player stops its session
+/// (`DELETE /api/v1/playback/sessions/{id}`, served by
+/// [`moss_playback::session_http::Handler`]): a log line, and when no other
+/// listed session plays the same file, vod stops the file's transcode runs
+/// that no request is reading from, instead of waiting for its idle reaper.
+pub struct PlaybackStop {
+    engine: Arc<dyn moss_vodengine::Engine>,
+}
+
+impl PlaybackStop {
+    /// Releases runs through `engine`.
+    pub fn new(engine: Arc<dyn moss_vodengine::Engine>) -> PlaybackStop {
+        PlaybackStop { engine }
+    }
+
+    /// The hook the session handler runs after each stop.
+    pub fn hook(self: Arc<Self>) -> moss_playback::session_http::OnStop {
+        Arc::new(move |user, stopped| {
+            let h = Arc::clone(&self);
+            Box::pin(async move { h.stopped(&user.username, &stopped).await })
+        })
+    }
+
+    /// Logs the stop and releases the file's runs when nobody else plays it.
+    pub async fn stopped(&self, username: &str, stopped: &sessions::Stopped) {
+        let session = &stopped.session;
+        tracing::info!(
+            user = %username,
+            item = %session.item.id,
+            file = %session.file_id,
+            mode = %session.mode,
+            released = !stopped.file_still_played,
+            "playback: {} stopped watching {}",
+            username,
+            watched_title(&session.item)
+        );
+        if !stopped.file_still_played && session.mode == moss_vodengine::MODE_TRANSCODE {
+            self.engine.release(&session.file_id).await;
+        }
+    }
+}
+
+/// The title a log line names: "Alien (1979)" or "Lost S1E1".
+fn watched_title(item: &sessions::Item) -> String {
+    if !item.series_title.is_empty() {
+        return format!("{} S{}E{}", item.series_title, item.season, item.episode);
+    }
+    if item.year > 0 {
+        return format!("{} ({})", item.title, item.year);
+    }
+    item.title.clone()
+}
+
 // --- the streams section's source --------------------------------------
 
 /// Looks a user's display name up. `None` when the account no longer exists,
@@ -427,3 +482,6 @@ impl moss_admin::dashboard::watching::Source for RecentWatching {
         })
     }
 }
+
+#[cfg(test)]
+mod stop_tests;

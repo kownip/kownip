@@ -204,6 +204,24 @@ describe('the stream', () => {
     expect(vid.play).toHaveBeenCalledTimes(2)
   })
 
+  it('ends the session of a stream it replaces, of one it does not load, and its own when it closes', async () => {
+    const stopped: string[] = []
+    fetch.mockResolvedValue(answer('/a.m3u8', { session_id: 's1' }))
+    await loaded({ stop: (id) => stopped.push(id) })
+    expect(stopped).toEqual([])
+    fetch.mockResolvedValue(answer('/b.m3u8', { mode: 'transcode', session_id: 's2' }))
+    controller.setQuality('720p')
+    await flush()
+    expect(stopped).toEqual(['s1'])
+    fetch.mockResolvedValue(answer('/b2.m3u8', { mode: 'transcode', session_id: 's3', tracks: { audio: 1, subtitle: 3 } }))
+    controller.setSubtitle({ track: 3 }, 3) // a text subtitle: the loaded stream stays
+    await flush()
+    expect(streams()).toEqual(['/a.m3u8', '/b.m3u8'])
+    expect(stopped).toEqual(['s1', 's3'])
+    controller.dispose()
+    expect(stopped).toEqual(['s1', 's3', 's2'])
+  })
+
   it('a text subtitle swaps the subtitle and keeps the stream; a burned-in one is a new stream', async () => {
     await loaded()
     fetch.mockResolvedValue(answer('/a2.m3u8', { tracks: { audio: 1, subtitle: 3 }, subtitle: { format: 'vtt', segments: { playlist_url: '/s.m3u8', segment_url: '/s/{index}.vtt', first_index: 0, lookback_ms: 0 } } }))

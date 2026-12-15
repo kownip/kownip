@@ -33,6 +33,7 @@ export function clientReport(error: ErrorDescription, opts: { admin: boolean; se
   lines.push(`kind: ${error.kind}`)
   lines.push(`time: ${error.at.toISOString()}`)
   if (error.details !== undefined) lines.push(`details: ${JSON.stringify(error.details)}`)
+  if (error.context?.length) lines.push('', '## What kow knows', '', ...error.context)
   if (error.request) {
     lines.push('', '## Request', '')
     lines.push(`${error.request.method} ${error.request.path}`)
@@ -60,19 +61,38 @@ export const getDiagnosticsReport = (requestId: string) => api.get('/api/v1/admi
 /** Admin only: the server's report for a job. */
 export const getJobReport = (jobId: string) => api.get('/api/v1/admin/diagnostics/report', { query: { job: jobId } })
 
-/** Sends the error to the admin as an issue. The server builds the report; kow sends only the id, the note and
-    what it knows about itself. */
-export const sendIssue = (requestId: string, note: string, message: string) => {
+/** The longest `client.details` the server takes. */
+const DETAILS_MAX = 4000
+
+/** What an issue is sent with. */
+export interface IssueToSend {
+  /** The failed request. Left out for an error the browser met on its own, or a problem a viewer reports. */
+  requestId?: string
+  /** The film, series or episode the issue is about. */
+  itemId?: string
+  note: string
+  /** The error message kow showed, or the problem the viewer picked. */
+  message: string
+  /** What kow knows, as lines of text. */
+  context?: readonly string[]
+}
+
+/** Sends an issue to the admin. The server builds the report (with the title's files when `itemId` is set); kow sends
+    the ids, the note and what it knows about itself. */
+export const sendIssue = ({ requestId, itemId, note, message, context }: IssueToSend) => {
   const client = clientInfo()
+  const details = context?.join('\n').slice(0, DETAILS_MAX)
   return api.post('/api/v1/issues', {
     body: {
-      request_id: requestId,
+      ...(requestId ? { request_id: requestId } : {}),
+      ...(itemId ? { item_id: itemId } : {}),
       ...(note.trim() ? { note: note.trim() } : {}),
       client: {
         build: client.build.slice(0, 300),
         route: client.route.slice(0, 300),
         user_agent: client.userAgent.slice(0, 300),
         message: message.slice(0, 300),
+        ...(details ? { details } : {}),
       },
     },
   })

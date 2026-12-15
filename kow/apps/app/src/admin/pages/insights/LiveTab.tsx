@@ -25,7 +25,7 @@ function columns(now: Date): DataTableColumn<StreamSession, LiveSortId>[] {
       render: (s) => <span className="ins-live-title">{sessionTitle(s.item)}{s.idle && <Pill>Idle</Pill>}</span>,
     },
     {
-      id: 'playback', header: 'Playback', defaultWidth: 240, sortValue: (s) => (s.mode === 'remux' ? 'Direct play' : `Transcode ${s.transcode_reason ?? ''}`),
+      id: 'playback', header: 'Playback', defaultWidth: 240, sortValue: (s) => { const p = playbackText(s); return `${p.mode} ${p.reason ?? ''}` },
       render: (s) => {
         const p = playbackText(s)
         return <span className="ins-live-playback"><span>{p.mode}</span>{p.reason && <span className="ins-muted">{`Because ${p.reason}`}</span>}</span>

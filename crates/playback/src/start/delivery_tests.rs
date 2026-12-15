@@ -89,7 +89,7 @@ async fn an_audio_only_conversion_is_a_direct_stream() {
 }
 
 #[test]
-fn the_play_method_follows_the_container_and_the_codecs() {
+fn the_play_method_follows_the_session_mode() {
     let info = |container: &str| MediaInfo {
         container: container.to_string(),
         tracks: vec![moss_vodengine::Track {
@@ -108,8 +108,22 @@ fn the_play_method_follows_the_container_and_the_codecs() {
     let method = |container: &str, packager: &str| {
         delivery::delivery(&info(container), &selection(packager), "", false).play_method
     };
-    assert_eq!(method("mp4", moss_vodengine::PACKAGER_FMP4), "direct_play");
-    assert_eq!(method("webm", moss_vodengine::PACKAGER_WEBM), "direct_play");
+    // Only direct play sends the file as it is; a remux is a direct stream
+    // even when the packager writes the source's own container.
+    let mut direct = selection(moss_vodengine::PACKAGER_FMP4);
+    direct.mode = selection::MODE_DIRECT.to_string();
+    assert_eq!(
+        delivery::delivery(&info("mp4"), &direct, "", false).play_method,
+        "direct_play"
+    );
+    assert_eq!(
+        method("mp4", moss_vodengine::PACKAGER_FMP4),
+        "direct_stream"
+    );
+    assert_eq!(
+        method("webm", moss_vodengine::PACKAGER_WEBM),
+        "direct_stream"
+    );
     assert_eq!(
         method("matroska", moss_vodengine::PACKAGER_FMP4),
         "direct_stream"

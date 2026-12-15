@@ -752,7 +752,7 @@ test('the Live tab shows the summary and a row per open session', async () => {
   expect(rows[1]).toHaveTextContent('2 min ago')
   expect(rows[2]).toHaveTextContent('Ada')
   expect(rows[2]).toHaveTextContent('Heat (1995)')
-  expect(rows[2]).toHaveTextContent('Direct play')
+  expect(rows[2]).toHaveTextContent('Direct stream')
   expect(rows[2]).toHaveTextContent('Living room TV')
   expect(rows[2]).toHaveTextContent('8 Mb/s')
   // the 24 hour history from the metrics

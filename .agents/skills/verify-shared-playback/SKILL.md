@@ -30,7 +30,7 @@ Models are in `docs/tla/<Model>.tla` with `<Model>.cfg`.
 
 | Model | Code | States |
 | --- | --- | --- |
-| `SharedTranscode` | `crates/vod/src/transcode/session.rs`: `segment`, `plan_locked`, `start_locked`, `reaching_locked`, `launch`, `abandon`, `await_segment`, `segment_upload`, `store_segment`, `segment_done_locked`, `stop_locked`, `supervise`, `SourceHealth`, `WatchedFile`<br>`crates/vod/src/transcode/store.rs`: `stage`, `commit`, `open`, `has` | 194,798 |
+| `SharedTranscode` | `crates/vod/src/transcode/session.rs`: `segment`, `plan_locked`, `start_locked`, `reaching_locked`, `launch`, `abandon`, `await_segment`, `segment_upload`, `store_segment`, `segment_done_locked`, `stop_locked`, `release`, `supervise`, `SourceHealth`, `WatchedFile`<br>`crates/vod/src/transcode/store.rs`: `stage`, `commit`, `open`, `has` | 596,250 |
 | `EncoderPin` | `crates/vod/src/transcode/session.rs`: `pin`, `pin_hash`, `downgrade`, `reap`, and the init path of `init` | 203 |
 | `SharedAssetLoad` | `crates/vod/src/httpx/engine.rs`: `Flight`, `Lead`, `Waiter`, `Engine::flight` | 36,337 |
 | `StreamPool` | `crates/vodengine/src/storage/stream.rs`: `Pool`, `Busy`, `BlockingReader::{pick,read_on}` | 8,077 |
@@ -69,7 +69,7 @@ cargo test -p moss-usenet --locked --lib reader
 | --- | --- |
 | `NoCutSegmentCached` | ffmpeg ends its output early and exits 0 when its input breaks off. The short segment in the cache gives every viewer a jump, until it is evicted. |
 | `NoFalsePastEnd` | The other viewers get 404, which players do not retry: the film ends in the middle. |
-| `SeekSparesWaiters` | One viewer's seek stops the picture of another. |
+| `SeekSparesWaiters` | One viewer's seek, or another's stop, stops the picture of a viewer. |
 | `OneRunPerPosition` | Each viewer costs its own ffmpeg. |
 | `SegmentsMatchInit` | A player keeps its first init segment. Segments of another encoder do not decode under it. |
 | `LiveClientNeverCancelled` | One client closes its tab, and the others get its cancel as an error. |

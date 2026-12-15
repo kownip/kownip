@@ -54,15 +54,6 @@ pub struct Delivery {
     pub audio_channels: i64,
 }
 
-/// Whether the packager writes the container the source is in, so the remux
-/// only cuts it into segments.
-fn container_matches(container: &str, packager: &str) -> bool {
-    matches!(
-        (container, packager),
-        ("mp4", moss_vodengine::PACKAGER_FMP4) | ("webm", moss_vodengine::PACKAGER_WEBM)
-    )
-}
-
 /// The ffmpeg H.264 encoder of a backend, as vod names it: `libx264` for
 /// software (an empty backend), `h264_<backend>` for a hardware one.
 pub fn encoder_name(backend: &str) -> String {
@@ -98,14 +89,14 @@ pub fn delivery(
         height: src_h,
         ..Delivery::default()
     };
-    out.play_method = if spec.is_some() {
-        PLAY_TRANSCODE
-    } else if audio_spec.is_some()
-        || !container_matches(&info.container, &selection.target.packager)
-    {
-        PLAY_DIRECT_STREAM
-    } else {
+    // Direct play sends the file as it is. A remux always puts the streams in
+    // a new container, so it is a direct stream even when the audio is copied.
+    out.play_method = if selection.mode == crate::selection::MODE_DIRECT {
         PLAY_DIRECT_PLAY
+    } else if spec.is_some() {
+        PLAY_TRANSCODE
+    } else {
+        PLAY_DIRECT_STREAM
     }
     .to_string();
     if let Some(spec) = spec {

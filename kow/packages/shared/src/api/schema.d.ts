@@ -583,12 +583,12 @@ export interface paths {
         /**
          * Playback streams
          * @description The open playback sessions: who is watching what, and whether each one
-         *     is a direct play (`remux`) or a transcode. The dashboard's `streams`
+         *     is a direct play (`direct`), a remux (`remux`) or a transcode. The dashboard's `streams`
          *     section holds the same body.
          *
          *     A session opens when a playback is started (`POST /api/v1/items/{id}/playback`)
-         *     and lasts as long as its signed link is in use. There is no stop call.
-         *     A session is `idle` after 30 seconds without a request for its media
+         *     and lasts until the player stops it (`stopPlaybackSession`) or its
+         *     signed link falls out of use. A session is `idle` after 30 seconds without a request for its media
          *     (`KOWNIP_ACCOUNTS_SESSION_IDLE`), is no longer listed after 5 minutes without one
          *     (`KOWNIP_ACCOUNTS_SESSION_DROP`), and is removed when its link expires, whichever
          *     comes first. A request on a still-valid link lists it again. Both gaps
@@ -3047,6 +3047,18 @@ export interface paths {
          *     response. A user may send only for a request they made; an admin may
          *     send for any request. `client` is shown to the admin and never
          *     trusted.
+         *
+         *     An error the browser met without a failed request (a video it could
+         *     not decode) is sent without `request_id`; `client.message` is then
+         *     required, and `client.details` says what kow knows about it. The
+         *     issue's code is `client_error`, its report holds the sender, the end
+         *     of moss.log and the system, and each such send is a new issue.
+         *
+         *     `item_id` names the film, series or episode the issue is about (a
+         *     viewer reports a problem with a title, or a playback error). The
+         *     report then has a "Title" section with the title's files and their
+         *     tracks, and an issue without a request is titled with the title's
+         *     name and `client.message`.
          *
          *     A second send for the same request while its issue is open updates
          *     that issue (the note is added) and answers 200 with
@@ -5642,12 +5654,19 @@ export interface paths {
         post?: never;
         /**
          * Stop a playback session
-         * @description The player says it stopped. The session leaves the streams list at
-         *     once, and its playback history row closes with the end reason
-         *     `stopped`. Only the session's own user may call it; another user's
-         *     session answers 404 as if it did not exist. A session that already
-         *     ended is not an error for its own user. Players call it when the user
-         *     closes the player or moves on to another title.
+         * @description The player says it stopped (`session_id` of the playback response).
+         *     The session leaves the streams list at once, and its playback history
+         *     row closes with the end reason `stopped`. When no other listed session
+         *     plays the same file, the server also stops that file's transcodes that
+         *     no request is reading from, instead of waiting about a minute for them
+         *     to go idle; segments already made stay cached. The signed link keeps
+         *     working until it expires, so a late request is still served, but it is
+         *     not listed or counted. Only the session's own user may call it;
+         *     another user's session answers 404 as if it did not exist. A session
+         *     that already ended is not an error for its own user. Players call it
+         *     when the user closes the player or moves on to another title; a player
+         *     that never calls it is handled as before: the session goes idle, then
+         *     drops.
          */
         delete: operations["stopPlaybackSession"];
         options?: never;
@@ -7413,7 +7432,8 @@ export interface paths {
          *     the vod engine. The `token` is the signed link segment from the
          *     playback response, and `path` is the manifest or segment path. The
          *     link `startFileDownload` returns lives here too and serves the
-         *     original file (see that operation).
+         *     original file (see that operation), and so does a direct play's
+         *     (`mode: direct`): the file inline, with byte ranges.
          *     Clients must use the URL returned by `startPlayback` as it is; the
          *     exact paths under `path` belong to vod, not to this contract. The
          *     token is the only credential, so the operation sets no security
@@ -7547,7 +7567,10 @@ export interface components {
             total_bytes: number;
         };
         IssueSend: {
-            request_id: string;
+            /** @description The failed request. Left out for an error the browser met on its own. */
+            request_id?: string;
+            /** @description The film, series or episode the issue is about. */
+            item_id?: string;
             note?: string;
             /** @description What the browser says about itself. Shown only. */
             client?: {
@@ -7556,6 +7579,12 @@ export interface components {
                 user_agent?: string;
                 /** @description The error message kow showed. */
                 message?: string;
+                /**
+                 * @description What kow knows about the error, as lines of text (for a
+                 *     playback error: the stream, the choice and what the browser
+                 *     said).
+                 */
+                details?: string;
             };
         };
         IssueSent: {
@@ -7600,8 +7629,10 @@ export interface components {
             reporter_id: string | null;
             reporter_name: string;
             request_id: string | null;
+            /** @description The film, series or episode the issue is about. The title may be gone since. */
+            item_id: string | null;
             job_id: string | null;
-            /** @description The error code of the request, or `unknown`. */
+            /** @description The error code of the request, `unknown`, or `client_error` for an error the browser met without a request. */
             code: string;
             /** @enum {string} */
             status: "open" | "resolved";
@@ -10216,8 +10247,12 @@ export interface components {
             metadata_updated_at?: string;
             files: components["schemas"]["VideoFile"][];
         };
-        /** @description What the client can decode and display. */
+        /**
+         * @description What the client can decode and display. At least one of `protocols`
+         *     and `direct_containers` must be non-empty.
+         */
         ClientProfile: {
+            /** @description The streaming protocols the client plays. May be empty for a client that only plays files directly. */
             protocols: ("hls" | "dash")[];
             packagers: ("mpegts" | "fmp4" | "webm")[];
             video_codecs: string[];
@@ -10233,6 +10268,64 @@ export interface components {
             /** @description The tallest picture the client can decode. Same rules as `max_width`. */
             max_height?: number;
             subtitle_formats?: string[];
+            /**
+             * @description The containers the client plays as files. A file in one of them
+             *     whose selected video and audio fit `video_codecs`, `audio_codecs`
+             *     and the size limits is played directly (`mode: direct`): the URL
+             *     serves the file's own bytes with byte ranges, and the client reads
+             *     every track, subtitles included, from the file. A quality preset
+             *     or `burn_subtitle` rules direct play out. Absent or empty: never
+             *     direct. Browsers that play through MSE leave it empty. `mkv` is
+             *     accepted for `matroska`; any other name is `invalid_profile`.
+             */
+            direct_containers?: ("mp4" | "matroska" | "mkv" | "webm")[];
+            /**
+             * @description Per video codec, what the decoder takes beyond the codec's name.
+             *     A selected video that exceeds one is transcoded, with
+             *     `transcode_reason` naming the limit (`codec_profile`,
+             *     `codec_level`, `bit_depth`, `hdr`), and is never played directly.
+             *     The file's facts come from its probe (profile, level and bit
+             *     depth from the RFC 6381 string; a fact the probe lacks fits). A
+             *     codec with no entry has no limits. Dolby Vision is admitted or
+             *     refused as a whole: the probe does not report its profile.
+             */
+            video_limits?: components["schemas"]["VideoLimit"][];
+            /**
+             * @description Per audio codec, the most channels the client plays. Audio over
+             *     it is converted to AAC (`transcode_reason: audio_channels`) with
+             *     at most the AAC entry's channels, and the video stays a remux.
+             */
+            audio_limits?: components["schemas"]["AudioLimit"][];
+            /**
+             * @description The highest file bitrate the client takes, in bits per second; 0
+             *     or absent means no limit. A file over it is transcoded
+             *     (`transcode_reason: bitrate`) with its video capped at nine tenths
+             *     of it (a lower quality preset's cap wins). A file whose bitrate
+             *     is unknown fits.
+             */
+            max_bitrate_bps?: number;
+        };
+        VideoLimit: {
+            /** @description The codec, in any spelling `video_codecs` takes (`hevc`, `hvc1`, `h265`). */
+            codec: string;
+            /**
+             * @description The profiles the decoder takes; empty or absent means any.
+             *     `h264`: baseline, main, extended, high, high10, high422, high444.
+             *     `hevc`: main, main10, mainstill, rext. `av1`: main, high,
+             *     professional. `vp9`: 0, 1, 2, 3.
+             */
+            profiles?: string[];
+            /** @description The highest level times ten (5.1 is 51; for HEVC the level itself, not the `L153` form). 0 or absent means any. */
+            max_level?: number;
+            /** @description The deepest bit depth (8, 10, 12). 0 or absent means any. */
+            max_bit_depth?: number;
+            /** @description The HDR formats the client shows. Absent means any; empty means SDR only. */
+            hdr?: ("hdr10" | "hlg" | "dolby_vision")[];
+        };
+        AudioLimit: {
+            codec: string;
+            /** @description The most channels (2 stereo, 6 for 5.1); 0 means any. */
+            max_channels: number;
         };
         Preferences: {
             audio_languages?: string[];
@@ -10378,31 +10471,39 @@ export interface components {
             /** @description Processing of selected tracks; a field is omitted when no track of that type is selected. */
             processing: {
                 /** @enum {string} */
-                video?: "remux" | "transcode";
+                video?: "direct" | "remux" | "transcode";
                 /** @enum {string} */
-                audio?: "remux" | "transcode";
+                audio?: "direct" | "remux" | "transcode";
             };
             /**
-             * @description How the stream is produced.
+             * @description How the stream is produced. `direct`: the file as it is (see
+             *     `ClientProfile.direct_containers`), with `protocol: file`.
+             *     `remux`: the engine copies the frames into HLS or DASH.
+             *     `transcode`: the engine re-encodes.
              * @enum {string}
              */
-            mode: "remux" | "transcode";
+            mode: "direct" | "remux" | "transcode";
             /**
              * @description Why kownip chose to transcode. Present only when `mode` is
              *     `transcode`. `codec_unsupported`: a selected track's codec is
-             *     outside the client's profile. `resolution`: only the video's size
-             *     is over the profile's `max_width` or `max_height`; a codec problem
-             *     on any track reports `codec_unsupported` instead. `burn_subtitle`
-             *     wins over `quality` when both are requested.
+             *     outside the client's profile. `resolution`: the video's size is
+             *     over the profile's `max_width` or `max_height`. `codec_profile`,
+             *     `codec_level`, `bit_depth`, `hdr`: the video exceeds its
+             *     `video_limits` entry. `audio_channels`: the audio exceeds its
+             *     `audio_limits` entry. `bitrate`: the file is over
+             *     `max_bitrate_bps`. When several apply, the first in that order
+             *     wins, and a codec problem on any track reports
+             *     `codec_unsupported`. `burn_subtitle` wins over `quality` when both
+             *     are requested.
              * @enum {string}
              */
-            transcode_reason?: "codec_unsupported" | "resolution" | "quality" | "burn_subtitle";
+            transcode_reason?: "codec_unsupported" | "resolution" | "quality" | "burn_subtitle" | "codec_profile" | "codec_level" | "bit_depth" | "hdr" | "bitrate" | "audio_channels";
             /**
              * @description The playback session this start opened: the same id the signed
              *     link in `url` carries as its `session` claim. Pass it as `{id}` to
              *     `reportPlaybackSession` (`POST /api/v1/playback/sessions/{id}/report`)
              *     and `stopPlaybackSession` (`DELETE /api/v1/playback/sessions/{id}`).
-             *     Clients never read the link to find it. Empty when the server
+             *     Clients never read the link to find it. Left out when the server
              *     opened no session.
              */
             session_id: string;
@@ -10413,15 +10514,28 @@ export interface components {
              *     draws subtitles itself keeps the stream's subtitle tracks off; a
              *     native player (fullscreen, AirPlay) can show any of them without
              *     a new stream. Picture tracks (PGS) are never in the stream.
+             *     A direct play's URL is the file itself: every track is in it,
+             *     and `subtitle` is null.
              */
             url: string;
             /** Format: date-time */
             expires_at: string;
             file_id: string;
-            /** @enum {string} */
-            protocol: "hls" | "dash";
-            /** @enum {string} */
-            packager: "mpegts" | "fmp4" | "webm";
+            /**
+             * @description `file`: a direct play; `url` serves the file with byte ranges (GET and HEAD).
+             * @enum {string}
+             */
+            protocol: "file" | "hls" | "dash";
+            /**
+             * @description Empty for a direct play.
+             * @enum {string}
+             */
+            packager: "mpegts" | "fmp4" | "webm" | "";
+            /**
+             * @description The file's container. Present for a direct play only.
+             * @enum {string}
+             */
+            container?: "mp4" | "matroska" | "webm";
             /** @description Chosen per-type track numbers; 0 means none. */
             tracks: {
                 video: number;
@@ -11324,13 +11438,13 @@ export interface components {
                 /** @description Empty when the client sent none. */
                 client_version: string;
                 /** @enum {string} */
-                mode: "remux" | "transcode";
+                mode: "direct" | "remux" | "transcode";
                 /**
-                 * @description How the session was delivered. A row recorded without one is `direct_play` for a remux.
+                 * @description How the session was delivered. A row recorded without one is `direct_play` unless it transcoded.
                  * @enum {string}
                  */
                 play_method: "direct_play" | "direct_stream" | "transcode";
-                /** @description Empty for a remux. */
+                /** @description Empty unless the session transcoded. */
                 transcode_reason: string;
                 /**
                  * @description Why the session closed: the player said stop, no request for 5 minutes, the signed link expired, the same user opened the title again on the same client, or a crash. Empty while the session is open.
@@ -11601,7 +11715,7 @@ export interface components {
                 title: string;
                 client_name: string;
                 /** @enum {string} */
-                mode: "remux" | "transcode";
+                mode: "direct" | "remux" | "transcode";
                 /** Format: date-time */
                 started_at: string;
             }[];
@@ -13735,22 +13849,22 @@ export interface components {
             /** @description No request for the idle gap; see getStreams. */
             idle: boolean;
             /**
-             * @description `remux` is shown as direct play.
+             * @description `direct`: the file as it is; `remux`: the frames copied into HLS or DASH; `transcode`: re-encoded.
              * @enum {string}
              */
-            mode: "remux" | "transcode";
+            mode: "direct" | "remux" | "transcode";
             /**
              * @description Present only when `mode` is `transcode`.
              * @enum {string}
              */
-            transcode_reason?: "codec_unsupported" | "resolution" | "quality" | "burn_subtitle";
+            transcode_reason?: "codec_unsupported" | "resolution" | "quality" | "burn_subtitle" | "codec_profile" | "codec_level" | "bit_depth" | "hdr" | "bitrate" | "audio_channels";
             /**
-             * @description The protocol the playback was started with.
+             * @description The protocol the playback was started with (`file` for a direct play).
              * @enum {string}
              */
-            protocol?: "hls" | "dash";
+            protocol?: "file" | "hls" | "dash";
             /**
-             * @description The packager the playback was started with.
+             * @description The packager the playback was started with. Absent for a direct play.
              * @enum {string}
              */
             packager?: "mpegts" | "fmp4" | "webm";
@@ -14998,8 +15112,8 @@ export interface operations {
                 title_id?: string;
                 /** @description Only sessions of the client with exactly this name. `Unknown client` matches sessions that sent none. */
                 client_name?: string;
-                /** @description Only sessions with this mode (`remux` covers direct play and direct stream). */
-                mode?: "remux" | "transcode";
+                /** @description Only sessions with this mode (`direct`, direct play; `remux`, direct stream; `transcode`). */
+                mode?: "direct" | "remux" | "transcode";
                 /** @description Only sessions with this play method. */
                 play_method?: "direct_play" | "direct_stream" | "transcode";
                 /**
@@ -18503,9 +18617,10 @@ export interface operations {
                 };
             };
             /**
-             * @description `invalid_json`, `invalid_id` (`request_id` missing or not a valid
-             *     id), `invalid_note` (over 1000 characters) or `invalid_client` (a
-             *     `client` field over 300 characters). `error.details` is a
+             * @description `invalid_json`, `invalid_id` (`request_id` not a valid id, or
+             *     missing without a `client.message`), `invalid_note` (over 1000
+             *     characters) or `invalid_client` (a `client` field over 300
+             *     characters, or `client.details` over 4000). `error.details` is a
              *     `ValidationDetails`.
              */
             400: {
@@ -18519,7 +18634,9 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             /**
              * @description No stored request with this id was made by the user
-             *     (`not_found`, `details.resource = "request"`).
+             *     (`not_found`, `details.resource = "request"`), or `item_id` names
+             *     no title in a library the user may see (`details.resource =
+             *     "item"`).
              */
             404: {
                 headers: {
@@ -24894,7 +25011,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description A manifest, segment or subtitle file, or an original file. The type varies. */
+            /** @description A manifest, segment or subtitle file, or an original file (a download or a direct play). The type varies. */
             200: {
                 headers: {
                     [name: string]: unknown;

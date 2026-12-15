@@ -179,7 +179,7 @@ test('now playing lists each open stream, and says so when nothing plays', async
   const now = await screen.findByRole('region', { name: 'Now playing' })
   expect(within(now).getByText('2 streams open · 1 transcoding')).toBeInTheDocument()
   const streams = within(now).getByRole('list', { name: 'Open streams' })
-  expect(within(streams).getByText('Heat (1995)').closest('li')).toHaveTextContent('Ada · WebDirect play')
+  expect(within(streams).getByText('Heat (1995)').closest('li')).toHaveTextContent('Ada · WebDirect stream')
   expect(within(streams).getByRole('progressbar', { name: 'Heat (1995) playback position' })).toHaveAttribute('aria-valuenow', '50')
   expect(within(streams).getByText('Lost S1E1').closest('li')).toHaveTextContent('Idle')
 })

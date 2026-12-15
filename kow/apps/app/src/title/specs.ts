@@ -8,11 +8,32 @@ const VIDEO: Record<string, string> = { h264: 'H.264', hevc: 'HEVC', h265: 'HEVC
 const AUDIO: Record<string, string> = { ac3: 'AC-3', eac3: 'E-AC-3', aac: 'AAC', dts: 'DTS', truehd: 'TrueHD', flac: 'FLAC', opus: 'Opus', mp3: 'MP3' }
 const LAYOUT: Record<number, string> = { 1: '1.0', 2: '2.0', 6: '5.1', 7: '6.1', 8: '7.1' }
 
-function resolution(t: Track): string | undefined {
-  if (!t.height) return undefined
-  if ((t.width ?? 0) >= 3400 || t.height >= 2160) return '4K'
-  return `${t.height}p`
+/** The height class of a video track: 2160, 1080 or 720, or its own height below those. A wide film is cropped in height
+    (1920x800), so its width also counts. */
+export function heightClass(t: Track | undefined): number | undefined {
+  if (!t?.height) return undefined
+  const w = t.width ?? 0
+  if (w >= 3400 || t.height >= 2160) return 2160
+  if (w >= 1800 || t.height >= 1080) return 1080
+  if (w >= 1200 || t.height >= 720) return 720
+  return t.height
 }
+
+/** "4K", "1080p" or "576p": the resolution of a video track as people know it. */
+export function resolution(t: Track | undefined): string | undefined {
+  const h = heightClass(t)
+  return h === undefined ? undefined : h === 2160 ? '4K' : `${h}p`
+}
+
+/** "HEVC": a video codec as people know it. */
+export const videoCodecName = (codec: string): string => VIDEO[codec.toLowerCase()] ?? codec.toUpperCase()
+
+/** "E-AC-3": an audio codec as people know it. */
+export const audioCodecName = (codec: string): string => AUDIO[codec.toLowerCase()] ?? codec.toUpperCase()
+
+/** "E-AC-3 5.1": the codec and the channels of an audio track. */
+export const audioFormat = (t: Track): string =>
+  [t.codec && audioCodecName(t.codec), t.channels && (LAYOUT[t.channels] ?? `${t.channels}ch`)].filter(Boolean).join(' ')
 
 /** The playback line of a file: resolution, video codec, then the default audio track, e.g.
     "1080p · H.264 · AC-3 5.1". Only what moss reports, and only what matters for playback. */
@@ -23,8 +44,8 @@ export function specLine(file: VideoFile | undefined): string {
   const audio = tracks.find((t) => t.default) ?? tracks[0]
   const parts = [
     video && resolution(video),
-    video?.codec && (VIDEO[video.codec] ?? video.codec.toUpperCase()),
-    audio?.codec && [AUDIO[audio.codec] ?? audio.codec.toUpperCase(), audio.channels && (LAYOUT[audio.channels] ?? `${audio.channels}ch`)].filter(Boolean).join(' '),
+    video?.codec && videoCodecName(video.codec),
+    audio?.codec && audioFormat(audio),
   ]
   return parts.filter(Boolean).join(' · ')
 }
@@ -43,15 +64,24 @@ export interface SubtitleChoice {
   number: number
   /** Short code for the button, "EN". */
   code: string
-  /** Full label for the menu, "English (SDH)". */
+  /** Language with its notes, "English · forced". */
+  name: string
+  /** The format as people know it, "PGS", for a tag beside the name. */
+  format?: string
+  /** Full label for a menu without tags, "English · PGS". */
   label: string
   /** The track's language code, when it has one: the only way to ask moss for a text track. */
   language?: string
-  /** A picture track (PGS, VobSub): it cannot be drawn from text, so the server burns it in. */
+  /** A picture track (PGS, VobSub): it is not text, so it is never in the stream for a native player to show. */
   picture: boolean
+  /** The server burns it into the video: a picture track that the player cannot draw itself. */
+  burn: boolean
 }
 
 const PICTURE = /pgs|vobsub|dvd_sub|dvb_sub|xsub/i
+const PGS = /^(hdmv_pgs_subtitle|pgssub|pgs)$/i
+/** moss serves a PGS track as a raw `.sup` document only from Matroska and WebM; the player draws it with libpgs. */
+const drawsPgs = (file: VideoFile | undefined, t: Track) => PGS.test(t.codec ?? '') && /matroska|webm/i.test(file?.container ?? '')
 
 const names = typeof Intl !== 'undefined' && 'DisplayNames' in Intl ? new Intl.DisplayNames(['en'], { type: 'language' }) : undefined
 
@@ -62,25 +92,29 @@ const FORMATS: Record<string, string> = {
 }
 const formatOf = (codec?: string) => (codec ? (FORMATS[codec.toLowerCase()] ?? codec.toUpperCase()) : undefined)
 
-/** The file's subtitle tracks as menu choices, labelled by language and format ("English [ASS]"). A track's own title is
+/** The file's subtitle tracks as menu choices, labelled by language and format ("English · ASS"). A track's own title is
     mostly the release group's tag, so it stays out unless tracks would read the same: then each gets its title when the titles
     differ ("Signs", "Full"), and a count (1, 2) when they do not. */
 export function subtitleChoices(file: VideoFile | undefined): SubtitleChoice[] {
   const tracks = (file?.tracks ?? []).filter((t) => t.type === 'subtitle')
   const plain = tracks.map((t) => {
     const lang = t.language ? (names?.of(t.language) ?? t.language) : 'Unknown'
-    const format = formatOf(t.codec)
-    return [format ? `${lang} [${format}]` : lang, t.forced ? 'forced' : undefined].filter(Boolean).join(' · ')
+    return [lang, formatOf(t.codec), t.forced ? 'forced' : undefined].filter(Boolean).join(' · ')
   })
   return tracks.map((t, i) => {
     const same = tracks.filter((_, j) => plain[j] === plain[i])
     const titles = same.map((o) => o.title?.trim())
     const apart = same.length > 1 && titles.every((x) => x) && new Set(titles).size === titles.length
     const suffix = same.length < 2 ? '' : apart ? ` · ${t.title!.trim()}` : ` · ${same.indexOf(t) + 1}`
+    const lang = t.language ? (names?.of(t.language) ?? t.language) : 'Unknown'
+    const format = formatOf(t.codec)
     return {
+      name: [lang, t.forced ? 'forced' : undefined].filter(Boolean).join(' · ') + suffix,
+      format,
       number: t.number,
       language: t.language,
       picture: PICTURE.test(t.codec ?? ''),
+      burn: PICTURE.test(t.codec ?? '') && !drawsPgs(file, t),
       code: (t.language ?? '?').slice(0, 2).toUpperCase(),
       label: plain[i]! + suffix,
     }
@@ -106,7 +140,7 @@ export interface AudioChoice {
 export function audioChoices(file: VideoFile | undefined): AudioChoice[] {
   return (file?.tracks ?? []).filter((t) => t.type === 'audio' && t.language).map((t) => {
     const lang = names?.of(t.language!) ?? t.language!
-    const format = [t.codec && (AUDIO[t.codec.toLowerCase()] ?? t.codec.toUpperCase()), t.channels && (LAYOUT[t.channels] ?? `${t.channels}ch`)].filter(Boolean).join(' ')
+    const format = audioFormat(t)
     return {
       number: t.number,
       language: t.language!,
@@ -122,5 +156,5 @@ export function audioChoices(file: VideoFile | undefined): AudioChoice[] {
 export function videoLabel(file: VideoFile | undefined): string {
   if (!file) return '—'
   const video = file.tracks.find((t) => t.type === 'video')
-  return [video && resolution(video), video?.codec && (VIDEO[video.codec] ?? video.codec.toUpperCase())].filter(Boolean).join(' · ') || 'File'
+  return [video && resolution(video), video?.codec && videoCodecName(video.codec)].filter(Boolean).join(' · ') || 'File'
 }

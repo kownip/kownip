@@ -1,6 +1,8 @@
 import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { Link as AppLink } from 'react-router'
 import { Drawer, ErrorPanel, copyText, downloadText, reportFileName, useErrorToast } from '@kow/shared'
-import { useIssue, useSetIssueStatus, type Issue } from '../api/queries/issues'
+import { issueTitleQuery, useIssue, useSetIssueStatus, type Issue } from '../api/queries/issues'
 import { Link } from '../router'
 import { StatusPill } from './Issues'
 
@@ -12,6 +14,7 @@ export function IssueDrawer({ id, onClose, onDelete }: { id: string; onClose: ()
   const showError = useErrorToast()
   const [copied, setCopied] = useState('')
   const issue = issueQ.data
+  const titlePath = useQuery(issueTitleQuery(issue?.item_id)).data
 
   const footer = issue && (
     <>
@@ -57,6 +60,8 @@ export function IssueDrawer({ id, onClose, onDelete }: { id: string; onClose: ()
                 <Link className="btn" to={`/logs?request_id=${encodeURIComponent(issue.request_id)}`}>View in Logs</Link>
               )}
               {issue.job_id && <Link className="btn" to={`/jobs/${encodeURIComponent(issue.job_id)}`}>Open job</Link>}
+              {/* A path outside the portal: react-router's own link. */}
+              {titlePath && <AppLink className="btn" to={titlePath}>Open title</AppLink>}
             </div>
           </section>
           {issue.note && (

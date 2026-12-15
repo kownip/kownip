@@ -1240,6 +1240,8 @@ CREATE UNIQUE INDEX requests_open_unique
 -- troubleshooting report, so it outlives the stored log. Deleting the user
 -- keeps the issue: `reporter_id` becomes NULL and `reporter_name` stays.
 -- `status` is `open` or `resolved`. Times are epoch milliseconds.
+-- `item_id` is the film, series or episode the issue is about (no foreign
+-- key: the issue outlives the title).
 CREATE TABLE issues (
     id TEXT PRIMARY KEY,
     created_at BIGINT NOT NULL,
@@ -1254,7 +1256,8 @@ CREATE TABLE issues (
     note TEXT NOT NULL,
     report TEXT NOT NULL,
     resolved_at BIGINT,
-    resolved_by TEXT
+    resolved_by TEXT,
+    item_id TEXT
 );
 CREATE INDEX issues_status ON issues (status, id);
 CREATE INDEX issues_reporter_request ON issues (reporter_id, request_id);

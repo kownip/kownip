@@ -702,7 +702,7 @@ async fn refusals_return_clear_reasons() {
             .unwrap_err();
         match err {
             PlanError::Refused(msg) => assert!(
-                msg.contains(needle),
+                msg.to_string().contains(needle),
                 "{prefix}: expected {needle:?} in {msg:?}"
             ),
             other => panic!("{prefix}: expected Refused, got {other:?}"),
@@ -720,7 +720,9 @@ async fn refusals_return_clear_reasons() {
     let err_head = plan(&cli_head, &nzb, "Rel", &Rules::full(), &Progress::new())
         .await
         .unwrap_err();
-    assert!(matches!(err_head, PlanError::Refused(m) if m.contains("Missing articles")));
+    assert!(
+        matches!(err_head, PlanError::Refused(m) if m.to_string().contains("Missing articles"))
+    );
 
     // Missing segment 2 (detected by full STAT)
     let mut mid_served = arts.clone();
@@ -730,7 +732,7 @@ async fn refusals_return_clear_reasons() {
     let err_mid = plan(&cli_mid, &nzb, "Rel", &Rules::full(), &Progress::new())
         .await
         .unwrap_err();
-    assert!(matches!(err_mid, PlanError::Refused(m) if m.contains("Missing articles")));
+    assert!(matches!(err_mid, PlanError::Refused(m) if m.to_string().contains("Missing articles")));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -791,7 +793,7 @@ async fn full_vs_sample_stat_command_counts_and_alternates() {
     let err = plan(&cli_full, &nzb, "Sampled", &Rules::full(), &Progress::new())
         .await
         .unwrap_err();
-    assert!(matches!(err, PlanError::Refused(m) if m.contains("Missing articles")));
+    assert!(matches!(err, PlanError::Refused(m) if m.to_string().contains("Missing articles")));
     assert!(srv_full.stat_commands() > 11);
 }
 
@@ -1046,7 +1048,7 @@ async fn plain_source_serde_compressed_rar4_and_split_gap_refusal() {
     )
     .await
     .unwrap_err();
-    assert!(matches!(err4, PlanError::Refused(m) if m.contains("compressed RAR")));
+    assert!(matches!(err4, PlanError::Refused(m) if m.to_string().contains("compressed RAR")));
 
     // Split video with missing part (.001 + .003) refused cleanly.
     let p1 = post("sg1", "Split.mkv.001", &vid[..5000], ARTICLE);
@@ -1067,7 +1069,9 @@ async fn plain_source_serde_compressed_rar4_and_split_gap_refusal() {
     )
     .await
     .unwrap_err();
-    assert!(matches!(err_sg, PlanError::Refused(m) if m.contains("split file parts are missing")));
+    assert!(
+        matches!(err_sg, PlanError::Refused(m) if m.to_string().contains("split file parts are missing"))
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
