@@ -14922,8 +14922,12 @@ components:
       type: object
       description: |
         What one scan did. `failed` is capped at 100 entries; `failed_total`
-        counts every failure, including those beyond the cap.
-      required: [found, added, updated, unchanged, restored, removed, purged, failed, failed_total]
+        counts every failure, including those beyond the cap. `skipped` lists
+        video files the scan saw and left out, at most 100 (`skipped_total` counts
+        them all): in a shows library, a file that is no episode (no `S01E02`,
+        `1x02`, `Episode 4` or run of numbered files in its name) or has no series
+        title. A skipped file is no failure and does not change `outcome`.
+      required: [found, added, updated, unchanged, restored, removed, purged, failed, failed_total, skipped, skipped_total]
       properties:
         found: { type: integer }
         added: { type: integer }
@@ -14946,6 +14950,19 @@ components:
           type: integer
           description: |
             Count of all failed files, at least `len(failed)`.
+        skipped:
+          type: array
+          maxItems: 100
+          description: Files seen and not added, with why; at most 100.
+          items:
+            type: object
+            required: [path, message]
+            properties:
+              path: { type: string }
+              message: { type: string }
+        skipped_total:
+          type: integer
+          description: Count of all skipped files, at least `len(skipped)`.
         outcome:
           type: string
           enum: [ok, partial, all_failed]

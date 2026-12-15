@@ -9840,7 +9840,11 @@ export interface components {
         };
         /**
          * @description What one scan did. `failed` is capped at 100 entries; `failed_total`
-         *     counts every failure, including those beyond the cap.
+         *     counts every failure, including those beyond the cap. `skipped` lists
+         *     video files the scan saw and left out, at most 100 (`skipped_total` counts
+         *     them all): in a shows library, a file that is no episode (no `S01E02`,
+         *     `1x02`, `Episode 4` or run of numbered files in its name) or has no series
+         *     title. A skipped file is no failure and does not change `outcome`.
          */
         ScanResult: {
             found: number;
@@ -9857,6 +9861,13 @@ export interface components {
             }[];
             /** @description Count of all failed files, at least `len(failed)`. */
             failed_total: number;
+            /** @description Files seen and not added, with why; at most 100. */
+            skipped: {
+                path: string;
+                message: string;
+            }[];
+            /** @description Count of all skipped files, at least `len(skipped)`. */
+            skipped_total: number;
             /**
              * @description `ok` = no file failed; `partial` = some files failed and some
              *     succeeded; `all_failed` = every file that was processed failed

@@ -79,6 +79,8 @@ const MOVIE_FILES: &[&str] = &[
 const SHOW_FILES: &[&str] = &[
     "Breaking Bad (2008)/Season 01/Breaking Bad - S01E01 - Pilot.mkv",
     "Breaking Bad (2008)/Season 01/Breaking Bad - S01E02 - Cat's in the Bag.mkv",
+    // No episode number: the scan leaves it out and says so (`skipped`).
+    "Extras/Behind the scenes.mp4",
 ];
 
 impl World {
