@@ -1,6 +1,6 @@
 # Notes for agents working in this repo
 
-Also read `/Users/littlerandom/development/kownip/AGENTS.md`: it holds the rules shared by all kownip projects. It points to notes (delegation, git/worktrees/commits) to read when the task needs them.
+Also read `../AGENTS.md` (the folder above this repo): it holds the rules shared by all kownip projects. It points to notes (delegation, git/worktrees/commits) to read when the task needs them.
 
 This is the one kownip repo: moss (Cargo workspace: the top crate at the root plus `crates/`, see `README.md`),
 the vod engine in `crates/vod/`, and the web app in `kow/`. `kow/` and `crates/vod/` have their own `AGENTS.md`. Agent skills, notes and profiles are in
@@ -46,7 +46,7 @@ in this repo's `docs/`.
 ## Git worktrees
 
 Common worktree rules (which tools to use, where worktrees live, closing) are
-in `/Users/littlerandom/development/kownip/kownip/.agents/notes/git-and-flow.md`. Project-specific:
+in `.agents/notes/git-and-flow.md`. Project-specific:
 
 - **Clean up a finished worktree.** When its branch is merged into `main` and pushed, remove the worktree and
   delete the branch in the same session. Check `git status` in it first: if it has uncommitted or unmerged work,
