@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { customRange, directPeak, filtersOf, formatDuration, formatShare, parseDay, rangeStart, sinceHistory, startsBeforeHistory } from './insightsModel'
+import { bucketNames, customRange, directPeak, filtersOf, formatDuration, formatShare, parseDay, rangeStart, sinceHistory, startsBeforeHistory } from './insightsModel'
 
 test('durations read as hours and minutes', () => {
   expect(formatDuration(0)).toBe('0 min')
@@ -64,4 +64,10 @@ test('only a real calendar day is read from the address', () => {
 test('the direct part of a peak is its streams minus its transcodes, never below zero', () => {
   expect(directPeak({ day: '2026-12-01', peak_streams: 5, peak_transcodes: 2 })).toBe(3)
   expect(directPeak({ day: '2026-12-01', peak_streams: 1, peak_transcodes: 2 })).toBe(0)
+})
+
+test('an hour bucket is named by its clock time in the range time zone', () => {
+  const names = bucketNames({ bucket: 'hour', tz: 'America/New_York' })
+  expect(names.short('2026-12-01T19:00:00Z')).toBe('14:00')
+  expect(names.long('2026-12-01T19:00:00Z')).toMatch(/Dec 1, 2026, 14:00–15:00$/)
 })

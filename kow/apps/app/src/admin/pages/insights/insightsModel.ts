@@ -237,18 +237,21 @@ function zoned(tz: string, options: Intl.DateTimeFormatOptions): Intl.DateTimeFo
   }
 }
 
-/** A bucket's names: short under the axis ("Dec 1", "Dec 2026"), long in the tooltip and the table ("Mon, Dec 1, 2026",
-    "Week of Dec 1, 2026", "December 2026"). Cut in the range's time zone, as moss cut the bucket. */
+/** A bucket's names: short under the axis ("14:00", "Dec 1", "Dec 2026"), long in the tooltip and the table
+    ("Mon, Dec 1, 2026, 14:00–15:00", "Mon, Dec 1, 2026", "Week of Dec 1, 2026", "December 2026"). Cut in the range's
+    time zone, as moss cut the bucket. */
 export function bucketNames(range: Pick<InsightsRange, 'bucket' | 'tz'>) {
+  const hour = zoned(range.tz, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
   const day = zoned(range.tz, { month: 'short', day: 'numeric' })
   const dayLong = zoned(range.tz, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })
   const weekLong = zoned(range.tz, { month: 'short', day: 'numeric', year: 'numeric' })
   const month = zoned(range.tz, { month: 'short', year: 'numeric' })
   const monthLong = zoned(range.tz, { month: 'long', year: 'numeric' })
   return {
-    short: (iso: string) => (range.bucket === 'month' ? month : day).format(new Date(iso)),
+    short: (iso: string) => (range.bucket === 'hour' ? hour : range.bucket === 'month' ? month : day).format(new Date(iso)),
     long: (iso: string) => {
       const d = new Date(iso)
+      if (range.bucket === 'hour') return `${dayLong.format(d)}, ${hour.format(d)}–${hour.format(new Date(d.getTime() + 3_600_000))}`
       if (range.bucket === 'day') return dayLong.format(d)
       if (range.bucket === 'week') return `Week of ${weekLong.format(d)}`
       return monthLong.format(d)
@@ -256,8 +259,8 @@ export function bucketNames(range: Pick<InsightsRange, 'bucket' | 'tz'>) {
   }
 }
 
-/** The word for one bucket, for a table header: "Day", "Week", "Month". */
-export const BUCKET_WORD = { day: 'Day', week: 'Week', month: 'Month' } as const
+/** The word for one bucket, for a table header: "Hour", "Day", "Week", "Month". */
+export const BUCKET_WORD = { hour: 'Hour', day: 'Day', week: 'Week', month: 'Month' } as const
 
 /** A UTC day of the daily record ("2026-12-01"): "Dec 1" and "Mon, Dec 1, 2026". */
 export const utcDay = {
