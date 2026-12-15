@@ -19,7 +19,7 @@ export const PAGE_LEADS = {
   'releases.sizes': { description: 'Size limits reject a release that is too small or too large for its quality.', summary: 'The smallest and largest size for each quality.' },
   settings: { description: 'A change applies at once and never interrupts a job that is already running.', summary: 'A change here applies at once.' },
   logs: { description: 'What kownip writes to its log, newest first, and the log files it keeps.', summary: 'What kownip writes to its log, newest first.' },
-  dashboard: { description: 'The state of the server: what needs attention, the libraries and the jobs.', summary: 'The state of the server at a glance.' },
+  dashboard: { description: 'Live sessions, library health and server activity in one view.', summary: 'The state of the server at a glance.' },
   insights: { description: 'What people watched, when and on what, how the library grows, how much data the server sent, and what went wrong. Each figure covers the range and filters under the tabs.', summary: 'What people watched, and how the server delivered it.' },
   library: { description: 'The libraries on this server: their folders, counts and scans.', summary: 'The libraries on this server.' },
   'library.settings': { description: 'How kownip reads, names and describes the files of every library.', summary: 'How kownip reads and names the library files.' },

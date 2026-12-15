@@ -10,7 +10,7 @@ import type { Library } from '../../api/queries/libraries'
 import { useMetrics } from '../../api/queries/metrics'
 import { formatBytes } from '../librariesModel'
 import { browserZone, plural } from '../insights/insightsModel'
-import { sum, uptime, when, type Attention } from './model'
+import { sum, uptime, type Attention } from './model'
 import { egressNow, formatRate } from './series'
 
 /** A widget of the grid: its title with the range in it ("Playback activity · last 24 h") at the left of the head, and at
@@ -114,11 +114,11 @@ export function StatTiles({ data }: { data: DashboardData }) {
         icon={<GlobeIcon />}
         label="Egress now"
         value={sent === undefined ? '—' : formatRate(sent)}
-        note={sent === undefined ? (speed.isPending ? 'Reading the send speed' : 'Send speed unavailable') : 'media sent to players'}
+        note={sent === undefined ? (speed.isPending ? 'Reading the send speed' : 'Send speed unavailable') : 'sent to players'}
       />
       <Tile
         icon={<UserIcon />}
-        label="People in the last 24 h"
+        label="People · 24 h"
         value={people.data ? people.data.summary.active_users.toLocaleString() : '—'}
         note={people.data ? 'watched on this server' : people.isPending ? 'Reading the history' : 'History unavailable'}
       />
@@ -143,8 +143,8 @@ export function HealthStrip({ data, attention }: { data: DashboardData; attentio
       <h2 id={id} className="dash-sr">Server health</h2>
       <div className="dash-health-tiles">
         <Tile label="Version" value={<span className="dash-mono">{data.server.version}</span>} note={`API spec ${data.server.spec_version}`} />
-        <Tile label="Uptime" value={uptime(data.server.uptime_s)} note={`Started ${when(data.server.started_at)}`} />
-        <Tile label="Database" tone={healthy ? 'positive' : 'negative'} value={healthy ? 'OK' : 'Not answering'} note="libraries, users and watch state" />
+        <Tile label="Uptime" value={uptime(data.server.uptime_s)} note="since the last start" />
+        <Tile label="Database" tone={healthy ? 'positive' : 'negative'} value={healthy ? 'OK' : 'Not answering'} note="answers" />
         <Tile
           label="Metadata providers"
           value={providers ? `${providers.filter((p) => p.configured).length.toLocaleString()} of ${providers.length.toLocaleString()}` : '—'}

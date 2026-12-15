@@ -140,7 +140,7 @@ test('the six figures show streams, send speed, people, movies, shows and storag
   expect(within(tile('Active streams')).getByText('2')).toBeInTheDocument()
   expect(within(tile('Active streams')).getByText('2 sessions · 1 transcoding')).toBeInTheDocument()
   await waitFor(() => expect(within(tile('Egress now')).getByText('20 Mbps')).toBeInTheDocument())
-  await waitFor(() => expect(within(tile('People in the last 24 h')).getByText('4')).toBeInTheDocument())
+  await waitFor(() => expect(within(tile('People · 24 h')).getByText('4')).toBeInTheDocument())
   expect(within(tile('Total movies')).getByText('12')).toBeInTheDocument()
   expect(within(tile('Total movies')).getByText('14 files')).toBeInTheDocument()
   expect(within(tile('Total shows')).getByText('3')).toBeInTheDocument()

@@ -36,8 +36,8 @@ export function formatRate(bytesPerS: number): string {
   return `${Math.round(bits)} bps`
 }
 
-/** A value of the egress chart, which is drawn in Mbps. */
-export const formatMbps = (mbps: number) => `${trim(mbps)} Mbps`
+/** A value of the egress chart, which is drawn in Mbps, in the unit that fits it: "227 Mbps", "122 kbps". */
+export const formatMbps = (mbps: number) => formatRate((mbps * 1e6) / 8)
 /** An axis label of the egress chart: the number alone, the card's title gives the unit. */
 export const mbpsTick = (mbps: number) => String(Number(mbps.toFixed(2)))
 
