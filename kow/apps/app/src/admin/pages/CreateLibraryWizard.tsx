@@ -95,7 +95,7 @@ export function CreateLibraryWizard({ onClose, onCreated, onImported }: CreateLi
   const detect = useDetectFolder()
   const detectRef = useRef(detect)
   useEffect(() => { detectRef.current = detect })
-  const [peek, setPeek] = useState<{ path: string; preview: LibraryImportPreview }>()
+  const [peek, setPeek] = useState<{ path: string; preview?: LibraryImportPreview }>()
   const kindName = useId()
   const [idx, setIdx] = useState(0)
   const [reached, setReached] = useState(0)
@@ -191,12 +191,13 @@ export function CreateLibraryWizard({ onClose, onCreated, onImported }: CreateLi
     const timer = setTimeout(() => {
       detectRef.current(folder).then(
         (d) => { if (live) setPeek({ path: folder, preview: d }) },
-        () => { if (live) setPeek(undefined) },
+        () => { if (live) setPeek({ path: folder }) },
       )
     }, 350)
     return () => { live = false; clearTimeout(timer) }
   }, [folder])
   const peeked = step === 'folder' && peek?.path === folder ? peek.preview : undefined
+  const peeking = step === 'folder' && folder.startsWith('/') && peek?.path !== folder
 
   const next = () => {
     const why = blocker(step)
@@ -319,7 +320,9 @@ export function CreateLibraryWizard({ onClose, onCreated, onImported }: CreateLi
                   <p>Open folders until you are in the one that holds your media. Kownip looks inside it for you: a folder of movies, a folder of series, or a folder holding several libraries.</p>
                 </header>
                 <p className="folder-peek" role="status" aria-live="polite">
-                  {!peeked
+                  {peeking
+                    ? <><svg className="folder-peek-spin" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3a7 7 0 1 0 7 7" /></svg>Looking inside this folder…</>
+                    : !peeked
                     ? null
                     : peeked.existing_library
                       ? `Already the library “${peeked.existing_library.name}”.`
