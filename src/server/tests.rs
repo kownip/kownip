@@ -371,6 +371,7 @@ fn test_server_logging_to(
         metadata_providers: Arc::new(Vec::new),
         memory: None,
         settings: None,
+        restart: None,
         metrics_history: None,
         fs: false,
         schedules: None,

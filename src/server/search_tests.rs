@@ -222,6 +222,7 @@ async fn search_server(providers: Option<Vec<Arc<dyn OnlineProvider>>>) -> TestS
         metadata_providers: Arc::new(Vec::new),
         memory: None,
         settings: None,
+        restart: None,
         metrics_history: None,
         fs: false,
         schedules: None,

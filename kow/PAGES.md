@@ -135,6 +135,18 @@ for approval, and the last check failure in plain words. With no public URL a wa
   message under the field and is not saved; a good cron text shows the next runs in the server time
   zone. Pass `allowManual` where `manual` (no automatic run) is an answer.
 
+### Settings that need a restart
+
+- A row whose `restart_required` is true says "Restart needed" under its value. The portal also shows
+  `RestartPrompt` (`components/`, mounted in `SystemShell`) on every page while any row waits: "N settings need a
+  restart to apply." with **Later** and **Restart now**. It sits bottom right on wide screens and above the
+  tab bar on a phone, one step above where toasts show, in the `toast` material.
+- Restart now calls `useRestartServer` (`POST /api/v1/admin/server/restart`), then asks the dashboard until
+  `server.started_at` changes, and reads every answer again. It shows "Restarting the server…" meanwhile, then the
+  toast "The server restarted". A failure is an error toast with Details.
+- Later hides the prompt until the set of waiting settings changes or the page loads again.
+- When `can_restart` is false (an ephemeral server) the prompt only says to restart kownip yourself.
+
 ## Requests, Releases and Download
 
 Three pages that find and fetch releases. They exist only on a server with acquisition on (`useAcquisition()` in

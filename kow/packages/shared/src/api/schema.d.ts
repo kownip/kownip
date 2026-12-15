@@ -2565,6 +2565,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/server/restart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restart the server
+         * @description Starts a restart of the whole server and answers `202` at once. The
+         *     server then stops taking requests, finishes the ones open (at most 15
+         *     seconds), closes its listeners, files and database, and starts again
+         *     from the same program with the same arguments and environment. On
+         *     Unix the new process replaces the old one, so the process id stays
+         *     (a container keeps running). Settings stored since the last start are
+         *     read at that start: this is how a setting with `restart_required` takes
+         *     effect. Playback links and sessions from before the restart end.
+         *
+         *     Served only when `GET /api/v1/admin/config` says `can_restart`. A client
+         *     that restarts the server reads `server.started_at` from
+         *     `GET /api/v1/admin/dashboard` first, then asks again until the answer
+         *     carries a different one.
+         */
+        post: operations["restartServer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/transcode/hardware": {
         parameters: {
             query?: never;
@@ -9017,6 +9049,11 @@ export interface components {
         Config: {
             items: components["schemas"]["ConfigSetting"][];
             /**
+             * @description Whether `POST /api/v1/admin/server/restart` is served. False when
+             *     the process cannot start itself again (`--ephemeral`).
+             */
+            can_restart: boolean;
+            /**
              * @description The last address that sent an `X-Forwarded-For` header but is not
              *     in `KOWNIP_SERVER_TRUSTED_PROXIES`, so kownip ignored the header and
              *     took that address as the client. Kept in memory: only the last one,
@@ -9076,7 +9113,7 @@ export interface components {
              *     know a key should still follow this flag.
              */
             advanced: boolean;
-            /** @description The value in effect differs from the one the running process uses, so a change takes effect only after a restart. True for `KOWNIP_TRANSCODE_WORK_DIR` while the value in effect differs from the one the process started with (it goes false again if the value is changed back); false for every other key today. */
+            /** @description The value in effect differs from the one the running process uses, so a change takes effect only after a restart. True for a setting that kownip reads once at start (and for `KOWNIP_TRANSCODE_WORK_DIR`) while the value in effect differs from the one the process started with; it goes false again if the value is changed back. False for every other key. `POST /api/v1/admin/server/restart` restarts the server when `can_restart` is true. */
             restart_required: boolean;
             /** @description Only on `integer` rows. The smallest accepted value. */
             minimum?: number;
@@ -17060,6 +17097,37 @@ export interface operations {
             };
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
+        };
+    };
+    restartServer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The restart has started. The body is an empty object. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            /** @description The process cannot restart (`can_restart` is false). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     getTranscodeHardware: {

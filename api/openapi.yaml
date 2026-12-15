@@ -4065,6 +4065,41 @@ paths:
               schema: { $ref: "#/components/schemas/ServerTls" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+  /api/v1/admin/server/restart:
+    post:
+      operationId: restartServer
+      summary: Restart the server
+      description: |
+        Starts a restart of the whole server and answers `202` at once. The
+        server then stops taking requests, finishes the ones open (at most 15
+        seconds), closes its listeners, files and database, and starts again
+        from the same program with the same arguments and environment. On
+        Unix the new process replaces the old one, so the process id stays
+        (a container keeps running). Settings stored since the last start are
+        read at that start: this is how a setting with `restart_required` takes
+        effect. Playback links and sessions from before the restart end.
+
+        Served only when `GET /api/v1/admin/config` says `can_restart`. A client
+        that restarts the server reads `server.started_at` from
+        `GET /api/v1/admin/dashboard` first, then asks again until the answer
+        carries a different one.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "202":
+          description: The restart has started. The body is an empty object.
+          content:
+            application/json:
+              schema: { type: object }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404":
+          description: The process cannot restart (`can_restart` is false).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /api/v1/admin/transcode/hardware:
     get:
       operationId: getTranscodeHardware
@@ -13762,11 +13797,16 @@ components:
       description: |
         The server settings, ordered as kownip lists them. The set of keys can
         grow; read the list, do not hard-code it.
-      required: [items]
+      required: [items, can_restart]
       properties:
         items:
           type: array
           items: { $ref: "#/components/schemas/ConfigSetting" }
+        can_restart:
+          type: boolean
+          description: |
+            Whether `POST /api/v1/admin/server/restart` is served. False when
+            the process cannot start itself again (`--ephemeral`).
         untrusted_proxy:
           type: string
           description: |
@@ -13834,7 +13874,7 @@ components:
             know a key should still follow this flag.
         restart_required:
           type: boolean
-          description: The value in effect differs from the one the running process uses, so a change takes effect only after a restart. True for `KOWNIP_TRANSCODE_WORK_DIR` while the value in effect differs from the one the process started with (it goes false again if the value is changed back); false for every other key today.
+          description: The value in effect differs from the one the running process uses, so a change takes effect only after a restart. True for a setting that kownip reads once at start (and for `KOWNIP_TRANSCODE_WORK_DIR`) while the value in effect differs from the one the process started with; it goes false again if the value is changed back. False for every other key. `POST /api/v1/admin/server/restart` restarts the server when `can_restart` is true.
         minimum:
           type: integer
           description: Only on `integer` rows. The smallest accepted value.

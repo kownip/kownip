@@ -140,6 +140,10 @@ pub struct Deps {
     /// The settings service; when set, `GET` and `PATCH
     /// /api/v1/admin/config` are served.
     pub settings: Option<Arc<moss_admin::settings::service::Service>>,
+    /// Restarts the whole process; when set, `POST
+    /// /api/v1/admin/server/restart` is served and the settings answer says
+    /// `can_restart`.
+    pub restart: Option<moss_admin::settings::http::Restart>,
     /// The metrics history; when set, `GET /api/v1/admin/metrics` is served.
     pub metrics_history: Option<Arc<moss_admin::metricshistory::Ring>>,
     /// Mounts the admin file browser at `GET /api/v1/admin/fs`.
@@ -523,10 +527,13 @@ impl Server {
             Arc::new(moss_catalog::Store::new(deps.db.clone())),
         );
         if let Some(settings) = deps.settings.clone() {
-            moss_admin::settings::http::Handler::new(settings)
+            let mut handler = moss_admin::settings::http::Handler::new(settings)
                 .with_passkeys(Arc::clone(&deps.passkeys))
-                .with_proxies(Arc::clone(&deps.trusted_proxies))
-                .routes(&mut mux);
+                .with_proxies(Arc::clone(&deps.trusted_proxies));
+            if let Some(restart) = deps.restart.clone() {
+                handler = handler.with_restart(restart);
+            }
+            handler.routes(&mut mux);
         }
         if let Some(history) = deps.metrics_history.clone() {
             moss_admin::metricshistory::http::Handler::new(history).routes(&mut mux);
@@ -1184,6 +1191,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         scrape_access: Arc::clone(&app.scrape_access),
         memory: Some(Arc::clone(&app.memory)),
         settings: Some(Arc::clone(&app.settings)),
+        restart: app.restart.clone(),
         metrics_history: Some(Arc::clone(&app.history)),
         fs: true,
         schedules: Some((

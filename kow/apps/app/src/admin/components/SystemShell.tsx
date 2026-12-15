@@ -7,6 +7,7 @@ import { useSignInApprovals } from '../api/queries/signInProviders'
 import { useNavPrimary } from '../hooks/useNavPrimary'
 import { adminPath, stripAdminBase, useLocation, useNavigate } from '../router'
 import { DownloadsButton } from './DownloadsButton'
+import { RestartPrompt } from './RestartPrompt'
 import { MORE_SYSTEM } from '../../phone/MorePage'
 import { PhoneBarButtons, PhoneTabs } from '../../phone/PhoneChrome'
 import { LibrarySettingsNav } from './LibrarySettingsNav'
@@ -130,6 +131,7 @@ export function SystemShell() {
   return (
     <ToastProvider>
       <Frame />
+      <RestartPrompt />
     </ToastProvider>
   )
 }

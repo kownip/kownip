@@ -115,6 +115,7 @@ areas! {
     requests: requests::run,
     segments: segments::run,
     server_administration: settings::run,
+    server_restart: settings::restart,
     service_routes: service::run,
     real_engine: playback::real_engine,
     sign_in: accounts::sign_in,

@@ -138,6 +138,10 @@ pub struct Deps {
     pub tmdb_base_url: String,
     /// The dashboard's process memory figures; `None` reports none.
     pub memory: Option<Arc<dyn moss_admin::dashboard::MemoryStats>>,
+    /// Restarts the whole process. `None` means the process cannot: the
+    /// settings answer says `can_restart: false` and the restart route is
+    /// not served.
+    pub restart: Option<moss_admin::settings::http::Restart>,
 }
 
 /// One metadata source, for the dashboard.
@@ -266,6 +270,8 @@ pub struct App {
     metadata_max_age: Arc<AtomicI64>,
     /// The dashboard's process memory figures.
     pub memory: Arc<dyn moss_admin::dashboard::MemoryStats>,
+    /// Restarts the whole process; see [`Deps::restart`].
+    pub restart: Option<moss_admin::settings::http::Restart>,
     /// Finding and downloading new media; `None` when it is off.
     pub acquisition: Option<acquisition::Acquisition>,
     /// The shared built-in Usenet runtime (NNTP pool, segment cache, jobs).
@@ -1427,6 +1433,7 @@ impl App {
                 .memory
                 .clone()
                 .unwrap_or_else(|| Arc::new(moss_admin::dashboard::NoMemory)),
+            restart: deps.restart.clone(),
             acquisition,
             usenet_runtime,
             export_strm,

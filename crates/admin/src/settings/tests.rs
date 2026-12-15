@@ -686,6 +686,78 @@ async fn get_config_reports_the_last_untrusted_forwarder() {
     assert_eq!(body["untrusted_proxy"], json!("10.0.3.100"));
 }
 
+/// A handler whose restart hook counts its calls.
+fn restart_handler() -> (Handler, Arc<std::sync::atomic::AtomicUsize>) {
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = Arc::clone(&calls);
+    let (handler, _, _) = new_test_handler();
+    let handler = Arc::into_inner(handler)
+        .expect("one owner")
+        .with_restart(Arc::new(move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+        }));
+    (handler, calls)
+}
+
+fn restart_request(admin: bool) -> Request<Body> {
+    let mut request = request(Method::POST, "/api/v1/admin/server/restart", None);
+    moss_platform::identity::with_user(
+        request.extensions_mut(),
+        moss_platform::identity::User {
+            id: "u1".to_string(),
+            username: "someone".to_string(),
+            display_name: "Someone".to_string(),
+            is_admin: admin,
+        },
+    );
+    request
+}
+
+#[tokio::test]
+async fn get_config_says_whether_the_server_can_restart() {
+    let (handler, _, _) = new_test_handler();
+    let body = body_json(get_config(&handler).await).await;
+    assert_eq!(body["can_restart"], json!(false), "{body}");
+
+    let (handler, _) = restart_handler();
+    let body = body_json(get_config(&Arc::new(handler)).await).await;
+    assert_eq!(body["can_restart"], json!(true), "{body}");
+}
+
+#[tokio::test]
+async fn restart_starts_one_restart_for_an_admin() {
+    use tower::ServiceExt as _;
+    let (handler, calls) = restart_handler();
+    let mut mux = moss_platform::api::Mux::new();
+    handler.routes(&mut mux);
+    let response = mux.router().oneshot(restart_request(true)).await.unwrap();
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn restart_refuses_a_non_admin() {
+    use tower::ServiceExt as _;
+    let (handler, calls) = restart_handler();
+    let mut mux = moss_platform::api::Mux::new();
+    handler.routes(&mut mux);
+    let response = mux.router().oneshot(restart_request(false)).await.unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn restart_route_is_absent_when_the_process_cannot_restart() {
+    use tower::ServiceExt as _;
+    let (handler, _, _) = new_test_handler();
+    let mut mux = moss_platform::api::Mux::new();
+    Arc::into_inner(handler)
+        .expect("one owner")
+        .routes(&mut mux);
+    let response = mux.router().oneshot(restart_request(true)).await.unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+
 #[tokio::test]
 async fn patch_config_refuses_a_non_admin() {
     use tower::ServiceExt as _;
