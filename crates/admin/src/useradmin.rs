@@ -27,6 +27,8 @@ pub struct Handler {
     access: Arc<access::Service>,
     lounges: Option<moss_playback::lounge::registry::Registry>,
     permissions: Option<permissions::Store>,
+    history: Option<moss_playback::history::Store>,
+    preferences: Option<moss_accounts::preferences::Store>,
 }
 
 /// Checks a list of permission names: each must be known.
@@ -51,7 +53,21 @@ impl Handler {
             access: grants,
             lounges: None,
             permissions: None,
+            history: None,
+            preferences: None,
         }
+    }
+
+    /// Reads the addresses users played from in `store`.
+    pub fn with_history(mut self, store: moss_playback::history::Store) -> Handler {
+        self.history = Some(store);
+        self
+    }
+
+    /// Reads users' stored preferences in `store`.
+    pub fn with_preferences(mut self, store: moss_accounts::preferences::Store) -> Handler {
+        self.preferences = Some(store);
+        self
     }
 
     /// Reads and sets users' permissions in `store`.
@@ -84,7 +100,17 @@ impl Handler {
             .add("GET /api/v1/admin/users", Level::Admin, list)
             .add("POST /api/v1/admin/users", Level::Admin, create)
             .add("GET /api/v1/admin/users/{id}", Level::Admin, get)
-            .add("PATCH /api/v1/admin/users/{id}", Level::Admin, patch);
+            .add("PATCH /api/v1/admin/users/{id}", Level::Admin, patch)
+            .add(
+                "GET /api/v1/admin/users/{id}/addresses",
+                Level::Admin,
+                addresses,
+            )
+            .add(
+                "GET /api/v1/admin/users/{id}/preferences",
+                Level::Admin,
+                preferences,
+            );
     }
 
     /// The wire shape of `us`, with their sign-in and grant summaries read in
@@ -96,6 +122,11 @@ impl Handler {
             .await
             .map_err(Failure::internal)?;
         let seen = self.users.last_seen().await.map_err(Failure::internal)?;
+        let with_password = self
+            .users
+            .ids_with_password()
+            .await
+            .map_err(Failure::internal)?;
         let mut held = match &self.permissions {
             Some(store) => store.all().await.map_err(Failure::internal)?,
             None => Default::default(),
@@ -103,6 +134,7 @@ impl Handler {
         let mut out = Vec::with_capacity(us.len());
         for user in us {
             let mut body = user_body(user, &user_libraries, &seen);
+            body.has_password = with_password.contains(&user.id);
             body.permissions =
                 permissions::effective(user.is_admin, held.remove(&user.id).unwrap_or_default());
             out.push(body);
@@ -199,6 +231,94 @@ async fn get(State(h): State<Arc<Handler>>, Path(id): Path<String>) -> Result<Re
     Ok(api::write_json(StatusCode::OK, &out))
 }
 
+async fn addresses(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    h.users
+        .by_id(&id)
+        .await
+        .map_err(|e| map_error(e, Some(&id)))?;
+    let Some(history) = &h.history else {
+        return Err(api::error(api::codes::INTERNAL, "history is not wired").into());
+    };
+    let items: Vec<AddressBody> = history
+        .addresses(&id, MAX_ADDRESSES)
+        .await
+        .map_err(Failure::internal)?
+        .into_iter()
+        .map(|a| AddressBody {
+            address: a.address,
+            remote: a.remote,
+            sessions: a.sessions,
+            first_seen_at: a.first_seen_at,
+            last_seen_at: a.last_seen_at,
+            client_name: a.client_name,
+        })
+        .collect();
+    Ok(api::write_json(
+        StatusCode::OK,
+        &serde_json::json!({ "items": items }),
+    ))
+}
+
+async fn preferences(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    h.users
+        .by_id(&id)
+        .await
+        .map_err(|e| map_error(e, Some(&id)))?;
+    let Some(store) = &h.preferences else {
+        return Err(api::error(api::codes::INTERNAL, "preferences are not wired").into());
+    };
+    let listing = store.list_for_admin(&id).await.map_err(Failure::internal)?;
+    let mut items = Vec::with_capacity(listing.items.len());
+    for entry in listing.items {
+        let value =
+            serde_json::value::RawValue::from_string(entry.value).map_err(Failure::internal)?;
+        items.push(PreferenceBody {
+            key: entry.key,
+            value,
+            updated_at: entry.updated_at,
+        });
+    }
+    Ok(api::write_json(
+        StatusCode::OK,
+        &PreferencesBody {
+            items,
+            title_count: listing.title_count,
+        },
+    ))
+}
+
+/// The most addresses `listUserAddresses` answers.
+const MAX_ADDRESSES: i64 = 100;
+
+#[derive(Serialize)]
+struct AddressBody {
+    address: String,
+    remote: bool,
+    sessions: i64,
+    first_seen_at: Timestamp,
+    last_seen_at: Timestamp,
+    client_name: String,
+}
+
+#[derive(Serialize)]
+struct PreferenceBody {
+    key: String,
+    value: Box<serde_json::value::RawValue>,
+    updated_at: Timestamp,
+}
+
+#[derive(Serialize)]
+struct PreferencesBody {
+    items: Vec<PreferenceBody>,
+    title_count: i64,
+}
+
 async fn patch(
     State(h): State<Arc<Handler>>,
     Path(id): Path<String>,
@@ -260,6 +380,8 @@ pub struct UserBody {
     pub email: Option<String>,
     /// Whether the email address is verified.
     pub email_verified: bool,
+    /// Whether the user has a password.
+    pub has_password: bool,
     /// When the user last signed in, or null.
     pub last_seen_at: Option<Timestamp>,
     /// The libraries granted to the user directly.
@@ -283,6 +405,7 @@ fn user_body(
         updated_at: user.updated_at,
         email: user.email.clone(),
         email_verified: user.email_verified,
+        has_password: false,
         last_seen_at: seen.get(&user.id).copied(),
         library_ids: or_empty(user_libraries.get(&user.id)),
         permissions: Vec::new(),

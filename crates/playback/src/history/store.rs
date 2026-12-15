@@ -17,6 +17,23 @@ pub const COLUMNS: &str = "session_id, user_id, owner_kind, owner_id, series_id,
 /// How many columns [`COLUMNS`] lists.
 const COLUMN_COUNT: usize = 42;
 
+/// One client address a user played from (see [`Store::addresses`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Address {
+    /// The address.
+    pub address: String,
+    /// The client of the latest session from it.
+    pub client_name: String,
+    /// Whether the latest session came from outside the local networks.
+    pub remote: bool,
+    /// How many sessions came from it.
+    pub sessions: i64,
+    /// When the first of them started.
+    pub first_seen_at: Timestamp,
+    /// The last request of any of them.
+    pub last_seen_at: Timestamp,
+}
+
 /// Reads and writes the `playback_history` table.
 #[derive(Clone)]
 pub struct Store {
@@ -154,6 +171,42 @@ impl Store {
             .fetch_all(&self.db)
             .await?;
         rows.iter().map(decode).collect()
+    }
+
+    /// The client addresses `user_id` played from: one entry per non-empty
+    /// `client_ip`, with the latest session's client and `remote`, the one
+    /// with the latest start (then the greater session id). The most recently
+    /// seen address comes first, ties by address; at most `limit`.
+    pub async fn addresses(&self, user_id: &str, limit: i64) -> Result<Vec<Address>, Error> {
+        let rows = self
+            .db
+            .query(
+                "WITH ranked AS (SELECT client_ip, client_name, remote, started_at, last_seen_at, \
+                 ROW_NUMBER() OVER (PARTITION BY client_ip \
+                     ORDER BY started_at DESC, session_id DESC) AS latest, \
+                 COUNT(*) OVER (PARTITION BY client_ip) AS sessions, \
+                 MIN(started_at) OVER (PARTITION BY client_ip) AS first_started, \
+                 MAX(last_seen_at) OVER (PARTITION BY client_ip) AS last_seen \
+                 FROM playback_history WHERE user_id = ? AND client_ip <> '') \
+                 SELECT client_ip, client_name, remote, sessions, first_started, last_seen \
+                 FROM ranked WHERE latest = 1 ORDER BY last_seen DESC, client_ip LIMIT ?",
+            )
+            .bind(user_id)
+            .bind(limit)
+            .fetch_all(&self.db)
+            .await?;
+        rows.iter()
+            .map(|row| {
+                Ok(Address {
+                    address: row.get("client_ip")?,
+                    client_name: row.get("client_name")?,
+                    remote: row.get("remote")?,
+                    sessions: row.get("sessions")?,
+                    first_seen_at: Timestamp(row.get("first_started")?),
+                    last_seen_at: Timestamp(row.get("last_seen")?),
+                })
+            })
+            .collect()
     }
 
     /// The user a session's row belongs to; `None` when there is no row.

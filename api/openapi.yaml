@@ -2876,7 +2876,8 @@ paths:
       summary: My requests
       description: |
         The caller's requests. An administrator may pass `all=true` for
-        everyone's; it combines with `state`. With `state` exactly `pending`
+        everyone's, and `user_id` with it for one user's; both combine with
+        `state`. With `state` exactly `pending`
         (the approval queue) the oldest request comes first, by
         `created_at`; any other filter, or none, lists the most recently
         changed first, by `updated_at`. `total` counts the requests the
@@ -2890,6 +2891,11 @@ paths:
           in: query
           required: false
           schema: { type: boolean }
+        - name: user_id
+          in: query
+          required: false
+          description: Only this user's requests. Ignored without `all=true`. An unknown id gives an empty list.
+          schema: { type: string }
         - name: state
           in: query
           required: false
@@ -10135,6 +10141,66 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/admin/users/{id}/addresses:
+    get:
+      operationId: listUserAddresses
+      summary: The addresses a user played from
+      description: |
+        One entry per client address in the user's play history, the latest
+        first, at most 100. A session recorded without an address is left out.
+        An unknown user answers 404 `not_found`.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: The addresses.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 100
+                    items: { $ref: "#/components/schemas/UserAddress" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/users/{id}/preferences:
+    get:
+      operationId: listUserPreferences
+      summary: The preferences a user stored
+      description: |
+        The documents the user saved for the whole account, ordered by key. A
+        key the user never saved is absent, so the app uses its default. The
+        user's recent searches are private and never in the answer. An unknown
+        user answers 404 `not_found`.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: The preferences.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserPreferences" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/v1/admin/users/{id}/passkeys:
     get:
       operationId: listUserPasskeys
@@ -13511,7 +13577,7 @@ components:
         are the direct grants. A non-admin user with no grant sees no library
         (default deny). `permissions` is what the user holds: every one for an
         administrator.
-      required: [id, username, display_name, is_admin, disabled, created_at, updated_at, email, email_verified, last_seen_at, library_ids, permissions]
+      required: [id, username, display_name, is_admin, disabled, created_at, updated_at, email, email_verified, has_password, last_seen_at, library_ids, permissions]
       properties:
         id: { type: string }
         username: { type: string }
@@ -13522,6 +13588,7 @@ components:
         updated_at: { type: string, format: date-time }
         email: { type: [string, "null"], description: "The email address, or null. It goes into the `email` claim of OpenID Connect." }
         email_verified: { type: boolean, description: "Whether an administrator marked the email verified." }
+        has_password: { type: boolean, description: "Whether the user can sign in with a password. A user who signs in only with a passkey or an outside account has none." }
         last_seen_at: { type: [string, "null"], format: date-time }
         library_ids: { type: array, items: { type: string } }
         permissions: { type: array, items: { $ref: "#/components/schemas/Permission" } }
@@ -19158,6 +19225,27 @@ components:
         name: { type: string }
         episode_count: { type: integer }
         air_date: { type: [string, "null"], format: date }
+    UserAddress:
+      type: object
+      description: One client address a user played from, over the whole play history.
+      required: [address, remote, sessions, first_seen_at, last_seen_at, client_name]
+      properties:
+        address: { type: string, description: "The IPv4 or IPv6 address, as the trusted proxies gave it." }
+        remote: { type: boolean, description: "Whether the latest session from the address came from outside the server's local networks." }
+        sessions: { type: integer, minimum: 1, description: "Playback sessions from the address." }
+        first_seen_at: { type: string, format: date-time, description: "When the first session from the address started." }
+        last_seen_at: { type: string, format: date-time, description: "The last request of the sessions from the address." }
+        client_name: { type: string, description: "The client of the latest session from the address. Empty when it sent none." }
+
+    UserPreferences:
+      type: object
+      required: [items, title_count]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Preference" }
+        title_count: { type: integer, minimum: 0, description: "How many stored choices belong to one title (keys `item-subtitle-*` and `series-playback-*`). They are counted, not listed." }
+
     Permission:
       type: string
       enum: [request_advanced]

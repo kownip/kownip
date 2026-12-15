@@ -574,6 +574,18 @@ impl Store {
         Ok(out)
     }
 
+    /// The ids of the users that have a password.
+    pub async fn ids_with_password(&self) -> Result<std::collections::HashSet<String>> {
+        let rows = self
+            .db
+            .query("SELECT user_id FROM credentials")
+            .fetch_all(&self.db)
+            .await?;
+        rows.iter()
+            .map(|row| Ok(row.get::<String>("user_id")?))
+            .collect()
+    }
+
     /// How many users are administrators and not disabled.
     pub async fn count_enabled_admins(&self) -> Result<i64> {
         let row = self
@@ -1379,6 +1391,11 @@ impl Service {
     /// How many users exist.
     pub async fn count(&self) -> Result<i64> {
         self.store.count_users().await
+    }
+
+    /// The ids of the users that have a password.
+    pub async fn ids_with_password(&self) -> Result<std::collections::HashSet<String>> {
+        self.store.ids_with_password().await
     }
 
     /// Per user id, when that user last used a session.

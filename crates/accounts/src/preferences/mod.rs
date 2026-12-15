@@ -46,6 +46,9 @@ pub mod keys {
     pub const ADMIN_PORTAL: &str = "admin-portal";
 }
 
+const ITEM_SUBTITLE_PREFIX: &str = "item-subtitle-";
+const SERIES_PLAYBACK_PREFIX: &str = "series-playback-";
+
 /// One user setting in the registry.
 #[derive(Debug, Clone, Copy)]
 pub struct Setting {
@@ -159,11 +162,14 @@ fn spec(key: &str) -> Option<(usize, Shape)> {
         keys::RECENT_SEARCHES => (16 << 10, Shape::RecentSearches),
         keys::ADMIN_PORTAL => (128, Shape::AdminPortal),
         _ => {
-            if key.strip_prefix("item-subtitle-").is_some_and(valid_suffix) {
+            if key
+                .strip_prefix(ITEM_SUBTITLE_PREFIX)
+                .is_some_and(valid_suffix)
+            {
                 return Some((256, Shape::ItemSubtitle));
             }
             if key
-                .strip_prefix("series-playback-")
+                .strip_prefix(SERIES_PLAYBACK_PREFIX)
                 .is_some_and(valid_suffix)
             {
                 return Some((256, Shape::SeriesPlayback));
@@ -208,6 +214,15 @@ pub struct Entry {
     pub value: String,
     /// When it was last written.
     pub updated_at: Timestamp,
+}
+
+/// What [`Store::list_for_admin`] read.
+#[derive(Debug, Clone)]
+pub struct AdminListing {
+    /// The stored documents, by key.
+    pub items: Vec<Entry>,
+    /// How many per-title documents the user stored.
+    pub title_count: i64,
 }
 
 /// Reads and writes the `user_preferences` table.
@@ -328,6 +343,48 @@ impl Store {
             out.insert(row.get("key")?, row.get("value")?);
         }
         Ok(out)
+    }
+
+    /// What the user stored, by key, for an administrator's view. It leaves
+    /// out the recent searches (private) and the per-title keys
+    /// (`item-subtitle-*`, `series-playback-*`); `title_count` counts those.
+    pub async fn list_for_admin(&self, user_id: &str) -> Result<AdminListing> {
+        let rows = self
+            .conn
+            .query(
+                "SELECT key, value, updated_at FROM user_preferences WHERE user_id = ? \
+                 AND key <> ? AND key NOT LIKE ? AND key NOT LIKE ? ORDER BY key",
+            )
+            .bind(user_id.to_string())
+            .bind(keys::RECENT_SEARCHES.to_string())
+            .bind(format!("{ITEM_SUBTITLE_PREFIX}%"))
+            .bind(format!("{SERIES_PLAYBACK_PREFIX}%"))
+            .fetch_all(&self.conn)
+            .await?;
+        let mut items = Vec::with_capacity(rows.len());
+        for row in &rows {
+            items.push(Entry {
+                user_id: user_id.to_string(),
+                key: row.get("key")?,
+                value: row.get("value")?,
+                updated_at: Timestamp(row.get("updated_at")?),
+            });
+        }
+        let count = self
+            .conn
+            .query(
+                "SELECT COUNT(*) AS n FROM user_preferences WHERE user_id = ? \
+                 AND (key LIKE ? OR key LIKE ?)",
+            )
+            .bind(user_id.to_string())
+            .bind(format!("{ITEM_SUBTITLE_PREFIX}%"))
+            .bind(format!("{SERIES_PLAYBACK_PREFIX}%"))
+            .fetch_one(&self.conn)
+            .await?;
+        Ok(AdminListing {
+            items,
+            title_count: count.get("n")?,
+        })
     }
 
     /// Removes what the user stored under `key` and tells the user's other

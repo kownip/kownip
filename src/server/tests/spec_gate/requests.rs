@@ -102,6 +102,15 @@ pub(super) async fn run() -> Report {
         200,
     )
     .await;
+    let who = g.send(get("/api/v1/admin/users").q("limit=1"), 200).await;
+    let one = who.json["items"][0]["id"].as_str().unwrap().to_string();
+    let filtered = g
+        .send(
+            get("/api/v1/requests").q(&format!("all=true&state=pending&limit=5&user_id={one}")),
+            200,
+        )
+        .await;
+    assert!(filtered.json["total"].is_i64(), "{}", filtered.json);
     g.send(get("/api/v1/requests").q("state=odd"), 400).await;
     let approve = post("/api/v1/admin/requests/{id}/approve");
     g.send(approve.clone().p("id", &id), 200).await;

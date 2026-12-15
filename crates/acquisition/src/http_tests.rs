@@ -602,6 +602,57 @@ async fn the_request_list_filters_by_state_and_counts_the_total() {
     assert_eq!(body["total"], 0);
 }
 
+#[tokio::test]
+async fn an_administrator_filters_the_request_list_to_one_user() {
+    let s = setup().await;
+    list_fixture(&s).await;
+
+    let (_, body) = get(
+        &s.app,
+        "/api/v1/requests?all=true&user_id=u-bob",
+        "u-admin",
+        true,
+    )
+    .await;
+    assert_eq!(ids(&body), vec!["w-1", "p-new", "p-mid"]);
+    assert_eq!(body["total"], 3);
+
+    // It combines with `state` and `limit`; the total is before the limit.
+    let (_, body) = get(
+        &s.app,
+        "/api/v1/requests?all=true&user_id=u-bob&state=pending&limit=1",
+        "u-admin",
+        true,
+    )
+    .await;
+    assert_eq!(ids(&body), vec!["p-mid"]);
+    assert_eq!(body["total"], 2);
+
+    let (_, body) = get(
+        &s.app,
+        "/api/v1/requests?all=true&user_id=nobody",
+        "u-admin",
+        true,
+    )
+    .await;
+    assert!(ids(&body).is_empty());
+    assert_eq!(body["total"], 0);
+
+    // Without `all=true` it is ignored: the administrator's own list.
+    let (_, body) = get(&s.app, "/api/v1/requests?user_id=u-bob", "u-admin", true).await;
+    assert_eq!(body["total"], 0);
+
+    // A user who is not an administrator keeps to their own requests.
+    let (_, body) = get(
+        &s.app,
+        "/api/v1/requests?all=true&user_id=u-eve",
+        "u-bob",
+        false,
+    )
+    .await;
+    assert_eq!(ids(&body), vec!["w-1", "p-new", "p-mid"]);
+}
+
 struct AllowFilmsOnly;
 
 #[async_trait::async_trait]
