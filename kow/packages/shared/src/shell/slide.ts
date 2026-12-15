@@ -4,15 +4,37 @@ import { reducedMotion } from '../motion/reducedMotion'
 import { tokenMs } from '../motion/time'
 
 /** A move within one area: the page fades out, then the router swaps it and the new page's own fade-in plays. No view
-    transition, so the side rail (and its glide) is never frozen under a snapshot, and nothing is photographed. */
-async function fadeOut() {
+    transition, so the side rail (and its glide) is never frozen under a snapshot, and nothing is photographed.
+    The fade holds the page at 0 until the move. Call the function it returns after the move: it removes the fade, and
+    fades the page back in when the router kept the same element (a move to the same page with another query, such as
+    Back from a detail sheet). Without this, the kept page would stay invisible. */
+async function fadeOut(): Promise<() => void> {
   const page = document.querySelector<HTMLElement>('.canvas > .page')
-  if (!page || typeof page.animate !== 'function') return
+  if (!page || typeof page.animate !== 'function') return () => undefined
   const duration = tokenMs('--dur-fast') || 150
   const easing = getComputedStyle(document.documentElement).getPropertyValue('--ease-soft').trim() || 'ease'
   const fade = page.animate({ opacity: [1, 0] }, { duration, easing, fill: 'forwards' })
   // A hidden tab does not tick animations, so never wait on one for longer than it should take.
   await Promise.race([fade.finished.catch(() => undefined), new Promise((resolve) => window.setTimeout(resolve, duration + 100))])
+  return () => {
+    fade.cancel?.()
+    if (page.isConnected) page.animate({ opacity: [0, 1] }, { duration, easing })
+  }
+}
+
+/** Calls `shown` once the browser has applied a history step (`navigate(-1)`), or after a second when nothing moved. */
+function afterHistoryMove(shown: () => void) {
+  let done = false
+  const finish = () => {
+    if (done) return
+    done = true
+    window.removeEventListener('hashchange', onMove)
+    window.clearTimeout(timer)
+    window.requestAnimationFrame(() => shown())
+  }
+  const onMove = () => finish()
+  window.addEventListener('hashchange', onMove)
+  const timer = window.setTimeout(finish, 1000)
 }
 
 /** While a view transition runs the live page sits under its snapshots and cannot be hovered or clicked. Rather than make
@@ -39,9 +61,9 @@ export async function slideTo(navigate: NavigateFunction, to: string | number, d
   // A lazy page must be loaded first, or the transition would capture its loading fallback.
   if (preload) await preload().catch(() => undefined)
   // A number steps through history, which the browser applies later: fade, since there is nothing to photograph.
-  if (typeof to === 'number') { await fadeOut(); navigate(to); return }
+  if (typeof to === 'number') { const shown = await fadeOut(); navigate(to); afterHistoryMove(shown); return }
   const go = () => flushSync(() => navigate(to))
-  if (direction === 'fade' || reducedMotion()) { await fadeOut(); go(); return }
+  if (direction === 'fade' || reducedMotion()) { const shown = await fadeOut(); go(); shown(); return }
   if (!('startViewTransition' in document)) { go(); return }
   const root = document.documentElement
   root.dataset.slide = direction
@@ -110,7 +132,7 @@ export function animateHistory(preload?: (hash: string) => Promise<unknown> | un
         replaying = true
         try { flushSync(() => window.dispatchEvent(new PopStateEvent('popstate', { state: history.state }))) } finally { replaying = false }
       }
-      if (direction === 'fade') { await fadeOut(); replay(); return }
+      if (direction === 'fade') { const shown = await fadeOut(); replay(); shown(); return }
       const root = document.documentElement
       root.dataset.slide = direction
       const transition = document.startViewTransition(replay)
