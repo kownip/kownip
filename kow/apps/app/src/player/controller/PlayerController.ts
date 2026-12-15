@@ -2,7 +2,6 @@
 // React reads it with useSyncExternalStore and calls its methods. Every timer and listener it starts ends in dispose().
 import { ApiError, getConfig } from '@kow/shared'
 import type { PlaybackReport, Quality, SubtitlePick, requestPlayback } from '../../title/playback'
-import { sessionOf } from '../sessionClaim'
 import { attachPlayback } from '../engine'
 import { mediaFailure, type PlaybackFailure } from '../mediaError'
 import { PREPARING_TEXT, PrepareAborted, PrepareTimeout, startWhenPrepared } from '../preparing'
@@ -355,7 +354,7 @@ export class PlayerController implements EventListenerObject {
     })
     this.findSegment()
     if (restream) {
-      this.session = sessionOf(res.url) // the new link names the session that failures and the stop belong to
+      this.session = res.session_id || undefined // the session that failures and the stop belong to
       this.load(`${base}${res.url}`, !!was) // a new stream supersedes the error on the old one
     }
   }

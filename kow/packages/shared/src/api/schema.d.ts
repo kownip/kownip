@@ -10391,6 +10391,15 @@ export interface components {
              */
             transcode_reason?: "codec_unsupported" | "resolution" | "quality" | "burn_subtitle";
             /**
+             * @description The playback session this start opened: the same id the signed
+             *     link in `url` carries as its `session` claim. Pass it as `{id}` to
+             *     `reportPlaybackSession` (`POST /api/v1/playback/sessions/{id}/report`)
+             *     and `stopPlaybackSession` (`DELETE /api/v1/playback/sessions/{id}`).
+             *     Clients never read the link to find it. Empty when the server
+             *     opened no session.
+             */
+            session_id: string;
+            /**
              * @description Signed, relative to the server origin. Open it as it is. The
              *     stream lists every text subtitle track the engine serves, and the
              *     selected one (`tracks.subtitle`) is its default. A client that

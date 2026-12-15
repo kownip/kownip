@@ -341,13 +341,13 @@ describe('a room', () => {
   })
 
   describe('the session', () => {
-    const link = (session: string) => `/video/${btoa(`6:file-1:1999999999:${session}${'x'.repeat(32)}`).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}/hls/file-1/master.m3u8`
+    const link = (session: string) => answer('/video/t/hls/file-1/master.m3u8', { session_id: session })
     let report: ReturnType<typeof vi.fn<NonNullable<PlayerOptions['report']>>>
     let stop: ReturnType<typeof vi.fn<NonNullable<PlayerOptions['stop']>>>
     beforeEach(() => {
       report = vi.fn(async () => {})
       stop = vi.fn(async () => {})
-      fetch.mockResolvedValue(answer(link('s1')))
+      fetch.mockResolvedValue(link('s1'))
     })
 
     it('reports a media error once, with the session and the error', async () => {
@@ -369,7 +369,7 @@ describe('a room', () => {
     it('reports again for a new session after Retry', async () => {
       await loaded({ report, stop })
       vid.fire('error')
-      fetch.mockResolvedValue(answer(link('s2')))
+      fetch.mockResolvedValue(link('s2'))
       controller.retry()
       await flush()
       vid.fire('error')
@@ -377,12 +377,12 @@ describe('a room', () => {
     })
 
     it('sends nothing without a session, and a failing report changes nothing', async () => {
-      fetch.mockResolvedValue(answer('/a.m3u8'))
+      fetch.mockResolvedValue(answer('/a.m3u8', { session_id: '' }))
       await loaded({ report, stop })
       vid.fire('error')
       expect(report).not.toHaveBeenCalled()
       controller.dispose()
-      fetch.mockResolvedValue(answer(link('s3')))
+      fetch.mockResolvedValue(link('s3'))
       report.mockImplementation(() => { throw new Error('sync') })
       await loaded({ report, stop })
       vid.fire('error')
@@ -396,6 +396,15 @@ describe('a room', () => {
       controller.dispose()
       expect(stop).toHaveBeenCalledTimes(1)
       expect(stop).toHaveBeenCalledWith('s1')
+    })
+
+    it('sends nothing for an answer with an empty session id', async () => {
+      fetch.mockResolvedValue(link(''))
+      await loaded({ report, stop })
+      vid.fire('error')
+      controller.dispose()
+      expect(report).not.toHaveBeenCalled()
+      expect(stop).not.toHaveBeenCalled()
     })
 
     it('a stop that fails is ignored', async () => {

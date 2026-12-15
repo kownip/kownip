@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, useLocation } from 'react-router'
 import { PlayerProvider } from './PlayerHost'
 import { attachPlayback } from './engine'
-import { loadItemAudio, loadSubtitle, requestPlayback } from '../title/playback'
+import { loadItemAudio, loadSubtitle, reportPlayback, requestPlayback, stopPlayback } from '../title/playback'
 import { useLoadingId } from './context'
 import { loadEpisode, loadFiles, loadSeriesEpisodes } from '../queries/titleCalls'
 import { ApiError, serverInfoKeys } from '@kow/shared'
@@ -42,6 +42,8 @@ vi.mock('../title/playback', async (importOriginal) => ({
   loadSubtitle: vi.fn(async () => null),
   loadItemAudio: vi.fn(async () => null),
   saveProgress: vi.fn(async () => ({})),
+  reportPlayback: vi.fn(async () => undefined),
+  stopPlayback: vi.fn(async () => undefined),
 }))
 
 const NEXT = { id: 'e2', series_id: 's1', season_id: 'z1', season_number: 1, number: 2, title: 'Two', skipped: [] }
@@ -177,6 +179,8 @@ beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
   vi.mocked(attachPlayback).mockClear()
   vi.mocked(requestPlayback).mockClear()
+  vi.mocked(reportPlayback).mockClear()
+  vi.mocked(stopPlayback).mockClear()
   answerWith({})
 })
 afterEach(() => {
@@ -228,6 +232,17 @@ describe('PlayerHost', () => {
       await advance(50)
       expect(asked()).toEqual([{ subtitle: { track: 1 }, audio: undefined }])
     })
+  })
+
+  it('reports a failure and stops the session through the controller it builds', async () => {
+    answerWith({ session_id: 's9' })
+    await open()
+    await fire(video(), 'error')
+    expect(reportPlayback).toHaveBeenCalledTimes(1)
+    expect(reportPlayback).toHaveBeenCalledWith('s9', expect.objectContaining({ first_frame: false, error: expect.objectContaining({ message: expect.any(String) }) }))
+    expect(stopPlayback).not.toHaveBeenCalled()
+    cleanup()
+    expect(stopPlayback).toHaveBeenCalledWith('s9')
   })
 
   it('shows the room farewell in the player', async () => {

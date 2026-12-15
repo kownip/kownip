@@ -376,6 +376,8 @@ pub(crate) struct DecodedResponse {
     #[serde(default)]
     pub(crate) file_id: String,
     #[serde(default)]
+    pub(crate) session_id: Option<String>,
+    #[serde(default)]
     pub(crate) subtitle: Option<DecodedSubtitle>,
 }
 
@@ -669,6 +671,8 @@ async fn session_facts_for_transcode() {
 	}"#;
     let (status, _, raw) = harness.post("m1", body).await;
     assert_eq!(status, 200, "body = {}", String::from_utf8_lossy(&raw));
+    // The answer names the session the start opened, for the report and stop calls.
+    assert_eq!(decode_response(&raw).session_id.as_deref(), Some("sess-1"));
     let opened = sessions.opened.lock().expect("opened");
     let got = &opened[0];
     assert_eq!(got.protocol, "hls");
