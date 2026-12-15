@@ -1080,26 +1080,10 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         crate::server::playback::SessionViews::new(Arc::clone(&app.sessions), names),
     );
 
-    // The sign-in service.
-    let auth_service = Arc::new(auth::Service::new(
-        Arc::clone(&app.users),
-        auth::Config::new(
-            app.config.auth_session_ttl,
-            app.config.auth_session_max_age,
-            app.config.cookie_secure,
-        ),
-    ));
-
     let passkeys_service = Arc::new(moss_accounts::passkeys::Service::new(
         app.db.clone(),
         Arc::clone(&app.users),
         Arc::clone(&app.signin),
-        Arc::new(Timestamp::now),
-    ));
-
-    let login_codes_service = Arc::new(moss_accounts::logincodes::Service::new(
-        app.db.clone(),
-        Arc::clone(&app.users),
         Arc::new(Timestamp::now),
     ));
 
@@ -1132,9 +1116,9 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
     let deps = Deps {
         db: app.db.clone(),
         users: Arc::clone(&app.users),
-        auth: auth_service,
+        auth: Arc::clone(&app.auth),
         passkeys: passkeys_service,
-        login_codes: login_codes_service,
+        login_codes: Arc::clone(&app.login_codes),
         signin: Arc::clone(&app.signin),
         oidc_clients: Arc::new(moss_accounts::oidc::clients::Clients::new(
             app.db.clone(),

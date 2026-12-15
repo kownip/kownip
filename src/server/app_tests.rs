@@ -614,6 +614,51 @@ async fn routes() {
     );
 }
 
+/// Two routers built from one app (two listeners) count failed sign-ins
+/// together: failures on one block the sign-in on the other.
+#[tokio::test]
+async fn routers_of_one_app_share_the_sign_in_limit() {
+    let env = new_env().await;
+    env.app
+        .users
+        .create("carol", "", "correct horse battery", false)
+        .await
+        .expect("create user");
+    let second = server_from_app(&env.app).await.into_router();
+    let login = |password: &str| {
+        let mut request = Request::builder()
+            .method(Method::POST)
+            .uri("/api/v1/auth/login")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({"username": "carol", "password": password}).to_string(),
+            ))
+            .expect("request");
+        request
+            .extensions_mut()
+            .insert(axum::extract::connect_info::ConnectInfo(
+                "127.0.0.1:34567"
+                    .parse::<std::net::SocketAddr>()
+                    .expect("addr"),
+            ));
+        request
+    };
+    let mut first_status = 0;
+    for _ in 0..10 {
+        first_status = send_raw(&env, login("wrong password")).await.0;
+    }
+    assert_eq!(first_status, 401, "the first router still checks passwords");
+    let response = second
+        .oneshot(login("correct horse battery"))
+        .await
+        .expect("response");
+    assert_eq!(
+        response.status().as_u16(),
+        429,
+        "the second router must see the failures of the first"
+    );
+}
+
 /// Sends `request` through the env's router and returns the status, the
 /// `X-Request-Id` header and the JSON body.
 async fn send_raw(env: &Env, request: Request<Body>) -> (u16, String, Value) {

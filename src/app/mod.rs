@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use moss_accounts::{access, preferences, users};
+use moss_accounts::{access, auth, logincodes, preferences, users};
 use moss_admin::metricshistory::{self, Ring, Sampler};
 use moss_admin::settings::{self, service::Applier, service::Service as Settings};
 use moss_catalog::Store;
@@ -172,6 +172,11 @@ pub struct App {
     pub users: Arc<users::Service>,
     /// The live sign-in settings: public URL, passkeys, OpenID Connect provider.
     pub signin: Arc<moss_accounts::signin::SignIn>,
+    /// Sign-in sessions and the counts of failed sign-ins. One for the app,
+    /// so every listener shares the counts.
+    pub auth: Arc<auth::Service>,
+    /// One-time login codes.
+    pub login_codes: Arc<logincodes::Service>,
     /// Library grants.
     pub access: Arc<access::Service>,
     /// Probes and packages media.
@@ -1309,6 +1314,19 @@ impl App {
                 }
             });
         }
+        let auth = Arc::new(auth::Service::new(
+            Arc::clone(&user_service),
+            auth::Config::new(
+                cfg.auth_session_ttl,
+                cfg.auth_session_max_age,
+                cfg.cookie_secure,
+            ),
+        ));
+        let login_codes = Arc::new(logincodes::Service::new(
+            database.clone(),
+            Arc::clone(&user_service),
+            Arc::new(Timestamp::now),
+        ));
         let app = Arc::new(App {
             config: cfg,
             log,
@@ -1316,6 +1334,8 @@ impl App {
             store,
             users: user_service,
             signin,
+            auth,
+            login_codes,
             access: access_service,
             engine,
             search: search_index,
