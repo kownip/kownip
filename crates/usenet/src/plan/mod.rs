@@ -397,7 +397,45 @@ pub enum PlanError {
     /// The post itself is unusable (missing articles, compressed or encrypted archive,
     /// nested NZB only, nothing playable, etc.); shown and blocklisted.
     #[error("{0}")]
-    Refused(String),
+    Refused(Refusal),
+}
+
+impl PlanError {
+    /// A refusal of the whole post.
+    pub(crate) fn refused(reason: impl Into<String>) -> PlanError {
+        PlanError::Refused(Refusal {
+            file: None,
+            reason: reason.into(),
+        })
+    }
+
+    /// A refusal because of one file of the post.
+    pub(crate) fn refused_in(file: &str, reason: impl Into<String>) -> PlanError {
+        PlanError::Refused(Refusal {
+            file: Some(file.to_string()),
+            reason: reason.into(),
+        })
+    }
+}
+
+/// Why the post is unusable: the reason, and the file it names, if any. It
+/// shows as `file: reason`; the blocklist keeps only the reason.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refusal {
+    /// The file of the post that failed; `None` when the reason is about the
+    /// whole post.
+    pub file: Option<String>,
+    /// The reason, without the file name.
+    pub reason: String,
+}
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.file {
+            Some(file) => write!(f, "{file}: {}", self.reason),
+            None => f.write_str(&self.reason),
+        }
+    }
 }
 
 /// What a planning attempt is doing right now.
@@ -544,14 +582,14 @@ struct Input {
 }
 
 fn missing(name: &str) -> PlanError {
-    PlanError::Refused(format!(
-        "Missing articles: {name} has segments missing on every provider. \
-         The NZB is likely taken down or expired."
-    ))
+    PlanError::refused_in(
+        name,
+        "Missing articles on every provider. The NZB is likely taken down or expired.",
+    )
 }
 
 fn lacks(name: &str) -> PlanError {
-    PlanError::Refused(format!("{name}: the NZB lacks segments of this file"))
+    PlanError::refused_in(name, "the NZB lacks segments of this file")
 }
 
 fn estimate_checks(segments: usize, media: usize, percent: u8) -> usize {
@@ -875,7 +913,7 @@ async fn build_layout(
             .collect();
         Layout::new(segments)
             .map(Arc::new)
-            .map_err(|e| PlanError::Refused(format!("{name}: {e}")))
+            .map_err(|e| PlanError::refused_in(name, e.to_string()))
     };
 
     match last {
@@ -968,7 +1006,7 @@ async fn measure(
     }
     Layout::new(segments)
         .map(Arc::new)
-        .map_err(|e| PlanError::Refused(format!("{name}: {e}")))
+        .map_err(|e| PlanError::refused_in(name, e.to_string()))
 }
 
 fn filter_entries(entries: Vec<PlannedEntry>, blocklist: &[String]) -> Vec<PlannedEntry> {
@@ -1108,9 +1146,7 @@ async fn check_articles(
 
     let has_playable = kept.iter().any(is_media);
     if kept.is_empty() || !has_playable {
-        return Err(
-            dropped.unwrap_or_else(|| PlanError::Refused("No playable files found.".into()))
-        );
+        return Err(dropped.unwrap_or_else(|| PlanError::refused("No playable files found.")));
     }
     Ok(kept)
 }
@@ -1222,7 +1258,7 @@ async fn check_ready(
                 ReaderOpts::probe(),
                 budget.clone(),
             )
-            .map_err(|e| PlanError::Refused(format!("{name}: {e}")))?
+            .map_err(|e| PlanError::refused_in(&name, e.to_string()))?
             .with_cache(Arc::clone(cache)),
         ),
     };
@@ -1250,9 +1286,10 @@ async fn check_ready(
         read_res.map_err(archive::io_to_plan_error)?;
         if !valid(&head) {
             let ext = name.rsplit_once('.').map_or("", |(_, e)| e);
-            return Err(PlanError::Refused(format!(
-                "Not a valid {ext} file: {name}"
-            )));
+            return Err(PlanError::refused_in(
+                &name,
+                format!("not a valid {ext} file"),
+            ));
         }
     }
 
@@ -1288,7 +1325,7 @@ pub async fn plan(
     progress: &Progress,
 ) -> Result<ImportPlan, PlanError> {
     if nzb.files.is_empty() {
-        return Err(PlanError::Refused("NZB contains no files.".into()));
+        return Err(PlanError::refused("NZB contains no files."));
     }
 
     let cache = Arc::new(Cache::new(PROBE_CACHE_BYTES));
@@ -1534,7 +1571,7 @@ pub async fn plan(
     }
 
     if only_nested_nzbs(&entries, &rules.blocklist) {
-        return Err(PlanError::Refused("the post holds only another NZB".into()));
+        return Err(PlanError::refused("the post holds only another NZB"));
     }
 
     let mut entries = filter_entries(entries, &rules.blocklist);
@@ -1542,8 +1579,9 @@ pub async fn plan(
         .iter()
         .any(|e| e.path.last().and_then(|n| names::media_kind(n)).is_some());
     if entries.is_empty() || !has_playable {
-        return Err(dropped_missing
-            .unwrap_or_else(|| PlanError::Refused("No playable files found.".into())));
+        return Err(
+            dropped_missing.unwrap_or_else(|| PlanError::refused("No playable files found."))
+        );
     }
 
     let mut paths: Vec<Vec<String>> = entries.iter().map(|e| e.path.clone()).collect();

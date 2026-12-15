@@ -33,6 +33,8 @@ Preconditions:
 - A run from `launch` (a copy of the data): the movie `The Biggest Little Farm: The Return`, and the series `Abbott
   Elementary` with S1 E1 and S1 E2 as 64-second files. A data copy without them fails at `ps-play` or `ps-ep-setup`
   with "precondition".
+- That movie is taller than 720p (it is 3840x2160). A saved cap at or above the file's height plays the file as it is,
+  so the first request then has no `quality` and `ps-play` fails (features/player-quality-pgs.md).
 - A moss built from the branch: an older moss refuses the new fields with 400.
 - `doctor` all `ok`.
 

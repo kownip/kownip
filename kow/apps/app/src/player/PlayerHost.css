@@ -18,6 +18,9 @@ html:has(.pl[data-mode="full"]) body { overflow: hidden; overscroll-behavior: no
 
 .pl-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: var(--ground);  transition: opacity var(--dur-base) var(--ease-out); }
 .pl[data-boot] .pl-video { opacity: 0; } /* the picture waits behind the loading screen */
+/* libpgs sets the canvas size to the subtitle's own frame; the box and object-fit match the video's, so the pictures line up. */
+.pl-pgs { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+.pl[data-boot] .pl-pgs { opacity: 0; }
 .pl[data-mode="full"] .pl-video { touch-action: none; }
 .pl[data-mode="full"] :is(.pm-scroll, .lg-glass, .lg-set-scroll, .lg-list, .lg-people, .preview-body, .drawer-body) { touch-action: pan-y; }
 .pl[data-mode="full"] .pl-vol input { touch-action: pan-x; }
