@@ -195,20 +195,6 @@ default, a live setting like NFS), its own router and auth layer, not in `api/op
 play only; Quick Connect is in the first version. The layer only translates: every rule lives in a moss service.
 The core services (playback start, progress, catalog reads, offset paging, shared auth, device sign-in) are in place.
 
-- [ ] **JF7. Crate, listener, auth layer, system and users.** `crates/jellyfin` on its own listener. Settings: a
-  "Jellyfin apps" card in Library → Settings → Sharing (beside .strm, WebDAV and the local mount), keys
-  `KOWNIP_EXPORT_JELLYFIN_ENABLED` (off by default) and `KOWNIP_EXPORT_JELLYFIN_PORT` (8096), live like NFS
-  (`Target::Jellyfin` in `src/app/live_settings.rs`); server name and public URL reuse the existing settings; the
-  server id (stored once) and the reported version (`10.11.x`) are fixed, not settings. Routing: strip `/emby` and
-  `/jellyfin`, case-insensitive path words, trailing slashes. Token from `Authorization`/`X-Emby-Authorization`
-  (`MediaBrowser`/`Emby` scheme, quoted values parsed like Jellyfin's `GetParts`, not split on commas), `X-Emby-Token`,
-  `X-MediaBrowser-Token`, `ApiKey`/`api_key` in any case; one session per (user, `DeviceId`), and a known `DeviceId`
-  never hits the sign-in rate limit (Infuse signs in several times at once). Routes: System Info and Info/Public,
-  Ping, Branding (and `Css.css`), `Users/Public` (`[]`), `Users/Me`, `Users` (the caller only), `AuthenticateByName`
-  (Pw or Password; full `User` and `Policy` with every list `[]`, `EnableContentDownloading: true`), `[]` from
-  `/Plugins` and `/Packages`, `Localization/Cultures`. After JF4. Gate: golden route-list test; contract tests
-  (design sections 4 and 9: prefixes and case, header forms, strict list fields, 401 body); Infuse and Plezy add the
-  server and sign in; `make check`; kow checks for the card.
 - [ ] **JF8. Browse.** Views and `Library/VirtualFolders` (`CollectionFolder`, `movies`/`tvshows`), `/Items/{libraryId}`,
   Items (filters, sort, `StartIndex`, `Limit` absent = all, `Limit=0` = count only, `TotalRecordCount`), item detail
   (`/Items/{id}` resolves library, title, season, episode, then media-source id), Latest (type from the library when
