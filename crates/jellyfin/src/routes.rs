@@ -2,7 +2,8 @@
 //!
 //! Jellyfin matches paths loosely, and the apps rely on it: an `/emby` or
 //! `/jellyfin` prefix is removed, path words match in any case and trailing
-//! slashes do not count. Before routing, [`Routes::into_router`] rewrites the
+//! slashes do not count. A word can also be fixed text followed by a
+//! parameter (`stream.{container}`): the text matches in any case. Before routing, [`Routes::into_router`] rewrites the
 //! request path to the route it matches as written here (`/users/me/` becomes
 //! `/Users/Me`), so handlers and axum see one form. A path that matches no
 //! route stays as it is and gets 404.
@@ -177,6 +178,9 @@ enum Word {
     Literal(&'static str),
     /// A parameter: any word.
     Parameter,
+    /// Fixed text to match in any case, then a parameter of at least one
+    /// character.
+    Prefixed(&'static str),
 }
 
 /// The route paths, to find the one a request path names.
@@ -232,13 +236,14 @@ impl Table {
             let fits = route.iter().zip(&given).all(|(word, text)| match word {
                 Word::Literal(literal) => literal.eq_ignore_ascii_case(text),
                 Word::Parameter => !text.is_empty(),
+                Word::Prefixed(prefix) => text.len() > prefix.len() && starts_with(text, prefix),
             });
             if !fits {
                 continue;
             }
             let score: Vec<bool> = route
                 .iter()
-                .map(|w| matches!(w, Word::Literal(_)))
+                .map(|w| !matches!(w, Word::Parameter))
                 .collect();
             if best.as_ref().is_none_or(|(_, s)| score > *s) {
                 best = Some((route, score));
@@ -251,6 +256,10 @@ impl Table {
             match word {
                 Word::Literal(literal) => out.push_str(literal),
                 Word::Parameter => out.push_str(text),
+                Word::Prefixed(prefix) => {
+                    out.push_str(prefix);
+                    out.push_str(&text[prefix.len()..]);
+                }
             }
         }
         if out.is_empty() {
@@ -274,6 +283,12 @@ fn strip_prefix(path: &str) -> &str {
     path
 }
 
+/// Whether `text` starts with `prefix`, in any case.
+fn starts_with(text: &str, prefix: &str) -> bool {
+    text.get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+}
+
 /// The words of a route path.
 fn words(path: &'static str) -> Vec<Word> {
     path.split('/')
@@ -281,6 +296,8 @@ fn words(path: &'static str) -> Vec<Word> {
         .map(|w| {
             if w.starts_with('{') && w.ends_with('}') {
                 Word::Parameter
+            } else if let Some(at) = w.find('{').filter(|_| w.ends_with('}')) {
+                Word::Prefixed(&w[..at])
             } else {
                 Word::Literal(w)
             }
@@ -301,6 +318,8 @@ mod tests {
                 "/Users/Public",
                 "/Branding/Css.css",
                 "/System/Info/Public",
+                "/Videos/{id}/stream",
+                "/Videos/{id}/stream.{container}",
             ]
             .into_iter(),
         )
@@ -320,10 +339,19 @@ mod tests {
             ("/JELLYFIN/users/AbC123", "/Users/AbC123"),
             ("/branding/css.CSS", "/Branding/Css.css"),
             ("/system/info/public//", "/System/Info/Public"),
+            ("/videos/a1/STREAM", "/Videos/a1/stream"),
+            ("/videos/a1/Stream.MKV", "/Videos/a1/stream.MKV"),
         ] {
             assert_eq!(t.canonical(given).as_deref(), Some(want), "{given}");
         }
-        for given in ["/nope", "/Users", "/embyx/Users/Me", "/Users/Me/Extra"] {
+        for given in [
+            "/nope",
+            "/Users",
+            "/embyx/Users/Me",
+            "/Users/Me/Extra",
+            "/Videos/a1/stream.",
+            "/Videos/a1/streams",
+        ] {
             assert_eq!(t.canonical(given), None, "{given}");
         }
     }

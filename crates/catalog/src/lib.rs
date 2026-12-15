@@ -3,6 +3,7 @@
 //! with their own steps).
 #![deny(unsafe_code)]
 
+pub mod art_files;
 pub mod browse;
 pub mod codes;
 pub mod collections;
@@ -256,8 +257,10 @@ pub struct MovieListing {
     pub playable: bool,
     /// At least one live file exists (a monitored title may have none yet).
     pub available: bool,
-    /// A poster image record exists.
-    pub has_poster: bool,
+    /// The id of the poster image, when it has one.
+    pub poster: Option<String>,
+    /// The id of the backdrop image, when it has one.
+    pub backdrop: Option<String>,
 }
 
 /// A show.
@@ -328,8 +331,10 @@ pub struct SeriesListing {
     pub playable: bool,
     /// At least one live file exists (a monitored title may have none yet).
     pub available: bool,
-    /// A poster image record exists.
-    pub has_poster: bool,
+    /// The id of the poster image, when it has one.
+    pub poster: Option<String>,
+    /// The id of the backdrop image, when it has one.
+    pub backdrop: Option<String>,
 }
 
 /// What saving a guide left for the caller to do.

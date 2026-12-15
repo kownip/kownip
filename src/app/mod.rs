@@ -1162,7 +1162,7 @@ impl App {
         );
         let library_scan_schedule = Arc::new(Live::new(cfg.library_scan_schedule.clone()));
         let playback_ttl = Arc::new(AtomicI64::new(ttl.nanos()));
-        let preferences_db = database.clone();
+        let preferences_store = Arc::new(preferences::Store::new(database.clone(), None));
 
         let auth = Arc::new(auth::Service::new(
             Arc::clone(&user_service),
@@ -1172,16 +1172,71 @@ impl App {
                 cfg.cookie_secure,
             ),
         ));
-        // 28b. the listener for Jellyfin apps, on the sign-in service of every
-        // listener; it starts when the settings turn it on.
+        let device_signin = Arc::new(devicesignin::Service::new(
+            database.clone(),
+            Arc::clone(&user_service),
+            Arc::clone(&auth),
+            Arc::new(Timestamp::now),
+        ));
+        // 28b. the listener for Jellyfin apps, on the sign-in services of
+        // every listener; it starts when the settings turn it on.
+        let jellyfin_media = Arc::new(moss_jellyfin::Media {
+            reads: moss_catalog::reads::Reads::new(
+                Arc::clone(&store),
+                Some(Arc::clone(&access_service) as Arc<dyn moss_platform::identity::Access>),
+            ),
+            progress: progress::Service::new(
+                Arc::clone(&progress_store),
+                Arc::new(progress::items::CatalogItems::new(Arc::clone(&store))),
+            )
+            .with_thresholds(Some(Arc::clone(&thresholds)))
+            .with_access(
+                Arc::clone(&access_service) as Arc<dyn moss_platform::identity::Access>,
+                Arc::clone(&store) as Arc<dyn progress::http::OwnerLibraries>,
+            ),
+            db: database.clone(),
+            data_dir: std::path::PathBuf::from(&cfg.data_dir),
+        });
+        let jellyfin_playback = Arc::new(moss_jellyfin::Playback {
+            start: crate::server::playback::start_service(crate::server::playback::StartParts {
+                store: Arc::clone(&store),
+                engine: Arc::clone(&engine),
+                signer: Arc::clone(&signer),
+                ttl: link_ttl(&playback_ttl),
+                progress: Arc::clone(&progress_store),
+                thresholds: Arc::clone(&thresholds),
+                defaults: Arc::clone(&playback_defaults),
+                preferences: Arc::clone(&preferences_store),
+                db: database.clone(),
+                access: Arc::clone(&access_service) as Arc<dyn moss_platform::identity::Access>,
+                prober: Arc::clone(&scanner) as Arc<dyn moss_catalog::probe::Prober>,
+                opener: Arc::clone(&opener),
+                admission: Arc::clone(&limit),
+                sessions: Arc::clone(&session_reg),
+            }),
+            downloads: moss_files::download::Downloads::new(
+                Arc::clone(&store),
+                Arc::clone(&signer),
+                link_ttl(&playback_ttl),
+            )
+            .with_access(Arc::clone(&access_service) as Arc<dyn moss_platform::identity::Access>)
+            .with_opener(Arc::clone(&opener)),
+            sessions: Arc::clone(&session_reg),
+            stopper: sessions::Stopper::new(Arc::clone(&session_reg), Arc::clone(&engine)),
+            engine: Arc::clone(&engine),
+            counter: Arc::clone(&media_bytes),
+        });
         let jellyfin = match jellyfin_listener(
             &cfg,
             &database,
             &auth,
             &user_service,
+            &device_signin,
             &server_name,
             &signin,
             &trusted_proxies,
+            jellyfin_media,
+            jellyfin_playback,
             &background,
         )
         .await
@@ -1370,12 +1425,6 @@ impl App {
             Arc::clone(&user_service),
             Arc::new(Timestamp::now),
         ));
-        let device_signin = Arc::new(devicesignin::Service::new(
-            database.clone(),
-            Arc::clone(&user_service),
-            Arc::clone(&auth),
-            Arc::new(Timestamp::now),
-        ));
         let app = Arc::new(App {
             config: cfg,
             log,
@@ -1407,7 +1456,7 @@ impl App {
             progress: progress_store,
             thresholds,
             playback_defaults,
-            preferences: Arc::new(preferences::Store::new(preferences_db, None)),
+            preferences: preferences_store,
             activity: recorder,
             metrics: registry,
             media_bytes,
@@ -1482,6 +1531,26 @@ impl App {
     /// How long a link issued now stays valid. Read for every new link.
     pub fn playback_link_ttl(&self) -> Duration {
         Duration(self.playback_ttl.load(Ordering::Relaxed))
+    }
+
+    /// What the playback start of `/api/v1` is built from.
+    pub(crate) fn start_parts(&self) -> crate::server::playback::StartParts {
+        crate::server::playback::StartParts {
+            store: Arc::clone(&self.store),
+            engine: Arc::clone(&self.engine),
+            signer: Arc::clone(&self.signer),
+            ttl: link_ttl(&self.playback_ttl),
+            progress: Arc::clone(&self.progress),
+            thresholds: Arc::clone(&self.thresholds),
+            defaults: Arc::clone(&self.playback_defaults),
+            preferences: Arc::clone(&self.preferences),
+            db: self.db.clone(),
+            access: Arc::clone(&self.access) as Arc<dyn moss_platform::identity::Access>,
+            prober: Arc::clone(&self.scanner) as Arc<dyn moss_catalog::probe::Prober>,
+            opener: Arc::clone(&self.opener),
+            admission: Arc::clone(&self.transcode_limit),
+            sessions: Arc::clone(&self.sessions),
+        }
     }
 
     /// Whether a scan, metadata job or title move is queued, running or
@@ -1913,9 +1982,12 @@ async fn jellyfin_listener(
     database: &Db,
     auth: &Arc<auth::Service>,
     users: &Arc<users::Service>,
+    device_signin: &Arc<devicesignin::Service>,
     server_name: &Arc<Live<String>>,
     signin: &Arc<moss_accounts::signin::SignIn>,
     trusted_proxies: &Arc<TrustedProxies>,
+    media: Arc<moss_jellyfin::Media>,
+    playback: Arc<moss_jellyfin::Playback>,
     background: &Background,
 ) -> Result<Arc<moss_jellyfin::listener::Listener>> {
     let id = moss_platform::server_values::server_id(database).await?;
@@ -1924,12 +1996,15 @@ async fn jellyfin_listener(
     let context = moss_jellyfin::Context {
         auth: Arc::clone(auth),
         users: Arc::clone(users),
+        device_signin: Arc::clone(device_signin),
         server: Arc::new(moss_jellyfin::Server::new(
             id,
             Arc::new(move || name.load().as_ref().clone()),
             Arc::new(move || public_url.public_url()),
         )),
         trusted_proxies: Arc::clone(trusted_proxies),
+        media,
+        playback,
     };
     let serve = crate::server::listener::serve_other_port(
         moss_jellyfin::router(context),
@@ -1944,6 +2019,12 @@ async fn jellyfin_listener(
         serve,
         background.clone(),
     )))
+}
+
+/// Reads the playback link lifetime at every call.
+fn link_ttl(ttl: &Arc<AtomicI64>) -> Arc<dyn Fn() -> Duration + Send + Sync> {
+    let ttl = Arc::clone(ttl);
+    Arc::new(move || Duration(ttl.load(Ordering::Relaxed)))
 }
 
 /// The host of a listen address (`127.0.0.1:8080`, `[::]:8080`, `:8080`):

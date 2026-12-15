@@ -5,6 +5,23 @@ done, verified (its gate passes), committed and merged, **delete it from this
 file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 `docs/backlog.md`. An item needs its gate written before it starts.
 
+- [ ] **PS. Player settings that work** (2026-12-14). Remove Picture fit, Resume, Button style and Control size; make
+  Preferred quality, Play next episode, Hide controls after, Skip intro button and Remember volume work, saved in the
+  `playback` preference. Gate: moss shape tests, kow checks, a check in the app. Branch: kow/player-settings-features,
+  worktree: /Users/littlerandom/.worktrees/kownip/t3-3d397459-2e92153fb37f1545
+
+- [ ] **DB1. Schema size and write cost** (owner, 2026-12-14). Measured on the dev database (25 titles, 31 MB):
+  `credits` and its indexes are 14 MB, a scan rewrites 10 KB of `media_info` per file to stamp `scan_id`, raw provider
+  payloads are 100-200 KB per title, and SQLite has no planner statistics. Edits `migrations/0001_baseline.sql` (needs
+  `./dev reset` after the merge) and `crates/catalog`, `crates/metadata`, `crates/platform/src/db`.
+  Written, targeted tests pass, not committed: `credits` has no `id` column (episode credits stay as they are: the
+  episode page reads them, also for an episode with no file); `media_info` is in `video_file_media`;
+  `movie_provider_data` and `series_provider_data` are gone with their writes (nothing read them); `PRAGMA optimize`
+  runs in the daily sweep; indexes on `title_history (grab_id)` and `seasons (metadata_id)`; the two `INTEGER` flags
+  on `libraries` are `BOOLEAN`. Left: commit and merge, then `./dev reset`.
+  Gate for all: `make check`. Branch: kownip/database-schema-optimization, worktree:
+  /Users/littlerandom/.worktrees/kownip/t3-b7da9bc4-c52f3b941ca1980b
+
 - [ ] **SL. On-demand files in the database, post lists in a blob store** (owner, 2026-12-14). Replaces the
   `.kownip-stream` marker files. Plan (local): `docs/stream-layouts-plan.md` in the main checkout. Measured on a 6.6 MB
   marker: 57 ms and 56.5 MB per open with 4 readers; every scan reads every marker in full.
@@ -195,31 +212,22 @@ default, a live setting like NFS), its own router and auth layer, not in `api/op
 play only; Quick Connect is in the first version. The layer only translates: every rule lives in a moss service.
 The core services (playback start, progress, catalog reads, offset paging, shared auth, device sign-in) are in place.
 
-- [ ] **JF8. Browse.** Views and `Library/VirtualFolders` (`CollectionFolder`, `movies`/`tvshows`), `/Items/{libraryId}`,
-  Items (filters, sort, `StartIndex`, `Limit` absent = all, `Limit=0` = count only, `TotalRecordCount`), item detail
-  (`/Items/{id}` resolves library, title, season, episode, then media-source id), Latest (type from the library when
-  `IncludeItemTypes` is absent), Resume (with `MediaSources` when `Fields` asks), Next Up, seasons, episodes (whole
-  series), ancestors, images with tags (bytes, never a redirect), `Items/{id}/Images`; bare `[]` from `LocalTrailers`,
-  `SpecialFeatures`, `Similar`, `GroupingOptions`; `MediaSegments/{id}` from moss's segments; `IsFavorite: false`
-  (favorites: decide here). Ids: items keep moss's dashed UUID, media sources are file ids without dashes, users 32
-  hex; both forms accepted everywhere. Ticks = ms × 10 000. After JF3 and JF5. Gate: contract tests (id forms, `[]`
-  list fields, library grants, whole series without `Limit`); both apps browse a movie library and a series, and
-  Infuse opens a detail page; `make check`.
-- [ ] **JF9. Playback and watch state.** PlaybackInfo (one direct-play `MediaSource` from VS1's selection, one
-  `MediaStreams` index numbering shared with the subtitle URLs, `DirectStreamUrl`, `CanDownload: true`, 200 with
-  `NoCompatibleStream` and `[]` when nothing plays), `Videos/{id}/stream?Static=true` also **without** a PlaybackInfo
-  first (Infuse), Download, subtitles with `Content-Length` and no compression, the `Sessions/Playing*` reports and
-  `Ping` (always 204), `PlayedItems` and `UserData`, `DELETE /Videos/ActiveEncodings` (204). Progress is written by
-  `ItemId` and user through JF2, never needs a known play session, and a zero or missing position keeps the bookmark;
-  the play session only feeds the streams list and VS3's stop. After JF1 and JF2. Gate: contract tests (static play
-  then progress with an unknown `PlaySessionId`, dashless `MediaSourceId`, subtitle `Content-Length`,
-  `NoCompatibleStream`); Infuse plays and seeks a movie and an on-demand episode and its progress shows in kow; same
-  for Plezy; `make check`.
-- [ ] **JF10. Quick Connect.** On JF6's device sign-in: `Enabled` (bare bool), `Initiate` (GET and POST, 6 digits,
-  10 min, `no-store`), `Connect` (pending false; approved true with the same code on every poll; denied, expired or
-  unknown 404), `Authorize` (signed-in session only; 403, 404, 409, 429), `AuthenticateWithQuickConnect` (answers like
-  `AuthenticateByName`, a retry gets the same session). Users approve the code in kow's Preferences. After JF6 and
-  JF7. Gate: Plezy signs in a passkey-only user through Quick Connect; contract tests for each answer; `make check`.
+- [ ] **JF11. Owner checks with Infuse and Plezy.** Needs a person and the real apps; moss's Jellyfin port must be
+  reachable from the device (`KOWNIP_SERVER_HTTP_ADDR` not on 127.0.0.1). In each app: add the server on port 8096
+  and sign in (also as "Name" with a capital letter); Plezy: Quick Connect for a passkey-only user (approve in kow
+  Preferences); browse a movie library and a series (all seasons appear; detail pages open); play an HEVC/HDR movie
+  and an h264 one, seek anywhere; a text subtitle stays in sync after a seek, a PGS one is drawn by the app; the kow
+  streams list shows the Plezy session; stop halfway and the position shows in kow and the other app; mark a movie,
+  a season and a series played and unplayed; a watched episode replayed briefly stays watched; download a movie;
+  favorite does nothing and breaks nothing; a low bitrate on a remote network. Gate: each step passes or becomes an
+  item here.
+- [ ] **JF12. Jellyfin layer gaps found while building it.** Fix those the owner checks (JF11) show matter: episode
+  lists across series (`IncludeItemTypes=Episode` with no series parent is empty; needs a catalog query); Latest on a
+  TV library returns series, not episodes; Next Up only offers started shows; lists with heavy `Fields` read each
+  item one by one; libraries have no images; static streams Infuse opens without PlaybackInfo are not in the streams
+  list; every media URL needs the token (Jellyfin serves subtitles without one); ASS subtitles ignore a start
+  offset; mov_text subtitles untested; item lists mark text subtitles Embed; no `-1` default subtitle index. Gate:
+  contract test per fix; `make check`.
 
 ## In-house Usenet engine (decided 2026-11-26: replace InfiniDysk)
 

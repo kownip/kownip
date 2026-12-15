@@ -9,10 +9,9 @@ use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
 use super::items::{CardArt, Items, Summary};
-use super::row::{self, MAX_CONTINUE_SCAN};
 use super::series::series_progress;
 use super::service::{Save, Service, ServiceError};
-use super::thresholds::{self, Thresholds};
+use super::thresholds::Thresholds;
 use super::{Error, SaveOrder, Store, KIND_EPISODE};
 use crate::{NextEpisode, NextLookup, SkippedEpisode};
 use moss_platform::api::{self, Failure, Level};
@@ -187,12 +186,7 @@ async fn delete(
     CurrentUser(user): CurrentUser,
     Path(id): Path<String>,
 ) -> Result<Response, Failure> {
-    let kind = h.guard_item(&user, &id).await?;
-    h.service
-        .store
-        .delete(&user.id, &kind, &id)
-        .await
-        .map_err(internal)?;
+    h.service.clear(&user, &id).await.map_err(service_failure)?;
     // Cannot fail: the status is a literal and no header value is set.
     Ok(Response::builder()
         .status(StatusCode::NO_CONTENT)
@@ -245,31 +239,11 @@ async fn continue_watching(
     let query = api::Query::parse(request.uri().query().unwrap_or_default())?;
     let limit = parse_limit(query.get("limit"))?;
 
-    let visible = identity::visible(Some(&user), h.service.access.as_deref())
-        .await
-        .map_err(boxed)?;
-    // Entries can be filtered or grouped by series after the query, so read
-    // further than limit and stop once limit distinct items are kept.
-    let entries = h
+    let row = h
         .service
-        .store
-        .list_continue(&user.id, MAX_CONTINUE_SCAN)
+        .continue_row(&user, limit as usize)
         .await
-        .map_err(internal)?;
-    let thresholds = thresholds::or_default(h.service.thresholds.as_ref());
-    let viewer = h.service.access.is_some().then_some(row::Viewer {
-        visible: &visible,
-        owners: h.service.owners.as_deref(),
-    });
-    let row = row::continue_row(
-        entries,
-        &*h.service.items,
-        &thresholds,
-        limit as usize,
-        viewer,
-    )
-    .await
-    .map_err(|e| Failure::internal(ProgressError(e.to_string())))?;
+        .map_err(service_failure)?;
     let summaries: Vec<&Summary> = row.iter().map(|r| &r.summary).collect();
     let art = h
         .service
@@ -317,12 +291,6 @@ fn service_failure(error: ServiceError) -> Failure {
 
 /// The catalog failures a progress route reports only through the log.
 fn catalog_internal(error: moss_catalog::Error) -> Failure {
-    Failure::internal(ProgressError(error.to_string()))
-}
-
-/// The identity layer's boxed failure, which `Failure::internal` cannot take
-/// directly.
-fn boxed(error: identity::Error) -> Failure {
     Failure::internal(ProgressError(error.to_string()))
 }
 

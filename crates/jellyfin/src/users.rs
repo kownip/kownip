@@ -109,7 +109,7 @@ async fn authenticate_by_name(
 
 /// The text field `name` of a JSON object, matched in any case as Jellyfin
 /// reads its bodies.
-fn field(body: &Value, name: &str) -> Option<String> {
+pub(crate) fn field(body: &Value, name: &str) -> Option<String> {
     body.as_object()?
         .iter()
         .find(|(key, _)| key.eq_ignore_ascii_case(name))

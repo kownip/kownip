@@ -177,9 +177,10 @@ impl Service {
         &self.users
     }
 
-    /// Checks a username and password and issues a session. A locked username is
-    /// refused before the password is checked, so the wait applies even to the
-    /// right password. It is [`Service::login_from`] with no known address.
+    /// Checks a username (in any case) and password and issues a session. A
+    /// locked username is refused before the password is checked, so the wait
+    /// applies even to the right password. It is [`Service::login_from`] with
+    /// no known address.
     pub async fn login(&self, username: &str, password: &str) -> Result<LoginResult> {
         self.login_from(username, password, None).await
     }
@@ -199,6 +200,9 @@ impl Service {
         password: &str,
         peer: Option<std::net::IpAddr>,
     ) -> Result<LoginResult> {
+        // The counts are kept per stored username, so a change of case is
+        // not a new count.
+        let username = &users::fold_username(username);
         let address = peer.map(address_key);
         // Every sign-in key has an `@`, and an unknown address leaves it
         // empty, so no username typed at sign-in can name another key.
@@ -233,6 +237,7 @@ impl Service {
         if device_id.is_empty() || device_id.len() > MAX_DEVICE_ID_BYTES {
             return self.login_from(username, password, peer).await;
         }
+        let username = &users::fold_username(username);
         let address = peer.map(address_key);
         let account = format!("{username}@{}", address.as_deref().unwrap_or(""));
         let Some(known) = self.known_device_user(username, device_id).await? else {

@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use super::*;
 use moss_platform::db::dbtest;
+use moss_platform::timestamp::SECOND;
 
 const PASSWORD: &str = "correct horse battery";
 const START: i64 = 1_772_600_767_000;
@@ -470,4 +471,86 @@ fn a_seal_opens_only_with_its_secret() {
     assert_ne!(unseal("other", &sealed).as_deref(), Some(token));
     let long = "t".repeat(100);
     assert_eq!(unseal("secret", &seal("secret", &long)), Some(long));
+}
+
+#[tokio::test]
+async fn a_late_approval_leaves_time_to_redeem() {
+    let h = Harness::new().await;
+    let alice = h.user("alice").await;
+    let started = h.start().await;
+    h.advance(Duration(TTL.0 - SECOND.0));
+    let approved = h
+        .service
+        .approve(&alice.id, &started.code)
+        .await
+        .expect("approve");
+    let now = Timestamp(START).add(Duration(TTL.0 - SECOND.0));
+    assert_eq!(approved.expires_at, now.add(REDEEM_TIME));
+    h.advance(Duration(REDEEM_TIME.0 - SECOND.0));
+    let polled = h.service.poll(&started.secret).await.expect("poll");
+    assert_eq!(polled.state, State::Approved);
+    assert_eq!(polled.expires_at, approved.expires_at);
+    h.service.redeem(&started.secret).await.expect("redeem");
+    h.advance(SECOND);
+    assert!(matches!(
+        h.service.poll(&started.secret).await,
+        Err(Error::NotFound)
+    ));
+}
+
+#[tokio::test]
+async fn an_early_approval_keeps_the_expiry() {
+    let h = Harness::new().await;
+    let alice = h.user("alice").await;
+    let started = h.start().await;
+    let approved = h
+        .service
+        .approve(&alice.id, &started.code)
+        .await
+        .expect("approve");
+    assert_eq!(approved.expires_at, started.expires_at);
+}
+
+#[tokio::test]
+async fn the_session_belongs_to_the_device() {
+    let h = Harness::new().await;
+    let alice = h.user("alice").await;
+    let mut sessions = Vec::new();
+    for _ in 0..2 {
+        let started = h.start().await;
+        h.service
+            .approve(&alice.id, &started.code)
+            .await
+            .expect("approve");
+        let redeemed = h.service.redeem(&started.secret).await.expect("redeem");
+        assert_eq!(
+            redeemed.session.session.device_id.as_deref(),
+            Some(tv().device_id.as_str())
+        );
+        sessions.push(redeemed.session.token);
+    }
+    // The second sign-in from the device ended the first one's session.
+    assert!(matches!(
+        h.users.lookup_session(&sessions[0]).await,
+        Err(users::Error::NotFound)
+    ));
+    h.users
+        .lookup_session(&sessions[1])
+        .await
+        .expect("the new session works");
+    // A password sign-in from the device ends it too.
+    let login = h
+        .service
+        .auth
+        .login_device("alice", PASSWORD, None, &tv().device_id)
+        .await
+        .expect("password sign-in");
+    assert!(matches!(
+        h.users.lookup_session(&sessions[1]).await,
+        Err(users::Error::NotFound)
+    ));
+    h.users
+        .lookup_session(&login.token)
+        .await
+        .expect("the password session works");
 }

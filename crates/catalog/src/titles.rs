@@ -131,13 +131,15 @@ impl Store {
                         movie: scan_movie_public(row)?,
                         playable: row.get("playable")?,
                         available: row.get("available")?,
-                        has_poster: row.get("has_poster")?,
+                        poster: row.get("poster_id")?,
+                        backdrop: row.get("backdrop_id")?,
                     },
                     series: SeriesListing {
                         series: Series::default(),
                         playable: false,
                         available: false,
-                        has_poster: false,
+                        poster: None,
+                        backdrop: None,
                     },
                     key,
                     value: value.clone(),
@@ -149,13 +151,15 @@ impl Store {
                         movie: Movie::default(),
                         playable: false,
                         available: false,
-                        has_poster: false,
+                        poster: None,
+                        backdrop: None,
                     },
                     series: SeriesListing {
                         series: scan_series_public(row)?,
                         playable: row.get("playable")?,
                         available: row.get("available")?,
-                        has_poster: row.get("has_poster")?,
+                        poster: row.get("poster_id")?,
+                        backdrop: row.get("backdrop_id")?,
                     },
                     key,
                     value,
@@ -184,14 +188,15 @@ impl Store {
         let mut args: Vec<db::Value> = Vec::new();
         match table {
             TitleTable::Movies => {
-                let has_poster = super::image_owner::has_image_sql("movies");
+                let image = super::image_owner::first_image_sql("movies");
                 query.push_str(&format!(
                     "SELECT {MOVIE_SELECT_COLS_PUB}, \
                      EXISTS (SELECT 1 FROM video_files f \
                          WHERE f.owner_kind = ? AND f.owner_id = movies.id AND f.removed_at IS NULL AND f.probed_at IS NOT NULL) AS playable, \
                      EXISTS (SELECT 1 FROM video_files f \
                          WHERE f.owner_kind = ? AND f.owner_id = movies.id AND f.removed_at IS NULL) AS available, \
-                     {has_poster} AS has_poster, \
+                     {image} AS poster_id, \
+                     {image} AS backdrop_id, \
                      {key} AS sort_key \
                      FROM movies"
                 ));
@@ -200,6 +205,10 @@ impl Store {
                 args.extend(super::image_owner::has_image_args(
                     OWNER_MOVIE,
                     IMAGE_POSTER,
+                ));
+                args.extend(super::image_owner::has_image_args(
+                    OWNER_MOVIE,
+                    IMAGE_BACKDROP,
                 ));
             }
             _ => {
@@ -210,7 +219,7 @@ impl Store {
                 // same question in the order the indexes answer it: the series'
                 // episodes from `episodes_series (series_id, number)`, then each
                 // of their files with both columns bound.
-                let has_poster = super::image_owner::has_image_sql("series");
+                let image = super::image_owner::first_image_sql("series");
                 query.push_str(&format!(
                     "SELECT {SERIES_SELECT_COLS_PUB}, \
                      EXISTS (SELECT 1 FROM episodes e \
@@ -223,7 +232,8 @@ impl Store {
                            AND EXISTS (SELECT 1 FROM video_files f \
                                WHERE f.owner_kind = ? AND f.owner_id = e.id \
                                  AND f.removed_at IS NULL)) AS available, \
-                     {has_poster} AS has_poster, \
+                     {image} AS poster_id, \
+                     {image} AS backdrop_id, \
                      {key} AS sort_key \
                      FROM series"
                 ));
@@ -232,6 +242,10 @@ impl Store {
                 args.extend(super::image_owner::has_image_args(
                     OWNER_SERIES,
                     IMAGE_POSTER,
+                ));
+                args.extend(super::image_owner::has_image_args(
+                    OWNER_SERIES,
+                    IMAGE_BACKDROP,
                 ));
             }
         }

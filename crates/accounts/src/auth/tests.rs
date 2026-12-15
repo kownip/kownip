@@ -691,3 +691,46 @@ async fn a_device_whose_session_ended_is_not_known() {
         Err(Error::TooManyAttempts(_))
     ));
 }
+
+// --- usernames ---------------------------------------------------------
+
+#[tokio::test]
+async fn a_username_matches_in_any_case() {
+    let h = Harness::new(ten_hours(), thirty_hours()).await;
+    let alice = h.create_user("alice", false).await;
+    for typed in ["alice", "Alice", "ALICE"] {
+        let login = h
+            .service
+            .login_from(typed, TEST_PASSWORD, ip("192.0.2.10"))
+            .await
+            .expect(typed);
+        assert_eq!(login.user.id, alice.id, "{typed}");
+        let device = h
+            .service
+            .login_device(typed, TEST_PASSWORD, ip("192.0.2.10"), DEVICE)
+            .await
+            .expect(typed);
+        assert_eq!(device.user.id, alice.id, "{typed}");
+    }
+}
+
+#[tokio::test]
+async fn a_change_of_case_is_not_a_new_count() {
+    let h = Harness::new(ten_hours(), thirty_hours()).await;
+    h.create_user("alice", false).await;
+    for n in 0..FREE_FAILURES {
+        let typed = if n % 2 == 0 { "Alice" } else { "aLiCe" };
+        assert!(matches!(
+            h.service
+                .login_from(typed, "wrong password", ip("203.0.113.9"))
+                .await,
+            Err(Error::Users(users::Error::InvalidCredentials))
+        ));
+    }
+    assert!(matches!(
+        h.service
+            .login_from("ALICE", TEST_PASSWORD, ip("203.0.113.9"))
+            .await,
+        Err(Error::TooManyAttempts(_))
+    ));
+}

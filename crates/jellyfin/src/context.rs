@@ -1,11 +1,18 @@
 //! What every handler can reach: the moss services the layer translates for,
 //! and the facts about this server that the apps read.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
-use moss_accounts::{auth, users};
+use moss_accounts::{auth, devicesignin, users};
+use moss_catalog::reads::Reads;
+use moss_files::download::Downloads;
 use moss_platform::config::publicurl::PublicUrl;
+use moss_platform::db::Db;
 use moss_platform::http::client_addr::TrustedProxies;
+use moss_playback::mediabytes::Counter;
+use moss_playback::sessions::{Registry, Stopper};
+use moss_playback::{progress, start};
 
 /// The shared state of every handler. It holds only `Arc`s, so a clone is
 /// cheap. An area that needs another moss service adds a field here.
@@ -16,10 +23,48 @@ pub struct Context {
     pub auth: Arc<auth::Service>,
     /// The accounts.
     pub users: Arc<users::Service>,
+    /// Device sign-in, which Quick Connect uses: the same service as the
+    /// sign-in of a TV in `/api/v1`.
+    pub device_signin: Arc<devicesignin::Service>,
     /// This server's name, id and address.
     pub server: Arc<Server>,
     /// The proxies whose `X-Forwarded-For` gives the client address.
     pub trusted_proxies: Arc<TrustedProxies>,
+    /// The library: titles, watch state, art and segments.
+    pub media: Arc<Media>,
+    /// Playback: starts, file bytes, subtitles and sessions.
+    pub playback: Arc<Playback>,
+}
+
+/// The moss services the playback routes translate for: the same ones the
+/// `/api/v1` playback, download and session routes use.
+pub struct Playback {
+    /// Starts playback: file choice, grants, the direct-play decision and
+    /// the session.
+    pub start: start::Service,
+    /// Serves a file's bytes (ranges, validators, on-demand files).
+    pub downloads: Downloads,
+    /// The open playback sessions, which the streams list shows.
+    pub sessions: Arc<Registry>,
+    /// Ends a session as `DELETE /api/v1/playback/sessions/{id}` does.
+    pub stopper: Stopper,
+    /// The vod engine, which serves the subtitle documents of a file.
+    pub engine: Arc<dyn moss_vodengine::Engine>,
+    /// Counts the media bytes served.
+    pub counter: Arc<Counter>,
+}
+
+/// The moss services the library routes read through. Each applies the
+/// caller's library grants itself.
+pub struct Media {
+    /// The catalog reads, with the library grants.
+    pub reads: Reads,
+    /// Watch progress, Continue Watching and Next Up, with the grants.
+    pub progress: progress::Service,
+    /// The database, for the media segments of a file.
+    pub db: Db,
+    /// The data folder the art is stored under.
+    pub data_dir: PathBuf,
 }
 
 /// Reads a live value.

@@ -2,7 +2,7 @@
 //! and episode detail, and movie artwork. Port of `internal/catalog/browse`.
 
 use std::cmp::Reverse;
-use std::path::{self, Component, PathBuf};
+use std::path;
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -353,75 +353,30 @@ impl Handler {
                 tracing::warn!(%error, "failed to record still view");
             }
         }
-        let find_image = |image: &Image| {
-            let rel = slash_path(&image.file_path);
-            if !is_local(&rel) {
-                return None;
+        let data_dir = path::Path::new(&self.data_dir);
+        let served = if super::art_files::exists(data_dir, image) {
+            image
+        } else if image_kind == super::IMAGE_STILL {
+            if let Some(fetcher) = &self.still_fetcher {
+                fetcher.fetch(&image.owner_kind, &image.owner_id);
             }
-            let content_type = image_content_type(&image.file_path)?;
-            let path = path::Path::new(&self.data_dir).join(rel);
-            let metadata = std::fs::metadata(&path).ok()?;
-            if !metadata.is_file() {
-                return None;
-            }
-            Some((path, content_type, metadata))
+            images
+                .iter()
+                .find(|i| i.kind == IMAGE_THUMB)
+                .ok_or_else(|| not_found("image", id))?
+        } else {
+            return Err(not_found("image", id));
         };
-        let (served, (path, content_type, metadata)) = match find_image(image) {
-            Some(found) => (image, found),
-            None if image_kind == super::IMAGE_STILL => {
-                if let Some(fetcher) = &self.still_fetcher {
-                    fetcher.fetch(&image.owner_kind, &image.owner_id);
-                }
-                let thumb = images
-                    .iter()
-                    .find(|i| i.kind == IMAGE_THUMB)
-                    .ok_or_else(|| not_found("image", id))?;
-                (
-                    thumb,
-                    find_image(thumb).ok_or_else(|| not_found("image", id))?,
-                )
-            }
-            None => return Err(not_found("image", id)),
-        };
-        let modified = metadata
-            .modified()
-            .ok()
-            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| Timestamp(d.as_millis() as i64))
-            .unwrap_or_default();
-        if let Some(width) = width {
-            let stamp = super::image_sizes::Stamp::of(&metadata);
-            match super::image_sizes::variant(
-                path::Path::new(&self.data_dir),
-                &served.file_path,
-                stamp,
-                width,
-            )
+        let file = super::art_files::load(data_dir, served, width)
             .await
-            {
-                Ok(Some(variant)) => {
-                    return Ok(serve_content(
-                        &request,
-                        variant.bytes,
-                        variant.content_type,
-                        &format!("\"{}-w{width}\"", served.id),
-                        modified,
-                    ))
-                }
-                // Not wider than asked, or not decodable: the original.
-                Ok(None) => {}
-                Err(error) => {
-                    tracing::warn!(%error, image = %served.id, width, "images: resize failed");
-                }
-            }
-        }
-        let bytes = std::fs::read(&path).map_err(|_| not_found("image", id))?;
+            .ok_or_else(|| not_found("image", id))?;
+        let etag = file.etag();
         Ok(serve_content(
             &request,
-            bytes,
-            content_type,
-            &format!("\"{}\"", served.id),
-            modified,
+            file.bytes,
+            file.content_type,
+            &etag,
+            file.modified,
         ))
     }
 }
@@ -1546,7 +1501,7 @@ fn list_item(listing: &MovieListing) -> ListItem {
         runtime_s: movie.runtime_s,
         content_rating: movie.content_rating.clone(),
         genres: non_nil(movie.genres.clone()),
-        poster_url: if listing.has_poster {
+        poster_url: if listing.poster.is_some() {
             poster_url(&movie.id)
         } else {
             String::new()
@@ -1568,7 +1523,7 @@ fn series_list_item(listing: &SeriesListing) -> SeriesListItem {
         year: series.year,
         content_rating: series.content_rating.clone(),
         genres: non_nil(series.genres.clone()),
-        poster_url: if listing.has_poster {
+        poster_url: if listing.poster.is_some() {
             series_poster_url(&series.id)
         } else {
             String::new()
@@ -2123,36 +2078,6 @@ fn shortcut_json(shortcut: &Shortcut) -> R<ShortcutJson> {
 }
 
 // --- images ------------------------------------------------------------
-
-fn image_content_type(path: &str) -> Option<&'static str> {
-    let extension = path::Path::new(path)
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_lowercase();
-    Some(match extension.as_str() {
-        "jpg" | "jpeg" => "image/jpeg",
-        "png" => "image/png",
-        "webp" => "image/webp",
-        _ => return None,
-    })
-}
-
-fn slash_path(path: &str) -> PathBuf {
-    PathBuf::from(path)
-}
-
-/// Go's `filepath.IsLocal`: relative, no `..`, not empty.
-fn is_local(path: &path::Path) -> bool {
-    if path.as_os_str().is_empty() || path.is_absolute() {
-        return false;
-    }
-    let mut components = path.components().peekable();
-    if components.peek().is_none() {
-        return false;
-    }
-    components.all(|component| matches!(component, Component::Normal(_) | Component::CurDir))
-}
 
 /// Serves bytes the way Go's `http.ServeContent` does for these images: a strong
 /// ETag, `Last-Modified`, single byte ranges, `If-None-Match` and `HEAD`.

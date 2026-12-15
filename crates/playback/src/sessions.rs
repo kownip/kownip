@@ -222,6 +222,15 @@ impl Registry {
         })
     }
 
+    /// Whether `id` is a listed session of the user `user_id` at `now`.
+    pub fn is_listed_for(&self, id: &str, user_id: &str, now: Timestamp) -> bool {
+        let inner = self.inner.lock().expect("sessions: lock");
+        inner
+            .sessions
+            .get(id)
+            .is_some_and(|session| session.user.id == user_id && !gone(session, now, self.drop))
+    }
+
     /// Records a request for the session at `now`. It reports false when the
     /// session is unknown or its link has expired. A session that was dropped
     /// for lack of requests is listed again by its next request, as long as the
@@ -364,6 +373,73 @@ fn sweep(inner: &mut Inner, now: Timestamp) {
     }
     inner.last_sweep = Some(now);
     inner.sessions.retain(|_, session| !expired(session, now));
+}
+
+/// Ends playback sessions for every client layer: the session leaves the
+/// streams list at once, and when no other listed session plays the same
+/// file, vod stops the file's transcode runs that no request reads from,
+/// instead of waiting for its idle reaper.
+pub struct Stopper {
+    registry: std::sync::Arc<Registry>,
+    engine: std::sync::Arc<dyn moss_vodengine::Engine>,
+    now: std::sync::Arc<dyn Fn() -> Timestamp + Send + Sync>,
+}
+
+impl Stopper {
+    /// Stops sessions of `registry`, releasing runs through `engine`.
+    pub fn new(
+        registry: std::sync::Arc<Registry>,
+        engine: std::sync::Arc<dyn moss_vodengine::Engine>,
+    ) -> Stopper {
+        Stopper {
+            registry,
+            engine,
+            now: std::sync::Arc::new(Timestamp::now),
+        }
+    }
+
+    /// Overrides the time source.
+    pub fn with_clock(
+        mut self,
+        now: std::sync::Arc<dyn Fn() -> Timestamp + Send + Sync>,
+    ) -> Stopper {
+        self.now = now;
+        self
+    }
+
+    /// Ends the session `id` of `user`. `false` when it is unknown, gone or
+    /// another user's (see [`Registry::stop`]).
+    pub async fn stop(&self, user: &moss_platform::identity::User, id: &str) -> bool {
+        let Some(stopped) = self.registry.stop(id, &user.id, (self.now)()) else {
+            return false;
+        };
+        let session = &stopped.session;
+        tracing::info!(
+            user = %user.username,
+            item = %session.item.id,
+            file = %session.file_id,
+            mode = %session.mode,
+            released = !stopped.file_still_played,
+            "playback: {} stopped watching {}",
+            user.username,
+            watched_title(&session.item)
+        );
+        if !stopped.file_still_played && session.mode == moss_vodengine::MODE_TRANSCODE {
+            self.engine.release(&session.file_id).await;
+        }
+        true
+    }
+}
+
+/// The title a log line names: "Alien (1979)" or "Lost S1E1".
+fn watched_title(item: &Item) -> String {
+    if !item.series_title.is_empty() {
+        return format!("{} S{}E{}", item.series_title, item.season, item.episode);
+    }
+    if item.year > 0 {
+        return format!("{} ({})", item.title, item.year);
+    }
+    item.title.clone()
 }
 
 #[cfg(test)]

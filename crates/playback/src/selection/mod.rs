@@ -1414,6 +1414,12 @@ fn codec_families(head: &str) -> &'static str {
     }
 }
 
+/// Whether moss knows the codec a client names (`hevc`, `avc1.640028`,
+/// `ec-3`): a [`VideoLimit`] or [`AudioLimit`] must name one.
+pub fn known_codec(spelling: &str) -> bool {
+    !codec_family(spelling).is_empty()
+}
+
 /// The short codec name behind a client or probe spelling, or `""` when the
 /// spelling is not one it knows.
 fn codec_family(spelling: &str) -> &'static str {
