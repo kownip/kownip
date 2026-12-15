@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use moss_accounts::{access, auth, logincodes, preferences, users};
+use moss_accounts::{access, auth, devicesignin, logincodes, preferences, users};
 use moss_admin::metricshistory::{self, Ring, Sampler};
 use moss_admin::settings::{self, service::Applier, service::Service as Settings};
 use moss_catalog::Store;
@@ -177,6 +177,10 @@ pub struct App {
     pub auth: Arc<auth::Service>,
     /// One-time login codes.
     pub login_codes: Arc<logincodes::Service>,
+    /// Device sign-in: a device with no keyboard signs in as a user who
+    /// approves its code. One for the app, so every listener shares its
+    /// rate limits.
+    pub device_signin: Arc<devicesignin::Service>,
     /// Library grants.
     pub access: Arc<access::Service>,
     /// Probes and packages media.
@@ -1327,6 +1331,12 @@ impl App {
             Arc::clone(&user_service),
             Arc::new(Timestamp::now),
         ));
+        let device_signin = Arc::new(devicesignin::Service::new(
+            database.clone(),
+            Arc::clone(&user_service),
+            Arc::clone(&auth),
+            Arc::new(Timestamp::now),
+        ));
         let app = Arc::new(App {
             config: cfg,
             log,
@@ -1336,6 +1346,7 @@ impl App {
             signin,
             auth,
             login_codes,
+            device_signin,
             access: access_service,
             engine,
             search: search_index,

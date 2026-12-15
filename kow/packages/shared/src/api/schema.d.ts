@@ -5958,6 +5958,142 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/device-sign-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start a device sign-in
+         * @description For a device with no keyboard, such as a TV app. The device keeps
+         *     `secret` and shows `code`. A signed-in user approves the code with
+         *     `approveDeviceSignIn`. The device polls with `pollDeviceSignIn` and
+         *     then gets a session with `redeemDeviceSignIn`. The sign-in expires 10
+         *     minutes after it starts. One client address may start 10 sign-ins in
+         *     10 minutes, and at most 1,000 sign-ins may wait on the server; past
+         *     either limit the start gets 429 `rate_limited`.
+         */
+        post: operations["startDeviceSignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/device-sign-in/poll": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check whether a device sign-in is approved
+         * @description The device sends its secret every few seconds. The answer is
+         *     `pending` until a user approves the code, then `approved` on every
+         *     poll. Stop polling at 404.
+         */
+        post: operations["pollDeviceSignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/device-sign-in/redeem": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Get the session of an approved device sign-in
+         * @description Returns a session of the user who approved the code. It sets no
+         *     cookie. A retry before the sign-in expires returns the same session;
+         *     one sign-in never gives a second session. When that session has
+         *     ended, the answer is 404.
+         */
+        post: operations["redeemDeviceSignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/device-sign-in/{code}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * See the device that waits with a code
+         * @description Shows the app and device names, so the user knows what they approve.
+         *     Needs a sign-in session. An unknown code counts as a wrong code: after
+         *     10 wrong codes the user gets 429 `too_many_attempts`, also for a right
+         *     code, until the wait ends.
+         */
+        get: operations["getDeviceSignIn"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/device-sign-in/{code}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Let a device sign in as you
+         * @description The device can then get a session of the signed-in user. Needs a
+         *     sign-in session. Wrong codes count as for `getDeviceSignIn`.
+         */
+        post: operations["approveDeviceSignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/device-sign-in/{code}/deny": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refuse a device sign-in
+         * @description Deletes the waiting sign-in: the device gets 404 on its next poll.
+         *     Needs a sign-in session. Wrong codes count as for `getDeviceSignIn`.
+         */
+        post: operations["denyDeviceSignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/passkeys": {
         parameters: {
             query?: never;
@@ -7929,6 +8065,7 @@ export interface components {
          *     - `invalid_collection_id` (400): The collection filter is too long.
          *     - `invalid_cursor` (400): The pagination cursor is malformed.
          *     - `invalid_dependents` (400): The `dependents` value is not one the route allows (`keep` or `redownload`; `remove` for a sign-in provider).
+         *     - `invalid_device` (400): A device field is empty, longer than 128 characters or has a control character; `details.field` names it.
          *     - `invalid_download_client` (400): The download client settings are invalid.
          *     - `invalid_email` (400): The email address is not valid.
          *     - `invalid_format` (400): The custom format is invalid.
@@ -8004,6 +8141,7 @@ export interface components {
          *     - `permission_denied` (403): The server may not read the path.
          *     - `public_url_mismatch` (403): Outside sign-ins start only from a page on KOWNIP_SERVER_PUBLIC_URL; `details.public_url` names it.
          *     - `recent_sign_in_required` (403): The action (adding a passkey, creating a user, an access key or a login code, making a user an admin, setting a password, changing or verifying an email, changing a setting that controls access, adding or changing an app or its secrets, linking an outside account, changing a sign-in provider, approving or refusing a waiting account, unlinking a user's outside account) needs a sign-in in the last 10 minutes; confirm with POST /api/v1/auth/reauthenticate and retry.
+         *     - `device_sign_in_not_found` (404): No device sign-in has the code or secret: it is unknown, denied or expired.
          *     - `file_not_found` (404): The file does not belong to the item.
          *     - `no_preference` (404): Nothing is stored for the preference.
          *     - `no_progress` (404): No progress is stored for the item.
@@ -8016,6 +8154,8 @@ export interface components {
          *     - `client_has_dependents` (409): Library files stream from the source this download client provides; choose `dependents=keep` or `dependents=redownload`. `details` has the counts.
          *     - `client_is_public` (409): A public client has no secrets.
          *     - `detection_off` (409): Intro and credits detection is off, or ffmpeg is missing.
+         *     - `device_sign_in_approved` (409): The device sign-in is approved already.
+         *     - `device_sign_in_pending` (409): Nobody approved the device sign-in yet; poll again.
          *     - `download_client_name_taken` (409): Another download client has that name.
          *     - `email_taken` (409): Another user has this email address.
          *     - `export_off` (409): The .strm export is off; turn on KOWNIP_EXPORT_STRM_ENABLED first.
@@ -8084,7 +8224,7 @@ export interface components {
          *     - `unhealthy` (503): The database is unreachable.
          * @enum {string}
          */
-        ErrorCode: "dotted_setting_name" | "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_field" | "invalid_client_name" | "invalid_collection_id" | "invalid_cursor" | "invalid_dependents" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_provider_field" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_reason" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_segments" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_stream_layout" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_width" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "dav_needs_https" | "files_not_writable" | "forbidden" | "forbidden_origin" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "public_url_mismatch" | "recent_sign_in_required" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "body_timeout" | "already_running" | "already_set_up" | "client_has_dependents" | "client_is_public" | "detection_off" | "download_client_name_taken" | "email_taken" | "export_off" | "folder_taken" | "format_name_taken" | "grab_closed" | "grab_exists" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "issuer_has_links" | "issuer_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "library_busy" | "library_exists" | "no_download_client" | "no_playable_file" | "no_profile" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_runnable" | "not_running" | "not_usenet_client" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "path_mapping_taken" | "pause_unsupported" | "profile_name_taken" | "provider_has_dependents" | "provider_label_taken" | "public_url_required" | "reauthentication_required" | "request_exists" | "request_state" | "signin_provider_off" | "too_many_secrets" | "user_in_room" | "username_taken" | "body_too_large" | "unsupported_media_type" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "signin_provider_unreachable" | "no_providers" | "preparing" | "signin_busy" | "source_unavailable" | "transcode_busy" | "unhealthy";
+        ErrorCode: "dotted_setting_name" | "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_field" | "invalid_client_name" | "invalid_collection_id" | "invalid_cursor" | "invalid_dependents" | "invalid_device" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_provider_field" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_reason" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_segments" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_stream_layout" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_width" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "dav_needs_https" | "files_not_writable" | "forbidden" | "forbidden_origin" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "public_url_mismatch" | "recent_sign_in_required" | "device_sign_in_not_found" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "body_timeout" | "already_running" | "already_set_up" | "client_has_dependents" | "client_is_public" | "detection_off" | "device_sign_in_approved" | "device_sign_in_pending" | "download_client_name_taken" | "email_taken" | "export_off" | "folder_taken" | "format_name_taken" | "grab_closed" | "grab_exists" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "issuer_has_links" | "issuer_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "library_busy" | "library_exists" | "no_download_client" | "no_playable_file" | "no_profile" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_runnable" | "not_running" | "not_usenet_client" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "path_mapping_taken" | "pause_unsupported" | "profile_name_taken" | "provider_has_dependents" | "provider_label_taken" | "public_url_required" | "reauthentication_required" | "request_exists" | "request_state" | "signin_provider_off" | "too_many_secrets" | "user_in_room" | "username_taken" | "body_too_large" | "unsupported_media_type" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "signin_provider_unreachable" | "no_providers" | "preparing" | "signin_busy" | "source_unavailable" | "transcode_busy" | "unhealthy";
         User: {
             id: string;
             username: string;
@@ -8350,6 +8490,40 @@ export interface components {
             /** Format: date-time */
             expires_at: string;
             user: components["schemas"]["User"];
+        };
+        /** @description What a device says about itself. Each field is 1 to 128 characters after trimming, with no control characters. */
+        DeviceSignInStart: {
+            /** @example Infuse */
+            app_name: string;
+            app_version: string;
+            /** @description An id the device keeps for itself. */
+            device_id: string;
+            /** @example Living room TV */
+            device_name: string;
+        };
+        DeviceSignInStarted: {
+            /** @description Keep it on the device; it polls and redeems with it. Do not show it. */
+            secret: string;
+            /** @description Show it to the user. */
+            code: string;
+            /** Format: date-time */
+            expires_at: string;
+        };
+        DeviceSignInSecret: {
+            secret: string;
+        };
+        DeviceSignIn: {
+            /** @enum {string} */
+            state: "pending" | "approved";
+            code: string;
+            app_name: string;
+            app_version: string;
+            device_id: string;
+            device_name: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            expires_at: string;
         };
         /** @description Pass as `cursor` for the next page; null on the last page. */
         NextCursor: string | null;
@@ -13399,6 +13573,20 @@ export interface components {
             };
         };
         /**
+         * @description The user sent too many wrong device codes (`too_many_attempts`). The
+         *     wait applies even to a right code.
+         */
+        TooManyDeviceCodes: {
+            headers: {
+                /** @description Seconds to wait. */
+                "Retry-After"?: number;
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /**
          * @description The caller is not allowed to do this (`forbidden`: the operation needs
          *     an administrator).
          */
@@ -13480,6 +13668,8 @@ export interface components {
          */
         ImageWidth: number;
         Id: string;
+        /** @description The six-digit code the device shows. */
+        DeviceSignInCode: string;
         /**
          * @description What to do with the library files that stream from a source the
          *     request takes away (see `getDownloadClientDependents`). `keep`: the
@@ -21648,6 +21838,261 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+        };
+    };
+    startDeviceSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeviceSignInStart"];
+            };
+        };
+        responses: {
+            /** @description The sign-in started. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceSignInStarted"];
+                };
+            };
+            /**
+             * @description The body is malformed (`invalid_json`), or a device field is
+             *     empty, longer than 128 characters or has a control character
+             *     (`invalid_device`; `details.field` names it).
+             */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Too many sign-ins started (`rate_limited`). Wait `Retry-After` seconds. */
+            429: {
+                headers: {
+                    /** @description Seconds to wait. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    pollDeviceSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeviceSignInSecret"];
+            };
+        };
+        responses: {
+            /** @description The sign-in. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceSignIn"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            /** @description The sign-in is unknown, denied or expired (`device_sign_in_not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    redeemDeviceSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeviceSignInSecret"];
+            };
+        };
+        responses: {
+            /** @description Signed in. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            /**
+             * @description The sign-in is unknown, denied or expired, its user is disabled,
+             *     or its session ended (`device_sign_in_not_found`).
+             */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Nobody approved the sign-in yet (`device_sign_in_pending`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getDeviceSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The six-digit code the device shows. */
+                code: components["parameters"]["DeviceSignInCode"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The waiting sign-in. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceSignIn"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            /** @description No sign-in waits with the code (`device_sign_in_not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The sign-in is approved already (`device_sign_in_approved`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["TooManyDeviceCodes"];
+        };
+    };
+    approveDeviceSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The six-digit code the device shows. */
+                code: components["parameters"]["DeviceSignInCode"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The approved sign-in. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceSignIn"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            /** @description No sign-in waits with the code (`device_sign_in_not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The sign-in is approved already (`device_sign_in_approved`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["TooManyDeviceCodes"];
+        };
+    };
+    denyDeviceSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The six-digit code the device shows. */
+                code: components["parameters"]["DeviceSignInCode"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Refused. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            /** @description No sign-in waits with the code (`device_sign_in_not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The sign-in is approved already (`device_sign_in_approved`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["TooManyDeviceCodes"];
         };
     };
     listMyPasskeys: {

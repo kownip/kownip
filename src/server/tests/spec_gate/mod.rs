@@ -25,6 +25,7 @@ use crate::server::spec_check::Spec;
 mod access;
 mod accounts;
 mod acquisition;
+mod device_signin;
 mod events;
 mod exports;
 mod external;
@@ -93,6 +94,7 @@ areas! {
     access: access::every_route,
     catalog: titles::run,
     detection_off: segments::detection_off,
+    device_sign_in: device_signin::run,
     download_clients: acquisition::download_clients,
     event_stream: events::run,
     exports: exports::run,

@@ -1223,6 +1223,26 @@ CREATE TABLE login_codes (
 );
 CREATE INDEX login_codes_user_id ON login_codes (user_id);
 
+-- Devices with no keyboard (a TV app) that wait to sign in. The device keeps
+-- the secret (only its SHA-256 is stored) and shows the code; a signed-in user
+-- approves the code, which sets user_id. session_seal is the session token the
+-- redeem issued, sealed with a key made from the secret, so a retry gives the
+-- same session. A row goes when it expires.
+CREATE TABLE device_signins (
+	id           TEXT PRIMARY KEY,
+	secret_hash  TEXT NOT NULL UNIQUE,
+	code         TEXT NOT NULL UNIQUE,
+	app_name     TEXT NOT NULL,
+	app_version  TEXT NOT NULL,
+	device_id    TEXT NOT NULL,
+	device_name  TEXT NOT NULL,
+	created_at   BIGINT NOT NULL,
+	expires_at   BIGINT NOT NULL,
+	user_id      TEXT REFERENCES users (id) ON DELETE CASCADE,
+	approved_at  BIGINT,
+	session_seal TEXT
+);
+
 -- OIDC token signing keys. Only the public half is stored here (as a JWK);
 -- the private key is a file under <data dir>/oidc/, so a database read cannot
 -- sign a token. retired_at is set when a newer key takes over; a retired key
