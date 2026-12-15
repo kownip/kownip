@@ -1,7 +1,7 @@
-//! Catalog reads for any client: movie, series, season and episode details
-//! with their art, files and credits. Every call applies the caller's library
-//! grants itself: an item in a library the caller may not see reads as not
-//! found.
+//! Catalog reads for any client: title lists, and movie, series, season and
+//! episode details with their art, files and credits. Every call applies the
+//! caller's library grants itself: an item in a library the caller may not see
+//! reads as not found, and a list never holds one.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
@@ -27,6 +27,9 @@ pub enum ReadError {
         /// The id (or the season number) that was asked for.
         id: String,
     },
+    /// A list cursor that does not decode, or was made for another sort.
+    #[error("catalog: bad cursor")]
+    BadCursor,
     /// The store failed.
     #[error(transparent)]
     Catalog(#[from] Error),
@@ -297,6 +300,70 @@ pub struct SeriesEpisodes {
     pub episodes: Vec<EpisodeEntry>,
 }
 
+/// The titles a caller may list: every library they may see, or one
+/// library's own list. Only [`Reads`] makes one, so its scope is always the
+/// caller's.
+#[derive(Debug, Clone)]
+pub struct TitleSet {
+    scope: TitleScope,
+    library: Option<Library>,
+}
+
+impl TitleSet {
+    /// The library of a library's own list.
+    pub fn library(&self) -> Option<&Library> {
+        self.library.as_ref()
+    }
+}
+
+/// Where a page of titles starts.
+#[derive(Debug, Clone)]
+pub enum TitleStart {
+    /// After the row a cursor names.
+    After(TitleCursor),
+    /// After skipping this many rows from the top.
+    Offset(i64),
+}
+
+impl Default for TitleStart {
+    fn default() -> TitleStart {
+        TitleStart::Offset(0)
+    }
+}
+
+/// One page of a title list to read.
+#[derive(Debug, Clone)]
+pub struct TitleRequest {
+    /// The filters. A library's own list sets the kind, the library and
+    /// `include_wanted` itself.
+    pub filter: TitleFilter,
+    /// The order.
+    pub sort: TitleSort,
+    /// A title search; it needs one library (a library's own list, or one
+    /// `library_ids` entry).
+    pub search: String,
+    /// Where the page starts.
+    pub start: TitleStart,
+    /// Rows at most; `None` reads every row. `Some(0)` reads none, for a
+    /// count.
+    pub limit: Option<i64>,
+    /// Whether to count every title of the list.
+    pub total: bool,
+}
+
+/// One page of a title list.
+#[derive(Debug, Clone)]
+pub struct TitlePage {
+    /// The titles, in order.
+    pub items: Vec<TitleListing>,
+    /// Whether rows follow the page.
+    pub has_more: bool,
+    /// The cursor after the last row, when rows follow.
+    pub next: Option<TitleCursor>,
+    /// Every title of the list, when the request asked for it.
+    pub total: Option<i64>,
+}
+
 /// Reads catalog items for a signed-in caller.
 #[derive(Clone)]
 pub struct Reads {
@@ -313,6 +380,141 @@ impl Reads {
 
     async fn acquire(&self) -> ReadResult<moss_platform::db::DbConn> {
         Ok(self.store.db().acquire().await.map_err(Error::Db)?)
+    }
+
+    /// A page of the titles of every library the caller may see (`library`
+    /// `None`) or of one library's own list, on a connection of its own.
+    pub async fn titles(
+        &self,
+        user: Option<&User>,
+        library: Option<&str>,
+        request: TitleRequest,
+    ) -> ReadResult<TitlePage> {
+        let mut conn = self.acquire().await?;
+        let mut db = DbRef::Conn(&mut conn);
+        let set = match library {
+            Some(id) => self.library_titles_on(&mut db, user, id).await?,
+            None => self.visible_titles_on(&mut db, user).await?,
+        };
+        self.titles_on(&mut db, &set, request).await
+    }
+
+    /// The titles of every library the caller may see.
+    pub async fn visible_titles_on(
+        &self,
+        db: &mut DbRef<'_>,
+        user: Option<&User>,
+    ) -> ReadResult<TitleSet> {
+        let (all, libraries) =
+            identity::visible_libraries_on(Some(db), user, self.access.as_deref())
+                .await
+                .map_err(ReadError::Access)?;
+        Ok(TitleSet {
+            scope: TitleScope { all, libraries },
+            library: None,
+        })
+    }
+
+    /// A library's own list: its titles, monitored ones without a file too.
+    /// Not found when the library does not exist or the caller may not see
+    /// it.
+    pub async fn library_titles_on(
+        &self,
+        db: &mut DbRef<'_>,
+        user: Option<&User>,
+        library_id: &str,
+    ) -> ReadResult<TitleSet> {
+        let library = match self.store.get_library_on(db, library_id).await {
+            Ok(library) => library,
+            Err(Error::NotFound) => return Err(not_found("library", library_id)),
+            Err(e) => return Err(e.into()),
+        };
+        self.see_library(db, user, library_id, "library", library_id)
+            .await?;
+        library_title_kind(&library)?;
+        Ok(TitleSet {
+            scope: TitleScope {
+                all: false,
+                libraries: vec![library.id.clone()],
+            },
+            library: Some(library),
+        })
+    }
+
+    /// The stamps of the libraries in `set`. They move on every change its
+    /// list can show, so they make a cache tag.
+    pub async fn title_stamps_on(
+        &self,
+        db: &mut DbRef<'_>,
+        set: &TitleSet,
+    ) -> ReadResult<Vec<LibraryStamp>> {
+        Ok(self
+            .store
+            .library_stamps_on(db, set.scope.all, &set.scope.libraries)
+            .await?)
+    }
+
+    /// One page of `set`.
+    pub async fn titles_on(
+        &self,
+        db: &mut DbRef<'_>,
+        set: &TitleSet,
+        request: TitleRequest,
+    ) -> ReadResult<TitlePage> {
+        let mut filter = request.filter;
+        if let Some(library) = &set.library {
+            filter.kind = library_title_kind(library)?.to_string();
+            filter.library_ids = vec![library.id.clone()];
+            filter.include_wanted = true;
+        }
+        let (after, offset) = match request.start {
+            TitleStart::After(cursor) => {
+                if cursor.sort != request.sort.as_str() || cursor.valid().is_err() {
+                    return Err(ReadError::BadCursor);
+                }
+                (Some(cursor), 0)
+            }
+            TitleStart::Offset(offset) => (None, offset.max(0)),
+        };
+        let limit = request.limit.map(|limit| limit.max(0));
+        let query = TitleQuery {
+            scope: set.scope.clone(),
+            filter,
+            sort: request.sort.as_str().to_string(),
+            search: request.search,
+            after,
+            offset,
+            // One more row says whether another page follows.
+            limit: limit.map(|limit| limit.saturating_add(1)),
+        };
+        let mut items = match self.store.list_titles_on(db, &query).await {
+            Ok(items) => items,
+            Err(Error::BadCursor) => return Err(ReadError::BadCursor),
+            Err(e) => return Err(e.into()),
+        };
+        let has_more = limit.is_some_and(|limit| items.len() as i64 > limit);
+        if let Some(limit) = limit {
+            items.truncate(limit as usize);
+        }
+        let next = match items.last() {
+            Some(last) if has_more => Some(TitleCursor {
+                sort: query.sort.clone(),
+                key: last.key.clone(),
+                id: last.id().to_string(),
+            }),
+            _ => None,
+        };
+        let total = if request.total {
+            Some(self.store.count_titles_on(db, &query).await?)
+        } else {
+            None
+        };
+        Ok(TitlePage {
+            items,
+            has_more,
+            next,
+            total,
+        })
     }
 
     /// A movie, on a connection of its own.
@@ -777,6 +979,19 @@ impl Reads {
                 .await?;
         }
         Ok(credits)
+    }
+}
+
+/// The title kind a library lists.
+fn library_title_kind(library: &Library) -> ReadResult<&'static str> {
+    match library.kind.as_str() {
+        KIND_MOVIES => Ok(TITLE_MOVIE),
+        KIND_SHOWS => Ok(TITLE_SERIES),
+        other => Err(Error::Message(format!(
+            "library {:?} has unknown kind {other:?}",
+            library.id
+        ))
+        .into()),
     }
 }
 

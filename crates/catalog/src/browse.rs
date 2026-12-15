@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use super::reads::{
     EpisodeArt, EpisodeEntry, FileDetail, ImageRef, Rating, ReadError, Reads, SeasonSummary,
-    MAX_CREDITS,
+    TitleRequest, TitleSet, TitleStart, MAX_CREDITS,
 };
 use super::*;
 
@@ -230,34 +230,23 @@ impl Handler {
             .await
     }
 
-    async fn title_scope(
-        &self,
-        db: Option<&mut DbRef<'_>>,
-        user: Option<&identity::User>,
-    ) -> R<TitleScope> {
-        let (all, libraries) = identity::visible_libraries_on(db, user, self.access())
-            .await
-            .map_err(Failure::Internal)?;
-        Ok(TitleScope { all, libraries })
-    }
-
-    /// Sets the caching headers of a title or row response and, when the client
-    /// already holds it, answers 304. The returned ETag is the one to send with
-    /// the body: the stamps are read once, not again for the 200 (profile P3).
-    async fn revalidate(
+    /// Answers one page of `set`: a 304 while the client's copy is current,
+    /// else the page with its ETag. The stamps are read once, not again for
+    /// the 200 (profile P3).
+    async fn title_response(
         &self,
         db: &mut DbRef<'_>,
-        path: &str,
-        query: &str,
+        set: &TitleSet,
+        uri: &http::Uri,
         headers: &http::HeaderMap,
-        scope: &TitleScope,
-    ) -> R<Revalidated> {
+        page: TitleRequest,
+    ) -> R<Response> {
         let stamps = self
-            .store
-            .library_stamps_on(db, scope.all, &scope.libraries)
+            .reads
+            .title_stamps_on(db, set)
             .await
-            .map_err(Failure::internal)?;
-        let etag = title_etag(path, query, &stamps);
+            .map_err(read_failure)?;
+        let etag = title_etag(uri.path(), uri.query().unwrap_or(""), &stamps);
         if if_none_match(headers, &etag) {
             let mut response = Response::new(Body::empty());
             *response.status_mut() = StatusCode::NOT_MODIFIED;
@@ -269,47 +258,30 @@ impl Handler {
                 header::CACHE_CONTROL,
                 HeaderValue::from_static(TITLE_CACHE_CONTROL),
             );
-            return Ok(Revalidated::NotModified(response));
+            return Ok(response);
         }
-        Ok(Revalidated::Fresh(etag))
-    }
-
-    fn with_cache(mut response: Response, etag: &str) -> Response {
-        if let Ok(value) = HeaderValue::from_str(etag) {
+        let page = self
+            .reads
+            .titles_on(db, set, page)
+            .await
+            .map_err(read_failure)?;
+        let body = TitleListResponse {
+            items: title_items(&page.items),
+            has_more: page.has_more,
+            next_cursor: page
+                .next
+                .map(|cursor| encode_cursor(&cursor.sort, &cursor.key, &cursor.id)),
+            total: page.total,
+        };
+        let mut response = api::write_json(StatusCode::OK, &body);
+        if let Ok(value) = HeaderValue::from_str(&etag) {
             response.headers_mut().insert(header::ETAG, value);
         }
         response.headers_mut().insert(
             header::CACHE_CONTROL,
             HeaderValue::from_static(TITLE_CACHE_CONTROL),
         );
-        response
-    }
-
-    async fn title_page(
-        &self,
-        db: &mut DbRef<'_>,
-        q: TitleQuery,
-        limit: i64,
-    ) -> R<(Vec<TitleListing>, bool, Option<String>)> {
-        let mut q = q;
-        q.limit = limit + 1;
-        let rows = match self.store.list_titles_on(db, &q).await {
-            Ok(rows) => rows,
-            Err(Error::BadCursor) => return Err(invalid_cursor()),
-            Err(e) => return Err(Failure::internal(e)),
-        };
-        let has_more = rows.len() as i64 > limit;
-        let mut rows = rows;
-        if has_more {
-            rows.truncate(limit as usize);
-        }
-        let next = if has_more {
-            let last = rows.last().ok_or_else(|| internal("empty page"))?;
-            Some(encode_cursor(&q.sort, &last.key, last.id()))
-        } else {
-            None
-        };
-        Ok((rows, has_more, next))
+        Ok(response)
     }
 
     // --- lists ---------------------------------------------------------
@@ -463,47 +435,28 @@ async fn list_all_titles(
     let query = request.uri().query().unwrap_or("").to_string();
     let lq = parse_list_query(&query, TitleSort::AddedDesc)?;
     let filter = parse_title_filter(&query)?;
+    let paging = parse_offset_paging(&query, lq.after.is_some())?;
     let mut conn = h.acquire().await?;
     let mut db = DbRef::Conn(&mut conn);
-    let scope = h.title_scope(Some(&mut db), Some(&user)).await?;
-    let etag = match h
-        .revalidate(
-            &mut db,
-            request.uri().path(),
-            request.uri().query().unwrap_or(""),
-            request.headers(),
-            &scope,
-        )
-        .await?
-    {
-        Revalidated::NotModified(response) => return Ok(response),
-        Revalidated::Fresh(etag) => etag,
+    let set = h
+        .reads
+        .visible_titles_on(&mut db, Some(&user))
+        .await
+        .map_err(read_failure)?;
+    let start = match lq.after {
+        Some(cursor) => TitleStart::After(cursor),
+        None => TitleStart::Offset(paging.offset),
     };
-    let (rows, has_more, next) = h
-        .title_page(
-            &mut db,
-            TitleQuery {
-                scope: scope.clone(),
-                filter,
-                sort: lq.sort.as_str().to_string(),
-                search: lq.search.clone(),
-                after: lq.after.clone(),
-                limit: 0,
-            },
-            lq.limit,
-        )
-        .await?;
-    Ok(Handler::with_cache(
-        api::write_json(
-            StatusCode::OK,
-            &TitleListResponse {
-                items: title_items(&rows),
-                has_more,
-                next_cursor: next,
-            },
-        ),
-        &etag,
-    ))
+    let page = TitleRequest {
+        filter,
+        sort: lq.sort,
+        search: lq.search,
+        start,
+        limit: Some(lq.limit),
+        total: paging.total,
+    };
+    h.title_response(&mut db, &set, request.uri(), request.headers(), page)
+        .await
 }
 
 /// GET `/api/v1/rows`, as a request handler.
@@ -544,45 +497,21 @@ async fn get_row(
     let filter = parse_title_filter(&query)?;
     let mut conn = h.acquire().await?;
     let mut db = DbRef::Conn(&mut conn);
-    let scope = h.title_scope(Some(&mut db), Some(&user)).await?;
-    let etag = match h
-        .revalidate(
-            &mut db,
-            request.uri().path(),
-            request.uri().query().unwrap_or(""),
-            request.headers(),
-            &scope,
-        )
-        .await?
-    {
-        Revalidated::NotModified(response) => return Ok(response),
-        Revalidated::Fresh(etag) => etag,
+    let set = h
+        .reads
+        .visible_titles_on(&mut db, Some(&user))
+        .await
+        .map_err(read_failure)?;
+    let page = TitleRequest {
+        filter,
+        sort: template.sort,
+        search: String::new(),
+        start: lq.after.map(TitleStart::After).unwrap_or_default(),
+        limit: Some(lq.limit),
+        total: false,
     };
-    let (rows, has_more, next) = h
-        .title_page(
-            &mut db,
-            TitleQuery {
-                scope: scope.clone(),
-                filter,
-                sort: template.sort.as_str().to_string(),
-                search: String::new(),
-                after: lq.after.clone(),
-                limit: 0,
-            },
-            lq.limit,
-        )
-        .await?;
-    Ok(Handler::with_cache(
-        api::write_json(
-            StatusCode::OK,
-            &TitleListResponse {
-                items: title_items(&rows),
-                has_more,
-                next_cursor: next,
-            },
-        ),
-        &etag,
-    ))
+    h.title_response(&mut db, &set, request.uri(), request.headers(), page)
+        .await
 }
 
 /// GET `/api/v1/libraries/{id}/titles`.
@@ -597,76 +526,21 @@ async fn list_titles(
     // access check, the stamps and the page share it (handoff O34).
     let mut conn = h.acquire().await?;
     let mut db = DbRef::Conn(&mut conn);
-    let library = match h.store.get_library_on(&mut db, &library_id).await {
-        Ok(library) => library,
-        Err(Error::NotFound) => return Err(not_found("library", &library_id)),
-        Err(e) => return Err(Failure::internal(e)),
+    let set = h
+        .reads
+        .library_titles_on(&mut db, Some(&user), &library_id)
+        .await
+        .map_err(read_failure)?;
+    let page = TitleRequest {
+        filter: TitleFilter::default(),
+        sort: lq.sort,
+        search: lq.search,
+        start: lq.after.map(TitleStart::After).unwrap_or_default(),
+        limit: Some(lq.limit),
+        total: false,
     };
-    h.guard_library(
-        Some(&mut db),
-        Some(&user),
-        &library_id,
-        "library",
-        &library_id,
-    )
-    .await?;
-    let kind = match library.kind.as_str() {
-        KIND_MOVIES => TITLE_MOVIE,
-        KIND_SHOWS => TITLE_SERIES,
-        other => {
-            return Err(Failure::internal(super::Error::Message(format!(
-                "library {:?} has unknown kind {other:?}",
-                library.id
-            ))))
-        }
-    };
-    let scope = TitleScope {
-        all: false,
-        libraries: vec![library_id.clone()],
-    };
-    let etag = match h
-        .revalidate(
-            &mut db,
-            request.uri().path(),
-            request.uri().query().unwrap_or(""),
-            request.headers(),
-            &scope,
-        )
-        .await?
-    {
-        Revalidated::NotModified(response) => return Ok(response),
-        Revalidated::Fresh(etag) => etag,
-    };
-    let (rows, has_more, next) = h
-        .title_page(
-            &mut db,
-            TitleQuery {
-                scope: scope.clone(),
-                filter: TitleFilter {
-                    kind: kind.to_string(),
-                    library_ids: vec![library_id.clone()],
-                    include_wanted: true,
-                    ..TitleFilter::default()
-                },
-                sort: lq.sort.as_str().to_string(),
-                search: lq.search.clone(),
-                after: lq.after.clone(),
-                limit: 0,
-            },
-            lq.limit,
-        )
-        .await?;
-    Ok(Handler::with_cache(
-        api::write_json(
-            StatusCode::OK,
-            &TitleListResponse {
-                items: title_items(&rows),
-                has_more,
-                next_cursor: next,
-            },
-        ),
-        &etag,
-    ))
+    h.title_response(&mut db, &set, request.uri(), request.headers(), page)
+        .await
 }
 
 /// GET `/api/v1/movies/{id}`.
@@ -1162,6 +1036,8 @@ struct TitleListResponse {
     items: Vec<TitleItem>,
     has_more: bool,
     next_cursor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    total: Option<i64>,
 }
 
 /// One title in a list: Go's `[]titleJSON`, whose elements carry the movie or
@@ -1821,6 +1697,7 @@ fn not_found(resource: &'static str, id: &str) -> Failure {
 fn read_failure(error: ReadError) -> Failure {
     match error {
         ReadError::NotFound { resource, id } => not_found(resource, &id),
+        ReadError::BadCursor => invalid_cursor(),
         ReadError::Catalog(e) => Failure::internal(e),
         ReadError::Access(e) => Failure::Internal(e),
     }
@@ -1828,10 +1705,6 @@ fn read_failure(error: ReadError) -> Failure {
 
 fn invalid_cursor() -> Failure {
     api::invalid_cursor().into()
-}
-
-fn internal(message: &str) -> Failure {
-    Failure::internal(Error::Message(message.to_string()))
 }
 
 struct ListQuery {
@@ -1893,6 +1766,60 @@ fn parse_list_query(raw: &str, default_sort: TitleSort) -> R<ListQuery> {
         after,
         search,
     })
+}
+
+/// The offset paging of `/api/v1/titles`.
+struct OffsetPaging {
+    offset: i64,
+    total: bool,
+}
+
+/// Reads `offset` and `total`. An offset with a cursor is refused: a page
+/// starts at one or the other.
+fn parse_offset_paging(raw: &str, has_cursor: bool) -> R<OffsetPaging> {
+    let query = Query::parse(raw)?;
+    let mut offset = 0;
+    if let Some(value) = query.get("offset").filter(|v| !v.is_empty()) {
+        offset = match value.parse::<i64>() {
+            Ok(n) if n >= 0 => n,
+            _ => {
+                return Err(api::Invalid::new(
+                    "offset",
+                    api::Expected::Integer,
+                    api::Got::of_integer(value),
+                )
+                .min(0)
+                .error(
+                    crate::codes::INVALID_OFFSET,
+                    "offset must be a whole number, 0 or more",
+                )
+                .into())
+            }
+        };
+        if has_cursor {
+            return Err(
+                api::Invalid::new("offset", api::Expected::Integer, api::Got::Invalid)
+                    .error(
+                        crate::codes::INVALID_OFFSET,
+                        "send cursor or offset, not both",
+                    )
+                    .into(),
+            );
+        }
+    }
+    let total = match query.get("total").unwrap_or("") {
+        "" | "false" => false,
+        "true" => true,
+        _ => {
+            return Err(
+                api::Invalid::new("total", api::Expected::OneOf, api::Got::Unknown)
+                    .allowed(["true", "false"])
+                    .error(api::codes::INVALID_QUERY, "total must be true or false")
+                    .into(),
+            )
+        }
+    };
+    Ok(OffsetPaging { offset, total })
 }
 
 fn parse_limit(raw: Option<&str>) -> R<i64> {
@@ -2057,15 +1984,6 @@ fn decode_cursor(raw: &str) -> R<TitleCursor> {
 }
 
 // --- caching -----------------------------------------------------------
-
-/// What [`Handler::revalidate`] answered: a ready 304, or the ETag for the 200
-/// it lets the caller build.
-enum Revalidated {
-    /// The client already holds the response.
-    NotModified(Response),
-    /// The ETag to send with the body.
-    Fresh(String),
-}
 
 /// The ETag of a title or row response: the route, its query and the stamp of
 /// each library in scope. Any change to those changes the tag.

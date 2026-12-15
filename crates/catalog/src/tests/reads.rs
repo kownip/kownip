@@ -4,7 +4,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::*;
-use crate::reads::{Availability, EpisodeArt, ImageRef, ReadError, Reads};
+use crate::reads::{
+    Availability, EpisodeArt, ImageRef, ReadError, Reads, TitleRequest, TitleStart,
+};
 use moss_platform::identity::{self, User};
 
 /// Each user sees the libraries listed for them.
@@ -200,4 +202,125 @@ async fn a_series_reads_its_seasons_and_episodes() {
         .expect("episodes of season 2");
     assert_eq!(other.seasons.len(), 1, "every season is listed");
     assert!(other.episodes.is_empty());
+}
+
+fn by_title(start: TitleStart, limit: Option<i64>, total: bool) -> TitleRequest {
+    TitleRequest {
+        filter: TitleFilter::default(),
+        sort: TitleSort::Title,
+        search: String::new(),
+        start,
+        limit,
+        total,
+    }
+}
+
+fn names(page: &crate::reads::TitlePage) -> Vec<String> {
+    super::store::title_names(&page.items)
+}
+
+#[tokio::test]
+async fn title_lists_page_by_offset_inside_the_grants() {
+    let (store, _db) = clock_store().await;
+    let films = library(&store).await;
+    let more = library_named(&store, "More films", KIND_MOVIES).await;
+    let shows = show_library(&store).await;
+    for (library, title) in [(&films, "Alpha"), (&films, "Bravo"), (&more, "Charlie")] {
+        let movie = movie(&store, library, title, 0).await;
+        file(&store, library, &movie, &format!("{title}.mkv")).await;
+    }
+    playable_series(&store, &shows, "Delta").await;
+    let reads = reads_for(&store, &[("viewer", &[films.id.as_str()])]);
+    let viewer = user("viewer");
+
+    let page = reads
+        .titles(
+            Some(&viewer),
+            None,
+            by_title(TitleStart::Offset(1), Some(1), true),
+        )
+        .await
+        .expect("page");
+    assert_eq!(names(&page), ["Bravo"]);
+    assert!(!page.has_more);
+    assert!(page.next.is_none());
+    assert_eq!(page.total, Some(2), "only the films the viewer may see");
+
+    let every = reads
+        .titles(
+            Some(&viewer),
+            None,
+            by_title(TitleStart::Offset(0), None, false),
+        )
+        .await
+        .expect("every row");
+    assert_eq!(names(&every), ["Alpha", "Bravo"]);
+    assert_eq!(every.total, None);
+
+    let count = reads
+        .titles(
+            Some(&viewer),
+            None,
+            by_title(TitleStart::Offset(0), Some(0), true),
+        )
+        .await
+        .expect("count");
+    assert!(count.items.is_empty());
+    assert_eq!(count.total, Some(2));
+
+    let admin = User {
+        is_admin: true,
+        ..user("root")
+    };
+    let all = reads
+        .titles(
+            Some(&admin),
+            None,
+            by_title(TitleStart::Offset(2), Some(1), true),
+        )
+        .await
+        .expect("admin page");
+    assert_eq!(names(&all), ["Charlie"]);
+    assert!(all.has_more);
+    assert_eq!(all.total, Some(4));
+    let next = all.next.expect("a cursor after Charlie");
+    let rest = reads
+        .titles(
+            Some(&admin),
+            None,
+            by_title(TitleStart::After(next.clone()), None, false),
+        )
+        .await
+        .expect("after the cursor");
+    assert_eq!(names(&rest), ["Delta"]);
+    let wrong_sort = TitleRequest {
+        sort: TitleSort::AddedDesc,
+        ..by_title(TitleStart::After(next), None, false)
+    };
+    assert!(matches!(
+        reads.titles(Some(&admin), None, wrong_sort).await,
+        Err(ReadError::BadCursor)
+    ));
+
+    // A library's own list, inside the grants.
+    let own = reads
+        .titles(
+            Some(&viewer),
+            Some(&films.id),
+            by_title(TitleStart::Offset(1), Some(5), true),
+        )
+        .await
+        .expect("own list");
+    assert_eq!(names(&own), ["Bravo"]);
+    assert_eq!(own.total, Some(2));
+    is_not_found(
+        &reads
+            .titles(
+                Some(&viewer),
+                Some(&more.id),
+                by_title(TitleStart::Offset(0), None, false),
+            )
+            .await,
+        "library",
+    );
 }

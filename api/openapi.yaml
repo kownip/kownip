@@ -6068,8 +6068,11 @@ paths:
         Only titles with a live video file are listed, unless `requested` is
         true: then monitored titles with no file yet are listed too.
         Each entry carries `kind` (`movie` or `series`) and `library_id`.
-        Paging is by cursor only: `has_more` says whether another page exists,
-        and there is no total. Sorts are `added_desc` (the default),
+        A page starts after a `cursor` or after skipping `offset` rows, not
+        both (`invalid_offset`). `has_more` says whether another page exists,
+        and `next_cursor` continues after the page either way. With
+        `total=true` the response also carries `total`, the number of titles
+        the filters match. Sorts are `added_desc` (the default),
         `release_desc`, `rating_desc`, `episode_added_desc`,
         `episode_aired_desc` and `title`. There is no free-form query;
         `q` is accepted only on a library's list.
@@ -6086,6 +6089,14 @@ paths:
       parameters:
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
+        - name: offset
+          in: query
+          description: Rows to skip from the top of the list. Not with `cursor`.
+          schema: { type: integer, minimum: 0, default: 0 }
+        - name: total
+          in: query
+          description: Also answer `total`, the number of titles the filters match.
+          schema: { type: boolean, default: false }
         - $ref: "#/components/parameters/TitleSort"
         - $ref: "#/components/parameters/FilterKind"
         - $ref: "#/components/parameters/FilterLibraryId"
@@ -12375,6 +12386,7 @@ components:
         - `invalid_name` (400): The name is empty or too long.
         - `invalid_naming` (400): The naming settings break a rule; `details` lists every violation.
         - `invalid_note` (400): The note is too long.
+        - `invalid_offset` (400): The offset is not a whole number of 0 or more, or came with a cursor.
         - `invalid_passkey_name` (400): The passkey name must be 1 to 64 characters.
         - `invalid_password` (400): The new password does not meet the rules.
         - `invalid_path` (400): The path is missing or invalid.
@@ -12539,6 +12551,7 @@ components:
         - invalid_name
         - invalid_naming
         - invalid_note
+        - invalid_offset
         - invalid_passkey_name
         - invalid_password
         - invalid_path
@@ -14426,6 +14439,10 @@ components:
           type: boolean
           description: True when another page follows; `next_cursor` is then set.
         next_cursor: { $ref: "#/components/schemas/NextCursor" }
+        total:
+          type: integer
+          minimum: 0
+          description: Every title the filters match. Only when `listAllTitles` is asked with `total=true`.
     Title:
       description: >-
         One entry of `listTitles`. `kind` says which list-item shape it is.
