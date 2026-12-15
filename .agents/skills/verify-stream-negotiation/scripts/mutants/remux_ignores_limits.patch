@@ -1,0 +1,12 @@
+diff --git a/crates/playback/src/selection/mod.rs b/crates/playback/src/selection/mod.rs
+index 250e10e4..09e7cc40 100644
+--- a/crates/playback/src/selection/mod.rs
++++ b/crates/playback/src/selection/mod.rs
+@@ -1348,7 +1348,6 @@ fn tracks_fit_profile(tracks: &[Track], video: i64, audio: i64, profile: &Client
+         if track.track_type == TRACK_VIDEO && track.number == video {
+             if !codec_allowed(track, &profile.video_codecs)
+                 || !video_within_limits(track, profile)
+-                || limits::video_misfit(track, &profile.video_limits).is_some()
+             {
+                 return false;
+             }

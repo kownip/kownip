@@ -1,0 +1,13 @@
+diff --git a/crates/playback/src/selection/mod.rs b/crates/playback/src/selection/mod.rs
+index 250e10e4..ed48353f 100644
+--- a/crates/playback/src/selection/mod.rs
++++ b/crates/playback/src/selection/mod.rs
+@@ -1005,7 +1005,7 @@ fn transcode_spec(preset: Option<Preset>, profile: ClientProfile, burn: i64) ->
+ /// `max_bitrate_bps`: nine tenths of it, the rest left for audio and the
+ /// container. Zero is no cap.
+ fn video_bitrate_cap(profile: &ClientProfile) -> u64 {
+-    if profile.max_bitrate_bps <= 0 {
++    if true {
+         return 0;
+     }
+     (profile.max_bitrate_bps as u64) / 10 * 9
