@@ -61,9 +61,12 @@
     }
     .acq-focus-clear:hover { color: var(--text); background: var(--active); }
     .acq-focus-clear:focus-visible:where([data-input-mode="keyboard"] *) { outline: 0; box-shadow: 0 0 0 2px var(--text); }
-    /* The Download page's queue, history and one request's downloads: a summary line, then a dt-flat table
-       (dl-table) of tall rows. A cell has a title line (dl-t1) and a faint line under it (dl-t2); the status
-       cell has its word and percent, a bar, and a detail line (dl-t3). Tone classes set --tone. */
+    /* The Download page's queue, history, blocklist and one request's downloads: a summary line, then a dt-flat
+       table (dl-table) of one-line rows, in the manner of sonarr. A cell has its main text (dl-t1) and may have a
+       faint second text (dl-t2): the table shows the episode's title after its number and leaves out the others
+       (the release name, the client), which the cell's hover text and the card layout show. The status cell has
+       its word, a faint detail (dl-t3) and the percent on one line, and a thin bar under them. Tone classes set
+       --tone. */
     .tone-positive { --tone: var(--pill-positive-ink); }
     .tone-warning { --tone: var(--pill-warning-ink); }
     .tone-negative { --tone: var(--pill-negative-ink); }
@@ -82,31 +85,41 @@
     }
     .dt.dl-table {
       thead th { padding-inline: var(--gap); }
-      tbody td { height: var(--row-h-tall); padding: var(--space-md) var(--gap); vertical-align: middle; }
+      tbody td { height: var(--row-h-dense); padding: var(--space-2xs) var(--gap); font-size: var(--fs-sm); vertical-align: middle; }
       .dl-t1, .dl-t2, .dl-t3 { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .dl-t1 { color: var(--text); font-weight: 600; }
-      .dl-t2 { margin-top: 4px; color: var(--faint); font-size: var(--fs-xs); }
+      .dl-t1 { color: var(--text); font-weight: 500; }
+      .dl-t2 { color: var(--faint); font-size: var(--fs-xs); }
+      :is(td.dl-title, td.dl-when) .dl-t2 { display: none; }
+      /* `3x12 (60) · Episode title` on one line. */
+      td.dl-episode { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      td.dl-episode :is(.dl-t1, .dl-t2) { display: inline; }
+      td.dl-episode .dl-t2 { font-size: var(--fs-sm); }
+      td.dl-episode .dl-t2::before { content: " · "; }
       .dl-ep, .dl-date { font-weight: 500; font-variant-numeric: tabular-nums; }
       .dl-abs { color: var(--muted); font-weight: 400; }
-      :is(.dl-quality, .dl-result) .pill { max-width: 100%; }
+      :is(.dl-quality, .dl-result) .pill { max-width: 100%; height: 24px; padding-inline: 8px; font-size: var(--fs-xs); }
       a.dl-link { text-decoration: none; }
       a.dl-link:hover { text-decoration: underline; text-underline-offset: 3px; }
       a.dl-link:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 2px; border-radius: var(--radius-item); }
-      .dl-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+      .dl-chips { display: flex; gap: 4px; overflow: hidden; }
       :is(.dl-cf, .dl-lang) {
-        display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: 24px; padding: 0 10px;
+        display: inline-flex; flex: none; align-items: center; gap: 6px; max-width: 100%; height: 22px; padding: 0 8px;
         overflow: hidden; border-radius: var(--radius-control); font-size: var(--fs-xs); white-space: nowrap; text-overflow: ellipsis;
       }
       .dl-cf { background: var(--pill-positive-bg); color: var(--pill-positive-ink); }
       .dl-cf-score { font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; opacity: .75; }
       .dl-lang { border: 1px solid var(--surface-line); color: var(--muted); }
-      .dl-st { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2xs); font-size: var(--fs-sm); }
-      .dl-word { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--tone); font-weight: 500; }
-      .dl-pct { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
-      .dl-bar { display: block; height: 6px; margin-top: 8px; overflow: hidden; border-radius: var(--radius-control); background: var(--surface-line); }
+      .dl-st { display: flex; align-items: center; gap: 8px; min-width: 0; }
+      .dl-word { flex: none; color: var(--tone); font-weight: 500; }
+      .dl-st .pill { flex: none; }
+      .dl-st .dl-t3 { flex: 0 1 auto; min-width: 0; }
+      .dl-pct { flex: none; margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+      .dl-bar { display: block; height: 3px; margin-top: 6px; overflow: hidden; border-radius: var(--radius-control); background: var(--surface-line); }
       .dl-bar > span { display: block; height: 100%; border-radius: inherit; background: var(--tone); transition: width var(--dur-base) var(--ease-soft); }
-      .dl-t3 { margin-top: 6px; color: var(--faint); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
-      .dl-t3.dl-error { color: var(--pill-negative-ink); }
+      .dl-t3 { color: var(--faint); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+      .dl-t3.dl-error { color: color-mix(in srgb, var(--pill-negative-ink) 80%, transparent); }
+      /* The blocklist's reason is the row's subject: the text colour, muted. */
+      td.dl-reason .dl-t3 { color: var(--muted); font-size: var(--fs-sm); }
       td.dl-act { text-align: right; }
       .dl-acts { display: inline-flex; align-items: center; justify-content: flex-end; gap: 2px; }
       .dl-ib { width: var(--control-height); height: var(--control-height); margin: 0; }
@@ -129,8 +142,12 @@
         tbody td { height: auto; padding: 0; }
         tbody td:empty { display: none; }
         td.dl-title { grid-column: 1; grid-row: 1; align-self: center; }
-        /* The title wraps, a release name with no spaces too. The phone card has no release-name line. */
-        td.dl-title .dl-t1 { font-size: var(--fs-base); white-space: normal; overflow-wrap: anywhere; }
+        /* The title wraps, a release name with no spaces too, to two lines at most; the hover text has it whole.
+           The phone card has no release-name line. */
+        td.dl-title .dl-t1 {
+          display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
+          font-size: var(--fs-base); white-space: normal; overflow-wrap: anywhere;
+        }
         td.dl-title .dl-t2 { display: none; }
         td.dl-act { grid-column: 2; grid-row: 1; align-self: start; }
         td:is(.dl-episode, .dl-quality, .dl-formats, .dl-status, .dl-result, .dl-when) { grid-column: 1 / -1; }

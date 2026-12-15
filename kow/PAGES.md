@@ -177,18 +177,20 @@ now, and the old `/releases/settings/<tab>` and `/download/settings/<tab>` links
   strip.
 - **Download** (`pages/Download.tsx`, `/download`): the queue, with no tab strip, polled every 10 seconds. A summary
   line (`6 in the queue · 2 downloading · 1 needs you · 9.6 GB left`) is over a `dt-flat` table (`dl-table`, rows of
-  `--row-h-tall`): Title (the title, with a film's year, over the release name; a link to the title page with the hero
-  expanded when the grab names its title row), Episode (`3x12 (60)` over the episode's title, `2x01–10` over
-  `10 episodes`, or `Film`; a link to the title page with the hero collapsed, focused on the first episode), Quality (a
-  neutral pill), Formats (the custom formats the release matched, each with its score, then its languages), Status (the word in its tone
-  with the percent, a bar while the percent is known, then the sizes and time left, the check's step, or the error),
+  `--row-h-dense`, one line each as in sonarr; a cell's hover text has what it cuts): Title (the title, with a film's
+  year; the release name is its hover text; a link to the title page with the hero expanded when the grab names its
+  title row), Episode (`3x12 (60) · the episode's title`, `2x01–10 · 10 episodes`, or `Film`; a link to the title page with the hero collapsed, focused on the first episode), Quality (a
+  neutral pill), Formats (the custom formats the release matched, each with its score, then its languages), Status (the word in its tone,
+  then the sizes and time left, the check's step, or the error, then the percent, over a thin bar while the percent
+  is known),
   and the actions: Retry import on a failed import, Pause or Resume where the client can pause, Remove (asks first and
   can add the release to the blocklist). With a pointer at table width the icon buttons show on the hovered row.
-  Below 1320px the rows are cards. `?request=` and `?grab=` show those downloads in the same columns plus Grabbed,
+  Below 1320px the rows are cards, the title two lines at most. `?request=` and `?grab=` show those downloads in the same columns plus Grabbed,
   under a chip back to the whole queue. **History** (`/download/history`: imported, failed, lost and removed
-  downloads, newest first, in the same Title, Episode, Quality and Formats columns, then Result (a pill over the reason) and
-  Grabbed (a short date over the client), under a summary line of the loaded rows; "Show older downloads" loads the
-  next page), **Blocklist** (`/download/blocklist`), **Indexers** (`/download/indexers`) and
+  downloads, newest first, in the same Title, Episode, Quality and Formats columns, then Result (a pill, then the reason) and
+  Grabbed (a short date; the client is its hover text), under a summary line of the loaded rows; "Show older downloads" loads the
+  next page), **Blocklist** (`/download/blocklist`: the same one-line rows, newest first: Release (the title as the indexer
+  sent it), Reason (why, without the file name), Added, and a Remove icon button), **Indexers** (`/download/indexers`) and
   **Download Clients** (`/download/clients`, with remote path mappings) are pages of their own, under one tab strip.
   Add and edit open a centred dialog (`IndexerModal`, `ClientModal`; `Drawer variant="modal"`,
   `--modal-w-form` wide) with Delete at the left of the footer and Test, Cancel and Save at the right. The form is
