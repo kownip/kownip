@@ -1,7 +1,7 @@
 # kownip verification map
 
 This folder is the maintained list of what kownip does for a user and what proves that it works. Read this index,
-then use the feature file as the recipe. The map covers search, the Home layout on wide windows, the settings pages at every width, the Segments tab, the Reduce motion preference, player seeking, the Player settings page, the player subtitle size, the player's quality names and PGS subtitles, the acquisition switch, what the app hides while acquisition is off, and a 4K film from Usenet on demand on a new server. Add other features with the
+then use the feature file as the recipe. The map covers search, the Home layout on wide windows, the settings pages at every width, the Segments tab, the Reduce motion preference, player seeking, the Player settings page, the player subtitle size, the player's quality names and PGS subtitles, the player's debug info, the acquisition switch, what the app hides while acquisition is off, and a 4K film from Usenet on demand on a new server. Add other features with the
 same shape.
 
 ## Baseline preconditions
@@ -53,6 +53,7 @@ Each feature file starts with an H1 and one paragraph on what the user sees. The
 | Player settings: Video and Audio rows that work, and the player following them | [player-settings.md](./player-settings.md) | `player-settings` | passes, desktop and `--phone` (2026-12-14) |
 | Player subtitle size against the picture when the window changes shape | [player-subtitle-size.md](./player-subtitle-size.md) | `player-subtitle-size` | passes (2026-12-14, after the format tags) |
 | Player quality names (4K, Original tag) and PGS subtitles drawn in the browser | [player-quality-pgs.md](./player-quality-pgs.md) | `player-quality-pgs` | passes (2026-12-14) |
+| Player debug info: the Other settings tab and the panel, desktop and phone | [player-debug-info.md](./player-debug-info.md) | `player-debug-info`, and `player-debug-info --phone`, after `launch --fresh` | passes (2026-12-14) |
 | Settings pages at ultrawide, desktop and phone: layout, width, no errors | [settings-pages.md](./settings-pages.md) | `settings-pages` | passes (2026-12-14) |
 | Segments tab of the Library settings, desktop and phone | [segments.md](./segments.md) | `segments`, and `segments --phone`, after `launch --fresh` | passes (2026-12-14) |
 | The acquisition switch (off, on, off) | [acquisition.md](./acquisition.md) | `acquisition`, after `launch --fresh` | fails at `acq-default` on the `usenet.layouts` app bug (2026-12-14, Gotchas); passes past it |

@@ -26,6 +26,32 @@ function sdrDisplayWithFallback(): boolean {
   return Hls.isSupported() && typeof matchMedia === 'function' && !matchMedia('(dynamic-range: high)').matches
 }
 
+/** What HLS.js knows about the stream it plays. */
+export interface HlsStats {
+  version: string
+  /** The codecs of the stream as its playlist names them ("avc1.640028"). */
+  videoCodec?: string
+  audioCodec?: string
+  /** The measured download speed, in bits per second. */
+  bandwidth?: number
+}
+
+const hlsPlayers = new WeakMap<HTMLVideoElement, Hls>()
+
+/** The HLS.js facts of the stream on `video`; undefined when the browser plays it with its own HLS. */
+export function hlsStats(video: HTMLVideoElement): HlsStats | undefined {
+  const hls = hlsPlayers.get(video)
+  if (!hls) return undefined
+  const level = hls.levels[hls.currentLevel] ?? hls.levels[0]
+  return {
+    version: Hls.version,
+    videoCodec: level?.videoCodec,
+    audioCodec: level?.audioCodec,
+    // Until HLS.js has measured a download, its estimate is only its default.
+    bandwidth: hls.bandwidthEstimate !== hls.config.abrEwmaDefaultEstimate && hls.bandwidthEstimate > 0 ? hls.bandwidthEstimate : undefined,
+  }
+}
+
 /** Own the transport for one source; disposing also aborts its requests/workers. */
 export function attachPlayback(video: HTMLVideoElement, src: string, onFailure: (failure: PlaybackFailure) => void): () => void {
   let player: Hls | undefined
@@ -54,6 +80,7 @@ export function attachPlayback(video: HTMLVideoElement, src: string, onFailure: 
       player?.stopLoad()
     })
     registerTimelineOffset(video, trackHlsOffset(player, Hls.Events))
+    hlsPlayers.set(video, player)
     player.attachMedia(video)
     player.loadSource(src)
   }
@@ -69,6 +96,7 @@ export function attachPlayback(video: HTMLVideoElement, src: string, onFailure: 
   return () => {
     abort.abort()
     registerTimelineOffset(video, null)
+    hlsPlayers.delete(video)
     player?.destroy()
     video.pause()
     video.removeAttribute('src')
