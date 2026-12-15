@@ -41,11 +41,11 @@ node --no-warnings $V drive settings-pages   # about 2 minutes, 72 states
 ## Gotchas
 
 - The checks are by geometry, so they find a layout fault on any page without a list of what to look for. The control
-  (2026-12-14): with the narrow-width rules for `.kow-segmented` in `Settings.css` removed, the journey fails on
+  (2026-12-14): with the narrow-width rules for `.kow-segmented` in `kow/packages/shared/src/components/Settings.css` removed, the journey fails on
   three real faults, so the checks are not blind.
 - 2026-12-14, fixed: at phone width the Subtitle Default Mode choice (off, forced_only, foreign_only, always) ran
   12px past its card, and the Sign-in Methods and Poster size options wrapped to two lines in a one-line height. In a
-  settings row under 860px a choice now fits its row and an option can take two lines (`Settings.css`).
+  settings row under 860px a choice now fits its row and an option can take two lines (`kow/packages/shared/src/components/Settings.css`, not the admin one).
 - Preferences keeps a switch's label for screen readers only (1px, clipped). The spill check skips text that is not
   seen.
 - At phone width the page scrolls inside the app shell, not the document, so a "full height" shot is one screen. The

@@ -26,6 +26,8 @@ the header, the text and the rows also keep further from the window's edges.
 Preconditions:
 
 - `doctor` is all `ok`. Home has a hero (one title at least) and a shelf of posters, as the copied data has.
+- The viewer has the medium poster size. The viewer from `launch` is new, so it has the default (medium). Another
+  size (Preferences → Appearance → Poster size, the `appearance` document) changes `--cs`, and every card-width check fails.
 
 Run `drive home-layout` (journeys/home-layout.mjs). It loads Home at 1440x900, 1920x1080 and 3440x1440 and checks the
 margin, that the hero starts at the top edge, the card width and the image width asked for, and the scale. The clear art

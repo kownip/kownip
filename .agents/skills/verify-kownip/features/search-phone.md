@@ -22,6 +22,8 @@ always a list.
 Preconditions:
 
 - `doctor` is all `ok`. The series `Frieren: Beyond Journey's End` is in `Anime`.
+- Acquisition is on, as on every run from `launch`: the Advanced sheet shows the Year field only then
+  (`kow/apps/app/src/search/SearchPages.tsx`). A `launch --fresh` run has it off and fails at the Year check.
 
 Run: `drive search-phone --phone` (390x844, touch). `journeys/search-phone.mjs` does these steps:
 
