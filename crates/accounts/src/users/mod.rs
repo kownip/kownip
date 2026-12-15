@@ -133,6 +133,14 @@ pub fn validate_username(s: &str) -> Result<()> {
     )))
 }
 
+/// `typed`, a username a person typed to sign in, in the form usernames are
+/// stored in. A stored username is lower case ([`validate_username`]), so a
+/// username matches in any case, as Jellyfin matches it (Apple TV types the
+/// first letter in upper case).
+pub fn fold_username(typed: &str) -> String {
+    typed.to_ascii_lowercase()
+}
+
 const MAX_EMAIL_BYTES: usize = 254;
 
 /// Trims and lowercases an email address and checks its shape: 3 to 254
@@ -1202,9 +1210,9 @@ impl Service {
         self.store.user_by_id_on(db, id).await
     }
 
-    /// The user with `username`, or [`Error::NotFound`].
+    /// The user with `username` in any case, or [`Error::NotFound`].
     pub async fn by_username(&self, username: &str) -> Result<User> {
-        self.store.user_by_username(username).await
+        self.store.user_by_username(&fold_username(username)).await
     }
 
     /// Every user, ordered by username.
@@ -1373,11 +1381,11 @@ impl Service {
         self.update(id, update).await.map(drop)
     }
 
-    /// Checks a username and password. An unknown user, a wrong password and a
-    /// disabled account all report [`Error::InvalidCredentials`], and all spend
-    /// one hash verification.
+    /// Checks a username (in any case) and password. An unknown user, a wrong
+    /// password and a disabled account all report
+    /// [`Error::InvalidCredentials`], and all spend one hash verification.
     pub async fn verify(&self, username: &str, password: &str) -> Result<User> {
-        let user = match self.store.user_by_username(username).await {
+        let user = match self.store.user_by_username(&fold_username(username)).await {
             Ok(user) => user,
             Err(Error::NotFound) => {
                 self.spend_dummy_hash(password).await;

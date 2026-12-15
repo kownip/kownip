@@ -116,7 +116,7 @@ fn header_text<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
 }
 
 /// The first value of the query parameter `name` (in any case), decoded.
-fn query_value(query: &str, name: &str) -> Option<String> {
+pub(crate) fn query_value(query: &str, name: &str) -> Option<String> {
     url::form_urlencoded::parse(query.as_bytes())
         .find(|(key, value)| key.eq_ignore_ascii_case(name) && !value.trim().is_empty())
         .map(|(_, value)| value.into_owned())

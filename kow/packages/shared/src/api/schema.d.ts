@@ -5666,8 +5666,8 @@ export interface paths {
         put?: never;
         /**
          * Sign in with a username and password
-         * @description Returns a session token and sets the `moss_session` cookie. Every
-         *     failure, including an unknown user and a disabled account, answers the
+         * @description Returns a session token and sets the `moss_session` cookie. The
+         *     username matches in any case. Every failure, including an unknown user and a disabled account, answers the
          *     same 401 body. After ten consecutive failures a username answers 429
          *     for a while, even with the right password. When
          *     `KOWNIP_ACCOUNTS_SIGNIN_METHODS` is `passkey` and passkeys work, every
@@ -5976,7 +5976,8 @@ export interface paths {
          *     `secret` and shows `code`. A signed-in user approves the code with
          *     `approveDeviceSignIn`. The device polls with `pollDeviceSignIn` and
          *     then gets a session with `redeemDeviceSignIn`. The sign-in expires 10
-         *     minutes after it starts. One client address may start 10 sign-ins in
+         *     minutes after it starts, or 2 minutes after the approval when that is
+         *     later. One client address may start 10 sign-ins in
          *     10 minutes, and at most 1,000 sign-ins may wait on the server; past
          *     either limit the start gets 429 `rate_limited`.
          */
@@ -6020,8 +6021,9 @@ export interface paths {
         put?: never;
         /**
          * Get the session of an approved device sign-in
-         * @description Returns a session of the user who approved the code. It sets no
-         *     cookie. A retry before the sign-in expires returns the same session;
+         * @description Returns a session of the user who approved the code, from the
+         *     `device_id` the sign-in started with: it ends the user's other session
+         *     from that device. It sets no cookie. A retry before the sign-in expires returns the same session;
          *     one sign-in never gives a second session. When that session has
          *     ended, the answer is 404.
          */
@@ -6066,8 +6068,8 @@ export interface paths {
         put?: never;
         /**
          * Let a device sign in as you
-         * @description The device can then get a session of the signed-in user. Needs a
-         *     sign-in session. Wrong codes count as for `getDeviceSignIn`.
+         * @description The device can then get a session of the signed-in user, for at least
+         *     2 minutes. Needs a sign-in session. Wrong codes count as for `getDeviceSignIn`.
          */
         post: operations["approveDeviceSignIn"];
         delete?: never;

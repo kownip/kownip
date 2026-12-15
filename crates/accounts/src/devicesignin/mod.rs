@@ -6,10 +6,11 @@
 //! 2. The user types the code in a signed-in app and approves (or denies) it.
 //!    The approval binds the sign-in to that user.
 //! 3. The device polls with its secret until the sign-in is approved, then
-//!    redeems the secret for a session of that user. A retry of the redeem
-//!    gives the same session.
+//!    redeems the secret for a session of that user from the device's id. A
+//!    retry of the redeem gives the same session.
 //!
-//! A sign-in expires [`TTL`] after it starts. Only the SHA-256 of the secret
+//! A sign-in expires [`TTL`] after it starts, but an approval leaves the
+//! device at least [`REDEEM_TIME`] to redeem. Only the SHA-256 of the secret
 //! is stored. The session token is stored sealed with a key made from the
 //! secret, so a retry can return it and a database read alone cannot.
 
@@ -28,6 +29,9 @@ use moss_platform::timestamp::{Duration, Timestamp, MINUTE};
 
 /// How long a sign-in works after it starts.
 pub const TTL: Duration = Duration(10 * MINUTE.0);
+/// The shortest time a device has to redeem after the approval. An approval
+/// near the end of [`TTL`] moves the expiry out to it.
+pub const REDEEM_TIME: Duration = Duration(2 * MINUTE.0);
 /// The number of digits in a code.
 pub const CODE_DIGITS: usize = 6;
 /// The longest device field, in characters.
@@ -68,6 +72,10 @@ pub struct Started {
     pub secret: String,
     /// The code the user types.
     pub code: String,
+    /// The device, with its fields trimmed.
+    pub device: Device,
+    /// When it started.
+    pub created_at: Timestamp,
     /// When the sign-in stops working.
     pub expires_at: Timestamp,
 }
@@ -153,6 +161,10 @@ pub struct Service {
     starts: SlidingWindow<String>,
     /// Wrong codes per user.
     guesses: Limiter,
+    /// Lets one redeem at a time issue and seal a session. A redeem ends the
+    /// user's other session from the device, so two at the same time would
+    /// end each other's session.
+    redeem_mu: tokio::sync::Mutex<()>,
 }
 
 /// A row of `device_signins`.
@@ -181,6 +193,7 @@ impl Service {
             auth,
             starts: SlidingWindow::with_clock(START_WINDOW, MAX_START_KEYS, Arc::clone(&now)),
             guesses: Limiter::new(Arc::clone(&now)),
+            redeem_mu: tokio::sync::Mutex::new(()),
             now,
         }
     }
@@ -238,6 +251,8 @@ impl Service {
                 return Ok(Started {
                     secret,
                     code,
+                    device,
+                    created_at: now,
                     expires_at,
                 });
             }
@@ -262,19 +277,22 @@ impl Service {
     }
 
     /// Approves the sign-in with `code` as user `user_id`: the device can
-    /// then redeem it for a session of that user. An unknown code counts as a
-    /// wrong code of the user.
+    /// then redeem it for a session of that user. The sign-in then works for
+    /// at least [`REDEEM_TIME`]. An unknown code counts as a wrong code of
+    /// the user.
     pub async fn approve(&self, user_id: &str, code: &str) -> Result<Status> {
         let entry = self.by_code_counted(user_id, code).await?;
         let now = (self.now)();
+        let expires_at = entry.status.expires_at.max(now.add(REDEEM_TIME));
         let n = self
             .db
             .query(
-                "UPDATE device_signins SET user_id = ?, approved_at = ? \
+                "UPDATE device_signins SET user_id = ?, approved_at = ?, expires_at = ? \
                  WHERE id = ? AND user_id IS NULL AND expires_at > ?",
             )
             .bind(user_id.to_string())
             .bind(now.0)
+            .bind(expires_at.0)
             .bind(entry.id.clone())
             .bind(now.0)
             .execute(&self.db)
@@ -284,6 +302,7 @@ impl Service {
         }
         Ok(Status {
             state: State::Approved,
+            expires_at,
             ..entry.status
         })
     }
@@ -306,45 +325,48 @@ impl Service {
     }
 
     /// Exchanges the secret of an approved sign-in for a session of the user
-    /// who approved it. A retry gives the same session while the sign-in has
-    /// not expired; when that session has ended, the retry is
-    /// [`Error::NotFound`]. One sign-in never gives a second session.
+    /// who approved it, from the device id the sign-in started with: it ends
+    /// the user's other session from that device. A retry gives the same
+    /// session while the sign-in has not expired; when that session has
+    /// ended, the retry is [`Error::NotFound`]. One sign-in never gives a
+    /// second session.
     pub async fn redeem(&self, secret: &str) -> Result<Redeemed> {
-        // Two passes: a second redeem that loses the race to seal its session
-        // takes the session of the first.
-        for _ in 0..2 {
-            let entry = self.by_secret(secret).await?;
-            let Some(user_id) = entry.user_id.as_deref() else {
-                return Err(Error::Pending);
-            };
-            if let Some(seal) = entry.session_seal.as_deref() {
-                return self.sealed_session(secret, seal, entry.status.device).await;
-            }
-            let user = match self.users.by_id(user_id).await {
-                Ok(user) if !user.disabled => user,
-                Ok(_) | Err(users::Error::NotFound) => return Err(Error::NotFound),
-                Err(e) => return Err(e.into()),
-            };
-            let session = self.auth.issue_session(&user).await?;
-            let n = self
-                .db
-                .query(
-                    "UPDATE device_signins SET session_seal = ? \
-                     WHERE id = ? AND session_seal IS NULL",
-                )
-                .bind(seal(secret, &session.token))
-                .bind(entry.id.clone())
-                .execute(&self.db)
-                .await?;
-            if n == 1 {
-                return Ok(Redeemed {
-                    session,
-                    device: entry.status.device,
-                });
-            }
-            self.auth.logout(&session.token).await?;
+        let _one_at_a_time = self.redeem_mu.lock().await;
+        let entry = self.by_secret(secret).await?;
+        let Some(user_id) = entry.user_id.as_deref() else {
+            return Err(Error::Pending);
+        };
+        if let Some(seal) = entry.session_seal.as_deref() {
+            return self.sealed_session(secret, seal, entry.status.device).await;
         }
-        Err(Error::NotFound)
+        let user = match self.users.by_id(user_id).await {
+            Ok(user) if !user.disabled => user,
+            Ok(_) | Err(users::Error::NotFound) => return Err(Error::NotFound),
+            Err(e) => return Err(e.into()),
+        };
+        let session = self
+            .auth
+            .issue_device_session(&user, &entry.status.device.device_id)
+            .await?;
+        let n = self
+            .db
+            .query(
+                "UPDATE device_signins SET session_seal = ? \
+                 WHERE id = ? AND session_seal IS NULL",
+            )
+            .bind(seal(secret, &session.token))
+            .bind(entry.id.clone())
+            .execute(&self.db)
+            .await?;
+        if n == 0 {
+            // The sign-in was deleted (it expired) while the session was issued.
+            self.auth.logout(&session.token).await?;
+            return Err(Error::NotFound);
+        }
+        Ok(Redeemed {
+            session,
+            device: entry.status.device,
+        })
     }
 
     /// The session sealed in `seal` by an earlier redeem, while it is open.

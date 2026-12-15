@@ -4,6 +4,7 @@
 use axum::response::{IntoResponse, Response};
 use http::{header, HeaderValue, StatusCode};
 use moss_accounts::{auth, users};
+use moss_platform::ratelimit;
 use moss_platform::timestamp::Duration;
 
 /// Why a request failed.
@@ -13,14 +14,21 @@ pub enum Error {
     Unauthorized,
     /// A sign-in with a wrong user name or password.
     InvalidCredentials,
+    /// The caller may not do this.
+    Forbidden,
     /// Nothing has this id, or the caller may not see it.
     NotFound,
+    /// The thing is done already; the text says what.
+    Conflict(&'static str),
     /// The request is malformed; the text says why.
     BadRequest(String),
     /// The body is larger than the route accepts.
     PayloadTooLarge,
     /// Too many failed sign-ins; retry after the wait.
     TooManyAttempts(Duration),
+    /// Too many requests of another kind; the text says which. Retry after
+    /// the wait.
+    TooManyRequests(&'static str, std::time::Duration),
     /// A moss service failed; the text goes to the log, not to the app.
     Internal(String),
 }
@@ -38,7 +46,13 @@ impl Error {
                 "InvalidUsernameOrPassword",
                 "The user name or the password is not correct.".to_string(),
             ),
+            Error::Forbidden => (
+                StatusCode::FORBIDDEN,
+                "Forbidden",
+                "You may not do this.".to_string(),
+            ),
             Error::NotFound => (StatusCode::NOT_FOUND, "NotFound", "Not found.".to_string()),
+            Error::Conflict(why) => (StatusCode::CONFLICT, "Conflict", why.to_string()),
             Error::BadRequest(why) => (StatusCode::BAD_REQUEST, "BadRequest", why.clone()),
             Error::PayloadTooLarge => (
                 StatusCode::PAYLOAD_TOO_LARGE,
@@ -49,6 +63,11 @@ impl Error {
                 StatusCode::TOO_MANY_REQUESTS,
                 "TooManyRequests",
                 "Too many failed sign-ins. Try again later.".to_string(),
+            ),
+            Error::TooManyRequests(why, _) => (
+                StatusCode::TOO_MANY_REQUESTS,
+                "TooManyRequests",
+                why.to_string(),
             ),
             Error::Internal(_) => (
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -70,8 +89,15 @@ impl IntoResponse for Error {
             axum::Json(serde_json::json!({ "Error": code, "Message": message })),
         )
             .into_response();
-        if let Error::TooManyAttempts(wait) = self {
-            let seconds = (wait.0 as f64 / 1_000_000_000.0).ceil().max(1.0) as i64;
+        let wait = match self {
+            Error::TooManyAttempts(wait) => {
+                Some(std::time::Duration::from_nanos(wait.0.max(0) as u64))
+            }
+            Error::TooManyRequests(_, wait) => Some(wait),
+            _ => None,
+        };
+        if let Some(wait) = wait {
+            let seconds = ratelimit::retry_after_secs(wait);
             if let Ok(value) = HeaderValue::from_str(&seconds.to_string()) {
                 response.headers_mut().insert(header::RETRY_AFTER, value);
             }

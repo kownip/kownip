@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use moss_accounts::{auth, users};
+use moss_accounts::{auth, devicesignin, users};
 use moss_platform::config::publicurl::PublicUrl;
 use moss_platform::http::client_addr::TrustedProxies;
 
@@ -16,6 +16,9 @@ pub struct Context {
     pub auth: Arc<auth::Service>,
     /// The accounts.
     pub users: Arc<users::Service>,
+    /// Device sign-in, which Quick Connect uses: the same service as the
+    /// sign-in of a TV in `/api/v1`.
+    pub device_signin: Arc<devicesignin::Service>,
     /// This server's name, id and address.
     pub server: Arc<Server>,
     /// The proxies whose `X-Forwarded-For` gives the client address.
