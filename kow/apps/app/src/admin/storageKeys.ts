@@ -6,6 +6,8 @@ export { SETTINGS_ADVANCED } from '../portalPrefs'
     string and its shape stay as they are). Only the portal imports this file. */
 export const ADMIN_KEYS = {
   prefs: PREFS.key,
+  /** The Jobs page hides jobs that had nothing to do: 'false' shows them. */
+  jobsHideIdle: 'kow.jobs.hide-idle',
 } as const
 
 /** One key for each table's column choices and widths (JSON: `{ v, hidden, widths }`). */

@@ -91,7 +91,7 @@ test('at phone width the select-mode button behaves exactly as on desktop', asyn
   }))
   standard()
   renderJobs()
-  await within(table()).findByText('Scan · Films')
+  await within(table()).findByText('Films')
 
   // No phone-only switch: one press enters with nothing selected, the next selects all.
   enterSelectMode()
@@ -104,15 +104,15 @@ test('at phone width the select-mode button behaves exactly as on desktop', asyn
 test('a long press on a row enters select mode and selects that row', async () => {
   standard()
   renderJobs()
-  await within(table()).findByText('Scan · Films')
+  await within(table()).findByText('Films')
 
   vi.useFakeTimers()
   try {
-    const row = rowOf('Scan · Films')
+    const row = rowOf('Films')
     fireEvent.pointerDown(row, { pointerType: 'touch', clientX: 10, clientY: 10 })
     act(() => { vi.advanceTimersByTime(450) })
-    expect(rowOf('Scan · Films')).toHaveAttribute('data-selected')
-    expect(selectedIds()).toEqual(['Scan · Films'])
+    expect(rowOf('Films')).toHaveAttribute('data-selected')
+    expect(selectedIds()).toEqual(['Films'])
     expect(bulkButton('Select all 3 jobs')).toBeInTheDocument()
   } finally {
     vi.useRealTimers()
@@ -148,9 +148,38 @@ test('the Scheduled section lists the timers, and Run now reads the jobs list ag
   renderJobs()
   const section = await screen.findByRole('region', { name: 'Scheduled' })
   expect(await within(section).findByText('RSS sync')).toBeInTheDocument()
-  await within(table()).findByText('Scan · Films')
+  await within(table()).findByText('Films')
   const before = jobsCalls
   fireEvent.click(within(section).getByRole('button', { name: 'Run now: RSS sync' }))
   expect(await within(section).findByRole('link', { name: 'Open job' })).toHaveAttribute('href', '/admin/jobs/j-run')
   await waitFor(() => expect(jobsCalls).toBeGreaterThan(before))
+})
+
+const IDLE = { id: 'j-idle', kind: 'db.backup', key: 'db.backup', state: 'completed', started_at: ago(10), finished_at: ago(10), tasks: { total: 1, done: 1, failed: 0 } }
+
+test('jobs with nothing to do are hidden by default, and the setting shows them and is remembered', async () => {
+  standard({ 'GET /api/v1/jobs': () => json({ items: [...JOBS, IDLE] }) })
+  renderJobs()
+  await within(table()).findByText('Films')
+  expect(within(table()).queryByText('The database')).toBeNull()
+  expect(within(toolbar()).getByText('3 of 4 jobs · 1 running')).toBeInTheDocument()
+
+  fireEvent.click(within(toolbar()).getByRole('button', { name: 'Filter jobs' }))
+  fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'Hide jobs with nothing to do' }))
+  expect(await within(table()).findByText('The database')).toBeInTheDocument()
+  expect(within(table()).getByText('Nothing to do')).toBeInTheDocument()
+  expect(within(toolbar()).getByText('4 jobs · 1 running')).toBeInTheDocument()
+  expect(localStorage.getItem('kow.jobs.hide-idle')).toBe('false')
+})
+
+test('running and failed jobs are never hidden, and a row shows its state dot, kind chip and error', async () => {
+  standard({ 'GET /api/v1/jobs': () => json({ items: [JOBS[0], { ...JOBS[2], tasks: { total: 1, done: 0, failed: 1 } }] }) })
+  renderJobs()
+  await within(table()).findByText('Films')
+  const failed = within(table()).getAllByText('Series')[0]!.closest('tr')!
+  expect(within(failed).getByText('Failed')).toHaveAttribute('class', 'sr')
+  expect(within(failed).getByText('Metadata')).toHaveAttribute('title', 'Metadata')
+  expect(within(failed).getByText('provider unreachable')).toHaveAttribute('title', 'provider unreachable')
+  expect(within(rowOf('Films')).getByText('Running')).toBeInTheDocument()
+  expect(within(rowOf('Films')).getByText('/media/a')).toBeInTheDocument()
 })

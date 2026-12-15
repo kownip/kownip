@@ -5,6 +5,13 @@ done, verified (its gate passes), committed and merged, **delete it from this
 file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 `docs/backlog.md`. An item needs its gate written before it starts.
 
+- [ ] **JH. Job history table that fits** (owner, 2026-12-15). The admin Jobs table has 8 columns and clips State and
+  Kind. Fold it into 4: a state dot first, Job (target name, a kind chip, the library path), Result (progress bar while
+  running, counts, the error when failed, dimmed "Nothing to do"), When (start time over duration), plus the row menu.
+  A toolbar toggle hides finished jobs that had nothing to do, on by default. Gate: kow tests, kow checks, a check in the
+  app at 390px and desktop. Branch: kow/job-history-table-redesign,
+  worktree: /Users/littlerandom/.worktrees/kownip-server/t3-e27504ce-0b0d805949334d65
+
 - [ ] **FS. The library's "Find in" box searches the whole library** (owner, 2026-12-15). It filters only the loaded pages
   in the browser. Accept `q` on `GET /api/v1/titles` (moss already searches on the library list) and send it from kow,
   debounced, so Load more and the A-Z bar follow the results. Gate: moss browse tests for `q` with the other filters,

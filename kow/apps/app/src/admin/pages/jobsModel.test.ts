@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import type { Job } from '../api/queries/jobs'
-import { jobDescription, jobTarget, KIND_ABOUT, resultSummary } from './jobsModel'
+import { hadNothingToDo, jobDescription, jobTarget, KIND_ABOUT, KIND_SHORT, KIND_WORD, resultSummary } from './jobsModel'
 
 const job = (over: Partial<Job>): Job => ({
   id: 'j1', kind: 'scan', key: 'lib', subject: null, state: 'completed', priority: 'normal',
@@ -46,4 +46,22 @@ test('a job without a result still says something specific', () => {
     kind: 'segments', state: 'running', tasks: { total: 3, done: 1, failed: 0 },
     result: { files: 1, with_segments: 1, segments: 2 } as Job['result'],
   }))).toBe('Detecting segments · 1 of 3 done · 1 file checked · 1 with segments · 2 segments found')
+})
+
+test('every kind has a short name that is no longer than its full name', () => {
+  for (const kind of Object.keys(KIND_WORD) as (keyof typeof KIND_WORD)[]) {
+    expect(KIND_SHORT[kind]).toBeTruthy()
+    expect(KIND_SHORT[kind].length).toBeLessThanOrEqual(KIND_WORD[kind].length)
+  }
+  expect(KIND_SHORT.segments).toBe('Intro & credits')
+  expect(KIND_SHORT['db.backup']).toBe('DB snapshot')
+})
+
+test('only a succeeded job with no result and at most its planning task had nothing to do', () => {
+  expect(hadNothingToDo(job({ kind: 'db.backup', tasks: { total: 1, done: 1, failed: 0 } }))).toBe(true)
+  expect(hadNothingToDo(job({ kind: 'db.backup', tasks: { total: 5, done: 5, failed: 0 } }))).toBe(false)
+  expect(hadNothingToDo(job({ kind: 'db.backup', state: 'running' }))).toBe(false)
+  expect(hadNothingToDo(job({ kind: 'db.backup', state: 'failed' }))).toBe(false)
+  expect(hadNothingToDo(job({ kind: 'db.backup', state: 'queued' }))).toBe(false)
+  expect(hadNothingToDo(job({ kind: 'reindex', result: { done: 40, total: 40 } as Job['result'] }))).toBe(false)
 })
