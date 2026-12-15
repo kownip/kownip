@@ -26,7 +26,8 @@ export interface Choice { quality: Quality; subtitle: SubtitlePick | undefined; 
 /** The subtitle moss chose: a text track (ass, vtt) in segments, or a pgs track as one raw document at `url`. */
 export interface ShownSubtitle { format: 'ass' | 'pgs' | 'vtt'; segments?: SubtitleSegments; url?: string }
 
-export interface StreamMode { mode: 'remux' | 'transcode'; reason?: string; processing?: { video?: 'remux' | 'transcode'; audio?: 'remux' | 'transcode' } }
+type Processing = 'direct' | 'remux' | 'transcode'
+export interface StreamMode { mode: Processing; reason?: string; processing?: { video?: Processing; audio?: Processing } }
 
 type Answer = Awaited<ReturnType<typeof requestPlayback>>
 
@@ -94,6 +95,8 @@ export interface PlayerOptions {
   save(positionMs: number, durationMs: number): void
   /** A short message for the viewer. */
   notify(text: string): void
+  /** Ends a playback session on the server: one the player no longer uses. */
+  stop?(sessionId: string): void
 }
 
 const MEDIA_EVENTS = ['loadedmetadata', 'timeupdate', 'loadeddata', 'play', 'pause', 'ended', 'volumechange', 'waiting', 'seeking', 'seeked', 'playing', 'canplay', 'error'] as const
@@ -127,6 +130,7 @@ export class PlayerController implements EventListenerObject {
   private lastTime: number | undefined
   private begun = false // the saved choices are in: streams may be asked for
   private applied: Choice | null = null // what the loaded stream was asked for
+  private session: string | undefined // the server's session of the loaded stream
   private stopRequest: AbortController | null = null
   private wantSub: number | undefined // the track the viewer picked, to tell when moss chose another
   private wantAudio: number | undefined
@@ -202,6 +206,10 @@ export class PlayerController implements EventListenerObject {
     this.seekSave = undefined
     this.stopRequest?.abort()
     this.stopRequest = null
+    // The player closes: its session ends. Started again (strict mode), it asks for a new stream.
+    this.endSession(this.session)
+    this.session = undefined
+    this.applied = null
     if (this.state.preparing) this.set({ preparing: false })
     this.scrim(null)
     this.detachSync()
@@ -324,6 +332,7 @@ export class PlayerController implements EventListenerObject {
     const restream = !was || was.quality !== c.quality || was.audio !== c.audio || burnOf(was.subtitle) !== burnOf(c.subtitle)
     // With transcoding off the server plays the file as it is whatever was asked; keep the stream that is loaded.
     if (was && was.quality !== c.quality && c.quality !== 'original' && res.mode === 'remux') {
+      this.endSession(res.session_id) // the new stream is not used
       this.set({ choice: { ...this.state.choice, quality: was.quality } })
       this.options.notify("This server can't change the quality")
       return
@@ -346,7 +355,18 @@ export class PlayerController implements EventListenerObject {
       segments: res.segments,
     })
     this.findSegment()
-    if (restream) this.load(`${base}${res.url}`, !!was) // a new stream supersedes the error on the old one
+    // Only the loaded stream's session stays open: a replaced stream's, or a new one that is not loaded, ends.
+    if (restream) {
+      this.endSession(this.session)
+      this.session = res.session_id
+      this.load(`${base}${res.url}`, !!was) // a new stream supersedes the error on the old one
+    } else {
+      this.endSession(res.session_id)
+    }
+  }
+
+  private endSession(id: string | undefined): void {
+    if (id) this.options.stop?.(id)
   }
 
   private refused(err: unknown, c: Choice, was: Choice | null, signal: AbortSignal): void {

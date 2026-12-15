@@ -290,7 +290,7 @@ function StreamRows({ data }: { data: NonNullable<DashboardData['streams']> }) {
         {data.items.slice(0, STREAM_ROWS).map((s) => (
           <SettingsRow key={s.id} name={streamTitle(s.item)} desc={`${s.user.name}${s.client ? ` · ${s.client.name}` : ''}`}>
             <span className={`pill ${s.idle ? 'neutral' : 'positive'}`}>
-              {s.idle ? 'Idle' : s.mode === 'remux' ? 'Direct play' : 'Transcoding'}
+              {s.idle ? 'Idle' : s.mode === 'direct' ? 'Direct play' : s.mode === 'remux' ? 'Direct stream' : 'Transcoding'}
             </span>
           </SettingsRow>
         ))}
@@ -445,7 +445,7 @@ function Body({ data, now }: { data: DashboardData; now: Date }) {
         <AttentionRows items={attention} />
       </Section>
       {data.streams && (
-        <Section title="Playing now" about="Who is watching what. Direct play sends the file as it is; transcoding converts it on the server.">
+        <Section title="Playing now" about="Who is watching what. Direct play sends the file as it is; direct stream copies its video and audio into a stream without converting them; transcoding converts it on the server.">
           <StreamRows data={data.streams} />
         </Section>
       )}

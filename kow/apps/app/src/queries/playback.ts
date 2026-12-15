@@ -10,6 +10,10 @@ export type PlaybackRequest = components['schemas']['PlaybackRequest']
 export const startPlayback = (id: string, body: PlaybackRequest) =>
   api.post('/api/v1/items/{id}/playback', { path: { id }, body })
 
+/** Ends a playback session. `keepalive`, so it is sent also while the page closes. */
+export const stopPlayback = (sessionId: string) =>
+  api.delete('/api/v1/playback/sessions/{id}', { path: { id: sessionId }, keepalive: true })
+
 /** A signed link to the original file of a movie or an episode, relative to the server. */
 export const fileDownload = (id: string) => api.post('/api/v1/files/{id}/download', { path: { id } })
 

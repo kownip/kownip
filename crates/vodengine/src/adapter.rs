@@ -276,6 +276,14 @@ impl Engine for VodAdapter {
         }
     }
 
+    async fn release(&self, id: &str) {
+        let engine = Arc::clone(&self.engine);
+        let id = id.to_string();
+        if let Err(e) = tokio::task::spawn_blocking(move || engine.release(id.as_bytes())).await {
+            tracing::error!(error = %e, "vodengine: release task failed");
+        }
+    }
+
     async fn set_hardware(&self, settings: &HWSettings) -> Result<()> {
         let engine = Arc::clone(&self.engine);
         let settings = settings.clone();
