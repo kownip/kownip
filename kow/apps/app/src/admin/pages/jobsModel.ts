@@ -19,6 +19,9 @@ export const KIND_WORD: Record<Job['kind'], string> = {
   'fast-start': 'Fast start', 'usenet-health': 'Usenet health check', 'download-client-redownload': 'Client redownload',
   export_strm: '.strm export', segments: 'Intro and credits detection', 'segments.now': 'Intro and credits detection (now)',
   'segments.community': 'Community segments',
+  'tasks.prune': 'Job history cleanup', 'metadata.sweep': 'Title data cleanup', 'logs.purge': 'Log cleanup',
+  'db.backup': 'Database snapshot', 'usenet.layouts': 'Usenet post list check', 'downloads.refresh': 'Download queue refresh',
+  'requests.sweep': 'Request search sweep',
 }
 
 /** Every state a job presents as. */
@@ -79,6 +82,13 @@ export const FILTER_LABEL: Record<JobFilter, string> = {
   segments: 'Intro and credits detection',
   'segments.now': 'Intro and credits detection (now)',
   'segments.community': 'Community segments',
+  'tasks.prune': 'Job history cleanups',
+  'metadata.sweep': 'Title data cleanups',
+  'logs.purge': 'Log cleanups',
+  'db.backup': 'Database snapshots',
+  'usenet.layouts': 'Usenet post list checks',
+  'downloads.refresh': 'Download queue refreshes',
+  'requests.sweep': 'Request search sweeps',
   running: 'Running',
   queued: 'Queued',
   paused: 'Paused',
@@ -110,6 +120,13 @@ const KIND_TARGET: Partial<Record<Job['kind'], string>> = {
   'download-client-redownload': 'A removed download client',
   export_strm: 'Every library',
   'segments.community': 'Community databases',
+  'tasks.prune': 'Job history',
+  'metadata.sweep': 'Stored title data',
+  'logs.purge': 'Stored logs',
+  'db.backup': 'The database',
+  'usenet.layouts': 'Usenet post lists',
+  'downloads.refresh': 'Download clients',
+  'requests.sweep': 'Wanted requests',
 }
 
 /** A detect-now job from a moss that sends no subject: what its key (`series:<id>`, `file:<id>`, …) names. */
@@ -203,6 +220,13 @@ export const KIND_ABOUT: Record<Job['kind'], string> = {
   segments: 'Finds intros, recaps and credits in new or changed episodes and films',
   'segments.now': 'Finds intros, recaps and credits in this title now',
   'segments.community': 'Fetches intro and credits times from the community databases',
+  'tasks.prune': 'Deletes the history of old finished jobs',
+  'metadata.sweep': 'Deletes stored title data that no library uses',
+  'logs.purge': 'Deletes stored logs older than the log retention',
+  'db.backup': 'Saves the daily copy of the database',
+  'usenet.layouts': 'Keeps the Usenet post lists in step with the library',
+  'downloads.refresh': 'Reads the download clients\' queues and imports finished downloads',
+  'requests.sweep': 'Searches again for wanted requests not searched recently',
 }
 
 /** How a fast-start fetch ended, by `outcome`. */

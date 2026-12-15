@@ -127,7 +127,8 @@ export function episodeTitle(item: Watch['item']): string {
 
 /** "12 movies · 14 files" or "3 series · 40 episodes · 41 files". */
 export function countsLine(kind: Library['kind'], c: LibraryCounts): string {
+  const n = (v: number, one: string, many: string) => `${v.toLocaleString()} ${v === 1 ? one : many}`
   return kind === 'movies'
-    ? `${c.movies.toLocaleString()} movies · ${c.files.toLocaleString()} files`
-    : `${c.series.toLocaleString()} series · ${c.episodes.toLocaleString()} episodes · ${c.files.toLocaleString()} files`
+    ? `${n(c.movies, 'movie', 'movies')} · ${n(c.files, 'file', 'files')}`
+    : `${c.series.toLocaleString()} series · ${n(c.episodes, 'episode', 'episodes')} · ${n(c.files, 'file', 'files')}`
 }

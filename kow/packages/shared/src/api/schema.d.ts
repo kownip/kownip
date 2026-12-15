@@ -8702,10 +8702,17 @@ export interface components {
              *     the files of a deleted or changed download client and searching
              *     again); `export_strm` (a pass of the `.strm` export);
              *     `segments`, `segments.now` and `segments.community` (intro and
-             *     credits detection). `progress` and `result` follow the kind.
+             *     credits detection). The timed upkeep: `tasks.prune` (deletes old
+             *     job history), `metadata.sweep` (deletes stored title data nothing
+             *     uses), `logs.purge` (deletes old stored logs), `db.backup` (the
+             *     daily database snapshot), `usenet.layouts` (keeps the Usenet post
+             *     lists and the catalog in step), `downloads.refresh` (reads the
+             *     download clients' queues) and `requests.sweep` (searches again
+             *     for wanted requests); these set no `result`. `progress` and
+             *     `result` follow the kind.
              * @enum {string}
              */
-            kind: "scan" | "metadata" | "reindex" | "title-search" | "title-move" | "request-search" | "wanted-missing" | "wanted-cutoff" | "rss-sync" | "fast-start" | "usenet-health" | "download-client-redownload" | "export_strm" | "segments" | "segments.now" | "segments.community";
+            kind: "scan" | "metadata" | "reindex" | "title-search" | "title-move" | "request-search" | "wanted-missing" | "wanted-cutoff" | "rss-sync" | "fast-start" | "usenet-health" | "download-client-redownload" | "export_strm" | "segments" | "segments.now" | "segments.community" | "tasks.prune" | "metadata.sweep" | "logs.purge" | "db.backup" | "usenet.layouts" | "downloads.refresh" | "requests.sweep";
             /**
              * @description What the job runs on: the library id for `scan` and `metadata`
              *     (`changes:<provider>` for the timed metadata refresh), `search` for
