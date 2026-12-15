@@ -141,17 +141,26 @@ html[data-reduced-motion] .pl-ring:not([data-closing]) .pl-ring-arc { stroke-das
 @keyframes pl-fade { from { opacity: 0; } }
 
 .pl-error { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; background: color-mix(in srgb, var(--ground) 60%, transparent); padding: 24px; }
+.pl-error-card { display: flex; flex-direction: column; align-items: center; width: min(360px, 100%); }
+.pl-error-mark { display: grid; place-items: center; width: 44px; height: 44px; margin-bottom: 14px; border-radius: 50%; border: 1px solid var(--surface-line); color: var(--faint); }
+.pl-error-mark svg { width: 20px; height: 20px; }
 .pl-error h2 { font-size: var(--fs-lg); margin-bottom: 6px; }
 .pl-error p { color: var(--muted); max-width: 340px; margin: 0 auto; }
-.pl-error-details { margin: 1em auto 0; max-width: 34ch; overflow-wrap: anywhere; }
-.pl-error-details summary { cursor: pointer; }
-.pl-actions { display: flex; gap: 10px; justify-content: center; margin-top: 16px; }
+.pl-actions { display: flex; gap: 10px; justify-content: center; margin-top: 20px; }
+/* The diagnostic actions: one quiet line under a hairline, apart from Retry and Close. */
+.pl-error-more { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 20px; align-self: stretch; margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--surface-line); }
+.pl-error-link { display: inline-flex; align-items: center; gap: 4px; padding: 4px 2px; background: none; border: 0; color: var(--faint); font: inherit; font-size: var(--fs-sm); cursor: pointer; transition: color var(--dur-fast) var(--ease-soft); }
+.pl-error-link:hover { color: var(--text); }
+.pl-error-chev { width: 14px; height: 14px; rotate: 0deg; transition: rotate var(--dur-base) var(--ease-out); }
+/* Up while closed: the panel opens above the links. */
+.pl-error-link[aria-expanded="true"] .pl-error-chev { rotate: 180deg; }
+.pl-error-details { align-self: stretch; max-height: 120px; overflow: auto; margin: 20px 0 0; padding: 10px 12px; border: 1px solid var(--surface-line); border-radius: var(--radius-nested); background: var(--well); color: var(--faint); font-family: var(--mono); font-size: var(--fs-xs); line-height: 1.5; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Keep the bottom controls usable above the error, including when the controls had faded out. */
 .pl[data-mode="full"][data-failed] .pl-foot { z-index: 1; opacity: 1; pointer-events: auto; }
 .pl[data-failed] :is(.pl-mid, .pl-times, .pl-track, .lg-clock) { visibility: hidden; }
 .pl[data-mode="mini"] .pl-error { padding: 8px; }
 .pl[data-mode="mini"] .pl-error h2 { font-size: var(--fs-sm); }
-.pl[data-mode="mini"] .pl-error :is(p, .pl-error-details) { display: none; }
+.pl[data-mode="mini"] .pl-error :is(p, .pl-error-mark, .pl-error-more, .pl-error-details) { display: none; }
 .pl[data-mode="mini"] .pl-actions { margin-top: 8px; }
 
 /* ---- corner card: the controls show on hover or focus, and always on a touch screen ---- */

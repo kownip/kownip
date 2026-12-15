@@ -230,6 +230,21 @@ describe('PlayerHost', () => {
     })
   })
 
+  it('a playback error can be reported: the report names the title and what the player knows', async () => {
+    await opened()
+    Object.defineProperty(video(), 'error', { configurable: true, value: { code: 3, message: 'PIPELINE_ERROR_DECODE' } })
+    await fire(video(), 'error')
+    expect(screen.getByRole('heading', { name: "Can't play this" })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Report problem' }))
+    fireEvent.click(screen.getByRole('button', { name: 'View report' }))
+    const report = document.querySelector('.error-report')!.textContent!
+    expect(report).toContain('item: m1')
+    expect(report).toContain('title: Movie')
+    expect(report).toContain('browser said: Media error 3: PIPELINE_ERROR_DECODE')
+    expect(report).toContain('stream: mode remux')
+    expect(report).toContain('stream path: /stream/a.m3u8')
+  })
+
   it('shows the room farewell in the player', async () => {
     try {
       await opened()
