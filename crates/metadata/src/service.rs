@@ -28,7 +28,9 @@ pub(super) struct MovieDetails {
     infos: Vec<MovieInfo>,
 }
 
-/// Matches movies and series to provider results and applies them.
+/// Matches movies and series to provider results and applies them. A clone shares
+/// the store, the providers and the settings.
+#[derive(Clone)]
 pub struct Service {
     pub(super) still_policy: Arc<moss_platform::live::Live<super::StillPolicy>>,
     /// Whether a series keeps rows for episodes without a file.

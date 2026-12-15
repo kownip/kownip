@@ -343,7 +343,7 @@ async fn list(State(h): State<Arc<Handler>>, CurrentUser(user): CurrentUser) -> 
                 library_id: library.id.clone(),
                 ..LibraryCounts::default()
             });
-        items.push(to_json(&library, Some(&count)));
+        items.push(for_viewer(to_json(&library, Some(&count)), &user));
     }
     Ok(api::write_json(StatusCode::OK, &ItemsBody { items }))
 }
@@ -391,7 +391,10 @@ async fn get(
         }
         Err(e) => return Err(Failure::internal(e)),
     };
-    api::write_conditional_json(&request, &to_json(&library, Some(&counts)))
+    api::write_conditional_json(
+        &request,
+        &for_viewer(to_json(&library, Some(&counts)), &user),
+    )
 }
 
 /// PATCH `/api/v1/libraries/{id}`.
@@ -678,6 +681,15 @@ pub struct LibraryJson {
     counts: Option<CountsJson>,
     #[serde(skip_serializing_if = "Option::is_none")]
     size_bytes: Option<i64>,
+}
+
+/// `library` as `user` may read it. Where the files are on the server is
+/// for administrators: other users get an empty `root_path`.
+fn for_viewer(mut library: LibraryJson, user: &identity::User) -> LibraryJson {
+    if !user.is_admin {
+        library.root_path.clear();
+    }
+    library
 }
 
 pub fn to_json(library: &Library, counts: Option<&LibraryCounts>) -> LibraryJson {

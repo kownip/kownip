@@ -13824,7 +13824,11 @@ components:
         name: { type: string }
         kind: { type: string, enum: [movies, shows] }
         storage_type: { type: string, examples: [local] }
-        root_path: { type: string }
+        root_path:
+          type: string
+          description: |
+            Where the library's files are on the server. Empty for a user who is
+            not an administrator.
         scan_interval_s:
           type: integer
           description: Seconds between periodic scans; 0 means manual only, or a cron schedule (see `scan_schedule`).
@@ -15427,6 +15431,7 @@ components:
         - added_at
         - files
       properties:
+        metadata_id: { type: string, description: The linked guide row (`getTitleMetadata`). Absent when the title is unmatched. }
         cast: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/Credit' } }
         crew: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/Credit' } }
         id: { type: string }
@@ -15544,6 +15549,7 @@ components:
         - added_at
         - seasons
       properties:
+        metadata_id: { type: string, description: The linked guide row (`getTitleMetadata`). Absent when the title is unmatched. }
         cast: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/Credit' } }
         crew: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/Credit' } }
         id: { type: string }

@@ -520,6 +520,7 @@ async fn get_movie(
     let body = MovieJson {
         cast: credit_list(&detail.credits.cast),
         crew: credit_list(&detail.credits.crew),
+        metadata_id: (!movie.metadata_id.is_empty()).then(|| movie.metadata_id.clone()),
         library_id: movie.library_id,
         title: movie.title,
         original_title: movie.original_title,
@@ -571,6 +572,7 @@ async fn get_series(
     let body = SeriesJson {
         cast: credit_list(&detail.credits.cast),
         crew: credit_list(&detail.credits.crew),
+        metadata_id: (!series.metadata_id.is_empty()).then(|| series.metadata_id.clone()),
         library_id: series.library_id,
         title: series.title,
         original_title: series.original_title,
@@ -1283,6 +1285,8 @@ struct MovieJson {
     cast: Vec<CreditJson>,
     crew: Vec<CreditJson>,
     id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    metadata_id: Option<String>,
     library_id: String,
     title: String,
     original_title: String,
@@ -1367,6 +1371,8 @@ struct SeriesJson {
     cast: Vec<CreditJson>,
     crew: Vec<CreditJson>,
     id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    metadata_id: Option<String>,
     library_id: String,
     title: String,
     original_title: String,

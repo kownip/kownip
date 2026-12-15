@@ -351,3 +351,209 @@ async fn email_set_clear_taken_and_verified() {
         Err(Error::InvalidEmail(_))
     ));
 }
+
+// --- docs/tla/SignInSessions.tla ---------------------------------------
+//
+// The tests below hold the code to the two properties of that model. The
+// skill `.agents/skills/verify-sign-in` runs them with the model.
+
+/// How an operation of the model ends the sessions of `user`.
+async fn end_sessions(service: &Service, kind: &str, user: &User, session_id: &str) {
+    match kind {
+        "revoke" => service.revoke_session(session_id).await.expect("revoke"),
+        "disable" => service.set_disabled(&user.id, true).await.expect("disable"),
+        "password" => service
+            .change_password(&user.id, "another horse battery", "no-such-session")
+            .await
+            .expect("change password"),
+        "reset" => {
+            let update = Update {
+                password: Some("another horse battery".to_string()),
+                ..Update::default()
+            };
+            service
+                .update(&user.id, update)
+                .await
+                .map(drop)
+                .expect("reset");
+        }
+        other => panic!("unknown kind {other}"),
+    }
+}
+
+/// `NoAuthAfterEnd`, the trace of `SignInSessionsOldCache.cfg` step by step:
+/// a lookup misses the cache and reads the open session, the session is
+/// ended and evicted, and only then the lookup stores what it read. The next
+/// request must not find the ended session in the cache.
+#[tokio::test]
+async fn a_lookup_that_read_before_the_end_does_not_cache_the_ended_session() {
+    for kind in ["revoke", "disable", "password", "reset"] {
+        let (service, _db) = service().await;
+        let alice = create_user(&service, "alice").await;
+        let issued = service
+            .create_session(&alice.id, HOUR)
+            .await
+            .expect("session");
+        let hash = hash_token(&issued.token);
+        let now = (service.now)();
+
+        // Start, ReadSession, ReadUser.
+        let Err(miss) = service.cache.get(&hash, now) else {
+            panic!("{kind}: a new session is not cached");
+        };
+        let session = service
+            .store
+            .session_by_token_hash(&hash)
+            .await
+            .expect("session row");
+        let user = service.store.user_by_id(&alice.id).await.expect("user");
+        // EndWrite, EndRevoke, EndEvict.
+        end_sessions(&service, kind, &alice, &session.id).await;
+        // Insert.
+        service.cache.insert(miss, hash, session, user, now);
+
+        assert!(
+            matches!(
+                service.lookup_session(&issued.token).await,
+                Err(Error::NotFound)
+            ),
+            "{kind}: the ended session was let in from the cache"
+        );
+        assert_eq!(service.cached_sessions(), 0, "{kind}");
+    }
+}
+
+/// `NoAuthAfterEnd` on the real `lookup_session`, with real threads: lookups
+/// race each ending operation, and once it has returned no lookup gets in.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn no_lookup_gets_in_after_the_end_returned_under_load() {
+    let (service, _db) = service().await;
+    let service = std::sync::Arc::new(service);
+    for round in 0..150 {
+        let kind = ["revoke", "disable", "password"][round % 3];
+        let name = format!("user{round}");
+        let user = create_user_fast(&service, &name).await;
+        let issued = service
+            .create_session(&user.id, HOUR)
+            .await
+            .expect("session");
+        let lookups: Vec<_> = (0..3)
+            .map(|_| {
+                let service = std::sync::Arc::clone(&service);
+                let token = issued.token.clone();
+                tokio::spawn(async move {
+                    let _ = service.lookup_session(&token).await;
+                })
+            })
+            .collect();
+        end_sessions(&service, kind, &user, &issued.session.id).await;
+        for lookup in lookups {
+            lookup.await.expect("lookup task");
+        }
+        assert!(
+            service.lookup_session(&issued.token).await.is_err(),
+            "{kind}, round {round}: a lookup got in after the end returned"
+        );
+    }
+}
+
+/// A user without the cost of a password hash: the row and a stored hash
+/// that no password matches.
+async fn create_user_fast(service: &Service, name: &str) -> User {
+    let now = (service.now)();
+    let user = User {
+        id: random::hex(USER_ID_BYTES),
+        username: name.to_string(),
+        display_name: name.to_string(),
+        created_at: now,
+        updated_at: now,
+        ..User::default()
+    };
+    service
+        .store
+        .create_user(&user, "$argon2id$unusable")
+        .await
+        .expect("create user");
+    user
+}
+
+/// `NoSessionFromOldProof`, the trace of `SignInSessionsOldIssue.cfg`: a
+/// sign-in checks the password, the password is changed (or the user
+/// disabled) and the sessions revoked, and only then the sign-in asks for
+/// its session. It gets none.
+#[tokio::test]
+async fn a_sign_in_checked_before_the_end_gets_no_session() {
+    for kind in ["disable", "password", "reset"] {
+        let (service, _db) = service().await;
+        let alice = create_user(&service, "alice").await;
+        // Verify.
+        let verified = service
+            .verify_password("alice", TEST_PASSWORD)
+            .await
+            .expect("verify");
+        // EndWrite, EndRevoke, EndEvict.
+        end_sessions(&service, kind, &alice, "").await;
+        // Issue.
+        let issued = service
+            .create_session_for(&alice.id, HOUR, None, Some(&verified))
+            .await;
+        assert!(
+            matches!(issued, Err(Error::InvalidCredentials)),
+            "{kind}: a session was opened with the password as it was: {issued:?}"
+        );
+    }
+}
+
+/// The same for a sign-in that proved something other than a password (a
+/// passkey, a login code, an outside account): a user disabled or removed
+/// since gets no session.
+#[tokio::test]
+async fn a_disabled_or_missing_user_gets_no_session() {
+    let (service, _db) = service().await;
+    let alice = create_user(&service, "alice").await;
+    service
+        .set_disabled(&alice.id, true)
+        .await
+        .expect("disable");
+    assert!(matches!(
+        service.create_session(&alice.id, HOUR).await,
+        Err(Error::InvalidCredentials)
+    ));
+    assert!(matches!(
+        service.create_session("no-such-user", HOUR).await,
+        Err(Error::InvalidCredentials)
+    ));
+}
+
+/// The check refuses nothing it should not: an unchanged password and an
+/// enabled user get their session, and a removed password refuses.
+#[tokio::test]
+async fn a_sign_in_with_the_current_password_gets_its_session() {
+    let (service, db) = service().await;
+    let alice = create_user(&service, "alice").await;
+    let verified = service
+        .verify_password("alice", TEST_PASSWORD)
+        .await
+        .expect("verify");
+    let issued = service
+        .create_session_for(&alice.id, HOUR, None, Some(&verified))
+        .await
+        .expect("session");
+    service
+        .lookup_session(&issued.token)
+        .await
+        .expect("the session works");
+
+    let db = db.db();
+    db.query("DELETE FROM credentials WHERE user_id = ?")
+        .bind(alice.id.clone())
+        .execute(db)
+        .await
+        .expect("remove the password");
+    assert!(matches!(
+        service
+            .create_session_for(&alice.id, HOUR, None, Some(&verified))
+            .await,
+        Err(Error::InvalidCredentials)
+    ));
+}

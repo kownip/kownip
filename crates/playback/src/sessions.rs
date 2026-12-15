@@ -71,6 +71,8 @@ pub struct Session {
     pub item: Item,
     /// The file being served.
     pub file_id: String,
+    /// Whether only a Lounge Room pass covers the file.
+    pub via_pass: bool,
     /// "remux" or "transcode".
     pub mode: String,
     /// Why the stream transcodes; set for transcodes.
@@ -199,6 +201,18 @@ pub struct Stopped {
     pub file_still_played: bool,
 }
 
+/// The user and the file of a session, for the check that the user may still
+/// have the file ([`Registry::viewer`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Viewer {
+    /// The user.
+    pub user_id: String,
+    /// The file.
+    pub file_id: String,
+    /// Whether only a Lounge Room pass covers the file.
+    pub via_pass: bool,
+}
+
 /// Holds the sessions. It is safe for concurrent use.
 pub struct Registry {
     idle: i64,
@@ -282,6 +296,17 @@ impl Registry {
         sweep(&mut inner, now, self.is_followed());
         inner.sessions.insert(id.clone(), session);
         id
+    }
+
+    /// Who watches what in session `id`: the user, the file and whether only
+    /// a Lounge Room pass covers it. `None` for an unknown session.
+    pub fn viewer(&self, id: &str) -> Option<Viewer> {
+        let inner = self.inner.lock().expect("sessions: lock");
+        inner.sessions.get(id).map(|session| Viewer {
+            user_id: session.user.id.clone(),
+            file_id: session.file_id.clone(),
+            via_pass: session.via_pass,
+        })
     }
 
     /// Whether `id` is a listed session of the user `user_id` at `now`. A

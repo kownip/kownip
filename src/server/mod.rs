@@ -709,12 +709,53 @@ impl Server {
                 Arc::clone(&self.metrics),
                 moss_platform::metrics::http::track,
             ))
+            .layer(axum::middleware::from_fn(browser_headers))
             .layer(axum::middleware::from_fn(api::requestid::assign))
             .layer(axum::middleware::from_fn_with_state(
                 self.trusted_proxies,
                 client_addr::assign,
             ))
     }
+}
+
+/// The mounts whose answers go out as their handler made them: vod's bytes
+/// and headers are compared with fixed files, and the players and WebDAV
+/// clients that read the other two are not browsers showing pages.
+const BYTE_MOUNTS: &[&str] = &["/video/", "/x/", "/dav/"];
+
+/// Adds the headers that tell a browser how far to trust an answer, to
+/// every answer outside [`BYTE_MOUNTS`] that does not set them itself:
+///
+/// - `X-Content-Type-Options: nosniff`: the declared type is the type, so an
+///   image or a subtitle file from a library is never run as a page or a
+///   script.
+/// - `X-Frame-Options: SAMEORIGIN` and `Content-Security-Policy:
+///   frame-ancestors 'self'`: only kownip's own pages may show kownip in a
+///   frame. A page on a sibling host (same home domain, so the session
+///   cookie is sent) could otherwise lay the admin pages under its own
+///   buttons. An answer with its own policy keeps it.
+/// - `Referrer-Policy: same-origin`: a link out of kownip does not tell the
+///   other site where it came from.
+async fn browser_headers(request: Request, next: Next) -> Response {
+    let exact = BYTE_MOUNTS
+        .iter()
+        .any(|mount| request.uri().path().starts_with(mount));
+    let mut response = next.run(request).await;
+    if exact {
+        return response;
+    }
+    let headers = response.headers_mut();
+    for (name, value) in [
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        (header::X_FRAME_OPTIONS, "SAMEORIGIN"),
+        (header::REFERRER_POLICY, "same-origin"),
+        (header::CONTENT_SECURITY_POLICY, "frame-ancestors 'self'"),
+    ] {
+        if !headers.contains_key(&name) {
+            headers.insert(name, HeaderValue::from_static(value));
+        }
+    }
+    response
 }
 
 /// Turns a handler panic into a JSON 500 and a log entry instead of a dropped
@@ -1047,7 +1088,12 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
             Arc::clone(&app.media_bytes),
             Some(Arc::clone(&app.sessions)),
         )
-        .with_downloads(Arc::clone(&downloads)),
+        .with_downloads(Arc::clone(&downloads))
+        .with_gate(Arc::new(video::Gate::new(
+            Arc::clone(&app.users),
+            Arc::clone(&app.store),
+            Arc::clone(&access),
+        ))),
     );
     let exports = Arc::new(
         moss_files::Exports::new(Arc::clone(&app.store), Arc::clone(&app.media_bytes))
@@ -1691,6 +1737,18 @@ fn login_response(result: auth::LoginResult) -> LoginResponse {
     }
 }
 
+/// The answer when a checked sign-in gets no session. The user was disabled
+/// or removed between the check and the session, which is the same 401 as
+/// any other refused sign-in.
+fn session_refused(e: auth::Error) -> Failure {
+    match e {
+        auth::Error::Users(users::Error::InvalidCredentials) => {
+            api::error(crate::codes::INVALID_CREDENTIALS, "sign-in failed").into()
+        }
+        e => Failure::internal(e),
+    }
+}
+
 /// The answer to a sign-in: the session as JSON and as a cookie.
 fn signed_in(cookie: auth::SessionCookie, result: auth::LoginResult) -> Response {
     let cookie = cookie.set(&result.token, result.expires_at);
@@ -2031,9 +2089,15 @@ mod app_tests_nfs;
 #[cfg(test)]
 mod app_tests_online;
 #[cfg(test)]
+mod hardening_tests;
+#[cfg(test)]
+mod hostile_input_tests;
+#[cfg(test)]
 mod https_tests;
 #[cfg(test)]
 mod job_result_spec_tests;
+#[cfg(test)]
+mod link_gate_tests;
 #[cfg(test)]
 mod oidc_logout_tests;
 #[cfg(test)]

@@ -103,7 +103,8 @@ pub struct Feed {
     /// revocation notifies them of the library whose access was just removed.
     access_prev: Option<LibraryFilter>,
     /// Number of `Kind::Access` batches in `waiting`; >1 means an HTTP read
-    /// between two rapid changes may have cached a transiently granted library.
+    /// between two rapid changes may have cached a transiently granted
+    /// library, and the read answers [`Next::Overflow`].
     access_batches: usize,
 }
 
@@ -158,6 +159,15 @@ impl Feed {
                     Err(TryRecvError::Empty | TryRecvError::Closed) => break,
                 }
             }
+            // Two or more changes of this user's access wait in one read: a
+            // request between them may have cached a library that was
+            // granted and taken away again, and neither the filter before
+            // nor the one after names it. The client is told to read
+            // everything again. Passing every library's changes through
+            // instead would name rows of libraries the user may not see.
+            if self.access_batches > 1 {
+                return self.overflow();
+            }
             if self.sees.is_none()
                 && (self.access_prev.is_some()
                     || self.waiting.iter().any(|b| b.iter().any(names_library)))
@@ -172,13 +182,11 @@ impl Feed {
                 }
             }
             let prev = self.access_prev.take();
-            let multi_access = self.access_batches > 1;
             self.access_batches = 0;
             let mut merged = Merged::default();
             for change in self.waiting.drain(..).flat_map(|b| b.to_vec()) {
                 let sees = |id: &str| {
-                    multi_access
-                        || self.sees.as_ref().is_some_and(|sees| sees(id))
+                    self.sees.as_ref().is_some_and(|sees| sees(id))
                         || prev.as_ref().is_some_and(|was| was(id))
                 };
                 if change
@@ -502,5 +510,55 @@ mod tests {
                 ids: vec!["theme".to_string()],
             }])
         );
+    }
+
+    /// Two changes of a user's access that wait in one read answer with a
+    /// reset, not with every library's changes: a library the user may not
+    /// see is never named.
+    #[tokio::test]
+    async fn two_waiting_access_changes_reset_the_stream() {
+        let db = dbtest::open_test_db().await;
+        let users = Arc::new(users::Service::new(users::Store::new(db.db().clone())));
+        let access = Arc::new(access::Service::new(
+            access::Store::new(db.db().clone()),
+            Arc::clone(&users),
+        ));
+        let family = users
+            .create("family", "Family", "correct horse", false)
+            .await
+            .expect("family");
+        for id in ["films", "secret"] {
+            db.db()
+                .query("INSERT INTO libraries (id, name, kind, storage_type, root_path, created_at) VALUES (?, ?, 'movies', 'local', ?, 1)")
+                .bind(id)
+                .bind(id)
+                .bind(format!("/{id}"))
+                .execute(db.db())
+                .await
+                .expect("lib");
+        }
+        let mut feed = Feed::new(
+            db.db().changes(),
+            User {
+                id: family.id.clone(),
+                username: family.username.clone(),
+                display_name: family.display_name.clone(),
+                is_admin: false,
+            },
+            Some(Arc::clone(&access) as Arc<dyn identity::Access>),
+        );
+        assert!(feed.warm_access().await);
+        access
+            .set_user_libraries(&family.id, &["films".to_string()])
+            .await
+            .expect("grant");
+        let mut tx = db.db().begin().await.expect("tx");
+        tx.announce(Change::library("secret"));
+        tx.commit().await.expect("commit");
+        access
+            .set_user_libraries(&family.id, &[])
+            .await
+            .expect("revoke");
+        assert_eq!(feed.next().await, Next::Overflow);
     }
 }

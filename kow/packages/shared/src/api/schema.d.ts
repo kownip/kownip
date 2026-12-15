@@ -10274,6 +10274,8 @@ export interface components {
             episode_count: number;
         };
         Movie: {
+            /** @description The linked guide row (`getTitleMetadata`). Absent when the title is unmatched. */
+            metadata_id?: string;
             cast: components["schemas"]["Credit"][];
             crew: components["schemas"]["Credit"][];
             id: string;
@@ -10364,6 +10366,8 @@ export interface components {
             crew: components["schemas"]["Credit"][];
         };
         Series: {
+            /** @description The linked guide row (`getTitleMetadata`). Absent when the title is unmatched. */
+            metadata_id?: string;
             cast: components["schemas"]["Credit"][];
             crew: components["schemas"]["Credit"][];
             id: string;

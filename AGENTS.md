@@ -1,12 +1,84 @@
 # Notes for agents working in this repo
 
-Also read `../AGENTS.md` (the folder above this repo): it holds the rules shared by all kownip projects. It points to notes (delegation, git/worktrees/commits) to read when the task needs them.
+This host's local setup (folder layout, `.data` and the seed, keys, `./dev` presets and ports, worktree disk rule) is in `../AGENTS.md`, the folder above this repo.
 
 This is the one kownip repo: moss (Cargo workspace: the top crate at the root plus `crates/`, see `README.md`),
 the vod engine in `crates/vod/`, and the web app in `kow/`. `kow/` and `crates/vod/` have their own `AGENTS.md`. Agent skills, notes and profiles are in
 `.agents/`. Build and test with
 cargo; the gate for moss changes is `make check` (UI-only changes in `kow/` run `kow/`'s checks instead; `./dev`, `scripts/dev/`, and docs need no test suite). `./dev` (at the root; helpers in `scripts/dev/`) runs the stack on
 the data in the parent folder.
+
+## The product
+
+**kownip**: a media server stack. **moss** (backend, API) embeds **vod** (HLS/DASH
+engine). **kow** (web app and admin portal) is a client of moss.
+
+**Naming:** for any new name (project, package, title, label, doc heading), use
+**kownip**. Use `kow` only for the UI and `moss` only for the backend. Codenames
+(moss, kow, vod) are internal: anything users install or see (binary, image, env
+vars, UI strings, the website) says kownip.
+
+| Folder (in the workspace) | What it is | Stack |
+|---|---|---|
+| `kownip-server/` | **The server repo** (GitHub `kownip/kownip-server`). moss is its root: libraries, scan, metadata (TMDB), watch state, users, search, HTTP API. Spec `api/openapi.yaml`. Inside it: `kow/`, `crates/vod/` and `infinidysk/` (our fork, until the in-house engine replaces it). | Rust, SQLite/Postgres |
+| `kownip-server/kow/` | Web UI for moss at `/app/`: viewing client and admin portal (`/app/#/admin/`). npm workspace: `apps/app` (the portal is in `apps/app/src/admin`), `packages/shared`. | React, TS, Vite |
+| `kownip-server/crates/vod/` | VOD engine: remux (no re-encode) MP4/MKV/WebM to HLS/DASH, opt-in transcode. Goldens are the gate. | Rust |
+| `kownip-site/` | Public website for kownip.com (landing, downloads, news, later user docs). Static, deployed on its own; not served by moss. | Astro 7, Starlight |
+| `vod-test/` | Black-box pytest suite for vod. | Python, uv |
+| `kownip-apple/` | kownip app for iPhone and iPad (Apple TV later). GitHub `kownip/kownip-apple` (private). NIP = Native Interface for Playback. Bundle ID `com.kownip.client`. | Swift, SwiftUI, XcodeGen |
+| `kownip-credits-cnn/` | Dataset builder for the credits-detection CNN (see its `README.md`; no `AGENTS.md`). | Python, uv |
+
+When the user says "work in `<name>`", read that project's `AGENTS.md` (and its `TODO.md` and `README.md` as
+the task needs), not the whole tree. Project `CLAUDE.md` files are normally just `@AGENTS.md`; edit `AGENTS.md`.
+
+## Rules for all kownip projects
+
+- **`docs/` is not the source of truth.** It is old notes, kept to write real docs
+  later. It can be stale or wrong. Trust the code and its tests. This also applies
+  to a project's own `docs/` and `docs/backlog.md`. Cross-project status:
+  `../docs/PLAN.md`.
+- Repos are often on a feature branch with a dirty tree. Check `git status` before
+  you assume a clean `main`.
+- `crates/vod/reference/` is a pinned nginx-vod-module checkout. Do not modify.
+- **Development mode.** Pre-alpha, no versions, no downstream users. Rewrite
+  whole sections when that is cleanest. No API version bumps. Do not weigh
+  downstream effects. The database is the exception: see "Database migrations are on".
+- **Database migrations are on.** `migrations/0001_baseline.sql` is frozen, and so is every migration that is
+  merged to `main`: never edit one. A schema change adds the next numbered file (`migrations/0002_<what>.sql`),
+  registers it in `MIGRATIONS` (`crates/platform/src/db/migrate.rs`) and adds its checksum to `FROZEN` in
+  `crates/platform/src/db/migrate_tests.rs`. Servers update themselves (the image is rebuilt on every push to
+  `main`), so a migration must run on a database that holds rows and keep them. A migration that moves or converts
+  data gets a test (pattern: `a_pending_migration_runs_on_a_database_with_rows`). The SQL rules for SQLite and
+  Postgres, and when a squash into a new baseline is allowed, are in the header of `migrate.rs`.
+- **No quick fixes. Fix the root cause.** Quality is more important than speed.
+  When something is broken, find out why before you change code. Fix the cause,
+  not the symptom. Do not add workarounds, special cases, retries, sleeps,
+  suppressed errors or warnings, skipped or loosened tests, or "TODO: fix later"
+  patches to make a problem go away. If the correct fix is large or crosses
+  projects, do the correct fix or stop and tell the user the cause and the fix
+  you recommend. Do not ship a stopgap without asking. When you report, say what
+  the root cause was.
+- **Claim your work in `TODO.md` first.** Before you start work, the project's
+  `TODO.md` must have an item for it that names your branch and worktree. Other
+  agents read it to see who works on what, so they do not change the same code.
+  Do feature work in its own worktree, unless the user says otherwise. When the
+  work is committed and merged into local `main`, delete the item (not before).
+  Format and steps: `.agents/notes/git-and-flow.md`.
+- **Commits:** commit only when asked. When asked to commit, merge or push, spawn a Sonnet subagent to do it (see `.agents/notes/git-and-flow.md`). Format and the rest are there too.
+- **Run checks scoped to the area that changed; full area checks run only when the user says to commit or push.**
+  Before commit or push, run only the targeted checks that cover your change and new tests. When committing or pushing, run the full checks only for the area you changed (in a scouting subagent when noisy):
+  - **kow (UI)** changes: run kow's checks (`npm test`, `npm run lint`, `npm run typecheck`, `npm run build` in `kow/`).
+  - **moss** changes: run moss's tests/checks (`make check`, plus `make vod-check` if `crates/vod/` changed).
+  - **Dev files (`./dev`, `scripts/dev/`), docs, and notes**: no test/lint suite needs to run (a quick syntax check such as `node --check` is enough when relevant).
+- **Noisy work goes to a scouting subagent** (logs, test/build/lint runs, wide
+  searches, big files or diffs, bulk edits, summaries). Huge input, tiny answer:
+  delegate to a lesser model of your harness family. Do not delegate the judgement.
+  Bigger delegation only when the user asks.
+- **Notes to read when the task needs them** (not loaded automatically):
+  `.agents/notes/delegation.md` before you spawn a subagent, write a brief, or use a profile or a browser tool
+  (web research on sites that block search uses the web-reader profile listed there);
+  `.agents/notes/git-and-flow.md` before you start work, create a worktree, commit, push, or change
+  `TODO.md` or `docs/backlog.md`.
 
 ## Rules that bite
 
@@ -21,13 +93,10 @@ the data in the parent folder.
   `vod` (`scripts/check-vod-boundary.sh`). VM1 in `TODO.md` has the rest of vod's move. Run `make vod-check` for a change there.
 - **`api/openapi.yaml` is the spec** and is embedded into the binary. kow generates its types from it
   (`npm run gen:api` in `kow/`); there is no copy to update.
-- **Migrations** are in `migrations/` and embedded in `crates/platform/src/db/migrate.rs`
-  (`MIGRATIONS`). `0001_baseline.sql` is frozen and so is every merged migration: a server that
-  updates itself on every build has already recorded it, and a test pins its checksum. A schema
-  change adds the next numbered file (`0002_<what>.sql`), registers it in `MIGRATIONS`, and
-  pins its checksum in `FROZEN` in `migrate_tests.rs` (the test prints the line). Write SQL that
-  SQLite and Postgres both accept; see the module docs in `migrate.rs`. If the change touches a
-  table in the seed, update `.secrets/moss-seed/seed.sql` too.
+- **Migrations** are in `migrations/`, numbered, and embedded in `crates/platform/src/db/migrate.rs` (rule
+  "Database migrations are on" above). `migrate_tests.rs` fails on an edited or an unregistered migration. After a
+  schema change there is no `./dev reset`: moss writes a snapshot of the SQLite file and migrates it at start. If the
+  change touches a table in the seed, keep `.secrets/moss-seed/seed.sql` applicable to the new schema.
 - Fixtures under `tests/fixtures/` were produced by the Go server (the oracle
   at `go-final`). Do not regenerate them from Rust.
 

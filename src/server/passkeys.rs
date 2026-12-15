@@ -9,7 +9,7 @@ use axum::response::Response;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
-use super::{invalid_string, signed_in, Deps};
+use super::{invalid_string, session_refused, signed_in, Deps};
 use moss_accounts::passkeys::{self, Info};
 use moss_accounts::{auth, users};
 use moss_platform::api::{self, Failure, Level};
@@ -276,7 +276,7 @@ async fn login_finish(State(ctx): State<Ctx>, request: Request) -> Result<Respon
         .auth
         .issue_session(&user)
         .await
-        .map_err(Failure::internal)?;
+        .map_err(session_refused)?;
     Ok(signed_in(cookie, result))
 }
 

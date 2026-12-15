@@ -16,20 +16,39 @@ use moss_accounts::oidc::flow::{self, AuthError, CompleteError, Completed, Outco
 use moss_accounts::signin::SignIn;
 use moss_accounts::{auth, users};
 use moss_platform::api::{self, Failure, Level};
+use moss_platform::http::client_addr;
 use moss_platform::identity::sign_in_required;
+use moss_platform::ratelimit::SlidingWindow;
 
 /// What the flow routes need.
 #[derive(Clone)]
 struct Ctx {
     signin: Arc<SignIn>,
     auth: Arc<auth::Service>,
+    /// The sign-ins each client address started without a session.
+    anonymous_starts: Arc<SlidingWindow<String>>,
 }
+
+/// How many sign-ins one client address may start per
+/// [`ANONYMOUS_START_WINDOW`] without a session. Each one stores a row that
+/// waits ten minutes for the user, and anyone can read an app's client id
+/// from its sign-in link, so without a limit anyone could fill the table. A
+/// person starts a few; a signed-in browser is not counted.
+const ANONYMOUS_STARTS_PER_WINDOW: usize = 30;
+/// The window of [`ANONYMOUS_STARTS_PER_WINDOW`].
+const ANONYMOUS_START_WINDOW: std::time::Duration = std::time::Duration::from_secs(60);
+/// The most client addresses counted at once.
+const ANONYMOUS_START_KEYS: usize = 10_000;
 
 /// Mounts the flow routes.
 pub(super) fn routes(mux: &mut api::Mux, deps: &Deps) {
     let ctx = Ctx {
         signin: Arc::clone(&deps.signin),
         auth: Arc::clone(&deps.auth),
+        anonymous_starts: Arc::new(SlidingWindow::new(
+            ANONYMOUS_START_WINDOW,
+            ANONYMOUS_START_KEYS,
+        )),
     };
     api::routes(mux, ctx)
         .add("GET /oidc/authorize", Level::Public, authorize)
@@ -142,6 +161,7 @@ async fn authorize_inner(ctx: &Ctx, request: Request) -> Result<Response, Failur
     let issuer = provider.issuer();
     let flow = provider.flow();
     let session = ctx.session(request.extensions(), request.headers()).await;
+    let client_address = client_addr::client_addr(&request);
     let pairs = match read_pairs(request).await {
         Ok(pairs) => pairs,
         Err(why) => return Ok(error_page(issuer, why)),
@@ -163,6 +183,19 @@ async fn authorize_inner(ctx: &Ctx, request: Request) -> Result<Response, Failur
         Ok(checked) => checked,
         Err(e) => return Ok(error_to_app(&e)),
     };
+    if session.is_none() {
+        if let Some(address) = client_address {
+            let taken = ctx
+                .anonymous_starts
+                .take(&auth::address_key(address), ANONYMOUS_STARTS_PER_WINDOW);
+            if taken.is_err() {
+                return Ok(error_page(
+                    issuer,
+                    "too many sign-ins were started from this address; try again in a minute",
+                ));
+            }
+        }
+    }
     let outcome = flow
         .decide(&client, &checked, session)
         .await
