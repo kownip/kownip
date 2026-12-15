@@ -189,7 +189,7 @@ test('changes in expanded details save and the row actions target that library',
   ]))
 
   fireEvent.click(details.getByRole('button', { name: 'Edit library' }))
-  const drawer = await screen.findByRole('dialog', { name: 'Edit Films' })
+  const drawer = await screen.findByRole('dialog', { name: 'Edit library' })
   fireEvent.keyDown(drawer, { key: 'Escape' })
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   fireEvent.click(details.getByRole('button', { name: 'Open library' }))
@@ -526,11 +526,13 @@ test('the Lounge sharing switch saves lounge_sharing, and a rename alone leaves 
   await screen.findByText('Films')
   fireEvent.click(screen.getByRole('button', { name: 'Actions for Films' }))
   fireEvent.click(screen.getByRole('menuitem', { name: 'Edit library' }))
-  const dialog = await screen.findByRole('dialog', { name: 'Edit Films' })
+  const dialog = await screen.findByRole('dialog', { name: 'Edit library' })
+  expect(dialog).toHaveAccessibleDescription('Configure how “Films” is scanned and matched.')
+  fireEvent.click(within(dialog).getByRole('tab', { name: 'Sharing' }))
   const sharing = within(dialog).getByRole('switch', { name: /Allow sharing in Lounge Rooms/ })
   expect(sharing).not.toBeChecked()
   fireEvent.click(sharing)
-  fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }))
   await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(true))
   const patch = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === 'PATCH')
   expect(JSON.parse(String(patch?.[1]?.body))).toEqual({ name: 'Films', scan_schedule: '6h', auto_metadata: true, lounge_sharing: true })
@@ -642,4 +644,26 @@ test('a library walking files shows found count, and segments-only shows Detecti
   const anime = rowOf('Anime').closest('li')!
   expect(within(anime).getByText('Detecting segments')).toBeInTheDocument()
   expect(within(anime).getByText('Detecting segments · 2 of 5')).toBeInTheDocument()
+})
+
+test('Edit library splits its settings into sections and opens General for a name error', async () => {
+  stub({
+    '/api/v1/libraries': () => json({ items: [lib('a', 'Films')] }),
+    '/api/v1/jobs': () => json({ items: [] }),
+  })
+  renderLibraries()
+  await screen.findByText('Films')
+  fireEvent.click(screen.getByRole('button', { name: 'Actions for Films' }))
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Edit library' }))
+  const dialog = await screen.findByRole('dialog', { name: 'Edit library' })
+  const tabs = within(dialog).getByRole('tablist', { name: 'Library settings' })
+  expect(within(tabs).getAllByRole('tab').map((t) => t.textContent)).toEqual(['General', 'Folders1', 'Metadata', 'Sharing'])
+
+  fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: '  ' } })
+  fireEvent.click(within(dialog).getByRole('tab', { name: 'Folders' }))
+  expect(within(dialog).getByText('/media/a')).toBeInTheDocument()
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }))
+  expect(within(dialog).getByRole('tab', { name: 'General, has an error' })).toHaveAttribute('aria-selected', 'true')
+  expect(within(dialog).getByRole('alert')).toHaveTextContent('Give the library a name.')
+  expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(false)
 })
