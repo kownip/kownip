@@ -91,6 +91,9 @@ pub struct Deps {
     /// The playback start handler; when set, `POST /api/v1/items/{id}/playback`
     /// is served.
     pub playback: Option<Arc<moss_playback::start::Handler>>,
+    /// The playback session handler; when set, a player can stop its session
+    /// and report how it went.
+    pub playback_sessions: Option<Arc<moss_playback::session_http::Handler>>,
     /// The watch-progress handler; when set, the progress and
     /// continue-watching routes are served.
     pub progress: Option<Arc<moss_playback::progress::http::Handler>>,
@@ -502,6 +505,9 @@ impl Server {
         // The playback, progress and activity routes.
         if let Some(playback) = deps.playback.clone() {
             playback.routes(&mut mux);
+        }
+        if let Some(sessions) = deps.playback_sessions.clone() {
+            sessions.routes(&mut mux);
         }
         if let Some(progress) = deps.progress.clone() {
             progress.routes(&mut mux);
@@ -1023,8 +1029,16 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         .with_sessions(Arc::new(
             crate::server::playback::StartSessions::new(Arc::clone(&app.sessions))
                 .with_history(Arc::clone(&app.playback_history)),
-        )),
+        ))
+        .with_refusals(Arc::new(moss_playback::history::refusals::Store::new(
+            app.db.clone(),
+        ))),
     );
+    let playback_sessions = Arc::new(moss_playback::session_http::Handler::new(
+        Arc::clone(&app.sessions),
+        moss_playback::history::Store::new(app.db.clone()),
+        moss_playback::history::reports::Store::new(app.db.clone()),
+    ));
 
     let progress = Arc::new(
         playback_progress::http::Handler::new(
@@ -1166,6 +1180,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
             ),
         ))),
         playback: Some(playback),
+        playback_sessions: Some(playback_sessions),
         progress: Some(progress),
         activity: Some(Arc::clone(&app.activity)),
         video: Some(video),

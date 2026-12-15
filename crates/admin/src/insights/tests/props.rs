@@ -92,7 +92,8 @@ fn instant() -> impl Strategy<Value = Timestamp> {
 /// A span for each bucket size, as `parse_range` accepts it.
 fn span() -> impl Strategy<Value = i64> {
     prop_oneof![
-        1..=buckets::DAY_MAX_MS,
+        1..=buckets::HOUR_MAX_MS,
+        buckets::HOUR_MAX_MS + 1..=buckets::DAY_MAX_MS,
         buckets::DAY_MAX_MS + 1..=buckets::WEEK_MAX_MS,
         buckets::WEEK_MAX_MS + 1..=RANGE_MAX_MS,
     ]
@@ -103,6 +104,7 @@ fn span() -> impl Strategy<Value = i64> {
 fn longest(bucket: Bucket) -> i64 {
     let slack = 4 * HOUR;
     match bucket {
+        Bucket::Hour => HOUR + slack,
         Bucket::Day => DAY + slack,
         Bucket::Week => 7 * DAY + slack,
         Bucket::Month => 31 * DAY + slack,
@@ -127,6 +129,18 @@ fn check_range(
     );
     prop_assert!(starts.iter().all(|s| *s < to), "a start at or after to");
     for start in &starts {
+        if bucket == Bucket::Hour {
+            // An hour bucket starts at a whole hour of the zone's clock,
+            // except the first one, which starts at the last whole hour
+            // before `from` (a whole hour too).
+            let local = chrono::DateTime::parse_from_rfc3339(&buckets::format_local(*start, tz))
+                .expect("local time");
+            prop_assert!(
+                chrono::Timelike::minute(&local) == 0 && chrono::Timelike::second(&local) == 0,
+                "an hour bucket starts at {}",
+                local
+            );
+        }
         let date = buckets::local_date(*start, tz);
         prop_assert_eq!(
             buckets::bucket_date(date, bucket),
@@ -469,13 +483,26 @@ proptest! {
 
 // --- the range read ----------------------------------------------------------------------
 
-/// The rows `history::Store::range` selects, as its SQL reads.
+/// The rows `history::Store::range` selects, as its SQL reads: the sessions
+/// that started in the range, and for each user and title with one of them,
+/// the last session that started before the range.
 fn loaded(rows: &[Row], from: Timestamp, to: Timestamp, user: Option<&str>) -> Vec<Row> {
+    let title = |r: &Row| (r.user_id.clone(), r.owner_kind.clone(), r.owner_id.clone());
+    let key = |r: &Row| (r.started_at, r.session_id.clone());
+    let wanted = |r: &Row| user.is_none_or(|u| r.user_id == u);
     rows.iter()
+        .filter(|r| wanted(r) && r.started_at < to)
         .filter(|r| {
-            r.started_at < to
-                && (r.started_at >= from || r.last_seen_at.0 >= from.0 - VIEWING_GAP_MS)
-                && user.is_none_or(|u| r.user_id == u)
+            if r.started_at >= from {
+                return true;
+            }
+            let in_range = rows
+                .iter()
+                .any(|o| title(o) == title(r) && o.started_at >= from && o.started_at < to);
+            let later_before = rows
+                .iter()
+                .any(|o| title(o) == title(r) && o.started_at < from && key(o) > key(r));
+            in_range && !later_before
         })
         .cloned()
         .collect()
@@ -501,7 +528,6 @@ proptest! {
 
     /// The rows the range read loads give the same plays as the whole history (the promise of `history::Store::range`).
     #[test]
-    #[ignore = "finding F6: the range read drops the session just before the range when an earlier, longer session of the same title was seen later"]
     fn prop_range_read_groups_like_the_whole_history(
         rows in prop_oneof![history(), one_title()],
         filter in filter(),
@@ -511,13 +537,13 @@ proptest! {
     }
 }
 
-/// The counterexample of the finding above, as steps: Q plays a film from
+/// The counterexample of finding F6 (fixed: the range read keeps the last
+/// session before the range), as steps: Q plays a film from
 /// T−2h to T+1min, P plays it inside Q from T−1h to T−1min, X plays it from
 /// T+24h. The whole history has X follow P by more than 24 h, a new
 /// viewing; the read for a range from T+24h skips P, so X follows Q and is
 /// no play of the range.
 #[test]
-#[ignore = "finding F6: the range read drops the session just before the range when an earlier, longer session of the same title was seen later"]
 fn prop_range_read_keeps_the_previous_session() {
     let t = T0;
     let row = |id: &str, start: i64, last: i64| Row {

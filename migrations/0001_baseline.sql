@@ -731,7 +731,45 @@ CREATE TABLE playback_history (
 	end_position_ms   BIGINT NOT NULL,
 	watch_ms          BIGINT NOT NULL,
 	completed         BOOLEAN NOT NULL DEFAULT FALSE,
-	bytes             BIGINT NOT NULL
+	bytes             BIGINT NOT NULL,
+	-- Why the row closed; empty while it is open. stopped: the player said
+	-- stop. idle: no request for the drop gap (5 minutes). expired: the signed
+	-- link expired. replaced: the same user opened the same title on the same
+	-- client again. crashed: closed by the next start after a crash.
+	end_reason        TEXT NOT NULL DEFAULT '' CHECK (end_reason IN
+		('', 'stopped', 'idle', 'expired', 'replaced', 'crashed')),
+	-- (Values are written by the recorder; empty means unknown.)
+	-- direct_play: the source's own container and codecs, only cut into
+	-- segments. direct_stream: a new container or converted audio, video
+	-- copied. transcode: the video is re-encoded.
+	play_method       TEXT NOT NULL DEFAULT '',
+	client_version    TEXT NOT NULL DEFAULT '',
+	-- The client address (see the trusted proxies) and whether it is outside
+	-- the server's local networks.
+	client_ip         TEXT NOT NULL DEFAULT '',
+	remote            BOOLEAN NOT NULL DEFAULT FALSE,
+	-- The transcode, as the start decided it. encoder_kind is hardware or
+	-- software for a video transcode, empty otherwise.
+	encoder_kind      TEXT NOT NULL DEFAULT '',
+	encoder           TEXT NOT NULL DEFAULT '',
+	tone_mapped       BOOLEAN NOT NULL DEFAULT FALSE,
+	-- none, burned, stream (a track the manifest lists) or file (a document
+	-- beside the stream).
+	subtitle_delivery TEXT NOT NULL DEFAULT 'none',
+	burned_subtitle_format TEXT NOT NULL DEFAULT '',
+	-- What the player receives.
+	out_video_codec   TEXT NOT NULL DEFAULT '',
+	out_width         INTEGER NOT NULL DEFAULT 0,
+	out_height        INTEGER NOT NULL DEFAULT 0,
+	audio_language    TEXT NOT NULL DEFAULT '',
+	audio_action      TEXT NOT NULL DEFAULT '',
+	audio_channels    INTEGER NOT NULL DEFAULT 0,
+	-- The saved position row read when the session opened, as the recorder
+	-- needs it to end an earlier session of the same title (NULL: none).
+	start_saved_at          BIGINT,
+	start_saved_position_ms BIGINT NOT NULL DEFAULT 0,
+	start_saved_duration_ms BIGINT NOT NULL DEFAULT 0,
+	start_saved_watched     BOOLEAN NOT NULL DEFAULT FALSE
 );
 -- The insights read a range of start times, for everyone or for one user.
 CREATE INDEX playback_history_started ON playback_history (started_at);
@@ -739,6 +777,36 @@ CREATE INDEX playback_history_user_started ON playback_history (user_id, started
 -- "Never started" asks whether a movie or a show has any row.
 CREATE INDEX playback_history_owner ON playback_history (owner_id);
 CREATE INDEX playback_history_series ON playback_history (series_id);
+
+-- A playback start that was refused with a reason (not supported, no file,
+-- policy, source not available): the admin insights list them. Kept 90 days;
+-- the history recorder prunes older rows. title_id points at movies.id or
+-- episodes.id with no foreign key.
+CREATE TABLE playback_refusals (
+	id          TEXT PRIMARY KEY,
+	user_id     TEXT NOT NULL,
+	title_id    TEXT NOT NULL,
+	reason      TEXT NOT NULL,
+	client_name TEXT NOT NULL DEFAULT '',
+	refused_at  BIGINT NOT NULL
+);
+CREATE INDEX playback_refusals_at ON playback_refusals (refused_at);
+
+-- What a player reported about its session (POST
+-- /api/v1/playback/sessions/{id}/report): one row per session, the newest
+-- report replaces the one before.
+CREATE TABLE playback_reports (
+	session_id    TEXT PRIMARY KEY,
+	user_id       TEXT NOT NULL,
+	reported_at   BIGINT NOT NULL,
+	first_frame   BOOLEAN NOT NULL,
+	first_frame_ms BIGINT,
+	error_code    TEXT NOT NULL DEFAULT '',
+	error_message TEXT NOT NULL DEFAULT '',
+	stall_count   INTEGER NOT NULL DEFAULT 0,
+	stall_ms      BIGINT NOT NULL DEFAULT 0,
+	played_ms     BIGINT NOT NULL DEFAULT 0
+);
 
 -- The daily record: per UTC day (`YYYY-MM-DD`), the most playback sessions and
 -- transcodes open at once, the peak send speed and the media bytes sent, folded

@@ -38,6 +38,7 @@ pub(super) async fn run() -> Report {
         g,
         &w.batman,
         json!({"profile": profile(), "file_id": w.batman_file, "client_name": "gate",
+               "client_version": "1.2.3",
                "preferences": {"audio_languages": ["ger"], "subtitle_languages": ["eng"], "subtitle_mode": "on"}}),
         200,
     )
@@ -51,6 +52,14 @@ pub(super) async fn run() -> Report {
         200,
     )
     .await;
+    started(
+        g,
+        &w.batman,
+        json!({"profile": profile(), "client_version": "v".repeat(65)}),
+        400,
+    )
+    .await;
+    session_calls(&w).await;
     // Burning in needs ffmpeg.
     started(
         g,
@@ -203,4 +212,49 @@ pub(super) async fn real_engine() -> Report {
     let (folder, _) = url.rsplit_once('/').expect("a path");
     g.send(link(&format!("{folder}/index-v9.m3u8")), 400).await;
     g.report()
+}
+
+/// The calls a player makes about its own session: a report, and stop.
+async fn session_calls(w: &World) {
+    let g = &w.g;
+    let views = g
+        .env
+        .app
+        .sessions
+        .snapshot(moss_platform::timestamp::Timestamp::now());
+    let id = views.first().expect("a session").session.id.clone();
+    let report = |id: &str, body: Value| {
+        post("/api/v1/playback/sessions/{id}/report")
+            .p("id", id)
+            .json(body)
+    };
+    g.send(
+        report(
+            &id,
+            json!({"first_frame": true, "first_frame_ms": 640, "stall_count": 1,
+                   "stall_ms": 900, "played_ms": 120_000,
+                   "error": {"code": "MEDIA_ERR_NETWORK", "message": "segment failed"}}),
+        ),
+        204,
+    )
+    .await;
+    g.send(report(&id, json!({"first_frame": false})), 204)
+        .await;
+    g.send(report(&id, json!({"first_frame_ms": 5})), 400).await;
+    g.send(
+        report(&id, json!({"first_frame": true, "stall_count": -1})),
+        400,
+    )
+    .await;
+    g.send(report("no-such-session", json!({"first_frame": true})), 404)
+        .await;
+    g.send(
+        delete("/api/v1/playback/sessions/{id}").p("id", "no-such-session"),
+        404,
+    )
+    .await;
+    g.send(delete("/api/v1/playback/sessions/{id}").p("id", &id), 204)
+        .await;
+    g.send(delete("/api/v1/playback/sessions/{id}").p("id", &id), 204)
+        .await;
 }

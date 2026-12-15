@@ -1,9 +1,7 @@
-//! Promises the recorder does not keep yet, replayed on the real recorder,
-//! registry and database. Each is a finding of `verify-playback-history`
-//! (`.agents/skills/verify-playback-history/SKILL.md`) and of its model
-//! (`docs/tla/PlaybackHistoryRecorder.tla`). They are ignored so the suite
-//! stays green; `check.sh` runs them with `--ignored` and expects each to fail
-//! until the code is fixed.
+//! The findings of `verify-playback-history`
+//! (`.agents/skills/verify-playback-history/SKILL.md`), replayed on the real
+//! recorder, registry and database. Each was a promise the recorder did not
+//! keep; each now holds, and stays here as a regression test.
 
 use super::*;
 
@@ -12,7 +10,6 @@ use super::*;
 /// `snapshot` or `counts` call does) before the next pass reads it, so the
 /// pass closes the row from what the pass before saw.
 #[tokio::test]
-#[ignore = "finding F1: the sweep takes an expired session before the pass reads its last requests"]
 async fn finding_bytes_before_expiry_are_lost_when_the_sweep_comes_first() {
     let env = Env::new().await;
     let id = env.open("m1").await;
@@ -27,10 +24,14 @@ async fn finding_bytes_before_expiry_are_lost_when_the_sweep_comes_first() {
     // The link expires; the streams view lists the sessions, which sweeps.
     env.at(60 * MIN + 1_000);
     env.registry.snapshot(env.now());
-    // The next passes close the row and forget it.
+    // The session is still in the registry: the next pass reads it, closes
+    // the row, and the passes after the grace let it go.
     env.at(60 * MIN + 20_000);
     env.recorder.tick().await;
-    env.at(60 * MIN + 50_000);
+    assert_eq!(env.stored(&id).await.bytes, 150);
+    env.at(66 * MIN);
+    env.recorder.tick().await;
+    env.at(66 * MIN + 2_000);
     env.recorder.tick().await;
     assert_eq!(env.recorder.tracked(), 0);
     let row = env.stored(&id).await;
@@ -48,7 +49,6 @@ async fn finding_bytes_before_expiry_are_lost_when_the_sweep_comes_first() {
 /// are never read, because a closed row whose session is dropped or expired
 /// with no new request is kept or forgotten without a read.
 #[tokio::test]
-#[ignore = "finding F3: a position saved after the row closed is never stored when no media request follows"]
 async fn finding_a_save_after_the_close_is_lost() {
     let env = Env::new().await;
     let id = env.open("m1").await;
@@ -63,8 +63,13 @@ async fn finding_a_save_after_the_close_is_lost() {
     // The player keeps playing and saves; no media request comes.
     env.at(20 * MIN);
     env.save_position("m1", 20 * MIN, false).await;
-    // The link expires; the closed row is forgotten.
+    // The link expires; a pass reads the save, and the passes after the
+    // grace forget the closed row.
     env.at(61 * MIN);
+    env.recorder.tick().await;
+    env.at(67 * MIN);
+    env.recorder.tick().await;
+    env.at(67 * MIN + 2_000);
     env.recorder.tick().await;
     assert_eq!(env.recorder.tracked(), 0);
     let row = env.stored(&id).await;
@@ -81,7 +86,6 @@ async fn finding_a_save_after_the_close_is_lost() {
 /// `close_left_open` reads the current saved position for every row, so the
 /// earlier row takes the later session's end, and its completion.
 #[tokio::test]
-#[ignore = "finding F5: close_left_open ends an earlier row with a later session's position"]
 async fn finding_close_left_open_takes_a_later_sessions_position() {
     let env = Env::new().await;
     let first = env.open("m1").await;

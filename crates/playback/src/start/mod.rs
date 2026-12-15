@@ -4,6 +4,7 @@
 //! the signer is a small consumer-defined trait so the HTTP rules can be tested
 //! without a real engine. Port of `internal/playback/start`.
 
+pub mod delivery;
 pub mod facts;
 pub mod user_defaults;
 
@@ -26,6 +27,7 @@ use moss_platform::identity::{self, CurrentUser};
 use moss_platform::timestamp::{Duration, Timestamp};
 use moss_vodengine::{MediaInfo, Target, TranscodeSpec};
 
+pub use delivery::Delivery;
 pub use facts::{
     audio_facts, find_track, output_facts, video_facts, AudioFacts, OutputFacts, VideoFacts,
 };
@@ -235,6 +237,9 @@ pub struct EngineAnswers {
     pub selection: std::result::Result<selection::Selection, selection::Error>,
     /// The manifest's relative path. Present exactly when `selection` is `Ok`.
     pub location: Option<moss_vodengine::Result<String>>,
+    /// The backend the engine's new transcodes use; empty for software or
+    /// when the engine cannot transcode.
+    pub hwaccel: String,
 }
 
 /// Asks `sync` everything one start needs, in Go's order: capabilities, then a
@@ -263,6 +268,11 @@ pub fn plan_on(sync: &dyn moss_vodengine::SyncEngine, plan: EnginePlan) -> Engin
     EngineAnswers {
         selection,
         location,
+        hwaccel: capabilities
+            .transcode
+            .as_ref()
+            .map(|transcode| transcode.hwaccel.clone())
+            .unwrap_or_default(),
     }
 }
 
@@ -534,12 +544,38 @@ pub struct OpenedSession {
     pub duration_ms: i64,
     /// Empty when the client sent none.
     pub client_name: String,
+    /// The client's version; empty when it sent none.
+    pub client_version: String,
+    /// The client's address; empty when unknown.
+    pub client_ip: String,
+    /// Whether the address is outside the server's local networks.
+    pub remote: bool,
+    /// How the stream is made: the play method, the encoder and the rest.
+    pub delivery: Delivery,
     /// The source video track.
     pub video: Option<VideoFacts>,
     /// The chosen audio track.
     pub audio: Option<AudioFacts>,
     /// Transcodes only.
     pub output: Option<OutputFacts>,
+}
+
+/// Records the starts that were refused with a reason, for the admin
+/// insights. A failure to record is the recorder's to log; it never changes
+/// the answer.
+#[async_trait]
+pub trait Refusals: Send + Sync {
+    /// Records one refused start.
+    async fn refused(&self, refusal: crate::history::refusals::Refusal);
+}
+
+#[async_trait]
+impl Refusals for crate::history::refusals::Store {
+    async fn refused(&self, refusal: crate::history::refusals::Refusal) {
+        if let Err(error) = self.add(&refusal).await {
+            tracing::warn!(%error, "history: record a refused start");
+        }
+    }
 }
 
 /// Optional saved-position lookup. `None` leaves `resume_position_ms` null.
@@ -630,6 +666,7 @@ pub struct Handler {
     progress: Option<Arc<dyn Progress>>,
     admission: Option<Arc<dyn Admission>>,
     sessions: Option<Arc<dyn Sessions>>,
+    refusals: Option<Arc<dyn Refusals>>,
     prober: Option<Arc<dyn Prober>>,
     sources: Option<Arc<dyn Sources>>,
     probe_timeout: Duration,
@@ -667,6 +704,7 @@ impl Handler {
             progress: None,
             admission: None,
             sessions: None,
+            refusals: None,
             prober: None,
             sources: None,
             probe_timeout: DEFAULT_PROBE_TIMEOUT,
@@ -784,6 +822,12 @@ impl Handler {
     /// the link then carries an empty session claim.
     pub fn with_sessions(mut self, sessions: Arc<dyn Sessions>) -> Handler {
         self.sessions = Some(sessions);
+        self
+    }
+
+    /// Records each start that is refused with a reason (see [`Refusals`]).
+    pub fn with_refusals(mut self, refusals: Arc<dyn Refusals>) -> Handler {
+        self.refusals = Some(refusals);
         self
     }
 
@@ -908,17 +952,67 @@ impl Handler {
     }
 }
 
+/// The error codes of a start that was refused for a reason a person can act
+/// on (not a malformed request): they are recorded as refused starts.
+const REFUSAL_CODES: [moss_platform::api::ErrorCode; 8] = [
+    crate::codes::CANNOT_PLAY,
+    crate::codes::NO_PLAYABLE_FILE,
+    crate::codes::FILE_NOT_FOUND,
+    moss_metadata::codes::NOT_PROBED,
+    crate::codes::PROBE_FAILED,
+    crate::codes::SOURCE_UNAVAILABLE,
+    crate::codes::INVALID_STREAM_LAYOUT,
+    crate::codes::TRANSCODE_BUSY,
+];
+
+/// What a start knows about the request that a refusal records.
+#[derive(Default)]
+struct Attempt {
+    client_name: String,
+}
+
 async fn start(
     State(h): State<Arc<Handler>>,
     user: Option<CurrentUser>,
     Path(item_id): Path<String>,
     request: Request,
 ) -> Result<Response, Failure> {
+    let user_id = user
+        .as_ref()
+        .map(|CurrentUser(user)| user.id.clone())
+        .unwrap_or_default();
+    let mut attempt = Attempt::default();
+    let result = start_item(&h, user, &item_id, request, &mut attempt).await;
+    if let (Err(Failure::Api(error)), Some(refusals)) = (&result, &h.refusals) {
+        if REFUSAL_CODES.contains(&error.code) {
+            refusals
+                .refused(crate::history::refusals::Refusal {
+                    user_id,
+                    title_id: item_id,
+                    reason: error.code.as_str().to_string(),
+                    client_name: attempt.client_name,
+                    refused_at: (h.now)(),
+                })
+                .await;
+        }
+    }
+    result
+}
+
+async fn start_item(
+    h: &Arc<Handler>,
+    user: Option<CurrentUser>,
+    item_id: &str,
+    request: Request,
+    attempt: &mut Attempt,
+) -> Result<Response, Failure> {
+    let item_id = item_id.to_string();
     let current_user = user.map(|CurrentUser(user)| user);
     let user_id = current_user
         .as_ref()
         .map(|user| user.id.clone())
         .unwrap_or_default();
+    let client_ip = moss_platform::http::client_addr::client_addr(&request);
     let mut body: StartRequest = api::decode_json(request).await?;
 
     let Some(profile) = body.profile.take() else {
@@ -984,6 +1078,20 @@ async fn start(
                 .error(
                     crate::codes::INVALID_CLIENT_NAME,
                     format!("client_name must be at most {MAX_CLIENT_NAME} characters"),
+                )
+                .into(),
+        );
+    }
+
+    attempt.client_name = client_name.clone();
+    let client_version = body.client_version.trim().to_string();
+    if client_version.chars().count() > MAX_CLIENT_VERSION {
+        return Err(
+            api::Invalid::new("client_version", api::Expected::String, api::Got::TooLong)
+                .max(MAX_CLIENT_VERSION)
+                .error(
+                    crate::codes::INVALID_CLIENT_VERSION,
+                    format!("client_version must be at most {MAX_CLIENT_VERSION} characters"),
                 )
                 .into(),
         );
@@ -1202,6 +1310,12 @@ async fn start(
     if let Some(sessions) = &h.sessions {
         let video = video_facts(&info, selection.video);
         let output = output_facts(selection.target.transcode.as_ref(), video.as_ref());
+        let delivery = delivery::delivery(
+            &info,
+            &selection,
+            &answers.hwaccel,
+            subtitle_document(&info, &selection).is_some(),
+        );
         session_id = sessions
             .open(
                 OpenedSession {
@@ -1219,6 +1333,11 @@ async fn start(
                     packager: selection.target.packager.clone(),
                     duration_ms: info.duration_ms as i64,
                     client_name: client_name.clone(),
+                    client_version,
+                    client_ip: client_ip.map(|ip| ip.to_string()).unwrap_or_default(),
+                    remote: client_ip
+                        .is_some_and(|ip| !moss_platform::http::address::is_refused(ip)),
+                    delivery,
                     video,
                     audio: audio_facts(&info, selection.audio),
                     output,
@@ -1349,6 +1468,7 @@ async fn segments(
 struct StartError(String);
 
 const MAX_CLIENT_NAME: usize = 64;
+const MAX_CLIENT_VERSION: usize = 64;
 
 #[derive(Debug, Default, Deserialize)]
 struct StartRequest {
@@ -1370,6 +1490,9 @@ struct StartRequest {
     /// Labels the session in the streams list. Blank means none.
     #[serde(default)]
     client_name: String,
+    /// The version of the app that plays. Blank means none.
+    #[serde(default)]
+    client_version: String,
     /// A Lounge Room id: a member with a room pass may play its current item.
     #[serde(default)]
     lounge: String,
@@ -1708,3 +1831,6 @@ pub(crate) mod tests;
 
 #[cfg(test)]
 mod user_defaults_tests;
+
+#[cfg(test)]
+mod delivery_tests;

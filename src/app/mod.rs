@@ -824,11 +824,14 @@ impl App {
         );
         // The playback history: the rows a crash left open close first, then
         // the recorder follows the session registry.
-        let playback_history = Arc::new(history::Recorder::new(
-            history::Store::new(database.clone()),
-            Arc::clone(&session_reg),
-            Arc::clone(&progress_store),
-        ));
+        let playback_history = Arc::new(
+            history::Recorder::new(
+                history::Store::new(database.clone()),
+                Arc::clone(&session_reg),
+                Arc::clone(&progress_store),
+            )
+            .with_refusals(history::refusals::Store::new(database.clone())),
+        );
         if let Err(error) = playback_history.close_left_open().await {
             tracing::warn!(%error, "playback history: closing the rows left open failed");
         }

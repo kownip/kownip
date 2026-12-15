@@ -1,7 +1,9 @@
 //! The in-memory registry of open playback sessions: who is watching what, and
-//! whether the stream is still being fetched. A session has no stop call. It is
-//! idle after a gap with no request, not listed after a longer gap (dropped),
-//! and removed when its signed link expires. The delivered bitrate is the bytes
+//! whether the stream is still being fetched. A player can stop its session
+//! ([`Registry::stop`]); otherwise it is idle after a gap with no request, not
+//! listed after a longer gap (dropped), and its signed link expires. An expired
+//! session is kept for [`GRACE_MS`] (see [`Liveness::Over`]) so the playback
+//! history reads its last requests, then removed. The delivered bitrate is the bytes
 //! served over the last rate window.
 //!
 //! Every method takes the current time, so the rules can be tested without a
@@ -20,6 +22,12 @@ const RATE_WINDOW_MS: i64 = 10_000;
 /// expired session as absent itself, so the pass is only housekeeping: doing it
 /// on every start cost O(open sessions) per playback (profile P5).
 const SWEEP_INTERVAL_MS: i64 = 1_000;
+
+/// How long after its link expired a session may still receive the end of a
+/// request that began before the expiry (a response body being sent). Only
+/// then does [`Liveness::Over`] say the counts are final. A body that streams
+/// longer than this after the expiry is not counted.
+pub const GRACE_MS: i64 = 5 * 60 * 1000;
 
 /// The media a session plays. Season, episode and year are 0 when they do not
 /// apply or are unknown.
@@ -81,6 +89,11 @@ pub struct Session {
     pub output: Option<Output>,
     /// The client's name; empty when it sent none.
     pub client_name: String,
+    /// Whether the player stopped the session ([`Registry::stop`]).
+    pub stopped: bool,
+    /// Whether a history pass read the session after its grace ended, the one
+    /// read after which the sweep may remove it.
+    final_read: bool,
     /// When the session opened.
     pub started_at: Timestamp,
     /// The expiry of the signed link the session was issued with.
@@ -153,8 +166,12 @@ pub enum Liveness {
     Live,
     /// Not listed for lack of requests; the next request lists it again.
     Dropped,
-    /// The link expired: no request can reach the session again.
+    /// The link expired, or the player stopped the session: no new request
+    /// reaches it. A request that began before may still be sending its body.
     Expired,
+    /// Expired for [`GRACE_MS`]: every request has ended, so the counts are
+    /// final. The pass that reads this is the last to see the session.
+    Over,
 }
 
 /// One session's progress for the playback history.
@@ -166,14 +183,19 @@ pub struct State {
     pub last_seen_at: Timestamp,
     /// The media bytes served so far.
     pub bytes: u64,
-    /// Whether it is listed, dropped or expired.
+    /// Whether it is listed, dropped, expired or over.
     pub liveness: Liveness,
+    /// Whether the player stopped it.
+    pub stopped: bool,
 }
 
 /// Holds the sessions. It is safe for concurrent use.
 pub struct Registry {
     idle: i64,
     drop: i64,
+    /// Whether a history recorder reads [`Registry::states`]: an expired
+    /// session then stays until a read after its grace (see [`GRACE_MS`]).
+    followed: std::sync::atomic::AtomicBool,
     inner: Mutex<Inner>,
 }
 
@@ -191,8 +213,43 @@ impl Registry {
         Registry {
             idle: idle.nanos() / MILLISECOND.nanos(),
             drop: drop.nanos() / MILLISECOND.nanos(),
+            followed: std::sync::atomic::AtomicBool::new(false),
             inner: Mutex::new(Inner::default()),
         }
+    }
+
+    /// Says that a history recorder reads [`Registry::states`], so an expired
+    /// session is kept until that read (see [`GRACE_MS`]).
+    pub fn follow(&self) {
+        self.followed
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Stops a session at `now` for its own user: its link no longer counts
+    /// as valid, so it leaves the listings and every later request is not
+    /// credited. Returns false when `user_id` has no such session.
+    pub fn stop(&self, id: &str, user_id: &str, now: Timestamp) -> bool {
+        let mut inner = self.inner.lock().expect("sessions: lock");
+        let Some(session) = inner.sessions.get_mut(id) else {
+            return false;
+        };
+        if session.user.id != user_id {
+            return false;
+        }
+        if !session.stopped {
+            session.stopped = true;
+            if now.0 < session.expires_at.0 {
+                session.expires_at = now;
+            }
+        }
+        true
+    }
+
+    /// The user a session belongs to, `None` when the registry does not hold
+    /// it.
+    pub fn owner(&self, id: &str) -> Option<String> {
+        let inner = self.inner.lock().expect("sessions: lock");
+        inner.sessions.get(id).map(|s| s.user.id.clone())
     }
 
     /// Opens a session at `now` and returns its id. The caller sets every field
@@ -205,7 +262,7 @@ impl Registry {
         session.last_seen_at = now;
 
         let mut inner = self.inner.lock().expect("sessions: lock");
-        sweep(&mut inner, now);
+        sweep(&mut inner, now, self.is_followed());
         inner.sessions.insert(id.clone(), session);
         id
     }
@@ -226,7 +283,9 @@ impl Registry {
         true
     }
 
-    /// Adds `n` bytes served at `now` to the session. An unknown id is ignored.
+    /// Adds `n` bytes served at `now` to the session. An unknown id is ignored,
+    /// and so is a session the history recorder read as [`Liveness::Over`]:
+    /// its counts are final from that read on.
     /// Bytes are kept per second and the samples outside the rate window are
     /// dropped, so the memory per session stays bounded.
     pub fn add_bytes(&self, id: &str, n: u64, now: Timestamp) {
@@ -234,6 +293,9 @@ impl Registry {
         let Some(session) = inner.sessions.get_mut(id) else {
             return;
         };
+        if session.final_read {
+            return;
+        }
         session.bytes += n;
         let second = Timestamp(now.0.div_euclid(1000) * 1000);
         match session.window.last_mut() {
@@ -255,7 +317,7 @@ impl Registry {
     /// Returns the listed sessions at `now`, newest first.
     pub fn snapshot(&self, now: Timestamp) -> Vec<View> {
         let mut inner = self.inner.lock().expect("sessions: lock");
-        sweep(&mut inner, now);
+        sweep(&mut inner, now, self.is_followed());
         let mut out = Vec::new();
         for (id, session) in &inner.sessions {
             if gone(session, now, self.drop) {
@@ -288,34 +350,49 @@ impl Registry {
     }
 
     /// Returns every session the registry still holds at `now`, listed or not,
-    /// with how far along it is: what the playback history recorder reads. An
-    /// expired session may already be gone from the map; a caller treats a
-    /// missing id the same as [`Liveness::Expired`].
+    /// with how far along it is: what the playback history recorder reads.
+    /// A session that expired [`GRACE_MS`] ago is reported [`Liveness::Over`]
+    /// and marked read, and the sweep removes it afterwards; a caller treats a
+    /// missing id the same as [`Liveness::Over`]. Call it only from the
+    /// recorder.
     pub fn states(&self, now: Timestamp) -> Vec<State> {
-        let inner = self.inner.lock().expect("sessions: lock");
+        let mut inner = self.inner.lock().expect("sessions: lock");
+        // The sessions the last read marked final go now.
+        sweep(&mut inner, now, self.is_followed());
         inner
             .sessions
-            .iter()
-            .map(|(id, session)| State {
-                id: id.clone(),
-                last_seen_at: session.last_seen_at,
-                bytes: session.bytes,
-                liveness: if expired(session, now) {
+            .iter_mut()
+            .map(|(id, session)| {
+                let liveness = if over(session, now) {
+                    session.final_read = true;
+                    Liveness::Over
+                } else if expired(session, now) {
                     Liveness::Expired
                 } else if dropped(session, now, self.drop) {
                     Liveness::Dropped
                 } else {
                     Liveness::Live
-                },
+                };
+                State {
+                    id: id.clone(),
+                    last_seen_at: session.last_seen_at,
+                    bytes: session.bytes,
+                    liveness,
+                    stopped: session.stopped,
+                }
             })
             .collect()
+    }
+
+    fn is_followed(&self) -> bool {
+        self.followed.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Returns how many sessions are listed at `now` and how many of them
     /// transcode.
     pub fn counts(&self, now: Timestamp) -> (usize, usize) {
         let mut inner = self.inner.lock().expect("sessions: lock");
-        sweep(&mut inner, now);
+        sweep(&mut inner, now, self.is_followed());
         let mut active = 0;
         let mut transcodes = 0;
         for session in inner.sessions.values() {
@@ -359,14 +436,21 @@ fn dropped(session: &Session, now: Timestamp, drop: i64) -> bool {
     now.0 - session.last_seen_at.0 >= drop
 }
 
+/// Whether the session expired at least [`GRACE_MS`] ago.
+fn over(session: &Session, now: Timestamp) -> bool {
+    now.0 >= session.expires_at.0.saturating_add(GRACE_MS)
+}
+
 /// Removes the sessions whose link has expired, at most once per
-/// [`SWEEP_INTERVAL_MS`].
+/// [`SWEEP_INTERVAL_MS`]. With a history recorder (`followed`) it removes only
+/// a session that the recorder read after its grace ended
+/// ([`Registry::states`]), so the recorder sees every session's final counts.
 ///
 /// Go swept on every start, snapshot and count, which is O(open sessions) on
 /// every playback. Every reader hides an expired session itself
 /// ([`expired`]), so when the pass runs changes no answer, only the map's size
 /// between passes.
-fn sweep(inner: &mut Inner, now: Timestamp) {
+fn sweep(inner: &mut Inner, now: Timestamp, followed: bool) {
     let due = match inner.last_sweep {
         None => true,
         Some(last) => now.0 - last.0 >= SWEEP_INTERVAL_MS,
@@ -375,7 +459,9 @@ fn sweep(inner: &mut Inner, now: Timestamp) {
         return;
     }
     inner.last_sweep = Some(now);
-    inner.sessions.retain(|_, session| !expired(session, now));
+    inner
+        .sessions
+        .retain(|_, session| !expired(session, now) || (followed && !session.final_read));
 }
 
 #[cfg(test)]
