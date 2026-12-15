@@ -62,6 +62,8 @@ const playback = (over: Partial<S['InsightsPlayback']> = {}): S['InsightsPlaybac
     bucket('2026-12-13T00:00:00Z', { movie_plays: 3, episode_plays: 4, people: 3 }),
   ],
   hours: Array.from({ length: 168 }, (_, i) => (i === 20 ? 5 : 0)),
+  by_hour: Array.from({ length: 24 }, (_, i) => (i === 20 ? 5 : 0)),
+  by_weekday: [5, 0, 0, 0, 0, 0, 0],
   peaks: [{ day: '2026-12-01', peak_streams: 4, peak_transcodes: 1, peak_bytes_per_s: 1_000_000, bytes: 5_000_000_000 }],
   ...over,
 })
@@ -260,6 +262,9 @@ test('the library tab shows growth, coverage, the newest unplayed titles and gen
     coverage: [{ id: 'l1', name: 'Films', titles: 20, played: 5 }],
     unplayed: [{ title: heat, added_at: '2026-12-10T10:00:00Z' }],
     genres: [{ name: 'Drama', count: 7 }],
+    first_play: [],
+    ratings: [],
+    decades: [],
   }
   stub({ '/api/v1/admin/insights/library': () => json(library) })
   renderAt('/insights?tab=library')
@@ -360,6 +365,7 @@ const person = (i: number, over: Partial<S['InsightsPeople']['users'][number]> =
 const peopleBody = (users: S['InsightsPeople']['users']): S['InsightsPeople'] => ({
   range: range(),
   summary: { active_users: users.length, plays: 9, watch_ms: 9_000_000 },
+  total: users.length,
   users,
 })
 

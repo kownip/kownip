@@ -31,6 +31,9 @@ pub const CLIENTS: usize = 20;
 /// The plays a title needs to be listed as unfinished.
 pub const UNFINISHED_MIN_PLAYS: i64 = 3;
 
+mod detail;
+mod history;
+
 /// The users with an open playback session at an instant.
 pub type LiveFn = Arc<dyn Fn(Timestamp) -> HashSet<String> + Send + Sync>;
 
@@ -68,6 +71,21 @@ impl Handler {
             .add("GET /api/v1/admin/insights/titles", Level::Admin, titles)
             .add("GET /api/v1/admin/insights/library", Level::Admin, library)
             .add("GET /api/v1/admin/insights/people", Level::Admin, people)
+            .add(
+                "GET /api/v1/admin/insights/people/{user_id}",
+                Level::Admin,
+                detail::person,
+            )
+            .add(
+                "GET /api/v1/admin/insights/titles/{kind}/{id}",
+                Level::Admin,
+                detail::title,
+            )
+            .add(
+                "GET /api/v1/admin/insights/history",
+                Level::Admin,
+                history::list,
+            )
             .add("GET /api/v1/admin/insights/devices", Level::Admin, devices)
             .add(
                 "GET /api/v1/admin/insights/bandwidth",
@@ -197,11 +215,19 @@ impl Loaded {
 }
 
 /// Reads the range and the history rows. Takes the request so no borrow of
-/// it lives across a read.
-async fn load(h: &Handler, request: Request) -> Result<(Loaded, Query), Failure> {
+/// it lives across a read. `user` replaces the `user_id` of the query (the
+/// person endpoint names its user in the path).
+async fn load(
+    h: &Handler,
+    request: Request,
+    user: Option<String>,
+) -> Result<(Loaded, Query), Failure> {
     let query = Query::parse(request.uri().query().unwrap_or_default())?;
     drop(request);
-    let range = parse_range(&query, (h.now)())?;
+    let mut range = parse_range(&query, (h.now)())?;
+    if user.is_some() {
+        range.user_id = user;
+    }
     let rows = h
         .store
         .history(range.from, range.to, range.user_id.as_deref())
@@ -341,6 +367,8 @@ struct PlaybackJson {
     summary: PlaybackSummaryJson,
     series: Vec<PlaybackPointJson>,
     hours: Vec<i64>,
+    by_hour: Vec<i64>,
+    by_weekday: Vec<i64>,
     peaks: Vec<DayJson>,
 }
 
@@ -370,7 +398,7 @@ struct PlaybackPointJson {
 }
 
 async fn playback(State(h): State<Arc<Handler>>, request: Request) -> Result<Response, Failure> {
-    let (loaded, _) = load(&h, request).await?;
+    let (loaded, _) = load(&h, request, None).await?;
     let plays = compute::plays(&loaded.rows, &loaded.filter);
     let points =
         compute::playback_series(&plays, &loaded.starts, loaded.range.from, loaded.range.to);
@@ -385,6 +413,7 @@ async fn playback(State(h): State<Arc<Handler>>, request: Request) -> Result<Res
                 _ => Some(day),
             });
     let movie_plays = plays.iter().filter(|p| p.owner_kind == "movie").count() as i64;
+    let hours = compute::hours(&plays, loaded.range.tz);
     let body = PlaybackJson {
         summary: PlaybackSummaryJson {
             plays: plays.len() as i64,
@@ -411,7 +440,9 @@ async fn playback(State(h): State<Arc<Handler>>, request: Request) -> Result<Res
                 people: p.people,
             })
             .collect(),
-        hours: compute::hours(&plays, loaded.range.tz),
+        by_hour: compute::by_hour(&hours),
+        by_weekday: compute::by_weekday(&hours),
+        hours,
         peaks: days.iter().map(DayJson::from).collect(),
         range: loaded.json,
     };
@@ -469,7 +500,7 @@ fn title_stats(
 }
 
 async fn titles(State(h): State<Arc<Handler>>, request: Request) -> Result<Response, Failure> {
-    let (loaded, query) = load(&h, request).await?;
+    let (loaded, query) = load(&h, request, None).await?;
     let sort = match query.get("sort").filter(|s| !s.is_empty()) {
         None => Sort::Plays,
         Some(raw) => Sort::parse(raw).ok_or_else(|| -> Failure {
@@ -532,7 +563,10 @@ struct LibraryJson {
     added: Vec<AddedJson>,
     coverage: Vec<CoverageJson>,
     unplayed: Vec<UnplayedJson>,
+    first_play: Vec<CountJson>,
     genres: Vec<CountJson>,
+    ratings: Vec<CountJson>,
+    decades: Vec<CountJson>,
 }
 
 #[derive(Serialize)]
@@ -568,7 +602,7 @@ struct UnplayedJson {
 }
 
 async fn library(State(h): State<Arc<Handler>>, request: Request) -> Result<Response, Failure> {
-    let (loaded, _) = load(&h, request).await?;
+    let (loaded, _) = load(&h, request, None).await?;
     let (from, to) = (loaded.range.from, loaded.range.to);
     let library_id = loaded.range.library_id.as_deref();
     let user_id = loaded.range.user_id.as_deref();
@@ -616,6 +650,7 @@ async fn library(State(h): State<Arc<Handler>>, request: Request) -> Result<Resp
             )
         }))
         .collect();
+    let delays = compute::first_play_delays(&added_keys, &plays);
     let (added_played, median) = compute::first_plays(&added_keys, &plays);
 
     let played: BTreeMap<String, HashSet<TitleKey>> =
@@ -644,6 +679,8 @@ async fn library(State(h): State<Arc<Handler>>, request: Request) -> Result<Resp
 
     let titles = titles_of(&h.store, titles_played.iter().cloned()).await?;
     let mut genres: HashMap<String, i64> = HashMap::new();
+    let mut ratings: HashMap<String, i64> = HashMap::new();
+    let mut years: Vec<i64> = Vec::new();
     for play in &plays {
         let Some(title) = play.title().and_then(|key| titles.get(&key)) else {
             continue;
@@ -651,6 +688,10 @@ async fn library(State(h): State<Arc<Handler>>, request: Request) -> Result<Resp
         for genre in &title.genres {
             *genres.entry(genre.clone()).or_default() += 1;
         }
+        *ratings
+            .entry(or_unknown(&title.content_rating, compute::NOT_RATED))
+            .or_default() += 1;
+        years.push(title.year);
     }
     let unplayed = h
         .store
@@ -688,7 +729,23 @@ async fn library(State(h): State<Arc<Handler>>, request: Request) -> Result<Resp
                 added_at: *added_at,
             })
             .collect(),
+        first_play: compute::FIRST_PLAY_LABELS
+            .iter()
+            .zip(compute::first_play_split(&delays))
+            .map(|(name, count)| CountJson {
+                name: name.to_string(),
+                count,
+            })
+            .collect(),
         genres: counts_list(genres, GENRES),
+        ratings: counts_list(ratings, GENRES),
+        decades: compute::decades(years)
+            .into_iter()
+            .map(|(decade, count)| CountJson {
+                name: format!("{decade}s"),
+                count,
+            })
+            .collect(),
         range: loaded.json,
     };
     ok(&body)
@@ -704,6 +761,7 @@ fn counts_list(map: HashMap<String, i64>, limit: usize) -> Vec<CountJson> {
 struct PeopleJson {
     range: RangeJson,
     summary: PeopleSummaryJson,
+    total: i64,
     users: Vec<PersonJson>,
 }
 
@@ -735,55 +793,124 @@ fn pct(part: i64, whole: i64) -> f64 {
     }
 }
 
+/// The people list's default and largest page.
+pub const PEOPLE_DEFAULT: usize = 100;
+/// The most users a page of the people list holds.
+pub const PEOPLE_MAX: usize = 500;
+/// The longest `q` of the people list.
+pub const Q_MAX: usize = 200;
+
+/// Reads an integer query value in `[min, max]`; `default` when absent or
+/// empty. A value that is not a whole number or is out of range is
+/// `invalid_limit`.
+fn int_param(
+    query: &Query,
+    name: &'static str,
+    default: usize,
+    min: usize,
+    max: usize,
+) -> Result<usize, Failure> {
+    let Some(raw) = query.get(name).filter(|v| !v.trim().is_empty()) else {
+        return Ok(default);
+    };
+    let invalid = |got| -> Failure {
+        Invalid::new(name, Expected::Integer, got)
+            .range(min, max)
+            .error(
+                api::codes::INVALID_LIMIT,
+                format!("{name} must be between {min} and {max}"),
+            )
+            .into()
+    };
+    let n: i64 = raw.trim().parse().map_err(|_| invalid(Got::NotANumber))?;
+    usize::try_from(n)
+        .ok()
+        .filter(|n| (min..=max).contains(n))
+        .ok_or_else(|| invalid(Got::OutOfRange))
+}
+
 async fn people(State(h): State<Arc<Handler>>, request: Request) -> Result<Response, Failure> {
-    let (loaded, _) = load(&h, request).await?;
+    let (loaded, query) = load(&h, request, None).await?;
+    let sort = match query.get("sort").filter(|s| !s.is_empty()) {
+        None => compute::PeopleSort::Watch,
+        Some(raw) => compute::PeopleSort::parse(raw).ok_or_else(|| -> Failure {
+            Invalid::new("sort", Expected::OneOf, Got::Unknown)
+                .allowed(["watch", "plays", "last_seen", "name"])
+                .error(
+                    moss_catalog::codes::INVALID_SORT,
+                    "sort must be one of watch, plays, last_seen, name",
+                )
+                .into()
+        })?,
+    };
+    let q = query.get("q").unwrap_or_default().trim();
+    if q.chars().count() > Q_MAX {
+        return Err(Invalid::new("q", Expected::String, Got::TooLong)
+            .max(Q_MAX)
+            .error(api::codes::INVALID_QUERY, "q is longer than 200 characters")
+            .into());
+    }
+    let limit = int_param(&query, "limit", PEOPLE_DEFAULT, 1, PEOPLE_MAX)?;
+    let offset = int_param(&query, "offset", 0, 0, usize::MAX >> 1)?;
+
     let plays = compute::plays(&loaded.rows, &loaded.filter);
     let sessions = compute::sessions(&loaded.rows, &loaded.filter);
     let per_user = compute::stats(&plays, |play| Some(play.user_id.clone()));
     let names = h.store.user_names().await.map_err(internal)?;
+    let keys: Vec<compute::PersonKey> = per_user
+        .iter()
+        .map(|(id, stat)| compute::PersonKey {
+            id: id.clone(),
+            name: name_of(&names, id),
+            plays: stat.plays,
+            watch_ms: stat.watch_ms,
+            last_seen_at: sessions
+                .iter()
+                .filter(|row| row.user_id == *id)
+                .map(|row| row.last_seen_at)
+                .max()
+                .unwrap_or_default(),
+        })
+        .collect();
+    let ordered = compute::people_order(&keys, q, sort);
+    let total = ordered.len() as i64;
+    let shown = compute::page(ordered, offset, limit);
+
     let live = (h.live)((h.now)());
     let titles = titles_of(&h.store, plays.iter().filter_map(Play::title)).await?;
-
-    let mut users: Vec<PersonJson> = Vec::with_capacity(per_user.len());
-    for (id, stat) in &per_user {
-        let mine: Vec<Play> = plays.iter().filter(|p| p.user_id == *id).cloned().collect();
+    let mut users: Vec<PersonJson> = Vec::with_capacity(shown.len());
+    for key in shown {
+        let stat = &per_user[&key.id];
+        let mine: Vec<Play> = plays
+            .iter()
+            .filter(|p| p.user_id == key.id)
+            .cloned()
+            .collect();
         let direct = mine.iter().filter(|p| p.direct).count() as i64;
         let by_title = compute::ranked(&compute::stats(&mine, Play::title), Sort::Watch);
         let top_title = by_title
             .iter()
             .find_map(|(key, _)| titles.get(key))
             .map(TitleRefJson::from);
-        let last_seen_at = sessions
-            .iter()
-            .filter(|row| row.user_id == *id)
-            .map(|row| row.last_seen_at)
-            .max()
-            .unwrap_or_default();
         users.push(PersonJson {
-            name: name_of(&names, id),
-            id: id.clone(),
+            live: live.contains(&key.id),
+            id: key.id,
+            name: key.name,
             plays: stat.plays,
             watch_ms: stat.watch_ms,
             direct_pct: pct(direct, stat.plays),
             completed_pct: pct(stat.completed, stat.plays),
-            last_seen_at,
-            live: live.contains(id),
+            last_seen_at: key.last_seen_at,
             top_title,
         });
     }
-    users.sort_by(|a, b| {
-        b.watch_ms
-            .cmp(&a.watch_ms)
-            .then_with(|| b.plays.cmp(&a.plays))
-            .then_with(|| a.name.cmp(&b.name))
-            .then_with(|| a.id.cmp(&b.id))
-    });
     let body = PeopleJson {
         summary: PeopleSummaryJson {
-            active_users: users.len() as i64,
+            active_users: per_user.len() as i64,
             plays: plays.len() as i64,
             watch_ms: plays.iter().map(|p| p.watch_ms).sum(),
         },
+        total,
         users,
         range: loaded.json,
     };
@@ -833,7 +960,7 @@ fn or_unknown(text: &str, unknown: &str) -> String {
 }
 
 async fn devices(State(h): State<Arc<Handler>>, request: Request) -> Result<Response, Failure> {
-    let (loaded, _) = load(&h, request).await?;
+    let (loaded, _) = load(&h, request, None).await?;
     let sessions = compute::sessions(&loaded.rows, &loaded.filter);
     let transcode = sessions
         .iter()
@@ -918,7 +1045,7 @@ struct UserBytesJson {
 }
 
 async fn bandwidth(State(h): State<Arc<Handler>>, request: Request) -> Result<Response, Failure> {
-    let (loaded, _) = load(&h, request).await?;
+    let (loaded, _) = load(&h, request, None).await?;
     let (first, last) = loaded.utc_days();
     let days = h.store.days(&first, &last).await.map_err(internal)?;
     let bytes: i64 = days.iter().map(|day| day.bytes).sum();
@@ -1030,7 +1157,7 @@ fn session_title(
 }
 
 async fn problems(State(h): State<Arc<Handler>>, request: Request) -> Result<Response, Failure> {
-    let (loaded, _) = load(&h, request).await?;
+    let (loaded, _) = load(&h, request, None).await?;
     let (from, to) = (loaded.range.from, loaded.range.to);
     let issues = h
         .store

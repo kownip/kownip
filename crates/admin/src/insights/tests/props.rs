@@ -674,3 +674,267 @@ proptest! {
         }
     }
 }
+
+// --- the detail, people, history and library helpers ---------------------------------
+
+/// A user list for the people order: few names so ties and case clashes
+/// happen.
+fn person_keys() -> impl Strategy<Value = Vec<compute::PersonKey>> {
+    proptest::collection::vec(
+        (
+            proptest::sample::select(vec!["ann", "Ann", "bob", "Bobby", "cy", ""]),
+            0..4i64,
+            0..4i64,
+            0..4i64,
+        ),
+        0..10,
+    )
+    .prop_map(|list| {
+        list.into_iter()
+            .enumerate()
+            .map(|(i, (name, plays, watch, seen))| compute::PersonKey {
+                id: format!("u{i}"),
+                name: name.to_string(),
+                plays,
+                watch_ms: watch,
+                last_seen_at: Timestamp(seen),
+            })
+            .collect()
+    })
+}
+
+fn people_sort() -> impl Strategy<Value = compute::PeopleSort> {
+    use compute::PeopleSort::*;
+    proptest::sample::select(vec![Watch, Plays, LastSeen, Name])
+}
+
+proptest! {
+    #![proptest_config(config(512))]
+
+    /// The hour of day and the day of week counts regroup the hour-of-week grid: each adds up to the plays, and each equals a count taken straight from the play's local time.
+    #[test]
+    fn prop_by_hour_and_weekday_regroup_the_grid(rows in history(), filter in filter(), tz in tz()) {
+        use chrono::{TimeZone as _, Timelike as _};
+        let plays = compute::plays(&rows, &filter);
+        let week = compute::hours(&plays, tz);
+        let by_hour = compute::by_hour(&week);
+        let by_weekday = compute::by_weekday(&week);
+        prop_assert_eq!(by_hour.len(), 24);
+        prop_assert_eq!(by_weekday.len(), 7);
+        prop_assert_eq!(by_hour.iter().sum::<i64>(), plays.len() as i64);
+        prop_assert_eq!(by_weekday.iter().sum::<i64>(), plays.len() as i64);
+        for (h, got) in by_hour.iter().enumerate() {
+            let direct = plays
+                .iter()
+                .filter(|p| tz.timestamp_millis_opt(p.started_at.0).unwrap().hour() as usize == h)
+                .count() as i64;
+            prop_assert_eq!(*got, direct);
+        }
+        for (d, got) in by_weekday.iter().enumerate() {
+            let direct = plays
+                .iter()
+                .filter(|p| {
+                    tz.timestamp_millis_opt(p.started_at.0).unwrap().weekday().num_days_from_monday() as usize == d
+                })
+                .count() as i64;
+            prop_assert_eq!(*got, direct);
+        }
+    }
+
+    /// First plays: one delay per added title, never negative, present exactly when a play of the title started at or after it was added (the earliest one); the five classes add up to the titles added, and a delay lands in the class its length names.
+    #[test]
+    fn prop_first_play_distribution(
+        rows in history(),
+        filter in filter(),
+        added in proptest::collection::vec((0..2usize, any::<bool>(), 0..(6 * 48i64)), 0..8),
+    ) {
+        let plays = compute::plays(&rows, &filter);
+        let added: Vec<(compute::TitleKey, Timestamp)> = added
+            .into_iter()
+            .map(|(owner, movie, at)| {
+                let key = if movie {
+                    compute::TitleKey { kind: "movie", id: format!("o{owner}") }
+                } else {
+                    compute::TitleKey { kind: "series", id: format!("s{owner}") }
+                };
+                (key, Timestamp(T0 - DAY + at * 30 * MIN))
+            })
+            .collect();
+        let delays = compute::first_play_delays(&added, &plays);
+        prop_assert_eq!(delays.len(), added.len());
+        for ((key, added_at), delay) in added.iter().zip(&delays) {
+            let first = plays
+                .iter()
+                .filter(|p| p.title().as_ref() == Some(key) && p.started_at >= *added_at)
+                .map(|p| p.started_at.0 - added_at.0)
+                .min();
+            prop_assert_eq!(*delay, first);
+            prop_assert!(delay.is_none_or(|d| d >= 0));
+        }
+        let split = compute::first_play_split(&delays);
+        prop_assert_eq!(split.iter().sum::<i64>(), added.len() as i64);
+        prop_assert_eq!(split[4], delays.iter().filter(|d| d.is_none()).count() as i64);
+        let (played, _) = compute::first_plays(&added, &plays);
+        prop_assert_eq!(played, added.len() as i64 - split[4]);
+    }
+
+    /// A delay is counted in the shortest class that holds it: a day, 7 days, 30 days, longer.
+    #[test]
+    fn prop_first_play_split_classes(delay in prop_oneof![0..40 * DAY, Just(DAY), Just(DAY + 1), Just(7 * DAY), Just(7 * DAY + 1), Just(30 * DAY), Just(30 * DAY + 1)]) {
+        let split = compute::first_play_split(&[Some(delay)]);
+        let class = if delay <= DAY { 0 } else if delay <= 7 * DAY { 1 } else if delay <= 30 * DAY { 2 } else { 3 };
+        let mut want = [0; 5];
+        want[class] = 1;
+        prop_assert_eq!(split, want);
+    }
+
+    /// Decades: multiples of 10 in increasing order, each year in its own decade, and unknown years (0 or less) left out.
+    #[test]
+    fn prop_decades(years in proptest::collection::vec(-5..2100i64, 0..30)) {
+        let got = compute::decades(years.clone());
+        let known = years.iter().filter(|y| **y > 0).count() as i64;
+        prop_assert_eq!(got.iter().map(|(_, n)| n).sum::<i64>(), known);
+        for pair in got.windows(2) {
+            prop_assert!(pair[0].0 < pair[1].0);
+        }
+        for (decade, count) in &got {
+            prop_assert_eq!(decade % 10, 0);
+            let direct = years.iter().filter(|y| **y > 0 && **y / 10 * 10 == *decade).count() as i64;
+            prop_assert_eq!(*count, direct);
+        }
+    }
+
+    /// The people order: a permutation of the people whose name contains `q` (ignoring case), the same whatever order they came in, and sorted by the chosen key with ties on the others.
+    #[test]
+    fn prop_people_order(
+        people in person_keys(),
+        q in proptest::sample::select(vec!["", "an", "B", "zz", "BOB"]),
+        sort in people_sort(),
+    ) {
+        let got = compute::people_order(&people, q, sort);
+        let mut reversed = people.clone();
+        reversed.reverse();
+        prop_assert_eq!(&got, &compute::people_order(&reversed, q, sort));
+        let wanted: HashSet<&str> = people
+            .iter()
+            .filter(|p| p.name.to_lowercase().contains(&q.to_lowercase()))
+            .map(|p| p.id.as_str())
+            .collect();
+        prop_assert_eq!(got.iter().map(|p| p.id.as_str()).collect::<HashSet<_>>(), wanted.clone());
+        prop_assert_eq!(got.len(), wanted.len());
+        for pair in got.windows(2) {
+            let (a, b) = (&pair[0], &pair[1]);
+            match sort {
+                compute::PeopleSort::Watch => prop_assert!((a.watch_ms, a.plays) >= (b.watch_ms, b.plays)),
+                compute::PeopleSort::Plays => prop_assert!((a.plays, a.watch_ms) >= (b.plays, b.watch_ms)),
+                compute::PeopleSort::LastSeen => prop_assert!(a.last_seen_at >= b.last_seen_at),
+                compute::PeopleSort::Name => prop_assert!(a.name.to_lowercase() <= b.name.to_lowercase()),
+            }
+            prop_assert!(a.id != b.id);
+        }
+    }
+
+    /// A page is a run of the list: skips `offset`, holds at most `limit`, and pages of equal size cover the list once.
+    #[test]
+    fn prop_page_is_a_run(len in 0..30usize, offset in 0..40usize, limit in 1..12usize) {
+        let items: Vec<usize> = (0..len).collect();
+        let got = compute::page(items.clone(), offset, limit);
+        prop_assert!(got.len() <= limit);
+        prop_assert_eq!(&got[..], &items[offset.min(len)..(offset + limit).min(len)]);
+        let mut all = Vec::new();
+        let mut at = 0;
+        loop {
+            let chunk = compute::page(items.clone(), at, limit);
+            if chunk.is_empty() { break; }
+            at += chunk.len();
+            all.extend(chunk);
+        }
+        prop_assert_eq!(all, items);
+    }
+
+    /// Walking the history list by cursor visits each admitted session exactly once, newest first, never more than `limit` per page, and `more` is true exactly when a session follows.
+    #[test]
+    fn prop_history_pages_cover_the_list_once(
+        rows in history(),
+        filter in filter(),
+        client in proptest::option::of(Just("Unknown client".to_string())),
+        mode in proptest::option::of(proptest::sample::select(vec![MODE_REMUX.to_string(), MODE_TRANSCODE.to_string()])),
+        failed in proptest::option::of(any::<bool>()),
+        limit in 1..6usize,
+    ) {
+        let sessions = compute::sessions(&rows, &filter);
+        let hf = compute::HistoryFilter { title: None, client, mode, failed_start: failed };
+        let mut expected: Vec<&Row> = sessions.iter().copied().filter(|r| hf.admits(r)).collect();
+        expected.sort_by_key(|r| std::cmp::Reverse(compute::history_key(r)));
+        let mut seen: Vec<&Row> = Vec::new();
+        let mut after = None;
+        loop {
+            let (page, more) = compute::history_page(&sessions, &hf, after.as_ref(), limit);
+            prop_assert!(page.len() <= limit);
+            prop_assert_eq!(more, seen.len() + page.len() < expected.len());
+            if let Some(last) = page.last() {
+                after = Some(compute::history_key(last));
+            }
+            seen.extend(page);
+            if !more { break; }
+        }
+        prop_assert_eq!(seen, expected);
+    }
+
+    /// The viewers of a title: one per user with a play, ordered by watch time then plays then id, cut at `limit`; the sums are the stats', the latest session names the last episode, and the furthest position is the largest end position among the sessions that count.
+    #[test]
+    fn prop_viewers(mut rows in history(), filter in filter(), limit in 1..4usize) {
+        for (i, row) in rows.iter_mut().enumerate() {
+            row.end_position_ms = (i as i64 * 7919) % 10_000;
+            row.duration_ms = 10_000 + i as i64;
+        }
+        let plays = compute::plays(&rows, &filter);
+        let sessions = compute::sessions(&rows, &filter);
+        let Some(key) = plays.iter().find_map(Play::title) else { return Ok(()); };
+        let of_title = compute::plays_of(&plays, &key);
+        let of_sessions = compute::sessions_of(&sessions, &key);
+        let all = compute::viewers(&of_title, &of_sessions, usize::MAX);
+        let cut = compute::viewers(&of_title, &of_sessions, limit);
+        prop_assert_eq!(&cut[..], &all[..limit.min(all.len())]);
+        let users: HashSet<&str> = of_title.iter().map(|p| p.user_id.as_str()).collect();
+        prop_assert_eq!(all.len(), users.len());
+        prop_assert_eq!(all.iter().map(|v| v.plays).sum::<i64>(), of_title.len() as i64);
+        prop_assert_eq!(all.iter().map(|v| v.watch_ms).sum::<i64>(), of_title.iter().map(|p| p.watch_ms).sum::<i64>());
+        for pair in all.windows(2) {
+            let (a, b) = (&pair[0], &pair[1]);
+            prop_assert!((a.watch_ms, a.plays) > (b.watch_ms, b.plays) || ((a.watch_ms, a.plays) == (b.watch_ms, b.plays) && a.user_id < b.user_id));
+        }
+        for viewer in &all {
+            prop_assert!(viewer.plays >= 1);
+            let mine: Vec<&&Row> = of_sessions.iter().filter(|r| r.user_id == viewer.user_id).collect();
+            prop_assert!(!mine.is_empty(), "a play's first session is a session of the user");
+            let latest = mine
+                .iter()
+                .max_by_key(|r| (r.started_at, r.session_id.clone()))
+                .unwrap();
+            prop_assert_eq!(viewer.last_seen_at, mine.iter().map(|r| r.last_seen_at).max().unwrap());
+            prop_assert_eq!(viewer.duration_ms, latest.duration_ms);
+            let last_episode = (latest.owner_kind != "movie").then(|| latest.owner_id.clone());
+            prop_assert_eq!(&viewer.last_episode, &last_episode);
+            let furthest = mine
+                .iter()
+                .filter(|r| last_episode.as_ref().is_none_or(|id| *id == r.owner_id))
+                .map(|r| r.end_position_ms)
+                .max()
+                .unwrap();
+            prop_assert_eq!(viewer.furthest_position_ms, furthest);
+        }
+    }
+
+    /// Plays and watch time per bucket add up to the plays of the title in the range.
+    #[test]
+    fn prop_plays_per_bucket_add_up(rows in history(), filter in filter(), tz in tz()) {
+        let plays = compute::plays(&rows, &filter);
+        let bucket = buckets::bucket_for(filter.to.0 - filter.from.0);
+        let starts = buckets::starts(filter.from, filter.to, tz, bucket);
+        let per = compute::plays_per_bucket(&plays, &starts, filter.from, filter.to);
+        prop_assert_eq!(per.len(), starts.len());
+        prop_assert_eq!(per.iter().map(|(n, _)| n).sum::<i64>(), plays.len() as i64);
+        prop_assert_eq!(per.iter().map(|(_, w)| w).sum::<i64>(), plays.iter().map(|p| p.watch_ms).sum::<i64>());
+    }
+}

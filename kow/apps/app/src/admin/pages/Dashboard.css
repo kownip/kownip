@@ -86,6 +86,7 @@
   .dash-actions { flex-wrap: wrap; margin-bottom: 8px; }
   .dash-updated { display: none; }
   .dash-w { padding: var(--space-md); }
+  .dash-actions { margin-bottom: 8px; }
   /* the range picker stays one row and scrolls sideways when the head is narrower than it */
   .dash-w .preset-group { max-inline-size: 100%; overflow-x: auto; scrollbar-width: none; }
 }
