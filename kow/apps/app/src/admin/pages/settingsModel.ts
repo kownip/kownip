@@ -7,10 +7,8 @@ export type SettingArea = 'general' | 'signin' | 'defaults' | 'playback' | 'meta
 
 /** The areas shown on the Playback page rather than under Settings. */
 export const PLAYBACK_AREAS: SettingArea[] = ['playback', 'transcoding']
-export const LIBRARY_AREAS: readonly SettingArea[] = ['defaults', 'metadata', 'naming', 'sharing']
+export const LIBRARY_AREAS: readonly SettingArea[] = ['defaults', 'metadata', 'segments', 'naming', 'sharing']
 export const JOBS_AREAS: readonly SettingArea[] = ['tasks']
-/** The skip segment settings, on the Segments page's settings view. */
-export const SEGMENTS_AREAS: readonly SettingArea[] = ['segments']
 
 /** Areas shown on another page, not under Settings: the request settings are on Requests. */
 export const OTHER_PAGE_AREAS: readonly SettingArea[] = ['requests']
@@ -22,12 +20,12 @@ export const AREAS: { id: SettingArea; title: string; about: string }[] = [
   { id: 'playback', title: 'Playback', about: 'Limits on streams and viewers, and how long a playback link stays valid.' },
   { id: 'requests', title: 'Requests', about: 'Whether a request waits for an administrator.' },
   { id: 'metadata', title: 'Metadata', about: 'Where kownip looks up titles, and the keys it uses. Secrets are never sent to kownip; it only says whether one is configured.' },
+  { id: 'segments', title: 'Segments', about: 'How kownip finds intros, recaps and credits in the files themselves, so the player can skip them. It reads files in the quiet hours, and never while someone watches.' },
   { id: 'naming', title: 'Naming', about: 'How kownip names movie and episode files and their folders. A library is renamed from its menu on the Library page.' },
   { id: 'sharing', title: 'Sharing', about: 'How other apps read the library: a folder of .strm files, a WebDAV share, and a read-only folder on the server.' },
   { id: 'tasks', title: 'Tasks', about: 'How many background tasks run at once, how long finished jobs and their logs are kept, and how fast kownip may ask TMDB.' },
   { id: 'transcoding', title: 'Transcoding', about: 'How kownip runs FFmpeg and cuts segments.' },
   { id: 'logs', title: 'Logs', about: 'How big the server log may grow, how long it keeps each kind of line, and debug logging. Job logs have their own limits under Tasks. The log itself is on the Logs page.' },
-  { id: 'segments', title: 'Detection', about: 'How kownip finds intros, recaps and credits in the files themselves. It reads files in the quiet hours, and never while someone watches.' },
   { id: 'maintenance', title: 'Maintenance', about: 'Other settings this version of kownip does not yet recognise.' },
 ]
 

@@ -147,6 +147,21 @@ fn held(quality: Quality) -> Held {
     }
 }
 
+#[test]
+fn a_score_that_is_not_higher_names_both_scores() {
+    let mut f = Fixture::new();
+    f.held = Some(Held {
+        format_score: 25,
+        ..held(WebDl1080p)
+    });
+    let d = decide(&f.ctx(), &usenet("The.Movie.2020.1080p.WEB-DL.H.264-GRP"));
+    assert_eq!(d.upgrade, Some(Reason::FormatScoreNotHigher));
+    assert_eq!(
+        d.rejections[0].text,
+        "The format score 0 is not higher than the file's 25."
+    );
+}
+
 // --- every code is reachable -----------------------------------------------------
 
 #[test]

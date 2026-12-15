@@ -8,7 +8,7 @@ import { join } from 'node:path'
 /** The admin's settings pages. Each is a .kow-set-page; its tabs are found and clicked by the journey. */
 const ADMIN_PAGES = [
   ['settings', '/admin/settings'], ['playback', '/admin/playback'], ['library-settings', '/admin/library/settings/defaults'],
-  ['jobs-settings', '/admin/jobs/settings'], ['segments-settings', '/admin/segments/settings'], ['developer', '/admin/developer'],
+  ['jobs-settings', '/admin/jobs/settings'], ['developer', '/admin/developer'],
 ]
 /** The widths. The page width (--set-page-w, 1200px) shows only where the content column is wider than it. */
 const VIEWPORTS = [['ultrawide', { width: 2560, height: 1080 }], ['desktop', { width: 1440, height: 900 }], ['phone', null]]

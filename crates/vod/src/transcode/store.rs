@@ -69,7 +69,15 @@ pub struct Cache {
     inner: Arc<Inner>,
 }
 
+/// A segment read by [`Cache::stage`] and not visible yet.
+pub struct Upload {
+    key: Key,
+    staged: Staged,
+}
+
 enum Staged {
+    /// The cache had the segment before the body was read.
+    Duplicate(i64),
     Memory(Vec<u8>),
     Disk(tempfile::NamedTempFile, i64),
 }
@@ -77,7 +85,7 @@ impl Staged {
     fn size(&self) -> i64 {
         match self {
             Self::Memory(d) => d.len() as i64,
-            Self::Disk(_, n) => *n,
+            Self::Duplicate(n) | Self::Disk(_, n) => *n,
         }
     }
 }
@@ -304,97 +312,65 @@ impl Cache {
             }),
         })
     }
-    /// Duplicate uploads report consumed bytes even when their body fails.
-    pub fn put(
-        &self,
-        stream: &str,
-        index: i64,
-        reader: &mut dyn Read,
-    ) -> (bool, i64, Option<Error>) {
-        if let Err(e) = check_name(stream, index) {
-            return (false, 0, Some(e));
-        }
+    /// Reads a segment's body without making the segment visible. Dropping the
+    /// result discards it.
+    pub fn stage(&self, stream: &str, index: i64, reader: &mut dyn Read) -> Result<Upload> {
+        check_name(stream, index)?;
         let key = Key {
             stream: stream.into(),
             index,
         };
-        {
-            let s = self.inner.state.lock().unwrap();
-            if s.closed {
-                return (false, 0, Some(ERR_CLOSED.clone()));
+        let cached = {
+            let state = self.inner.state.lock().unwrap();
+            if state.closed {
+                return Err(ERR_CLOSED.clone());
             }
-            if s.entries.contains_key(&key) {
-                drop(s);
-                let mut limited = reader.take(self.inner.max_segment as u64 + 1);
-                let mut buf = [0u8; 8192];
-                let mut n = 0i64;
-                loop {
-                    match limited.read(&mut buf) {
-                        Ok(0) => break,
-                        Ok(read) => n += read as i64,
-                        Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                        Err(e) => return (false, n, Some(raw_ioerr(e))),
-                    }
-                }
-                if n > self.inner.max_segment {
-                    return (false, n, Some(ERR_TOO_LARGE.clone()));
-                }
-                return (false, n, None);
-            }
-        }
-        match self.stage_and_commit(stream, key, reader) {
-            Ok((stored, n)) => (stored, n, None),
-            Err(e) => (false, 0, Some(e)),
-        }
-    }
-    fn stage_and_commit(
-        &self,
-        stream: &str,
-        key: Key,
-        reader: &mut dyn Read,
-    ) -> Result<(bool, i64)> {
-        let staged = if let Some(dir) = &self.inner.dir {
+            state.entries.contains_key(&key)
+        };
+        let max = self.inner.max_segment as u64;
+        let mut reader = reader.take(max + 1);
+        let staged = if cached {
+            let n = io::copy(&mut reader, &mut io::sink()).map_err(raw_ioerr)?;
+            Staged::Duplicate(n as i64)
+        } else if let Some(dir) = &self.inner.dir {
             let dir = dir.join(stream);
             mkdir_all(&dir).map_err(ioerr)?;
             let mut tmp = tempfile::Builder::new()
                 .prefix(".tmp-")
                 .tempfile_in(dir)
                 .map_err(ioerr)?;
-            let n = io::copy(
-                &mut reader.take(self.inner.max_segment as u64 + 1),
-                &mut tmp,
-            )
-            .map_err(raw_ioerr)?;
-            if n > self.inner.max_segment as u64 {
-                return Err(ERR_TOO_LARGE.clone());
-            }
+            let n = io::copy(&mut reader, &mut tmp).map_err(raw_ioerr)?;
             tmp.flush().map_err(raw_ioerr)?;
             Staged::Disk(tmp, n as i64)
         } else {
             let mut data = Vec::new();
-            reader
-                .take(self.inner.max_segment as u64 + 1)
-                .read_to_end(&mut data)
-                .map_err(raw_ioerr)?;
-            if data.len() as u64 > self.inner.max_segment as u64 {
-                return Err(ERR_TOO_LARGE.clone());
-            }
+            reader.read_to_end(&mut data).map_err(raw_ioerr)?;
             Staged::Memory(data)
         };
+        if staged.size() as u64 > max {
+            return Err(ERR_TOO_LARGE.clone());
+        }
+        Ok(Upload { key, staged })
+    }
+    /// Makes a staged segment visible. False means the cache already has the
+    /// segment, and keeps its first copy.
+    pub fn commit(&self, upload: Upload) -> Result<bool> {
+        let Upload { key, staged } = upload;
         let size = staged.size();
         let mut state = self.inner.state.lock().unwrap();
         if state.closed {
             return Err(ERR_CLOSED.clone());
         }
         if state.entries.contains_key(&key) {
-            return Ok((false, size));
+            return Ok(false);
         }
         let memory = match staged {
+            Staged::Duplicate(_) => return Ok(false),
             Staged::Memory(data) => Some(Arc::from(data)),
             Staged::Disk(tmp, _) => {
                 match fs::hard_link(tmp.path(), path(self.inner.dir.as_ref().unwrap(), &key)) {
                     Ok(()) => (),
-                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Ok((false, size)),
+                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Ok(false),
                     Err(e) => return Err(ioerr(e)),
                 }
                 None
@@ -416,7 +392,7 @@ impl Cache {
         if let Some(e) = state.entries.peek_mut(&key) {
             e.refs -= 1;
         }
-        Ok((true, size))
+        Ok(true)
     }
     pub fn has(&self, stream: &str, index: i64) -> bool {
         self.inner.state.lock().unwrap().entries.contains_key(&Key {
@@ -621,12 +597,8 @@ mod tests {
             c.close().unwrap();
         }
     }
-    fn put(c: &Cache, stream: &str, k: i64, bytes: &[u8]) -> (bool, i64) {
-        {
-            let (stored, n, err) = c.put(stream, k, &mut &*bytes);
-            assert!(err.is_none(), "{err:?}");
-            (stored, n)
-        }
+    fn put(c: &Cache, stream: &str, k: i64, mut body: impl Read) -> Result<bool> {
+        c.commit(c.stage(stream, k, &mut body)?)
     }
     fn read(c: &Cache, stream: &str, k: i64) -> Vec<u8> {
         let mut seg = c.open(stream, k).unwrap();
@@ -654,28 +626,25 @@ mod tests {
                 ..Default::default()
             },
             |c, root| {
-                assert!(c
-                    .put("s", 0, &mut &b"123456789"[..])
-                    .2
-                    .unwrap()
-                    .is(&ERR_TOO_LARGE));
+                let too_large = |c| put(c, "s", 0, &b"123456789"[..]).unwrap_err();
+                assert!(too_large(c).is(&ERR_TOO_LARGE));
                 assert!(!c.has("s", 0));
                 assert_eq!(c.bytes(), 0);
-                assert!(c.put("s", 0, &mut Fail(false)).2.is_some());
+                assert!(put(c, "s", 0, Fail(false)).is_err());
                 assert!(!c.has("s", 0));
+                let staged = c.stage("s", 0, &mut &b"cut"[..]).unwrap();
+                assert!(!c.has("s", 0), "a staged segment is visible");
+                drop(staged);
                 let dir = root.join("work/s");
                 if dir.exists() {
                     assert_eq!(fs::read_dir(dir).unwrap().count(), 0);
                 }
-                put(c, "s", 0, b"first");
-                let (stored, n, err) = c.put("s", 0, &mut &b"123456789"[..]);
-                assert!(!stored);
-                assert_eq!(n, 9);
-                assert!(err.unwrap().is(&ERR_TOO_LARGE));
-                let (stored, n, err) = c.put("s", 0, &mut Fail(false));
-                assert!(!stored);
-                assert_eq!(n, 7);
-                assert_eq!(err.unwrap().to_string(), "connection reset");
+                assert!(put(c, "s", 0, &b"first"[..]).unwrap());
+                assert!(!put(c, "s", 0, &b"second"[..]).unwrap());
+                assert_eq!(read(c, "s", 0), b"first");
+                assert!(too_large(c).is(&ERR_TOO_LARGE));
+                let err = put(c, "s", 0, Fail(false)).unwrap_err();
+                assert_eq!(err.to_string(), "connection reset");
             },
         );
     }

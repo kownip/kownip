@@ -1,7 +1,6 @@
 # Settings pages at every width
 
-Every settings page (the admin's Settings, Playback, Library settings, Jobs settings, Segments settings and
-Developer, and the viewer's Preferences) shows rows of a setting's name and its control. Each tab lays out cleanly at
+Every settings page (the admin's Settings, Playback, Library settings, Jobs settings and Developer, and the viewer's Preferences) shows rows of a setting's name and its control. Each tab lays out cleanly at
 ultrawide, desktop and phone width. On a wide screen the page keeps its width (`--set-page-w`, 1200px) and sits in the
 middle, so a control stays near its name. A Preferences section marked narrow (Sign-in & security) keeps 720px.
 
@@ -16,7 +15,7 @@ middle, so a control stays near its name. A Preferences section marked narrow (S
 
 ## How to get to it (user POV)
 
-Admin: the side rail's Settings, Playback, Developer, and the Settings button on Library, Jobs and Segments. Viewer:
+Admin: the side rail's Settings, Playback, Developer, and the Settings button on Library and Jobs. Viewer:
 the account menu's Preferences, then each section in its side navigation. Each page has tabs (General, Sign-in, Logs;
 Playback, Transcoding; and so on).
 

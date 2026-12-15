@@ -9,7 +9,7 @@ import { tokensChrome } from '../home/TokensChrome'
 import { SetItemAnswers } from '../lounge/roomPlay'
 import { closeTitle, toggleTitleHero } from './transition'
 import { useInTitleSheet } from './TitleSheet'
-import { ActionRow, LabelledAction, LabelledMenu, PlayLeft, PlayRow, PlaySide } from './LabelledActions'
+import { ActionRow, LabelledAction, LabelledMenu, PlayLeft, PlayRow } from './LabelledActions'
 import { type LoadedTitle } from '../queries/titleCalls'
 import { libraryQuery, seriesProgressQuery } from '../queries/titles'
 import { useFastStart, warm } from '../fast-start/warm'
@@ -110,7 +110,7 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
     {itemId && <HeroIconButton label={watchedLabel} tip aria-pressed={watched} onClick={() => toggleWatched(itemId, progress, durationMs, title.kind === 'series' ? title.series.id : undefined)}><CheckIcon /></HeroIconButton>}
   </>
   const moreAction = more.length > 0 ? <HeroMenu label="More actions" items={more}><DotsIcon /></HeroMenu> : null
-  // The phone's header: the Play row, then the labelled icon row (Watchlist, Watched, a movie's Subtitles and Audio, More).
+  // The phone's header: the Play row, then the labelled icon row (From start when part watched, Watched, a movie's Subtitles and Audio, More).
   const phoneActions = <>
     {filmAcq && !playable && <SheetAcquisition a={filmAcq} admin={admin} actions={acqActions} />}
     {playable && itemId && (
@@ -118,10 +118,10 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
         <button type="button" className="btn primary td-ph-play" onClick={() => playFrom(resumeAt(progress ?? null))}>
           <PlayIcon filled /><span className="td-play-label">{title.kind === 'movie' && isPartial(progress) ? 'Resume' : label}</span>{isPartial(progress) && <>{' '}<PlayLeft share={share(progress)} left={left(progress)} /></>}
         </button>
-        {isPartial(progress) && <PlaySide label="Play from beginning" icon={<RefreshIcon />} onClick={() => playFrom(0)} />}
       </PlayRow>
     )}
     <ActionRow label="Title actions">
+      {playable && itemId && isPartial(progress) && <LabelledAction label="From start" name="Play from beginning" icon={<RefreshIcon />} onClick={() => playFrom(0)} />}
       {itemId && <LabelledAction label={watched ? 'Unwatched' : 'Watched'} name={watchedLabel} icon={<CheckIcon />} pressed={watched} onClick={() => toggleWatched(itemId, progress, durationMs, title.kind === 'series' ? title.series.id : undefined)} />}
       {title.kind === 'movie' && <MovieMenus movie={title.movie} fileId={fileId} onFile={setFileId} audio={audio} onAudio={setAudio} subtitle={burn} onSubtitle={setBurn} more={more} />}
       {title.kind === 'series' && more.length > 0 && <LabelledMenu label="More" menuLabel="More actions" items={more} icon={<DotsIcon />} />}

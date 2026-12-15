@@ -8,10 +8,11 @@ import { LibrarySettingsToggle } from '../components/LibrarySettingsToggle'
 import { SectionGear } from '../components/SectionNav'
 import { NamingPanel } from '../components/NamingPanel'
 import { SettingsToggle } from '../components/SettingsToggle'
-import { JOBS_PATH, JOBS_SETTINGS, LIBRARY_PATH, LIBRARY_SETTINGS, REQUESTS_SETTINGS, SEGMENTS_PATH, SEGMENTS_SETTINGS } from '../components/navItems'
+import { JOBS_PATH, JOBS_SETTINGS, LIBRARY_PATH, LIBRARY_SETTINGS, REQUESTS_SETTINGS } from '../components/navItems'
 import { Attributions } from '../components/Attributions'
 import { SegmentLibraryScopes } from './SegmentScopes'
-import { AREAS, areaOf, JOBS_AREAS, LIBRARY_AREAS, OTHER_PAGE_AREAS, keyShownFor, PLAYBACK_AREAS, SEGMENTS_AREAS, type SettingArea, isAcquisitionOnly, isAdvanced, settingLabel, settingsKey } from './settingsModel'
+import { SegmentSeriesRules, SegmentTitleSearch } from './Segments'
+import { AREAS, areaOf, JOBS_AREAS, LIBRARY_AREAS, OTHER_PAGE_AREAS, keyShownFor, PLAYBACK_AREAS, type SettingArea, isAcquisitionOnly, isAdvanced, settingLabel, settingsKey } from './settingsModel'
 import { SettingsGeneral } from './SettingsGeneral'
 import { SignInStatus } from './SignInStatus'
 import { SignInProviders } from './SignInProviders'
@@ -33,7 +34,7 @@ const HTTPS_ABOUT = 'kownip can serve HTTPS and HTTP/2 on a port of its own. The
 /** One area of the page and the rows it shows. */
 type Section = (typeof AREAS)[number] & { rows: ServerSetting[] }
 
-const SETTINGS_AREAS = AREAS.map((a) => a.id).filter((id) => !PLAYBACK_AREAS.includes(id) && !LIBRARY_AREAS.includes(id) && !JOBS_AREAS.includes(id) && !SEGMENTS_AREAS.includes(id) && !OTHER_PAGE_AREAS.includes(id))
+const SETTINGS_AREAS = AREAS.map((a) => a.id).filter((id) => !PLAYBACK_AREAS.includes(id) && !LIBRARY_AREAS.includes(id) && !JOBS_AREAS.includes(id) && !OTHER_PAGE_AREAS.includes(id))
 
 /** The page of each area that is not on Settings, Playback, Library or Jobs (`OTHER_PAGE_AREAS`). */
 const OTHER_PAGE: Partial<Record<SettingArea, string>> = { requests: REQUESTS_SETTINGS }
@@ -55,9 +56,6 @@ function areaPath(area: SettingArea, params: URLSearchParams) {
   }
   if (JOBS_AREAS.includes(area)) {
     return `${JOBS_SETTINGS}${next.size ? `?${next}` : ''}`
-  }
-  if (SEGMENTS_AREAS.includes(area)) {
-    return `${SEGMENTS_SETTINGS}${next.size ? `?${next}` : ''}`
   }
   next.set('area', area)
   return `${PLAYBACK_AREAS.includes(area) ? '/playback' : '/settings'}?${next}`
@@ -94,25 +92,11 @@ export function JobsSettings() {
   )
 }
 
-/** The Segments page's settings view: detection, what it reads in each library, and the community sources. */
-export function SegmentsSettings() {
-  return (
-    <SettingsPage
-      title="Segments"
-      areas={SEGMENTS_AREAS}
-      gearPage={SEGMENTS_PATH}
-      titleAction={<SettingsToggle open page={SEGMENTS_PATH} settings={SEGMENTS_SETTINGS} title="Segments settings" />}
-    />
-  )
-}
-
-function SettingsPage({ title, areas, library = false, titleAction, gearPage }: {
+function SettingsPage({ title, areas, library = false, titleAction }: {
   title: string
   areas: readonly SettingArea[]
   library?: boolean
   titleAction?: ReactNode
-  /** The section whose settings gear a phone shows (SECTION_PAGES). Library or Jobs when not given. */
-  gearPage?: string
 }) {
   const hasTabs = areas.length > 1
   const keepEmpty = library || !hasTabs
@@ -327,7 +311,7 @@ function SettingsPage({ title, areas, library = false, titleAction, gearPage }: 
           open.id === 'metadata' ? isProvider(r) : open.id === 'segments' ? !isCommunity(r) : !isTracks(r) && !isResume(r)
         )) && (
           <SettingsSection
-            title={open.title}
+            title={open.id === 'segments' ? 'Detection' : open.title}
             about={open.about}
             note={hardwareOnly && notice}
             ref={hardwareOnly ? setHardwareEl : undefined}
@@ -380,6 +364,16 @@ function SettingsPage({ title, areas, library = false, titleAction, gearPage }: 
         {open.id === 'segments' && (
           <SettingsSection title="Libraries" about="Which files scheduled detection reads in each library, and how many bytes a day it may read. New files and Detect now are never held back by the budget. A series can have its own rule on its page.">
             <SegmentLibraryScopes />
+          </SettingsSection>
+        )}
+        {open.id === 'segments' && (
+          <SettingsSection title="Titles" about="Open a series, a movie or an episode to see what each source found and to fix a segment by hand.">
+            <SegmentTitleSearch />
+          </SettingsSection>
+        )}
+        {open.id === 'segments' && (
+          <SettingsSection title="Series with their own rule" about="Scheduled detection reads these series always or never, whatever their library says.">
+            <SegmentSeriesRules />
           </SettingsSection>
         )}
         {open.id === 'segments' && open.rows.some(isCommunity) && (
@@ -472,7 +466,7 @@ function SettingsPage({ title, areas, library = false, titleAction, gearPage }: 
         lead={loading || failed || ownLead ? lead.description : `${changeable} of ${visibleItems.length} settings can be changed here. ${lead.description}`}
         summary={lead.summary}
         actions={titleAction}
-        phoneActions={titleAction && <SectionGear page={gearPage ?? (library ? LIBRARY_PATH : JOBS_PATH)} />}
+        phoneActions={titleAction && <SectionGear page={library ? LIBRARY_PATH : JOBS_PATH} />}
       >
         {!loading && !failed && <Switch label="Advanced" checked={advanced} onChange={setAdvanced} />}
       </PageHeader>

@@ -370,7 +370,10 @@ describe('PlayerHost', () => {
       const n = pick && 'track' in pick ? pick.track : 2
       return { url: '/stream/a.m3u8', mode: 'remux', segments: NO_SEGMENTS, tracks: { audio: 1, subtitle: n }, subtitle: { format: 'vtt', segments: { playlist_url: `/s${n}.m3u8`, segment_url: `/s${n}-{index}.vtt`, first_index: 0, lookback_ms: 30000 } } } as Awaited<ReturnType<typeof requestPlayback>>
     })
-    vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise(() => {})) // the page's WebVTT layer never gets its segments
+    // The page's WebVTT layer never gets its segments; the viewer has no playback preference stored.
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => String(input instanceof Request ? input.url : input).includes('/me/preferences/')
+      ? Promise.resolve(new Response('{"error":{"code":"not_found"}}', { status: 404 }))
+      : new Promise(() => {}))
     await opened()
     const eng = { kind: 'subtitles', language: 'eng', mode: 'disabled' as TextTrackMode }
     const spa = { kind: 'subtitles', language: 'spa', mode: 'disabled' as TextTrackMode }
@@ -688,6 +691,87 @@ describe('PlayerHost', () => {
 
     key('?')
     expect(screen.getAllByText('Back or forward 30 seconds')).toHaveLength(2)
+  })
+})
+
+describe('the playback preference', () => {
+  const prefs = (value: object) => vi.stubGlobal('fetch', vi.fn(async (url: string) => url === '/api/v1/me/preferences/playback'
+    ? new Response(JSON.stringify({ value: { version: 1, ...value }, updated_at: '2026-01-01T00:00:00Z' }), { status: 200 })
+    : new Response(JSON.stringify({ error: { code: 'not_found', message: 'not found' } }), { status: 404 })))
+  afterEach(() => localStorage.clear())
+
+  it('the first stream asks for the preferred quality', async () => {
+    prefs({ quality: '720p' })
+    answerWith({ mode: 'transcode', transcode_reason: 'quality' })
+    await opened()
+    expect(vi.mocked(requestPlayback).mock.calls.map(([, c]) => c?.quality)).toEqual(['720p'])
+    fireEvent.click(screen.getByRole('button', { name: 'Playback settings' }))
+    expect(screen.getByRole('menuitemradio', { name: '720p' })).toHaveAttribute('aria-checked', 'true')
+  })
+
+  it('a preferred quality the server cannot transcode to shows Original', async () => {
+    prefs({ quality: '720p' })
+    await opened()
+    fireEvent.click(screen.getByRole('button', { name: 'Playback settings' }))
+    expect(screen.getByRole('menuitemradio', { name: 'Original' })).toHaveAttribute('aria-checked', 'true')
+  })
+
+  it('Hide controls after Never keeps the controls up while the picture plays', async () => {
+    prefs({ hide_controls_seconds: 0 })
+    await opened()
+    await advance(IDLE_WAIT * 3)
+    expect(root()).toHaveAttribute('data-up')
+  })
+
+  it('Hide controls after 5 s keeps them up for 5 seconds', async () => {
+    prefs({ hide_controls_seconds: 5 })
+    await opened()
+    fireEvent.pointerMove(root(), { pointerType: 'mouse' })
+    await advance(4900)
+    expect(root()).toHaveAttribute('data-up')
+    await advance(200)
+    expect(root()).not.toHaveAttribute('data-up')
+  })
+
+  it('with Skip intro button off, an intro offers no skip button', async () => {
+    prefs({ skip_buttons: false })
+    answerWith({ segments: [{ kind: 'intro', start_ms: 0, end_ms: 60_000, final: false }] })
+    await opened()
+    setTime(video(), 10)
+    await fire(video(), 'timeupdate')
+    expect(screen.queryByRole('button', { name: 'Skip intro' })).toBeNull()
+  })
+
+  it('with Play next episode off, the next episode is offered and waits for the viewer', async () => {
+    prefs({ autoplay_next_episode: false })
+    answerWith({ next_episode: NEXT })
+    await opened('/watch/e1?title=One')
+    await fire(video(), 'ended')
+    const dialog = screen.getByRole('alertdialog', { name: 'Up next' })
+    expect(dialog).not.toHaveTextContent('10 s')
+    await advance(15_000)
+    expect(screen.getByTestId('where')).toHaveTextContent('/watch/e1')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Play now' }))
+    await advance(0)
+    expect(screen.getByTestId('where')).toHaveTextContent('/watch/e2')
+  })
+
+  it('Remember volume starts at the volume last used here, and keeps the one the viewer sets', async () => {
+    localStorage.setItem('kow.player.volume', '0.4')
+    prefs({})
+    await opened()
+    expect(video().volume).toBe(0.4)
+    fireEvent.change(screen.getByRole('slider', { name: 'Volume' }), { target: { value: '0.7' } })
+    expect(localStorage.getItem('kow.player.volume')).toBe('0.7')
+  })
+
+  it('with Remember volume off, the stream starts at full volume and nothing is kept', async () => {
+    localStorage.setItem('kow.player.volume', '0.4')
+    prefs({ remember_volume: false })
+    await opened()
+    expect(video().volume).toBe(1)
+    fireEvent.change(screen.getByRole('slider', { name: 'Volume' }), { target: { value: '0.7' } })
+    expect(localStorage.getItem('kow.player.volume')).toBe('0.4')
   })
 })
 

@@ -43,6 +43,8 @@ const FONTS: &[&str] = &["sans", "serif", "rounded", "mono", "dyslexia"];
 const EDGES: &[&str] = &["none", "outline", "outline-shadow", "shadow", "raised"];
 const REFRESH_SECONDS: &[i64] = &[0, 5, 15, 60];
 const SEEK_SECONDS: &[i64] = &[5, 10, 15, 30];
+const QUALITIES: &[&str] = &["original", "1080p", "720p", "480p"];
+const HIDE_CONTROLS_SECONDS: &[i64] = &[0, 2, 3, 5];
 
 impl Shape {
     /// Checks `object` against the shape.
@@ -384,6 +386,10 @@ fn playback(map: &Map<String, Value>) -> Check {
             "subtitles",
             "autoplay_next_episode",
             "seek_seconds",
+            "quality",
+            "hide_controls_seconds",
+            "skip_buttons",
+            "remember_volume",
         ],
     )?;
     if let Some(audio) = sub(map, "", "audio", &["language"])? {
@@ -394,6 +400,17 @@ fn playback(map: &Map<String, Value>) -> Check {
         language(subtitles, "subtitles", "language")?;
     }
     boolean(map, "", "autoplay_next_episode")?;
+    boolean(map, "", "skip_buttons")?;
+    boolean(map, "", "remember_volume")?;
+    one_of(map, "", "quality", QUALITIES)?;
+    one_of_i64(
+        map,
+        "",
+        "hide_controls_seconds",
+        HIDE_CONTROLS_SECONDS,
+        &["0", "2", "3", "5"],
+        "hide_controls_seconds must be 0, 2, 3 or 5",
+    )?;
     one_of_i64(
         map,
         "",

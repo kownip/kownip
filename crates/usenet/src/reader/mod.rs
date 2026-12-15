@@ -15,7 +15,7 @@ use std::future::Future;
 use std::io::{self, SeekFrom};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -138,7 +138,8 @@ pub enum Fault {
 }
 
 /// Told the layout index of every segment filled, or padded or cut to the layout size,
-/// for a [`Fault`].
+/// for a [`Fault`], and of every segment whose first bytes were read from a copy that
+/// turned out corrupt.
 pub type Report = Arc<dyn Fn(usize, Fault) + Send + Sync>;
 
 /// Bytes standing in for a segment no provider can serve.
@@ -308,10 +309,30 @@ struct Partial {
     /// The fetch's [`Progress::wanted`], set once it is among the first
     /// [`STREAMED_FETCHES`] of the window.
     wanted: Arc<AtomicBool>,
+    served: Arc<Mutex<Served>>,
+}
+
+/// The start of a segment as the reader got it, before the article's CRC was checked.
+#[derive(Default)]
+struct Served {
+    bytes: Vec<u8>,
+    /// Compared with the checked article: no more unchecked bytes may be served.
+    checked: bool,
+}
+
+/// Reports a segment that was served in part from a copy unlike the checked `data`.
+fn check_served(served: &Mutex<Served>, data: &[u8], hole: &Hole) {
+    let mut served = served.lock().unwrap_or_else(PoisonError::into_inner);
+    if !std::mem::replace(&mut served.checked, true) && !data.starts_with(&served.bytes) {
+        if let Some(report) = &hole.report {
+            report(hole.index, Fault::Corrupt);
+        }
+    }
 }
 
 impl Partial {
-    fn new() -> (Progress, Self) {
+    /// `served` holds what an earlier fetch of the segment already gave the reader.
+    fn new(served: Vec<u8>) -> (Progress, Self) {
         let wanted = Arc::new(AtomicBool::new(false));
         let (tx, rx) = mpsc::unbounded_channel();
         let progress = Progress {
@@ -322,6 +343,10 @@ impl Partial {
             rx,
             data: Vec::new(),
             wanted,
+            served: Arc::new(Mutex::new(Served {
+                bytes: served,
+                checked: false,
+            })),
         };
         (progress, partial)
     }
@@ -500,18 +525,24 @@ impl SegmentReader {
         }
         while self.head < index {
             if let Some(fetch) = self.pending.pop_front() {
-                self.cancel(fetch, self.head);
+                Self::cancel(&fetch);
             }
             self.drop_hedge();
             self.head += 1;
         }
     }
 
-    /// Aborts the fetch of segment `index`, unless the reader already streamed all of it:
-    /// that one finishes in the background so a CRC failure is still reported.
-    fn cancel(&self, fetch: Fetch, index: usize) {
-        let size = usize::try_from(self.layout.segments()[index].size).unwrap_or(usize::MAX);
-        if fetch.partial.is_none_or(|p| p.data.len() < size) {
+    /// Aborts `fetch`, unless the reader already streamed some of it: that one finishes
+    /// in the background so a CRC failure is still reported.
+    fn cancel(fetch: &Fetch) {
+        let streamed = fetch.partial.as_ref().is_some_and(|partial| {
+            let served = partial
+                .served
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            !served.bytes.is_empty()
+        });
+        if !streamed {
             fetch.task.abort();
         }
     }
@@ -603,15 +634,19 @@ impl SegmentReader {
             let (progress, partial) = if spec.strict {
                 (None, None)
             } else {
-                let (progress, partial) = Partial::new();
+                let (progress, partial) = Partial::new(Vec::new());
                 (Some(progress), Some(partial))
             };
+            let served = partial.as_ref().map(|partial| Arc::clone(&partial.served));
             self.pending.push_back(Fetch {
                 task: tokio::spawn(async move {
                     let permit = lease.acquire().await;
                     let started = Instant::now();
                     let (data, filled) =
                         fetch(&spec, index, Mode::Shared, Some(stage), progress, &hole).await?;
+                    if let Some(served) = served {
+                        check_served(&served, &data, &hole);
+                    }
                     Ok(((data, permit, filled), started.elapsed()))
                 }),
                 started: Instant::now(),
@@ -638,8 +673,8 @@ impl SegmentReader {
     }
 
     fn abort_all(&mut self) {
-        for (i, fetch) in std::mem::take(&mut self.pending).into_iter().enumerate() {
-            self.cancel(fetch, self.head + i);
+        for fetch in std::mem::take(&mut self.pending) {
+            Self::cancel(&fetch);
         }
         self.drop_hedge();
         self.acquired = None;
@@ -661,6 +696,18 @@ impl SegmentReader {
             })
     }
 
+    /// The bytes the head fetch already served.
+    fn take_served(&self) -> Vec<u8> {
+        let partial = self.pending.front().and_then(|head| head.partial.as_ref());
+        partial.map_or_else(Vec::new, |partial| {
+            let mut served = partial
+                .served
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            std::mem::take(&mut served.bytes)
+        })
+    }
+
     /// Replaces the head fetch with one that skips the budget, as a fetch the reader
     /// waits on may, and streams in unless strict.
     fn refetch_head(&mut self) {
@@ -669,10 +716,11 @@ impl SegmentReader {
         let (progress, partial) = if spec.strict {
             (None, None)
         } else {
-            let (progress, partial) = Partial::new();
+            let (progress, partial) = Partial::new(self.take_served());
             partial.wanted.store(true, Ordering::Relaxed);
             (Some(progress), Some(partial))
         };
+        let served = partial.as_ref().map(|partial| Arc::clone(&partial.served));
         let task = tokio::spawn(async move {
             let started = Instant::now();
             let (data, filled) = fetch(
@@ -684,6 +732,9 @@ impl SegmentReader {
                 &hole,
             )
             .await?;
+            if let Some(served) = served {
+                check_served(&served, &data, &hole);
+            }
             Ok(((data, None, filled), started.elapsed()))
         });
         self.drop_hedge();
@@ -746,6 +797,9 @@ impl SegmentReader {
                     self.hedge = None;
                     if let Some(head) = self.pending.pop_front() {
                         head.task.abort();
+                        if let Some(partial) = &head.partial {
+                            check_served(&partial.served, &data, &self.hole(self.head));
+                        }
                     }
                     return Poll::Ready(Ok((data, None, filled)));
                 }
@@ -842,22 +896,34 @@ impl SegmentReader {
 
     /// Serves the head segment's bytes already received; `false` when none are new.
     /// Streamed bytes are served before the article's CRC is checked, so a corrupt copy
-    /// a later provider replaces leaves its prefix served; strict reads never stream.
+    /// a later provider replaces leaves its prefix served, and reported once the checked
+    /// article is in; strict reads never stream.
     fn read_partial(&mut self, cx: &mut Context<'_>, index: usize, buf: &mut ReadBuf<'_>) -> bool {
         let Some(partial) = self.pending.front_mut().and_then(|f| f.partial.as_mut()) else {
             return false;
         };
-        let data = partial.poll(cx);
+        let received = partial.poll(cx).len();
         let size = usize::try_from(self.layout.segments()[index].size).unwrap_or(usize::MAX);
         let offset = usize::try_from(self.pos - self.layout.start(index))
             .expect("offset lies within a segment held in memory");
-        let available = data.len().min(size);
+        let available = received.min(size);
         if available <= offset {
             return false;
         }
-        let n = buf.remaining().min(available - offset);
-        buf.put_slice(&data[offset..offset + n]);
-        self.pos += n as u64;
+        let end = offset + buf.remaining().min(available - offset);
+        let mut served = partial
+            .served
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if served.checked {
+            return false;
+        }
+        let kept = served.bytes.len();
+        if end > kept {
+            served.bytes.extend_from_slice(&partial.data[kept..end]);
+        }
+        buf.put_slice(&partial.data[offset..end]);
+        self.pos += (end - offset) as u64;
         true
     }
 }
