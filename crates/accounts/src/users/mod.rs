@@ -60,6 +60,9 @@ pub struct AuthSession {
     /// When the user last proved who they are on this session: the sign-in
     /// that issued it, or a later [`Service::confirm_sign_in`].
     pub signed_in_at: Timestamp,
+    /// The id an app gave for the device it runs on; `None` for a sign-in
+    /// that names no device. A user has one open session per device.
+    pub device_id: Option<String>,
 }
 
 /// A users error.
@@ -128,6 +131,14 @@ pub fn validate_username(s: &str) -> Result<()> {
     Err(Error::InvalidUsername(format!(
         "{MIN_USERNAME_CHARS}-{MAX_USERNAME_CHARS} characters of a-z, 0-9, dot, underscore or dash"
     )))
+}
+
+/// `typed`, a username a person typed to sign in, in the form usernames are
+/// stored in. A stored username is lower case ([`validate_username`]), so a
+/// username matches in any case, as Jellyfin matches it (Apple TV types the
+/// first letter in upper case).
+pub fn fold_username(typed: &str) -> String {
+    typed.to_ascii_lowercase()
 }
 
 const MAX_EMAIL_BYTES: usize = 254;
@@ -364,7 +375,7 @@ fn parse_password_hash(hash: &str) -> Option<ArgonParams> {
 const USER_COLUMNS: &str =
     "id, username, display_name, is_admin, disabled, created_at, updated_at, email, email_verified";
 const SESSION_COLUMNS: &str =
-    "id, user_id, created_at, last_seen_at, expires_at, revoked_at, signed_in_at";
+    "id, user_id, created_at, last_seen_at, expires_at, revoked_at, signed_in_at, device_id";
 
 /// A flag column of `users` that [`Store::set_admin`] and
 /// [`Store::set_disabled`] write.
@@ -740,11 +751,43 @@ impl Store {
         verified_hash: Option<&str>,
     ) -> Result<()> {
         let mut tx = self.db.begin().await?;
-        crate::ways_in::lock_user(&mut tx, &session.user_id).await?;
+        self.check_may_sign_in(&mut tx, &session.user_id, verified_hash)
+            .await?;
+        tx.execute(
+            tx.query(
+                "INSERT INTO auth_sessions (id, user_id, token_hash, created_at, last_seen_at, expires_at, revoked_at, signed_in_at, signin_link_id, device_id) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            )
+            .bind(session.id.clone())
+            .bind(session.user_id.clone())
+            .bind(token_hash.to_string())
+            .bind(session.created_at.0)
+            .bind(session.last_seen_at.0)
+            .bind(session.expires_at.0)
+            .bind(session.revoked_at.map(|t| t.0))
+            .bind(session.signed_in_at.0)
+            .bind(signin_link_id.map(str::to_string))
+            .bind(session.device_id.clone()),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// In `tx`: holds the row of `user_id`, then refuses with
+    /// [`Error::InvalidCredentials`] unless the user exists, is enabled and,
+    /// when `verified_hash` is given, still has that password hash.
+    async fn check_may_sign_in(
+        &self,
+        tx: &mut moss_platform::db::Tx,
+        user_id: &str,
+        verified_hash: Option<&str>,
+    ) -> Result<()> {
+        crate::ways_in::lock_user(tx, user_id).await?;
         let user = tx
             .fetch_optional(
                 tx.query("SELECT disabled FROM users WHERE id = ?")
-                    .bind(session.user_id.clone()),
+                    .bind(user_id.to_string()),
             )
             .await?;
         let enabled = match user {
@@ -758,7 +801,7 @@ impl Store {
             let stored = tx
                 .fetch_optional(
                     tx.query("SELECT password_hash FROM credentials WHERE user_id = ?")
-                        .bind(session.user_id.clone()),
+                        .bind(user_id.to_string()),
                 )
                 .await?
                 .map(|row| row.get::<String>("password_hash"))
@@ -767,10 +810,76 @@ impl Store {
                 return Err(Error::InvalidCredentials);
             }
         }
+        Ok(())
+    }
+
+    /// Whether `user_id` has a session from device `device_id` that is open at
+    /// `now`.
+    pub async fn device_session_open(
+        &self,
+        user_id: &str,
+        device_id: &str,
+        now: Timestamp,
+    ) -> Result<bool> {
+        let row = self
+            .db
+            .query(
+                "SELECT 1 FROM auth_sessions \
+                 WHERE user_id = ? AND device_id = ? AND revoked_at IS NULL AND expires_at > ?",
+            )
+            .bind(user_id.to_string())
+            .bind(device_id.to_string())
+            .bind(now.0)
+            .fetch_optional(&self.db)
+            .await?;
+        Ok(row.is_some())
+    }
+
+    /// Stores `session`, a session from a device, when its user may sign in
+    /// ([`Store::create_session_checked`]), and in the same transaction
+    /// revokes at `session.created_at` the other open sessions of its user
+    /// from that device. It answers the ids it revoked.
+    pub async fn replace_device_session(
+        &self,
+        session: &AuthSession,
+        token_hash: &str,
+        verified_hash: Option<&str>,
+    ) -> Result<Vec<String>> {
+        let device_id = session
+            .device_id
+            .clone()
+            .ok_or_else(|| Error::Message("a device session needs a device id".to_string()))?;
+        let mut tx = self.db.begin().await?;
+        self.check_may_sign_in(&mut tx, &session.user_id, verified_hash)
+            .await?;
+        let rows = tx
+            .fetch_all(
+                tx.query(
+                    "SELECT id FROM auth_sessions \
+                     WHERE user_id = ? AND device_id = ? AND revoked_at IS NULL",
+                )
+                .bind(session.user_id.clone())
+                .bind(device_id.clone()),
+            )
+            .await?;
+        let mut revoked = Vec::with_capacity(rows.len());
+        for row in rows {
+            revoked.push(row.get::<String>("id")?);
+        }
         tx.execute(
             tx.query(
-                "INSERT INTO auth_sessions (id, user_id, token_hash, created_at, last_seen_at, expires_at, revoked_at, signed_in_at, signin_link_id) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "UPDATE auth_sessions SET revoked_at = ? \
+                 WHERE user_id = ? AND device_id = ? AND revoked_at IS NULL",
+            )
+            .bind(session.created_at.0)
+            .bind(session.user_id.clone())
+            .bind(device_id),
+        )
+        .await?;
+        tx.execute(
+            tx.query(
+                "INSERT INTO auth_sessions (id, user_id, token_hash, created_at, last_seen_at, expires_at, revoked_at, signed_in_at, signin_link_id, device_id) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)",
             )
             .bind(session.id.clone())
             .bind(session.user_id.clone())
@@ -780,11 +889,11 @@ impl Store {
             .bind(session.expires_at.0)
             .bind(session.revoked_at.map(|t| t.0))
             .bind(session.signed_in_at.0)
-            .bind(signin_link_id.map(str::to_string)),
+            .bind(session.device_id.clone()),
         )
         .await?;
         tx.commit().await?;
-        Ok(())
+        Ok(revoked)
     }
 
     /// Sets `signed_in_at` of an open session. A revoked or unknown id
@@ -955,6 +1064,7 @@ fn scan_session(row: &db::Row) -> Result<AuthSession> {
         expires_at: Timestamp(row.get("expires_at")?),
         revoked_at: row.get::<Option<i64>>("revoked_at")?.map(Timestamp),
         signed_in_at: Timestamp(row.get("signed_in_at")?),
+        device_id: row.get("device_id")?,
     })
 }
 
@@ -996,6 +1106,9 @@ pub struct Service {
     /// Serialises changes that can remove an administrator, so the last-admin
     /// check and the write cannot interleave.
     admin_mu: tokio::sync::Mutex<()>,
+    /// Serialises sign-ins from devices, so two at the same time cannot each
+    /// end the other's session.
+    device_mu: tokio::sync::Mutex<()>,
     cache: SessionCache,
     /// Told whenever sessions end, for connections that outlive a request.
     ended: tokio::sync::broadcast::Sender<SessionEnd>,
@@ -1126,6 +1239,7 @@ impl Service {
             now,
             dummy_hash: hash_password("dummy-password-for-timing").unwrap_or_default(),
             admin_mu: tokio::sync::Mutex::new(()),
+            device_mu: tokio::sync::Mutex::new(()),
             cache: SessionCache::default(),
             ended: tokio::sync::broadcast::channel(256).0,
             revoked: std::sync::RwLock::new(Vec::new()),
@@ -1252,9 +1366,9 @@ impl Service {
         self.store.user_by_id_on(db, id).await
     }
 
-    /// The user with `username`, or [`Error::NotFound`].
+    /// The user with `username` in any case, or [`Error::NotFound`].
     pub async fn by_username(&self, username: &str) -> Result<User> {
-        self.store.user_by_username(username).await
+        self.store.user_by_username(&fold_username(username)).await
     }
 
     /// Every user, ordered by username.
@@ -1429,11 +1543,11 @@ impl Service {
         Ok(self.verify_password(username, password).await?.user)
     }
 
-    /// Checks a username and password. An unknown user, a wrong password and a
-    /// disabled account all report [`Error::InvalidCredentials`], and all spend
-    /// one hash verification.
+    /// Checks a username (in any case) and password. An unknown user, a wrong
+    /// password and a disabled account all report
+    /// [`Error::InvalidCredentials`], and all spend one hash verification.
     pub async fn verify_password(&self, username: &str, password: &str) -> Result<Verified> {
-        let user = match self.store.user_by_username(username).await {
+        let user = match self.store.user_by_username(&fold_username(username)).await {
             Ok(user) => user,
             Err(Error::NotFound) => {
                 self.spend_dummy_hash(password).await;
@@ -1512,6 +1626,7 @@ impl Service {
             expires_at: now.add(ttl),
             revoked_at: None,
             signed_in_at: now,
+            device_id: None,
         };
         self.store
             .create_session_checked(
@@ -1522,6 +1637,60 @@ impl Service {
             )
             .await?;
         Ok(NewSession { token, session })
+    }
+
+    /// Issues a token for `user_id` from device `device_id` that expires after
+    /// `ttl`, and ends the user's other sessions from that device: a user has
+    /// one open session per device. Sign-ins from one device run one at a
+    /// time, so sign-ins sent at the same time leave exactly one open session.
+    /// `proof` is as in [`Service::create_session_for`].
+    pub async fn create_device_session(
+        &self,
+        user_id: &str,
+        ttl: moss_platform::timestamp::Duration,
+        device_id: &str,
+        proof: Option<&Verified>,
+    ) -> Result<NewSession> {
+        let token = URL_SAFE_NO_PAD.encode(random::bytes::<TOKEN_BYTES>());
+        let _one_at_a_time = self.device_mu.lock().await;
+        let now = (self.now)();
+        let session = AuthSession {
+            id: random::hex(SESSION_ID_BYTES),
+            user_id: user_id.to_string(),
+            created_at: now,
+            last_seen_at: now,
+            expires_at: now.add(ttl),
+            revoked_at: None,
+            signed_in_at: now,
+            device_id: Some(device_id.to_string()),
+        };
+        let revoked = self
+            .store
+            .replace_device_session(
+                &session,
+                &hash_token(&token),
+                proof.map(|verified| verified.password_hash.as_str()),
+            )
+            .await?;
+        self.sessions_ended(revoked);
+        Ok(NewSession { token, session })
+    }
+
+    /// Whether `user_id` has an open session from device `device_id`.
+    pub async fn device_session_open(&self, user_id: &str, device_id: &str) -> Result<bool> {
+        self.store
+            .device_session_open(user_id, device_id, (self.now)())
+            .await
+    }
+
+    /// Whether `user_id` has a password: a user who signs in only with a
+    /// passkey or an outside account has none.
+    pub async fn has_password(&self, user_id: &str) -> Result<bool> {
+        match self.store.password_hash(user_id).await {
+            Ok(_) => Ok(true),
+            Err(Error::NotFound) => Ok(false),
+            Err(e) => Err(e),
+        }
     }
 
     /// The session and user a token belongs to. An unknown, revoked or expired

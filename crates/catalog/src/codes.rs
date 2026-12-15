@@ -9,6 +9,7 @@ moss_platform::error_codes! {
     INVALID_ITEMS = "invalid_items", BAD_REQUEST, "The import holds too few or too many folders.";
     INVALID_LIBRARY_ID = "invalid_library_id", BAD_REQUEST, "The library filter is invalid.";
     INVALID_MIN_ITEMS = "invalid_min_items", BAD_REQUEST, "min_items is out of range.";
+    INVALID_OFFSET = "invalid_offset", BAD_REQUEST, "The offset is not a whole number of 0 or more, or came with a cursor.";
     INVALID_PATH = "invalid_path", BAD_REQUEST, "The path is missing or invalid.";
     INVALID_POSITION = "invalid_position", BAD_REQUEST, "The position is out of range.";
     INVALID_ROOT_PATH = "invalid_root_path", BAD_REQUEST, "The library root path is invalid.";

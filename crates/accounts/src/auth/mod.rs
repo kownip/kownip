@@ -87,6 +87,8 @@ pub struct LoginResult {
     pub expires_at: Timestamp,
     /// The signed-in user.
     pub user: users::User,
+    /// The stored session.
+    pub session: users::AuthSession,
 }
 
 /// A resolved session: the user, the session row and whether this request
@@ -115,6 +117,9 @@ pub struct Service {
     /// that can make up addresses would start a fresh count with each one;
     /// this count does not depend on the address.
     usernames: Limiter,
+    /// Failures per user and device, for a sign-in from a device the user
+    /// has an open session on ([`Service::login_device`]).
+    devices: Limiter,
     setup_mu: tokio::sync::Mutex<()>,
 }
 
@@ -134,12 +139,14 @@ impl Service {
             USERNAME_FREE_FAILURES,
             USERNAME_THROTTLE_MS,
         );
+        let devices = Limiter::new(cfg.now.clone());
         Service {
             users,
             cfg,
             limiter,
             addresses,
             usernames,
+            devices,
             setup_mu: tokio::sync::Mutex::new(()),
         }
     }
@@ -170,9 +177,10 @@ impl Service {
         &self.users
     }
 
-    /// Checks a username and password and issues a session. A locked username is
-    /// refused before the password is checked, so the wait applies even to the
-    /// right password. It is [`Service::login_from`] with no known address.
+    /// Checks a username (in any case) and password and issues a session. A
+    /// locked username is refused before the password is checked, so the wait
+    /// applies even to the right password. It is [`Service::login_from`] with
+    /// no known address.
     pub async fn login(&self, username: &str, password: &str) -> Result<LoginResult> {
         self.login_from(username, password, None).await
     }
@@ -192,6 +200,9 @@ impl Service {
         password: &str,
         peer: Option<std::net::IpAddr>,
     ) -> Result<LoginResult> {
+        // The counts are kept per stored username, so a change of case is
+        // not a new count.
+        let username = &users::fold_username(username);
         // A name no account can have is refused before it becomes a limiter
         // key. A request body may hold a megabyte, the limiters keep every
         // key they are given, and a slot given back leaves its key behind,
@@ -210,6 +221,135 @@ impl Service {
             .await?;
         self.issue_through(&verified.user, None, Some(&verified))
             .await
+    }
+
+    /// [`Service::login_from`] from the device `device_id` (the id an app
+    /// gives for the device it runs on), which gets a session of its own: a
+    /// sign-in ends the user's other session from the device.
+    ///
+    /// A device the user has an open session on is known. Some apps (Infuse)
+    /// sign in several times at once, and again every few minutes, so the
+    /// right password from a known device skips the shared sign-in counts:
+    /// failures of others do not block it and it takes no slot from them. A
+    /// wrong password from a known device still counts on the shared counts,
+    /// and also on a count of the user and device, which blocks that device
+    /// after [`FREE_FAILURES`]. So a guesser who knows a device id gets no
+    /// more tries than a guesser who does not. An empty or over-long
+    /// `device_id` names no device: the sign-in is a plain
+    /// [`Service::login_from`].
+    pub async fn login_device(
+        &self,
+        username: &str,
+        password: &str,
+        peer: Option<std::net::IpAddr>,
+        device_id: &str,
+    ) -> Result<LoginResult> {
+        if device_id.is_empty() || device_id.len() > MAX_DEVICE_ID_BYTES {
+            return self.login_from(username, password, peer).await;
+        }
+        let username = &users::fold_username(username);
+        // A name no account can have is refused before it becomes a limiter
+        // key. A request body may hold a megabyte, the limiters keep every
+        // key they are given, and a slot given back leaves its key behind,
+        // so without this check anyone could pin MAX_ENTRIES megabytes in
+        // each limiter. No password is checked and nothing is counted: the
+        // answer says only what the username rule already says.
+        if users::validate_username(username).is_err() {
+            return Err(users::Error::InvalidCredentials.into());
+        }
+        let address = peer.map(address_key);
+        let account = format!("{username}@{}", address.as_deref().unwrap_or(""));
+        let Some(known) = self.known_device_user(username, device_id).await? else {
+            let verified = self
+                .verify_limited(username, password, &account, address.as_deref(), true)
+                .await?;
+            return self
+                .issue_device_session_through(&verified.user, device_id, Some(&verified))
+                .await;
+        };
+        let device = device_key(&known.id, device_id);
+        let slot = self
+            .devices
+            .reserve(&device)
+            .map_err(Error::TooManyAttempts)?;
+        match self.users.verify_password(username, password).await {
+            Ok(verified) => {
+                drop(slot);
+                self.devices.reset(&device);
+                self.issue_device_session_through(&verified.user, device_id, Some(&verified))
+                    .await
+            }
+            Err(e @ users::Error::InvalidCredentials) => {
+                slot.keep();
+                self.limiter.fail(&account);
+                self.usernames.fail(username);
+                if let Some(address) = &address {
+                    self.addresses.fail(address);
+                }
+                Err(e.into())
+            }
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// The user `username` names, when it is enabled and has an open session
+    /// from `device_id`.
+    async fn known_device_user(
+        &self,
+        username: &str,
+        device_id: &str,
+    ) -> Result<Option<users::User>> {
+        let user = match self.users.by_username(username).await {
+            Ok(user) if !user.disabled => user,
+            Ok(_) | Err(users::Error::NotFound) => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        if self.users.device_session_open(&user.id, device_id).await? {
+            Ok(Some(user))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Starts a session for `user` from device `device_id`, a user another
+    /// check has already signed in (a password, an approved device code). It
+    /// ends the user's other session from the device.
+    pub async fn issue_device_session(
+        &self,
+        user: &users::User,
+        device_id: &str,
+    ) -> Result<LoginResult> {
+        self.issue_device_session_through(user, device_id, None)
+            .await
+    }
+
+    /// [`Service::issue_device_session`] for a password sign-in: `proof` is
+    /// its password check, as in [`Service::issue_through`].
+    async fn issue_device_session_through(
+        &self,
+        user: &users::User,
+        device_id: &str,
+        proof: Option<&users::Verified>,
+    ) -> Result<LoginResult> {
+        let issued = self
+            .users
+            .create_device_session(&user.id, self.session_ttl(), device_id, proof)
+            .await?;
+        Ok(LoginResult {
+            token: issued.token,
+            expires_at: issued.session.expires_at,
+            user: user.clone(),
+            session: issued.session,
+        })
+    }
+
+    /// How long a new session lasts without activity.
+    fn session_ttl(&self) -> Duration {
+        if self.cfg.max_age < self.cfg.ttl {
+            self.cfg.max_age
+        } else {
+            self.cfg.ttl
+        }
     }
 
     /// Checks `password` for `username` with a failure slot held on the
@@ -291,19 +431,15 @@ impl Service {
         signin_link_id: Option<&str>,
         proof: Option<&users::Verified>,
     ) -> Result<LoginResult> {
-        let ttl = if self.cfg.max_age < self.cfg.ttl {
-            self.cfg.max_age
-        } else {
-            self.cfg.ttl
-        };
         let issued = self
             .users
-            .create_session_for(&user.id, ttl, signin_link_id, proof)
+            .create_session_for(&user.id, self.session_ttl(), signin_link_id, proof)
             .await?;
         Ok(LoginResult {
             token: issued.token,
             expires_at: issued.session.expires_at,
             user: user.clone(),
+            session: issued.session,
         })
     }
 
@@ -447,6 +583,16 @@ impl Service {
 fn reauth_key(user_id: &str) -> String {
     format!("reauth:{user_id}")
 }
+
+/// The limiter key of a user's device. It has no `@`, so no sign-in key can
+/// match it.
+fn device_key(user_id: &str, device_id: &str) -> String {
+    format!("device:{user_id}:{device_id}")
+}
+
+/// The longest device id a sign-in keeps, in bytes. Apps send a UUID or a
+/// short hash.
+pub const MAX_DEVICE_ID_BYTES: usize = 256;
 
 /// How many consecutive failures a username gets before the limiter blocks it.
 const FREE_FAILURES: i64 = 10;

@@ -688,17 +688,22 @@ impl Store {
                  WHERE f.owner_kind = ? AND f.owner_id = movies.id AND f.removed_at IS NULL AND f.probed_at IS NOT NULL) AS playable, \
              EXISTS (SELECT 1 FROM video_files f \
                  WHERE f.owner_kind = ? AND f.owner_id = movies.id AND f.removed_at IS NULL) AS available, \
-             {} AS has_poster \
+             {image} AS poster_id, \
+             {image} AS backdrop_id \
              FROM movies \
              WHERE library_id = ? \
                AND EXISTS (SELECT 1 FROM video_files f \
                  WHERE f.owner_kind = ? AND f.owner_id = movies.id AND f.removed_at IS NULL)",
-            super::image_owner::has_image_sql("movies"),
+            image = super::image_owner::first_image_sql("movies"),
         );
         let mut args: Vec<db::Value> = vec![OWNER_MOVIE.into(), OWNER_MOVIE.into()];
         args.extend(super::image_owner::has_image_args(
             OWNER_MOVIE,
             IMAGE_POSTER,
+        ));
+        args.extend(super::image_owner::has_image_args(
+            OWNER_MOVIE,
+            IMAGE_BACKDROP,
         ));
         args.extend([q.library_id.clone().into(), OWNER_MOVIE.into()]);
         if !q.search.is_empty() {
@@ -727,7 +732,8 @@ impl Store {
                 movie: scan_movie(row)?,
                 playable: row.get("playable")?,
                 available: row.get("available")?,
-                has_poster: row.get("has_poster")?,
+                poster: row.get("poster_id")?,
+                backdrop: row.get("backdrop_id")?,
             });
         }
         Ok(out)
@@ -985,7 +991,8 @@ impl Store {
                    AND EXISTS (SELECT 1 FROM video_files f \
                        WHERE f.owner_kind = ? AND f.owner_id = e.id \
                          AND f.removed_at IS NULL)) AS available, \
-             {} AS has_poster \
+             {image} AS poster_id, \
+             {image} AS backdrop_id \
              FROM series \
              WHERE library_id = ? \
                AND EXISTS (SELECT 1 FROM episodes e \
@@ -993,12 +1000,16 @@ impl Store {
                    AND EXISTS (SELECT 1 FROM video_files f \
                        WHERE f.owner_kind = ? AND f.owner_id = e.id \
                          AND f.removed_at IS NULL))",
-            super::image_owner::has_image_sql("series"),
+            image = super::image_owner::first_image_sql("series"),
         );
         let mut args: Vec<db::Value> = vec![OWNER_EPISODE.into(), OWNER_EPISODE.into()];
         args.extend(super::image_owner::has_image_args(
             OWNER_SERIES,
             IMAGE_POSTER,
+        ));
+        args.extend(super::image_owner::has_image_args(
+            OWNER_SERIES,
+            IMAGE_BACKDROP,
         ));
         args.extend([q.library_id.clone().into(), OWNER_EPISODE.into()]);
         if !q.search.is_empty() {
@@ -1027,7 +1038,8 @@ impl Store {
                 series: scan_series(row)?,
                 playable: row.get("playable")?,
                 available: row.get("available")?,
-                has_poster: row.get("has_poster")?,
+                poster: row.get("poster_id")?,
+                backdrop: row.get("backdrop_id")?,
             });
         }
         Ok(out)
@@ -2480,8 +2492,8 @@ fn scan_library(row: &db::Row) -> Result<Library> {
         root_path: row.get("root_path")?,
         scan_interval_s: row.get("scan_interval_s")?,
         scan_schedule: row.get("scan_schedule")?,
-        auto_metadata: row.get::<i64>("auto_metadata")? != 0,
-        lounge_sharing: row.get::<i64>("lounge_sharing")? != 0,
+        auto_metadata: row.get("auto_metadata")?,
+        lounge_sharing: row.get("lounge_sharing")?,
         last_scan_at: Timestamp(row.get::<Option<i64>>("last_scan_at")?.unwrap_or(0)),
         created_at: Timestamp(row.get("created_at")?),
     })

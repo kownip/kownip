@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# Checks the stream negotiation promise (N1): the client plays every stream
+# selection answers with. See ../SKILL.md.
+#
+#   check.sh             the property, the exhaustive sweep and the open-finding replays (~2 min cold, ~30 s warm)
+#   check.sh --mutants   also each broken variant in mutants/: every one must fail N1 (~2 min each)
+#   check.sh --strict    fail on the open findings too (NEGOTIATION_STRICT=1)
+#
+# Exit 0: everything passed and, with --mutants, every variant was caught.
+set -uo pipefail
+
+ROOT=$(git rev-parse --show-toplevel)
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+TARGET_FILE="crates/playback/src/selection/mod.rs"
+FILTER="selection::tests::negotiation"
+MUTANTS=0
+for arg in "$@"; do
+  case "$arg" in
+    --mutants) MUTANTS=1 ;;
+    --strict) export NEGOTIATION_STRICT=1 ;;
+    *) echo "check.sh: unknown argument $arg" >&2; exit 2 ;;
+  esac
+done
+cd "$ROOT" || exit 2
+
+run_tests() {
+  cargo test --release --locked -p moss-playback --lib "$FILTER" -- --include-ignored --nocapture 2>&1
+}
+
+status=0
+echo "== N1 on the code as it is"
+out=$(run_tests)
+code=$?
+echo "$out" | grep -E "^N1 |^test selection|test result|panicked|cannot play|F1|F2" | grep -v "^warning" | head -40
+if [ $code -ne 0 ]; then
+  echo "FAIL: N1 does not hold, or an open finding no longer reproduces (see above)"
+  status=1
+fi
+
+if [ $MUTANTS -eq 1 ]; then
+  backup=$(mktemp)
+  cp "$TARGET_FILE" "$backup"
+  restore() { cp "$backup" "$TARGET_FILE"; rm -f "$backup"; }
+  trap restore EXIT INT TERM
+  for patch in "$HERE"/mutants/*.patch; do
+    name=$(basename "$patch" .patch)
+    cp "$backup" "$TARGET_FILE"
+    if ! git apply "$patch" 2>/dev/null; then
+      echo "FAIL: mutant $name no longer applies to $TARGET_FILE: re-create it (see SKILL.md)"
+      status=1
+      continue
+    fi
+    out=$(run_tests)
+    code=$?
+    if [ $code -ne 0 ] && echo "$out" | grep -qE "N1 (prop|exhaustive)_client_plays_what_it_is_sent"; then
+      why=$(echo "$out" | grep -m1 -oE "the client cannot play what it was sent: [^\\]*" | head -c 160)
+      echo "ok   mutant $name caught: $why"
+    elif [ $code -ne 0 ]; then
+      echo "FAIL: mutant $name broke the build or another test, not N1:"
+      echo "$out" | grep -E "^error|panicked" | head -5
+      status=1
+    else
+      echo "FAIL: mutant $name was not caught: N1 passed on broken code"
+      status=1
+    fi
+  done
+  restore
+  trap - EXIT INT TERM
+fi
+
+exit $status

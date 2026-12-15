@@ -1,5 +1,6 @@
-/* The title's editing dialogs (TitleDialog.tsx): a form-width modal, or a bottom sheet. */
+/* The title's editing dialogs (TitleDialog.tsx): a form-width modal (`wide`: a list-width one), or a bottom sheet. */
 .drawer.tdlg { --modal-w: var(--modal-w-form); }
+.drawer.tdlg.tdlg-wide { --modal-w: var(--modal-w-list); }
 .drawer-bottom.tdlg .drawer-foot { padding: 12px var(--gap); }
 
 /* A form in a title dialog (EditTitleDialog, DeleteTitleDialog, the file editor of ManageFilesDialog): labels above the

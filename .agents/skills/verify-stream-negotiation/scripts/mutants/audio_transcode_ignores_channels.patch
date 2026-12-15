@@ -1,0 +1,15 @@
+diff --git a/crates/playback/src/selection/mod.rs b/crates/playback/src/selection/mod.rs
+index 250e10e4..d4725951 100644
+--- a/crates/playback/src/selection/mod.rs
++++ b/crates/playback/src/selection/mod.rs
+@@ -926,9 +926,7 @@ fn audio_transcode_spec(tracks: &[Track], audio: i64, max_channels: i64) -> Audi
+     if channels > 6 {
+         channels = 6;
+     }
+-    if max_channels > 0 && channels > max_channels {
+-        channels = max_channels;
+-    }
++
+     let bitrate: u64 = match channels {
+         c if c >= 6 => 384_000,
+         c if c > 2 => 256_000,

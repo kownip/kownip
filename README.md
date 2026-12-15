@@ -278,7 +278,19 @@ KOWNIP_METADATA_TMDB_BASE_URL=http://127.0.0.1:18090/3 KOWNIP_METADATA_TMDB_API_
   the SIMD data loop in `mod.rs`, and the kernel agreement tests in `tests.rs`).
 - **SharpCompress** (MIT, `crates/usenet/src/archive/testdata/LICENSE-SharpCompress.txt`): archive test fixtures in
   `crates/usenet/src/archive/testdata/`.
-- **nfsserve** (`vendor/nfsserve/`): vendored with kownip's fixes (`vendor/nfsserve/KOWNIP-PATCH.md`).
+- **nfsserve** (BSD-3-Clause, `vendor/nfsserve/LICENSE`): vendored with kownip's fixes (`vendor/nfsserve/KOWNIP-PATCH.md`).
 - **jellyfin-ffmpeg**: the ffmpeg build in the container image, from the Jellyfin project.
 - Film and series data and artwork come from [TMDB](https://www.themoviedb.org/). kownip uses the TMDB API but is not
   endorsed or certified by TMDB.
+- **Download engine icons** (`kow/apps/app/public/third-party/engine-icons/NOTICE.txt`): the qBittorrent, Transmission, Deluge, SABnzbd and
+  NZBGet icons in the web app. They are separate files, not part of kownip's own code, and each keeps the license or
+  permission named in that notice (mostly GPL).
+
+## License
+
+kownip is licensed under the [GNU Affero General Public License, version 3](LICENSE) (AGPL-3.0-only). Copyright (c) 2026
+the kownip contributors. If you run a modified kownip as a service for other people, the AGPL requires you to offer them
+your source.
+
+Third-party code and assets listed under "Credits and third-party code" keep their own licenses; their texts are in
+`LICENSES/` or next to the files.

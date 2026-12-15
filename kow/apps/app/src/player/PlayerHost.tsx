@@ -5,7 +5,7 @@ import type { ErrorDescription } from '@kow/shared'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { readStored, writeStored, useStored, AudioIcon, BackIcon, CastIcon, FullscreenIcon, MiniPlayerIcon, MutedIcon, NextEpisodeIcon, OpenPlayerIcon, PauseIcon, PlayIcon, PrevEpisodeIcon, ResizeIcon, SkipBackIcon, SkipForwardIcon, CloseIcon, ConfirmDialog, DisclosureChevronIcon, ErrorDialog, Preview, WarningIcon, QualityIcon, SettingsIcon, SubtitlesIcon, VolumeIcon, serverInfoQuery, reducedMotion } from '@kow/shared'
 import { KeyList } from '../help/KeyList'
-import { PROFILE, QUALITIES, requestPlayback, saveProgress, saveSubtitle, saveItemAudio, type Quality, type SubtitlePick } from '../title/playback'
+import { PROFILE, QUALITIES, reportPlayback, requestPlayback, saveProgress, stopPlayback, saveSubtitle, saveItemAudio, type Quality, type SubtitlePick } from '../title/playback'
 import { audioChoices, heightClass, resolution, subtitleChoices } from '../title/specs'
 import { OpenItemContext, PlayContext, PlayLoadingContext, useRawPlay, type PlayFn } from './context'
 import { adjacentEpisodes, nextUpOf, targetFromNext, type EpisodeTarget } from './upNext'
@@ -28,7 +28,6 @@ import { canControl, findMe, isHostLike, sameId } from '../lounge/roster'
 import { PlayerLounge } from '../lounge/PlayerLounge'
 import { useRoomPresence } from '../lounge/presence'
 import { episodeQuery, filesQuery, itemAudioKeys, itemAudioQuery, itemSubtitleKeys, itemSubtitleQuery, progressKeys, seriesEpisodesQuery, seriesProgressKeys, seriesQuery } from '../queries/titles'
-import { stopPlayback } from '../queries/playback'
 import { DEFAULT_HIDE_CONTROLS, PLAYBACK_DEFAULTS, playbackDocQuery } from '../preferences/playbackDoc'
 import { PLAYER_DEBUG_INFO, PLAYER_VOLUME } from '../storageKeys'
 import './PlayerHost.css'
@@ -91,7 +90,8 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
     kindOf: () => queryClient.fetchQuery(filesQuery(session.id)).then((f) => f.kind, () => undefined),
     onDemandOff: () => queryClient.getQueryData(serverInfoQuery().queryKey)?.acquisition === false,
     notify: setToast,
-    stop: (sessionId) => void stopPlayback(sessionId).catch(() => {}),
+    report: reportPlayback,
+    stop: stopPlayback,
     save: (positionMs, durationMs) => void saveProgress(session.id, positionMs, durationMs).then(() => {
       void queryClient.invalidateQueries({ queryKey: progressKeys.item(session.id) })
       void queryClient.invalidateQueries({ queryKey: seriesProgressKeys.all })

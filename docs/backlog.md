@@ -8,9 +8,6 @@ Go era; names such as `SelectWithDefaults` now live in Rust).
 
 ## API spec
 
-- **License.** `info.license` is a placeholder (`Unlicensed (placeholder)`)
-  because the license is undecided. Pick one, or decide the project is not
-  free, then replace the placeholder in `api/openapi.yaml`.
 - **Servers entry.** `servers` only lists `http://localhost:8080`. Add a real
   base URL, or document why there is none.
 - **`/healthz` promise.** It is tagged `admin` and `ops` and needs no

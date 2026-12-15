@@ -1,0 +1,73 @@
+/* The words for how a session was delivered and how it ended: the three play methods, the reasons a session closed, the
+   refusal codes, and what a transcode did. moss sends these as codes; a code that is not listed is shown as it is. */
+import type { InsightsCount, InsightsDevices, InsightsHistoryItem } from '../../api/queries/insights'
+import { count, shareOf } from './insightsModel'
+
+export type PlayMethod = InsightsHistoryItem['play_method']
+
+/** The play methods, in the order the pages list them. */
+export const PLAY_METHODS: PlayMethod[] = ['direct_play', 'direct_stream', 'transcode']
+
+export const PLAY_METHOD_LABEL: Record<PlayMethod, string> = {
+  direct_play: 'Direct play',
+  direct_stream: 'Direct stream',
+  transcode: 'Transcode',
+}
+
+/** What each method does to the file, for the cards that split by method. */
+export const PLAY_METHOD_ABOUT =
+  'Direct play sends the file as it is. Direct stream puts the video in a new container or converts the audio, and copies the video. Transcode re-encodes the video, which costs processor time.'
+
+export const methodText = (method: PlayMethod) => PLAY_METHOD_LABEL[method]
+
+export const isPlayMethod = (v: string | null): v is PlayMethod => PLAY_METHODS.includes(v as PlayMethod)
+
+/** The three counts of a split, as "3 direct play · 1 direct stream · 2 transcode"; a method with none is left out. */
+export function methodSplit(s: { direct_play: number; direct_stream: number; transcode: number }): string {
+  const parts = [
+    s.direct_play > 0 ? `${count(s.direct_play)} direct play` : '',
+    s.direct_stream > 0 ? `${count(s.direct_stream)} direct stream` : '',
+    s.transcode > 0 ? `${count(s.transcode)} transcode` : '',
+  ].filter(Boolean)
+  return parts.length > 0 ? parts.join(' · ') : 'No session'
+}
+
+export type EndReason = Exclude<InsightsHistoryItem['end_reason'], ''>
+
+const END_REASON_LABEL: Record<EndReason, string> = {
+  stopped: 'The player stopped',
+  idle: 'No request for 5 minutes',
+  expired: 'The signed link expired',
+  replaced: 'The title was opened again on the same client',
+  crashed: 'The server stopped before it closed',
+}
+
+/** Why a session closed, in words. An empty reason is a session that is still open. */
+export function endReasonText(reason: string): string {
+  if (reason === '') return 'Still open'
+  return END_REASON_LABEL[reason as EndReason] ?? reason
+}
+
+const REFUSAL_LABEL: Record<string, string> = {
+  cannot_play: 'The client cannot play the file',
+  no_playable_file: 'The title has no playable file',
+}
+
+/** A refusal code in words; a code that is not listed is shown as it is. */
+export const refusalText = (code: string) => REFUSAL_LABEL[code] ?? code
+
+export const ENCODER_KIND_LABEL: Record<string, string> = { hardware: 'Hardware encoder', software: 'Software (CPU) encoder' }
+export const SUBTITLE_LABEL: Record<string, string> = {
+  none: 'No subtitles',
+  burned: 'Burned into the picture',
+  stream: 'A track the player reads from the stream',
+  file: 'A separate subtitle file',
+}
+export const AUDIO_LABEL: Record<string, string> = { copy: 'Audio sent as it is', convert: 'Audio converted' }
+
+/** The label of a count, from a map of words; a name that is not listed is shown as it is. */
+export const named = (words: Record<string, string>, c: InsightsCount) => words[c.name] ?? c.name
+
+/** One client of the matrix: its row of method counts and the share that did not transcode. */
+export type ClientRow = InsightsDevices['clients'][number]
+export const directShare = (c: Pick<ClientRow, 'sessions' | 'direct_play' | 'direct_stream'>) => shareOf(c.direct_play + c.direct_stream, c.sessions)

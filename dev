@@ -286,7 +286,7 @@ function seedDataDir() {
 }
 
 // ---------- local seed (this host only) ----------
-// The rows a recreated .data gets back (docs/migration-baseline.md, MB1). The seed holds account logins
+// The rows a recreated .data gets back. The seed holds account logins
 // and test users: it lives in .secrets (in no repo), is never committed, and moss's code knows nothing about it.
 // DEV_SEED_DIR overrides it, for testing ./dev seed and ./dev reset against a copy.
 // Where moss keeps the post lists of on-demand Usenet files, under its data folder.
@@ -542,7 +542,7 @@ function copySeedLayouts() {
   }
 }
 
-// Recreates DATA_DIR from the local seed (docs/migration-baseline.md, step 3). The old folder is moved to
+// Recreates DATA_DIR from the local seed. The old folder is moved to
 // <parent>/.data-old/<UTC stamp>/, never deleted. Prints counts and usernames, never seed values.
 async function reset() {
   await ensureMossStopped('reset')

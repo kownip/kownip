@@ -1,0 +1,13 @@
+diff --git a/crates/playback/src/selection/mod.rs b/crates/playback/src/selection/mod.rs
+index 250e10e4..1c0b94e0 100644
+--- a/crates/playback/src/selection/mod.rs
++++ b/crates/playback/src/selection/mod.rs
+@@ -1455,7 +1455,7 @@ fn same_codec_family(entry: &str, name: &str, full: &str) -> bool {
+     if family.is_empty() || (family != codec_family(name) && family != codec_family(full)) {
+         return false;
+     }
+-    !codec_detailed(entry) || !codec_detailed(full)
++    true
+ }
+ 
+ /// Uses the same canonical track codes as the series inventory.

@@ -11,7 +11,7 @@ resolver = "2"
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-license = "UNLICENSED"
+license = "AGPL-3.0-only"
 
 # Every dependency's version and features, once; members name them with
 # `x.workspace = true`.
@@ -33,6 +33,7 @@ moss-scan = { path = "crates/scan" }
 moss-mock = { path = "crates/mock" }
 moss-vodengine = { path = "crates/vodengine" }
 moss-par2 = { path = "crates/par2" }
+moss-jellyfin = { path = "crates/jellyfin" }
 vod = { path = "crates/vod" }
 argon2 = { version = "0.5", default-features = false, features = ["alloc"] }
 async-trait = "0.1"
@@ -117,6 +118,8 @@ fuser = "0.19"
 
 # Tests only.
 tempfile = "3"
+# Generated inputs for the property tests (verify-playback-history).
+proptest = "1"
 zstd = { version = "0.13", default-features = false }
 # Certificates for the HTTPS and TLS tests.
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
@@ -175,6 +178,7 @@ moss-playback.workspace = true
 moss-scan.workspace = true
 moss-platform.workspace = true
 moss-jobs.workspace = true
+moss-jellyfin.workspace = true
 moss-release.workspace = true
 moss-vodengine.workspace = true
 moss-mock = { workspace = true, optional = true }

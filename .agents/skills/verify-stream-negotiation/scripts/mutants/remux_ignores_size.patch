@@ -1,0 +1,13 @@
+diff --git a/crates/playback/src/selection/mod.rs b/crates/playback/src/selection/mod.rs
+index 250e10e4..412bc961 100644
+--- a/crates/playback/src/selection/mod.rs
++++ b/crates/playback/src/selection/mod.rs
+@@ -1674,7 +1674,7 @@ fn video_within_limits(track: &Track, profile: &ClientProfile) -> bool {
+     let Some(video) = &track.video else {
+         return true;
+     };
+-    (profile.max_width <= 0 || video.width <= profile.max_width)
++    true || (profile.max_width <= 0 || video.width <= profile.max_width)
+         && (profile.max_height <= 0 || video.height <= profile.max_height)
+ }
+ 

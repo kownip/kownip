@@ -323,9 +323,16 @@ fn test_server_logging_to(
         Arc::clone(&users),
         Arc::new(Timestamp::now),
     ));
+    let device_signin = Arc::new(moss_accounts::devicesignin::Service::new(
+        db.db().clone(),
+        Arc::clone(&users),
+        Arc::clone(&auth_service),
+        Arc::new(Timestamp::now),
+    ));
     let deps = Deps {
         passkeys: passkeys_service,
         login_codes: login_codes_service,
+        device_signin,
         signin: Arc::clone(&signin),
         oidc_clients: Arc::new(moss_accounts::oidc::clients::Clients::new(
             db.db().clone(),
@@ -350,11 +357,11 @@ fn test_server_logging_to(
         reindex: None,
         strm: None,
         playback: None,
+        playback_sessions: None,
         progress: None,
         activity: None,
         video: None,
         downloads: None,
-        playback_stop: None,
         exports: None,
         access: Some(Arc::clone(&access_service)),
         data_dir: String::new(),
@@ -364,6 +371,7 @@ fn test_server_logging_to(
         metadata_providers: Arc::new(Vec::new),
         memory: None,
         settings: None,
+        restart: None,
         metrics_history: None,
         fs: false,
         schedules: None,
@@ -371,6 +379,7 @@ fn test_server_logging_to(
         streams_source: None,
         streams_positions: None,
         watching_source: None,
+        insights_live: None,
         useradmin: false,
         lounges: None,
         accessadmin: false,

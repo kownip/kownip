@@ -29,7 +29,7 @@ describe('animateHistory', () => {
 describe('slideTo under reduced motion', () => {
   afterEach(() => { delete (document as { startViewTransition?: unknown }).startViewTransition; document.body.replaceChildren() })
 
-  it.each(['forward', 'back', 'cross', 'fade'] as const)('%s fades the page out, then goes, and nothing slides', async (direction) => {
+  it.each(['forward', 'back', 'cross', 'fade'] as const)('%s fades the page out, then goes, then removes the fade, and nothing slides', async (direction) => {
     document.documentElement.setAttribute('data-reduced-motion', '')
     const start = vi.fn()
     Object.assign(document, { startViewTransition: start })
@@ -37,10 +37,11 @@ describe('slideTo under reduced motion', () => {
     const order: string[] = []
     document.querySelector<HTMLElement>('.page')!.animate = ((frames: Keyframe) => {
       order.push(`fade ${Object.keys(frames).join()}`)
-      return { finished: Promise.resolve() }
+      return { finished: Promise.resolve(), cancel: () => order.push('cancel') }
     }) as unknown as Element['animate']
     await slideTo(((to: string) => { order.push(to) }) as unknown as NavigateFunction, '/admin', direction)
-    expect(order).toEqual(['fade opacity', '/admin'])
+    // The router kept this page (the mock navigate swaps nothing): the fade is removed and the page fades back in.
+    expect(order).toEqual(['fade opacity', '/admin', 'cancel', 'fade opacity'])
     expect(start).not.toHaveBeenCalled()
     expect(document.documentElement).not.toHaveAttribute('data-slide')
   })

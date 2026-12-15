@@ -47,7 +47,7 @@ async fn serve_test(
     addr: &str,
 ) -> (
     Notes,
-    tokio::task::JoinHandle<Result<(), String>>,
+    tokio::task::JoinHandle<Result<Ended, String>>,
     CancellationToken,
 ) {
     let dir = tempfile::tempdir().expect("temp dir");
@@ -62,7 +62,7 @@ async fn serve_test(
     let handle = tokio::spawn(async move {
         // The temp directory lives with the task.
         let _dir = dir;
-        serve_until(cfg, Arc::new(NoLevel), note, token).await
+        serve_until(cfg, Arc::new(NoLevel), note, token, false).await
     });
     (notes, handle, shutdown)
 }
@@ -94,5 +94,18 @@ async fn serve_on_any_address_stops_on_cancel() {
         .await
         .expect("serve did not return after cancel")
         .expect("join");
-    assert!(result.is_ok(), "serve returned {result:?} after cancel");
+    assert_eq!(result, Ok(Ended::Stopped), "serve after cancel");
+}
+
+/// The restart hook marks the run as a restart and stops the server.
+#[test]
+fn restart_hook_marks_the_run_and_stops_the_server() {
+    let restarting = Arc::new(AtomicBool::new(false));
+    let shutdown = CancellationToken::new();
+    let hook = restart_hook(&restarting, &shutdown);
+    assert!(!restarting.load(Ordering::SeqCst));
+    assert!(!shutdown.is_cancelled());
+    hook();
+    assert!(restarting.load(Ordering::SeqCst));
+    assert!(shutdown.is_cancelled());
 }

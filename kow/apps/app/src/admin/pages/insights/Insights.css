@@ -1,0 +1,163 @@
+:where(html[data-app="admin"]) {
+/* The Insights page, laid out as a page of data (not as settings): the header with the range menu, the line tabs with
+   the filters at their end, then the open tab's row of figures and its cards, some two across. The page is at most --data-page-w wide,
+   centred. It is a size container, so the grids follow the page's width, not the window's. Only the page's own rules
+   live here; the charts are components/charts/Charts.css. */
+.ins-page { container: ins / inline-size; width: 100%; max-width: var(--data-page-w); margin-inline: auto; }
+
+/* the header: Reset and Refresh; Refresh turns its arrow while it reads again */
+.ins-actions .btn { white-space: nowrap; }
+.ins-actions .btn svg { width: var(--icon); height: var(--icon); flex: none; }
+.ins-refresh:disabled { cursor: default; }
+.ins-refresh[aria-busy] svg { animation: ins-spin var(--dur-loop) var(--ease-in-out) infinite; --reduced-animation: var(--reduced-pulse); }
+
+/* the tabs, the filters and the open tab, one under the other */
+.ins-view { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-md); min-width: 0; }
+
+/* the range menu's button in the header: the calendar, the range in words, a chevron */
+.ins-range { gap: var(--space-2xs); }
+.ins-range-chevron { inline-size: var(--icon); block-size: var(--icon); rotate: 90deg; color: var(--muted); }
+/* what a Custom range or another time zone needs, right under the header, at its right */
+.ins-range-details { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2xs); }
+.ins-days { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs); color: var(--muted); }
+.ins-days .kow-input { inline-size: auto; }
+
+/* the tab line: the tabs, then the filters at its end, on one hairline; the filters go under the tabs when the page is
+   too narrow for both */
+.ins-tabline { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs) var(--gap); border-bottom: 1px solid var(--surface-line); }
+.ins-tabline .line-tabs { flex: 1 1 auto; min-inline-size: 0; max-inline-size: 100%; border-bottom: 0; }
+.ins-scope { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs); }
+.ins-tabline .ins-scope { margin-inline-start: auto; padding-block: var(--space-2xs); }
+/* the filters in the phone sheet: one under the other, each as wide as the sheet */
+.ins-scope-sheet { display: grid; gap: var(--space-2xs); padding-block: var(--space-2xs); }
+.ins-scope-sheet .kow-select { justify-content: space-between; inline-size: 100%; }
+/* the number of filters set, on the phone's Filters button */
+.ins-filter-count { display: inline-grid; place-items: center; min-inline-size: 1.4em; padding-inline: 0.35em; border: 1px solid var(--surface-line); border-radius: var(--radius-control); color: var(--text); font-size: var(--fs-xs); font-weight: 600; }
+
+/* one tab: the figures and cards one under the other; old figures dim while a new range loads */
+.ins-tab { display: grid; gap: var(--space-md); min-width: 0; transition: opacity var(--dur-base) var(--ease-soft); }
+.ins-tab[data-stale] { opacity: 0.55; }
+
+/* the row of figures: one column on a phone; three figures share the row from 560px; four go two across, then four
+   across from 960px */
+.ins-kpis-block { display: grid; gap: var(--space-2xs); min-width: 0; }
+.ins-kpis { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap); }
+.ins-about { margin: 0; max-inline-size: 90ch; color: var(--muted); font-size: var(--fs-xs); line-height: var(--lh-base); }
+
+/* a card: its title and description at the left of its head, its toggles at the right; the chart or list under them */
+.ins-card { display: grid; align-content: start; gap: var(--space-md); padding: var(--pad); }
+.ins-card-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--space-2xs) var(--gap); }
+.ins-card-text { display: grid; gap: calc(var(--chart-gap) * 2); flex: 1 1 18rem; min-width: 0; }
+.ins-card-text h2 { margin: 0; font-size: var(--fs-md); font-weight: 600; }
+.ins-card-text p { margin: 0; max-inline-size: 80ch; color: var(--muted); font-size: var(--fs-xs); line-height: 1.5; }
+.ins-card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs); }
+
+/* two cards side by side on a wide page */
+.ins-pair { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-md); }
+
+/* the control for every list of a tab (the titles' ranking): a row at the right, over the cards */
+.ins-rank { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2xs) var(--gap); color: var(--muted); font-size: var(--fs-sm); }
+
+/* what the history does not cover: an information line over the figures, on a hairline */
+/* a note about the figures (what the history does not cover): one quiet line, no box */
+.ins-note { display: flex; align-items: flex-start; gap: var(--space-2xs); margin: 0; color: var(--muted); font-size: var(--fs-xs); line-height: var(--lh-base); }
+.ins-note svg { flex: none; width: var(--icon); height: var(--icon); margin-top: calc((var(--lh-base) - var(--icon)) / 2); color: var(--faint); }
+
+/* a row of a card's list (Rows): the picture, the text, the figure or pill at the right */
+.kow-rows > .ins-item { flex-wrap: nowrap; }
+.ins-item-icon { display: flex; flex: none; }
+.ins-item-text { display: grid; gap: calc(var(--chart-gap) * 2); flex: 1 1 auto; min-width: 0; }
+.ins-item-name { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs); font-size: var(--fs-sm); font-weight: 500; }
+.ins-item-desc { color: var(--muted); font-size: var(--fs-xs); }
+.ins-item-meta { color: var(--faint); font-size: var(--fs-xs); }
+.ins-item-end { flex: none; margin-inline-start: auto; }
+
+.ins-link { color: var(--text); text-decoration: none; }
+.ins-link:hover { text-decoration: underline; }
+.ins-muted { color: var(--muted); }
+.ins-value { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ins-mono { font-family: var(--mono); }
+.ins-more { color: var(--muted); font-size: var(--fs-sm); white-space: nowrap; }
+.ins-more:hover { color: var(--text); }
+.ins-sr { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* the hour-of-day and weekday charts of Viewing time: two across on a wide page (the hours take the wider share) */
+.ins-split { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-md); }
+
+/* the tables of People and Live: a count line over the table, the cell of a person, a session's two-line cells */
+.ins-count { margin: 0; color: var(--muted); font-size: var(--fs-xs); }
+.ins-person-cell { display: flex; align-items: center; gap: var(--space-2xs); min-width: 0; }
+.ins-person-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.ins-live-title { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs); }
+.ins-live-playback { display: grid; gap: calc(var(--chart-gap) * 2); }
+.ins-live-playback .ins-muted { font-size: var(--fs-xs); }
+.ins-card-actions .kow-input[type='search'] { inline-size: min(18rem, 100%); }
+
+/* Live: the search and the grouping switch on one line while there is room. */
+.ins-live-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2xs); }
+.ins-live-tools .kow-input[type='search'] { inline-size: 15rem; max-inline-size: 100%; }
+/* Live with no session: the play mark in a round chip, a short heading and one line under it. */
+.ins-live-empty { display: flex; align-items: center; gap: var(--space-md); padding-block: var(--space-2xs); }
+.ins-live-empty-icon { display: grid; place-items: center; flex: none; inline-size: 44px; block-size: 44px; border-radius: 50%; color: var(--muted); }
+.ins-live-empty-icon svg { inline-size: 20px; block-size: 20px; }
+.ins-live-empty-text { display: grid; gap: 2px; min-width: 0; }
+.ins-live-empty-text p { margin: 0; color: var(--muted); font-size: var(--fs-sm); }
+.ins-live-empty-text .ins-live-empty-title { color: var(--text); font-size: var(--fs-md); font-weight: 600; }
+
+/* the pin button of a card: small, and lit while the card is on the Dashboard */
+.ins-pin { inline-size: var(--control-height-sm); block-size: var(--control-height-sm); margin: 0; }
+.ins-pin[aria-pressed='true'] { color: var(--accent); }
+
+/* the sessions grouped by user or title: a heading over each group's table */
+.ins-groups { display: grid; gap: var(--space-md); }
+.ins-group { display: grid; gap: var(--space-2xs); min-width: 0; }
+.ins-group h3 { margin: 0; font-size: var(--fs-sm); font-weight: 600; }
+
+/* a session's details in the drawer: a section per theme, each a list of names and values */
+.ins-detail { display: grid; gap: var(--space-md); padding: var(--pad); }
+.ins-detail section { display: grid; gap: var(--space-2xs); }
+.ins-detail h3 { margin: 0; color: var(--muted); font-size: var(--fs-xs); font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+.ins-detail dl { display: grid; grid-template-columns: minmax(6rem, 10rem) minmax(0, 1fr); gap: var(--space-2xs) var(--gap); margin: 0; font-size: var(--fs-sm); }
+.ins-detail dt { color: var(--muted); }
+.ins-detail dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+
+/* a person: the initials on the accent disc, as the dashboard's recently watched rows */
+.ins-person-cell .avatar-disc { width: var(--control-height); height: var(--control-height); border: 0; background: var(--accent); color: var(--surface); font-size: var(--fs-xs); letter-spacing: 0.04em; }
+
+/* a small table in a card (the direct-play matrix, the grouped refused starts): the first column names the row, the
+   figures are set at the right, and a narrow page scrolls it sideways inside the card */
+.ins-table-scroll { overflow-x: auto; min-width: 0; border-radius: var(--radius-item); }
+.ins-mini { inline-size: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
+.ins-mini th, .ins-mini td { padding: var(--space-2xs) var(--gap); border-block-end: 1px solid var(--surface-faint); text-align: start; white-space: nowrap; font-weight: 400; }
+.ins-mini thead th { color: var(--muted); font-size: var(--fs-xs); font-weight: 600; }
+.ins-mini tbody th { font-weight: 500; white-space: normal; min-inline-size: 8rem; }
+.ins-mini [data-num] { text-align: end; font-variant-numeric: tabular-nums; }
+.ins-mini tbody tr:last-child > * { border-block-end: 0; }
+
+/* the figures inside a card (the player reports): the same grid as a tab's row of figures, one size down */
+.ins-card .ins-kpis { gap: var(--space-2xs); }
+
+/* loading: the tab's real shape in flat bars */
+.ins-sk-title { display: block; inline-size: 30%; block-size: var(--fs-md); }
+.ins-sk-line { display: block; inline-size: 60%; }
+.ins-sk-tile { display: block; block-size: calc(var(--row-h) + var(--space-lg)); border-radius: var(--radius-tile); }
+.ins-sk-chart { display: block; inline-size: 100%; block-size: var(--chart-h); border-radius: var(--radius-item); }
+
+@container ins (min-width: 560px) {
+  .ins-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ins-kpis[data-count='3'] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@container ins (min-width: 960px) {
+  .ins-kpis[data-count='4'] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .ins-kpis[data-count='5'] { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .ins-split { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+  .ins-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
+  .ins-card { padding: var(--space-md); }
+  .ins-actions { margin-bottom: 8px; }
+  .ins-range-details { justify-content: flex-start; }
+}
+}
+
+@keyframes ins-spin { to { transform: rotate(360deg); } }

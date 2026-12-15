@@ -10,9 +10,15 @@ export type PlaybackRequest = components['schemas']['PlaybackRequest']
 export const startPlayback = (id: string, body: PlaybackRequest) =>
   api.post('/api/v1/items/{id}/playback', { path: { id }, body })
 
-/** Ends a playback session. `keepalive`, so it is sent also while the page closes. */
-export const stopPlayback = (sessionId: string) =>
-  api.delete('/api/v1/playback/sessions/{id}', { path: { id: sessionId }, keepalive: true })
+export type PlaybackReport = components['schemas']['PlaybackReport']
+
+/** What the player saw in one session, for the admin Insights page. A newer report replaces the one before. */
+export const reportPlayback = (session: string, body: PlaybackReport) =>
+  api.post('/api/v1/playback/sessions/{id}/report', { path: { id: session }, body })
+
+/** The player says it stopped: the session leaves the streams list and its history row closes. */
+export const stopPlayback = (session: string) =>
+  api.delete('/api/v1/playback/sessions/{id}', { path: { id: session }, keepalive: true })
 
 /** A signed link to the original file of a movie or an episode, relative to the server. */
 export const fileDownload = (id: string) => api.post('/api/v1/files/{id}/download', { path: { id } })

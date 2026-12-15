@@ -54,3 +54,18 @@ pub fn has_image_args(owner_kind: &str, kind: &str) -> [db::Value; 4] {
         kind.into(),
     ]
 }
+
+/// SQL that gives the id of the image of one kind of the row `alias` (as in
+/// [`has_image_sql`]), or NULL when it has none: the one the image routes
+/// serve, its metadata row's before its own. Bind [`has_image_args`] at its
+/// place.
+pub fn first_image_sql(alias: &'static str) -> String {
+    format!(
+        "COALESCE((SELECT i.id FROM images i \
+             WHERE i.owner_kind = ? AND i.owner_id = {alias}.metadata_id AND i.kind = ? \
+             ORDER BY i.created_at, i.id LIMIT 1), \
+          (SELECT i.id FROM images i \
+             WHERE i.owner_kind = ? AND i.owner_id = {alias}.id AND i.kind = ? \
+             ORDER BY i.created_at, i.id LIMIT 1))"
+    )
+}

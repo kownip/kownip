@@ -25,10 +25,12 @@ use crate::server::spec_check::Spec;
 mod access;
 mod accounts;
 mod acquisition;
+mod device_signin;
 mod events;
 mod exports;
 mod external;
 mod images;
+mod insights;
 mod jobs;
 mod libraries;
 mod logs;
@@ -93,6 +95,7 @@ areas! {
     access: access::every_route,
     catalog: titles::run,
     detection_off: segments::detection_off,
+    device_sign_in: device_signin::run,
     download_clients: acquisition::download_clients,
     event_stream: events::run,
     exports: exports::run,
@@ -100,6 +103,7 @@ areas! {
     outside_sign_in: external::run,
     grabs: acquisition::grabs,
     images: images::run,
+    insights: insights::run,
     indexers: acquisition::indexers,
     jobs_and_queue: jobs::run,
     library_administration: libraries::run,
@@ -113,6 +117,7 @@ areas! {
     requests: requests::run,
     segments: segments::run,
     server_administration: settings::run,
+    server_restart: settings::restart,
     service_routes: service::run,
     real_engine: playback::real_engine,
     sign_in: accounts::sign_in,
