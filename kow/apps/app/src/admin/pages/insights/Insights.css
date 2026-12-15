@@ -79,6 +79,10 @@
 .ins-live-playback .ins-muted { font-size: var(--fs-xs); }
 .ins-card-actions .kow-input[type='search'] { inline-size: min(18rem, 100%); }
 
+/* the pin button of a card: small, and lit while the card is on the Dashboard */
+.ins-pin { inline-size: var(--control-height-sm); block-size: var(--control-height-sm); margin: 0; }
+.ins-pin[aria-pressed='true'] { color: var(--accent); }
+
 /* the sessions grouped by user or title: a heading over each group's table */
 .ins-groups { display: grid; gap: var(--space-md); }
 .ins-group { display: grid; gap: var(--space-2xs); min-width: 0; }

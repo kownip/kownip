@@ -10,9 +10,13 @@ export type InsightsPeople = components['schemas']['InsightsPeople']
 export type InsightsDevices = components['schemas']['InsightsDevices']
 export type InsightsBandwidth = components['schemas']['InsightsBandwidth']
 export type InsightsProblems = components['schemas']['InsightsProblems']
+export type InsightsCount = components['schemas']['InsightsCount']
 export type InsightsTitleRef = components['schemas']['InsightsTitleRef']
 export type InsightsTitleStat = components['schemas']['InsightsTitleStat']
 export type InsightsDay = components['schemas']['InsightsDay']
+export type InsightsPeopleSort = NonNullable<ApiQuery<'get', '/api/v1/admin/insights/people'>['sort']>
+/** What the People tab adds to the range filters: the name to find, the order and the page (`limit` users from `offset`). */
+export type InsightsPeopleParams = Pick<ApiQuery<'get', '/api/v1/admin/insights/people'>, 'q' | 'sort' | 'limit' | 'offset'>
 export type InsightsSort = NonNullable<ApiQuery<'get', '/api/v1/admin/insights/titles'>['sort']>
 
 /** The parameters every insights call takes: the start of the range, its end (left out: now), the time zone that cuts
@@ -33,8 +37,11 @@ export const insightsTitlesQuery = (query: InsightsFilters, sort: InsightsSort) 
 export const insightsLibraryQuery = (query: InsightsFilters) =>
   queryOptions({ queryKey: insightsKeys.tab('library', query), queryFn: () => api.get('/api/v1/admin/insights/library', { query }) })
 
-export const insightsPeopleQuery = (query: InsightsFilters) =>
-  queryOptions({ queryKey: insightsKeys.tab('people', query), queryFn: () => api.get('/api/v1/admin/insights/people', { query }) })
+export const insightsPeopleQuery = (query: InsightsFilters, params: InsightsPeopleParams = {}) =>
+  queryOptions({
+    queryKey: insightsKeys.tab('people', query, JSON.stringify(params)),
+    queryFn: () => api.get('/api/v1/admin/insights/people', { query: { ...query, ...params } }),
+  })
 
 export const insightsDevicesQuery = (query: InsightsFilters) =>
   queryOptions({ queryKey: insightsKeys.tab('devices', query), queryFn: () => api.get('/api/v1/admin/insights/devices', { query }) })
@@ -53,7 +60,7 @@ const keep = { placeholderData: keepPreviousData, staleTime: 60_000 } as const
 export const useInsightsPlayback = (query: InsightsFilters) => useQuery({ ...insightsPlaybackQuery(query), ...keep })
 export const useInsightsTitles = (query: InsightsFilters, sort: InsightsSort) => useQuery({ ...insightsTitlesQuery(query, sort), ...keep })
 export const useInsightsLibrary = (query: InsightsFilters) => useQuery({ ...insightsLibraryQuery(query), ...keep })
-export const useInsightsPeople = (query: InsightsFilters) => useQuery({ ...insightsPeopleQuery(query), ...keep })
+export const useInsightsPeople = (query: InsightsFilters, params?: InsightsPeopleParams) => useQuery({ ...insightsPeopleQuery(query, params), ...keep })
 export const useInsightsDevices = (query: InsightsFilters) => useQuery({ ...insightsDevicesQuery(query), ...keep })
 export const useInsightsBandwidth = (query: InsightsFilters) => useQuery({ ...insightsBandwidthQuery(query), ...keep })
 export const useInsightsProblems = (query: InsightsFilters) => useQuery({ ...insightsProblemsQuery(query), ...keep })

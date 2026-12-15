@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { customRange, directPeak, filtersOf, formatDuration, formatShare, parseDay, playsByHour, playsByWeekday, rangeStart, sinceHistory, startsBeforeHistory } from './insightsModel'
+import { customRange, directPeak, filtersOf, formatDuration, formatShare, parseDay, rangeStart, sinceHistory, startsBeforeHistory } from './insightsModel'
 
 test('durations read as hours and minutes', () => {
   expect(formatDuration(0)).toBe('0 min')
@@ -59,20 +59,6 @@ test('only a real calendar day is read from the address', () => {
   expect(parseDay('2026-02-30')).toBeNull()
   expect(parseDay('12/01/2026')).toBeNull()
   expect(parseDay(null)).toBeNull()
-})
-
-test('the 168-cell week grid adds up by hour of the day and by day of the week', () => {
-  const hours = Array.from({ length: 168 }, () => 0)
-  hours[0] = 1 // Monday 00:00
-  hours[24] = 2 // Tuesday 00:00
-  hours[24 * 6 + 23] = 4 // Sunday 23:00
-  const byHour = playsByHour(hours)
-  expect(byHour).toHaveLength(24)
-  expect(byHour[0]).toBe(3)
-  expect(byHour[23]).toBe(4)
-  expect(byHour.reduce((a, b) => a + b, 0)).toBe(7)
-  expect(playsByWeekday(hours)).toEqual([1, 2, 0, 0, 0, 0, 4])
-  expect(playsByHour([])).toEqual(Array.from({ length: 24 }, () => 0))
 })
 
 test('the direct part of a peak is its streams minus its transcodes, never below zero', () => {

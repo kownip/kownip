@@ -209,6 +209,8 @@ test('an empty range says so in place of each chart', async () => {
     summary: { plays: 0, movie_plays: 0, episode_plays: 0, watch_ms: 0, completed: 0, peak_streams: 0, peak_at: null },
     series: [bucket('2026-12-12T00:00:00Z'), bucket('2026-12-13T00:00:00Z')],
     hours: Array.from({ length: 168 }, () => 0),
+    by_hour: Array.from({ length: 24 }, () => 0),
+    by_weekday: Array.from({ length: 7 }, () => 0),
     peaks: [],
   })
   stub({ '/api/v1/admin/insights/playback': () => json(empty) })
@@ -262,9 +264,9 @@ test('the library tab shows growth, coverage, the newest unplayed titles and gen
     coverage: [{ id: 'l1', name: 'Films', titles: 20, played: 5 }],
     unplayed: [{ title: heat, added_at: '2026-12-10T10:00:00Z' }],
     genres: [{ name: 'Drama', count: 7 }],
-    first_play: [],
-    ratings: [],
-    decades: [],
+    first_play: [{ name: 'day', count: 1 }, { name: 'week', count: 0 }, { name: 'month', count: 1 }, { name: 'longer', count: 0 }, { name: 'never', count: 2 }],
+    ratings: [{ name: 'TV-MA', count: 5 }, { name: 'Not rated', count: 2 }],
+    decades: [{ name: '1990s', count: 3 }, { name: '2020s', count: 6 }],
   }
   stub({ '/api/v1/admin/insights/library': () => json(library) })
   renderAt('/insights?tab=library')
@@ -277,6 +279,31 @@ test('the library tab shows growth, coverage, the newest unplayed titles and gen
   expect(within(coverage).getByText('5 of 20 titles played')).toBeInTheDocument()
   expect(within(screen.getByRole('list', { name: 'Newest unplayed titles' })).getByRole('link', { name: 'Heat (1995)' })).toBeInTheDocument()
   expect(within(screen.getByRole('list', { name: 'Plays by genre' })).getByText('7 plays')).toBeInTheDocument()
+  // time to first play: the five names moss sends, in words, with their share of the titles added
+  const first = screen.getByRole('list', { name: 'Titles added by time to first play' })
+  expect(within(first).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+    'Within 1 day1 title (25%)', 'Within 7 days0 titles (0%)', 'Within 30 days1 title (25%)', 'Later than 30 days0 titles (0%)', 'Not played in this range2 titles (50%)',
+  ])
+  expect(within(screen.getByRole('list', { name: 'Plays by content rating' })).getByText('5 plays')).toBeInTheDocument()
+  expect(within(screen.getByRole('list', { name: 'Plays by content rating' })).getByText('Not rated')).toBeInTheDocument()
+  const decades = screen.getByRole('list', { name: 'Plays by release decade' })
+  expect(within(decades).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['1990s3 plays', '2020s6 plays'])
+})
+
+test('a card with a pin button goes to the dashboard and comes off it, and the pin is kept in this browser', async () => {
+  localStorage.removeItem('kow.admin.dashboard.pins')
+  stub({ '/api/v1/admin/insights/playback': () => json(playback()) })
+  renderAt('/insights?tab=playback')
+  const pin = await screen.findByRole('button', { name: 'Pin Viewing time to the dashboard' })
+  expect(pin).toHaveAttribute('aria-pressed', 'false')
+  // a card that has no twin on the dashboard has no pin
+  expect(screen.queryByRole('button', { name: /Pin Active people/ })).not.toBeInTheDocument()
+  fireEvent.click(pin)
+  expect(pin).toHaveAttribute('aria-pressed', 'true')
+  expect(JSON.parse(localStorage.getItem('kow.admin.dashboard.pins') ?? '[]')).toEqual(['viewing-time'])
+  fireEvent.click(pin)
+  expect(pin).toHaveAttribute('aria-pressed', 'false')
+  expect(JSON.parse(localStorage.getItem('kow.admin.dashboard.pins') ?? '[]')).toEqual([])
 })
 
 test('the devices tab shows direct play against transcode, clients, reasons, resolutions and codecs', async () => {
@@ -392,45 +419,103 @@ test('the people tab has a row per person with a Live pill for who is watching n
   expect(rows[1]).not.toHaveTextContent('Live')
 })
 
-test('the people tab searches names, sorts by a column and pages in the browser', async () => {
-  const users = Array.from({ length: 30 }, (_, i) => person(i + 1))
-  const asked = stub({ '/api/v1/admin/insights/people': () => json(peopleBody(users)) })
+/** A fake moss for the People tab that searches, sorts and pages like the real one; it keeps the addresses it was asked for. */
+function stubPeople(all: S['InsightsPeople']['users']) {
+  type User = S['InsightsPeople']['users'][number]
+  const asked: URL[] = []
+  const order: Record<string, (u: User) => number | string> = {
+    watch: (u) => -u.watch_ms,
+    plays: (u) => -u.plays,
+    last_seen: (u) => -new Date(u.last_seen_at).getTime(),
+    name: (u) => u.name,
+  }
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    const u = new URL(String(url), 'http://moss')
+    if (u.pathname.endsWith('/people')) {
+      asked.push(u)
+      const q = u.searchParams
+      const text = (q.get('q') ?? '').toLowerCase()
+      const by = order[q.get('sort') ?? 'watch']!
+      const sorted = all.filter((p) => p.name.toLowerCase().includes(text)).toSorted((a, b) => (by(a) < by(b) ? -1 : by(a) > by(b) ? 1 : 0))
+      const offset = Number(q.get('offset') ?? 0)
+      const limit = Number(q.get('limit') ?? 100)
+      return json({ ...peopleBody(sorted.slice(offset, offset + limit)), total: sorted.length })
+    }
+    if (u.pathname === '/api/v1/libraries') return json({ items: [] })
+    if (u.pathname === '/api/v1/admin/users') return json({ items: [], next_cursor: null })
+    return json({ error: { code: 'not_found', message: 'x' } }, 404)
+  }))
+  return asked
+}
+
+test('the people tab asks moss to sort and page', async () => {
+  const asked = stubPeople(Array.from({ length: 30 }, (_, i) => person(i + 1)))
   renderAt('/insights?tab=people')
   await screen.findByRole('table', { name: 'People by plays and watch time' })
-  // most watch time first, 25 to a page
+  // the first call: most watch time first, 25 to a page, from the start
+  expect(asked[0]!.searchParams.get('sort')).toBe('watch')
+  expect(asked[0]!.searchParams.get('limit')).toBe('25')
+  expect(asked[0]!.searchParams.get('offset')).toBe('0')
+  expect(asked[0]!.searchParams.has('q')).toBe(false)
   expect(personNames()).toHaveLength(25)
   expect(personNames()[0]).toContain('Person 30')
+  expect(screen.getByRole('status')).toHaveTextContent('30 people')
   expect(screen.getByText('Page 1 of 2')).toBeInTheDocument()
+
+  // Next asks for the second page
   fireEvent.click(screen.getByRole('button', { name: /Next/ }))
-  expect(personNames()).toHaveLength(5)
+  await waitFor(() => expect(screen.getByText('Page 2 of 2')).toBeInTheDocument())
+  expect(asked.at(-1)!.searchParams.get('offset')).toBe('25')
+  await waitFor(() => expect(personNames()).toHaveLength(5))
   expect(personNames()[0]).toContain('Person 05')
-  expect(screen.getByText('Page 2 of 2')).toBeInTheDocument()
 
-  // a click on a header sorts the whole list and goes back to the first page
+  // a click on Person asks for names A to Z and goes back to the first page
   fireEvent.click(screen.getByRole('button', { name: 'Person' }))
-  expect(personNames()[0]).toContain('Person 01')
-  expect(screen.getByText('Page 1 of 2')).toBeInTheDocument()
-  fireEvent.click(screen.getByRole('button', { name: 'Person' }))
-  expect(personNames()[0]).toContain('Person 30')
-
-  // search by name
-  fireEvent.change(screen.getByRole('searchbox', { name: 'Search people by name' }), { target: { value: 'person 2' } })
-  expect(personNames()).toHaveLength(10)
-  expect(screen.getByRole('status')).toHaveTextContent('10 people match "person 2"')
-  fireEvent.change(screen.getByRole('searchbox', { name: 'Search people by name' }), { target: { value: 'nobody' } })
-  expect(screen.getByText('No person\'s name contains "nobody".')).toBeInTheDocument()
-  // no second call: the list was read once
-  expect(asked.filter((u) => u.pathname.endsWith('/people'))).toHaveLength(1)
+  await waitFor(() => expect(asked.at(-1)!.searchParams.get('sort')).toBe('name'))
+  expect(asked.at(-1)!.searchParams.get('offset')).toBe('0')
+  await waitFor(() => expect(personNames()[0]).toContain('Person 01'))
+  expect(screen.getByRole('columnheader', { name: /Person/ })).toHaveAttribute('aria-sort', 'ascending')
+  // Direct play and Finished have no sort: moss has no such order
+  expect(screen.queryByRole('button', { name: 'Direct play' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Finished' })).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Plays' }))
+  await waitFor(() => expect(asked.at(-1)!.searchParams.get('sort')).toBe('plays'))
+  fireEvent.click(screen.getByRole('button', { name: 'Last seen' }))
+  await waitFor(() => expect(asked.at(-1)!.searchParams.get('sort')).toBe('last_seen'))
 })
 
-const hourCell = (day: number, hour: number) => day * 24 + hour
+test('the people tab searches by name on moss after a short pause', async () => {
+  const asked = stubPeople(Array.from({ length: 30 }, (_, i) => person(i + 1)))
+  renderAt('/insights?tab=people')
+  await screen.findByRole('table', { name: 'People by plays and watch time' })
+  const box = screen.getByRole('searchbox', { name: 'Search people by name' })
+  fireEvent.change(box, { target: { value: 'person 2' } })
+  // typing alone asks nothing: the call waits for a pause
+  expect(asked).toHaveLength(1)
+  await waitFor(() => expect(asked.at(-1)!.searchParams.get('q')).toBe('person 2'))
+  await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('10 people match "person 2"'))
+  expect(personNames()).toHaveLength(10)
+  fireEvent.change(box, { target: { value: 'nobody' } })
+  expect(await screen.findByText('No person\'s name contains "nobody".')).toBeInTheDocument()
+  expect(box).toHaveValue('nobody')
+})
 
-test('the playback tab adds the week grid up by hour of the day and by day of the week', async () => {
-  const hours = Array.from({ length: 168 }, () => 0)
-  hours[hourCell(0, 20)] = 5 // Monday 20:00
-  hours[hourCell(2, 20)] = 4 // Wednesday 20:00
-  hours[hourCell(6, 3)] = 1 // Sunday 03:00
-  stub({ '/api/v1/admin/insights/playback': () => json(playback({ hours })) })
+test('the people tab opens on the search, order and page in the address', async () => {
+  const asked = stubPeople(Array.from({ length: 30 }, (_, i) => person(i + 1)))
+  renderAt('/insights?tab=people&q=person&sort=plays&page=2')
+  await screen.findByRole('table', { name: 'People by plays and watch time' })
+  const call = asked[0]!.searchParams
+  expect([call.get('q'), call.get('sort'), call.get('offset')]).toEqual(['person', 'plays', '25'])
+  expect(screen.getByRole('searchbox', { name: 'Search people by name' })).toHaveValue('person')
+  expect(screen.getByText('Page 2 of 2')).toBeInTheDocument()
+  expect(screen.getByRole('columnheader', { name: /Plays/ })).toHaveAttribute('aria-sort', 'descending')
+})
+
+test('the playback tab draws viewing time from by_hour and by_weekday, as moss sends them', async () => {
+  const by_hour = Array.from({ length: 24 }, () => 0)
+  by_hour[20] = 9
+  by_hour[3] = 1
+  stub({ '/api/v1/admin/insights/playback': () => json(playback({ by_hour, by_weekday: [5, 0, 4, 0, 0, 0, 1] })) })
   renderAt('/insights?tab=playback')
   await screen.findByRole('region', { name: 'Viewing time' })
   expect(screen.getByRole('region', { name: 'Viewing time' })).toHaveTextContent('in the UTC time zone')

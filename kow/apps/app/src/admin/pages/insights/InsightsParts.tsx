@@ -1,9 +1,10 @@
 import { useId, type ReactNode } from 'react'
 import type { UseQueryResult } from '@tanstack/react-query'
-import { ErrorPanel, InfoIcon, SkeletonBar, Surface } from '@kow/shared'
+import { ErrorPanel, InfoIcon, PinIcon, SkeletonBar, Surface } from '@kow/shared'
 import { AppLink } from '../../router'
 import type { InsightsFilters, InsightsRange, InsightsTitleRef } from '../../api/queries/insights'
 import { dateText, startsBeforeHistory, titleText } from './insightsModel'
+import { PIN_CARDS, usePins, type PinId } from './pins'
 
 /** What every tab gets from the page: the parameters of its call, and whether the range is "All time". */
 export interface TabProps { filters: InsightsFilters; all: boolean }
@@ -19,9 +20,30 @@ export function Kpis({ about, children }: { about?: string; children: ReactNode[
   )
 }
 
-/** A card of a tab: its title and what it shows at the top left, its toggles (`actions`) at the top right, and the
-    chart or list under them. It is a region named by its title. */
-export function Card({ title, about, actions, children }: { title: string; about?: ReactNode; actions?: ReactNode; children: ReactNode }) {
+/** The control that pins a card to the Dashboard, or takes it off. It is a toggle button: the name stays the same and
+    `aria-pressed` says whether the card is on the Dashboard. */
+function PinButton({ id }: { id: PinId }) {
+  const { has, toggle } = usePins()
+  const pinned = has(id)
+  const title = PIN_CARDS[id].title
+  return (
+    <button
+      type="button"
+      className="icon-btn ins-pin"
+      aria-pressed={pinned}
+      aria-label={`Pin ${title} to the dashboard`}
+      title={pinned ? `${title} is on the dashboard. Select to remove it.` : `Pin ${title} to the dashboard`}
+      onClick={() => toggle(id)}
+    >
+      <PinIcon />
+    </button>
+  )
+}
+
+/** A card of a tab: its title and what it shows at the top left, its toggles (`actions`) and, for a card that can go on
+    the Dashboard (`pin`), the pin button at the top right, and the chart or list under them. It is a region named by
+    its title. */
+export function Card({ title, about, actions, pin, children }: { title: string; about?: ReactNode; actions?: ReactNode; pin?: PinId; children: ReactNode }) {
   const id = useId()
   return (
     <Surface as="section" variant="panel" className="ins-card" aria-labelledby={id}>
@@ -30,7 +52,12 @@ export function Card({ title, about, actions, children }: { title: string; about
           <h2 id={id}>{title}</h2>
           {about && <p>{about}</p>}
         </div>
-        {actions && <div className="ins-card-actions">{actions}</div>}
+        {(actions || pin) && (
+          <div className="ins-card-actions">
+            {actions}
+            {pin && <PinButton id={pin} />}
+          </div>
+        )}
       </div>
       {children}
     </Surface>

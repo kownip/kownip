@@ -2,10 +2,11 @@ import { useState } from 'react'
 import { Segmented, Tile } from '@kow/shared'
 import { useInsightsPlayback, type InsightsPlayback } from '../../api/queries/insights'
 import { ColumnChart, Heatmap, LineChart, durationTicks, type ChartSeries, type Column } from '../../components/charts'
+import { CARD_ABOUT, ViewingTimeBody } from './cardBodies'
 import { Card, Kpis, Pair, TabBody, type TabProps } from './InsightsParts'
 import {
-  BUCKET_WORD, HOURS, WEEKDAYS, WEEKDAYS_SHORT, bucketNames, count, countTick, directPeak, durationTick, formatDuration, hourName, momentText,
-  playsByHour, playsByWeekday, plural, shareOf, sinceHistory, utcDay,
+  BUCKET_WORD, HOURS, WEEKDAYS_SHORT, bucketNames, count, countTick, directPeak, durationTick, formatDuration, hourName, momentText,
+  plural, shareOf, sinceHistory, utcDay,
 } from './insightsModel'
 
 type Metric = 'plays' | 'watch'
@@ -133,30 +134,8 @@ export function PlaybackTab({ filters, all }: TabProps) {
                 )}
               </Card>
             </Pair>
-            <Card
-              title="Viewing time"
-              about={`Plays by the hour of the day and by the day of the week they started, in the ${range.tz} time zone, added over the whole range.`}
-            >
-              <div className="ins-split">
-                <ColumnChart
-                  label="Plays by hour of the day"
-                  category="Hour"
-                  series={[{ id: 'plays', name: 'Plays', color: 'accent' }]}
-                  columns={playsByHour(data.hours).map((n, h) => ({ key: HOURS[h]!, label: HOURS[h]!, long: `${HOURS[h]}:00–${HOURS[(h + 1) % 24]}:00`, values: [n] }))}
-                  format={count}
-                  tick={countTick}
-                  empty="No plays started in this range."
-                />
-                <ColumnChart
-                  label="Plays by day of the week"
-                  category="Day"
-                  series={[{ id: 'plays', name: 'Plays', color: 'accent' }]}
-                  columns={playsByWeekday(data.hours).map((n, d) => ({ key: WEEKDAYS[d]!, label: WEEKDAYS_SHORT[d]!, long: WEEKDAYS[d]!, values: [n] }))}
-                  format={count}
-                  tick={countTick}
-                  empty="No plays started in this range."
-                />
-              </div>
+            <Card title="Viewing time" about={CARD_ABOUT['viewing-time'](range.tz)} pin="viewing-time">
+              <ViewingTimeBody data={data} />
             </Card>
             <Card title="Active people" about={`How many different people played something each ${BUCKET_WORD[range.bucket].toLowerCase()}.`}>
               <LineChart

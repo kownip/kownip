@@ -8,6 +8,7 @@ import { adminPath } from '../router'
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
+  localStorage.clear()
 })
 
 const json = (body: unknown, status = 200) =>
@@ -354,4 +355,60 @@ test('a 500 without an error code reads as HTTP 500', async () => {
   stub({ '/api/v1/admin/dashboard': () => json({ error: { message: 'boom' } }, 500) })
   renderDashboard()
   expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the dashboard: HTTP 500')
+})
+
+const libraryInsights = {
+  range,
+  summary: { titles_played: 1, added: 2, added_played: 1, median_first_play_ms: null, never_started: 0 },
+  added: [], coverage: [{ id: 'l1', name: 'Films', titles: 4, played: 1 }], unplayed: [],
+  first_play: [{ name: 'day', count: 1 }, { name: 'week', count: 0 }, { name: 'month', count: 0 }, { name: 'longer', count: 0 }, { name: 'never', count: 1 }],
+  genres: [{ name: 'Drama', count: 7 }],
+  ratings: [{ name: 'TV-MA', count: 5 }],
+  decades: [{ name: '1990s', count: 3 }],
+}
+
+const PINS_KEY = 'kow.admin.dashboard.pins'
+
+test('with nothing pinned the dashboard has no Pinned from Insights area', async () => {
+  localStorage.removeItem(PINS_KEY)
+  stub(dashboard())
+  renderDashboard()
+  await screen.findByRole('region', { name: /^Libraries/ })
+  expect(screen.queryByRole('region', { name: 'Pinned from Insights' })).not.toBeInTheDocument()
+  expect(asked.some((u) => u.startsWith('/api/v1/admin/insights/library'))).toBe(false)
+})
+
+test('cards pinned from Insights fill the Pinned from Insights area, and each one can be removed', async () => {
+  localStorage.setItem(PINS_KEY, JSON.stringify(['ratings', 'viewing-time', 'not-a-card']))
+  stub({
+    ...dashboard(),
+    '/api/v1/admin/insights/library': () => json(libraryInsights),
+    '/api/v1/admin/insights/playback': () => json({
+      range, summary: {}, series: [], hours: [], peaks: [],
+      by_hour: Array.from({ length: 24 }, (_, i) => (i === 20 ? 4 : 0)), by_weekday: [4, 0, 0, 0, 0, 0, 0],
+    }),
+  })
+  renderDashboard()
+  const area = await screen.findByRole('region', { name: 'Pinned from Insights' })
+  // in the order they were pinned; the id this version does not know is dropped
+  const titles = within(area).getAllByRole('heading', { level: 2 }).map((h) => h.textContent)
+  expect(titles).toEqual(['Pinned from Insights', 'Plays by content rating · last 30 days', 'Viewing time · last 30 days'])
+  expect(await within(area).findByRole('list', { name: 'Plays by content rating' })).toHaveTextContent('TV-MA5 plays')
+  expect(await within(area).findByRole('figure', { name: 'Plays by hour of the day' })).toBeInTheDocument()
+
+  fireEvent.click(within(area).getByRole('button', { name: 'Remove Plays by content rating from the dashboard' }))
+  await waitFor(() => expect(within(area).queryByRole('list', { name: 'Plays by content rating' })).not.toBeInTheDocument())
+  expect(JSON.parse(localStorage.getItem(PINS_KEY) ?? '[]')).toEqual(['viewing-time'])
+  fireEvent.click(within(area).getByRole('button', { name: 'Remove Viewing time from the dashboard' }))
+  await waitFor(() => expect(screen.queryByRole('region', { name: 'Pinned from Insights' })).not.toBeInTheDocument())
+  expect(JSON.parse(localStorage.getItem(PINS_KEY) ?? '[]')).toEqual([])
+})
+
+test('a pinned card that cannot load shows its own error and the rest of the page stays', async () => {
+  localStorage.setItem(PINS_KEY, JSON.stringify(['genres']))
+  stub({ ...dashboard(), '/api/v1/admin/insights/library': () => json({ error: { code: 'internal', message: 'x' } }, 500) })
+  renderDashboard()
+  const area = await screen.findByRole('region', { name: 'Pinned from Insights' })
+  expect(await within(area).findByRole('alert')).toHaveTextContent('Could not load the plays by genre card')
+  expect(region(/^Libraries/)).toBeInTheDocument()
 })

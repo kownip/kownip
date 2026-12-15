@@ -189,7 +189,7 @@ export function TopTitlesWidget() {
 /** Most active people: who watched the most, from the insights. */
 export function TopPeopleWidget() {
   const [range, setRange] = useState<RankRange>('7d')
-  const query = useInsightsPeople(useRangeFilters(range))
+  const query = useInsightsPeople(useRangeFilters(range), { limit: RANKED })
   return (
     <Widget
       size="half" title="Most active people" range={RANK_TITLE[range]} to={`/insights?tab=people&range=${range}`}
