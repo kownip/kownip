@@ -12,6 +12,7 @@
 
 mod browse;
 mod collections;
+mod guess_kind;
 mod import;
 mod libraries;
 mod metadata_store;

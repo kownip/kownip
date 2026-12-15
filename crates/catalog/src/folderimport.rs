@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-use crate::parse::{has_episode_marker, is_season_dir, is_video_file};
+use crate::parse::{episodes_in_folder, is_season_dir, is_video_file};
 use crate::{KIND_MOVIES, KIND_SHOWS};
 
 /// One library: a folder of films, or of shows.
@@ -34,9 +34,15 @@ const MAX_SAMPLED_FILES: usize = 12;
 /// The size from which a lone video file reads as a film rather than an
 /// episode.
 const LARGE_FILE: u64 = 400 << 20;
-/// How many videos a folder holds before it reads as a show whose episodes
-/// carry no markers, not a film in parts.
-const MANY_FILES: usize = 4;
+/// The share of a folder's videos that must be episodes (see
+/// [`episodes_in_folder`]) for the folder to be a show.
+const EPISODE_SHARE: f64 = 0.6;
+/// How many videos a folder of unmarked files may hold, each in a folder of its
+/// own, and still read as films (a folder per film, or per clip).
+const MAX_VIDEOS_PER_TITLE_FOLDER: usize = 3;
+/// What a vote with a name behind it weighs, against one from shape alone.
+const STRONG: f64 = 1.0;
+const WEAK: f64 = 0.5;
 
 /// Folder names that say "this is a library" on their own.
 const LIBRARY_NAMES: [&str; 8] = [
@@ -116,15 +122,6 @@ fn evenly(items: &[String], n: usize) -> Vec<String> {
     out
 }
 
-fn any_episode_marker(paths: &[String]) -> bool {
-    paths.iter().any(|p| {
-        Path::new(p)
-            .file_name()
-            .map(|name| has_episode_marker(&name.to_string_lossy()))
-            .unwrap_or(false)
-    })
-}
-
 fn base_name(path: &str) -> String {
     Path::new(path)
         .file_name()
@@ -132,45 +129,104 @@ fn base_name(path: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Classifies one child folder of the folder being guessed: shows, movies or
-/// empty when it holds no video within two levels.
-fn child_vote(dir: &str) -> &'static str {
+/// One folder's say on what the folder being guessed is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Vote {
+    /// Season folders or files named as episodes: only names can say shows.
+    Shows,
+    /// Every video carries its own year: a film each.
+    MoviesStrong,
+    /// Videos that are no episodes, with nothing more to say: films, clips or a
+    /// box set. Shape alone never makes a show.
+    MoviesWeak,
+    /// No video within two levels.
+    Unknown,
+}
+
+fn file_names(paths: &[String]) -> Vec<String> {
+    paths.iter().map(|p| base_name(p)).collect()
+}
+
+/// How many of `videos` (full paths in the folder `dir`) are episodes: the
+/// scanner's own test, [`episodes_in_folder`], over all of them. `root` is the
+/// folder being guessed, which the scan would take as the library root.
+fn placed_count(root: &str, dir: &str, videos: &[String]) -> usize {
+    let rel = Path::new(dir)
+        .strip_prefix(root)
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    episodes_in_folder(&rel, &file_names(videos))
+        .iter()
+        .filter(|show| show.placed())
+        .count()
+}
+
+fn is_mostly_episodes(placed: usize, total: usize) -> bool {
+    total > 0 && placed as f64 >= EPISODE_SHARE * total as f64
+}
+
+/// Whether every one of `videos` carries a year in its name.
+fn all_have_years(videos: &[String]) -> bool {
+    !videos.is_empty()
+        && videos
+            .iter()
+            .all(|v| crate::parse::film_year(&base_name(v)) != 0)
+}
+
+/// Classifies one child folder of the folder `root` being guessed.
+///
+/// Only names make a show: a Season folder, or files the scanner would take
+/// as episodes. A folder that merely holds several videos, or folders that
+/// each hold a video, is a pile of clips or of films as often as a show, and
+/// the scan would drop every file of a show that numbers nothing.
+fn child_vote(root: &str, dir: &str) -> Vote {
     let d = read_dir(dir);
-    for sub in &d.dirs {
-        if is_season_dir(&base_name(sub)) {
-            return KIND_SHOWS;
+    if d.dirs.iter().any(|sub| is_season_dir(&base_name(sub))) {
+        return Vote::Shows;
+    }
+    if !d.videos.is_empty() {
+        if is_mostly_episodes(placed_count(root, dir, &d.videos), d.videos.len()) {
+            return Vote::Shows;
         }
+        if all_have_years(&d.videos) {
+            return Vote::MoviesStrong;
+        }
+        return Vote::MoviesWeak;
     }
-    if any_episode_marker(&d.videos) {
-        return KIND_SHOWS;
-    }
-    let n = d.videos.len();
-    if n >= MANY_FILES {
-        return KIND_SHOWS;
-    }
-    if n > 0 {
-        return KIND_MOVIES;
-    }
-    // No video here: folders within folders holding video is a show laid out
-    // by something other than "Season N".
+    // No video here: look one level down. A season folder or a folder of
+    // episodes inside is a show laid out in parts (`Show/Arc 1/...`); a few
+    // videos each is a folder per film or per clip.
+    let mut small = false;
     for sub in evenly(&d.dirs, 5) {
-        if !read_dir(&sub).videos.is_empty() {
-            return KIND_SHOWS;
+        let g = read_dir(&sub);
+        if g.videos.is_empty() {
+            continue;
         }
+        if is_season_dir(&base_name(&sub))
+            || is_mostly_episodes(placed_count(root, &sub, &g.videos), g.videos.len())
+        {
+            return Vote::Shows;
+        }
+        small = small || g.videos.len() <= MAX_VIDEOS_PER_TITLE_FOLDER;
     }
-    ""
+    if small {
+        Vote::MoviesWeak
+    } else {
+        Vote::Unknown
+    }
 }
 
 /// Whether `dir` looks like a folder of movies or of shows.
 ///
-/// What it looks for, in order of strength: Season folders or episode-numbered
-/// file names (S01E02, 1x02) mean shows; a child folder with a few video files
-/// and nothing nested means a film; child folders only holding more folders
-/// with video mean shows. Loose video files in `dir` itself count too: large
-/// ones with no episode numbers are films.
+/// A Season folder, or files the scanner would take as episodes (S01E02,
+/// 1x02, Episode 4, a run of `Show - 03`, the same test the scan uses), mean
+/// shows. Nothing else does: folders of unnumbered video read as movies, with
+/// less confidence when no year in the names backs it.
 pub fn guess_kind(dir: &str) -> KindGuess {
     let top = read_dir(dir);
-    let (mut shows, mut movies, mut strong_shows) = (0.0f64, 0.0f64, 0.0f64);
+    // (weight, how much of it names rest on), per kind, and the votes.
+    let (mut shows, mut movies) = (0.0f64, 0.0f64);
+    let (mut shows_strong, mut movies_strong) = (0.0f64, 0.0f64);
     let (mut show_n, mut movie_n, mut sampled) = (0usize, 0usize, 0usize);
 
     for sub in &top.dirs {
@@ -183,21 +239,34 @@ pub fn guess_kind(dir: &str) -> KindGuess {
         }
     }
 
-    let files = evenly(&top.videos, MAX_SAMPLED_FILES);
-    for f in &files {
+    // The episode test needs the whole folder (a run), then the votes are a
+    // sample of it.
+    let episodes = episodes_in_folder("", &file_names(&top.videos));
+    let picked: Vec<usize> = {
+        let n = top.videos.len();
+        if n <= MAX_SAMPLED_FILES {
+            (0..n).collect()
+        } else {
+            (0..MAX_SAMPLED_FILES)
+                .map(|i| i * n / MAX_SAMPLED_FILES)
+                .collect()
+        }
+    };
+    for i in picked {
         sampled += 1;
-        if has_episode_marker(&base_name(f)) {
-            shows += 1.0;
-            strong_shows += 1.0;
+        if episodes[i].placed() {
+            shows += STRONG;
+            shows_strong += STRONG;
             show_n += 1;
         } else {
-            if std::fs::metadata(f)
+            let large = std::fs::metadata(&top.videos[i])
                 .map(|m| m.len() >= LARGE_FILE)
-                .unwrap_or(false)
-            {
-                movies += 1.0;
+                .unwrap_or(false);
+            if large || all_have_years(std::slice::from_ref(&top.videos[i])) {
+                movies += STRONG;
+                movies_strong += STRONG;
             } else {
-                movies += 0.5;
+                movies += WEAK;
             }
             movie_n += 1;
         }
@@ -205,21 +274,25 @@ pub fn guess_kind(dir: &str) -> KindGuess {
     let file_votes = sampled;
 
     for sub in evenly(&top.dirs, MAX_SAMPLED_DIRS) {
-        match child_vote(&sub) {
-            KIND_SHOWS => {
-                shows += 1.0;
+        match child_vote(dir, &sub) {
+            Vote::Shows => {
+                shows += STRONG;
+                shows_strong += STRONG;
                 show_n += 1;
                 sampled += 1;
-                if has_strong_show_sign(&sub) {
-                    strong_shows += 1.0;
-                }
             }
-            KIND_MOVIES => {
-                movies += 1.0;
+            Vote::MoviesStrong => {
+                movies += STRONG;
+                movies_strong += STRONG;
                 movie_n += 1;
                 sampled += 1;
             }
-            _ => {}
+            Vote::MoviesWeak => {
+                movies += WEAK;
+                movie_n += 1;
+                sampled += 1;
+            }
+            Vote::Unknown => {}
         }
     }
 
@@ -234,50 +307,52 @@ pub fn guess_kind(dir: &str) -> KindGuess {
         kind: KIND_MOVIES.to_string(),
         ..KindGuess::default()
     };
-    let (win, n) = (movies, movie_n);
-    let (win, n) = if shows > movies {
+    let (mut win, mut strong, mut n) = (movies, movies_strong, movie_n);
+    if shows > movies {
         guess.kind = KIND_SHOWS.to_string();
-        (shows, show_n)
-    } else {
-        (win, n)
-    };
+        (win, strong, n) = (shows, shows_strong, show_n);
+    }
     let share = win / total;
-    guess.confidence =
-        if share >= 0.9 && (sampled >= 3 || (guess.kind == KIND_SHOWS && strong_shows > 0.0)) {
-            CONFIDENCE_HIGH.to_string()
-        } else if share >= 0.7 {
-            CONFIDENCE_MEDIUM.to_string()
-        } else {
-            CONFIDENCE_LOW.to_string()
-        };
-    guess.reason = reason_for(&guess.kind, n, sampled, file_votes, share);
+    // High needs the names to back most of the winning votes, not shape.
+    guess.confidence = if share >= 0.9 && sampled >= 3 && strong * 2.0 >= win {
+        CONFIDENCE_HIGH.to_string()
+    } else if share >= 0.7 && strong > 0.0 {
+        CONFIDENCE_MEDIUM.to_string()
+    } else {
+        CONFIDENCE_LOW.to_string()
+    };
+    guess.reason = reason_for(&guess.kind, n, sampled, file_votes, share, strong > 0.0);
     guess
 }
 
-/// Whether a child folder shows shows by its names (a Season folder or an
-/// episode marker) and not only by its shape.
-fn has_strong_show_sign(dir: &str) -> bool {
-    let d = read_dir(dir);
-    d.dirs.iter().any(|sub| is_season_dir(&base_name(sub))) || any_episode_marker(&d.videos)
-}
-
-fn reason_for(kind: &str, n: usize, sampled: usize, file_votes: usize, share: f64) -> String {
+fn reason_for(
+    kind: &str,
+    n: usize,
+    sampled: usize,
+    file_votes: usize,
+    share: f64,
+    named: bool,
+) -> String {
     if file_votes > 0 && file_votes == sampled {
         if kind == KIND_SHOWS {
             return format!("{n} of {sampled} video files here are named like episodes (S01E02)");
         }
-        return format!("{n} loose video files, mostly large, none named like episodes");
-    }
-    let mut what = "hold Season folders, episode numbers or nested folders of video";
-    if kind == KIND_MOVIES {
-        what = "hold only a few video files each (one folder per film)";
+        return format!("{n} loose video files, none named like episodes");
     }
     if share < 0.7 {
         return format!(
             "mixed: {n} of {sampled} sampled folders look like {kind}, but the rest do not"
         );
     }
-    format!("{n} of {sampled} sampled folders {what}")
+    if kind == KIND_SHOWS {
+        return format!(
+            "{n} of {sampled} sampled folders hold Season folders or files named like episodes"
+        );
+    }
+    if named {
+        return format!("{n} of {sampled} sampled folders hold films named with a year");
+    }
+    format!("{n} of {sampled} sampled folders hold video that is not named like episodes")
 }
 
 /// Whether `dir` holds several folders that each look like a film or a show,

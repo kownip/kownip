@@ -87,3 +87,238 @@ fn parse_show() {
         assert_eq!(got_episodes, episodes, "{rel}");
     }
 }
+
+/// (title, episodes) of the one file at `rel`, read alone.
+fn alone(rel: &str) -> (String, Vec<(i64, i64)>) {
+    let got = super::parse_show(rel);
+    let episodes = got.episodes.iter().map(|e| (e.season, e.number)).collect();
+    (got.title, episodes)
+}
+
+#[test]
+fn parse_show_markers_in_other_spellings() {
+    type Case = (&'static str, &'static str, Vec<(i64, i64)>);
+    let cases: [Case; 13] = [
+        ("Show_Name_S01E02_720p.mkv", "Show Name", vec![(1, 2)]),
+        ("Show_1x02_Title.mkv", "Show", vec![(1, 2)]),
+        ("Show.S01.E02.mkv", "Show", vec![(1, 2)]),
+        ("Show S01 E02.mkv", "Show", vec![(1, 2)]),
+        ("Show.S01E01-03.mkv", "Show", vec![(1, 1), (1, 2), (1, 3)]),
+        // `-1080p` is no range.
+        ("Show.S01E01-1080p.mkv", "Show", vec![(1, 1)]),
+        ("Show.S2024E05.mkv", "Show", vec![(2024, 5)]),
+        (
+            "Show/Season 2/Show - Season 2 Episode 3.mkv",
+            "Show",
+            vec![(2, 3)],
+        ),
+        ("Show/Season 2/Show - Ep 05.mkv", "Show", vec![(2, 5)]),
+        ("Show E04.mkv", "Show", vec![(1, 4)]),
+        ("Show - EP04v2.mkv", "Show", vec![(1, 4)]),
+        (
+            "Hentai/Eroge! H Mo Game/Eroge! H mo Game mo Kaihatsu Zanmai - Episode 4.mp4",
+            "Eroge! H mo Game mo Kaihatsu Zanmai",
+            vec![(1, 4)],
+        ),
+        // A year before the number is the show's: it stays an episode.
+        ("Show (2020) - Episode 4.mkv", "Show", vec![(1, 4)]),
+    ];
+    for (rel, title, episodes) in cases {
+        assert_eq!(alone(rel), (title.to_string(), episodes), "{rel}");
+    }
+}
+
+#[test]
+fn parse_show_leaves_films_and_clips_alone() {
+    let names = [
+        "1920x1080 demo.mkv",
+        "Star Wars Episode IV (1977).mkv",
+        "Star Wars Episode 1 - The Phantom Menace (1999).mkv",
+        "Vacance.2013.DVDRip.x264.AC3-TTSeo.mkv",
+        "Purpose of Reunion (2015).mp4",
+        "Movie.1080p.x265.10bit.AAC5.1.mkv",
+        "Film CD1.avi",
+        "Show.2024.03.15.mkv",
+        "ashe_maree_130114_0730_myfreecams.mp4",
+        "02.10.2025_WEBDL_Yurievij_Lucy Mochi_Lillie Nue_POV MAID THREESOME_1080p.mp4",
+        "S3000E01.mkv",
+    ];
+    for name in names {
+        assert_eq!(alone(name).1, vec![], "{name}");
+    }
+}
+
+#[test]
+fn season_folders_in_other_languages_and_years() {
+    for name in [
+        "Season 1",
+        "season_02",
+        "S03",
+        "Specials",
+        "Series 4",
+        "Staffel 2",
+        "Saison 1",
+        "Temporada 3",
+        "Season 2024",
+        "Season 1 (2019)",
+    ] {
+        assert!(super::is_season_dir(name), "{name}");
+    }
+    for name in ["Seasoning", "Show", "S", "Season", "Season One"] {
+        assert!(!super::is_season_dir(name), "{name}");
+    }
+}
+
+fn names(list: &[&str]) -> Vec<String> {
+    list.iter().map(|n| n.to_string()).collect()
+}
+
+/// (title, season, number) of each file of a folder, `None` when not placed.
+fn placed(dir: &str, list: &[&str]) -> Vec<Option<(String, i64, i64)>> {
+    super::episodes_in_folder(dir, &names(list))
+        .into_iter()
+        .map(|show| {
+            show.placed()
+                .then(|| (show.title, show.episodes[0].season, show.episodes[0].number))
+        })
+        .collect()
+}
+
+#[test]
+fn a_run_of_bare_numbers_is_episodes() {
+    let got = placed(
+        "Frieren",
+        &[
+            "[SubsPlease] Frieren - 01 [1080p] [ABCD1234].mkv",
+            "[SubsPlease] Frieren - 02 [1080p] [ABCD1235].mkv",
+            "[SubsPlease] Frieren - 03 [1080p] [ABCD1236].mkv",
+        ],
+    );
+    let want: Vec<_> = (1..=3)
+        .map(|n| Some(("Frieren".to_string(), 1, n)))
+        .collect();
+    assert_eq!(got, want);
+
+    // Alone, or two of them, it is not a run.
+    assert_eq!(
+        placed("Frieren", &["[SubsPlease] Frieren - 01 [1080p].mkv"]),
+        vec![None]
+    );
+    assert_eq!(
+        placed("Frieren", &["Frieren - 01.mkv", "Frieren - 02.mkv"]),
+        vec![None, None]
+    );
+}
+
+#[test]
+fn a_run_of_numbers_alone_takes_its_title_and_season_from_the_folders() {
+    assert_eq!(
+        placed("Show", &["01.mkv", "02.mkv", "03.mkv"]),
+        (1..=3)
+            .map(|n| Some(("Show".to_string(), 1, n)))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        placed("Show/Season 2", &["01.mkv", "02.mkv", "03.mkv"]),
+        (1..=3)
+            .map(|n| Some(("Show".to_string(), 2, n)))
+            .collect::<Vec<_>>()
+    );
+    let long = [
+        "One Piece - 1071.mkv",
+        "One Piece - 1072.mkv",
+        "One Piece - 1073.mkv",
+    ];
+    assert_eq!(
+        placed("One Piece", &long)
+            .into_iter()
+            .map(|p| p.map(|(_, s, n)| (s, n)))
+            .collect::<Vec<_>>(),
+        vec![Some((1, 1071)), Some((1, 1072)), Some((1, 1073))]
+    );
+    // At the library root, with no folder to name it, nothing names the series.
+    assert_eq!(
+        placed("", &["01.mkv", "02.mkv", "03.mkv"]),
+        vec![None, None, None]
+    );
+}
+
+#[test]
+fn numbers_that_are_not_a_run_of_episodes() {
+    // Sequels with their own years.
+    assert_eq!(
+        placed(
+            "Films",
+            &[
+                "Ocean's 11 (2001).mkv",
+                "Ocean's 12 (2004).mkv",
+                "Ocean's 13 (2007).mkv"
+            ]
+        ),
+        vec![None, None, None]
+    );
+    assert_eq!(
+        placed(
+            "Films",
+            &[
+                "Rocky II (1979).mkv",
+                "Rocky III (1982).mkv",
+                "Rocky IV (1985).mkv"
+            ]
+        ),
+        vec![None, None, None]
+    );
+    // Far apart numbers.
+    assert_eq!(
+        placed("Misc", &["Clip 3.mp4", "Clip 41.mp4", "Clip 90.mp4"]),
+        vec![None, None, None]
+    );
+    // Less than half of the folder.
+    assert_eq!(
+        placed(
+            "Misc",
+            &[
+                "Clip 1.mp4",
+                "Clip 2.mp4",
+                "Clip 3.mp4",
+                "a.mp4",
+                "b.mp4",
+                "c.mp4",
+                "d.mp4"
+            ]
+        ),
+        vec![None; 7]
+    );
+    // Time stamps and dates are not numbers.
+    assert_eq!(
+        placed(
+            "Genjutsu",
+            &[
+                "ashe_maree_130114_0730_myfreecams.mp4",
+                "ashe_maree_130114_0815_myfreecams.mp4",
+                "ashe_maree_260416_0511_myfreecams.mp4",
+                "02.10.2025_WEBDL_Yurievij_Lucy Mochi_1080p.mp4",
+            ]
+        ),
+        vec![None; 4]
+    );
+    // A folder of one file per title, none with a number.
+    assert_eq!(
+        placed(
+            "KAV",
+            &[
+                "Vacance.2013.DVDRip.x264.mkv",
+                "Purpose of Reunion (2015).mp4"
+            ]
+        ),
+        vec![None, None]
+    );
+}
+
+#[test]
+fn a_file_named_by_itself_does_not_need_the_run() {
+    assert_eq!(
+        placed("Show", &["Show S01E02.mkv", "extra.mkv"]),
+        vec![Some(("Show".to_string(), 1, 2)), None]
+    );
+}

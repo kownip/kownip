@@ -1691,3 +1691,55 @@ async fn scan_movie_puts_an_imported_file_on_the_film_it_was_imported_for() {
     assert_eq!(f.file(rel).await.owner_id, movie.id);
     f.stop().await;
 }
+
+// --- files a shows library does not take -----------------------------------
+
+/// Video that is no episode is left out of a shows library, and the result
+/// says which files and why, instead of an empty library with no word on it.
+#[tokio::test]
+async fn scan_show_reports_the_files_it_does_not_add() {
+    let f = Fixture::shows().await;
+    f.write("Clips/ashe_maree_130114_0730_myfreecams.mp4", "aa");
+    f.write("Clips/Some Film (2015).mp4", "bb");
+    f.write("Show (2020)/Season 1/Show - S01E01.mkv", "cc");
+    let (result, _) = f.scan().await;
+    assert_eq!(result.found, 3);
+    assert_eq!(result.added, 1);
+    assert_eq!(result.skipped_total, 2, "{:?}", result.skipped);
+    let mut paths: Vec<&str> = result.skipped.iter().map(|s| s.rel_path.as_str()).collect();
+    paths.sort_unstable();
+    assert_eq!(
+        paths,
+        [
+            "Clips/Some Film (2015).mp4",
+            "Clips/ashe_maree_130114_0730_myfreecams.mp4"
+        ]
+    );
+    assert!(
+        result.skipped[0].message.contains("episode number"),
+        "{:?}",
+        result.skipped
+    );
+    // Nothing of the clips is a series.
+    let series = f.store.list_series(&f.lib.id).await.expect("series");
+    assert_eq!(series.len(), 1, "{series:?}");
+    f.stop().await;
+}
+
+/// Files that carry only a number are episodes when the folder holds a run of
+/// them, in batches too: the run is read over the whole folder.
+#[tokio::test]
+async fn scan_show_takes_a_run_of_numbered_files_as_episodes() {
+    let f = Fixture::shows().await;
+    for n in 1..=4 {
+        f.write(&format!("Frieren/[Grp] Frieren - {n:02} [1080p].mkv"), "aa");
+    }
+    f.write("Frieren/readme.mkv", "zz");
+    let (result, _) = f.scan().await;
+    assert_eq!(result.added, 4, "{:?}", result.skipped);
+    assert_eq!(result.skipped_total, 1);
+    let series = f.store.list_series(&f.lib.id).await.expect("series");
+    assert_eq!(series.len(), 1, "{series:?}");
+    assert_eq!(series[0].title, "Frieren");
+    f.stop().await;
+}

@@ -46,8 +46,19 @@ impl ShowIndex {
     /// marker or no determinable series title. A multi-episode file belongs to
     /// its first episode.
     pub async fn owner_for(&mut self, rel: &str) -> moss_catalog::Result<Option<Owner>> {
-        let parsed = parse_show(rel);
-        if parsed.episodes.is_empty() || parsed.title.is_empty() {
+        self.owner_of(rel, parse_show(rel)).await
+    }
+
+    /// The records for the file at `rel`, which was read as `parsed`, with its
+    /// folder's other files in view ([`moss_catalog::parse::episodes_in_folder`]):
+    /// a file named only by a number is an episode when its folder holds a run
+    /// of them.
+    pub async fn owner_of(
+        &mut self,
+        rel: &str,
+        parsed: ParsedShow,
+    ) -> moss_catalog::Result<Option<Owner>> {
+        if !parsed.placed() {
             return Ok(None);
         }
         let merges = self.store.merge_count();
