@@ -10,11 +10,11 @@ moss writes one `playback_history` row per playback session and the admin Insigh
 - **The recorder**, as a bounded TLA+ model checked by TLC (`docs/tla/PlaybackHistoryRecorder.tla`). The recorder races the session registry, `Recorder::opened`, failed database writes and crashes. Tests reach few of those orders, and the model checks all of them within its bounds.
 - **The pure rules**, as `proptest` property tests that call the real functions with generated inputs: `history::logic`, `insights::{buckets, compute, http::parse_range}`, the SQL of `history::Store::range`, and `metricshistory::daily` with its SQL upsert.
 
-**Sync commit:** `SYNC`.
+**Sync commit:** `bf5d9668`.
 
 ## When this skill applies
 
-Run `git diff --name-only SYNC..HEAD` and `git status --short`. If a file in the coverage record changed, follow this skill before you call the change done.
+Run `git diff --name-only bf5d9668..HEAD` and `git status --short`. If a file in the coverage record changed, follow this skill before you call the change done.
 
 ## Coverage record
 
@@ -131,7 +131,7 @@ These six were open until the recording work. Each has a model property (or a pr
 
 ## Workflow when code changes
 
-1. **Compare the diff with the coverage record.** Use `git diff SYNC..HEAD` on the covered files.
+1. **Compare the diff with the coverage record.** Use `git diff bf5d9668..HEAD` on the covered files.
 2. **Keep the model one-to-one with the code.** When `tick`, `opened`, `close_left_open`, `step`, `advance`, `measure` or the registry changes, change the matching action first. Keep each action to one step that the code takes without an `await` or a lock release. Never weaken a property or shrink a bound to make a check pass.
 3. **Keep the property tests calling the real functions.** A new rule in `logic.rs`, `buckets.rs`, `compute.rs`, `http.rs` or `daily.rs` gets a `prop_` test that states its promise. Generators must reach its edges: exact thresholds, ties, DST days, skipped dates.
 4. **Run `check.sh` and read each TLA+ result with `/statechart`.** Decide what a failure is:
