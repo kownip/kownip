@@ -559,6 +559,88 @@ impl Reads {
             .await
     }
 
+    /// The libraries the caller may see, by name.
+    pub async fn libraries(&self, user: Option<&User>) -> ReadResult<Vec<Library>> {
+        let (all, visible) = identity::visible_libraries(user, self.access.as_deref())
+            .await
+            .map_err(ReadError::Access)?;
+        let libraries = self.store.list_libraries().await?;
+        Ok(libraries
+            .into_iter()
+            .filter(|library| all || visible.contains(&library.id))
+            .collect())
+    }
+
+    /// The season with `id`, on a connection of its own.
+    pub async fn season_by_id(&self, user: Option<&User>, id: &str) -> ReadResult<SeasonDetail> {
+        let mut conn = self.acquire().await?;
+        let mut db = DbRef::Conn(&mut conn);
+        let season = match self.store.get_season_on(&mut db, id).await {
+            Ok(season) => season,
+            Err(Error::NotFound) => return Err(not_found("season", id)),
+            Err(e) => return Err(e.into()),
+        };
+        self.season_on(&mut db, user, &season.series_id, season.number)
+            .await
+            .map_err(|e| match e {
+                ReadError::NotFound { .. } => not_found("season", id),
+                other => other,
+            })
+    }
+
+    /// The owner kind ([`OWNER_MOVIE`] or [`OWNER_EPISODE`]) and id of the
+    /// live file `file_id`.
+    pub async fn file_owner(
+        &self,
+        user: Option<&User>,
+        file_id: &str,
+    ) -> ReadResult<(String, String)> {
+        let file = match self.store.get_video_file(file_id).await {
+            Ok(file) if !file.removed() => file,
+            Ok(_) | Err(Error::NotFound) => return Err(not_found("file", file_id)),
+            Err(e) => return Err(e.into()),
+        };
+        let mut conn = self.acquire().await?;
+        self.see_library(
+            &mut DbRef::Conn(&mut conn),
+            user,
+            &file.library_id,
+            "file",
+            file_id,
+        )
+        .await?;
+        Ok((file.owner_kind, file.owner_id))
+    }
+
+    /// The stored art of a movie, series, season or episode, in the order
+    /// the image routes serve it: one image of each kind.
+    pub async fn art(
+        &self,
+        user: Option<&User>,
+        owner_kind: &str,
+        id: &str,
+    ) -> ReadResult<Vec<Image>> {
+        let mut conn = self.acquire().await?;
+        let mut db = DbRef::Conn(&mut conn);
+        self.see_owner(&mut db, user, owner_kind, id, "image")
+            .await?;
+        Ok(self.store.list_art_on(&mut db, owner_kind, id).await?)
+    }
+
+    /// The stored image `image_id` of a movie, series, season or episode,
+    /// when it is one of the art the image routes serve for it. It takes no
+    /// caller: it is for a client that names the image by the id a list it
+    /// could see gave it, and image ids cannot be guessed.
+    pub async fn art_by_id(
+        &self,
+        owner_kind: &str,
+        id: &str,
+        image_id: &str,
+    ) -> ReadResult<Option<Image>> {
+        let images = self.store.list_art(owner_kind, id).await?;
+        Ok(images.into_iter().find(|image| image.id == image_id))
+    }
+
     /// A movie, on a connection the caller holds.
     pub async fn movie_on(
         &self,

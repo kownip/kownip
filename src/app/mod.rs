@@ -1168,6 +1168,23 @@ impl App {
         ));
         // 28b. the listener for Jellyfin apps, on the sign-in service of every
         // listener; it starts when the settings turn it on.
+        let jellyfin_media = Arc::new(moss_jellyfin::Media {
+            reads: moss_catalog::reads::Reads::new(
+                Arc::clone(&store),
+                Some(Arc::clone(&access_service) as Arc<dyn moss_platform::identity::Access>),
+            ),
+            progress: progress::Service::new(
+                Arc::clone(&progress_store),
+                Arc::new(progress::items::CatalogItems::new(Arc::clone(&store))),
+            )
+            .with_thresholds(Some(Arc::clone(&thresholds)))
+            .with_access(
+                Arc::clone(&access_service) as Arc<dyn moss_platform::identity::Access>,
+                Arc::clone(&store) as Arc<dyn progress::http::OwnerLibraries>,
+            ),
+            db: database.clone(),
+            data_dir: std::path::PathBuf::from(&cfg.data_dir),
+        });
         let jellyfin = match jellyfin_listener(
             &cfg,
             &database,
@@ -1176,6 +1193,7 @@ impl App {
             &server_name,
             &signin,
             &trusted_proxies,
+            jellyfin_media,
             &background,
         )
         .await
@@ -1909,6 +1927,7 @@ async fn jellyfin_listener(
     server_name: &Arc<Live<String>>,
     signin: &Arc<moss_accounts::signin::SignIn>,
     trusted_proxies: &Arc<TrustedProxies>,
+    media: Arc<moss_jellyfin::Media>,
     background: &Background,
 ) -> Result<Arc<moss_jellyfin::listener::Listener>> {
     let id = moss_platform::server_values::server_id(database).await?;
@@ -1923,6 +1942,7 @@ async fn jellyfin_listener(
             Arc::new(move || public_url.public_url()),
         )),
         trusted_proxies: Arc::clone(trusted_proxies),
+        media,
     };
     let serve = crate::server::listener::serve_other_port(
         moss_jellyfin::router(context),

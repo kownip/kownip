@@ -1,11 +1,15 @@
 //! What every handler can reach: the moss services the layer translates for,
 //! and the facts about this server that the apps read.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use moss_accounts::{auth, users};
+use moss_catalog::reads::Reads;
 use moss_platform::config::publicurl::PublicUrl;
+use moss_platform::db::Db;
 use moss_platform::http::client_addr::TrustedProxies;
+use moss_playback::progress;
 
 /// The shared state of every handler. It holds only `Arc`s, so a clone is
 /// cheap. An area that needs another moss service adds a field here.
@@ -20,6 +24,21 @@ pub struct Context {
     pub server: Arc<Server>,
     /// The proxies whose `X-Forwarded-For` gives the client address.
     pub trusted_proxies: Arc<TrustedProxies>,
+    /// The library: titles, watch state, art and segments.
+    pub media: Arc<Media>,
+}
+
+/// The moss services the library routes read through. Each applies the
+/// caller's library grants itself.
+pub struct Media {
+    /// The catalog reads, with the library grants.
+    pub reads: Reads,
+    /// Watch progress, Continue Watching and Next Up, with the grants.
+    pub progress: progress::Service,
+    /// The database, for the media segments of a file.
+    pub db: Db,
+    /// The data folder the art is stored under.
+    pub data_dir: PathBuf,
 }
 
 /// Reads a live value.

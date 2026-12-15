@@ -9,7 +9,7 @@ use super::http::OwnerLibraries;
 use super::items::Items;
 use super::row;
 use super::thresholds::{self, Thresholds};
-use super::{Entry, SaveOrder, Store};
+use super::{Entry, SaveOrder, Store, KIND_EPISODE};
 use moss_platform::identity;
 use moss_platform::timestamp::Timestamp;
 
@@ -200,6 +200,100 @@ impl Service {
         )
         .await
         .map(Some)
+    }
+
+    /// The first `limit` items of `user`'s Continue Watching row: movies and
+    /// episodes with a resumable position in a library the user may see, one
+    /// episode per series, newest first.
+    pub async fn continue_row(
+        &self,
+        user: &identity::User,
+        limit: usize,
+    ) -> Result<Vec<row::RowItem>, ServiceError> {
+        let visible = identity::visible(Some(user), self.access.as_deref())
+            .await
+            .map_err(|e| ServiceError::Internal(e.to_string()))?;
+        // Entries can be filtered or grouped by series after the query, so
+        // read further than limit.
+        let entries = self
+            .store
+            .list_continue(&user.id, row::MAX_CONTINUE_SCAN)
+            .await?;
+        let thresholds = thresholds::or_default(self.thresholds.as_ref());
+        let viewer = self.access.is_some().then_some(row::Viewer {
+            visible: &visible,
+            owners: self.owners.as_deref(),
+        });
+        row::continue_row(entries, &*self.items, &thresholds, limit, viewer)
+            .await
+            .map_err(|e| ServiceError::Internal(e.to_string()))
+    }
+
+    /// The episodes `user` watches next, at most `limit`: for each series
+    /// they played, newest first, the episode Play starts on (see
+    /// [`super::series::play_episode`]). A series watched to the end has
+    /// none. With `series_id`, only that series, played or not.
+    pub async fn next_up(
+        &self,
+        user: &identity::User,
+        series_id: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<String>, ServiceError> {
+        let internal = |e: &dyn std::fmt::Display| ServiceError::Internal(e.to_string());
+        let series_ids = match series_id {
+            Some(id) => vec![id.to_string()],
+            None => {
+                let entries = self
+                    .store
+                    .list_played(&user.id, KIND_EPISODE, row::MAX_CONTINUE_SCAN)
+                    .await?;
+                let mut seen = std::collections::HashSet::new();
+                let mut ids = Vec::new();
+                for entry in entries {
+                    let summary = match self.items.summary(KIND_EPISODE, &entry.owner_id).await {
+                        Ok(summary) => summary,
+                        Err(moss_catalog::Error::NotFound) => continue,
+                        Err(e) => return Err(internal(&e)),
+                    };
+                    if !summary.series_id.is_empty() && seen.insert(summary.series_id.clone()) {
+                        ids.push(summary.series_id);
+                    }
+                }
+                ids
+            }
+        };
+        let visible = identity::visible(Some(user), self.access.as_deref())
+            .await
+            .map_err(|e| internal(&e))?;
+        let thresholds = thresholds::or_default(self.thresholds.as_ref());
+        let mut out = Vec::new();
+        for id in series_ids {
+            if out.len() >= limit {
+                break;
+            }
+            if !self
+                .can_see(&visible, moss_catalog::OWNER_SERIES, &id)
+                .await?
+            {
+                continue;
+            }
+            let episode =
+                super::series::play_episode(&*self.items, &self.store, &thresholds, &user.id, &id)
+                    .await
+                    .map_err(ServiceError::Internal)?;
+            let Some(episode) = episode else {
+                continue;
+            };
+            // Play falls back to the first episode of a series watched to
+            // the end; that is no next episode.
+            match self.store.get(&user.id, KIND_EPISODE, &episode).await {
+                Ok(entry) if entry.watched => continue,
+                Ok(_) | Err(super::Error::NotFound) => {}
+                Err(e) => return Err(e.into()),
+            }
+            out.push(episode);
+        }
+        Ok(out)
     }
 
     /// The owner kind of `item_id` ("movie" or "episode"). An unknown item and
