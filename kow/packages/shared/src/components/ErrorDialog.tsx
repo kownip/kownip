@@ -27,6 +27,7 @@ export function ErrorDialog({ error, onClose, onDone }: ErrorDialogProps) {
   const admin = state.status === 'signedIn' && state.user.is_admin
   const [view, setView] = useState<View>('details')
   const sendLabel = admin ? 'Save as issue' : 'Send to admin'
+  const sendable = !!error.requestId || !!error.context?.length
 
   if (view === 'report') return <ReportView error={error} admin={admin} onBack={() => setView('details')} />
   if (view === 'send')
@@ -48,7 +49,7 @@ export function ErrorDialog({ error, onClose, onDone }: ErrorDialogProps) {
       title={error.title}
       layer="page"
       confirmLabel={sendLabel}
-      confirmDisabled={!error.requestId}
+      confirmDisabled={!sendable}
       onConfirm={() => setView('send')}
       onCancel={onClose}
       cancelLabel="Close"
@@ -81,7 +82,7 @@ export function ErrorDialog({ error, onClose, onDone }: ErrorDialogProps) {
         <dt>Time</dt>
         <dd>{error.at.toLocaleString()}</dd>
       </dl>
-      {!error.requestId && (
+      {!sendable && (
         <p className="error-note">
           The server did not give this error a request id, so it cannot be sent to the admin. View the report to copy
           or download it.
@@ -198,10 +199,10 @@ function SendView({
   const queries = useContext(QueryClientContext)
 
   const send = () => {
-    if (!error.requestId || pending) return
+    if ((!error.requestId && !error.context?.length) || pending) return
     setPending(true)
     setFailure(null)
-    sendIssue(error.requestId, note, error.message).then(
+    sendIssue({ requestId: error.requestId, itemId: error.itemId, note, message: error.message, context: error.context }).then(
       (sent) => {
         setPending(false)
         // The admin portal lists the issues.
@@ -251,8 +252,18 @@ function SendView({
       <details className="error-sent">
         <summary>What is sent</summary>
         <ul>
-          <li>The error: {error.code ?? 'no code'}, request id {error.requestId}</li>
-          <li>The server's log for this request, with passwords and keys removed</li>
+          {error.requestId ? (
+            <>
+              <li>The error: {error.code ?? 'no code'}, request id {error.requestId}</li>
+              <li>The server's log for this request, with passwords and keys removed</li>
+            </>
+          ) : (
+            <>
+              <li>The error and what kow knows about it (View report shows it)</li>
+              <li>The end of the server's log, with passwords and keys removed</li>
+            </>
+          )}
+          {error.itemId && <li>The title and its files</li>}
           <li>The page you were on and your browser</li>
           <li>Your note</li>
         </ul>

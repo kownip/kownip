@@ -2,6 +2,7 @@ import { useState, type CSSProperties, type ReactNode, type Ref } from 'react'
 import { CheckIcon, DotsIcon, Drawer, PlayIcon, RefreshIcon, SearchIcon, SubtitlesIcon, type MenuEntry } from '@kow/shared'
 import { sheetStillSrc, thumbSrc } from '../titleImages'
 import { ActionRow, LabelledAction, LabelledMenu, PlayLeft, PlayRow } from '../LabelledActions'
+import { ReportProblemDialog } from '../ReportProblemDialog'
 import { isPartial, resumeAt, type Progress } from '../playback'
 import { mainFile, useDownload } from '../titleMore'
 import { type AcquisitionActions, type EpisodeActivity } from '../acquisition'
@@ -134,12 +135,14 @@ function SheetActions({ ep, progress, title, eyebrow, play, onClose, rememberRet
   const partial = isPartial(progress)
   const watched = !!progress?.watched
   const start = (at: number) => { onClose(); play(ep.id, at, title, eyebrow, rememberReturn) }
+  const [reporting, setReporting] = useState(false)
   const entries = episodeMenu({
     watched,
     playFromStart: () => start(0),
     toggleWatched: () => toggleWatched(ep.id, progress, (ep.runtime_s ?? 0) * 1000, ep.series_id),
     onDetails: () => {},
     download: download(mainFile(ep.files)),
+    onReport: () => setReporting(true),
   }).flatMap((entry) => (entry !== 'separator' && 'onSelect' in entry && entry.label !== 'Details…' ? [entry] : []))
   // Play from beginning (part watched only), Watched and Subtitles are round actions; the rest of the
   // menu is behind More.
@@ -159,6 +162,7 @@ function SheetActions({ ep, progress, title, eyebrow, play, onClose, rememberRet
         <LabelledMenu label="More" menuLabel="More for this episode" items={menuGroups(partial ? [] : [fromStart!], searches, more)} icon={<DotsIcon />} />
       </ActionRow>
       {overview}
+      {reporting && <ReportProblemDialog kind="episode" id={ep.id} name={`${eyebrow} · ${title}`} onClose={() => setReporting(false)} />}
     </>
   )
 }

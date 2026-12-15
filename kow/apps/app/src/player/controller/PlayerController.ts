@@ -393,8 +393,9 @@ export class PlayerController implements EventListenerObject {
       this.choose({ quality: '1080p' })
       return
     }
+    const requestId = err instanceof ApiError ? err.requestId : undefined
     const fail = (message: string, details?: string) => {
-      this.set({ failed: details ? { message, details } : { message } })
+      this.set({ failed: { message, ...(details ? { details } : {}), ...(requestId ? { requestId } : {}) } })
       this.reportFailure?.(message)
     }
     // The file's source is gone or down: say why, as an episode or a film. No retry: the source comes back only when
@@ -430,6 +431,47 @@ export class PlayerController implements EventListenerObject {
     this.placed = false
     this.detachEngine?.()
     this.detachEngine = attachPlayback(this.el!, src, (failed) => this.set({ failed }))
+  }
+
+  /** What the player knows about the stream and the element, as lines of text for an issue sent to the admin. No
+      signed query values: the stream is given by its path only. */
+  diagnostics(): string[] {
+    const s = this.state
+    const el = this.el
+    const lines: string[] = []
+    if (s.failed) {
+      lines.push(`failure: ${s.failed.message}`)
+      if (s.failed.details) lines.push(`browser said: ${s.failed.details}`)
+    }
+    const c = s.choice
+    const sub = !c.subtitle ? 'default' : JSON.stringify(c.subtitle)
+    lines.push(`asked: quality ${c.quality}, audio ${c.audio ?? 'default'}, subtitle ${sub}${s.noOriginal ? ', original declined' : ''}`)
+    if (s.stream) {
+      const p = s.stream.processing
+      const parts = [`mode ${s.stream.mode}`]
+      if (s.stream.reason) parts.push(`reason ${s.stream.reason}`)
+      if (p?.video) parts.push(`video ${p.video}`)
+      if (p?.audio) parts.push(`audio ${p.audio}`)
+      lines.push(`stream: ${parts.join(', ')}`)
+      lines.push(`tracks: audio ${s.activeAudio}, subtitle ${s.activeSub}${s.subtitle ? ` (${s.subtitle.format})` : ''}`)
+    } else {
+      lines.push('stream: none was started')
+    }
+    if (this.src) {
+      try {
+        lines.push(`stream path: ${new URL(this.src, location.href).pathname}`)
+      } catch {
+        // An unreadable address says nothing useful.
+      }
+    }
+    if (el) {
+      const secs = (n: number) => (Number.isFinite(n) ? n.toFixed(1) : String(n))
+      lines.push(`position: ${secs(el.currentTime)} s of ${secs(el.duration)} s, buffered to ${secs(this.line.buffered)} s`)
+      lines.push(`element: ready state ${el.readyState}, network state ${el.networkState}, picture ${el.videoWidth}x${el.videoHeight}${el.paused ? ', paused' : ''}`)
+      if (el.error) lines.push(`media error: ${el.error.code}${el.error.message ? ` ${el.error.message}` : ''}`)
+    }
+    lines.push(`started: ${s.started ? 'yes' : 'no'}, preparing: ${s.preparing ? 'yes' : 'no'}`)
+    return lines
   }
 
   /** After a failure: asks for the stream again, with the ring until it plays. */

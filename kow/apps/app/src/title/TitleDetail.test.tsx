@@ -332,8 +332,8 @@ test('without acquisition a title has no search and no monitoring, and moss is a
   mount(twoSeasons, null, undefined, { acquisition: false })
   await screen.findByRole('button', { name: 'Play Pilot' })
   menu = await openDesktopMore()
-  await waitFor(() => expect(itemLabels(menu)).toEqual(['Manage Episodes', 'History', 'Edit', 'Delete']))
-  // The series has no general items without acquisition, so no divider closes the menu.
+  await waitFor(() => expect(itemLabels(menu)).toEqual(['Manage Episodes', 'History', 'Edit', 'Delete', 'Report a problem…']))
+  // Without acquisition Report a problem is the series' one general item: no divider starts or ends the menu.
   expect(menu.firstElementChild).not.toHaveAttribute('role', 'separator')
   expect(menu.lastElementChild).not.toHaveAttribute('role', 'separator')
   expect(document.querySelector('.is-unmonitored')).toBeNull()
