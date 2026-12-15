@@ -5,8 +5,8 @@ import {
 import type { Job, LibraryCounts } from '../api/queries/jobs'
 import { ProgressBar } from '../components/ProgressBar'
 import { LibraryDetails, LibrarySheet } from './LibraryDetails'
-import { Dash, StatusPill } from './LibraryStatus'
-import { libraryProgress, type LibraryRow } from './librariesModel'
+import { Dash, ProgressNote, StatusPill } from './LibraryStatus'
+import { libraryProgress, progressPercent, type LibraryRow } from './librariesModel'
 import { AppLink, libraryPath } from '../router'
 import './LibraryCards.css'
 
@@ -83,9 +83,10 @@ function LibraryCard({ row, counts, jobs, now, open, selecting, selectedIds, onT
   const count = movies ? counts?.movies : counts?.series
   const unit = movies ? (count === 1 ? 'movie' : 'movies') : (count === 1 ? 'show' : 'shows')
   const progress = libraryProgress(lib.id, lib.name, jobs)
+  const percent = progress?.counts ? progressPercent(progress.counts) : undefined
 
   return (
-    <li className="library-card" data-material="panel" data-selected={selected || undefined}>
+    <li className="library-card" data-material="panel" data-selected={selected || undefined} data-open={open && !phone ? '' : undefined}>
       {/* The toggle covers the whole header (its ::after), so a click anywhere on the row unfolds the details; the name
           (a link to the library, on a wide screen outside select mode) and the menu sit above it. */}
       <div className="library-card-header">
@@ -151,10 +152,11 @@ function LibraryCard({ row, counts, jobs, now, open, selecting, selectedIds, onT
           {phone || selecting
             ? <span className="nm" id={nameId}>{lib.name}</span>
             : <AppLink className="nm" id={nameId} to={libraryPath(lib.id)}>{lib.name}</AppLink>}
+          {progress && <ProgressNote progress={progress} percent={phone} />}
         </span>
         <span id={factsId} className="library-card-facts">
           <span className="library-card-count">{count === undefined ? <Dash title="Counts are unavailable right now." /> : `${count.toLocaleString('en-GB')} ${unit}`}</span>
-          <span className="library-card-state"><StatusPill kind={row.kind} job={running} /></span>
+          <span className="library-card-state"><StatusPill kind={row.kind} job={running} percent={phone ? undefined : percent} /></span>
         </span>
         <Menu
           label={many ? `Actions for ${selectedIds.size} selected libraries` : `Actions for ${lib.name}`}
@@ -165,11 +167,12 @@ function LibraryCard({ row, counts, jobs, now, open, selecting, selectedIds, onT
           <DotsIcon />
         </Menu>
       </div>
+      {/* The line under the header: the card's bottom rim when folded, the divider above the details when unfolded. */}
       {progress && (
-        <div className="library-card-progress">
-          {progress.bar
-            ? <ProgressBar key={progress.key} done={progress.bar.done} total={progress.bar.total} text={<span>{progress.text}</span>} label={progress.label} />
-            : <span className="live-walk">{progress.text}</span>}
+        <div className="library-card-line">
+          {progress.counts
+            ? <ProgressBar key={progress.key} variant="line" done={progress.counts.done} total={progress.counts.total} label={progress.label} />
+            : <ProgressBar key={progress.key} variant="line" indeterminate done={0} total={0} label={progress.label} />}
         </div>
       )}
       {phone ? open && (

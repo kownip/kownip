@@ -7,8 +7,12 @@ use super::world::World;
 use super::{delete, get, post, put, Report};
 
 pub(super) async fn run() -> Report {
-    // Detection needs an ffmpeg path to be on; no file is read here.
-    let w = World::build_with(|cfg| cfg.ffmpeg_path = "/nonexistent/ffmpeg".into()).await;
+    // Detection needs an ffmpeg path to be on. This one reads no file: it
+    // writes the bytes of `strip`, and fails without it.
+    let dir = tempfile::tempdir().expect("dir");
+    let strip = dir.path().join("strip");
+    let ffmpeg = fake_ffmpeg(dir.path(), &strip);
+    let w = World::build_with(|cfg| cfg.ffmpeg_path = ffmpeg).await;
     let g = &w.g;
     moss_metadata::segments::store::import_chapters(&g.env.app.db)
         .await
@@ -50,6 +54,18 @@ pub(super) async fn run() -> Report {
     g.send(nonsense(kind, delete), 400).await;
     g.send(intro(lock, post), 200).await;
     g.send(nonsense(lock, post), 400).await;
+    let frames = |id: &str, count: &str| {
+        get("/api/v1/admin/segments/files/{id}/frames")
+            .p("id", id)
+            .q(&format!("start_ms=0&len_ms=1000&count={count}"))
+    };
+    g.send(frames(&w.episode_file, "5"), 409).await;
+    std::fs::write(&strip, b"\xff\xd8strip").expect("strip");
+    let read = g.send(frames(&w.episode_file, "5"), 200).await;
+    assert_eq!(read.bytes, b"\xff\xd8strip");
+    assert_eq!(read.header("content-type"), "image/jpeg");
+    g.send(frames(&w.episode_file, "0"), 400).await;
+    g.send(frames("gone", "5"), 404).await;
     // Segments need the file's length.
     let db = &g.env.app.db;
     db.query("UPDATE video_files SET duration_ms = NULL WHERE id = ?")
@@ -111,6 +127,19 @@ pub(super) async fn run() -> Report {
     )
     .await;
     w.g.report()
+}
+
+/// An ffmpeg that copies `strip` to the output named last.
+fn fake_ffmpeg(dir: &std::path::Path, strip: &std::path::Path) -> String {
+    use std::os::unix::fs::PermissionsExt as _;
+    let path = dir.join("ffmpeg");
+    let script = format!(
+        "#!/bin/sh\nfor out; do :; done\nexec cp '{}' \"$out\"\n",
+        strip.display()
+    );
+    std::fs::write(&path, script).expect("ffmpeg");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    path.to_string_lossy().into_owned()
 }
 
 /// Without detection there is nothing to start.

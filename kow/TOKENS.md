@@ -640,3 +640,18 @@ DataTable with the `dl-table` class:
   hairline capsule at `--control-height`; the pressed one has an `--accent` wash (28%) and `--text` ink. For more
   presets than `Segmented` holds.
 - `CalendarIcon` (`packages/shared/src/icons/`): the range menu's button on Insights and Playback.
+
+## Added with the Libraries card redesign
+
+- `--fs-xl`: `22.5px`, between `--fs-lg` and `--fs-title`. The number strip in a library's unfolded details.
+- `ProgressBar` (`admin/components/ProgressBar.tsx`) takes `variant="line"`: only the track (2px, `--glass-line`), the fill in
+  `--accent`, with no text line. With `indeterminate` the ARIA value is left out and a 40% segment crosses the track with
+  `kow-bar-sweep` (reduced motion pulses the whole track with `--reduced-pulse`). The Libraries card uses it as the
+  header's lower edge.
+- Running pill with a known total (`RunPill` in `pages/LibraryStatus.tsx`, styles in `ListPage.css`): `.pill-ring`, a
+  14px determinate ring (`conic-gradient` of `--accent` over `--glass-line`, masked, from `--pill-p`), and `.pill-pct`
+  in `--muted`. `.list-page .pill` has `max-inline-size: 100%`, so a pill never leaves its cell; the label ellipsises.
+- Card subtitle (`.library-card-progress-note`): `--muted` at `--fs-xs`, tabular numbers; the failed count is `--pill-negative-ink`.
+- Details: "Needs attention" is a `well` list (`.lib-attention`, `.lib-group` rows) with `StateRingIcon` rows and a
+  `--pill-negative-ink` `StateTriangleIcon` row for failed files; the facts strip is `.lib-facts` (`--faint` labels,
+  `--muted` sub lines at `--fs-xs`).

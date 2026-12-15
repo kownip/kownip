@@ -332,7 +332,7 @@ test('without acquisition a title has no search and no monitoring, and moss is a
   mount(twoSeasons, null, undefined, { acquisition: false })
   await screen.findByRole('button', { name: 'Play Pilot' })
   menu = await openDesktopMore()
-  await waitFor(() => expect(itemLabels(menu)).toEqual(['Get Info…', 'Manage Episodes', 'History', 'Edit', 'Delete', 'Report a problem…']))
+  await waitFor(() => expect(itemLabels(menu)).toEqual(['Get Info…', 'Manage Episodes', 'History', 'Intro and Credits', 'Edit', 'Delete', 'Report a problem…']))
   // Without acquisition Report a problem is the series' one general item: no divider starts or ends the menu.
   expect(menu.firstElementChild).not.toHaveAttribute('role', 'separator')
   expect(menu.lastElementChild).not.toHaveAttribute('role', 'separator')
@@ -388,6 +388,23 @@ test("download: an episode row's menu saves that episode's file", async () => {
   fireEvent.click(await screen.findByRole('menuitem', { name: 'Download' }))
   await waitFor(() => expect(clicks).toHaveLength(1))
   expect(posts).toEqual(['/api/v1/files/fe1/download'])
+})
+
+test("an administrator opens Intro and credits from an episode's menu; a viewer has no such entry", async () => {
+  vi.mocked(loadSeriesEpisodes).mockResolvedValue(guide as never)
+  signedInAs(true)
+  mount(twoSeasons, null)
+  fireEvent.click(await screen.findByRole('button', { name: 'Actions for Pilot' }))
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Intro and credits…' }))
+  const dialog = await screen.findByRole('dialog', { name: 'Intro and credits' })
+  expect(within(dialog).getByRole('button', { name: 'Check this episode' })).toBeInTheDocument()
+  expect(within(dialog).getByText('Ashfall · S1 · E1 · Pilot')).toBeInTheDocument()
+  cleanup()
+  signedInAs(false)
+  mount(twoSeasons, null)
+  fireEvent.click(await screen.findByRole('button', { name: 'Actions for Pilot' }))
+  expect(await screen.findByRole('menuitem', { name: 'Download' })).toBeInTheDocument()
+  expect(screen.queryByRole('menuitem', { name: 'Intro and credits…' })).toBeNull()
 })
 
 /** Answers `GET /fast-start` with `flags` and a warm with 202; anything else is 404. Returns the warm calls. */

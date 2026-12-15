@@ -134,22 +134,43 @@ test('a filter with no matching library shows one empty message', async () => {
   expect(screen.queryByText(/No movies libraries/)).toBeNull()
 })
 
-test('expanded details show facts, library counts, and status notes', async () => {
+test('expanded details show the numbers, what needs attention, and read-only facts', async () => {
   standard()
+  stub({
+    '/api/v1/libraries': () => json({ items: [lib('b', 'Series', { kind: 'shows', last_scan_at: hoursAgo(1.9), auto_metadata: false })] }),
+    '/api/v1/jobs': () => json({ items: [failedScan] }),
+    '/api/v1/libraries/b/scan': () => json(failedScan),
+    '/api/v1/admin/schedules': () => json({ items: [
+      { id: 'b', label: 'Scan Series', scope: 'library', library_id: 'b', schedule: '6h0m0s', cadence_s: 21600, last_run: null, next_run: hoursAgo(-1), runs_as_task: true },
+    ] }),
+    '/api/v1/admin/dashboard': () => json(dashboard([
+      countOf('b', { series: 142, seasons: 11, size_bytes: 1649267441664, episodes: 9870, files: 9900, unprobed: 5, unmatched: 7 }),
+    ])),
+  })
   renderLibraries()
   await screen.findByText('Series')
   fireEvent.click(rowOf('Series'))
 
   const details = await screen.findByRole('group', { name: 'Series details' })
-  expect(rowOf('Series').closest('li')).toHaveAttribute('data-material', 'panel')
   expect(details.closest('li')).toBe(rowOf('Series').closest('li'))
-  expect(details.closest('li')).not.toBe(rowOf('Films').closest('li'))
-  for (const text of [
-    'In this library', 'Library details', 'Folder', '/media/b', 'Added', 'Storage', 'local', 'Last scan', '142', '9,870', '9,900', '11', '1.5 TB',
-    'The last scan failed to process 1 file.', '7 items have no metadata match.', '5 files need probing.',
-  ]) {
+  for (const text of ['142', '9,870', '9,900', '11', '1.5 TB', 'Folder', '/media/b', 'local', 'Scan schedule', 'Every 6 hours', 'Last scan', 'Metadata lookup', 'Manual']) {
     expect(within(details).getByText(text)).toBeInTheDocument()
   }
+  expect(within(details).queryByText('In this library')).toBeNull()
+  expect(within(details).queryByText('Added')).toBeNull()
+  expect(await within(details).findByText(/^Next /)).toBeInTheDocument()
+
+  const attention = within(details).getByRole('list', { name: 'Needs attention' })
+  expect(within(attention).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+    '1 file failed in the last scanView files',
+    '7 titles have no metadata match',
+    '5 files are not probed',
+  ])
+  expect(within(attention).getByRole('link', { name: 'View files' })).toHaveAttribute('href', expect.stringContaining('/jobs/job-b'))
+  // Settings are changed in the Edit library window: the details hold no schedule input and no switch.
+  expect(within(details).queryByRole('switch')).toBeNull()
+  expect(within(details).queryByRole('button', { name: /^Scan schedule/ })).toBeNull()
+  expect(within(details).queryByRole('textbox')).toBeNull()
 })
 
 test('a scan that left out video files says so, with an example and why', async () => {
@@ -169,14 +190,46 @@ test('a scan that left out video files says so, with an example and why', async 
   expect(within(details).getByText(/left out 2 video files \(not named like episodes\), such as Clips\/a\.mp4\. no episode number/)).toBeInTheDocument()
 })
 
-test('changes in expanded details save and the row actions target that library', async () => {
+test('the attention list says singular counts, unavailable counts and queued jobs, and is absent when nothing needs a look', async () => {
+  stub({
+    '/api/v1/libraries': () => json({ items: [lib('a', 'Films', { last_scan_at: hoursAgo(1) }), lib('b', 'Clean', { last_scan_at: hoursAgo(1) }), lib('c', 'Home videos')] }),
+    '/api/v1/jobs': () => json({ items: [
+      { id: 'q1', kind: 'scan', key: 'a', state: 'queued', tasks: { total: 0, done: 0, failed: 0 }, created_at: hoursAgo(0.1) },
+    ] }),
+    '/api/v1/admin/dashboard': () => json(dashboard([
+      countOf('a', { unprobed: 1, unmatched: 1 }),
+      countOf('b'),
+    ])),
+  })
+  renderLibraries()
+  await screen.findByText('Films')
+
+  fireEvent.click(rowOf('Films'))
+  const films = within(await screen.findByRole('group', { name: 'Films details' }))
+  expect(films.getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+    '1 title has no metadata match',
+    '1 file is not probed',
+    'Scan is queued.',
+  ])
+
+  fireEvent.click(rowOf('Clean'))
+  const clean = within(await screen.findByRole('group', { name: 'Clean details' }))
+  expect(clean.queryByRole('list', { name: 'Needs attention' })).toBeNull()
+
+  fireEvent.click(rowOf('Home videos'))
+  const fresh = within(await screen.findByRole('group', { name: 'Home videos details' }))
+  const rows = fresh.getAllByRole('listitem').map((li) => li.textContent)
+  expect(rows).toContain('This library has never been scanned.')
+  expect(rows).toContain('Counts are unavailable right now.')
+})
+
+test('the details actions target that library', async () => {
   const films = lib('a', 'Films')
   stub({
     '/api/v1/libraries': () => json({ items: [films] }),
     '/api/v1/jobs': () => json({ items: [] }),
     '/api/v1/admin/dashboard': () => json(dashboard()),
   }, {
-    'PATCH /api/v1/libraries/a': () => json(films),
     'POST /api/v1/libraries/a/scan': () => json({ id: 'scan', promoted: false }),
     'POST /api/v1/libraries/a/metadata/refresh': () => json({ id: 'metadata', promoted: false }),
   })
@@ -185,20 +238,6 @@ test('changes in expanded details save and the row actions target that library',
   fireEvent.click(rowOf('Films'))
 
   const details = within(await screen.findByRole('group', { name: 'Films details' }))
-  fireEvent.click(details.getByRole('button', { name: 'Scan schedule: Every 6 hours' }))
-  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Every hour' }))
-  const metadata = details.getByRole('switch', { name: 'Automatically look up metadata' })
-  await waitFor(() => expect(screen.getByText('Library saved.')).toBeInTheDocument())
-  await waitFor(() => expect(metadata).toBeEnabled())
-  fireEvent.click(metadata)
-  await waitFor(() => expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'PATCH')).toHaveLength(2))
-  expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'PATCH').map(([url, init]) => [
-    url, JSON.parse(String(init?.body)),
-  ])).toEqual([
-    ['/api/v1/libraries/a', { scan_schedule: '1h' }],
-    ['/api/v1/libraries/a', { auto_metadata: false }],
-  ])
-
   fireEvent.click(details.getByRole('button', { name: 'Scan library' }))
   fireEvent.click(details.getByRole('button', { name: 'Refresh metadata' }))
   await waitFor(() => expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'POST').map(([url]) => url)).toEqual([
@@ -644,7 +683,7 @@ test('the wizard folder step opens / and says why when the media folder is missi
   expect(within(dialog).queryByRole('alert')).toBeNull()
 })
 
-test('library progress combines scan probes, metadata, and segments without duplicating status notes', async () => {
+test('library progress combines scan probes, metadata, and segments into the subtitle, the pill and the progress line', async () => {
   const startedAt = hoursAgo(0.1)
   const handedOffAt = hoursAgo(0.09)
   stub({
@@ -652,7 +691,7 @@ test('library progress combines scan probes, metadata, and segments without dupl
     '/api/v1/jobs': () => json({
       items: [
         { id: 'seg-1', kind: 'segments', key: 'a', state: 'running', started_at: handedOffAt, tasks: { total: 5, done: 1, failed: 0 } },
-        { id: 'meta-1', kind: 'metadata', key: 'a', state: 'running', started_at: handedOffAt, tasks: { total: 16, done: 11, failed: 0 } },
+        { id: 'meta-1', kind: 'metadata', key: 'a', state: 'running', started_at: handedOffAt, tasks: { total: 16, done: 11, failed: 2 } },
         { id: 'scan-1', kind: 'scan', key: 'a', state: 'running', started_at: startedAt, progress: { phase: 'walked', found: 256, dir: '' }, tasks: { total: 257, done: 79, failed: 0 } },
       ],
     }),
@@ -665,15 +704,40 @@ test('library progress combines scan probes, metadata, and segments without dupl
 
   const card = rowOf('Anime').closest('li')!
   expect(within(card).getByText('Scanning')).toBeInTheDocument()
-  expect(within(card).getByText('Scanning · 91 of 278')).toBeInTheDocument()
+  // The subtitle holds the counts without the job's name, and the failed ones apart.
+  const note = card.querySelector('.library-card-progress-note')!
+  expect(note.textContent).toBe('91 of 278 · 2 failed')
+  expect(within(note as HTMLElement).getByText('2 failed')).toHaveClass('neg-text')
+  // The pill carries the share; the ring is decorative.
+  expect(card.querySelector('.pill-pct')).toHaveTextContent('33%')
+  expect(card.querySelector('.pill-ring')).toHaveAttribute('aria-hidden', 'true')
   const bar = within(card).getByRole('progressbar', { name: 'Anime progress' })
   expect(bar).toHaveAttribute('aria-valuenow', '33')
+  expect(bar).toHaveAttribute('aria-valuemin', '0')
+  expect(bar).toHaveAttribute('aria-valuemax', '100')
+  expect(card.querySelector('.library-card-progress')).toBeNull()
 
+  // Unfolded, a running job adds no row to the attention list: the header shows it.
   fireEvent.click(rowOf('Anime'))
   const details = await screen.findByRole('group', { name: 'Anime details' })
-  expect(within(details).getByText('Scan is running.')).toBeInTheDocument()
-  expect(within(details).getAllByText('Metadata refresh is running.')).toHaveLength(1)
-  expect(within(details).getByText('Intro and credits detection is running.')).toBeInTheDocument()
+  expect(within(details).queryByText(/is running/)).toBeNull()
+  expect(within(details).getByText('178 files are not probed')).toBeInTheDocument()
+})
+
+test('the subtitle has no failed part when nothing failed', async () => {
+  stub({
+    '/api/v1/libraries': () => json({ items: [lib('a', 'Anime', { kind: 'shows', last_scan_at: hoursAgo(1) })] }),
+    '/api/v1/jobs': () => json({ items: [
+      { id: 'seg-1', kind: 'segments', key: 'a', state: 'running', started_at: hoursAgo(0.1), tasks: { total: 3640, done: 346, failed: 0 } },
+    ] }),
+    '/api/v1/admin/dashboard': () => json(dashboard()),
+  })
+  renderLibraries()
+  await screen.findByText('Anime')
+  const card = rowOf('Anime').closest('li')!
+  expect(card.querySelector('.library-card-progress-note')!.textContent).toBe('346 of 3,640')
+  expect(card.querySelector('.library-card-progress-note .neg-text')).toBeNull()
+  expect(card.querySelector('.pill-pct')).toHaveTextContent('10%')
 })
 
 test('completed sibling jobs in the active batch stay counted while scan probes finish', async () => {
@@ -695,11 +759,11 @@ test('completed sibling jobs in the active batch stay counted while scan probes 
   await screen.findByText('Anime')
 
   const card = rowOf('Anime').closest('li')!
-  expect(within(card).getByText('Scanning · 221 of 278')).toBeInTheDocument()
+  expect(card.querySelector('.library-card-progress-note')!.textContent).toBe('221 of 278')
   expect(within(card).getByRole('progressbar', { name: 'Anime progress' })).toHaveAttribute('aria-valuenow', '79')
 })
 
-test('a library walking files shows found count, and segments-only shows Detecting segments', async () => {
+test('a library walking files shows the found count and an indeterminate line; segments-only shows its share', async () => {
   stub({
     '/api/v1/libraries': () => json({ items: [lib('a', 'Films'), lib('b', 'Anime', { kind: 'shows', last_scan_at: hoursAgo(1) })] }),
     '/api/v1/jobs': () => json({
@@ -715,11 +779,16 @@ test('a library walking files shows found count, and segments-only shows Detecti
 
   const films = rowOf('Films').closest('li')!
   expect(within(films).getByText('Walking files · 42 found')).toBeInTheDocument()
-  expect(within(films).queryByRole('progressbar')).toBeNull()
+  const line = within(films).getByRole('progressbar', { name: 'Films progress' })
+  expect(line).not.toHaveAttribute('aria-valuenow')
+  expect(line).toHaveAttribute('data-indeterminate')
+  expect(films.querySelector('.pill-pct')).toBeNull()
+  expect(films.querySelector('.pill-ring')).toBeNull()
 
   const anime = rowOf('Anime').closest('li')!
   expect(within(anime).getByText('Detecting segments')).toBeInTheDocument()
-  expect(within(anime).getByText('Detecting segments · 2 of 5')).toBeInTheDocument()
+  expect(anime.querySelector('.library-card-progress-note')!.textContent).toBe('2 of 5')
+  expect(anime.querySelector('.pill-pct')).toHaveTextContent('40%')
 })
 
 test('Edit library splits its settings into sections and opens General for a name error', async () => {

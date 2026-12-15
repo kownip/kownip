@@ -1,7 +1,7 @@
 // Pieces the Segments pages share: whether detection is on, the timeline bar, the kind chips and "Detect now".
 import { ErrorIcon, LockIcon, useErrorToast, useToast } from '@kow/shared'
 import { useSettings } from '../api/queries/settings'
-import { useDetectSegments, type AdminSegment, type DetectTarget, type SegmentKind } from '../api/queries/segments'
+import { useDetectSegments, type AdminSegment, type DetectTarget, type SegmentKind } from '../../queries/segments'
 import { SEGMENTS_PATH } from '../components/navItems'
 import { Link, useNavigate } from '../router'
 import { settingsKey } from './settingsModel'

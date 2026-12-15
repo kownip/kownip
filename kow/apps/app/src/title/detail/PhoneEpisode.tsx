@@ -79,10 +79,10 @@ export function PhoneEpisodeRow({ ep, progress, onOpen, monitor, swipes = {}, ha
     (the only time left), round actions (From start when part watched, Watched, Subtitles, More:
     the rest of the wide screen's "…" menu), the overview (four lines, a tap opens the rest), then the credits, the file
     and the links. Playing closes the sheet first, so the player is not under it. */
-export function EpisodeSheet({ ep, season, links, progress, eyebrow, play, onClose, rememberReturn, searches = [], acq, admin = false, actions, onChoose }: {
+export function EpisodeSheet({ ep, season, links, progress, eyebrow, play, onClose, rememberReturn, adminEntries = [], acq, admin = false, actions, onChoose }: {
   ep: EpisodeListItem; season: Season; links: (episode?: Episode) => Link[]; progress?: Progress | null; eyebrow: string; play: Play; onClose: () => void; rememberReturn?: () => void
-  /** An administrator's Search and Manual Search: in More, or as round actions for an episode not held. */
-  searches?: MenuEntry[]
+  /** An administrator's searches, and Intro and credits for an episode held: in More, or as round actions for an episode not held. */
+  adminEntries?: MenuEntry[]
   /** What moss does to fetch the episode, while it is not held: the progress, the actions and the card. */
   acq?: EpisodeActivity | null; admin?: boolean; actions?: AcquisitionActions; onChoose?: () => void
 }) {
@@ -105,16 +105,16 @@ export function EpisodeSheet({ ep, season, links, progress, eyebrow, play, onClo
         </div>
       </div>
       {owned
-        ? <SheetActions ep={ep} progress={progress} title={title} eyebrow={eyebrow} play={play} onClose={onClose} rememberReturn={rememberReturn} overview={overview} searches={searches} />
+        ? <SheetActions ep={ep} progress={progress} title={title} eyebrow={eyebrow} play={play} onClose={onClose} rememberReturn={rememberReturn} overview={overview} adminEntries={adminEntries} />
         : acq && actions
         ? <>
-            <SheetAcquisition a={acq} admin={admin} actions={actions} onChoose={onChoose} searches={searches} />
+            <SheetAcquisition a={acq} admin={admin} actions={actions} onChoose={onChoose} searches={adminEntries} />
             {overview}
           </>
         : <>
-            {searches.length > 0 && (
+            {adminEntries.length > 0 && (
               <ActionRow label="Episode actions">
-                {searches.flatMap((entry) => (typeof entry === 'object' && 'onSelect' in entry
+                {adminEntries.flatMap((entry) => (typeof entry === 'object' && 'onSelect' in entry
                   ? [<LabelledAction key={entry.key ?? entry.label} label={entry.disabled ? entry.label : entry.label.replace(/ Search…?$/, '')} name={entry.label.replace('…', '')} icon={entry.icon} busy={entry.disabled} onClick={entry.onSelect} />]
                   : []))}
               </ActionRow>
@@ -126,8 +126,8 @@ export function EpisodeSheet({ ep, season, links, progress, eyebrow, play, onClo
   )
 }
 
-function SheetActions({ ep, progress, title, eyebrow, play, onClose, rememberReturn, overview, searches }: {
-  ep: OwnedEpisode; progress?: Progress | null; title: string; eyebrow: string; play: Play; onClose: () => void; rememberReturn?: () => void; overview: ReactNode; searches: MenuEntry[]
+function SheetActions({ ep, progress, title, eyebrow, play, onClose, rememberReturn, overview, adminEntries }: {
+  ep: OwnedEpisode; progress?: Progress | null; title: string; eyebrow: string; play: Play; onClose: () => void; rememberReturn?: () => void; overview: ReactNode; adminEntries: MenuEntry[]
 }) {
   const download = useDownload()
   const toggleWatched = useWatchedToggle()
@@ -159,7 +159,7 @@ function SheetActions({ ep, progress, title, eyebrow, play, onClose, rememberRet
         {partial && <LabelledAction label="From start" name={fromStart!.label} icon={<RefreshIcon />} onClick={fromStart!.onSelect} />}
         <LabelledAction label={watched ? 'Unwatched' : 'Watched'} name={markWatched!.label} icon={<CheckIcon />} pressed={watched} onClick={markWatched!.onSelect} />
         <LabelledMenu label="Subtitles" selection="single" items={subtitleItems(choices, subtitle, selectSubtitle)} triggerLabel={`Subtitles: ${active?.label ?? 'Off'}`} icon={<SubtitlesIcon />} />
-        <LabelledMenu label="More" menuLabel="More for this episode" items={menuGroups(partial ? [] : [fromStart!], searches, more)} icon={<DotsIcon />} />
+        <LabelledMenu label="More" menuLabel="More for this episode" items={menuGroups(partial ? [] : [fromStart!], adminEntries, more)} icon={<DotsIcon />} />
       </ActionRow>
       {overview}
       {reporting && <ReportProblemDialog kind="episode" id={ep.id} name={`${eyebrow} · ${title}`} onClose={() => setReporting(false)} />}

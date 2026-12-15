@@ -63,7 +63,7 @@ fn timeout_for(windows: &[Window]) -> Duration {
 /// Runs `cmd` for at most `timeout`, or until `cancel` fires. A child still
 /// running then is killed and reaped, and the error says which. Its stderr
 /// goes to `stderr_file`.
-async fn run_bounded(
+pub(super) async fn run_bounded(
     mut cmd: Command,
     timeout: Duration,
     stderr_file: &Path,

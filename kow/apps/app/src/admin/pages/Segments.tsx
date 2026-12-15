@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import { useQueries } from '@tanstack/react-query'
 import { TextInput } from '@kow/shared'
-import { useSegmentScope, useSegmentTitleSearch, seriesInfoQuery } from '../api/queries/segments'
+import { useSegmentScope, useSegmentTitleSearch, seriesInfoQuery } from '../../queries/segments'
 import { Link } from '../router'
 import { RULE_LABEL, itemPath, ruleOf, seriesPath } from './segmentsModel'
 import './Segments.css'

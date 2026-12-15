@@ -1,15 +1,17 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { InfoIcon, isKeyboardInput, useAuth, scrollBehavior, reducedMotion } from '@kow/shared'
+import { InfoIcon, ScanIcon, isKeyboardInput, useAuth, scrollBehavior, reducedMotion, type MenuEntry } from '@kow/shared'
 import { seriesResumeQuery } from '../../queries/titles'
 import { type Progress } from '../playback'
 import { useSeriesMonitoring } from '../Monitoring'
 import { episodeActivity, useAcquisitionActions, useImportRefresh, useTitleAcquisition } from '../acquisition'
 import { ChipCount, OverviewStrip, segmentLabel, segmentState, type SeasonCount } from '../AcquisitionStatus'
 import { usePhoneLayout } from '../../phone/PhoneChrome'
+import { mainFile } from '../titleMore'
+import { SegmentsDialog } from '../SegmentsDialog'
 import { type SwipeChoices } from '../SwipeRow'
 import { useSwipes, type SwipeSlot } from '../swipeActions'
-import { type Episode, type EpisodeListItem, type OwnedEpisode, type Play, type RowMonitor, type Season, type Series, episodeEyebrow, episodeKey, isOwned, seasonName } from './model'
+import { type Episode, type EpisodeListItem, type OwnedEpisode, type Play, type RowMonitor, type Season, type Series, episodeEyebrow, episodeKey, episodePlace, isOwned, seasonName } from './model'
 import { useEpisodeSearches } from './episodeSearches'
 import { useListAfterPage, useListedSeasons, useSeriesGuide, useWatchedToggle } from './hooks'
 import { EpisodeDetails, SeasonDetails, episodeLinks, seasonCurrent } from './EpisodeDetails'
@@ -53,6 +55,13 @@ export function SeasonList({ series, progress, progressPending, play, onCurrent,
   }
   const monitoring = useSeriesMonitoring(series.id)
   const searches = useEpisodeSearches(series, monitoring)
+  /** The episode whose Intro and credits dialog is open. */
+  const [segmentsOf, setSegmentsOf] = useState<EpisodeListItem>()
+  /** An administrator's entries for an episode: the searches, then Intro and credits when the episode has a file. */
+  const adminEntries = (e: EpisodeListItem): MenuEntry[] => [
+    ...searches.entries(e),
+    ...(admin && isOwned(e) && mainFile(e.files) ? [{ label: 'Intro and credits…', icon: <ScanIcon />, onSelect: () => setSegmentsOf(e) }] : []),
+  ]
   const swipeSettings = useSwipes()
   const toggleWatched = useWatchedToggle()
   /** An administrator's dimming for a row; nothing for anyone else. */
@@ -277,21 +286,27 @@ export function SeasonList({ series, progress, progressPending, play, onCurrent,
         {phone ? items.map((e) => <PhoneEpisodeRow key={isOwned(e) ? e.id : `${e.season_number}-${e.number}`} ep={e} progress={isOwned(e) ? progress.get(e.id) : undefined} onOpen={() => setSheet(e)} monitor={monitorOf(e)} swipes={swipesOf(e)}
           acq={activityOf(e)} searching={searches.searching(e)} justAdded={justAdded(e.season_number, e.number)} />)
         : items.map((e) => !isOwned(e) ? <MissingRow key={episodeKey(e)} ep={e} monitor={monitorOf(e)} searches={searches.entries(e)} searching={searches.searching(e)} acq={activityOf(e)} admin={admin} actions={acqActions} onChoose={searches.choose(e)} selected={episodeKey(e) === selectedId} onSelect={() => pick(episodeKey(e))} onFocus={() => { stopFollowing.current(); setPicked({ season: season.number, id: episodeKey(e) }); if (isKeyboardInput()) followFocused() }} onDetails={() => setDetails(episodeKey(e))} /> : (
-          <EpisodeRow key={e.id} ep={e} monitor={monitorOf(e)} searches={searches.entries(e)} searching={searches.searching(e)} acq={activityOf(e)} justAdded={justAdded(e.season_number, e.number)} progress={progress.get(e.id)} eyebrow={episodeEyebrow(series.title, season, e)} selected={e.id === selectedId} play={play}
+          <EpisodeRow key={e.id} ep={e} monitor={monitorOf(e)} adminEntries={adminEntries(e)} searching={searches.searching(e)} acq={activityOf(e)} justAdded={justAdded(e.season_number, e.number)} progress={progress.get(e.id)} eyebrow={episodeEyebrow(series.title, season, e)} selected={e.id === selectedId} play={play}
             onSelect={() => pick(e.id)} onFocus={() => { stopFollowing.current(); setPicked({ season: season.number, id: e.id }); if (isKeyboardInput()) followFocused() }} onDetails={() => setDetails(e.id)} rememberReturn={() => { returningEpisode = { seriesId: series.id, season: season.number, episodeId: e.id } }} />
         ))}
       </ul>
-      {phone && sheetEp && <EpisodeSheet ep={sheetEp} season={season} searches={searches.entries(sheetEp)} links={(full) => episodeLinks(series, sheetEp, full)} progress={isOwned(sheetEp) ? progress.get(sheetEp.id) : undefined} eyebrow={episodeEyebrow(series.title, season, sheetEp)} play={play} onClose={() => setSheet(undefined)}
+      {phone && sheetEp && <EpisodeSheet ep={sheetEp} season={season} adminEntries={adminEntries(sheetEp)} links={(full) => episodeLinks(series, sheetEp, full)} progress={isOwned(sheetEp) ? progress.get(sheetEp.id) : undefined} eyebrow={episodeEyebrow(series.title, season, sheetEp)} play={play} onClose={() => setSheet(undefined)}
         acq={activityOf(sheetEp)} admin={admin} actions={acqActions} onChoose={searches.choose(sheetEp)}
         rememberReturn={isOwned(sheetEp) ? () => { returningEpisode = { seriesId: series.id, season: season.number, episodeId: sheetEp.id } } : undefined} />}
       {!phone && details && items.some((e) => episodeKey(e) === details) && <EpisodeDetails items={items} current={details} onStep={(key) => { setDetails(key); select(key) }} series={series} season={season} progress={progress} play={play}
-        searches={searches.entries} onClose={() => setDetails(undefined)} rememberReturn={(id) => { returningEpisode = { seriesId: series.id, season: season.number, episodeId: id } }} />}
+        adminEntries={adminEntries} onClose={() => setDetails(undefined)} rememberReturn={(id) => { returningEpisode = { seriesId: series.id, season: season.number, episodeId: id } }} />}
       {seasonInfo !== undefined && seasons.some((s) => s.number === seasonInfo) && (
         <SeasonDetails series={series} seasons={seasons} number={seasonInfo} episodes={guide.data?.items ?? []} progress={progress} play={play}
           onStep={(n) => { setSeasonInfo(n); chooseSeason(n) }} onClose={() => setSeasonInfo(undefined)}
           rememberReturn={(n, id) => { returningEpisode = { seriesId: series.id, season: n, episodeId: id } }} />
       )}
       {searches.dialog}
+      {segmentsOf?.id && mainFile(segmentsOf.files) && (
+        <SegmentsDialog series={series} onClose={() => setSegmentsOf(undefined)} episode={{
+          id: segmentsOf.id, season: segmentsOf.season_number, fileId: mainFile(segmentsOf.files)!.id, fileCount: segmentsOf.files.length,
+          name: [episodePlace(season, segmentsOf.number), segmentsOf.title].filter(Boolean).join(' · '),
+        }} />
+      )}
     </section>
   )
 }

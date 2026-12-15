@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import type { Job } from '../api/queries/jobs'
 import {
   StateCanceledIcon,
@@ -9,18 +9,38 @@ import {
   StateTriangleIcon,
 } from '@kow/shared'
 import { jobStateKey, jobStateLabel } from './jobsModel'
-import type { StatusKind } from './librariesModel'
+import { progressPercent, type LibraryProgressView, type StatusKind } from './librariesModel'
+
+const num = (n: number) => n.toLocaleString('en-GB')
 
 export const Dash = ({ title }: { title?: string }) => (
   <span className="dash" aria-label="none" title={title}>—</span>
 )
 
-/** The running state's pill: a half-filled ring, so the shape says running without colour. */
-export function RunPill({ children }: { children: ReactNode }) {
+/** The running state's pill: a half-filled ring, so the shape says running without colour. With a `percent`, the ring
+    shows the share done and the number follows the label; both are for the eye, the progress line holds the values. */
+export function RunPill({ children, percent }: { children: ReactNode; percent?: number }) {
   return (
     <span className="pill">
-      <StateRunningIcon />
+      {percent === undefined
+        ? <StateRunningIcon />
+        : <span className="pill-ring" aria-hidden="true" style={{ '--pill-p': percent / 100 } as CSSProperties} />}
       <span className="pill-label">{children}</span>
+      {percent !== undefined && <span className="pill-pct">{percent}%</span>}
+    </span>
+  )
+}
+
+/** The words under a running library's name: "346 of 3,640", then " · 1 failed" in the negative colour; with no
+    total yet, the walk's own words. `percent` adds the share at the end, for a screen where the pill has no room. */
+export function ProgressNote({ progress, percent }: { progress: LibraryProgressView; percent?: boolean }) {
+  const { counts } = progress
+  if (!counts) return <span className="library-card-progress-note">{progress.walk}</span>
+  return (
+    <span className="library-card-progress-note">
+      {num(counts.done)} of {num(counts.total)}
+      {counts.failed > 0 && <> · <span className="neg-text">{num(counts.failed)} failed</span></>}
+      {percent && <> · {progressPercent(counts)}%</>}
     </span>
   )
 }
@@ -41,8 +61,8 @@ export function statusLabel(kind: StatusKind, job: Job | undefined): string {
 }
 
 /** The library state, in the same words and shapes the live page has always used. */
-export function StatusPill({ kind, job }: { kind: StatusKind; job: Job | undefined }) {
-  if (kind === 'running') return <RunPill>{statusLabel(kind, job)}</RunPill>
+export function StatusPill({ kind, job, percent }: { kind: StatusKind; job: Job | undefined; percent?: number }) {
+  if (kind === 'running') return <RunPill percent={percent}>{statusLabel(kind, job)}</RunPill>
   if (kind === 'new') {
     return (
       <span className="pill">

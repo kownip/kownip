@@ -1,11 +1,11 @@
 import { useState, type ReactNode } from 'react'
-import { BookmarkIcon, ConfirmDialog, FileVideoIcon, HistoryIcon, SearchIcon, TrashIcon, WrenchIcon, useAcquisition, useAuth, type MenuEntry } from '@kow/shared'
+import { BookmarkIcon, ConfirmDialog, FileVideoIcon, HistoryIcon, ScanIcon, SearchIcon, TrashIcon, WrenchIcon, useAcquisition, useAuth, type MenuEntry } from '@kow/shared'
 import './TitleActions.css'
 
-export type TitleAction = 'files' | 'history' | 'monitoring' | 'edit' | 'delete'
+export type TitleAction = 'files' | 'history' | 'segments' | 'monitoring' | 'edit' | 'delete'
 type Entry = { id: TitleAction | 'search'; label: string; icon: ReactNode; /** Only on a server that finds and downloads new media. */ acquisition?: true }
 
-/** The admin actions in Sonarr's order and groups: search; the files and the history; monitoring, edit and delete.
+/** The admin actions in Sonarr's order and groups: search; the files, the history and (for a series) the intro and credits; monitoring, edit and delete.
     A divider goes between two groups. Without acquisition there is nothing to search for or to monitor. */
 export function titleActionGroups(kind: 'movie' | 'series', acquisition: boolean): Entry[][] {
   const groups: Entry[][] = [
@@ -13,6 +13,7 @@ export function titleActionGroups(kind: 'movie' | 'series', acquisition: boolean
     [
       { id: 'files', label: kind === 'series' ? 'Manage Episodes' : 'Manage Files', icon: <FileVideoIcon /> },
       { id: 'history', label: 'History', icon: <HistoryIcon /> },
+      ...(kind === 'series' ? [{ id: 'segments' as const, label: 'Intro and Credits', icon: <ScanIcon /> }] : []),
     ],
     [
       { id: 'monitoring', label: kind === 'series' ? 'Series Monitoring' : 'Monitoring', icon: <BookmarkIcon />, acquisition: true },

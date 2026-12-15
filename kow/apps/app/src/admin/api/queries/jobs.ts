@@ -193,6 +193,7 @@ export function useSchedulerQueue(enabled = true) {
 }
 
 export type Schedule = components['schemas']['Schedule']
+export type Schedules = ApiAnswer<'get', '/api/v1/admin/schedules'>
 export type ScheduleRun = ApiAnswer<'post', '/api/v1/admin/schedules/{id}/run'>
 
 export const schedulesKey = ['schedules'] as const
@@ -202,6 +203,17 @@ export const schedulesQuery = () => queryOptions({ queryKey: schedulesKey, query
 export function useSchedules() {
   const refresh = useRefreshInterval()
   return useQuery({ ...schedulesQuery(), refetchInterval: refresh })
+}
+
+/** When a library's own scan runs next: null when none is planned (a manual schedule) or the list holds no scan for
+    it. It reads the one schedule list, so every library's card shares a single request. */
+export function useLibraryNextScan(libraryId: string) {
+  const refresh = useRefreshInterval()
+  return useQuery({
+    ...schedulesQuery(),
+    refetchInterval: refresh,
+    select: (list) => list.items.find((item) => item.scope === 'library' && (item.library_id ?? item.id) === libraryId)?.next_run ?? null,
+  })
 }
 
 /** "Run now" on a schedule: starts its job at `requested`, or raises the one that is already active.

@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router'
 import { AuthProvider } from '@kow/shared'
 import { PagesMount } from '../testMount'
 import { adminPath } from '../router'
-import type { AdminSegment, SegmentFile } from '../api/queries/segments'
+import type { AdminSegment, SegmentFile } from '../../queries/segments'
 
 const seg = (o: Partial<AdminSegment> & Pick<AdminSegment, 'kind' | 'start_ms' | 'end_ms'>): AdminSegment =>
   ({ final: false, source: 'fingerprint', confidence: 0.9, locked: false, ...o })
@@ -174,7 +174,7 @@ test('Detect now reads the file again once its job has ended', async () => {
   server.fetcher.mockImplementation(async (url: string, init?: RequestInit) => {
     const path = url.split('?')[0]
     if (path === '/api/v1/admin/segments/detect') return new Response(JSON.stringify({ job_id: 'j1', promoted: false }), { status: 200 })
-    if (path === '/api/v1/jobs/j1') return new Response(JSON.stringify({ id: 'j1', state: 'completed' }), { status: 200 })
+    if (path === '/api/v1/jobs/j1') return new Response(JSON.stringify({ id: 'j1', state: 'completed', tasks: { total: 1, done: 1, failed: 0 } }), { status: 200 })
     if (path === '/api/v1/admin/segments/files/f1' && (init?.method ?? 'GET') === 'GET') reads++
     return real(url, init)
   })

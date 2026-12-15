@@ -26,6 +26,10 @@ export interface ProgressBarProps {
   decimals?: number
   /** Animate the sweep; false for a bar that is not attached to a running job. */
   running?: boolean
+  /** `line` draws only the track, with no text line: a hairline for the lower edge of a header. */
+  variant?: 'block' | 'line'
+  /** The total is not known: a sweep crosses the track and the ARIA value is left out. `line` only. */
+  indeterminate?: boolean
 }
 
 export function ProgressBar({
@@ -35,7 +39,10 @@ export function ProgressBar({
   text,
   decimals = 0,
   running = true,
+  variant = 'block',
+  indeterminate = false,
 }: ProgressBarProps) {
+  const line = variant === 'line'
   const pct = clampPct(total > 0 ? (done / total) * 100 : 0)
   const reduced = reducedMotion()
   const [shown, setShown] = useState(0)
@@ -67,21 +74,24 @@ export function ProgressBar({
   }, [pct, reduced])
 
   return (
-    <div className="live-bar">
-      <div className="bar-l">
-        {text ?? <span>{num(done)} of {num(total)}</span>}
-        <span>{pct.toFixed(decimals)}%</span>
-      </div>
+    <div className={line ? 'live-bar live-bar-line' : 'live-bar'}>
+      {!line && (
+        <div className="bar-l">
+          {text ?? <span>{num(done)} of {num(total)}</span>}
+          <span>{pct.toFixed(decimals)}%</span>
+        </div>
+      )}
       <div
         className="bar"
         role="progressbar"
         aria-label={label}
-        aria-valuenow={Math.round(pct)}
+        aria-valuenow={indeterminate ? undefined : Math.round(pct)}
         aria-valuemin={0}
         aria-valuemax={100}
-        data-running={running ? '' : undefined}
+        data-running={running && !indeterminate ? '' : undefined}
+        data-indeterminate={indeterminate ? '' : undefined}
       >
-        <i style={{ width: `${reduced ? pct : shown}%` }} />
+        <i style={indeterminate ? undefined : { width: `${reduced ? pct : shown}%` }} />
       </div>
     </div>
   )

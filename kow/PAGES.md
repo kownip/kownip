@@ -355,11 +355,25 @@ logic is in `otherAppsModel.ts`.
 ## A library's own page
 
 The Library page uses accordion cards. Each card shows a chevron, a library icon, the name,
-the path, an item count, and the scan state. Select a card or press Enter to expand its details.
-Only one card opens at a time. The
-details show library facts, counts, and status notes. Changes to scan interval and automatic
-metadata save immediately. The details also offer Scan library, Refresh metadata, Open library,
-and a pencil to edit the library. In select mode, a row click toggles selection.
+an item count, and the scan state. Select a card or press Enter to expand its details.
+Only one card opens at a time.
+
+While a job runs, the card shows its progress in three places and no extra row (so a running card is as tall as an
+idle one). A subtitle under the name gives the counts ("346 of 3,640", then "· 1 failed" in the negative colour; with
+no total yet, the scan walk's words). The state pill shows the share ("Detecting segments 10%") with a determinate
+ring; with no total it keeps the running icon and no number. A 2px progress line on the header's lower edge is the real
+`progressbar` (the card's bottom rim when folded, clipped to its corners; the divider above the details when open);
+with no total it is indeterminate (a sweep, no ARIA value). On a phone the pill has no room for the share, so the
+subtitle is a third line and ends with it. The state column is wide enough for the longest label and "100%", and a pill
+never leaves its cell.
+
+The unfolded details show, top to bottom: the number strip; a "Needs attention" list (never scanned, failed files with
+a View files link to the last scan's job page, counts unavailable, titles with no metadata match, files not probed, and
+queued or paused jobs; a running job adds no row; the list is not drawn when empty); a read-only facts strip (Folder with
+the storage type, Scan schedule with the next planned run, Last scan, Metadata lookup); then the actions Scan library,
+Refresh metadata, Open library and Edit library. The schedule and metadata lookup are changed in Edit library, not in the
+details. The phone sheet has the same list on its Overview tab, and read-only schedule rows on its Schedule tab.
+In select mode, a row click toggles selection.
 
 The row menu also has **Rename files** (`components/RenameDialog.tsx`, a `Drawer variant="modal"`). It asks moss for a
 rename preview (`POST /admin/libraries/{id}/rename-preview`) and lists each file that would change: a status tag (green

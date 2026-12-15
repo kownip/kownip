@@ -1,10 +1,10 @@
-/* Skip segments in the portal: a file's segments and every source's candidates, the admin edits, what detection reads
-   (scope), and "detect now". */
-import { queryOptions, skipToken, useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+/* Skip segments, for an administrator: a file's segments and every source's candidates, the edits, what detection reads
+   (scope), and "detect now". The portal and the title pages use them. */
+import { queryOptions, skipToken, useIsMutating, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
-import { api, isActiveState, searchCatalog, type ApiAnswer, type ApiBody, type components } from '@kow/shared'
-import { loadFiles, loadSeries } from '../../../queries/titleCalls'
-import { useJob } from './jobs'
+import { POLL, api, apiUrl, isActiveState, jobsKeys, searchCatalog, useJob, type ApiAnswer, type ApiBody, type components } from '@kow/shared'
+import { useStreamLive } from '../events/EventStream'
+import { loadFiles, loadSeries } from './titleCalls'
 
 type S = components['schemas']
 export type SegmentFile = S['SegmentFile']
@@ -35,6 +35,14 @@ const scopeQuery = () => queryOptions({ queryKey: segmentKeys.scope, queryFn: ()
 export function useSegmentFile(id: string | undefined) {
   return useQuery(fileQuery(id))
 }
+
+/** The pictures of a part of a file, as one JPEG: `count` pictures of TILE_W by TILE_H pixels side by side, evenly spaced.
+    moss reads them from the file when it is asked and keeps nothing; the browser keeps the image. */
+export const FRAME_W = 160
+export const FRAME_H = 90
+export const MAX_FRAMES = 100
+export const framesUrl = (fileId: string, { start_ms, len_ms }: { start_ms: number; len_ms: number }, count: number) =>
+  apiUrl('/api/v1/admin/segments/files/{id}/frames', { path: { id: fileId }, query: { start_ms, len_ms, count } })
 
 /** Every probed episode file of a series, with its segments. */
 export function useSegmentSeries(id: string | undefined) {
@@ -132,21 +140,58 @@ export function useSetSeriesScope() {
   })
 }
 
-/** Reads a series, a season, a movie or a file now. Answers with the job. The job is followed like any job (the event
-    stream reads it again on a change; it is polled only while the stream is down), and when it ends the segment views
-    are read again, so the new times show without a reload. */
-export function useDetectSegments() {
+/** The key of a target's job: moss has at most one active "detect now" job per key. */
+export const detectKey = (target: DetectTarget) => `${target.kind}:${target.id}`
+
+/** The detection jobs that wait or run: "detect now" and the scheduled ones of the libraries. Under the jobs key, so a job's change reads them again. */
+const activeDetectionsQuery = () =>
+  queryOptions({
+    queryKey: [...jobsKeys.all, 'detection'],
+    queryFn: async () => (await api.get('/api/v1/jobs', { query: { state: 'queued,running,paused' } })).items.filter((j) => j.kind === 'segments.now' || j.kind === 'segments'),
+    staleTime: 0,
+  })
+
+const refreshSegments = (client: QueryClient) =>
+  client.invalidateQueries({ predicate: ({ queryKey: [head, part] }) => head === 'segments' && (part === 'file' || part === 'series' || part === 'scope') })
+
+/** Queues a job that reads a series, a season, a movie or a file now. Answers with the job. `job` is that job, followed
+    like any job (the event stream reads it again on a change; it is polled only while the stream is down). When it ends
+    the segment views are read again, so the new times show without a reload. With `join`, a job for one of these
+    targets that already waits or runs is followed from the start.
+
+    `handedOver`: the job ended and compared nothing, as the scheduled job of the library (`libraryId`) reads the same
+    files now. moss reads a file once, so that job compares them. The segment views are read again until it ends. */
+export function useDetectSegments(join: readonly DetectTarget[] = [], libraryId?: string) {
   const queryClient = useQueryClient()
+  const live = useStreamLive('job')
   const [jobId, setJobId] = useState<string>()
-  const state = useJob(jobId).data?.state
+  const active = useQuery({ ...activeDetectionsQuery(), enabled: join.length > 0, refetchInterval: live ? false : POLL.watch })
+  const keys = join.map(detectKey)
+  const found = active.data?.find((j) => j.kind === 'segments.now' && keys.includes(j.key))
+  if (!jobId && found) setJobId(found.id)
+  const job = useJob(jobId, live ? false : POLL.live).data
+  const state = job?.state
   const refreshed = useRef<string>(undefined)
+  const comparedNothing = job?.state === 'completed' && !job.result && job.tasks.failed === 0
+  const handedOver = comparedNothing && !!active.data?.some((j) => j.kind === 'segments' && (!libraryId || j.key === libraryId))
   useEffect(() => {
     if (!jobId || !state || isActiveState(state) || refreshed.current === jobId) return
     refreshed.current = jobId
-    void queryClient.invalidateQueries({ predicate: ({ queryKey: [head, part] }) => head === 'segments' && (part === 'file' || part === 'series' || part === 'scope') })
+    void refreshSegments(queryClient)
   }, [jobId, state, queryClient])
-  return useMutation({
+  useEffect(() => {
+    if (!handedOver) return
+    const timer = setInterval(() => void refreshSegments(queryClient), POLL.watch)
+    // The other job ended (or the dialog closed): read the times once more.
+    return () => { clearInterval(timer); void refreshSegments(queryClient) }
+  }, [handedOver, queryClient])
+  const detect = useMutation({
     mutationFn: (body: DetectTarget) => api.post('/api/v1/admin/segments/detect', { body }),
-    onSuccess: (res) => { refreshed.current = undefined; setJobId(res.job_id) },
+    onSuccess: (res) => {
+      refreshed.current = undefined
+      setJobId(res.job_id)
+      return queryClient.invalidateQueries({ queryKey: jobsKeys.all })
+    },
   })
+  return { ...detect, job, handedOver }
 }

@@ -19,6 +19,13 @@
 }
 &[data-reduced-motion] .live-bar .bar[data-running] i::after { opacity: 0; }
 
+/* The line variant: only the track, two pixels high, the fill in the accent. The caller places it and clips it. */
+.live-bar.live-bar-line .bar { height: 2px; border-radius: 0; overflow: hidden; background: var(--glass-line); }
+.live-bar.live-bar-line .bar i { background: var(--accent); }
+/* No total: a segment of the track crosses it (the same sweep). Reduced motion pulses the whole track instead. */
+.live-bar.live-bar-line .bar[data-indeterminate] i { width: 40%; animation: kow-bar-sweep var(--dur-loop-slow) var(--ease-in-out) infinite; --reduced-animation: var(--reduced-pulse); }
+&[data-reduced-motion] .live-bar.live-bar-line .bar[data-indeterminate] i { width: 100%; }
+
 }
 
 @keyframes kow-bar-sweep {

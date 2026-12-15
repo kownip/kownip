@@ -117,7 +117,7 @@
   --font-display: "Open Sauce Sans", var(--font); /* big titles on the pre-app screens; the logo's face, bold only */
   --fs-display: clamp(34px, 3vw, 44px);           /* the sign-in title */
   --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
-  --fs-2xs: 11px; --fs-xs: 13px; --fs-sm: 14.5px; --fs-md: 15.5px; --fs-base: 16.5px; --fs-lg: 18.5px; --fs-title: 26.5px;
+  --fs-2xs: 11px; --fs-xs: 13px; --fs-sm: 14.5px; --fs-md: 15.5px; --fs-base: 16.5px; --fs-lg: 18.5px; --fs-xl: 22.5px; --fs-title: 26.5px;
   --fs-input-touch: 16px;                         /* the smallest text in a field on a touch screen: iOS Safari zooms the page into a smaller one */
   --lh-base: 24px;
 

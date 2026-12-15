@@ -14,13 +14,13 @@ import { DetailsBtn, IconBtn, PlayBtn } from './pieces'
 import { SubtitleMenu } from './MovieMenus'
 
 /** The episode's "…" menu on a wide screen: Play from beginning and Mark watched or unwatched, then an administrator's
-    searches, then Details, Download and Report a problem at the bottom. The phone's episode sheet lists the same actions,
+    entries, then Details, Download and Report a problem at the bottom. The phone's episode sheet lists the same actions,
     except Details: the sheet shows the details itself. */
-export function episodeMenu({ watched, playFromStart, toggleWatched, onDetails, download, onReport, searches = [] }: { watched: boolean; playFromStart: () => void; toggleWatched: () => void; onDetails: () => void; /** Left out when the episode has no file. */ download?: () => void; onReport: () => void; /** An administrator's Search and Manual Search. */ searches?: MenuEntry[] }): MenuEntry[] {
+export function episodeMenu({ watched, playFromStart, toggleWatched, onDetails, download, onReport, adminEntries = [] }: { watched: boolean; playFromStart: () => void; toggleWatched: () => void; onDetails: () => void; /** Left out when the episode has no file. */ download?: () => void; onReport: () => void; /** An administrator's searches, and Intro and credits. */ adminEntries?: MenuEntry[] }): MenuEntry[] {
   return [
     { label: 'Play from beginning', icon: <RefreshIcon />, onSelect: playFromStart },
     { label: watched ? 'Mark unwatched' : 'Mark watched', icon: <CheckIcon />, onSelect: toggleWatched },
-    ...withSeparator(searches),
+    ...withSeparator(adminEntries),
     'separator',
     { label: 'Details…', icon: <InfoIcon />, onSelect: onDetails },
     ...(download ? [{ label: 'Download', icon: <DownloadIcon />, onSelect: download }] : []),
@@ -28,11 +28,11 @@ export function episodeMenu({ watched, playFromStart, toggleWatched, onDetails, 
   ]
 }
 
-export function EpisodeRow({ ep, progress, eyebrow, selected, onSelect, onFocus, play, onDetails, rememberReturn, monitor, searches = [], searching = false, acq, justAdded }: {
+export function EpisodeRow({ ep, progress, eyebrow, selected, onSelect, onFocus, play, onDetails, rememberReturn, monitor, adminEntries = [], searching = false, acq, justAdded }: {
   ep: OwnedEpisode; progress: Progress | null | undefined; /** The series and the episode's place in it, for the player's loading screen. */ eyebrow: string; selected: boolean; onSelect: (ev: { currentTarget: Element }) => void; play: Play
   onDetails: () => void; onFocus: () => void; rememberReturn: () => void; monitor?: RowMonitor
-  /** An administrator's Search and Manual Search, in the "…" menu above Details and Download. */
-  searches?: MenuEntry[]
+  /** An administrator's searches and Intro and credits, in the "…" menu above Details and Download. */
+  adminEntries?: MenuEntry[]
   /** The episode's Search runs: the row shows a Searching lane. */
   searching?: boolean
   /** A grab that replaces the file (an upgrade): the lane on the unselected row, the card on the selected one. */
@@ -54,7 +54,7 @@ export function EpisodeRow({ ep, progress, eyebrow, selected, onSelect, onFocus,
   const thumb = thumbSrc(ep.thumb_url)
   const acts = useFoldedLabels(selected, `${partial ? left(progress) : ''}|${subtitle ?? ''}`)
   const [reporting, setReporting] = useState(false)
-  const entries = episodeMenu({ watched, playFromStart: () => playEp(0), toggleWatched: () => toggleWatched(ep.id, progress, durationMs, ep.series_id), onDetails, download: download(file), onReport: () => setReporting(true), searches })
+  const entries = episodeMenu({ watched, playFromStart: () => playEp(0), toggleWatched: () => toggleWatched(ep.id, progress, durationMs, ep.series_id), onDetails, download: download(file), onReport: () => setReporting(true), adminEntries })
   return (
     <li id={`episode-${ep.id}`} className={`td-ep${selected ? ' is-sel' : ''}${watched ? ' is-watched' : ''}${monitor?.unmonitored ? ' is-unmonitored' : ''}${acq ? ' has-acq' : ''}`} data-ep={ep.id} data-episode-playable={ep.playable || undefined}>
       <span className="td-n">{ep.number}</span>

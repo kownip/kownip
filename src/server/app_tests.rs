@@ -552,6 +552,7 @@ async fn routes() {
         "DELETE /api/v1/admin/issues/{id}",
         "GET /api/v1/items/{id}/segments",
         "GET /api/v1/admin/segments/files/{id}",
+        "GET /api/v1/admin/segments/files/{id}/frames",
         "PUT /api/v1/admin/segments/files/{id}/{kind}",
         "POST /api/v1/admin/segments/files/{id}/{kind}/lock",
         "DELETE /api/v1/admin/segments/files/{id}/{kind}",

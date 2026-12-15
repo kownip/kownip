@@ -2,6 +2,8 @@
 //!
 //! - `GET /api/v1/admin/segments/files/{id}`: a file's resolved segments,
 //!   every source's candidates (stale ones flagged) and its locked kinds.
+//! - `GET .../files/{id}/frames?start_ms&len_ms&count`: a JPEG strip of
+//!   pictures of a stretch of the file, for the times editor.
 //! - `PUT .../files/{id}/{kind}`: set a kind's spans by hand (locks it).
 //! - `POST .../files/{id}/{kind}/lock`: keep the kind's current segments.
 //! - `DELETE .../files/{id}/{kind}`: drop the manual spans and the lock, so
@@ -30,6 +32,7 @@ use moss_platform::db::Db;
 use moss_platform::identity::CurrentUser;
 use moss_platform::timestamp::Timestamp;
 
+use super::detect;
 use super::scope::{self, LibraryMode};
 use super::store::{self, Span};
 use super::tasks::{Target, Tasks};
@@ -60,6 +63,11 @@ impl Handler {
     pub fn routes(self: &Arc<Self>, mux: &mut api::Mux) {
         api::routes(mux, Arc::clone(self))
             .add("GET /api/v1/admin/segments/files/{id}", Level::Admin, file)
+            .add(
+                "GET /api/v1/admin/segments/files/{id}/frames",
+                Level::Admin,
+                frames,
+            )
             .add(
                 "PUT /api/v1/admin/segments/files/{id}/{kind}",
                 Level::Admin,
@@ -189,6 +197,81 @@ impl Handler {
 
 async fn file(State(h): State<Arc<Handler>>, Path(id): Path<String>) -> Result<Response, Failure> {
     Ok(api::write_json(StatusCode::OK, &h.file_view(&id).await?))
+}
+
+/// The longest stretch one strip covers.
+const MAX_STRIP_MS: i64 = 1_200_000;
+
+async fn frames(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let start_ms = ms_param(&request, "start_ms")?;
+    let len_ms = ms_param(&request, "len_ms")?;
+    let count = ms_param(&request, "count")?;
+    let info = h.file_info(&id).await?;
+    let Some(duration) = info.duration_ms else {
+        return Err(not_probed(&id));
+    };
+    if start_ms >= duration {
+        return Err(bad_ms("start_ms", "start_ms is past the end of the file"));
+    }
+    if !(100..=MAX_STRIP_MS).contains(&len_ms) {
+        return Err(bad_ms(
+            "len_ms",
+            format!("len_ms is not 100 to {MAX_STRIP_MS}"),
+        ));
+    }
+    if !(1..=i64::from(detect::frames::MAX_TILES)).contains(&count) {
+        return Err(bad_ms(
+            "count",
+            format!("count is not 1 to {}", detect::frames::MAX_TILES),
+        ));
+    }
+    let Some(tasks) = &h.tasks else {
+        return Err(detection_off());
+    };
+    let window = detect::Window {
+        kind: detect::WindowKind::Intro,
+        start_ms,
+        len_ms: len_ms.min(duration - start_ms),
+    };
+    let strip = tasks
+        .frames(std::path::Path::new(&info.path), window, count as u32)
+        .await
+        .map_err(|e| {
+            tracing::warn!(error = %e, path = %info.path, "segments: pictures not read");
+            api::conflict(
+                crate::codes::FRAMES_UNREADABLE,
+                format!("the pictures of file {id} cannot be read"),
+            )
+        })?;
+    let mut response = Response::new(axum::body::Body::from(strip));
+    response.headers_mut().insert(
+        http::header::CONTENT_TYPE,
+        http::HeaderValue::from_static("image/jpeg"),
+    );
+    // Only the file's bytes decide the picture; the page asks again for a new file.
+    response.headers_mut().insert(
+        http::header::CACHE_CONTROL,
+        http::HeaderValue::from_static("private, max-age=3600"),
+    );
+    Ok(response)
+}
+
+/// A needed query parameter that counts ms from 0.
+fn ms_param(request: &Request, name: &'static str) -> Result<i64, Failure> {
+    api::query::query_param(request, name)?
+        .and_then(|raw| raw.parse().ok())
+        .filter(|ms| *ms >= 0)
+        .ok_or_else(|| bad_ms(name, format!("{name} is not a number of ms")))
+}
+
+fn bad_ms(field: &'static str, message: impl Into<String>) -> Failure {
+    Invalid::new(field, Expected::Integer, Got::Invalid)
+        .error(crate::codes::INVALID_SEGMENTS, message)
+        .into()
 }
 
 async fn set_kind(
@@ -410,11 +493,7 @@ async fn detect(
 ) -> Result<Response, Failure> {
     let body: DetectBody = api::decode_json(request).await?;
     let Some(tasks) = &h.tasks else {
-        return Err(api::conflict(
-            crate::codes::DETECTION_OFF,
-            "detection is switched off (KOWNIP_SEGMENTS_DETECT) or ffmpeg is missing",
-        )
-        .into());
+        return Err(detection_off());
     };
     let target = match body.kind.as_str() {
         "series" => Target::Series(body.id),
@@ -476,6 +555,14 @@ fn parse_kind(raw: &str) -> Result<Kind, Failure> {
             )
             .into()
     })
+}
+
+fn detection_off() -> Failure {
+    api::conflict(
+        crate::codes::DETECTION_OFF,
+        "detection is switched off (KOWNIP_SEGMENTS_DETECT) or ffmpeg is missing",
+    )
+    .into()
 }
 
 fn not_probed(id: &str) -> Failure {

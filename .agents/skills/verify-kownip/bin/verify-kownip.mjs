@@ -420,7 +420,9 @@ async function drive(name, phone, webkit) {
   /** A signed-in page for `who` ('viewer' or 'admin'), desktop 1280x800 or phone 390x844, or `opts.viewport`. */
   const open = async (who = 'viewer', opts = {}) => {
     const small = opts.phone ?? phone
-    const context = await browser.newContext(small ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } : { viewport: opts.viewport ?? { width: 1280, height: 800 } })
+    const view = small ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } : { viewport: opts.viewport ?? { width: 1280, height: 800 } }
+    // VERIFY_VIDEO=1 records each page as a .webm in the evidence folder (written when the run ends).
+    const context = await browser.newContext(process.env.VERIFY_VIDEO ? { ...view, recordVideo: { dir: join(out, 'video'), size: view.viewport } } : view)
     const res = await context.request.post(`${s.appUrl}/api/v1/auth/login`, { data: who === 'admin' ? s.admin : s.viewer })
     if (!res.ok()) throw new Error(`sign-in as ${who} failed: ${res.status()}`)
     page = await context.newPage()
