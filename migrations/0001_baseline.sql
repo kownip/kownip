@@ -19,6 +19,14 @@ CREATE TABLE settings (
 	updated_at BIGINT NOT NULL
 );
 
+-- Values the server makes once and keeps, such as the id it reports to
+-- Jellyfin apps (key server_id). They are not settings: nobody changes them.
+CREATE TABLE server_values (
+	key        TEXT PRIMARY KEY,
+	value      TEXT NOT NULL,
+	created_at BIGINT NOT NULL
+);
+
 -- Local accounts: users, their password credentials and their login sessions.
 -- A session stores only the hash of the token handed to the client, so a
 -- database read cannot mint a login.
@@ -60,10 +68,15 @@ CREATE TABLE auth_sessions (
 	signed_in_at BIGINT NOT NULL DEFAULT 0,
 	-- The outside account link the session signed in through, so an admin
 	-- unlink ends the sessions it made. NULL for every other way in.
-	signin_link_id TEXT
+	signin_link_id TEXT,
+	-- The id an app gave for the device it runs on (a Jellyfin app's DeviceId).
+	-- A user has one open session per device: a new sign-in from the device
+	-- ends the old one. NULL for a sign-in that names no device.
+	device_id TEXT
 );
 CREATE INDEX auth_sessions_user_id ON auth_sessions (user_id);
 CREATE INDEX auth_sessions_signin_link ON auth_sessions (signin_link_id);
+CREATE INDEX auth_sessions_device ON auth_sessions (user_id, device_id);
 
 -- Outside OpenID Connect providers people sign in to kownip with (Pocket ID,
 -- Authelia, Authentik, a second moss). `secret` is the client secret, sealed

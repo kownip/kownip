@@ -85,6 +85,7 @@ impl Harness {
                 expires_at: Timestamp(at.0 + 86_400_000),
                 revoked_at: None,
                 signed_in_at: at,
+                device_id: None,
             },
         )
     }
