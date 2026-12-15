@@ -12,6 +12,7 @@ type S = components['schemas']
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
+  vi.useRealTimers()
 })
 
 const json = (body: unknown, status = 200) =>
@@ -530,6 +531,8 @@ test('Live is the first tab and the default, with no filter row, and an empty ta
 })
 
 test('the Live tab shows the summary and a row per open session', async () => {
+  // The ages are read against the clock: hold it at NOW, so a slow run does not turn "just now" into "5 s ago".
+  vi.useFakeTimers({ toFake: ['Date'], now: NOW })
   liveStub()
   renderAt('/insights')
   const table = await screen.findByRole('table', { name: 'Open sessions' })
