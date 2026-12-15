@@ -5,6 +5,14 @@ done, verified (its gate passes), committed and merged, **delete it from this
 file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 `docs/backlog.md`. An item needs its gate written before it starts.
 
+- [ ] **IB. Faster image builds** (owner, 2026-12-15). `.github/workflows/image.yml`: a registry build cache in GHCR
+  (`:buildcache-amd64`, `:buildcache-arm64`, written on `main` only) instead of the 10 GB GitHub Actions cache; amd64 and
+  arm64 built in parallel jobs (arm64 on `ubuntu-24.04-arm`) and merged into one `:unstable` and `:sha-<7>` manifest.
+  Gate: a real run on `main`; the manifest lists amd64 and arm64; a second run shows the cooked dependency layer
+  `CACHED`; kn-unstable pulls it. Follow-ups: time `cargo build --release --timings` and check `lto = "thin"` with
+  `codegen-units = 1`; credit Jellyfin for jellyfin-ffmpeg and check the GPL notice duty (`docs/backlog.md`, ffmpeg).
+  Branch: ci/image-build-cache, worktree: /Users/littlerandom/.worktrees/kownip/image-build-cache
+
 - [ ] **PS. Player settings that work** (2026-12-14). Remove Picture fit, Resume, Button style and Control size; make
   Preferred quality, Play next episode, Hide controls after, Skip intro button and Remember volume work, saved in the
   `playback` preference. Gate: moss shape tests, kow checks, a check in the app. Branch: kow/player-settings-features,
@@ -255,6 +263,17 @@ time, after the current title-management and kow work. Each step keeps moss work
 - [ ] **U8. SABnzbd API.** nzbdav's modes over moss's queue and history (version, status, get_cats, get_config,
   fullstatus, addfile, addurl, queue, history, with deletes). Gate: a test per mode, Sonarr's add-and-poll sequence
   replayed; `make check`.
+- [ ] **UC. Checks at once.** A setting on the built-in Usenet client (`ClientSettings`, next to `connections` and
+  `verify`): how many grabs run their check (`plan()`, "Verifying") at the same time: 1, 2, 3, 4 or all; default 2,
+  and 2 for a client saved before the setting. Today every grab of a season checks at once and all finish together;
+  with a limit the first episodes are ready sooner (total time is the same: the provider connections are the limit).
+  A job holds its slot only during `plan()` (not while it waits to retry, not while it downloads); jobs start in the
+  order they were added; a change to the setting applies without a restart. Playing an episode whose check waits
+  starts its check at once, outside the limit. A job that waits for a slot shows "Waiting to verify" in kow, not
+  "Verifying". Gate: engine tests (at most N checks run at once; FIFO order; a retry wait frees the slot; cancel and
+  resume keep the count right; a play request jumps the queue; a setting change applies); spec and kow types updated;
+  `make check` and kow's checks. Branch: feat/usenet-check-limit,
+  worktree: /Users/littlerandom/.worktrees/kownip/usenet-check-limit
 
 ## Importer (Sonarr, Radarr, Prowlarr)
 
