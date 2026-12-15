@@ -5,6 +5,14 @@ done, verified (its gate passes), committed and merged, **delete it from this
 file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 `docs/backlog.md`. An item needs its gate written before it starts.
 
+- [ ] **LW. Add library: more options, and a status column that fits** (owner, 2026-12-15). (1) The Options step of the
+  wizard gets checkboxes: scan right away (single libraries too; now only a folder of libraries), look up metadata
+  (`auto_metadata`), detect intros and outros (the library's segment scope, `off` when unchecked); applied to each library
+  right after it is created, before its scan. (2) The library list's status column is 120px and "Not scanned yet" runs into
+  the menu button; widen it and keep a pill inside its column. Gate: kow tests for each option and for what is sent,
+  kow checks, a check in the app at 390px and desktop. Branch: kow/library-wizard-options,
+  worktree: /Users/littlerandom/.worktrees/kownip/library-wizard-options
+
 - [ ] **IB. Faster image builds** (owner, 2026-12-15). `.github/workflows/image.yml`: a registry build cache in GHCR
   (`:buildcache-amd64`, `:buildcache-arm64`, written on `main` only) instead of the 10 GB GitHub Actions cache; amd64 and
   arm64 built in parallel jobs (arm64 on `ubuntu-24.04-arm`) and merged into one `:unstable` and `:sha-<7>` manifest.
@@ -263,17 +271,17 @@ time, after the current title-management and kow work. Each step keeps moss work
 - [ ] **U8. SABnzbd API.** nzbdav's modes over moss's queue and history (version, status, get_cats, get_config,
   fullstatus, addfile, addurl, queue, history, with deletes). Gate: a test per mode, Sonarr's add-and-poll sequence
   replayed; `make check`.
-- [ ] **UC. Checks at once.** A setting on the built-in Usenet client (`ClientSettings`, next to `connections` and
-  `verify`): how many grabs run their check (`plan()`, "Verifying") at the same time: 1, 2, 3, 4 or all; default 2,
-  and 2 for a client saved before the setting. Today every grab of a season checks at once and all finish together;
-  with a limit the first episodes are ready sooner (total time is the same: the provider connections are the limit).
-  A job holds its slot only during `plan()` (not while it waits to retry, not while it downloads); jobs start in the
-  order they were added; a change to the setting applies without a restart. Playing an episode whose check waits
-  starts its check at once, outside the limit. A job that waits for a slot shows "Waiting to verify" in kow, not
-  "Verifying". Gate: engine tests (at most N checks run at once; FIFO order; a retry wait frees the slot; cancel and
-  resume keep the count right; a play request jumps the queue; a setting change applies); spec and kow types updated;
-  `make check` and kow's checks. Branch: feat/usenet-check-limit,
-  worktree: /Users/littlerandom/.worktrees/kownip/usenet-check-limit
+- [ ] **UC. Active jobs.** A setting on the built-in Usenet client (`ClientSettings`, next to `connections` and
+  `verify`), SABnzbd style: how many grab jobs are active at once: 1, 2, 3, 4 or all; default 2, and 2 for a client
+  saved before the setting. A job takes a slot when its check (`plan()`) starts and keeps it through its download
+  (and, after U5, its repair and extraction); it frees it when it finishes, fails, is cancelled, or waits to try the
+  providers again. The others wait in the order they were added, also across a restart. A change applies without a
+  restart. Library health checks and PAR2 repairs stay outside (they already run one at a time and give way). A
+  waiting job shows its wait in kow ("Waiting to verify" / waiting to download), not "Verifying". Playing before the
+  check ends is impossible today, so no jump-ahead. Gate: engine tests (at most N active; FIFO, also after a restart;
+  the slot is held through download; a retry wait frees it; cancel of a waiting and of an active job; a setting
+  change applies), with no sleep-polling; spec and kow types updated; `make check` and kow's checks.
+  Branch: feat/usenet-check-limit, worktree: /Users/littlerandom/.worktrees/kownip/usenet-check-limit
 
 ## Importer (Sonarr, Radarr, Prowlarr)
 
