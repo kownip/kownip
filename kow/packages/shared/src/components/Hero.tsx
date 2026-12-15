@@ -83,8 +83,57 @@ function paintInk(copy: RefObject<HTMLElement | null>, art: string, px: ArtPixel
     }
 }
 
+/** The soft backdrop of each art, as a tiny pre-blurred picture that the wide layer stretches. A CSS blur over a
+    layer that wide is drawn tile by tile in Safari: each 512px tile is blurred on its own, which leaves seams and
+    black squares behind the glass over it. The CSS blur stays as the fallback for art that cannot be read. */
+const SOFT = new Map<string, string>()
+
+const SOFT_W = 256, SOFT_H = 144
+
+/** A blurred copy of `img`, SOFT_W x SOFT_H, as a data URL ('' where the canvas cannot be read). */
+function soften(img: HTMLImageElement): string {
+  const canvas = document.createElement('canvas')
+  canvas.width = SOFT_W; canvas.height = SOFT_H
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })
+  if (!ctx) return ''
+  ctx.imageSmoothingQuality = 'high'
+  ctx.drawImage(img, 0, 0, SOFT_W, SOFT_H)
+  const image = ctx.getImageData(0, 0, SOFT_W, SOFT_H)
+  const px = image.data
+  const line = new Float32Array(Math.max(SOFT_W, SOFT_H) * 3)
+  /** One box pass of radius `r` along each row (`along` = 'x') or each column, edges clamped, with a running sum. */
+  const box = (along: 'x' | 'y', r: number) => {
+    const [n, lines] = along === 'x' ? [SOFT_W, SOFT_H] : [SOFT_H, SOFT_W]
+    const at = (l: number, i: number) => (along === 'x' ? l * SOFT_W + i : i * SOFT_W + l) * 4
+    for (let l = 0; l < lines; l++) {
+      for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) line[i * 3 + k] = px[at(l, i) + k] ?? 0
+      for (let k = 0; k < 3; k++) {
+        let sum = 0
+        for (let i = -r; i <= r; i++) sum += line[Math.min(n - 1, Math.max(0, i)) * 3 + k] ?? 0
+        for (let i = 0; i < n; i++) {
+          px[at(l, i) + k] = sum / (2 * r + 1)
+          sum += (line[Math.min(n - 1, i + r + 1) * 3 + k] ?? 0) - (line[Math.max(0, i - r) * 3 + k] ?? 0)
+        }
+      }
+    }
+  }
+  // Three box passes each way come close to a Gaussian about as wide as the CSS blur(80px) on the stretched layer.
+  for (let pass = 0; pass < 3; pass++) { box('x', 8); box('y', 8) }
+  ctx.putImageData(image, 0, 0)
+  return canvas.toDataURL()
+}
+
+/** The wide blur layer for `art`: its soft picture once there is one, else the art under the CSS blur. The key makes a
+    new element when the soft picture arrives: React updating `background` in place would reset the size and repeat. */
+function WideBlur({ art }: { art: string }) {
+  const soft = SOFT.get(art)
+  return <div key={soft ? 'soft' : 'css'} className="hero-art hero-wide-blur" aria-hidden="true"
+    style={{ background: soft ? `url("${soft}")` : art, backgroundSize: '115% 100%', backgroundPosition: '35% center', backgroundRepeat: 'no-repeat', filter: soft ? 'none' : undefined }} />
+}
+
 function useArtInk(art: string, copy: RefObject<HTMLElement | null>) {
   const pixels = useRef<ArtPixels | null>(null)
+  const [, setSoftened] = useState<string>()
   useEffect(() => {
     const apply = () => paintInk(copy, art, pixels.current)
     const src = /url\(\s*(?:"([^"]+)"|'([^']+)'|([^)\s]+))\s*\)/.exec(art)
@@ -102,6 +151,14 @@ function useArtInk(art: string, copy: RefObject<HTMLElement | null>) {
         ctx.drawImage(img, 0, 0, SAMPLE_W, SAMPLE_H)
         pixels.current = { art, data: ctx.getImageData(0, 0, SAMPLE_W, SAMPLE_H).data, ratio: img.naturalWidth / img.naturalHeight }
         apply()
+        if (!SOFT.has(art)) {
+          const soft = soften(img)
+          if (soft) {
+            if (SOFT.size >= 32) SOFT.delete(SOFT.keys().next().value ?? '')
+            SOFT.set(art, soft)
+            setSoftened(art)
+          }
+        }
       } catch { /* a tainted canvas: leave the default */ }
     }
     img.src = url
@@ -158,7 +215,7 @@ export function Hero({ label, art, hue = 0, top, sectionRef, transitionName, sti
   return (
     <section ref={sectionRef} className="hero" tabIndex={-1} data-material="tile" style={{ '--foot': `${foot}px`, viewTransitionName: transitionName } as CSSProperties} aria-label={label}>
       <div ref={fill} className={`hero-fill${still ? ' is-still' : ''}`} style={{ '--hh': hue } as CSSProperties}>
-        <div className="hero-art hero-wide-blur" style={{ background: art, backgroundSize: '115% 100%', backgroundPosition: '35% center', backgroundRepeat: 'no-repeat' }} aria-hidden="true" />
+        <WideBlur art={art} />
         <div className="hero-art hero-blur"><div className="hero-edge-frame"><div className="hero-edge" style={{ background: art, backgroundSize: 'auto 100%', backgroundPosition: 'left center', backgroundRepeat: 'no-repeat' }} /></div></div>
         <div key={`picture:${art}`} className="hero-art hero-picture" style={{ background: art, backgroundSize: 'auto 100%', backgroundPosition: 'right center', backgroundRepeat: 'no-repeat' }} />
         <div className="hero-deep hero-deep-1" aria-hidden="true">
@@ -170,12 +227,12 @@ export function Hero({ label, art, hue = 0, top, sectionRef, transitionName, sti
           <div className="hero-art hero-picture" style={{ background: art, backgroundSize: 'auto 100%', backgroundPosition: 'right center', backgroundRepeat: 'no-repeat' }} />
         </div>
         {artTransition.outgoing && <div key={art} className="hero-outgoing" aria-hidden="true" style={{ '--hh': artTransition.outgoing.hue } as CSSProperties}>
-          <div className="hero-art hero-wide-blur" style={{ background: artTransition.outgoing.art, backgroundSize: '115% 100%', backgroundPosition: '35% center', backgroundRepeat: 'no-repeat' }} />
+          <WideBlur art={artTransition.outgoing.art} />
           <div className="hero-art hero-picture" style={{ background: artTransition.outgoing.art, backgroundSize: 'auto 100%', backgroundPosition: 'right center', backgroundRepeat: 'no-repeat' }} />
         </div>}
         {[...(artTransition.outgoing ? [artTransition.outgoing.art] : []), art].map((layerArt) => (
           <div key={`safari:${layerArt}`} className={`hero-safari-layer${artTransition.outgoing && layerArt === art ? ' is-entering' : ''}`} aria-hidden="true">
-            <div className="hero-art hero-wide-blur" style={{ background: layerArt, backgroundSize: '115% 100%', backgroundPosition: '35% center', backgroundRepeat: 'no-repeat' }} />
+            <WideBlur art={layerArt} />
             <div className="hero-art hero-picture" style={{ background: layerArt, backgroundSize: 'auto 100%', backgroundPosition: 'right center', backgroundRepeat: 'no-repeat' }} />
           </div>
         ))}
