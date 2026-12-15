@@ -424,6 +424,7 @@ async fn view_list(context: &Context, caller: &Caller) -> Result<QueryResult<Bas
     let shape = Shape {
         server_id: &context.server.id,
         fields: &fields,
+        token: &caller.client.token,
     };
     let libraries = context.media.reads.libraries(Some(&user)).await?;
     let items: Vec<BaseItem> = libraries.iter().map(|l| item::library(&shape, l)).collect();
@@ -817,6 +818,7 @@ async fn item_list(
     let shape = Shape {
         server_id: &context.server.id,
         fields: &fields,
+        token: &caller.client.token,
     };
     if favorites_only(query) {
         return Ok(QueryResult::empty());
@@ -956,6 +958,7 @@ async fn detail(context: &Context, caller: &Caller, id: &str) -> Result<BaseItem
     let shape = Shape {
         server_id: &context.server.id,
         fields: &fields,
+        token: &caller.client.token,
     };
     item_of(&context.media, &user, &shape, &found).await
 }
@@ -994,6 +997,7 @@ async fn latest_list(
     let shape = Shape {
         server_id: &context.server.id,
         fields: &fields,
+        token: &caller.client.token,
     };
     let types = types(query);
     let mut libraries = Vec::new();
@@ -1113,6 +1117,7 @@ async fn resume_list(
     let shape = Shape {
         server_id: &context.server.id,
         fields: &fields,
+        token: &caller.client.token,
     };
     let types = types(query);
     let wants = |t: &str| types.is_empty() || types.iter().any(|x| x == t);
@@ -1187,6 +1192,7 @@ async fn next_up(
     let shape = Shape {
         server_id: &context.server.id,
         fields: &fields,
+        token: &caller.client.token,
     };
     let library = parent_library(media, &user, &query).await?;
     let series = query.get("SeriesId").map(ids::catalog);
@@ -1226,6 +1232,7 @@ async fn seasons(
     let shape = Shape {
         server_id: &context.server.id,
         fields: &fields,
+        token: &caller.client.token,
     };
     let detail = media.reads.series(Some(&user), &ids::catalog(&id)).await?;
     let items = season_items(media, &user, &shape, &detail).await?;
@@ -1246,6 +1253,7 @@ async fn episodes(
     let shape = Shape {
         server_id: &context.server.id,
         fields: &fields,
+        token: &caller.client.token,
     };
     let series_id = ids::catalog(&id);
     let season = match query.get("SeasonId") {
@@ -1278,6 +1286,7 @@ async fn ancestors(
     let shape = Shape {
         server_id: &context.server.id,
         fields: &fields,
+        token: &caller.client.token,
     };
     let found = find(media, &user, &id).await?;
     let mut chain: Vec<String> = Vec::new();

@@ -23,20 +23,26 @@ mod images;
 pub mod item;
 pub mod listener;
 pub mod media;
+mod playback;
+mod playstate;
+pub mod profile;
 pub mod query;
 mod quickconnect;
 pub mod routes;
 mod sessions;
+mod subtitles;
 mod system;
 mod users;
 
 #[cfg(test)]
 mod browse_tests;
 #[cfg(test)]
+mod playback_tests;
+#[cfg(test)]
 mod tests;
 
 pub use auth::{Caller, ClientInfo};
-pub use context::{Context, Media, Server};
+pub use context::{Context, Media, Playback, Server};
 pub use error::Error;
 pub use routes::Routes;
 
@@ -55,6 +61,9 @@ pub fn routes() -> Routes {
     let routes = sessions::routes(routes);
     let routes = browse::routes(routes);
     let routes = images::routes(routes);
+    let routes = playback::routes(routes);
+    let routes = subtitles::routes(routes);
+    let routes = playstate::routes(routes);
     extras::routes(routes)
 }
 

@@ -244,6 +244,9 @@ pub struct Shape<'a> {
     pub server_id: &'a str,
     /// The detail fields asked for.
     pub fields: &'a Fields,
+    /// The caller's token, which the subtitle URLs of the media sources
+    /// carry.
+    pub token: &'a str,
 }
 
 /// `CollectionType` of a library.
@@ -567,7 +570,13 @@ pub fn files(shape: &Shape<'_>, item: &mut BaseItem, files: &[FileDetail]) {
         }
     }
     if shape.fields.has("MediaSources") {
-        item.media_sources = Some(media::media_sources(files));
+        let mut sources = media::media_sources(files);
+        for source in &mut sources {
+            source.deliver_subtitles(&item.id, shape.token, |codec| {
+                media::subtitle_format(codec, None)
+            });
+        }
+        item.media_sources = Some(sources);
     }
     if shape.fields.has("MediaStreams") && item.media_streams.is_none() {
         item.media_streams = Some(Vec::new());

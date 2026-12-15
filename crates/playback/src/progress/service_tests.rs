@@ -150,6 +150,73 @@ async fn a_report_without_a_position_keeps_watched() {
 }
 
 #[tokio::test]
+async fn a_later_low_report_keeps_watched_only_when_asked() {
+    let env = Env::new().await;
+    let service = service(&env);
+    service
+        .save(&user(), "m1", save(10_000))
+        .await
+        .expect("save");
+    let kept = service
+        .report(
+            &user(),
+            "m1",
+            Report {
+                keep_watched: true,
+                ..report(Some(2_000))
+            },
+        )
+        .await
+        .expect("report")
+        .expect("stored");
+    assert!(kept.watched);
+    assert_eq!(kept.position_ms, 2_000);
+
+    let cleared = service
+        .report(&user(), "m1", report(Some(3_000)))
+        .await
+        .expect("report")
+        .expect("stored");
+    assert!(!cleared.watched);
+
+    // Nothing stored: the threshold decides.
+    let fresh = service
+        .report(
+            &user(),
+            "m2",
+            Report {
+                keep_watched: true,
+                ..report(Some(2_000))
+            },
+        )
+        .await
+        .expect("report")
+        .expect("stored");
+    assert!(!fresh.watched);
+}
+
+#[tokio::test]
+async fn clear_removes_the_bookmark_and_the_mark() {
+    let env = Env::new().await;
+    let service = service(&env);
+    service
+        .save(&user(), "m1", save(10_000))
+        .await
+        .expect("save");
+    service.clear(&user(), "m1").await.expect("clear");
+    assert!(matches!(
+        env.store.get("local", KIND_MOVIE, "m1").await,
+        Err(super::super::Error::NotFound)
+    ));
+    // Clearing nothing is fine; an unknown item is not found.
+    service.clear(&user(), "m1").await.expect("clear again");
+    assert!(matches!(
+        service.clear(&user(), "nope").await,
+        Err(ServiceError::ItemNotFound(_))
+    ));
+}
+
+#[tokio::test]
 async fn a_report_without_a_position_and_no_bookmark_stores_nothing() {
     let env = Env::new().await;
     let service = service(&env);

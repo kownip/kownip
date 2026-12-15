@@ -988,45 +988,8 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
 
     // The playback start, with every collaborator the app holds.
     let playback = Arc::new(
-        start::Handler::new(
-            Arc::clone(&app.store) as Arc<dyn start::Items>,
-            Arc::new(StartEngine {
-                inner: Arc::clone(&app.engine),
-            }) as Arc<dyn start::Engine>,
-            Arc::clone(&app.signer) as Arc<dyn start::Signer>,
-            app.playback_link_ttl(),
-        )
-        .with_progress(Arc::new(
-            playback_progress::resume::ResumeLookup::new(Arc::clone(&app.progress))
-                .with_thresholds(Some(Arc::clone(&app.thresholds))),
-        ))
-        .with_defaults(Arc::clone(&app.playback_defaults))
-        .with_user_preferences(Arc::new(start::StoredPreferences::new(Arc::clone(
-            &app.preferences,
-        ))))
-        .with_db(app.db.clone())
-        .with_segments()
-        .with_access(
-            Arc::clone(&access),
-            Arc::clone(&app.store) as Arc<dyn start::OwnerLibraries>,
-        )
-        .with_prober(
-            Arc::clone(&app.scanner) as Arc<dyn moss_catalog::probe::Prober>,
-            start::DEFAULT_PROBE_TIMEOUT,
-        )
-        .with_sources(Arc::new(
-            moss_playback::sources::StreamSources::new(Arc::clone(&app.store))
-                .with_opener(Arc::clone(&app.opener)),
-        ))
-        .with_room_passes(Arc::clone(&app.lounges) as Arc<dyn start::RoomPasses>)
-        .with_admission(Arc::clone(&app.transcode_limit) as Arc<dyn start::Admission>)
-        .with_ttl_provider({
-            let app = Arc::clone(app);
-            Arc::new(move || app.playback_link_ttl())
-        })
-        .with_sessions(Arc::new(crate::server::playback::StartSessions::new(
-            Arc::clone(&app.sessions),
-        ))),
+        crate::server::playback::start_service(app.start_parts())
+            .with_room_passes(Arc::clone(&app.lounges) as Arc<dyn start::RoomPasses>),
     );
 
     let progress = Arc::new(
@@ -1302,25 +1265,6 @@ fn id_attrs(ids: &RequestId) -> Vec<(&'static str, String)> {
         attrs.push(("client_request_id", client.clone()));
     }
     attrs
-}
-
-/// The playback start's view of the engine: the one conversation it has with
-/// it (O31).
-struct StartEngine {
-    inner: Arc<dyn moss_vodengine::Engine>,
-}
-
-#[async_trait::async_trait]
-impl moss_playback::start::Engine for StartEngine {
-    async fn plan(
-        &self,
-        plan: moss_playback::start::EnginePlan,
-    ) -> moss_vodengine::Result<moss_playback::start::EngineAnswers> {
-        moss_vodengine::run_on_engine(&*self.inner, move |sync| {
-            moss_playback::start::plan_on(sync, plan)
-        })
-        .await
-    }
 }
 
 /// The hardware section over the engine's capabilities.

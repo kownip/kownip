@@ -6,10 +6,13 @@ use std::sync::Arc;
 
 use moss_accounts::{auth, devicesignin, users};
 use moss_catalog::reads::Reads;
+use moss_files::download::Downloads;
 use moss_platform::config::publicurl::PublicUrl;
 use moss_platform::db::Db;
 use moss_platform::http::client_addr::TrustedProxies;
-use moss_playback::progress;
+use moss_playback::mediabytes::Counter;
+use moss_playback::sessions::{Registry, Stopper};
+use moss_playback::{progress, start};
 
 /// The shared state of every handler. It holds only `Arc`s, so a clone is
 /// cheap. An area that needs another moss service adds a field here.
@@ -29,6 +32,26 @@ pub struct Context {
     pub trusted_proxies: Arc<TrustedProxies>,
     /// The library: titles, watch state, art and segments.
     pub media: Arc<Media>,
+    /// Playback: starts, file bytes, subtitles and sessions.
+    pub playback: Arc<Playback>,
+}
+
+/// The moss services the playback routes translate for: the same ones the
+/// `/api/v1` playback, download and session routes use.
+pub struct Playback {
+    /// Starts playback: file choice, grants, the direct-play decision and
+    /// the session.
+    pub start: start::Service,
+    /// Serves a file's bytes (ranges, validators, on-demand files).
+    pub downloads: Downloads,
+    /// The open playback sessions, which the streams list shows.
+    pub sessions: Arc<Registry>,
+    /// Ends a session as `DELETE /api/v1/playback/sessions/{id}` does.
+    pub stopper: Stopper,
+    /// The vod engine, which serves the subtitle documents of a file.
+    pub engine: Arc<dyn moss_vodengine::Engine>,
+    /// Counts the media bytes served.
+    pub counter: Arc<Counter>,
 }
 
 /// The moss services the library routes read through. Each applies the

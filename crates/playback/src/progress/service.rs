@@ -53,6 +53,10 @@ pub struct Report {
     pub duration_ms: i64,
     /// The file played; empty when not known.
     pub file_id: String,
+    /// Keeps a stored watched mark: a later position below the watched
+    /// threshold moves the bookmark but leaves the item watched. Without it
+    /// the threshold decides alone.
+    pub keep_watched: bool,
 }
 
 /// Why a progress write or check was refused.
@@ -185,6 +189,14 @@ impl Service {
             };
         };
         let position = position.min(report.duration_ms);
+        let mut watched = self.watched(position, report.duration_ms);
+        if report.keep_watched && !watched {
+            watched = match self.store.get(&user.id, &kind, item_id).await {
+                Ok(stored) => stored.watched,
+                Err(super::Error::NotFound) => false,
+                Err(e) => return Err(e.into()),
+            };
+        }
         self.write(
             Entry {
                 user_id: user.id.clone(),
@@ -193,13 +205,21 @@ impl Service {
                 video_file_id: report.file_id,
                 position_ms: position,
                 duration_ms: report.duration_ms,
-                watched: self.watched(position, report.duration_ms),
+                watched,
                 updated_at: Timestamp::ZERO,
             },
             None,
         )
         .await
         .map(Some)
+    }
+
+    /// Clears what `user` has stored for `item_id`: the position and the
+    /// watched mark. Clearing nothing is not an error.
+    pub async fn clear(&self, user: &identity::User, item_id: &str) -> Result<(), ServiceError> {
+        let kind = self.item_kind(user, item_id).await?;
+        self.store.delete(&user.id, &kind, item_id).await?;
+        Ok(())
     }
 
     /// The first `limit` items of `user`'s Continue Watching row: movies and

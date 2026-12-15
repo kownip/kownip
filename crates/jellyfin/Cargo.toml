@@ -11,6 +11,7 @@ futures-util.workspace = true
 http.workspace = true
 moss-accounts.workspace = true
 moss-catalog.workspace = true
+moss-files.workspace = true
 moss-jobs.workspace = true
 moss-metadata.workspace = true
 moss-platform.workspace = true
@@ -29,6 +30,7 @@ url.workspace = true
 async-trait.workspace = true
 http-body-util.workspace = true
 moss-catalog = { workspace = true, features = ["testing"] }
+moss-mock.workspace = true
 tempfile.workspace = true
 moss-platform = { workspace = true, features = ["testing"] }
 tokio = { workspace = true, features = ["test-util"] }
