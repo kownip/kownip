@@ -1,5 +1,6 @@
 // The words and the arithmetic of the Segments pages: names, times, the edit form's rows, the timeline blocks and the
 // budget field. No React here, so the rules have tests of their own.
+import { SEGMENTS_PATH } from '../components/navItems'
 import type { AdminSegment, SegmentCandidate, SegmentKind, SegmentLibraryScope, SegmentSource, SegmentSpan } from '../api/queries/segments'
 
 /** The kinds in the order they come in an episode. */
@@ -127,9 +128,9 @@ export function groupBySeason<E extends { season_id: string; episode: number }>(
 }
 
 /** The address of a series, a movie or episode, or a file in the portal. A file page names where it was opened from. */
-export const seriesPath = (id: string) => `/segments/series/${encodeURIComponent(id)}`
-export const itemPath = (id: string, title: string) => `/segments/items/${encodeURIComponent(id)}?${new URLSearchParams({ title })}`
+export const seriesPath = (id: string) => `${SEGMENTS_PATH}/series/${encodeURIComponent(id)}`
+export const itemPath = (id: string, title: string) => `${SEGMENTS_PATH}/items/${encodeURIComponent(id)}?${new URLSearchParams({ title })}`
 export const filePath = (id: string, from?: { series?: string; movie?: string; label?: string }) => {
   const q = new URLSearchParams(Object.entries(from ?? {}).filter((e): e is [string, string] => !!e[1]))
-  return `/segments/files/${encodeURIComponent(id)}${q.size ? `?${q}` : ''}`
+  return `${SEGMENTS_PATH}/files/${encodeURIComponent(id)}${q.size ? `?${q}` : ''}`
 }

@@ -93,11 +93,56 @@ test('Lounge Rooms is its own page: General has no switch for it, /preferences/l
   expect(await screen.findByRole('switch', { name: 'Lounge Rooms' })).toBeInTheDocument()
 })
 
-test('Player Video shows Controls as a section of its own', () => {
+test('Player Video shows Controls as a section of its own, without the removed settings', () => {
   renderAt('/preferences/player')
   const controls = screen.getByRole('heading', { level: 2, name: 'Controls' }).closest('section')!
-  expect(within(controls).getByText('Button style')).toBeInTheDocument()
-  expect(within(controls).queryByText('Picture fit')).not.toBeInTheDocument()
+  expect(within(controls).getByText('Hide controls after')).toBeInTheDocument()
+  for (const gone of ['Picture fit', 'Resume where you left off', 'Button style', 'Control size']) {
+    expect(screen.queryByText(gone)).not.toBeInTheDocument()
+  }
+})
+
+test('Player Video settings work: each saves its field of the playback document and keeps the others', async () => {
+  let stored: Record<string, unknown> = { version: 1, seek_seconds: 15 }
+  const puts: Record<string, unknown>[] = []
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === '/api/v1/me/preferences/playback') {
+      if (init?.method === 'PUT') {
+        stored = (JSON.parse(String(init.body)) as { value: Record<string, unknown> }).value
+        puts.push(stored)
+      }
+      return new Response(JSON.stringify({ value: stored, updated_at: '2026-01-01T00:00:00Z' }), { status: 200 })
+    }
+    return new Response(JSON.stringify({ error: { code: 'not_found', message: 'not found' } }), { status: 404 })
+  }))
+  renderAt('/preferences/player')
+  const quality = screen.getByRole('radiogroup', { name: 'Preferred quality' })
+  await waitFor(() => expect(within(quality).getByRole('radio', { name: 'Original' })).toBeChecked())
+  expect(within(quality).getByRole('radio', { name: 'Original' })).toBeEnabled()
+  fireEvent.click(within(quality).getByRole('radio', { name: '720p' }))
+  await waitFor(() => expect(stored).toEqual({ version: 1, seek_seconds: 15, quality: '720p' }))
+
+  const hide = screen.getByRole('radiogroup', { name: 'Hide controls after' })
+  await waitFor(() => expect(within(hide).getByRole('radio', { name: '3 s' })).toBeChecked())
+  await waitFor(() => expect(within(hide).getByRole('radio', { name: 'Never' })).toBeEnabled())
+  fireEvent.click(within(hide).getByRole('radio', { name: 'Never' }))
+  await waitFor(() => expect(stored).toMatchObject({ hide_controls_seconds: 0 }))
+
+  for (const [name, field] of [['Play next episode', 'autoplay_next_episode'], ['Skip intro button', 'skip_buttons']] as const) {
+    const sw = screen.getByRole('switch', { name })
+    await waitFor(() => expect(sw).toBeEnabled())
+    expect(sw).toBeChecked()
+    fireEvent.click(sw)
+    await waitFor(() => expect(stored).toMatchObject({ [field]: false }))
+  }
+  cleanup()
+  renderAt('/preferences/player?tab=audio')
+  const remember = screen.getByRole('switch', { name: 'Remember volume' })
+  await waitFor(() => expect(remember).toBeEnabled())
+  fireEvent.click(remember)
+  await waitFor(() => expect(stored).toMatchObject({ remember_volume: false }))
+  expect(stored).toEqual({ version: 1, seek_seconds: 15, quality: '720p', hide_controls_seconds: 0, autoplay_next_episode: false, skip_buttons: false, remember_volume: false })
+  expect(puts).toHaveLength(5)
 })
 
 test('Seek interval: defaults to 10 s, loads stored seek_seconds, and saves PUT on change', async () => {

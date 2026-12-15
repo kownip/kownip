@@ -273,6 +273,26 @@ opt-level = 3
 [profile.dev.package.sha2]
 opt-level = 3
 
+# Image resizing (`?w=` on the image routes). Unoptimized, the first copy of a 4K
+# backdrop takes ~3.8 s to make; with these ~0.45 s (2026-12-14).
+[profile.dev.package.image]
+opt-level = 3
+
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+
+[profile.dev.package.zune-core]
+opt-level = 3
+
+[profile.dev.package.png]
+opt-level = 3
+
+[profile.dev.package.fdeflate]
+opt-level = 3
+
+[profile.dev.package.image-webp]
+opt-level = 3
+
 # SQLite runs under almost every test.
 [profile.dev.package.libsqlite3-sys]
 opt-level = 1

@@ -16,7 +16,6 @@ import { PolicyIcon } from './PolicyIcon'
 import { ReleasesIcon } from './ReleasesIcon'
 import { RequestsIcon } from './RequestsIcon'
 import { SettingsIcon } from './SettingsIcon'
-import { SkipForwardIcon } from './SkipForwardIcon'
 import { UsersIcon } from './UsersIcon'
 
 const NAV_ICONS = {
@@ -36,7 +35,6 @@ const NAV_ICONS = {
   apidocs: ApiDocsIcon,
   more: MoreIcon,
   settings: SettingsIcon,
-  segments: SkipForwardIcon,
   users: UsersIcon,
   apps: AppsIcon,
 } satisfies Record<string, ComponentType<IconProps>>

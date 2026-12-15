@@ -4,7 +4,7 @@ import { isPartial, resumeAt, type Progress } from '../playback'
 import { needsTranscode, specLine, subtitleChoices } from '../specs'
 import { mainFile, useDownload } from '../titleMore'
 import { activityLabel, type AcquisitionActions, type EpisodeActivity } from '../acquisition'
-import { RowAcquisition, SearchingLane, StatusLane, AcquisitionCard } from '../AcquisitionStatus'
+import { RowAcquisition, SearchingButton, SearchingLane, StatusLane, AcquisitionCard } from '../AcquisitionStatus'
 import { withSeparator } from './episodeSearches'
 import { type EpisodeListItem, type OwnedEpisode, type Play, type RowMonitor, airDate, art, left, minutes } from './model'
 import { useEpisodeSubtitle, useFoldedLabels, useWatchedToggle } from './hooks'
@@ -115,7 +115,7 @@ export function episodeMeta(ep: EpisodeListItem, owned: boolean): string {
     the others so its description and status can be read. */
 export function MissingRow({ ep, selected, onSelect, onFocus, onDetails, monitor, searches = [], searching = false, acq, admin = false, actions, onChoose }: {
   ep: EpisodeListItem; selected: boolean; onSelect: () => void; onFocus: () => void; onDetails: () => void; monitor?: RowMonitor; searches?: MenuEntry[]
-  /** The episode's Search runs: the row shows a Searching lane. */
+  /** The episode's Search runs: Search shows it on the selected row, a Searching lane on the others. */
   searching?: boolean
   /** What moss does to fetch the episode: a lane on the row, and the progress, the actions and the card when selected. */
   acq?: EpisodeActivity | null; admin?: boolean; actions?: AcquisitionActions; onChoose?: () => void
@@ -141,8 +141,9 @@ export function MissingRow({ ep, selected, onSelect, onFocus, onDetails, monitor
               ? <RowAcquisition a={acq} admin={admin} actions={actions} onChoose={onChoose} details={<DetailsBtn label={label} onClick={onDetails} />} />
               : <div className="td-acts">
                   {/* The searches as buttons, as on the details hero: an episode that is not here is fetched from its row. */}
+                  {/* While its Search runs, Search shows it: the row then has no lane at the right. */}
                   {searches.flatMap((entry) => (typeof entry === 'object' && 'onSelect' in entry
-                    ? [<button key={entry.label} type="button" className="td-ibtn td-details quiet" data-material="control" disabled={entry.disabled} aria-haspopup={entry.label.endsWith('…') ? 'dialog' : undefined} onClick={entry.onSelect}>{entry.icon}<span>{entry.label.replace('…', '')}</span></button>]
+                    ? [searching && entry.key === 'Search' ? <SearchingButton key="Search" /> : <button key={entry.label} type="button" className="td-ibtn td-details quiet" data-material="control" disabled={entry.disabled} aria-haspopup={entry.label.endsWith('…') ? 'dialog' : undefined} onClick={entry.onSelect}>{entry.icon}<span>{entry.label.replace('…', '')}</span></button>]
                     : []))}
                   <DetailsBtn label={label} onClick={onDetails} />
                 </div>}
@@ -151,7 +152,7 @@ export function MissingRow({ ep, selected, onSelect, onFocus, onDetails, monitor
       </div>
       {acq && !selected
         ? <span className="td-m acq-m"><StatusLane a={acq} /></span>
-        : searching && !acq ? <span className="td-m acq-m"><SearchingLane /></span>
+        : searching && !acq && !selected ? <span className="td-m acq-m"><SearchingLane /></span>
         : <span className="td-m">{acq ? minutes(ep.runtime_s) : status}</span>}
       {searches.length > 0
         ? <Menu label={`Actions for ${label}`} items={searches} triggerClassName="td-kebab quiet" triggerMaterial="control" triggerLabel={`Actions for ${label}`}><DotsIcon /></Menu>

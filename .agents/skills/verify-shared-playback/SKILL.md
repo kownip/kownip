@@ -1,0 +1,115 @@
+---
+name: verify-shared-playback
+description: "Formally verify what several clients that watch the same video at the same time share, with TLA+ and /statechart: ffmpeg runs, the transcode segment cache, encoder pins, the metadata load, the stream pool of an on-demand (Usenet) file, and the fast start store. Covers transcoding, remux and direct play. Use before finishing any change to crates/vod/src/transcode/{session,store}.rs, Engine::flight in crates/vod/src/httpx/engine.rs, crates/vodengine/src/storage/stream.rs, the partial reads in crates/usenet/src/reader/mod.rs, or crates/download/src/fast_start/{stream,store}.rs."
+---
+
+# Verify shared playback
+
+Viewers of one video share almost everything below their HTTP request. That makes a second viewer cheap, and it means one viewer's failure, seek or disconnect can reach the others. These models check that it does not.
+
+**Sync commit:** `6268f628`, plus the changes that were committed together with this skill. At the first use after that commit, replace the hash here with it.
+
+## When this applies
+
+```sh
+git diff --name-only <sync commit>..HEAD; git status --short
+```
+
+If a file of the coverage record is listed, follow this skill before you call the change done. A change to a listed file that touches none of the listed functions needs no new run; say so.
+
+## How the parts share
+
+1. A request opens the file through `Engine::flight`: one load per file, and one open `File` for all clients.
+2. An on-demand file reads through one `BlockingReader`: at most `POOL_STREAMS` streams for all clients, then the fast start store on disk, then the shared memory of decoded articles, then the providers.
+3. Direct play and remux read that `File` for each request. ffmpeg reads it through the loopback server.
+4. Transcoding adds `session::Manager`: viewers at one position share one ffmpeg run, and all runs write to one segment cache.
+
+## Coverage record
+
+Models are in `docs/tla/<Model>.tla` with `<Model>.cfg`.
+
+| Model | Code | States |
+| --- | --- | --- |
+| `SharedTranscode` | `crates/vod/src/transcode/session.rs`: `segment`, `plan_locked`, `start_locked`, `reaching_locked`, `launch`, `abandon`, `await_segment`, `segment_upload`, `store_segment`, `segment_done_locked`, `stop_locked`, `supervise`, `SourceHealth`, `WatchedFile`<br>`crates/vod/src/transcode/store.rs`: `stage`, `commit`, `open`, `has` | 194,798 |
+| `EncoderPin` | `crates/vod/src/transcode/session.rs`: `pin`, `pin_hash`, `downgrade`, `reap`, and the init path of `init` | 203 |
+| `SharedAssetLoad` | `crates/vod/src/httpx/engine.rs`: `Flight`, `Lead`, `Waiter`, `Engine::flight` | 36,337 |
+| `StreamPool` | `crates/vodengine/src/storage/stream.rs`: `Pool`, `Busy`, `BlockingReader::{pick,read_on}` | 8,077 |
+| `FastStartVerified` | `crates/usenet/src/reader/mod.rs`: `Partial`, `Served`, `check_served`, `read_partial`, `cancel`, `refetch_head`<br>`crates/download/src/fast_start/stream.rs`: `read_engine`; `store.rs`: `tee`, `poison` | 36 |
+
+The memory of decoded articles (`reader/cache.rs`) and the NNTP connections have their own models in the skill `verify-usenet`.
+
+## Run it
+
+Needs Java 11+ and `tla2tools.jar` (at `~/.local/lib/tla/tla2tools.jar`, or set `JAVA` and `TLA2TOOLS`). Checked with TLC 1.7.4 and 1.8.0. About 90 seconds:
+
+```sh
+bash .agents/skills/verify-shared-playback/scripts/check.sh            # or add one model's name
+```
+
+Each line is one check, and every line must be `ok`:
+
+- `(the code)` must pass.
+- `Bug = "..."` puts one fault back and must break the named property. If it passes, the model no longer sees that fault.
+- `(open finding N)` must still fail. See below.
+
+Then run the tests that hold the models to the real code. The first needs ffmpeg and takes some seconds:
+
+```sh
+cargo test -p vod --locked --lib -- --include-ignored transcode
+cargo test -p moss-download --locked --lib engine_viewers_tests
+cargo test -p moss-vodengine --locked --lib storage::stream
+cargo test -p moss-usenet --locked --lib reader
+```
+
+**Read every TLC result with the pstack `/statechart` skill**, the passing ones too. It needs a spec and a config; make the config of a fault or a finding with `check.sh --cfg EncoderPin 'LateFail = TRUE'`. `/statechart` works with TLC 1.7.4, not with 1.8.0.
+
+## What is checked, and who is hurt when it breaks
+
+| Property | Harm |
+| --- | --- |
+| `NoCutSegmentCached` | ffmpeg ends its output early and exits 0 when its input breaks off. The short segment in the cache gives every viewer a jump, until it is evicted. |
+| `NoFalsePastEnd` | The other viewers get 404, which players do not retry: the film ends in the middle. |
+| `SeekSparesWaiters` | One viewer's seek stops the picture of another. |
+| `OneRunPerPosition` | Each viewer costs its own ffmpeg. |
+| `SegmentsMatchInit` | A player keeps its first init segment. Segments of another encoder do not decode under it. |
+| `LiveClientNeverCancelled` | One client closes its tab, and the others get its cancel as an error. |
+| `OneLoadAtATime` | Each viewer opens and parses the file again; for an on-demand file, from the provider. |
+| `AtMostMaxStreams` | Many viewers of one file take all provider connections. |
+| `BusyCountsReads` | Each client that leaves makes a stream look taken for ever. |
+| `StreamInUseStaysOpen` | A viewer's read fails because the pool closed its stream. |
+| `StoreEndsClean` | Corrupt bytes stay on disk and go to every later viewer, also after a restart. |
+| `EveryRequestEnds`, `EveryReadEnds` | A viewer waits for ever. |
+
+## Bounds, and what is left out
+
+- `SharedTranscode`: one stream, 2 viewers with one request each, 3 segments, 3 runs, 1 source or launch failure, 1 replan. Once also without `EveryRequestEnds` for 3 viewers, 2 segments and 2 runs (530,420 states). Left out: eviction, pause and resume, the idle reaper, `close`, the concurrency cap against other files, and init uploads. All uploads of a run are assumed to arrive before `supervise` ends it (`unregister` waits for them).
+- `EncoderPin`: 3 viewers, 2 encoders. A viewer's stream counts as in use until it pauses for `idle_timeout`.
+- `SharedAssetLoad`: 3 requests, 4 loads, 1 load error. Left out: revalidation and eviction of the cached entry.
+- `StreamPool`: 3 readers with 2 reads each on 2 streams. "Nearest" and "least recently used" are any choice. Left out: the stream for small reads, and `close`.
+- `FastStartVerified`: one article in two parts, one corrupt provider before a good one. A fetch fails in full or not at all.
+- None of the models covers timing: how long a viewer waits, or whether the providers are fast enough.
+
+Known limits that are by design: a whole segment that ffmpeg finishes while the source is broken waits until ffmpeg's retries end, a few seconds; with more than `POOL_STREAMS` distant positions in one on-demand file the readers take turns, so playback can stall; a read that gets no bytes holds its stream for up to `READ_TIMEOUT`.
+
+## Open findings
+
+`check.sh` expects these to fail. When one is fixed in the code, change the model with it, and change its line in `check.sh` to `pass`.
+
+1. **Long pause, other encoder** (`EncoderPin`, `AllowIdle = TRUE`). After `idle_timeout` without requests `reap` drops the pin. If the policy then answers differently (`max_sessions` reached, backend degraded), a viewer that resumes gets segments of the other encoder under its old init. Only with hardware encoding and fMP4. Keeping the pin longer would also keep a broken encoder longer, so the fix is a product choice.
+2. **Hardware fails between init and first segment** (`EncoderPin`, `LateFail = TRUE`). `downgrade` checks only `served` segments, so a client that has the hardware init gets software segments. Same condition as 1.
+3. **Outage in the middle of a corrupt article** (`FastStartVerified`, `MaxOutages = 1`). If the fetch fails for good after some unchecked bytes were served, nothing compares them, and they stay in the fast start store. Needs a corrupt copy and an outage in the same article.
+
+## Findings fixed with this skill
+
+1. A failed source read put a cut segment in the shared cache and ended the film for the others with 404. Now `segment_upload` holds a segment that ends while the source is broken, and the run ends with the reason `source`, so waiters start again. Tests `a_failed_source_read_is_not_the_end_of_the_file`, `a_source_that_recovers_keeps_the_run`, `real_ffmpeg_never_caches_a_segment_cut_by_a_failed_read`.
+2. `reap` dropped the software pin together with the failed hardware stream while viewers used the software stream. Now only the pinned stream takes its pin along. HDR pins were never dropped and counted against `max_sessions` for ever; `pin_hash` fixes that too. Tests `reaping_a_failed_hardware_stream_keeps_the_software_pin`, `reaping_an_hdr_stream_drops_its_pin`.
+3. A corrupt article copy that another provider replaced, or whose reader left, stayed in the fast start store. Now `check_served` compares what was served with the checked article and reports it, which drops the file from the store. Tests in `crates/download/src/engine_viewers_tests.rs`.
+
+## When code or a check changes
+
+1. Compare each changed lock scope, guard and wait with its action in the model. One action is one hold of a lock or one step of ffmpeg, the provider or a client. If the code splits a lock, split the action. If it drops a guard, drop it in the model.
+2. A check fails: walk the shortest path against the code, step by step.
+   - Each step can happen in the code: it is a **bug**. Write a test that fails, then fix the code or report it. Do not weaken the property, shrink the bounds or guard the action.
+   - A step cannot happen: name the lock or the owner that prevents it, put that in the model, and check that every `Bug` line still fails.
+3. The behavior changed on purpose: change the property only if what viewers need changed. Add a `Bug` value that breaks the new property, and its line in `check.sh`.
+4. Update the coverage record and the state counts. Set the sync commit to the checked commit only after you compared the models with the code, not because `check.sh` is green: it does not read the Rust code.

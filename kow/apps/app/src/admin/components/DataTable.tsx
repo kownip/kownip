@@ -60,6 +60,10 @@ export interface DataTableProps<Row, Id extends string = string> {
   /** Accessible name for the table. */
   label: string
   initialSort?: { id: Id; dir: SortDir }
+  /** Let the page own the sort (several tables sharing one choice, as grouped rows do). The table still sorts its own
+      rows; a click on a header reports the new sort here. Omit it and the table keeps the sort itself. */
+  sort?: { id: Id; dir: SortDir }
+  onSortChange?: (sort: { id: Id; dir: SortDir }) => void
   /** Persisted widths and hidden columns. The page owns the instance (see tablePrefs). */
   prefs: TablePrefsController
   /** Optional selection: click/Space reports, Enter opens. Omit and rows are not interactive. */
@@ -118,6 +122,8 @@ export function DataTable<Row, Id extends string = string>({
   rowKey,
   label,
   initialSort,
+  sort: controlledSort,
+  onSortChange,
   prefs,
   selectedIds,
   onRowSelect,
@@ -140,7 +146,9 @@ export function DataTable<Row, Id extends string = string>({
   // A phone shows ten rows a page, unless the page offers its own page-size choice (then that choice holds).
   const phone = usePhoneLayout()
   const pageSize = phone && pageSizeProp && !pagerExtra ? Math.min(pageSizeProp, 10) : pageSizeProp
-  const [sort, setSort] = useState<{ id: Id; dir: SortDir } | undefined>(() => initialSort)
+  const [ownSort, setOwnSort] = useState<{ id: Id; dir: SortDir } | undefined>(() => initialSort)
+  const sort = controlledSort ?? ownSort
+  const setSort = (next: { id: Id; dir: SortDir }) => { setOwnSort(next); onSortChange?.(next) }
   // The starting order is not a choice the user made, so it gets no arrow. `chosenSort` records the
   // column someone clicked; a fallback sort after hiding that column stays arrowless.
   const [chosenSort, setChosenSort] = useState<Id | undefined>()
@@ -451,7 +459,7 @@ export function DataTable<Row, Id extends string = string>({
                   {column.sortValue ? (
                     <button type="button" className="sort" title={column.headerTitle} onClick={() => toggleSort(column.id)}>
                       {column.headerHidden ? <span className="sr">{column.header}</span> : column.header}
-                      {active && chosenSort === column.id && (
+                      {active && (controlledSort ? true : chosenSort === column.id) && (
                         <span className="arrow" aria-hidden="true">{sortDir === 'asc' ? '↑' : '↓'}</span>
                       )}
                     </button>
