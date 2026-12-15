@@ -97,14 +97,14 @@ async fn env() -> Env {
     )
     .await;
     exec(d, &format!(
-        "INSERT INTO movies (id, library_id, title, sort_title, year, genres, added_at, updated_at) VALUES \
-         ('m1', 'l1', 'Alien', 'alien', 1979, '[\"Horror\",\"Science Fiction\"]', {}, 0), \
-         ('m2', 'l1', 'Brazil', 'brazil', 1985, '[\"Comedy\"]', {}, 0), \
-         ('m3', 'l1', 'Casablanca', 'casablanca', 1942, '[\"Drama\"]', {}, 0)",
+        "INSERT INTO movies (id, library_id, title, sort_title, year, genres, content_rating, added_at, updated_at) VALUES \
+         ('m1', 'l1', 'Alien', 'alien', 1979, '[\"Horror\",\"Science Fiction\"]', 'R', {}, 0), \
+         ('m2', 'l1', 'Brazil', 'brazil', 1985, '[\"Comedy\"]', 'PG', {}, 0), \
+         ('m3', 'l1', 'Casablanca', 'casablanca', 1942, '[\"Drama\"]', NULL, {}, 0)",
         ms("2026-02-01T00:00:00Z"), ms("2026-03-02T10:00:00Z"), ms("2026-03-03T10:00:00Z"))).await;
     exec(d, &format!(
-        "INSERT INTO series (id, library_id, title, sort_title, year, genres, added_at, updated_at) VALUES \
-         ('s1', 'l2', 'Dark', 'dark', 2017, '[\"Drama\",\"Mystery\"]', {}, 0)",
+        "INSERT INTO series (id, library_id, title, sort_title, year, genres, content_rating, added_at, updated_at) VALUES \
+         ('s1', 'l2', 'Dark', 'dark', 2017, '[\"Drama\",\"Mystery\"]', 'TV-MA', {}, 0)",
         ms("2026-01-01T00:00:00Z"))).await;
     exec(
         d,
@@ -611,6 +611,7 @@ async fn defaults_and_buckets() {
 async fn bad_parameters_are_400() {
     let env = env().await;
     for path in [
+        "history",
         "playback",
         "titles",
         "library",
@@ -658,6 +659,376 @@ async fn an_empty_history() {
     assert_eq!(library["summary"]["median_first_play_ms"], Value::Null);
     let people = env.ok("people", RANGE).await;
     assert_eq!(people["users"], json!([]));
+}
+
+fn ids(list: &Value) -> Vec<String> {
+    list.as_array()
+        .expect("list")
+        .iter()
+        .map(|item| item["session_id"].as_str().expect("id").to_string())
+        .collect()
+}
+
+#[tokio::test]
+async fn history_lists_sessions_newest_first() {
+    let env = env().await;
+    let all = env.ok("history", RANGE).await;
+    assert_eq!(
+        ids(&all["items"]),
+        ["h7", "h6", "h5", "h4", "h3", "h2", "h1"]
+    );
+    assert_eq!(all["next_cursor"], Value::Null);
+    assert_eq!(all["range"]["bucket"], "day");
+    assert_eq!(
+        all["items"][3],
+        json!({
+            "session_id": "h4", "user_id": "u2", "user_name": "Bob",
+            "title": {"kind": "series", "id": "s1", "title": "Dark", "year": 2017},
+            "episode": {"id": "e1", "season": 1, "number": 1, "title": "Secrets"},
+            "client_name": "TV", "mode": "remux", "transcode_reason": "",
+            "started_at": "2026-03-04T21:00:00Z", "last_seen_at": "2026-03-04T21:25:00Z",
+            "ended_at": "2026-03-04T21:25:00Z", "watch_ms": 20 * MIN, "completed": false,
+            "bytes": 100
+        })
+    );
+    assert_eq!(all["items"][0]["episode"], Value::Null);
+    assert_eq!(all["items"][0]["title"]["title"], "Brazil");
+    assert_eq!(all["items"][5]["transcode_reason"], "video_codec");
+
+    // Pages of three follow the cursor and cover the list once.
+    let mut seen = Vec::new();
+    let mut cursor = String::new();
+    loop {
+        let page = env
+            .ok("history", &format!("{RANGE}&limit=3&cursor={cursor}"))
+            .await;
+        assert!(page["items"].as_array().unwrap().len() <= 3);
+        seen.extend(ids(&page["items"]));
+        match page["next_cursor"].as_str() {
+            Some(next) => cursor = next.to_string(),
+            None => break,
+        }
+    }
+    assert_eq!(seen, ["h7", "h6", "h5", "h4", "h3", "h2", "h1"]);
+}
+
+#[tokio::test]
+async fn history_filters() {
+    let env = env().await;
+    for (query, want) in [
+        ("user_id=u2", vec!["h6", "h4", "h3"]),
+        ("library_id=l2", vec!["h4"]),
+        ("title_kind=series&title_id=s1", vec!["h4"]),
+        ("title_kind=movie&title_id=m2", vec!["h7", "h6", "h5"]),
+        ("title_kind=movie&title_id=nothing", vec![]),
+        ("client_name=Phone", vec!["h5", "h2"]),
+        ("client_name=Unknown%20client", vec!["h3"]),
+        ("mode=transcode", vec!["h5", "h2"]),
+        ("failed_start=true", vec!["h3"]),
+        (
+            "failed_start=false",
+            vec!["h7", "h6", "h5", "h4", "h2", "h1"],
+        ),
+        ("mode=remux&user_id=u1&failed_start=false", vec!["h7", "h1"]),
+    ] {
+        let body = env.ok("history", &format!("{RANGE}&{query}")).await;
+        assert_eq!(ids(&body["items"]), want, "{query}");
+    }
+    // A narrower range.
+    let day = env
+        .ok(
+            "history",
+            "from=2026-03-05T00:00:00Z&to=2026-03-06T00:00:00Z",
+        )
+        .await;
+    assert_eq!(ids(&day["items"]), ["h6", "h5"]);
+}
+
+#[tokio::test]
+async fn history_bad_parameters_are_400() {
+    let env = env().await;
+    for (query, code) in [
+        ("from=yesterday", "invalid_time"),
+        ("tz=Mars/Olympus", "invalid_time"),
+        ("from=2000-01-01T00:00:00Z", "invalid_window"),
+        ("title_kind=episode&title_id=e1", "invalid_kind"),
+        ("title_id=m1", "invalid_kind"),
+        ("title_kind=movie", "invalid_query"),
+        ("mode=copy", "invalid_kind"),
+        ("failed_start=maybe", "invalid_query"),
+        ("cursor=!!", "invalid_cursor"),
+        ("cursor=YWJj", "invalid_cursor"),
+        ("limit=0", "invalid_limit"),
+        ("limit=201", "invalid_limit"),
+        ("limit=many", "invalid_limit"),
+    ] {
+        let (status, body) = env.get("history", query).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{query}: {body}");
+        assert_eq!(body["error"]["code"], code, "{query}: {body}");
+    }
+}
+
+#[tokio::test]
+async fn title_detail_of_a_movie() {
+    let env = env().await;
+    let body = env.ok("titles/movie/m2", RANGE).await;
+    assert_eq!(
+        body["title"],
+        json!({"kind": "movie", "id": "m2", "title": "Brazil", "year": 1985})
+    );
+    // Ann twice (two viewings, 5 and 1 minutes), Bob once (3 minutes, completed).
+    assert_eq!(
+        body["summary"],
+        json!({"plays": 3, "watch_ms": 9 * MIN, "viewers": 2, "completed": 1,
+               "completed_pct": 100.0 / 3.0, "direct_pct": 200.0 / 3.0})
+    );
+    let series = body["series"].as_array().unwrap();
+    assert_eq!(series.len(), 7);
+    assert_eq!(
+        series[4],
+        json!({"start": "2026-03-05T00:00:00Z", "plays": 2, "watch_ms": 8 * MIN})
+    );
+    assert_eq!(series[5]["plays"], 1);
+    assert_eq!(series[0]["plays"], 0);
+    let viewers = body["viewers"].as_array().unwrap();
+    assert_eq!(viewers.len(), 2);
+    assert_eq!(viewers[0]["name"], "Ann");
+    assert_eq!(viewers[0]["plays"], 2);
+    assert_eq!(viewers[0]["watch_ms"], 6 * MIN);
+    assert_eq!(viewers[0]["last_seen_at"], "2026-03-06T09:01:00Z");
+    assert_eq!(viewers[0]["duration_ms"], 100 * MIN);
+    assert_eq!(viewers[0]["last_episode"], Value::Null);
+    assert_eq!(viewers[1]["name"], "Bob");
+    assert_eq!(body["episodes"], json!([]));
+
+    let ann = env
+        .ok("titles/movie/m2", &format!("{RANGE}&user_id=u1"))
+        .await;
+    assert_eq!(ann["summary"]["plays"], 2);
+    assert_eq!(ann["viewers"].as_array().unwrap().len(), 1);
+    // A title nobody played has empty lists but exists.
+    let quiet = env.ok("titles/movie/m3", RANGE).await;
+    assert_eq!(quiet["summary"]["plays"], 0);
+    assert_eq!(quiet["summary"]["completed_pct"], 0.0);
+    assert_eq!(quiet["viewers"], json!([]));
+    assert_eq!(quiet["series"].as_array().unwrap().len(), 7);
+}
+
+#[tokio::test]
+async fn title_detail_of_a_show() {
+    let env = env().await;
+    let body = env.ok("titles/series/s1", RANGE).await;
+    assert_eq!(body["title"]["title"], "Dark");
+    assert_eq!(body["summary"]["plays"], 1);
+    assert_eq!(body["summary"]["viewers"], 1);
+    assert_eq!(
+        body["episodes"],
+        json!([{"episode": {"id": "e1", "season": 1, "number": 1, "title": "Secrets"},
+                "plays": 1, "watch_ms": 20 * MIN, "viewers": 1, "completed": 0}])
+    );
+    assert_eq!(
+        body["viewers"][0]["last_episode"],
+        json!({"id": "e1", "season": 1, "number": 1, "title": "Secrets"})
+    );
+    assert_eq!(body["viewers"][0]["name"], "Bob");
+}
+
+#[tokio::test]
+async fn title_detail_errors() {
+    let env = env().await;
+    let (status, body) = env.get("titles/movie/nothing", RANGE).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(body["error"]["code"], "not_found");
+    // A show id is not a movie.
+    let (status, _) = env.get("titles/movie/s1", RANGE).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, body) = env.get("titles/episode/e1", RANGE).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["error"]["code"], "invalid_kind");
+    let (status, body) = env.get("titles/movie/m1", "from=yesterday").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["error"]["code"], "invalid_time");
+}
+
+#[tokio::test]
+async fn person_detail() {
+    let env = env().await;
+    let body = env.ok("people/u1", RANGE).await;
+    assert_eq!(
+        body["user"],
+        json!({"id": "u1", "name": "Ann", "live": false})
+    );
+    let summary = &body["summary"];
+    assert_eq!(summary["plays"], 3);
+    assert_eq!(summary["watch_ms"], 91 * MIN);
+    assert_eq!(summary["completed"], 1);
+    assert_eq!(summary["sessions"], 4);
+    assert_eq!(summary["titles"], 2);
+    assert_eq!(summary["last_seen_at"], "2026-03-06T09:01:00Z");
+    assert!((summary["direct_pct"].as_f64().unwrap() - 200.0 / 3.0).abs() < 1e-9);
+    let series = body["series"].as_array().unwrap();
+    assert_eq!(series.len(), 7);
+    assert_eq!(
+        series
+            .iter()
+            .map(|p| p["plays"].as_i64().unwrap())
+            .sum::<i64>(),
+        3
+    );
+    let top = body["top_titles"].as_array().unwrap();
+    assert_eq!(top[0]["title"]["id"], "m1");
+    assert_eq!(top[0]["watch_ms"], 85 * MIN);
+    assert_eq!(top[1]["title"]["id"], "m2");
+    assert_eq!(
+        body["clients"],
+        json!([{"name": "Phone", "sessions": 2, "direct_pct": 0.0},
+               {"name": "TV", "sessions": 2, "direct_pct": 100.0}])
+    );
+    // The path names the user: a `user_id` query is not read.
+    let other = env.ok("people/u1", &format!("{RANGE}&user_id=u2")).await;
+    assert_eq!(other["user"]["id"], "u1");
+    assert_eq!(other["summary"]["plays"], 3);
+    let bob = env.ok("people/u2", RANGE).await;
+    assert_eq!(bob["user"]["live"], true);
+    assert_eq!(
+        bob["clients"][1],
+        json!({"name": "Unknown client", "sessions": 1, "direct_pct": 100.0})
+    );
+    let (status, body) = env.get("people/nobody", RANGE).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(body["error"]["code"], "not_found");
+    // A user with no history in the range still answers.
+    let quiet = env
+        .ok(
+            "people/u1",
+            "from=2026-01-01T00:00:00Z&to=2026-01-08T00:00:00Z",
+        )
+        .await;
+    assert_eq!(quiet["summary"]["last_seen_at"], Value::Null);
+    assert_eq!(quiet["top_titles"], json!([]));
+    assert_eq!(quiet["clients"], json!([]));
+}
+
+#[tokio::test]
+async fn people_search_sort_and_paging() {
+    let env = env().await;
+    let names = |body: &Value| -> Vec<String> {
+        body["users"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|u| u["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let all = env.ok("people", RANGE).await;
+    assert_eq!(all["total"], 2);
+    assert_eq!(names(&all), ["Ann", "Bob"]);
+    let search = env.ok("people", &format!("{RANGE}&q=BO")).await;
+    assert_eq!(names(&search), ["Bob"]);
+    assert_eq!(search["total"], 1);
+    // The summary counts everyone.
+    assert_eq!(search["summary"]["active_users"], 2);
+    assert_eq!(
+        names(&env.ok("people", &format!("{RANGE}&q=zzz")).await),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        names(&env.ok("people", &format!("{RANGE}&sort=name")).await),
+        ["Ann", "Bob"]
+    );
+    assert_eq!(
+        names(&env.ok("people", &format!("{RANGE}&sort=plays")).await),
+        ["Ann", "Bob"]
+    );
+    assert_eq!(
+        names(&env.ok("people", &format!("{RANGE}&sort=last_seen")).await),
+        ["Ann", "Bob"]
+    );
+    let page = env.ok("people", &format!("{RANGE}&limit=1&offset=1")).await;
+    assert_eq!(names(&page), ["Bob"]);
+    assert_eq!(page["total"], 2);
+    assert_eq!(
+        names(&env.ok("people", &format!("{RANGE}&offset=5")).await),
+        Vec::<String>::new()
+    );
+    for (query, code) in [
+        ("sort=age", "invalid_sort"),
+        ("limit=0", "invalid_limit"),
+        ("limit=501", "invalid_limit"),
+        ("offset=-1", "invalid_limit"),
+        ("offset=x", "invalid_limit"),
+    ] {
+        let (status, body) = env.get("people", &format!("{RANGE}&{query}")).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{query}: {body}");
+        assert_eq!(body["error"]["code"], code, "{query}: {body}");
+    }
+    let long = "a".repeat(201);
+    let (status, body) = env.get("people", &format!("{RANGE}&q={long}")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["error"]["code"], "invalid_query");
+}
+
+#[tokio::test]
+async fn library_first_play_ratings_and_decades() {
+    let env = env().await;
+    let body = env.ok("library", RANGE).await;
+    // Brazil (added on the 2nd) was first played 2 days 22 hours later;
+    // Casablanca (added on the 3rd) was not played.
+    assert_eq!(
+        body["first_play"],
+        json!([
+            {"name": "day", "count": 0}, {"name": "week", "count": 1},
+            {"name": "month", "count": 0}, {"name": "longer", "count": 0},
+            {"name": "never", "count": 1}
+        ])
+    );
+    assert_eq!(
+        body["ratings"],
+        json!([{"name": "PG", "count": 3}, {"name": "R", "count": 1}, {"name": "TV-MA", "count": 1}])
+    );
+    assert_eq!(
+        body["decades"],
+        json!([
+            {"name": "1970s", "count": 1}, {"name": "1980s", "count": 3},
+            {"name": "2010s", "count": 1}
+        ])
+    );
+    // A title with no rating is counted as not rated.
+    env._db
+        .db()
+        .execute("UPDATE movies SET content_rating = NULL WHERE id = 'm1'")
+        .await
+        .expect("update");
+    let body = env.ok("library", RANGE).await;
+    assert!(body["ratings"]
+        .as_array()
+        .unwrap()
+        .contains(&json!({"name": "Not rated", "count": 1})));
+}
+
+#[tokio::test]
+async fn playback_by_hour_and_weekday() {
+    let env = env().await;
+    let body = env.ok("playback", RANGE).await;
+    let by_hour = body["by_hour"].as_array().unwrap();
+    assert_eq!(by_hour.len(), 24);
+    // Plays start at 20:00 Sun, 21:00 Wed, 08:00 Thu, 09:00 Thu and 09:00 Fri.
+    let want_hour: Vec<i64> = (0..24)
+        .map(|h| match h {
+            8 | 20 | 21 => 1,
+            9 => 2,
+            _ => 0,
+        })
+        .collect();
+    assert_eq!(body["by_hour"], json!(want_hour));
+    assert_eq!(body["by_weekday"], json!([0, 0, 1, 2, 1, 0, 1]));
+    // In Berlin (UTC+1 in early March) every hour moves one later.
+    let berlin = env
+        .ok("playback", &format!("{RANGE}&tz=Europe/Berlin"))
+        .await;
+    assert_eq!(berlin["by_hour"][21], 1);
+    assert_eq!(berlin["by_hour"][10], 2);
+    assert_eq!(berlin["by_hour"][9], 1);
 }
 
 /// The arithmetic on generated inputs.

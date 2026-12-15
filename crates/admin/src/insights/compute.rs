@@ -197,6 +197,30 @@ pub fn hours(plays: &[Play], tz: Tz) -> Vec<i64> {
     out
 }
 
+/// Plays by hour of the day, from the hour-of-week grid [`hours`] makes
+/// (Monday 00:00 first): 24 entries.
+///
+/// Invariant: the entries sum to the grid's sum.
+pub fn by_hour(week: &[i64]) -> Vec<i64> {
+    let mut out = vec![0; 24];
+    for (i, n) in week.iter().enumerate() {
+        out[i % 24] += n;
+    }
+    out
+}
+
+/// Plays by day of the week, Monday first, from the hour-of-week grid
+/// [`hours`] makes: 7 entries.
+///
+/// Invariant: the entries sum to the grid's sum.
+pub fn by_weekday(week: &[i64]) -> Vec<i64> {
+    let mut out = vec![0; 7];
+    for (i, n) in week.iter().enumerate() {
+        out[(i / 24) % 7] += n;
+    }
+    out
+}
+
 // --- titles --------------------------------------------------------------------
 
 /// What the title lists count for one movie, show or library.
@@ -329,28 +353,89 @@ pub fn per_bucket(
     out
 }
 
-/// For the titles added in the range (key and added time): how many have a
-/// play that started at or after they were added, and the median time from
-/// added to that first play (`None` when none has).
+/// For each title added in the range (key and added time): the time from
+/// added to its first play that started at or after that, `None` when it has
+/// none. In the order of `added`.
 ///
-/// Invariant: the count is at most `added.len()`; every delay is ≥ 0.
-pub fn first_plays(added: &[(TitleKey, Timestamp)], plays: &[Play]) -> (i64, Option<i64>) {
+/// Invariants: one entry per `added`; every delay is ≥ 0.
+pub fn first_play_delays(added: &[(TitleKey, Timestamp)], plays: &[Play]) -> Vec<Option<i64>> {
     let mut starts: HashMap<TitleKey, Vec<Timestamp>> = HashMap::new();
     for play in plays {
         if let Some(key) = play.title() {
             starts.entry(key).or_default().push(play.started_at);
         }
     }
-    let mut delays: Vec<i64> = Vec::new();
-    for (key, added_at) in added {
-        let first = starts
-            .get(key)
-            .and_then(|starts| starts.iter().filter(|at| *at >= added_at).min());
-        if let Some(at) = first {
-            delays.push(at.0 - added_at.0);
+    added
+        .iter()
+        .map(|(key, added_at)| {
+            starts
+                .get(key)
+                .and_then(|starts| starts.iter().filter(|at| *at >= added_at).min())
+                .map(|at| at.0 - added_at.0)
+        })
+        .collect()
+}
+
+/// For the titles added in the range (key and added time): how many have a
+/// play that started at or after they were added, and the median time from
+/// added to that first play (`None` when none has).
+///
+/// Invariant: the count is at most `added.len()`; every delay is ≥ 0.
+pub fn first_plays(added: &[(TitleKey, Timestamp)], plays: &[Play]) -> (i64, Option<i64>) {
+    let mut delays: Vec<i64> = first_play_delays(added, plays)
+        .into_iter()
+        .flatten()
+        .collect();
+    (delays.len() as i64, median(&mut delays))
+}
+
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+
+/// The labels of [`first_play_split`], in its order.
+pub const FIRST_PLAY_LABELS: [&str; 5] = ["day", "week", "month", "longer", "never"];
+
+/// How many of `delays` (see [`first_play_delays`]) fall within a day, a
+/// week (7 days), a month (30 days), longer, and are `None`, in the order of
+/// [`FIRST_PLAY_LABELS`]. A delay on a limit counts in the shorter class.
+///
+/// Invariant: the five counts sum to `delays.len()`.
+pub fn first_play_split(delays: &[Option<i64>]) -> [i64; 5] {
+    let mut out = [0; 5];
+    for delay in delays {
+        let class = match delay {
+            Some(d) if *d <= DAY_MS => 0,
+            Some(d) if *d <= 7 * DAY_MS => 1,
+            Some(d) if *d <= 30 * DAY_MS => 2,
+            Some(_) => 3,
+            None => 4,
+        };
+        out[class] += 1;
+    }
+    out
+}
+
+/// The label a title with no content rating is counted under.
+pub const NOT_RATED: &str = "Not rated";
+
+/// The decade `year` falls in (1994 is 1990); `None` for an unknown year
+/// (0 or less).
+pub fn decade(year: i64) -> Option<i64> {
+    (year > 0).then(|| year - year % 10)
+}
+
+/// Counts per decade of `years` (see [`decade`]), oldest first; a year with
+/// no decade is left out.
+///
+/// Invariants: the counts sum to the number of years with a decade; decades
+/// are strictly increasing and multiples of 10.
+pub fn decades(years: impl IntoIterator<Item = i64>) -> Vec<(i64, i64)> {
+    let mut out: BTreeMap<i64, i64> = BTreeMap::new();
+    for year in years {
+        if let Some(d) = decade(year) {
+            *out.entry(d).or_default() += 1;
         }
     }
-    (delays.len() as i64, median(&mut delays))
+    out.into_iter().collect()
 }
 
 /// The median, the lower-middle mean for an even count; `None` when empty.
@@ -440,6 +525,309 @@ pub fn by_sessions(split: HashMap<String, Split>, limit: usize) -> Vec<(String, 
 /// Whether a session ended without media bytes: closed, and no byte sent.
 pub fn failed_start(row: &Row) -> bool {
     row.ended_at.is_some() && row.bytes == 0
+}
+
+// --- one title, one person, the people list, the history list --------------------
+
+/// The movie or show a session is of; `None` for an episode whose series is
+/// unknown. The same key [`Play::title`] gives for the play of the session.
+pub fn row_title(row: &Row) -> Option<TitleKey> {
+    if row.owner_kind == "movie" {
+        return Some(TitleKey {
+            kind: "movie",
+            id: row.owner_id.clone(),
+        });
+    }
+    (!row.series_id.is_empty()).then(|| TitleKey {
+        kind: "series",
+        id: row.series_id.clone(),
+    })
+}
+
+/// The plays of `key`.
+pub fn plays_of(plays: &[Play], key: &TitleKey) -> Vec<Play> {
+    plays
+        .iter()
+        .filter(|play| play.title().as_ref() == Some(key))
+        .cloned()
+        .collect()
+}
+
+/// The sessions of `key`.
+pub fn sessions_of<'a>(sessions: &[&'a Row], key: &TitleKey) -> Vec<&'a Row> {
+    sessions
+        .iter()
+        .copied()
+        .filter(|row| row_title(row).as_ref() == Some(key))
+        .collect()
+}
+
+/// Plays and watch time per bucket of `starts`.
+///
+/// Invariants: one entry per start; the plays sum to the number of plays in
+/// `[from, to)`.
+pub fn plays_per_bucket(
+    plays: &[Play],
+    starts: &[Timestamp],
+    from: Timestamp,
+    to: Timestamp,
+) -> Vec<(i64, i64)> {
+    per_bucket(
+        plays.iter().map(|play| (play.started_at, play.watch_ms)),
+        starts,
+        from,
+        to,
+    )
+}
+
+/// One user who watched a title, from the plays and sessions of that title.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Viewer {
+    /// The user.
+    pub user_id: String,
+    /// Plays of the title.
+    pub plays: i64,
+    /// Watch time of those plays.
+    pub watch_ms: i64,
+    /// The latest last request of the user's sessions.
+    pub last_seen_at: Timestamp,
+    /// The furthest end position among the sessions counted (see
+    /// [`viewers`]).
+    pub furthest_position_ms: i64,
+    /// The duration the latest session saw.
+    pub duration_ms: i64,
+    /// The episode of the latest session, for a show.
+    pub last_episode: Option<String>,
+}
+
+/// The users with a play in `plays`, most watch time first, then most plays,
+/// then user id, at most `limit`. `sessions` are the sessions of the same
+/// title (the same filter) and give the rest: the latest session (by start,
+/// then session id) names the last episode of an episode session and the
+/// duration; the furthest position is the largest end position among the
+/// user's sessions of a movie, or of that last episode.
+///
+/// Invariants: users are distinct; `plays ≥ 1`; `last_seen_at` is the largest
+/// `last_seen_at` of the user's sessions when there are any; the result is
+/// ordered as said.
+pub fn viewers(plays: &[Play], sessions: &[&Row], limit: usize) -> Vec<Viewer> {
+    let per_user = stats(plays, |play| Some(play.user_id.clone()));
+    let mut out: Vec<Viewer> = per_user
+        .into_iter()
+        .map(|(user_id, stat)| {
+            let mine: Vec<&Row> = sessions
+                .iter()
+                .copied()
+                .filter(|row| row.user_id == user_id)
+                .collect();
+            let latest = mine.iter().copied().max_by(|a, b| {
+                (a.started_at, a.session_id.as_str()).cmp(&(b.started_at, b.session_id.as_str()))
+            });
+            let last_episode = latest
+                .filter(|row| row.owner_kind != "movie")
+                .map(|row| row.owner_id.clone());
+            let furthest = mine
+                .iter()
+                .filter(|row| last_episode.as_ref().is_none_or(|id| *id == row.owner_id))
+                .map(|row| row.end_position_ms)
+                .max()
+                .unwrap_or(0);
+            Viewer {
+                last_seen_at: mine
+                    .iter()
+                    .map(|row| row.last_seen_at)
+                    .max()
+                    .unwrap_or_default(),
+                furthest_position_ms: furthest.max(0),
+                duration_ms: latest.map_or(0, |row| row.duration_ms),
+                last_episode,
+                plays: stat.plays,
+                watch_ms: stat.watch_ms,
+                user_id,
+            }
+        })
+        .collect();
+    out.sort_by(|a, b| {
+        b.watch_ms
+            .cmp(&a.watch_ms)
+            .then_with(|| b.plays.cmp(&a.plays))
+            .then_with(|| a.user_id.cmp(&b.user_id))
+    });
+    out.truncate(limit);
+    out
+}
+
+/// How the people list is ordered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PeopleSort {
+    /// Most watch time first.
+    Watch,
+    /// Most plays first.
+    Plays,
+    /// Latest session first.
+    LastSeen,
+    /// A to Z.
+    Name,
+}
+
+impl PeopleSort {
+    /// Reads the wire name.
+    pub fn parse(text: &str) -> Option<PeopleSort> {
+        match text {
+            "watch" => Some(PeopleSort::Watch),
+            "plays" => Some(PeopleSort::Plays),
+            "last_seen" => Some(PeopleSort::LastSeen),
+            "name" => Some(PeopleSort::Name),
+            _ => None,
+        }
+    }
+
+    /// The wire name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PeopleSort::Watch => "watch",
+            PeopleSort::Plays => "plays",
+            PeopleSort::LastSeen => "last_seen",
+            PeopleSort::Name => "name",
+        }
+    }
+}
+
+/// What the people list sorts and searches by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PersonKey {
+    /// The user id.
+    pub id: String,
+    /// The display name.
+    pub name: String,
+    /// Plays.
+    pub plays: i64,
+    /// Watch time.
+    pub watch_ms: i64,
+    /// The latest session's last request.
+    pub last_seen_at: Timestamp,
+}
+
+/// Whether `name` contains `q`, ignoring case; an empty `q` matches all.
+pub fn name_matches(name: &str, q: &str) -> bool {
+    q.is_empty() || name.to_lowercase().contains(&q.to_lowercase())
+}
+
+/// The people whose name matches `q`, in the order of `sort`: the chosen
+/// key largest first (`Name`: A to Z, ignoring case), then the other keys,
+/// then name, then id.
+///
+/// Invariants: the result is a permutation of the matching input; the order
+/// is total and does not depend on the input order.
+pub fn people_order(people: &[PersonKey], q: &str, sort: PeopleSort) -> Vec<PersonKey> {
+    let mut out: Vec<PersonKey> = people
+        .iter()
+        .filter(|p| name_matches(&p.name, q))
+        .cloned()
+        .collect();
+    out.sort_by(|a, b| {
+        let by_name = || {
+            a.name
+                .to_lowercase()
+                .cmp(&b.name.to_lowercase())
+                .then_with(|| a.name.cmp(&b.name))
+                .then_with(|| a.id.cmp(&b.id))
+        };
+        let counts = |x: &PersonKey| (x.watch_ms, x.plays);
+        match sort {
+            PeopleSort::Watch => counts(b).cmp(&counts(a)).then_with(by_name),
+            PeopleSort::Plays => (b.plays, b.watch_ms)
+                .cmp(&(a.plays, a.watch_ms))
+                .then_with(by_name),
+            PeopleSort::LastSeen => b
+                .last_seen_at
+                .cmp(&a.last_seen_at)
+                .then_with(|| counts(b).cmp(&counts(a)))
+                .then_with(by_name),
+            PeopleSort::Name => by_name(),
+        }
+    });
+    out
+}
+
+/// The `limit` entries of `items` after the first `offset`.
+///
+/// Invariant: the result has at most `limit` entries and is a run of `items`.
+pub fn page<T>(items: Vec<T>, offset: usize, limit: usize) -> Vec<T> {
+    items.into_iter().skip(offset).take(limit).collect()
+}
+
+/// What the history list narrows the sessions to besides the range, the
+/// library and the user.
+#[derive(Debug, Clone, Default)]
+pub struct HistoryFilter {
+    /// Only sessions of this movie or show.
+    pub title: Option<TitleKey>,
+    /// Only sessions of the client with this label (see [`client_label`]).
+    pub client: Option<String>,
+    /// Only sessions with this mode.
+    pub mode: Option<String>,
+    /// `Some(true)`: only failed starts; `Some(false)`: only the others.
+    pub failed_start: Option<bool>,
+}
+
+/// The client a session is listed under: its name, or [`UNKNOWN_CLIENT`].
+pub fn client_label(row: &Row) -> String {
+    if row.client_name.is_empty() {
+        UNKNOWN_CLIENT.to_string()
+    } else {
+        row.client_name.clone()
+    }
+}
+
+impl HistoryFilter {
+    /// Whether `row` passes.
+    pub fn admits(&self, row: &Row) -> bool {
+        self.title
+            .as_ref()
+            .is_none_or(|key| row_title(row).as_ref() == Some(key))
+            && self
+                .client
+                .as_ref()
+                .is_none_or(|client| *client == client_label(row))
+            && self.mode.as_ref().is_none_or(|mode| *mode == row.mode)
+            && self
+                .failed_start
+                .is_none_or(|failed| failed == failed_start(row))
+    }
+}
+
+/// Where a history page starts: after the session with this start and id.
+pub type HistoryCursor = (Timestamp, String);
+
+/// The key a session is ordered by in the history list.
+pub fn history_key(row: &Row) -> HistoryCursor {
+    (row.started_at, row.session_id.clone())
+}
+
+/// A page of the history list: of `sessions` those `filter` admits, newest
+/// first by `(started_at, session_id)`, the `limit` after `after`, and
+/// whether more follow.
+///
+/// Invariants: at most `limit` sessions; strictly descending by key, all
+/// below `after`; following the cursor of each page's last session visits
+/// every admitted session exactly once.
+pub fn history_page<'a>(
+    sessions: &[&'a Row],
+    filter: &HistoryFilter,
+    after: Option<&HistoryCursor>,
+    limit: usize,
+) -> (Vec<&'a Row>, bool) {
+    let mut rows: Vec<&'a Row> = sessions
+        .iter()
+        .copied()
+        .filter(|row| filter.admits(row))
+        .filter(|row| after.is_none_or(|after| history_key(row) < *after))
+        .collect();
+    rows.sort_by_key(|row| std::cmp::Reverse(history_key(row)));
+    let more = rows.len() > limit;
+    rows.truncate(limit);
+    (rows, more)
 }
 
 #[cfg(test)]

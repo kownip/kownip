@@ -26,6 +26,8 @@ pub struct Title {
     pub year: i64,
     /// The genres.
     pub genres: Vec<String>,
+    /// The content rating (`PG-13`); empty when unknown.
+    pub content_rating: String,
 }
 
 /// An episode as the failed starts name it.
@@ -37,6 +39,8 @@ pub struct Episode {
     pub season: i64,
     /// The episode number.
     pub number: i64,
+    /// The episode's own title.
+    pub title: String,
 }
 
 /// What was added in a range.
@@ -117,6 +121,17 @@ impl Store {
             .collect()
     }
 
+    /// Whether a user with this id exists.
+    pub async fn user_exists(&self, id: &str) -> Result<bool, Error> {
+        let rows = self
+            .db
+            .query("SELECT 1 FROM users WHERE id = ?")
+            .bind(id)
+            .fetch_all(&self.db)
+            .await?;
+        Ok(!rows.is_empty())
+    }
+
     /// Every library's id and name, by name.
     pub async fn libraries(&self) -> Result<Vec<(String, String)>, Error> {
         let rows = self
@@ -148,7 +163,7 @@ impl Store {
         let mut out = HashMap::new();
         for chunk in ids.chunks(BATCH) {
             let sql = format!(
-                "SELECT id, title, year, genres FROM {table} WHERE id IN ({})",
+                "SELECT id, title, year, genres, content_rating FROM {table} WHERE id IN ({})",
                 placeholders(chunk.len())
             );
             let rows = bind_all(self.db.query(&sql), chunk)
@@ -164,6 +179,7 @@ impl Store {
                     genres: genres
                         .and_then(|text| serde_json::from_str(&text).ok())
                         .unwrap_or_default(),
+                    content_rating: row.get_index::<Option<String>>(4)?.unwrap_or_default(),
                 };
                 out.insert(title.id.clone(), title);
             }
@@ -176,7 +192,7 @@ impl Store {
         let mut out = HashMap::new();
         for chunk in ids.chunks(BATCH) {
             let sql = format!(
-                "SELECT e.id, sr.title, s.number, e.number FROM episodes e \
+                "SELECT e.id, sr.title, s.number, e.number, e.title FROM episodes e \
                  JOIN seasons s ON s.id = e.season_id \
                  JOIN series sr ON sr.id = e.series_id \
                  WHERE e.id IN ({})",
@@ -192,6 +208,7 @@ impl Store {
                         series_title: row.get_index(1)?,
                         season: row.get_index(2)?,
                         number: row.get_index(3)?,
+                        title: row.get_index(4)?,
                     },
                 );
             }
@@ -330,6 +347,7 @@ impl Store {
                         title: row.get_index(1)?,
                         year: row.get_index::<Option<i64>>(2)?.unwrap_or(0),
                         genres: Vec::new(),
+                        content_rating: String::new(),
                     },
                     Timestamp(row.get_index(3)?),
                 ));

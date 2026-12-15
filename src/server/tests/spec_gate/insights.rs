@@ -125,7 +125,7 @@ pub(super) async fn run() -> Report {
     for row in &rows {
         store.save(row).await.expect("history row");
     }
-    db.query("UPDATE movies SET genres = ? WHERE id = ?")
+    db.query("UPDATE movies SET genres = ?, content_rating = 'PG-13' WHERE id = ?")
         .bind(r#"["Action","Crime"]"#)
         .bind(w.batman.as_str())
         .execute(db)
@@ -161,6 +161,97 @@ pub(super) async fn run() -> Report {
         g.send(get(path).q("tz=Europe/Berlin&library_id=none"), 200)
             .await;
     }
+    // The new lists: every one holds something.
+    let playback = g.send(get(PATHS[0]), 200).await;
+    assert_eq!(playback.json["by_hour"].as_array().map(Vec::len), Some(24));
+    assert_eq!(
+        playback.json["by_weekday"].as_array().map(Vec::len),
+        Some(7)
+    );
+    let library = g.send(get(PATHS[2]), 200).await;
+    assert_eq!(library.json["first_play"].as_array().map(Vec::len), Some(5));
+    assert_eq!(library.json["ratings"][0]["name"], json!("PG-13"));
+    let history = g
+        .send(get("/api/v1/admin/insights/history").q("limit=2"), 200)
+        .await;
+    assert_eq!(history.json["items"].as_array().map(Vec::len), Some(2));
+    let cursor = history.s("next_cursor");
+    g.send(
+        get("/api/v1/admin/insights/history").q(&format!("cursor={cursor}&failed_start=false")),
+        200,
+    )
+    .await;
+    let failed = g
+        .send(
+            get("/api/v1/admin/insights/history")
+                .q("failed_start=true&mode=remux&client_name=Living%20room%20TV"),
+            200,
+        )
+        .await;
+    assert_eq!(failed.json["items"].as_array().map(Vec::len), Some(1));
+    g.send(
+        get("/api/v1/admin/insights/history").q("title_kind=movie"),
+        400,
+    )
+    .await;
+    let movie = g
+        .send(
+            get("/api/v1/admin/insights/titles/{kind}/{id}")
+                .p("kind", "movie")
+                .p("id", &w.batman),
+            200,
+        )
+        .await;
+    assert!(!movie.json["viewers"].as_array().unwrap().is_empty());
+    let show = g
+        .send(
+            get("/api/v1/admin/insights/titles/{kind}/{id}")
+                .p("kind", "series")
+                .p("id", &w.series)
+                .q(&format!("user_id={a}")),
+            200,
+        )
+        .await;
+    assert!(!show.json["episodes"].as_array().unwrap().is_empty());
+    g.send(
+        get("/api/v1/admin/insights/titles/{kind}/{id}")
+            .p("kind", "movie")
+            .p("id", "none"),
+        404,
+    )
+    .await;
+    g.send(
+        get("/api/v1/admin/insights/titles/{kind}/{id}")
+            .p("kind", "episode")
+            .p("id", &w.episode),
+        400,
+    )
+    .await;
+    let person = g
+        .send(
+            get("/api/v1/admin/insights/people/{user_id}").p("user_id", a),
+            200,
+        )
+        .await;
+    assert!(!person.json["top_titles"].as_array().unwrap().is_empty());
+    assert!(!person.json["clients"].as_array().unwrap().is_empty());
+    g.send(
+        get("/api/v1/admin/insights/people/{user_id}").p("user_id", "nobody"),
+        404,
+    )
+    .await;
+    g.send(
+        get("/api/v1/admin/insights/people/{user_id}")
+            .p("user_id", a)
+            .q("tz=Mars/Olympus"),
+        400,
+    )
+    .await;
+    let found = g
+        .send(get(PATHS[3]).q("sort=name&limit=1&offset=0&q="), 200)
+        .await;
+    assert_eq!(found.json["users"].as_array().map(Vec::len), Some(1));
+    g.send(get(PATHS[3]).q("sort=age"), 400).await;
     let titles = g.send(get(PATHS[1]).q("sort=watch"), 200).await;
     assert_eq!(titles.json["unfinished"][0]["title"]["id"], json!(w.batman));
     g.send(get(PATHS[1]).q("sort=rating"), 400).await;

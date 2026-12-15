@@ -547,8 +547,10 @@ paths:
       description: |
         How the library grows and how much of it is watched: titles added per
         bucket, the share of each library played in the range, the newest titles
-        nobody has started, and plays per genre. "Never started" counts since the
-        history began (`range.history_since`), not only in the range.
+        nobody has started, how soon after being added titles were first played,
+        and plays per genre, content rating and release decade. "Never started"
+        counts since the history began (`range.history_since`), not only in the
+        range.
 
         See `InsightsRange` for the range, buckets and what a play is.
       tags: [admin]
@@ -578,8 +580,11 @@ paths:
       operationId: getInsightsPeople
       summary: "Insights, people"
       description: |
-        One row per user who played something in the range, most watch time
-        first. `live` is true while the user has an open playback session.
+        One row per user who played something in the range, in the order of
+        `sort` (most watch time first by default). `live` is true while the user
+        has an open playback session. `q` keeps the users whose name contains
+        it; `limit` and `offset` cut the sorted list. `summary` counts everyone
+        who played, not only the matches.
 
         See `InsightsRange` for the range, buckets and what a play is.
       tags: [admin]
@@ -592,6 +597,25 @@ paths:
         - $ref: "#/components/parameters/InsightsTz"
         - $ref: "#/components/parameters/InsightsLibraryId"
         - $ref: "#/components/parameters/InsightsUserId"
+        - name: q
+          in: query
+          description: Only users whose name contains this text, ignoring case. At most 200 characters.
+          schema: { type: string, maxLength: 200 }
+        - name: sort
+          in: query
+          description: |
+            `watch` (most watch time first), `plays` (most plays first),
+            `last_seen` (latest session first) or `name` (A to Z). Ties break by
+            the other counts, then name, then id.
+          schema: { type: string, enum: [watch, plays, last_seen, name], default: watch }
+        - name: limit
+          in: query
+          description: Users per page.
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+        - name: offset
+          in: query
+          description: Users to skip in the sorted list.
+          schema: { type: integer, minimum: 0, default: 0 }
       responses:
         "401":
           $ref: "#/components/responses/Unauthenticated"
@@ -603,7 +627,13 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/InsightsPeople" }
         "400":
-          $ref: "#/components/responses/BadRequest"
+          description: |
+            A range parameter is invalid (`invalid_time`, `invalid_window`), or
+            `invalid_sort`, `invalid_query` (`q` too long) or `invalid_limit`
+            (`limit` out of range, or `offset` negative or not a number).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /api/v1/admin/insights/devices:
     get:
       operationId: getInsightsDevices
@@ -699,6 +729,167 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/InsightsProblems" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+  /api/v1/admin/insights/history:
+    get:
+      operationId: getInsightsHistory
+      summary: "Insights, playback history"
+      description: |
+        The playback sessions that started in the range, newest first (by
+        start, then session id). Unlike the other insights it lists sessions,
+        not plays: `watch_ms` and `completed` are the session's own. Filters
+        combine with AND. Pass `next_cursor` back as `cursor` for the next
+        page; it is null on the last page. The insights cards link here with
+        the same filters.
+
+        See `InsightsRange` for the range and what a play is.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/InsightsFrom"
+        - $ref: "#/components/parameters/InsightsTo"
+        - $ref: "#/components/parameters/InsightsTz"
+        - $ref: "#/components/parameters/InsightsLibraryId"
+        - $ref: "#/components/parameters/InsightsUserId"
+        - name: title_kind
+          in: query
+          description: |
+            Only sessions of this movie or show (all of a show's episodes).
+            Needs `title_id`.
+          schema: { type: string, enum: [movie, series] }
+        - name: title_id
+          in: query
+          description: The movie or show id. Needs `title_kind`. An unknown id gives an empty list.
+          schema: { type: string }
+        - name: client_name
+          in: query
+          description: Only sessions of the client with exactly this name. `Unknown client` matches sessions that sent none.
+          schema: { type: string, maxLength: 200 }
+        - name: mode
+          in: query
+          description: Only sessions with this play method.
+          schema: { type: string, enum: [remux, transcode] }
+        - name: failed_start
+          in: query
+          description: |
+            `true`: only sessions that ended without any media bytes (see
+            `InsightsProblems`). `false`: only the others. Absent: all.
+          schema: { type: boolean }
+        - name: cursor
+          in: query
+          description: The `next_cursor` of the previous page.
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: Sessions per page.
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "200":
+          description: One page of sessions.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InsightsHistory" }
+        "400":
+          description: |
+            A range parameter is invalid (`invalid_time`, `invalid_window`), or
+            `invalid_kind` (`title_kind` or `mode`, or only one of `title_kind`
+            and `title_id`), `invalid_query` (`failed_start`, `client_name`),
+            `invalid_cursor` or `invalid_limit`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/admin/insights/titles/{kind}/{id}:
+    get:
+      operationId: getInsightsTitle
+      summary: "Insights, one title"
+      description: |
+        What the range holds for one movie or show: its plays, watch time,
+        completion and direct-play rate, plays per bucket, who watched (at most
+        100 people, most watch time first) and, for a show, which episodes were
+        played (at most 500, in season and episode order). `user_id` narrows
+        everything to one person. 404 when the title does not exist.
+
+        See `InsightsRange` for the range, buckets and what a play is.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: kind
+          in: path
+          required: true
+          schema: { type: string, enum: [movie, series] }
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: "#/components/parameters/InsightsFrom"
+        - $ref: "#/components/parameters/InsightsTo"
+        - $ref: "#/components/parameters/InsightsTz"
+        - $ref: "#/components/parameters/InsightsLibraryId"
+        - $ref: "#/components/parameters/InsightsUserId"
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "200":
+          description: The title's insights.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InsightsTitle" }
+        "400":
+          description: |
+            A range parameter is invalid (`invalid_time`, `invalid_window`), or
+            `invalid_kind` (`kind` is not `movie` or `series`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/admin/insights/people/{user_id}:
+    get:
+      operationId: getInsightsPerson
+      summary: "Insights, one person"
+      description: |
+        What the range holds for one user: plays, watch time, completion and
+        direct-play rate, plays per bucket, the 10 titles watched most (by watch
+        time) and the clients used. The `user_id` query parameter does not
+        exist here: the path names the user. 404 when the user does not exist.
+
+        See `InsightsRange` for the range, buckets and what a play is.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: user_id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: "#/components/parameters/InsightsFrom"
+        - $ref: "#/components/parameters/InsightsTo"
+        - $ref: "#/components/parameters/InsightsTz"
+        - $ref: "#/components/parameters/InsightsLibraryId"
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "200":
+          description: The person's insights.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InsightsPerson" }
         "400":
           $ref: "#/components/responses/BadRequest"
   /api/v1/admin/streams:
@@ -16013,7 +16204,7 @@ components:
     InsightsPlayback:
       description: Body of `getInsightsPlayback`.
       type: object
-      required: [range, summary, series, hours, peaks]
+      required: [range, summary, series, hours, by_hour, by_weekday, peaks]
       properties:
         range: { $ref: "#/components/schemas/InsightsRange" }
         summary:
@@ -16051,6 +16242,18 @@ components:
           type: array
           minItems: 168
           maxItems: 168
+          items: { type: integer, minimum: 0 }
+        by_hour:
+          description: "Plays by the hour of the day they started, in `tz`: 24 numbers, 00:00 first. The sum over the days of `hours`."
+          type: array
+          minItems: 24
+          maxItems: 24
+          items: { type: integer, minimum: 0 }
+        by_weekday:
+          description: "Plays by the day of the week they started, in `tz`: 7 numbers, Monday first. The sum over the hours of `hours`."
+          type: array
+          minItems: 7
+          maxItems: 7
           items: { type: integer, minimum: 0 }
         peaks:
           description: Whole-server, one entry per UTC day of the range that has a daily record, oldest first.
@@ -16110,7 +16313,7 @@ components:
     InsightsLibrary:
       description: Body of `getInsightsLibrary`.
       type: object
-      required: [range, summary, added, coverage, unplayed, genres]
+      required: [range, summary, added, coverage, unplayed, first_play, genres, ratings, decades]
       properties:
         range: { $ref: "#/components/schemas/InsightsRange" }
         summary:
@@ -16154,14 +16357,34 @@ components:
             properties:
               title: { $ref: "#/components/schemas/InsightsTitleRef" }
               added_at: { type: string, format: date-time }
+        first_play:
+          description: |
+            For the movies and shows added in the range: how long after being
+            added each was first played, counting plays in the range that
+            started at or after it was added. Always five entries in this
+            order: `day` (within 1 day), `week` (within 7 days), `month`
+            (within 30 days), `longer`, and `never` (no such play). The counts
+            add up to `summary.added`.
+          type: array
+          minItems: 5
+          maxItems: 5
+          items: { $ref: "#/components/schemas/InsightsCount" }
         genres:
           description: Plays per genre, most first, at most 12. A play counts once for each genre of its title.
+          type: array
+          items: { $ref: "#/components/schemas/InsightsCount" }
+        ratings:
+          description: Plays per content rating of the title (`PG-13`, `TV-MA`), most first, at most 12. A title with none is `Not rated`.
+          type: array
+          items: { $ref: "#/components/schemas/InsightsCount" }
+        decades:
+          description: Plays per release decade of the title (`1990s`), oldest first. A title with no year is left out.
           type: array
           items: { $ref: "#/components/schemas/InsightsCount" }
     InsightsPeople:
       description: Body of `getInsightsPeople`.
       type: object
-      required: [range, summary, users]
+      required: [range, summary, total, users]
       properties:
         range: { $ref: "#/components/schemas/InsightsRange" }
         summary:
@@ -16171,7 +16394,9 @@ components:
             active_users: { type: integer, minimum: 0 }
             plays: { type: integer, minimum: 0 }
             watch_ms: { type: integer, minimum: 0 }
+        total: { type: integer, minimum: 0, description: "Users that match `q`, before `limit` and `offset`." }
         users:
+          description: The page of users, in the order of `sort`.
           type: array
           items:
             type: object
@@ -16190,6 +16415,153 @@ components:
                 oneOf:
                   - { $ref: "#/components/schemas/InsightsTitleRef" }
                   - { type: "null" }
+    InsightsHistory:
+      description: Body of `getInsightsHistory`.
+      type: object
+      required: [range, items, next_cursor]
+      properties:
+        range: { $ref: "#/components/schemas/InsightsRange" }
+        items:
+          type: array
+          items:
+            type: object
+            required: [session_id, user_id, user_name, title, episode, client_name, mode, transcode_reason, started_at, last_seen_at, ended_at, watch_ms, completed, bytes]
+            properties:
+              session_id: { type: string }
+              user_id: { type: string }
+              user_name: { type: string, description: "The user's name; the id when the user no longer exists." }
+              title:
+                description: The movie, or the show of an episode; null when it no longer exists.
+                oneOf:
+                  - { $ref: "#/components/schemas/InsightsTitleRef" }
+                  - { type: "null" }
+              episode:
+                description: The episode played; null for a movie or an episode that no longer exists.
+                oneOf:
+                  - { $ref: "#/components/schemas/InsightsEpisodeRef" }
+                  - { type: "null" }
+              client_name: { type: string, description: "Empty when the client sent none." }
+              mode: { type: string, enum: [remux, transcode] }
+              transcode_reason: { type: string, description: "Empty for a remux." }
+              started_at: { type: string, format: date-time }
+              last_seen_at: { type: string, format: date-time }
+              ended_at: { type: [string, "null"], format: date-time, description: "Null while the session is open." }
+              watch_ms: { type: integer, minimum: 0, description: "The session's own watch time." }
+              completed: { type: boolean }
+              bytes: { type: integer, minimum: 0, description: "Media bytes sent to the session." }
+        next_cursor: { $ref: "#/components/schemas/NextCursor" }
+    InsightsEpisodeRef:
+      description: An episode of a show.
+      type: object
+      required: [id, season, number, title]
+      properties:
+        id: { type: string }
+        season: { type: integer }
+        number: { type: integer }
+        title: { type: string }
+    InsightsPlaysPoint:
+      description: Plays that started in one bucket.
+      type: object
+      required: [start, plays, watch_ms]
+      properties:
+        start: { type: string, format: date-time, description: "The bucket's start in `tz`." }
+        plays: { type: integer, minimum: 0 }
+        watch_ms: { type: integer, minimum: 0 }
+    InsightsTitle:
+      description: Body of `getInsightsTitle`.
+      type: object
+      required: [range, title, summary, series, viewers, episodes]
+      properties:
+        range: { $ref: "#/components/schemas/InsightsRange" }
+        title: { $ref: "#/components/schemas/InsightsTitleRef" }
+        summary:
+          type: object
+          required: [plays, watch_ms, viewers, completed, completed_pct, direct_pct]
+          properties:
+            plays: { type: integer, minimum: 0 }
+            watch_ms: { type: integer, minimum: 0 }
+            viewers: { type: integer, minimum: 0, description: "Distinct users with a play." }
+            completed: { type: integer, minimum: 0 }
+            completed_pct: { type: number, minimum: 0, maximum: 100, description: "Share of the plays that completed." }
+            direct_pct: { type: number, minimum: 0, maximum: 100, description: "Share of the plays that were direct (remux)." }
+        series:
+          description: One entry per bucket, oldest first, every bucket of the range present.
+          type: array
+          items: { $ref: "#/components/schemas/InsightsPlaysPoint" }
+        viewers:
+          description: The users with a play, most watch time first, at most 100.
+          type: array
+          items:
+            type: object
+            required: [user_id, name, plays, watch_ms, last_seen_at, furthest_position_ms, duration_ms, last_episode]
+            properties:
+              user_id: { type: string }
+              name: { type: string }
+              plays: { type: integer, minimum: 0 }
+              watch_ms: { type: integer, minimum: 0 }
+              last_seen_at: { type: string, format: date-time, description: "The user's latest session on the title in the range, last seen." }
+              furthest_position_ms: { type: integer, minimum: 0, description: "The furthest end position among the user's sessions on the title in the range. For a show, among the sessions of its last episode." }
+              duration_ms: { type: integer, minimum: 0, description: "The title's duration as the user's latest session saw it; 0 when unknown." }
+              last_episode:
+                description: For a show, the episode of the user's latest session; null for a movie.
+                oneOf:
+                  - { $ref: "#/components/schemas/InsightsEpisodeRef" }
+                  - { type: "null" }
+        episodes:
+          description: For a show, the episodes with at least one play, in season and episode order, at most 500. Empty for a movie.
+          type: array
+          items:
+            type: object
+            required: [episode, plays, watch_ms, viewers, completed]
+            properties:
+              episode: { $ref: "#/components/schemas/InsightsEpisodeRef" }
+              plays: { type: integer, minimum: 0 }
+              watch_ms: { type: integer, minimum: 0 }
+              viewers: { type: integer, minimum: 0 }
+              completed: { type: integer, minimum: 0 }
+    InsightsPerson:
+      description: Body of `getInsightsPerson`.
+      type: object
+      required: [range, user, summary, series, top_titles, clients]
+      properties:
+        range: { $ref: "#/components/schemas/InsightsRange" }
+        user:
+          type: object
+          required: [id, name, live]
+          properties:
+            id: { type: string }
+            name: { type: string }
+            live: { type: boolean, description: "True while the user has an open playback session." }
+        summary:
+          type: object
+          required: [plays, watch_ms, completed, completed_pct, direct_pct, sessions, titles, last_seen_at]
+          properties:
+            plays: { type: integer, minimum: 0 }
+            watch_ms: { type: integer, minimum: 0 }
+            completed: { type: integer, minimum: 0 }
+            completed_pct: { type: number, minimum: 0, maximum: 100 }
+            direct_pct: { type: number, minimum: 0, maximum: 100 }
+            sessions: { type: integer, minimum: 0, description: "Sessions that started in the range." }
+            titles: { type: integer, minimum: 0, description: "Movies and shows with a play." }
+            last_seen_at: { type: [string, "null"], format: date-time, description: "The user's latest session in the range, last seen; null when there is none." }
+        series:
+          description: One entry per bucket, oldest first, every bucket of the range present.
+          type: array
+          items: { $ref: "#/components/schemas/InsightsPlaysPoint" }
+        top_titles:
+          description: The 10 movies and shows watched most, by watch time.
+          type: array
+          items: { $ref: "#/components/schemas/InsightsTitleStat" }
+        clients:
+          description: The clients the user's sessions came from, most sessions first, at most 20.
+          type: array
+          items:
+            type: object
+            required: [name, sessions, direct_pct]
+            properties:
+              name: { type: string }
+              sessions: { type: integer, minimum: 0 }
+              direct_pct: { type: number, minimum: 0, maximum: 100, description: "Share of the client's sessions that were direct (remux)." }
     InsightsDevices:
       description: Body of `getInsightsDevices`. Counts sessions.
       type: object
