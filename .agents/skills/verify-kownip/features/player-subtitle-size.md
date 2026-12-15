@@ -42,5 +42,5 @@ Run: `drive player-subtitle-size` (desktop; the journey sets its own window size
 - The cue layer and the cue have no accessible handle (`aria-hidden`): the journey reads `.pl-subs`, `.kow-subtitle`
   and `.pl-video`.
 - The cue must stay on screen across the resizes: the journey pauses the video on the first cue.
-- The menu shows the format as a tag (`.pm-opt-badge`), not in brackets, since 2026-12-15: the journey picks the row by
+- The menu shows the format as a tag (`.pm-opt-badge`), not in brackets, since 2026-12-14 (`bffb193b`, #32): the journey picks the row by
   `.pm-opt-label` `English` and `.pm-opt-badge` `ASS`.

@@ -53,8 +53,9 @@ screenshots of each step. On a player error the journey saves `<step>-error.png`
   state and message; the indexers' daily grab limits apply.
 - Copy runs (`launch`) cannot play on-demand files: the copy has no download client and no `usenet/layouts/`.
 - 2026-12-14 (run 2026-12-14T19-12-12): passes in Google Chrome at 3840x2160 (HEVC passed through, TrueHD
-  converted to AAC), for the grabbed REMUX-Miles release and for the developer's own Avengers post list (adopted
-  from the seed's `usenet-layouts/`). In Playwright's Chromium moss converts the video and it plays.
+  converted to AAC), for the grabbed REMUX-Miles release and for the developer's own Avengers post list
+  (from the seed's `usenet-layouts/`). `launch --usenet` copies no post lists (only clients, indexers, custom formats,
+  profiles and sizes), so a run cannot repeat that part as it is. In Playwright's Chromium moss converts the video and it plays.
 - 2026-12-14, Safari 27 on a Mac with an SDR display (`dynamic-range: high` is false): an HDR10 (PQ) film fails
   with "Can't play this", Media error 3. Headless WebKit (`VERIFY_BROWSER=webkit`) fails the same way. Cause,
   found in real Safari with ffmpeg's own HLS of the same film as a control:

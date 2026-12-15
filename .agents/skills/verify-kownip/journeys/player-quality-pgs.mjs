@@ -34,6 +34,9 @@ export default async function playerQualityPgs({ page, app, expect, step, eviden
     await expect(player).toHaveCount(0)
   }
 
+  // A saved Preferred quality (a preset) would start the film on it, and then `4K` is not the checked row: start from none.
+  await viewer.del('/api/v1/me/preferences/playback').catch(() => {})
+
   step('pq-4k: a 4K film names its own picture "4K", tagged Original only while its video plays as it is')
   await page.setViewportSize({ width: 1280, height: 720 })
   await page.goto(app(`/search?q=${encodeURIComponent(FILM_QUERY)}`))

@@ -4,7 +4,7 @@ In the player, Playback settings → **Video quality** names the file's own pict
 tags it **Original** while its video plays as it is. moss can convert only the audio (TrueHD, DTS) and keep the video;
 the tag stays then. Presets at or above the file's height are not offered. The **Subtitles** tab shows each track's
 format as a tag (`PGS`, `ASS`) beside the language, not in brackets. A PGS track in a Matroska or WebM file is drawn by
-the browser (libpgs) on a canvas over the video, in time with it. Before 2026-12-15 kow only burned PGS into the video,
+the browser (libpgs) on a canvas over the video, in time with it. Before 2026-12-14 (`493ec7fd`) kow only burned PGS into the video,
 and the menu showed a 4K file as "1080p".
 
 ## Sub-features
@@ -47,6 +47,8 @@ Evidence: `pq-4k.playback.json` (the answer that decides the tag), `pq-*.options
 
 ## Gotchas
 
+- The first stream follows the viewer's Preferred quality. The journey deletes the viewer's `playback` preference first,
+  so a preset saved by another journey (player-settings saves 720p) does not start the film on it.
 - A pick in the player is saved per item (`item-subtitle-<id>`). The journey deletes it and the episode's progress first;
   without that, the second run starts with PGS on, the pick changes nothing, and `pgs-pick` times out.
 - The tag of an option has no accessible handle of its own: the journey reads `.pm-opt-label` and `.pm-opt-badge`. The
