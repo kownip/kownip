@@ -38,7 +38,7 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
     home and public setup.
   - M-N2: the sealing tests of indexer and client secrets on Postgres.
 
-- [ ] **MR. One repo for moss, vod and kow** (owner, 2026-12-10). Plan: `kownip/docs/monorepo-plan.md` (local). Full tests run
+- [ ] **MR. One repo for moss, vod and kow** (owner, 2026-12-10). Plan: `kownip-server/docs/monorepo-plan.md` (local). Full tests run
   once, when the parts are joined. Worktrees are under `/Users/littlerandom/development/kownip-worktrees/`.
   - [ ] MR5. Join, test and merge; rename this folder to `kownip`; point `./dev public` at it. Gate: `make check`, the kow
     checks, and a title plays on the live server.
@@ -78,7 +78,7 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 ## Media segments (skip intro, recap and credits)
 
 Design: `docs/media-segments.md` (read it first; local file). Client skip buttons: `kow/TODO.md` and
-`nip-apple/TODO.md`, after S4 is in the pinned spec. Decided 2026-11-24: off by default, native detection is the only
+`kownip-apple/TODO.md`, after S4 is in the pinned spec. Decided 2026-11-24: off by default, native detection is the only
 default source, community databases opt-in; tune on the starr FUSE mounts against Plex x IntroDB. Deferred parts: `docs/backlog.md` "Media segments". Opt-in
 submission to the community databases: GitHub issue #7 (low priority).
 
@@ -326,7 +326,7 @@ number at merge (title management and media segments both claim 0048). Take the 
 ## Optimization report items (agreed 2026-12-04)
 
 Source: `optimizations.md` in this repo (local file; each item's section is the spec). Each item also gets its
-entry in `kownip/docs/` (README section "Recording decisions, changes and verifications"). One commit per item on
+entry in `kownip-server/docs/` (README section "Recording decisions, changes and verifications"). One commit per item on
 the branch; merge into `main` only when the user asks.
 
 - [ ] **FU1. Follow-ups decided 2026-12-04 (after the merge of the four optimization branches).** Gate per line; `make check`.
@@ -421,7 +421,7 @@ The time is setup repeated per test, not test count. Details, file names and con
   in its own process may expose shared-state assumptions; fix the cause), and use it in `make check` if it is faster. Gate:
   suite time with `cargo test` and with nextest; `make check`.
 
-### Agreed 2026-12-09 (answers to the night questions, `kownip/docs/night-questions-2026-12-08.md`)
+### Agreed 2026-12-09 (answers to the night questions, `kownip-server/docs/night-questions-2026-12-08.md`)
 
 Each item starts from `perf/optimization-high` on its own branch. One commit per part. Not merged until the owner says so.
 

@@ -123,7 +123,7 @@ the Rust port has them. Do these after sections 1-3.
 ## 4. Optimization report items (agreed 2026-12-08)
 
 Spec: the section with the same id in `optimizations.md`, or in `optimizations-ext.md` for the `-X` ids (local files). Read
-the decision line under its heading first. Each item also gets its entry in `kownip/docs/`. Take the items in this order.
+the decision line under its heading first. Each item also gets its entry in `kownip-server/docs/`. Take the items in this order.
 "Playback gate": goldens byte-identical, `make -C tests ci`, and moss `make check` when the API that moss uses changes.
 
 **After these items, vod becomes part of moss.** How is decided in a design review first: item **VM1** in `moss/TODO.md`. Until
