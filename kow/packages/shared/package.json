@@ -1,6 +1,7 @@
 {
   "name": "@kow/shared",
   "private": true,
+  "license": "MIT",
   "version": "0.0.0",
   "type": "module",
   "description": "Components, tokens, styles and the moss client shared by the kow apps. Consumed as source: no build step.",
