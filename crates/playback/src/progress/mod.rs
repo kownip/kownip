@@ -7,6 +7,7 @@ pub mod items;
 pub mod resume;
 pub mod row;
 pub mod series;
+pub mod service;
 pub mod store;
 pub mod thresholds;
 
@@ -14,6 +15,7 @@ use moss_platform::db;
 use moss_platform::timestamp::Timestamp;
 
 pub use resume::ResumeLookup;
+pub use service::{Report, Save, Service, ServiceError};
 pub use store::Store;
 pub use thresholds::{Thresholds, DEFAULT_RESUME_MAX_PERCENT};
 
