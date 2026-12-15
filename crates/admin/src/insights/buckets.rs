@@ -1,4 +1,4 @@
-//! Cutting a range into day, week or month buckets in a time zone, and the
+//! Cutting a range into hour, day, week or month buckets in a time zone, and the
 //! hour-of-week grid. No I/O; every function is a function of its arguments.
 
 use chrono::{
@@ -9,7 +9,10 @@ use chrono_tz::Tz;
 
 use moss_platform::timestamp::Timestamp;
 
-const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+const HOUR_MS: i64 = 60 * 60 * 1000;
+const DAY_MS: i64 = 24 * HOUR_MS;
+/// The longest range cut into hours (48 hours).
+pub const HOUR_MAX_MS: i64 = 48 * HOUR_MS;
 /// The longest range cut into days.
 pub const DAY_MAX_MS: i64 = 62 * DAY_MS;
 /// The longest range cut into weeks; longer ones are cut into months.
@@ -22,6 +25,8 @@ pub const WEEK_HOURS: usize = 7 * 24;
 /// The size of a bucket.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Bucket {
+    /// One hour of the zone's clock.
+    Hour,
     /// One calendar day.
     Day,
     /// One week, Monday to Sunday.
@@ -34,6 +39,7 @@ impl Bucket {
     /// The wire name.
     pub fn as_str(self) -> &'static str {
         match self {
+            Bucket::Hour => "hour",
             Bucket::Day => "day",
             Bucket::Week => "week",
             Bucket::Month => "month",
@@ -41,10 +47,13 @@ impl Bucket {
     }
 }
 
-/// The bucket size for a range `span_ms` long: days up to
-/// [`DAY_MAX_MS`], weeks up to [`WEEK_MAX_MS`], else months.
+/// The bucket size for a range `span_ms` long: hours up to
+/// [`HOUR_MAX_MS`], days up to [`DAY_MAX_MS`], weeks up to [`WEEK_MAX_MS`],
+/// else months.
 pub fn bucket_for(span_ms: i64) -> Bucket {
-    if span_ms <= DAY_MAX_MS {
+    if span_ms <= HOUR_MAX_MS {
+        Bucket::Hour
+    } else if span_ms <= DAY_MAX_MS {
         Bucket::Day
     } else if span_ms <= WEEK_MAX_MS {
         Bucket::Week
@@ -93,7 +102,7 @@ pub fn day_start(date: NaiveDate, tz: Tz) -> Timestamp {
 /// Monday of its week, or the first of its month.
 pub fn bucket_date(date: NaiveDate, bucket: Bucket) -> NaiveDate {
     match bucket {
-        Bucket::Day => date,
+        Bucket::Hour | Bucket::Day => date,
         Bucket::Week => {
             date - ChronoDuration::days(i64::from(date.weekday().num_days_from_monday()))
         }
@@ -104,7 +113,7 @@ pub fn bucket_date(date: NaiveDate, bucket: Bucket) -> NaiveDate {
 /// The first day of the bucket after the one that starts on `date`.
 fn next_date(date: NaiveDate, bucket: Bucket) -> NaiveDate {
     match bucket {
-        Bucket::Day => date + ChronoDuration::days(1),
+        Bucket::Hour | Bucket::Day => date + ChronoDuration::days(1),
         Bucket::Week => date + ChronoDuration::days(7),
         Bucket::Month => {
             let (year, month) = if date.month() == 12 {
@@ -125,6 +134,9 @@ fn next_date(date: NaiveDate, bucket: Bucket) -> NaiveDate {
 /// spans `[starts[i], starts[i + 1])` (the last one up to `to`), so each
 /// instant of `[from, to)` is in exactly one bucket.
 pub fn starts(from: Timestamp, to: Timestamp, tz: Tz, bucket: Bucket) -> Vec<Timestamp> {
+    if bucket == Bucket::Hour {
+        return hour_starts(from, to, tz);
+    }
     let mut out = Vec::new();
     // from is a local time of its own date, so that date's first instant,
     // and the bucket's, is at or before it.
@@ -138,6 +150,38 @@ pub fn starts(from: Timestamp, to: Timestamp, tz: Tz, bucket: Bucket) -> Vec<Tim
         while next <= start {
             date = next_date(date, bucket);
             next = day_start(date, tz);
+        }
+        start = next;
+    }
+    out
+}
+
+/// Milliseconds since the zone's last full hour at `at`: 0 exactly when the
+/// local clock reads a whole hour.
+fn since_local_hour(at: i64, tz: Tz) -> i64 {
+    let local = local(Timestamp(at), tz);
+    i64::from(local.minute()) * 60_000
+        + i64::from(local.second()) * 1000
+        + i64::from(local.timestamp_subsec_millis())
+}
+
+/// The hour buckets of `[from, to)`: each starts where the zone's clock reads
+/// a whole hour. An hour that a clock change shortens or lengthens is one
+/// bucket of its real length, and the repeated hour of a change back to
+/// winter time is two buckets.
+fn hour_starts(from: Timestamp, to: Timestamp, tz: Tz) -> Vec<Timestamp> {
+    let mut start = from.0;
+    // Back to the last whole hour; a change of offset in between needs more
+    // than one step.
+    while since_local_hour(start, tz) != 0 {
+        start -= since_local_hour(start, tz);
+    }
+    let mut out = Vec::new();
+    while start < to.0 {
+        out.push(Timestamp(start));
+        let mut next = start + HOUR_MS;
+        while since_local_hour(next, tz) != 0 {
+            next += HOUR_MS - since_local_hour(next, tz);
         }
         start = next;
     }

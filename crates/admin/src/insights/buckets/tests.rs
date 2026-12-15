@@ -42,10 +42,73 @@ fn check(from: Timestamp, to: Timestamp, tz: Tz, bucket: Bucket) -> Vec<Timestam
 #[test]
 fn bucket_size_follows_the_span() {
     let day = 24 * HOUR_MS;
+    assert_eq!(bucket_for(1), Bucket::Hour);
+    assert_eq!(bucket_for(48 * HOUR_MS), Bucket::Hour);
+    assert_eq!(bucket_for(48 * HOUR_MS + 1), Bucket::Day);
     assert_eq!(bucket_for(62 * day), Bucket::Day);
     assert_eq!(bucket_for(62 * day + 1), Bucket::Week);
     assert_eq!(bucket_for(275 * day), Bucket::Week);
     assert_eq!(bucket_for(275 * day + 1), Bucket::Month);
+}
+
+#[test]
+fn hours_follow_the_zones_clock() {
+    // A zone half an hour off UTC: buckets start at :30 UTC, on its own whole hours.
+    let tz: Tz = "Asia/Kolkata".parse().unwrap();
+    let starts = check(
+        at("2026-06-01T10:10:00Z"),
+        at("2026-06-01T13:00:00Z"),
+        tz,
+        Bucket::Hour,
+    );
+    let local: Vec<String> = starts.iter().map(|s| format_local(*s, tz)).collect();
+    assert_eq!(
+        local,
+        [
+            "2026-06-01T15:00:00+05:30",
+            "2026-06-01T16:00:00+05:30",
+            "2026-06-01T17:00:00+05:30",
+            "2026-06-01T18:00:00+05:30",
+        ]
+    );
+}
+
+#[test]
+fn hours_across_the_changes_in_berlin() {
+    let tz: Tz = "Europe/Berlin".parse().unwrap();
+    // Spring: 02:00 does not exist.
+    let spring = check(
+        at("2026-03-29T00:30:00Z"),
+        at("2026-03-29T02:30:00Z"),
+        tz,
+        Bucket::Hour,
+    );
+    let local: Vec<String> = spring.iter().map(|s| format_local(*s, tz)).collect();
+    assert_eq!(
+        local,
+        [
+            "2026-03-29T01:00:00+01:00",
+            "2026-03-29T03:00:00+02:00",
+            "2026-03-29T04:00:00+02:00"
+        ]
+    );
+    // Autumn: 02:00 happens twice, two buckets.
+    let autumn = check(
+        at("2026-10-24T23:30:00Z"),
+        at("2026-10-25T02:30:00Z"),
+        tz,
+        Bucket::Hour,
+    );
+    let local: Vec<String> = autumn.iter().map(|s| format_local(*s, tz)).collect();
+    assert_eq!(
+        local,
+        [
+            "2026-10-25T01:00:00+02:00",
+            "2026-10-25T02:00:00+02:00",
+            "2026-10-25T02:00:00+01:00",
+            "2026-10-25T03:00:00+01:00"
+        ]
+    );
 }
 
 #[test]
