@@ -5,7 +5,6 @@ import { PageHeaderLead } from '@kow/shared'
 /** Every admin page's (and view's) description and its phone summary. A summary is one short sentence that says what
     the page is for. A page with a description must have one here (a test checks it). */
 export const PAGE_LEADS = {
-  developer: { description: 'Tools for the person who runs this server.', summary: 'Tools for the server owner.' },
   'download.queue': { description: 'What the download clients are fetching now. kownip adds a download to the library when it is done.', summary: 'What the download clients are fetching now.' },
   'download.history': { description: 'Downloads that were imported, failed or removed.', summary: 'Finished downloads and what happened to them.' },
   'download.blocklist': { description: 'Releases that failed. kownip does not grab them again.', summary: 'Releases that kownip does not grab again.' },

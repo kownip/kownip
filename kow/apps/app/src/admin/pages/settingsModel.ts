@@ -2,8 +2,9 @@ import type { ServerSetting, SettingValue } from '../api/queries/settings'
 import { formatSize, parseSize } from './sizeModel'
 
 /** moss lists its settings and grows the list, so KOW reads the list and only decides where a key is
-    shown. A server key (name, address, data) is shown under General. A key it does not know lands in `maintenance`, with a label made from its name. */
-export type SettingArea = 'general' | 'signin' | 'defaults' | 'playback' | 'metadata' | 'naming' | 'requests' | 'sharing' | 'tasks' | 'transcoding' | 'logs' | 'segments' | 'maintenance'
+    shown. A server key (name, address, data) is shown under General. A key it does not know lands in `maintenance`, with a label made from its name.
+    `diagnostics` and `api` hold no keys: they are tabs that draw their own body (`OWN_PANELS` in Settings.tsx). */
+export type SettingArea = 'general' | 'signin' | 'defaults' | 'playback' | 'metadata' | 'naming' | 'requests' | 'sharing' | 'tasks' | 'transcoding' | 'logs' | 'segments' | 'maintenance' | 'diagnostics' | 'api'
 
 /** The areas shown on the Playback page rather than under Settings. */
 export const PLAYBACK_AREAS: SettingArea[] = ['playback', 'transcoding']
@@ -26,6 +27,8 @@ export const AREAS: { id: SettingArea; title: string; about: string }[] = [
   { id: 'tasks', title: 'Tasks', about: 'How many background tasks run at once, how long finished jobs and their logs are kept, and how fast kownip may ask TMDB.' },
   { id: 'transcoding', title: 'Transcoding', about: 'How kownip runs FFmpeg and cuts segments.' },
   { id: 'logs', title: 'Logs', about: 'How big the server log may grow, how long it keeps each kind of line, and debug logging. Job logs have their own limits under Tasks. The log itself is on the Logs page.' },
+  { id: 'diagnostics', title: 'Diagnostics', about: 'Help for finding out what went wrong.' },
+  { id: 'api', title: 'API', about: 'kownip serves its own API reference, so it always matches the version that is running.' },
   { id: 'maintenance', title: 'Maintenance', about: 'Other settings this version of kownip does not yet recognise.' },
 ]
 

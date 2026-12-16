@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { MemoryRouter } from 'react-router'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { loadConfig, ToastProvider } from '@kow/shared'
-import { Developer } from './Developer'
+import { ApiPanel } from './SettingsDeveloper'
 
 afterEach(async () => {
   cleanup()
@@ -24,7 +24,7 @@ function renderPage() {
   return render(
     <QueryClientProvider client={new QueryClient()}>
       <ToastProvider>
-        <MemoryRouter><Developer /></MemoryRouter>
+        <MemoryRouter><ApiPanel /></MemoryRouter>
       </ToastProvider>
     </QueryClientProvider>,
   )

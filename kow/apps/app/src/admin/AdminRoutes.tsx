@@ -20,7 +20,6 @@ import { Users } from './pages/Users'
 import { UserPage } from './pages/user/UserPage'
 import { Apps } from './pages/Apps'
 import { AccessKeys } from './pages/AccessKeys'
-import { Developer } from './pages/Developer'
 import { Issues } from './pages/Issues'
 import { Logs } from './pages/Logs'
 import { Download } from './pages/Download'
@@ -82,6 +81,12 @@ function FromSegments() {
   const rest = useParams()['*'] ?? ''
   const { search } = useLocation()
   return <Navigate to={`${SEGMENTS_PATH}${rest && rest !== 'settings' ? `/${rest}` : ''}${search}`} replace />
+}
+
+/** The old Developer page (`/developer?area=…`): its API and Diagnostics tabs are tabs of Settings now. */
+function FromDeveloper() {
+  const area = useSearchParams()[0].get('area') === 'diagnostics' ? 'diagnostics' : 'api'
+  return <Navigate to={`/settings?area=${area}`} replace />
 }
 
 /** The pages that find and download new media. */
@@ -154,7 +159,8 @@ export function AdminPages() {
           {acquisition && ACQUISITION_ROUTES}
           <Route path="issues" element={<Issues />} />
           <Route path="logs" element={<Logs />} />
-          <Route path="developer" element={<Developer />} />
+          {/* The Developer page's tabs are tabs of Settings now. */}
+          <Route path="developer" element={<FromDeveloper />} />
           <Route path="more" element={<More />} />
           <Route path="*" element={<NotFound />} />
         </Route>

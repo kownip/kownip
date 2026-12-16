@@ -5,6 +5,10 @@ done, verified (its gate passes), committed and merged, **delete it from this
 file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 `docs/backlog.md`. An item needs its gate written before it starts.
 
+- [ ] **DV. Developer tabs in Settings** (2026-12-15). The Developer page's API and Diagnostics tabs become tabs of the
+  admin Settings page; `/developer` goes there and leaves the side rail. Gate: kow tests, kow checks.
+  Branch: kownip/admin-shell-developer-tabs-settings, worktree: /Users/littlerandom/.worktrees/kownip-server/t3-057e4182-7f8fa2c7ee920ceb
+
 - [ ] **LW. Add library: more options, and a status column that fits** (owner, 2026-12-15). (1) The Options step of the
   wizard gets checkboxes: scan right away (single libraries too; now only a folder of libraries), look up metadata
   (`auto_metadata`), detect intros and outros (the library's segment scope, `off` when unchecked); applied to each library

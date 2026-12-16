@@ -1,0 +1,8 @@
+:where(html[data-app="admin"]) {
+/* The API and Diagnostics tabs of Settings: the layout and the rows are the shared settings parts (Settings.tsx in
+   shared). These are the tabs' own pieces in a row's control. The buttons wrap when they do not fit. */
+.dev-section .kow-set-control { flex-wrap: wrap; }
+.dev-section .dev-error { color: var(--pill-negative-ink); font-size: var(--fs-sm); }
+.dev-section .btn svg { width: 16px; height: 16px; flex: none; }
+.dev-section .dev-needs { color: var(--faint); font-size: var(--fs-xs); }
+}
