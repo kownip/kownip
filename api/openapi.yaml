@@ -14060,7 +14060,9 @@ components:
             the files of a deleted or changed download client and searching
             again); `export_strm` (a pass of the `.strm` export);
             `segments`, `segments.now` and `segments.community` (intro and
-            credits detection). The timed upkeep: `tasks.prune` (deletes old
+            credits detection); `frame_posters` (posters and backdrops taken
+            from the video for titles without artwork; sets no `result`). The
+            timed upkeep: `tasks.prune` (deletes old
             job history), `metadata.sweep` (deletes stored title data nothing
             uses), `logs.purge` (deletes old stored logs), `db.backup` (the
             daily database snapshot), `usenet.layouts` (keeps the Usenet post
@@ -14068,7 +14070,7 @@ components:
             download clients' queues) and `requests.sweep` (searches again
             for wanted requests); these set no `result`. `progress` and
             `result` follow the kind.
-          enum: [scan, metadata, reindex, title-search, title-move, request-search, wanted-missing, wanted-cutoff, rss-sync, fast-start, usenet-health, download-client-redownload, export_strm, segments, segments.now, segments.community, tasks.prune, metadata.sweep, logs.purge, db.backup, usenet.layouts, downloads.refresh, requests.sweep]
+          enum: [scan, metadata, reindex, title-search, title-move, request-search, wanted-missing, wanted-cutoff, rss-sync, fast-start, usenet-health, download-client-redownload, export_strm, segments, segments.now, segments.community, frame_posters, tasks.prune, metadata.sweep, logs.purge, db.backup, usenet.layouts, downloads.refresh, requests.sweep]
         key:
           type: string
           description: |
@@ -14079,7 +14081,7 @@ components:
             itself for `wanted-missing`, `wanted-cutoff`, `rss-sync`,
             `fast-start`, `usenet-health` and `export_strm`,
             `<client id>:<id>` for `download-client-redownload`, the library
-            id for `segments`, `series:<id>`, `season:<id>`, `movie:<id>` or
+            id for `segments` and `frame_posters`, `series:<id>`, `season:<id>`, `movie:<id>` or
             `file:<id>` for `segments.now`, and `community` for
             `segments.community`.
         subject:
@@ -14490,6 +14492,10 @@ components:
         KOWNIP_JOBS_PRUNE_SCHEDULE:
           type: [string, "null"]
           description: When kownip deletes finished jobs, tasks and log lines past the history limits, as an interval such as `1h` (at least `1m`) or a cron schedule such as `30 * * * *`.
+        KOWNIP_METADATA_FRAME_POSTERS:
+          type: [string, "null"]
+          enum: ["true", "false", null]
+          description: Whether a title with no poster after the metadata lookup gets a poster and backdrop taken from its own video. Provider artwork always replaces it. On by default. Applies after a restart.
         KOWNIP_SEGMENTS_DETECT:
           type: [string, "null"]
           enum: ["true", "false", null]

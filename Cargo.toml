@@ -159,6 +159,11 @@ path = "src/bin/segments-dev.rs"
 test = false
 
 [[bin]]
+name = "poster-dev"
+path = "src/bin/poster-dev.rs"
+test = false
+
+[[bin]]
 name = "tmdb-stub"
 path = "src/bin/tmdb-stub.rs"
 required-features = ["mock"]

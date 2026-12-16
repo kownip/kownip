@@ -798,6 +798,42 @@ impl App {
                 }
             }
         };
+        // Posters taken from the video for titles without artwork. Each
+        // title's metadata lookup hands the title over when it ends.
+        let frame_posters = if cfg.metadata_frame_posters_off || cfg.ffmpeg_path.is_empty() {
+            None
+        } else {
+            let frames = moss_metadata::frameposter::tasks::Config {
+                ffmpeg: std::path::PathBuf::from(&cfg.ffmpeg_path),
+                decode: moss_metadata::segments::tasks::decode_for(
+                    &cfg.hw_accel,
+                    &cfg.hw_accel_device,
+                    &cfg.hw_accel_decode,
+                ),
+                data_dir: std::path::PathBuf::from(&cfg.data_dir),
+            };
+            match moss_metadata::frameposter::tasks::register(
+                &scheduler,
+                Arc::clone(&store),
+                frames,
+            ) {
+                Ok(t) => {
+                    metadata_tasks.set_frame_posters(Arc::clone(&t));
+                    Some(t)
+                }
+                Err(e) => {
+                    return Err(fail_engine(
+                        e.to_string(),
+                        &engine,
+                        owns_engine,
+                        &recorder,
+                        &database,
+                        &background,
+                    )
+                    .await)
+                }
+            }
+        };
         // Community intro and credits sources. The IntroDB export is on by
         // default (one download a day, nothing about the library is sent); the
         // lookups that send ids are off by default. With all off nothing is
@@ -1025,6 +1061,20 @@ impl App {
         }
         if let Some(c) = community {
             c.start_timer(Arc::clone(&schedules), &background);
+        }
+        if let Some(t) = frame_posters {
+            let scanned = Arc::new(tokio::sync::Notify::new());
+            {
+                let scanned = Arc::clone(&scanned);
+                changes::listen(
+                    database.changes(),
+                    &[changes::Kind::Scanned],
+                    &background,
+                    "frame_posters.scanned",
+                    Arc::new(move || scanned.notify_one()),
+                );
+            }
+            t.start_timed(scanned, &background);
         }
 
         // 23. the scan starter and timer.
