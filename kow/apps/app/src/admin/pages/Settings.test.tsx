@@ -218,3 +218,16 @@ test('a cache size is typed with a unit and saved to kownip in bytes', async () 
   await waitFor(() => expect(bodies).toHaveLength(1))
   expect(JSON.stringify(bodies[0])).toContain('"KOWNIP_PLAYBACK_MEDIA_CACHE_BYTES":536870912')
 })
+
+test('Settings has the Diagnostics and API tabs, which show without settings of their own', async () => {
+  mount((url) => (url.includes('/logs/status') ? json({ debug_until: null }) : json({ items })), '/settings')
+  fireEvent.click(await screen.findByRole('tab', { name: 'API' }))
+  expect(await screen.findByRole('link', { name: 'YAML' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('tab', { name: 'Diagnostics' }))
+  expect(await screen.findByRole('radiogroup', { name: 'Log level' })).toBeTruthy()
+})
+
+test.each([['/developer', 'API'], ['/developer?area=diagnostics', 'Diagnostics']])('an old link to %s opens the %s tab of Settings', async (path, tab) => {
+  mount((url) => (url.includes('/logs/status') ? json({ debug_until: null }) : json({ items })), path)
+  expect(await screen.findByRole('tab', { name: tab, selected: true })).toBeTruthy()
+})

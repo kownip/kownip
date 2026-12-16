@@ -22,6 +22,7 @@ import { HttpsStatus } from './HttpsStatus'
 import { HardwareReport } from './HardwareReport'
 import { StillsUsage } from './StillsUsage'
 import { Sharing } from './Sharing'
+import { ApiPanel, DiagnosticsPanel } from './SettingsDeveloper'
 import { advise, backendChoices, defaultBackend, hardwareOn, usableBackends } from './hardwareModel'
 import './pages.css'
 import './Settings.css'
@@ -40,10 +41,12 @@ const SETTINGS_AREAS = AREAS.map((a) => a.id).filter((id) => !PLAYBACK_AREAS.inc
 const OTHER_PAGE: Partial<Record<SettingArea, string>> = { requests: REQUESTS_SETTINGS }
 
 /** The areas that draw their own body instead of the rows of moss's list, with the page description where they have
-    their own. Advanced does not hide anything on them. */
+    their own. Advanced does not hide anything on them, and they show without rows. */
 const OWN_PANELS: Partial<Record<SettingArea, { Panel: ComponentType; lead?: PageLeadId }>> = {
   naming: { Panel: NamingPanel },
   sharing: { Panel: Sharing, lead: 'library.sharing' },
+  diagnostics: { Panel: DiagnosticsPanel },
+  api: { Panel: ApiPanel },
 }
 
 function areaPath(area: SettingArea, params: URLSearchParams) {
@@ -147,7 +150,7 @@ function SettingsPage({ title, areas, library = false, routeBase, section, title
     () => AREAS.filter((a) => areas.includes(a.id)).map((area) => ({
       ...area,
       rows: (items ?? []).filter((s) => settingsKey(s.key) !== 'KOWNIP_SERVER_LOG_LEVEL' && areaOf(s) === area.id && (advanced || !isAdvanced(s))),
-    })).filter((area) => keepEmpty || area.id === 'general' || area.rows.length > 0),
+    })).filter((area) => keepEmpty || area.id === 'general' || OWN_PANELS[area.id] || area.rows.length > 0),
     [items, advanced, areas, keepEmpty],
   )
   // A link from search names a setting (`?setting=admin.settings.playback.link_ttl`). Its tab opens, Advanced

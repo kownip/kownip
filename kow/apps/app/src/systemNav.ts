@@ -37,7 +37,6 @@ const NAV_GROUPS: NavItem[][] = [
     { icon: 'jobs', label: 'Jobs', to: JOBS_PATH },
     { icon: 'issues', label: 'Issues', to: '/issues', badge: 'issues' },
     { icon: 'logs', label: 'Logs', to: '/logs' },
-    { icon: 'apidocs', label: 'Developer', to: '/developer' },
   ],
 ]
 
