@@ -1,3 +1,7 @@
+/** Only keys that move focus start keyboard mode. Esc, Enter, typing and the like must not: closing a dialog with Esc
+ * hands focus back to its trigger by script, and that must not draw a ring. Tab stays so a Tab-only user sees where focus is. */
+const NAVIGATION_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'])
+
 /** Pointer presses or sustained mouse movement return control to the pointer. */
 export function installInputModality() {
   const root = document.documentElement
@@ -9,7 +13,9 @@ export function installInputModality() {
   }
   let movement: { started: number; last: number; x: number; y: number } | undefined
   const key = (event: KeyboardEvent) => {
-    if (!event.metaKey && !event.ctrlKey && !event.altKey) { movement = undefined; set(true) }
+    if (!NAVIGATION_KEYS.has(event.key) || event.metaKey || event.ctrlKey || event.altKey) return
+    movement = undefined
+    set(true)
   }
   const down = () => { movement = undefined; set(false) }
   const move = (event: PointerEvent) => {
