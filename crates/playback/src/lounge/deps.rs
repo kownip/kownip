@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 
+use super::room::SuggestReason;
 use moss_platform::timestamp::Timestamp;
 
 /// A playable file of an item.
@@ -15,6 +16,30 @@ pub struct ItemFile {
     pub file_id: String,
     /// The file's length in ms.
     pub duration_ms: i64,
+}
+
+/// A title a room plays when its queue is empty, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Suggestion {
+    /// The title's file.
+    pub file: ItemFile,
+    /// Why it is suggested.
+    pub reason: SuggestReason,
+}
+
+/// What [`Deps::suggest`] is asked.
+#[derive(Debug, Clone, Copy)]
+pub struct SuggestAsk<'a> {
+    /// The title the room plays now.
+    pub current: &'a str,
+    /// The host's account id: the suggestion is for them.
+    pub host: &'a str,
+    /// Titles that must not be suggested, such as the queued ones.
+    pub exclude: &'a [String],
+    /// The titles the room played, the latest first.
+    pub history: &'a [String],
+    /// The most titles to return.
+    pub limit: usize,
 }
 
 /// The wall clock, as epoch milliseconds. Tests give it a clock of their own.
@@ -30,11 +55,22 @@ pub trait Deps: Send + Sync {
     /// with its duration; `None` when there is none.
     async fn item_file(&self, item_id: &str, file_id: Option<&str>) -> Option<ItemFile>;
 
-    /// The next episode after `item_id` in series order.
-    async fn next_item(&self, item_id: &str) -> Option<ItemFile>;
-
     /// Whether the item's library allows Lounge Room sharing.
     async fn shareable(&self, item_id: &str) -> bool;
+
+    /// What plays after `ask.current`: up to `ask.limit` titles, the first is
+    /// the next to play. The steps below run in order, each adds titles until
+    /// the list is full; every step skips the current title, titles in
+    /// `ask.exclude` or already in the list, titles the host finished and
+    /// titles the host cannot stream:
+    /// 1. the next episode, or for a movie the next movie of its collection;
+    /// 2. the first title of the host's Continue Watching;
+    /// 3. the next episode of a show in `ask.history`;
+    /// 4. the latest title added to the library of the current title;
+    /// 5. a title that shares a genre with the current title;
+    /// 6. the latest title added to any library the host can see;
+    /// 7. a title picked at random.
+    async fn suggest(&self, ask: &SuggestAsk<'_>) -> Vec<Suggestion>;
 }
 
 /// A scriptable [`Deps`] for tests.
@@ -53,6 +89,7 @@ pub mod fake {
         files: Mutex<HashMap<String, ItemFile>>,
         next: Mutex<HashMap<String, ItemFile>>,
         unshareable: Mutex<HashSet<String>>,
+        suggestions: Mutex<HashMap<String, Vec<Suggestion>>>,
     }
 
     impl FakeDeps {
@@ -72,6 +109,18 @@ pub mod fake {
         /// Sets the episode that follows `item`.
         pub fn set_next(&self, item: &str, next: ItemFile) {
             self.next.lock().expect("lock").insert(item.into(), next);
+        }
+
+        /// Sets what is suggested after `item`, instead of its next episode.
+        pub fn set_suggestions(&self, item: &str, list: Vec<(ItemFile, SuggestReason)>) {
+            let list = list
+                .into_iter()
+                .map(|(file, reason)| Suggestion { file, reason })
+                .collect();
+            self.suggestions
+                .lock()
+                .expect("lock")
+                .insert(item.into(), list);
         }
 
         /// Sets the file of `item`.
@@ -104,12 +153,30 @@ pub mod fake {
             })
         }
 
-        async fn next_item(&self, item_id: &str) -> Option<ItemFile> {
-            self.next.lock().expect("lock").get(item_id).cloned()
-        }
-
         async fn shareable(&self, item_id: &str) -> bool {
             !self.unshareable.lock().expect("lock").contains(item_id)
+        }
+
+        async fn suggest(&self, ask: &SuggestAsk<'_>) -> Vec<Suggestion> {
+            let found = match self.suggestions.lock().expect("lock").get(ask.current) {
+                Some(list) => list.clone(),
+                None => self
+                    .next
+                    .lock()
+                    .expect("lock")
+                    .get(ask.current)
+                    .map(|file| Suggestion {
+                        file: file.clone(),
+                        reason: SuggestReason::NextEpisode,
+                    })
+                    .into_iter()
+                    .collect(),
+            };
+            found
+                .into_iter()
+                .filter(|s| s.file.item_id != ask.current && !ask.exclude.contains(&s.file.item_id))
+                .take(ask.limit)
+                .collect()
         }
     }
 }

@@ -211,9 +211,13 @@ class SimLoungeHub {
         stall_policy: 'pause_once',
         gate_timeout_ms: 10_000,
         auto_next: true,
+        queue_adds: 'ask',
       },
       host: hostUserId,
       waiting_on: [],
+      queue: [],
+      requests: [],
+      suggested: [],
       ...initial,
     }
   }

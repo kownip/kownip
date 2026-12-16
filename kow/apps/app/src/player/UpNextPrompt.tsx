@@ -8,12 +8,14 @@ import '../lounge/PlayerLounge.css' // the prompt sheet (`pl-prompt`) and up-nex
 export const UP_NEXT_SECS = 10
 
 /** Bottom-right countdown-fill pill shared by solo playback and Lounge rooms. Hovering reveals the target episode card. */
-export function UpNextPill({ secs, totalSecs = UP_NEXT_SECS, target, title, note, disabled, onPlay, onCancel }: {
+export function UpNextPill({ secs, totalSecs = UP_NEXT_SECS, target, title, label = 'Next episode', note, disabled, onPlay, onCancel }: {
   /** Seconds left before the next episode starts by itself; undefined when it waits for the viewer. */
   secs: number | undefined
   totalSecs?: number
   target?: EpisodeTarget
   title?: string
+  /** The pill's text: "Next episode", or "Up next" for a room's next title that can be any title. */
+  label?: string
   note?: string
   disabled?: string | false
   onPlay: () => void
@@ -40,7 +42,7 @@ export function UpNextPill({ secs, totalSecs = UP_NEXT_SECS, target, title, note
             <span className="pl-upnext-fill" aria-hidden="true" style={{ transform: `scaleX(${fill})` }} />
             <span className="pl-upnext-content">
               <NextEpisodeIcon />
-              <span className="pl-upnext-label">Next episode</span>
+              <span className="pl-upnext-label">{label}</span>
               {secs !== undefined && <span className="pl-upnext-secs">{secs} s</span>}
             </span>
           </button>

@@ -211,17 +211,19 @@ export function step(
     setRate(rate)
   }
 
-  // Pause and move to the room position.
+  // Pause and move to the room position. moss's duration comes from the file and can be longer than the media the
+  // element plays (an ended room holds past it): the element can go no further than its own end, so it stops there.
   const holdAtRoomPosition = (): void => {
     setRate(1)
     if (!local.paused) effects.push({ kind: 'pause' })
+    const target = input.durationMs === undefined ? room.position_ms : Math.min(room.position_ms, input.durationMs)
     const wait = s.pausedAt === null ? 0 : s.pausedAt + PAUSE_SETTLE - now
     if (wait > 0) {
-      if (Math.abs(local.positionMs - room.position_ms) > SETTLE) effects.push({ kind: 'wake', afterMs: wait })
+      if (Math.abs(local.positionMs - target) > SETTLE) effects.push({ kind: 'wake', afterMs: wait })
       return
     }
-    if (!local.seeking && Math.abs(local.positionMs - room.position_ms) > SETTLE) {
-      effects.push({ kind: 'seek', toMs: room.position_ms })
+    if (!local.seeking && Math.abs(local.positionMs - target) > SETTLE) {
+      effects.push({ kind: 'seek', toMs: target })
     }
   }
 
@@ -334,6 +336,19 @@ export function step(
 
   const drift = expected - local.positionMs
   const abs = Math.abs(drift)
+
+  // The media ended before moss's end of the title (its duration comes from the file and can be a little longer):
+  // the room is past the end of what this element can play. Stay on the last frame until the room ends. A play() or
+  // a landing here would start an ended element again from 0, and the title would replay.
+  if (
+    input.durationMs !== undefined && local.paused &&
+    local.positionMs >= input.durationMs - END_MARGIN && expected >= input.durationMs - END_MARGIN
+  ) {
+    setRate(1)
+    s.driftSince = null
+    s.syncSince = null
+    return { state: s, effects }
+  }
 
   if (input.gate === 'joining') {
     if (local.paused || abs > READY_TOL) {

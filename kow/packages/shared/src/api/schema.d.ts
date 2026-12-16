@@ -4972,8 +4972,11 @@ export interface paths {
          *     `share_decision {user_id, allow}`, `invite {user_ids}`,
          *     `uninvite {user_id}`, `kick {member}`, `transfer {member}`,
          *     `transfer_acting {member}`, `leave {}`,
+         *     `queue_add {item_id, at: next|end}`, `queue_request {item_id}`,
+         *     `request_answer {id, accept}`, `queue_remove {id}`,
+         *     `queue_move {id, to}`,
          *     `set_settings {name?, control?, stall_policy?, auto_next?, access?,
-         *     max_members?, gate_timeout_ms?}`.
+         *     max_members?, gate_timeout_ms?, queue_adds?}`.
          *
          *     Server to client: `welcome {member_id, server_now, room}` (first frame
          *     of a joined socket), `pong {c0, s1, s2}` (`s1` when the ping arrived,
@@ -5010,6 +5013,47 @@ export interface paths {
          *     next-episode question, and the room passes end. Waiting join requests
          *     are let in. Members, invites and settings stay. On an `idle` room it
          *     does nothing and is not an error.
+         *
+         *     The queue (`room.queue`, at most 50 entries) holds the titles that
+         *     play after the current one, in order. When the item ends, the first
+         *     queued title is the next one (the usual `up_next` countdown, the share
+         *     question for members without access, `auto_next`); the entry goes
+         *     when the room switches to it, and stays when the host cancels the
+         *     countdown. `set_item` (Play now) does not touch the queue. With
+         *     `auto_next` off nothing starts by itself, and the host can still start
+         *     a queued title with `set_item`. When the queue is empty the first of
+         *     `room.suggested` is the next one. `room.suggested` lists up to five
+         *     titles that are not queued, each with a `reason`: the next episode,
+         *     or the next movie of its collection; the first title of the host's
+         *     Continue Watching; the next episode of a show the room played
+         *     before; the latest title added to the library of the current title;
+         *     a title that shares a genre with it; the latest title added to any
+         *     library the host may see; a title picked at random. A step skips the
+         *     current title, a queued title, a title the host finished and a title
+         *     the host has no own access to. It follows the current title and the
+         *     queue, so queueing a suggestion replaces it in the list. A title that
+         *     was queued and has no playable file when its turn comes is dropped,
+         *     and so is one the host has no own access to.
+         *
+         *     `settings.queue_adds` says who adds titles: `host` (the host, or the
+         *     acting host), `ask` (the default: members send `queue_request` and the
+         *     host answers), or `anyone` (every member adds at the end).
+         *     `queue_add {item_id, at}` is open to the host at `next` (the front) or
+         *     `end`, and to a member at `end` under `anyone`; else `error {code:
+         *     "not_allowed"}`. `queue_request {item_id}` from a member under `ask`
+         *     adds an entry to `room.requests` (at most 20 in the room and 3 for a
+         *     user, else `too_many_requests`); under `anyone` it is a `queue_add` at
+         *     `end`, under `host` `not_allowed`; from the host it is a `queue_add` at
+         *     `end`. Both need an item with a playable file (else `no_file`) that
+         *     the sender has their own access to (else `not_allowed`), and a title is
+         *     queued once (`already_queued`); a full queue is `queue_full`.
+         *     `request_answer {id, accept}` (the host) queues the requested title at
+         *     the end under the asking user's name, or drops the request. A request
+         *     ends when it is answered, when its user leaves, and when the setting
+         *     leaves `ask`. Requests are not saved. `queue_remove {id}` is open to
+         *     the host for any entry and to a member for their own. `queue_move {id,
+         *     to}` (the host) moves an entry to the index `to`. An unknown id is not
+         *     an error.
          *
          *     Watching: `here {}` says this device shows the room's player, `away
          *     {}` that it no longer does. A device starts not watching, and every
@@ -8109,6 +8153,11 @@ export interface components {
             access: "open" | "closed" | "hidden";
             max_members: number;
             gate_timeout_ms: number;
+            /**
+             * @description Who adds titles to the queue.
+             * @enum {string}
+             */
+            queue_adds: "host" | "ask" | "anyone";
         };
         /**
          * @description One frame of the event stream (`connectEvents`): `reset` (refetch
@@ -8168,6 +8217,27 @@ export interface components {
                 item_id: string;
                 at?: number;
             };
+            /** @description The queued titles, in play order. */
+            queue: {
+                /** @description The entry id */
+                id: number;
+                item_id: string;
+                /** @description The user id that queued it. */
+                added_by: string;
+            }[];
+            /** @description Open requests to queue a title, oldest first. */
+            requests: {
+                id: number;
+                item_id: string;
+                /** @description The user id that asks. */
+                by: string;
+            }[];
+            /** @description Up to five titles that play after the queue; none is queued. */
+            suggested: {
+                item_id: string;
+                /** @enum {string} */
+                reason: "next_episode" | "next_in_collection" | "continue_watching" | "room_history" | "latest_added" | "same_genre" | "latest_added_any" | "pick";
+            }[];
         };
         /** @description One device of a `members` frame. */
         LoungeMember: {

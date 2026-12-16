@@ -27,6 +27,10 @@ const FROZEN: &[(&str, &str)] = &[
         "0002_match_tried_at",
         "ea7d8963abfdb663f78e793bc290457f63706c5ed8bc412d9246ed19cf8abe54",
     ),
+    (
+        "0003_lounge_queue",
+        "436ac15dd8d3a9f46bb523814c07b6e64071a5e5062dea29d1fd6c1e2aa2e47a",
+    ),
 ];
 
 type Migrations = Vec<(&'static str, &'static str)>;

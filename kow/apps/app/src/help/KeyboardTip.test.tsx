@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Link, MemoryRouter } from 'react-router'
 import { AuthProvider } from '@kow/shared'
 import { KeyboardTip } from './KeyboardTip'
+import { useHideHelpButton } from './helpButton'
 
 afterEach(() => {
   cleanup()
@@ -15,7 +16,7 @@ const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200
 
 /** The help on a signed-in page, with the viewer's appearance document on a stand-in moss (`stored` is what it holds;
     null is nothing saved yet). The puts it receives are collected. */
-function help(stored: object | null, at = '/', isAdmin = false) {
+function help(stored: object | null, at = '/', isAdmin = false, page: React.ReactNode = null) {
   const puts: unknown[] = []
   let held = stored
   vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
@@ -33,6 +34,7 @@ function help(stored: object | null, at = '/', isAdmin = false) {
           <input aria-label="elsewhere" />
           <Link to="/title/t1">Open title</Link>
           <Link to="/">Go home</Link>
+          {page}
           <KeyboardTip />
         </MemoryRouter>
       </AuthProvider>
@@ -84,4 +86,18 @@ test('the spotlight previews a tip even when the help button and tips are disabl
   expect(screen.queryByRole('dialog', { name: 'Keyboard tip preview' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Keyboard shortcuts' })).toBeNull()
   expect(localStorage.getItem('kow.keyboardTip.seen.u2.poster')).toBeNull()
+})
+
+function FullWindowPage() { useHideHelpButton(); return null }
+
+test('a page that hides the button (the Lounge room) has no ? button while it is on screen, and the ? key still opens the help', async () => {
+  help(null, '/lounge', false, <FullWindowPage />)
+  await waitFor(() => {
+    fireEvent.keyDown(document.body, { key: '?' })
+    expect(screen.getByRole('dialog', { name: 'Keyboard shortcuts' })).toBeInTheDocument()
+  })
+  expect(screen.queryByRole('button', { name: 'Keyboard shortcuts' })).toBeNull()
+  cleanup()
+  help(null, '/lounge')
+  expect(await screen.findByRole('button', { name: 'Keyboard shortcuts' })).toBeInTheDocument()
 })

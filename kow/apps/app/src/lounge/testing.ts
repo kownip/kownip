@@ -4,11 +4,11 @@ import examples from './wire-examples.json'
 import type { Lounge } from './useLounge'
 import type { Member, Room } from './protocol'
 
-export const settings = { name: 'Movie night', control: 'everyone', stall_policy: 'pause_once', auto_next: false, access: 'open', max_members: 8, gate_timeout_ms: 10_000 } as const
+export const settings = { name: 'Movie night', control: 'everyone', stall_policy: 'pause_once', auto_next: false, access: 'open', max_members: 8, gate_timeout_ms: 10_000, queue_adds: 'ask' } as const
 
 export const makeRoom = (o: Partial<Room> = {}): Room => ({
   rev: 3, name: 'Movie night', item_id: 'm1', file_id: 'f1', phase: 'paused', position_ms: 10_000, anchor: 0,
-  settings: { ...settings }, host: 'u1', waiting_on: [], ...o,
+  settings: { ...settings }, host: 'u1', waiting_on: [], queue: [], requests: [], suggested: [], ...o,
 })
 
 export const makeMember = (o: Partial<Member> = {}): Member => ({

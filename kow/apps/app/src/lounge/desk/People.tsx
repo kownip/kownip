@@ -1,0 +1,56 @@
+// The people in the room, in the rail beside the screen: one row each (name and status), then Invite. The host or acting host
+// opens a member's actions from the row.
+import { useState } from 'react'
+import { Avatar, CrownIcon, Drawer, InviteIcon, Menu } from '@kow/shared'
+import { isHost, markOf, MARK_LABEL, onePerUser, sameId } from '../roster'
+import type { Member } from '../protocol'
+import { useLounge } from '../useLounge'
+import { InviteBody } from '../views/Invite'
+import { dotOf, useMemberMenu } from '../views/Members'
+
+function Status({ m }: { m: Member }) {
+  const room = useLounge()!.room!
+  if (isHost(room, m)) return <span className="dk-status"><CrownIcon />Host</span>
+  const kind = markOf(m, room)
+  return <span className="dk-status" data-dot={dotOf(kind)}><i className="dk-dot" aria-hidden="true" />{MARK_LABEL[kind]}</span>
+}
+
+export function People() {
+  const lounge = useLounge()!
+  const { actionsFor, confirm } = useMemberMenu()
+  const [inviting, setInviting] = useState(false)
+  const room = lounge.room!
+  const people = onePerUser(lounge.members, lounge.memberId)
+  return (
+    <section className="dk-people" aria-label="Members">
+      <h2 className="dk-rail-h">People · {people.length}</h2>
+      <ul className="dk-plist">
+        {people.map((m) => {
+          const mine = sameId(m.id, lounge.memberId)
+          const actions = actionsFor(m)
+          const kind = markOf(m, room)
+          const body = (
+            <>
+              <span className="dk-face" data-me={mine || undefined}><Avatar name={m.name} /></span>
+              <span className="dk-person-text">
+                <span className="dk-person-name">{m.name}{mine && ' (you)'}</span>
+                <Status m={m} />
+              </span>
+            </>
+          )
+          return (
+            <li key={String(m.user_id)} className="dk-person" data-offline={!m.connected || undefined}>
+              {actions.length
+                ? <Menu label={`Actions for ${m.name}`} triggerLabel={`${m.name}, ${isHost(room, m) ? 'Host' : MARK_LABEL[kind]}. Actions`} triggerTitle={m.name}
+                    triggerClassName="dk-person-in" phoneAlign="end" items={actions.map((x) => ({ label: x.label, tone: x.tone, onSelect: x.onSelect }))}>{body}</Menu>
+                : <div className="dk-person-in">{body}</div>}
+            </li>
+          )
+        })}
+      </ul>
+      <button type="button" className="btn dk-invite-btn" data-material="control" onClick={() => setInviting(true)}><InviteIcon />Invite</button>
+      {confirm}
+      {inviting && <Drawer title="Invite" onClose={() => setInviting(false)}><div className="dk-invite"><InviteBody /></div></Drawer>}
+    </section>
+  )
+}

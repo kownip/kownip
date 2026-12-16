@@ -29,6 +29,7 @@ pub mod title_remove;
 pub mod titles_store;
 
 mod store;
+pub mod suggest;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 #[cfg(test)]

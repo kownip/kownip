@@ -14,6 +14,7 @@ const CLIENT: Record<ClientMsg['t'], true> = {
   resume_now: true, next_now: true, set_item: true, cancel_next: true, next_decision: true, share: true, share_decision: true,
   invite: true, uninvite: true, kick: true, transfer: true, transfer_acting: true, leave: true, end: true, set_settings: true,
   clear_item: true, away: true, here: true,
+  queue_add: true, queue_request: true, request_answer: true, queue_remove: true, queue_move: true,
 }
 const SERVER: Record<ServerMsg['t'], true> = {
   welcome: true, pong: true, state: true, members: true, resync: true, error: true, join_prompt: true,
@@ -45,7 +46,7 @@ describe('wire examples', () => {
     expect(room.resume).toBe(true)
     expect(room.up_next).toEqual({ item_id: 'item-3', at: 1793275260000 })
     expect(Object.keys(room.settings).sort()).toEqual(
-      ['access', 'auto_next', 'control', 'gate_timeout_ms', 'max_members', 'name', 'stall_policy'],
+      ['access', 'auto_next', 'control', 'gate_timeout_ms', 'max_members', 'name', 'queue_adds', 'stall_policy'],
     )
   })
 
@@ -65,7 +66,7 @@ describe('wire examples', () => {
   })
 
   it('make set_settings a flat patch of Settings fields (the nested form was a bug)', () => {
-    const fields: (keyof Settings)[] = ['name', 'control', 'stall_policy', 'auto_next', 'access', 'max_members', 'gate_timeout_ms']
+    const fields: (keyof Settings)[] = ['name', 'control', 'stall_policy', 'auto_next', 'access', 'max_members', 'gate_timeout_ms', 'queue_adds']
     const { t, ...rest } = client.set_settings as unknown as Record<string, unknown>
     expect(t).toBe('set_settings')
     expect(Object.keys(rest).sort()).toEqual([...fields].sort())

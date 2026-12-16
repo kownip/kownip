@@ -1,0 +1,2 @@
+/* The slot on a page where the player docks (stage.tsx): a 16:9 screen. The player draws itself over it (PlayerHost.css). */
+.stage-slot { position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden; border-radius: var(--radius-panel); }

@@ -8,7 +8,7 @@ import { LoungePanel } from './LoungeViews'
 import { MemberFaces } from './PlayerLounge'
 import { SheetHeadContext, type SheetHead } from './views/sheetHead'
 import { useRoomTitle, Still } from './roomTitle'
-import { findMe, markOf, needsAttention, sameId, shortTitle, titleParts } from './roster'
+import { findMe, markOf, needsAttention, onePerUser, sameId, shortTitle, titleParts } from './roster'
 import type { Member, Room } from './protocol'
 import { useLoungeEnabled } from './enabled'
 import { useLoungeSession } from './session'
@@ -141,16 +141,10 @@ type PillState = 'out' | 'idle' | 'playing' | 'paused'
 
 const pillState = (room: Room | null | undefined): PillState => !room ? 'out' : room.item_id === null ? 'idle' : room.phase === 'playing' ? 'playing' : 'paused'
 
-/** One entry per user, the connected device first: the people in the room, without this user. */
-function others(members: Member[], meId: Member['id'] | null): Member[] {
+/** The people in the room, without this user. */
+const others = (members: Member[], meId: Member['id'] | null): Member[] => {
   const me = findMe(members, meId)
-  const seen = new Map<string, Member>()
-  for (const m of members) {
-    if (me && sameId(m.user_id, me.user_id)) continue
-    const had = seen.get(String(m.user_id))
-    if (!had || (!had.connected && m.connected)) seen.set(String(m.user_id), m)
-  }
-  return [...seen.values()]
+  return onePerUser(members, meId).filter((m) => !me || !sameId(m.user_id, me.user_id))
 }
 
 /** The width of `inner`, followed as it changes, so the pill can ease to it. Null before the first measure. */

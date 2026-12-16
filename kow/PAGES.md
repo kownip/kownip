@@ -886,6 +886,37 @@ If a page needs a value that is not a token, add the token and document it in `T
 its code in place), takes a code, and says "Start a room from a title's page." On a phone the panel is a bottom sheet
 (`Drawer variant="bottom"`): each view hands its title, Back and Settings to the sheet's header (`SheetHeadContext`).
 Tests: `LoungeWidget.test.tsx`.
+On a wide window the header menu is information and one way to the Lounge page (`views/Launcher.tsx`). Out of a room: up to three
+open rooms to read, then Open Lounge Rooms. In a room: the host, what plays, who is here and who needs attention, then Open room. It
+does no room work: Create room, Join, Invite, Play or Pause, Leave and the settings are on the page. The phone sheet and the
+player's menu keep the full views.
+
+### The Lounge page on a wide window
+
+`#/lounge` is `lounge/desk/LoungeDesk.tsx` (the phone keeps `LoungePage`). Out of a room: a screen panel (Create room, Join with a
+code) and the rooms as tiles. In a room: the head (Back, the room's name and pills, Settings), the room's screen with the queue under it,
+and a rail at their right, the full height. The screen is the one player docked in the page (`player/stage.tsx`:
+`StageSlot` registers a box, the player draws itself over it with `data-mode="stage"`; leaving the page puts it back in the corner).
+The room's title loads there by itself (`desk/Stage.tsx`): when the page opens, and when the room starts a title. Only a title the
+person stopped on the page shows its still with Watch here and Open player.
+The page is one window high and does not scroll: the screen is the widest 16:9 that leaves the rail 300px and the queue its height,
+and the rail takes the rest of the width, up to 460px (CSS only, from container units, `LoungeDesk.css`). The rail shows the people
+(`desk/People.tsx`: a row each with name and status, the host's actions on a row, then Invite) or, while Room settings is on (a
+toggle button, `aria-pressed`; the rail's close button turns it off), the room's settings in tabs (`desk/RoomPanel.tsx`): Room (the
+code, the name, Joining) and Playback (the playback rules, Waiting) for the host and the acting host, and Device (Smooth Catch-Up,
+Debug) for everyone. A member gets no setting they cannot change: they see Device alone, with no tabs. Leave room
+and End room stay at the rail's foot. The Lounge page's setting labels and headers are Title Case ("Who Can Join", "Room
+Settings", "Queue"), not uppercase: an exception to the sentence case rule in `TOKENS.md`. **The queue** is a slim horizontal bar (`desk/QueueBar.tsx`) under the screen, and under Now playing on the phone page
+and in the in-room view. The cards share the row's width so that part of one more card
+shows past the last whole one, and the row fades out at its right edge: both say it scrolls. On the wide page the title that plays comes first, marked "Now playing" (the other two have their own
+Now Playing card). Then queued titles (the first marked "Next"), a divider, then up to five dimmer suggestions with a reason
+("Next episode", "Continue watching", "Pick for you"...); "Nothing queued." when empty. The host's card menu: Play now, Move earlier,
+Move later, Remove; a member removes only their own. A suggestion adds to the queue (host, or the room's "anyone" rule) or asks the
+host (rule "ask"); under "host" it is not clickable. The host's "Requests · N" menu accepts or declines requests; a member sees "Waiting
+for the host". Play on a title other than the room's own opens a prompt (`useRoomPlay` in `roomPlay.tsx`, drawn by `SetItemAnswers`):
+host Play now / Play next / Add to queue; member Add to queue, Ask the host, or "Only the host can add titles." (setting "Who can add
+titles", `queue_adds`); an idle room's host sets the title directly. Tests: `desk/LoungeDesk.test.tsx`, `views/Launcher.test.tsx`, the stage in `player/PlayerHost.test.tsx`.
+Queue tests: `desk/QueueBar.test.tsx`, `roomPlay.test.tsx`.
 
 In a room the header button grows into a pill (the same button; it opens the panel). It holds the round still (the
 episode still, else the show's backdrop or poster), the status (three moving bars while playing, a pause mark otherwise,
@@ -897,7 +928,7 @@ shows the still and the status only. The full player keeps the plain icon button
 When the room starts a title that this device does not show, a join notice drops down from the pill: "<host> started
 <Title>", Join and Not now (`LoungeBridge`). The pill then has an amber edge, the same text and a Join button, until the
 person joins or the title changes. The player opens or switches by itself only for the host or acting host, for a device
-that already shows the room's player, and for the first title after a join or a resume.
+that already shows the room's player, for the first title after a join or a resume, and on the wide Lounge page (its screen).
 
 The panel in a room has no header. A Now Playing card comes first: the still, "Now playing · Paused", the show,
 "S1 · E4 · <episode title>", a progress bar with the time played and the time left, and Open player (the whole card
@@ -909,10 +940,11 @@ not for the host) and Remove from room (danger colour, asks first; the acting ho
 people's rows do nothing. Then an icon row: Invite on the left,
 Leave and End room (host only, in the danger colour) on the right. Settings (the shared `SlidersIcon`, as every settings
 button) is an icon at the top right of the card for the host and acting host. Room settings is a grouped list
-(`SettingGroup`, `SettingValueRow`, `SettingSwitchRow`, `SettingStepperRow` in shared): Room (the name), Playback (Who
-controls playback, When someone stalls, Play the next episode), Joining (Who can join, Member limit as a stepper, 2 to
-16) and Waiting (Wait for slow members: 3, 5, 10, 20 or 30 s), each group with a one-line footer that says what the
-choice does. No Members section. Every icon button has a tooltip and an accessible name. Invite holds "Copy invite link" (the
+(`SettingGroup`, `SettingValueRow`, `SettingSwitchRow`, `SettingStepperRow` in shared) in three sections: Room (the name,
+then Joining: Who Can Join, Member Limit as a stepper, 2 to 16), Playback (Who Controls Playback, When Someone Stalls, Play
+the next episode, Who Can Add Titles, then Waiting: Wait for Slow Members, 3, 5, 10, 20 or 30 s) and Device (Smooth
+catch-up, then Debug), each group with a one-line footer that says what the choice does. Room and Playback are only for the
+host and the acting host; another member gets Device only (`editableSettingsTabs`). No Members section. Every icon button has a tooltip and an accessible name. Invite holds "Copy invite link" (the
 absolute `#/lounge/<code>` address), the code with its own copy button, and, for the host or acting host, the people to
 invite. There are no playback buttons in the panel.
 

@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { ToastProvider } from '@kow/shared'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { LoungeWidget } from './LoungeWidget'
@@ -32,12 +33,14 @@ function mount(ui: ReactNode, o: { lounge?: Lounge | null; session?: Partial<Lou
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={client}>
+<ToastProvider>
       <OpenItemContext.Provider value={o.openItem ?? null}>
         <SessionContext.Provider value={session}>
           <LoungeContext.Provider value={o.lounge ?? null}>{ui}</LoungeContext.Provider>
         </SessionContext.Provider>
       </OpenItemContext.Provider>
-    </QueryClientProvider>,
+    </ToastProvider>
+</QueryClientProvider>,
   )
   return session
 }
@@ -51,7 +54,7 @@ const inRoom = (room = {}, me = {}, extra: Partial<Lounge> = {}) => makeLounge({
 test('not in a room: the name is sent when typed, and still no title', async () => {
   const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => init?.method === 'POST' ? json({ id: 'r9', code: 'C', name: 'Fun' }, 201) : json({ items: [] }))
   vi.stubGlobal('fetch', fetchMock)
-  mount(<LoungeWidget />)
+  mount(<LoungeWidget variant="player" />)
   open()
   fireEvent.click(await screen.findByRole('button', { name: 'Create room' }))
   fireEvent.change(screen.getByRole('textbox', { name: 'Room name (optional)' }), { target: { value: ' Fun ' } })
@@ -63,7 +66,7 @@ test('not in a room: the name is sent when typed, and still no title', async () 
 
 test('not in a room: Join with code opens the code field in focus; Esc or Cancel brings the two buttons back', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => json({ items: [] })))
-  mount(<LoungeWidget />)
+  mount(<LoungeWidget variant="player" />)
   open()
   fireEvent.click(await screen.findByRole('button', { name: 'Join with code' }))
   const field = screen.getByRole('textbox', { name: 'Join with a code' })
@@ -82,7 +85,7 @@ const idle = { item_id: null, file_id: null, phase: 'idle' } as const
 
 test('after the host stopped the video, the panel shows the room title and who stopped it without the empty placeholder', async () => {
   api({ '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night' } })
-  mount(<LoungeWidget />, { lounge: inRoom({ ...idle, host: 'u2' }, {}, { stoppedBy: 'Sam' }), session: { entered: { id: 'r1' } } })
+  mount(<LoungeWidget variant="player" />, { lounge: inRoom({ ...idle, host: 'u2' }, {}, { stoppedBy: 'Sam' }), session: { entered: { id: 'r1' } } })
   open()
   expect(await screen.findByRole('heading', { level: 2, name: 'Movie night' })).toBeTruthy()
   expect(screen.getByText('Sam stopped the video')).toBeTruthy()
@@ -91,7 +94,7 @@ test('after the host stopped the video, the panel shows the room title and who s
 
 test('a locked room asks for the code before it joins', async () => {
   api({ '/lounges': { items: [entry({ id: 'r2', name: 'Locked', join: 'locked', item: undefined })] } })
-  const session = mount(<LoungeWidget />)
+  const session = mount(<LoungeWidget variant="player" />)
   open()
   fireEvent.click(await screen.findByRole('button', { name: /^Join Locked/ }))
   expect(session.enter).not.toHaveBeenCalled()
@@ -105,7 +108,7 @@ test('an episode card shows the show, then the season, episode and title, and th
     '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night', item: { id: 'm1', title: 'SPY x FAMILY S01E04 - The School', kind: 'episode' } },
     '/episodes/m1': { id: 'm1', series_id: 's1', runtime_s: 1440, files: [{ id: 'f1', duration_ms: 1_400_000 }] },
   })
-  mount(<LoungeWidget />, { lounge: inRoom({ position_ms: 60_000 }), session: { entered: { id: 'r1' } } })
+  mount(<LoungeWidget variant="player" />, { lounge: inRoom({ position_ms: 60_000 }), session: { entered: { id: 'r1' } } })
   open()
   expect(await screen.findByText('SPY x FAMILY', { selector: '.lg-now-show' })).toBeTruthy()
   expect(screen.getByText('S1 · E4 · The School')).toBeTruthy()
@@ -119,7 +122,7 @@ test('a member row shows Idle with a grey dot, and a member being waited for has
     room: makeRoom({ phase: 'waiting', waiting_on: ['u3:d3'] }), memberId: 'u1:d1',
     members: [makeMember(), makeMember({ id: 'u2:d2', user_id: 'u2', name: 'Sam', watching: false }), makeMember({ id: 'u3:d3', user_id: 'u3', name: 'Kim' })],
   })
-  mount(<LoungeWidget />, { lounge })
+  mount(<LoungeWidget variant="player" />, { lounge })
   open()
   await screen.findByText('Dune', { selector: '.lg-now-show' })
   const rows = [...screen.getByRole('list', { name: 'Members' }).querySelectorAll('li')]
@@ -135,7 +138,7 @@ test('leave sends leave and exits; the host gets Cancel, Leave, and End room fro
   const lounge = inRoom()
   const send = vi.fn(expectWire)
   lounge.send = send
-  const session = mount(<LoungeWidget />, { lounge })
+  const session = mount(<LoungeWidget variant="player" />, { lounge })
   open()
   expect(screen.queryByRole('button', { name: 'End room' })).toBeNull()
   fireEvent.click(await screen.findByRole('button', { name: 'Leave room' }))
@@ -152,7 +155,7 @@ test('leave sends leave and exits; the host gets Cancel, Leave, and End room fro
 test('the acting host can change settings but not remove the host', async () => {
   api({ '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night', item: ref } })
   const lounge = inRoom({ host: 'u2', acting_host: 'u1:d1' })
-  mount(<LoungeWidget />, { lounge })
+  mount(<LoungeWidget variant="player" />, { lounge })
   open()
   fireEvent.click(await screen.findByRole('button', { name: 'Settings' }))
   expect(screen.queryByText('Only the host can change these.')).toBeNull()
@@ -162,7 +165,7 @@ test('the acting host can change settings but not remove the host', async () => 
 const people = { items: [{ id: 'u5', name: 'Kim', own_access: true }, { id: 'u6', name: 'Sam Lee', own_access: false }] }
 async function openInvite(lounge: Lounge) {
   api({ '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night', item: ref }, '/lounges/r1/invitable': people })
-  mount(<LoungeWidget />, { lounge, session: { entered: { id: 'r1' } } })
+  mount(<LoungeWidget variant="player" />, { lounge, session: { entered: { id: 'r1' } } })
   open()
   fireEvent.click(await screen.findByRole('button', { name: 'Invite' }))
   await screen.findByText('Kim')
@@ -200,7 +203,7 @@ test('declining the share sends nothing', async () => {
 
 test('an empty list says no one is left to invite', async () => {
   api({ '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night', item: ref }, '/lounges/r1/invitable': { items: [] } })
-  mount(<LoungeWidget />, { lounge: inRoom(), session: { entered: { id: 'r1' } } })
+  mount(<LoungeWidget variant="player" />, { lounge: inRoom(), session: { entered: { id: 'r1' } } })
   open()
   fireEvent.click(await screen.findByRole('button', { name: 'Invite' }))
   expect(await screen.findByText('No one to invite.')).toBeTruthy()
@@ -208,7 +211,7 @@ test('an empty list says no one is left to invite', async () => {
 
 async function openSettings(lounge: Lounge) {
   api({ '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night', item: ref } })
-  mount(<LoungeWidget />, { lounge })
+  mount(<LoungeWidget variant="player" />, { lounge })
   open()
   fireEvent.click(await screen.findByRole('button', { name: 'Settings' }))
 }
@@ -222,14 +225,14 @@ test('every setting sends a flat set_settings with only its own field: value men
     fireEvent.click(screen.getByRole('button', { name: row }))
     fireEvent.click(screen.getByRole('menuitemradio', { name: item }))
   }
-  // Room tab is active by default (Room name, Who can join, Member limit).
-  choose(/^Who can join: Open$/, 'Hidden')
+  // Room tab is active by default (Room name, Who Can Join, Member Limit).
+  choose(/^Who Can Join: Open$/, 'Hidden')
   expect(send).toHaveBeenLastCalledWith({ t: 'set_settings', access: 'hidden' })
   const name = screen.getByRole('textbox', { name: 'Name' })
   fireEvent.change(name, { target: { value: '  Night in  ' } })
   fireEvent.keyDown(name, { key: 'Enter' })
   expect(send).toHaveBeenLastCalledWith({ t: 'set_settings', name: 'Night in' })
-  const limit = screen.getByRole('group', { name: 'Member limit' })
+  const limit = screen.getByRole('group', { name: 'Member Limit' })
   fireEvent.click(within(limit).getByRole('button', { name: 'Increase member limit' }))
   fireEvent.click(within(limit).getByRole('button', { name: 'Increase member limit' }))
   expect(limit).toHaveTextContent('10')
@@ -241,26 +244,26 @@ test('every setting sends a flat set_settings with only its own field: value men
   // Switch to Playback tab on the left icon rail (no duplicate "Playback" heading).
   fireEvent.click(screen.getByRole('tab', { name: 'Playback' }))
   expect(screen.queryByRole('heading', { name: 'Playback' })).toBeNull()
-  choose(/^Who controls playback: Everyone$/, 'Host only')
+  choose(/^Who Controls Playback: Everyone$/, 'Host only')
   expect(send).toHaveBeenLastCalledWith({ t: 'set_settings', control: 'host' })
-  choose(/^When someone stalls: Pause once$/, 'Never pause')
+  choose(/^When Someone Stalls: Pause once$/, 'Never pause')
   expect(send).toHaveBeenLastCalledWith({ t: 'set_settings', stall_policy: 'never' })
+  choose(/^Who Can Add Titles: Ask the host$/, 'Anyone adds')
+  expect(send).toHaveBeenLastCalledWith({ t: 'set_settings', queue_adds: 'anyone' })
 
-  // Sync tab holds Waiting (room-wide) and Smooth catch-up (this device).
-  fireEvent.click(screen.getByRole('tab', { name: 'Sync' }))
-  choose(/^Wait for slow members: 10 s$/, '20 s')
+  // Playback also holds Waiting, a room rule.
+  choose(/^Wait for Slow Members: 10 s$/, '20 s')
   expect(send).toHaveBeenLastCalledWith({ t: 'set_settings', gate_timeout_ms: 20_000 })
   for (const [frame] of send.mock.calls) expect(frame).not.toHaveProperty('settings')
-  fireEvent.click(screen.getByRole('switch', { name: 'Smooth catch-up' }))
+
+  // Keyboard arrow moves from Playback to Device: this device's own settings, with Debug in it.
+  const tablist = screen.getByRole('tablist', { name: 'Room Settings sections' })
+  fireEvent.keyDown(tablist, { key: 'ArrowDown' })
+  expect(screen.getByRole('tab', { name: 'Device' })).toHaveAttribute('aria-selected', 'true')
+  fireEvent.click(screen.getByRole('switch', { name: 'Smooth Catch-Up' }))
   expect(loungePrefs().nudge).toBe(false)
   setLoungePrefs({ nudge: true })
-
-  // Keyboard arrow moves from Sync to Debug tab.
-  const tablist = screen.getByRole('tablist', { name: 'Room settings sections' })
-  fireEvent.keyDown(tablist, { key: 'ArrowDown' })
-  expect(screen.getByRole('tab', { name: 'Debug' })).toHaveAttribute('aria-selected', 'true')
-  expect(screen.queryByRole('heading', { name: 'Debug' })).toBeNull()
-  fireEvent.click(screen.getByRole('switch', { name: 'Show sync meter' }))
+  fireEvent.click(screen.getByRole('switch', { name: 'Show Sync Meter' }))
   expect(loungePrefs().showSyncMeter).toBe(true)
   setLoungePrefs({ showSyncMeter: false })
 })
@@ -306,7 +309,7 @@ test('the acting host hands the acting role on from the member row, and cannot r
   const send = vi.fn(expectWire)
   lounge.send = send
   api({ '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night', item: ref } })
-  mount(<LoungeWidget />, { lounge })
+  mount(<LoungeWidget variant="player" />, { lounge })
   open()
   fireEvent.click(await screen.findByRole('button', { name: /^Kim, .*Actions$/ }))
   expect(screen.queryByRole('menuitem', { name: 'Make host' })).toBeNull()
@@ -320,7 +323,7 @@ test('host can cancel exit or end the entire room from the Leave prompt', async 
   const lounge = inRoom()
   const send = vi.fn(expectWire)
   lounge.send = send
-  mount(<LoungeWidget />, { lounge })
+  mount(<LoungeWidget variant="player" />, { lounge })
   open()
   fireEvent.click(await screen.findByRole('button', { name: 'Leave room' }))
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
@@ -412,7 +415,7 @@ test('host crown sits next to host name and state text marks sync vs behind', as
     memberId: 'u1:d1',
     members: [makeMember({ id: 'u1:d1', user_id: 'u1', name: 'Admin' }), makeMember({ id: 'u2:d2', user_id: 'u2', name: 'Sam', stalled: true })],
   })
-  mount(<LoungeWidget />, { lounge })
+  mount(<LoungeWidget variant="player" />, { lounge })
   open()
   const rows = [...(await screen.findByRole('list', { name: 'Members' })).querySelectorAll('li')]
   const nameWrap = rows[0]!.querySelector('.lg-name-wrap')!

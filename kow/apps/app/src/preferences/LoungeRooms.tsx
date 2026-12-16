@@ -52,3 +52,4 @@ export function LoungePlaceSetting() {
       onChange={(label) => { if (user) setLoungePlace(user, label === 'Top bar' ? 'top' : 'bottom') }} />
   )
 }
+

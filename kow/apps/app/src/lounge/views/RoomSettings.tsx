@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { BackIcon, BugIcon, LoungeIcon, PlayIcon, SettingGroup, SettingRow, SettingStepperRow, SettingSwitchRow, SettingValueRow, SyncIcon, TextInput, isCommitEnter } from '@kow/shared'
+import { BackIcon, LoungeIcon, PlayIcon, SettingGroup, SettingRow, SettingStepperRow, SettingSwitchRow, SettingValueRow, SyncIcon, TextInput, isCommitEnter } from '@kow/shared'
 import { isHostLike, findMe } from '../roster'
 import type { Settings } from '../protocol'
 import { useLounge } from '../useLounge'
@@ -8,11 +8,19 @@ import { useSheetHead } from './sheetHead'
 
 /* ---- settings ---- */
 
-export type SettingsSection = 'room' | 'playback' | 'sync' | 'debug'
+export type SettingsSection = 'room' | 'playback' | 'device'
 
 const CONTROL = [{ value: 'everyone', label: 'Everyone' }, { value: 'host', label: 'Host only' }] as const
 
 const CONTROL_NOTE = { everyone: 'Everyone can play, pause and seek.', host: 'Only the host and the acting host can play, pause and seek.' }
+
+const QUEUE_ADDS = [{ value: 'host', label: 'Only the host' }, { value: 'ask', label: 'Ask the host' }, { value: 'anyone', label: 'Anyone adds' }] as const
+
+const QUEUE_NOTE = {
+  host: 'Only the host adds titles to the queue.',
+  ask: 'Members ask. The host accepts or declines.',
+  anyone: 'Every member adds titles to the end of the queue.',
+}
 
 const STALL = [{ value: 'pause_once', label: 'Pause once' }, { value: 'never', label: 'Never pause' }, { value: 'always', label: 'Always pause' }] as const
 
@@ -45,39 +53,40 @@ function useStepped(value: number, commit: (v: number) => void): [number, (v: nu
 
 const PLACES = [{ value: 'player', label: 'Player' }, { value: 'menu', label: 'Lounge menu' }] as const
 
-/** This device's own sync settings: any member changes them, and they stay on this device. */
-function DeviceSection({ hideTitle }: { hideTitle?: boolean }) {
+/** This device's own sync setting: any member changes it, and it stays on this device. */
+function DeviceSection() {
   const p = useLoungePrefs()
   return (
-    <SettingGroup title={hideTitle ? undefined : 'This device'} footer="Small gaps to the room close without a seek: the video plays up to 5% faster or slower. Off: a seek closes them.">
-      <SettingSwitchRow label="Smooth catch-up" checked={p.nudge} onChange={(v) => setLoungePrefs({ nudge: v })} />
+    <SettingGroup footer="Small gaps to the room close without a seek: the video plays up to 5% faster or slower. Off: a seek closes them.">
+      <SettingSwitchRow label="Smooth Catch-Up" checked={p.nudge} onChange={(v) => setLoungePrefs({ nudge: v })} />
     </SettingGroup>
   )
 }
 
+const choiceLabel = <T extends string>(choices: readonly { value: T; label: string }[], value: T): string => choices.find((c) => c.value === value)?.label ?? value
+
+/** "Open", "Closed" or "Hidden". */
+export const accessLabel = (access: Settings['access']): string => choiceLabel(ACCESS, access)
+
 /** Opt-in debug readouts for this device only. */
-function DebugSection({ hideTitle }: { hideTitle?: boolean }) {
+function DebugSection() {
   const p = useLoungePrefs()
   const anyOn = p.showRoomTime || p.showDelta || p.showSyncMeter
   return (
-    <SettingGroup title={hideTitle ? undefined : 'Debug'} footer="The gap and meter show this device against the room: + ahead (rushing), − behind (dragging).">
-      <SettingSwitchRow label="Show Lounge Room time" checked={p.showRoomTime} onChange={(v) => setLoungePrefs({ showRoomTime: v })} />
-      <SettingSwitchRow label="Show time gap" checked={p.showDelta} onChange={(v) => setLoungePrefs({ showDelta: v })} />
-      <SettingSwitchRow label="Show sync meter" checked={p.showSyncMeter} onChange={(v) => setLoungePrefs({ showSyncMeter: v })} />
-      <SettingValueRow label="Show them in" value={p.timePlace} choices={PLACES} disabled={!anyOn} onChange={(v) => setLoungePrefs({ timePlace: v })} />
+    <SettingGroup title="Debug" footer="The gap and meter show this device against the room: + ahead (rushing), − behind (dragging).">
+      <SettingSwitchRow label="Show Lounge Room Time" checked={p.showRoomTime} onChange={(v) => setLoungePrefs({ showRoomTime: v })} />
+      <SettingSwitchRow label="Show Time Gap" checked={p.showDelta} onChange={(v) => setLoungePrefs({ showDelta: v })} />
+      <SettingSwitchRow label="Show Sync Meter" checked={p.showSyncMeter} onChange={(v) => setLoungePrefs({ showSyncMeter: v })} />
+      <SettingValueRow label="Show Them In" value={p.timePlace} choices={PLACES} disabled={!anyOn} onChange={(v) => setLoungePrefs({ timePlace: v })} />
     </SettingGroup>
   )
 }
 
-/** The room's settings as grouped lists. Pass `section` to render one section (used by the rail view and dedicated
-    mobile pages); omit it to render all sections stacked. Pass `hideReadOnly` on mobile so guests only see settings
-    they can actually change. */
-export function SettingsFields({ section, hideReadOnly }: { section?: SettingsSection; hideReadOnly?: boolean }) {
+/** One section of the room's settings as grouped lists. The room and playback sections are the host's: a member who
+    cannot change them never gets them (`editableSettingsTabs`). */
+export function SettingsFields({ section }: { section: SettingsSection }) {
   const lounge = useLounge()!
-  const room = lounge.room!
-  const s = room.settings
-  const me = findMe(lounge.members, lounge.memberId)
-  const like = isHostLike(room, me)
+  const s = lounge.room!.settings
   const [name, setName] = useState(s.name)
   const [seen, setSeen] = useState(s.name)
   if (s.name !== seen) { setSeen(s.name); setName(s.name) }
@@ -87,46 +96,40 @@ export function SettingsFields({ section, hideReadOnly }: { section?: SettingsSe
   const wait = Math.round(s.gate_timeout_ms / 1000)
   const waits = (WAITS.includes(wait) ? WAITS : [...WAITS, wait].sort((x, y) => x - y)).map((n) => ({ value: String(n), label: `${n} s` }))
 
-  const show = (id: SettingsSection) => !section || section === id
-  const showHostFields = like || !hideReadOnly
-  const showHostHint = !like && !hideReadOnly && (show('room') || show('playback') || show('sync'))
-
   return (
     <div className="lg-settings">
-      {show('sync') && !section && <DeviceSection />}
-      {show('debug') && !section && <DebugSection />}
-      {showHostHint && <p className="lg-hint">Only the host can change the room settings.</p>}
-      {show('room') && showHostFields && (
+      {section === 'room' && (
         <>
-          <SettingGroup title={section ? undefined : 'Room'}>
+          <SettingGroup>
             <SettingRow label="Name">
-              <TextInput className="lg-name-input" aria-label="Name" value={name} maxLength={40} readOnly={!like} onChange={(e) => setName(e.target.value)} onBlur={saveName} onKeyDown={(e) => { if (isCommitEnter(e)) saveName() }} />
+              <TextInput className="lg-name-input" aria-label="Name" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} onBlur={saveName} onKeyDown={(e) => { if (isCommitEnter(e)) saveName() }} />
             </SettingRow>
           </SettingGroup>
           <SettingGroup title="Joining" footer={ACCESS_NOTE[s.access]}>
-            <SettingValueRow label="Who can join" value={s.access} choices={ACCESS} disabled={!like} onChange={(v) => set({ access: v })} />
-            <SettingStepperRow label="Member limit" value={limit} min={MEMBER_LIMIT.min} max={MEMBER_LIMIT.max} disabled={!like} onChange={stepLimit} />
+            <SettingValueRow label="Who Can Join" value={s.access} choices={ACCESS} onChange={(v) => set({ access: v })} />
+            <SettingStepperRow label="Member Limit" value={limit} min={MEMBER_LIMIT.min} max={MEMBER_LIMIT.max} onChange={stepLimit} />
           </SettingGroup>
         </>
       )}
-      {show('playback') && showHostFields && (
-        <SettingGroup title={section ? undefined : 'Playback'} footer={`${CONTROL_NOTE[s.control]} ${STALL_NOTE[s.stall_policy]}`}>
-          <SettingValueRow label="Who controls playback" value={s.control} choices={CONTROL} disabled={!like} onChange={(v) => set({ control: v })} />
-          <SettingValueRow label="When someone stalls" value={s.stall_policy} choices={STALL} disabled={!like} onChange={(v) => set({ stall_policy: v })} />
-          <SettingSwitchRow label="Play the next episode" checked={s.auto_next} disabled={!like} onChange={(v) => set({ auto_next: v })} />
-        </SettingGroup>
-      )}
-      {show('sync') && (
+      {section === 'playback' && (
         <>
-          {showHostFields && (
-            <SettingGroup title="Waiting" footer="The room waits this long for a slow member, then plays on.">
-              <SettingValueRow label="Wait for slow members" value={String(wait)} choices={waits} disabled={!like} onChange={(v) => set({ gate_timeout_ms: Number(v) * 1000 })} />
-            </SettingGroup>
-          )}
-          {section === 'sync' && <DeviceSection hideTitle={!showHostFields} />}
+          <SettingGroup footer={`${CONTROL_NOTE[s.control]} ${STALL_NOTE[s.stall_policy]} ${QUEUE_NOTE[s.queue_adds]}`}>
+            <SettingValueRow label="Who Controls Playback" value={s.control} choices={CONTROL} onChange={(v) => set({ control: v })} />
+            <SettingValueRow label="When Someone Stalls" value={s.stall_policy} choices={STALL} onChange={(v) => set({ stall_policy: v })} />
+            <SettingSwitchRow label="Play the Next Episode" checked={s.auto_next} onChange={(v) => set({ auto_next: v })} />
+            <SettingValueRow label="Who Can Add Titles" value={s.queue_adds} choices={QUEUE_ADDS} onChange={(v) => set({ queue_adds: v })} />
+          </SettingGroup>
+          <SettingGroup title="Waiting" footer="The room waits this long for a slow member, then plays on.">
+            <SettingValueRow label="Wait for Slow Members" value={String(wait)} choices={waits} onChange={(v) => set({ gate_timeout_ms: Number(v) * 1000 })} />
+          </SettingGroup>
         </>
       )}
-      {show('debug') && section === 'debug' && <DebugSection hideTitle />}
+      {section === 'device' && (
+        <>
+          <DeviceSection />
+          <DebugSection />
+        </>
+      )}
     </div>
   )
 }
@@ -135,18 +138,17 @@ export interface SectionTab {
   id: SettingsSection
   label: string
   icon: ReactNode
-  /** True when the section contains only host-controlled settings (hidden for guests on mobile). */
+  /** The section holds only the host's settings: a member who is not the host or acting host does not get it. */
   hostOnly?: boolean
 }
 
 export const SETTINGS_TABS: readonly SectionTab[] = [
   { id: 'room', label: 'Room', icon: <LoungeIcon />, hostOnly: true },
   { id: 'playback', label: 'Playback', icon: <PlayIcon />, hostOnly: true },
-  { id: 'sync', label: 'Sync', icon: <SyncIcon /> },
-  { id: 'debug', label: 'Debug', icon: <BugIcon /> },
+  { id: 'device', label: 'Device', icon: <SyncIcon /> },
 ]
 
-/** The settings sections a user can actually edit (all 4 for host/acting host, Sync + Debug for guests). */
+/** The sections a member can change: all three for the host and the acting host, only Device for the others. */
 export const editableSettingsTabs = (hostLike: boolean): readonly SectionTab[] =>
   hostLike ? SETTINGS_TABS : SETTINGS_TABS.filter((t) => !t.hostOnly)
 
@@ -156,8 +158,8 @@ export function SettingsView({ onBack }: { onBack: () => void }) {
   const like = isHostLike(lounge.room!, findMe(lounge.members, lounge.memberId))
   const [tab, setTab] = useState<SettingsSection>('room')
   const rail = useRef<HTMLDivElement>(null)
-  const inSheet = useSheetHead({ title: 'Room settings', back: onBack })
-  const tabs = inSheet ? editableSettingsTabs(like) : SETTINGS_TABS
+  const inSheet = useSheetHead({ title: 'Room Settings', back: onBack })
+  const tabs = editableSettingsTabs(like)
   const active = tabs.find((t) => t.id === tab) ?? tabs[0]!
 
   const onRailKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -171,7 +173,7 @@ export function SettingsView({ onBack }: { onBack: () => void }) {
   }
 
   return (
-    <section className="lg-set-panel" data-sheet={inSheet || undefined} aria-label="Room settings">
+    <section className="lg-set-panel" data-sheet={inSheet || undefined} aria-label="Room Settings">
       <div className="lg-set-rail">
         {!inSheet && (
           <>
@@ -182,7 +184,7 @@ export function SettingsView({ onBack }: { onBack: () => void }) {
           </>
         )}
         {/* eslint-disable-next-line jsx-a11y/interactive-supports-focus -- focus lives on the tab buttons inside the rail */}
-        <div ref={rail} className="lg-set-tabs" role="tablist" aria-orientation="vertical" aria-label="Room settings sections" onKeyDown={onRailKeyDown}>
+        <div ref={rail} className="lg-set-tabs" role="tablist" aria-orientation="vertical" aria-label="Room Settings sections" onKeyDown={onRailKeyDown}>
           {tabs.map((item) => (
             <button
               key={item.id}
@@ -205,7 +207,7 @@ export function SettingsView({ onBack }: { onBack: () => void }) {
           <span className="lg-set-title">{active.label}</span>
         </div>
         <div className="lg-set-scroll">
-          <SettingsFields section={active.id} hideReadOnly={inSheet} />
+          <SettingsFields section={active.id} />
         </div>
       </div>
     </section>

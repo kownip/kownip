@@ -1,7 +1,10 @@
 use serde_json::{json, Value};
 
 use super::*;
-use crate::lounge::room::{NamedUser, Settings, UpNextView};
+use crate::lounge::room::{
+    NamedUser, QueueAdds, QueueAt, QueueEntry, QueueRequest, Settings, SuggestReason, Suggested,
+    UpNextView,
+};
 use moss_platform::timestamp::Timestamp;
 
 fn parse(v: Value) -> ClientMsg {
@@ -141,6 +144,48 @@ fn every_client_message_maps_to_its_command() {
             json!({"t":"transfer_acting","member":"m"}),
             Command::TransferActing { member: "m".into() },
         ),
+        (
+            json!({"t":"queue_add","item_id":"i2","at":"next"}),
+            Command::QueueAdd {
+                item_id: "i2".into(),
+                at: QueueAt::Next,
+            },
+        ),
+        (
+            json!({"t":"queue_add","item_id":"i2","at":"end"}),
+            Command::QueueAdd {
+                item_id: "i2".into(),
+                at: QueueAt::End,
+            },
+        ),
+        (
+            json!({"t":"queue_request","item_id":"i3"}),
+            Command::QueueRequest {
+                item_id: "i3".into(),
+            },
+        ),
+        (
+            json!({"t":"request_answer","id":4,"accept":false}),
+            Command::RequestAnswer {
+                id: 4,
+                accept: false,
+            },
+        ),
+        (
+            json!({"t":"queue_remove","id":5}),
+            Command::QueueRemove { id: 5 },
+        ),
+        (
+            json!({"t":"queue_move","id":5,"to":2}),
+            Command::QueueMove { id: 5, to: 2 },
+        ),
+        (
+            json!({"t":"set_settings","queue_adds":"anyone"}),
+            Command::SetSettings(SettingsPatch {
+                queue_adds: Some(QueueAdds::Anyone),
+                ..SettingsPatch::default()
+            }),
+        ),
         (json!({"t":"leave"}), Command::Leave),
         (json!({"t":"end"}), Command::End),
     ];
@@ -167,6 +212,9 @@ fn snapshot() -> Snapshot {
         waiting_on: vec![],
         changed_by: None,
         up_next: None,
+        queue: vec![],
+        requests: vec![],
+        suggested: vec![],
     }
 }
 
@@ -176,9 +224,10 @@ fn room_json() -> Value {
         "phase": "paused", "position_ms": 1500, "anchor": 1_000_000,
         "settings": {
             "name": "Velvet Otter", "control": "everyone", "stall_policy": "pause_once",
-            "auto_next": true, "access": "open", "max_members": 8, "gate_timeout_ms": 5000
+            "auto_next": true, "access": "open", "max_members": 8, "gate_timeout_ms": 5000,
+            "queue_adds": "ask"
         },
-        "host": "u1", "waiting_on": []
+        "host": "u1", "waiting_on": [], "queue": [], "requests": [], "suggested": []
     })
 }
 
@@ -311,6 +360,7 @@ fn every_server_example_is_what_moss_sends() {
         access: Access::Hidden,
         max_members: 16,
         gate_timeout: Duration(30 * SECOND.0),
+        queue_adds: QueueAdds::Anyone,
     };
     state_room.acting_host = Some("u2:dev-a".into());
     state_room.waiting_on = vec!["u3:dev-b".into()];
@@ -319,6 +369,33 @@ fn every_server_example_is_what_moss_sends() {
         item_id: "item-3".into(),
         at: Some(Timestamp(1_793_275_260_000)),
     });
+    state_room.queue = vec![
+        QueueEntry {
+            id: 4,
+            item_id: "item-5".into(),
+            added_by: "u1".into(),
+        },
+        QueueEntry {
+            id: 5,
+            item_id: "item-6".into(),
+            added_by: "u3".into(),
+        },
+    ];
+    state_room.requests = vec![QueueRequest {
+        id: 2,
+        item_id: "item-7".into(),
+        by: "u3".into(),
+    }];
+    state_room.suggested = vec![
+        Suggested {
+            item_id: "item-8".into(),
+            reason: SuggestReason::NextEpisode,
+        },
+        Suggested {
+            item_id: "item-9".into(),
+            reason: SuggestReason::ContinueWatching,
+        },
+    ];
 
     let members = ServerMsg::from_event(&ServerEvent::Members(vec![
         MemberView {
@@ -442,4 +519,30 @@ fn every_server_example_is_what_moss_sends() {
     for (name, msg) in built {
         assert_eq!(to_value(&msg), variants[name], "{name}");
     }
+}
+
+#[test]
+fn every_client_example_parses_to_a_command() {
+    let ex = examples();
+    let client = ex["client"].as_object().expect("client examples");
+    for (name, frame) in client {
+        let msg = ClientMsg::parse(&frame.to_string()).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let is_command = msg.into_command().is_some();
+        assert_eq!(is_command, name != "hello" && name != "ping", "{name}");
+    }
+    for name in [
+        "queue_add",
+        "queue_request",
+        "request_answer",
+        "queue_remove",
+        "queue_move",
+    ] {
+        assert!(client.contains_key(name), "{name} has an example");
+    }
+}
+
+#[test]
+fn a_queue_add_needs_a_place() {
+    assert!(ClientMsg::parse(r#"{"t":"queue_add","item_id":"i"}"#).is_err());
+    assert!(ClientMsg::parse(r#"{"t":"queue_add","item_id":"i","at":"middle"}"#).is_err());
 }

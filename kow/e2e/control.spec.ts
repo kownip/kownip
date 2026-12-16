@@ -15,7 +15,7 @@ test('host-only: the setting reaches the room, the guest is locked out, the host
   // The host's own settings show it, and the room told the guest.
   await openWidget(host.page)
   await host.page.getByRole('button', { name: 'Settings' }).first().click()
-  await expect(host.page.getByRole('button', { name: 'Who controls playback: Host only' })).toBeVisible()
+  await expect(host.page.getByRole('button', { name: 'Who Controls Playback: Host only' })).toBeVisible()
   await host.page.keyboard.press('Escape')
 
   await reveal(guest.page)

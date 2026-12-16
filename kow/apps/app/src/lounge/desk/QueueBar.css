@@ -1,0 +1,26 @@
+/* The queue bar: one slim row under the player. Cards scroll sideways; nothing here sets a colour of its own. */
+/* --n: how many whole cards fit; each card takes a share that leaves part of one more showing, so the row reads as one
+   that scrolls. The row fades out at its right edge, and its end padding lets the last card scroll clear of the fade. */
+.qb { --qb-gap: 10px; --qb-fade: 48px; display: grid; gap: 6px; min-width: 0; margin-top: var(--space-md); container-type: inline-size; }
+.qb-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; }
+.qb-h { margin: 0; color: var(--muted); font-size: var(--fs-sm); font-weight: 600; }
+.qb-requests { height: 28px; font-size: var(--fs-xs); }
+.qb-wait { margin: 0; color: var(--muted); font-size: var(--fs-xs); }
+.qb-row { display: flex; align-items: stretch; gap: var(--qb-gap); margin: 0; padding: 0 var(--qb-fade) 4px 0; list-style: none; overflow-x: auto; scrollbar-width: thin;
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - var(--qb-fade)), transparent); mask-image: linear-gradient(to right, #000 calc(100% - var(--qb-fade)), transparent); }
+.qb-item { display: flex; flex: none; }
+.qb-card { --n: max(1, round(down, (100cqw + var(--qb-gap)) / 250px)); display: flex; flex: none; align-items: center; gap: 10px; box-sizing: border-box;
+  width: 240px; width: max(200px, (100cqw - var(--n) * var(--qb-gap)) / (var(--n) + .45)); height: 64px; padding: 6px 14px 6px 6px; border: 0; border-radius: var(--radius-item); color: var(--text); text-align: left; background: var(--surface-fill); cursor: default; }
+.qb-item > button.qb-card { cursor: pointer; }
+.qb-item button.qb-card:hover, .qb-item button.qb-card:focus-visible:where([data-input-mode="keyboard"] *) { background: color-mix(in srgb, var(--text) 14%, var(--surface-fill)); }
+[data-suggested] > .qb-card, li.qb-card[data-suggested] { opacity: .72; }
+.qb-thumb { display: grid; flex: none; place-items: center; width: 80px; height: 52px; overflow: hidden; border-radius: var(--radius-mark); background: var(--skeleton); }
+.qb-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.qb-thumb svg { width: 20px; height: 20px; color: var(--faint); }
+.qb-text { display: grid; gap: 1px; min-width: 0; line-height: 1.25; }
+.qb-mark { color: var(--moss); font-size: var(--fs-2xs); font-weight: 600; }
+.qb-mark[data-dim] { color: var(--muted); font-weight: 500; }
+.qb-title { overflow: hidden; font-size: var(--fs-sm); text-overflow: ellipsis; white-space: nowrap; }
+.qb-sub { overflow: hidden; color: var(--muted); font-size: var(--fs-xs); text-overflow: ellipsis; white-space: nowrap; }
+.qb-empty { align-self: center; flex: none; color: var(--muted); font-size: var(--fs-sm); }
+.qb-divider { flex: none; align-self: stretch; width: 1px; margin: 4px 2px; background: var(--surface-line); }

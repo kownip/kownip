@@ -84,14 +84,14 @@ export async function openWidget(page: Page): Promise<void> {
   await page.getByRole('button', { name: /^Lounge Room/ }).first().click()
 }
 
-/** The host sets "Who controls playback" in the room settings: a value row that opens a menu of the choices. */
+/** The host sets "Who Controls Playback" in the room settings: a value row that opens a menu of the choices. */
 export async function setControl(page: Page, who: 'Everyone' | 'Host only'): Promise<void> {
   await openWidget(page)
   await page.getByRole('button', { name: 'Settings' }).first().click()
-  const settings = page.getByRole('region', { name: 'Room settings' })
-  await settings.getByRole('button', { name: /^Who controls playback: / }).click()
+  const settings = page.getByRole('region', { name: 'Room Settings' })
+  await settings.getByRole('button', { name: /^Who Controls Playback: / }).click()
   await page.getByRole('menuitemradio', { name: who }).click()
-  await expect(settings.getByRole('button', { name: `Who controls playback: ${who}` })).toBeVisible()
+  await expect(settings.getByRole('button', { name: `Who Controls Playback: ${who}` })).toBeVisible()
   await page.keyboard.press('Escape')
 }
 

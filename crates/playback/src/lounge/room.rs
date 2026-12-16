@@ -50,6 +50,16 @@ pub const END_EPSILON_MS: i64 = 1_000;
 pub const UP_NEXT: i64 = 10_000;
 /// How long the host has to answer the share question about a new title, in ms.
 pub const ITEM_PROMPT: i64 = 60_000;
+/// The most titles a room queues.
+pub const QUEUE_MAX: usize = 50;
+/// The most open add requests in a room.
+pub const REQUESTS_MAX: usize = 20;
+/// The most open add requests of one user.
+pub const REQUESTS_PER_USER: usize = 3;
+/// How many titles a room suggests.
+pub const SUGGESTED_MAX: usize = 5;
+/// How many titles a room remembers it played.
+pub const HISTORY_MAX: usize = 20;
 /// A room nobody touched for this long (ms) is ended and deleted: 7 days.
 pub const ROOM_IDLE_END: i64 = 7 * 24 * 60 * 60 * 1000;
 /// Stands for "never seen" when a host has no device in the room.
@@ -89,6 +99,100 @@ pub enum Access {
     Hidden,
 }
 
+/// Who may add titles to the queue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QueueAdds {
+    /// The host (or the acting host) only.
+    Host,
+    /// Members ask; the host accepts or declines.
+    #[default]
+    Ask,
+    /// Every member adds at the end.
+    Anyone,
+}
+
+/// Where in the queue a title goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QueueAt {
+    /// At the front: it plays after the current title.
+    Next,
+    /// At the end.
+    End,
+}
+
+/// Why the room suggests a title.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SuggestReason {
+    /// The next episode of the title that plays now.
+    NextEpisode,
+    /// The next movie of the collection of the movie that plays now.
+    NextInCollection,
+    /// The first title of the host's Continue Watching.
+    ContinueWatching,
+    /// The next episode of a show this room played before.
+    RoomHistory,
+    /// The latest title added to the library of the title that plays now.
+    LatestAdded,
+    /// A title that shares a genre with the title that plays now.
+    SameGenre,
+    /// The latest title added to any library the host can see.
+    LatestAddedAny,
+    /// A title picked at random.
+    Pick,
+}
+
+/// A title the room suggests, and plays when the queue is empty.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Suggested {
+    /// The title.
+    pub item_id: String,
+    /// Why.
+    pub reason: SuggestReason,
+}
+
+/// A queued title.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueueEntry {
+    /// The entry id, unique in the room.
+    pub id: u64,
+    /// The title.
+    pub item_id: String,
+    /// Who queued it.
+    pub added_by: UserId,
+}
+
+/// A member's open request to queue a title.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueueRequest {
+    /// The request id, unique in the room.
+    pub id: u64,
+    /// The title.
+    pub item_id: String,
+    /// The asking user.
+    pub by: UserId,
+}
+
+/// What a sender wants to do with the queue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QueueIntent {
+    /// Add a title at a place.
+    Add(QueueAt),
+    /// Ask to add a title.
+    Request,
+}
+
+/// What the room does with a [`QueueIntent`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QueueRoute {
+    /// Add the title at the place.
+    Add(QueueAt),
+    /// Keep a request for the host.
+    Request,
+}
+
 /// Room settings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
@@ -107,6 +211,9 @@ pub struct Settings {
     /// How long the gate waits for members who are not ready.
     #[serde(with = "duration_ms")]
     pub gate_timeout: Duration,
+    /// Who may add titles to the queue.
+    #[serde(default)]
+    pub queue_adds: QueueAdds,
 }
 
 /// Stores a `Duration` as whole milliseconds.
@@ -134,6 +241,7 @@ impl Default for Settings {
             access: Access::Open,
             max_members: 8,
             gate_timeout: Duration(5 * SECOND.0),
+            queue_adds: QueueAdds::default(),
         }
     }
 }
@@ -175,6 +283,8 @@ pub struct SettingsPatch {
     pub max_members: Option<u8>,
     /// How long the gate waits for members who are not ready.
     pub gate_timeout: Option<Duration>,
+    /// Who may add titles to the queue.
+    pub queue_adds: Option<QueueAdds>,
 }
 
 /// What the transport layer does with a join attempt.
@@ -386,6 +496,8 @@ struct UpNext {
     item: NextItem,
     /// `None` while the countdown waits for the host.
     at: Option<Timestamp>,
+    /// The queue entry this item came from; the room removes it on the switch.
+    queue_entry: Option<u64>,
 }
 
 /// The next item as members see it.
@@ -491,6 +603,39 @@ pub enum Command {
         /// A file of the item; the default file when `None`.
         file_id: Option<String>,
     },
+    /// Queue a title. The actor resolves the file and the sender's access
+    /// and feeds the room [`Event::QueueAdd`]; the room ignores this form.
+    QueueAdd {
+        /// The item.
+        item_id: String,
+        /// Where it goes.
+        at: QueueAt,
+    },
+    /// Ask the host to queue a title. The actor feeds [`Event::QueueRequest`];
+    /// the room ignores this form.
+    QueueRequest {
+        /// The item.
+        item_id: String,
+    },
+    /// A host device answers a queue request.
+    RequestAnswer {
+        /// The request.
+        id: u64,
+        /// Queue the title.
+        accept: bool,
+    },
+    /// Take an entry out of the queue.
+    QueueRemove {
+        /// The entry.
+        id: u64,
+    },
+    /// Move an entry to a place in the queue (a host device).
+    QueueMove {
+        /// The entry.
+        id: u64,
+        /// The new index.
+        to: usize,
+    },
     /// Stop the title for everyone: the room goes Idle.
     ClearItem,
     /// The sender's device shows the room's player: it is watching.
@@ -594,6 +739,42 @@ pub enum Event {
     },
     /// The next item, as the actor found it after `Out::NeedNext`.
     NextCandidate(Option<NextItem>),
+    /// The next item came from the queue entry `entry`, as the actor found it
+    /// after `Out::NeedNext`.
+    NextQueued {
+        /// The queue entry.
+        entry: u64,
+        /// The item, its file, and who lacks access to it.
+        item: NextItem,
+    },
+    /// The actor found that a queue entry cannot play (no file); it goes.
+    QueueDrop {
+        /// The entry.
+        id: u64,
+    },
+    /// The actor found what to suggest.
+    Suggested {
+        /// The title the suggestions were made for; a stale answer is ignored.
+        for_item: String,
+        /// The suggestions, the first is the next to play.
+        suggestions: Vec<Suggested>,
+    },
+    /// A member queues a title; the actor resolved the file and access.
+    QueueAdd {
+        /// The sender.
+        member: MemberId,
+        /// The item.
+        item_id: String,
+        /// Where it goes.
+        at: QueueAt,
+    },
+    /// A member asks to queue a title; the actor resolved the file and access.
+    QueueRequest {
+        /// The sender.
+        member: MemberId,
+        /// The item.
+        item_id: String,
+    },
     /// A member asks to change the title; the actor resolved the item.
     SetItem {
         /// The sender.
@@ -637,6 +818,13 @@ pub struct Snapshot {
     pub changed_by: Option<MemberId>,
     /// The next item, once the room knows it.
     pub up_next: Option<UpNextView>,
+    /// The queued titles, in play order.
+    pub queue: Vec<QueueEntry>,
+    /// Open requests to queue a title.
+    pub requests: Vec<QueueRequest>,
+    /// What plays after the queue, at most `SUGGESTED_MAX`; none of them is
+    /// queued.
+    pub suggested: Vec<Suggested>,
 }
 
 /// A user and the name to show for them.
@@ -753,6 +941,15 @@ pub struct Room {
     /// Users the host invited.
     invited: BTreeSet<UserId>,
     join_requests: Vec<JoinRequest>,
+    queue: Vec<QueueEntry>,
+    /// The id the next queue entry gets.
+    next_entry_id: u64,
+    /// Open requests to queue a title. Not saved.
+    requests: Vec<QueueRequest>,
+    next_request_id: u64,
+    suggested: Vec<Suggested>,
+    /// The titles the room played, the latest first, at most `HISTORY_MAX`.
+    history: Vec<String>,
 }
 
 impl Member {
@@ -865,6 +1062,10 @@ pub struct SavedRoom {
     pub invited: Vec<UserId>,
     /// Users with a room pass for the item.
     pub passes: Vec<UserId>,
+    /// The queued titles, in play order.
+    pub queue: Vec<QueueEntry>,
+    /// The titles the room played, the latest first.
+    pub history: Vec<String>,
 }
 
 impl Room {
@@ -879,6 +1080,7 @@ impl Room {
         } else {
             Phase::Idle
         };
+        let history = init.item_id.iter().cloned().collect();
         Room {
             id: init.id,
             code: init.code,
@@ -906,6 +1108,12 @@ impl Room {
             over: false,
             invited: BTreeSet::new(),
             join_requests: Vec::new(),
+            queue: Vec::new(),
+            next_entry_id: 1,
+            requests: Vec::new(),
+            next_request_id: 1,
+            suggested: Vec::new(),
+            history,
         }
     }
 
@@ -925,6 +1133,7 @@ impl Room {
         }
         if !self.over {
             self.update_acting(now);
+            self.prune_requests();
         }
         let after = self.snapshot();
         if after != before {
@@ -1039,7 +1248,14 @@ impl Room {
                     Command::ResumeNow => self.resume_now(now, &member),
                     Command::NextDecision { choice } => self.next_decision(now, &member, choice),
                     // The actor turns it into `Event::SetItem`.
-                    Command::SetItem { .. } => Vec::new(),
+                    Command::SetItem { .. }
+                    | Command::QueueAdd { .. }
+                    | Command::QueueRequest { .. } => Vec::new(),
+                    Command::RequestAnswer { id, accept } => {
+                        self.request_answer(now, &member, id, accept)
+                    }
+                    Command::QueueRemove { id } => self.queue_remove(&member, id),
+                    Command::QueueMove { id, to } => self.queue_move(&member, id, to),
                     Command::ClearItem => self.clear_item(now, &member),
                     Command::Here => self.here(now, &member),
                     Command::Away => self.away(now, &member),
@@ -1062,7 +1278,33 @@ impl Room {
                 }
                 outs
             }
-            Event::NextCandidate(candidate) => self.next_candidate(now, candidate),
+            Event::NextCandidate(candidate) => self.advance_to(now, candidate, None),
+            Event::NextQueued { entry, item } => self.next_queued(now, entry, item),
+            Event::QueueDrop { id } => {
+                self.queue.retain(|e| e.id != id);
+                Vec::new()
+            }
+            Event::Suggested {
+                for_item,
+                suggestions,
+            } => {
+                if self.item_id.as_deref() == Some(for_item.as_str()) {
+                    self.suggested = suggestions
+                        .into_iter()
+                        .filter(|s| !self.queued(&s.item_id))
+                        .take(SUGGESTED_MAX)
+                        .collect();
+                }
+                Vec::new()
+            }
+            Event::QueueAdd {
+                member,
+                item_id,
+                at,
+            } => self.queue_add(&member, item_id, QueueIntent::Add(at)),
+            Event::QueueRequest { member, item_id } => {
+                self.queue_add(&member, item_id, QueueIntent::Request)
+            }
             Event::SetItem { member, item } => self.set_item(now, &member, item),
             Event::Tick => self.tick(now),
             Event::Expire => self.end_room("idle"),
@@ -1111,6 +1353,8 @@ impl Room {
             members,
             invited: self.invited.iter().cloned().collect(),
             passes: self.passes.iter().cloned().collect(),
+            queue: self.queue.clone(),
+            history: self.history.clone(),
         }
     }
 
@@ -1168,6 +1412,9 @@ impl Room {
             })
             .collect();
         let ended = phase == Phase::Ended;
+        let mut history = saved.history;
+        history.truncate(HISTORY_MAX);
+        let next_entry_id = saved.queue.iter().map(|e| e.id).max().map_or(1, |m| m + 1);
         let room = Room {
             id: saved.id,
             code: saved.code,
@@ -1195,6 +1442,12 @@ impl Room {
             over: false,
             invited: saved.invited.into_iter().collect(),
             join_requests: Vec::new(),
+            queue: saved.queue,
+            next_entry_id,
+            requests: Vec::new(),
+            next_request_id: 1,
+            suggested: Vec::new(),
+            history,
         };
         (room, ended)
     }
@@ -1226,7 +1479,22 @@ impl Room {
                 item_id: u.item.item_id.clone(),
                 at: u.at,
             }),
+            queue: self.queue.clone(),
+            requests: self.requests.clone(),
+            suggested: self.suggested.clone(),
         }
+    }
+
+    /// The titles the room played, the latest first.
+    pub fn history(&self) -> &[String] {
+        &self.history
+    }
+
+    /// Records that the room plays `item_id` now.
+    fn note_played(&mut self, item_id: &str) {
+        self.history.retain(|h| h != item_id);
+        self.history.insert(0, item_id.to_string());
+        self.history.truncate(HISTORY_MAX);
     }
 
     /// Whether `user` has a room pass for the current item.
@@ -1755,6 +2023,7 @@ impl Room {
         self.up_next = None;
         self.next_passes.clear();
         self.pending_item = None;
+        self.suggested.clear();
         self.passes.clear();
         self.last_seek = None;
         self.last_toggle = None;
@@ -2028,6 +2297,9 @@ impl Room {
         }
         if let Some(v) = patch.gate_timeout {
             self.settings.gate_timeout = v;
+        }
+        if let Some(v) = patch.queue_adds {
+            self.settings.queue_adds = v;
         }
         self.bump(true);
         Vec::new()
@@ -2336,7 +2608,23 @@ impl Room {
         vec![Out::NeedNext]
     }
 
-    fn next_candidate(&mut self, now: Timestamp, candidate: Option<NextItem>) -> Vec<Out> {
+    /// The next item is the head of the queue.
+    fn next_queued(&mut self, now: Timestamp, entry: u64, item: NextItem) -> Vec<Out> {
+        if !self.queue.iter().any(|e| e.id == entry) {
+            return Vec::new();
+        }
+        self.advance_to(now, Some(item), Some(entry))
+    }
+
+    /// The next item is known: start its countdown, or ask the host to share
+    /// it. `queue_entry` is the entry it came from. A queued title the host
+    /// cannot watch goes out of the queue and the actor looks again.
+    fn advance_to(
+        &mut self,
+        now: Timestamp,
+        candidate: Option<NextItem>,
+        queue_entry: Option<u64>,
+    ) -> Vec<Out> {
         let Some(item) = candidate else {
             return Vec::new();
         };
@@ -2344,6 +2632,10 @@ impl Room {
             return Vec::new();
         }
         if !item.host_has_access || item.no_access.contains(&self.host) {
+            if let Some(id) = queue_entry {
+                self.queue.retain(|e| e.id != id);
+                return vec![Out::NeedNext];
+            }
             if self.acting_host.is_some() {
                 return Vec::new();
             }
@@ -2355,6 +2647,7 @@ impl Room {
             self.up_next = Some(UpNext {
                 item,
                 at: Some(Timestamp(now.0 + UP_NEXT)),
+                queue_entry,
             });
             self.bump(true);
             return Vec::new();
@@ -2371,9 +2664,221 @@ impl Room {
                 .collect(),
             item_id: item.item_id.clone(),
         };
-        self.up_next = Some(UpNext { item, at: None });
+        self.up_next = Some(UpNext {
+            item,
+            at: None,
+            queue_entry,
+        });
         self.bump(true);
         vec![out]
+    }
+
+    // ---- queue ----
+
+    /// What the room does when `member` sends `intent`, or the error code.
+    /// The host and the acting host add anywhere. A member adds at the end
+    /// under `anyone` and asks under `ask`; under `host` a member does
+    /// neither.
+    pub fn queue_route(
+        &self,
+        member: &str,
+        intent: QueueIntent,
+    ) -> Result<QueueRoute, &'static str> {
+        if !self.members.contains_key(member) {
+            return Err("not_allowed");
+        }
+        if self.is_host(member) {
+            return Ok(match intent {
+                QueueIntent::Add(at) => QueueRoute::Add(at),
+                QueueIntent::Request => QueueRoute::Add(QueueAt::End),
+            });
+        }
+        match (self.settings.queue_adds, intent) {
+            (QueueAdds::Anyone, QueueIntent::Add(QueueAt::End) | QueueIntent::Request) => {
+                Ok(QueueRoute::Add(QueueAt::End))
+            }
+            (QueueAdds::Ask, QueueIntent::Request) => Ok(QueueRoute::Request),
+            _ => Err("not_allowed"),
+        }
+    }
+
+    fn user_of(&self, member: &str) -> Option<UserId> {
+        self.members.get(member).map(|m| m.user_id.clone())
+    }
+
+    fn queued(&self, item_id: &str) -> bool {
+        self.queue.iter().any(|e| e.item_id == item_id)
+    }
+
+    /// A member adds a title or asks to.
+    fn queue_add(&mut self, sender: &str, item_id: String, intent: QueueIntent) -> Vec<Out> {
+        let route = match self.queue_route(sender, intent) {
+            Ok(route) => route,
+            Err(code) => return Self::error(sender, code),
+        };
+        let Some(user) = self.user_of(sender) else {
+            return Self::error(sender, "not_allowed");
+        };
+        let result = match route {
+            QueueRoute::Add(at) => self.push_entry(user, item_id, at),
+            QueueRoute::Request => self.push_request(user, item_id),
+        };
+        match result {
+            Ok(outs) => outs,
+            Err(code) => Self::error(sender, code),
+        }
+    }
+
+    /// Adds an entry; the title is no longer suggested. A room that has ended with nothing to play next starts on it.
+    fn push_entry(
+        &mut self,
+        user: UserId,
+        item_id: String,
+        at: QueueAt,
+    ) -> Result<Vec<Out>, &'static str> {
+        if self.queued(&item_id) {
+            return Err("already_queued");
+        }
+        if self.queue.len() >= QUEUE_MAX {
+            return Err("queue_full");
+        }
+        let entry_item = item_id.clone();
+        let entry = QueueEntry {
+            id: self.next_entry_id,
+            item_id,
+            added_by: user,
+        };
+        self.next_entry_id += 1;
+        match at {
+            QueueAt::Next => self.queue.insert(0, entry),
+            QueueAt::End => self.queue.push(entry),
+        }
+        self.suggested.retain(|s| s.item_id != entry_item);
+        Ok(self.requeue_next())
+    }
+
+    /// After an add or a move in a room that waits at the end of a title: a countdown
+    /// for a title that is no longer the queue's head (a suggestion, or an
+    /// entry that a Play next or a move put behind another) gives way to the
+    /// head, and a room with no countdown starts on the first title queued.
+    fn requeue_next(&mut self) -> Vec<Out> {
+        if self.phase != Phase::Ended || !self.settings.auto_next {
+            return Vec::new();
+        }
+        let head = self.queue.first().map(|e| e.id);
+        let replace = match &self.up_next {
+            Some(u) => head.is_some() && u.queue_entry != head,
+            None => self.queue.len() == 1,
+        };
+        if !replace {
+            return Vec::new();
+        }
+        self.up_next = None;
+        self.next_passes.clear();
+        self.bump(true);
+        vec![Out::NeedNext]
+    }
+
+    fn push_request(&mut self, user: UserId, item_id: String) -> Result<Vec<Out>, &'static str> {
+        if self.queued(&item_id)
+            || self
+                .requests
+                .iter()
+                .any(|r| r.by == user && r.item_id == item_id)
+        {
+            return Err("already_queued");
+        }
+        if self.requests.len() >= REQUESTS_MAX
+            || self.requests.iter().filter(|r| r.by == user).count() >= REQUESTS_PER_USER
+        {
+            return Err("too_many_requests");
+        }
+        self.requests.push(QueueRequest {
+            id: self.next_request_id,
+            item_id,
+            by: user,
+        });
+        self.next_request_id += 1;
+        Ok(Vec::new())
+    }
+
+    /// The host accepts a request (the title joins the queue at the end, as
+    /// the asking user's) or declines it.
+    fn request_answer(&mut self, _now: Timestamp, sender: &str, id: u64, accept: bool) -> Vec<Out> {
+        if !self.is_host(sender) {
+            return Self::error(sender, "not_allowed");
+        }
+        let Some(pos) = self.requests.iter().position(|r| r.id == id) else {
+            return Vec::new();
+        };
+        if !accept {
+            self.requests.remove(pos);
+            return Vec::new();
+        }
+        let request = self.requests[pos].clone();
+        if self.queued(&request.item_id) {
+            self.requests.remove(pos);
+            return Vec::new();
+        }
+        match self.push_entry(request.by, request.item_id, QueueAt::End) {
+            Ok(outs) => {
+                self.requests.remove(pos);
+                outs
+            }
+            Err(code) => Self::error(sender, code),
+        }
+    }
+
+    /// The host takes any entry out; a member takes out their own. When the
+    /// entry is the one the countdown runs for, the countdown ends and the
+    /// room looks for the next title again.
+    fn queue_remove(&mut self, sender: &str, id: u64) -> Vec<Out> {
+        let Some(pos) = self.queue.iter().position(|e| e.id == id) else {
+            return Vec::new();
+        };
+        let own = self.user_of(sender).as_deref() == Some(self.queue[pos].added_by.as_str());
+        if !self.is_host(sender) && !own {
+            return Self::error(sender, "not_allowed");
+        }
+        self.queue.remove(pos);
+        if self
+            .up_next
+            .as_ref()
+            .is_some_and(|u| u.queue_entry == Some(id))
+        {
+            self.up_next = None;
+            self.next_passes.clear();
+            self.bump(true);
+            if self.phase == Phase::Ended {
+                return vec![Out::NeedNext];
+            }
+        }
+        Vec::new()
+    }
+
+    /// The host moves an entry to index `to` (the last place when too big).
+    fn queue_move(&mut self, sender: &str, id: u64, to: usize) -> Vec<Out> {
+        if !self.is_host(sender) {
+            return Self::error(sender, "not_allowed");
+        }
+        let Some(pos) = self.queue.iter().position(|e| e.id == id) else {
+            return Vec::new();
+        };
+        let entry = self.queue.remove(pos);
+        self.queue.insert(to.min(self.queue.len()), entry);
+        self.requeue_next()
+    }
+
+    /// Drops the requests nobody can answer: those of a user who left, and
+    /// all of them unless the setting is `ask`.
+    fn prune_requests(&mut self) {
+        if self.settings.queue_adds != QueueAdds::Ask {
+            self.requests.clear();
+            return;
+        }
+        let members = &self.members;
+        self.requests
+            .retain(|r| members.values().any(|m| m.user_id == r.by));
     }
 
     fn next_decision(&mut self, now: Timestamp, sender: &str, choice: NextChoice) -> Vec<Out> {
@@ -2384,7 +2889,9 @@ impl Room {
             return self.item_decision(now, pending, choice);
         }
         let users = match &self.up_next {
-            Some(UpNext { item, at: None }) if self.phase == Phase::Ended => item.no_access.clone(),
+            Some(UpNext { item, at: None, .. }) if self.phase == Phase::Ended => {
+                item.no_access.clone()
+            }
             _ => return Vec::new(),
         };
         let countdown = Some(Timestamp(now.0 + UP_NEXT));
@@ -2533,6 +3040,11 @@ impl Room {
         self.pending_prompt.clear();
         self.up_next = None;
         self.next_passes.clear();
+        self.suggested.clear();
+        self.note_played(&item.item_id);
+        // Play now on a queued title takes it out of the queue: the queue
+        // holds what plays later, not what plays now.
+        self.queue.retain(|e| e.item_id != item.item_id);
         self.item_id = Some(item.item_id);
         self.file_id = Some(item.file_id);
         self.duration_ms = item.duration_ms;
@@ -2571,6 +3083,11 @@ impl Room {
             return;
         };
         let item = up.item;
+        if let Some(id) = up.queue_entry {
+            self.queue.retain(|e| e.id != id);
+        }
+        self.suggested.clear();
+        self.note_played(&item.item_id);
         for m in self.members.values_mut() {
             m.own_access = !item.no_access.contains(&m.user_id);
             m.cant_play = None;
