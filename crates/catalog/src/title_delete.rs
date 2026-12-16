@@ -9,7 +9,7 @@ use moss_platform::db;
 #[derive(Debug, Clone, Default)]
 pub struct DeletedTitle {
     /// The ids of the file rows that went (all of them were marked removed),
-    /// for the Lounge Rooms.
+    /// for Watch Together.
     pub file_ids: Vec<String>,
     /// The image files of the deleted rows, relative to the data directory.
     /// The files stay until the caller removes them.

@@ -1,4 +1,4 @@
-// The stage: a box on a page (the Lounge page) where the one player docks. The page renders a `StageSlot`; while a stream
+// The stage: a box on a page (the Watch Together page) where the one player docks. The page renders a `StageSlot`; while a stream
 // of the slot's title is open, the player draws itself over the slot instead of in the corner (`data-mode="stage"`).
 // It is the same player, so the stream does not restart.
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'

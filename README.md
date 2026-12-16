@@ -27,7 +27,7 @@
   watch state, resume and next-episode.
 - **One web app for viewers and admins.** The viewing app (home, libraries, title pages, the player) and the admin
   portal (dashboard, libraries, users, jobs, hardware, settings, logs) are served by kownip itself at `/app/`.
-- **Watch together.** A Lounge room keeps everyone's player in step: play, pause and seek reach every device in the
+- **Watch Together.** A room keeps everyone's player in step: play, pause and seek reach every device in the
   room, across accounts.
 - **Accounts that fit a household:** passkeys and passwords, per-library access, and per-user preferences.
 - **Other apps can read the library:** a `.strm` export for Jellyfin, Emby, Kodi and Plex; WebDAV; an NFS export;

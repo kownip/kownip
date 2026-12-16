@@ -31,6 +31,10 @@ const FROZEN: &[(&str, &str)] = &[
         "0003_lounge_queue",
         "436ac15dd8d3a9f46bb523814c07b6e64071a5e5062dea29d1fd6c1e2aa2e47a",
     ),
+    (
+        "0004_watch_together",
+        "dd850bf0f90fb9eccdc3c09bef8b7b8240e06f5c7c855866271c0eb0db3172f1",
+    ),
 ];
 
 type Migrations = Vec<(&'static str, &'static str)>;
@@ -153,6 +157,211 @@ async fn a_pending_migration_runs_on_a_database_with_rows() {
         .unwrap();
     assert_eq!(recorded.len(), all.len());
     assert!(plan_with(db, &all).await.unwrap().pending.is_empty());
+}
+
+/// `0004_watch_together` renames the Lounge tables and columns of a server
+/// that holds rooms. Every row comes through under the new names, the library
+/// sharing switch keeps its value, the index moves to its new name, and the
+/// foreign keys still hold: a new member needs a room that exists, and deleting
+/// a room or a user still deletes the rows that hang off it.
+#[tokio::test]
+async fn the_watch_together_rename_keeps_every_room_row() {
+    let test = dbtest::open_empty_db().await;
+    let db = test.db();
+    let at = MIGRATIONS
+        .iter()
+        .position(|(version, _)| *version == "0004_watch_together")
+        .expect("0004_watch_together is registered");
+    migrate_with(db, &MIGRATIONS[..at]).await.unwrap();
+    for statement in [
+        "INSERT INTO users (id, username, display_name, created_at, updated_at) VALUES \
+         ('u1', 'alice', 'Alice', 1, 1), ('u2', 'bob', 'Bob', 1, 1), ('u3', 'cara', 'Cara', 1, 1)",
+        "INSERT INTO libraries (id, name, kind, root_path, created_at, lounge_sharing) VALUES \
+         ('private', 'Private', 'movies', '/p', 1, FALSE)",
+        "INSERT INTO libraries (id, name, kind, root_path, created_at) VALUES \
+         ('shared', 'Shared', 'movies', '/s', 1)",
+        "INSERT INTO lounges (id, code, host_user_id, item_id, file_id, duration_ms, settings, \
+         phase, position_ms, anchor_ms, rev, created_at, last_active_at) VALUES \
+         ('room1', 'ABCD12', 'u1', 'mov1', 'file1', 7200000, '{}', 'playing', 61000, 50, 9, 10, 20), \
+         ('room2', 'EFGH34', 'u3', NULL, NULL, 0, '{}', 'idle', 0, 0, 1, 11, 21)",
+        "INSERT INTO lounge_members (lounge_id, user_id, name, joined_at) VALUES \
+         ('room1', 'u1', 'Alice', 12), ('room1', 'u2', 'Bob', 13)",
+        "INSERT INTO lounge_invites (lounge_id, user_id) VALUES ('room1', 'u3')",
+        "INSERT INTO lounge_passes (lounge_id, user_id) VALUES ('room1', 'u2')",
+        "INSERT INTO lounge_queue (lounge_id, pos, entry_id, item_id, added_by) VALUES \
+         ('room1', 0, 7, 'mov2', 'u1'), ('room1', 1, 8, 'mov3', 'u2')",
+        "INSERT INTO lounge_history (lounge_id, pos, item_id) VALUES ('room1', 0, 'mov0')",
+    ] {
+        exec(db, statement).await;
+    }
+
+    assert_eq!(
+        plan_with(db, MIGRATIONS).await.unwrap().pending[0],
+        "0004_watch_together"
+    );
+    migrate_with(db, &MIGRATIONS[..=at]).await.unwrap();
+
+    // Each row as one line of text: `||` turns numbers into text on both engines.
+    let lines = |sql: String| async move {
+        db.fetch_all(&sql)
+            .await
+            .unwrap_or_else(|e| panic!("{sql}: {e}"))
+            .iter()
+            .map(|row| row.get::<String>("line").unwrap())
+            .collect::<Vec<_>>()
+    };
+    let select = |columns: &[&str], rest: &str| {
+        format!("SELECT {} AS line {rest}", columns.join(" || ' ' || "))
+    };
+    assert_eq!(
+        lines(select(
+            &[
+                "id",
+                "code",
+                "host_user_id",
+                "COALESCE(item_id, '-')",
+                "COALESCE(file_id, '-')",
+                "duration_ms",
+                "settings",
+                "phase",
+                "position_ms",
+                "anchor_ms",
+                "rev",
+                "created_at",
+                "last_active_at",
+            ],
+            "FROM watch_together_rooms ORDER BY id",
+        ))
+        .await,
+        [
+            "room1 ABCD12 u1 mov1 file1 7200000 {} playing 61000 50 9 10 20",
+            "room2 EFGH34 u3 - - 0 {} idle 0 0 1 11 21",
+        ]
+    );
+    assert_eq!(
+        lines(select(
+            &["room_id", "user_id", "name", "joined_at"],
+            "FROM watch_together_members ORDER BY user_id",
+        ))
+        .await,
+        ["room1 u1 Alice 12", "room1 u2 Bob 13"]
+    );
+    assert_eq!(
+        lines(select(
+            &["room_id", "user_id"],
+            "FROM watch_together_invites"
+        ))
+        .await,
+        ["room1 u3"]
+    );
+    assert_eq!(
+        lines(select(
+            &["room_id", "user_id"],
+            "FROM watch_together_passes"
+        ))
+        .await,
+        ["room1 u2"]
+    );
+    assert_eq!(
+        lines(select(
+            &["room_id", "pos", "entry_id", "item_id", "added_by"],
+            "FROM watch_together_queue ORDER BY pos",
+        ))
+        .await,
+        ["room1 0 7 mov2 u1", "room1 1 8 mov3 u2"]
+    );
+    assert_eq!(
+        lines(select(
+            &["room_id", "pos", "item_id"],
+            "FROM watch_together_history"
+        ))
+        .await,
+        ["room1 0 mov0"]
+    );
+    let sharing = db
+        .fetch_all("SELECT id, watch_together_sharing FROM libraries ORDER BY id")
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| {
+            (
+                row.get::<String>("id").unwrap(),
+                row.get::<bool>("watch_together_sharing").unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        sharing,
+        [("private".to_string(), false), ("shared".to_string(), true)]
+    );
+
+    // The old names are gone, and the index moved to the new one.
+    for old in [
+        "SELECT id FROM lounges",
+        "SELECT lounge_id FROM watch_together_members",
+        "SELECT lounge_sharing FROM libraries",
+    ] {
+        assert!(db.fetch_all(old).await.is_err(), "{old} still works");
+    }
+    let indexes = schema(db).await;
+    assert!(
+        indexes
+            .iter()
+            .any(|line| line.contains("watch_together_rooms_last_active")),
+        "no watch_together_rooms_last_active index: {indexes:?}"
+    );
+    assert!(
+        !indexes
+            .iter()
+            .any(|line| line.contains("lounges_last_active")),
+        "the old index is still there: {indexes:?}"
+    );
+
+    // The foreign keys point at the renamed tables.
+    exec(
+        db,
+        "INSERT INTO watch_together_members (room_id, user_id, name, joined_at) \
+         VALUES ('room2', 'u3', 'Cara', 30)",
+    )
+    .await;
+    assert!(
+        db.execute("INSERT INTO watch_together_passes (room_id, user_id) VALUES ('no-room', 'u1')")
+            .await
+            .is_err(),
+        "a pass for a room that does not exist was accepted"
+    );
+    exec(db, "DELETE FROM users WHERE id = 'u2'").await;
+    assert_eq!(
+        lines(select(
+            &["room_id", "user_id"],
+            "FROM watch_together_members ORDER BY room_id, user_id",
+        ))
+        .await,
+        ["room1 u1", "room2 u3"]
+    );
+    assert!(lines(select(&["user_id"], "FROM watch_together_passes"))
+        .await
+        .is_empty());
+    exec(db, "DELETE FROM watch_together_rooms WHERE id = 'room1'").await;
+    for table in [
+        "watch_together_members",
+        "watch_together_invites",
+        "watch_together_passes",
+        "watch_together_queue",
+        "watch_together_history",
+    ] {
+        let left = db
+            .fetch_all(&format!(
+                "SELECT room_id FROM {table} WHERE room_id = 'room1'"
+            ))
+            .await
+            .unwrap();
+        assert!(left.is_empty(), "{table} kept rows of a deleted room");
+    }
+    assert_eq!(
+        lines(select(&["room_id"], "FROM watch_together_members")).await,
+        ["room2"]
+    );
 }
 
 /// A migration that fails halfway leaves no trace: not its first statement,

@@ -25,7 +25,7 @@ pub const MAX_LIMIT: i64 = 200;
 pub struct Handler {
     users: Arc<users::Service>,
     access: Arc<access::Service>,
-    lounges: Option<moss_playback::lounge::registry::Registry>,
+    watch_together: Option<moss_playback::watch_together::registry::Registry>,
     permissions: Option<permissions::Store>,
     history: Option<moss_playback::history::Store>,
     preferences: Option<moss_accounts::preferences::Store>,
@@ -51,7 +51,7 @@ impl Handler {
         Handler {
             users,
             access: grants,
-            lounges: None,
+            watch_together: None,
             permissions: None,
             history: None,
             preferences: None,
@@ -84,18 +84,18 @@ impl Handler {
         store.set(user_id, list).await.map_err(Failure::internal)
     }
 
-    /// Has the Lounge Rooms check their members again after a user changes.
-    pub fn with_lounges(
+    /// Has the Watch Together rooms check their members again after a user changes.
+    pub fn with_watch_together(
         mut self,
-        lounges: Option<moss_playback::lounge::registry::Registry>,
+        watch_together: Option<moss_playback::watch_together::registry::Registry>,
     ) -> Handler {
-        self.lounges = lounges;
+        self.watch_together = watch_together;
         self
     }
 
     /// Registers the user admin endpoints on `mux`.
     pub fn routes(self, mux: &mut api::Mux) {
-        // When user deletion exists, call lounges to send Event::UserDeleted for that user.
+        // When user deletion exists, have the Watch Together rooms send Event::UserDeleted for that user.
         api::routes(mux, Arc::new(self))
             .add("GET /api/v1/admin/users", Level::Admin, list)
             .add("POST /api/v1/admin/users", Level::Admin, create)
@@ -350,8 +350,8 @@ async fn patch(
     if let Some(list) = &body.permissions {
         h.set_permissions(&user.id, list).await?;
     }
-    if let Some(lounges) = &h.lounges {
-        lounges.recheck_soon();
+    if let Some(watch_together) = &h.watch_together {
+        watch_together.recheck_soon();
     }
     let out = h.body(&user).await?;
     Ok(api::write_json(StatusCode::OK, &out))

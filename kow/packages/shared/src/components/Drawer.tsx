@@ -29,7 +29,7 @@ interface DrawerProps {
       the left of its header; the side and modal panels show it before the title. Escape and the backdrop still call
       `onClose`: a caller that shows a view passes an `onClose` that goes back. */
   back?: { label: string; onBack: () => void }
-  /** The view's actions in the header: at the right of a bottom sheet's header (the Lounge room's Settings), before the
+  /** The view's actions in the header: at the right of a bottom sheet's header (the Watch Together room's Settings), before the
       close X of a side or modal panel (the episode details' Previous and Next). */
   actions?: ReactNode
   /** "float" draws no header row: the content runs to the top edge (a picture) and the controls float over it. A bottom

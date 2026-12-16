@@ -1,5 +1,5 @@
 // The event stream socket: connect, reconnect with backoff, and stop for good when the session ended.
-import { BACKOFF_MS, type WebSocketLike } from '../lounge/socket'
+import { BACKOFF_MS, type WebSocketLike } from '../watch-together/socket'
 import { parseFrame, type EventFrame } from './frames'
 
 export interface EventSocketOptions {

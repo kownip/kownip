@@ -1,6 +1,6 @@
 // One position per frame, whatever engine plays it.
 //
-// kownip streams start at their first video frame, and a Lounge Room compares
+// kownip streams start at their first video frame, and a Watch Together room compares
 // positions on that timeline. Native HLS (Safari) places each frame at its time
 // on it. hls.js places a frame at `PTS - min(first audio PTS, first video DTS)`
 // of the fragment it loads first, so its element time runs ahead of the stream

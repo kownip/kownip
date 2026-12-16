@@ -32,8 +32,8 @@ pub(crate) struct StartParts {
     pub history: Arc<moss_playback::history::Recorder>,
 }
 
-/// The playback start with every collaborator the app holds but the Lounge
-/// Room passes, which only `/api/v1` adds. Every client layer starts
+/// The playback start with every collaborator the app holds but the Watch
+/// Together room passes, which only `/api/v1` adds. Every client layer starts
 /// playback through one built here.
 pub(crate) fn start_service(parts: StartParts) -> start::Service {
     let ttl = (parts.ttl)();

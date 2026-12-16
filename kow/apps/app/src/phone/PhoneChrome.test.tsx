@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { AuthProvider, PhoneBarActions, RequireAuth } from '@kow/shared'
-import { setLoungePlace } from '../lounge/enabled'
+import { setWatchTogetherPlace } from '../watch-together/enabled'
 import { PHONE_BAR_ACTIONS, PhoneChrome } from './PhoneChrome'
 import { MorePage, MorePreferencesPage, MoreSystemPage, systemGroups } from './MorePage'
 
@@ -20,7 +20,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL) => {
     const path = String(url)
     if (path.includes('/server/info') || path.includes('/info')) return json({ name: 'Den', signin: { methods: ['password'] } })
-    if (path.includes('/lounges')) return json({ items: [] })
+    if (path.includes('/watch-together/rooms')) return json({ items: [] })
     return json({ id: 'u2', username: 'bo', display_name: 'Bo', is_admin: admin })
   }))
 })
@@ -79,35 +79,35 @@ test('for an admin, System on More opens its own screen, which goes back to More
   await waitFor(() => expect(where()).toBe('/more'))
 })
 
-test('the bar has Home, Library and Lounge in that order, and Lounge opens /lounge marked current', async () => {
+test('the bar has Home, Library and Rooms in that order, and Rooms opens /watch-together marked current', async () => {
   mount('/', <RequireAuth><PhoneChrome hidden={false} /></RequireAuth>)
   const bar = await screen.findByRole('navigation', { name: 'Main' })
-  expect(within(bar).getAllByRole('link').map((t) => t.textContent)).toEqual(['Home', 'Library', 'Lounge'])
-  fireEvent.click(within(bar).getByRole('link', { name: 'Lounge' }))
-  await waitFor(() => expect(where()).toBe('/lounge'))
-  expect(within(bar).getByRole('link', { name: 'Lounge' })).toHaveAttribute('aria-current', 'page')
+  expect(within(bar).getAllByRole('link').map((t) => t.textContent)).toEqual(['Home', 'Library', 'Rooms'])
+  fireEvent.click(within(bar).getByRole('link', { name: 'Rooms' }))
+  await waitFor(() => expect(where()).toBe('/watch-together'))
+  expect(within(bar).getByRole('link', { name: 'Rooms' })).toHaveAttribute('aria-current', 'page')
 })
 
 const signedIn = <RequireAuth><PhoneChrome hidden={false} /></RequireAuth>
 
-test('place top: the bottom bar has only Home and Library, and the top bar has Lounge Rooms left of Account', async () => {
-  setLoungePlace('u2', 'top')
+test('place top: the bottom bar has only Home and Library, and the top bar has Watch Together left of Account', async () => {
+  setWatchTogetherPlace('u2', 'top')
   mount('/', signedIn)
   const bar = await screen.findByRole('navigation', { name: 'Main' })
   expect(within(bar).getAllByRole('link').map((t) => t.textContent)).toEqual(['Home', 'Library'])
   const buttons = within(screen.getByRole('banner')).getAllByRole('button').map((b) => b.getAttribute('aria-label'))
-  expect(buttons.slice(-2)).toEqual(['Lounge Rooms', 'Account'])
+  expect(buttons.slice(-2)).toEqual(['Watch Together', 'Account'])
 })
 
-test('place top: the button opens /lounge and is marked there; tapping it again goes back', async () => {
-  setLoungePlace('u2', 'top')
+test('place top: the button opens /watch-together and is marked there; tapping it again goes back', async () => {
+  setWatchTogetherPlace('u2', 'top')
   mount('/', signedIn)
-  const button = await screen.findByRole('button', { name: 'Lounge Rooms' })
+  const button = await screen.findByRole('button', { name: 'Watch Together' })
   expect(button).not.toHaveAttribute('aria-current')
   fireEvent.click(button)
-  await waitFor(() => expect(where()).toBe('/lounge'))
-  expect(screen.getByRole('button', { name: 'Lounge Rooms' })).toHaveAttribute('aria-current', 'page')
-  fireEvent.click(screen.getByRole('button', { name: 'Lounge Rooms' }))
+  await waitFor(() => expect(where()).toBe('/watch-together'))
+  expect(screen.getByRole('button', { name: 'Watch Together' })).toHaveAttribute('aria-current', 'page')
+  fireEvent.click(screen.getByRole('button', { name: 'Watch Together' }))
   await waitFor(() => expect(where()).toBe('/'))
 })
 

@@ -44,20 +44,20 @@ Relates to "Adding multiple themes". Same blockers.
   real low-end phone before adopting.
 - **Quality picker, audio and subtitle menus, shortcuts, fullscreen, PiP, autoplay** (DISCUSSION H5, after v1).
 - **Preferences storage** for `playback` moves from `localStorage` to moss's document once the helper lands.
-- **Lounge Rooms: smooth sync (speed correction)** (decided 2026-11-20, not in v1). A personal preference
-  (`lounge.smoothSync`, switch in the room menu) that closes drift under 2 s by playing up to 10% faster or slower
+- **Watch Together: smooth sync (speed correction)** (decided 2026-11-20, not in v1). A personal preference
+  (`watchTogether.smoothSync`, switch in the room menu) that closes drift under 2 s by playing up to 10% faster or slower
   (pitch kept): full 10% while the drift is 0.5 s or more, then `rate = 1 + 0.2 × drift` below that, held at least
   3 s, released under 40 ms. Engines without reliable speed control (Safari native HLS) never use it. Without it, v1
   allows up to ±2 s of drift and fixes 2 s or more by buffering ahead and landing. Plan:
-  `../../docs/lounge-rooms.md` (5.3). Gate: two Chrome tabs, one slowed by 1.5 s, are back within 100 ms in 20 s
+  `../../docs/watch-together.md` (5.3). Gate: two Chrome tabs, one slowed by 1.5 s, are back within 100 ms in 20 s
   with no audible pitch change, and a Safari member never changes speed.
-- **Lounge Rooms: "Tap to sync" lands at once** (found 2026-11-21). A browser that blocks all autoplay (Firefox
+- **Watch Together: "Tap to sync" lands at once** (found 2026-11-21). A browser that blocks all autoplay (Firefox
   "Block audio and video") shows "Tap to sync with the room". The tap plays from the paused position for about 2 s,
   then catches up (6–7 s in total). The tap should seek to the room position before `play()`, or land at once.
   Gate: a Firefox guest with `media.autoplay.default = 5` is within 100 ms of the host 5 s after the tap, and plays
   no frames from the old position.
 
-- **Lounge Rooms: the host re-lands at the start** (found 2026-11-23). The host's first start is cold and often
+- **Watch Together: the host re-lands at the start** (found 2026-11-23). The host's first start is cold and often
   30 to 40 ms off, above `FIRST_START_TOL` (30 ms), so the host pauses and re-lands about 1.5 s after Play. Guests
   are then up to 3 s off until about 4.6 s. Seen in every room of the Safari L8 run (Chrome host), and in some
   Chrome-only rooms. The 20 s median still passes (Safari guest 35, 7 and 15 ms). Gate: in 10 rooms (Chrome host,
@@ -116,7 +116,7 @@ Gate: the full `npm test` passes five runs in a row on a loaded machine; each fi
 
 - Some Dashboard test fixtures are untyped. Type them against the spec.
 
-## Random exploration with Bombadil, and a TLA+ model of lounge sync
+## Random exploration with Bombadil, and a TLA+ model of Watch Together sync
 
 Parked by the user on 2026-12-10, after a trial. Two separate ideas:
 
@@ -134,7 +134,7 @@ Parked by the user on 2026-12-10, after a trial. Two separate ideas:
   - Not tried: title pages and the player (the library was empty), and saving.
   - Gate: with the `db.backup` label missing, a run fails on it; with the label added, a 4 minute run on the admin
     portal is clean at 1280 and 390 px. Remove the tool if it finds nothing new in a month.
-- **TLA+ for lounge sync.** Model a host, two guests and delayed messages, with play, pause, seek, leave and
+- **TLA+ for Watch Together sync.** Model a host, two guests and delayed messages, with play, pause, seek, leave and
   reconnect. It tries every order of events in the model, so it checks the design and not the code.
   Gate: TLC passes the rule "once messages stop, every connected guest who follows the host has the host's latest
   state", and fails when the model's check for old messages is removed.

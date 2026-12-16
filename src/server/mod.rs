@@ -168,8 +168,8 @@ pub struct Deps {
     pub insights_live: Option<moss_admin::insights::LiveFn>,
     /// Mounts the user administration routes. It needs `access`.
     pub useradmin: bool,
-    /// The Lounge Rooms, told when access or a library changes.
-    pub lounges: Option<moss_playback::lounge::registry::Registry>,
+    /// Watch Together, told when access or a library changes.
+    pub watch_together: Option<moss_playback::watch_together::registry::Registry>,
     /// Mounts the library-grant administration routes.
     pub accessadmin: bool,
     /// The scan/metadata busy check a library delete goes through.
@@ -435,8 +435,9 @@ impl Server {
                     still_fetcher: deps.still_fetcher.clone(),
                     busy: deps.libraries_busy.clone(),
                     invalidator: deps.libraries_invalidator.clone(),
-                    lounges: deps.lounges.clone().map(|lounges| {
-                        Arc::new(lounges) as Arc<dyn moss_catalog::libraries::Lounges>
+                    watch_together: deps.watch_together.clone().map(|watch_together| {
+                        Arc::new(watch_together)
+                            as Arc<dyn moss_catalog::libraries::WatchTogetherRooms>
                     }),
                     default_scan_schedule: deps.library_scan_schedule.clone(),
                 },
@@ -448,14 +449,14 @@ impl Server {
         events::Handler::new(deps.db.changes().clone(), Arc::clone(&deps.users), access)
             .routes(&mut mux);
 
-        // The Lounge Rooms routes.
-        if let (Some(lounges), Some(store), Some(access)) = (
-            deps.lounges.clone(),
+        // The Watch Together routes.
+        if let (Some(watch_together), Some(store), Some(access)) = (
+            deps.watch_together.clone(),
             deps.catalog.clone(),
             deps.access.clone(),
         ) {
-            Arc::new(moss_playback::lounge::http::Handler::new(
-                lounges,
+            Arc::new(moss_playback::watch_together::http::Handler::new(
+                watch_together,
                 store,
                 Arc::clone(&deps.users),
                 access,
@@ -597,7 +598,7 @@ impl Server {
         if deps.useradmin {
             if let Some(access) = deps.access.clone() {
                 moss_admin::useradmin::Handler::new(Arc::clone(&deps.users), access)
-                    .with_lounges(deps.lounges.clone())
+                    .with_watch_together(deps.watch_together.clone())
                     .with_permissions(moss_accounts::permissions::Store::new(deps.db.clone()))
                     .with_history(moss_playback::history::Store::new(deps.db.clone()))
                     .with_preferences(moss_accounts::preferences::Store::new(
@@ -610,7 +611,7 @@ impl Server {
         if deps.accessadmin {
             if let Some(access) = deps.access.clone() {
                 moss_admin::accessadmin::Handler::new(access)
-                    .with_lounges(deps.lounges.clone())
+                    .with_watch_together(deps.watch_together.clone())
                     .routes(&mut mux);
             }
         }
@@ -1048,7 +1049,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
     // The playback start, with every collaborator the app holds.
     let playback = Arc::new(
         crate::server::playback::start_service(app.start_parts())
-            .with_room_passes(Arc::clone(&app.lounges) as Arc<dyn start::RoomPasses>),
+            .with_room_passes(Arc::clone(&app.watch_together) as Arc<dyn start::RoomPasses>),
     );
     let playback_sessions = Arc::new(
         moss_playback::session_http::Handler::new(
@@ -1251,7 +1252,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
             })
         }),
         useradmin: true,
-        lounges: Some(app.lounges.as_ref().clone()),
+        watch_together: Some(app.watch_together.as_ref().clone()),
         accessadmin: true,
         libraries_busy: Some(busy),
         libraries_invalidator: Some(invalidator),
@@ -2084,15 +2085,15 @@ mod app_tests_enforce;
 #[cfg(test)]
 mod app_tests_jellyfin;
 #[cfg(test)]
-mod app_tests_lounge;
-#[cfg(test)]
-mod app_tests_lounge_socket;
-#[cfg(test)]
 mod app_tests_media;
 #[cfg(test)]
 mod app_tests_nfs;
 #[cfg(test)]
 mod app_tests_online;
+#[cfg(test)]
+mod app_tests_watch_together;
+#[cfg(test)]
+mod app_tests_watch_together_socket;
 #[cfg(test)]
 mod hardening_tests;
 #[cfg(test)]

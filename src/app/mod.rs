@@ -203,8 +203,8 @@ pub struct App {
     pub scans: Arc<moss_scan::Starter>,
     /// Probes one file on demand.
     pub scanner: Arc<moss_scan::Scanner>,
-    /// The Lounge Rooms.
-    pub lounges: Arc<moss_playback::lounge::registry::Registry>,
+    /// Watch Together.
+    pub watch_together: Arc<moss_playback::watch_together::registry::Registry>,
     /// Intro and credits detection; `None` when it is switched off or there
     /// is no ffmpeg.
     pub segments: Option<Arc<moss_metadata::segments::tasks::Tasks>>,
@@ -1403,36 +1403,40 @@ impl App {
         );
 
         let reindex = Arc::new(moss_search::tasks::Starter::new(Arc::clone(&scheduler)));
-        let lounge_deps = Arc::new(moss_playback::lounge::catalog_deps::CatalogDeps::new(
-            Arc::clone(&store),
-            Arc::clone(&access_service),
-            Arc::clone(&scanner) as Arc<dyn moss_catalog::probe::Prober>,
-            // Without `with_access`: a room's suggestion checks the host's
-            // access itself.
-            Arc::new(
-                progress::Service::new(
-                    Arc::clone(&progress_store),
-                    Arc::new(progress::items::CatalogItems::new(Arc::clone(&store))),
-                )
-                .with_thresholds(Some(Arc::clone(&thresholds))),
+        let watch_together_deps = Arc::new(
+            moss_playback::watch_together::catalog_deps::CatalogDeps::new(
+                Arc::clone(&store),
+                Arc::clone(&access_service),
+                Arc::clone(&scanner) as Arc<dyn moss_catalog::probe::Prober>,
+                // Without `with_access`: a room's suggestion checks the host's
+                // access itself.
+                Arc::new(
+                    progress::Service::new(
+                        Arc::clone(&progress_store),
+                        Arc::new(progress::items::CatalogItems::new(Arc::clone(&store))),
+                    )
+                    .with_thresholds(Some(Arc::clone(&thresholds))),
+                ),
             ),
-        ));
-        let lounges = match moss_playback::lounge::registry::Registry::boot(
-            Arc::new(moss_playback::lounge::store::Store::new(database.clone())),
-            lounge_deps,
+        );
+        let watch_together = match moss_playback::watch_together::registry::Registry::boot(
+            Arc::new(moss_playback::watch_together::store::Store::new(
+                database.clone(),
+            )),
+            watch_together_deps,
             Arc::new(Timestamp::now),
             background.token(),
         )
         .await
         {
-            Ok(lounges) => {
-                lounges.metrics().register(&registry);
-                scanner.set_lounges(Arc::new(lounges.clone()));
-                Arc::new(lounges)
+            Ok(watch_together) => {
+                watch_together.metrics().register(&registry);
+                scanner.set_watch_together(Arc::new(watch_together.clone()));
+                Arc::new(watch_together)
             }
             Err(e) => {
                 return Err(fail_engine(
-                    format!("app: lounges: {e}"),
+                    format!("app: Watch Together: {e}"),
                     &engine,
                     owns_engine,
                     &recorder,
@@ -1475,7 +1479,7 @@ impl App {
             online,
             scans,
             scanner,
-            lounges,
+            watch_together,
             segments: segments_tasks,
             attributions,
             metadata: metadata_tasks,
@@ -1611,7 +1615,7 @@ impl App {
     }
 
     /// Stops the background work and releases the database: every loop is
-    /// cancelled, the Lounge Rooms, the NFS export and the scheduler stop,
+    /// cancelled, Watch Together, the NFS export and the scheduler stop,
     /// and the remaining background tasks get up to [`SHUTDOWN_GRACE`] to
     /// end. Then the engine (if this app built it), the activity recorder
     /// and the database close.
@@ -1625,7 +1629,7 @@ impl App {
         }
         let mut errors: Vec<String> = Vec::new();
         self.background.cancel();
-        self.lounges.shutdown().await;
+        self.watch_together.shutdown().await;
         self.nfs.close().await;
         self.jellyfin.close().await;
         self.tasks.close().await;

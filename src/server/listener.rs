@@ -194,7 +194,7 @@ impl Listeners {
         // open, and the others' requests with it.
         let rooms = async {
             stop.cancelled().await;
-            app.lounges.shutdown().await;
+            app.watch_together.shutdown().await;
         };
         let Some((listener, certificate)) = self.https else {
             tokio::join!(plain, rooms);
@@ -625,7 +625,7 @@ pub(super) async fn serve_http1<I>(
     client.activity = Some(Arc::clone(&activity));
     let io = TokioIo::new(Tracked::new(io, Arc::clone(&activity)));
     let service = service_fn(move |request| client.clone().call(request));
-    // `with_upgrades` lets the Lounge Room socket take over the stream.
+    // `with_upgrades` lets the Watch Together room socket take over the stream.
     let mut connection = std::pin::pin!(builder.serve_connection(io, service).with_upgrades());
     watch(
         connection.as_mut(),

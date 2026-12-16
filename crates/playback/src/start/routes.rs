@@ -52,7 +52,7 @@ async fn start(
         client_name: body.client_name,
         client_version: body.client_version,
         client_ip,
-        lounge: body.lounge,
+        watch_together: body.watch_together,
     };
     let response = service
         .start(user.as_ref(), &item_id, request)
@@ -63,7 +63,7 @@ async fn start(
 
 /// `GET /api/v1/items/{id}/segments`: the skip segments of the file a
 /// start would play (or `?file_id=`), with the same access check. A
-/// Lounge Room member passes `?lounge=`.
+/// Watch Together room member passes `?watch_together=`.
 async fn segments(
     State(service): State<Arc<Service>>,
     user: Option<CurrentUser>,
@@ -73,9 +73,9 @@ async fn segments(
     let user = user.map(|CurrentUser(user)| user);
     let query = api::Query::parse(request.uri().query().unwrap_or_default())?;
     let file_id = query.get("file_id").unwrap_or_default();
-    let lounge = query.get("lounge").unwrap_or_default();
+    let watch_together = query.get("watch_together").unwrap_or_default();
     let segments = service
-        .segments(user.as_ref(), &item_id, file_id, lounge)
+        .segments(user.as_ref(), &item_id, file_id, watch_together)
         .await
         .map_err(failure)?;
     Ok(api::write_json(StatusCode::OK, &segments))
@@ -266,7 +266,7 @@ struct StartBody {
     /// The version of the app that plays. Blank means none.
     #[serde(default)]
     client_version: String,
-    /// A Lounge Room id: a member with a room pass may play its current item.
+    /// A Watch Together room id: a member with a room pass may play its current item.
     #[serde(default)]
-    lounge: String,
+    watch_together: String,
 }

@@ -543,7 +543,7 @@ pub struct OpenedSession {
     pub audio: Option<AudioFacts>,
     /// Transcodes only.
     pub output: Option<OutputFacts>,
-    /// Whether only a Lounge Room pass covers the file: the user does not
+    /// Whether only a Watch Together room pass covers the file: the user does not
     /// see its library.
     pub via_pass: bool,
 }
@@ -637,12 +637,12 @@ impl OwnerLibraries for moss_catalog::Store {
     }
 }
 
-/// Answers whether a Lounge Room pass lets a user play an item.
+/// Answers whether a Watch Together room pass lets a user play an item.
 #[async_trait]
 pub trait RoomPasses: Send + Sync {
-    /// The file `user_id` may play in room `lounge_id` for `item_id`, if the
+    /// The file `user_id` may play in room `room_id` for `item_id`, if the
     /// room's pass allows it.
-    async fn pass_file(&self, lounge_id: &str, user_id: &str, item_id: &str) -> Option<String>;
+    async fn pass_file(&self, room_id: &str, user_id: &str, item_id: &str) -> Option<String>;
 }
 
 /// Starts playback of movies and episodes, for `/api/v1` and any other client
@@ -666,7 +666,7 @@ pub struct Service {
     now: Arc<dyn Fn() -> Timestamp + Send + Sync>,
     defaults: Option<Arc<DefaultsHolder>>,
     prefs: Option<Arc<dyn UserPreferences>>,
-    /// Lets a Lounge Room member without library access play the room's item.
+    /// Lets a Watch Together room member without library access play the room's item.
     passes: Option<Arc<dyn RoomPasses>>,
     /// The database whose connection the start holds while it reads (O34).
     /// Without one every collaborator takes its own, which is what a test with
@@ -796,7 +796,7 @@ impl Service {
         self
     }
 
-    /// Lets a request that names a Lounge Room play the room's current item
+    /// Lets a request that names a Watch Together room play the room's current item
     /// with a room pass, without library access.
     pub fn with_room_passes(mut self, passes: Arc<dyn RoomPasses>) -> Service {
         self.passes = Some(passes);
@@ -841,7 +841,7 @@ impl Service {
 
     /// Checks that the user may play the item. `Ok(None)`: the user sees its
     /// library (or the service checks no access). `Ok(Some(file_id))`: only a
-    /// Lounge Room pass covers it, and only that one file. Otherwise the item
+    /// Watch Together room pass covers it, and only that one file. Otherwise the item
     /// is not found.
     async fn check_access(
         &self,
@@ -850,7 +850,7 @@ impl Service {
         user_id: &str,
         owner_kind: &str,
         item_id: &str,
-        lounge: &str,
+        watch_together: &str,
     ) -> Result<Option<String>, StartError> {
         if self.access.is_none() {
             return Ok(None);
@@ -869,8 +869,10 @@ impl Service {
                 if visible {
                     return Ok(None);
                 }
-                let pass = match (&self.passes, lounge.is_empty()) {
-                    (Some(passes), false) => passes.pass_file(lounge, user_id, item_id).await,
+                let pass = match (&self.passes, watch_together.is_empty()) {
+                    (Some(passes), false) => {
+                        passes.pass_file(watch_together, user_id, item_id).await
+                    }
                     _ => None,
                 };
                 match pass {
@@ -979,7 +981,7 @@ impl Service {
             client_name,
             client_version,
             client_ip,
-            lounge,
+            watch_together,
         } = request;
 
         profile
@@ -1033,7 +1035,7 @@ impl Service {
                 &user_id,
                 &item.owner_kind,
                 item_id,
-                &lounge,
+                &watch_together,
             )
             .await?
         {
@@ -1309,14 +1311,14 @@ impl Service {
     }
 
     /// The skip segments of the file a start would play, or of `file_id` when
-    /// it is not empty, with the start's access check. A Lounge Room member
-    /// names the room in `lounge`.
+    /// it is not empty, with the start's access check. A Watch Together room member
+    /// names the room in `watch_together`.
     pub async fn segments(
         &self,
         user: Option<&identity::User>,
         item_id: &str,
         file_id: &str,
-        lounge: &str,
+        watch_together: &str,
     ) -> Result<Segments, StartError> {
         let user_id = user.map(|user| user.id.clone()).unwrap_or_default();
         let mut file_id = file_id.to_string();
@@ -1329,7 +1331,14 @@ impl Service {
             Err(e) => return Err(StartError::Internal(format!("item {item_id}: {e}"))),
         };
         if let Some(pass_file) = self
-            .check_access(&mut held, user, &user_id, &item.owner_kind, item_id, lounge)
+            .check_access(
+                &mut held,
+                user,
+                &user_id,
+                &item.owner_kind,
+                item_id,
+                watch_together,
+            )
             .await?
         {
             file_id = pass_file;
@@ -1377,8 +1386,8 @@ pub struct StartRequest {
     /// The client's address, as the transport resolved it; `None` when
     /// unknown.
     pub client_ip: Option<std::net::IpAddr>,
-    /// A Lounge Room id: a member with a room pass may play its current item.
-    pub lounge: String,
+    /// A Watch Together room id: a member with a room pass may play its current item.
+    pub watch_together: String,
 }
 
 /// Why a playback start or a segments read was refused.

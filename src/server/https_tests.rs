@@ -24,7 +24,7 @@ use tokio_util::sync::CancellationToken;
 use tower::ServiceExt as _;
 
 use super::app_tests::{new_env_with, Env};
-use super::app_tests_lounge_socket::recv;
+use super::app_tests_watch_together_socket::recv;
 use super::listener::{Limits, Listeners};
 use crate::tls::testing::TestCert;
 use moss_config::Config;
@@ -118,7 +118,10 @@ impl Running {
 
 /// The event stream reaches a client over `ws`: its first frame, then a
 /// change.
-async fn streams<S: super::app_tests_lounge_socket::Io>(env: &Env, ws: &mut WebSocketStream<S>) {
+async fn streams<S: super::app_tests_watch_together_socket::Io>(
+    env: &Env,
+    ws: &mut WebSocketStream<S>,
+) {
     assert_eq!(recv(ws).await, json!({"t": "reset", "reason": "connected"}));
     env.app
         .db
@@ -129,7 +132,7 @@ async fn streams<S: super::app_tests_lounge_socket::Io>(env: &Env, ws: &mut WebS
     );
 }
 
-/// RFC 8441, as for the Lounge Room socket.
+/// RFC 8441, as for the Watch Together room socket.
 #[tokio::test]
 async fn the_event_stream_opens_over_http2() {
     let server = start().await;
