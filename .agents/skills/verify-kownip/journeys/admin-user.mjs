@@ -5,8 +5,9 @@ const TABS = ['Overview', 'Profiles', 'Access & limits', 'Sign-in', 'Activity', 
 const VIEWPORTS = [['ultrawide', { width: 2560, height: 1080 }], ['desktop', { width: 1440, height: 900 }], ['tablet', { width: 900, height: 1000 }], ['phone', null]]
 const BROKEN = /^(Not found|No such user|Couldn't load.*|Could not load.*|Something went wrong.*)$/m
 
+// The crumb's chevron has 4px of empty space at its left, so the link starts 4px before the page's edge on purpose.
 /** Layout faults of the user page, read from the drawn page: what runs out of its box, text cut without an ellipsis,
-    and glass in the content (MATERIALS.md: glass is for floating controls only). */
+    and glass in the content (MATERIALS.md: glass is for floating chrome, and the `control` material for a control). */
 function faults() {
   const root = document.querySelector('.user-page')
   if (!root) return ['no user page']
@@ -18,8 +19,8 @@ function faults() {
     if (!el.checkVisibility() || el.closest('svg, .ins-sr')) continue
     const style = getComputedStyle(el)
     const box = el.getBoundingClientRect()
-    if (style.backdropFilter !== 'none') out.push(`glass in the content: ${name(el)}`)
-    if (!scroller(el) && (box.right > edge.right + 1 || box.left < edge.left - 1) && box.width > 1) out.push(`out of the page: ${name(el)}`)
+    if (style.backdropFilter !== 'none' && el.dataset.material !== 'control') out.push(`glass in the content: ${name(el)}`)
+    if (!scroller(el) && (box.right > edge.right + 1 || box.left < edge.left - 4) && box.width > 1) out.push(`out of the page: ${name(el)}`)
     if (el.scrollWidth > el.clientWidth + 1 && el.clientWidth > 1 && style.overflowX === 'hidden' && style.textOverflow !== 'ellipsis' && !el.matches('input')) out.push(`cut without an ellipsis: ${name(el)}`)
     if (el.matches('button, a.btn') && !el.closest('label') && box.height > 0 && box.height < 24) out.push(`small target (${Math.round(box.height)}px): ${name(el)}`)
   }
@@ -54,6 +55,8 @@ export default async function adminUser({ page, open, app, api, expect, step, ev
   saveJson('usr-data.preferences', preferences)
   expect(preferences.items.map((i) => i.key)).not.toContain('recent-searches')
 
+  // Every width is read before the check, so one run shows all that is wrong.
+  const found = []
   for (const [device, size] of VIEWPORTS) {
     step(`usr-tabs: the page from the Users table, every tab at ${device}`)
     const p = await open('admin', { phone: device === 'phone' })
@@ -75,10 +78,11 @@ export default async function adminUser({ page, open, app, api, expect, step, ev
       for (const fault of await p.evaluate(faults)) problems.push(`${tab} at ${device}: ${fault}`)
       await evidence(p, `usr-tabs.${device}.${tab.toLowerCase().replace(/\W+/g, '-')}`)
     }
-    saveJson(`usr-tabs.${device}.problems`, problems)
-    expect(problems).toEqual([])
+    found.push(...problems)
     await p.close()
   }
+  saveJson('usr-tabs.problems', found)
+  expect(found).toEqual([])
 
   step('usr-reload: a tab is in the address, so a reload keeps it')
   const p = await open('admin', { viewport: { width: 1440, height: 900 } })
@@ -99,14 +103,14 @@ export default async function adminUser({ page, open, app, api, expect, step, ev
   expect((await admin.get(`/api/v1/admin/users/${me.id}`)).display_name).toBe('Verified Viewer')
 
   step('usr-disable: Disable asks first; the page then shows the account as disabled, and Enable brings it back')
-  await p.getByRole('button', { name: /More|actions/i }).last().click()
+  await p.getByRole('button', { name: /^More actions for/ }).click()
   await p.getByRole('menuitem', { name: /Disable/ }).click()
   await evidence(p, 'usr-disable.confirm')
-  await p.getByRole('dialog').getByRole('button', { name: 'Disable' }).click()
+  await p.getByRole('alertdialog').getByRole('button', { name: 'Disable' }).click()
   await expect(p.getByText('Disabled', { exact: true }).first()).toBeVisible()
   expect((await admin.get(`/api/v1/admin/users/${me.id}`)).disabled).toBe(true)
   await evidence(p, 'usr-disable.done')
-  await p.getByRole('button', { name: /More|actions/i }).last().click()
+  await p.getByRole('button', { name: /^More actions for/ }).click()
   await p.getByRole('menuitem', { name: /Enable/ }).click()
   await expect(p.getByText('Active', { exact: true }).first()).toBeVisible()
   await admin.patch(`/api/v1/admin/users/${me.id}`, { display_name: me.display_name })

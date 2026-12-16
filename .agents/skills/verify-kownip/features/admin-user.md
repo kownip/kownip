@@ -10,7 +10,7 @@ Code: `kow/apps/app/src/admin/pages/user/`.
   session and the preference, and never the recent search.
 - `usr-tabs` at 2560x1080, 1440x900, 900x1000 and 390x844: the row opens the page, and each tab has no script error, no
   4xx or 5xx from the admin API, no error panel, nothing that runs out of the page, no text cut without an ellipsis, no
-  glass in the content, no target under 24 px, and equal gaps in the card grids.
+  glass in the content (the `control` material of a segmented control is allowed), no target under 24 px, and equal gaps in the card grids.
 - `usr-reload` the tab is in the address.
 - `usr-edit` a draft survives a look at another tab, and Save changes the account.
 - `usr-disable` Disable asks first, then Enable brings the account back.
@@ -28,7 +28,7 @@ node --no-warnings $V launch --fresh
 node --no-warnings $V drive admin-user   # about 2 minutes
 ```
 
-- **Proof:** `PASS` in `steps.log`, and `[]` in every `usr-tabs.<device>.problems.json`.
+- **Proof:** `PASS` in `steps.log`, and `[]` in `usr-tabs.problems.json`.
 
 ## Gotchas
 
