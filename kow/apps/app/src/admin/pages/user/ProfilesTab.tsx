@@ -12,7 +12,7 @@ export function ProfilesTab({ user }: UserTabProps) {
         icon={<UsersIcon />}
         action={<Link className="btn" to="/users">Go to Users</Link>}
       >
-        {`kownip has no profiles inside an account. This account is one person, ${user.display_name}. To give another person their own history and preferences, add a user.`}
+        {`kownip has no profiles inside an account. ${user.display_name} is the only person in this one. To give another person their own history and preferences, add a user.`}
       </EmptyState>
     </Card>
   )

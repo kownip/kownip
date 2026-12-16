@@ -7,7 +7,7 @@ export function DownloadsTab({ user }: UserTabProps) {
   return (
     <Card title="Downloads">
       <EmptyState fill={false} icon={<DownloadIcon />}>
-        {`Titles play from the server, and kownip keeps no copies on the devices of ${user.display_name}. There is nothing to list or remove here.`}
+        {`Titles play from the server, and kownip keeps no copies on ${user.display_name}'s devices. There is nothing to list or remove here.`}
       </EmptyState>
     </Card>
   )
