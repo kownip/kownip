@@ -671,7 +671,7 @@ test('390 px: the host taps a member for Make host and Remove from room; Room se
   await host.page.screenshot({ path: '/tmp/kow-phone-shots/lounge-member-menu-390.png' })
   await host.page.keyboard.press('Escape')
   await drawer.locator('.drawer-head').getByRole('button', { name: 'Settings' }).tap()
-  const settings = host.page.getByRole('dialog', { name: 'Room settings' })
+  const settings = host.page.getByRole('dialog', { name: 'Room Settings' })
   await expect(settings).toBeVisible()
   await expect(settings.getByRole('list', { name: /members/i })).toHaveCount(0)
   for (const group of ['Playback', 'Joining', 'Waiting']) await expect(settings.getByRole('region', { name: group })).toBeVisible()
@@ -681,10 +681,10 @@ test('390 px: the host taps a member for Make host and Remove from room; Room se
   expect(row.height).toBeLessThanOrEqual(52)
   await host.page.waitForTimeout(400)
   await host.page.screenshot({ path: '/tmp/kow-phone-shots/lounge-settings-390.png' })
-  // The value menu saves: Who can join → Closed.
-  await settings.getByRole('button', { name: 'Who can join: Open' }).tap()
+  // The value menu saves: Who Can Join → Closed.
+  await settings.getByRole('button', { name: 'Who Can Join: Open' }).tap()
   await host.page.getByRole('menuitemradio', { name: 'Closed' }).tap()
-  await expect(settings.getByRole('button', { name: 'Who can join: Closed' })).toBeVisible()
+  await expect(settings.getByRole('button', { name: 'Who Can Join: Closed' })).toBeVisible()
   await expect(settings.getByRole('region', { name: 'Joining' })).toContainText('People need the code or an invite.')
 })
 

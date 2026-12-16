@@ -6,7 +6,7 @@ import { stamp } from '../../player/time'
 import { useLounge } from '../useLounge'
 
 /** Moves the clock on once a second while the room plays, so the time keeps counting. */
-function useServerNow(): number {
+export function useServerNow(): number {
   const lounge = useLounge()
   const [now, setNow] = useState(() => lounge?.serverNow() ?? 0)
   const playing = lounge?.room?.phase === 'playing'

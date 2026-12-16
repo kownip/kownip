@@ -1407,6 +1407,15 @@ impl App {
             Arc::clone(&store),
             Arc::clone(&access_service),
             Arc::clone(&scanner) as Arc<dyn moss_catalog::probe::Prober>,
+            // Without `with_access`: a room's suggestion checks the host's
+            // access itself.
+            Arc::new(
+                progress::Service::new(
+                    Arc::clone(&progress_store),
+                    Arc::new(progress::items::CatalogItems::new(Arc::clone(&store))),
+                )
+                .with_thresholds(Some(Arc::clone(&thresholds))),
+            ),
         ));
         let lounges = match moss_playback::lounge::registry::Registry::boot(
             Arc::new(moss_playback::lounge::store::Store::new(database.clone())),

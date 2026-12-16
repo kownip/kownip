@@ -8,7 +8,7 @@ import type { Room } from './protocol'
 
 const room = (o: Partial<Room> = {}): Room => ({
   rev: 1, name: 'r', item_id: 1, file_id: 1, phase: 'playing', position_ms: 10_000, anchor: 1000,
-  settings: {} as Room['settings'], host: 1, waiting_on: [], ...o,
+  settings: {} as Room['settings'], host: 1, waiting_on: [], queue: [], requests: [], suggested: [], ...o,
 })
 
 type Over = Partial<Omit<Input, 'local'>> & { local?: Partial<Input['local']> }
@@ -254,5 +254,27 @@ describe('drift hardening', () => {
     expect(r.step(input({ canRate: true, local: { ...withDrift(140), rate: 1.05 } }), 500)).toEqual([])
     expect(r.step(input({ canRate: true, local: { ...withDrift(80), rate: 1.05 } }), 1000)).toEqual([])
     expect(r.step(input({ canRate: true, local: { ...withDrift(15), rate: 1.05 } }), 1500)).toEqual([{ kind: 'rate', rate: 1 }])
+  })
+})
+
+describe('the end of the media', () => {
+  // moss's duration comes from the file and can be longer than the media the element plays (30 s here).
+  it('an element that ended before the room stays on its last frame in every gate: no play, no landing', () => {
+    for (const gate of ['normal', 'catch_up', 'joining'] as const) {
+      const e = new Run().step(input({ gate, durationMs: 30_000, serverNow: 22_400, local: { positionMs: 30_000, paused: true } }), 0)
+      expect(e, gate).toEqual([])
+    }
+  })
+
+  it('a paused element before the end still starts with the room', () => {
+    const e = new Run().step(input({ durationMs: 60_000, local: { positionMs: 30_000, paused: true } }), 0)
+    expect(kinds(e)).toContain('playAt')
+  })
+
+  it('an ended room past the end of the media holds at the media end, and does not seek for ever', () => {
+    const ended = room({ phase: 'ended', position_ms: 31_400 })
+    expect(new Run().step(input({ room: ended, durationMs: 30_000, local: { positionMs: 30_000, paused: true } }), 0)).toEqual([])
+    expect(new Run().step(input({ room: ended, durationMs: 30_000, local: { positionMs: 20_000, paused: true } }), 0))
+      .toEqual([{ kind: 'seek', toMs: 30_000 }])
   })
 })

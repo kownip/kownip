@@ -2,7 +2,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router'
-import { AuthProvider } from '@kow/shared'
+import { AuthProvider, ToastProvider } from '@kow/shared'
 import { LoungeInvitePage, LoungePage, LoungeSettingsPage, LoungeSettingsSectionPage } from './LoungePage'
 import { LoungeContext, type Lounge } from './useLounge'
 import { SessionContext, type LoungeSession } from './session'
@@ -12,7 +12,9 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 
-function mountPage(initial: string, lounge: Lounge | null) {
+function mountPage(initial: string, lounge: Lounge | null, phone = true) {
+  // The phone keeps the page of sections; a wide window has the desk (desk/LoungeDesk.test.tsx).
+  vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: phone && query.includes('max-width'), media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const path = String(input).replace(/^.*\/api\/v1/, '')
     if (path === '/lounges/current') return json({ id: 'r1', code: 'CODE99', name: 'Treble', item: null })
@@ -24,6 +26,7 @@ function mountPage(initial: string, lounge: Lounge | null) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={client}>
+<ToastProvider>
       <AuthProvider>
         <MemoryRouter initialEntries={[initial]}>
           <SessionContext.Provider value={session}>
@@ -38,13 +41,14 @@ function mountPage(initial: string, lounge: Lounge | null) {
           </SessionContext.Provider>
         </MemoryRouter>
       </AuthProvider>
-    </QueryClientProvider>,
+    </ToastProvider>
+</QueryClientProvider>,
   )
 }
 
 test('in-room LoungePage keeps Invite and Settings on separate pages rather than inline', async () => {
   const lounge = makeLounge({
-    room: makeRoom({ name: 'Treble', item_id: null, file_id: null, phase: 'idle', settings: { name: 'Treble', access: 'open', max_members: 8, control: 'everyone', stall_policy: 'pause_once', gate_timeout_ms: 10_000, auto_next: true } }),
+    room: makeRoom({ name: 'Treble', item_id: null, file_id: null, phase: 'idle', settings: { name: 'Treble', access: 'open', max_members: 8, control: 'everyone', stall_policy: 'pause_once', gate_timeout_ms: 10_000, auto_next: true, queue_adds: 'ask' } }),
     memberId: 'u1:d1',
     members: [makeMember()],
   })
@@ -53,7 +57,7 @@ test('in-room LoungePage keeps Invite and Settings on separate pages rather than
   expect(screen.getByRole('heading', { level: 1, name: 'Treble' })).toBeTruthy()
   // Main room page does not inline the Invite search field or Room settings controls.
   expect(screen.queryByRole('textbox', { name: 'Find people to invite' })).toBeNull()
-  expect(screen.queryByRole('switch', { name: 'Smooth catch-up' })).toBeNull()
+  expect(screen.queryByRole('switch', { name: 'Smooth Catch-Up' })).toBeNull()
 
   // Navigate to Invite page and back.
   fireEvent.click(screen.getByRole('button', { name: 'Invite' }))
@@ -62,15 +66,17 @@ test('in-room LoungePage keeps Invite and Settings on separate pages rather than
   fireEvent.click(screen.getByRole('button', { name: 'Back' }))
   expect(await screen.findByRole('heading', { level: 1, name: 'Treble' })).toBeTruthy()
 
-  // Navigate to Settings list, drill into Sync, and return.
+  // Navigate to Settings list, drill into Playback, and return.
   fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
-  expect(await screen.findByRole('heading', { level: 1, name: 'Room settings' })).toBeTruthy()
-  fireEvent.click(screen.getByRole('button', { name: 'Sync' }))
-  expect(await screen.findByRole('heading', { level: 1, name: 'Sync' })).toBeTruthy()
-  expect(screen.getByRole('switch', { name: 'Smooth catch-up' })).toBeTruthy()
-  expect(screen.getByRole('button', { name: /^Wait for slow members:/ })).toBeTruthy()
+  expect(await screen.findByRole('heading', { level: 1, name: 'Room Settings' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Room' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Device' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Playback' }))
+  expect(await screen.findByRole('heading', { level: 1, name: 'Playback' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: /^Wait for Slow Members:/ })).toBeTruthy()
+  expect(screen.queryByRole('switch', { name: 'Smooth Catch-Up' })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Back' }))
-  expect(await screen.findByRole('heading', { level: 1, name: 'Room settings' })).toBeTruthy()
+  expect(await screen.findByRole('heading', { level: 1, name: 'Room Settings' })).toBeTruthy()
 })
 
 test('non-host mobile settings pages hide host-only sections and fields', async () => {
@@ -81,17 +87,13 @@ test('non-host mobile settings pages hide host-only sections and fields', async 
   })
   mountPage('/lounge/settings/room', lounge)
 
-  // Direct visit to host-only Room section redirects to Room settings list, showing only Sync and Debug.
-  expect(await screen.findByRole('heading', { level: 1, name: 'Room settings' })).toBeTruthy()
+  // A direct visit to the host's Room section goes to Room settings. It holds only Device, so it shows its settings in
+  // place of a list: no host setting, read-only or not.
+  expect(await screen.findByRole('heading', { level: 1, name: 'Room Settings' })).toBeTruthy()
   expect(screen.queryByRole('button', { name: 'Room' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Playback' })).toBeNull()
-  expect(screen.getByRole('button', { name: 'Sync' })).toBeTruthy()
-  expect(screen.getByRole('button', { name: 'Debug' })).toBeTruthy()
-
-  // Sync shows only Smooth catch-up (no host-only Waiting control or read-only hint).
-  fireEvent.click(screen.getByRole('button', { name: 'Sync' }))
-  expect(await screen.findByRole('heading', { level: 1, name: 'Sync' })).toBeTruthy()
-  expect(screen.getByRole('switch', { name: 'Smooth catch-up' })).toBeTruthy()
-  expect(screen.queryByRole('button', { name: /^Wait for slow members:/ })).toBeNull()
-  expect(screen.queryByText('Only the host can change the room settings.')).toBeNull()
+  expect(screen.getByRole('switch', { name: 'Smooth Catch-Up' })).toBeTruthy()
+  expect(screen.getByRole('switch', { name: 'Show Sync Meter' })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: /^Wait for Slow Members:/ })).toBeNull()
+  expect(screen.queryByRole('button', { name: /^Who Can Join:/ })).toBeNull()
 })

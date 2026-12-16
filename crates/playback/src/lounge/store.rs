@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use async_trait::async_trait;
 use thiserror::Error;
 
-use super::room::{SavedMember, SavedPhase, SavedRoom, Settings};
+use super::room::{QueueEntry, SavedMember, SavedPhase, SavedRoom, Settings};
 use moss_platform::db::{self, Db, Row};
 use moss_platform::timestamp::Timestamp;
 
@@ -191,6 +191,36 @@ impl Store {
                 .await?;
             }
         }
+        for (table, id) in [("lounge_queue", &room.id), ("lounge_history", &room.id)] {
+            tx.execute(
+                tx.query(&format!("DELETE FROM {table} WHERE lounge_id = ?"))
+                    .bind(id.clone()),
+            )
+            .await?;
+        }
+        for (pos, entry) in room.queue.iter().enumerate() {
+            tx.execute(
+                tx.query(
+                    "INSERT INTO lounge_queue (lounge_id, pos, entry_id, item_id, added_by)
+		VALUES (?, ?, ?, ?, ?)",
+                )
+                .bind(room.id.clone())
+                .bind(pos as i64)
+                .bind(entry.id as i64)
+                .bind(entry.item_id.clone())
+                .bind(entry.added_by.clone()),
+            )
+            .await?;
+        }
+        for (pos, item) in room.history.iter().enumerate() {
+            tx.execute(
+                tx.query("INSERT INTO lounge_history (lounge_id, pos, item_id) VALUES (?, ?, ?)")
+                    .bind(room.id.clone())
+                    .bind(pos as i64)
+                    .bind(item.clone()),
+            )
+            .await?;
+        }
         tx.commit().await?;
         Ok(())
     }
@@ -304,6 +334,36 @@ impl Store {
                 }
             }
         }
+        let queue = self
+            .conn
+            .query(
+                "SELECT lounge_id, entry_id, item_id, added_by FROM lounge_queue
+		ORDER BY lounge_id, pos",
+            )
+            .fetch_all(&self.conn)
+            .await?;
+        for row in queue {
+            let lounge: String = row.get("lounge_id")?;
+            if let Some(&i) = index.get(&lounge) {
+                let id: i64 = row.get("entry_id")?;
+                rooms[i].queue.push(QueueEntry {
+                    id: id as u64,
+                    item_id: row.get("item_id")?,
+                    added_by: row.get("added_by")?,
+                });
+            }
+        }
+        let history = self
+            .conn
+            .query("SELECT lounge_id, item_id FROM lounge_history ORDER BY lounge_id, pos")
+            .fetch_all(&self.conn)
+            .await?;
+        for row in history {
+            let lounge: String = row.get("lounge_id")?;
+            if let Some(&i) = index.get(&lounge) {
+                rooms[i].history.push(row.get("item_id")?);
+            }
+        }
         Ok(rooms)
     }
 }
@@ -338,5 +398,7 @@ fn scan_room(row: &Row) -> Result<SavedRoom> {
         members: Vec::new(),
         invited: Vec::new(),
         passes: Vec::new(),
+        queue: Vec::new(),
+        history: Vec::new(),
     })
 }

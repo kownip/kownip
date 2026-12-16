@@ -124,12 +124,21 @@ function NextPrompt({ lounge, note, target }: { lounge: Lounge; note?: string; t
     return () => window.clearInterval(t)
   }, [room, lounge])
   const may = canControl(room, me)
+  // The room's next title comes from the queue or the suggestions: a movie as often as an episode.
+  const title = useItemTitle(room.up_next?.item_id).data ?? undefined
   return (
-    <UpNextPill secs={secs} totalSecs={totalSecs} target={target} note={note}
+    <UpNextPill secs={secs} totalSecs={totalSecs} target={target} title={title} label={target ? 'Next episode' : title ? `Up next: ${title}` : 'Up next'} note={note}
       disabled={!may && 'Only the host can do this'}
       onPlay={() => lounge.send({ t: 'next_now' })}
       onCancel={() => lounge.send({ t: 'cancel_next' })} />
   )
+}
+
+/** The room's Up Next countdown on the Lounge page's player (the stage), with Play now and Cancel. */
+export function StageUpNext() {
+  const lounge = useLounge()
+  if (!lounge?.room || lounge.room.up_next?.at === undefined) return null
+  return <NextPrompt lounge={lounge} />
 }
 
 /** This member is on their own after being out of sync for too long. Rejoin catches up with the room again. */

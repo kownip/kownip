@@ -469,3 +469,225 @@ async fn joining_during_pending_set_item_rechecks_access_for_the_new_member() {
     assert!(room.pass_info("u2").await.expect("u2 pass").holds_pass);
     assert!(room.pass_info("u3").await.expect("u3 pass").holds_pass);
 }
+
+// ---- the queue and the suggestions ----
+
+fn file(id: &str, duration_ms: i64) -> ItemFile {
+    ItemFile {
+        item_id: id.into(),
+        file_id: format!("f-{id}"),
+        duration_ms,
+    }
+}
+
+async fn queue_error(conn: &mut Connection) -> &'static str {
+    expect(conn, |e| match e {
+        ServerEvent::Error(code) => Some(*code),
+        _ => None,
+    })
+    .await
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_queue_plays_before_the_suggested_episode() {
+    use crate::lounge::room::QueueAt;
+    let fx = fixture();
+    fx.deps.set_file("e1", file("e1", 2000));
+    fx.deps.set_next("e1", file("e2", 600_000));
+    let room = fx
+        .reg
+        .create("u1".into(), "u1".into(), Some("e1".into()), None, None)
+        .await
+        .expect("create");
+    let a = room.connect(req("a", "u1")).await.expect("a");
+    a.send(Command::Here).await;
+    settle().await;
+    // The next episode is suggested while the queue is empty.
+    let snap = room.snapshot().await;
+    assert_eq!(snap.suggested.len(), 1);
+    assert_eq!(snap.suggested[0].item_id, "e2");
+    a.send(Command::QueueAdd {
+        item_id: "film".into(),
+        at: QueueAt::End,
+    })
+    .await;
+    settle().await;
+    let snap = room.snapshot().await;
+    assert_eq!(snap.queue.len(), 1);
+    assert_eq!(snap.queue[0].added_by, "u1");
+    let rev = snap.rev;
+    a.send(Command::Play { seen_rev: rev }).await;
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let snap = room.snapshot().await;
+    assert_eq!(snap.phase, Phase::Ended);
+    assert_eq!(snap.up_next.expect("up next").item_id, "film");
+    tokio::time::sleep(Duration::from_secs(11)).await;
+    let snap = room.snapshot().await;
+    assert_eq!(snap.item_id.as_deref(), Some("film"));
+    assert!(snap.queue.is_empty(), "the entry went with the switch");
+    // The suggestion follows the title that plays now.
+    assert!(snap.suggested.iter().all(|s| s.item_id != "film"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_empty_queue_advances_to_the_first_suggestion_of_the_chain() {
+    use crate::lounge::room::SuggestReason;
+    let fx = fixture();
+    fx.deps.set_file("e1", file("e1", 2000));
+    fx.deps.set_suggestions(
+        "e1",
+        vec![
+            (file("cw", 600_000), SuggestReason::ContinueWatching),
+            (file("new", 600_000), SuggestReason::LatestAddedAny),
+        ],
+    );
+    let room = fx
+        .reg
+        .create("u1".into(), "u1".into(), Some("e1".into()), None, None)
+        .await
+        .expect("create");
+    let a = room.connect(req("a", "u1")).await.expect("a");
+    a.send(Command::Here).await;
+    settle().await;
+    let snap = room.snapshot().await;
+    let ids: Vec<&str> = snap.suggested.iter().map(|s| s.item_id.as_str()).collect();
+    assert_eq!(ids, ["cw", "new"]);
+    a.send(Command::Play { seen_rev: snap.rev }).await;
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(room.snapshot().await.up_next.expect("next").item_id, "cw");
+}
+
+#[tokio::test(start_paused = true)]
+async fn queueing_a_suggestion_fills_the_list_up_again() {
+    use crate::lounge::room::{QueueAt, SuggestReason};
+    let fx = fixture();
+    fx.deps.set_suggestions(
+        "item",
+        vec![
+            (file("s1", 600_000), SuggestReason::NextEpisode),
+            (file("s2", 600_000), SuggestReason::ContinueWatching),
+            (file("s3", 600_000), SuggestReason::Pick),
+        ],
+    );
+    let room = make(&fx, "u1").await;
+    let a = room.connect(req("a", "u1")).await.expect("a");
+    a.send(Command::Here).await;
+    settle().await;
+    let ids = |room: &RoomHandle| {
+        room.snapshot_now()
+            .suggested
+            .into_iter()
+            .map(|s| s.item_id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&room), ["s1", "s2", "s3"]);
+    a.send(Command::QueueAdd {
+        item_id: "s1".into(),
+        at: QueueAt::End,
+    })
+    .await;
+    settle().await;
+    // The queued title is not suggested, and the room asked again.
+    assert_eq!(ids(&room), ["s2", "s3"]);
+    assert_eq!(room.snapshot_now().queue.len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_actor_checks_the_file_and_the_senders_access_for_a_queue_add() {
+    use crate::lounge::room::QueueAt;
+    let fx = fixture();
+    fx.deps.deny("u2", "secret");
+    let room = make(&fx, "u1").await;
+    let mut a = room.connect(req("a", "u1")).await.expect("a");
+    a.send(Command::Here).await;
+    let mut b = room.connect(req("b", "u2")).await.expect("b");
+    b.send(Command::Here).await;
+    a.send(Command::QueueAdd {
+        item_id: "missing-film".into(),
+        at: QueueAt::End,
+    })
+    .await;
+    assert_eq!(queue_error(&mut a).await, "no_file");
+    // A member who has no access to the title cannot ask for it.
+    b.send(Command::QueueRequest {
+        item_id: "secret".into(),
+    })
+    .await;
+    assert_eq!(queue_error(&mut b).await, "not_allowed");
+    // A member asks for a title they may watch: the host sees the request.
+    b.send(Command::QueueRequest {
+        item_id: "film".into(),
+    })
+    .await;
+    settle().await;
+    let snap = room.snapshot().await;
+    assert_eq!(snap.requests.len(), 1);
+    a.send(Command::RequestAnswer {
+        id: snap.requests[0].id,
+        accept: true,
+    })
+    .await;
+    settle().await;
+    let snap = room.snapshot().await;
+    assert!(snap.requests.is_empty());
+    assert_eq!(snap.queue[0].item_id, "film");
+    assert_eq!(snap.queue[0].added_by, "u2");
+}
+
+/// Real time, real SQLite: the queue and the history are stored, and a
+/// restarted registry gives the room back with both.
+#[tokio::test]
+async fn the_real_store_keeps_the_queue_and_the_history() {
+    use crate::lounge::room::QueueAt;
+    let db = dbtest::open_test_db().await;
+    db.query(
+        "INSERT INTO users (id, username, display_name, created_at, updated_at) VALUES ('u1', 'u1', 'u1', 1, 1)",
+    )
+    .execute(db.db())
+    .await
+    .expect("user");
+    let store = Arc::new(Store::new((*db).clone()));
+    let reg = Registry::new(
+        store.clone(),
+        Arc::new(FakeDeps::default()),
+        Arc::new(Timestamp::now),
+        CancellationToken::new(),
+    );
+    let room = reg
+        .create("u1".into(), "u1".into(), Some("item".into()), None, None)
+        .await
+        .expect("create");
+    let a = room.connect(req("a", "u1")).await.expect("a");
+    a.send(Command::Here).await;
+    for item in ["x", "y", "z"] {
+        a.send(Command::QueueAdd {
+            item_id: item.into(),
+            at: QueueAt::End,
+        })
+        .await;
+    }
+    a.send(Command::QueueMove { id: 3, to: 0 }).await;
+    let mut saved = Vec::new();
+    for _ in 0..100 {
+        saved = store.load_all().await.expect("load")[0].queue.clone();
+        if saved.len() == 3 && saved[0].item_id == "z" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let items: Vec<&str> = saved.iter().map(|e| e.item_id.as_str()).collect();
+    assert_eq!(items, ["z", "x", "y"]);
+    assert!(saved.iter().all(|e| e.added_by == "u1"));
+    let rooms = store.load_all().await.expect("load");
+    assert_eq!(rooms[0].history, ["item"]);
+
+    // Deleting the room takes its rows with it.
+    store.delete(&rooms[0].id).await.expect("delete");
+    let left = db
+        .db()
+        .fetch_one("SELECT (SELECT COUNT(*) FROM lounge_queue) + (SELECT COUNT(*) FROM lounge_history) AS n")
+        .await
+        .expect("count");
+    assert_eq!(left.get::<i64>("n").expect("n"), 0);
+    reg.shutdown().await;
+}

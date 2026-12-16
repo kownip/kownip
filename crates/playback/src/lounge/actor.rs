@@ -14,7 +14,8 @@ use tokio_util::task::TaskTracker;
 use super::deps::{Clock, Deps};
 use super::room::{
     Caps, Command, Event, Gate, ListEntry, MemberId, MemberView, NamedUser, NextChoice, NextItem,
-    Out, Phase, Room, SavedRoom, Snapshot, UserId,
+    Out, Phase, QueueEntry, QueueIntent, Room, SavedRoom, Snapshot, Suggested, UserId,
+    SUGGESTED_MAX,
 };
 use super::store::RoomStore;
 use moss_platform::timestamp::{Duration, Timestamp};
@@ -314,7 +315,11 @@ struct ConnEntry {
 }
 
 /// What a saved room is compared by: a change in any part is worth a save.
-type Fingerprint = (u64, Vec<UserId>, Vec<UserId>, Vec<UserId>);
+type Fingerprint = (u64, Vec<UserId>, Vec<UserId>, Vec<UserId>, Vec<QueueEntry>);
+
+/// What the suggestions were last made for: the item, the queue and the host.
+/// A change in any asks `Deps::suggest` again.
+type SuggestKey = (Option<String>, Vec<u64>, UserId);
 
 fn fingerprint(saved: &SavedRoom) -> Fingerprint {
     (
@@ -322,6 +327,7 @@ fn fingerprint(saved: &SavedRoom) -> Fingerprint {
         saved.members.iter().map(|m| m.user_id.clone()).collect(),
         saved.invited.clone(),
         saved.passes.clone(),
+        saved.queue.clone(),
     )
 }
 
@@ -341,6 +347,7 @@ struct Actor {
     next_gen: u64,
     waiters: HashMap<UserId, Vec<oneshot::Sender<JoinOutcome>>>,
     saved: Fingerprint,
+    suggest_key: SuggestKey,
     ended: bool,
     id: String,
     metrics: Arc<super::metrics::Metrics>,
@@ -384,6 +391,7 @@ pub(crate) fn spawn(
     };
     let actor = Actor {
         saved: fingerprint(&saved),
+        suggest_key: (None, Vec::new(), UserId::new()),
         id: saved.id,
         room,
         store,
@@ -505,6 +513,14 @@ impl Actor {
                 member,
                 command: Command::SetItem { item_id, file_id },
             }) => self.set_item(member, item_id, file_id).await,
+            Msg::Event(Event::Command {
+                member,
+                command: Command::QueueAdd { item_id, at },
+            }) => self.queue_add(member, item_id, QueueIntent::Add(at)).await,
+            Msg::Event(Event::Command {
+                member,
+                command: Command::QueueRequest { item_id },
+            }) => self.queue_add(member, item_id, QueueIntent::Request).await,
             Msg::Event(event) => {
                 if let Some((member, code)) = self.refuse_share(&event).await {
                     if let Some(c) = self.conns.get(&member) {
@@ -610,10 +626,7 @@ impl Actor {
                 choice: NextChoice::Share,
             } => match self.room.pending_item_id() {
                 Some(pending) => pending.to_string(),
-                None => {
-                    let current = self.room.snapshot().item_id?;
-                    self.deps.next_item(&current).await?.item_id
-                }
+                None => self.room.snapshot().up_next?.item_id,
             },
             _ => return None,
         };
@@ -682,33 +695,71 @@ impl Actor {
     /// Runs one piece of work and everything it causes, then saves.
     async fn process(&mut self, first: Work) {
         let mut queue = VecDeque::from([first]);
-        while let Some(work) = queue.pop_front() {
-            let now = (self.clock)();
-            let outs = match work {
-                Work::Event(event) => self.room.handle(now, event),
-                Work::NeedNext => {
-                    if let Some(event) = self.next_candidate().await {
-                        queue.push_back(Work::Event(event));
+        loop {
+            while let Some(work) = queue.pop_front() {
+                let now = (self.clock)();
+                let outs = match work {
+                    Work::Event(event) => self.room.handle(now, event),
+                    Work::NeedNext => {
+                        for event in self.next_events().await {
+                            queue.push_back(Work::Event(event));
+                        }
+                        continue;
                     }
-                    continue;
+                };
+                self.route(outs, &mut queue).await;
+                if self.ended {
+                    self.waiters.clear();
+                    return;
                 }
-            };
-            self.route(outs, &mut queue).await;
-            if self.ended {
-                self.waiters.clear();
-                return;
+            }
+            match self.suggest_event().await {
+                Some(event) => queue.push_back(Work::Event(event)),
+                None => break,
             }
         }
         self.persist().await;
     }
 
-    /// Looks up the next item and who cannot watch it.
-    async fn next_candidate(&self) -> Option<Event> {
+    /// What follows the title that ended: the head of the queue (an entry with
+    /// no file goes, and the next one is tried), else what `Deps::suggest`
+    /// gives. A queued title the host cannot watch goes in the room.
+    async fn next_events(&self) -> Vec<Event> {
         let snap = self.room.snapshot();
-        let next = self.deps.next_item(snap.item_id.as_deref()?).await?;
+        let mut events = Vec::new();
+        for entry in &snap.queue {
+            match self.deps.item_file(&entry.item_id, None).await {
+                None => events.push(Event::QueueDrop { id: entry.id }),
+                Some(file) => {
+                    let item = self.next_item_of(file, &snap).await;
+                    events.push(Event::NextQueued {
+                        entry: entry.id,
+                        item,
+                    });
+                    return events;
+                }
+            }
+        }
+        let Some(current) = snap.item_id.clone() else {
+            return events;
+        };
+        if let Some(found) = self
+            .suggest_for(&snap.host, &current, &snap.queue, 1)
+            .await
+            .into_iter()
+            .next()
+        {
+            let item = self.next_item_of(found.file, &snap).await;
+            events.push(Event::NextCandidate(Some(item)));
+        }
+        events
+    }
+
+    /// The next item for `file`, with who cannot watch it.
+    async fn next_item_of(&self, file: super::deps::ItemFile, snap: &Snapshot) -> NextItem {
         let mut no_access = Vec::new();
         for user in self.member_users() {
-            if !self.deps.own_access(&user, &next.item_id).await {
+            if !self.deps.own_access(&user, &file.item_id).await {
                 no_access.push(user);
             }
         }
@@ -717,15 +768,100 @@ impl Actor {
             .as_deref()
             .and_then(|id| self.room.member(id))
             .map(|m| m.user_id.clone())
-            .unwrap_or(snap.host);
-        let host_has_access = self.deps.own_access(&deciding, &next.item_id).await;
-        Some(Event::NextCandidate(Some(NextItem {
-            item_id: next.item_id,
-            file_id: next.file_id,
-            duration_ms: next.duration_ms,
+            .unwrap_or_else(|| snap.host.clone());
+        let host_has_access = self.deps.own_access(&deciding, &file.item_id).await;
+        NextItem {
+            item_id: file.item_id,
+            file_id: file.file_id,
+            duration_ms: file.duration_ms,
             no_access,
             host_has_access,
-        })))
+        }
+    }
+
+    /// What `Deps::suggest` gives for `current`, leaving out what the queue
+    /// holds. The room's history shapes it.
+    async fn suggest_for(
+        &self,
+        host: &str,
+        current: &str,
+        queue: &[QueueEntry],
+        limit: usize,
+    ) -> Vec<super::deps::Suggestion> {
+        let exclude: Vec<String> = std::iter::once(current.to_string())
+            .chain(queue.iter().map(|e| e.item_id.clone()))
+            .collect();
+        self.deps
+            .suggest(&super::deps::SuggestAsk {
+                current,
+                host,
+                exclude: &exclude,
+                history: self.room.history(),
+                limit,
+            })
+            .await
+    }
+
+    /// Asks for new suggestions when the item, the queue or the host changed
+    /// since the last ones.
+    async fn suggest_event(&mut self) -> Option<Event> {
+        let snap = self.room.snapshot();
+        let key: SuggestKey = (
+            snap.item_id.clone(),
+            snap.queue.iter().map(|e| e.id).collect(),
+            snap.host.clone(),
+        );
+        if key == self.suggest_key {
+            return None;
+        }
+        self.suggest_key = key;
+        let current = snap.item_id?;
+        let found = self
+            .suggest_for(&snap.host, &current, &snap.queue, SUGGESTED_MAX)
+            .await;
+        Some(Event::Suggested {
+            for_item: current,
+            suggestions: found
+                .into_iter()
+                .map(|f| Suggested {
+                    item_id: f.file.item_id,
+                    reason: f.reason,
+                })
+                .collect(),
+        })
+    }
+
+    /// Resolves a queue add or request and feeds the room the result. The room
+    /// decides who may; the file must exist and the sender must have their own
+    /// access to it, as for `set_item`.
+    async fn queue_add(&mut self, member: MemberId, item_id: String, intent: QueueIntent) {
+        let deny = |actor: &Self, code: &'static str| {
+            if let Some(c) = actor.conns.get(&member) {
+                let _ = c.tx.try_send(ServerEvent::Error(code));
+            }
+        };
+        let Some(sender) = self.room.member(&member).map(|m| m.user_id.clone()) else {
+            return;
+        };
+        if let Err(code) = self.room.queue_route(&member, intent) {
+            return deny(self, code);
+        }
+        let Some(file) = self.deps.item_file(&item_id, None).await else {
+            return deny(self, "no_file");
+        };
+        if !self.deps.own_access(&sender, &file.item_id).await {
+            return deny(self, "not_allowed");
+        }
+        let item_id = file.item_id;
+        let event = match intent {
+            QueueIntent::Add(at) => Event::QueueAdd {
+                member,
+                item_id,
+                at,
+            },
+            QueueIntent::Request => Event::QueueRequest { member, item_id },
+        };
+        self.process(Work::Event(event)).await;
     }
 
     fn member_users(&self) -> BTreeSet<UserId> {

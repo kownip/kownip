@@ -43,10 +43,10 @@ class FakeSocket implements DriverSocket {
   of(t: string) { return this.sent.filter((m) => m.t === t) }
 }
 
-const settings = { name: 'r', control: 'everyone', stall_policy: 'pause_once', auto_next: false, access: 'open', max_members: 8, gate_timeout_ms: 1000 } as const
+const settings = { name: 'r', control: 'everyone', stall_policy: 'pause_once', auto_next: false, access: 'open', max_members: 8, gate_timeout_ms: 1000, queue_adds: 'ask' } as const
 const room = (o: Partial<Room> = {}): Room => ({
   rev: 3, name: 'r', item_id: 1, file_id: 1, phase: 'paused', position_ms: 10_000, anchor: 0,
-  settings: { ...settings }, host: 7, waiting_on: [], ...o,
+  settings: { ...settings }, host: 7, waiting_on: [], queue: [], requests: [], suggested: [], ...o,
 })
 const member = (o: Partial<Member> = {}): Member => ({ id: 1, user_id: 7, name: 'a', connected: true, watching: true, gate: 'normal', stalled: false, own_access: true, ...o })
 

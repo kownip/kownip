@@ -20,7 +20,7 @@ DeviceUser(d) ==
 
 \* Ground-truth library own_access:
 \* - u1 owns ep1 and ep2
-\* - u2 owns ep1 only (lacks ep2, so HostSetItemEp2 / next_candidate test partial access!)
+\* - u2 owns ep1 only (lacks ep2, so HostSetItemEp2 / advance_to test partial access!)
 \* - u3 owns neither (joins via room pass)
 TrueOwnAccess(u, it) ==
     CASE it = "none" -> TRUE
@@ -313,7 +313,7 @@ StartPlaying ==
                    upNext, upNextNoAccess, pendingItem, pendingBy, pendingNoAccess,
                    autoNext, restoredOnce>>
 
-\* Item ends -> Room::end_item + Actor::next_candidate (actor.rs:693, room.rs:2216)
+\* Item ends -> Room::end_item + Actor::next_events with an empty queue (the queue is LoungeQueue) + Room::advance_to
 EndItemAndNextCandidate ==
     /\ ~over
     /\ phase = "playing"

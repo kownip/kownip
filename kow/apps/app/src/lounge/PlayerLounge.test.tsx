@@ -2,7 +2,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 import type { ReactNode } from 'react'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { LoungeContext, type Lounge } from './useLounge'
-import { MemberStrip, PlayerLounge, PromptQueue } from './PlayerLounge'
+import { MemberStrip, PlayerLounge, PromptQueue, StageUpNext } from './PlayerLounge'
 import { diffNotices, resolveJoinPrompt } from './roster'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { expectWire, makeLounge, makeMember, makeRoom } from './testing'
@@ -141,7 +141,7 @@ const upNext = (at: number) => ({ up_next: { item_id: 'm2', at } })
 test('up next: Play now and Cancel send next_now and cancel_next, and hover shows target details', () => {
   const l = room({ serverNow: () => 0 }, { phase: 'ended', ...upNext(10_000) })
   l.send = vi.fn(expectWire)
-  render(<PromptQueue lounge={l} upNextTarget={{ id: 'm2', title: 'Secure a Wife', sub: 'Show · S1 E2', place: 'S1 E2', placeLong: 'Season 1 · Episode 2' }} />)
+  render(withQuery(<PromptQueue lounge={l} upNextTarget={{ id: 'm2', title: 'Secure a Wife', sub: 'Show · S1 E2', place: 'S1 E2', placeLong: 'Season 1 · Episode 2' }} />))
   const playBtn = screen.getByRole('button', { name: 'Play now' })
   expect(playBtn).toHaveTextContent('Next episode10 s')
   fireEvent.pointerEnter(playBtn, { pointerType: 'mouse' })
@@ -150,6 +150,21 @@ test('up next: Play now and Cancel send next_now and cancel_next, and hover show
   expect(l.send).toHaveBeenLastCalledWith({ t: 'next_now' })
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
   expect(l.send).toHaveBeenLastCalledWith({ t: 'cancel_next' })
+})
+
+test('the stage shows the room countdown: "Up next" for a title that is not the next episode, with Play now', () => {
+  const l = room({ serverNow: () => 0 }, { phase: 'ended', ...upNext(7_000) })
+  l.send = vi.fn(expectWire)
+  render(withQuery(<LoungeContext.Provider value={l}><StageUpNext /></LoungeContext.Provider>))
+  const playBtn = screen.getByRole('button', { name: 'Play now' })
+  expect(playBtn).toHaveTextContent('Up next7 s')
+  fireEvent.click(playBtn)
+  expect(l.send).toHaveBeenLastCalledWith({ t: 'next_now' })
+})
+
+test('the stage shows no countdown while the room plays', () => {
+  render(withQuery(<LoungeContext.Provider value={room()}><StageUpNext /></LoungeContext.Provider>))
+  expect(screen.queryByRole('alertdialog', { name: 'Up next' })).toBeNull()
 })
 
 test('a member on their own is told so and can rejoin', () => {

@@ -9,7 +9,7 @@ import { useLoungeSession } from '../session'
 import { Head } from './sheetHead'
 
 /** How the room lets this person in, when it is not simply open. */
-function access(e: LoungeListEntry): { text: string; lock?: boolean } | undefined {
+export function access(e: LoungeListEntry): { text: string; lock?: boolean } | undefined {
   if (e.full) return { text: 'Full' }
   if (e.join === 'locked') return { text: 'Code needed', lock: true }
   if (e.join === 'invited') return { text: 'Invited' }
@@ -44,7 +44,7 @@ function RoomCard({ e, asking, onJoin, children }: { e: LoungeListEntry; asking:
 }
 
 /** The host's face with a crown, in front, and up to 3 other members behind it. */
-function Faces({ e }: { e: LoungeListEntry }) {
+export function Faces({ e }: { e: LoungeListEntry }) {
   const others = e.members.filter((m) => !sameId(m.id, e.host.id)).slice(0, 3)
   return (
     <span className="lg-faces" aria-hidden="true">
@@ -54,8 +54,9 @@ function Faces({ e }: { e: LoungeListEntry }) {
   )
 }
 
-/** The open rooms to join. A locked room asks for its code in place. The room this person is in is not listed again. */
-export function RoomList() {
+/** The rooms to join and what a Join does: a locked room asks for its code first (`asking`, `code`). The room this person
+    is in is not listed again (`ownListed`). */
+export function useRoomJoin() {
   const session = useLoungeSession()
   const list = useLoungeList()
   const [asking, setAsking] = useState<string | null>(null)
@@ -64,8 +65,15 @@ export function RoomList() {
     if (e.join === 'locked') { setAsking(asking === e.id ? null : e.id); setCode(''); return }
     session.enter({ id: e.id })
   }
+  const submitCode = (e: LoungeListEntry) => { if (code.trim()) session.enter({ id: e.id, code: code.trim() }) }
   const rooms = list.data?.filter((e) => !session.entered || !sameId(e.id, session.entered.id))
   const ownListed = !!session.entered && !!list.data && rooms!.length < list.data.length
+  return { list, rooms, ownListed, asking, code, setCode, join, submitCode }
+}
+
+/** The open rooms to join. A locked room asks for its code in place. The room this person is in is not listed again. */
+export function RoomList() {
+  const { list, rooms, ownListed, asking, code, setCode, join, submitCode } = useRoomJoin()
   return (
     <>
       {!!rooms?.length && (
@@ -73,7 +81,7 @@ export function RoomList() {
           {rooms.map((e) => (
             <RoomCard key={e.id} e={e} asking={asking === e.id} onJoin={() => join(e)}>
               {asking === e.id && (
-                <form className="lg-inline lg-room-code" onSubmit={(ev) => { ev.preventDefault(); if (code.trim()) session.enter({ id: e.id, code: code.trim() }) }}>
+                <form className="lg-inline lg-room-code" onSubmit={(ev) => { ev.preventDefault(); submitCode(e) }}>
                   <TextInput aria-label={`Code for ${e.name}`} placeholder="Room code" value={code} autoComplete="off" data-autofocus onChange={(ev) => setCode(ev.target.value)} />
                   <button type="submit" className="btn primary" disabled={!code.trim()}>Join</button>
                 </form>
@@ -94,13 +102,13 @@ export function RoomList() {
   )
 }
 
-/** The "Join with a code" field and its Join button. With `onCancel` it is the popover's version (see `FieldRow`). */
-export function JoinWithCode({ onCancel }: { onCancel?: () => void } = {}) {
+/** Join a room by its code: the typed text, what went wrong, and the call. */
+export function useJoinByCode() {
   const session = useLoungeSession()
   const [typed, setTyped] = useState('')
   const [problem, setProblem] = useState<string>()
   const [busy, setBusy] = useState(false)
-  const byCode = async () => {
+  const submit = async () => {
     const value = typed.trim()
     setBusy(true)
     setProblem(undefined)
@@ -113,9 +121,15 @@ export function JoinWithCode({ onCancel }: { onCancel?: () => void } = {}) {
       setBusy(false)
     }
   }
+  return { typed, change: (v: string) => { setTyped(v); setProblem(undefined) }, problem, busy, canSubmit: !busy && !!typed.trim(), submit }
+}
+
+/** The "Join with a code" field and its Join button. With `onCancel` it is the popover's version (see `FieldRow`). */
+export function JoinWithCode({ onCancel }: { onCancel?: () => void } = {}) {
+  const code = useJoinByCode()
   return (
-    <FieldRow from="join" label="Join with a code" placeholder="Join with a code" value={typed} onChange={(v) => { setTyped(v); setProblem(undefined) }}
-      canSubmit={!busy && !!typed.trim()} submitLabel="Join" icon={<JoinIcon />} onSubmit={() => void byCode()} onCancel={onCancel} problem={problem} />
+    <FieldRow from="join" label="Join with a code" placeholder="Join with a code" value={code.typed} onChange={code.change}
+      canSubmit={code.canSubmit} submitLabel="Join" icon={<JoinIcon />} onSubmit={() => void code.submit()} onCancel={onCancel} problem={code.problem} />
   )
 }
 

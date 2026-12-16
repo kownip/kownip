@@ -1,6 +1,6 @@
 // The Lounge widget's panel and the room view. The other views (rooms to join, members, settings, invite) are in views/.
 import { useCallback, useState } from 'react'
-import { InviteIcon, SlidersIcon } from '@kow/shared'
+import { InviteIcon, SlidersIcon, usePhone } from '@kow/shared'
 import { useOpenItem, useRawPlay } from '../player/context'
 import { useCurrentLounge } from '../queries/lounges'
 import { noTitle, sameId } from './roster'
@@ -14,13 +14,18 @@ import { Browse } from './views/Browse'
 import { ExitConfirm, RoomExit, useExit } from './views/Exit'
 import { IconAct, NowPlaying } from './views/NowPlaying'
 import { MemberList } from './views/Members'
+import { QueueBar } from './desk/QueueBar'
+import { Launcher } from './views/Launcher'
 
 type View = 'main' | 'settings' | 'invite'
 
 export function LoungePanel({ onClose, variant }: { onClose: () => void; variant: 'header' | 'player' }) {
   const lounge = useLounge()
   const session = useLoungeSession()
+  const phone = usePhone()
   const [view, setView] = useState<View>('main')
+  // The header menu on a wide window is the launcher; the phone sheet and the player's menu keep the full views.
+  if (variant === 'header' && !phone) return <Launcher onClose={onClose} />
   if (lounge?.room) {
     if (view === 'settings') return <SettingsView onBack={() => setView('main')} />
     if (view === 'invite') return <InviteView onBack={() => setView('main')} />
@@ -65,6 +70,7 @@ function RoomView({ onView, onClose, variant }: { onView: (v: View) => void; onC
         <p className="lg-note" role="status">{lounge.stoppedBy} stopped the video</p>
       ) : null}
       <RoomClock place="menu" />
+      <QueueBar />
       <MemberList />
       {asking ? (
         <ExitConfirm imHost={exit.imHost} heir={exit.heir?.name} onCancel={() => { setBack(true); setAsking(false) }} onLeave={exit.leave} onEnd={exit.end} />

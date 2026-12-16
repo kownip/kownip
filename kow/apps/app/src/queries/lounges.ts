@@ -1,9 +1,9 @@
 // The Lounge Room calls to moss. The socket itself is in lounge/socket.ts.
-import { skipToken, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { skipToken, useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { markOld } from '../changed'
 import { socketUrl } from './sockets'
 import { api, apiUrl, getConfig, imageWidthFor, on404, posterSrc, type components } from '@kow/shared'
-import { loadEpisode, loadItem, loadMovie, type Episode, type Movie } from './titleCalls'
+import { loadEpisode, loadItem, loadMovie, loadSeries, type Episode, type Movie } from './titleCalls'
 
 export type LoungeListEntry = components['schemas']['LoungeListEntry']
 export type LoungeInvitable = components['schemas']['LoungeInvitable']
@@ -75,6 +75,36 @@ export const useRoomItem = (id: string | number | null | undefined, kind: string
     queryFn: () => roomItem(String(id), kind, fileId == null ? null : String(fileId)),
     enabled: id != null, staleTime: 5 * 60_000,
   })
+
+/** What a queue card shows of a title: its name, a second line (an episode's number and name) and pictures to try in order. */
+export interface QueueCard { title: string; sub?: string; srcs: string[] }
+
+async function queueCard(id: string): Promise<QueueCard> {
+  const base = getConfig().apiBase
+  const width = imageWidthFor(160)
+  const pics = (urls: (string | undefined)[]) => urls.map((u) => posterSrc(u, base, width)).filter((u): u is string => !!u)
+  const item = await loadItem(id)
+  if (item.kind === 'movie') {
+    const m = item.movie
+    return { title: m.title, sub: m.year ? String(m.year) : undefined, srcs: pics([m.backdrop_url, m.poster_url]) }
+  }
+  const e = item.episode
+  const series = `/images/series/${encodeURIComponent(e.series_id)}`
+  const show = await loadSeries(e.series_id).then((s) => s.title, () => undefined)
+  const number = typeof e.number === 'number' ? `E${e.number}` : undefined
+  return {
+    title: show ?? e.title,
+    sub: show ? [number, e.title].filter(Boolean).join(' \u00b7 ') : number,
+    srcs: pics([e.thumb_url, `${series}/backdrop`, `${series}/poster`]),
+  }
+}
+
+export const useQueueCard = (id: string | number | null | undefined) =>
+  useQuery({ queryKey: ['lounge-queue-card', String(id)], queryFn: () => queueCard(String(id)), enabled: id != null, staleTime: 5 * 60_000 })
+
+/** `useQueueCard` for several titles at once (the host's list of requests). */
+export const useQueueCards = (ids: (string | number)[]) =>
+  useQueries({ queries: ids.map((id) => ({ queryKey: ['lounge-queue-card', String(id)], queryFn: () => queueCard(String(id)), staleTime: 5 * 60_000 })) }).map((q) => q.data)
 
 function refreshLounges(client: QueryClient) {
   markOld(client, LOUNGE_KEYS.preview)

@@ -18,6 +18,11 @@
     "resume_now": { "t": "resume_now" },
     "next_now": { "t": "next_now" },
     "set_item": { "t": "set_item", "item_id": "item-4242", "file_id": "file-4242" },
+    "queue_add": { "t": "queue_add", "item_id": "item-4243", "at": "next" },
+    "queue_request": { "t": "queue_request", "item_id": "item-4244" },
+    "request_answer": { "t": "request_answer", "id": 2, "accept": true },
+    "queue_remove": { "t": "queue_remove", "id": 4 },
+    "queue_move": { "t": "queue_move", "id": 5, "to": 0 },
     "clear_item": { "t": "clear_item" },
     "here": { "t": "here" },
     "away": { "t": "away" },
@@ -40,7 +45,8 @@
       "auto_next": false,
       "access": "hidden",
       "max_members": 11,
-      "gate_timeout_ms": 7000
+      "gate_timeout_ms": 7000,
+      "queue_adds": "host"
     }
   },
   "server": {
@@ -63,10 +69,14 @@
           "auto_next": true,
           "access": "open",
           "max_members": 8,
-          "gate_timeout_ms": 5000
+          "gate_timeout_ms": 5000,
+          "queue_adds": "ask"
         },
         "host": "u1",
-        "waiting_on": []
+        "waiting_on": [],
+        "queue": [],
+        "requests": [],
+        "suggested": []
       }
     },
     "pong": { "t": "pong", "c0": 4242.5, "s1": 1793275200010, "s2": 1793275200011 },
@@ -89,13 +99,23 @@
           "auto_next": false,
           "access": "hidden",
           "max_members": 16,
-          "gate_timeout_ms": 30000
+          "gate_timeout_ms": 30000,
+          "queue_adds": "anyone"
         },
         "host": "u1",
         "acting_host": "u2:dev-a",
         "waiting_on": ["u3:dev-b"],
         "changed_by": "u2:dev-a",
-        "up_next": { "item_id": "item-3", "at": 1793275260000 }
+        "up_next": { "item_id": "item-3", "at": 1793275260000 },
+        "queue": [
+          { "id": 4, "item_id": "item-5", "added_by": "u1" },
+          { "id": 5, "item_id": "item-6", "added_by": "u3" }
+        ],
+        "requests": [{ "id": 2, "item_id": "item-7", "by": "u3" }],
+        "suggested": [
+          { "item_id": "item-8", "reason": "next_episode" },
+          { "item_id": "item-9", "reason": "continue_watching" }
+        ]
       }
     },
     "members": {
@@ -159,10 +179,14 @@
           "auto_next": true,
           "access": "open",
           "max_members": 8,
-          "gate_timeout_ms": 5000
+          "gate_timeout_ms": 5000,
+          "queue_adds": "ask"
         },
         "host": "u1",
-        "waiting_on": []
+        "waiting_on": [],
+        "queue": [],
+        "requests": [],
+        "suggested": []
       }
     },
     "share_prompt_item": {

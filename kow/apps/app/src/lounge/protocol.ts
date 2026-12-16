@@ -18,7 +18,19 @@ export interface Settings {
   access: 'open' | 'closed' | 'hidden'
   max_members: number
   gate_timeout_ms: number
+  /** Who may add titles to the queue: the host only, members ask the host, or every member. */
+  queue_adds: QueueAdds
 }
+
+export type QueueAdds = 'host' | 'ask' | 'anyone'
+export type SuggestReason = 'next_episode' | 'next_in_collection' | 'continue_watching' | 'room_history' | 'latest_added' | 'same_genre' | 'latest_added_any' | 'pick'
+
+/** A queued title. `added_by` is a user id. */
+export interface QueueEntry { id: number; item_id: Id; added_by: Id }
+/** A member's open request to queue a title. `by` is a user id. */
+export interface QueueRequest { id: number; item_id: Id; by: Id }
+/** A title the room plays when the queue is empty. */
+export interface Suggested { item_id: Id; reason: SuggestReason }
 
 export interface Room {
   rev: number
@@ -38,6 +50,12 @@ export interface Room {
   /** The member whose command made the last playback change; absent for an automatic change. */
   changed_by?: Id
   up_next?: { item_id: Id; at?: number }
+  /** The queued titles, in play order. */
+  queue: QueueEntry[]
+  /** Open requests to queue a title. */
+  requests: QueueRequest[]
+  /** Up to five titles that play after the queue; none is queued. */
+  suggested: Suggested[]
 }
 
 export interface Member {
@@ -81,6 +99,11 @@ export type ClientMsg =
   | { t: 'next_now' }
   | { t: 'cancel_next' }
   | { t: 'set_item'; item_id: Id; file_id?: Id }
+  | { t: 'queue_add'; item_id: Id; at: 'next' | 'end' }
+  | { t: 'queue_request'; item_id: Id }
+  | { t: 'request_answer'; id: number; accept: boolean }
+  | { t: 'queue_remove'; id: number }
+  | { t: 'queue_move'; id: number; to: number }
   | { t: 'next_decision'; choice: 'share' | 'without' | 'stop' }
   | { t: 'share'; user_ids: Id[] }
   | { t: 'share_decision'; user_id: Id; allow: boolean }
@@ -133,6 +156,9 @@ function isRoom(v: unknown): v is Room {
     PHASES.includes(v.phase) &&
     isObj(v.settings) &&
     Array.isArray(v.waiting_on) &&
+    Array.isArray(v.queue) &&
+    Array.isArray(v.requests) &&
+    Array.isArray(v.suggested) &&
     (v.changed_by === undefined || isId(v.changed_by))
   )
 }

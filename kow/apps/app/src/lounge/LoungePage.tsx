@@ -19,9 +19,11 @@ import { RoomExit } from './views/Exit'
 import { InviteBody } from './views/Invite'
 import { MemberList } from './views/Members'
 import { RoomNow } from './views/NowPlaying'
+import { QueueBar } from './desk/QueueBar'
 import { SettingsFields, editableSettingsTabs } from './views/RoomSettings'
 import { findMe, isHostLike } from './roster'
 import { useLoungePlace } from './enabled'
+import { LoungeDesk } from './desk/LoungeDesk'
 import { useLoungeSession } from './session'
 import { useLounge } from './useLounge'
 import './LoungeWidget.css'
@@ -94,6 +96,7 @@ function InRoom() {
             : <button type="button" className="btn primary lgp-wide" onClick={openPlayer}>Open player</button>)}
         </div>
       </Section>
+      <QueueBar />
       <Section title="Members">
         <MemberList className="lgp-list" panel />
       </Section>
@@ -110,7 +113,12 @@ function InRoom() {
   )
 }
 
+/** `#/lounge`: the phone's page below, or the wide window's desk (desk/LoungeDesk.tsx). */
 export function LoungePage() {
+  return usePhoneLayout() ? <PhonePage /> : <LoungeDesk />
+}
+
+function PhonePage() {
   const navigate = useNavigate()
   const lounge = useLounge()
   const place = useLoungePlace()
@@ -137,17 +145,22 @@ export function LoungeInvitePage() {
   )
 }
 
-/** `#/lounge/settings`: Room settings category list, drilling into one page per section. Non-hosts see only the
-    sections they can actually change (`Sync` and `Debug`). */
+/** `#/lounge/settings`: Room settings category list, drilling into one page per section. A member who is not the
+    host can change only Device: the page shows its settings in place of a list of one. */
 export function LoungeSettingsPage() {
   const navigate = useNavigate()
   const lounge = useLounge()
   const like = !!lounge?.room && isHostLike(lounge.room, findMe(lounge.members, lounge.memberId))
   const tabs = editableSettingsTabs(like)
+  if (tabs.length === 1) return (
+    <SubPage title="Room Settings" backTo="/lounge">
+      <div className="lgp-stack"><SettingsFields section={tabs[0]!.id} /></div>
+    </SubPage>
+  )
   return (
-    <SubPage title="Room settings" backTo="/lounge">
+    <SubPage title="Room Settings" backTo="/lounge">
       <MoreGroup group={{
-        label: 'Room settings',
+        label: 'Room Settings',
         hideLabel: true,
         items: tabs.map((tab) => ({
           key: tab.id,
@@ -161,7 +174,7 @@ export function LoungeSettingsPage() {
   )
 }
 
-/** `#/lounge/settings/:section`: one Room settings section (`room`, `playback`, `sync`, `debug`) on its own page. */
+/** `#/lounge/settings/:section`: one Room settings section (`room`, `playback`, `device`) on its own page. */
 export function LoungeSettingsSectionPage() {
   const { section } = useParams()
   const lounge = useLounge()
@@ -170,8 +183,8 @@ export function LoungeSettingsSectionPage() {
   const tab = tabs.find((t) => t.id === section)
   if (lounge?.room && !tab) return <Navigate to="/lounge/settings" replace />
   return (
-    <SubPage title={tab?.label ?? 'Room settings'} backTo="/lounge/settings">
-      {tab && <div className="lgp-stack"><SettingsFields section={tab.id} hideReadOnly /></div>}
+    <SubPage title={tab?.label ?? 'Room Settings'} backTo="/lounge/settings">
+      {tab && <div className="lgp-stack"><SettingsFields section={tab.id} /></div>}
     </SubPage>
   )
 }

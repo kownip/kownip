@@ -53,6 +53,13 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
             "/../../migrations/0002_match_tried_at.sql"
         )),
     ),
+    (
+        "0003_lounge_queue",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../migrations/0003_lounge_queue.sql"
+        )),
+    ),
 ];
 
 const CREATE_MIGRATIONS_TABLE: &str = "CREATE TABLE IF NOT EXISTS schema_migrations (\n\tversion    TEXT PRIMARY KEY,\n\tapplied_at TEXT NOT NULL,\n\tchecksum   TEXT NOT NULL\n)";

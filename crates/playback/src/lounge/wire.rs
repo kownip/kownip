@@ -7,8 +7,8 @@ use serde_json::Value;
 
 use super::actor::ServerEvent;
 use super::room::{
-    Access, Caps, Command, Control, Gate, MemberView, NextChoice, Phase, SettingsPatch, Snapshot,
-    StallPolicy,
+    Access, Caps, Command, Control, Gate, MemberView, NextChoice, Phase, QueueAdds, QueueAt,
+    SettingsPatch, Snapshot, StallPolicy, SuggestReason,
 };
 use moss_platform::timestamp::{Duration, Timestamp, MILLISECOND};
 
@@ -48,6 +48,30 @@ pub struct SettingsOut {
     pub max_members: u8,
     /// The ready gate's timeout.
     pub gate_timeout_ms: i64,
+    /// Who may add titles to the queue.
+    pub queue_adds: QueueAdds,
+}
+
+/// One entry of `queue`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct QueueEntryOut {
+    /// The entry id.
+    pub id: u64,
+    /// The title.
+    pub item_id: String,
+    /// The account that queued it.
+    pub added_by: String,
+}
+
+/// One entry of `requests`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct QueueRequestOut {
+    /// The request id.
+    pub id: u64,
+    /// The title.
+    pub item_id: String,
+    /// The account that asks.
+    pub by: String,
 }
 
 /// `up_next`.
@@ -99,6 +123,23 @@ pub struct RoomOut {
     /// The next item.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub up_next: Option<UpNextOut>,
+    /// The queued titles, in play order.
+    pub queue: Vec<QueueEntryOut>,
+    /// Open requests to queue a title.
+    pub requests: Vec<QueueRequestOut>,
+    /// What plays after the queue: up to five titles, none of them queued.
+    pub suggested: Vec<SuggestedOut>,
+}
+
+/// One entry of `suggested`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SuggestedOut {
+    /// The title.
+    pub item_id: String,
+    /// Why: `next_episode`, `next_in_collection`, `continue_watching`,
+    /// `room_history`, `latest_added`, `same_genre`, `latest_added_any` or
+    /// `pick`.
+    pub reason: SuggestReason,
 }
 
 impl From<&Snapshot> for RoomOut {
@@ -125,6 +166,7 @@ impl From<&Snapshot> for RoomOut {
                 access: s.settings.access,
                 max_members: s.settings.max_members,
                 gate_timeout_ms: s.settings.gate_timeout.0 / MILLISECOND.0,
+                queue_adds: s.settings.queue_adds,
             },
             host: s.host.clone(),
             acting_host: s.acting_host.clone(),
@@ -134,6 +176,32 @@ impl From<&Snapshot> for RoomOut {
                 item_id: u.item_id.clone(),
                 at: u.at.map(|t| t.0),
             }),
+            queue: s
+                .queue
+                .iter()
+                .map(|e| QueueEntryOut {
+                    id: e.id,
+                    item_id: e.item_id.clone(),
+                    added_by: e.added_by.clone(),
+                })
+                .collect(),
+            requests: s
+                .requests
+                .iter()
+                .map(|r| QueueRequestOut {
+                    id: r.id,
+                    item_id: r.item_id.clone(),
+                    by: r.by.clone(),
+                })
+                .collect(),
+            suggested: s
+                .suggested
+                .iter()
+                .map(|g| SuggestedOut {
+                    item_id: g.item_id.clone(),
+                    reason: g.reason,
+                })
+                .collect(),
         }
     }
 }
@@ -419,6 +487,38 @@ pub enum ClientMsg {
         #[serde(default)]
         file_id: Option<String>,
     },
+    /// Add a title to the queue. The host adds at `next` or `end`; a member
+    /// adds at `end` when the room lets anyone add.
+    QueueAdd {
+        /// The item.
+        item_id: String,
+        /// Where it goes.
+        at: QueueAt,
+    },
+    /// Ask the host to add a title to the queue.
+    QueueRequest {
+        /// The item.
+        item_id: String,
+    },
+    /// The host's answer to a queue request.
+    RequestAnswer {
+        /// The request.
+        id: u64,
+        /// Add the title to the queue.
+        accept: bool,
+    },
+    /// Take an entry out of the queue (the host, or the member who added it).
+    QueueRemove {
+        /// The entry.
+        id: u64,
+    },
+    /// Move an entry to an index of the queue (the host).
+    QueueMove {
+        /// The entry.
+        id: u64,
+        /// The new index.
+        to: usize,
+    },
     /// Stop the title for everyone (host, or the acting host).
     ClearItem {},
     /// This device shows the room's player.
@@ -498,6 +598,9 @@ pub enum ClientMsg {
         /// New gate timeout.
         #[serde(default)]
         gate_timeout_ms: Option<i64>,
+        /// New rule for who adds titles to the queue.
+        #[serde(default)]
+        queue_adds: Option<QueueAdds>,
     },
 }
 
@@ -535,6 +638,11 @@ impl ClientMsg {
             ClientMsg::WaitFor { member } => Command::WaitFor { member },
             ClientMsg::ResumeNow {} => Command::ResumeNow,
             ClientMsg::SetItem { item_id, file_id } => Command::SetItem { item_id, file_id },
+            ClientMsg::QueueAdd { item_id, at } => Command::QueueAdd { item_id, at },
+            ClientMsg::QueueRequest { item_id } => Command::QueueRequest { item_id },
+            ClientMsg::RequestAnswer { id, accept } => Command::RequestAnswer { id, accept },
+            ClientMsg::QueueRemove { id } => Command::QueueRemove { id },
+            ClientMsg::QueueMove { id, to } => Command::QueueMove { id, to },
             ClientMsg::ClearItem {} => Command::ClearItem,
             ClientMsg::Here {} => Command::Here,
             ClientMsg::Away {} => Command::Away,
@@ -566,6 +674,7 @@ impl ClientMsg {
                 access,
                 max_members,
                 gate_timeout_ms,
+                queue_adds,
             } => Command::SetSettings(SettingsPatch {
                 name,
                 control,
@@ -574,6 +683,7 @@ impl ClientMsg {
                 access,
                 max_members,
                 gate_timeout: gate_timeout_ms.map(|ms| Duration(ms.saturating_mul(MILLISECOND.0))),
+                queue_adds,
             }),
         })
     }

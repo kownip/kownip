@@ -489,6 +489,13 @@ text, more turns). The join notice is the pill itself (it grows to show who star
 panel the Now Playing card is a `well`, the empty frame is `pending`, the status dots are `--positive`, `--control` and
 `--warning`, the progress fill `--accent` on `--surface-line`. New icons: `InviteIcon`, `LinkIcon`, `PowerIcon`.
 
+## Added with the Lounge page desk
+
+The Lounge page on a wide window (`apps/app/src/lounge/desk/`, `LoungeDesk.css`): no tokens. Surfaces are the material roles
+`panel` (the screen, the rail, the hero), `tile` (rooms), `pending` (the empty block) and `control` (Room settings, Invite).
+People status uses `--positive`, `--warning` and `--muted`. The player in stage mode (`.pl[data-mode="stage"]`,
+`PlayerHost.css`) adds no tokens; `.stage-slot` (`player/stage.css`) is a `--radius-panel` 16:9 box.
+
 ## Account button
 
 `AccountMenu` (`packages/shared/src/components/`, styles in `Avatar.css`): no new tokens. On desktop it is a

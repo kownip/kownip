@@ -11,6 +11,17 @@ export const isActing = (room: Room, m: Member): boolean => sameId(m.id, room.ac
 /** The host, or the member acting for them while they are away: who may change the room. */
 export const isHostLike = (room: Room, m: Member | undefined): boolean => !!m && (isHost(room, m) || isActing(room, m))
 
+/** One entry per user, in the order they joined: this member's own device for this user, else a connected device. */
+export function onePerUser(members: Member[], meId: Id | null): Member[] {
+  const seen = new Map<string, Member>()
+  for (const m of members) {
+    const key = String(m.user_id)
+    const had = seen.get(key)
+    if (!had || (sameId(m.id, meId) ? true : !sameId(had.id, meId) && !had.connected && m.connected)) seen.set(key, m)
+  }
+  return [...seen.values()]
+}
+
 /** One entry per user: the host's connected device, else any device. */
 export function hostOf(room: Room, members: Member[]): Member | undefined {
   const all = members.filter((m) => isHost(room, m))
@@ -106,6 +117,16 @@ export function stateLine(room: Room, members: Member[], serverNow: number): str
   return 'Paused'
 }
 
+/** What a member's Play of a title that is not the room's does: the host or acting host sends it now (`play`) or queues it,
+    a member adds it (`add`, the room lets anyone add), asks the host (`ask`), or cannot (`none`, the host adds only). */
+export type AddMode = 'host' | 'add' | 'ask' | 'none'
+
+export function addMode(room: Room, me: Member | undefined): AddMode {
+  if (isHostLike(room, me)) return 'host'
+  const rule = room.settings.queue_adds
+  return rule === 'anyone' ? 'add' : rule === 'ask' ? 'ask' : 'none'
+}
+
 /** True when this member may play, pause and seek. */
 export function canControl(room: Room | null, me: Member | undefined): boolean {
   if (!room) return true
@@ -133,6 +154,9 @@ export function roomErrorText(code: string): string | null {
     case 'no_file': return 'This title has no file to play.'
     case 'not_shareable': return 'This library cannot be shared.'
     case 'not_allowed': return 'Only the host can do this.'
+    case 'already_queued': return 'This title is already in the queue.'
+    case 'queue_full': return 'The queue is full.'
+    case 'too_many_requests': return 'Too many requests. Wait for the host.'
     default: return null
   }
 }

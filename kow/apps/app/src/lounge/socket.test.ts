@@ -35,7 +35,7 @@ class Fake implements WebSocketLike {
 
 const room = {
   rev: 1, name: 'r', item_id: 1, file_id: 1, phase: 'paused', position_ms: 0, anchor: 0,
-  settings: {}, host: 1, waiting_on: [],
+  settings: {}, host: 1, waiting_on: [], queue: [], requests: [], suggested: [],
 }
 
 let socks: Fake[]

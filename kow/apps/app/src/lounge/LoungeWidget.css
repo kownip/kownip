@@ -54,7 +54,13 @@
 .lg-still img { width: 100%; height: 100%; object-fit: cover; }
 /* With no poster (no title yet) the icon sits right on the glass, like the out-of-room button, not in a dark well. */
 .lg-pill .lg-still:not(:has(img)) { background: none; color: var(--text); }
-.lg-pill .lg-still svg { width: 18px; height: 18px; }
+.lg-pill .lg-still svg { width: var(--icon); height: var(--icon); }
+@media (min-width: 861px) {
+  /* Beside the name the bare icon takes only its own size: the 30px poster circle around it pushed the name away. */
+  .lg-pill .lg-still:not(:has(img)) { width: var(--icon); height: var(--icon); margin-left: 9px; }
+  /* The name ends the chip (no one else in the room): the same room after it as before the icon. */
+  .lg-pill .lg-btn:has(> .lg-txt:last-child) { padding-right: 16px; }
+}
 .lg-status { display: grid; place-items: center; flex: none; width: 14px; height: 14px; color: var(--text); }
 .lg-status:empty { display: none; }
 .lg-pill .lg-status svg { width: 12px; height: 12px; }
@@ -69,7 +75,7 @@
 @keyframes lg-bar { from { scale: 1 0.3; } to { scale: 1 1; } }
 
 /* The title. When it is wider than the pill it travels slowly to its end and back, resting at each end, with faded edges. */
-.lg-txt { display: block; flex: 0 1 auto; min-width: 0; margin: 0 -6px; padding: 0 6px; overflow: hidden; color: var(--text); font-size: var(--fs-xs); font-weight: 500; white-space: nowrap; }
+.lg-txt { display: block; flex: 0 1 auto; min-width: 0; margin: 0 -6px; padding: 0 6px; overflow: hidden; color: var(--text); font-size: var(--fs-sm); white-space: nowrap; }
 .lg-marq { display: inline-block; white-space: nowrap; }
 .lg-pill[data-marquee] .lg-txt { -webkit-mask-image: linear-gradient(90deg, transparent, #000 6px, #000 calc(100% - 6px), transparent); mask-image: linear-gradient(90deg, transparent, #000 6px, #000 calc(100% - 6px), transparent); }
 .lg-pill[data-marquee] .lg-marq { animation: lg-marquee calc(var(--dur-loop) * var(--lg-marquee-n, 6)) var(--ease-in-out) infinite; }
@@ -226,7 +232,6 @@ html[data-reduced-motion] .lg-marq { display: block; overflow: hidden; text-over
 
 /* The room's settings: the shared grouped list (SettingList). The name field fills the rest of its row, right-aligned. */
 .lg-settings { display: flex; flex-direction: column; }
-.lg-settings .lg-hint { margin-bottom: var(--space-md); }
 .lg-settings .kow-srow:has(.lg-name-input) .kow-srow-label { flex: none; }
 .lg-settings .kow-srow:has(.lg-name-input) .kow-srow-end { flex: 1; min-width: 0; }
 .lg-name-input { width: 100%; max-width: none; text-align: end; }
@@ -403,4 +408,37 @@ html[data-reduced-motion] .lg-marq { display: block; overflow: hidden; text-over
 }
 /* Compact setting rows inside the popover panel. */
 .lg-set-panel .kow-sgroup + .kow-sgroup { margin-top: 14px; }
-.lg-set-panel .lg-hint { margin-bottom: 10px; }
+
+/* ---- the header menu on a wide window: a launcher (views/Launcher.tsx) ---- */
+.lg-launch-lede { margin: -4px 4px 2px; color: var(--muted); font-size: var(--fs-xs); line-height: 1.45; }
+.lg-launch-label { margin: 6px 4px 0; color: var(--muted); font-size: var(--fs-xs); font-weight: 600; }
+.lg-launch-empty { margin: 0; padding: 14px 8px; border-radius: var(--radius-nested); background: var(--well); color: var(--muted); font-size: var(--fs-xs); text-align: center; }
+.lg-launch-list { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.lg-launch-row { display: flex; align-items: center; gap: 10px; padding: 6px; border-radius: var(--radius-item); }
+.lg-launch-thumb { display: grid; place-items: center; flex: none; width: 64px; aspect-ratio: 16 / 9; overflow: hidden; border-radius: var(--radius-item); background: var(--well); color: var(--muted); }
+.lg-launch-thumb img, .lg-launch-still img { width: 100%; height: 100%; object-fit: cover; }
+.lg-launch-thumb svg { width: var(--icon); height: var(--icon); }
+.lg-launch-now { position: relative; height: 140px; overflow: hidden; border-radius: var(--radius-nested); }
+.lg-launch-now[data-empty] { height: 84px; }
+.lg-launch-still { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); }
+.lg-launch-still::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 15%, color-mix(in srgb, var(--ground) 88%, transparent)); }
+.lg-launch-now[data-empty] .lg-launch-still { display: none; }
+.lg-launch-cap { position: absolute; left: 12px; right: 12px; bottom: 14px; display: flex; align-items: center; gap: 10px; }
+.lg-launch-what { display: grid; flex: 1; gap: 2px; min-width: 0; }
+.lg-launch-what b { font-size: var(--fs-md); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lg-launch-what span { color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.lg-launch-play { position: absolute; inset: 0; display: grid; place-items: center; border: 0; border-radius: inherit; background: transparent; color: var(--ground); cursor: pointer; transition: background-color var(--dur-fast) var(--ease-soft); }
+.lg-launch-play > span { display: grid; place-items: center; width: 52px; height: 52px; border-radius: 50%; background: var(--text); opacity: 0; scale: 0.85; transition: opacity var(--dur-fast) var(--ease-soft), scale var(--dur-base) var(--ease-elastic); }
+.lg-launch-play svg { width: 22px; height: 22px; fill: currentColor; translate: 1px 0; }
+.lg-launch-play:hover, .lg-launch-play:focus-visible:where([data-input-mode="keyboard"] *) { background: color-mix(in srgb, var(--ground) 35%, transparent); }
+.lg-launch-play:hover > span, .lg-launch-play:focus-visible:where([data-input-mode="keyboard"] *) > span { opacity: 1; scale: 1; }
+.lg-launch-play:active > span { scale: 0.94; transition-duration: var(--dur-fast); }
+.lg-launch-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; border-radius: 0; }
+.lg-launch-avs .avatar-disc { width: 26px; height: 26px; font-size: var(--fs-2xs); }
+.lg-launch-avs .lg-av + .lg-av { margin-left: -8px; }
+.lg-launch-warn { display: flex; align-items: center; gap: 6px; margin: 0; padding: 0 6px; color: var(--muted); font-size: var(--fs-xs); }
+.lg-launch-warn::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.lg-launch-warn[data-tone="warn"] { color: var(--warning); }
+.lg-launch-open { justify-content: center; gap: 6px; width: 100%; height: 44px; margin-top: 2px; padding: 0 16px; font-size: var(--fs-sm); white-space: nowrap; }
+.lg-launch-rest { padding: 2px 6px; color: var(--muted); font-size: var(--fs-xs); }
+.lg-launch-open svg { flex: none; width: 16px; height: 16px; }

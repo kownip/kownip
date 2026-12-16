@@ -19,7 +19,7 @@ export function useExit(done: () => void) {
 }
 
 /** Leave and End (host only). `form` is the panel's single Leave icon button (whose confirmation lets a host cancel,
-    leave, or end the room) or the page's full-width buttons. The page asks in a dialog (Leave only when someone else
+    leave, or end the room), or the page's full-width buttons. The page asks in a dialog (Leave only when someone else
     becomes host). The panel calls `onAsk`, and its bottom row changes to `ExitConfirm`. `focus` puts focus back on the
     Leave button after Cancel. */
 export function RoomExit({ done, form, onAsk, focus }: { done: () => void; form: 'icons' | 'buttons'; onAsk?: () => void; focus?: boolean }) {

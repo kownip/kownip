@@ -11,7 +11,7 @@ function MarkText({ kind }: { kind: MarkKind }) {
 }
 
 /** The colour of a member's status dot: in sync, quiet (idle or offline), or asking for attention. */
-const dotOf = (kind: MarkKind): 'sync' | 'quiet' | 'warn' => (kind === 'sync' ? 'sync' : kind === 'idle' || kind === 'offline' ? 'quiet' : 'warn')
+export const dotOf = (kind: MarkKind): 'sync' | 'quiet' | 'warn' => (kind === 'sync' ? 'sync' : kind === 'idle' || kind === 'offline' ? 'quiet' : 'warn')
 
 /** One member: avatar with the status dot, name, crown or Acting host, and the mark. With `actions` (the host or acting
     host looking at someone they may act on) the whole row is a button that opens a menu of them. */
@@ -43,24 +43,30 @@ export function MemberRow({ m, children, plain, actions }: { m: Member; children
   )
 }
 
-/** The members, each row with its menu for the host or acting host. Remove from room asks first. */
-export function MemberList({ className, panel }: { className?: string; panel?: boolean }) {
+/** What the host or acting host may do to each member, with Remove from room asking first. `confirm` is the dialog to render. */
+export function useMemberMenu(): { actionsFor: (m: Member) => MemberAction[]; confirm: ReactNode } {
   const lounge = useLounge()!
   const actionsFor = useMemberActions()
   const [removing, setRemoving] = useState<Member | null>(null)
+  const confirm = removing && (
+    <ConfirmDialog layer="page" title={`Remove ${removing.name}?`} confirmLabel="Remove from room" tone="danger"
+      onCancel={() => setRemoving(null)} onConfirm={() => { lounge.send({ t: 'kick', member: removing.id }); setRemoving(null) }}>
+      {removing.name} leaves the room now.
+    </ConfirmDialog>
+  )
+  return { actionsFor: (m) => actionsFor(m).map((x) => (x.id === 'kick' ? { ...x, onSelect: () => setRemoving(m) } : x)), confirm }
+}
+
+/** The members, each row with its menu for the host or acting host. Remove from room asks first. */
+export function MemberList({ className, panel }: { className?: string; panel?: boolean }) {
+  const lounge = useLounge()!
+  const { actionsFor, confirm } = useMemberMenu()
   return (
     <>
       <ul className={['lg-members', className].filter(Boolean).join(' ')} aria-label="Members" data-material={panel ? 'panel' : undefined}>
-        {lounge.members.map((m) => (
-          <MemberRow key={String(m.id)} m={m} actions={actionsFor(m).map((x) => (x.id === 'kick' ? { ...x, onSelect: () => setRemoving(m) } : x))} />
-        ))}
+        {lounge.members.map((m) => <MemberRow key={String(m.id)} m={m} actions={actionsFor(m)} />)}
       </ul>
-      {removing && (
-        <ConfirmDialog layer="page" title={`Remove ${removing.name}?`} confirmLabel="Remove from room" tone="danger"
-          onCancel={() => setRemoving(null)} onConfirm={() => { lounge.send({ t: 'kick', member: removing.id }); setRemoving(null) }}>
-          {removing.name} leaves the room now.
-        </ConfirmDialog>
-      )}
+      {confirm}
     </>
   )
 }

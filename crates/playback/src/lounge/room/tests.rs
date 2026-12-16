@@ -1009,3 +1009,551 @@ fn next_episode_waits_for_every_watching_member_including_joining_and_here_durin
     sim.ready("c");
     assert_eq!(sim.snap().phase, Phase::Playing);
 }
+
+// ---- queue, requests and suggestions ----
+
+impl Sim {
+    fn queue_add(&mut self, member: &str, item: &str, at: QueueAt) -> Vec<Out> {
+        self.event(Event::QueueAdd {
+            member: member.into(),
+            item_id: item.into(),
+            at,
+        })
+    }
+
+    fn queue_request(&mut self, member: &str, item: &str) -> Vec<Out> {
+        self.event(Event::QueueRequest {
+            member: member.into(),
+            item_id: item.into(),
+        })
+    }
+
+    fn queued_items(&self) -> Vec<String> {
+        self.snap().queue.into_iter().map(|e| e.item_id).collect()
+    }
+
+    fn queue_adds(&mut self, rule: QueueAdds) {
+        self.set(
+            "a",
+            SettingsPatch {
+                queue_adds: Some(rule),
+                ..patch()
+            },
+        );
+    }
+
+    fn entry_of(&self, item: &str) -> u64 {
+        self.snap()
+            .queue
+            .iter()
+            .find(|e| e.item_id == item)
+            .expect("queued")
+            .id
+    }
+
+    /// The room is Ended with `queued` in its queue and `members` in it.
+    fn ended_with_queue(members: &[&str], queued: &[&str]) -> Sim {
+        let mut sim = Sim::playing_with(members);
+        for q in queued {
+            sim.queue_add("a", q, QueueAt::End);
+        }
+        sim.advance(DURATION);
+        let outs = sim.event(Event::Tick);
+        assert!(has_out(&outs, |o| matches!(o, Out::NeedNext)));
+        sim
+    }
+}
+
+fn queued_next(sim: &mut Sim, entry: u64, item: &str) -> Vec<Out> {
+    let mut next = next_item(&[], true);
+    next.item_id = item.into();
+    sim.event(Event::NextQueued { entry, item: next })
+}
+
+#[test]
+fn the_default_rule_is_ask_and_an_old_settings_row_reads_back_with_it() {
+    assert_eq!(Settings::default().queue_adds, QueueAdds::Ask);
+    let old = r#"{"name":"n","control":"everyone","stall_policy":"pause_once","auto_next":true,
+        "access":"open","max_members":8,"gate_timeout":5000}"#;
+    let settings: Settings = serde_json::from_str(old).expect("old row");
+    assert_eq!(settings.queue_adds, QueueAdds::Ask);
+}
+
+#[test]
+fn the_host_adds_at_the_front_and_at_the_end() {
+    let mut sim = Sim::paused_with(&["a", "b"]);
+    sim.queue_add("a", "x", QueueAt::End);
+    sim.queue_add("a", "y", QueueAt::End);
+    sim.queue_add("a", "z", QueueAt::Next);
+    assert_eq!(sim.queued_items(), ["z", "x", "y"]);
+    let ids: BTreeSet<u64> = sim.snap().queue.iter().map(|e| e.id).collect();
+    assert_eq!(ids.len(), 3);
+    assert!(sim.snap().queue.iter().all(|e| e.added_by == "u-host"));
+    // The queue does not move the playback revision.
+    let rev = sim.rev();
+    sim.queue_add("a", "w", QueueAt::End);
+    assert_eq!(sim.rev(), rev);
+}
+
+#[test]
+fn the_acting_host_adds_like_the_host() {
+    let mut sim = Sim::playing_with(&["a", "b", "c"]);
+    sim.drop_member("a");
+    sim.advance(HANDOFF_DELAY);
+    sim.event(Event::Tick);
+    assert_eq!(sim.acting().as_deref(), Some("b"));
+    let outs = sim.queue_add("b", "x", QueueAt::Next);
+    assert!(!has_error(&outs, "not_allowed"));
+    assert_eq!(sim.queued_items(), ["x"]);
+    sim.queue_add("b", "y", QueueAt::End);
+    let y = sim.entry_of("y");
+    assert!(!has_error(
+        &sim.cmd("b", Command::QueueMove { id: y, to: 0 }),
+        "not_allowed"
+    ));
+    assert_eq!(sim.queued_items(), ["y", "x"]);
+}
+
+#[test]
+fn a_member_adds_by_the_rule_of_the_room() {
+    // Only the host: nothing.
+    let mut sim = Sim::paused_with(&["a", "b"]);
+    sim.queue_adds(QueueAdds::Host);
+    assert!(has_error(
+        &sim.queue_add("b", "x", QueueAt::End),
+        "not_allowed"
+    ));
+    assert!(has_error(&sim.queue_request("b", "x"), "not_allowed"));
+    assert!(sim.snap().queue.is_empty() && sim.snap().requests.is_empty());
+
+    // Ask the host: a request, never an add.
+    sim.queue_adds(QueueAdds::Ask);
+    assert!(has_error(
+        &sim.queue_add("b", "x", QueueAt::End),
+        "not_allowed"
+    ));
+    assert!(!has_error(&sim.queue_request("b", "x"), "not_allowed"));
+    assert!(sim.snap().queue.is_empty());
+    assert_eq!(sim.snap().requests.len(), 1);
+    assert_eq!(sim.snap().requests[0].by, "b");
+
+    // Anyone: at the end only; a request is an add at the end.
+    sim.queue_adds(QueueAdds::Anyone);
+    assert!(sim.snap().requests.is_empty(), "requests end with `ask`");
+    assert!(has_error(
+        &sim.queue_add("b", "x", QueueAt::Next),
+        "not_allowed"
+    ));
+    sim.queue_add("a", "first", QueueAt::End);
+    assert!(!has_error(
+        &sim.queue_add("b", "y", QueueAt::End),
+        "not_allowed"
+    ));
+    sim.queue_request("b", "z");
+    assert_eq!(sim.queued_items(), ["first", "y", "z"]);
+    assert_eq!(sim.snap().queue[1].added_by, "b");
+}
+
+#[test]
+fn a_title_is_queued_once() {
+    let mut sim = Sim::paused_with(&["a"]);
+    sim.queue_add("a", "x", QueueAt::End);
+    assert!(has_error(
+        &sim.queue_add("a", "x", QueueAt::Next),
+        "already_queued"
+    ));
+    assert_eq!(sim.queued_items(), ["x"]);
+}
+
+#[test]
+fn the_queue_holds_fifty_titles() {
+    let mut sim = Sim::paused_with(&["a"]);
+    for n in 0..QUEUE_MAX {
+        let outs = sim.queue_add("a", &format!("t{n}"), QueueAt::End);
+        assert!(!has_error(&outs, "queue_full"), "{n}");
+    }
+    assert!(has_error(
+        &sim.queue_add("a", "one more", QueueAt::End),
+        "queue_full"
+    ));
+    assert_eq!(sim.snap().queue.len(), QUEUE_MAX);
+}
+
+#[test]
+fn requests_are_capped_for_a_user_and_for_the_room() {
+    let mut sim = Sim::paused_with(&["a", "b"]);
+    for n in 0..REQUESTS_PER_USER {
+        assert!(!has_error(
+            &sim.queue_request("b", &format!("r{n}")),
+            "too_many_requests"
+        ));
+    }
+    assert!(has_error(
+        &sim.queue_request("b", "r9"),
+        "too_many_requests"
+    ));
+    assert!(has_error(&sim.queue_request("b", "r0"), "already_queued"));
+
+    // Seven more users fill the room's 20 places (3 each).
+    sim.set(
+        "a",
+        SettingsPatch {
+            max_members: Some(16),
+            ..patch()
+        },
+    );
+    for n in 0..6 {
+        let user = format!("m{n}");
+        sim.join(&user);
+        for k in 0..REQUESTS_PER_USER {
+            sim.queue_request(&user, &format!("{user}-{k}"));
+        }
+    }
+    assert_eq!(sim.snap().requests.len(), REQUESTS_MAX);
+    sim.join("late");
+    assert!(has_error(
+        &sim.queue_request("late", "x"),
+        "too_many_requests"
+    ));
+}
+
+#[test]
+fn the_host_accepts_or_declines_a_request() {
+    let mut sim = Sim::paused_with(&["a", "b"]);
+    sim.queue_add("a", "first", QueueAt::End);
+    sim.queue_request("b", "x");
+    sim.queue_request("b", "y");
+    let (x, y) = (sim.snap().requests[0].id, sim.snap().requests[1].id);
+    let answer = |id, accept| Command::RequestAnswer { id, accept };
+    // A member cannot answer.
+    assert!(has_error(&sim.cmd("b", answer(x, true)), "not_allowed"));
+    assert_eq!(sim.snap().requests.len(), 2);
+    // Accept: the title joins the end, as the asking user's.
+    sim.cmd("a", answer(x, true));
+    assert_eq!(sim.queued_items(), ["first", "x"]);
+    assert_eq!(sim.snap().queue[1].added_by, "b");
+    // Decline: nothing is queued.
+    sim.cmd("a", answer(y, false));
+    assert!(sim.snap().requests.is_empty());
+    assert_eq!(sim.queued_items(), ["first", "x"]);
+    // An old id is no error.
+    assert!(!has_error(&sim.cmd("a", answer(y, true)), "not_allowed"));
+}
+
+#[test]
+fn a_full_queue_keeps_the_request_for_the_host() {
+    let mut sim = Sim::paused_with(&["a", "b"]);
+    sim.queue_request("b", "x");
+    for n in 0..QUEUE_MAX {
+        sim.queue_add("a", &format!("t{n}"), QueueAt::End);
+    }
+    let id = sim.snap().requests[0].id;
+    let outs = sim.cmd("a", Command::RequestAnswer { id, accept: true });
+    assert!(has_error(&outs, "queue_full"));
+    assert_eq!(sim.snap().requests.len(), 1);
+}
+
+#[test]
+fn a_request_ends_when_its_user_leaves_or_the_rule_leaves_ask() {
+    let mut sim = Sim::paused_with(&["a", "b", "c"]);
+    sim.queue_request("b", "x");
+    sim.queue_request("c", "y");
+    sim.cmd("b", Command::Leave);
+    assert_eq!(sim.snap().requests.len(), 1);
+    assert_eq!(sim.snap().requests[0].by, "c");
+    sim.queue_adds(QueueAdds::Host);
+    assert!(sim.snap().requests.is_empty());
+    sim.queue_adds(QueueAdds::Ask);
+    assert!(sim.snap().requests.is_empty(), "they do not come back");
+}
+
+#[test]
+fn a_member_removes_only_their_own_entry() {
+    let mut sim = Sim::paused_with(&["a", "b", "c"]);
+    sim.queue_adds(QueueAdds::Anyone);
+    sim.queue_add("a", "host's", QueueAt::End);
+    sim.queue_add("b", "b's", QueueAt::End);
+    sim.queue_add("c", "c's", QueueAt::End);
+    let id = |sim: &Sim, item: &str| sim.entry_of(item);
+    let (h, b) = (id(&sim, "host's"), id(&sim, "b's"));
+    assert!(has_error(
+        &sim.cmd("b", Command::QueueRemove { id: h }),
+        "not_allowed"
+    ));
+    sim.cmd("b", Command::QueueRemove { id: b });
+    assert_eq!(sim.queued_items(), ["host's", "c's"]);
+    // The host removes any entry.
+    let c = id(&sim, "c's");
+    sim.cmd("a", Command::QueueRemove { id: c });
+    assert_eq!(sim.queued_items(), ["host's"]);
+    // An entry that is gone is no error.
+    assert!(!has_error(
+        &sim.cmd("a", Command::QueueRemove { id: c }),
+        "not_allowed"
+    ));
+}
+
+#[test]
+fn only_the_host_moves_entries() {
+    let mut sim = Sim::paused_with(&["a", "b"]);
+    sim.queue_adds(QueueAdds::Anyone);
+    for item in ["x", "y", "z"] {
+        sim.queue_add("b", item, QueueAt::End);
+    }
+    let z = sim.entry_of("z");
+    assert!(has_error(
+        &sim.cmd("b", Command::QueueMove { id: z, to: 0 }),
+        "not_allowed"
+    ));
+    sim.cmd("a", Command::QueueMove { id: z, to: 0 });
+    assert_eq!(sim.queued_items(), ["z", "x", "y"]);
+    sim.cmd("a", Command::QueueMove { id: z, to: 99 });
+    assert_eq!(sim.queued_items(), ["x", "y", "z"]);
+}
+
+#[test]
+fn the_queue_plays_first_and_the_entry_goes_when_the_room_switches() {
+    let mut sim = Sim::ended_with_queue(&["a", "b"], &["x", "y"]);
+    let x = sim.entry_of("x");
+    let outs = queued_next(&mut sim, x, "x");
+    assert!(!has_out(&outs, |o| matches!(o, Out::Ended { .. })));
+    let up = sim.snap().up_next.expect("countdown");
+    assert_eq!(up.item_id, "x");
+    assert!(up.at.is_some());
+    assert_eq!(
+        sim.queued_items(),
+        ["x", "y"],
+        "still queued during the countdown"
+    );
+    sim.advance(UP_NEXT);
+    sim.event(Event::Tick);
+    assert_eq!(sim.snap().item_id.as_deref(), Some("x"));
+    assert_eq!(sim.queued_items(), ["y"]);
+}
+
+#[test]
+fn stopping_the_countdown_keeps_the_entry() {
+    let mut sim = Sim::ended_with_queue(&["a", "b"], &["x"]);
+    let x = sim.entry_of("x");
+    queued_next(&mut sim, x, "x");
+    sim.cmd("a", Command::CancelNext);
+    assert_eq!(sim.snap().up_next, None);
+    assert_eq!(sim.queued_items(), ["x"]);
+}
+
+#[test]
+fn play_now_keeps_the_queue_but_takes_out_the_title_it_plays() {
+    let mut sim = Sim::playing_with(&["a", "b"]);
+    sim.queue_add("a", "x", QueueAt::End);
+    sim.queue_add("a", "item2", QueueAt::End);
+    sim.set_item("a", next_item(&[], true));
+    assert_eq!(sim.snap().item_id.as_deref(), Some("item2"));
+    assert_eq!(sim.queued_items(), ["x"]);
+}
+
+#[test]
+fn a_queued_title_the_host_cannot_watch_goes_and_the_actor_looks_again() {
+    let mut sim = Sim::ended_with_queue(&["a", "b"], &["x", "y"]);
+    let x = sim.entry_of("x");
+    let mut item = next_item(&[], false);
+    item.item_id = "x".into();
+    let outs = sim.event(Event::NextQueued { entry: x, item });
+    assert!(has_out(&outs, |o| matches!(o, Out::NeedNext)));
+    assert!(!has_out(&outs, |o| matches!(o, Out::Ended { .. })));
+    assert_eq!(sim.queued_items(), ["y"]);
+}
+
+#[test]
+fn an_answer_for_a_gone_entry_or_with_auto_next_off_is_ignored() {
+    let mut sim = Sim::ended_with_queue(&["a", "b"], &["x"]);
+    let x = sim.entry_of("x");
+    sim.cmd("a", Command::QueueRemove { id: x });
+    queued_next(&mut sim, x, "x");
+    assert_eq!(sim.snap().up_next, None);
+
+    let mut sim = Sim::ended_with_queue(&["a", "b"], &["x"]);
+    let x = sim.entry_of("x");
+    sim.set(
+        "a",
+        SettingsPatch {
+            auto_next: Some(false),
+            ..patch()
+        },
+    );
+    queued_next(&mut sim, x, "x");
+    assert_eq!(sim.snap().up_next, None);
+    assert_eq!(sim.queued_items(), ["x"], "auto_next off keeps the queue");
+}
+
+#[test]
+fn a_queued_title_without_files_is_dropped() {
+    let mut sim = Sim::ended_with_queue(&["a", "b"], &["x", "y"]);
+    let x = sim.entry_of("x");
+    sim.event(Event::QueueDrop { id: x });
+    assert_eq!(sim.queued_items(), ["y"]);
+}
+
+#[test]
+fn removing_the_entry_that_counts_down_asks_for_the_next_title() {
+    let mut sim = Sim::ended_with_queue(&["a", "b"], &["x"]);
+    let x = sim.entry_of("x");
+    queued_next(&mut sim, x, "x");
+    let outs = sim.cmd("a", Command::QueueRemove { id: x });
+    assert!(has_out(&outs, |o| matches!(o, Out::NeedNext)));
+    assert_eq!(sim.snap().up_next, None);
+}
+
+#[test]
+fn an_add_to_a_room_that_waits_at_the_end_starts_the_queue() {
+    // Nothing follows: the room waits.
+    let mut sim = Sim::ended_with(&["a", "b"]);
+    let outs = sim.queue_add("a", "x", QueueAt::End);
+    assert!(has_out(&outs, |o| matches!(o, Out::NeedNext)));
+    // A countdown for a suggested title gives way to the queue.
+    let mut sim = Sim::ended_with(&["a", "b"]);
+    sim.candidate(next_item(&[], true));
+    assert!(sim.snap().up_next.is_some());
+    let outs = sim.queue_add("a", "x", QueueAt::Next);
+    assert!(has_out(&outs, |o| matches!(o, Out::NeedNext)));
+    assert_eq!(sim.snap().up_next, None);
+    // A second add changes nothing for a countdown that is the queue's.
+    let x = sim.entry_of("x");
+    queued_next(&mut sim, x, "x");
+    let outs = sim.queue_add("a", "y", QueueAt::End);
+    assert!(!has_out(&outs, |o| matches!(o, Out::NeedNext)));
+    assert_eq!(sim.snap().up_next.expect("still").item_id, "x");
+    // Play next during the countdown: the new head counts down instead.
+    let outs = sim.queue_add("a", "z", QueueAt::Next);
+    assert!(has_out(&outs, |o| matches!(o, Out::NeedNext)));
+    assert_eq!(sim.snap().up_next, None);
+    assert_eq!(sim.queued_items(), ["z", "x", "y"]);
+}
+
+#[test]
+fn moving_another_entry_to_the_front_replaces_the_countdown() {
+    let mut sim = Sim::ended_with_queue(&["a", "b"], &["x", "y"]);
+    let x = sim.entry_of("x");
+    queued_next(&mut sim, x, "x");
+    // A move behind the head changes nothing.
+    let y = sim.entry_of("y");
+    let outs = sim.cmd("a", Command::QueueMove { id: y, to: 1 });
+    assert!(!has_out(&outs, |o| matches!(o, Out::NeedNext)));
+    assert_eq!(sim.snap().up_next.expect("still").item_id, "x");
+    let outs = sim.cmd("a", Command::QueueMove { id: y, to: 0 });
+    assert!(has_out(&outs, |o| matches!(o, Out::NeedNext)));
+    assert_eq!(sim.snap().up_next, None);
+}
+
+fn suggestion(item: &str, reason: SuggestReason) -> Suggested {
+    Suggested {
+        item_id: item.into(),
+        reason,
+    }
+}
+
+#[test]
+fn suggestions_are_kept_for_the_current_title_only_and_never_hold_a_queued_one() {
+    let mut sim = Sim::paused_with(&["a"]);
+    sim.queue_add("a", "queued", QueueAt::End);
+    let list = vec![
+        suggestion("queued", SuggestReason::NextEpisode),
+        suggestion("s1", SuggestReason::ContinueWatching),
+        suggestion("s2", SuggestReason::Pick),
+    ];
+    // A stale answer, made for another title, is ignored.
+    sim.event(Event::Suggested {
+        for_item: "other".into(),
+        suggestions: list.clone(),
+    });
+    assert!(sim.snap().suggested.is_empty());
+    sim.event(Event::Suggested {
+        for_item: "item".into(),
+        suggestions: list,
+    });
+    assert_eq!(
+        sim.snap().suggested,
+        [
+            suggestion("s1", SuggestReason::ContinueWatching),
+            suggestion("s2", SuggestReason::Pick)
+        ]
+    );
+    // Queueing a suggestion takes it off the list.
+    sim.queue_add("a", "s1", QueueAt::End);
+    assert_eq!(
+        sim.snap().suggested,
+        [suggestion("s2", SuggestReason::Pick)]
+    );
+    // A new title clears the list.
+    sim.set_item("a", next_item(&[], true));
+    assert!(sim.snap().suggested.is_empty());
+}
+
+#[test]
+fn at_most_five_titles_are_suggested() {
+    let mut sim = Sim::paused_with(&["a"]);
+    let list = (0..9)
+        .map(|n| suggestion(&format!("s{n}"), SuggestReason::LatestAddedAny))
+        .collect();
+    sim.event(Event::Suggested {
+        for_item: "item".into(),
+        suggestions: list,
+    });
+    assert_eq!(sim.snap().suggested.len(), SUGGESTED_MAX);
+}
+
+#[test]
+fn a_restored_room_keeps_its_queue_history_and_entry_counter() {
+    let mut sim = Sim::paused_with(&["a", "b"]);
+    sim.queue_add("a", "x", QueueAt::End);
+    sim.queue_add("a", "y", QueueAt::End);
+    sim.set_item("a", next_item(&[], true));
+    let before = sim.snap().queue;
+    let saved = sim.room.save(sim.now);
+    assert_eq!(saved.history, ["item2", "item"]);
+    let (mut restored, _) = Room::restore(saved, sim.now);
+    assert_eq!(restored.snapshot().queue, before);
+    assert_eq!(restored.history(), ["item2", "item"]);
+    restored.handle(
+        sim.now,
+        Event::Join {
+            member: "a".into(),
+            user_id: "u-host".into(),
+            name: "a".into(),
+            caps: Caps { rate: true },
+            own_access: true,
+            via_code: false,
+        },
+    );
+    restored.handle(
+        sim.now,
+        Event::QueueAdd {
+            member: "a".into(),
+            item_id: "z".into(),
+            at: QueueAt::End,
+        },
+    );
+    let ids: BTreeSet<u64> = restored.snapshot().queue.iter().map(|e| e.id).collect();
+    assert_eq!(ids.len(), 3, "a new entry never reuses an id");
+    // Requests and suggestions are not saved.
+    assert!(restored.snapshot().requests.is_empty());
+    assert!(restored.snapshot().suggested.is_empty());
+}
+
+#[test]
+fn the_history_keeps_twenty_titles_the_latest_first_without_repeats() {
+    let mut sim = Sim::paused_with(&["a"]);
+    for n in 0..25 {
+        let mut item = next_item(&[], true);
+        item.item_id = format!("t{n}");
+        item.file_id = format!("f{n}");
+        sim.set_item("a", item);
+    }
+    let mut again = next_item(&[], true);
+    again.item_id = "t20".into();
+    again.file_id = "f20".into();
+    sim.set_item("a", again);
+    let history = sim.room.history();
+    assert_eq!(history.len(), HISTORY_MAX);
+    assert_eq!(history[0], "t20");
+    assert_eq!(history.iter().filter(|h| *h == "t20").count(), 1);
+}

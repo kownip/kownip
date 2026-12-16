@@ -26,20 +26,12 @@ export function InviteBody() {
   const id = session.entered?.id
   const room = lounge.room!
   const like = isHostLike(room, findMe(lounge.members, lounge.memberId))
-  const code = useCurrentLounge().data?.code
   const [find, setFind] = useState('')
   const [sent, setSent] = useState<string[]>([])
   const [ask, setAsk] = useState<LoungeInvitable | null>(null)
-  const [copied, setCopied] = useState<'link' | 'code' | null>(null)
   // Only the host or acting host gets the people to invite.
   const people = useInvitable(like ? id : undefined)
   const shown = (people.data ?? []).filter((u) => u.name.toLowerCase().includes(find.trim().toLowerCase()))
-  const link = code ? inviteLink(code) : ''
-  const copy = (what: 'link' | 'code') => {
-    const text = what === 'link' ? link : code
-    if (!text) return
-    void navigator.clipboard?.writeText(text).then(() => { setCopied(what); window.setTimeout(() => setCopied(null), 2000) })
-  }
   const uninvite = (u: LoungeInvitable) => {
     lounge.send({ t: 'uninvite', user_id: u.id })
     setSent((list) => list.filter((id) => id !== u.id))
@@ -81,17 +73,32 @@ export function InviteBody() {
         </>
       )}
       <h3 className="lg-sub">Share</h3>
-      <div className="lg-code" data-material="well">
-        <span className="lg-code-text"><span>Room code</span><b>{code ?? '…'}</b></span>
-        <IconAct label={copied === 'link' ? 'Copied' : 'Copy invite link'} disabled={!code} onClick={() => copy('link')}>{copied === 'link' ? <CheckIcon /> : <LinkIcon />}</IconAct>
-        <IconAct label={copied === 'code' ? 'Copied' : 'Copy code'} disabled={!code} onClick={() => copy('code')}>{copied === 'code' ? <CheckIcon /> : <CloneIcon />}</IconAct>
-      </div>
+      <CodeCard />
       {ask && (
         <ConfirmDialog layer="page" title="Share this title?" confirmLabel="Share" onCancel={() => setAsk(null)} onConfirm={() => invite(ask, true)}>
           {ask.name} can't access this title. Share it for this room?
         </ConfirmDialog>
       )}
     </>
+  )
+}
+
+/** The room code with Copy invite link and Copy code. */
+export function CodeCard() {
+  const code = useCurrentLounge().data?.code
+  const [copied, setCopied] = useState<'link' | 'code' | null>(null)
+  const link = code ? inviteLink(code) : ''
+  const copy = (what: 'link' | 'code') => {
+    const text = what === 'link' ? link : code
+    if (!text) return
+    void navigator.clipboard?.writeText(text).then(() => { setCopied(what); window.setTimeout(() => setCopied(null), 2000) })
+  }
+  return (
+    <div className="lg-code" data-material="well">
+      <span className="lg-code-text"><span>Room code</span><b>{code ?? '…'}</b></span>
+      <IconAct label={copied === 'link' ? 'Copied' : 'Copy invite link'} disabled={!code} onClick={() => copy('link')}>{copied === 'link' ? <CheckIcon /> : <LinkIcon />}</IconAct>
+      <IconAct label={copied === 'code' ? 'Copied' : 'Copy code'} disabled={!code} onClick={() => copy('code')}>{copied === 'code' ? <CheckIcon /> : <CloneIcon />}</IconAct>
+    </div>
   )
 }
 
