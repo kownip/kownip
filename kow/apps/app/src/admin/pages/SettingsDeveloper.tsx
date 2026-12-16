@@ -1,13 +1,12 @@
 import { useState, type ReactNode } from 'react'
-import { copyText, DownloadIcon, describeError, getConfig, PageHeader, Segmented, SettingsArea, SettingsGroup, SettingsRow, SettingsSection, SettingsTabs, useQueryTabs, useToast } from '@kow/shared'
+import { copyText, DownloadIcon, describeError, getConfig, Segmented, SettingsGroup, SettingsRow, SettingsSection, useToast } from '@kow/shared'
 import { useLogStatus } from '../api/queries/logs'
 import { usePatchSettings, useSettings, type SettingsPatch } from '../api/queries/settings'
 import { Link } from '../router'
-import './pages.css'
-import './Developer.css'
-import { pageLead } from '../components/PageLead'
+import './SettingsDeveloper.css'
 
-/** For the person who runs the server: the way to its API reference, and what helps when something goes wrong. */
+/** The API and Diagnostics tabs of Settings, for the person who runs the server: the way to its API reference, and what
+    helps when something goes wrong. */
 
 function Row({ name, desc, meta, children }: { name: string; desc: string; meta?: string; children?: ReactNode }) {
   return <SettingsRow name={name} desc={desc} meta={meta && <code>{meta}</code>}>{children}</SettingsRow>
@@ -101,31 +100,20 @@ function DebugRows() {
   )
 }
 
-const SECTIONS = [
-  { id: 'api', title: 'API', about: 'kownip serves its own API reference, so it always matches the version that is running.', rows: <ApiRows /> },
-  { id: 'diagnostics', title: 'Diagnostics', about: 'Help for finding out what went wrong.', rows: <><DiagnosticsRows /><DebugRows /></> },
-]
-
-export function Developer() {
-  const { tab, onChange } = useQueryTabs('area')
-  const open = SECTIONS.find((s) => s.id === tab) ?? SECTIONS[0]!
+/** The API tab of Settings: kownip serves its own API reference. */
+export function ApiPanel() {
   return (
-    <div className="list-page page-head dev-page kow-set-page">
-      <PageHeader title="Developer" {...pageLead('developer')} />
-      <SettingsTabs label="Developer areas" tabs={SECTIONS.map((s) => ({ id: s.id, label: s.title }))} tab={open.id} onChange={onChange}>
-        {(panel) => (
-          <SettingsArea area={panel} tab={panel}>
-            {(id) => {
-              const section = SECTIONS.find((s) => s.id === id) ?? SECTIONS[0]!
-              return (
-                <SettingsSection title={section.title} about={section.about}>
-                  <SettingsGroup>{section.rows}</SettingsGroup>
-                </SettingsSection>
-              )
-            }}
-          </SettingsArea>
-        )}
-      </SettingsTabs>
-    </div>
+    <SettingsSection className="dev-section" title="API" about="kownip serves its own API reference, so it always matches the version that is running.">
+      <SettingsGroup><ApiRows /></SettingsGroup>
+    </SettingsSection>
+  )
+}
+
+/** The Diagnostics tab of Settings: the log level and debug logging, for finding out what went wrong. */
+export function DiagnosticsPanel() {
+  return (
+    <SettingsSection className="dev-section" title="Diagnostics" about="Help for finding out what went wrong.">
+      <SettingsGroup><DiagnosticsRows /><DebugRows /></SettingsGroup>
+    </SettingsSection>
   )
 }
