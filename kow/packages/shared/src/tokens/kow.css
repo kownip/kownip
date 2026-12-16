@@ -29,7 +29,7 @@
   --warning: #e5a93b;
   --meta: #e6e6e6;
   --fail: #e5566f;
-  /* Lounge debug readout (opt-in, per device): the room's time and this device's gap to it, in hues that are not the
+  /* Watch Together debug readout (opt-in, per device): the room's time and this device's gap to it, in hues that are not the
      player's own white time */
   --debug-room: #6cc7e8;
   --debug-delta: #c9a2ff;
@@ -157,7 +157,7 @@
   --reduced-fade-out: reduced-fade-out var(--dur-reduced) var(--ease-soft) forwards;
   --reduced-pulse: reduced-pulse var(--dur-loop-slow) var(--ease-drift) infinite; /* a spinner: something is awaited */
   --control-height: 36px;
-  --control-height-sm: 28px; /* a small text button in a dense row (the Lounge Settings button) */
+  --control-height-sm: 28px; /* a small text button in a dense row (the Settings button of a room) */
   --field-h: 40px;           /* a text field or select in a form panel (ModalForm): a little taller than a control, for calm */
   --drawer-w: 460px;
   --set-page-w: 1200px;             /* a settings page (.kow-set-page): its widest, centred on a wide screen */

@@ -84,13 +84,13 @@ test('General: each side has a preview that names what its swipes do, follows th
   expect(toggle.getAttribute('aria-label')).not.toBe(before)
 })
 
-test('Lounge Rooms is its own page: General has no switch for it, /preferences/lounge does', async () => {
+test('Watch Together is its own page: General has no switch for it, /preferences/watch-together does', async () => {
   const { unmount } = renderAt('/preferences/general')
   expect(await screen.findByRole('heading', { name: 'Swipe actions' })).toBeInTheDocument()
-  expect(screen.queryByRole('switch', { name: 'Lounge Rooms' })).toBeNull()
+  expect(screen.queryByRole('switch', { name: 'Watch Together' })).toBeNull()
   unmount()
-  renderAt('/preferences/lounge')
-  expect(await screen.findByRole('switch', { name: 'Lounge Rooms' })).toBeInTheDocument()
+  renderAt('/preferences/watch-together')
+  expect(await screen.findByRole('switch', { name: 'Watch Together' })).toBeInTheDocument()
 })
 
 test('Player Video shows Controls as a section of its own, without the removed settings', () => {

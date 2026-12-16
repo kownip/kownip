@@ -1,5 +1,5 @@
 //! Probing a video file on demand: the [`Prober`] trait, which the playback
-//! start and the Lounge Rooms call and the scanner implements, and the
+//! start and Watch Together call and the scanner implements, and the
 //! longest a scan's probe may run.
 
 use async_trait::async_trait;

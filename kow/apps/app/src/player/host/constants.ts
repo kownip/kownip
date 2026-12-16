@@ -11,7 +11,7 @@ export const isTextEntry = (target: EventTarget | null) => {
   const input = target.closest('input')
   return !!input && !['range', 'checkbox', 'radio', 'button', 'submit', 'reset', 'color', 'file'].includes(input.type)
 }
-export const ROOM_HOLD_MAX = 15_000 // the longest the loading screen waits for a Lounge Room's sync
+export const ROOM_HOLD_MAX = 15_000 // the longest the loading screen waits for a Watch Together room's sync
 export const FADE_MS = 220 // the picture's fade-in (`--dur-base`), before it starts playing
 export const HOLD_MS = 300 // how long the play button stays over the picture once it is playing, before it turns into Pause
 export const TALLY_MS = 900 // taps closer together than this add up in the skipped total
