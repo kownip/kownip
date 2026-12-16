@@ -12,10 +12,10 @@ export type RequestState = TitleRequest['state']
 /** `total` counts every match and ignores `limit`. Only `pending` alone lists the oldest first; every other filter
     lists the newest change first. */
 export type RequestPage = ApiAnswer<'get', '/api/v1/requests'>
-/** Which requests a list asks for: every user's, in `states` (all states when empty), at most `limit` of them. */
-export type RequestFilter = { states?: readonly RequestState[]; limit?: number }
-const listRequests = ({ states, limit }: RequestFilter) =>
-  api.get('/api/v1/requests', { query: { all: true, state: states?.join(',') || undefined, limit: limit || undefined } })
+/** Which requests a list asks for: every user's (or `userId`'s), in `states` (all states when empty), at most `limit` of them. */
+export type RequestFilter = { states?: readonly RequestState[]; limit?: number; userId?: string }
+const listRequests = ({ states, limit, userId }: RequestFilter) =>
+  api.get('/api/v1/requests', { query: { all: true, user_id: userId, state: states?.join(',') || undefined, limit: limit || undefined } })
 
 export type RequestAction = 'approve' | 'decline' | 'search'
 /** `reason` goes only with `decline`. */
@@ -31,7 +31,7 @@ const requestBusy = (r: TitleRequest) => r.searching || r.state === 'grabbed'
 export function useRequests(filter: RequestFilter = {}, enabled = true) {
   const live = useStreamLive('request')
   return useQuery({
-    queryKey: [...acquisitionKeys.requests, filter.states?.join(',') ?? '', filter.limit ?? 0],
+    queryKey: [...acquisitionKeys.requests, filter.states?.join(',') ?? '', filter.limit ?? 0, filter.userId ?? ''],
     queryFn: () => listRequests(filter),
     enabled,
     refetchInterval: live ? false : pollWhile<RequestPage>((d) => !!d?.items.some(requestBusy)),

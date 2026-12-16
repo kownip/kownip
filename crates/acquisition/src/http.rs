@@ -879,7 +879,8 @@ async fn options(
 }
 
 /// GET `/api/v1/requests`: the caller's requests, or everyone's for an
-/// administrator with `all=true`. `state` (a comma list, repeatable)
+/// administrator with `all=true`, or one user's with `user_id` too (both
+/// are ignored for anyone else). `state` (a comma list, repeatable)
 /// keeps those states; `limit` caps the items, and `total` counts them
 /// before the cap. Exactly `state=pending` (the approval queue) comes
 /// oldest first; anything else most recently changed first.
@@ -926,7 +927,7 @@ async fn list(
         },
     };
     let user = if all && actor.is_admin {
-        None
+        query.get("user_id").filter(|id| !id.is_empty())
     } else {
         Some(actor.id.as_str())
     };

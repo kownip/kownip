@@ -5,16 +5,6 @@ done, verified (its gate passes), committed and merged, **delete it from this
 file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 `docs/backlog.md`. An item needs its gate written before it starts.
 
-- [ ] **Admin user page, as Silo's** (2026-12-14). A page for one account (`/users/<id>`, opened from a row on Users),
-  with the layout and tabs of Silo's account page (`../reference/silo/web/src/pages/AdminUserDetail.tsx` and
-  `pages/admin-users/detail/`): a header (avatar, name, role and status pills, email, joined, last active, sign-in
-  method; actions), then the tabs **Overview** (figures: streams now, transcodes now, profiles, requests, watched in the
-  last 30 days; Recently watched; Access summary; Profiles), **Profiles**, **Access & limits**, **Sign-in**,
-  **Activity** (watch history, devices, IP addresses), **Downloads** and **Preferences**. moss gets the endpoints it
-  lacks (spec first). A tab whose feature kownip does not have says so in an empty state; nothing is invented. Gate:
-  moss tests + spec gate, kow checks, the page at ultrawide/desktop/phone in verify-kownip.
-  Branch: kow/user-page.
-
 - [ ] **Manual checks owed (from merged work, collected 2026-12-10).** Each needs a person, a real moss, or a device.
   - Ask moss for sized images: a real moss and TMDB; dpr above 1 in a browser.
   - Space used by full-size stills: a real moss.

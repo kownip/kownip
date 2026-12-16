@@ -1,0 +1,60 @@
+:where(html[data-app="admin"]) {
+/* A user's page: the header, the line tabs and the open tab. The page is the `ins` size container (Insights.css), so
+   its grids follow the page's width. Cards are content surfaces, never glass (MATERIALS.md). */
+.page-head.user-page { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--space-md); }
+.user-page > .user-head { margin-block-end: calc(var(--space-lg) - var(--space-md)); }
+.user-page > [role='tabpanel'] { min-inline-size: 0; }
+
+.user-head { display: grid; gap: var(--gap); min-inline-size: 0; --user-avatar: 72px; }
+.user-head .crumb { display: inline-flex; align-items: center; justify-self: start; gap: 2px; margin-inline-start: -4px; color: var(--faint); font-size: var(--fs-sm); text-decoration: none; }
+.user-head .crumb:hover { color: var(--text); }
+.user-head .crumb:focus-visible:where([data-input-mode="keyboard"] *) { outline: 0; border-radius: var(--radius-item); box-shadow: 0 0 0 2px var(--text); }
+.user-head .crumb svg { inline-size: var(--icon); block-size: var(--icon); fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+
+.user-head-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: 'avatar text actions'; align-items: center; gap: var(--space-md) var(--space-md); }
+.user-avatar { grid-area: avatar; display: flex; }
+.user-head .avatar-disc { inline-size: var(--user-avatar); block-size: var(--user-avatar); border: 0; background: var(--accent); color: var(--surface); font-size: var(--fs-title); letter-spacing: 0.04em; }
+.user-head-text { grid-area: text; display: grid; gap: var(--space-2xs); min-inline-size: 0; }
+.user-head-title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs) var(--gap); min-inline-size: 0; }
+.user-head-title h1 { margin: 0; min-inline-size: 0; font-size: var(--fs-title); line-height: 1.2; overflow-wrap: anywhere; }
+.user-pills { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs); }
+
+/* One wrapping line with a dot before each item. The list starts one dot's width to the left and clips that width, so
+   the dot of the first item on each line does not show. */
+.user-meta { --dot: var(--space-md); display: flex; flex-wrap: wrap; margin: 0; margin-inline-start: calc(var(--dot) * -1); padding: 0; clip-path: inset(0 0 0 var(--dot)); list-style: none; color: var(--muted); font-size: var(--fs-sm); line-height: var(--lh-base); }
+.user-meta > li { display: flex; min-inline-size: 0; overflow-wrap: anywhere; }
+.user-meta > li::before { content: '·'; flex: none; inline-size: var(--dot); color: var(--faint); text-align: center; }
+
+.user-head-actions { grid-area: actions; display: flex; align-items: center; gap: var(--space-2xs); }
+.user-head-actions .btn { white-space: nowrap; }
+
+/* Access and Sign-in: one column of cards at reading width, two columns on a wide page. */
+.user-cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-md); align-items: start; max-inline-size: 48rem; }
+.user-cards-col { display: grid; gap: var(--space-md); min-inline-size: 0; }
+@container ins (min-width: 960px) {
+  .user-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); max-inline-size: none; }
+}
+
+/* Cards on this page: a title alone leaves the room to its button, and a row's right side is no larger than its name. */
+.user-page .ins-card-head:not(:has(.ins-card-text p)) { flex-wrap: nowrap; align-items: center; }
+.user-page .ins-card-head:not(:has(.ins-card-text p)) > .ins-card-text { flex-basis: 0; }
+.user-page .ins-card-head .btn { white-space: nowrap; }
+.user-page .ins-item-end { color: var(--muted); font-size: var(--fs-sm); }
+
+.reset-password-modal { --modal-w: var(--modal-w-form); }
+
+/* loading: the header's and the tabs' shape in flat bars */
+.user-sk-crumb { display: block; inline-size: 4rem; block-size: var(--fs-sm); }
+.user-sk-avatar { display: block; inline-size: var(--user-avatar); block-size: var(--user-avatar); border-radius: 50%; }
+.user-sk-name { display: block; inline-size: min(16rem, 60%); block-size: var(--fs-title); }
+.user-sk-meta { display: block; inline-size: min(28rem, 90%); block-size: var(--fs-sm); }
+.user-sk-tabs { display: flex; gap: var(--space-lg); overflow: hidden; }
+.user-sk-tab { display: block; flex: none; inline-size: 5rem; block-size: var(--fs-md); }
+
+@container ins (max-width: 640px) {
+  .user-head { --user-avatar: 56px; }
+  .user-head-row { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: 'avatar text' 'actions actions'; align-items: start; }
+  .user-head .avatar-disc { font-size: var(--fs-lg); }
+  .user-head-title h1 { font-size: var(--fs-lg); }
+}
+}

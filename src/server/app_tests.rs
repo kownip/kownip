@@ -416,6 +416,8 @@ async fn routes() {
         "PUT /api/v1/admin/users/{id}/libraries",
         "GET /api/v1/admin/users/{id}",
         "PATCH /api/v1/admin/users/{id}",
+        "GET /api/v1/admin/users/{id}/addresses",
+        "GET /api/v1/admin/users/{id}/preferences",
         "GET /api/v1/activity",
         "GET /api/v1/admin/dashboard",
         "GET /api/v1/admin/insights/playback",

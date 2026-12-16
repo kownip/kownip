@@ -599,6 +599,11 @@ impl Server {
                 moss_admin::useradmin::Handler::new(Arc::clone(&deps.users), access)
                     .with_lounges(deps.lounges.clone())
                     .with_permissions(moss_accounts::permissions::Store::new(deps.db.clone()))
+                    .with_history(moss_playback::history::Store::new(deps.db.clone()))
+                    .with_preferences(moss_accounts::preferences::Store::new(
+                        deps.db.clone(),
+                        None,
+                    ))
                     .routes(&mut mux);
             }
         }

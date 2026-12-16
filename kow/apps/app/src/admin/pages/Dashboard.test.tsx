@@ -318,6 +318,7 @@ test('users lists the accounts, the most recently seen first', async () => {
   const items = within(rows).getAllByRole('listitem')
   expect(items[0]).toHaveTextContent('new')
   expect(items[0]).toHaveTextContent('Administrator')
+  expect(within(items[0]!).getByRole('link', { name: 'new' })).toHaveAttribute('href', '/admin/users/u2')
   expect(items[2]).toHaveTextContent('Never signed in')
   expect(within(widget).getByText('3 accounts · 1 administrator')).toBeInTheDocument()
 })

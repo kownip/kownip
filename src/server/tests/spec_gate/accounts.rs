@@ -114,6 +114,33 @@ pub(super) async fn users_and_roles() -> Report {
     g.send(get("/api/v1/admin/users").q("limit=0"), 400).await;
     g.send(get("/api/v1/admin/users/{id}").p("id", &dave), 200)
         .await;
+    let db = g.env.app.db.clone();
+    moss_playback::history::Store::new(db.clone())
+        .save(&moss_playback::history::Row {
+            session_id: "s-dave".into(),
+            user_id: dave.clone(),
+            owner_kind: "movie".into(),
+            mode: "remux".into(),
+            client_ip: "10.0.0.5".into(),
+            client_name: "TV".into(),
+            ..Default::default()
+        })
+        .await
+        .expect("history row");
+    moss_accounts::preferences::Store::new(db, None)
+        .put(&dave, "appearance", r#"{"version":1}"#)
+        .await
+        .expect("preference");
+    for (tail, route) in [
+        ("addresses", "/api/v1/admin/users/{id}/addresses"),
+        ("preferences", "/api/v1/admin/users/{id}/preferences"),
+    ] {
+        let answer = g.send(get(route).p("id", &dave), 200).await;
+        assert!(answer.json["items"].is_array(), "{tail}: {}", answer.json);
+        g.send(get(route).p("id", &dave).viewer(), 403).await;
+        g.send(get(route).p("id", "nobody"), 404).await;
+        g.send(get(route).p("id", &dave).anon(), 401).await;
+    }
     g.send(
         patch("/api/v1/admin/users/{id}")
             .p("id", &dave)

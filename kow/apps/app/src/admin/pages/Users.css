@@ -9,18 +9,15 @@
 .users-table tr.is-disabled td.name .nm { color: var(--muted); }
 .users-table tr.is-disabled td.access .pill { color: var(--faint); }
 
-/* The user settings modal (`UserModal.tsx`): narrower than the default 1240px sheet so two columns and the side rail read tightly together. */
+/* The add-user modal (`AddUserModal.tsx`): narrower than the default 1240px sheet so two columns and the side rail read tightly together. */
 .user-modal { --modal-w: 920px; }
-.user-modal .mform-panel > .mform-group + .mform-group,
-.user-modal .user-signin-stack > * + * { margin-top: var(--space-lg); padding-top: var(--space-lg); border-top: 1px solid var(--surface-line); }
+.user-modal .mform-panel > .mform-group + .mform-group { margin-top: var(--space-lg); padding-top: var(--space-lg); border-top: 1px solid var(--surface-line); }
 .user-modal .mform-lead { margin-top: -12px; }
 .user-lib-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px var(--space-md); }
 .user-lib-count { color: var(--muted); font-size: var(--fs-sm); }
 .user-lib-actions { display: flex; gap: 8px; }
 .user-lib-skeleton-row { padding: 14px 16px; }
 .user-lib-skeleton-row + .user-lib-skeleton-row { box-shadow: 0 -1px 0 var(--surface-line); }
-.user-signin-stack { display: grid; }
-.user-signin-group .mform-lead { margin-top: 0; }
 
 /* The outside accounts linked to a person, in the drawer: one row each, Unlink at the right. */
 .user-links { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }

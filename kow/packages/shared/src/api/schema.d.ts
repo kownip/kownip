@@ -1646,7 +1646,8 @@ export interface paths {
         /**
          * My requests
          * @description The caller's requests. An administrator may pass `all=true` for
-         *     everyone's; it combines with `state`. With `state` exactly `pending`
+         *     everyone's, and `user_id` with it for one user's; both combine with
+         *     `state`. With `state` exactly `pending`
          *     (the approval queue) the oldest request comes first, by
          *     `created_at`; any other filter, or none, lists the most recently
          *     changed first, by `updated_at`. `total` counts the requests the
@@ -6676,6 +6677,51 @@ export interface paths {
         patch: operations["updateUser"];
         trace?: never;
     };
+    "/api/v1/admin/users/{id}/addresses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The addresses a user played from
+         * @description One entry per client address in the user's play history, the latest
+         *     first, at most 100. A session recorded without an address is left out.
+         *     An unknown user answers 404 `not_found`.
+         */
+        get: operations["listUserAddresses"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/users/{id}/preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The preferences a user stored
+         * @description The documents the user saved for the whole account, ordered by key. A
+         *     key the user never saved is absent, so the app uses its default. The
+         *     user's recent searches are private and never in the answer. An unknown
+         *     user answers 404 `not_found`.
+         */
+        get: operations["listUserPreferences"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/users/{id}/passkeys": {
         parameters: {
             query?: never;
@@ -8615,6 +8661,8 @@ export interface components {
             email: string | null;
             /** @description Whether an administrator marked the email verified. */
             email_verified: boolean;
+            /** @description Whether the user can sign in with a password. A user who signs in only with a passkey or an outside account has none. */
+            has_password: boolean;
             /** Format: date-time */
             last_seen_at: string | null;
             library_ids: string[];
@@ -13714,6 +13762,32 @@ export interface components {
             /** Format: date */
             air_date: string | null;
         };
+        /** @description One client address a user played from, over the whole play history. */
+        UserAddress: {
+            /** @description The IPv4 or IPv6 address, as the trusted proxies gave it. */
+            address: string;
+            /** @description Whether the latest session from the address came from outside the server's local networks. */
+            remote: boolean;
+            /** @description Playback sessions from the address. */
+            sessions: number;
+            /**
+             * Format: date-time
+             * @description When the first session from the address started.
+             */
+            first_seen_at: string;
+            /**
+             * Format: date-time
+             * @description The last request of the sessions from the address.
+             */
+            last_seen_at: string;
+            /** @description The client of the latest session from the address. Empty when it sent none. */
+            client_name: string;
+        };
+        UserPreferences: {
+            items: components["schemas"]["Preference"][];
+            /** @description How many stored choices belong to one title (keys `item-subtitle-*` and `series-playback-*`). They are counted, not listed. */
+            title_count: number;
+        };
         /**
          * @description `request_advanced`: pick the advanced request fields (profile,
          *     client, tags, folder, search, monitor and the title settings).
@@ -17231,6 +17305,8 @@ export interface operations {
         parameters: {
             query?: {
                 all?: boolean;
+                /** @description Only this user's requests. Ignored without `all=true`. An unknown id gives an empty list. */
+                user_id?: string;
                 /**
                  * @description Only requests in these states: a comma list, and the parameter
                  *     may repeat. An unknown state is 400 `invalid_state`.
@@ -24280,6 +24356,58 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+        };
+    };
+    listUserAddresses: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The addresses. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["UserAddress"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listUserPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The preferences. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserPreferences"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     listUserPasskeys: {

@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { UserSignInLinks } from './UserSignInLinks'
 import type { User } from '../api/queries/users'
@@ -40,7 +40,7 @@ test('Unlink asks first, then removes the link', async () => {
   const ask = (await screen.findByText('Unlink the Pocket ID account?')).closest('[role="alertdialog"]') as HTMLElement
   expect(within(ask).getByText(/If it was their only way to sign in, give them a sign-in link\./)).toBeTruthy()
   fireEvent.click(within(ask).getByRole('button', { name: 'Unlink' }))
-  await waitFor(() => expect(screen.queryByRole('region', { name: 'Linked accounts' })).toBeNull())
+  expect(await screen.findByText('No outside accounts are linked.')).toBeInTheDocument()
   expect(fetchMock).toHaveBeenCalledWith('/api/v1/admin/users/u-linus/sign-in-links/l1', expect.objectContaining({ method: 'DELETE' }))
 })
 
@@ -52,6 +52,12 @@ test('Unlink that needs a recent sign-in asks "Confirm it\'s you", then unlinks'
   const ask = (await screen.findByText('Unlink the Pocket ID account?')).closest('[role="alertdialog"]') as HTMLElement
   fireEvent.click(within(ask).getByRole('button', { name: 'Unlink' }))
   await confirmItsMe()
-  await waitFor(() => expect(screen.queryByRole('region', { name: 'Linked accounts' })).toBeNull())
+  expect(await screen.findByText('No outside accounts are linked.')).toBeInTheDocument()
   expect(fake.state.guardedCalls).toEqual(['DELETE /api/v1/admin/users/u-linus/sign-in-links/l1', 'DELETE /api/v1/admin/users/u-linus/sign-in-links/l1'])
+})
+
+test('with no links it says so instead of disappearing', async () => {
+  mock([])
+  show()
+  expect(await screen.findByText('No outside accounts are linked.')).toBeInTheDocument()
 })

@@ -238,6 +238,7 @@ test('a person row on the People tab opens the person sheet with their figures, 
   expect(clients).toHaveTextContent('Apple TV')
   expect(clients).toHaveTextContent('Unknown client')
   expect(within(sheet).getByRole('link', { name: 'Play history' }).getAttribute('href')).toContain('/playback?library=l1&user=u1')
+  expect(within(sheet).getByRole('link', { name: 'Account' })).toHaveAttribute('href', '/admin/users/u1')
   // the page's User filter does not narrow a person, and the path names the user
   const call = asked.find((u) => u.pathname === '/api/v1/admin/insights/people/u1')!
   expect(call.searchParams.get('user_id')).toBeNull()

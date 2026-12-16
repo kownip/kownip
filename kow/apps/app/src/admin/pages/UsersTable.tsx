@@ -31,7 +31,7 @@ export const USER_COLUMNS: readonly UserColumnInfo[] = [
 ]
 
 export interface UserTableActions {
-  onEdit: (id: string) => void
+  onOpen: (id: string) => void
   onResetPassword: (id: string) => void
   onDisable: (id: string) => void
   onEnable: (id: string) => void
@@ -95,7 +95,7 @@ const CELLS: Record<UserColumnId, (ctx: ColumnContext) => Pick<UserColumn, 'rend
   act: ({ actions }) => ({
     render: ({ user }) => {
       const items: MenuEntry[] = [
-        { label: 'Edit', onSelect: () => actions.onEdit(user.id) },
+        { label: 'Open', onSelect: () => actions.onOpen(user.id) },
         { label: 'Reset password', onSelect: () => actions.onResetPassword(user.id) },
         'separator',
         user.is_admin
@@ -141,7 +141,7 @@ export function UsersTable({ rows, now, meId, prefs, loading = false, ...actions
       rowKey={(row) => row.user.id}
       initialSort={{ id: DEFAULT_SORT.key, dir: DEFAULT_SORT.dir }}
       prefs={prefs}
-      onRowOpen={actions.onEdit}
+      onRowOpen={actions.onOpen}
       plainClickOpens
       loading={loading}
       rowClassName={(row) => (row.user.disabled ? 'is-disabled' : undefined)}

@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useLibraries } from '../api/queries/libraries'
+import { useNavigate } from '../router'
 import { useMe, useUpdateUser, useUsers, type UserPatch } from '../api/queries/users'
 import {
   ConfirmDialog,
@@ -14,9 +15,11 @@ import {
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
 import { ADMIN_TABLES } from '../storageKeys'
 import { Tip, Toolbar, ToolDivider, ToolGroup } from '../components/Toolbar'
-import { UserModal } from './UserModal'
+import { AddUserModal } from './AddUserModal'
 import { SignInApprovals } from './SignInApprovals'
 import { USER_COLUMNS, UsersTable } from './UsersTable'
+import { ResetPasswordDialog } from './user/ResetPasswordDialog'
+import { userPath } from './user/userTabs'
 import {
   FILTER_LABEL,
   FILTER_ORDER,
@@ -34,14 +37,15 @@ import './Users.css'
 const TABLE_STORE = localStorageTablePrefs(ADMIN_TABLES.users)
 const DEFAULT_HIDDEN = USER_COLUMNS.filter((column) => column.defaultHidden).map((column) => column.id)
 
-/** What the drawer is open for: a new person, or one person, optionally landing in the password field. */
-type Open = { id?: string; focus?: 'password' } | null
+/** The one dialog the list can have open: a new person, or a new password for one person. */
+type Open = { kind: 'add' } | { kind: 'password'; id: string } | null
 
 /** The two changes that ask first: switching someone off, and taking admin from yourself. */
 type Ask = { kind: 'disable' | 'demote'; id: string } | null
 
 export function Users() {
   const toast = useToast()
+  const navigate = useNavigate()
   const now = useNow()
   const me = useMe()
   const usersQ = useUsers()
@@ -62,7 +66,7 @@ export function Users() {
   const retry = () => { void usersQ.refetch() }
 
   const userOf = (id: string) => users.find((u) => u.id === id)
-  const editing = open?.id ? userOf(open.id) : undefined
+  const resetting = open?.kind === 'password' ? userOf(open.id) : undefined
 
   const change = (id: string, patch: UserPatch, done: string, after?: () => void) =>
     update.mutate({ id, patch }, {
@@ -123,8 +127,8 @@ export function Users() {
       meId={me.id}
       prefs={tablePrefs}
       loading={skeleton}
-      onEdit={(id) => setOpen({ id })}
-      onResetPassword={(id) => setOpen({ id, focus: 'password' })}
+      onOpen={(id) => navigate(userPath(id))}
+      onResetPassword={(id) => setOpen({ kind: 'password', id })}
       onDisable={(id) => setAsk({ kind: 'disable', id })}
       onEnable={enable}
       onSetAdmin={setAdmin}
@@ -139,7 +143,7 @@ export function Users() {
 
       <Toolbar label="User actions" lead={<span className="count">{lead}</span>}>
         <ToolGroup>
-          <button type="button" className="icon-btn add-btn" aria-label="Add user" onClick={() => setOpen({})}>
+          <button type="button" className="icon-btn add-btn" aria-label="Add user" onClick={() => setOpen({ kind: 'add' })}>
             <AddIcon />
             <Tip>Add user</Tip>
           </button>
@@ -181,7 +185,7 @@ export function Users() {
         </section>
       ) : rows.length === 0 ? (
         <section aria-label="Users">
-          <EmptyState className="empty" action={<button className="btn" type="button" onClick={() => setOpen({})}>Add a user</button>}>No users yet. Add one so someone besides you can sign in.</EmptyState>
+          <EmptyState className="empty" action={<button className="btn" type="button" onClick={() => setOpen({ kind: 'add' })}>Add a user</button>}>No users yet. Add one so someone besides you can sign in.</EmptyState>
         </section>
       ) : shown.length === 0 ? (
         <EmptyState className="live-none" role="status">No user matches this view.</EmptyState>
@@ -189,11 +193,16 @@ export function Users() {
         table(shown)
       )}
 
-      {open && (open.id === undefined || editing) && (
-        <UserModal
-          key={open.id ?? 'new'}
-          user={editing}
-          focus={open.focus}
+      {open?.kind === 'add' && (
+        <AddUserModal
+          onClose={() => setOpen(null)}
+          onAdded={(made) => { setOpen(null); toast(`Added ${made.display_name}.`); navigate(userPath(made.id)) }}
+        />
+      )}
+
+      {resetting && (
+        <ResetPasswordDialog
+          user={resetting}
           onClose={() => setOpen(null)}
           onSaved={(message) => { setOpen(null); toast(message) }}
         />

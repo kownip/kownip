@@ -14,6 +14,11 @@ interface FakeUser {
   is_admin: boolean
   disabled: boolean
   library_ids: string[]
+  permissions: string[]
+  email: string | null
+  email_verified: boolean
+  has_password: boolean
+  last_seen_at: string | null
   created_at: string
   updated_at: string
 }
@@ -25,6 +30,11 @@ const person = (id: string, username: string, display_name: string, extra: Parti
   is_admin: false,
   disabled: false,
   library_ids: [],
+  permissions: [],
+  email: null,
+  email_verified: false,
+  has_password: true,
+  last_seen_at: null,
   created_at: '2026-03-18T18:02:00Z',
   updated_at: '2026-03-18T18:02:00Z',
   ...extra,
@@ -150,36 +160,41 @@ test('adding a user checks the username before asking the server, then shows it 
   expect(within(form).getByLabelText('Username').getAttribute('aria-describedby')).toContain(taken.id)
 })
 
-test('editing a user uses the modal side rail to manage library access', async () => {
+test('a click on a row opens that user\'s page', async () => {
   renderUsers()
   await screen.findByText('Guest')
-  expect(within(rowOf('Guest')).getByText('No access')).toBeInTheDocument()
-
-  openRowMenu('Guest')
-  fireEvent.click(screen.getByRole('menuitem', { name: 'Edit' }))
-
-  const dialog = await screen.findByRole('dialog', { name: 'Edit Guest' })
-  const nav = within(dialog).getByRole('tablist', { name: 'User settings' })
-  expect(within(nav).getByRole('tab', { name: 'Account' })).toHaveAttribute('aria-selected', 'true')
-  expect(within(nav).getByRole('tab', { name: 'Library access' })).toBeInTheDocument()
-  expect(within(nav).getByRole('tab', { name: 'Sign-in' })).toBeInTheDocument()
-
-  fireEvent.click(within(nav).getByRole('tab', { name: 'Library access' }))
-  const panel = within(dialog).getByRole('tabpanel', { name: 'Library access' })
-  expect(within(panel).getByText('No libraries selected. This user sees nothing until you allow a library.')).toBeInTheDocument()
-
-  fireEvent.click(await within(panel).findByRole('switch', { name: /Movies/ }))
-  fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
-
-  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit Guest' })).toBeNull())
-  expect(fetch).toHaveBeenCalledWith(
-    '/api/v1/admin/users/u-guest/libraries',
-    expect.objectContaining({ method: 'PUT', body: JSON.stringify({ library_ids: ['movies'] }) }),
-  )
-  await waitFor(() => expect(within(rowOf('Guest')).getByText('Movies')).toBeInTheDocument())
+  fireEvent.click(within(rowOf('Guest')).getByText('Guest'))
+  expect(await screen.findByRole('heading', { level: 1, name: 'Guest' })).toBeInTheDocument()
+  expect(screen.queryByRole('table', { name: 'Users' })).toBeNull()
 })
 
-test('adding a user lets the admin choose libraries from the Library access tab', async () => {
+test('Open in the row menu opens the page, and there is no Edit', async () => {
+  renderUsers()
+  await screen.findByText('Guest')
+  openRowMenu('Guest')
+  expect(screen.queryByRole('menuitem', { name: 'Edit' })).toBeNull()
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Open' }))
+  expect(await screen.findByRole('heading', { level: 1, name: 'Guest' })).toBeInTheDocument()
+})
+
+test('Reset password in the row menu opens a small dialog in place and sends only the password', async () => {
+  renderUsers()
+  await screen.findByText('Guest')
+  openRowMenu('Guest')
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Reset password' }))
+  const dialog = await screen.findByRole('dialog', { name: 'Reset password for Guest' })
+  fireEvent.change(within(dialog).getByLabelText('New password'), { target: { value: 'correct horse battery' } })
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Reset password' }))
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Reset password for Guest' })).toBeNull())
+  expect(fetch).toHaveBeenCalledWith(
+    '/api/v1/admin/users/u-guest',
+    expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ password: 'correct horse battery' }) }),
+  )
+  expect(await screen.findByText('Reset the password of Guest.')).toBeInTheDocument()
+  expect(table()).toBeInTheDocument()
+})
+
+test('adding a user lets the admin choose libraries from the Library access tab, then opens the new user\'s page', async () => {
   renderUsers()
   await screen.findByText('Linus')
 
@@ -203,7 +218,8 @@ test('adding a user lets the admin choose libraries from the Library access tab'
     '/api/v1/admin/users/u-family/libraries',
     expect.objectContaining({ method: 'PUT', body: JSON.stringify({ library_ids: ['movies', 'shows'] }) }),
   )
-  await waitFor(() => expect(within(rowOf('Family')).getByText('Movies')).toBeInTheDocument())
+  expect(await screen.findByText('Added Family.')).toBeInTheDocument()
+  expect(await screen.findByRole('heading', { level: 1, name: 'Family' })).toBeInTheDocument()
 })
 
 test('removing your own admin access asks first and names the consequence', async () => {
