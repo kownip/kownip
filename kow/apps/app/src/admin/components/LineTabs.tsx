@@ -7,6 +7,9 @@ export interface LineTab { id: string; label: string }
 /** Dragging across the bar with a mouse scrubs the magnifier (see useMagnifier). */
 const SLOP = 4
 
+/** The width of the fade at an edge that hides tabs (--space-lg in LineTabs.css). */
+const FADE = 24
+
 /** The ids that tie a tab to its panel. The page gives its panel `role="tabpanel"`, `id={panel}` and
     `aria-labelledby={tab}`. */
 export const lineTabIds = (prefix: string, id: string) => ({ tab: `${prefix}-tab-${id}`, panel: `${prefix}-panel-${id}` })
@@ -62,7 +65,7 @@ export function LineTabs({ label, prefix, tabs, value, onChange }: {
     }
     place.current()
     const tab = el.querySelector<HTMLElement>('[aria-selected="true"]')
-    if (tab && (tab.offsetLeft < el.scrollLeft || tab.offsetLeft + tab.offsetWidth > el.scrollLeft + el.clientWidth)) {
+    if (tab && (tab.offsetLeft < el.scrollLeft + FADE || tab.offsetLeft + tab.offsetWidth > el.scrollLeft + el.clientWidth - FADE)) {
       el.scrollTo?.({ left: tab.offsetLeft - (el.clientWidth - tab.offsetWidth) / 2, behavior: scrollBehavior() })
     }
     const ready = requestAnimationFrame(() => el.setAttribute('data-ready', ''))

@@ -57,7 +57,7 @@ export function ActivityTab({ user }: UserTabProps) {
       },
     },
     {
-      id: 'started', header: 'Started', numeric: true, defaultWidth: 130, cellClassName: 'dim',
+      id: 'started', header: 'Started', numeric: true, defaultWidth: 180, cellClassName: 'dim',
       render: (s) => <time dateTime={s.started_at}>{momentText(s.started_at, tz)}</time>,
     },
     {
@@ -75,7 +75,7 @@ export function ActivityTab({ user }: UserTabProps) {
       ),
     },
     {
-      id: 'client', header: 'Client', defaultWidth: 150,
+      id: 'client', header: 'Client', defaultWidth: 190,
       render: (s) => (
         <span className="ins-live-playback">
           <span>{s.client_name || CLIENT_UNKNOWN}</span>
@@ -136,15 +136,17 @@ export function ActivityTab({ user }: UserTabProps) {
                 />
               </>
             )}
-            <Pagination
-              label="Watch history pages"
-              page={trail.length + 1}
-              hasPrev={trail.length > 0}
-              hasNext={history.data.next_cursor !== null}
-              busy={history.isPlaceholderData}
-              onPrev={() => go(trail.slice(0, -1))}
-              onNext={() => history.data.next_cursor !== null && go([...trail, history.data.next_cursor])}
-            />
+            {(trail.length > 0 || history.data.next_cursor !== null) && (
+              <Pagination
+                label="Watch history pages"
+                page={trail.length + 1}
+                hasPrev={trail.length > 0}
+                hasNext={history.data.next_cursor !== null}
+                busy={history.isPlaceholderData}
+                onPrev={() => go(trail.slice(0, -1))}
+                onNext={() => history.data.next_cursor !== null && go([...trail, history.data.next_cursor])}
+              />
+            )}
           </>
         )}
       </Card>

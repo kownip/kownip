@@ -51,7 +51,7 @@ export function ResetPasswordDialog({ user, onClose, onSaved }: {
         <Field
           wide
           label="New password"
-          hint={`A new password signs this user out everywhere. ${PASSWORD_HINT}`}
+          hint={`A new password signs this user out everywhere.${fieldError ? '' : ` ${PASSWORD_HINT}`}`}
           error={fieldError}
         >
           <input

@@ -5,13 +5,19 @@
 .user-overview-col { display: grid; gap: var(--space-md); min-width: 0; }
 .user-overview .ins-item-icon { color: var(--muted); }
 .user-overview .ins-item-icon svg { inline-size: var(--icon); block-size: var(--icon); }
-.user-facts .ins-item-end { flex: 0 1 auto; min-inline-size: 0; color: var(--muted); font-size: var(--fs-sm); text-align: end; overflow-wrap: anywhere; }
+.user-facts .ins-item-end { flex: 0 1 auto; min-inline-size: 0; text-align: end; overflow-wrap: anywhere; }
 .user-facts .ins-item-text { flex: none; }
 .user-sk-row { display: block; inline-size: 100%; block-size: var(--fs-md); }
 
-/* Between two and five figures wide, the fifth would sit alone: it takes the whole last row. */
-@container ins (min-width: 560px) and (max-width: 959px) {
+/* Below five in a row the figures are in pairs, also on a phone, and the fifth takes the whole last row. */
+.user-overview .ins-kpis { gap: var(--space-md); }
+@container ins (max-width: 959px) {
+  .user-overview .ins-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .user-overview .ins-kpis[data-count='5'] > :last-child { grid-column: 1 / -1; }
+}
+/* A phone: a figure's side padding is the cards' (Insights.css). */
+@container ins (max-width: 559px) {
+  .user-overview .kow-tile { padding: var(--space-md); }
 }
 @container ins (min-width: 960px) {
   .user-overview-grid { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
