@@ -38,15 +38,27 @@ test('sustained mouse movement leaves keyboard mode, but brief or interrupted mo
 test('sets data-input-mode on keydown, clears it on pointerdown and on uninstall', () => {
   const uninstall = installInputModality()
   const root = document.documentElement
-  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }))
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown' }))
   expect(root.dataset.inputMode).toBe('keyboard')
   document.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
   expect(root.dataset.inputMode).toBeUndefined()
-  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', ctrlKey: true }))
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', ctrlKey: true }))
   expect(root.dataset.inputMode).toBeUndefined()
   document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' }))
   uninstall()
   expect(root.dataset.inputMode).toBeUndefined()
+})
+
+test('keys that do not move focus never start keyboard mode', () => {
+  const uninstall = installInputModality()
+  try {
+    for (const key of ['Escape', 'Enter', ' ', 'a', '/', 'Shift']) document.dispatchEvent(new KeyboardEvent('keydown', { key }))
+    expect(isKeyboardInput()).toBe(false)
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' }))
+    expect(isKeyboardInput()).toBe(true)
+  } finally {
+    uninstall()
+  }
 })
 
 test('isKeyboardFocus needs keyboard mode and a focus-visible match', () => {

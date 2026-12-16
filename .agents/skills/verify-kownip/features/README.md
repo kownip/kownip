@@ -42,6 +42,7 @@ Each feature file starts with an H1 and one paragraph on what the user sees. The
 
 | Feature | File | Journey | Status |
 |---|---|---|---|
+| Keyboard focus ring only after an arrow key or Tab | [keyboard-ring.md](./keyboard-ring.md) | `keyboard-ring` | passes (2026-12-16, `launch --fresh`) |
 | Search pane on Home | [search-pane.md](./search-pane.md) | `search-pane` | passes (2026-12-14, after a reindex of the copied search index: see its Preconditions) |
 | Search page | [search-page.md](./search-page.md) | `search-page` | passes (2026-12-14) |
 | A title no library has: the request card | [search-request.md](./search-request.md) | `search-request` | passes (2026-12-14) |
