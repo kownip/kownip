@@ -24,11 +24,13 @@ const RESULT_TONE: Record<string, string> = {
   removed: 'neutral',
 }
 
-/** The Grabbed cell: the short date, then the client, faint (on the card layout; the table shows them on hover). */
+/** The Grabbed cell: the short date, then the client, faint (on the card layout; the table shows them on hover). At its
+    minimum it still holds `Today, 14:02` or `29 Nov 2025`. */
 export const GRABBED_COLUMN: DataTableColumn<Grab, 'when'> = {
   id: 'when',
   header: 'Grabbed',
   defaultWidth: 140,
+  minWidth: 124,
   cellClassName: 'dl-when',
   label: false,
   render: (g) => (

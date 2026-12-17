@@ -18471,7 +18471,7 @@ components:
     DownloadItem:
       type: object
       required: [id, title, category, status, total_bytes, remaining_bytes, eta_seconds,
-                 rate_bytes_per_second, output_path, local_path, message, seeding, step, step_percent]
+                 output_path, local_path, message, seeding, step, step_percent]
       properties:
         id: { type: string, description: The SABnzbd job id or the torrent info hash. }
         title: { type: string }
@@ -18486,7 +18486,6 @@ components:
         total_bytes: { type: integer, nullable: true, description: "While `checking`, the post's encoded size (the NZB's article sizes)." }
         remaining_bytes: { type: integer, nullable: true }
         eta_seconds: { type: integer, nullable: true }
-        rate_bytes_per_second: { type: integer, minimum: 0, nullable: true, description: "While `downloading`, the download rate in bytes per second over the last few seconds, as the client measures it; null when the client does not report it or the item is not downloading." }
         output_path: { type: string, nullable: true, description: As the client sees it. }
         local_path: { type: string, nullable: true, description: "As moss sees it, through the mappings." }
         message: { type: string, nullable: true }
@@ -19013,7 +19012,7 @@ components:
     DownloadLive:
       type: object
       description: What the download client says about a download now.
-      required: [status, total_bytes, remaining_bytes, eta_seconds, rate_bytes_per_second, message, seeding, step, step_percent]
+      required: [status, total_bytes, remaining_bytes, eta_seconds, message, seeding, step, step_percent]
       properties:
         status:
           type: string
@@ -19025,7 +19024,6 @@ components:
         total_bytes: { type: integer, nullable: true, description: "While `checking`, the post's encoded size (the NZB's article sizes)." }
         remaining_bytes: { type: integer, nullable: true }
         eta_seconds: { type: integer, nullable: true }
-        rate_bytes_per_second: { type: integer, minimum: 0, nullable: true, description: "While `downloading`, the download rate in bytes per second over the last few seconds, as the client measures it; null when the client does not report it or the item is not downloading." }
         message: { type: string, nullable: true }
         seeding: { type: boolean }
         step: { type: string, nullable: true, description: "While `checking`, the step the engine is on, as a label (for example \"Checking articles\"); null otherwise." }

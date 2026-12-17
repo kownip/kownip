@@ -458,9 +458,6 @@ pub struct DownloadItem {
     pub remaining_bytes: Option<u64>,
     /// The client's time-left estimate.
     pub eta: Option<Duration>,
-    /// The download rate in bytes per second, as the client measures it now
-    /// (most clients: over the last few seconds), when it reports one.
-    pub rate: Option<u64>,
     /// The file or folder of the download, as the client sees it.
     pub output_path: Option<String>,
     /// The client's message for a failure or warning.

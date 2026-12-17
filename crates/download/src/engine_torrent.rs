@@ -315,9 +315,6 @@ impl TorrentEngine {
                     total_bytes: Some(stats.total_bytes),
                     remaining_bytes: Some(stats.total_bytes.saturating_sub(stats.progress_bytes)),
                     eta: None,
-                    rate: (status == ItemStatus::Downloading)
-                        .then(|| stats.live.as_ref().map(|l| l.download_speed.as_bytes()))
-                        .flatten(),
                     output_path,
                     message,
                     seeding,

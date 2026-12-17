@@ -168,9 +168,6 @@ fn item(t: &Value) -> Option<DownloadItem> {
             .and_then(Value::as_i64)
             .filter(|&e| e > 0)
             .map(|e| Duration::from_secs(e as u64)),
-        rate: (status == ItemStatus::Downloading)
-            .then(|| t.get("rateDownload").and_then(Value::as_u64))
-            .flatten(),
         output_path: (!dir.is_empty() && !name.is_empty())
             .then(|| format!("{}/{name}", dir.trim_end_matches(['/', '\\']))),
         message,
@@ -240,7 +237,7 @@ impl DownloadClient for Transmission {
                 "torrent-get",
                 json!({ "fields": [
                     "hashString", "name", "downloadDir", "totalSize", "leftUntilDone", "eta",
-                    "status", "error", "errorString", "isFinished", "percentDone", "rateDownload"
+                    "status", "error", "errorString", "isFinished", "percentDone"
                 ] }),
             )
             .await?;

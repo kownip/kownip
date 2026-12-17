@@ -200,8 +200,6 @@ struct ItemBody<'a> {
     total_bytes: Option<u64>,
     remaining_bytes: Option<u64>,
     eta_seconds: Option<u64>,
-    /// While `downloading`: bytes per second over the last few seconds.
-    rate_bytes_per_second: Option<u64>,
     output_path: Option<&'a str>,
     /// The output path as moss sees it, through the mappings.
     local_path: Option<String>,
@@ -1139,7 +1137,6 @@ async fn client_items(
             total_bytes: i.total_bytes,
             remaining_bytes: i.remaining_bytes,
             eta_seconds: i.eta.map(|d| d.as_secs()),
-            rate_bytes_per_second: i.rate.filter(|_| i.status == ItemStatus::Downloading),
             output_path: i.output_path.as_deref(),
             local_path: i
                 .output_path

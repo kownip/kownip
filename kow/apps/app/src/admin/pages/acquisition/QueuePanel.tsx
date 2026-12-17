@@ -5,8 +5,8 @@ import { DataTable, type DataTableColumn } from '../../components/DataTable'
 import { useTablePrefs } from '../../components/tablePrefs'
 import { QUEUE_TABLE } from './tables'
 import { useQueueRemove } from './useQueueRemove'
-import { bytes, episodeLabel, episodeSort, queueSummary, rate, statusWord, targetTitle } from './queueModel'
-import { ACT_COLUMN, EPISODE_COLUMN, EpisodeCell, FORMATS_COLUMN, FormatsCell, Part, QUALITY_COLUMN, QualityCell, STATUS_WIDTH, QueueActions, QueueStatusCell, Summary, TITLE_COLUMN, TitleCell, formatScore, formatsTitle } from './DownloadCells'
+import { bytes, episodeLabel, episodeSort, queueSummary, statusWord, targetTitle } from './queueModel'
+import { ACT_COLUMN, EPISODE_COLUMN, EpisodeCell, FORMATS_COLUMN, FormatsCell, Part, QUALITY_COLUMN, QualityCell, STATUS_COLUMN, QueueActions, QueueStatusCell, Summary, TITLE_COLUMN, TitleCell, actionsWidth, formatScore, formatsTitle } from './DownloadCells'
 
 type QueueColumn = 'title' | 'episode' | 'quality' | 'formats' | 'status' | 'act'
 
@@ -24,16 +24,12 @@ export function QueuePanel() {
     { ...QUALITY_COLUMN, render: (e) => <QualityCell g={e} />, cellTitle: (e) => e.quality_name ?? e.quality ?? undefined, sortValue: (e) => e.quality_name ?? e.quality ?? '' },
     { ...FORMATS_COLUMN, render: (e) => <FormatsCell g={e} />, cellTitle: (e) => formatsTitle(e), sortValue: (e) => formatScore(e) },
     {
-      id: 'status',
-      header: 'Status',
-      defaultWidth: STATUS_WIDTH,
-      cellClassName: 'dl-status',
-      label: false,
+      ...STATUS_COLUMN,
       render: (e) => <QueueStatusCell entry={e} />,
       cellTitle: (e) => (e.state === 'import_failed' ? e.message : null) ?? e.client_error ?? e.live?.message ?? e.message ?? undefined,
       sortValue: (e) => statusWord(e),
     },
-    { ...ACT_COLUMN, defaultWidth: 164, render: (e) => <QueueActions entry={e} onRemove={removal.ask} /> },
+    { ...ACT_COLUMN, defaultWidth: actionsWidth(items), render: (e) => <QueueActions entry={e} onRemove={removal.ask} /> },
   ]
 
   return (
@@ -50,10 +46,9 @@ export function QueuePanel() {
               {sum.downloading > 0 && <Part n={sum.downloading}> downloading</Part>}
               {sum.needsYou > 0 && <Part n={sum.needsYou} tone="negative"> needs you</Part>}
               {sum.bytesLeft > 0 && <Part n={bytes(sum.bytesLeft)}> left</Part>}
-              {sum.rate > 0 && <Part n={rate(sum.rate)} />}
             </Summary>
           )}
-          <DataTable className="dl-table dt-flat" rows={items} columns={columns} rowKey={(e) => e.id} label="Queue" prefs={prefs} pageSize={50} loading={queueQ.isPending} />
+          <DataTable className="dl-table dt-flat" rows={items} columns={columns} rowKey={(e) => e.id} label="Queue" prefs={prefs} fit pageSize={50} loading={queueQ.isPending} />
         </>
       )}
       {removal.dialog}

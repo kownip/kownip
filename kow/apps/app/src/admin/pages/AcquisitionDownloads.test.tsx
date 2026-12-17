@@ -53,7 +53,7 @@ function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: un
   })
   let queue = [{
     ...grab('q1', 'Busy.Release', 'downloading', null),
-    live: { status: 'downloading', total_bytes: 2_000_000_000, remaining_bytes: 500_000_000, eta_seconds: 3900, rate_bytes_per_second: 48_200_000 as number | null, message: null, seeding: false },
+    live: { status: 'downloading', total_bytes: 2_000_000_000, remaining_bytes: 500_000_000, eta_seconds: 3900, message: null, seeding: false },
     client_error: null,
   }]
   if (extraQueue.length) queue = [...queue, ...(extraQueue as typeof queue)]
@@ -493,12 +493,11 @@ test('the queue shows live progress, and a download can be removed and blocked',
   expect(await within(table).findByText('Busy.Release')).toBeTruthy()
   expect(within(table).getByText('Downloading')).toHaveClass('tone-positive')
   expect(within(table).getByText('75%')).toBeTruthy()
-  expect(within(table).getByText('48.2 MB/s')).toHaveClass('dl-rate')
   // The sizes and the time left are parts of the line under the bar, which wraps between them.
   const detail = within(table).getByText('1.5 of 2.0 GB').closest('.dl-detail')!
   expect([...detail.querySelectorAll('.dl-detail-part')].map((p) => p.textContent)).toEqual(['1.5 of 2.0 GB', '1 h 5 min left'])
   expect(within(table).getByText('WEBDL-1080p').closest('.pill')).toHaveClass('pill', 'neutral')
-  expect(screen.getByText('in the queue', { exact: false }).closest('.dl-summary')).toHaveTextContent('1 in the queue1 downloading500 MB left48.2 MB/s')
+  expect(screen.getByText('in the queue', { exact: false }).closest('.dl-summary')).toHaveTextContent(/^1 in the queue1 downloading500 MB left$/)
   fireEvent.click(within(table).getByRole('button', { name: 'Remove Busy.Release' }))
   const dialog = await screen.findByRole('alertdialog')
   expect(within(dialog).getByRole('switch', { name: 'Add the release to the blocklist' })).toHaveAttribute('aria-checked', 'true')
@@ -514,12 +513,9 @@ test('the queue shows the quality key when moss sends no name for it', async () 
   renderPage('/download')
   const table = await screen.findByRole('table', { name: 'Queue' })
   expect(await within(table).findByText('odd-key')).toBeTruthy()
-  // The client gives no rate for this row: the row shows none, the summary adds up only q1's, and the client's time
-  // left stays.
+  // The client's time left of under a minute.
   const row = within(table).getByText('odd-key').closest('tr')!
-  expect(row.querySelector('.dl-rate')).toBeNull()
   expect(within(row).getByText('under a minute left')).toBeTruthy()
-  expect(screen.getByText('in the queue', { exact: false }).closest('.dl-summary')).toHaveTextContent(/left48\.2 MB\/s$/)
 })
 
 describe('the Requests page', () => {
@@ -696,40 +692,12 @@ describe('download row helpers', () => {
     expect(progressPercent(e({ live: null }))).toBeNull()
   })
 
-  test('rate and timeLeft: the units of bytes per second; minutes and hours left, under a minute, nothing when unknown', async () => {
-    const { rate, timeLeft } = await entry()
-    expect(rate(48_200_000)).toBe('48.2 MB/s')
-    expect(rate(700_000)).toBe('700 KB/s')
-    expect(rate(1_500_000_000)).toBe('1.5 GB/s')
-    expect(rate(0)).toBe('0 B/s')
-    expect(rate(null)).toBe('')
+  test('timeLeft: minutes and hours left, under a minute, nothing when unknown', async () => {
+    const { timeLeft } = await entry()
     expect(timeLeft(180)).toBe('3 min left')
     expect(timeLeft(3900)).toBe('1 h 5 min left')
     expect(timeLeft(59)).toBe('under a minute left')
     expect(timeLeft(null)).toBe('')
-  })
-
-  test('queueRate and the time left: the rate while it downloads; the time left at that rate when the client gives none', async () => {
-    const { queueRate, statusDetail, e } = await entry()
-    expect(queueRate(e({ live: { ...live, rate_bytes_per_second: 10_000_000 } }))).toBe('10.0 MB/s')
-    expect(queueRate(e({ live: { ...live, rate_bytes_per_second: null } }))).toBe('')
-    expect(queueRate(e({ state: 'importing', live: { ...live, status: 'completed', rate_bytes_per_second: 5 } }))).toBe('')
-    // 800 MB left at 10 MB/s: 80 s.
-    expect(statusDetail(e({ live: { ...live, eta_seconds: null, rate_bytes_per_second: 10_000_000 } }))).toEqual({ text: '1.4 of 2.2 GB · 1 min left', error: false })
-    expect(statusDetail(e({ live: { ...live, eta_seconds: null, rate_bytes_per_second: 0 } }))).toEqual({ text: '1.4 of 2.2 GB', error: false })
-    expect(statusDetail(e({ live: { ...live, eta_seconds: null, rate_bytes_per_second: null } }))).toEqual({ text: '1.4 of 2.2 GB', error: false })
-  })
-
-  test('queueSummary: the rates of all downloads added up', async () => {
-    const { queueSummary, e } = await entry()
-    const sum = queueSummary([
-      e({ live: { ...live, rate_bytes_per_second: 30_000_000 } }),
-      e({ live: { ...live, rate_bytes_per_second: 18_000_000 } }),
-      e({ live: { ...live, rate_bytes_per_second: null } }),
-      e({ live: null }),
-    ])
-    expect(sum.rate).toBe(48_000_000)
-    expect(queueSummary([e({ live: { ...live, rate_bytes_per_second: null } })]).rate).toBe(0)
   })
 
   test('statusDetail: sizes and time left, the step, the client, or the error', async () => {
@@ -743,6 +711,20 @@ describe('download row helpers', () => {
     expect(statusDetail(e({ state: 'import_failed', message: 'No episode matches' }))).toEqual({ text: 'No episode matches', error: true })
     expect(statusDetail(e({ live: null, client_error: 'connection refused' }))).toEqual({ text: 'connection refused', error: true })
     expect(statusDetail(e({ live: { ...live, status: 'failed', message: 'CRC failed' } }))).toEqual({ text: 'CRC failed', error: true })
+  })
+
+  test('actionsWidth: the buttons of the row that has the most, plus the padding', async () => {
+    const { actionsWidth } = await import('./acquisition/DownloadCells')
+    const downloading = { state: 'downloading', can_pause: true } as const
+    const engine = { state: 'downloading', can_pause: false } as const
+    const failed = { state: 'import_failed', can_pause: false } as const
+    // No entry (finished grabs): the padding only. Remove: one icon. Pause and Remove: two icons and the gap.
+    expect(actionsWidth([])).toBe(28)
+    expect(actionsWidth([engine])).toBe(64)
+    expect(actionsWidth([engine, downloading])).toBe(102)
+    // Retry import and Remove: the width the column always had.
+    expect(actionsWidth([downloading, failed])).toBe(164)
+    expect(actionsWidth([{ state: 'import_failed', can_pause: true }])).toBe(202)
   })
 
   test('shortDate: today, yesterday, this year, another year', async () => {

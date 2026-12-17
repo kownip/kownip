@@ -152,8 +152,8 @@ struct Job {
     /// memory only: a job that starts again after a restart gets a new one.
     progress: Option<Arc<Progress>>,
     /// The bytes written over the last seconds, while the job is
-    /// `Downloading`. In memory only, like `progress`; cleared each time the
-    /// job starts to download.
+    /// `Downloading`: the time left comes from it. In memory only, like
+    /// `progress`; cleared each time the job starts to download.
     rate: RateMeter,
     /// The encoded size of the post (the NZB's article sizes), known once
     /// the check starts; shown as the size while the job is checked.
@@ -910,7 +910,7 @@ impl UsenetEngine {
         self.items_at(category, Instant::now())
     }
 
-    /// [`items`](Self::items), with the download rates measured at `now`.
+    /// [`items`](Self::items), with the time left measured at `now`.
     fn items_at(&self, category: &str, now: Instant) -> Vec<DownloadItem> {
         let jobs = self.jobs.lock().expect("jobs");
         jobs.iter()
@@ -948,15 +948,14 @@ impl UsenetEngine {
                     )),
                     _ => None,
                 };
-                let rate = match &j.state {
-                    State::Downloading { .. } => j.rate.rate(now),
-                    _ => None,
-                };
-                // Time left at the current rate; none while nothing arrives.
-                let download_eta = match (rate, remaining) {
-                    (Some(r), Some(left)) if r > 0 && status == ItemStatus::Downloading => {
-                        Some(Duration::from_secs(left.div_ceil(r)))
-                    }
+                // Time left at the current rate; none before the rate is
+                // known and while nothing arrives.
+                let download_eta = match (&j.state, remaining) {
+                    (State::Downloading { .. }, Some(left)) => j
+                        .rate
+                        .rate(now)
+                        .filter(|&r| r > 0)
+                        .map(|r| Duration::from_secs(left.div_ceil(r))),
                     _ => None,
                 };
                 DownloadItem {
@@ -969,7 +968,6 @@ impl UsenetEngine {
                     eta: waiting
                         .or_else(|| snapshot.and_then(|s| s.eta))
                         .or(download_eta),
-                    rate,
                     output_path,
                     message,
                     seeding: false,

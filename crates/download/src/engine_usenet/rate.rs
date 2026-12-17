@@ -1,11 +1,12 @@
 //! The download rate of a job: how many bytes per second it wrote over the
-//! last few seconds.
+//! last few seconds. The engine uses it only for the job's time left; it is
+//! not in the job's item.
 //!
 //! The engine records a sample each time it writes bytes; there is no timer.
 //! The rate is the bytes between the newest sample and an anchor at or before
 //! the start of the window, divided by the time from that anchor to `now`.
 //! Because the end of that span is `now` and not the newest sample, a stalled
-//! download shows a rate that falls to 0.
+//! download has a rate that falls to 0.
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
