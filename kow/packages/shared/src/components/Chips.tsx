@@ -170,6 +170,7 @@ export function Chips({ label, tabs, value, onChange, sticky = false }: { label:
           onKeyDown={onKeyDown}
         >
           {tab.label}
+          {!!tab.count && <span className="kow-tab-count">{tab.count}</span>}
         </button>
       ))}
     </div>

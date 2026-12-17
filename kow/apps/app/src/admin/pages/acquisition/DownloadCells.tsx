@@ -1,6 +1,7 @@
 import { type ReactNode } from 'react'
-import { PauseIcon, PlayIcon, TrashIcon, useErrorToast, useToast } from '@kow/shared'
-import { AppLink } from '../../router'
+import { DriveIcon, PauseIcon, PlayIcon, TrashIcon, useErrorToast, useToast } from '@kow/shared'
+import { AppLink, Link } from '../../router'
+import { DOWNLOADER_PATH } from '../../components/navItems'
 import { usePauseGrab, useResumeGrab, useRetryGrabImport, type Grab, type QueueEntry } from '../../api/queries/downloads'
 import { DETAIL_SEP, type StatusTone, episodeHref, episodeLabel, progressPercent, statusDetail, statusTone, statusWord, targetTitle, titleHref } from './queueModel'
 
@@ -100,19 +101,25 @@ export const QueueStatusCell = ({ entry }: { entry: QueueEntry }) => (
 )
 
 /** Which of its optional buttons a queue row shows. QueueActions draws from it and actionsWidth sizes the column from
-    it, so the two cannot disagree. Remove always shows. */
-const queueButtons = (entry: Pick<QueueEntry, 'state' | 'can_pause'>) => ({ retry: entry.state === 'import_failed', pause: entry.can_pause })
+    it, so the two cannot disagree. Remove always shows. `builtin` holds the ids of the built-in clients: their rows link
+    to the Downloader. */
+const queueButtons = (entry: Pick<QueueEntry, 'state' | 'can_pause' | 'client_id'>, builtin: ReadonlySet<string>) => ({
+  retry: entry.state === 'import_failed',
+  pause: entry.can_pause,
+  details: entry.client_id != null && builtin.has(entry.client_id),
+})
 
 /** The row's actions: Retry import on a failed import (always shown), then Pause or Resume where the client can pause,
-    then Remove. The icon buttons show on hover at desktop width. */
-export function QueueActions({ entry, onRemove }: { entry: QueueEntry; onRemove: (e: QueueEntry) => void }) {
+    Details in Downloader for a download of a built-in client, then Remove. The icon buttons show on hover at desktop
+    width. */
+export function QueueActions({ entry, onRemove, builtin }: { entry: QueueEntry; onRemove: (e: QueueEntry) => void; builtin: ReadonlySet<string> }) {
   const toast = useToast()
   const showError = useErrorToast()
   const retryImport = useRetryGrabImport()
   const pause = usePauseGrab()
   const resume = useResumeGrab()
   const paused = entry.live?.status === 'paused'
-  const shows = queueButtons(entry)
+  const shows = queueButtons(entry, builtin)
   return (
     <span className="dl-acts">
       {shows.retry && (
@@ -149,6 +156,11 @@ export function QueueActions({ entry, onRemove }: { entry: QueueEntry; onRemove:
           <PauseIcon />
         </button>
       ))}
+      {shows.details && (
+        <Link className="icon-btn dl-ib" to={`${DOWNLOADER_PATH}?job=${encodeURIComponent(entry.client_item_id)}`} aria-label={`Details of ${entry.release_title} in Downloader`} title="Details in Downloader">
+          <DriveIcon />
+        </Link>
+      )}
       <button type="button" className="icon-btn dl-ib" aria-label={`Remove ${entry.release_title}`} title="Remove" onClick={() => onRemove(entry)}>
         <TrashIcon />
       </button>
@@ -167,11 +179,11 @@ const RETRY_BUTTON = 98
 /** The Actions column's width for these queue entries: the buttons of the row that has the most, so the column keeps
     room for Retry import only while a row shows it. With no entry (a finished grab has none) only the padding is
     left. */
-export function actionsWidth(entries: readonly Pick<QueueEntry, 'state' | 'can_pause'>[]): number {
+export function actionsWidth(entries: readonly Pick<QueueEntry, 'state' | 'can_pause' | 'client_id'>[], builtin: ReadonlySet<string>): number {
   let widest = 0
   for (const entry of entries) {
-    const shows = queueButtons(entry)
-    const buttons = [...(shows.retry ? [RETRY_BUTTON] : []), ...(shows.pause ? [ICON_BUTTON] : []), ICON_BUTTON]
+    const shows = queueButtons(entry, builtin)
+    const buttons = [...(shows.retry ? [RETRY_BUTTON] : []), ...(shows.pause ? [ICON_BUTTON] : []), ...(shows.details ? [ICON_BUTTON] : []), ICON_BUTTON]
     const width = buttons.reduce((sum, button) => sum + button, 0) + BUTTON_GAP * (buttons.length - 1)
     widest = Math.max(widest, width)
   }

@@ -105,6 +105,7 @@ const ACQUISITION_ROUTES = (
     <Route path="download/blocklist" element={<Download view="blocklist" />} />
     <Route path="download/indexers" element={<Download view="indexers" />} />
     <Route path="download/clients" element={<Download view="clients" />} />
+    <Route path="download/downloader" element={<Download view="downloader" />} />
     <Route path="download/settings" element={<Navigate to="/download/indexers" replace />} />
     <Route path="download/settings/:area" element={<FromOldSettings page="/download" first="indexers" />} />
     <Route path="acquisition" element={<FromAcquisition />} />

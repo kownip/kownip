@@ -33,7 +33,7 @@ const saveMapping = (body: RemotePathMappingInput, id?: string) =>
   id ? api.put('/api/v1/admin/remote-path-mappings/{id}', { path: { id }, body }) : api.post('/api/v1/admin/remote-path-mappings', { body })
 const deleteMapping = (id: string) => api.delete('/api/v1/admin/remote-path-mappings/{id}', { path: { id } })
 
-export const useClients = () => useQuery({ queryKey: acquisitionKeys.clients, queryFn: () => api.get('/api/v1/admin/download-clients') })
+export const useClients = (enabled = true) => useQuery({ queryKey: acquisitionKeys.clients, queryFn: () => api.get('/api/v1/admin/download-clients'), enabled })
 
 export const useMappings = () => useQuery({ queryKey: acquisitionKeys.mappings, queryFn: () => api.get('/api/v1/admin/remote-path-mappings') })
 

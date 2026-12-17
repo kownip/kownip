@@ -433,6 +433,13 @@ two-level strip `.kow-set-tabstrip` (`-sub`, `-in`, `-div`; the sub slider opens
 They replace `.pf-tab-strip*`, `.set-tabbar`, `.logs-tabbar` and `.acq-tabbar`. `Tabs` and `Chips` use manual
 activation (no `manual` prop).
 
+## Added with the Downloader page
+
+`TabItem.count` (a small number after a tab's or chip's label while it is above zero: `.kow-tab-count`), `DataTable`
+`renderDetail` with `expandedIds` (a second row across the columns under an open row: `tr.dt-detail`) and `Sparkline`
+(`admin/components/Sparkline.tsx`: a line with no axes in `--chart-1`, with the label a screen reader hears; it has no
+motion). The page's own classes are `.dlr-*` in `pages/downloader/Downloader.css`.
+
 ## Added with the Browse page
 
 `Pill` (`neutral|positive|negative|warning|running`, a word with a shape), `FoldToggle` (chevron that

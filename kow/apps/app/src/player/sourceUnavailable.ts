@@ -14,7 +14,7 @@ export function sourceUnavailableText(err: ApiError, kind: ItemKind, onDemandOff
   if (onDemandOff) return `This ${noun} streams on demand, which is turned off on this server.`
   switch (reason) {
     case 'provider_removed':
-      return `This ${noun} streams from a Usenet provider that's no longer set up. An admin can add it back under Download clients, or download it again.`
+      return `This ${noun} streams from a Usenet provider that's no longer set up. An admin can add it back under Clients in Download, or download it again.`
     case 'torrent_removed':
       return `This ${noun} streamed from a torrent that's no longer in kownip's torrent client. Download it again to play it.`
     case 'engine_stopped':
