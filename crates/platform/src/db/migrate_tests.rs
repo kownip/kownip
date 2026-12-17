@@ -47,6 +47,10 @@ const FROZEN: &[(&str, &str)] = &[
         "0007_history_direct_mode",
         "cc06228481734b075467ac62b33ea9c09ecedb11bdeac077ee44ee1c567d528f",
     ),
+    (
+        "0008_downloaders",
+        "7690196f9e659bdb3f5e4881841388f887c563bf3fa715ccaa1de512acf3d870",
+    ),
 ];
 
 type Migrations = Vec<(&'static str, &'static str)>;
@@ -549,6 +553,15 @@ async fn insert_client(db: &Db, id: &str, body: &str) {
     .await;
 }
 
+/// Every migration up to `version`, included.
+fn through(version: &str) -> &'static [(&'static str, &'static str)] {
+    let at = MIGRATIONS
+        .iter()
+        .position(|(v, _)| *v == version)
+        .unwrap_or_else(|| panic!("{version} is registered"));
+    &MIGRATIONS[..=at]
+}
+
 async fn migrate_before_downloader_settings(db: &Db) {
     let at = MIGRATIONS
         .iter()
@@ -667,7 +680,9 @@ async fn the_downloader_settings_come_from_the_first_enabled_usenet_client() {
     )
     .await;
 
-    migrate_with(db, MIGRATIONS).await.unwrap();
+    migrate_with(db, through("0006_downloader_settings"))
+        .await
+        .unwrap();
 
     let row = db
         .query("SELECT * FROM downloader_settings")
@@ -725,7 +740,9 @@ async fn the_downloader_settings_start_at_the_defaults() {
         &client_body("usenet", 1, false, r#","verify":"full""#),
     )
     .await;
-    migrate_with(db, MIGRATIONS).await.unwrap();
+    migrate_with(db, through("0006_downloader_settings"))
+        .await
+        .unwrap();
     let row = db
         .query(
             "SELECT verify, repair, fast_start_bytes, prefetch_per_minute FROM downloader_settings",
@@ -748,7 +765,9 @@ async fn the_downloader_settings_start_at_the_defaults() {
         &client_body("usenet", 1, true, r#","verify":"full""#),
     )
     .await;
-    migrate_with(db, MIGRATIONS).await.unwrap();
+    migrate_with(db, through("0006_downloader_settings"))
+        .await
+        .unwrap();
     let row = db
         .query("SELECT verify, repair, on_unhealthy FROM downloader_settings")
         .fetch_one(db)
@@ -943,4 +962,226 @@ async fn the_history_direct_mode_keeps_every_history_row() {
         .is_err(),
         "a mode that is not direct, remux or transcode was accepted"
     );
+}
+
+/// A download client body as the server wrote it between
+/// `0006_downloader_settings` and `0008_downloaders`.
+fn client_body_0007(kind: &str, fields: &str) -> String {
+    format!(
+        r#"{{"name":"{kind} client","kind":"{kind}","host":"news.example","port":563,"use_tls":true,"url_base":"","username":"u","category":"kownip","priority":1,"enabled":true,"remove_completed":true,"remove_failed":true,"tags":[]{fields}}}"#
+    )
+}
+
+async fn insert_stream_file(db: &Db, id: &str, kind: &str) {
+    exec(
+        db,
+        &format!(
+            "INSERT INTO video_files (id, owner_kind, owner_id, library_id, rel_path, size, mtime_ms, version, added_at) \
+             VALUES ('{id}', 'movie', 'm', 'lib', '{id}.mkv', 1, 1, 'v', 1)"
+        ),
+    )
+    .await;
+    let (layout, hash, file) = match kind {
+        "usenet" => ("'lk'", "NULL", "NULL"),
+        _ => ("NULL", "'hash'", "0"),
+    };
+    exec(
+        db,
+        &format!(
+            "INSERT INTO stream_sources (file_id, kind, source_key, name, size, layout_key, torrent_hash, torrent_file, updated_at) \
+             VALUES ('{id}', '{kind}', 'k', 'n', 1, {layout}, {hash}, {file}, 1)"
+        ),
+    )
+    .await;
+}
+
+async fn stream_client(db: &Db, id: &str) -> Option<String> {
+    db.query("SELECT client_id FROM stream_sources WHERE file_id = ?")
+        .bind(id)
+        .fetch_one(db)
+        .await
+        .unwrap()
+        .get("client_id")
+        .unwrap()
+}
+
+/// `0008_downloaders` makes each built-in client a downloader of its own: a
+/// Usenet client's connection becomes its one account, its mode comes from
+/// `on_demand`, and the downloader-wide settings land on every built-in Usenet
+/// client, split by mode. Stream files name the downloader that serves them, and
+/// every other client loses the keys only built-in clients had.
+#[tokio::test]
+async fn the_downloaders_migration_moves_each_client_onto_its_own_downloader() {
+    let test = dbtest::open_empty_db().await;
+    let db = test.db();
+    migrate_with(db, through("0007_history_direct_mode"))
+        .await
+        .unwrap();
+    exec(
+        db,
+        "UPDATE downloader_settings SET speed_limit = 5000000, verify = 'full', repair = 'off', \
+         on_unhealthy = 'nothing', fast_start = FALSE, fast_start_bytes = 7000000000, \
+         prefetch_connections = 4, prefetch_hover = FALSE, paused = TRUE, resume_at = 99",
+    )
+    .await;
+    insert_client(
+        db,
+        "od",
+        &client_body_0007(
+            "usenet",
+            r#","on_demand":true,"connections":20,"idle_connections":3,"priority":2"#,
+        )
+        .replace(r#""priority":1,"#, ""),
+    )
+    .await;
+    insert_client(
+        db,
+        "dl",
+        &client_body_0007("usenet", r#","on_demand":false,"connections":null"#).replace(
+            r#""port":563,"use_tls":true"#,
+            r#""port":0,"use_tls":false"#,
+        ),
+    )
+    .await;
+    insert_client(
+        db,
+        "tor",
+        &client_body_0007("torrent", r#","on_demand":true"#),
+    )
+    .await;
+    insert_client(
+        db,
+        "sab",
+        &client_body_0007(
+            "sabnzbd",
+            r#","on_demand":false,"connections":null,"idle_connections":null"#,
+        ),
+    )
+    .await;
+    exec(
+        db,
+        "INSERT INTO libraries (id, name, kind, root_path, created_at) VALUES ('lib', 'Films', 'movies', '/m', 1)",
+    )
+    .await;
+    insert_stream_file(db, "fu", "usenet").await;
+    insert_stream_file(db, "ft", "torrent").await;
+
+    migrate_with(db, MIGRATIONS).await.unwrap();
+
+    let gone = ["on_demand", "connections", "idle_connections"];
+    let od = body_of(db, "od").await;
+    assert_eq!(od["mode"], "on_demand");
+    assert_eq!(od["priority"], 2);
+    assert_eq!(
+        (od["host"].as_str(), od["port"].as_i64()),
+        (Some(""), Some(0))
+    );
+    let account = &od["accounts"][0];
+    assert_eq!(od["accounts"].as_array().unwrap().len(), 1);
+    assert_eq!(account["name"], "usenet client");
+    assert_eq!(account["host"], "news.example");
+    assert_eq!(account["port"], 563);
+    assert_eq!(account["use_tls"], true);
+    assert_eq!(account["username"], "u");
+    assert_eq!(account["connections"], 20);
+    assert_eq!(account["idle_connections"], 3);
+    assert_eq!(account["priority"], 0);
+    assert_eq!(account["enabled"], true);
+    assert_eq!(od["verify"], "full");
+    assert_eq!(od["repair"], "off");
+    assert_eq!(od["on_unhealthy"], "nothing");
+    assert_eq!(od["fast_start"]["fast_start"], false);
+    assert_eq!(od["fast_start"]["fast_start_bytes"], 7_000_000_000_i64);
+    assert_eq!(od["prefetch"]["prefetch_connections"], 4);
+    assert_eq!(od["prefetch"]["prefetch_hover"], false);
+    assert_eq!(od["prefetch"]["prefetch_continue"], true);
+    for key in gone
+        .iter()
+        .chain(&["speed_limit_bytes_per_second", "paused", "resume_at"])
+    {
+        assert!(od.get(*key).is_none(), "the on-demand client holds {key}");
+    }
+
+    let dl = body_of(db, "dl").await;
+    assert_eq!(dl["mode"], "download");
+    let account = &dl["accounts"][0];
+    assert_eq!(account["port"], 119, "a port of 0 was the plain default");
+    assert_eq!(account["use_tls"], false);
+    assert_eq!(account["connections"], 8, "no connections was the default");
+    assert!(account.get("idle_connections").is_none());
+    assert_eq!(dl["verify"], "full");
+    assert_eq!(dl["speed_limit_bytes_per_second"], 5_000_000);
+    assert_eq!(dl["paused"], true);
+    assert_eq!(dl["resume_at"], 99);
+    for key in gone
+        .iter()
+        .chain(&["repair", "on_unhealthy", "fast_start", "prefetch"])
+    {
+        assert!(dl.get(*key).is_none(), "the download client holds {key}");
+    }
+    let (a, b) = (
+        od["accounts"][0]["id"].as_str().unwrap(),
+        dl["accounts"][0]["id"].as_str().unwrap(),
+    );
+    assert_ne!(a, b);
+    for id in [a, b] {
+        let parts: Vec<_> = id.split('-').map(str::len).collect();
+        assert_eq!(parts, [8, 4, 4, 4, 12], "{id} is not a uuid");
+        assert!(id
+            .chars()
+            .all(|c| c == '-' || c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+    }
+
+    let tor = body_of(db, "tor").await;
+    assert_eq!(tor["mode"], "on_demand");
+    let sab = body_of(db, "sab").await;
+    assert_eq!(sab["host"], "news.example");
+    assert!(sab.get("mode").is_none());
+    for body in [&tor, &sab] {
+        for key in gone {
+            assert!(body.get(key).is_none(), "{body} holds {key}");
+        }
+    }
+
+    assert_eq!(
+        stream_client(db, "fu").await.as_deref(),
+        Some("od"),
+        "the on-demand Usenet client serves Usenet files, before a client of a lower priority"
+    );
+    assert_eq!(stream_client(db, "ft").await.as_deref(), Some("tor"));
+    assert!(db
+        .fetch_all("SELECT * FROM downloader_settings")
+        .await
+        .is_err());
+}
+
+/// Without an on-demand Usenet client, a Usenet stream file goes to the first
+/// built-in Usenet client by priority; without a built-in torrent client a
+/// torrent stream file names none.
+#[tokio::test]
+async fn a_stream_file_without_an_on_demand_client_goes_to_the_first_usenet_client() {
+    let test = dbtest::open_empty_db().await;
+    let db = test.db();
+    migrate_with(db, through("0007_history_direct_mode"))
+        .await
+        .unwrap();
+    for (id, priority) in [("second", 2), ("first", 1)] {
+        insert_client(
+            db,
+            id,
+            &client_body_0007("usenet", r#","on_demand":false"#)
+                .replace(r#""priority":1"#, &format!(r#""priority":{priority}"#)),
+        )
+        .await;
+    }
+    exec(
+        db,
+        "INSERT INTO libraries (id, name, kind, root_path, created_at) VALUES ('lib', 'Films', 'movies', '/m', 1)",
+    )
+    .await;
+    insert_stream_file(db, "fu", "usenet").await;
+    insert_stream_file(db, "ft", "torrent").await;
+    migrate_with(db, MIGRATIONS).await.unwrap();
+    assert_eq!(stream_client(db, "fu").await.as_deref(), Some("first"));
+    assert_eq!(stream_client(db, "ft").await, None);
 }
