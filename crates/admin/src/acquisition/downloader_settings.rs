@@ -2,10 +2,12 @@
 //! `GET`, `PUT /api/v1/admin/downloader/settings` and
 //! `PUT`, `DELETE /api/v1/admin/downloader/pause`.
 //!
-//! Both are kept in the database (`clients::downloader`). A change reaches the
-//! running engine at once through `sync_usenet`, which reads them again.
-//! Applying the speed limit and the pause to the engine's transfers is for the
-//! engine: it takes them from the store where `sync_usenet` runs, and at start.
+//! Both are kept in the database (`clients::downloader`), which is the one
+//! place that says what the downloader is held to. A change reaches the
+//! running engine in the same request, after the write: `sync_usenet` reads
+//! the pause and the speed limit back and tells the engine, as the start does.
+//! A timed pause ends in the engine by itself; the stored one reads as over
+//! from its end ([`Pause::at`]) and is cleared at the next sync.
 
 use std::sync::Arc;
 

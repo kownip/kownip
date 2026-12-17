@@ -1291,13 +1291,27 @@ pub(crate) async fn usenet_clients(db: &Db) -> Result<(Vec<Server>, DownloaderSe
 }
 
 /// Syncs all enabled built-in Usenet clients and the downloader settings from
-/// `db` into `usenet` and returns them. Call it after either changes: a
-/// running engine takes the new values at once.
+/// `db` into `usenet` and returns them, and holds `usenet` to the stored pause
+/// and speed limit. Call it after any of them changes: a running engine takes
+/// the new values at once.
 pub async fn sync_runtime(
     db: &Db,
     usenet: &UsenetRuntime,
 ) -> Result<(Vec<Server>, DownloaderSettings), String> {
     let (servers, downloader) = usenet_clients(db).await?;
+    // The pause and the limit go first: an engine that starts below picks up
+    // jobs from disk, and they must not take an article before a stored pause
+    // holds them.
+    let store = ClientStore::new(db.clone()).downloader();
+    usenet
+        .apply_controls(async {
+            let (speed_limit, pause) = store.controls(Timestamp::now()).await?;
+            Ok((pause.engine(), speed_limit))
+        })
+        .await
+        .map_err(|_: crate::clients::store::Error| {
+            "cannot read the downloader settings".to_string()
+        })?;
     usenet
         .sync_providers(servers.clone())
         .await

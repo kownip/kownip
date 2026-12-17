@@ -65,7 +65,13 @@ async fn env() -> Env {
     }
 }
 
-fn settings(name: &str, kind: &str, host: &str, port: u16, enabled: bool) -> ClientSettings {
+pub(super) fn settings(
+    name: &str,
+    kind: &str,
+    host: &str,
+    port: u16,
+    enabled: bool,
+) -> ClientSettings {
     ClientSettings {
         name: name.into(),
         kind: kind.into(),
@@ -171,7 +177,7 @@ impl Env {
     }
 }
 
-fn server(s: &ClientSettings) -> Server {
+pub(super) fn server(s: &ClientSettings) -> Server {
     Server::of(&s.connection(&Secret::new("p"), &DownloaderSettings::default()))
 }
 
