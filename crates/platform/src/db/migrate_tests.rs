@@ -43,6 +43,10 @@ const FROZEN: &[(&str, &str)] = &[
         "0006_downloader_settings",
         "3c1d8d0ae9bc28a163d90317866157b2a408d5ec690f25c14ac04529b6981886",
     ),
+    (
+        "0007_history_direct_mode",
+        "cc06228481734b075467ac62b33ea9c09ecedb11bdeac077ee44ee1c567d528f",
+    ),
 ];
 
 type Migrations = Vec<(&'static str, &'static str)>;
@@ -770,4 +774,173 @@ fn a_dialect_block_runs_on_its_engine_only() {
     };
     assert_eq!(statements(&sqlite), ["A;", "B;", "C;", "E;"]);
     assert_eq!(statements(&postgres), ["A;", "C;", "D;", "E;"]);
+}
+
+/// The columns of `playback_history`, in the baseline's order.
+const HISTORY_COLUMNS: [&str; 42] = [
+    "session_id",
+    "user_id",
+    "owner_kind",
+    "owner_id",
+    "series_id",
+    "library_id",
+    "file_id",
+    "client_name",
+    "mode",
+    "transcode_reason",
+    "video_codec",
+    "video_width",
+    "video_height",
+    "duration_ms",
+    "started_at",
+    "last_seen_at",
+    "ended_at",
+    "start_position_ms",
+    "end_position_ms",
+    "watch_ms",
+    "completed",
+    "bytes",
+    "end_reason",
+    "play_method",
+    "client_version",
+    "client_ip",
+    "remote",
+    "encoder_kind",
+    "encoder",
+    "tone_mapped",
+    "subtitle_delivery",
+    "burned_subtitle_format",
+    "out_video_codec",
+    "out_width",
+    "out_height",
+    "audio_language",
+    "audio_action",
+    "audio_channels",
+    "start_saved_at",
+    "start_saved_position_ms",
+    "start_saved_duration_ms",
+    "start_saved_watched",
+];
+
+/// Every `playback_history` row as one line of text, by session id.
+async fn history_rows(db: &Db) -> Vec<String> {
+    let line = HISTORY_COLUMNS
+        .iter()
+        .map(|column| format!("COALESCE(CAST({column} AS TEXT), '-')"))
+        .collect::<Vec<_>>()
+        .join(" || ' ' || ");
+    db.fetch_all(&format!(
+        "SELECT {line} AS line FROM playback_history ORDER BY session_id"
+    ))
+    .await
+    .unwrap()
+    .iter()
+    .map(|row| row.get::<String>("line").unwrap())
+    .collect()
+}
+
+/// The columns of `playback_history` with their types, defaults and keys, and
+/// its indexes.
+async fn history_shape(db: &Db) -> Vec<String> {
+    let query = if db.is_postgres() {
+        "SELECT (column_name || ' ' || data_type || ' ' || is_nullable || ' ' \
+                 || COALESCE(column_default, ''))::text AS line \
+         FROM information_schema.columns \
+         WHERE table_schema = current_schema() AND table_name = 'playback_history' \
+         UNION ALL \
+         SELECT ('index ' || indexname || ' ' || indexdef)::text AS line \
+         FROM pg_indexes WHERE schemaname = current_schema() AND tablename = 'playback_history'"
+    } else {
+        "SELECT (name || ' ' || type || ' ' || \"notnull\" || ' ' || COALESCE(dflt_value, '') \
+                 || ' ' || pk) AS line FROM pragma_table_info('playback_history') \
+         UNION ALL \
+         SELECT ('index ' || name || ' ' || sql) AS line FROM sqlite_master \
+         WHERE type = 'index' AND tbl_name = 'playback_history' AND sql IS NOT NULL"
+    };
+    let mut lines: Vec<String> = db
+        .fetch_all(query)
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get::<String>("line").unwrap())
+        .collect();
+    lines.sort();
+    lines
+}
+
+/// `0007_history_direct_mode` lets a history row hold the mode `direct`. A
+/// server's rows come through with every value, the columns and indexes stay as
+/// they were, a direct row can be written, and a mode that is none of the three
+/// is still refused.
+#[tokio::test]
+async fn the_history_direct_mode_keeps_every_history_row() {
+    let test = dbtest::open_empty_db().await;
+    let db = test.db();
+    let at = MIGRATIONS
+        .iter()
+        .position(|(version, _)| *version == "0007_history_direct_mode")
+        .expect("0007_history_direct_mode is registered");
+    migrate_with(db, &MIGRATIONS[..at]).await.unwrap();
+    let columns = HISTORY_COLUMNS.join(", ");
+    exec(
+        db,
+        &format!(
+            "INSERT INTO playback_history ({columns}) VALUES \
+             ('s1', 'u1', 'movie', 'm1', NULL, 'l1', 'f1', 'tv', 'remux', '', 'h264', 1920, 1080, \
+              7200000, 100, 200, 300, 0, 3600000, 3500000, TRUE, 123456789, 'stopped', \
+              'direct_stream', '1.2', '10.0.0.2', TRUE, '', '', FALSE, 'stream', '', 'h264', \
+              1920, 1080, 'en', 'copy', 6, 90, 60000, 7200000, FALSE), \
+             ('s2', 'u2', 'episode', 'e1', 'sr1', 'l2', 'f2', 'phone', 'transcode', \
+              'video codec', 'hevc', 3840, 2160, 2400000, 400, 500, NULL, 1000, 2000, 1000, \
+              FALSE, 42, '', 'transcode', '', '', FALSE, 'hardware', 'h264_videotoolbox', \
+              TRUE, 'burned', 'ass', 'h264', 1280, 720, 'ja', 'transcode', 2, NULL, 0, 0, TRUE)"
+        ),
+    )
+    .await;
+    let rows = history_rows(db).await;
+    let shape = history_shape(db).await;
+    assert_eq!(rows.len(), 2);
+    for index in [
+        "playback_history_started",
+        "playback_history_user_started",
+        "playback_history_owner",
+        "playback_history_series",
+    ] {
+        assert!(
+            shape
+                .iter()
+                .any(|line| line.starts_with(&format!("index {index} "))),
+            "{index} is missing: {shape:?}"
+        );
+    }
+
+    assert_eq!(
+        plan_with(db, MIGRATIONS).await.unwrap().pending[0],
+        "0007_history_direct_mode"
+    );
+    migrate_with(db, &MIGRATIONS[..=at]).await.unwrap();
+
+    assert_eq!(history_rows(db).await, rows);
+    assert_eq!(history_shape(db).await, shape);
+    exec(
+        db,
+        "INSERT INTO playback_history (session_id, user_id, owner_kind, owner_id, library_id, \
+         file_id, client_name, mode, transcode_reason, video_codec, video_width, video_height, \
+         duration_ms, started_at, last_seen_at, start_position_ms, end_position_ms, watch_ms, \
+         bytes) VALUES ('s3', 'u1', 'movie', 'm2', 'l1', 'f3', 'tv', 'direct', '', 'h264', \
+         1920, 1080, 100, 600, 600, 0, 0, 0, 0)",
+    )
+    .await;
+    assert!(
+        db.execute(
+            "INSERT INTO playback_history (session_id, user_id, owner_kind, owner_id, library_id, \
+             file_id, client_name, mode, transcode_reason, video_codec, video_width, \
+             video_height, duration_ms, started_at, last_seen_at, start_position_ms, \
+             end_position_ms, watch_ms, bytes) VALUES ('s4', 'u1', 'movie', 'm2', 'l1', 'f3', \
+             'tv', 'copy', '', 'h264', 1920, 1080, 100, 600, 600, 0, 0, 0, 0)",
+        )
+        .await
+        .is_err(),
+        "a mode that is not direct, remux or transcode was accepted"
+    );
 }

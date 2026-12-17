@@ -92,6 +92,13 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
             "/../../migrations/0006_downloader_settings.sql"
         )),
     ),
+    (
+        "0007_history_direct_mode",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../migrations/0007_history_direct_mode.sql"
+        )),
+    ),
 ];
 
 const CREATE_MIGRATIONS_TABLE: &str = "CREATE TABLE IF NOT EXISTS schema_migrations (\n\tversion    TEXT PRIMARY KEY,\n\tapplied_at TEXT NOT NULL,\n\tchecksum   TEXT NOT NULL\n)";
