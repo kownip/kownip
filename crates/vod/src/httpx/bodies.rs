@@ -312,13 +312,8 @@ impl Engine {
                 .map(|(s, e)| (s, e, total));
         }
         if tokens.transcode.is_some() {
-            let total = asset
-                .tracks
-                .iter()
-                .find(|t| t.media_info.media_type == media::MediaType::Video)
-                .map(|t| super::track_set_duration_millis(std::slice::from_ref(t)))
-                .unwrap_or(0);
             let duration = self.segment_conf.segment_duration;
+            let total = super::transcode_grid_total(duration, asset);
             return super::transcode_window(total, duration, index).map(|(s, e)| (s, e, total));
         }
         let tracks = subtitle_grid_tracks(route, asset);

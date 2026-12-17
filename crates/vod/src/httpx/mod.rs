@@ -78,6 +78,9 @@ mod cancel_tests;
 #[cfg(test)]
 mod audio_transcode_tests;
 
+#[cfg(test)]
+mod transcode_grid_tests;
+
 mod indexblob;
 pub use indexblob::*;
 

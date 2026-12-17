@@ -162,11 +162,13 @@ impl Engine {
         let burn_pos = burn.as_ref().map_or(-1, |t| t.container_index);
         // The video drives the segments (the encoder cuts on its key frames, and
         // audio that runs on past its last frame stays in the last segment), so
-        // the playlist ends where the video does, counting a late start. Audio
-        // that extends past it, as a shifted track can by under a segment, must
-        // not declare a segment the encoder never writes.
-        let total_ms = super::timeline_total_millis(
+        // the playlist ends where the video does in the encoder's output. Audio
+        // that extends past it must not declare a segment the encoder never
+        // writes.
+        let source_start_ms = super::asset_presentation_origin_millis(asset);
+        let total_ms = super::transcode_total_millis(
             self.segment_conf.segment_duration,
+            source_start_ms,
             std::slice::from_ref(&video),
         );
         if total_ms == 0 {
@@ -186,7 +188,7 @@ impl Engine {
             src_height: video.media_info.video.as_ref().unwrap().height as i64,
             segment_ms: seg_ms,
             duration_ms: total_ms,
-            source_start_ms: super::asset_presentation_origin_millis(asset),
+            source_start_ms,
             source_cut: asset.tracks.iter().any(|t| t.edit_cut),
             fmp4: container == crate::hls::ContainerFormat::Fmp4,
             hdr,
@@ -251,8 +253,10 @@ impl Engine {
         let Some(audio) = audio else {
             return Err(super::not_found("the selected audio stream does not exist"));
         };
-        let total_ms = super::timeline_total_millis(
+        let source_start_ms = super::asset_presentation_origin_millis(asset);
+        let total_ms = super::transcode_total_millis(
             self.segment_conf.segment_duration,
+            source_start_ms,
             std::slice::from_ref(&audio),
         );
         if total_ms == 0 {
@@ -270,7 +274,7 @@ impl Engine {
             burn_pos: -1,
             segment_ms: seg_ms,
             duration_ms: total_ms,
-            source_start_ms: super::asset_presentation_origin_millis(asset),
+            source_start_ms,
             source_cut: asset.tracks.iter().any(|t| t.edit_cut),
             fmp4: true,
             ..Default::default()
@@ -482,12 +486,7 @@ impl Engine {
                     "no video stream was selected for transcoding",
                 ));
             }
-            let total = asset
-                .tracks
-                .iter()
-                .find(|t| t.media_info.media_type == MediaType::Video)
-                .map(|t| super::track_set_duration_millis(std::slice::from_ref(t)))
-                .unwrap_or(0);
+            let total = transcode_grid_total(self.segment_conf.segment_duration, asset);
             if total == 0 {
                 return Err(super::not_found(
                     "no video stream was found for the transcode grid",
@@ -818,6 +817,24 @@ pub(super) fn asset_version(asset: &super::Asset) -> String {
     // `size-mtime_nanos-inode` on unix. It is part of every StreamKey, so of
     // the transcode stream hash and the init-cache key.
     asset.version.clone()
+}
+
+/// The total of the fixed transcode grid of `asset`'s video, for the subtitle
+/// renditions of a transcoded stream: the same grid as the video's
+/// ([`Engine::transcode_plan`]), so both list the same segments.
+pub(super) fn transcode_grid_total(segment_ms: u64, asset: &super::Asset) -> u64 {
+    asset
+        .tracks
+        .iter()
+        .find(|t| t.media_info.media_type == MediaType::Video)
+        .map(|t| {
+            super::transcode_total_millis(
+                segment_ms,
+                super::asset_presentation_origin_millis(asset),
+                std::slice::from_ref(t),
+            )
+        })
+        .unwrap_or(0)
 }
 
 /// The media time segment k covers on the fixed transcode grid, `[k*D,

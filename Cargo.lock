@@ -6643,6 +6643,7 @@ dependencies = [
  "md5",
  "postgres",
  "process_guard",
+ "proptest",
  "rusqlite",
  "rustix",
  "serde",
