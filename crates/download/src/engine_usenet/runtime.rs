@@ -16,6 +16,7 @@ use super::client::{to_provider, Server, UsenetClient, IDLE_TIMEOUT};
 use super::control::{Gate, Limiter, Pause};
 use super::layouts::{LayoutHeader, LayoutStore, StoredLayout};
 use super::observe::{Collector, Throughput};
+use super::snapshot::FreeSpace;
 use super::{err, safe, UsenetEngine};
 use crate::Error;
 
@@ -250,6 +251,7 @@ pub struct UsenetRuntime {
     stopped: CancellationToken,
     fill_gate: crate::fast_start::Gate,
     layouts: LayoutStore,
+    pub(super) free_space: Arc<FreeSpace>,
 }
 
 impl Drop for UsenetRuntime {
@@ -299,6 +301,7 @@ impl UsenetRuntime {
         let layouts = LayoutStore::new(folder.join("layouts"));
         client.set_repairs(repair_lookup(Arc::clone(&patches), patches_dir));
 
+        let free_space = FreeSpace::new(folder.clone(), Box::new(crate::fast_start::free_bytes));
         let runtime = Self {
             folder,
             client,
@@ -317,6 +320,7 @@ impl UsenetRuntime {
             stopped: CancellationToken::new(),
             fill_gate: crate::fast_start::Gate::default(),
             layouts,
+            free_space,
         };
         runtime.load_all_patches();
         runtime.spawn_warm();
