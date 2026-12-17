@@ -11537,7 +11537,7 @@ export interface components {
             rate_bytes_per_second: number;
             /** @description Jobs that are not over. */
             queue: number;
-            /** @description Playback streams open now (as `UsenetSnapshot.streams` lists them); 0 in `download` mode and for `torrent`. */
+            /** @description Files streamed now, one per entry of `UsenetSnapshot.streams`; 0 in `download` mode and for `torrent`. */
             streams: number;
             /** @description Summed over the accounts. Null for `torrent`. */
             connections: {
@@ -11606,7 +11606,7 @@ export interface components {
              */
             free_bytes: number | null;
             activity: {
-                /** @description Playback streams reading from the accounts now; 0 in `download` mode. */
+                /** @description Files streamed now, one per entry of `streams` however many readers each has open; 0 in `download` mode. */
                 streams: number;
                 /** @description Jobs running now (not held by a pause). */
                 downloads: number;

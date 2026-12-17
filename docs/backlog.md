@@ -275,8 +275,6 @@ implementation items. The first four need the release choice work first, because
 - **U17. Cold-start over-read.** On kn-dev a cold on-demand start fetched 240–480 MB from the provider to deliver
   6–60 MB of segments, and after imports 9 of 10 connections showed busy for ~80 s with no stream. Measure again after
   OS (idle pools now close); find what reads ahead that far.
-- **U18. `activity.streams` counts readers, not files.** The downloader's Streams list is one entry per file since OS;
-  the activity count still counts engine readers.
 - **U19. A request whose film was deleted stays `available`.** Deleting an imported film from the library leaves its
   request at `available`.
 

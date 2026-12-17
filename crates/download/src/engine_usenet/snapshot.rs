@@ -142,7 +142,8 @@ pub struct UsenetSnapshot {
     pub working_folder: PathBuf,
     /// Free space on the folder's volume; `None` when it cannot be read.
     pub free_bytes: Option<u64>,
-    /// Streams reading from the providers now.
+    /// Files streamed now: one per entry of `open_streams`, however many
+    /// readers each has open.
     pub streams: usize,
     /// Every file streamed from it (one with a reader open), the oldest first.
     pub open_streams: Vec<super::StreamSnapshot>,
@@ -326,6 +327,7 @@ impl UsenetRuntime {
         active.append(&mut finished);
 
         let free_bytes = self.shared.free_space.get().await;
+        let open_streams = self.open_streams.snapshot();
         UsenetSnapshot {
             paused: pause.is_some(),
             resume_at: match pause {
@@ -339,8 +341,8 @@ impl UsenetRuntime {
             eta_seconds: (rate > 0 && remaining > 0).then(|| remaining.div_ceil(rate)),
             working_folder: self.shared.folder.clone(),
             free_bytes,
-            streams: self.signals.streams(),
-            open_streams: self.open_streams.snapshot(),
+            streams: open_streams.len(),
+            open_streams,
             downloads: self.signals.downloads(),
             cache: cache_snapshot(&self.shared),
             servers: self.server_snapshots(now),
