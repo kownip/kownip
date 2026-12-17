@@ -272,6 +272,7 @@ impl Env {
             created_at: now,
             updated_at: now,
             request_id: None,
+            category: None,
         };
         GrabStore::new(self.db.db().clone())
             .insert(&grab)
@@ -304,7 +305,7 @@ fn quality_source(db: &dbtest::TestDb, id: &str) -> impl std::future::Future<Out
 // --- files -----------------------------------------------------------------
 
 #[tokio::test]
-async fn file_scores_use_the_title_then_library_then_first_profile() {
+async fn file_scores_use_the_title_then_library_then_server_default_profile() {
     let mut env = env().await;
     let library = env.library(KIND_MOVIES).await;
     let movie = env.movie(&library, "Film").await;
@@ -326,20 +327,21 @@ async fn file_scores_use_the_title_then_library_then_first_profile() {
     let uri = format!("/api/v1/admin/movies/{}/files", movie.id);
     let score = |body: &Value| body["items"][0]["custom_format_score"].clone();
 
-    // First by name.
+    // The server default: the first profile made ("B"), not the first by
+    // name ("A").
     let (status, body) = call(&env.app, Method::GET, &uri, None, ADMIN).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(score(&body), 5);
+    assert_eq!(score(&body), 10);
     assert_eq!(body["items"][0]["custom_formats"], json!(["Good group"]));
     assert_eq!(body["items"][0]["episodes"], json!([]));
 
     // The library default.
     moss_acquisition::clients::store::Store::new(env.db.db().clone())
-        .set_library_profile(&library.id, "pb")
+        .set_library_profile(&library.id, "pa")
         .await
         .unwrap();
     let (_, body) = call(&env.app, Method::GET, &uri, None, ADMIN).await;
-    assert_eq!(score(&body), 10);
+    assert_eq!(score(&body), 5);
 
     // The title's own profile.
     let (status, body) = call(

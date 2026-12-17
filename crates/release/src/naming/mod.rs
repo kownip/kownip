@@ -24,6 +24,7 @@
 mod clean;
 mod episode;
 pub mod folder;
+mod format_refs;
 mod media;
 mod movie;
 mod pattern;
@@ -34,6 +35,10 @@ mod validate;
 mod clean_tests;
 #[cfg(test)]
 mod episode_tests;
+#[cfg(test)]
+mod format_refs_props;
+#[cfg(test)]
+mod format_refs_tests;
 #[cfg(test)]
 mod media_tests;
 #[cfg(test)]
@@ -53,6 +58,7 @@ pub use clean::{
     clean_file_name, clean_title, clean_title_the, clean_title_the_year, title_first_character,
     title_the, title_without_year, title_year,
 };
+pub use format_refs::{nameable, FormatRef};
 pub use validate::Violation;
 
 use pattern::{Flavour, SONARR_TOKEN};

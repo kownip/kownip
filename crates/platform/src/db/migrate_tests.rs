@@ -35,6 +35,10 @@ const FROZEN: &[(&str, &str)] = &[
         "0004_watch_together",
         "dd850bf0f90fb9eccdc3c09bef8b7b8240e06f5c7c855866271c0eb0db3172f1",
     ),
+    (
+        "0005_acquisition_defaults",
+        "0154160dca03bb4716081f303b3b889585a0f54d70f45b75ed40e29dc7dbee33",
+    ),
 ];
 
 type Migrations = Vec<(&'static str, &'static str)>;
@@ -467,4 +471,52 @@ async fn schema(db: &Db) -> Vec<String> {
         .collect();
     lines.sort();
     lines
+}
+
+/// `0005_acquisition_defaults` keeps what a server used before it: the first
+/// profile and the first library of each kind by name become the stored
+/// defaults. Open grabs keep their rows, with no category.
+#[tokio::test]
+async fn the_acquisition_defaults_keep_the_old_first_by_name_choice() {
+    let test = dbtest::open_empty_db().await;
+    let db = test.db();
+    let at = MIGRATIONS
+        .iter()
+        .position(|(version, _)| *version == "0005_acquisition_defaults")
+        .expect("0005_acquisition_defaults is registered");
+    migrate_with(db, &MIGRATIONS[..at]).await.unwrap();
+    for statement in [
+        "INSERT INTO quality_profiles (id, name_key, body, created_at, updated_at) VALUES \
+         ('pz', 'zeta', '{}', 1, 1), ('pa', 'alpha', '{}', 2, 2)",
+        "INSERT INTO libraries (id, name, kind, root_path, created_at) VALUES \
+         ('m2', 'Zoo films', 'movies', '/z', 1), ('m1', 'films', 'movies', '/f', 1), \
+         ('s1', 'Shows', 'shows', '/s', 1)",
+        "INSERT INTO grabs (id, client_name, client_item_id, protocol, release_title, guid, state, \
+         created_at, updated_at) VALUES ('g1', 'SAB', 'nzo1', 'usenet', 'A.Film', 'guid', 'downloading', 1, 1)",
+    ] {
+        exec(db, statement).await;
+    }
+
+    migrate_with(db, MIGRATIONS).await.unwrap();
+    let row = db
+        .fetch_one("SELECT profile_id, movies_library_id, shows_library_id FROM acquisition_defaults WHERE id = 1")
+        .await
+        .unwrap();
+    assert_eq!(row.get::<String>("profile_id").unwrap(), "pa");
+    assert_eq!(row.get::<String>("movies_library_id").unwrap(), "m1");
+    assert_eq!(row.get::<String>("shows_library_id").unwrap(), "s1");
+    let grab = db
+        .fetch_one("SELECT state, category FROM grabs WHERE id = 'g1'")
+        .await
+        .unwrap();
+    assert_eq!(grab.get::<String>("state").unwrap(), "downloading");
+    assert_eq!(grab.get::<Option<String>>("category").unwrap(), None);
+
+    // Deleting a default library clears it.
+    exec(db, "DELETE FROM libraries WHERE id = 's1'").await;
+    let row = db
+        .fetch_one("SELECT shows_library_id FROM acquisition_defaults WHERE id = 1")
+        .await
+        .unwrap();
+    assert_eq!(row.get::<Option<String>>("shows_library_id").unwrap(), None);
 }

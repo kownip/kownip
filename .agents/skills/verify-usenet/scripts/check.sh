@@ -64,6 +64,33 @@ for entry in "${models[@]}"; do
     fi
 done
 
+# Broken variants: "<name>:<tla>:<cfg>:<invariant it must break>".
+must_fail=(
+    "UsenetDownloaderJobs:docs/tla/UsenetDownloaderJobs.tla:docs/tla/UsenetDownloaderJobsUnlockedRekey.cfg:SingleEngineRunsJob"
+    "UsenetDownloaderJobs:docs/tla/UsenetDownloaderJobs.tla:docs/tla/UsenetDownloaderJobsMoveAll.cfg:RemovedJobNeverResurrectsOnDisk"
+)
+
+for entry in "${must_fail[@]}"; do
+    IFS=: read -r name tla cfg invariant <<<"$entry"
+    if [[ -n "$filter" && "$name" != "$filter" ]]; then
+        continue
+    fi
+    variant=$(basename "$cfg" .cfg)
+    meta="$tmpdir/$variant"
+    mkdir -p "$meta"
+    echo "=== verify-usenet: broken variant $variant (must break $invariant) ==="
+    "$java_bin" -XX:+UseParallelGC -cp "$jar" tlc2.TLC \
+        -workers auto -cleanup -noGenerateSpecTE \
+        -metadir "$meta" -config "$cfg" "$tla" >"$tmpdir/$variant.out" 2>&1 || true
+    if grep -q "Invariant $invariant is violated" "$tmpdir/$variant.out"; then
+        echo "PASS: $variant breaks $invariant"
+    else
+        grep -E "Error:|No error|states found" "$tmpdir/$variant.out" | head -n 5 || true
+        echo "FAIL: $variant does not break $invariant: the model no longer guards this code"
+        status=1
+    fi
+done
+
 if [[ $matched -eq 0 ]]; then
     echo "verify-usenet: unknown model '$filter' (expected one of: UsenetPoolAdmission, SegmentCache, UsenetDownloaderJobs, UsenetRuntimeSync, UsenetHealthFirstCheck)" >&2
     exit 2

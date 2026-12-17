@@ -119,7 +119,7 @@ async fn env() -> Env {
     let fake = FakeHttp::start(responder(Arc::clone(&feed))).await;
     let catalog = Arc::new(moss_catalog::Store::new(db.db().clone()));
     let quality = QualityStore::new(db.db().clone());
-    // "A" sorts first by name, so it is the fallback profile; "HD" is the
+    // "A 720p" is made first, so it is the server default profile; "HD" is the
     // one a test makes the library default.
     quality
         .create_profile(

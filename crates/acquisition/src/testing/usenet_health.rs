@@ -214,6 +214,7 @@ pub async fn env(setup: Setup<'_>) -> Env {
             created_at: now,
             updated_at: now,
             request_id: None,
+            category: None,
         })
         .await
         .unwrap();

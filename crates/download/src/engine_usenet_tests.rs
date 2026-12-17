@@ -639,3 +639,121 @@ async fn a_refused_post_fails_with_the_reason_alone() {
     assert!(message.starts_with("Missing articles"), "{message}");
     assert!(!message.contains(".mkv"), "{message}");
 }
+
+/// The download client's provider account changed (here its user name): the
+/// jobs of the old key's engine move to the new key's engine, which finishes
+/// them. Before, the jobs stayed in the old key's folder, which no engine
+/// read, and their grabs were lost.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_account_change_moves_the_jobs_to_the_new_key() {
+    let data = mkv(ARTICLE * 8);
+    let articles = post("rekey", "movie.mkv", &data, ARTICLE);
+    let xml = nzb("movie.mkv", &articles, data.len());
+    let nntp = LoopbackServer::start(articles.clone()).await.unwrap();
+    let old = Server {
+        username: "old".into(),
+        ..server(nntp.addr().port())
+    };
+    let new = Server {
+        username: "new".into(),
+        ..old.clone()
+    };
+    let folder = tempfile::tempdir().unwrap();
+    let runtime = Arc::new(UsenetRuntime::new(folder.path().to_path_buf()));
+    runtime.sync_providers(vec![old.clone()]).await.unwrap();
+    let engine = runtime.engine(&old).await.unwrap();
+    let (arrived, release) = nntp.hold_article(&articles[5].message_id);
+    let id = engine
+        .add(&xml, "Moved.Job", "kownip", false, Verify::Full)
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(10), arrived)
+        .await
+        .expect("download reaches held middle segment")
+        .unwrap();
+    let old_dir = folder.path().join(".jobs").join(safe(&old.key()));
+    assert!(old_dir.join(format!("{id}.json")).exists());
+
+    runtime.sync_providers(vec![new.clone()]).await.unwrap();
+    let rekey = {
+        let runtime = Arc::clone(&runtime);
+        let new = new.clone();
+        let old = old.key();
+        tokio::spawn(async move { runtime.rekey(&old, &new).await })
+    };
+    let _ = release.send(());
+    rekey.await.unwrap().unwrap();
+    drop(engine);
+
+    assert!(runtime.running(&old.key()).await.is_none());
+    assert!(!old_dir.exists(), "the old key's folder is gone");
+    let moved = runtime
+        .with_job(&id)
+        .await
+        .expect("a running engine has the job");
+    assert_eq!(moved.key(), new.key());
+    let item = wait_done(&moved, &id).await;
+    assert_eq!(item.status, ItemStatus::Completed, "{:?}", item.message);
+}
+
+/// A rekey moves only the jobs the old engine still holds. A `<id>.json`
+/// that it does not hold (a `remove` took the job out and has not yet
+/// deleted the file) is deleted, not moved: the removed download does not
+/// come back on the new key. After the rekey, the old engine adds nothing
+/// (a grab that still holds it gets an error, not a job in a folder that no
+/// engine reads).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_account_change_moves_only_the_held_jobs_and_retires_the_old_engine() {
+    let data = mkv(ARTICLE * 4);
+    let articles = post("retire", "movie.mkv", &data, ARTICLE);
+    let xml = nzb("movie.mkv", &articles, data.len());
+    let nntp = LoopbackServer::start(articles.clone()).await.unwrap();
+    let old = Server {
+        username: "old".into(),
+        ..server(nntp.addr().port())
+    };
+    let new = Server {
+        username: "new".into(),
+        ..old.clone()
+    };
+    let folder = tempfile::tempdir().unwrap();
+    let runtime = Arc::new(UsenetRuntime::new(folder.path().to_path_buf()));
+    runtime.sync_providers(vec![old.clone()]).await.unwrap();
+    let engine = runtime.engine(&old).await.unwrap();
+    let (_arrived, release) = nntp.hold_article(&articles[1].message_id);
+    let id = engine
+        .add(&xml, "Held.Job", "kownip", false, Verify::Full)
+        .unwrap();
+    let old_dir = folder.path().join(".jobs").join(safe(&old.key()));
+    let new_dir = folder.path().join(".jobs").join(safe(&new.key()));
+    std::fs::copy(
+        old_dir.join(format!("{id}.json")),
+        old_dir.join("removing.json"),
+    )
+    .unwrap();
+
+    runtime.sync_providers(vec![new.clone()]).await.unwrap();
+    let rekey = {
+        let runtime = Arc::clone(&runtime);
+        let new = new.clone();
+        let old = old.key();
+        tokio::spawn(async move { runtime.rekey(&old, &new).await })
+    };
+    let _ = release.send(());
+    rekey.await.unwrap().unwrap();
+
+    assert!(
+        new_dir.join(format!("{id}.json")).exists(),
+        "the held job moved"
+    );
+    assert!(
+        !new_dir.join("removing.json").exists() && !old_dir.join("removing.json").exists(),
+        "a job the engine let go of is not moved"
+    );
+    assert!(runtime.with_job("removing").await.is_none());
+    let refused = engine.add(&xml, "Late.Job", "kownip", false, Verify::Full);
+    assert!(refused.is_err(), "the retired engine adds nothing");
+    assert!(
+        !old_dir.exists(),
+        "nothing was written to the old key's folder"
+    );
+}

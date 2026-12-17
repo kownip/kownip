@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 324015524261f139b2de1e92f54a3507c2a37a45778f6f62ad708b940bc3430c # shrinks to movie = [One(8)], episode = [], upper = [false], matched = {}, renamed = 8, new = "Gz00"
+cc 546c2e488b7fb7ef1292a862ca2c3470c0cbd78b0514d4b91bcee4a5ed805f4b # shrinks to movie = [Many { exclude: true, names: [3], optional: false }], episode = [], upper = [false], matched = {0}, renamed = 3, new = "Gz00"

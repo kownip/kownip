@@ -87,28 +87,26 @@ pub(crate) fn mediainfo_token(t: &Tok, f: &FileInfo, flavour: Flavour) -> Option
 }
 
 /// `{Custom Formats}` and `{Custom Format:Name}` (S-FNB:710-759). The names
-/// are already limited to formats flagged for renaming.
+/// are already limited to formats flagged for renaming. A modifier names
+/// formats ignoring case and the spaces around each name, as
+/// [`Config::format_refs`](super::Config::format_refs) reads them.
 pub(crate) fn custom_format_token(t: &Tok, f: &FileInfo) -> Option<String> {
+    let listed =
+        |list: &str, name: &str| list.split(',').any(|n| n.trim().eq_ignore_ascii_case(name));
     match t.key.as_str() {
         "customformats" => {
             let names = &f.custom_formats;
             let picked: Vec<&str> = match t.custom {
-                Some(filter) if filter.starts_with('-') => {
-                    let ex: Vec<&str> = filter[1..].split(',').collect();
-                    names
-                        .iter()
-                        .map(String::as_str)
-                        .filter(|n| !ex.contains(n))
-                        .collect()
-                }
-                Some(filter) => {
-                    let inc: Vec<&str> = filter.split(',').collect();
-                    names
-                        .iter()
-                        .map(String::as_str)
-                        .filter(|n| inc.contains(n))
-                        .collect()
-                }
+                Some(filter) if filter.starts_with('-') => names
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|n| !listed(&filter[1..], n))
+                    .collect(),
+                Some(filter) => names
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|n| listed(filter, n))
+                    .collect(),
                 None => names.iter().map(String::as_str).collect(),
             };
             Some(picked.join(" "))
@@ -117,7 +115,7 @@ pub(crate) fn custom_format_token(t: &Tok, f: &FileInfo) -> Option<String> {
             Some(name) => f
                 .custom_formats
                 .iter()
-                .find(|n| n.as_str() == name)
+                .find(|n| n.eq_ignore_ascii_case(name.trim()))
                 .cloned()
                 .unwrap_or_default(),
             None => String::new(),

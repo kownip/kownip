@@ -250,6 +250,7 @@ pub(super) fn grab(id: &str, client: &str, item: &str, target: Value) -> GrabRec
         created_at: Timestamp(1_700_000_100_000),
         updated_at: Timestamp(1_700_000_100_000),
         request_id: None,
+        category: None,
     }
 }
 

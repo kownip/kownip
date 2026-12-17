@@ -609,7 +609,7 @@ impl TitleSearch {
 
     /// The profile in effect for a title in `library_id` that names
     /// `profile_id`: that one when it exists, else the library default,
-    /// else the first by name.
+    /// else the server default.
     async fn profile(
         &self,
         library_id: &str,

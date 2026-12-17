@@ -9,4 +9,5 @@ export const acquisitionKeys = {
   downloadQueue: ['download-queue'],
   history: ['download-history'],
   libraryProfiles: ['library-profiles'],
+  defaults: ['acquisition-defaults'],
 }

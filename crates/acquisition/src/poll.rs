@@ -392,78 +392,89 @@ impl Poller {
                     continue;
                 }
             };
-            let adapter = moss_download::build_with(
-                stored.settings.client_kind(),
-                stored.settings.connection(&stored.secret),
-                self.http.clone(),
-                self.usenet.as_ref(),
-            );
-            let items = match adapter.items().await {
-                Ok(items) => items,
-                Err(e) => {
-                    report
-                        .client_errors
-                        .push(format!("{}: {e}", stored.settings.name));
-                    continue;
-                }
-            };
+            // Each grab is in the category it was sent with: one ask per
+            // category, so a change of the client's category loses nothing.
+            let mut by_category: BTreeMap<String, Vec<&GrabRecord>> = BTreeMap::new();
             for grab in &grabs {
-                // A pass that runs beside another (an administrator's) leaves
-                // an import in progress alone.
-                if grab.state == state::IMPORTING {
-                    continue;
-                }
-                let item = items
-                    .iter()
-                    .find(|i| i.id.eq_ignore_ascii_case(&grab.client_item_id));
-                let Some(item) = item else {
-                    match self.grabs.mark_missing(&grab.id, Timestamp::now()).await {
-                        Ok(n) if n >= LOST_AFTER => {
-                            let lost = self
-                                .set(
-                                    grab,
-                                    &grab.state,
-                                    state::LOST,
-                                    Some("the download client no longer has it"),
-                                )
+                by_category
+                    .entry(grab.connection(&stored).category().to_string())
+                    .or_default()
+                    .push(grab);
+            }
+            for grabs in by_category.into_values() {
+                let adapter = moss_download::build_with(
+                    stored.settings.client_kind(),
+                    grabs[0].connection(&stored),
+                    self.http.clone(),
+                    self.usenet.as_ref(),
+                );
+                let items = match adapter.items().await {
+                    Ok(items) => items,
+                    Err(e) => {
+                        report
+                            .client_errors
+                            .push(format!("{}: {e}", stored.settings.name));
+                        continue;
+                    }
+                };
+                for grab in grabs {
+                    // A pass that runs beside another (an administrator's) leaves
+                    // an import in progress alone.
+                    if grab.state == state::IMPORTING {
+                        continue;
+                    }
+                    let item = items
+                        .iter()
+                        .find(|i| i.id.eq_ignore_ascii_case(&grab.client_item_id));
+                    let Some(item) = item else {
+                        match self.grabs.mark_missing(&grab.id, Timestamp::now()).await {
+                            Ok(n) if n >= LOST_AFTER => {
+                                let lost = self
+                                    .set(
+                                        grab,
+                                        &grab.state,
+                                        state::LOST,
+                                        Some("the download client no longer has it"),
+                                    )
+                                    .await;
+                                if lost {
+                                    report.lost += 1;
+                                }
+                            }
+                            Ok(_) => {}
+                            Err(e) => report.client_errors.push(e.to_string()),
+                        }
+                        continue;
+                    };
+                    match item.status {
+                        ItemStatus::Queued
+                        | ItemStatus::Paused
+                        | ItemStatus::Downloading
+                        | ItemStatus::Checking
+                        | ItemStatus::Warning => {
+                            self.set(
+                                grab,
+                                &grab.state,
+                                state::DOWNLOADING,
+                                item.message.as_deref(),
+                            )
+                            .await;
+                        }
+                        ItemStatus::Failed => {
+                            let failed = self
+                                .fail(grab, item, adapter.as_ref(), &stored.settings)
                                 .await;
-                            if lost {
-                                report.lost += 1;
+                            if failed {
+                                report.failed += 1;
                             }
                         }
-                        Ok(_) => {}
-                        Err(e) => report.client_errors.push(e.to_string()),
-                    }
-                    continue;
-                };
-                match item.status {
-                    ItemStatus::Queued
-                    | ItemStatus::Paused
-                    | ItemStatus::Downloading
-                    | ItemStatus::Checking
-                    | ItemStatus::Warning => {
-                        self.set(
-                            grab,
-                            &grab.state,
-                            state::DOWNLOADING,
-                            item.message.as_deref(),
-                        )
-                        .await;
-                    }
-                    ItemStatus::Failed => {
-                        let failed = self
-                            .fail(grab, item, adapter.as_ref(), &stored.settings)
-                            .await;
-                        if failed {
-                            report.failed += 1;
-                        }
-                    }
-                    ItemStatus::Completed => {
-                        let done = self
-                            .complete(grab, item, adapter.as_ref(), &mappings, &stored.settings)
-                            .await;
-                        if done {
-                            report.imported += 1;
+                        ItemStatus::Completed => {
+                            let done = self
+                                .complete(grab, item, adapter.as_ref(), &mappings, &stored.settings)
+                                .await;
+                            if done {
+                                report.imported += 1;
+                            }
                         }
                     }
                 }

@@ -530,6 +530,16 @@ impl Handler {
                 queue::queue,
             )
             .add(
+                "GET /api/v1/admin/acquisition-defaults",
+                Level::Admin,
+                get_defaults,
+            )
+            .add(
+                "PUT /api/v1/admin/acquisition-defaults",
+                Level::Admin,
+                put_defaults,
+            )
+            .add(
                 "GET /api/v1/admin/library-profiles",
                 Level::Admin,
                 list_library_profiles,
@@ -747,26 +757,76 @@ impl Handler {
         }
     }
 
-    async fn stop_unused_usenet(&self, before: Option<&Stored<ClientSettings>>) {
+    /// After a change to or the delete of client `before`: when no client
+    /// uses `before`'s Usenet provider key any more, its engine goes. When
+    /// the same client is still a built-in Usenet client (`after`), its
+    /// account changed (host, port or user): the engine's jobs move to the
+    /// new key, so its open downloads go on. Otherwise the engine stops.
+    async fn stop_unused_usenet(
+        &self,
+        before: Option<&Stored<ClientSettings>>,
+        after: Option<&Stored<ClientSettings>>,
+    ) {
+        use moss_download::engine_usenet::Server;
+        use moss_download::ClientKind;
         let Some(usenet) = &self.usenet else { return };
         let Some(before) = before else { return };
-        if before.settings.client_kind() != moss_download::ClientKind::BuiltinUsenet {
+        if before.settings.client_kind() != ClientKind::BuiltinUsenet {
             return;
         }
-        let old_key =
-            moss_download::engine_usenet::Server::of(&before.settings.connection(&before.secret))
-                .key();
+        let old_key = Server::of(&before.settings.connection(&before.secret)).key();
         let Ok(clients) = self.store.list_clients().await else {
             return;
         };
         let still_used = clients.iter().any(|c| {
-            c.settings.client_kind() == moss_download::ClientKind::BuiltinUsenet
-                && moss_download::engine_usenet::Server::of(&c.settings.connection(&c.secret)).key()
-                    == old_key
+            c.settings.client_kind() == ClientKind::BuiltinUsenet
+                && Server::of(&c.settings.connection(&c.secret)).key() == old_key
         });
-        if !still_used {
-            usenet.stop(&old_key).await;
+        if still_used {
+            return;
         }
+        match after.filter(|a| a.settings.client_kind() == ClientKind::BuiltinUsenet) {
+            Some(after) => {
+                let server = Server::of(&after.settings.connection(&after.secret));
+                if let Err(e) = usenet.rekey(&old_key, &server).await {
+                    tracing::warn!(error = %e, "usenet engine: cannot move the jobs to the new provider account");
+                }
+            }
+            None => {
+                usenet.stop(&old_key).await;
+            }
+        }
+    }
+
+    /// 409 `client_in_use` when indexers or open requests send their
+    /// downloads to client `id`: a delete, or a change of its protocol,
+    /// would make their grabs fail.
+    async fn refuse_pinned(&self, id: &str, why: &str) -> Result<(), Failure> {
+        let indexers: Vec<serde_json::Value> = self
+            .store
+            .list_indexers()
+            .await
+            .map_err(map_error(CLIENT_TAKEN))?
+            .into_iter()
+            .filter(|i| i.row.settings.download_client_id.as_deref() == Some(id))
+            .map(|i| json!({ "id": i.row.id, "name": i.row.settings.name }))
+            .collect();
+        let requests = moss_acquisition::requests::requests_pinning(&self.store.db(), id)
+            .await
+            .map_err(Failure::internal)?;
+        if indexers.is_empty() && requests.is_empty() {
+            return Ok(());
+        }
+        Err(api::conflict(
+            crate::codes::CLIENT_IN_USE,
+            format!(
+                "indexers ({}) or open requests ({}) send their downloads to this client; {why}",
+                indexers.len(),
+                requests.len()
+            ),
+        )
+        .with_details(json!({ "indexers": indexers, "requests": requests }))
+        .into())
     }
 
     fn notify_clients_changed(&self) {
@@ -1021,6 +1081,16 @@ async fn put_client(
         .await
         .map_err(map_error(CLIENT_TAKEN))?;
     let before = clients.iter().find(|c| c.id == id).cloned();
+    if before
+        .as_ref()
+        .is_some_and(|b| b.settings.client_kind().protocol() != settings.client_kind().protocol())
+    {
+        h.refuse_pinned(
+            &id,
+            "they need the client's protocol; set them to another client first",
+        )
+        .await?;
+    }
     let gone = before.as_ref().and_then(|b| {
         let after = Stored {
             settings: settings.clone(),
@@ -1037,7 +1107,7 @@ async fn put_client(
         .await
         .map_err(lookup_error("download client", &id, CLIENT_TAKEN))?;
     h.sync_usenet().await;
-    h.stop_unused_usenet(before.as_ref()).await;
+    h.stop_unused_usenet(before.as_ref(), Some(&stored)).await;
     h.source_gone(&id, gone, plan, &user.id).await;
     h.notify_clients_changed();
     // A new Usenet provider: suspect and inconclusive files start over.
@@ -1070,6 +1140,10 @@ async fn delete_client(
         .await
         .map_err(map_error(CLIENT_TAKEN))?;
     let before = clients.iter().find(|c| c.id == id).cloned();
+    if before.is_some() {
+        h.refuse_pinned(&id, "set them to another client first")
+            .await?;
+    }
     let gone = stream_sources::gone_on_delete(&clients, &id);
     let plan = h.dependents_plan(&id, gone.as_ref(), choice).await?;
     h.store
@@ -1077,7 +1151,7 @@ async fn delete_client(
         .await
         .map_err(lookup_error("download client", &id, CLIENT_TAKEN))?;
     h.sync_usenet().await;
-    h.stop_unused_usenet(before.as_ref()).await;
+    h.stop_unused_usenet(before.as_ref(), None).await;
     h.source_gone(&id, gone, plan, &user.id).await;
     Ok(no_content())
 }
@@ -1242,6 +1316,91 @@ async fn delete_mapping(
         MAPPING_TAKEN,
     ))?;
     Ok(no_content())
+}
+
+/// The stored defaults, as `GET /admin/acquisition-defaults` answers them.
+async fn defaults_body(h: &Handler) -> Result<serde_json::Value, Failure> {
+    let quality = moss_acquisition::quality::Store::new(h.store.db());
+    let profile = quality.default_profile().await.map_err(Failure::internal)?;
+    let movies = h
+        .store
+        .default_library("movies")
+        .await
+        .map_err(map_error(MAPPING_TAKEN))?;
+    let shows = h
+        .store
+        .default_library("shows")
+        .await
+        .map_err(map_error(MAPPING_TAKEN))?;
+    Ok(json!({
+        "profile_id": profile,
+        "movies_library_id": movies,
+        "shows_library_id": shows,
+    }))
+}
+
+async fn get_defaults(State(h): State<Arc<Handler>>) -> Result<Response, Failure> {
+    Ok(api::write_json(StatusCode::OK, &defaults_body(&h).await?))
+}
+
+/// Sets the defaults the body names. A field left out keeps its value. The
+/// default profile cannot be cleared (a title or request that names no
+/// profile needs one); a default library can (`null`).
+async fn put_defaults(
+    State(h): State<Arc<Handler>>,
+    request: Request,
+) -> Result<Response, Failure> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Body {
+        #[serde(default)]
+        profile_id: Option<String>,
+        #[serde(default, deserialize_with = "present")]
+        movies_library_id: Option<Option<String>>,
+        #[serde(default, deserialize_with = "present")]
+        shows_library_id: Option<Option<String>>,
+    }
+    fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<String>>, D::Error> {
+        Ok(Some(serde::Deserialize::deserialize(d)?))
+    }
+    let body: Body = api::decode_json(request).await?;
+    if let Some(profile) = body.profile_id.as_deref().map(str::trim) {
+        moss_acquisition::quality::Store::new(h.store.db())
+            .set_default_profile(profile)
+            .await
+            .map_err(|e| match e {
+                moss_acquisition::quality::Error::NotFound => {
+                    Failure::from(api::not_found("profile", profile, "no such profile"))
+                }
+                other => Failure::internal(other),
+            })?;
+    }
+    for (kind, field, value) in [
+        ("movies", "movies_library_id", &body.movies_library_id),
+        ("shows", "shows_library_id", &body.shows_library_id),
+    ] {
+        let Some(value) = value else { continue };
+        let id = value.as_deref().map(str::trim).filter(|v| !v.is_empty());
+        h.store
+            .set_default_library(kind, id)
+            .await
+            .map_err(|e| match e {
+                Error::NotFound => Failure::from(api::not_found(
+                    "library",
+                    id.unwrap_or_default(),
+                    "no such library",
+                )),
+                Error::WrongKind => Failure::from(
+                    api::bad_request(
+                        moss_acquisition::codes::INVALID_REQUEST,
+                        format!("{field} must name a {kind} library"),
+                    )
+                    .with_details(json!({ "field": field })),
+                ),
+                other => Failure::internal(other),
+            })?;
+    }
+    Ok(api::write_json(StatusCode::OK, &defaults_body(&h).await?))
 }
 
 async fn list_library_profiles(State(h): State<Arc<Handler>>) -> Result<Response, Failure> {

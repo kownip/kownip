@@ -978,6 +978,7 @@ async fn a_failed_import_can_be_retried_or_removed() {
                 created_at: now,
                 updated_at: now,
                 request_id: None,
+                category: None,
             })
             .await
             .unwrap();
@@ -1094,6 +1095,7 @@ async fn deleting_a_grab_tells_the_listeners_whether_it_was_blocked() {
                 created_at: now,
                 updated_at: now,
                 request_id: None,
+                category: None,
             })
             .await
             .unwrap();
@@ -1245,6 +1247,7 @@ async fn the_grab_history_pages_and_filters() {
                 updated_at: at,
                 // g0, g2 and g3 are request r1's.
                 request_id: [0, 2, 3].contains(&n).then(|| "r1".to_string()),
+                category: None,
             })
             .await
             .unwrap();
@@ -1887,4 +1890,186 @@ async fn a_grab_shows_its_client_by_the_name_the_client_has_now() {
     assert!(status.is_success(), "{status} {body}");
     let (_, one) = call(&app, Method::GET, &grab_uri, None, ADMIN).await;
     assert_eq!(one["client_name"], "SAB", "{one}");
+}
+
+/// A download client that indexers or open requests pin is not deleted, and
+/// does not change protocol, while they pin it: their grabs would fail.
+#[tokio::test]
+async fn a_pinned_download_client_is_not_deleted() {
+    let (app, db) = app().await;
+    let clients = "/api/v1/admin/download-clients";
+    let (_, client) = call(&app, Method::POST, clients, Some(sab("SAB", 8080)), ADMIN).await;
+    let client_id = client["id"].as_str().unwrap().to_string();
+    let client_uri = format!("{clients}/{client_id}");
+    let mut pinned = indexer("Pinned", "https://indexer.example");
+    pinned["download_client_id"] = json!(client_id);
+    let (status, created) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/indexers",
+        Some(pinned.clone()),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let indexer_uri = format!("/api/v1/admin/indexers/{}", created["id"].as_str().unwrap());
+    db.db()
+        .query(
+            "INSERT INTO requests (id, user_id, metadata_id, kind, library_id, profile_id, state, \
+             created_at, updated_at, options) VALUES ('r1', 'u1', 'm1', 'movie', 'l1', 'p1', 'wanted', 1, 1, ?)",
+        )
+        .bind(json!({ "client_id": client_id }).to_string())
+        .execute(db.db())
+        .await
+        .unwrap();
+
+    let (status, err) = call(&app, Method::DELETE, &client_uri, None, ADMIN).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{err}");
+    assert_eq!(code(&err), "client_in_use");
+    assert_eq!(err["error"]["details"]["indexers"][0]["name"], "Pinned");
+    assert_eq!(err["error"]["details"]["requests"], json!(["r1"]));
+
+    // A change of protocol is refused too; a rename is not.
+    let torrent = json!({"name": "SAB", "kind": "qbittorrent", "host": "127.0.0.1", "port": 8080, "secret": "x"});
+    let (status, err) = call(&app, Method::PUT, &client_uri, Some(torrent), ADMIN).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{err}");
+    let (status, body) = call(
+        &app,
+        Method::PUT,
+        &client_uri,
+        Some(sab("SAB 2", 8080)),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // Once nothing pins it, it goes.
+    pinned["download_client_id"] = Value::Null;
+    let (status, body) = call(&app, Method::PUT, &indexer_uri, Some(pinned), ADMIN).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    db.db()
+        .execute("UPDATE requests SET state = 'available'")
+        .await
+        .unwrap();
+    let (status, body) = call(&app, Method::DELETE, &client_uri, None, ADMIN).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+}
+
+/// The acquisition defaults are stored ids: a profile or library rename does
+/// not move them, a default library must be of its kind, and the default
+/// profile cannot be cleared.
+#[tokio::test]
+async fn the_acquisition_defaults_are_stored_by_id() {
+    let (app, db) = app().await;
+    for (id, name, kind) in [("m1", "Films", "movies"), ("s1", "Shows", "shows")] {
+        db.db()
+            .query("INSERT INTO libraries (id, name, kind, root_path, created_at) VALUES (?, ?, ?, '/x', 0)")
+            .bind(id)
+            .bind(name)
+            .bind(kind)
+            .execute(db.db())
+            .await
+            .unwrap();
+    }
+    let profile: moss_release::Profile = serde_json::from_value(json!({
+        "name": "HD",
+        "items": [{"qualities": ["webdl-1080p"], "allowed": true}],
+        "cutoff": 0,
+        "upgrade_allowed": false,
+        "formats": {"min": 0, "cutoff": 0, "min_upgrade": 1},
+    }))
+    .unwrap();
+    let quality = moss_acquisition::quality::Store::new(db.db().clone());
+    quality
+        .create_profile("p1", &profile, Timestamp::now())
+        .await
+        .unwrap();
+    quality
+        .create_profile(
+            "p2",
+            &moss_release::Profile {
+                name: "SD".into(),
+                ..profile
+            },
+            Timestamp::now(),
+        )
+        .await
+        .unwrap();
+
+    let uri = "/api/v1/admin/acquisition-defaults";
+    let (status, got) = call(&app, Method::GET, uri, None, ADMIN).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(
+        got,
+        json!({"profile_id": "p1", "movies_library_id": null, "shows_library_id": null})
+    );
+
+    let (status, got) = call(
+        &app,
+        Method::PUT,
+        uri,
+        Some(json!({"profile_id": "p2", "movies_library_id": "m1", "shows_library_id": "s1"})),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(
+        got,
+        json!({"profile_id": "p2", "movies_library_id": "m1", "shows_library_id": "s1"})
+    );
+
+    // A library of the other kind, or none, is refused; null clears.
+    let (status, err) = call(
+        &app,
+        Method::PUT,
+        uri,
+        Some(json!({"movies_library_id": "s1"})),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{err}");
+    let (status, _) = call(
+        &app,
+        Method::PUT,
+        uri,
+        Some(json!({"shows_library_id": "nope"})),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, err) = call(
+        &app,
+        Method::PUT,
+        uri,
+        Some(json!({"profile_id": null})),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{err}");
+    let (status, got) = call(
+        &app,
+        Method::PUT,
+        uri,
+        Some(json!({"shows_library_id": null})),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(
+        got,
+        json!({"profile_id": "p2", "movies_library_id": "m1", "shows_library_id": null})
+    );
+
+    // Renames move nothing.
+    db.db()
+        .execute("UPDATE libraries SET name = 'AAA' WHERE id = 's1'")
+        .await
+        .unwrap();
+    db.db()
+        .execute("UPDATE libraries SET name = 'ZZZ' WHERE id = 'm1'")
+        .await
+        .unwrap();
+    let (_, got) = call(&app, Method::GET, uri, None, ADMIN).await;
+    assert_eq!(got["movies_library_id"], "m1");
+    assert_eq!(got["profile_id"], "p2");
 }

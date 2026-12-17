@@ -13,6 +13,8 @@ export type CustomFormatTest = S['CustomFormatTest']
 
 const FORMATS = ['custom-formats']
 const PROFILES = qualityProfilesQuery().queryKey
+/** A rename rewrites the naming patterns that name the format, and the title file lists show format names. */
+const NAMED = [['naming'], ['title-files']]
 
 const saveCustomFormat = (body: CustomFormatInput, id?: string) =>
   id ? api.put('/api/v1/admin/custom-formats/{id}', { path: { id }, body }) : api.post('/api/v1/admin/custom-formats', { body })
@@ -29,7 +31,7 @@ export function useSaveCustomFormat() {
   return useMutation({
     mutationFn: ({ id, format }: { id?: string; format: CustomFormatInput }) => saveCustomFormat(format, id),
     onSuccess: () => {
-      markOld(queryClient, PROFILES)
+      markOld(queryClient, PROFILES, ...NAMED)
       return queryClient.invalidateQueries({ queryKey: FORMATS })
     },
   })
@@ -40,10 +42,13 @@ export function useDeleteCustomFormat() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (id: string) => deleteCustomFormat(id),
-    onSuccess: () => Promise.all([
-      queryClient.invalidateQueries({ queryKey: FORMATS }),
-      queryClient.invalidateQueries({ queryKey: PROFILES }),
-    ]),
+    onSuccess: () => {
+      markOld(queryClient, ...NAMED)
+      return Promise.all([
+        queryClient.invalidateQueries({ queryKey: FORMATS }),
+        queryClient.invalidateQueries({ queryKey: PROFILES }),
+      ])
+    },
   })
 }
 

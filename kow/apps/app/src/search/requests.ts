@@ -143,7 +143,8 @@ export type RequestDraft = {
 export function draftFrom(o: RequestOptions): RequestDraft {
   const d = o.defaults
   return {
-    library_id: d.library_id ?? o.libraries.find((l) => l.default)?.id ?? o.libraries[0]?.id ?? null,
+    // moss's default, never the first library by name: with none, the user picks one.
+    library_id: d.library_id ?? o.libraries.find((l) => l.default)?.id ?? null,
     profile_id: null,
     client_id: null,
     tags: d.tags,

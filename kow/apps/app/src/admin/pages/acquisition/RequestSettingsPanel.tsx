@@ -1,6 +1,6 @@
 import '../AcquisitionDownloads.css'
 import { ErrorPanel, Surface, Switch, useErrorToast, useToast, EmptyState } from '@kow/shared'
-import { useLibraryProfiles, useSetLibraryProfile, useQualityProfiles } from '../../api/queries/qualities'
+import { useAcquisitionDefaults, useLibraryProfiles, useSetAcquisitionDefaults, useSetLibraryProfile, useQualityProfiles } from '../../api/queries/qualities'
 import { usePatchSettings, useSettings } from '../../api/queries/settings'
 import { useLibraries } from '../../api/queries/libraries'
 import { byName } from '../acquisitionModel'
@@ -9,7 +9,8 @@ import { settingsKey } from '../settingsModel'
 /** The server setting that makes a user's request wait for an administrator. */
 const APPROVAL_KEY = 'KOWNIP_ACQUISITION_REQUIRE_APPROVAL'
 
-/** The request settings: approval, and the quality profile each library's requests use when they name none. */
+/** The request settings: approval, the stored defaults (the server's profile, the library of each kind), and the
+    quality profile each library's requests use when they name none. Every default is a stored id: a rename moves none. */
 export function RequestSettingsPanel() {
   const toast = useToast()
   const showError = useErrorToast()
@@ -19,10 +20,35 @@ export function RequestSettingsPanel() {
   const profilesQ = useQualityProfiles()
   const defaultsQ = useLibraryProfiles()
   const setDefault = useSetLibraryProfile()
+  const serverQ = useAcquisitionDefaults()
+  const setServer = useSetAcquisitionDefaults()
   const approval = settingsQ.data?.items.find((s) => settingsKey(s.key) === APPROVAL_KEY)
   const libraries = byName(librariesQ.data?.items ?? [])
   const profiles = byName(profilesQ.data?.items ?? [])
   const defaultOf = (library: string) => defaultsQ.data?.items.find((d) => d.library_id === library)?.profile_id ?? ''
+  const server = serverQ.data
+  const serverProfile = profiles.find((p) => p.id === server?.profile_id)
+  const saveServer = (body: Parameters<typeof setServer.mutate>[0], done: string) =>
+    setServer.mutate(body, { onSuccess: () => toast(done), onError: (err) => showError(err, "Couldn't save the default") })
+  const libraryDefault = (kind: 'movies' | 'shows', label: string) => {
+    const field = kind === 'movies' ? 'movies_library_id' : 'shows_library_id'
+    const id = `default-library-${kind}`
+    return (
+      <li>
+        <label htmlFor={id}>{label}</label>
+        <select
+          id={id}
+          aria-label={`Default library for ${label.toLowerCase()}`}
+          value={server?.[field] ?? ''}
+          disabled={setServer.isPending || !server}
+          onChange={(e) => saveServer({ [field]: e.target.value || null }, `Saved the default library for ${label.toLowerCase()}.`)}
+        >
+          <option value="">None: a request names its library</option>
+          {libraries.filter((l) => l.kind === kind).map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+        </select>
+      </li>
+    )
+  }
 
   const failed = (settingsQ.isError && !settingsQ.data) || (librariesQ.isError && !librariesQ.data)
   if (failed) {
@@ -50,8 +76,29 @@ export function RequestSettingsPanel() {
         )}
       </Surface>
       <Surface variant="panel" className="acq-settings-panel">
-        <h2>Default profile</h2>
-        <p className="acq-help">The quality profile a request for each library uses. With none set, kownip uses the first profile by name.</p>
+        <h2>Defaults</h2>
+        <p className="acq-help">What a request uses when it names nothing. With no default library, a request uses the only library of its kind that the user can see, or must name one.</p>
+        <ul className="acq-default-list" aria-label="Defaults">
+          <li>
+            <label htmlFor="default-server-profile">Profile</label>
+            <select
+              id="default-server-profile"
+              aria-label="Default profile"
+              value={server?.profile_id ?? ''}
+              disabled={setServer.isPending || !server || profiles.length === 0}
+              onChange={(e) => saveServer({ profile_id: e.target.value }, 'Saved the default profile.')}
+            >
+              {!server?.profile_id && <option value="">No profile yet</option>}
+              {profiles.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+          </li>
+          {libraryDefault('movies', 'Films')}
+          {libraryDefault('shows', 'Shows')}
+        </ul>
+      </Surface>
+      <Surface variant="panel" className="acq-settings-panel">
+        <h2>Default profile of each library</h2>
+        <p className="acq-help">The quality profile a request for each library uses. With none set, the library uses the default profile above.</p>
         {libraries.length === 0 && !librariesQ.isPending ? (
           <EmptyState className="acq-empty">Add a library first.</EmptyState>
         ) : (
@@ -68,7 +115,7 @@ export function RequestSettingsPanel() {
                     { onSuccess: () => toast(`Saved the default profile of ${library.name}.`), onError: (err) => showError(err, "Couldn't save the default profile") },
                   )}
                 >
-                  <option value="">The first profile by name</option>
+                  <option value="">{serverProfile ? `The default (${serverProfile.name})` : 'The default profile'}</option>
                   {profiles.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                 </select>
               </li>

@@ -155,6 +155,7 @@ async fn grab_and_poll_with(prefix: &str, verify: Option<Verify>, missing: &[usi
             created_at: now,
             updated_at: now,
             request_id: None,
+            category: None,
         })
         .await
         .unwrap();
@@ -404,6 +405,7 @@ async fn end_to_end_on_demand_grab_keeps_the_post_list_and_reads_byte_exact() {
             created_at: now,
             updated_at: now,
             request_id: None,
+            category: None,
         })
         .await
         .unwrap();

@@ -16,6 +16,7 @@ moss_platform::error_codes! {
     INVALID_PRIORITY = "invalid_priority", BAD_REQUEST, "The priority is not one of the allowed values.";
     INVALID_RELEASE_NAME = "invalid_release_name", BAD_REQUEST, "The release name is empty or too long.";
     INVALID_REMOVAL = "invalid_removal", BAD_REQUEST, "The `blocklist` or `removal` value of a download remove is not one the route allows.";
+    INVALID_REPLACEMENT = "invalid_replacement", BAD_REQUEST, "The replacement profile of a delete is the deleted profile itself, or does not exist.";
     INVALID_REPORT = "invalid_report", BAD_REQUEST, "The report names neither a request nor a job.";
     INVALID_SCHEDULE = "invalid_schedule", BAD_REQUEST, "The schedule is not a valid interval or cron pattern.";
     INVALID_SETTING = "invalid_setting", BAD_REQUEST, "The settings request is invalid.";
@@ -30,8 +31,10 @@ moss_platform::error_codes! {
     // 409
     ALREADY_RUNNING = "already_running", CONFLICT, "The same job is already running.";
     CLIENT_HAS_DEPENDENTS = "client_has_dependents", CONFLICT, "Library files stream from the download client; choose `dependents=keep` or `dependents=redownload`. `details` has the counts.";
+    CLIENT_IN_USE = "client_in_use", CONFLICT, "Indexers or open requests send their downloads to the download client, or the change takes away the protocol they need. `details` lists them.";
     DOWNLOAD_CLIENT_NAME_TAKEN = "download_client_name_taken", CONFLICT, "Another download client has that name.";
     EMAIL_TAKEN = "email_taken", CONFLICT, "Another user has this email address.";
+    FORMAT_IN_NAMING = "format_in_naming", CONFLICT, "A naming pattern names the custom format: it cannot be deleted, or renamed to a name a pattern cannot hold. `details.patterns` lists the patterns.";
     FORMAT_NAME_TAKEN = "format_name_taken", CONFLICT, "Another custom format has that name.";
     GRAB_CLOSED = "grab_closed", CONFLICT, "The download is over; only an open download can be removed, paused or resumed.";
     GRAB_EXISTS = "grab_exists", CONFLICT, "The release is already being downloaded; `details.grab_id` names the grab.";
@@ -50,6 +53,7 @@ moss_platform::error_codes! {
     NOT_USENET_CLIENT = "not_usenet_client", CONFLICT, "Fast start is only for the built-in Usenet client.";
     PAUSE_UNSUPPORTED = "pause_unsupported", CONFLICT, "The download client cannot pause or resume the download, or it was deleted.";
     PATH_MAPPING_TAKEN = "path_mapping_taken", CONFLICT, "Another mapping has that host and remote folder.";
+    PROFILE_IN_USE = "profile_in_use", CONFLICT, "Titles, requests, libraries or the server default use the profile; delete it with `replacement` set to another profile. `details` has the counts.";
     PROFILE_NAME_TAKEN = "profile_name_taken", CONFLICT, "Another profile has that name.";
     USERNAME_TAKEN = "username_taken", CONFLICT, "Another user has that username.";
     // 429
