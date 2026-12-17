@@ -24,7 +24,7 @@ export default defineConfig({
     fs: { allow: ['../..'] },
     proxy: target
       ? {
-          // ws: the lounge socket lives under /api. changeOrigin stays off so the Host header is
+          // ws: the Watch Together socket lives under /api. changeOrigin stays off so the Host header is
           // the dev origin: moss matches the socket Origin on host and port. xfwd sends
           // X-Forwarded-For, so moss sees the visitor's address and not this server's.
           '/api': { target, ws: true, xfwd: true },

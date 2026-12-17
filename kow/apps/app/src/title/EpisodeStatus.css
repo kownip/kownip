@@ -107,7 +107,7 @@
 .acq-dlg-act { display: flex; align-items: center; gap: 10px; min-height: 38px; padding: 0 12px; border: 0; border-radius: var(--radius-item); background: none; color: var(--text); font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer; transition: background-color var(--dur-fast) var(--ease-soft); }
 .acq-dlg-act svg { flex: none; width: 18px; height: 18px; color: var(--muted); }
 .acq-dlg-act:hover { background: var(--active); }
-.acq-dlg-act:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); outline-offset: -2px; }
+.acq-dlg-act:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: -2px; --focus-ring-start: -8px; }
 .acq-dlg-act:disabled { color: var(--faint); cursor: default; }
 .acq-dlg-act:disabled:hover { background: none; }
 .acq-dlg-act.is-primary { margin-bottom: 6px; background: var(--text); color: var(--ground); font-weight: 600; }

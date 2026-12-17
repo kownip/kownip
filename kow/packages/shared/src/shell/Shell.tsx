@@ -11,7 +11,7 @@ import { SideRail, before } from './SideRail'
 /** The page frame the admin portal and the user preferences page share: a floating header, the side rail down the
     left (a tab bar on a phone) and the canvas the page scrolls in. The caller supplies the destinations and
     the header's account menu; the routes inside render through an Outlet. */
-/** The header's middle and actions when a Shell gives none: the app puts its top nav (with Search) and its Lounge button
+/** The header's middle and actions when a Shell gives none: the app puts its top nav (with Search) and its Watch Together button
     here once, so the admin portal (which cannot import the app) shows the same header. */
 export const ShellBar = createContext<{ middle?: ReactNode; actions?: ReactNode }>({})
 

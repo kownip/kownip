@@ -1,3 +1,4 @@
+import { useEffect, useSyncExternalStore } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAuth } from '@kow/shared'
 import { loadAppearanceDoc, saveAppearance, type AppearanceDoc } from '../preferences/appearanceDoc'
@@ -42,3 +43,22 @@ export function useHelpButton() {
     set: save.mutate,
   }
 }
+
+/* A page that fills the window to its bottom right corner (the Watch Together page) hides the floating button while it is on screen,
+   as the player does by its route. The `?` key still opens the help. */
+let hiders = 0
+const listeners = new Set<() => void>()
+const notify = () => listeners.forEach((fn) => fn())
+const watch = (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn) } }
+
+/** Hides the floating `?` button while the calling component is mounted. */
+export function useHideHelpButton() {
+  useEffect(() => {
+    hiders += 1
+    notify()
+    return () => { hiders -= 1; notify() }
+  }, [])
+}
+
+/** Whether a page on screen hides the floating `?` button. */
+export const useHelpButtonHidden = (): boolean => useSyncExternalStore(watch, () => hiders > 0, () => false)

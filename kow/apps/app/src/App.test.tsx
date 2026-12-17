@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, useLocation } from 'react-router'
 import { AuthProvider } from '@kow/shared'
 import { AppRoutes } from './App'
-import { loungeEnabled, setLoungeEnabled } from './lounge/enabled'
+import { watchTogetherEnabled, setWatchTogetherEnabled } from './watch-together/enabled'
 import { seriesFixtureAnswer } from './title/seriesFixture'
 
 const admin = { id: 'u1', username: 'ada', display_name: 'Ada Lovelace', is_admin: true }
@@ -112,16 +112,16 @@ test('signing out returns to the sign-in page', async () => {
 })
 
 
-test('with Lounge Rooms off a join link shows a notice; turning it on shows the room', async () => {
-  setLoungeEnabled(viewer.id, false)
+test('with Watch Together off a join link shows a notice; turning it on shows the room', async () => {
+  setWatchTogetherEnabled(viewer.id, false)
   moss({
     'GET /api/v1/auth/me': () => json(200, viewer),
-    'GET /api/v1/lounges/by-code/ABC': () => json(200, { id: 'r1', name: 'Movie night', host: { id: 'u1', name: 'Ada' }, member_count: 1 }),
+    'GET /api/v1/watch-together/rooms/by-code/ABC': () => json(200, { id: 'r1', name: 'Movie night', host: { id: 'u1', name: 'Ada' }, member_count: 1 }),
   })
-  renderAt('/lounge/ABC')
-  expect(await screen.findByRole('heading', { name: 'Lounge Rooms is off' })).toBeInTheDocument()
-  expect(screen.getByTestId('location').textContent).toBe('/lounge/ABC')
-  fireEvent.click(screen.getByRole('button', { name: 'Turn on Lounge Rooms' }))
-  expect(await screen.findByRole('heading', { name: 'Join a Lounge Room' })).toBeInTheDocument()
-  expect(loungeEnabled(viewer.id)).toBe(true)
+  renderAt('/watch-together/ABC')
+  expect(await screen.findByRole('heading', { name: 'Watch Together is off' })).toBeInTheDocument()
+  expect(screen.getByTestId('location').textContent).toBe('/watch-together/ABC')
+  fireEvent.click(screen.getByRole('button', { name: 'Turn on Watch Together' }))
+  expect(await screen.findByRole('heading', { name: 'Join a room' })).toBeInTheDocument()
+  expect(watchTogetherEnabled(viewer.id)).toBe(true)
 })

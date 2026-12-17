@@ -6,8 +6,8 @@ import { QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
 import { AuthProvider, ToastProvider } from '@kow/shared'
 import { PlayContext } from '../player/context'
-import { SessionContext, type LoungeSession } from '../lounge/session'
-import { LoungeContext } from '../lounge/useLounge'
+import { SessionContext, type WatchTogetherSession } from '../watch-together/session'
+import { WatchTogetherContext } from '../watch-together/useWatchTogether'
 import { TitleDetail } from './TitleDetail'
 import { type LoadedTitle, loadSeriesEpisodes } from '../queries/titleCalls'
 import { ReleaseSearch } from './ReleaseSearch'
@@ -70,7 +70,7 @@ function server(is_admin: boolean, routes: Record<string, Reply | Reply[]> = {})
 }
 
 function mount(title: LoadedTitle) {
-  const session: LoungeSession = { entered: null, enter: vi.fn(), claim: vi.fn(), exit: vi.fn(), farewell: null, clearFarewell: vi.fn() }
+  const session: WatchTogetherSession = { entered: null, enter: vi.fn(), claim: vi.fn(), exit: vi.fn(), farewell: null, clearFarewell: vi.fn() }
   render(
     <QueryClientProvider client={acquisitionClient({ defaultOptions: { queries: { retry: false } } })}>
       <AuthProvider>
@@ -78,7 +78,7 @@ function mount(title: LoadedTitle) {
           <ToastProvider>
             <SessionContext.Provider value={session}>
               <PlayContext.Provider value={vi.fn()}>
-                <LoungeContext.Provider value={null}><TitleDetail title={title} startCollapsed={false} /></LoungeContext.Provider>
+                <WatchTogetherContext.Provider value={null}><TitleDetail title={title} startCollapsed={false} /></WatchTogetherContext.Provider>
               </PlayContext.Provider>
             </SessionContext.Provider>
           </ToastProvider>

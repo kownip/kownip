@@ -1,7 +1,7 @@
-// The phone layout at 390 px (touch emulated): the top bar, the tab bar, More, Lounge Rooms, the Home hero and rows, the
+// The phone layout at 390 px (touch emulated): the top bar, the tab bar, More, Watch Together, the Home hero and rows, the
 // Library tab, a show's page with its episode sheet, the player's tap, and the admin portal's tab bar and More.
 import { expect, test } from './fixtures'
-import { appUrl, leaveCurrentRoom, waitForPlayer } from './support/lounge'
+import { appUrl, leaveCurrentRoom, waitForPlayer } from './support/watchTogether'
 import { ADMIN, servers } from './support/env'
 import type { Browser, Locator, Page } from '@playwright/test'
 
@@ -89,14 +89,14 @@ test('390 px: Sign out on More returns to the sign-in page', async ({ peer }) =>
   await expect(page.getByRole('heading', { name: /^Sign in/ })).toBeVisible()
 })
 
-test('390 px: the Lounge drawer closes by its X and by a swipe; a member is back in their room by itself after a reload', async ({ peer }) => {
+test('390 px: the Watch Together drawer closes by its X and by a swipe; a member is back in their room by itself after a reload', async ({ peer }) => {
   const { page, context } = await peer({ phone: true })
   await page.goto(appUrl('/'))
-  const button = page.getByRole('banner').getByRole('button', { name: 'Lounge Rooms', exact: true })
+  const button = page.getByRole('banner').getByRole('button', { name: 'Watch Together', exact: true })
   await expect(button).toBeVisible()
 
   await button.tap()
-  const sheet = page.getByRole('dialog', { name: 'Lounge Rooms' })
+  const sheet = page.getByRole('dialog', { name: 'Watch Together' })
   await expect(sheet).toBeVisible()
   await page.waitForTimeout(600) // the sheet has slid in
   const close = sheet.locator('.drawer-head').getByRole('button', { name: 'Close' })
@@ -115,27 +115,27 @@ test('390 px: the Lounge drawer closes by its X and by a swipe; a member is back
   await expect(sheet).toHaveCount(0)
 
   // A room this person is in (made elsewhere): after a reload the page is in it by itself, with no Resume step.
-  const made = await context.request.post(`${servers().appUrl}/api/v1/lounges`, { data: { name: 'Phone room' } })
+  const made = await context.request.post(`${servers().appUrl}/api/v1/watch-together/rooms`, { data: { name: 'Phone room' } })
   expect(made.ok()).toBeTruthy()
   await page.reload()
-  await expect(page.getByRole('banner').getByRole('button', { name: /^Lounge Room, 1 member/ })).toBeVisible()
+  await expect(page.getByRole('banner').getByRole('button', { name: /^Watch Together, 1 member/ })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Resume', exact: true })).toHaveCount(0)
 
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'More' }).tap()
-  await page.getByRole('main').getByRole('button', { name: 'Lounge Rooms', exact: true }).tap()
-  await expect(page).toHaveURL(/#\/lounge$/)
+  await page.getByRole('main').getByRole('button', { name: 'Watch Together', exact: true }).tap()
+  await expect(page).toHaveURL(/#\/watch-together$/)
   await expect(page.getByRole('heading', { name: 'Phone room', level: 1 })).toBeVisible()
   await expect(page.getByRole('region', { name: 'Now playing' })).toBeVisible()
-  await expect(page.getByRole('list', { name: 'Members' }).locator('.lg-member')).toHaveCount(1)
+  await expect(page.getByRole('list', { name: 'Members' }).locator('.wt-member')).toHaveCount(1)
   await expect(page.getByRole('button', { name: 'End room' })).toBeVisible()
   await noSideways(page)
-  await page.screenshot({ path: '/tmp/kow-phone-shots/lounge-page-in-room-host-390.png' })
+  await page.screenshot({ path: '/tmp/kow-phone-shots/watch-together-page-in-room-host-390.png' })
   // The drawer in the room: the room's name in the header, Settings on its right.
-  await page.getByRole('banner').getByRole('button', { name: /^Lounge Room, / }).tap()
+  await page.getByRole('banner').getByRole('button', { name: /^Watch Together, / }).tap()
   const inRoom = page.getByRole('dialog', { name: 'Phone room' })
   await expect(inRoom.locator('.drawer-head').getByRole('button', { name: 'Settings' })).toBeVisible()
   await page.waitForTimeout(600)
-  await page.screenshot({ path: '/tmp/kow-phone-shots/lounge-drawer-in-room-390.png' })
+  await page.screenshot({ path: '/tmp/kow-phone-shots/watch-together-drawer-in-room-390.png' })
   // Home with the pill in a room.
   await inRoom.locator('.drawer-head').getByRole('button', { name: 'Close' }).tap()
   await page.goto(appUrl('/'))
@@ -274,7 +274,7 @@ test('390 px: admin has the shared top bar (Downloads on the right), Dashboard a
   await expect(nav.locator('.side-rail-list > li:visible > a')).toHaveText(['Dashboard', 'More'], { useInnerText: true })
   const bar = page.locator('header.ph-bar')
   await expect(bar.getByRole('button', { name: 'Downloads' })).toBeVisible()
-  await expect(bar.getByRole('button', { name: /^Lounge/ })).toHaveCount(0)
+  await expect(bar.getByRole('button', { name: /^Watch Together/ })).toHaveCount(0)
   await bar.getByRole('button', { name: 'Downloads' }).tap()
   const sheet = page.getByRole('dialog', { name: 'Downloads' })
   await expect(sheet).toBeVisible()
@@ -388,32 +388,32 @@ test('390 px: admin Library rows are compact and open their details in a sheet; 
   await page.context().close()
 })
 
-test('390 px: the Lounge panel in the player is the shared bottom drawer, over the player', async ({ peer, movie }) => {
+test('390 px: the Watch Together panel in the player is the shared bottom drawer, over the player', async ({ peer, movie }) => {
   const { page, context } = await peer({ phone: true })
-  const made = await context.request.post(`${servers().appUrl}/api/v1/lounges`, { data: { name: 'Player room' } })
+  const made = await context.request.post(`${servers().appUrl}/api/v1/watch-together/rooms`, { data: { name: 'Player room' } })
   expect(made.ok()).toBeTruthy()
   await page.goto(appUrl(`/title/${movie.id}`))
-  await expect(page.getByRole('banner').getByRole('button', { name: /^Lounge Room, 1 member/ })).toBeVisible()
+  await expect(page.getByRole('banner').getByRole('button', { name: /^Watch Together, 1 member/ })).toBeVisible()
   await page.locator('.td-sheet-page').getByRole('button', { name: /^Play/ }).first().tap() // the title is a sheet over Home
   await waitForPlayer(page)
   await expect(page.locator('.pl[data-mode="full"]')).toBeVisible()
-  // A tap on the picture brings the controls up; then the Lounge button.
-  const lounge = page.locator('.pl .lg-btn--player')
+  // A tap on the picture brings the controls up; then the Watch Together button.
+  const watchTogether = page.locator('.pl .wt-btn--player')
   await expect.poll(async () => {
     if (await page.locator('.pl[data-up]').count() === 0) await page.locator('.pl-video').tap()
     return page.locator('.pl[data-up]').count()
   }).toBe(1)
-  await lounge.tap()
+  await watchTogether.tap()
   const sheet = page.getByRole('dialog', { name: 'Player room' })
   await expect(sheet).toBeVisible()
   await expect(sheet.locator('.drawer.drawer-bottom')).toHaveCount(1)
   await expect(sheet.locator('.drawer-head').getByRole('button', { name: 'Close' })).toBeVisible()
   await expect(sheet.locator('.drawer-head').getByRole('button', { name: 'Settings' })).toBeVisible()
-  await expect(page.locator('.pl .lg-pop')).toHaveCount(0) // not the floating box
+  await expect(page.locator('.pl .wt-pop')).toHaveCount(0) // not the floating box
   await page.waitForTimeout(600)
   const hit = await page.evaluate(() => { const d = document.querySelector('.drawer-bottom')!.getBoundingClientRect(); return document.elementFromPoint(d.x + d.width / 2, d.y + 40)?.closest('.drawer-bottom') !== null })
   expect(hit, 'the drawer is over the player').toBe(true)
-  await page.screenshot({ path: '/tmp/kow-phone-shots/player-lounge-drawer-390.png' })
+  await page.screenshot({ path: '/tmp/kow-phone-shots/player-watch-together-drawer-390.png' })
   await sheet.locator('.drawer-head').getByRole('button', { name: 'Close' }).tap()
   await expect(sheet).toHaveCount(0)
 })
@@ -652,13 +652,13 @@ test('390 px: Requests with none centres its message in the free space, and the 
 test('390 px: the host taps a member for Make host and Remove from room; Room settings is a grouped list with no Members', async ({ peer }) => {
   const host = await peer({ phone: true })
   const guest = await peer()
-  const made = await host.context.request.post(`${servers().appUrl}/api/v1/lounges`, { data: { name: 'Phone room' } })
+  const made = await host.context.request.post(`${servers().appUrl}/api/v1/watch-together/rooms`, { data: { name: 'Phone room' } })
   expect(made.ok()).toBeTruthy()
   const { code } = (await made.json()) as { code: string }
-  await guest.page.goto(appUrl(`/lounge/${code}`))
+  await guest.page.goto(appUrl(`/watch-together/${code}`))
   await guest.page.getByRole('button', { name: 'Join room' }).click()
   await host.page.goto(appUrl('/'))
-  const pill = host.page.getByRole('banner').getByRole('button', { name: /^Lounge Room, 2 members/ })
+  const pill = host.page.getByRole('banner').getByRole('button', { name: /^Watch Together, 2 members/ })
   await expect(pill).toBeVisible()
   await pill.tap()
   const drawer = host.page.getByRole('dialog', { name: 'Phone room' })
@@ -668,10 +668,10 @@ test('390 px: the host taps a member for Make host and Remove from room; Room se
   const menu = host.page.getByRole('menu', { name: new RegExp(`Actions for ${guest.user.username}`) })
   await expect(menu.getByRole('menuitem', { name: 'Make host' })).toBeVisible()
   await expect(menu.getByRole('menuitem', { name: 'Remove from room' })).toBeVisible()
-  await host.page.screenshot({ path: '/tmp/kow-phone-shots/lounge-member-menu-390.png' })
+  await host.page.screenshot({ path: '/tmp/kow-phone-shots/watch-together-member-menu-390.png' })
   await host.page.keyboard.press('Escape')
   await drawer.locator('.drawer-head').getByRole('button', { name: 'Settings' }).tap()
-  const settings = host.page.getByRole('dialog', { name: 'Room settings' })
+  const settings = host.page.getByRole('dialog', { name: 'Room Settings' })
   await expect(settings).toBeVisible()
   await expect(settings.getByRole('list', { name: /members/i })).toHaveCount(0)
   for (const group of ['Playback', 'Joining', 'Waiting']) await expect(settings.getByRole('region', { name: group })).toBeVisible()
@@ -680,11 +680,11 @@ test('390 px: the host taps a member for Make host and Remove from room; Room se
   expect(row.height).toBeGreaterThanOrEqual(48)
   expect(row.height).toBeLessThanOrEqual(52)
   await host.page.waitForTimeout(400)
-  await host.page.screenshot({ path: '/tmp/kow-phone-shots/lounge-settings-390.png' })
-  // The value menu saves: Who can join → Closed.
-  await settings.getByRole('button', { name: 'Who can join: Open' }).tap()
+  await host.page.screenshot({ path: '/tmp/kow-phone-shots/watch-together-settings-390.png' })
+  // The value menu saves: Who Can Join → Closed.
+  await settings.getByRole('button', { name: 'Who Can Join: Open' }).tap()
   await host.page.getByRole('menuitemradio', { name: 'Closed' }).tap()
-  await expect(settings.getByRole('button', { name: 'Who can join: Closed' })).toBeVisible()
+  await expect(settings.getByRole('button', { name: 'Who Can Join: Closed' })).toBeVisible()
   await expect(settings.getByRole('region', { name: 'Joining' })).toContainText('People need the code or an invite.')
 })
 

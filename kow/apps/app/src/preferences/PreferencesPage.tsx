@@ -1,7 +1,7 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { Navigate, useParams } from 'react-router'
 import {
-  AppearanceIcon, GearIcon, LayoutIcon, LockIcon, LoungeIcon, PageHeader, Panel, PlayIcon, SettingsArea, Switch,
+  AppearanceIcon, GearIcon, LayoutIcon, LockIcon, WatchTogetherIcon, PageHeader, Panel, PlayIcon, SettingsArea, Switch,
   TextInput, changePassword, passwordProblem, passwordRefusal, usePhoneLayout, useToast, PASSWORD_HINT, type PasswordField,
   type PasswordRefusal,
 } from '@kow/shared'
@@ -15,8 +15,8 @@ import { LinkedAccounts } from './LinkedAccounts'
 import { SettingPreview } from './SettingPreview'
 import { SwipeSetting } from './SwipeSettings'
 import { SwipeDemo } from './SwipeDemo'
-import { LoungePlaceSetting, LoungeRoomsSwitch } from './LoungeRooms'
-import { useLoungeEnabled } from '../lounge/enabled'
+import { WatchTogetherPlaceSetting, WatchTogetherSwitch } from './WatchTogether'
+import { useWatchTogetherEnabled } from '../watch-together/enabled'
 import { useHelpButton } from '../help/helpButton'
 import './Preferences.css'
 
@@ -44,7 +44,7 @@ const SECTIONS: Section[] = [
     lead: 'How the player looks and behaves: the picture, which audio and subtitle languages it picks, and how subtitles look.', summary: 'How the player looks and behaves.',
   },
   {
-    key: 'lounge', label: 'Lounge Rooms', short: 'Lounge', icon: <LoungeIcon />, body: () => <Lounge />,
+    key: 'watch-together', label: 'Watch Together', short: 'Rooms', icon: <WatchTogetherIcon />, body: () => <WatchTogether />,
     lead: 'Watch titles in sync with other people. Turn rooms on and choose which bar they sit in. Saved on this device, for you.', summary: 'Watch titles in sync with other people.',
   },
   {
@@ -103,26 +103,26 @@ function General() {
   return <SettingsArea area="general">{() => sections.map((tab) => <TabSection key={tab.id} tab={tab} />)}</SettingsArea>
 }
 
-function Lounge() {
-  const loungeOn = useLoungeEnabled()
+function WatchTogether() {
+  const watchTogetherOn = useWatchTogetherEnabled()
   const phone = usePhoneLayout()
   const tab: Tab = {
-    id: 'lounge-rooms',
-    label: 'Lounge Rooms',
+    id: 'watch-together',
+    label: 'Watch Together',
     about: 'Turn watching together on or off in this app.',
     groups: [{ rows: [{
-      id: 'lounge-enabled',
-      name: 'Lounge Rooms',
-      desc: 'Watch together with others. Turning this off leaves the room you\'re in and hides Lounge Rooms in this app.',
-      control: <LoungeRoomsSwitch />,
-    }, ...(loungeOn && phone ? [{
-      id: 'lounge-place',
+      id: 'watch-together-enabled',
+      name: 'Watch Together',
+      desc: 'Watch together with others. Turning this off leaves the room you\'re in and hides Watch Together in this app.',
+      control: <WatchTogetherSwitch />,
+    }, ...(watchTogetherOn && phone ? [{
+      id: 'watch-together-place',
       name: 'Placement',
-      desc: 'Where Lounge Rooms sits on this phone: a tab in the bottom bar, or a button in the top bar beside your profile.',
-      control: <LoungePlaceSetting />,
+      desc: 'Where Watch Together sits on this phone: a tab in the bottom bar, or a button in the top bar beside your profile.',
+      control: <WatchTogetherPlaceSetting />,
     }] : [])] }],
   }
-  return <SettingsArea area="lounge">{() => <TabSection tab={tab} />}</SettingsArea>
+  return <SettingsArea area="watch-together">{() => <TabSection tab={tab} />}</SettingsArea>
 }
 
 function Player() {

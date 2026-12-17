@@ -5,24 +5,26 @@ import { MemoryRouter, useLocation } from 'react-router'
 import { PlayerProvider } from './PlayerHost'
 import { attachPlayback } from './engine'
 import { loadItemAudio, loadSubtitle, reportPlayback, requestPlayback, stopPlayback } from '../title/playback'
-import { useLoadingId } from './context'
+import { useLoadingId, useRawPlay } from './context'
+import { StageSlot } from './stage'
+import { useState } from 'react'
 import { loadEpisode, loadFiles, loadSeriesEpisodes } from '../queries/titleCalls'
 import { ApiError, serverInfoKeys } from '@kow/shared'
 import { SyncContext, type RoomSync } from './transport'
-import { LoungeContext, type Lounge } from '../lounge/useLounge'
-import { makeLounge, makeMember, makeRoom } from '../lounge/testing'
+import { WatchTogetherContext, type WatchTogether } from '../watch-together/useWatchTogether'
+import { makeWatchTogether, makeMember, makeRoom } from '../watch-together/testing'
 import type { PlaybackSegment } from './segments'
 import { DOUBLE_TAP_MS, EP_HOVER_MS, TALLY_MS } from './host/constants'
 
 const NO_SEGMENTS: PlaybackSegment[] = []
 
 const farewellState = vi.hoisted(() => ({ text: null as string | null, auto: false, claim: vi.fn() }))
-vi.mock('../lounge/session', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../lounge/session')>()
+vi.mock('../watch-together/session', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../watch-together/session')>()
   return {
     ...real,
-    useLoungeSession: () => ({
-      ...real.useLoungeSession(),
+    useWatchTogetherSession: () => ({
+      ...real.useWatchTogetherSession(),
       entered: farewellState.auto ? { id: 'r1', auto: true } : null,
       claim: farewellState.claim,
       farewell: farewellState.text,
@@ -156,16 +158,16 @@ const tapVideo = (pointerType: 'mouse' | 'touch', clientX: number) => {
 
 /** Shows the route, so a test can see where the player went. */
 function Where() { const l = useLocation(); return <><output data-testid="where">{l.pathname}</output><output data-testid="loading">{useLoadingId()}</output></> }
-async function open(path = '/watch/m1?title=Movie', sync: RoomSync | null = null, lounge: Lounge | null = null, before: string[] = [], acquisition?: boolean) {
+async function open(path = '/watch/m1?title=Movie', sync: RoomSync | null = null, watchTogether: WatchTogether | null = null, before: string[] = [], acquisition?: boolean) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   if (acquisition !== undefined) client.setQueryData(serverInfoKeys.all, { acquisition })
   render(
     <QueryClientProvider client={client}>
-      <LoungeContext.Provider value={lounge}>
+      <WatchTogetherContext.Provider value={watchTogether}>
         <SyncContext.Provider value={sync}>
           <MemoryRouter initialEntries={[...before, path]} initialIndex={before.length}><PlayerProvider><Where /></PlayerProvider></MemoryRouter>
         </SyncContext.Provider>
-      </LoungeContext.Provider>
+      </WatchTogetherContext.Provider>
     </QueryClientProvider>,
   )
   await advance(0)
@@ -174,8 +176,8 @@ async function open(path = '/watch/m1?title=Movie', sync: RoomSync | null = null
 /** The whole opening, in the slow (not reduced) timings, and a little more. */
 const OPENING_MS = TURN_MS + CLOSE_MS + 300 + FADE_MS + HOLD_MS + 20
 /** Open and run the whole intro until the picture plays and the opening button is gone. */
-async function opened(path?: string, lounge: Lounge | null = null, before: string[] = []) {
-  await open(path, null, lounge, before)
+async function opened(path?: string, watchTogether: WatchTogether | null = null, before: string[] = []) {
+  await open(path, null, watchTogether, before)
   await fire(video(), 'loadeddata')
   // A cheap query: this runs once per fake millisecond.
   await advanceUntil(() => !document.querySelector('.pl')!.hasAttribute('data-opening'), OPENING_MS)
@@ -606,20 +608,20 @@ describe('PlayerHost', () => {
       expect(within(root().querySelector<HTMLElement>('.pl-foot')!).queryByRole('button', { name: /^Cast/ })).toBeNull()
     })
 
-    it('on desktop stays in the top row to the right of the Lounge pill', async () => {
+    it('on desktop stays in the top row to the right of the Watch Together pill', async () => {
       vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false, media: '', addEventListener: vi.fn(), removeEventListener: vi.fn() })))
       try {
-        const lounge = makeLounge({
+        const watchTogether = makeWatchTogether({
           room: makeRoom({ item_id: 'm1' }),
           memberId: 'u1:d1',
           members: [makeMember(), makeMember({ id: 'u2:d2', user_id: 'u2', name: 'Sam' })],
         })
-        await opened('/watch/m1?title=Movie', lounge)
+        await opened('/watch/m1?title=Movie', watchTogether)
         const head = root().querySelector<HTMLElement>('.pl-head')!
-        const loungeBtn = within(head).getByRole('button', { name: /^Lounge Room/ })
+        const watchTogetherBtn = within(head).getByRole('button', { name: /^Watch Together/ })
         const castBtn = within(head).getByRole('button', { name: 'Cast' })
-        expect(loungeBtn.compareDocumentPosition(castBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-        expect(within(root().querySelector<HTMLElement>('.pl-foot')!).queryByRole('button', { name: /^Cast|Lounge/ })).toBeNull()
+        expect(watchTogetherBtn.compareDocumentPosition(castBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+        expect(within(root().querySelector<HTMLElement>('.pl-foot')!).queryByRole('button', { name: /^Cast|Watch Together/ })).toBeNull()
       } finally { vi.unstubAllGlobals() }
     })
   })
@@ -1029,7 +1031,7 @@ describe('a file whose source is not available', () => {
 })
 
 describe('a room that only the host controls', () => {
-  const inRoom = (me: string, o: Partial<Lounge['room'] & object> = {}) => makeLounge({
+  const inRoom = (me: string, o: Partial<WatchTogether['room'] & object> = {}) => makeWatchTogether({
     room: makeRoom({ settings: { ...makeRoom().settings, control: 'host' }, host: 'u1', ...o }),
     memberId: me,
     members: [makeMember(), makeMember({ id: 'u2:d2', user_id: 'u2', name: 'Sam' })],
@@ -1042,7 +1044,7 @@ describe('a room that only the host controls', () => {
     const seekBar = screen.getByRole('slider', { name: 'Seek' })
     expect(seekBar).toHaveAttribute('aria-disabled', 'true')
     expect(seekBar).toHaveAttribute('title', expect.stringMatching(/host/))
-    // The keys are blocked in the lounge transport (driver.test.ts).
+    // The keys are blocked in the Watch Together transport (driver.test.ts).
     // Volume stays the member's own.
     expect(screen.getByRole('button', { name: /mute/i })).toBeEnabled()
   })
@@ -1113,8 +1115,8 @@ describe('previous and next episode controls', () => {
     expect(screen.getByTestId('where')).toHaveTextContent('/watch/e2')
   })
 
-  it('in a Lounge room sends set_item for the host and disables episode stepping for guests', async () => {
-    const guestRoom = makeLounge({
+  it('in a Watch Together room sends set_item for the host and disables episode stepping for guests', async () => {
+    const guestRoom = makeWatchTogether({
       room: makeRoom({ item_id: 'e2', host: 'u1' }),
       memberId: 'u2:d2',
       members: [makeMember(), makeMember({ id: 'u2:d2', user_id: 'u2', name: 'Sam' })],
@@ -1125,7 +1127,7 @@ describe('previous and next episode controls', () => {
     cleanup()
 
     const send = vi.fn()
-    const hostRoom = makeLounge({
+    const hostRoom = makeWatchTogether({
       room: makeRoom({ item_id: 'e2', host: 'u1' }),
       memberId: 'u1:d1',
       members: [makeMember(), makeMember({ id: 'u2:d2', user_id: 'u2', name: 'Sam' })],
@@ -1141,7 +1143,7 @@ describe('previous and next episode controls', () => {
     farewellState.auto = true
     farewellState.claim.mockClear()
     try {
-      const hostRoom = makeLounge({
+      const hostRoom = makeWatchTogether({
         room: makeRoom({ item_id: 'e2', host: 'u1' }),
         memberId: 'u1:d1',
         members: [makeMember({ id: 'u1:d1', user_id: 'u1', name: 'Admin' })],
@@ -1156,10 +1158,50 @@ describe('previous and next episode controls', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Back' }))
       await advance(10)
       expect(send).toHaveBeenCalledWith({ t: 'clear_item' })
-      expect(screen.getByTestId('where')).toHaveTextContent('/')
+      expect(screen.getByTestId('where').textContent).toBe('/watch-together') // the room's title: back to the room
     } finally {
       farewellState.auto = false
     }
+  })
+
+  it("Back and Escape on the room's title, in the room, go to the Watch Together page and keep the stream: no clear_item, no question", async () => {
+    for (const how of ['Back', 'Escape'] as const) {
+      const send = vi.fn()
+      const hostRoom = makeWatchTogether({
+        room: makeRoom({ item_id: 'e2', host: 'u1' }),
+        memberId: 'u1:d1',
+        members: [makeMember({ id: 'u1:d1', user_id: 'u1', name: 'Admin' })],
+        send,
+      })
+      await opened('/watch/e2?title=Middle', hostRoom, ['/watch-together'])
+      const el = video()
+      vi.spyOn(window.history, 'length', 'get').mockReturnValue(2)
+      if (how === 'Back') fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+      else fireEvent.keyDown(root(), { key: 'Escape' })
+      await advance(10)
+      expect(screen.queryByRole('alertdialog', { name: 'Close the player?' }), how).toBeNull()
+      expect(screen.getByTestId('where').textContent, how).toBe('/watch-together')
+      expect(send, how).not.toHaveBeenCalledWith({ t: 'clear_item' })
+      expect(send, how).not.toHaveBeenCalledWith({ t: 'away' })
+      expect(video(), how).toBe(el) // the same element plays on: nothing reloads
+      expect(root().getAttribute('data-mode'), how).not.toBe('full')
+      cleanup()
+    }
+  })
+
+  it("closing the room's title goes to the Watch Together page, not to the page it was opened from; another title goes back", async () => {
+    const room = () => makeWatchTogether({ room: makeRoom({ item_id: 'm1', host: 'u1' }), memberId: 'u2:d2', members: [makeMember(), makeMember({ id: 'u2:d2', user_id: 'u2', name: 'Sam' })] })
+    await opened('/watch/m1?title=Movie', room(), ['/title/m9'])
+    vi.spyOn(window.history, 'length', 'get').mockReturnValue(2)
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await advance(0)
+    expect(screen.getByTestId('where').textContent).toBe('/watch-together')
+    cleanup()
+    await opened('/watch/m2?title=Other', room(), ['/title/m9'])
+    vi.spyOn(window.history, 'length', 'get').mockReturnValue(2)
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await advance(0)
+    expect(screen.getByTestId('where').textContent).toBe('/title/m9')
   })
 
   it('exits stacked /watch/* history entries in a single stop', async () => {
@@ -1184,5 +1226,78 @@ describe('previous and next episode controls', () => {
     const onSlider = new Event('touchmove', { bubbles: true, cancelable: true })
     slider.dispatchEvent(onSlider)
     expect(onSlider.defaultPrevented).toBe(false)
+  })
+})
+
+describe('the stage', () => {
+  /** The Watch Together page's screen: a slot for `item`, that can be taken off the page, and a button that starts `m1` on it. */
+  function Page({ item }: { item: string | null }) {
+    const [shown, setShown] = useState(true)
+    const play = useRawPlay()
+    return (
+      <>
+        <button type="button" onClick={() => play({ id: 'm1', title: 'Movie' })}>Watch here</button>
+        <button type="button" onClick={() => play({ id: 'm1', title: 'Movie', page: true })}>Open player</button>
+        <button type="button" onClick={() => setShown(false)}>Leave page</button>
+        {shown && <StageSlot item={item}>{<span>Nothing yet</span>}</StageSlot>}
+      </>
+    )
+  }
+  async function onPage(item: string | null = 'm1') {
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter initialEntries={['/watch-together']}><PlayerProvider><Where /><Page item={item} /></PlayerProvider></MemoryRouter>
+      </QueryClientProvider>,
+    )
+    await advance(0)
+  }
+
+  it('Watch here starts the stream on the page, in the stage, without the player page', async () => {
+    await onPage()
+    expect(screen.getByText('Nothing yet')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Watch here' }))
+    await advance(0)
+    expect(root()).toHaveAttribute('data-mode', 'stage')
+    expect(screen.getByTestId('where').textContent).toBe('/watch-together')
+    expect(screen.queryByText('Nothing yet')).toBeNull() // the player covers the slot: its stand-in is gone
+    expect(within(root()).getByRole('button', { name: 'Fullscreen' })).toBeTruthy()
+    expect(within(root()).getByRole('button', { name: 'Open player' })).toBeTruthy()
+  })
+
+  it('leaving the page puts the same stream in the corner, and a title the stage is not for opens the player page', async () => {
+    await onPage()
+    fireEvent.click(screen.getByRole('button', { name: 'Watch here' }))
+    await advance(0)
+    const el = video()
+    fireEvent.click(screen.getByRole('button', { name: 'Leave page' }))
+    await advance(0)
+    expect(root()).toHaveAttribute('data-mode', 'mini')
+    expect(video()).toBe(el) // the same element: it did not start again
+    cleanup()
+    await onPage('m2')
+    fireEvent.click(screen.getByRole('button', { name: 'Watch here' }))
+    await advance(0)
+    expect(root()).toHaveAttribute('data-mode', 'full')
+    expect(screen.getByTestId('where').textContent).toBe('/watch/m1')
+  })
+
+  it('Open player before the stage has the stream goes straight to the player page', async () => {
+    await onPage()
+    fireEvent.click(screen.getByRole('button', { name: 'Open player' }))
+    await advance(0)
+    expect(screen.getByTestId('where').textContent).toBe('/watch/m1')
+    expect(root()).toHaveAttribute('data-mode', 'full')
+  })
+
+  it('Open player from the stage opens the player page with the same stream', async () => {
+    await onPage()
+    fireEvent.click(screen.getByRole('button', { name: 'Watch here' }))
+    await advance(0)
+    const el = video()
+    fireEvent.click(within(root()).getByRole('button', { name: 'Open player' }))
+    await advance(0)
+    expect(screen.getByTestId('where').textContent).toBe('/watch/m1')
+    expect(root()).toHaveAttribute('data-mode', 'full')
+    expect(video()).toBe(el)
   })
 })

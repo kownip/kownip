@@ -14,6 +14,20 @@ html:has(.pl[data-mode="full"]) body { overflow: hidden; overscroll-behavior: no
   width: min(340px, calc(100vw - 32px)); aspect-ratio: 16 / 9; border-radius: var(--radius-panel); box-shadow: var(--shadow-float);
   animation: pl-in var(--dur-base) var(--ease-out); --reduced-animation: var(--reduced-fade); container-type: inline-size; cursor: grab; touch-action: none;
 }
+/* On the stage: docked over the Watch Together page's screen (stage.tsx). useStageBox keeps --stage-* on the slot's box; the top bar
+   covers the part of the picture that scrolls under it (--stage-clip). Fullscreen is the browser's own, for the whole card. */
+.pl[data-mode="stage"] {
+  left: var(--stage-x, 0px); top: var(--stage-y, 0px); width: var(--stage-w, 0px); height: var(--stage-h, 0px); z-index: 2;
+  border-radius: var(--radius-panel); clip-path: inset(var(--stage-clip, 0px) 0 0 0 round var(--radius-panel)); container-type: inline-size;
+  animation: pl-in var(--dur-base) var(--ease-out); --reduced-animation: var(--reduced-fade); --pl-big: 64px;
+}
+.pl[data-mode="stage"]:fullscreen { border-radius: 0; clip-path: none; }
+.pl[data-mode="stage"] .pl-video { cursor: pointer; }
+.pl[data-mode="stage"] .pl-fade { opacity: 1; }
+.pl[data-mode="stage"] .pl-foot { padding: 8px 16px 12px; }
+.pl[data-mode="stage"] .pl-times { margin-bottom: 6px; }
+/* The room's Up Next countdown sits over the stage's bottom right, above its controls. */
+.pl[data-mode="stage"] .pl-upnext { right: var(--space-md); bottom: 112px; }
 @keyframes pl-in { from { opacity: 0; transform: translateY(12px) scale(.96); } }
 
 .pl-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: var(--ground);  transition: opacity var(--dur-base) var(--ease-out); }
@@ -22,7 +36,7 @@ html:has(.pl[data-mode="full"]) body { overflow: hidden; overscroll-behavior: no
 .pl-pgs { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
 .pl[data-boot] .pl-pgs { opacity: 0; }
 .pl[data-mode="full"] .pl-video { touch-action: none; }
-.pl[data-mode="full"] :is(.pm-scroll, .pl-debug-scroll, .lg-glass, .lg-set-scroll, .lg-list, .lg-people, .preview-body, .drawer-body) { touch-action: pan-y; }
+.pl[data-mode="full"] :is(.pm-scroll, .pl-debug-scroll, .wt-glass, .wt-set-scroll, .wt-list, .wt-people, .preview-body, .drawer-body) { touch-action: pan-y; }
 .pl[data-mode="full"] .pl-vol input { touch-action: pan-x; }
 .pl[data-mode="mini"] .pl-video { cursor: inherit; }
 
@@ -174,7 +188,7 @@ html[data-reduced-motion] .pl-ring:not([data-closing]) .pl-ring-arc { stroke-das
 .pl-error-details { align-self: stretch; max-height: 120px; overflow: auto; margin: 20px 0 0; padding: 10px 12px; border: 1px solid var(--surface-line); border-radius: var(--radius-nested); background: var(--well); color: var(--faint); font-family: var(--mono); font-size: var(--fs-xs); line-height: 1.5; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Keep the bottom controls usable above the error, including when the controls had faded out. */
 .pl[data-mode="full"][data-failed] .pl-foot { z-index: 1; opacity: 1; pointer-events: auto; }
-.pl[data-failed] :is(.pl-mid, .pl-times, .pl-track, .lg-clock) { visibility: hidden; }
+.pl[data-failed] :is(.pl-mid, .pl-times, .pl-track, .wt-clock) { visibility: hidden; }
 .pl[data-mode="mini"] .pl-error { padding: 8px; }
 .pl[data-mode="mini"] .pl-error h2 { font-size: var(--fs-sm); }
 .pl[data-mode="mini"] .pl-error :is(p, .pl-error-mark, .pl-error-more, .pl-error-details) { display: none; }
@@ -327,7 +341,7 @@ html[data-reduced-motion] .pl-ring:not([data-closing]) .pl-ring-arc { stroke-das
 .pl-upnext-fill { position: absolute; inset: 0; transform-origin: left; background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 36%, transparent), color-mix(in srgb, var(--accent) 20%, transparent)); box-shadow: inset -1px 0 0 color-mix(in srgb, var(--accent) 55%, transparent); pointer-events: none; transition: transform var(--dur-loop) var(--ease-soft); }
 .pl-upnext-content { position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 8px; }
 .pl-upnext-content svg { width: 18px; height: 18px; flex: none; color: var(--accent); }
-.pl-upnext-label { font-size: var(--fs-sm); font-weight: 600; }
+.pl-upnext-label { max-width: 260px; overflow: hidden; font-size: var(--fs-sm); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .pl-upnext-secs { font-size: var(--fs-xs); color: var(--muted); font-weight: 500; }
 
 @keyframes pl-skip-in { from { opacity: 0; scale: .9; } }

@@ -1,7 +1,7 @@
 //! The event stream, over a real listener: the handshake answers and the
 //! frames against `EventFrame`.
 
-use super::lounges::{dial, frame, serve};
+use super::watch_together::{dial, frame, serve};
 use super::world::World;
 use super::{get, Report};
 use moss_platform::changes::Change;

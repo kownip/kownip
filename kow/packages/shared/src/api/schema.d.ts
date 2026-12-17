@@ -4761,7 +4761,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/lounges": {
+    "/api/v1/watch-together/rooms": {
         parameters: {
             query?: never;
             header?: never;
@@ -4780,10 +4780,10 @@ export interface paths {
          *     entries. Hidden rooms are listed only to members and invitees. Order:
          *     `invited`, `open`, `locked`, then by name.
          */
-        get: operations["listLounges"];
+        get: operations["listWatchTogetherRooms"];
         put?: never;
         /**
-         * Create a Lounge Room
+         * Create a Watch Together room
          * @description Creates a room that plays `item_id` and makes the caller its host. A
          *     user is in at most one room at a time. Without `name` the server picks
          *     one. `file_id` picks a file the way `startPlayback` does.
@@ -4792,14 +4792,14 @@ export interface paths {
          *     are null and its phase is `idle` until the host sends `set_item` on
          *     the socket. The response is the same.
          */
-        post: operations["createLounge"];
+        post: operations["createWatchTogetherRoom"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/v1/lounges/current": {
+    "/api/v1/watch-together/rooms/current": {
         parameters: {
             query?: never;
             header?: never;
@@ -4811,7 +4811,7 @@ export interface paths {
          * @description The room the caller is a member of, so a client can open it again on
          *     start-up.
          */
-        get: operations["getCurrentLounge"];
+        get: operations["getCurrentWatchTogetherRoom"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4820,7 +4820,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/lounges/by-code/{code}": {
+    "/api/v1/watch-together/rooms/by-code/{code}": {
         parameters: {
             query?: never;
             header?: never;
@@ -4834,7 +4834,7 @@ export interface paths {
          *     room answer the same 404. Wrong codes are limited to 5 per minute per
          *     user.
          */
-        get: operations["getLoungeByCode"];
+        get: operations["getWatchTogetherRoomByCode"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4843,7 +4843,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/lounges/{id}/invitable": {
+    "/api/v1/watch-together/rooms/{id}/invitable": {
         parameters: {
             query?: never;
             header?: never;
@@ -4860,7 +4860,7 @@ export interface paths {
          *     host-like member answers (the host, or a device of the acting host);
          *     any other caller, a missing room and an ended room get the same 404.
          */
-        get: operations["listLoungeInvitable"];
+        get: operations["listWatchTogetherInvitable"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4939,7 +4939,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/lounges/{id}/ws": {
+    "/api/v1/watch-together/rooms/{id}/ws": {
         parameters: {
             query?: never;
             header?: never;
@@ -4956,7 +4956,7 @@ export interface paths {
          *     ignored, default ports 80 and 443 ignored), else 403
          *     `forbidden_origin`; a client without `Origin` (not a browser) is allowed.
          *     An unknown room is 404 and a wrong `code` counts toward the 5 per
-         *     minute limit of `getLoungeByCode` (429 `rate_limited`).
+         *     minute limit of `getWatchTogetherRoomByCode` (429 `rate_limited`).
          *
          *     Frames are JSON text, `{"t": "<type>", ...}`, snake_case keys. Times
          *     are epoch milliseconds of the server clock, positions are
@@ -4976,8 +4976,11 @@ export interface paths {
          *     `share_decision {user_id, allow}`, `invite {user_ids}`,
          *     `uninvite {user_id}`, `kick {member}`, `transfer {member}`,
          *     `transfer_acting {member}`, `leave {}`,
+         *     `queue_add {item_id, at: next|end}`, `queue_request {item_id}`,
+         *     `request_answer {id, accept}`, `queue_remove {id}`,
+         *     `queue_move {id, to}`,
          *     `set_settings {name?, control?, stall_policy?, auto_next?, access?,
-         *     max_members?, gate_timeout_ms?}`.
+         *     max_members?, gate_timeout_ms?, queue_adds?}`.
          *
          *     Server to client: `welcome {member_id, server_now, room}` (first frame
          *     of a joined socket), `pong {c0, s1, s2}` (`s1` when the ping arrived,
@@ -4985,8 +4988,8 @@ export interface paths {
          *     `members {members}`, `resync {}`, `error {code}`,
          *     `join_prompt {members}`, `share_prompt {kind: join|next|item, users:
          *     [{user_id, name}], item_id, shareable}`, `pending {reason: "approval"}`,
-         *     `removed {reason}`, `ended {reason}`. `room` is `LoungeRoom` and each
-         *     member is `LoungeMember`.
+         *     `removed {reason}`, `ended {reason}`. `room` is `WatchTogetherRoom` and each
+         *     member is `WatchTogetherMember`.
          *
          *     A room with no title has phase `idle` and null `item_id` and
          *     `file_id`. In `idle`, `play`, `pause`, `seek`, `next_now` and
@@ -5014,6 +5017,47 @@ export interface paths {
          *     next-episode question, and the room passes end. Waiting join requests
          *     are let in. Members, invites and settings stay. On an `idle` room it
          *     does nothing and is not an error.
+         *
+         *     The queue (`room.queue`, at most 50 entries) holds the titles that
+         *     play after the current one, in order. When the item ends, the first
+         *     queued title is the next one (the usual `up_next` countdown, the share
+         *     question for members without access, `auto_next`); the entry goes
+         *     when the room switches to it, and stays when the host cancels the
+         *     countdown. `set_item` (Play now) does not touch the queue. With
+         *     `auto_next` off nothing starts by itself, and the host can still start
+         *     a queued title with `set_item`. When the queue is empty the first of
+         *     `room.suggested` is the next one. `room.suggested` lists up to five
+         *     titles that are not queued, each with a `reason`: the next episode,
+         *     or the next movie of its collection; the first title of the host's
+         *     Continue Watching; the next episode of a show the room played
+         *     before; the latest title added to the library of the current title;
+         *     a title that shares a genre with it; the latest title added to any
+         *     library the host may see; a title picked at random. A step skips the
+         *     current title, a queued title, a title the host finished and a title
+         *     the host has no own access to. It follows the current title and the
+         *     queue, so queueing a suggestion replaces it in the list. A title that
+         *     was queued and has no playable file when its turn comes is dropped,
+         *     and so is one the host has no own access to.
+         *
+         *     `settings.queue_adds` says who adds titles: `host` (the host, or the
+         *     acting host), `ask` (the default: members send `queue_request` and the
+         *     host answers), or `anyone` (every member adds at the end).
+         *     `queue_add {item_id, at}` is open to the host at `next` (the front) or
+         *     `end`, and to a member at `end` under `anyone`; else `error {code:
+         *     "not_allowed"}`. `queue_request {item_id}` from a member under `ask`
+         *     adds an entry to `room.requests` (at most 20 in the room and 3 for a
+         *     user, else `too_many_requests`); under `anyone` it is a `queue_add` at
+         *     `end`, under `host` `not_allowed`; from the host it is a `queue_add` at
+         *     `end`. Both need an item with a playable file (else `no_file`) that
+         *     the sender has their own access to (else `not_allowed`), and a title is
+         *     queued once (`already_queued`); a full queue is `queue_full`.
+         *     `request_answer {id, accept}` (the host) queues the requested title at
+         *     the end under the asking user's name, or drops the request. A request
+         *     ends when it is answered, when its user leaves, and when the setting
+         *     leaves `ask`. Requests are not saved. `queue_remove {id}` is open to
+         *     the host for any entry and to a member for their own. `queue_move {id,
+         *     to}` (the host) moves an entry to the index `to`. An unknown id is not
+         *     an error.
          *
          *     Watching: `here {}` says this device shows the room's player, `away
          *     {}` that it no longer does. A device starts not watching, and every
@@ -5053,7 +5097,7 @@ export interface paths {
          *     has been silent for 45 s. When the socket closes the member goes
          *     offline but stays in the room.
          */
-        get: operations["connectLounge"];
+        get: operations["connectWatchTogether"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5062,7 +5106,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/admin/lounges": {
+    "/api/v1/admin/watch-together/rooms": {
         parameters: {
             query?: never;
             header?: never;
@@ -5070,10 +5114,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Every Lounge Room
+         * Every Watch Together room
          * @description Every room, hidden ones included, with its code and members.
          */
-        get: operations["listAdminLounges"];
+        get: operations["listAdminWatchTogetherRooms"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5814,8 +5858,8 @@ export interface paths {
         /**
          * Skip segments of a movie or episode
          * @description The segments of the file a playback start would pick, or of
-         *     `file_id`. Same access rule as the playback start; a Lounge Room
-         *     member passes `lounge`.
+         *     `file_id`. Same access rule as the playback start; a Watch Together
+         *     room member passes `watch_together`.
          */
         get: operations["getItemSegments"];
         put?: never;
@@ -8024,7 +8068,7 @@ export interface components {
              */
             skipped: components["schemas"]["SkippedEpisode"][];
         };
-        LoungeCreate: {
+        WatchTogetherCreate: {
             /** @description The title to play; the room starts with no title (phase `idle`) when omitted. */
             item_id?: string;
             /** @description A file of the item; the default file when omitted. Ignored without `item_id`. */
@@ -8032,63 +8076,63 @@ export interface components {
             /** @description 1 to 40 characters after trimming; generated when omitted. */
             name?: string;
         };
-        LoungeCreated: {
+        WatchTogetherCreated: {
             id: string;
             /** @description The join code. */
             code: string;
             name: string;
         };
-        LoungeUserRef: {
+        WatchTogetherUserRef: {
             id: string;
             name: string;
         };
-        LoungeItemRef: {
+        WatchTogetherItemRef: {
             id: string;
             /** @description For an episode, the series, the episode code and its title. */
             title: string;
             /** @enum {string} */
             kind: "movie" | "episode";
         };
-        LoungeListEntry: {
+        WatchTogetherListEntry: {
             id: string;
             name: string;
-            host: components["schemas"]["LoungeUserRef"];
+            host: components["schemas"]["WatchTogetherUserRef"];
             member_count: number;
             /** @description Up to 3 other users in the room, in join order. The host is not in it. */
-            members: components["schemas"]["LoungeUserRef"][];
+            members: components["schemas"]["WatchTogetherUserRef"][];
             /** @enum {string} */
             join: "open" | "invited" | "locked";
             /** @description The room has reached `max_members`. */
             full: boolean;
             /** @description Present for `open` and `invited` entries of a room with a title. */
-            item?: components["schemas"]["LoungeItemRef"];
+            item?: components["schemas"]["WatchTogetherItemRef"];
         };
-        LoungePreview: {
+        WatchTogetherPreview: {
             id: string;
             name: string;
-            host: components["schemas"]["LoungeUserRef"];
+            host: components["schemas"]["WatchTogetherUserRef"];
             member_count: number;
             /** @description Absent while the room has no title. */
-            item?: components["schemas"]["LoungeItemRef"];
+            item?: components["schemas"]["WatchTogetherItemRef"];
         };
-        LoungeCurrent: {
+        WatchTogetherCurrent: {
             id: string;
             code: string;
             name: string;
             /** @description Absent while the room has no title. */
-            item?: components["schemas"]["LoungeItemRef"];
+            item?: components["schemas"]["WatchTogetherItemRef"];
         };
-        LoungeInvitable: {
+        WatchTogetherInvitable: {
             id: string;
             name: string;
             /** @description The user can see the room's current item through their own grants. Always true while the room has no title. */
             own_access: boolean;
         };
-        LoungeAdminEntry: {
+        WatchTogetherAdminEntry: {
             id: string;
             name: string;
             code: string;
-            host: components["schemas"]["LoungeUserRef"];
+            host: components["schemas"]["WatchTogetherUserRef"];
             /** @description Null while the room has no title. */
             item_id: string | null;
             /** @enum {string} */
@@ -8102,7 +8146,7 @@ export interface components {
                 connected: boolean;
             }[];
         };
-        LoungeSettings: {
+        WatchTogetherSettings: {
             name: string;
             /** @enum {string} */
             control: "everyone" | "host";
@@ -8113,6 +8157,11 @@ export interface components {
             access: "open" | "closed" | "hidden";
             max_members: number;
             gate_timeout_ms: number;
+            /**
+             * @description Who adds titles to the queue.
+             * @enum {string}
+             */
+            queue_adds: "host" | "ask" | "anyone";
         };
         /**
          * @description One frame of the event stream (`connectEvents`): `reset` (refetch
@@ -8144,7 +8193,7 @@ export interface components {
             code: "unauthenticated";
         };
         /** @description The room state of a `welcome` or `state` frame. */
-        LoungeRoom: {
+        WatchTogetherRoom: {
             rev: number;
             name: string;
             /** @description Null while the room has no title. */
@@ -8160,7 +8209,7 @@ export interface components {
             position_ms: number;
             /** @description The server time (epoch ms) `position_ms` applies to. */
             anchor: number;
-            settings: components["schemas"]["LoungeSettings"];
+            settings: components["schemas"]["WatchTogetherSettings"];
             /** @description The host's user id. */
             host: string;
             /** @description The member id acting as host while the host is away. */
@@ -8172,9 +8221,30 @@ export interface components {
                 item_id: string;
                 at?: number;
             };
+            /** @description The queued titles, in play order. */
+            queue: {
+                /** @description The entry id, unique in the room. */
+                id: number;
+                item_id: string;
+                /** @description The user id that queued it. */
+                added_by: string;
+            }[];
+            /** @description Open requests to queue a title, oldest first. */
+            requests: {
+                id: number;
+                item_id: string;
+                /** @description The user id that asks. */
+                by: string;
+            }[];
+            /** @description Up to five titles that play after the queue; none is queued. */
+            suggested: {
+                item_id: string;
+                /** @enum {string} */
+                reason: "next_episode" | "next_in_collection" | "continue_watching" | "room_history" | "latest_added" | "same_genre" | "latest_added_any" | "pick";
+            }[];
         };
         /** @description One device of a `members` frame. */
-        LoungeMember: {
+        WatchTogetherMember: {
             id: string;
             user_id: string;
             name: string;
@@ -8610,14 +8680,14 @@ export interface components {
          *     - `request_state` (409): The request is not in a state that allows this.
          *     - `signin_provider_off` (409): The sign-in provider is turned off.
          *     - `too_many_secrets` (409): The client keeps the most secrets allowed.
-         *     - `user_in_room` (409): The user is already in a Lounge Room.
+         *     - `user_in_room` (409): The user is already in a Watch Together room.
          *     - `username_taken` (409): Another user has that username.
          *     - `body_too_large` (413): The request body is too large.
          *     - `unsupported_media_type` (415): The request body is not sent as application/json.
-         *     - `bad_name` (422): The Lounge Room name is invalid.
+         *     - `bad_name` (422): The Watch Together room name is invalid.
          *     - `cannot_play` (422): No playback plan fits the file and client.
          *     - `invalid_stream_layout` (422): The on-demand file's post list is invalid or cannot be read.
-         *     - `no_file` (422): The item has no playable file for a Lounge Room.
+         *     - `no_file` (422): The item has no playable file for a Watch Together room.
          *     - `probe_failed` (422): The file could not be probed.
          *     - `issues_full` (429): The issue list is full until an admin resolves or deletes issues.
          *     - `rate_limited` (429): Too many requests; wait for Retry-After.
@@ -8973,8 +9043,8 @@ export interface components {
              *     Off, new titles stay unmatched until an admin refreshes metadata.
              */
             auto_metadata: boolean;
-            /** @description Members of a Lounge Room may watch this library's titles through a room pass. */
-            lounge_sharing: boolean;
+            /** @description Members of a Watch Together room may watch this library's titles through a room pass. */
+            watch_together_sharing: boolean;
             /**
              * @description Whether the server can write to the library's folder, which is what
              *     deleting the library's files (`delete_files` on `deleteLibrary`) needs.
@@ -9115,7 +9185,7 @@ export interface components {
             scan_interval_s?: components["schemas"]["ScanInterval"];
             scan_schedule?: components["schemas"]["ScanSchedule"];
             auto_metadata?: boolean;
-            lounge_sharing?: boolean;
+            watch_together_sharing?: boolean;
         };
         /**
          * @description When a library is scanned on its own: an interval of 1m to 365 days such as `6h`,
@@ -10687,8 +10757,8 @@ export interface components {
             preferences?: components["schemas"]["Preferences"];
             /** @description A specific file of the item. Omit to let kownip choose. */
             file_id?: string;
-            /** @description A Lounge Room id. Lets a member without library access play the room's current item with a room pass. */
-            lounge?: string;
+            /** @description A Watch Together room id. Lets a member without library access play the room's current item with a room pass. */
+            watch_together?: string;
             /**
              * @description `original` plays the file as it is (remux) and transcodes only when
              *     the client cannot play it. A preset forces a transcode capped at
@@ -21560,7 +21630,7 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
         };
     };
-    listLounges: {
+    listWatchTogetherRooms: {
         parameters: {
             query?: never;
             header?: never;
@@ -21576,14 +21646,14 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        items: components["schemas"]["LoungeListEntry"][];
+                        items: components["schemas"]["WatchTogetherListEntry"][];
                     };
                 };
             };
             401: components["responses"]["Unauthenticated"];
         };
     };
-    createLounge: {
+    createWatchTogetherRoom: {
         parameters: {
             query?: never;
             header?: never;
@@ -21592,7 +21662,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["LoungeCreate"];
+                "application/json": components["schemas"]["WatchTogetherCreate"];
             };
         };
         responses: {
@@ -21602,7 +21672,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LoungeCreated"];
+                    "application/json": components["schemas"]["WatchTogetherCreated"];
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -21640,7 +21710,7 @@ export interface operations {
             };
         };
     };
-    getCurrentLounge: {
+    getCurrentWatchTogetherRoom: {
         parameters: {
             query?: never;
             header?: never;
@@ -21655,7 +21725,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LoungeCurrent"];
+                    "application/json": components["schemas"]["WatchTogetherCurrent"];
                 };
             };
             401: components["responses"]["Unauthenticated"];
@@ -21670,7 +21740,7 @@ export interface operations {
             };
         };
     };
-    getLoungeByCode: {
+    getWatchTogetherRoomByCode: {
         parameters: {
             query?: never;
             header?: never;
@@ -21687,7 +21757,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LoungePreview"];
+                    "application/json": components["schemas"]["WatchTogetherPreview"];
                 };
             };
             401: components["responses"]["Unauthenticated"];
@@ -21713,7 +21783,7 @@ export interface operations {
             };
         };
     };
-    listLoungeInvitable: {
+    listWatchTogetherInvitable: {
         parameters: {
             query?: never;
             header?: never;
@@ -21731,7 +21801,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        items: components["schemas"]["LoungeInvitable"][];
+                        items: components["schemas"]["WatchTogetherInvitable"][];
                     };
                 };
             };
@@ -21775,7 +21845,7 @@ export interface operations {
             };
         };
     };
-    connectLounge: {
+    connectWatchTogether: {
         parameters: {
             query?: {
                 /** @description The join code, for a closed or hidden room. */
@@ -21828,7 +21898,7 @@ export interface operations {
             };
         };
     };
-    listAdminLounges: {
+    listAdminWatchTogetherRooms: {
         parameters: {
             query?: never;
             header?: never;
@@ -21844,7 +21914,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        items: components["schemas"]["LoungeAdminEntry"][];
+                        items: components["schemas"]["WatchTogetherAdminEntry"][];
                     };
                 };
             };
@@ -22596,7 +22666,7 @@ export interface operations {
         parameters: {
             query?: {
                 file_id?: string;
-                lounge?: string;
+                watch_together?: string;
             };
             header?: never;
             path: {

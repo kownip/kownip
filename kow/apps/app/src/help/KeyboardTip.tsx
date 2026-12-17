@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import { Link, useLocation } from 'react-router'
 import { HelpIcon, Keycap, Preview, Spotlight, Switch, defineKeys, defineTextKey, readStored, useAuth, writeStored, reducedMotion } from '@kow/shared'
 import { APP_KEYS } from '../storageKeys'
-import { useHelpButton } from './helpButton'
+import { useHelpButton, useHelpButtonHidden } from './helpButton'
 import { KEYS, KeyList } from './KeyList'
 import { KeypressTipContent, TIP_VISIBLE_MS, type TipKind } from './KeypressTipContent'
 import './KeyboardTip.css'
@@ -41,6 +41,7 @@ export function KeyboardTip() {
   const previewTarget = useCallback(() => button.current, [])
   const closePreview = useCallback(() => setPreview(false), [])
   const help = useHelpButton()
+  const hidden = useHelpButtonHidden()
   const noKeyboard = useNoKeyboard()
   const here = state.status === 'signedIn' && !ELSEWHERE.test(pathname) && !noKeyboard
 
@@ -64,7 +65,7 @@ export function KeyboardTip() {
   if (!here) return null
   return (
     <>
-      {(preview || (help.ready && help.shown)) && (
+      {(preview || (help.ready && help.shown && !hidden)) && (
         <button ref={button} type="button" className="icon-btn kb-help" data-material="menu" aria-label="Keyboard shortcuts" aria-keyshortcuts="?" aria-haspopup="dialog" onClick={() => setOpen(true)}>
           <HelpIcon />
           <span className="tip" aria-hidden="true" data-material="tip">Keyboard shortcuts · <Keycap>?</Keycap></span>

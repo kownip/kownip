@@ -179,7 +179,7 @@ async fn the_gate_asks_again_after_its_time() {
     f.grant(false).await;
     assert!(ask(GATE_TTL_MS - 1).await, "the kept answer");
     assert!(!ask(GATE_TTL_MS).await, "asked again");
-    // A Lounge Room pass covers the file without the library.
+    // A Watch Together room pass covers the file without the library.
     assert!(
         gate.allows("pass", &f.viewer_id, &f.file, true, at(0))
             .await
