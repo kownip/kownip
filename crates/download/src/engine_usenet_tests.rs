@@ -1419,7 +1419,9 @@ async fn a_remove_in_flight_when_switched_off_and_on_does_not_bring_the_job_back
         .join(".jobs")
         .join(safe("dl"))
         .join(format!("{id}.json"));
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    // Once the new downloader is stopped too, nothing that could save the job
+    // is left running: the stop returns after its in-flight work has ended.
+    runtimes.stop("dl").await;
     assert!(!saved.exists(), "the removed job was saved back");
 }
 
