@@ -228,11 +228,9 @@ fn job_of(handle: &Arc<ManagedTorrent>) -> TorrentJob {
         id: hex(handle),
         name: handle.name().unwrap_or_default(),
         state,
-        progress_percent: if total == 0 {
-            0
-        } else {
-            u32::try_from(stats.progress_bytes.min(total) * 100 / total).unwrap_or(100)
-        },
+        progress_percent: (stats.progress_bytes.min(total) * 100)
+            .checked_div(total)
+            .map_or(0, |p| u32::try_from(p).unwrap_or(100)),
         total_bytes: (total > 0).then_some(total),
         done_bytes: (total > 0).then_some(stats.progress_bytes),
         rate_bytes_per_second: rate,

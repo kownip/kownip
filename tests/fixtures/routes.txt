@@ -56,6 +56,7 @@ GET /api/v1/admin/download-clients/{id}/dependents admin
 GET /api/v1/admin/download-clients/{id}/fast-start admin
 GET /api/v1/admin/download-clients/{id}/items admin
 GET /api/v1/admin/download-queue admin
+GET /api/v1/admin/downloader admin
 GET /api/v1/admin/fs admin
 GET /api/v1/admin/grabs admin
 GET /api/v1/admin/grabs/{id} admin

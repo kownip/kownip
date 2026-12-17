@@ -526,6 +526,7 @@ async fn routes() {
         "POST /api/v1/admin/grabs/{id}/pause",
         "POST /api/v1/admin/grabs/{id}/resume",
         "GET /api/v1/admin/download-queue",
+        "GET /api/v1/admin/downloader",
         "GET /api/v1/admin/library-profiles",
         "GET /api/v1/admin/libraries/{id}/quality-profile",
         "PUT /api/v1/admin/libraries/{id}/quality-profile",

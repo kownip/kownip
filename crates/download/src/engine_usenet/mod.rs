@@ -350,6 +350,7 @@ impl Drop for UsenetEngine {
 }
 
 impl UsenetEngine {
+    #[allow(clippy::too_many_arguments)]
     async fn start_on(
         server: &Server,
         folder: PathBuf,

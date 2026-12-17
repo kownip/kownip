@@ -757,7 +757,7 @@ async fn an_account_change_moves_only_the_held_jobs_and_retires_the_old_engine()
         "nothing was written to the old key's folder"
     );
 }
-=======
+
 /// Fires each time a job of `runtime` completes or fails.
 fn settled(runtime: &UsenetRuntime) -> Arc<tokio::sync::Notify> {
     let settled = Arc::new(tokio::sync::Notify::new());
@@ -1024,4 +1024,3 @@ async fn settled_count(runtime: &UsenetRuntime) -> usize {
         .filter(|j| !j.is_active() && j.name == "The.Movie.2021")
         .count()
 }
->>>>>>> 4ffb8b1d (feat(download): observe, pause and limit the built-in downloader, and snapshot it)
