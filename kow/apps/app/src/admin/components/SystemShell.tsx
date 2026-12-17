@@ -3,6 +3,7 @@ import { useNavigate as useAppNavigate } from 'react-router'
 import { AccountMenu, NavIcon, PhoneTopBar, Shell, usePhoneLayout, ToastProvider, originLabel, originPath, originTarget, goToOrigin, slideTo, useAcquisition, type ShellItem } from '@kow/shared'
 import { PENDING_REQUESTS, useRequests } from '../api/queries/requests'
 import { useIssueSummary } from '../api/queries/issues'
+import { useBuiltinClientOn } from '../api/queries/downloader'
 import { useSignInApprovals } from '../api/queries/signInProviders'
 import { useNavPrimary } from '../hooks/useNavPrimary'
 import { adminPath, stripAdminBase, useLocation, useNavigate } from '../router'
@@ -14,16 +15,23 @@ import { LibrarySettingsNav } from './LibrarySettingsNav'
 import { PlaybackSettingsNav } from './PlaybackSettingsNav'
 import { SettingsNav } from './SettingsNav'
 import {
-  APPS_PATH, APPS_VIEWS, DOWNLOAD_PATH, DOWNLOAD_VIEWS, JOBS_PATH, JOBS_SETTINGS, SEGMENTS_PATH, LIBRARY_PATH, LIBRARY_SETTINGS, MORE_PATH, navGroups, PLAYBACK_PATH, RELEASE_VIEWS, RELEASES_PATH,
+  APPS_PATH, APPS_VIEWS, DOWNLOAD_PATH, DOWNLOAD_VIEWS, whenBuiltin, JOBS_PATH, JOBS_SETTINGS, SEGMENTS_PATH, LIBRARY_PATH, LIBRARY_SETTINGS, MORE_PATH, navGroups, PLAYBACK_PATH, RELEASE_VIEWS, RELEASES_PATH,
   REQUESTS_PATH, REQUESTS_SETTINGS, SECTION_PAGES, type NavItem,
 } from './navItems'
+
+/** The Download pages in the side rail: Downloader is listed while a built-in client is on, or while it is the open page. */
+function DownloadNav() {
+  const { on } = useBuiltinClientOn()
+  const { pathname } = useLocation()
+  return <SettingsNav page={DOWNLOAD_PATH} views={whenBuiltin(DOWNLOAD_VIEWS, on || isIn(pathname, `${DOWNLOAD_PATH}/downloader`))} />
+}
 
 /** The pages that list their other pages and settings under them in the side rail. */
 const SUB_NAVS: { page: string; sub: () => ReactNode }[] = [
   { page: LIBRARY_PATH, sub: () => <LibrarySettingsNav /> },
   { page: REQUESTS_PATH, sub: () => <SettingsNav page={REQUESTS_PATH} settings={REQUESTS_SETTINGS} /> },
   { page: RELEASES_PATH, sub: () => <SettingsNav page={RELEASES_PATH} views={RELEASE_VIEWS} /> },
-  { page: DOWNLOAD_PATH, sub: () => <SettingsNav page={DOWNLOAD_PATH} views={DOWNLOAD_VIEWS} /> },
+  { page: DOWNLOAD_PATH, sub: () => <DownloadNav /> },
   { page: APPS_PATH, sub: () => <SettingsNav page={APPS_PATH} views={APPS_VIEWS} /> },
   { page: JOBS_PATH, sub: () => <SettingsNav page={JOBS_PATH} settings={JOBS_SETTINGS} /> },
   { page: PLAYBACK_PATH, sub: () => <PlaybackSettingsNav /> },
@@ -61,7 +69,7 @@ const groupsFor = (nav: NavItem[][], pathname: string, openIssues: number, waiti
 const MORE = adminPath(MORE_PATH)
 /** A settings view's tabs are routes, but one page: moving between them slides the tab strip's capsule instead of remounting. */
 const settingsPrefixes = [LIBRARY_SETTINGS].map(adminPath)
-/** Pages that share one tab strip, one route per tab (History, Blocklist, Indexers and Download Clients; Profiles,
+/** Pages that share one tab strip, one route per tab (History, Blocklist, Indexers, Clients and Downloader; Profiles,
     Formats and Sizes): kept as one page for the same reason. */
 const tabGroups = [
   DOWNLOAD_VIEWS.map((view) => adminPath(`${DOWNLOAD_PATH}/${view.id}`)),

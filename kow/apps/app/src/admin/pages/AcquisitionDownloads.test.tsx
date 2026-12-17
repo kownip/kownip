@@ -290,7 +290,7 @@ test('shows a paused indexer, resumes it, and saves its limits', async () => {
 
 test('shows a client, its queue, and adds a path mapping', async () => {
   renderPage('/download/clients')
-  const list = await screen.findByRole('list', { name: 'Download Clients' })
+  const list = await screen.findByRole('list', { name: 'Clients' })
   expect(within(list).getByText('sab.lan:8080')).toBeTruthy()
   fireEvent.click(within(list).getByRole('button', { name: 'Queue of SAB' }))
   expect(await screen.findByText('Some.Download')).toBeTruthy()
@@ -307,7 +307,7 @@ test('shows a client, its queue, and adds a path mapping', async () => {
 
 test('selects an engine, edits its settings, and keeps a custom name when changing engines', async () => {
   renderPage('/download/clients')
-  const list = await screen.findByRole('list', { name: 'Download Clients' })
+  const list = await screen.findByRole('list', { name: 'Clients' })
   fireEvent.click(within(list).getByRole('button', { name: /Add download client/ }))
   const form = within(await screen.findByRole('form', { name: 'Add Download Client' }))
   const panel = within(screen.getByRole('dialog', { name: 'Add Download Client' }))
@@ -395,7 +395,7 @@ test('selects an engine, edits its settings, and keeps a custom name when changi
 
 test('saves a new client with the default engine name', async () => {
   renderPage('/download/clients')
-  const list = await screen.findByRole('list', { name: 'Download Clients' })
+  const list = await screen.findByRole('list', { name: 'Clients' })
   fireEvent.click(within(list).getByRole('button', { name: /Add download client/ }))
   const panel = within(await screen.findByRole('dialog', { name: 'Add Download Client' }))
   fireEvent.click(panel.getByRole('button', { name: 'Next' }))
@@ -413,7 +413,7 @@ describe('fast start', () => {
   }
   const stats = () => ({ enabled: true, bytes_used: 12.4e9, bytes_limit: 20e9, entries: 352, full_entries: 300, ahead_entries: 40, ceiling_bytes: 80e9, running: true, reads: 0, hits: 0 })
   const edit = async (name: string) => {
-    const list = await screen.findByRole('list', { name: 'Download Clients' })
+    const list = await screen.findByRole('list', { name: 'Clients' })
     fireEvent.click(within(list).getByRole('button', { name: `Edit ${name}` }))
     const dialog = within(await screen.findByRole('dialog', { name: `Edit ${name}` }))
     fireEvent.click(dialog.getByRole('tab', { name: 'Fast start' }))
@@ -482,7 +482,7 @@ test('the Download page is the queue, with no tabs or page buttons; its other pa
   cleanup()
   renderPage('/download/history')
   expect(await screen.findByText('Done.Release')).toBeTruthy()
-  expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['History', 'Blocklist', 'Indexers', 'Download Clients'])
+  expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['History', 'Blocklist', 'Indexers', 'Clients'])
   fireEvent.click(screen.getByRole('tab', { name: 'Blocklist' }))
   expect(await screen.findByRole('button', { name: 'Remove Bad.Release from the blocklist' })).toBeTruthy()
 })
@@ -716,16 +716,20 @@ describe('download row helpers', () => {
 
   test('actionsWidth: the buttons of the row that has the most, plus the padding', async () => {
     const { actionsWidth } = await import('./acquisition/DownloadCells')
-    const downloading = { state: 'downloading', can_pause: true } as const
-    const engine = { state: 'downloading', can_pause: false } as const
-    const failed = { state: 'import_failed', can_pause: false } as const
+    const downloading = { state: 'downloading', can_pause: true, client_id: 'sab' } as const
+    const engine = { state: 'downloading', can_pause: false, client_id: 'sab' } as const
+    const failed = { state: 'import_failed', can_pause: false, client_id: 'sab' } as const
+    const none = new Set<string>()
     // No entry (finished grabs): the padding only. Remove: one icon. Pause and Remove: two icons and the gap.
-    expect(actionsWidth([])).toBe(28)
-    expect(actionsWidth([engine])).toBe(64)
-    expect(actionsWidth([engine, downloading])).toBe(102)
+    expect(actionsWidth([], none)).toBe(28)
+    expect(actionsWidth([engine], none)).toBe(64)
+    expect(actionsWidth([engine, downloading], none)).toBe(102)
     // Retry import and Remove: the width the column always had.
-    expect(actionsWidth([downloading, failed])).toBe(164)
-    expect(actionsWidth([{ state: 'import_failed', can_pause: true }])).toBe(202)
+    expect(actionsWidth([downloading, failed], none)).toBe(164)
+    expect(actionsWidth([{ state: 'import_failed', can_pause: true, client_id: 'sab' }], none)).toBe(202)
+    // A download of a built-in client has the Downloader link too: one more icon and gap.
+    expect(actionsWidth([engine], new Set(['sab']))).toBe(102)
+    expect(actionsWidth([engine, { ...downloading, client_id: 'usenet' }], new Set(['usenet']))).toBe(140)
   })
 
   test('shortDate: today, yesterday, this year, another year', async () => {
@@ -818,7 +822,7 @@ describe('a client that library files stream from', () => {
   }
   const edit = async () => {
     renderPage('/download/clients')
-    const list = await screen.findByRole('list', { name: 'Download Clients' })
+    const list = await screen.findByRole('list', { name: 'Clients' })
     fireEvent.click(within(list).getByRole('button', { name: 'Edit News' }))
     return within(await screen.findByRole('dialog', { name: 'Edit News' }))
   }

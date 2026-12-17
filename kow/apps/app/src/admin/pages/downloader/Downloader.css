@@ -1,0 +1,154 @@
+:where(html[data-app="admin"]) {
+/* The Downloader page: a status strip over the tabs of the Usenet downloader (queue, servers, warnings, status) and the
+   torrent downloader's table. The tables are the Download page's (`dl-table`); this file adds what is new. */
+
+.kow-empty.dlr-empty .kow-empty-text { max-width: 60ch; }
+.dlr-note { margin: 0 0 var(--gap); color: var(--pill-warning-ink); font-size: var(--fs-sm); }
+.dlr-faint { color: var(--faint); }
+.dlr-loading { display: grid; gap: var(--gap); }
+.dlr-part { display: grid; gap: var(--gap); min-width: 0; }
+.dlr-phone { display: grid; gap: var(--gap); min-width: 0; }
+
+/* --- the status strip: the facts of the downloader on one line. A fact is a small caption over its value, with no box of
+   its own; the controls (pause, the limit) are the buttons they are. --- */
+.dlr-strip { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-md) var(--space-lg); margin-bottom: var(--gap); padding: var(--gap) var(--space-lg); }
+.dlr-stat { display: grid; gap: 2px; min-width: 0; }
+.dlr-cap { color: var(--faint); font-size: var(--fs-2xs); line-height: 14px; }
+.dlr-val { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: var(--control-height); color: var(--text); font-size: var(--fs-md); font-weight: 500; line-height: 24px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dlr-val svg:not(.sparkline) { flex: none; width: 16px; height: 16px; }
+.dlr-val[data-tone="faint"] { color: var(--faint); font-weight: 400; }
+.dlr-val[data-tone="warning"], .dlr-stat[data-tone="warning"] .dlr-val { color: var(--pill-warning-ink); }
+.dlr-now { gap: var(--space-md); }
+.dlr-now > span:first-child { min-width: 7ch; }
+.dlr-speed { min-width: 13rem; }
+.dlr-end { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+/* The pause control is one pill of two buttons: the pause (or resume) and the menu of lengths. */
+.dlr-pause { display: inline-flex; }
+.dlr-pause .btn { height: var(--control-height); }
+.dlr-pause svg { width: 16px; height: 16px; }
+.dlr-pause-main { padding: 0 16px 0 14px; border-radius: var(--radius-control) 0 0 var(--radius-control); }
+.dlr-pause-more { width: 34px; padding: 0; border-left-width: 0; border-radius: 0 var(--radius-control) var(--radius-control) 0; }
+.dlr-pause-more svg { rotate: 90deg; color: var(--muted); }
+.dlr-pause-main.primary + .dlr-pause-more { border-left-width: 1px; }
+.dlr-limit-select { margin-left: -14px; }
+.dlr-limit .kow-select-v { max-width: none; }
+@media (max-width: 760px) {
+  .dlr-strip { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap) var(--space-md); padding: var(--gap); }
+  .dlr-pause, .dlr-speed, .dlr-end { grid-column: 1 / -1; }
+  .dlr-pause { display: flex; }
+  .dlr-pause-main { flex: 1; }
+  .dlr-speed { min-width: 0; }
+  .dlr-val { white-space: normal; }
+  .dlr-end { margin-left: 0; }
+  .dlr-limit { grid-column: 1 / -1; order: 5; }
+  .dlr-limit-select { margin-left: 0; }
+}
+
+/* --- the queue --- */
+.dt.dl-table.dlr-table tbody td { vertical-align: middle; }
+.dt.dl-table.dlr-table td.dlr-name { padding-right: var(--gap); }
+.dlr-name-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.dlr-twist { flex: none; width: 16px; height: 16px; color: var(--faint); transition: rotate var(--dur-base) var(--ease-soft), color var(--dur-fast) var(--ease-soft); }
+.dt.dl-table.dlr-table tbody tr:hover .dlr-twist { color: var(--muted); }
+.dt.dl-table.dlr-table tbody tr[aria-expanded="true"] .dlr-twist { rotate: 90deg; color: var(--text); }
+.dt.dl-table.dlr-table td.dlr-num { text-align: right; font-variant-numeric: tabular-nums; }
+.dt.dl-table.dlr-table th.n { text-align: right; }
+.dlr-dash { color: var(--faint); }
+.dlr-warn { color: var(--tone); font-weight: 500; }
+.dlr-prog { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.dlr-prog .dl-bar { flex: 1; min-width: 0; height: 4px; margin-top: 0; }
+.dt.dl-table.dlr-table .dlr-state .dl-pct { margin-left: 0; }
+.dlr-pct { flex: none; min-width: 3.4ch; color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; text-align: right; }
+.dt.dl-table.dlr-table tr.dlr-done .dl-t1 { color: var(--muted); font-weight: 400; }
+/* A row that a link named holds a light wash, then lets go. With reduced motion the wash stays until it is taken away. */
+.dt.dl-table.dlr-table tr.dlr-lit td { background: var(--glass-select); animation: dlr-lit var(--dur-wash) var(--ease-soft) calc(var(--dur-wash) * 1.6) both; }
+
+/* A row's detail: what the job holds, under its name. */
+.dt.dl-table.dlr-table tr.dt-detail td { height: auto; padding: 0 var(--gap) var(--gap) calc(16px + 22px); font-size: var(--fs-sm); white-space: normal; }
+.dlr-detail { display: grid; gap: var(--space-2xs); min-width: 0; padding-top: var(--space-2xs); border-top: 1px solid var(--surface-faint); }
+.dlr-detail dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: var(--gap) var(--space-lg); margin: var(--space-2xs) 0 0; }
+.dlr-detail dt { color: var(--faint); font-size: var(--fs-2xs); line-height: 14px; }
+.dlr-detail dd { margin: 2px 0 0; color: var(--text); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.dlr-message { margin: var(--space-2xs) 0 0; color: var(--muted); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.dlr-message.tone-negative { color: var(--pill-negative-ink); }
+.dlr-detail-link { justify-self: start; margin-top: var(--space-2xs); color: var(--accent); font-weight: 600; text-decoration: none; }
+.dlr-detail-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.dlr-detail-link:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 2px; border-radius: var(--radius-item); }
+
+@media (max-width: 1320px) {
+  /* The card: the name; the state with the time left; the bar; then the figures, each with its small caption. */
+  .dt.dl-table.dlr-table tbody tr { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .dt.dl-table.dlr-table td.dlr-name { grid-column: 1 / -1; padding: 0; }
+  .dt.dl-table.dlr-table td.dlr-name .dl-t1 { white-space: normal; overflow-wrap: anywhere; font-size: var(--fs-base); }
+  .dt.dl-table.dlr-table td.dlr-state { grid-column: 1 / span 2; padding-top: 0; }
+  .dt.dl-table.dlr-table td.dlr-left { grid-column: 3 / span 2; grid-row: 2; align-self: center; text-align: right; }
+  .dt.dl-table.dlr-table td.dlr-left::before { content: none; }
+  .dt.dl-table.dlr-table td.dlr-progress { grid-column: 1 / -1; }
+  .dt.dl-table.dlr-table td.dlr-num:not(.dlr-left) { grid-column: auto; padding-top: var(--space-2xs); text-align: left; font-size: var(--fs-sm); }
+  .dt.dl-table.dlr-table td.dlr-num:not(.dlr-left)::before { content: attr(data-label); display: block; color: var(--faint); font-size: var(--fs-2xs); line-height: 14px; }
+  .dt.dl-table.dlr-table tr.dt-detail td { padding: 0; }
+  .dlr-detail dl { grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: var(--gap); }
+}
+
+/* --- the servers: a card each, in as many columns as fit --- */
+.dlr-servers { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: var(--gap); align-items: start; margin: 0; padding: 0; list-style: none; }
+.dlr-server { display: grid; align-content: start; gap: 10px; min-width: 0; padding: var(--gap) 18px; border: 1px solid var(--surface-line); border-radius: var(--radius-item); background: var(--surface); }
+.dlr-server[data-state="error"] { border-color: color-mix(in srgb, var(--pill-negative-ink) 45%, var(--surface-line)); }
+.dlr-server[data-state="disabled"] .dlr-server-name { color: var(--muted); }
+.dlr-server-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-md); min-width: 0; }
+.dlr-server-name { min-width: 0; margin: 0; overflow-wrap: anywhere; font-size: var(--fs-lg); font-weight: 500; line-height: 24px; }
+.dlr-server-addr { margin: -4px 0 0; color: var(--muted); font-family: var(--mono); font-size: var(--fs-xs); overflow-wrap: anywhere; }
+.dlr-server-off { margin: 0; color: var(--faint); font-size: var(--fs-sm); }
+.dlr-server-off a { color: var(--accent); font-weight: 600; text-decoration: none; }
+.dlr-conn { display: grid; gap: 6px; }
+.dlr-conn-text { margin: 0; color: var(--muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.dlr-conn-text strong { color: var(--text); font-weight: 500; }
+.dlr-meter { position: relative; display: block; height: 6px; overflow: hidden; border-radius: var(--radius-control); background: var(--surface-line); }
+.dlr-meter > span { position: absolute; inset: 0 auto 0 0; border-radius: inherit; transition: width var(--dur-slow) var(--ease-in-out); }
+.dlr-meter-open { background: color-mix(in srgb, var(--pill-positive-ink) 32%, transparent); }
+.dlr-meter-busy { background: var(--pill-positive-ink); }
+.dlr-stats { display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.4fr) minmax(0, 0.9fr); gap: var(--gap); margin: 0; padding-top: var(--gap); border-top: 1px solid var(--surface-faint); }
+.dlr-stats dt { color: var(--faint); font-size: var(--fs-2xs); line-height: 14px; }
+.dlr-stats dd { margin: 2px 0 0; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.dlr-sub { display: block; color: var(--faint); font-size: var(--fs-xs); }
+.dlr-sub.tone-warning { color: var(--pill-warning-ink); }
+.dlr-server-error { display: grid; gap: 8px; padding: 10px 12px; border-radius: var(--radius-item); background: var(--pill-negative-bg); color: var(--pill-negative-ink); font-size: var(--fs-sm); }
+.dlr-server-error p { margin: 0; overflow-wrap: anywhere; }
+.dlr-server-error-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-md); }
+.dlr-server-error-row .dlr-faint { color: color-mix(in srgb, var(--pill-negative-ink) 70%, transparent); font-size: var(--fs-xs); }
+.dlr-server-error .btn { height: var(--control-height-sm); padding: 0 14px; font-size: var(--fs-sm); }
+.dlr-shared { display: grid; gap: 4px; margin: var(--gap) 0 0; padding: 0; list-style: none; color: var(--muted); font-size: var(--fs-sm); }
+
+/* --- the warnings --- */
+.dlr-warns { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--surface-line); }
+.dlr-warn-row { display: grid; grid-template-columns: 96px minmax(0, 1fr) auto; align-items: start; gap: var(--gap); padding: 12px var(--space-2xs); border-bottom: 1px solid color-mix(in srgb, var(--surface-line) 60%, transparent); }
+.dlr-warn-text { margin: 0; font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.dlr-warn-source { margin: 2px 0 0; color: var(--faint); font-size: var(--fs-xs); overflow-wrap: anywhere; }
+.dlr-warn-meta { display: flex; align-items: baseline; gap: 10px; color: var(--faint); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dlr-repeats { color: var(--muted); font-weight: 600; }
+@media (max-width: 760px) {
+  .dlr-warn-row { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "level meta" "body body"; row-gap: var(--space-2xs); }
+  .dlr-warn-row > :nth-child(1) { grid-area: level; justify-self: start; }
+  .dlr-warn-row > :nth-child(2) { grid-area: body; }
+  .dlr-warn-row > :nth-child(3) { grid-area: meta; justify-self: end; }
+}
+
+/* --- the status: panels of read-only rows, at a reading width --- */
+.dlr-status { display: grid; gap: var(--space-lg); max-width: 760px; }
+.dlr-value { font-variant-numeric: tabular-nums; font-weight: 500; }
+.dlr-cache { display: grid; gap: 8px; justify-items: end; }
+.dlr-cache .dlr-meter { width: 180px; }
+.dlr-hits { display: grid; justify-items: end; }
+.dlr-hits .dlr-faint { font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.dlr-path { max-width: 36ch; color: var(--muted); font-family: var(--mono); font-size: var(--fs-xs); overflow-wrap: anywhere; text-align: right; }
+
+/* --- the custom number dialog --- */
+.dlr-dialog { --modal-w: 440px; }
+.dlr-number { display: grid; gap: var(--space-2xs); }
+.dlr-number-label { color: var(--muted); font-size: var(--fs-sm); }
+.dlr-number-field { display: flex; align-items: center; gap: 10px; }
+.dlr-number-field .kow-input { width: 140px; font-variant-numeric: tabular-nums; }
+.dlr-number-unit { color: var(--muted); font-size: var(--fs-sm); }
+}
+
+@keyframes dlr-lit { to { background: transparent; } }

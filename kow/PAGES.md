@@ -162,11 +162,11 @@ While you are on one of these pages (or Library), a list unfolds under its side 
 (`components/SettingsNav.tsx`): first the page's other pages, then Settings when the page has one. The side rail
 item itself opens the page (the request sections; the search; the queue). Every item has an icon, sized from the label's text (0.95em; the chevron 0.85em): the other pages
 (`HistoryIcon`, `BlocklistIcon`, Profiles `LayersIcon`, Formats `RosetteIcon`, Sizes `RulerIcon`, Indexers
-`RadarIcon`, Download Clients `ServerIcon`), Settings (`SlidersIcon`, its chevron at the end) and each settings tab
+`RadarIcon`, Clients `ServerIcon`, Downloader `DriveIcon`), Settings (`SlidersIcon`, its chevron at the end) and each settings tab
 (General `SettingsIcon`, Metadata `MetadataIcon`, Naming `PencilIcon`). No two icons in the side rail are the same or look alike. The settings tabs line up under Settings' label. While its tabs are unfolded, Settings takes the current page's colour (`--accent`). Settings
 opens the settings view, and its tabs unfold under it (a chevron turns down, `Collapse`) while the view is open; a page
 tab folds them again. Requests' Settings is a plain link, as its settings view has no tabs. Pages that share a tab strip
-(History · Blocklist · Indexers · Download Clients; Profiles · Formats · Sizes) count as one page in `SystemShell`
+(History · Blocklist · Indexers · Clients · Downloader; Profiles · Formats · Sizes) count as one page in `SystemShell`
 (`tabGroups`), so the strip's capsule slides between them. At phone width the tab strip is hidden and the page selector
 under the title (`SectionNav`) lists every page of the section.
 The panels are in `pages/AcquisitionDownloads.tsx`. The old `/acquisition?area=…` links open the page that has the tab
@@ -183,6 +183,17 @@ now, and the old `/releases/settings/<tab>` and `/download/settings/<tab>` links
   count as a badge (the same query as Waiting). Settings (`/requests/settings`, no tabs): the "Requests need approval"
   switch (the server setting `KOWNIP_ACQUISITION_REQUIRE_APPROVAL`, kept off the Settings page) and a default quality
   profile for each library.
+- **Downloader** (`pages/downloader/`, `/download/downloader`): kownip's own downloaders, live. The page is in the side
+  rail and the tab strip only while an enabled built-in client exists (`whenBuiltin`, `useBuiltinClientOn`); its route
+  with none says so and links to Clients. One query (`useDownloaderSnapshot`) asks every 2 seconds while the page is
+  visible. A strip of facts (`StatusStrip`: the pause pill with its lengths, the speed with a `Sparkline` of the last
+  5 minutes, the limit, what is left, free space in the warning tone when the queue does not fit) sits over the tabs of
+  the Usenet downloader, in one `SettingsTabs` strip with the Torrent tab (`?engine=&part=`; no engine strip when only one is
+  on; on a phone plain `Chips` that scroll with the page, because the page's own chips already stick). **Queue**: a `dl-table` of the
+  jobs (open first), a row opens to its detail (`DataTable` `renderDetail` and `expandedIds`); `?job=<id>` opens it,
+  scrolls to it and lights it once. **Connections**: a card for each server, with a note for an account that more than one
+  server uses. **Warnings** (a count after the tab), **Status** (rows of `SettingsGroup`). A Download queue row of a built-in client has a
+  Details in Downloader icon link.
 - **Releases** (`pages/Releases.tsx`, `/releases`): the release search. Every release shows its rank or why it was
   refused, and Grab sends it to a client. **Profiles**, **Formats** and **Sizes** (`pages/ReleaseSettings.tsx`,
   `ReleaseRules`, `/releases/profiles|formats|sizes`) are the rules moss uses to pick a release (below), under one tab
@@ -203,7 +214,7 @@ now, and the old `/releases/settings/<tab>` and `/download/settings/<tab>` links
   Grabbed (a short date; the client is its hover text), under a summary line of the loaded rows; "Show older downloads" loads the
   next page), **Blocklist** (`/download/blocklist`: the same one-line rows, newest first: Release (the title as the indexer
   sent it), Reason (why, without the file name), Added, and a Remove icon button), **Indexers** (`/download/indexers`) and
-  **Download Clients** (`/download/clients`, with remote path mappings) are pages of their own, under one tab strip.
+  **Clients** (`/download/clients`, with remote path mappings) and **Downloader** (`/download/downloader`, below) are pages of their own, under one tab strip.
   Add and edit open a centred dialog (`IndexerModal`, `ClientModal`; `Drawer variant="modal"`,
   `--modal-w-form` wide) with Delete at the left of the footer and Test, Cancel and Save at the right. The form is
   titled groups (`ModalForm`). The indexer has Connection, Search (an on/off list) and Limits (folded). The client

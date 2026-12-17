@@ -113,7 +113,7 @@ test('choosing a tab in the side rail keeps the page tab strip, so its capsule s
     ['/download/history', 'Download', 'Blocklist'],
     ['/library/settings/defaults', 'Library', 'Naming'],
     ['/releases/profiles', 'Releases', 'Sizes'],
-    ['/download/indexers', 'Download', 'Download Clients'],
+    ['/download/indexers', 'Download', 'Clients'],
     ['/download/blocklist', 'Download', 'Indexers'],
   ] as const) {
     renderAt(path)
@@ -141,7 +141,7 @@ test('at phone width Download has a chip for every page and no gear', () => {
   renderAt('/download')
   expect(document.querySelector('.section-gear')).toBeNull()
   const chips = screen.getByRole('tablist', { name: 'Queue pages' })
-  expect(within(chips).getAllByRole('tab').map((t) => t.textContent)).toEqual(['Queue', 'History', 'Blocklist', 'Indexers', 'Download Clients'])
+  expect(within(chips).getAllByRole('tab').map((t) => t.textContent)).toEqual(['Queue', 'History', 'Blocklist', 'Indexers', 'Clients'])
 })
 
 test('at phone width the admin top bar has the Downloads pill (no WatchTogether): count and percent, the queue in a sheet, and See all', async () => {

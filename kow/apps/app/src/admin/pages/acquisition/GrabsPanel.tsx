@@ -3,6 +3,7 @@ import { ErrorPanel, EmptyState } from '@kow/shared'
 import { Link } from '../../router'
 import { useRequest } from '../../api/queries/requests'
 import { useDownloadQueue, useGrabById, useRequestGrabs, type Grab, type QueueEntry } from '../../api/queries/downloads'
+import { useBuiltinClientIds } from '../../api/queries/downloader'
 import { DataTable, type DataTableColumn } from '../../components/DataTable'
 import { useTablePrefs } from '../../components/tablePrefs'
 import { DOWNLOAD_PATH } from '../../components/navItems'
@@ -54,6 +55,7 @@ export function GrabsPanel({ request, grab }: { request?: string; grab?: string 
   const queueQ = useDownloadQueue()
   const prefs = useTablePrefs(QUEUE_TABLE, [])
   const removal = useQueueRemove()
+  const builtin = useBuiltinClientIds()
   const pending = requestId ? grabsQ.isPending : grabQ.isPending
   const error = requestId ? grabsQ.error : grabQ.error
   const items: Grab[] = requestId ? grabsQ.data?.items ?? [] : grabQ.data ? [grabQ.data] : []
@@ -83,10 +85,10 @@ export function GrabsPanel({ request, grab }: { request?: string; grab?: string 
     {
       ...ACT_COLUMN,
       // Only a grab the queue lists has actions; a finished one has none.
-      defaultWidth: actionsWidth(items.map(live).filter((e) => e !== undefined)),
+      defaultWidth: actionsWidth(items.map(live).filter((e) => e !== undefined), builtin),
       render: (g) => {
         const e = live(g)
-        return e ? <QueueActions entry={e} onRemove={removal.ask} /> : null
+        return e ? <QueueActions entry={e} onRemove={removal.ask} builtin={builtin} /> : null
       },
     },
   ]

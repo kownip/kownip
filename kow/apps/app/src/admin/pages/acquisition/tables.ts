@@ -8,3 +8,7 @@ export const QUEUE_TABLE = localStorageTablePrefs(ADMIN_TABLES.downloadQueue)
 export const HISTORY_TABLE = localStorageTablePrefs(ADMIN_TABLES.downloadHistory)
 
 export const BLOCKED_TABLE = localStorageTablePrefs(ADMIN_TABLES.acquisitionBlocklist)
+
+export const DOWNLOADER_TABLE = localStorageTablePrefs(ADMIN_TABLES.downloaderQueue)
+
+export const DOWNLOADER_TORRENTS_TABLE = localStorageTablePrefs(ADMIN_TABLES.downloaderTorrents)

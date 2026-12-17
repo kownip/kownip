@@ -1,6 +1,7 @@
 import '../AcquisitionDownloads.css'
 import { ErrorPanel, EmptyState } from '@kow/shared'
 import { useDownloadQueue, type QueueEntry } from '../../api/queries/downloads'
+import { useBuiltinClientIds } from '../../api/queries/downloader'
 import { DataTable, type DataTableColumn } from '../../components/DataTable'
 import { useTablePrefs } from '../../components/tablePrefs'
 import { QUEUE_TABLE } from './tables'
@@ -15,6 +16,7 @@ export function QueuePanel() {
   const queueQ = useDownloadQueue()
   const prefs = useTablePrefs(QUEUE_TABLE, [])
   const removal = useQueueRemove()
+  const builtin = useBuiltinClientIds()
   const items = queueQ.data?.items ?? []
   const sum = queueSummary(items)
 
@@ -29,7 +31,7 @@ export function QueuePanel() {
       cellTitle: (e) => (e.state === 'import_failed' ? e.message : null) ?? e.client_error ?? e.live?.message ?? e.message ?? undefined,
       sortValue: (e) => statusWord(e),
     },
-    { ...ACT_COLUMN, defaultWidth: actionsWidth(items), render: (e) => <QueueActions entry={e} onRemove={removal.ask} /> },
+    { ...ACT_COLUMN, defaultWidth: actionsWidth(items, builtin), render: (e) => <QueueActions entry={e} onRemove={removal.ask} builtin={builtin} /> },
   ]
 
   return (

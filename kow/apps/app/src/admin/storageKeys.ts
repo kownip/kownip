@@ -19,6 +19,8 @@ export const ADMIN_TABLES = {
   acquisitionSearch: 'kow.admin.acquisition.search.table',
   downloadQueue: 'kow.admin.download.queue.table',
   downloadHistory: 'kow.admin.download.history.table',
+  downloaderQueue: 'kow.admin.downloader.queue.table',
+  downloaderTorrents: 'kow.admin.downloader.torrents.table',
   acquisitionBlocklist: 'kow.admin.acquisition.blocklist.table',
   requestsWaiting: 'kow.admin.requests.waiting.table',
   requestsAll: 'kow.admin.requests.all.table',

@@ -110,7 +110,7 @@ export function ClientsPanel() {
   const clients = byName(clientsQ.data?.items ?? [])
   return (
     <>
-      <ul className="acq-cards" aria-label="Download Clients">
+      <ul className="acq-cards" aria-label="Clients">
         {clients.map((client) => {
           const info = kindInfo(client.kind)
           const unreadable = client.secret_problem === 'secret_unreadable'
