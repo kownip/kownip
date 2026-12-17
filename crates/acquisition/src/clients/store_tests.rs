@@ -95,9 +95,7 @@ async fn settling_a_pause_beside_a_save_keeps_the_saved_accounts() {
             .await
             .unwrap();
         let id = format!("a{round}");
-        let (mut settings, secret) = saved(&id);
-        settings.paused = true;
-        settings.resume_at = Some(Timestamp::now().0 - 1);
+        let (settings, secret) = saved(&id);
         let settling = {
             let store = store.clone();
             tokio::spawn(async move { store.settle_pause("u1", Timestamp::now()).await })
@@ -122,4 +120,38 @@ async fn settling_a_pause_beside_a_save_keeps_the_saved_accounts() {
             .collect();
         assert_eq!(ids, [id], "round {round}: the saved accounts stay");
     }
+}
+
+/// A save made from a read before a pause (as a settings PUT reads the client,
+/// then writes it) keeps the pause: only the pause routes write it.
+#[tokio::test]
+async fn a_pause_written_between_a_saves_read_and_its_write_survives() {
+    let db = dbtest::open_test_db().await;
+    let store = Store::new(db.db().clone());
+    let (settings, secret) = saved("a0");
+    store
+        .create_client("u1", &settings, &secret, Timestamp::now())
+        .await
+        .unwrap();
+
+    let read = store.get_client("u1").await.unwrap();
+    store.set_pause("u1", Pause::Held).await.unwrap();
+    let mut edited = read.settings.clone();
+    edited.category = "films".into();
+    let stored = store
+        .update_client("u1", &edited, None, Timestamp::now())
+        .await
+        .unwrap();
+
+    assert!(stored.settings.paused, "the pause survives the save");
+    assert_eq!(stored.settings.category, "films", "the save is written");
+
+    let until = Timestamp(Timestamp::now().0 + 3_600);
+    store.set_pause("u1", Pause::Until(until)).await.unwrap();
+    let stored = store
+        .update_client("u1", &read.settings, None, Timestamp::now())
+        .await
+        .unwrap();
+    assert!(stored.settings.paused);
+    assert_eq!(stored.settings.resume_at, Some(until.0));
 }

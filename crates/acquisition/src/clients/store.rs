@@ -309,47 +309,59 @@ impl Store {
         settings: &T,
         secret: Option<&Secret>,
         clear_caps: bool,
+        over: Option<&str>,
         now: Timestamp,
-    ) -> Result<(), Error> {
+    ) -> Result<bool, Error> {
         let body = serde_json::to_string(settings).expect("settings are JSON");
         let caps = if clear_caps { ", caps = NULL" } else { "" };
+        let only = if over.is_some() { " AND body = ?" } else { "" };
         let result = match secret {
             Some(secret) => {
                 let secret = self.seal(table, id, secret)?;
                 let sql = format!(
-                    "UPDATE {} SET name_key = ?, body = ?, secret = ?, updated_at = ?{caps} WHERE id = ?",
+                    "UPDATE {} SET name_key = ?, body = ?, secret = ?, updated_at = ?{caps} WHERE id = ?{only}",
                     table.name()
                 );
-                self.db
+                let query = self
+                    .db
                     .query(&sql)
                     .bind(name_key(name))
                     .bind(body)
                     .bind(secret)
                     .bind(now.0)
-                    .bind(id)
-                    .execute(&self.db)
-                    .await
+                    .bind(id);
+                match over {
+                    Some(read) => query.bind(read),
+                    None => query,
+                }
+                .execute(&self.db)
+                .await
             }
             None => {
                 let sql = format!(
-                    "UPDATE {} SET name_key = ?, body = ?, updated_at = ?{caps} WHERE id = ?",
+                    "UPDATE {} SET name_key = ?, body = ?, updated_at = ?{caps} WHERE id = ?{only}",
                     table.name()
                 );
-                self.db
+                let query = self
+                    .db
                     .query(&sql)
                     .bind(name_key(name))
                     .bind(body)
                     .bind(now.0)
-                    .bind(id)
-                    .execute(&self.db)
-                    .await
+                    .bind(id);
+                match over {
+                    Some(read) => query.bind(read),
+                    None => query,
+                }
+                .execute(&self.db)
+                .await
             }
         };
         match result {
             Err(e) if is_unique_violation(&e) => Err(Error::Taken),
             Err(e) => Err(Error::Db(e)),
-            Ok(0) => Err(Error::NotFound),
-            Ok(_) => Ok(()),
+            Ok(0) if over.is_none() => Err(Error::NotFound),
+            Ok(n) => Ok(n > 0),
         }
     }
 
@@ -417,6 +429,7 @@ impl Store {
             settings,
             secret,
             moved,
+            None,
             now,
         )
         .await?;
@@ -531,6 +544,10 @@ impl Store {
     }
 
     /// Replaces a client's settings, and its secret when `secret` is `Some`.
+    /// The pause is not the save's to write (the pause routes write it): the
+    /// stored one stays, as it is when the row is written. The body is written
+    /// only over the body that pause was read from; when a pause landed between,
+    /// the row is read again.
     pub async fn update_client(
         &self,
         id: &str,
@@ -538,17 +555,32 @@ impl Store {
         secret: Option<&Secret>,
         now: Timestamp,
     ) -> Result<Stored<ClientSettings>, Error> {
-        self.update(
-            Table::Clients,
-            id,
-            &settings.name,
-            settings,
-            secret,
-            false,
-            now,
-        )
-        .await?;
-        self.get_client(id).await
+        let mut settings = settings.clone();
+        loop {
+            let read: String = self.row(Table::Clients, id).await?.get("body")?;
+            let stored: ClientSettings =
+                serde_json::from_str(&read).map_err(|e| Error::Corrupt {
+                    id: id.to_string(),
+                    message: e.to_string(),
+                })?;
+            settings.paused = stored.paused;
+            settings.resume_at = stored.resume_at;
+            let written = self
+                .update(
+                    Table::Clients,
+                    id,
+                    &settings.name,
+                    &settings,
+                    secret,
+                    false,
+                    Some(&read),
+                    now,
+                )
+                .await?;
+            if written {
+                return self.get_client(id).await;
+            }
+        }
     }
 
     /// Removes a download client.
