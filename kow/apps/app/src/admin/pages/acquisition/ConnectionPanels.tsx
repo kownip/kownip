@@ -92,10 +92,9 @@ export function IndexersPanel() {
 
 /** The fast start store of a built-in Usenet client: its use, or that it is off. */
 function FastStartChip({ client }: { client: DownloadClient }) {
-  const on = client.fast_start ?? true
-  const stats = useFastStart(on ? client.id : undefined)
-  if (!on) return <span className="card-chip" data-muted><span className="card-chip-text">Fast start off</span></span>
+  const stats = useFastStart(client.id)
   if (!stats.data) return null
+  if (!stats.data.enabled) return <span className="card-chip" data-muted><span className="card-chip-text">Fast start off</span></span>
   return <span className="card-chip"><span className="card-chip-text">Fast start {gigabytes(stats.data.bytes_used)} / {gigabytes(stats.data.bytes_limit)} GB</span></span>
 }
 

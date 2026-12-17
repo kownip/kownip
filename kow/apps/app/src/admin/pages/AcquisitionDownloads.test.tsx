@@ -12,8 +12,7 @@ const T = '2026-01-01T00:00:00Z'
 const clientBase = {
   id: 'c1', name: 'SAB', kind: 'sabnzbd', protocol: 'usenet', host: 'sab.lan', port: 8080, use_tls: false, url_base: '', username: '',
   secret_set: true, secret_problem: null as string | null, category: 'kownip', priority: 1, enabled: true, remove_completed: true, remove_failed: true,
-  watch_folder: '', completed_folder: '', on_demand: false, seed_ratio: null, seed_minutes: null, connections: null as number | null, verify: null as 'header' | 'full' | null,
-  on_unhealthy: null as 'research' | 'remove' | 'nothing' | null, repair: null as 'on' | 'off' | null, created_at: T, updated_at: T,
+  watch_folder: '', completed_folder: '', on_demand: false, seed_ratio: null, seed_minutes: null, connections: null as number | null, created_at: T, updated_at: T,
 }
 
 /** moss's indexer, client, mapping, search, grab, blocklist and request routes, in memory. */
@@ -404,44 +403,42 @@ test('saves a new client with the default engine name', async () => {
   expect(sent('POST', '/api/v1/admin/download-clients')[0]!.body).toMatchObject({ name: 'Torrent Engine', kind: 'torrent', on_demand: false })
 })
 
-describe('fast start', () => {
+describe('kept-open connections', () => {
   const usenet = { kind: 'usenet', host: 'news.example', port: 563, use_tls: true, connections: 12 }
-  const saved = {
-    ...usenet, id: 'c3', name: 'News', fast_start: true, fast_start_bytes: 30e9, fast_start_head_bytes: 8 * 1048576, fast_start_tail_bytes: 4 * 1048576,
-    fast_start_max_age_days: 14, prefetch_continue: true, prefetch_next_episode: false, prefetch_hover: false, prefetch_title_open: true,
-    prefetch_connections: 3, prefetch_hover_dwell_ms: 700, prefetch_per_minute: 20, idle_connections: 1,
-  }
-  const stats = () => ({ enabled: true, bytes_used: 12.4e9, bytes_limit: 20e9, entries: 352, full_entries: 300, ahead_entries: 40, ceiling_bytes: 80e9, running: true, reads: 0, hits: 0 })
+  const saved = { ...usenet, id: 'c3', name: 'News', idle_connections: 1 }
   const edit = async (name: string) => {
     const list = await screen.findByRole('list', { name: 'Clients' })
     fireEvent.click(within(list).getByRole('button', { name: `Edit ${name}` }))
-    const dialog = within(await screen.findByRole('dialog', { name: `Edit ${name}` }))
-    fireEvent.click(dialog.getByRole('tab', { name: 'Fast start' }))
-    return dialog
+    return within(await screen.findByRole('dialog', { name: `Edit ${name}` }))
   }
   const put = () => sent('PUT', '/api/v1/admin/download-clients/c3')
 
-  test('editing shows the saved values and sends them back', async () => {
-    server = fakeServer([saved], [], [], { fastStart: { c3: stats() } })
+  test('editing shows the saved value and sends it back, and the form has no setting of the downloader', async () => {
+    server = fakeServer([saved], [], [])
     vi.stubGlobal('fetch', server.fetcher)
     renderPage('/download/clients')
     const dialog = await edit('News')
-    expect(dialog.getByLabelText('Store size')).toHaveProperty('value', '30')
-    expect(dialog.getByLabelText('Remove files not played for')).toHaveProperty('value', '14')
-    expect(dialog.getByRole('switch', { name: 'Download ahead the next episode' }).getAttribute('aria-checked')).toBe('false')
-    expect(dialog.getByLabelText('Download ahead connections')).toHaveProperty('value', '3')
     expect(dialog.getByLabelText('Connections kept open')).toHaveProperty('value', '1')
-    expect(dialog.getByLabelText('Head size')).toHaveProperty('value', '8')
-    expect(dialog.getByText('Below 16 MB, players may reach Usenet when opening a file.')).toBeTruthy()
+    for (const label of ['Article check', 'When a file is broken', 'PAR2 repair', 'Store size']) expect(dialog.queryByLabelText(label)).toBeNull()
+    expect(dialog.queryByRole('tab', { name: 'Fast start' })).toBeNull()
 
-    fireEvent.change(dialog.getByLabelText('Remove files not played for'), { target: { value: '30' } })
+    fireEvent.change(dialog.getByLabelText('Connections kept open'), { target: { value: '3' } })
     fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(put()).toHaveLength(1))
-    expect(put()[0]!.body).toMatchObject({
-      fast_start: true, fast_start_bytes: 30e9, fast_start_head_bytes: 8 * 1048576, fast_start_tail_bytes: 4 * 1048576, fast_start_max_age_days: 30,
-      prefetch_continue: true, prefetch_next_episode: false, prefetch_hover: false, prefetch_title_open: true, prefetch_connections: 3,
-      prefetch_hover_dwell_ms: 700, prefetch_per_minute: 20, idle_connections: 1,
-    })
+    const body = put()[0]!.body as Record<string, unknown>
+    expect(body).toMatchObject({ connections: 12, idle_connections: 3 })
+    for (const key of ['verify', 'on_unhealthy', 'repair', 'fast_start', 'fast_start_bytes', 'prefetch_continue']) expect(body).not.toHaveProperty(key)
+  })
+
+  test('more than the connections is refused before it is sent', async () => {
+    server = fakeServer([saved], [], [])
+    vi.stubGlobal('fetch', server.fetcher)
+    renderPage('/download/clients')
+    const dialog = await edit('News')
+    fireEvent.change(dialog.getByLabelText('Connections kept open'), { target: { value: '9' } })
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
+    expect(await dialog.findByText('Use 0 to 8.')).toBeTruthy()
+    expect(put()).toHaveLength(0)
   })
 })
 
