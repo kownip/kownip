@@ -996,10 +996,9 @@ paths:
         A job of the schedule that is already queued, running or paused is
         raised instead and listed with `promoted: true`. Most schedules start
         one job; the changes feed starts one per provider, intro and credits
-        detection one per library, and the Usenet fast start
-        (`usenet.fast_start`) none when no file is wanted, and the community
-        intro and credits data (`segments.community`) none when nothing is
-        due (`jobs` is then empty). The timer keeps its own plan.
+        detection one per library, and the community intro and credits data
+        (`segments.community`) none when nothing is due (`jobs` is then
+        empty). The timer keeps its own plan.
       tags: [admin]
       security:
         - bearerAuth: []
@@ -2134,7 +2133,7 @@ paths:
         nothing is deleted. Stream files of a deleted `on_demand` Usenet
         client move to another enabled `on_demand` Usenet client, so they
         need no `dependents`. A built-in client's engine stops, and its jobs
-        and fast start store are deleted. The built-in torrent engine keeps
+        are deleted. The built-in torrent engine keeps
         running until restart. Open grabs of the client stay; they no longer name a
         client. While indexers or open requests (pending, wanted or grabbed)
         pin the client, the answer is 409 `client_in_use` (`details.indexers`
@@ -2234,62 +2233,6 @@ paths:
           $ref: "#/components/responses/NotFound"
         "502":
           $ref: "#/components/responses/DownloadClientError"
-  /api/v1/admin/download-clients/{id}/fast-start:
-    parameters:
-      - $ref: "#/components/parameters/Id"
-    get:
-      operationId: getDownloadClientFastStart
-      summary: A Usenet client's fast start store
-      description: |
-        What the fast start store of an `on_demand` built-in Usenet client
-        holds. Each such client has a store of its own. When the client's
-        engine does not run, the numbers come from the store's files and the
-        engine is not started; the read counters are then 0.
-      tags: [admin]
-      security:
-        - bearerAuth: []
-        - cookieAuth: []
-      responses:
-        "200":
-          description: The store.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/FastStartStats" }
-        "401":
-          $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "409":
-          description: The client is not an `on_demand` built-in Usenet client (`not_usenet_client`).
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Error" }
-    delete:
-      operationId: clearDownloadClientFastStart
-      summary: Clear a Usenet client's fast start store
-      description: |
-        Deletes everything the store holds. Streams that read from it go on
-        and read from the provider.
-      tags: [admin]
-      security:
-        - bearerAuth: []
-        - cookieAuth: []
-      responses:
-        "204":
-          description: Cleared.
-        "401":
-          $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "409":
-          description: The client is not an `on_demand` built-in Usenet client (`not_usenet_client`).
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Error" }
   /api/v1/admin/download-clients/{id}/live:
     parameters:
       - $ref: "#/components/parameters/Id"
@@ -9107,81 +9050,6 @@ paths:
           description: Cleared, or nothing was stored.
         "404":
           $ref: "#/components/responses/NotFound"
-  /api/v1/items/{id}/warm:
-    parameters:
-      - $ref: "#/components/parameters/Id"
-    post:
-      operationId: warmItem
-      summary: Download ahead the file Play would start
-      description: |
-        Asks the server to download ahead the start and end of the file Play
-        would start, so it plays from disk. Send it when the pointer rests
-        on a card (`hover`) or a title page opens (`title_open`), only when
-        `getFastStart` turns that reason on.
-
-        `id` is a movie, an episode or a series. For a series it is the
-        series' Continue Watching episode, else the episode to watch next
-        (`next_episode_id` of `getSeriesProgress`), else the first episode
-        with a file.
-
-        The answer is 202 at once; the download is queued, never awaited.
-        Nothing is queued when fast start or the reason's switch is off for the
-        file's client, or the file is not a Usenet stream. Each user may
-        queue `prefetch.prefetch_per_minute` files per minute per client; a file
-        already queued does not count.
-      tags: [user]
-      security:
-        - bearerAuth: []
-        - cookieAuth: []
-      parameters:
-        - name: reason
-          in: query
-          required: true
-          schema: { type: string, enum: [hover, title_open] }
-      responses:
-        "202":
-          description: Queued, or nothing to do.
-        "400":
-          description: "`reason` is missing or unknown (`invalid_reason`)."
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Error" }
-        "401":
-          $ref: "#/components/responses/Unauthenticated"
-        "404":
-          description: Unknown item, or one the user may not see (`not_found`).
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Error" }
-        "429":
-          description: Too many files queued this minute (`rate_limited`).
-          headers:
-            Retry-After:
-              description: Seconds to wait.
-              schema: { type: integer }
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Error" }
-  /api/v1/fast-start:
-    get:
-      operationId: getFastStart
-      summary: When the client should ask to download ahead
-      description: |
-        Whether to send `warmItem` on hover and on title open, merged over
-        the enabled `on_demand` Usenet clients that have fast start on. All
-        false when there is none.
-      tags: [user]
-      security:
-        - bearerAuth: []
-        - cookieAuth: []
-      responses:
-        "200":
-          description: The merged switches.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/FastStartClient" }
-        "401":
-          $ref: "#/components/responses/Unauthenticated"
   /api/v1/me/preferences/{key}:
     parameters:
       - name: key
@@ -13712,7 +13580,6 @@ components:
         - `invalid_quality` (400): The quality definition is invalid.
         - `invalid_query` (400): The search query is invalid.
         - `invalid_query_string` (400): The query string is malformed.
-        - `invalid_reason` (400): The reason is not one of the allowed values.
         - `invalid_release_name` (400): The release name is empty or too long.
         - `invalid_removal` (400): The `blocklist` or `removal` value of a download remove is not one the route allows.
         - `invalid_replacement` (400): The replacement profile of a delete is the deleted profile itself, or does not exist.
@@ -13805,7 +13672,6 @@ components:
         - `not_probed` (409): The file has not been probed.
         - `not_runnable` (409): The schedule starts no job; it is a listener such as the NFS export.
         - `not_running` (409): The job is no longer active.
-        - `not_usenet_client` (409): Fast start is only for a built-in Usenet client in `on_demand` mode.
         - `oidc_unavailable` (409): Signing in to other apps needs KOWNIP_SERVER_PUBLIC_URL set to an https address.
         - `passkey_exists` (409): The passkey is already registered.
         - `passkeys_unavailable` (409): Passkeys are off. They need KOWNIP_ACCOUNTS_SIGNIN_METHODS both or passkey and KOWNIP_SERVER_PUBLIC_URL set to an https address with a host name.
@@ -13896,7 +13762,6 @@ components:
         - invalid_quality
         - invalid_query
         - invalid_query_string
-        - invalid_reason
         - invalid_release_name
         - invalid_removal
         - invalid_replacement
@@ -13990,7 +13855,6 @@ components:
         - not_probed
         - not_runnable
         - not_running
-        - not_usenet_client
         - oidc_unavailable
         - passkey_exists
         - passkeys_unavailable
@@ -14605,8 +14469,7 @@ components:
             `title-search` and `title-move` (one title); `request-search`
             (one request: what the request asks for, made by the requester);
             `wanted-missing`, `wanted-cutoff` and `rss-sync` (the timed Wanted
-            searches); `fast-start` (fetching the start of Usenet streams
-            ahead); `usenet-health` (checking that the articles of Usenet
+            searches); `usenet-health` (checking that the articles of Usenet
             streams are still there); `download-client-redownload` (removing
             the files of a deleted or changed download client and searching
             again); `export_strm` (a pass of the `.strm` export);
@@ -14619,7 +14482,7 @@ components:
             download clients' queues) and `requests.sweep` (searches again
             for wanted requests); these set no `result`. `progress` and
             `result` follow the kind.
-          enum: [scan, metadata, reindex, title-search, title-move, request-search, wanted-missing, wanted-cutoff, rss-sync, fast-start, usenet-health, download-client-redownload, export_strm, segments, segments.now, segments.community, tasks.prune, metadata.sweep, logs.purge, db.backup, usenet.layouts, downloads.refresh, requests.sweep]
+          enum: [scan, metadata, reindex, title-search, title-move, request-search, wanted-missing, wanted-cutoff, rss-sync, usenet-health, download-client-redownload, export_strm, segments, segments.now, segments.community, tasks.prune, metadata.sweep, logs.purge, db.backup, usenet.layouts, downloads.refresh, requests.sweep]
         key:
           type: string
           description: |
@@ -14628,7 +14491,7 @@ components:
             `reindex`, `series:<id>` or `movie:<id>` for `title-search` and
             `title-move`, the request id for `request-search`, the kind
             itself for `wanted-missing`, `wanted-cutoff`, `rss-sync`,
-            `fast-start`, `usenet-health` and `export_strm`,
+            `usenet-health` and `export_strm`,
             `<client id>:<id>` for `download-client-redownload`, the library
             id for `segments`, `series:<id>`, `season:<id>`, `movie:<id>` or
             `file:<id>` for `segments.now`, and `community` for
@@ -14702,8 +14565,6 @@ components:
             - `title-move`: `TitleMoveJobResult`.
             - `wanted-missing` and `wanted-cutoff`: `WantedJobResult`.
             - `rss-sync`: `RssSyncJobResult`.
-            - `fast-start`: `FastStartJobResult` (how the last file's fetch
-              ended).
             - `usenet-health`: `UsenetHealthJobResult`.
             - `download-client-redownload`:
               `DownloadClientRedownloadJobResult`.
@@ -14719,7 +14580,6 @@ components:
             - $ref: "#/components/schemas/TitleMoveJobResult"
             - $ref: "#/components/schemas/WantedJobResult"
             - $ref: "#/components/schemas/RssSyncJobResult"
-            - $ref: "#/components/schemas/FastStartJobResult"
             - $ref: "#/components/schemas/UsenetHealthJobResult"
             - $ref: "#/components/schemas/DownloadClientRedownloadJobResult"
             - $ref: "#/components/schemas/StrmExportJobResult"
@@ -17247,7 +17107,7 @@ components:
           type: object
           required: [streams, downloads]
           properties:
-            streams: { type: integer, description: "Playback streams reading from the accounts now; 0 in `download` mode. A stream served from the fast start store does not count here, but is in `streams`." }
+            streams: { type: integer, description: "Playback streams reading from the accounts now; 0 in `download` mode." }
             downloads: { type: integer, description: Jobs running now (not held by a pause). }
         streams:
           type: array
@@ -17294,7 +17154,7 @@ components:
         bytes_read:
           type: integer
           format: int64
-          description: Bytes its readers have read since `opened_at`, from the fast start store or the accounts.
+          description: Bytes its readers have read from the accounts since `opened_at`.
         rate_bytes_per_second:
           type: integer
           format: int64
@@ -17465,73 +17325,6 @@ components:
           description: Uploaded bytes over the torrent's size.
         eta_seconds: { type: [integer, "null"], format: int64 }
         message: { type: [string, "null"] }
-    FastStartStats:
-      type: object
-      description: What a Usenet client's fast start store holds.
-      required: [enabled, bytes_used, bytes_limit, entries, full_entries, ahead_entries, hits_bytes, miss_bytes, skipped_bytes, ceiling_bytes, running]
-      properties:
-        enabled:
-          type: boolean
-          description: The client's `fast_start.fast_start`.
-        bytes_used:
-          type: integer
-          format: int64
-          description: Bytes stored.
-        bytes_limit:
-          type: integer
-          format: int64
-          description: The client's `fast_start.fast_start_bytes`.
-        entries:
-          type: integer
-          format: int64
-          description: Files with stored bytes.
-        full_entries:
-          type: integer
-          format: int64
-          description: Files whose whole head and tail are stored for the current settings.
-        ahead_entries:
-          type: integer
-          format: int64
-          description: Files downloaded ahead that no one played yet.
-        hits_bytes:
-          type: integer
-          format: int64
-          description: Bytes streams read from the store since the engine started.
-        miss_bytes:
-          type: integer
-          format: int64
-          description: Bytes streams read from the provider while the store was on, since the engine started.
-        skipped_bytes:
-          type: integer
-          format: int64
-          description: Bytes not stored because the store's write queue was full, since the engine started.
-        ceiling_bytes:
-          type: [integer, "null"]
-          format: int64
-          description: |
-            The largest `fast_start.fast_start_bytes` allowed now: the free space of the
-            data volume plus what the store holds, less 1 GB. `null` when the
-            volume cannot be read.
-        running:
-          type: boolean
-          description: Whether the client's engine runs.
-    FastStartClient:
-      type: object
-      description: When to ask the server to download ahead.
-      required: [hover, title_open, hover_dwell_ms]
-      properties:
-        hover:
-          type: boolean
-          description: Some client downloads ahead when the pointer rests on a card.
-        title_open:
-          type: boolean
-          description: Some client downloads ahead when a title page opens.
-        hover_dwell_ms:
-          type: integer
-          minimum: 0
-          description: |
-            How long the pointer must rest on a card before `warmItem`: the
-            shortest among the clients with `hover` on, else 500.
     Progress:
       type: object
       required: [item_id, position_ms, duration_ms, watched, updated_at]
@@ -18910,14 +18703,6 @@ components:
             the item is monitored; `remove` does the same without the search;
             `nothing` only writes the `health_check_failed` history event
             (every action writes it once).
-        fast_start:
-          allOf:
-            - $ref: "#/components/schemas/FastStartSettings"
-          description: "`usenet` in `on_demand` mode only. Left out: every default."
-        prefetch:
-          allOf:
-            - $ref: "#/components/schemas/PrefetchSettings"
-          description: "`usenet` in `on_demand` mode only. Left out: every default."
         on_import_failure:
           type: string
           enum: [wait, research]
@@ -19077,14 +18862,6 @@ components:
           type: string
           enum: [research, remove, nothing]
           description: "`usenet` in `on_demand` mode only."
-        fast_start:
-          allOf:
-            - $ref: "#/components/schemas/FastStartSettings"
-          description: "`usenet` in `on_demand` mode only."
-        prefetch:
-          allOf:
-            - $ref: "#/components/schemas/PrefetchSettings"
-          description: "`usenet` in `on_demand` mode only."
         paused:
           type: boolean
           readOnly: true
@@ -19108,89 +18885,6 @@ components:
         tags: { $ref: "#/components/schemas/TagList" }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
-    FastStartSettings:
-      type: object
-      description: |
-        Fast start: the head and tail of each streamed file kept on local disk,
-        so playback starts without waiting on the provider. Each `on_demand`
-        Usenet client has a store of its own with these settings. A field left out
-        takes its default. Unknown fields are refused.
-      additionalProperties: false
-      properties:
-        fast_start:
-          type: boolean
-          default: true
-          description: Whether the store is read and written. Off leaves what is stored as it is.
-        fast_start_bytes:
-          type: integer
-          minimum: 1000000000
-          default: 20000000000
-          description: |
-            The most bytes a store keeps; the least recently played files go
-            first. At most the free space of the data volume plus what the
-            stores hold now, less 1 GB.
-        fast_start_head_bytes:
-          type: integer
-          minimum: 4194304
-          maximum: 268435456
-          default: 33554432
-          description: Bytes kept from the start of each file. A smaller value trims stored files; a larger one fills as files are played.
-        fast_start_tail_bytes:
-          type: integer
-          minimum: 0
-          maximum: 33554432
-          default: 2097152
-          description: Bytes kept from the end of each file. A file no bigger than head and tail together is kept whole.
-        fast_start_max_age_days:
-          type: integer
-          minimum: 0
-          maximum: 365
-          default: 0
-          description: Drop stored files not played for this many days. 0 keeps them until the budget needs the room.
-    PrefetchSettings:
-      type: object
-      description: |
-        Download ahead: what is fetched before a viewer presses play. A field
-        left out takes its default. Unknown fields are refused.
-      additionalProperties: false
-      properties:
-        prefetch_continue:
-          type: boolean
-          default: true
-          description: Download ahead the head and tail of Continue Watching items.
-        prefetch_next_episode:
-          type: boolean
-          default: true
-          description: Download ahead the next episode of shows in Continue Watching.
-        prefetch_hover:
-          type: boolean
-          default: true
-          description: Download ahead when a pointer rests on a title.
-        prefetch_title_open:
-          type: boolean
-          default: true
-          description: Download ahead when a title page opens.
-        prefetch_connections:
-          type: integer
-          minimum: 1
-          maximum: 8
-          default: 2
-          description: |
-            Connections download ahead may use on an account. An account with
-            few connections gets fewer: at most one less than its
-            `connections` (1 with a single connection).
-        prefetch_hover_dwell_ms:
-          type: integer
-          minimum: 0
-          maximum: 3000
-          default: 500
-          description: How long a pointer rests on a title before download ahead starts, in ms.
-        prefetch_per_minute:
-          type: integer
-          minimum: 1
-          maximum: 300
-          default: 30
-          description: Download ahead requests each user may make per minute.
     DownloaderPauseInput:
       type: object
       additionalProperties: false
@@ -19475,29 +19169,6 @@ components:
         files: { type: integer, description: Files compared or looked up. }
         with_segments: { type: integer, description: "Of those, files that have at least one segment now." }
         segments: { type: integer, description: "Segments (intros, recaps, credits, previews) those files have now." }
-    FastStartJobResult:
-      type: object
-      description: |
-        The `result` of a `fast-start` job: how the fetch of its last file
-        ended. Each task fetches the start of one Usenet stream ahead and
-        replaces the result.
-      required: [outcome]
-      properties:
-        outcome:
-          type: string
-          enum: [gone, not_usenet, no_provider, off, poisoned, full, no_room, filled, cancelled, in_progress]
-          description: |
-            `gone`: the file left the catalog. `not_usenet`: not a Usenet
-            stream file. `no_provider`: no enabled Usenet client. `off`: fast
-            start, or the switch for the reason it was queued, is off.
-            `poisoned`: the store marked the file poisoned. `full`: everything
-            in scope was already stored. `no_room`: the budget had no room.
-            `filled`: read and stored `bytes`. `cancelled`: stopped.
-            `in_progress`: a fetch of the same file was already running.
-        bytes:
-          type: integer
-          format: int64
-          description: Bytes read and stored. Only with `outcome` `filled`.
     UsenetHealthJobResult:
       type: object
       description: |

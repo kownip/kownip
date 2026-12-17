@@ -344,8 +344,7 @@ async fn two_registries_are_isolated_in_the_same_process() {
     assert_eq!(settled_b.load(Ordering::SeqCst), 0);
 
     // Providers are isolated per registry: rt_a reads real bytes with zero misses;
-    // rt_b only knows srv_b, so playback zero-fills + records a miss on rt_b alone,
-    // and strict reading fails on rt_b while succeeding on rt_a.
+    // rt_b only knows srv_b, so playback zero-fills + records a miss on rt_b alone.
     let mut reader_a = rt_a
         .open_stored(
             &StoredLayout::from_json(&layout_a).unwrap(),
@@ -366,12 +365,6 @@ async fn two_registries_are_isolated_in_the_same_process() {
     assert_eq!(dummy, vec![0u8; data_a.len()]);
     assert!(!rt_b.take_misses().is_empty());
     assert!(rt_a.take_misses().is_empty());
-
-    let mut strict_b = rt_b
-        .open_window(&StoredLayout::from_json(&layout_a).unwrap(), 1)
-        .unwrap();
-    let mut strict_buf = vec![0u8; 64];
-    assert!(strict_b.read_exact(&mut strict_buf).await.is_err());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -694,21 +687,20 @@ async fn an_account_change_keeps_the_jobs_and_they_run_on_the_new_account() {
 }
 
 /// A deleted download client's downloader is removed: it stops, its saved jobs
-/// and fast start store are deleted, and its engine, which a grab may still
-/// hold, adds nothing (a job there would sit in a folder no downloader reads).
+/// are deleted, and its engine, which a grab may still hold, adds nothing (a job
+/// there would sit in a folder no downloader reads).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_removed_downloader_deletes_its_jobs_and_store_and_adds_nothing() {
+async fn a_removed_downloader_deletes_its_jobs_and_adds_nothing() {
     let data = mkv(ARTICLE * 4);
     let articles = post("retire", "movie.mkv", &data, ARTICLE);
     let xml = nzb("movie.mkv", &articles, data.len());
     let nntp = LoopbackServer::start(articles.clone()).await.unwrap();
     let folder = tempfile::tempdir().unwrap();
     let runtimes = Arc::new(UsenetRuntimes::new(folder.path().to_path_buf()));
-    let config = super::engine_usenet::DownloaderConfig {
-        fast_start: Some(super::fast_start::Settings::default()),
-        ..downloader("dl", vec![server(nntp.addr().port())])
-    };
-    let dl = runtimes.ensure(&config).await.unwrap();
+    let dl = runtimes
+        .ensure(&downloader("dl", vec![server(nntp.addr().port())]))
+        .await
+        .unwrap();
     let engine = Arc::clone(dl.engine());
     drop(dl);
     let (arrived, release) = nntp.hold_article(&articles[1].message_id);
@@ -717,9 +709,7 @@ async fn a_removed_downloader_deletes_its_jobs_and_store_and_adds_nothing() {
         .unwrap();
     within(arrived).await.unwrap();
     let jobs = folder.path().join(".jobs").join("dl");
-    let store = super::fast_start::store_dir(folder.path(), "dl");
     assert!(jobs.join(format!("{id}.json")).exists());
-    assert!(store.exists());
 
     let removing = {
         let runtimes = Arc::clone(&runtimes);
@@ -731,7 +721,6 @@ async fn a_removed_downloader_deletes_its_jobs_and_store_and_adds_nothing() {
     assert!(runtimes.get("dl").await.is_none());
     assert!(runtimes.with_job(&id).await.is_none());
     assert!(!jobs.exists(), "the saved jobs are gone");
-    assert!(!store.exists(), "the fast start store is gone");
     let refused = engine.add(&xml, "Late.Job", "kownip", false, Verify::Full);
     assert!(refused.is_err(), "the removed downloader adds nothing");
     assert!(!jobs.exists(), "nothing was written to its folder");
@@ -1422,10 +1411,57 @@ async fn pooled_read(
     .unwrap()
 }
 
+/// A downloader's stream that counts in `closed` once it is dropped.
+struct Closing {
+    inner: Option<std::pin::Pin<Box<dyn moss_vodengine::storage::stream::Stream>>>,
+    closed: Arc<tokio::sync::watch::Sender<usize>>,
+}
+
+impl Closing {
+    fn inner(&mut self) -> std::pin::Pin<&mut dyn moss_vodengine::storage::stream::Stream> {
+        self.inner.as_mut().expect("open").as_mut()
+    }
+}
+
+impl Drop for Closing {
+    fn drop(&mut self) {
+        drop(self.inner.take());
+        self.closed.send_modify(|n| *n += 1);
+    }
+}
+
+impl tokio::io::AsyncRead for Closing {
+    fn poll_read(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        self.get_mut().inner().poll_read(cx, buf)
+    }
+}
+
+impl tokio::io::AsyncSeek for Closing {
+    fn start_seek(self: std::pin::Pin<&mut Self>, at: std::io::SeekFrom) -> std::io::Result<()> {
+        self.get_mut().inner().start_seek(at)
+    }
+
+    fn poll_complete(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<u64>> {
+        self.get_mut().inner().poll_complete(cx)
+    }
+}
+
+impl moss_vodengine::storage::stream::Stream for Closing {
+    fn set_end(self: std::pin::Pin<&mut Self>, end: u64) {
+        self.get_mut().inner().set_end(end);
+    }
+}
+
 /// A player stops while vod keeps the file open: `IDLE_CLOSE` after the last read
-/// the file leaves the downloader's page, the downloader is no longer busy, and a
-/// caller of `wait_idle` goes on. A later read opens a reader again and lists the
-/// file again.
+/// the file leaves the downloader's page and the downloader is no longer busy. A
+/// later read opens a reader again and lists the file again.
 #[tokio::test]
 async fn a_file_left_open_unread_frees_the_downloader() {
     use moss_vodengine::storage::stream::{BlockingReader, Reopen, IDLE_CLOSE, POOL_STREAMS};
@@ -1438,23 +1474,40 @@ async fn a_file_left_open_unread_frees_the_downloader() {
     let key = stored_file(&runtimes, "file-1", &articles, data.len());
 
     // vod's open file: a pool whose readers the downloader opens, as the app's
-    // opener does (crates/acquisition/src/streams.rs).
+    // opener does (crates/acquisition/src/streams.rs). `closed` counts the
+    // readers the pool dropped.
+    let closed = Arc::new(tokio::sync::watch::Sender::new(0));
+    let closing = {
+        let closed = Arc::clone(&closed);
+        move |inner| -> std::pin::Pin<Box<dyn moss_vodengine::storage::stream::Stream>> {
+            Box::pin(Closing {
+                inner: Some(inner),
+                closed: Arc::clone(&closed),
+            })
+        }
+    };
     let handle = tokio::runtime::Handle::current();
     let open = {
-        let (dl, key, handle) = (Arc::clone(&dl), key.clone(), handle.clone());
+        let (dl, key, handle, closing) = (
+            Arc::clone(&dl),
+            key.clone(),
+            handle.clone(),
+            closing.clone(),
+        );
         move || {
             let (dl, key) = (Arc::clone(&dl), key.clone());
             let (tx, rx) = std::sync::mpsc::channel();
             handle.spawn(async move {
                 let _ = tx.send(dl.open_stream("file-1", &key, "movie.mkv", None).await);
             });
-            rx.recv().unwrap().map_err(|e| e.to_string())
+            rx.recv().unwrap().map(&closing).map_err(|e| e.to_string())
         }
     };
-    let first = dl
-        .open_stream("file-1", &key, "movie.mkv", None)
-        .await
-        .unwrap();
+    let first = closing(
+        dl.open_stream("file-1", &key, "movie.mkv", None)
+            .await
+            .unwrap(),
+    );
     let reopen: Reopen = Arc::new(open);
     let reader = Arc::new(
         BlockingReader::new(first, handle, data.len() as u64).with_pool(reopen, POOL_STREAMS),
@@ -1474,12 +1527,6 @@ async fn a_file_left_open_unread_frees_the_downloader() {
     assert_eq!((file.readers, file.bytes_read), (2, 36_096));
     assert!(dl.busy());
 
-    let waiting = {
-        let dl = Arc::clone(&dl);
-        tokio::spawn(async move { dl.wait_idle().await })
-    };
-    dl.wait_idle_waiters(1).await;
-
     tokio::time::advance(IDLE_CLOSE - Duration::from_millis(1)).await;
     assert_eq!(
         dl.snapshot().await.open_streams.len(),
@@ -1487,13 +1534,15 @@ async fn a_file_left_open_unread_frees_the_downloader() {
         "listed until IDLE_CLOSE"
     );
     assert!(dl.busy());
-    assert!(!waiting.is_finished());
 
     tokio::time::advance(Duration::from_millis(1)).await;
-    tokio::time::timeout(Duration::from_millis(1), waiting)
-        .await
-        .expect("wait_idle returns at IDLE_CLOSE")
-        .unwrap();
+    tokio::time::timeout(
+        Duration::from_millis(1),
+        closed.subscribe().wait_for(|n| *n == 2),
+    )
+    .await
+    .expect("both readers close at IDLE_CLOSE")
+    .unwrap();
     assert!(!dl.busy());
     assert!(dl.snapshot().await.open_streams.is_empty());
     assert_eq!(

@@ -8,7 +8,6 @@ use std::sync::Arc;
 
 use moss_accounts::access;
 use moss_acquisition::clients::store::Store as ClientStore;
-use moss_acquisition::fast_start::{self, FastStart};
 use moss_acquisition::poll::{self, PollWaker};
 use moss_acquisition::requests::Requests;
 use moss_acquisition::usenet_health::{self, UsenetHealth};
@@ -25,7 +24,6 @@ use moss_platform::background::Background;
 use moss_platform::changes;
 use moss_platform::db::Db;
 use moss_platform::identity;
-use moss_playback::progress;
 use tokio::sync::Notify;
 
 use super::{EngineInvalidator, Log, Result};
@@ -44,13 +42,12 @@ const ONLY_SETTINGS: [&str; 5] = [
 ];
 
 /// The job kinds that only acquisition starts.
-pub const JOB_KINDS: [&str; 8] = [
+pub const JOB_KINDS: [&str; 7] = [
     titles::JOB_KIND,
     moss_acquisition::requests::JOB_KIND,
     wanted::JOB_MISSING,
     wanted::JOB_CUTOFF,
     wanted::JOB_RSS,
-    fast_start::JOB,
     usenet_health::JOB,
     client_redownload::JOB,
 ];
@@ -65,8 +62,6 @@ pub fn is_only_setting(key: &str, page: &str) -> bool {
 pub struct Acquisition {
     /// Title requests: search, grab and follow.
     pub requests: Arc<Requests>,
-    /// Download ahead (the warm routes queue through it).
-    pub fast_start: Arc<FastStart>,
     /// The Usenet stream health checks (the job and the check-now route).
     pub usenet_health: Arc<UsenetHealth>,
     /// Wakes the download poller.
@@ -82,10 +77,6 @@ pub(super) struct Parts<'a> {
     pub engine: &'a Arc<dyn moss_vodengine::Engine>,
     pub metadata: &'a Arc<moss_metadata::Service>,
     pub metadata_tasks: &'a Arc<moss_metadata::Tasks>,
-    pub progress: &'a Arc<progress::Store>,
-    /// Notified when a watch position is saved.
-    pub progress_saved: Arc<Notify>,
-    pub thresholds: &'a Arc<progress::Thresholds>,
     pub scheduler: &'a Arc<Scheduler>,
     pub schedules: &'a Arc<schedules::Registry>,
     pub scans: &'a Arc<moss_scan::Starter>,
@@ -132,9 +123,6 @@ pub(super) async fn start(parts: Parts<'_>) -> Result<Acquisition> {
         engine,
         metadata,
         metadata_tasks,
-        progress,
-        progress_saved,
-        thresholds,
         scheduler,
         schedules,
         scans,
@@ -167,19 +155,6 @@ pub(super) async fn start(parts: Parts<'_>) -> Result<Acquisition> {
         scheduler,
         &Arc::new(wanted::Wanted::new(Arc::clone(&title_search))),
     )?;
-
-    // Download ahead of the files users will likely play next; a saved
-    // position wakes it. It shares the resume thresholds and the progress
-    // store with the routes.
-    let fast_start = Arc::new(FastStart::new(
-        db.clone(),
-        Arc::clone(progress),
-        Arc::clone(store),
-        Some(access()),
-        Arc::clone(thresholds),
-        Arc::clone(usenet),
-    ));
-    fast_start::register(scheduler, &fast_start)?;
 
     // Usenet stream health checks; a scan wakes the seeding.
     let usenet_health = Arc::new(
@@ -293,17 +268,8 @@ pub(super) async fn start(parts: Parts<'_>) -> Result<Acquisition> {
         health_wake,
         background,
     );
-    fast_start::start_timer(
-        Arc::clone(&fast_start),
-        Arc::clone(scheduler),
-        Arc::clone(schedules),
-        progress_saved,
-        fast_start::Timing::default(),
-        background,
-    );
     Ok(Acquisition {
         requests,
-        fast_start,
         usenet_health,
         poll_waker,
     })

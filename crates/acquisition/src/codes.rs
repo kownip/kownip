@@ -5,7 +5,6 @@ moss_platform::error_codes! {
     INVALID_DOWNLOAD_CLIENT = "invalid_download_client", BAD_REQUEST, "The download client settings are invalid.";
     INVALID_INDEXER = "invalid_indexer", BAD_REQUEST, "The indexer settings are invalid.";
     INVALID_PATH_MAPPING = "invalid_path_mapping", BAD_REQUEST, "The remote path mapping is invalid.";
-    INVALID_REASON = "invalid_reason", BAD_REQUEST, "The reason is not one of the allowed values.";
     INVALID_REQUEST = "invalid_request", BAD_REQUEST, "The request for a title is invalid; `details.field` names the field.";
     INVALID_STATE = "invalid_state", BAD_REQUEST, "The state filter is not one of the allowed values.";
     // 403

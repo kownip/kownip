@@ -9,7 +9,6 @@ import { WatchPartyContext, type WatchParty } from '../watch-party/useWatchParty
 import { expectWire, makeWatchParty, makeMember, makeRoom } from '../watch-party/testing'
 import { TitleDetail } from './TitleDetail'
 import { type LoadedTitle, loadEpisode, loadSeason, loadSeriesEpisodes, loadSeriesProgress } from '../queries/titleCalls'
-import { resetWarmed } from '../fast-start/warm'
 import { acquisitionClient } from '../testAcquisition'
 
 vi.mock('../queries/titleCalls', async (importOriginal) => ({
@@ -34,7 +33,7 @@ beforeEach(() => {
   vi.stubGlobal('scrollTo', vi.fn())
   localStorage.setItem('kow.tip.slash', '1')
 })
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); resetWarmed() })
+afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const movie = { kind: 'movie', movie: { id: 'm1', library_id: 'l1', title: 'Dune', year: 2021, genres: [], runtime_s: 7000, files: [{ id: 'f1', playable: true, tracks: [] }], spoken_languages: [], production_companies: [], production_countries: [], keywords: [], ratings: [] } } as unknown as LoadedTitle
 const series = { kind: 'series', series: { id: 's1', library_id: 'l1', title: 'Ashfall', year: 2024, genres: [], seasons: [{ id: 'se1', number: 1 }], ratings: [] } } as unknown as LoadedTitle
@@ -352,7 +351,7 @@ test('without acquisition a title has no search and no monitoring, and moss is a
   expect(menu.firstElementChild).not.toHaveAttribute('role', 'separator')
   expect(menu.lastElementChild).not.toHaveAttribute('role', 'separator')
   expect(document.querySelector('.is-unmonitored')).toBeNull()
-  expect(server.calls.map((c) => c.path).filter((path) => /acquisition|fast-start|warm|monitoring|wanted/.test(path))).toEqual([])
+  expect(server.calls.map((c) => c.path).filter((path) => /acquisition|monitoring|wanted/.test(path))).toEqual([])
 })
 
 /* ---- the title actions in the phone's More menu ---- */
@@ -521,24 +520,6 @@ test('table: with the series not monitored there is no Monitored column and no r
   expect(within(table).queryByRole('button', { name: /^Monitor / })).toBeNull()
   // Nothing says why, so no row is greyed out.
   expect(table.querySelectorAll('.is-unmonitored')).toHaveLength(0)
-})
-
-/** Answers `GET /fast-start` with `flags` and a warm with 202; anything else is 404. Returns the warm calls. */
-function stubFastStart(flags: { hover: boolean; title_open: boolean }) {
-  const warms: string[] = []
-  vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
-    const path = String(url)
-    if (path.endsWith('/api/v1/fast-start')) return new Response(JSON.stringify({ ...flags, hover_dwell_ms: 500 }), { status: 200 })
-    if (path.includes('/warm?')) { warms.push(`${init?.method} ${path}`); return new Response(null, { status: 202 }) }
-    return new Response(JSON.stringify({ error: { code: 'not_found', message: 'no' } }), { status: 404 })
-  }))
-  return warms
-}
-
-test('a series warms by its own id: moss picks the episode', async () => {
-  const warms = stubFastStart({ hover: false, title_open: true })
-  mount(series, null)
-  await waitFor(() => expect(warms).toEqual(['POST /api/v1/items/s1/warm?reason=title_open']))
 })
 
 test('wide: a click on an episode brings the chips and the list to its resting place; a focus does not', async () => {

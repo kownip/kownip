@@ -211,9 +211,6 @@ pub struct AcquisitionDeps {
     /// Called after a download client is created or updated; the app makes
     /// the scanner forget remembered probe failures.
     pub download_clients_changed: Option<Arc<dyn Fn() + Send + Sync>>,
-    /// The download ahead user routes (`/api/v1/fast-start`,
-    /// `/api/v1/items/{id}/warm`).
-    pub fast_start: Option<Arc<moss_acquisition::fast_start_http::Handler>>,
 }
 
 /// The process log the request middleware writes through. Go logged both
@@ -879,9 +876,6 @@ fn acquisition_routes(
         )
     };
 
-    if let Some(fast_start) = acquisition.fast_start.clone() {
-        fast_start.routes(mux);
-    }
     let mut admin = moss_admin::acquisition::Handler::new(
         moss_acquisition::clients::store::Store::new(deps.db.clone()),
         moss_acquisition::quality::Store::new(deps.db.clone()),
@@ -1270,10 +1264,6 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
                 let scanner = Arc::clone(&app.scanner);
                 Arc::new(move || scanner.forget_probe_failures())
             }),
-            fast_start: Some(Arc::new(moss_acquisition::fast_start_http::Handler::new(
-                Arc::clone(&on.fast_start),
-                Arc::clone(&app.tasks),
-            ))),
         }),
         background: app.background().clone(),
         segments: Some(Arc::new(moss_metadata::segments::http::Handler::new(

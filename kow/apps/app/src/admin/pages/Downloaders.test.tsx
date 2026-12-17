@@ -26,7 +26,7 @@ const downloader = (over: Row = {}): Row => ({
 })
 
 const onDemand = (over: Row = {}): Row => {
-  const base = downloader({ id: 'd2', name: 'Usenet on demand', mode: 'on_demand', accounts: [account({ id: 'a9', idle_connections: 2 })], repair: 'on', on_unhealthy: 'research', fast_start: { fast_start: true }, prefetch: {}, ...over })
+  const base = downloader({ id: 'd2', name: 'Usenet on demand', mode: 'on_demand', accounts: [account({ id: 'a9', idle_connections: 2 })], repair: 'on', on_unhealthy: 'research', ...over })
   delete base.speed_limit_bytes_per_second
   delete base.paused
   delete base.resume_at
@@ -98,7 +98,6 @@ function fakeServer(opts: { clients?: Row[]; summaries?: Row[]; live?: Record<st
     if (one && one[2] === '/live') return opts.live?.[one[1]!] ? json(200, opts.live[one[1]!]) : json(404, { error: { code: 'not_found', message: 'no client' } })
     if (one && one[2] === '/pause') return json(200, { paused: method === 'PUT', resume_at: null })
     if (one && one[2] === '/dependents') return json(200, { files: 0, episodes: 0, movies: 0, open_grabs: 0 })
-    if (one && one[2] === '/fast-start') return json(200, { enabled: true, bytes_used: 1e9, bytes_limit: 2e10, entries: 4, full_entries: 4, ahead_entries: 1, hits_bytes: 0, miss_bytes: 0, skipped_bytes: 0, ceiling_bytes: 1e11, running: true })
     if (one && !one[2] && method === 'PUT') {
       clients = clients.map((c) => (c.id === one[1] ? { ...c, ...body } : c))
       return json(200, clients.find((c) => c.id === one[1]))
@@ -257,20 +256,20 @@ describe('a downloader page', () => {
     expect(body).toMatchObject({ kind: 'usenet', mode: 'download', speed_limit_bytes_per_second: 10_000_000, verify: 'header' })
     // The accounts go back by id, without a password, so the stored ones stay; nothing of an external client goes.
     expect(body.accounts).toEqual([{ id: 'a1', name: 'Newshosting', host: 'news.example', port: 563, use_tls: true, username: 'me', connections: 50, priority: 0, enabled: true }])
-    for (const key of ['host', 'port', 'use_tls', 'username', 'secret', 'fast_start', 'repair']) expect(body).not.toHaveProperty(key)
+    for (const key of ['host', 'port', 'use_tls', 'username', 'secret', 'repair']) expect(body).not.toHaveProperty(key)
   })
 
-  test('on demand: Streams, Cache and read-ahead, no Pause, no speed limit and no Queue', async () => {
+  test('on demand: Streams, no Pause, no speed limit and no Queue; Status has the article cache', async () => {
     use(fakeServer({ clients: [onDemand()], live: LIVE }))
     renderPage('/download/clients/d2')
     const strip = within(await screen.findByRole('region', { name: 'Downloader status' }))
-    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Streams', 'Cache and read-ahead', 'Accounts', 'Warnings', 'Status'])
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Streams', 'Accounts', 'Warnings', 'Status'])
     expect(strip.queryByRole('button', { name: 'Pause' })).toBeNull()
     expect(strip.queryByText('Speed limit')).toBeNull()
-    // Every open stream counts, also one the fast start store serves (activity counts only those reading the provider).
+    // The strip counts every open stream, also an idle one (activity counts only those reading from the provider now).
     expect(strip.getByText('3 open')).toBeTruthy()
-    fireEvent.click(screen.getByRole('tab', { name: 'Cache and read-ahead' }))
-    expect(await screen.findByText('1.0 GB of 20.0 GB')).toBeTruthy()
+    fireEvent.click(screen.getByRole('tab', { name: 'Status' }))
+    expect(await screen.findByRole('meter', { name: 'Article cache in use' })).toBeTruthy()
   })
 
   test('Streams lists the streamed files, the one reading first, then the idle ones newest first', async () => {
@@ -329,13 +328,12 @@ describe('a downloader page', () => {
 })
 
 describe('the settings of a downloader', () => {
-  test('download mode: General has the speed limit, the rail has Downloads and no Streaming, and fast start never shows', async () => {
+  test('download mode: General has the speed limit, the rail has Downloads and no Streaming', async () => {
     use(fakeServer({ live: LIVE }))
     renderPage('/download/clients/d1?settings=general')
     const dialog = within(await screen.findByRole('dialog', { name: 'Usenet download settings' }))
     expect(dialog.getAllByRole('tab').map((t) => t.textContent?.replace(/\d+$/, ''))).toEqual(['General', 'Accounts', 'Downloads', 'Routing'])
     expect(dialog.getByRole('switch', { name: 'Limit the download speed' })).toBeTruthy()
-    expect(dialog.queryByText('Fast start')).toBeNull()
     expect(dialog.queryByText('Connections kept open')).toBeNull()
   })
 
@@ -347,7 +345,7 @@ describe('the settings of a downloader', () => {
     expect(dialog.getByRole('tab', { name: 'General' })).toHaveAttribute('aria-selected', 'true')
     expect(dialog.queryByRole('switch', { name: 'Limit the download speed' })).toBeNull()
     fireEvent.click(dialog.getByRole('tab', { name: 'Streaming' }))
-    expect(await dialog.findByRole('switch', { name: 'Fast start' })).toBeTruthy()
+    expect(await dialog.findByRole('switch', { name: 'Repair with PAR2' })).toBeTruthy()
     expect(dialog.getByLabelText('Newshosting')).toHaveProperty('value', '2')
   })
 

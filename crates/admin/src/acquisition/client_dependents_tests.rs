@@ -23,7 +23,6 @@ use moss_acquisition::testing::client_dependents::{
 use moss_acquisition::usenet_health::Owner;
 use moss_catalog::{history, OWNER_MOVIE};
 use moss_download::engine_usenet::UsenetRuntimes;
-use moss_download::fast_start::{self, store_dir};
 use moss_platform::api;
 use moss_platform::identity::{with_user, User};
 use moss_platform::timestamp::Timestamp;
@@ -282,16 +281,6 @@ async fn deleting_one_of_two_usenet_clients_with_different_providers_needs_no_de
     both.sort();
     assert_eq!(running(&env.usenet).await, both);
 
-    // Keep fast-start data in B's store to prove deleting A does not touch it.
-    let b_runtime = env.usenet.get(&id_b).await.expect("B's downloader runs");
-    let b_store = Arc::clone(b_runtime.fast_start().unwrap());
-    b_store.put("aa01", 1024, 0, &[9u8; 64]);
-    let b_dir = store_dir(env.usenet.folder(), &id_b);
-    b_store.flushed().await;
-    assert_eq!(b_store.stats().bytes, 64);
-    assert!(b_dir.join("aa01.meta").exists());
-    assert!(b_dir.exists());
-
     let movie = env.movie("Film", true).await;
     let file = env
         .file(OWNER_MOVIE, &movie.id, "f1", Some(usenet_stream("1.mkv")))
@@ -326,13 +315,8 @@ async fn deleting_one_of_two_usenet_clients_with_different_providers_needs_no_de
     assert!(env.live(&file).await);
     assert!(env.plan().await.is_none());
 
-    // B's downloader alone runs, and its fast-start store stayed intact.
+    // B's downloader alone runs.
     assert_eq!(running(&env.usenet).await, vec![id_b.clone()]);
-    assert!(b_dir.exists());
-    assert_eq!(
-        fast_start::disk_stats(&b_dir, &b.engine_settings().unwrap()).bytes,
-        b_store.stats().bytes
-    );
 
     // Now B is the last Usenet client: deleting it reports the file and requires `?dependents=`.
     let (status, counts) = env

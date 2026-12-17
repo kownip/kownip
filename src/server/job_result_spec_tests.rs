@@ -4,7 +4,6 @@ use serde_json::Value;
 
 use super::spec_check::Spec;
 use moss_acquisition::client_redownload::{self, Report};
-use moss_acquisition::fast_start::{self, Outcome as FastOutcome};
 use moss_acquisition::requests;
 use moss_acquisition::titles::{self, JobResult, OutcomeKind, SearchRecord, TitleKind};
 use moss_acquisition::usenet_health::{self, TickResult};
@@ -232,24 +231,6 @@ fn rss_results() -> Vec<Value> {
     ]
 }
 
-fn fast_start_results() -> Vec<Value> {
-    [
-        FastOutcome::Gone,
-        FastOutcome::NotUsenet,
-        FastOutcome::NoProvider,
-        FastOutcome::Off,
-        FastOutcome::Poisoned,
-        FastOutcome::Full,
-        FastOutcome::NoRoom,
-        FastOutcome::Filled { bytes: 1 << 20 },
-        FastOutcome::Cancelled,
-        FastOutcome::InProgress,
-    ]
-    .iter()
-    .map(|o| serde_json::to_value(o).unwrap())
-    .collect()
-}
-
 fn usenet_health_results() -> Vec<Value> {
     vec![serde_json::to_value(TickResult {
         checked: 5,
@@ -329,7 +310,6 @@ fn kinds() -> Vec<(&'static str, &'static str, Vec<Value>)> {
         ("wanted-missing", "WantedJobResult", wanted_results()),
         ("wanted-cutoff", "WantedJobResult", wanted_results()),
         ("rss-sync", "RssSyncJobResult", rss_results()),
-        (fast_start::JOB, "FastStartJobResult", fast_start_results()),
         (
             usenet_health::JOB,
             "UsenetHealthJobResult",

@@ -7,7 +7,6 @@ import { AppRoutes } from '../App'
 import { deleteTitleNow } from '../title/dropTitle'
 import { PlayerProvider } from '../player/PlayerHost'
 import { seriesAnswer, seriesFixtureAnswer } from '../title/seriesFixture'
-import { resetWarmed } from '../fast-start/warm'
 import { acquisitionClient } from '../testAcquisition'
 
 let uninstallModality: () => void
@@ -20,8 +19,6 @@ afterEach(() => {
   uninstallModality()
   cleanup()
   vi.unstubAllGlobals()
-  resetWarmed()
-  fastStart = FAST_START_OFF
   gone.clear()
   for (const key of Object.keys(localStorage)) if (key.startsWith('kow.home.')) localStorage.removeItem(key)
   rowGate = undefined
@@ -54,9 +51,6 @@ let justAdded: object[] | undefined
 let rowDelay = 0
 /** While set, moss does not answer for the series Ashfall Tapes (the hero's detail). */
 let heroGate: Promise<void> | undefined
-/** The answer to `GET /fast-start`. */
-const FAST_START_OFF = { hover: false, title_open: false, hover_dwell_ms: 500 }
-let fastStart = FAST_START_OFF
 
 /** moss's answer to starting playback of a file it remuxes, with no subtitle and no skip segments. */
 const PLAYBACK = {
@@ -81,8 +75,6 @@ async function home(withPlayer = false, continueGate?: Promise<void>, backdrop =
     if (justAdded && path.includes('/api/v1/rows/just_added')) return json({ items: justAdded, has_more: false })
     if (justAdded && path.includes('/api/v1/continue-watching')) return json({ items: [] })
     if (noTitles && /\/api\/v1\/(continue-watching|collections|rows|libraries\/)/.test(path)) return json({ items: [], has_more: false })
-    if (path.includes('/api/v1/fast-start')) return json(fastStart)
-    if (path.includes('/warm?')) return new Response(null, { status: 202 })
     // Continue watching: an episode of Ashfall Tapes (S2 E4) and the movie Saltmarsh.
     if (path.includes('/api/v1/continue-watching')) { await continueGate; return json({ items: [
       { item_id: 'e1', kind: 'episode', series_id: 't1', season_number: 2, episode_number: 4, title: 'Ashfall Tapes', year: 2024, library_id: 'l1', genres: ['Drama'], poster_url: '/api/v1/images/t1', tagline: 'Play it back.', overview: 'A box of tapes turns up in the ash.', ...(initialBackdrop ? { backdrop_url: '/api/v1/images/initial' } : {}), position_ms: 600_000, duration_ms: 2_400_000, updated_at: '2026-11-04T00:00:00Z', next_episode: null, next_missing: null },
@@ -267,17 +259,6 @@ test('fetches a library shelf near the viewport, unloads it, and restores cached
   intersect(true)
   expect(screen.getByRole('heading', { name: 'Films' })).toBeInTheDocument()
   expect(calls()).toHaveLength(1)
-})
-
-test('with hover off, resting on a card does not warm', async () => {
-  fastStart = { hover: false, title_open: true, hover_dwell_ms: 100 }
-  const shelf = await home()
-  await screen.findByRole('region', { name: /Resume.*Ashfall Tapes/i })
-  await waitFor(() => expect(fetched.some((call) => call.includes('/api/v1/fast-start'))).toBe(true))
-  const card = (await shelf('Continue watching').findByRole('button', { name: /^Saltmarsh/ })).closest('.hm-card')!
-  fireEvent.pointerEnter(card, { pointerType: 'mouse' })
-  await act(() => new Promise((resolve) => setTimeout(resolve, 200)))
-  expect(fetched.filter((call) => call.includes('/warm?'))).toEqual([])
 })
 
 test('keyboard focus changes the hero without waiting for the hover dwell', async () => {

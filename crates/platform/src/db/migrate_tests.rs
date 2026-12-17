@@ -55,6 +55,10 @@ const FROZEN: &[(&str, &str)] = &[
         "0009_watch_party",
         "d02200c92d320c3edee692093906b169fd6abf07722406e01acf0dbfa59bfb19",
     ),
+    (
+        "0010_remove_fast_start",
+        "42cbb5946f6c4ee671087a52a8bedabb263d450d27fd8b821ad79adf3df1f385",
+    ),
 ];
 
 type Migrations = Vec<(&'static str, &'static str)>;
@@ -1160,7 +1164,7 @@ async fn the_downloaders_migration_moves_each_client_onto_its_own_downloader() {
     insert_stream_file(db, "fu", "usenet").await;
     insert_stream_file(db, "ft", "torrent").await;
 
-    migrate_with(db, MIGRATIONS).await.unwrap();
+    migrate_with(db, through("0008_downloaders")).await.unwrap();
 
     let gone = ["on_demand", "connections", "idle_connections"];
     let od = body_of(db, "od").await;
@@ -1278,4 +1282,94 @@ async fn a_stream_file_without_an_on_demand_client_goes_to_the_first_usenet_clie
     migrate_with(db, MIGRATIONS).await.unwrap();
     assert_eq!(stream_client(db, "fu").await.as_deref(), Some("first"));
     assert_eq!(stream_client(db, "ft").await, None);
+}
+
+/// `0010_remove_fast_start` takes the fast start and download ahead settings out
+/// of the built-in Usenet clients and deletes the `fast-start` jobs with their
+/// tasks and log lines. Every other key of a client, every other client and
+/// every other job, task and log line stay as they were.
+#[tokio::test]
+async fn removing_fast_start_strips_its_settings_and_jobs_and_keeps_the_rest() {
+    let test = dbtest::open_empty_db().await;
+    let db = test.db();
+    migrate_with(db, through("0009_watch_party")).await.unwrap();
+    let on_demand = serde_json::json!({
+        "name": "News", "kind": "usenet", "host": "", "port": 0, "use_tls": false,
+        "url_base": "", "username": "", "category": "kownip", "priority": 1,
+        "enabled": true, "remove_completed": true, "remove_failed": true,
+        "mode": "on_demand",
+        "accounts": [{"id": "a1", "name": "News", "host": "news.example", "port": 563,
+            "use_tls": true, "username": "u", "connections": 20, "idle_connections": 3,
+            "priority": 0, "enabled": true}],
+        "verify": "full", "repair": "off", "on_unhealthy": "nothing",
+        "fast_start": {"fast_start": false, "fast_start_bytes": 7000000000_i64,
+            "fast_start_head_bytes": 33554432, "fast_start_tail_bytes": 2097152,
+            "fast_start_max_age_days": 0},
+        "prefetch": {"prefetch_continue": true, "prefetch_next_episode": true,
+            "prefetch_hover": false, "prefetch_title_open": true, "prefetch_connections": 4,
+            "prefetch_hover_dwell_ms": 500, "prefetch_per_minute": 30},
+        "tags": []
+    });
+    insert_client(db, "od", &on_demand.to_string()).await;
+    let download = client_body_0007("usenet", r#","mode":"download","verify":"full""#);
+    insert_client(db, "dl", &download).await;
+    let sab = client_body_0007("sabnzbd", "");
+    insert_client(db, "sab", &sab).await;
+    for (job, kind) in [("j-fast", "fast-start"), ("j-scan", "scan")] {
+        exec(
+            db,
+            &format!(
+                "INSERT INTO jobs (id, kind, key, priority, state, created_at) \
+                 VALUES ('{job}', '{kind}', '{kind}', 1, 'failed', 1)"
+            ),
+        )
+        .await;
+        exec(
+            db,
+            &format!(
+                "INSERT INTO job_logs (job_id, seq, at, level, message) \
+                 VALUES ('{job}', 1, 1, 'info', 'started')"
+            ),
+        )
+        .await;
+    }
+    for (task, job, kind) in [
+        ("t-fill", "'j-fast'", "fast_start.prefetch"),
+        ("t-warm", "NULL", "fast_start.warm"),
+        ("t-scan", "'j-scan'", "scan.walk"),
+    ] {
+        exec(
+            db,
+            &format!(
+                "INSERT INTO tasks (id, job_id, kind, key, payload, priority, state, run_after, created_at) \
+                 VALUES ('{task}', {job}, '{kind}', '{task}', '{{}}', 1, 'failed', 1, 1)"
+            ),
+        )
+        .await;
+    }
+
+    migrate_with(db, MIGRATIONS).await.unwrap();
+
+    let mut kept = on_demand.clone();
+    let fields = kept.as_object_mut().unwrap();
+    fields.remove("fast_start");
+    fields.remove("prefetch");
+    assert_eq!(body_of(db, "od").await, kept);
+    let unchanged = |body: &str| serde_json::from_str::<serde_json::Value>(body).unwrap();
+    assert_eq!(body_of(db, "dl").await, unchanged(&download));
+    assert_eq!(body_of(db, "sab").await, unchanged(&sab));
+    let ids = |query: &'static str| async move {
+        let mut ids: Vec<String> = db
+            .fetch_all(query)
+            .await
+            .unwrap()
+            .iter()
+            .map(|row| row.get::<String>("id").unwrap())
+            .collect();
+        ids.sort();
+        ids
+    };
+    assert_eq!(ids("SELECT id FROM jobs").await, ["j-scan"]);
+    assert_eq!(ids("SELECT id FROM tasks").await, ["t-scan"]);
+    assert_eq!(ids("SELECT job_id AS id FROM job_logs").await, ["j-scan"]);
 }

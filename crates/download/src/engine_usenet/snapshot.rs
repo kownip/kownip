@@ -132,7 +132,7 @@ pub struct UsenetSnapshot {
     pub speed_limit_bytes_per_second: Option<u64>,
     /// Bytes per second its accounts delivered over the last few seconds, for every
     /// download, stream, probe and check. Bytes a stream reads from the shared cache
-    /// or the fast start store are not in it (each stream's own rate has them).
+    /// are not in it (each stream's own rate has them).
     pub rate_bytes_per_second: u64,
     /// The bytes its accounts delivered in each of the last 300 seconds, oldest first.
     pub rate_history: Vec<u64>,
@@ -201,6 +201,17 @@ impl FreeSpace {
             (None, None) => None,
         }
     }
+}
+
+/// The space free for a user on the volume that holds `dir` (or, when `dir` does not
+/// exist yet, its nearest folder that does). `None` when the volume cannot be read.
+pub(super) fn free_bytes(dir: &Path) -> Option<u64> {
+    let mut probe = dir;
+    while !probe.exists() {
+        probe = probe.parent()?;
+    }
+    let stats = rustix::fs::statvfs(probe).ok()?;
+    Some(stats.f_bavail.saturating_mul(stats.f_frsize))
 }
 
 fn at_unix_ms(ms: i64) -> SystemTime {

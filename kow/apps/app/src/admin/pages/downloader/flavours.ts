@@ -3,7 +3,7 @@
 import { modeOf, type Downloader, type DownloaderMode } from '../../api/queries/downloader'
 
 /** The tabs of a downloader's page, in the order they show. */
-export type Part = 'queue' | 'streams' | 'cache' | 'accounts' | 'torrents' | 'warnings' | 'status'
+export type Part = 'queue' | 'streams' | 'accounts' | 'torrents' | 'warnings' | 'status'
 /** The sections of a downloader's settings, in the order of the rail. */
 export type SectionId = 'general' | 'accounts' | 'downloads' | 'streaming' | 'routing'
 
@@ -18,13 +18,13 @@ interface Flavour {
 
 export const FLAVOURS: Record<FlavourId, Flavour> = {
   usenet_download: { label: 'Usenet download', parts: ['queue', 'accounts', 'warnings', 'status'], sections: ['general', 'accounts', 'downloads', 'routing'] },
-  usenet_on_demand: { label: 'Usenet on demand', parts: ['streams', 'cache', 'accounts', 'warnings', 'status'], sections: ['general', 'accounts', 'streaming', 'routing'] },
+  usenet_on_demand: { label: 'Usenet on demand', parts: ['streams', 'accounts', 'warnings', 'status'], sections: ['general', 'accounts', 'streaming', 'routing'] },
   torrent_download: { label: 'Torrent download', parts: ['torrents', 'status'], sections: ['general', 'downloads', 'routing'] },
   torrent_on_demand: { label: 'Torrent on demand', parts: ['torrents', 'status'], sections: ['general', 'routing'] },
 }
 
 export const PART_LABELS: Record<Part, string> = {
-  queue: 'Queue', streams: 'Streams', cache: 'Cache and read-ahead', accounts: 'Accounts', torrents: 'Torrents', warnings: 'Warnings', status: 'Status',
+  queue: 'Queue', streams: 'Streams', accounts: 'Accounts', torrents: 'Torrents', warnings: 'Warnings', status: 'Status',
 }
 
 export const SECTION_LABELS: Record<SectionId, string> = {

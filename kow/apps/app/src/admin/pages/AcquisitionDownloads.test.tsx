@@ -21,7 +21,7 @@ const NO_DEPENDENTS: Dependents = { files: 0, episodes: 0, movies: 0, open_grabs
 
 /** `dependents`: what `GET .../dependents` answers. `conflict`: the counts of a 409 `client_has_dependents` that a
     DELETE or PUT without `?dependents=` gets. */
-function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: unknown[] = [], extraRequests: Record<string, unknown>[] = [], opts: { dependents?: Dependents; conflict?: Dependents; fastStart?: Record<string, Record<string, unknown>>; requestsOnly?: boolean; indexer?: Record<string, unknown>; search?: Record<string, unknown>; indexerTest?: Record<string, unknown> } = {}) {
+function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: unknown[] = [], extraRequests: Record<string, unknown>[] = [], opts: { dependents?: Dependents; conflict?: Dependents; requestsOnly?: boolean; indexer?: Record<string, unknown>; search?: Record<string, unknown>; indexerTest?: Record<string, unknown> } = {}) {
   const calls: { method: string; path: string; url: string; body: Record<string, unknown> }[] = []
   let indexers = [{
     id: 'i1', name: 'Feed', kind: 'newznab', protocol: 'usenet', base_url: 'https://feed.example', api_path: '/api', api_key_set: true, secret_problem: null as string | null,
@@ -96,15 +96,6 @@ function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: un
     if (path === '/api/v1/admin/download-clients' && method === 'POST') return json(201, { ...clients[0]!, ...body, id: 'c2' })
     if (path === '/api/v1/admin/download-clients') return json(200, { items: clients })
     if (path.startsWith('/api/v1/admin/download-clients/') && path.endsWith('/dependents')) return json(200, opts.dependents ?? NO_DEPENDENTS)
-    if (path.startsWith('/api/v1/admin/download-clients/') && path.endsWith('/fast-start')) {
-      const stats = opts.fastStart?.[path.split('/')[5]!]
-      if (!stats) return json(404, { error: { code: 'not_found', message: 'no client' } })
-      if (method === 'DELETE') {
-        Object.assign(stats, { bytes_used: 0, entries: 0, full_entries: 0, ahead_entries: 0 })
-        return new Response(null, { status: 204 })
-      }
-      return json(200, stats)
-    }
     if (path.startsWith('/api/v1/admin/download-clients/') && (method === 'PUT' || method === 'DELETE') && opts.conflict && !url.includes('dependents=')) {
       return json(409, { error: { code: 'client_has_dependents', message: 'Library files stream from the download client.', details: opts.conflict } })
     }

@@ -64,11 +64,6 @@ checks=(
     'StreamPool|Bug = "closebusy"|StreamInUseStaysOpen'
     'StreamPool|Bug = "noturn"|EveryReadEnds'
     'StreamPool|Bug = "keeplast"|IdlePoolLetsGo'
-    'FastStartVerified||pass'
-    'FastStartVerified|Bug = "nocheck"|StoreEndsClean'
-    'FastStartVerified|Bug = "abort"|StoreEndsClean'
-    'FastStartVerified|Bug = "latecheck"|StoreEndsClean'
-    'FastStartVerified|MaxOutages = 1|StoreEndsClean|open finding 3'
 )
 
 command -v "$java_bin" >/dev/null || {

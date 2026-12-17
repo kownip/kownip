@@ -202,10 +202,8 @@ pub async fn for_stream(
 /// Moves what was kept per provider account before each downloader had its
 /// own: the saved jobs under `<folder>/.jobs/<host:port:user>/` go to the
 /// client of the grab that has the job (`grabs.client_item_id`), else to the
-/// first client by priority with an account of that provider; the fast start
-/// store of a provider goes to the first on-demand client by priority with an
-/// account of it. Stores no client owns are deleted. Moving again finds
-/// nothing to move. Call it at start, before any downloader starts.
+/// first client by priority with an account of that provider. Moving again
+/// finds nothing to move. Call it at start, before any downloader starts.
 pub async fn move_legacy_files(db: &Db, runtimes: &UsenetRuntimes) -> Result<(), String> {
     let store = ClientStore::new(db.clone());
     let mut clients: Vec<_> = store
@@ -245,62 +243,21 @@ pub async fn move_legacy_files(db: &Db, runtimes: &UsenetRuntimes) -> Result<(),
     }
     let folder = runtimes.folder().to_path_buf();
     let current: HashSet<String> = ids.iter().map(|id| engine_usenet::safe(id)).collect();
-    let moved = {
-        let folder = folder.clone();
-        tokio::task::spawn_blocking(move || {
-            engine_usenet::move_legacy_jobs(&folder, &current, |dir, job| {
-                by_job.get(job).or_else(|| by_dir.get(dir)).cloned()
-            })
+    let moved = tokio::task::spawn_blocking(move || {
+        engine_usenet::move_legacy_jobs(&folder, &current, |dir, job| {
+            by_job.get(job).or_else(|| by_dir.get(dir)).cloned()
         })
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| format!("cannot move the saved jobs: {e}"))?
-    };
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| format!("cannot move the saved jobs: {e}"))?;
     if moved > 0 {
         tracing::info!(
             jobs = moved,
             "usenet engine: saved jobs moved to their downloaders"
         );
     }
-
-    // Fast start stores: provider key → the first on-demand client with it.
-    let mut stores: Vec<(std::path::PathBuf, std::path::PathBuf)> = Vec::new();
-    let mut claimed = HashSet::new();
-    for c in clients.iter().filter(|c| c.settings.usenet_on_demand()) {
-        for a in &c.settings.accounts {
-            let from = moss_download::fast_start::legacy_store_dir(&folder, &key_of(a));
-            if claimed.insert(from.clone()) {
-                stores.push((from, moss_download::fast_start::store_dir(&folder, &c.id)));
-            }
-        }
-    }
-    let owned: HashSet<std::path::PathBuf> = clients
-        .iter()
-        .filter(|c| c.settings.usenet_on_demand())
-        .map(|c| moss_download::fast_start::store_dir(&folder, &c.id))
-        .collect();
-    tokio::task::spawn_blocking(move || -> std::io::Result<()> {
-        for (from, to) in stores {
-            if from.is_dir() && !to.exists() {
-                if let Some(parent) = to.parent() {
-                    std::fs::create_dir_all(parent)?;
-                }
-                std::fs::rename(&from, &to)?;
-            }
-        }
-        let Ok(entries) = std::fs::read_dir(folder.join("fast-start")) else {
-            return Ok(());
-        };
-        for entry in entries.flatten() {
-            if entry.file_type()?.is_dir() && !owned.contains(&entry.path()) {
-                std::fs::remove_dir_all(entry.path())?;
-            }
-        }
-        Ok(())
-    })
-    .await
-    .map_err(|e| e.to_string())?
-    .map_err(|e| format!("cannot move the fast start stores: {e}"))
+    Ok(())
 }
 
 #[cfg(test)]

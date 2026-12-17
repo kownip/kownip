@@ -1,7 +1,7 @@
 import type { Job } from '../api/queries/jobs'
 import type { Library } from '../api/queries/libraries'
 import type { components } from '@kow/shared'
-import { formatBytes, isMetadataResult, isScanResult } from './librariesModel'
+import { isMetadataResult, isScanResult } from './librariesModel'
 
 /** One row of the jobs table: the job and the library it runs on, if that library still exists. */
 export interface JobRow {
@@ -16,7 +16,7 @@ export const canRerun = (row: JobRow): boolean =>
 export const KIND_WORD: Record<Job['kind'], string> = {
   scan: 'Scan', metadata: 'Metadata', reindex: 'Search reindex', 'title-search': 'Title search', 'title-move': 'Title move',
   'request-search': 'Request search', 'wanted-missing': 'Missing search', 'wanted-cutoff': 'Cutoff search', 'rss-sync': 'RSS sync',
-  'fast-start': 'Fast start', 'usenet-health': 'Usenet health check', 'download-client-redownload': 'Client redownload',
+  'usenet-health': 'Usenet health check', 'download-client-redownload': 'Client redownload',
   export_strm: '.strm export', segments: 'Intro and credits detection', 'segments.now': 'Intro and credits detection (now)',
   'segments.community': 'Community segments',
   'tasks.prune': 'Job history cleanup', 'metadata.sweep': 'Title data cleanup', 'logs.purge': 'Log cleanup',
@@ -75,7 +75,6 @@ export const FILTER_LABEL: Record<JobFilter, string> = {
   'wanted-missing': 'Missing searches',
   'wanted-cutoff': 'Cutoff searches',
   'rss-sync': 'RSS syncs',
-  'fast-start': 'Fast starts',
   'usenet-health': 'Usenet health checks',
   'download-client-redownload': 'Client redownloads',
   export_strm: '.strm exports',
@@ -115,7 +114,6 @@ const KIND_TARGET: Partial<Record<Job['kind'], string>> = {
   'wanted-missing': 'Monitored titles',
   'wanted-cutoff': 'Monitored titles',
   'rss-sync': 'Enabled indexers',
-  'fast-start': 'Usenet streams',
   'usenet-health': 'Usenet streams',
   'download-client-redownload': 'A removed download client',
   export_strm: 'Every library',
@@ -213,7 +211,6 @@ export const KIND_ABOUT: Record<Job['kind'], string> = {
   'wanted-missing': 'Searches for monitored items that have no file',
   'wanted-cutoff': 'Searches for better releases of items below their quality cutoff',
   'rss-sync': 'Reads the newest releases of every indexer and grabs wanted ones',
-  'fast-start': 'Stores the start of Usenet streams so they play at once',
   'usenet-health': 'Checks that the articles of Usenet streams are still there',
   'download-client-redownload': 'Removes the files of a gone download client and searches again',
   export_strm: 'Writes a .strm file for every title, for other players',
@@ -227,20 +224,6 @@ export const KIND_ABOUT: Record<Job['kind'], string> = {
   'usenet.layouts': 'Keeps the Usenet post lists in step with the library',
   'downloads.refresh': 'Reads the download clients\' queues and imports finished downloads',
   'requests.sweep': 'Searches again for wanted requests not searched recently',
-}
-
-/** How a fast-start fetch ended, by `outcome`. */
-const FAST_START: Record<Schemas['FastStartJobResult']['outcome'], string> = {
-  gone: 'The file left the library',
-  not_usenet: 'Not a Usenet stream',
-  no_provider: 'No Usenet client is on',
-  off: 'Fast start is off',
-  poisoned: 'The file is marked broken',
-  full: 'Everything was already stored',
-  no_room: 'No room left in the store',
-  filled: 'Stored the start',
-  cancelled: 'Stopped',
-  in_progress: 'Another fetch of the file was running',
 }
 
 const parts = (...p: (string | false | undefined)[]) => p.filter(Boolean).join(' · ')
@@ -282,10 +265,6 @@ export function resultSummary(job: Job): string | undefined {
       return parts(`${num(read)} of ${num(x.indexers.length)} indexers read`, count(x.new_items, 'new release'),
         x.matched > 0 && `${num(x.matched)} for wanted items`, `${num(x.grabbed)} grabbed`,
         x.nothing_accepted > 0 && `${num(x.nothing_accepted)} nothing accepted`, x.failed > 0 && `${num(x.failed)} failed`)
-    }
-    case 'fast-start': {
-      const f = r as Schemas['FastStartJobResult']
-      return f.outcome === 'filled' && f.bytes ? `Stored the first ${formatBytes(f.bytes)}` : FAST_START[f.outcome]
     }
     case 'usenet-health': {
       const u = r as Schemas['UsenetHealthJobResult']

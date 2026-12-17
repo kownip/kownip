@@ -184,7 +184,6 @@ async fn off_starts_no_acquisition_timers_or_jobs() {
         [
             "downloads.refresh",
             "requests.sweep",
-            "usenet.fast_start",
             "usenet.health",
             "wanted.cutoff",
             "wanted.missing",

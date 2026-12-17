@@ -194,8 +194,8 @@ now, and the old `/releases/settings/<tab>` and `/download/settings/<tab>` links
   end) and the tabs (`SettingsTabs`, `?part=`). Usenet download: **Queue** (a `dl-table`, a row opens to its detail;
   `?job=<id>` opens it, scrolls to it and lights it once), **Accounts** (a card for each account in priority order,
   Primary, Fallback 1…, with "Shares load with" at equal priority), **Warnings** (a count after the tab), **Status**.
-  Usenet on demand: **Streams** (a summary line, then the checks), **Cache and read-ahead**, **Accounts**,
-  **Warnings**, **Status**; no pause and no limit. Torrent: **Torrents**, **Status**. The **Settings** button opens
+  Usenet on demand: **Streams** (a summary line, then the checks), **Accounts**, **Warnings**, **Status**; no pause
+  and no limit. Torrent: **Torrents**, **Status**. The **Settings** button opens
   the downloader's settings dialog (`pages/downloader/settings/`, `?settings=general|accounts|downloads|streaming|routing`,
   `&account=<id|new>`; state lives in the address, `useSettingsLink`): a centred `FormSections` dialog whose sections
   each save on their own (`useSettingsForm`: the whole client input with the section's fields; a refusal shows under

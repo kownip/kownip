@@ -12,7 +12,6 @@ import { useInTitleSheet } from './TitleSheet'
 import { ActionRow, LabelledAction, LabelledMenu, PlayLeft, PlayRow } from './LabelledActions'
 import { type LoadedTitle } from '../queries/titleCalls'
 import { libraryQuery, seriesProgressQuery } from '../queries/titles'
-import { useFastStart, warm } from '../fast-start/warm'
 import { isPartial, resumeAt } from './playback'
 import { SeriesLanguages } from './SeriesLanguages'
 import { mainFile, useTitleMore } from './titleMore'
@@ -51,9 +50,6 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
   const inSheet = useInTitleSheet()
   useLayoutEffect(() => { if (!reveal && !inSheet) window.scrollTo(0, 0) }, [info.id, reveal, inSheet])
   const lib = useQuery(libraryQuery(info.library_id))
-  // Download ahead: opening the page warms the file Play would start.
-  const warmOnOpen = useFastStart()?.title_open
-  useEffect(() => { if (warmOnOpen) warm(info.id, 'title_open') }, [info.id, warmOnOpen])
   const navigate = useNavigate()
   // Escape leaves the page, which is Back. An open menu, dialog or text field can keep the key. The episode and
   // hero toggles also use aria-expanded for their inline layout and should still allow Back.

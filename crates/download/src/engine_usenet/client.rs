@@ -48,8 +48,6 @@ pub struct DownloaderConfig {
     pub id: String,
     /// The enabled accounts.
     pub servers: Vec<Server>,
-    /// Fast start and download ahead; `None` (download mode) keeps no store.
-    pub fast_start: Option<crate::fast_start::Settings>,
     /// The pause the downloader starts with. A running downloader takes a new
     /// one through [`super::UsenetRuntime::apply_controls`].
     pub pause: Option<super::Pause>,
@@ -65,7 +63,6 @@ impl DownloaderConfig {
         DownloaderConfig {
             id: connection.client_id.clone(),
             servers: connection.servers.clone(),
-            fast_start: connection.fast_start,
             pause: connection.pause,
             speed_limit: connection.speed_limit,
         }

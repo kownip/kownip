@@ -64,8 +64,6 @@ async fn off_has_none_of_the_acquisition_routes() {
         "DELETE /api/v1/requests/x",
         "GET /api/v1/titles/x/acquisition",
         "POST /api/v1/admin/requests/x/approve",
-        "GET /api/v1/fast-start",
-        "POST /api/v1/items/x/warm",
         "GET /api/v1/admin/indexers",
         "POST /api/v1/admin/indexer-tests",
         "GET /api/v1/admin/download-clients",

@@ -353,7 +353,6 @@ mod tests {
                     idle_connections: 0,
                     priority: 0,
                 }],
-                fast_start: None,
                 pause: None,
                 speed_limit: None,
             })

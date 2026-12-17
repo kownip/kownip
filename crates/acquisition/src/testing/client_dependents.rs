@@ -110,8 +110,6 @@ pub fn settings(name: &str, kind: &str, host: &str, username: &str) -> ClientSet
         verify: None,
         repair: None,
         on_unhealthy: None,
-        fast_start: None,
-        prefetch: None,
         paused: false,
         resume_at: None,
         on_import_failure: None,

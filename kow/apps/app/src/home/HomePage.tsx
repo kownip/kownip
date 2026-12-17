@@ -17,7 +17,6 @@ import { usePhoneLayout } from '../phone/PhoneChrome'
 import { heroBackdropSrc, heroLogoSrc, heroPictures, heroReadyQuery, picturesOf, seedHeroes, type ReadyHero } from './heroReady'
 import { heroArtQuery } from '../queries/titles'
 import { PhoneHero } from './PhoneHero'
-import { useFastStart, warm } from '../fast-start/warm'
 import { HomeEmpty } from './HomeEmpty'
 import './HomePage.css'
 import '../phone/backdropScroll.css'
@@ -136,10 +135,6 @@ export function HomeBody({ chrome, data, top, embedded, hero: showHero = true }:
   const previewRequest = useRef(0)
   const pointerPreviewRequest = useRef<number | undefined>(undefined)
   const focusPreviewRequest = useRef<number | undefined>(undefined)
-  // Download ahead: a pointer that rests on a card for the server's dwell warms the title it would play.
-  const fastStart = useFastStart()
-  const warmTimer = useRef<number | undefined>(undefined)
-  useEffect(() => () => window.clearTimeout(warmTimer.current), [])
   useEffect(() => {
     const pending = previewRequest
     const mode = () => { if (isKeyboardInput()) { pending.current++; pendingStep.current = undefined } }
@@ -241,10 +236,6 @@ export function HomeBody({ chrome, data, top, embedded, hero: showHero = true }:
     }
   }, [client, heroRowKey, resumeReady, rowsReady])
   const preview = useHeroIntent<Title>(hero, (item, source) => {
-    if (source === 'pointer') {
-      window.clearTimeout(warmTimer.current)
-      if (fastStart?.hover) warmTimer.current = window.setTimeout(() => warm(item.id, 'hover'), fastStart.hover_dwell_ms)
-    }
     pendingStep.current = undefined
     const requestId = ++previewRequest.current
     pointerPreviewRequest.current = source === 'pointer' ? requestId : undefined
@@ -268,7 +259,6 @@ export function HomeBody({ chrome, data, top, embedded, hero: showHero = true }:
       : Promise.resolve()
     void Promise.all([client.fetchQuery(heroReadyQuery(client, item)), hoverSettled]).then(show)
   }, () => {
-    window.clearTimeout(warmTimer.current)
     if (pointerPreviewRequest.current === previewRequest.current) previewRequest.current++
     pointerPreviewRequest.current = undefined
   }, () => {
