@@ -7,7 +7,7 @@ description: "Formally verify what several clients that watch the same video at 
 
 Viewers of one video share almost everything below their HTTP request. That makes a second viewer cheap, and it means one viewer's failure, seek or disconnect can reach the others. These models check that it does not.
 
-**Sync commit:** `6268f628`, plus the changes that were committed together with this skill. At the first use after that commit, replace the hash here with it.
+**Sync commit:** `7d7e0f9c`, plus the changes that were committed together with this skill. At the first use after that commit, replace the hash here with it.
 
 ## When this applies
 
