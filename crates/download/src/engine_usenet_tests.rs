@@ -967,6 +967,32 @@ async fn a_timed_pause_reports_when_it_ends() {
     assert_eq!(runtime.pause(), None);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn controls_read_and_applied_together_and_a_failed_read_changes_nothing() {
+    let folder = tempfile::tempdir().unwrap();
+    let runtime = UsenetRuntime::new(folder.path().to_path_buf());
+    runtime
+        .apply_controls(async { Ok::<_, ()>((Some(Pause::Indefinite), Some(4096))) })
+        .await
+        .unwrap();
+    assert_eq!(runtime.pause(), Some(Pause::Indefinite));
+    assert_eq!(runtime.speed_limit(), Some(4096));
+
+    let failed = runtime
+        .apply_controls(async { Err::<(Option<Pause>, Option<u64>), _>("gone") })
+        .await;
+    assert_eq!(failed, Err("gone"));
+    assert_eq!(runtime.pause(), Some(Pause::Indefinite));
+    assert_eq!(runtime.speed_limit(), Some(4096));
+
+    runtime
+        .apply_controls(async { Ok::<_, ()>((None, None)) })
+        .await
+        .unwrap();
+    assert_eq!(runtime.pause(), None);
+    assert_eq!(runtime.speed_limit(), None);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_speed_limit_slows_downloads_and_not_playback_and_a_change_applies_at_once() {
     let data = mkv(ARTICLE * 8);

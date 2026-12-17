@@ -3,6 +3,7 @@
 //! Hosts end in `.invalid`, so no provider is ever reached.
 
 use std::sync::Arc;
+use std::time::{Duration, SystemTime};
 
 use axum::body::Body;
 use http::{Method, Request, StatusCode};
@@ -10,13 +11,18 @@ use http_body_util::BodyExt as _;
 use serde_json::{json, Value};
 use tower::ServiceExt as _;
 
+use super::downloader_tests::{server, settings};
 use super::Handler;
 use moss_acquisition::clients::downloader::Pause;
 use moss_acquisition::clients::store::Store;
-use moss_download::engine_usenet::UsenetRuntime;
+use moss_acquisition::usenet_health::sync_runtime;
+use moss_download::engine_usenet::{Pause as EnginePause, UsenetEngine, UsenetRuntime};
+use moss_download::usenet_testkit::{mkv, nzb_of, posted, LoopbackServer};
+use moss_download::Verify;
 use moss_platform::api;
 use moss_platform::db::dbtest;
 use moss_platform::identity::{with_user, User};
+use moss_platform::secrets::Secret;
 use moss_platform::timestamp::Timestamp;
 
 const SETTINGS: &str = "/api/v1/admin/downloader/settings";
@@ -433,4 +439,264 @@ async fn a_stored_client_that_still_holds_the_old_settings_reads() {
     let s: moss_acquisition::clients::model::ClientSettings = serde_json::from_str(body).unwrap();
     assert_eq!(s.idle_connections, Some(3));
     assert_eq!(s.connections, Some(8));
+}
+
+const DOWNLOADER: &str = "/api/v1/admin/downloader";
+const WITHIN: Duration = Duration::from_secs(30);
+const ARTICLE: usize = 16 << 10;
+
+async fn within<T>(f: impl std::future::Future<Output = T>) -> T {
+    tokio::time::timeout(WITHIN, f)
+        .await
+        .expect("did not happen in time")
+}
+
+impl Env {
+    /// A built-in Usenet client on the loopback server, synced into the
+    /// runtime the way a change to a client is, and its engine.
+    async fn loopback_engine(&self, nntp: &LoopbackServer) -> Arc<UsenetEngine> {
+        let client = settings("News", "usenet", "127.0.0.1", nntp.addr().port(), true);
+        self.store
+            .create_client(
+                "c",
+                &client,
+                &Secret::new("p"),
+                Timestamp(1_700_000_000_000),
+            )
+            .await
+            .unwrap();
+        sync_runtime(&self.store.db(), &self.usenet).await.unwrap();
+        self.usenet.engine(&server(&client)).await.unwrap()
+    }
+
+    /// Fires each time a job completes or fails.
+    fn settled(&self) -> Arc<tokio::sync::Notify> {
+        let settled = Arc::new(tokio::sync::Notify::new());
+        let hook = Arc::clone(&settled);
+        self.usenet.on_settled(move || hook.notify_one());
+        settled
+    }
+
+    /// An enabled built-in Usenet client nobody can reach, so that the snapshot
+    /// has a downloader to show.
+    async fn unreachable_client(&self) {
+        let client = settings("News", "usenet", "unreachable.invalid", 563, true);
+        self.store
+            .create_client(
+                "c",
+                &client,
+                &Secret::new("p"),
+                Timestamp(1_700_000_000_000),
+            )
+            .await
+            .unwrap();
+    }
+
+    async fn downloader(&self) -> Value {
+        let (status, body) = self.admin(Method::GET, DOWNLOADER, None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body["usenet"].clone()
+    }
+
+    /// What is stored, read raw: a pause that has run out still shows.
+    async fn stored_pause(&self) -> Pause {
+        self.store.downloader().pause(Timestamp(0)).await.unwrap()
+    }
+}
+
+/// The pause route holds a download that is running, at the next article, and
+/// resuming lets it finish whole.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_pause_route_holds_a_download_under_way_and_resume_releases_it() {
+    let data = mkv(ARTICLE * 8);
+    let post = posted("hold", "movie.mkv", &data, 1_700_000_000);
+    let articles = post.articles.clone();
+    let nzb = nzb_of(&[post]);
+    let nntp = LoopbackServer::start(articles.clone()).await.unwrap();
+    let env = env().await;
+    let engine = env.loopback_engine(&nntp).await;
+    let settled = env.settled();
+
+    // The download's read-ahead asks for the sixth article, which waits.
+    let (arrived, release) = nntp.hold_article(&articles[5].message_id);
+    engine
+        .add(&nzb, "The.Movie.2021", "kownip", false, Verify::Header)
+        .unwrap();
+    within(arrived).await.unwrap();
+    let (status, body) = env
+        .admin(Method::PUT, PAUSE, Some(json!({ "minutes": null })))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(env.usenet.pause(), Some(EnginePause::Indefinite));
+    let _ = release.send(());
+    within(env.usenet.wait_parked(1)).await;
+
+    let held = env.downloader().await;
+    assert_eq!(held["paused"], true);
+    assert_eq!(held["resume_at"], Value::Null);
+    let job = &held["jobs"][0];
+    assert_eq!(job["state"], "waiting");
+    assert!(job["articles"]["done"].as_u64().unwrap() <= 6, "{job}");
+    assert_eq!(held["activity"]["downloads"], 0, "a held download is idle");
+
+    let (status, body) = env.admin(Method::DELETE, PAUSE, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(env.usenet.pause(), None);
+    within(settled.notified()).await;
+    let done = env.downloader().await;
+    assert_eq!(done["paused"], false);
+    assert_eq!(done["jobs"][0]["state"], "completed");
+    assert_eq!(done["jobs"][0]["articles"]["done"], 8);
+}
+
+/// A pause for a duration is told to the engine as the end the answer gave,
+/// and replacing the settings does not undo it.
+#[tokio::test]
+async fn a_timed_pause_reaches_the_engine_with_its_end() {
+    let env = env().await;
+    env.unreachable_client().await;
+    let (status, body) = env
+        .admin(Method::PUT, PAUSE, Some(json!({ "minutes": 15 })))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let resume = Timestamp::parse_rfc3339(body["resume_at"].as_str().unwrap()).unwrap();
+    let at = SystemTime::UNIX_EPOCH + Duration::from_millis(resume.0 as u64);
+    assert_eq!(env.usenet.pause(), Some(EnginePause::Until(at)));
+    let usenet = env.downloader().await;
+
+    // The snapshot is the engine's copy of the stored pause: they agree.
+    assert_eq!(usenet["paused"], true);
+    assert_eq!(usenet["resume_at"], body["resume_at"]);
+
+    let (status, _) = env.put_settings(json!({ "verify": "full" })).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(env.usenet.pause(), Some(EnginePause::Until(at)));
+}
+
+/// A timed pause ends by itself: the held download goes on at the time, and
+/// the snapshot and the store then say running. The pause is 250 ms of real
+/// time; the test waits on the engine's own notification, not on a poll.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_timed_pause_that_ends_by_itself_reads_as_running_everywhere() {
+    let data = mkv(ARTICLE * 8);
+    let post = posted("timed", "movie.mkv", &data, 1_700_000_000);
+    let articles = post.articles.clone();
+    let nzb = nzb_of(&[post]);
+    let nntp = LoopbackServer::start(articles).await.unwrap();
+    let env = env().await;
+    let engine = env.loopback_engine(&nntp).await;
+    let settled = env.settled();
+
+    let end = Timestamp(Timestamp::now().0 + 250);
+    env.store
+        .downloader()
+        .set_pause(Pause::Until(end))
+        .await
+        .unwrap();
+    sync_runtime(&env.store.db(), &env.usenet).await.unwrap();
+    engine
+        .add(&nzb, "The.Movie.2021", "kownip", false, Verify::Full)
+        .unwrap();
+    within(env.usenet.wait_parked(1)).await;
+    assert_eq!(env.downloader().await["paused"], true);
+
+    within(env.usenet.wait_parked(0)).await;
+    within(settled.notified()).await;
+    let usenet = env.downloader().await;
+    assert_eq!(usenet["paused"], false);
+    assert_eq!(usenet["resume_at"], Value::Null);
+    assert_eq!(usenet["jobs"][0]["state"], "completed");
+    assert_eq!(
+        env.store
+            .downloader()
+            .pause(Timestamp::now())
+            .await
+            .unwrap(),
+        Pause::Running
+    );
+
+    // The row still says paused until something looks; the next sync clears it.
+    assert_eq!(env.stored_pause().await, Pause::Until(end));
+    sync_runtime(&env.store.db(), &env.usenet).await.unwrap();
+    assert_eq!(env.stored_pause().await, Pause::Running);
+}
+
+#[tokio::test]
+async fn the_speed_limit_reaches_the_engine_and_leaving_it_out_lifts_it() {
+    let env = env().await;
+    env.unreachable_client().await;
+    assert_eq!(env.usenet.speed_limit(), None);
+    let (status, body) = env
+        .put_settings(json!({ "speed_limit_bytes_per_second": 5_000_000 }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(env.usenet.speed_limit(), Some(5_000_000));
+    assert_eq!(
+        env.downloader().await["speed_limit_bytes_per_second"],
+        5_000_000
+    );
+
+    // A refused change leaves the limit as it was.
+    let (status, _) = env
+        .put_settings(json!({ "speed_limit_bytes_per_second": 1 }))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(env.usenet.speed_limit(), Some(5_000_000));
+
+    let (status, _) = env.put_settings(json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(env.usenet.speed_limit(), None);
+    assert_eq!(
+        env.downloader().await["speed_limit_bytes_per_second"],
+        Value::Null
+    );
+}
+
+/// What the server does at start: it syncs the stored settings into a new
+/// runtime. A pause that was set stays set and a limit stays in force.
+#[tokio::test]
+async fn a_start_applies_the_stored_pause_and_limit() {
+    let env = env().await;
+    let stored = env.store.downloader();
+    let mut s = moss_acquisition::clients::downloader::DownloaderSettings::default();
+    s.speed_limit_bytes_per_second = Some(2_000_000);
+    stored.put(&s).await.unwrap();
+
+    let folder = tempfile::tempdir().unwrap();
+    let fresh = UsenetRuntime::new(folder.path().to_path_buf());
+    sync_runtime(&env.store.db(), &fresh).await.unwrap();
+    assert_eq!(fresh.pause(), None);
+    assert_eq!(fresh.speed_limit(), Some(2_000_000));
+
+    stored.set_pause(Pause::Held).await.unwrap();
+    let fresh = UsenetRuntime::new(folder.path().to_path_buf());
+    sync_runtime(&env.store.db(), &fresh).await.unwrap();
+    assert_eq!(fresh.pause(), Some(EnginePause::Indefinite));
+    assert_eq!(fresh.speed_limit(), Some(2_000_000));
+
+    let end = Timestamp(Timestamp::now().0 + 3_600_000);
+    stored.set_pause(Pause::Until(end)).await.unwrap();
+    let fresh = UsenetRuntime::new(folder.path().to_path_buf());
+    sync_runtime(&env.store.db(), &fresh).await.unwrap();
+    let at = SystemTime::UNIX_EPOCH + Duration::from_millis(end.0 as u64);
+    assert_eq!(fresh.pause(), Some(EnginePause::Until(at)));
+    assert_eq!(env.stored_pause().await, Pause::Until(end));
+}
+
+/// A timed pause that ran out while the server was down does not hold the
+/// downloads, and the store stops saying paused.
+#[tokio::test]
+async fn a_start_clears_a_stored_pause_that_has_run_out() {
+    let env = env().await;
+    let stored = env.store.downloader();
+    let end = Timestamp(Timestamp::now().0 - 1_000);
+    stored.set_pause(Pause::Until(end)).await.unwrap();
+    assert_eq!(env.stored_pause().await, Pause::Until(end));
+
+    let folder = tempfile::tempdir().unwrap();
+    let fresh = UsenetRuntime::new(folder.path().to_path_buf());
+    sync_runtime(&env.store.db(), &fresh).await.unwrap();
+    assert_eq!(fresh.pause(), None);
+    assert_eq!(env.stored_pause().await, Pause::Running);
+    assert!(!fresh.snapshot().await.paused);
 }

@@ -240,6 +240,9 @@ pub struct UsenetRuntime {
     engines: tokio::sync::Mutex<HashMap<String, Arc<UsenetEngine>>>,
     pub(super) signals: Arc<Signals>,
     pub(super) flow: Arc<Flow>,
+    /// Held while the stored pause and limit are read and applied, so that the last
+    /// to apply is the last to have read.
+    controls: tokio::sync::Mutex<()>,
     patches: PatchMap,
     patched_jobs: Mutex<HashSet<String>>,
     on_settled: Arc<RwLock<Option<Settled>>>,
@@ -306,6 +309,7 @@ impl UsenetRuntime {
             engines: tokio::sync::Mutex::new(HashMap::new()),
             signals: Arc::default(),
             flow,
+            controls: tokio::sync::Mutex::new(()),
             patches,
             patched_jobs: Mutex::new(HashSet::new()),
             on_settled: Arc::new(RwLock::new(None)),
@@ -507,6 +511,23 @@ impl UsenetRuntime {
     #[cfg(any(test, feature = "testing"))]
     pub async fn wait_parked(&self, n: usize) {
         self.flow.gate.wait_parked(n).await;
+    }
+
+    /// Applies the pause and the speed limit that `read` finds where they are kept.
+    ///
+    /// Callers that apply what is stored race: one reads, another stores and applies,
+    /// and the first then applies what it read, which is old. `read` therefore runs
+    /// inside a lock that is held until both are applied, so whoever applies last has
+    /// read last. An error from `read` changes nothing.
+    pub async fn apply_controls<E>(
+        &self,
+        read: impl std::future::Future<Output = Result<(Option<Pause>, Option<u64>), E>>,
+    ) -> Result<(), E> {
+        let _one_at_a_time = self.controls.lock().await;
+        let (pause, speed_limit) = read.await?;
+        self.set_pause(pause);
+        self.set_speed_limit(speed_limit);
+        Ok(())
     }
 
     /// The speed limit in force, in bytes per second.

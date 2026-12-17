@@ -52,8 +52,13 @@ impl Drop for Parked<'_> {
 }
 
 impl Gate {
+    /// Sets the pause. Setting what is set already wakes no one.
     pub(super) fn set(&self, pause: Option<Pause>) {
-        self.pause.send_replace(pause);
+        self.pause.send_if_modified(|now| {
+            let changed = *now != pause;
+            *now = pause;
+            changed
+        });
     }
 
     /// The pause in force at `now`: a timed one whose time has come is over.

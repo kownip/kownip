@@ -10,6 +10,8 @@
 //! the speed limit and the pause to the running engine is not done here: the
 //! caller reads them from the [`Store`] and tells the engine.
 
+use std::time::{Duration as StdDuration, SystemTime};
+
 use serde::{Deserialize, Serialize};
 
 use moss_download::fast_start;
@@ -458,6 +460,19 @@ impl Pause {
         }
     }
 
+    /// What the engine is told: `None` runs. A timed pause is told as it
+    /// stands; the engine ends it by itself at its time.
+    pub fn engine(self) -> Option<moss_download::engine_usenet::Pause> {
+        use moss_download::engine_usenet::Pause as Engine;
+        match self {
+            Pause::Running => None,
+            Pause::Held => Some(Engine::Indefinite),
+            Pause::Until(at) => Some(Engine::Until(
+                SystemTime::UNIX_EPOCH + StdDuration::from_millis(at.0.max(0) as u64),
+            )),
+        }
+    }
+
     /// A pause of `minutes` from `now`; `None` holds until resumed.
     pub fn for_minutes(minutes: Option<u32>, now: Timestamp) -> Pause {
         match minutes {
@@ -588,6 +603,29 @@ impl Store {
     /// The pause as it stands at `now`.
     pub async fn pause(&self, now: Timestamp) -> Result<Pause, Error> {
         Ok(self.read().await?.1.at(now))
+    }
+
+    /// What the running downloader is held to at `now`: the speed limit and the
+    /// pause. A timed pause that has run out is cleared in the store here, so
+    /// the stored row stops saying paused once somebody looks (a start, a
+    /// sync). Everything else that reads a pause goes by [`Pause::at`], which
+    /// needs no clearing. Only a row whose end has come is cleared, so a pause
+    /// set between the read and the clear stays.
+    pub async fn controls(&self, now: Timestamp) -> Result<(Option<u64>, Pause), Error> {
+        let (settings, stored) = self.read().await?;
+        let pause = stored.at(now);
+        if pause != stored {
+            self.db
+                .query(
+                    "UPDATE downloader_settings SET paused = ?, resume_at = NULL \
+                     WHERE id = 1 AND resume_at <= ?",
+                )
+                .bind(false)
+                .bind(now.0)
+                .execute(&self.db)
+                .await?;
+        }
+        Ok((settings.speed_limit_bytes_per_second, pause))
     }
 
     /// Replaces the settings; the pause stays.
