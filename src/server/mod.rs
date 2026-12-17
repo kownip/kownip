@@ -206,8 +206,8 @@ pub struct AcquisitionDeps {
     /// The Usenet health checks the check-now route runs (the app's, so a
     /// check by hand and the job share one set of claims and repairs).
     pub usenet_health: Option<Arc<moss_acquisition::usenet_health::UsenetHealth>>,
-    /// The shared built-in Usenet runtime (NNTP pool, segment cache, jobs).
-    pub usenet_runtime: Option<Arc<moss_download::engine_usenet::UsenetRuntime>>,
+    /// The built-in Usenet downloaders, one per client (each with its own NNTP pool and jobs; the segment cache is shared).
+    pub usenet_runtime: Option<Arc<moss_download::engine_usenet::UsenetRuntimes>>,
     /// Called after a download client is created or updated; the app makes
     /// the scanner forget remembered probe failures.
     pub download_clients_changed: Option<Arc<dyn Fn() + Send + Sync>>,

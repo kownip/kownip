@@ -9,9 +9,11 @@ use moss_vodengine::storage::stream::{with_read_cancel, BlockingReader, POOL_STR
 use tokio_util::sync::CancellationToken;
 
 use super::engine_usenet::layouts::StoredLayout;
-use super::engine_usenet::{Server, UsenetRuntime};
+use super::engine_usenet::{DownloaderConfig, Server, UsenetRuntime, UsenetRuntimes};
 use super::fast_start::Settings;
-use super::usenet_testkit::{plain_layout, post, Article, Impairment, LoopbackServer};
+use super::usenet_testkit::{
+    account, downloader, plain_layout, post, Article, Impairment, LoopbackServer,
+};
 
 /// Large enough that a slow provider sends it in several pieces.
 const ARTICLE: usize = 256 << 10;
@@ -23,31 +25,27 @@ fn file() -> Vec<u8> {
         .collect()
 }
 
-/// A runtime whose store keeps the first 4 articles and the last one, reading
-/// from `providers` in order.
+/// An on-demand downloader whose store keeps the first 4 articles and the last
+/// one, asking `providers` in order (the first at priority 0, the next at 1, ...).
 async fn runtime_on(
     providers: &[&LoopbackServer],
     folder: &tempfile::TempDir,
 ) -> Arc<UsenetRuntime> {
-    let server = |provider: &&LoopbackServer| Server {
-        host: "127.0.0.1".into(),
-        port: provider.addr().port(),
-        tls: false,
-        username: String::new(),
-        password: String::new(),
-        connections: 8,
-        fast_start: Settings {
+    let servers: Vec<Server> = providers
+        .iter()
+        .zip(0..)
+        .map(|(p, priority)| account(&format!("news-{priority}"), p.addr().port(), 8, priority))
+        .collect();
+    let config = DownloaderConfig {
+        fast_start: Some(Settings {
             fast_start_head_bytes: 4 * ARTICLE as u64,
             fast_start_tail_bytes: ARTICLE as u64,
-            idle_connections: 0,
             ..Settings::default()
-        },
+        }),
+        ..downloader("dl", servers)
     };
-    let servers: Vec<Server> = providers.iter().map(server).collect();
-    let runtime = Arc::new(UsenetRuntime::new(folder.path().to_path_buf()));
-    runtime.sync_providers(servers.clone()).await.unwrap();
-    runtime.engine(&servers[0]).await.unwrap();
-    runtime
+    let runtimes = UsenetRuntimes::new(folder.path().to_path_buf());
+    runtimes.ensure(&config).await.unwrap()
 }
 
 fn layout(articles: &[Article]) -> StoredLayout {
@@ -67,13 +65,13 @@ async fn viewers_of_one_file_each_get_its_bytes_while_others_leave() {
     let folder = tempfile::tempdir().unwrap();
     let runtime = runtime_on(&[&nntp], &folder).await;
     let layout = layout(&articles);
-    let first = runtime.open_stored(&layout, "movie.mkv", None).await;
+    let first = runtime.open_stored(&layout, "movie.mkv", None);
     let handle = tokio::runtime::Handle::current();
     let reopen = {
-        let (runtime, handle) = (Arc::clone(&runtime), handle.clone());
+        let runtime = Arc::clone(&runtime);
         move || {
-            handle
-                .block_on(runtime.open_stored(&layout, "movie.mkv", None))
+            runtime
+                .open_stored(&layout, "movie.mkv", None)
                 .map_err(|e| e.to_string())
         }
     };
@@ -151,7 +149,7 @@ async fn second_viewer_of_a_corrupt_copy(taken: usize) {
     let layout = layout(&articles);
     let open = || runtime.open_stored(&layout, "movie.mkv", None);
 
-    let mut first = open().await.unwrap();
+    let mut first = open().unwrap();
     let mut seen = vec![0; taken];
     first.read_exact(&mut seen).await.unwrap();
     assert!(
@@ -164,7 +162,7 @@ async fn second_viewer_of_a_corrupt_copy(taken: usize) {
     loop {
         tokio::time::sleep(Duration::from_millis(100)).await;
         let mut got = vec![0; ARTICLE];
-        let mut second = open().await.unwrap();
+        let mut second = open().unwrap();
         second.read_exact(&mut got).await.unwrap();
         if got == data[..ARTICLE] {
             return;

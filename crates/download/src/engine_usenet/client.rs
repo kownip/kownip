@@ -9,16 +9,19 @@ use moss_usenet::plan;
 
 use crate::{Connection, Error};
 
-/// How many connections the engine opens to one provider by default.
+/// How many connections an account opens by default.
 pub const DEFAULT_CONNECTIONS: usize = 8;
 
 /// How long a provider connection may idle before it closes, down to the
-/// kept-open ones (`fast_start.idle_connections`), which get a keepalive instead.
+/// kept-open ones ([`Server::idle_connections`]), which get a keepalive instead.
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// A provider.
+/// One provider account of a downloader.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Server {
+    /// The account's id, unique across downloaders; the NNTP client knows the
+    /// provider by it.
+    pub id: String,
     /// Host name.
     pub host: String,
     /// Port (563 for TLS, 119 plain).
@@ -29,56 +32,42 @@ pub struct Server {
     pub username: String,
     /// Password.
     pub password: String,
-    /// Connections to open.
+    /// Connections this downloader opens to the account.
     pub connections: usize,
-    /// Fast start and download ahead.
-    pub fast_start: crate::fast_start::Settings,
+    /// Connections kept open while nothing plays, inside `connections`.
+    pub idle_connections: usize,
+    /// 0 is asked first; a higher number only after every lower one missed or
+    /// failed; equal numbers share the load.
+    pub priority: u32,
 }
 
-/// The key of the provider at `host`, `port` for `username` (never holds
-/// the password).
-pub fn provider_key(host: &str, port: u16, username: &str) -> String {
-    format!("{host}:{port}:{username}")
+/// What one downloader runs on.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DownloaderConfig {
+    /// The download client's id.
+    pub id: String,
+    /// The enabled accounts.
+    pub servers: Vec<Server>,
+    /// Fast start and download ahead; `None` (download mode) keeps no store.
+    pub fast_start: Option<crate::fast_start::Settings>,
+    /// The pause the downloader starts with. A running downloader takes a new
+    /// one through [`super::UsenetRuntime::apply_controls`].
+    pub pause: Option<super::Pause>,
+    /// The speed limit the downloader starts with, in bytes per second; a
+    /// running one takes a new one through
+    /// [`super::UsenetRuntime::apply_controls`].
+    pub speed_limit: Option<u64>,
 }
 
-impl Server {
-    /// A stable key for the provider (never holds the password).
-    pub fn key(&self) -> String {
-        provider_key(&self.host, self.port, &self.username)
-    }
-
-    /// Whether `other` is the same provider account with the same
-    /// connections, kept-open ones included (other settings may differ).
-    pub(super) fn same_provider(&self, other: &Server) -> bool {
-        self.host == other.host
-            && self.port == other.port
-            && self.tls == other.tls
-            && self.username == other.username
-            && self.password == other.password
-            && self.connections == other.connections
-            && self.fast_start.idle_connections == other.fast_start.idle_connections
-    }
-
-    /// The provider of a `usenet` client's connection.
-    pub fn of(connection: &Connection) -> Server {
-        Server {
-            host: connection.host.trim().to_string(),
-            port: if connection.port == 0 {
-                if connection.tls {
-                    563
-                } else {
-                    119
-                }
-            } else {
-                connection.port
-            },
-            tls: connection.tls,
-            username: connection.username.clone(),
-            password: connection.secret.reveal().to_string(),
-            connections: connection
-                .connections
-                .map_or(DEFAULT_CONNECTIONS, |n| n as usize),
+impl DownloaderConfig {
+    /// The downloader of a built-in Usenet client's connection.
+    pub fn of(connection: &Connection) -> DownloaderConfig {
+        DownloaderConfig {
+            id: connection.client_id.clone(),
+            servers: connection.servers.clone(),
             fast_start: connection.fast_start,
+            pause: connection.pause,
+            speed_limit: connection.speed_limit,
         }
     }
 }
@@ -255,35 +244,27 @@ impl UsenetClient {
     }
 }
 
-pub(super) fn to_provider(server: &Server, priority: u32) -> Provider {
+pub(super) fn to_provider(server: &Server) -> Provider {
     let max_connections = server.connections.max(1);
     Provider {
-        key: server.key(),
+        key: server.id.clone(),
         host: server.host.clone(),
         port: server.port,
         tls: server.tls,
         user: server.username.clone(),
         secret: Secret::new(server.password.clone()),
         max_connections,
-        min_connections: (server.fast_start.idle_connections as usize).min(max_connections),
-        priority,
+        min_connections: server.idle_connections.min(max_connections),
+        priority: server.priority,
         backup: false,
     }
 }
 
-/// A standalone NNTP client for `server`, apart from any [`super::UsenetRuntime`]
-/// (used by `BuiltinUsenet::test` and `usenet-check`).
-pub fn client_for(server: &Server) -> Result<UsenetClient, Error> {
-    client_for_servers(std::slice::from_ref(server))
-}
-
-/// A standalone multi-provider NNTP client for `servers`, ordered by slice order.
+/// A standalone NNTP client for `servers` (each asked by its priority), apart
+/// from any [`super::UsenetRuntime`] (used by `BuiltinUsenet::test` and
+/// `usenet-check`).
 pub fn client_for_servers(servers: &[Server]) -> Result<UsenetClient, Error> {
-    let providers: Vec<Provider> = servers
-        .iter()
-        .enumerate()
-        .map(|(i, s)| to_provider(s, i as u32))
-        .collect();
+    let providers: Vec<Provider> = servers.iter().map(to_provider).collect();
     let options = ClientOptions {
         pipeline_depth: 4,
         timeout: Duration::from_secs(30),

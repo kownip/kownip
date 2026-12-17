@@ -6,7 +6,7 @@
 use std::sync::{Arc, Mutex};
 
 use crate::client_redownload::{self, Plan, Redownload};
-use crate::clients::model::ClientSettings;
+use crate::clients::model::{ClientSettings, Mode};
 use crate::clients::store::{Store as ClientStore, Stored};
 use crate::usenet_health::{Owner, Research};
 use moss_catalog::{Library, Movie, VideoFile, KIND_MOVIES};
@@ -77,7 +77,16 @@ pub async fn env() -> Env {
     }
 }
 
+/// A client `name` of `kind` on `host` as `username`. The built-in clients
+/// are on demand; the Usenet one has one account (id `<name>-account`) on
+/// `host` as `username`.
 pub fn settings(name: &str, kind: &str, host: &str, username: &str) -> ClientSettings {
+    if kind == "usenet" {
+        let mut account = super::account(&format!("{name}-account"), host, 563, 4);
+        account.username = username.into();
+        return super::usenet_client(name, Mode::OnDemand, vec![account]);
+    }
+    let builtin = kind == "torrent";
     ClientSettings {
         name: name.into(),
         kind: kind.into(),
@@ -93,14 +102,21 @@ pub fn settings(name: &str, kind: &str, host: &str, username: &str) -> ClientSet
         remove_failed: true,
         watch_folder: String::new(),
         completed_folder: String::new(),
-        on_demand: kind == "usenet" || kind == "torrent",
+        mode: builtin.then_some(Mode::OnDemand),
+        accounts: Vec::new(),
         seed_ratio: None,
         seed_minutes: None,
-        connections: (kind == "usenet").then_some(4),
+        speed_limit_bytes_per_second: None,
+        verify: None,
+        repair: None,
+        on_unhealthy: None,
+        fast_start: None,
+        prefetch: None,
+        paused: false,
+        resume_at: None,
         on_import_failure: None,
         redownload_failed: None,
         tags: Vec::new(),
-        idle_connections: None,
     }
 }
 
@@ -216,6 +232,7 @@ pub fn usenet_stream(name: &str) -> OnDemand {
         size: 10,
         name: name.into(),
         job: None,
+        client: None,
     }
 }
 
@@ -225,5 +242,6 @@ pub fn torrent_stream(name: &str) -> OnDemand {
         file: 0,
         size: 10,
         name: name.into(),
+        client: None,
     }
 }

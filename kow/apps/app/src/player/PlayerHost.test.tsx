@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, useLocation } from 'react-router'
 import { PlayerProvider } from './PlayerHost'
 import { attachPlayback } from './engine'
-import { loadItemAudio, loadSubtitle, reportPlayback, requestPlayback, stopPlayback } from '../title/playback'
+import { loadItemAudio, loadSubtitle, reportPlayback, requestPlayback, stopPlayback, type SavedAudio } from '../title/playback'
 import { useLoadingId, useRawPlay } from './context'
 import { StageSlot } from './stage'
 import { useState } from 'react'
@@ -248,15 +248,28 @@ describe('PlayerHost', () => {
     })
 
     it('the stream waits for both choices and the file, then starts once with them', async () => {
-      let answer: (v: string) => void = () => {}
+      let answer: (v: SavedAudio) => void = () => {}
       vi.mocked(loadSubtitle).mockResolvedValue({ pick: { track: 2 }, fileId: 'f1' })
       vi.mocked(loadItemAudio).mockReturnValue(new Promise((r) => { answer = r }))
       await open()
       await advance(50)
       expect(asked()).toEqual([])
-      answer('de')
+      answer({ language: 'de' })
       await advance(50)
-      expect(asked()).toEqual([{ subtitle: { track: 2 }, audio: 'de' }])
+      expect(asked()).toEqual([{ subtitle: { track: 2 }, audio: { language: 'de' } }])
+    })
+
+    it('a saved audio track of this file is asked by its number; one of another file falls back to its language', async () => {
+      vi.mocked(loadItemAudio).mockResolvedValue({ language: 'de', track: { number: 2, fileId: 'f1' } })
+      await open()
+      await advance(50)
+      expect(asked()).toEqual([{ subtitle: undefined, audio: { track: 2, fileId: 'f1' } }])
+      cleanup()
+      vi.mocked(requestPlayback).mockClear()
+      vi.mocked(loadItemAudio).mockResolvedValue({ language: 'de', track: { number: 2, fileId: 'f0' } })
+      await open()
+      await advance(50)
+      expect(asked()).toEqual([{ subtitle: undefined, audio: { language: 'de' } }])
     })
 
     it('the track in the address wins over the saved one', async () => {
@@ -561,6 +574,29 @@ describe('PlayerHost', () => {
       expect(screen.queryByRole('dialog', { name: 'Playback settings' })).toBeNull()
     } finally {
       vi.mocked(loadFiles).mockResolvedValue({ files: [] } as never)
+    }
+  })
+
+  it('two audio tracks in one language: each has its own row, a pick asks moss for that track, and only the track that plays is ticked', async () => {
+    const audio = (number: number, codec: string, channels: number, isDefault: boolean) => ({ type: 'audio', number, language: 'en', codec, channels, default: isDefault, forced: false })
+    vi.mocked(loadFiles).mockResolvedValue({ kind: 'movie', files: [{ id: 'f1', playable: true, tracks: [audio(1, 'eac3', 6, true), audio(2, 'ac3', 2, false)] }] } as never)
+    vi.mocked(requestPlayback).mockImplementation(async (_id, choice) => {
+      const pick = choice?.audio
+      return { url: '/stream/a.m3u8', mode: 'remux', segments: NO_SEGMENTS, tracks: { audio: pick && 'track' in pick ? pick.track : 1 }, next_episode: null, next_missing: null } as never
+    })
+    const ticks = () => screen.getAllByRole('menuitemradio').map((o) => [o.querySelector('.pm-opt-badge')!.textContent, o.getAttribute('aria-checked')])
+    try {
+      await opened()
+      key('a')
+      expect(ticks()).toEqual([['E-AC-3 5.1', 'true'], ['AC-3 2.0', 'false']])
+      fireEvent.click(screen.getAllByRole('menuitemradio')[1]!)
+      await advance(0)
+      expect(vi.mocked(requestPlayback).mock.lastCall?.[1]?.audio).toEqual({ track: 2, fileId: 'f1' })
+      key('a')
+      expect(ticks()).toEqual([['E-AC-3 5.1', 'false'], ['AC-3 2.0', 'true']])
+    } finally {
+      vi.mocked(loadFiles).mockResolvedValue({ files: [] } as never)
+      answerWith({})
     }
   })
 

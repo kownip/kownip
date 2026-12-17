@@ -178,7 +178,7 @@ pub struct Poller {
     events: Option<Arc<dyn GrabEvents>>,
     http: reqwest::Client,
     waker: PollWaker,
-    usenet: Option<Arc<moss_download::engine_usenet::UsenetRuntime>>,
+    usenet: Option<Arc<moss_download::engine_usenet::UsenetRuntimes>>,
 }
 
 impl Poller {
@@ -205,7 +205,7 @@ impl Poller {
     /// Uses `usenet` for built-in Usenet clients.
     pub fn with_usenet(
         mut self,
-        usenet: Arc<moss_download::engine_usenet::UsenetRuntime>,
+        usenet: Arc<moss_download::engine_usenet::UsenetRuntimes>,
     ) -> Poller {
         self.usenet = Some(usenet);
         self
@@ -392,26 +392,19 @@ impl Poller {
                     continue;
                 }
             };
-            let downloader = match self.clients.downloader().get().await {
-                Ok(downloader) => downloader,
-                Err(e) => {
-                    report.client_errors.push(e.to_string());
-                    continue;
-                }
-            };
             // Each grab is in the category it was sent with: one ask per
             // category, so a change of the client's category loses nothing.
             let mut by_category: BTreeMap<String, Vec<&GrabRecord>> = BTreeMap::new();
             for grab in &grabs {
                 by_category
-                    .entry(grab.connection(&stored, &downloader).category().to_string())
+                    .entry(grab.connection(&stored).category().to_string())
                     .or_default()
                     .push(grab);
             }
             for grabs in by_category.into_values() {
                 let adapter = moss_download::build_with(
                     stored.settings.client_kind(),
-                    grabs[0].connection(&stored, &downloader),
+                    grabs[0].connection(&stored),
                     self.http.clone(),
                     self.usenet.as_ref(),
                 );

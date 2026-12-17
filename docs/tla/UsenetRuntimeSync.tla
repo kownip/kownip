@@ -1,155 +1,156 @@
 ------------------------- MODULE UsenetRuntimeSync -------------------------
 (***************************************************************************)
-(* Provider synchronization in `UsenetRuntime`                             *)
-(* (`crates/download/src/engine_usenet/runtime.rs`).                       *)
+(* Keeping a built-in Usenet downloader in step with its stored client    *)
+(* (`crates/acquisition/src/downloaders.rs` `sync`, `run`, `for_stream`;   *)
+(* `crates/download/src/engine_usenet/runtime.rs`                          *)
+(* `UsenetRuntimes::{syncing, ensure, start, stop, remove}`,               *)
+(* `UsenetRuntime::apply`; `engine_usenet/mod.rs` `BuiltinUsenet::engine`). *)
 (*                                                                         *)
-(* Fixed = FALSE models the pre-fix split locks (`synced_providers` and    *)
-(* `installed_providers`):                                                 *)
-(*   - `sync_providers(servers)`: writes `synced_providers` under lock 1,  *)
-(*     releases lock 1, then installs under lock 2.                        *)
-(*   - `engine(server)` -> `sync_from_engines()`: reads lock 1, releases,  *)
-(*     then installs under lock 2.                                         *)
+(* One client. `stored` is its row: enabled on account set "A" or "B",     *)
+(* "off" (switched off) or "gone" (deleted). `rt` is what the registry     *)
+(* runs for it: "none" or the accounts its NNTP client holds. `ensure`     *)
+(* runs under the `runtimes` lock: it starts the runtime on the accounts   *)
+(* it was given, or `apply` replaces the running one's accounts (`client`  *)
+(* and `installed` change in one critical section under `installed`), so  *)
+(* each is one step here.                                                  *)
 (*                                                                         *)
-(* Fixed = TRUE models the unified `providers: Mutex<ProviderSync>`:       *)
-(*   - `sync_providers(servers)` updates `installed`, `client`, and        *)
-(*     `synced` in a single atomic mutex critical section.                 *)
-(*   - `sync_from_engines()` checks `synced = "none"` and updates          *)
-(*     `installed`/`client` in a single atomic mutex critical section.     *)
+(* An administrator's change stores the row, then calls `sync`             *)
+(* (`sync_downloaders`). `sync` holds `syncing` from `list_clients` to its *)
+(* last change (`Syncs`); for this client: gone -> `remove`, off ->        *)
+(* `stop`, else `ensure` with what it read. Each records the decision in   *)
+(* `decided` under its lock (`dec`). A grab, a poll or a stream            *)
+(* (`Callers`) reads the client, awaits other work, then                   *)
+(* `BuiltinUsenet::engine` (refused when the connection it read is off) or *)
+(* `for_stream` calls `start`: `None` when the decision is not to run, the *)
+(* running downloader as it is, else one started on the decided config.    *)
 (*                                                                         *)
-(* Property: once all in-flight sync/engine calls finish and               *)
-(* `sync_providers` has run, the live NNTP `client` must match the         *)
-(* authoritative `synced_providers` list (never stuck on stale providers). *)
+(* Broken variants: SyncsSerialized = FALSE (no `syncing` lock) and        *)
+(* StartStale = TRUE (`start` installs the caller's config, the `ensure`   *)
+(* of the adapter before `4c41ca01`): finding 9.                           *)
 (***************************************************************************)
 EXTENDS Naturals
 
 CONSTANTS
-    SyncCallersP1, \* callers wanting provider set "p1"
-    SyncCallersP2, \* callers wanting provider set "p2"
-    Fixed          \* BOOLEAN: TRUE = unified mutex, FALSE = split locks
+    Syncs,           \* `sync` calls, one per administrator change
+    Callers,         \* grabs, polls, streams that read the client earlier
+    MaxEdits,        \* administrator changes
+    SyncsSerialized, \* BOOLEAN: `sync` holds `syncing` (TRUE = the code)
+    StartStale       \* BOOLEAN: callers install what they read (FALSE = the code)
 
-SyncCallers == SyncCallersP1 \cup SyncCallersP2
-WantOf(c) == IF c \in SyncCallersP1 THEN "p1" ELSE "p2"
-
-ProviderSets == {"empty", "p1", "p2"}
+Rows == {"A", "B", "off", "gone"}
 
 VARIABLES
-    synced,     \* "none" | "p1" | "p2" (`providers.synced`)
-    installed,  \* "empty" | "p1" | "p2" (`providers.installed`)
-    client,     \* "empty" | "p1" | "p2" (live `self.client` pools)
-    syncPc,     \* [SyncCallers -> {"idle", "wrote_synced", "done"}]
-    enginePc    \* "idle" | "checked_unsynced" | "done" (one `engine("p1")` call)
+    stored,  \* the client's row
+    rt,      \* "none" | "A" | "B": the downloader the registry runs for it
+    dec,     \* "none" | "A" | "B": `decided` for it (the last sync's decision)
+    lk,      \* the `syncing` lock: "free" or the sync holding it
+    edits,   \* changes made
+    spc,     \* [Syncs -> "idle" | "ready" | "read" | "done"]
+    srd,     \* [Syncs -> the row it read]
+    cpc,     \* [Callers -> "idle" | "read" | "done"]
+    crd      \* [Callers -> the row it read]
 
-vars == <<synced, installed, client, syncPc, enginePc>>
+vars == <<stored, rt, dec, lk, edits, spc, srd, cpc, crd>>
 
 TypeOK ==
-    /\ synced \in {"none", "p1", "p2"}
-    /\ installed \in ProviderSets
-    /\ client \in ProviderSets
-    /\ syncPc \in [SyncCallers -> {"idle", "wrote_synced", "done"}]
-    /\ enginePc \in {"idle", "checked_unsynced", "done"}
+    /\ stored \in Rows
+    /\ rt \in {"none", "A", "B"}
+    /\ dec \in {"none", "A", "B"}
+    /\ lk \in Syncs \union {"free"}
+    /\ edits \in 0..MaxEdits
+    /\ spc \in [Syncs -> {"idle", "ready", "read", "done"}]
+    /\ srd \in [Syncs -> Rows]
+    /\ cpc \in [Callers -> {"idle", "read", "done"}]
+    /\ crd \in [Callers -> Rows]
 
+\* The client starts enabled on "A", its downloader running (a `sync` at start).
 Init ==
-    /\ synced = "none"
-    /\ installed = "empty"
-    /\ client = "empty"
-    /\ syncPc = [c \in SyncCallers |-> "idle"]
-    /\ enginePc = "idle"
+    /\ stored = "A"
+    /\ rt = "A"
+    /\ dec = "A"
+    /\ lk = "free"
+    /\ edits = 0
+    /\ spc = [y \in Syncs |-> "idle"]
+    /\ srd = [y \in Syncs |-> "A"]
+    /\ cpc = [g \in Callers |-> "idle"]
+    /\ crd = [g \in Callers |-> "A"]
 
-\* Fixed = TRUE: `sync_providers` updates `installed`, `client`, and `synced`
-\* under the single `self.providers` mutex.
-SyncWriteAndInstall(c) ==
-    /\ Fixed
-    /\ syncPc[c] = "idle"
-    /\ IF installed # WantOf(c) THEN
-           /\ installed' = WantOf(c)
-           /\ client' = WantOf(c)
-       ELSE
-           UNCHANGED <<installed, client>>
-    /\ synced' = WantOf(c)
-    /\ syncPc' = [syncPc EXCEPT ![c] = "done"]
-    /\ UNCHANGED enginePc
+\* What the registry should run for a row.
+Want(row) == IF row \in {"A", "B"} THEN row ELSE "none"
 
-\* Fixed = TRUE: `engine("p1")` -> `sync_from_engines()` checks `synced` and
-\* installs `"p1"` under the single `self.providers` mutex.
-EngineSyncFromEngines ==
-    /\ Fixed
-    /\ enginePc = "idle"
-    /\ IF synced = "none" /\ installed # "p1" THEN
-           /\ installed' = "p1"
-           /\ client' = "p1"
-       ELSE
-           UNCHANGED <<installed, client>>
-    /\ enginePc' = "done"
-    /\ UNCHANGED <<synced, syncPc>>
+\* An administrator stores a change (PUT, the switch, DELETE) and its route calls
+\* `sync` afterwards: the next idle sync becomes ready.
+Edit(v) ==
+    /\ edits < MaxEdits
+    /\ stored # "gone"
+    /\ v # stored
+    /\ \E y \in Syncs :
+           /\ spc[y] = "idle"
+           /\ spc' = [spc EXCEPT ![y] = "ready"]
+    /\ stored' = v
+    /\ edits' = edits + 1
+    /\ UNCHANGED <<rt, dec, lk, srd, cpc, crd>>
 
-\* Fixed = FALSE: Step 1 of `sync_providers`: sets `synced_providers`, drops lock.
-SyncWriteSynced(c) ==
-    /\ ~Fixed
-    /\ syncPc[c] = "idle"
-    /\ synced' = WantOf(c)
-    /\ syncPc' = [syncPc EXCEPT ![c] = "wrote_synced"]
-    /\ UNCHANGED <<installed, client, enginePc>>
+\* `sync`: takes `syncing`, then `list_clients`.
+SyncRead(y) ==
+    /\ spc[y] = "ready"
+    /\ SyncsSerialized => lk = "free"
+    /\ lk' = IF SyncsSerialized THEN y ELSE lk
+    /\ spc' = [spc EXCEPT ![y] = "read"]
+    /\ srd' = [srd EXCEPT ![y] = stored]
+    /\ UNCHANGED <<stored, rt, dec, edits, cpc, crd>>
 
-\* Fixed = FALSE: Step 2 of `sync_providers`: acquires `installed_providers` lock
-\* and calls `client.replace(want)`.
-SyncInstall(c) ==
-    /\ ~Fixed
-    /\ syncPc[c] = "wrote_synced"
-    /\ IF installed # WantOf(c) THEN
-           /\ installed' = WantOf(c)
-           /\ client' = WantOf(c)
-       ELSE
-           UNCHANGED <<installed, client>>
-    /\ syncPc' = [syncPc EXCEPT ![c] = "done"]
-    /\ UNCHANGED <<synced, enginePc>>
+\* `sync` for this client: `remove`, `stop`, or `run` -> `ensure`, each recording
+\* the decision under `decided`; then `syncing` is let go.
+SyncApply(y) ==
+    /\ spc[y] = "read"
+    /\ spc' = [spc EXCEPT ![y] = "done"]
+    /\ rt' = Want(srd[y])
+    /\ dec' = Want(srd[y])
+    /\ lk' = IF SyncsSerialized THEN "free" ELSE lk
+    /\ UNCHANGED <<stored, edits, srd, cpc, crd>>
 
-\* Fixed = FALSE: Step 1 of `engine("p1")` -> `sync_from_engines()`:
-\* sees `synced_providers.is_none()`, drops lock, prepares to install `"p1"`.
-EngineCheckSynced ==
-    /\ ~Fixed
-    /\ enginePc = "idle"
-    /\ IF synced = "none" THEN
-           enginePc' = "checked_unsynced"
-       ELSE
-           enginePc' = "done"
-    /\ UNCHANGED <<synced, installed, client, syncPc>>
+\* A grab, poll or stream reads the client.
+CallerRead(g) ==
+    /\ cpc[g] = "idle"
+    /\ cpc' = [cpc EXCEPT ![g] = "read"]
+    /\ crd' = [crd EXCEPT ![g] = stored]
+    /\ UNCHANGED <<stored, rt, dec, lk, edits, spc, srd>>
 
-\* Fixed = FALSE: Step 2 of `sync_from_engines()`: calls `install_providers(["p1"])`.
-EngineInstall ==
-    /\ ~Fixed
-    /\ enginePc = "checked_unsynced"
-    /\ IF installed # "p1" THEN
-           /\ installed' = "p1"
-           /\ client' = "p1"
-       ELSE
-           UNCHANGED <<installed, client>>
-    /\ enginePc' = "done"
-    /\ UNCHANGED <<synced, syncPc>>
+\* `BuiltinUsenet::engine` / `for_stream`: refused when the connection it read is off
+\* (and nothing asks for a client it found gone); else `start` under `decided`:
+\* nothing when the decision is not to run, the running one as it is, else one on
+\* the decided config. StartStale: the caller's config is installed.
+CallerApply(g) ==
+    /\ cpc[g] = "read"
+    /\ cpc' = [cpc EXCEPT ![g] = "done"]
+    /\ rt' = IF crd[g] \notin {"A", "B"} THEN rt
+             ELSE IF StartStale THEN crd[g]
+             ELSE IF dec = "none" THEN rt
+             ELSE IF rt # "none" THEN rt
+             ELSE dec
+    /\ UNCHANGED <<stored, dec, lk, edits, spc, srd, crd>>
 
-Done ==
-    /\ \A c \in SyncCallers : syncPc[c] = "done"
-    /\ enginePc = "done"
-    /\ UNCHANGED vars
+AtRest ==
+    /\ \A y \in Syncs : spc[y] \in {"idle", "done"}
+    /\ \A g \in Callers : cpc[g] \in {"idle", "done"}
+
+Done == AtRest /\ UNCHANGED vars
 
 Next ==
-    \/ \E c \in SyncCallers :
-           SyncWriteAndInstall(c) \/ SyncWriteSynced(c) \/ SyncInstall(c)
-    \/ EngineSyncFromEngines \/ EngineCheckSynced \/ EngineInstall
+    \/ \E v \in Rows : Edit(v)
+    \/ \E y \in Syncs : SyncRead(y) \/ SyncApply(y)
+    \/ \E g \in Callers : CallerRead(g) \/ CallerApply(g)
     \/ Done
 
 Spec == Init /\ [][Next]_vars
 
-\* ---- Invariants ----
-
-\* `installed_providers` always matches what is installed in `client`.
-ClientMatchesInstalled == client = installed
-
-\* Once no sync/engine call is mid-flight, if `sync_providers` ran, the live
-\* NNTP client MUST hold the authoritative `synced_providers` set.
-ClientMatchesSyncedAtRest ==
-    (/\ \A c \in SyncCallers : syncPc[c] \in {"idle", "done"}
-     /\ enginePc \in {"idle", "done"}
-     /\ synced # "none")
-        => client = synced
+\* Once every `sync`, grab, poll and stream under way has finished, the downloader
+\* runs on the stored client's accounts, and does not run when the client is switched
+\* off or deleted. Harm: an edit of the accounts, a switch-off or a delete leaves
+\* downloads and playback on a stale or deleted account (or a switched-off client
+\* downloading), until the next change of a client or a restart.
+RunningMatchesStoredAtRest == AtRest => rt = Want(stored)
 
 =============================================================================
+\* Real code: `crates/acquisition/src/downloaders.rs`, `crates/download/src/engine_usenet/{runtime.rs, mod.rs}`

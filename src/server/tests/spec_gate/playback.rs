@@ -104,6 +104,23 @@ pub(super) async fn run() -> Report {
         400,
     )
     .await;
+    // An explicit audio track wins over the language preference.
+    let picked = started(
+        g,
+        &w.batman,
+        json!({"profile": profile(), "file_id": w.batman_file, "audio_track": 1,
+               "preferences": {"audio_languages": ["ger"]}}),
+        200,
+    )
+    .await;
+    assert_eq!(picked.json["tracks"]["audio"], 1, "{}", picked.json);
+    started(
+        g,
+        &w.batman,
+        json!({"profile": profile(), "file_id": w.batman_file, "audio_track": 9}),
+        400,
+    )
+    .await;
 
     g.send(get("/api/v1/items/{id}/segments").p("id", &w.batman), 200)
         .await;

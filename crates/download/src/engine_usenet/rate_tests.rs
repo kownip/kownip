@@ -121,20 +121,14 @@ fn a_reset_or_a_restart_clears_the_rate() {
     assert_eq!(meter.rate(t0 + secs(5.0)), Some(3 * MB));
 }
 
-/// An engine on a provider it never calls: the jobs below do not run.
-async fn idle_engine(folder: &Path) -> Arc<UsenetEngine> {
-    let server = Server {
-        host: "127.0.0.1".into(),
-        port: 9,
-        tls: false,
-        username: String::new(),
-        password: String::new(),
-        connections: 1,
-        fast_start: Default::default(),
-    };
-    let runtime = Arc::new(UsenetRuntime::new(folder.to_path_buf()));
-    runtime.sync_providers(vec![server.clone()]).await.unwrap();
-    runtime.engine(&server).await.unwrap()
+/// A downloader on a provider it never calls: the jobs below do not run.
+async fn idle_downloader(folder: &Path) -> Arc<UsenetRuntime> {
+    let runtimes = UsenetRuntimes::new(folder.to_path_buf());
+    let config = crate::usenet_testkit::downloader(
+        "dl",
+        vec![crate::usenet_testkit::account("news", 9, 1, 0)],
+    );
+    runtimes.ensure(&config).await.unwrap()
 }
 
 /// Puts a job of `total` bytes in the engine, checked and not started.
@@ -181,11 +175,12 @@ fn item(engine: &UsenetEngine, id: &str, now: Instant) -> DownloadItem {
 #[tokio::test]
 async fn a_downloading_job_lists_its_time_left() {
     let folder = tempfile::tempdir().unwrap();
-    let engine = idle_engine(folder.path()).await;
-    put_job(&engine, "job", 100 * MB);
+    let downloader = idle_downloader(folder.path()).await;
+    let engine = downloader.engine();
+    put_job(engine, "job", 100 * MB);
     let t0 = Instant::now();
 
-    let checking = item(&engine, "job", t0);
+    let checking = item(engine, "job", t0);
     assert_eq!(checking.status, ItemStatus::Checking);
     assert_eq!(
         checking.eta, None,
@@ -193,39 +188,40 @@ async fn a_downloading_job_lists_its_time_left() {
     );
 
     engine.set_at("job", State::Downloading { done: 0 }, t0);
-    assert_eq!(item(&engine, "job", t0).eta, None, "nothing measured yet");
+    assert_eq!(item(engine, "job", t0).eta, None, "nothing measured yet");
 
     // 20 MB in 2 s: 10 MB/s, 80 MB left, 8 s.
     engine.advance("job", 10 * MB, 0, t0 + secs(1.0));
     engine.advance("job", 20 * MB, 0, t0 + secs(2.0));
-    let now = item(&engine, "job", t0 + secs(2.0));
+    let now = item(engine, "job", t0 + secs(2.0));
     assert_eq!(now.status, ItemStatus::Downloading);
     assert_eq!(now.remaining_bytes, Some(80 * MB));
     assert_eq!(now.eta, Some(Duration::from_secs(8)));
 
     // A stall: the rate falls to 0 and no time left is given.
-    let stalled = item(&engine, "job", t0 + secs(2.0) + WINDOW + secs(0.1));
+    let stalled = item(engine, "job", t0 + secs(2.0) + WINDOW + secs(0.1));
     assert_eq!(stalled.eta, None, "no time left at 0 bytes/s");
 
     // The download starts again: the old rate is gone, and with it the time
     // left.
     engine.set_at("job", State::Downloading { done: 0 }, t0 + secs(10.0));
-    assert_eq!(item(&engine, "job", t0 + secs(10.0)).eta, None);
+    assert_eq!(item(engine, "job", t0 + secs(10.0)).eta, None);
 
     engine.set_at("job", State::Completed, t0 + secs(20.0));
-    let done = item(&engine, "job", t0 + secs(20.0));
+    let done = item(engine, "job", t0 + secs(20.0));
     assert_eq!(done.eta, None);
 }
 
 #[tokio::test]
 async fn advance_leaves_a_job_that_no_longer_downloads() {
     let folder = tempfile::tempdir().unwrap();
-    let engine = idle_engine(folder.path()).await;
-    put_job(&engine, "job", 10 * MB);
+    let downloader = idle_downloader(folder.path()).await;
+    let engine = downloader.engine();
+    put_job(engine, "job", 10 * MB);
     let t0 = Instant::now();
     engine.set_at("job", State::Failed("gone".into()), t0);
     engine.advance("job", 5 * MB, 0, t0 + secs(1.0));
-    let failed = item(&engine, "job", t0 + secs(1.0));
+    let failed = item(engine, "job", t0 + secs(1.0));
     assert_eq!(failed.status, ItemStatus::Failed);
     assert_eq!(failed.eta, None);
 }

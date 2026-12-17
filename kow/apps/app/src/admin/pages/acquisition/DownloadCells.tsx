@@ -1,7 +1,7 @@
 import { type ReactNode } from 'react'
 import { DriveIcon, PauseIcon, PlayIcon, TrashIcon, useErrorToast, useToast } from '@kow/shared'
 import { AppLink, Link } from '../../router'
-import { DOWNLOADER_PATH } from '../../components/navItems'
+import { downloaderPath } from '../../components/navItems'
 import { usePauseGrab, useResumeGrab, useRetryGrabImport, type Grab, type QueueEntry } from '../../api/queries/downloads'
 import { DETAIL_SEP, type StatusTone, episodeHref, episodeLabel, progressPercent, statusDetail, statusTone, statusWord, targetTitle, titleHref } from './queueModel'
 
@@ -102,7 +102,7 @@ export const QueueStatusCell = ({ entry }: { entry: QueueEntry }) => (
 
 /** Which of its optional buttons a queue row shows. QueueActions draws from it and actionsWidth sizes the column from
     it, so the two cannot disagree. Remove always shows. `builtin` holds the ids of the built-in clients: their rows link
-    to the Downloader. */
+    to the page of that downloader. */
 const queueButtons = (entry: Pick<QueueEntry, 'state' | 'can_pause' | 'client_id'>, builtin: ReadonlySet<string>) => ({
   retry: entry.state === 'import_failed',
   pause: entry.can_pause,
@@ -110,7 +110,7 @@ const queueButtons = (entry: Pick<QueueEntry, 'state' | 'can_pause' | 'client_id
 })
 
 /** The row's actions: Retry import on a failed import (always shown), then Pause or Resume where the client can pause,
-    Details in Downloader for a download of a built-in client, then Remove. The icon buttons show on hover at desktop
+    Details for a download of a built-in client (on its downloader's page), then Remove. The icon buttons show on hover at desktop
     width. */
 export function QueueActions({ entry, onRemove, builtin }: { entry: QueueEntry; onRemove: (e: QueueEntry) => void; builtin: ReadonlySet<string> }) {
   const toast = useToast()
@@ -157,7 +157,7 @@ export function QueueActions({ entry, onRemove, builtin }: { entry: QueueEntry; 
         </button>
       ))}
       {shows.details && (
-        <Link className="icon-btn dl-ib" to={`${DOWNLOADER_PATH}?job=${encodeURIComponent(entry.client_item_id)}`} aria-label={`Details of ${entry.release_title} in Downloader`} title="Details in Downloader">
+        <Link className="icon-btn dl-ib" to={`${downloaderPath(entry.client_id!)}?job=${encodeURIComponent(entry.client_item_id)}`} aria-label={`Details of ${entry.release_title} in ${entry.client_name ?? 'its downloader'}`} title="Details">
           <DriveIcon />
         </Link>
       )}

@@ -162,11 +162,11 @@ While you are on one of these pages (or Library), a list unfolds under its side 
 (`components/SettingsNav.tsx`): first the page's other pages, then Settings when the page has one. The side rail
 item itself opens the page (the request sections; the search; the queue). Every item has an icon, sized from the label's text (0.95em; the chevron 0.85em): the other pages
 (`HistoryIcon`, `BlocklistIcon`, Profiles `LayersIcon`, Formats `RosetteIcon`, Sizes `RulerIcon`, Indexers
-`RadarIcon`, Clients `ServerIcon`, Downloader `DriveIcon`), Settings (`SlidersIcon`, its chevron at the end) and each settings tab
+`RadarIcon`, Clients `ServerIcon`), Settings (`SlidersIcon`, its chevron at the end) and each settings tab
 (General `SettingsIcon`, Metadata `MetadataIcon`, Naming `PencilIcon`). No two icons in the side rail are the same or look alike. The settings tabs line up under Settings' label. While its tabs are unfolded, Settings takes the current page's colour (`--accent`). Settings
 opens the settings view, and its tabs unfold under it (a chevron turns down, `Collapse`) while the view is open; a page
 tab folds them again. Requests' Settings is a plain link, as its settings view has no tabs. Pages that share a tab strip
-(History · Blocklist · Indexers · Clients · Downloader; Profiles · Formats · Sizes) count as one page in `SystemShell`
+(History · Blocklist · Indexers · Clients; Profiles · Formats · Sizes) count as one page in `SystemShell`
 (`tabGroups`), so the strip's capsule slides between them. At phone width the tab strip is hidden and the page selector
 under the title (`SectionNav`) lists every page of the section.
 The panels are in `pages/AcquisitionDownloads.tsx`. The old `/acquisition?area=…` links open the page that has the tab
@@ -183,25 +183,30 @@ now, and the old `/releases/settings/<tab>` and `/download/settings/<tab>` links
   count as a badge (the same query as Waiting). Settings (`/requests/settings`, no tabs): the "Requests need approval"
   switch (the server setting `KOWNIP_ACQUISITION_REQUIRE_APPROVAL`, kept off the Settings page) and a default quality
   profile for each library.
-- **Downloader** (`pages/downloader/`, `/download/downloader`): kownip's own downloaders, live. The page is in the side
-  rail and the tab strip only while an enabled built-in client exists (`whenBuiltin`, `useBuiltinClientOn`); its route
-  with none says so and links to Clients. One query (`useDownloaderSnapshot`) asks every 2 seconds while the page is
-  visible. A strip of facts (`StatusStrip`: the pause pill with its lengths, the speed with a `Sparkline` of the last
-  5 minutes, the limit, what is left, free space in the warning tone when the queue does not fit, and the Settings
-  button at its end) stands above the tabs. The tabs of
-  the Usenet downloader are in one `SettingsTabs` strip with the Torrent tab (`?engine=&part=`; no engine strip when only one is
-  on; on a phone plain `Chips` that scroll with the page, because the page's own chips already stick). **Queue**: a `dl-table` of the
-  jobs (open first), a row opens to its detail (`DataTable` `renderDetail` and `expandedIds`); `?job=<id>` opens it,
-  scrolls to it and lights it once. **Connections**: a card for each server, with a note for an account that more than one
-  server uses. The **Settings** button opens the downloader's settings dialog (`pages/downloader/settings/`, `?settings=`
-  `general|servers|downloads|streaming|torrent`, `&server=<id|new>`; state lives in the address, `useSettingsLink`): a
-  centred `FormSections` dialog whose sections each save on their own (`useSettingsForm`: whole-object PUT merged over
-  the settings as the server holds them now; a 400 shows under its field). The Save/Cancel of the shown section are in
-  the dialog's footer through a portal (`SectionFooter`); sections stay mounted so each keeps its edits, and closing
-  with edits asks first. Servers lists the Usenet servers and edits one (`ServerEditor`), Torrent shows while there is
-  a torrent client. The Clients page edits and adds built-in clients here (`ClientModal` has external clients only).
-  **Warnings** (a count after the tab), **Status** (rows of `SettingsGroup`). A Download queue row of a built-in client has a
-  Details in Downloader icon link.
+- **Built-in downloaders** (`pages/downloader/`, `/download/clients/<id>`): each of kownip's own downloaders has a
+  page under Clients; the old `/download/downloader` address opens Clients. Its kind and mode (`flavours.ts`: Usenet
+  download, Usenet on demand, Torrent download, Torrent on demand) decide its tabs and settings sections; the kind
+  cannot change. Clients lists them first as rows (`DownloaderList`: name, the kind when the name does not say it, a
+  state pill and the speed, queue or streams and connections, from `GET /admin/downloaders` every 2 seconds), then the
+  external clients as cards. The page (`DownloaderPage`) has a crumb back to Clients, the name, a strip of facts
+  (`StatusStrip`, from `GET .../live` every 2 seconds: in download mode the pause pill with its lengths and the
+  limit; the speed with a `Sparkline`; what is left and free space, or the streams playing; the Settings button at its
+  end) and the tabs (`SettingsTabs`, `?part=`). Usenet download: **Queue** (a `dl-table`, a row opens to its detail;
+  `?job=<id>` opens it, scrolls to it and lights it once), **Accounts** (a card for each account in priority order,
+  Primary, Fallback 1…, with "Shares load with" at equal priority), **Warnings** (a count after the tab), **Status**.
+  Usenet on demand: **Streams** (a summary line, then the checks), **Cache and read-ahead**, **Accounts**,
+  **Warnings**, **Status**; no pause and no limit. Torrent: **Torrents**, **Status**. The **Settings** button opens
+  the downloader's settings dialog (`pages/downloader/settings/`, `?settings=general|accounts|downloads|streaming|routing`,
+  `&account=<id|new>`; state lives in the address, `useSettingsLink`): a centred `FormSections` dialog whose sections
+  each save on their own (`useSettingsForm`: the whole client input with the section's fields; a refusal shows under
+  its field). A field that is not for the mode is not shown. Accounts lists the accounts and edits one
+  (`AccountEditor`; a save sends the whole list), with a hint when another downloader uses the same host and user
+  ("Also used by <name> with <n> connections. Your provider's plan must cover both."). The Save/Cancel of the shown
+  section are in the dialog's footer through a portal (`SectionFooter`); sections stay mounted so each keeps its
+  edits, and closing with edits asks first. Add download client offers the built-in kinds under **NATIVE** (Torrent is
+  off with a note while a torrent downloader exists); Next opens `CreateDownloaderModal` (a name, and the primary
+  account for Usenet), then the new downloader's page. A Download queue row of a built-in client has a Details icon
+  link to its page with `?job=`.
 - **Releases** (`pages/Releases.tsx`, `/releases`): the release search. Every release shows its rank or why it was
   refused, and Grab sends it to a client. **Profiles**, **Formats** and **Sizes** (`pages/ReleaseSettings.tsx`,
   `ReleaseRules`, `/releases/profiles|formats|sizes`) are the rules moss uses to pick a release (below), under one tab
@@ -222,7 +227,7 @@ now, and the old `/releases/settings/<tab>` and `/download/settings/<tab>` links
   Grabbed (a short date; the client is its hover text), under a summary line of the loaded rows; "Show older downloads" loads the
   next page), **Blocklist** (`/download/blocklist`: the same one-line rows, newest first: Release (the title as the indexer
   sent it), Reason (why, without the file name), Added, and a Remove icon button), **Indexers** (`/download/indexers`) and
-  **Clients** (`/download/clients`, with remote path mappings) and **Downloader** (`/download/downloader`, below) are pages of their own, under one tab strip.
+  **Clients** (`/download/clients`: the built-in downloaders, above, then the external clients and the remote path mappings) are pages of their own, under one tab strip.
   Add and edit open a centred dialog (`IndexerModal`, `ClientModal`; `Drawer variant="modal"`,
   `--modal-w-form` wide) with Delete at the left of the footer and Test, Cancel and Save at the right. The form is
   titled groups (`ModalForm`). The indexer has Connection, Search (an on/off list) and Limits (folded). The client
@@ -232,8 +237,8 @@ now, and the old `/releases/settings/<tab>` and `/download/settings/<tab>` links
   The details scroll inside the dialog. Next opens the first settings section. The Engine
   card stays above the section list. Its gear returns to engine selection. The name field uses the engine name
   as its default and placeholder. A custom name stays when the engine changes. Edit opens on the settings.
-  The settings list (`FormSections`) selects one section: Connection (Folders for a blackhole, absent for the
-  built-in torrent engine), Downloads or Cleanup. Below 720px of body width, the list becomes a row of tabs.
+  The settings list (`FormSections`) selects one section: Connection (Folders for a blackhole),
+  Downloads or Cleanup. Below 720px of body width, the list becomes a row of tabs.
   The dialog has a fixed size (880 by 940px, limited by the window), and the body scrolls when needed. A refusal
   opens the section with the field error. A test result shows above the footer buttons. A client's queue opens
   the same kind of dialog.

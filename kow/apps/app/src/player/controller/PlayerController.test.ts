@@ -243,7 +243,7 @@ describe('the stream', () => {
     await flush()
     expect(controller.snapshot().choice.quality).toBe('original')
     fetch.mockRejectedValue(new Error('down'))
-    controller.setAudio('de', 2)
+    controller.setAudio({ track: 2, fileId: 'f1' })
     await flush()
     expect(controller.snapshot().choice.audio).toBeUndefined()
     expect(streams()).toEqual(['/a.m3u8'])

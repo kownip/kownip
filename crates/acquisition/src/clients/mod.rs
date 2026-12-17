@@ -6,3 +6,5 @@ pub mod store;
 
 #[cfg(test)]
 mod sealed_tests;
+#[cfg(test)]
+mod store_tests;

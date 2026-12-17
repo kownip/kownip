@@ -42,13 +42,17 @@ export interface PlayChoice {
   burn?: number
   /** A specific file of the item, for a version other than moss's pick. */
   fileId?: string
-  /** Preferred audio language, as the tracks name it ("en"). */
-  audio?: string
+  /** The audio track of a file, or a preferred language. */
+  audio?: AudioPick
   /** A preset that forces a transcode capped at that height; `original` (or left out) plays the file as it is. */
   quality?: Quality
   /** The viewer's pick for this stream, over what their settings say; left out, the settings decide. */
   subtitle?: SubtitlePick
 }
+
+/** A specific audio track of a file (its `Track.number`), or a language as the tracks name it ("en"). A track number
+    belongs to its file, so the request also names the file. */
+export type AudioPick = { track: number; fileId: string } | { language: string }
 
 /** Off; a specific text track; a language preference; or a picture track burned into the video. */
 export type SubtitlePick = { off: true } | { track: number } | { language: string } | { burn: number }
@@ -63,10 +67,11 @@ export const QUALITIES: { id: Quality; label: string; height?: number }[] = [
 ]
 
 /** The request's own `preferences`, which win over the viewer's saved settings and the server's defaults. */
-export function preferencesOf(choice: PlayChoice): Pick<PlaybackRequest, 'preferences' | 'subtitle_track' | 'burn_subtitle'> {
+export function preferencesOf(choice: PlayChoice): Pick<PlaybackRequest, 'preferences' | 'subtitle_track' | 'burn_subtitle' | 'audio_track' | 'file_id'> {
   const sub = choice.subtitle
+  const audio = choice.audio
   const preferences: components['schemas']['Preferences'] = {
-    ...(choice.audio ? { audio_languages: [choice.audio] } : {}),
+    ...(audio && 'language' in audio ? { audio_languages: [audio.language] } : {}),
     ...(sub && 'off' in sub ? { subtitle_mode: 'off' as const } : {}),
     ...(sub && 'language' in sub ? { subtitle_mode: 'on' as const, subtitle_languages: [sub.language] } : {}),
   }
@@ -74,6 +79,7 @@ export function preferencesOf(choice: PlayChoice): Pick<PlaybackRequest, 'prefer
     ...(Object.keys(preferences).length ? { preferences } : {}),
     ...(sub && 'track' in sub ? { subtitle_track: sub.track } : {}),
     ...(sub && 'burn' in sub ? { burn_subtitle: sub.burn } : {}),
+    ...(audio && 'track' in audio ? { audio_track: audio.track, file_id: audio.fileId } : {}),
   }
 }
 
@@ -99,8 +105,8 @@ export function requestPlayback(itemId: string, choice: PlayChoice = {}) {
     profile: PROFILE,
     ...clientIdentity(),
     ...(choice.burn === undefined ? {} : { burn_subtitle: choice.burn }),
-    ...(choice.fileId ? { file_id: choice.fileId } : {}),
     ...preferencesOf(choice),
+    ...(choice.fileId ? { file_id: choice.fileId } : {}),
     ...(choice.quality && choice.quality !== 'original' ? { quality: choice.quality } : {}),
   })
 }
@@ -157,10 +163,22 @@ export async function loadSubtitle(itemId: string): Promise<SavedSubtitle | null
   if (typeof pick.burn === 'number' && Number.isInteger(pick.burn) && pick.burn > 0) return { pick: { burn: pick.burn }, fileId }
   return null
 }
-/** The saved audio language, or `null` when there is none. */
-export async function loadItemAudio(itemId: string): Promise<string | null> {
+/** The saved audio choice: the track picked of one file, and its language for when that file is not the one played. */
+export interface SavedAudio { language?: string; track?: { number: number; fileId: string } }
+/** The saved audio choice, or `null` when there is none. A document from before track numbers holds only the language. */
+export async function loadItemAudio(itemId: string): Promise<SavedAudio | null> {
   const doc = await readItemChoices(itemId)
-  return typeof doc?.audioLanguage === 'string' && doc.audioLanguage.trim() ? doc.audioLanguage : null
+  const language = typeof doc?.audioLanguage === 'string' && doc.audioLanguage.trim() ? doc.audioLanguage : undefined
+  const n = doc?.audioTrack
+  const track = typeof n === 'number' && Number.isInteger(n) && n > 0 && typeof doc?.audioFileId === 'string' ? { number: n, fileId: doc.audioFileId } : undefined
+  return language || track ? { ...(language ? { language } : {}), ...(track ? { track } : {}) } : null
+}
+/** The audio pick for `file`: the saved track when it is of this file and the file still has it, else the saved
+    language. `undefined` lets the server choose. */
+export function audioPickFor(saved: SavedAudio | null | undefined, file: { id: string; tracks: { type: string; number: number }[] } | undefined): AudioPick | undefined {
+  const track = saved?.track
+  if (track && file && track.fileId === file.id && file.tracks.some((t) => t.type === 'audio' && t.number === track.number)) return { track: track.number, fileId: file.id }
+  return saved?.language ? { language: saved.language } : undefined
 }
 function updateItemChoices(itemId: string, change: Partial<ItemChoices>): Promise<unknown> {
   const previous = subtitleWrites.get(itemId) ?? Promise.resolve()
@@ -180,10 +198,11 @@ export function clearItemSubtitle(itemId: string): Promise<unknown> {
   return updateItemChoices(itemId, { pick: undefined, fileId: undefined })
 }
 export function clearItemAudio(itemId: string): Promise<unknown> {
-  return updateItemChoices(itemId, { audioLanguage: undefined })
+  return updateItemChoices(itemId, { audioLanguage: undefined, audioTrack: undefined, audioFileId: undefined })
 }
-export function saveItemAudio(itemId: string, audioLanguage: string): Promise<unknown> {
-  return updateItemChoices(itemId, { audioLanguage })
+/** Saves the audio track picked of a file, with its language. A track without a language clears the saved language. */
+export function saveItemAudio(itemId: string, pick: { track: number; fileId: string; language?: string }): Promise<unknown> {
+  return updateItemChoices(itemId, { audioLanguage: pick.language, audioTrack: pick.track, audioFileId: pick.fileId })
 }
 
 export { reportPlayback, stopPlayback, type PlaybackReport } from '../queries/playback'

@@ -512,10 +512,9 @@ async fn routes() {
         "GET /api/v1/admin/download-clients/{id}/items",
         "GET /api/v1/admin/download-clients/{id}/fast-start",
         "DELETE /api/v1/admin/download-clients/{id}/fast-start",
-        "GET /api/v1/admin/downloader/settings",
-        "PUT /api/v1/admin/downloader/settings",
-        "PUT /api/v1/admin/downloader/pause",
-        "DELETE /api/v1/admin/downloader/pause",
+        "PUT /api/v1/admin/download-clients/{id}/pause",
+        "DELETE /api/v1/admin/download-clients/{id}/pause",
+        "GET /api/v1/admin/download-clients/{id}/live",
         "POST /api/v1/admin/download-client-tests",
         "GET /api/v1/admin/remote-path-mappings",
         "POST /api/v1/admin/remote-path-mappings",
@@ -530,7 +529,7 @@ async fn routes() {
         "POST /api/v1/admin/grabs/{id}/pause",
         "POST /api/v1/admin/grabs/{id}/resume",
         "GET /api/v1/admin/download-queue",
-        "GET /api/v1/admin/downloader",
+        "GET /api/v1/admin/downloaders",
         "GET /api/v1/admin/library-profiles",
         "GET /api/v1/admin/libraries/{id}/quality-profile",
         "PUT /api/v1/admin/libraries/{id}/quality-profile",
@@ -978,6 +977,7 @@ fn an_app_opens_on_demand_files_on_its_own_runtime() {
                 size: 1,
                 name: "a.mkv".into(),
                 job: None,
+                client: None,
             };
             let opened = tokio::task::spawn_blocking(move || opener.open(&stream).map(|_| ()));
             opened.await.expect("open task")

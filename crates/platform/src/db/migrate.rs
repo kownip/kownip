@@ -100,10 +100,17 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         )),
     ),
     (
-        "0008_watch_party",
+        "0008_downloaders",
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../migrations/0008_watch_party.sql"
+            "/../../migrations/0008_downloaders.sql"
+        )),
+    ),
+    (
+        "0009_watch_party",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../migrations/0009_watch_party.sql"
         )),
     ),
 ];

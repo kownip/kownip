@@ -277,6 +277,11 @@ implementation items. The first four need the release choice work first, because
   written are not reused. SABnzbd resumes. Build it on the in-house engine (`TODO.md` U4), not on InfiniDysk: persist
   which segments are on disk and skip them on restart. Gate: a job interrupted mid-download resumes without fetching
   written articles again, byte-exact result; `make check`.
+- **U12. Does fast start earn its keep?** (owner, 2026-12-17) Measure time to first frame of an on-demand file with
+  and without fast start on kn-dev, cold and warm; keep, simplify or remove it from the numbers.
+- **U13. A rename_props proptest failure seen once.** A Postgres run on 2026-12-17 logged a new failing case for
+  `rename_props` (custom formats and profiles); it was reverted unreproduced. Rerun the verify-acquisition-renames
+  skill on Postgres until it reproduces or is ruled out.
 
 ## Quality profiles: follow-ups from item 2
 

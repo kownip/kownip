@@ -6,13 +6,22 @@
 
 use serde::{Deserialize, Serialize};
 
+use std::collections::BTreeMap;
+
+use moss_download::engine_usenet::Server;
 use moss_download::fast_start;
 use moss_download::indexer::{check_base_url, Feed, IndexerKind};
-use moss_download::{ClientKind, Connection, OnImportFailure, DEFAULT_CATEGORY};
+use moss_download::{
+    ClientKind, Connection, OnImportFailure, OnUnhealthy, Repair, Verify, DEFAULT_CATEGORY,
+};
 
-use super::downloader::DownloaderSettings;
+use super::downloader::{
+    self, FastStartInput, FastStartSettings, Pause, PrefetchInput, PrefetchSettings,
+};
+use super::store::Stored;
 use moss_platform::api::{self, ErrorCode, Expected, Got, Invalid};
 use moss_platform::secrets::Secret;
+use moss_platform::timestamp::Timestamp;
 
 /// The longest name.
 pub const MAX_NAME: usize = 100;
@@ -189,18 +198,47 @@ pub struct ClientSettings {
     /// Blackholes: where finished downloads appear (absolute).
     #[serde(default)]
     pub completed_folder: String,
-    /// The built-in engine: stream on demand instead of downloading.
-    #[serde(default)]
-    pub on_demand: bool,
+    /// Built-in clients: download each grab, or stream it on demand. Set when
+    /// the client is made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<Mode>,
+    /// The built-in Usenet client: its provider accounts, in priority order.
+    /// Their passwords are sealed together in the client's secret
+    /// ([`AccountPasswords`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub accounts: Vec<Account>,
     /// The built-in torrent engine: stop seeding at this ratio.
     #[serde(default)]
     pub seed_ratio: Option<f64>,
     /// The built-in torrent engine: stop seeding after this many minutes.
     #[serde(default)]
     pub seed_minutes: Option<u32>,
-    /// The built-in Usenet engine: connections to open to the provider.
-    #[serde(default)]
-    pub connections: Option<u32>,
+    /// Built-in clients in download mode: the most bytes per second the
+    /// downloads may use; `None` is no limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed_limit_bytes_per_second: Option<u64>,
+    /// The built-in Usenet client: how many articles a grab checks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verify: Option<Verify>,
+    /// The built-in Usenet client on demand: whether a failed health check
+    /// repairs from PAR2 first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repair: Option<Repair>,
+    /// The built-in Usenet client on demand: what a failed health check does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_unhealthy: Option<OnUnhealthy>,
+    /// The built-in Usenet client on demand: fast start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fast_start: Option<FastStartSettings>,
+    /// The built-in Usenet client on demand: download ahead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefetch: Option<PrefetchSettings>,
+    /// Built-in clients in download mode: paused (kept across a restart).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub paused: bool,
+    /// When a pause for a set time ends (Unix ms).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume_at: Option<i64>,
     /// What a finished download that cannot be imported does. `None` for a
     /// client saved before the setting (it works as `wait`).
     #[serde(default)]
@@ -213,53 +251,255 @@ pub struct ClientSettings {
     /// shares one with the title (`acquisition::tags`).
     #[serde(default)]
     pub tags: Vec<String>,
-    /// The built-in Usenet engine: connections kept open when idle, inside
-    /// `connections`. `None` for other kinds, and for a client saved before
-    /// the setting (it works as the default).
-    #[serde(default)]
+}
+
+/// A built-in client's mode, set when it is made.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+    /// Each grab is downloaded to disk.
+    #[default]
+    Download,
+    /// Nothing is downloaded: each video is added with nothing on disk and
+    /// fetched as it is played.
+    OnDemand,
+}
+
+impl Mode {
+    /// Every value, in the order the API lists them.
+    pub const ALL: [Mode; 2] = [Mode::Download, Mode::OnDemand];
+
+    /// The stored and API name.
+    pub fn key(self) -> &'static str {
+        match self {
+            Mode::Download => "download",
+            Mode::OnDemand => "on_demand",
+        }
+    }
+}
+
+/// One Usenet provider account of a built-in Usenet client.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Account {
+    /// Made by the server; the NNTP client and the API know the account by it.
+    pub id: String,
+    /// Shown in the account list, the warnings and the jobs.
+    pub name: String,
+    /// The provider's news server.
+    pub host: String,
+    pub port: u16,
+    pub use_tls: bool,
+    pub username: String,
+    /// Connections this client opens to the account.
+    pub connections: u32,
+    /// On-demand mode: connections kept open while nothing plays, inside
+    /// `connections`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub idle_connections: Option<u32>,
+    /// 0 is the primary; a higher number is asked only after every lower one
+    /// missed or failed; equal numbers share the load.
+    pub priority: u8,
+    pub enabled: bool,
+}
+
+/// The passwords of a built-in Usenet client's accounts by account id, sealed
+/// together as the client's secret (a JSON object).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AccountPasswords(BTreeMap<String, String>);
+
+impl AccountPasswords {
+    /// The map in `secret`; `None` when it holds something else (a single
+    /// password sealed before clients had accounts, see
+    /// `Store::reseal_account_passwords`).
+    pub fn parse(secret: &Secret) -> Option<AccountPasswords> {
+        serde_json::from_str(secret.reveal())
+            .ok()
+            .map(AccountPasswords)
+    }
+
+    /// The map as the secret to seal.
+    pub fn to_secret(&self) -> Secret {
+        Secret::new(serde_json::to_string(&self.0).expect("a map of strings is JSON"))
+    }
+
+    /// The password of account `id`; empty when none is set.
+    pub fn get(&self, id: &str) -> &str {
+        self.0.get(id).map_or("", String::as_str)
+    }
+
+    /// Whether account `id` has a password.
+    pub fn is_set(&self, id: &str) -> bool {
+        !self.get(id).is_empty()
+    }
+
+    /// Sets the password of account `id`; an empty one clears it.
+    pub fn set(&mut self, id: &str, password: &str) {
+        if password.is_empty() {
+            self.0.remove(id);
+        } else {
+            self.0.insert(id.to_string(), password.to_string());
+        }
+    }
+
+    /// The account ids that have a password.
+    pub fn ids(&self) -> impl Iterator<Item = &str> {
+        self.0.keys().map(String::as_str)
+    }
 }
 
 impl ClientSettings {
-    /// The connections the built-in Usenet engine opens for this client.
-    pub fn effective_connections(&self) -> u32 {
-        self.connections
-            .unwrap_or(moss_download::engine_usenet::DEFAULT_CONNECTIONS as u32)
-    }
-
-    /// What the engine of this client's server runs on: the downloader's
-    /// fast start and download ahead settings and the client's own idle
-    /// connections.
-    pub fn engine_settings(&self, downloader: &DownloaderSettings) -> fast_start::Settings {
-        downloader.engine_settings(self.effective_connections(), self.idle_connections)
-    }
-
     /// The kind; settings are checked before they are stored.
     pub fn client_kind(&self) -> ClientKind {
         ClientKind::from_key(&self.kind).unwrap_or(ClientKind::Sabnzbd)
     }
 
-    /// How to reach the client with `secret`; `downloader` supplies what the
-    /// built-in Usenet engine takes from the downloader, not the client.
-    pub fn connection(&self, secret: &Secret, downloader: &DownloaderSettings) -> Connection {
+    /// The mode of a built-in client; `None` for an external one.
+    pub fn builtin_mode(&self) -> Option<Mode> {
+        self.client_kind()
+            .is_builtin()
+            .then(|| self.mode.unwrap_or_default())
+    }
+
+    /// Whether it is a built-in client in on-demand mode.
+    pub fn on_demand(&self) -> bool {
+        self.builtin_mode() == Some(Mode::OnDemand)
+    }
+
+    /// Whether it is a built-in client in download mode, the only kind that
+    /// pauses and has a speed limit.
+    pub fn pausable(&self) -> bool {
+        self.builtin_mode() == Some(Mode::Download)
+    }
+
+    /// Whether it is an on-demand built-in Usenet client.
+    pub fn usenet_on_demand(&self) -> bool {
+        self.client_kind() == ClientKind::BuiltinUsenet && self.on_demand()
+    }
+
+    /// The stored pause as it stands at `now`.
+    pub fn pause(&self, now: Timestamp) -> Pause {
+        let pause = match (self.paused, self.resume_at) {
+            (false, _) => Pause::Running,
+            (true, None) => Pause::Held,
+            (true, Some(at)) => Pause::Until(Timestamp(at)),
+        };
+        pause.at(now)
+    }
+
+    /// The enabled accounts, the primary first.
+    pub fn enabled_accounts(&self) -> Vec<&Account> {
+        let mut accounts: Vec<&Account> = self.accounts.iter().filter(|a| a.enabled).collect();
+        accounts.sort_by_key(|a| a.priority);
+        accounts
+    }
+
+    /// The connections of the primary accounts (the enabled ones of the
+    /// lowest priority) together: what download ahead may share.
+    pub fn primary_connections(&self) -> u32 {
+        let enabled = self.enabled_accounts();
+        let Some(first) = enabled.first().map(|a| a.priority) else {
+            return 0;
+        };
+        enabled
+            .iter()
+            .filter(|a| a.priority == first)
+            .map(|a| a.connections)
+            .sum()
+    }
+
+    /// What an on-demand Usenet client's fast start store runs on; `None` for
+    /// any other client.
+    pub fn engine_settings(&self) -> Option<fast_start::Settings> {
+        self.usenet_on_demand().then(|| {
+            downloader::engine_settings(
+                &self.fast_start.unwrap_or_default(),
+                &self.prefetch.unwrap_or_default(),
+                self.primary_connections(),
+            )
+        })
+    }
+
+    /// The enabled accounts of a built-in Usenet client as the engine takes
+    /// them, with their passwords from `secret`.
+    pub fn servers(&self, secret: &Secret) -> Vec<Server> {
+        let passwords = AccountPasswords::parse(secret).unwrap_or_default();
+        let on_demand = self.on_demand();
+        self.enabled_accounts()
+            .into_iter()
+            .map(|a| Server {
+                id: a.id.clone(),
+                host: a.host.clone(),
+                port: a.port,
+                tls: a.use_tls,
+                username: a.username.clone(),
+                password: passwords.get(&a.id).to_string(),
+                connections: a.connections as usize,
+                idle_connections: if on_demand {
+                    a.idle_connections
+                        .unwrap_or_else(|| default_idle_connections(a.connections))
+                        as usize
+                } else {
+                    0
+                },
+                priority: u32::from(a.priority),
+            })
+            .collect()
+    }
+
+    /// How to reach client `id` with `secret`.
+    pub fn connection(&self, id: &str, secret: &Secret, now: Timestamp) -> Connection {
+        let usenet = self.client_kind() == ClientKind::BuiltinUsenet;
         Connection {
             host: self.host.clone(),
             port: self.port,
             tls: self.use_tls,
             url_base: self.url_base.clone(),
             username: self.username.clone(),
-            secret: secret.clone(),
+            secret: if usenet {
+                Secret::default()
+            } else {
+                secret.clone()
+            },
             category: self.category.clone(),
             watch_folder: self.watch_folder.clone(),
             completed_folder: self.completed_folder.clone(),
-            on_demand: self.on_demand,
+            on_demand: self.on_demand(),
             seed_ratio: self.seed_ratio,
             seed_minutes: self.seed_minutes,
-            connections: self.connections,
-            verify: downloader.verify,
-            fast_start: self.engine_settings(downloader),
+            client_id: id.to_string(),
+            servers: if usenet {
+                self.servers(secret)
+            } else {
+                Vec::new()
+            },
+            verify: self.verify.unwrap_or_default(),
+            fast_start: self.engine_settings(),
+            enabled: self.enabled,
+            pause: if self.pausable() {
+                self.pause(now).engine()
+            } else {
+                None
+            },
+            speed_limit: if self.pausable() {
+                self.speed_limit_bytes_per_second
+            } else {
+                None
+            },
         }
     }
+}
+
+impl Stored<ClientSettings> {
+    /// How to reach the client now.
+    pub fn connection(&self) -> Connection {
+        self.settings
+            .connection(&self.id, &self.secret, Timestamp::now())
+    }
+}
+
+/// The kept-open connections of an account with `connections` when none are set.
+pub fn default_idle_connections(connections: u32) -> u32 {
+    fast_start::DEFAULT_IDLE_CONNECTIONS.min(connections)
 }
 
 /// A remote path mapping.
@@ -361,30 +601,68 @@ pub struct ClientInput {
     #[serde(default)]
     completed_folder: String,
     #[serde(default)]
-    on_demand: bool,
+    mode: Option<String>,
+    #[serde(default)]
+    accounts: Option<Vec<AccountInput>>,
     #[serde(default)]
     seed_ratio: Option<f64>,
     #[serde(default)]
     seed_minutes: Option<i64>,
     #[serde(default)]
-    connections: Option<i64>,
+    speed_limit_bytes_per_second: Option<i64>,
+    #[serde(default)]
+    verify: Option<String>,
+    #[serde(default)]
+    repair: Option<String>,
+    #[serde(default)]
+    on_unhealthy: Option<String>,
+    #[serde(default)]
+    fast_start: Option<FastStartInput>,
+    #[serde(default)]
+    prefetch: Option<PrefetchInput>,
     #[serde(default)]
     on_import_failure: Option<String>,
     #[serde(default)]
     redownload_failed: Option<bool>,
     #[serde(default)]
     tags: Vec<String>,
-    #[serde(default)]
-    idle_connections: Option<i64>,
 }
 
-fn text_error(code: ErrorCode, field: &'static str, got: Got, max: usize) -> api::Error {
+/// One account of a built-in Usenet client, as sent.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AccountInput {
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    host: String,
+    #[serde(default)]
+    port: Option<i64>,
+    #[serde(default)]
+    use_tls: bool,
+    #[serde(default)]
+    username: String,
+    #[serde(default)]
+    password: Option<String>,
+    #[serde(default)]
+    connections: Option<i64>,
+    #[serde(default)]
+    idle_connections: Option<i64>,
+    #[serde(default)]
+    priority: Option<i64>,
+    #[serde(default)]
+    enabled: Option<bool>,
+}
+
+fn text_error(code: ErrorCode, field: &str, got: Got, max: usize) -> api::Error {
     let message = match got {
         Got::Missing => format!("{field} is required"),
         Got::TooLong => format!("{field} has at most {max} characters"),
         _ => format!("{field} is not valid"),
     };
-    Invalid::new(field, Expected::String, got)
+    Invalid::new(field.to_string(), Expected::String, got)
         .max(max)
         .error(code, message)
 }
@@ -393,7 +671,7 @@ fn text_error(code: ErrorCode, field: &'static str, got: Got, max: usize) -> api
 /// empty one. Control characters are refused.
 fn text(
     code: ErrorCode,
-    field: &'static str,
+    field: &str,
     value: &str,
     max: usize,
     required: bool,
@@ -593,19 +871,245 @@ impl IndexerInput {
     }
 }
 
+/// The most accounts one built-in Usenet client holds.
+pub const MAX_ACCOUNTS: usize = 20;
+/// The most connections one account opens.
+pub const MAX_CONNECTIONS: i64 = 200;
+/// The highest account priority (0 is the primary).
+pub const MAX_ACCOUNT_PRIORITY: i64 = 99;
+
+/// 422 `field_not_for_mode`: `field` belongs to the other mode.
+fn not_for_mode(field: &str, mode: Mode) -> api::Error {
+    api::Error::new(
+        crate::codes::FIELD_NOT_FOR_MODE,
+        format!("{field} is not for a client in {} mode", mode.key()),
+    )
+    .with_details(serde_json::json!({ "field": field }))
+}
+
+/// 400: `field` belongs to another kind of client.
+fn not_for_kind(field: &str, kind: ClientKind) -> api::Error {
+    Invalid::new(field.to_string(), Expected::Object, Got::Invalid).error(
+        crate::codes::INVALID_DOWNLOAD_CLIENT,
+        format!("{field} is not for the {} kind", kind.key()),
+    )
+}
+
+/// A whole number from `min` to `max`; `default` when not sent.
+fn whole(
+    field: &str,
+    value: Option<i64>,
+    default: i64,
+    min: i64,
+    max: i64,
+) -> Result<i64, api::Error> {
+    match value {
+        None => Ok(default),
+        Some(v) if (min..=max).contains(&v) => Ok(v),
+        Some(_) => Err(
+            Invalid::new(field.to_string(), Expected::Integer, Got::OutOfRange)
+                .range(min, max)
+                .error(
+                    crate::codes::INVALID_DOWNLOAD_CLIENT,
+                    format!("{field} runs from {min} to {max}"),
+                ),
+        ),
+    }
+}
+
+fn check_host(
+    code: ErrorCode,
+    field: &str,
+    host: &str,
+    required: bool,
+) -> Result<String, api::Error> {
+    let host = text(code, field, host, 253, required)?;
+    let host = host
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_string();
+    if host.contains(['/', ' ', '?', '#', '@']) || host.contains("://") {
+        return Err(
+            Invalid::new(field.to_string(), Expected::String, Got::Malformed).error(
+                code,
+                format!("{field} is a host name or address, without a scheme or path"),
+            ),
+        );
+    }
+    Ok(host)
+}
+
+impl AccountInput {
+    /// The checked account `i` of a client in `mode`, with the id it keeps
+    /// (`ids`: the accounts the saved client has) and its password (`kept`: the
+    /// saved ones).
+    fn check(
+        &self,
+        i: usize,
+        mode: Mode,
+        ids: &std::collections::HashSet<&str>,
+        kept: &AccountPasswords,
+    ) -> Result<(Account, String), api::Error> {
+        const CODE: ErrorCode = crate::codes::INVALID_DOWNLOAD_CLIENT;
+        let field = |name: &str| format!("accounts.{i}.{name}");
+        let id = match self.id.as_deref().map(str::trim) {
+            None => moss_platform::random::uuid_v4(),
+            Some(id) if ids.contains(id) => id.to_string(),
+            Some(_) => {
+                return Err(
+                    Invalid::new(field("id"), Expected::String, Got::Unknown).error(
+                        CODE,
+                        format!(
+                            "{} is not an account of this client; leave it out for a new account",
+                            field("id")
+                        ),
+                    ),
+                )
+            }
+        };
+        let name = text(CODE, &field("name"), &self.name, MAX_NAME, true)?;
+        let host = check_host(CODE, &field("host"), &self.host, true)?;
+        let port = match self.port {
+            None => {
+                return Err(Invalid::new(field("port"), Expected::Integer, Got::Missing)
+                    .range(1, 65535)
+                    .error(CODE, format!("{} is required", field("port"))))
+            }
+            Some(p) => whole(&field("port"), Some(p), 0, 1, 65535)? as u16,
+        };
+        let username = text(
+            CODE,
+            &field("username"),
+            &self.username,
+            MAX_NAME * 2,
+            false,
+        )?;
+        let connections = whole(
+            &field("connections"),
+            self.connections,
+            moss_download::engine_usenet::DEFAULT_CONNECTIONS as i64,
+            1,
+            MAX_CONNECTIONS,
+        )? as u32;
+        let idle_connections = match (mode, self.idle_connections) {
+            (Mode::Download, None) => None,
+            (Mode::Download, Some(_)) => {
+                return Err(not_for_mode(&field("idle_connections"), mode))
+            }
+            (Mode::OnDemand, sent) => Some(whole(
+                &field("idle_connections"),
+                sent,
+                i64::from(default_idle_connections(connections)),
+                0,
+                i64::from(connections),
+            )? as u32),
+        };
+        let priority = whole(
+            &field("priority"),
+            self.priority,
+            0,
+            0,
+            MAX_ACCOUNT_PRIORITY,
+        )? as u8;
+        let password = match self.password.as_deref() {
+            None => kept.get(&id).to_string(),
+            Some(p) if p.trim().chars().count() > MAX_SECRET => {
+                return Err(text_error(
+                    CODE,
+                    &field("password"),
+                    Got::TooLong,
+                    MAX_SECRET,
+                ))
+            }
+            Some(p) => p.trim().to_string(),
+        };
+        Ok((
+            Account {
+                id,
+                name,
+                host,
+                port,
+                use_tls: self.use_tls,
+                username,
+                connections,
+                idle_connections,
+                priority,
+                enabled: self.enabled.unwrap_or(true),
+            },
+            password,
+        ))
+    }
+}
+
 impl ClientInput {
-    /// The checked settings and the secret (`None`: keep the stored one).
-    pub fn check(&self) -> Result<(ClientSettings, Option<Secret>), api::Error> {
+    /// The checked settings and the secret to store (`None`: keep the stored
+    /// one). `stored` is the saved client a replace changes or a test names;
+    /// its kind and mode stay, and its passwords and pause are kept where the
+    /// body leaves them out. `ceiling` is the largest fast start budget the
+    /// data volume allows ([`fast_start::ceiling`]; `None` when unknown),
+    /// asked only when a budget is sent.
+    pub fn check(
+        &self,
+        stored: Option<&Stored<ClientSettings>>,
+        ceiling: impl FnOnce() -> Option<u64>,
+    ) -> Result<(ClientSettings, Option<Secret>), api::Error> {
         const CODE: ErrorCode = crate::codes::INVALID_DOWNLOAD_CLIENT;
         let name = text(CODE, "name", &self.name, MAX_NAME, true)?;
         let kind = ClientKind::from_key(self.kind.trim())
             .ok_or_else(|| kind_error(ClientKind::ALL.map(ClientKind::key), &self.kind))?;
         let blackhole = kind.is_blackhole();
-        let host = text(CODE, "host", &self.host, 253, kind.needs_host())?;
-        let host = host
-            .trim_start_matches('[')
-            .trim_end_matches(']')
-            .to_string();
+        let builtin = kind.is_builtin();
+        let usenet = kind == ClientKind::BuiltinUsenet;
+        let old = stored.map(|s| &s.settings);
+
+        let mode = match (builtin, self.mode.as_deref()) {
+            (false, None) => None,
+            (false, Some(_)) => return Err(not_for_kind("mode", kind)),
+            (true, None) => Some(
+                old.and_then(ClientSettings::builtin_mode)
+                    .unwrap_or_default(),
+            ),
+            (true, Some(m)) => Some(downloader::choice(
+                "mode",
+                Some(m),
+                Mode::Download,
+                Mode::ALL,
+                Mode::key,
+            )?),
+        };
+        if let Some(old) = old {
+            let old_kind = old.client_kind();
+            if (old_kind.is_builtin() || builtin)
+                && (old_kind != kind || old.builtin_mode() != mode)
+            {
+                return Err(api::Error::new(
+                    crate::codes::MODE_FIXED,
+                    "a built-in client keeps the kind and mode it was made with, and an external client cannot become a built-in one",
+                ));
+            }
+        }
+
+        if builtin {
+            let sent = [
+                ("host", !self.host.trim().is_empty()),
+                ("port", self.port.is_some()),
+                ("use_tls", self.use_tls),
+                ("url_base", !self.url_base.trim().is_empty()),
+                ("username", !self.username.trim().is_empty()),
+                (
+                    "secret",
+                    self.secret.as_deref().is_some_and(|s| !s.is_empty()),
+                ),
+            ];
+            if let Some((field, _)) = sent.iter().find(|(_, sent)| *sent) {
+                return Err(not_for_kind(field, kind));
+            }
+        }
+        let host = if builtin {
+            String::new()
+        } else {
+            check_host(CODE, "host", &self.host, kind.needs_host())?
+        };
         let folder = |field: &'static str, value: &str| -> Result<String, api::Error> {
             let value = text(CODE, field, value, MAX_TEXT, blackhole)?;
             if blackhole && !std::path::Path::new(&value).is_absolute() {
@@ -638,26 +1142,6 @@ impl ClientInput {
                     })?,
             ),
         };
-        let connections = match (kind == ClientKind::BuiltinUsenet, self.connections) {
-            (true, None) => Some(moss_download::engine_usenet::DEFAULT_CONNECTIONS as u32),
-            (true, Some(n)) => Some(
-                u32::try_from(n)
-                    .ok()
-                    .filter(|n| (1..=100).contains(n))
-                    .ok_or_else(|| {
-                        Invalid::new("connections", Expected::Integer, Got::OutOfRange)
-                            .range(1, 100)
-                            .error(CODE, "connections runs from 1 to 100")
-                    })?,
-            ),
-            (false, None) => None,
-            (false, Some(_)) => {
-                return Err(
-                    Invalid::new("connections", Expected::Integer, Got::Malformed)
-                        .error(CODE, "connections is only for the usenet kind"),
-                )
-            }
-        };
         let on_import_failure = match self.on_import_failure.as_deref() {
             None => Some(OnImportFailure::default()),
             Some(v) => Some(OnImportFailure::from_key(v.trim()).ok_or_else(|| {
@@ -672,17 +1156,10 @@ impl ClientInput {
         };
         let watch_folder = folder("watch_folder", &self.watch_folder)?;
         let completed_folder = folder("completed_folder", &self.completed_folder)?;
-        if host.contains(['/', ' ', '?', '#', '@']) || host.contains("://") {
-            return Err(
-                Invalid::new("host", Expected::String, Got::Malformed).error(
-                    CODE,
-                    "host is a host name or address, without a scheme or path",
-                ),
-            );
-        }
-        let port = match self.port {
-            None => kind.default_port(),
-            Some(p) => u16::try_from(p).ok().filter(|&p| p > 0).ok_or_else(|| {
+        let port = match (builtin, self.port) {
+            (true, _) => 0,
+            (false, None) => kind.default_port(),
+            (false, Some(p)) => u16::try_from(p).ok().filter(|&p| p > 0).ok_or_else(|| {
                 Invalid::new("port", Expected::Integer, Got::OutOfRange)
                     .range(1, 65535)
                     .error(CODE, "port runs from 1 to 65535")
@@ -705,40 +1182,61 @@ impl ClientInput {
         } else {
             category
         };
-        let idle_connections = match (kind == ClientKind::BuiltinUsenet, self.idle_connections) {
-            (true, sent) => {
-                let all =
-                    connections.unwrap_or(moss_download::engine_usenet::DEFAULT_CONNECTIONS as u32);
-                let max = fast_start::max_idle_connections(all);
-                Some(match sent {
-                    None => fast_start::DEFAULT_IDLE_CONNECTIONS.min(max),
-                    Some(n) => u32::try_from(n).ok().filter(|n| *n <= max).ok_or_else(|| {
-                        Invalid::new("idle_connections", Expected::Integer, Got::OutOfRange)
-                            .range(0, u64::from(max))
-                            .error(
-                                CODE,
-                                format!(
-                                    "idle_connections runs from 0 to {max} (at most {}, and no more than connections)",
-                                    fast_start::MAX_PREFETCH_CONNECTIONS
-                                ),
-                            )
-                    })?,
-                })
+
+        // What each kind and mode takes.
+        let on_demand_usenet = usenet && mode == Some(Mode::OnDemand);
+        let usenet_only = [
+            ("accounts", self.accounts.is_some()),
+            ("verify", self.verify.is_some()),
+            ("repair", self.repair.is_some()),
+            ("on_unhealthy", self.on_unhealthy.is_some()),
+            ("fast_start", self.fast_start.is_some()),
+            ("prefetch", self.prefetch.is_some()),
+        ];
+        if !usenet {
+            if let Some((field, _)) = usenet_only.iter().find(|(_, sent)| *sent) {
+                return Err(not_for_kind(field, kind));
             }
-            (false, None) => None,
-            (false, Some(_)) => {
-                return Err(
-                    Invalid::new("idle_connections", Expected::Integer, Got::Malformed)
-                        .error(CODE, "idle_connections is only for the usenet kind"),
-                )
+        }
+        if !builtin && self.speed_limit_bytes_per_second.is_some() {
+            return Err(not_for_kind("speed_limit_bytes_per_second", kind));
+        }
+        if let Some(mode) = mode {
+            let on_demand_only = [
+                ("repair", self.repair.is_some()),
+                ("on_unhealthy", self.on_unhealthy.is_some()),
+                ("fast_start", self.fast_start.is_some()),
+                ("prefetch", self.prefetch.is_some()),
+            ];
+            let wrong = match mode {
+                Mode::Download => on_demand_only
+                    .iter()
+                    .find(|(_, sent)| *sent)
+                    .map(|(f, _)| *f),
+                Mode::OnDemand => self
+                    .speed_limit_bytes_per_second
+                    .is_some()
+                    .then_some("speed_limit_bytes_per_second"),
+            };
+            if let Some(field) = wrong {
+                return Err(not_for_mode(field, mode));
             }
+        }
+
+        let (accounts, secret) = if usenet {
+            let (accounts, passwords) = self.check_accounts(mode.unwrap_or_default(), stored)?;
+            (accounts, Some(passwords.to_secret()))
+        } else {
+            (Vec::new(), secret(CODE, "secret", self.secret.as_deref())?)
         };
+        let pausable = mode == Some(Mode::Download);
+        let kept_pause = old.filter(|o| o.pausable() && pausable);
         let settings = ClientSettings {
             name,
             kind: kind.key().to_string(),
             host,
             port,
-            use_tls: self.use_tls,
+            use_tls: self.use_tls && !builtin,
             url_base,
             username,
             category,
@@ -748,16 +1246,124 @@ impl ClientInput {
             remove_failed: self.remove_failed.unwrap_or(true),
             watch_folder,
             completed_folder,
-            on_demand: self.on_demand && kind.is_builtin(),
+            mode,
+            accounts,
             seed_ratio,
             seed_minutes,
-            connections,
+            speed_limit_bytes_per_second: if pausable {
+                downloader::check_speed_limit(self.speed_limit_bytes_per_second)?
+            } else {
+                None
+            },
+            verify: if usenet {
+                Some(downloader::choice(
+                    "verify",
+                    self.verify.as_deref(),
+                    Verify::default(),
+                    Verify::ALL,
+                    Verify::key,
+                )?)
+            } else {
+                None
+            },
+            repair: if on_demand_usenet {
+                Some(downloader::choice(
+                    "repair",
+                    self.repair.as_deref(),
+                    Repair::default(),
+                    Repair::ALL,
+                    Repair::key,
+                )?)
+            } else {
+                None
+            },
+            on_unhealthy: if on_demand_usenet {
+                Some(downloader::choice(
+                    "on_unhealthy",
+                    self.on_unhealthy.as_deref(),
+                    OnUnhealthy::default(),
+                    OnUnhealthy::ALL,
+                    OnUnhealthy::key,
+                )?)
+            } else {
+                None
+            },
+            fast_start: if on_demand_usenet {
+                Some(match &self.fast_start {
+                    Some(f) => f.check(ceiling)?,
+                    None => FastStartSettings::default(),
+                })
+            } else {
+                None
+            },
+            prefetch: if on_demand_usenet {
+                Some(match &self.prefetch {
+                    Some(p) => p.check()?,
+                    None => PrefetchSettings::default(),
+                })
+            } else {
+                None
+            },
+            paused: kept_pause.is_some_and(|o| o.paused),
+            resume_at: kept_pause.and_then(|o| o.resume_at),
             on_import_failure,
             redownload_failed: Some(self.redownload_failed.unwrap_or(true)),
             tags: crate::tags::check(CODE, "tags", &self.tags)?,
-            idle_connections,
         };
-        Ok((settings, secret(CODE, "secret", self.secret.as_deref())?))
+        Ok((settings, secret))
+    }
+
+    /// The accounts of a built-in Usenet client in `mode`, the primary first,
+    /// and their passwords. An account `id` must be one of `stored`'s, whose
+    /// password it keeps when none is sent.
+    fn check_accounts(
+        &self,
+        mode: Mode,
+        stored: Option<&Stored<ClientSettings>>,
+    ) -> Result<(Vec<Account>, AccountPasswords), api::Error> {
+        const CODE: ErrorCode = crate::codes::INVALID_DOWNLOAD_CLIENT;
+        let list = self.accounts.as_deref().unwrap_or_default();
+        if list.is_empty() {
+            return Err(Invalid::new("accounts", Expected::List, Got::Missing)
+                .min(1)
+                .error(CODE, "a Usenet client needs at least one account"));
+        }
+        if list.len() > MAX_ACCOUNTS {
+            return Err(Invalid::new("accounts", Expected::List, Got::TooLong)
+                .max(MAX_ACCOUNTS)
+                .error(
+                    CODE,
+                    format!("a Usenet client has at most {MAX_ACCOUNTS} accounts"),
+                ));
+        }
+        let saved = stored.filter(|s| s.settings.client_kind() == ClientKind::BuiltinUsenet);
+        let ids: std::collections::HashSet<&str> = saved
+            .map(|s| s.settings.accounts.iter().map(|a| a.id.as_str()).collect())
+            .unwrap_or_default();
+        let kept = saved
+            .and_then(|s| AccountPasswords::parse(&s.secret))
+            .unwrap_or_default();
+        let mut accounts = Vec::with_capacity(list.len());
+        let mut passwords = AccountPasswords::default();
+        for (i, input) in list.iter().enumerate() {
+            let (account, password) = input.check(i, mode, &ids, &kept)?;
+            if accounts.iter().any(|a: &Account| a.id == account.id) {
+                return Err(Invalid::new(
+                    format!("accounts.{i}.id"),
+                    Expected::String,
+                    Got::Invalid,
+                )
+                .error(CODE, "an account is listed twice"));
+            }
+            passwords.set(&account.id, &password);
+            accounts.push(account);
+        }
+        if !accounts.iter().any(|a| a.enabled) {
+            return Err(Invalid::new("accounts", Expected::List, Got::Invalid)
+                .error(CODE, "at least one account must be enabled"));
+        }
+        accounts.sort_by_key(|a| a.priority);
+        Ok((accounts, passwords))
     }
 }
 
@@ -781,3 +1387,7 @@ impl MappingSettings {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "model_tests.rs"]
+mod tests;

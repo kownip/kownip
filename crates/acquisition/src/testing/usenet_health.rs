@@ -8,17 +8,15 @@ use std::sync::{Arc, Mutex};
 use serde_json::Value;
 
 use crate::blocklist::Blocklist;
-use crate::clients::downloader::DownloaderSettings;
-use crate::clients::model::ClientSettings;
+use crate::clients::model::{ClientSettings, Mode};
 use crate::clients::store::Store as ClientStore;
 use crate::grab::{state as grab_state, GrabRecord, GrabStore};
 use crate::usenet_health::*;
 use moss_catalog::{Library, Movie, VideoFile, KIND_MOVIES, OWNER_MOVIE};
-use moss_download::engine_usenet::{Server, StoredLayout, UsenetRuntime};
+use moss_download::engine_usenet::{StoredLayout, UsenetRuntime, UsenetRuntimes};
 use moss_download::usenet_testkit::{plain_layout, release, LoopbackServer, Release, ARTICLE};
 use moss_download::OnUnhealthy;
 use moss_platform::db::dbtest;
-use moss_platform::secrets::Secret;
 use moss_platform::timestamp::Timestamp;
 use moss_release::Protocol;
 
@@ -27,6 +25,8 @@ pub const JOB_ID: &str = "job1";
 pub const POSTED: i64 = 1_700_000_000_000;
 pub const MIN: i64 = 60_000;
 pub const DAY: i64 = 24 * 60 * MIN;
+/// The on-demand Usenet client that serves the file.
+pub const CLIENT_ID: &str = "u0";
 
 /// Records the searches after a `research` removal.
 #[derive(Default)]
@@ -44,9 +44,11 @@ pub struct Env {
     pub catalog: Arc<moss_catalog::Store>,
     pub health: Arc<UsenetHealth>,
     pub searches: Arc<Searches>,
-    pub usenet: Arc<UsenetRuntime>,
+    /// Every downloader.
+    pub usenet: Arc<UsenetRuntimes>,
+    /// The downloader of client [`CLIENT_ID`], running.
+    pub downloader: Arc<UsenetRuntime>,
     pub release: Release,
-    pub server: Server,
     pub layout: StoredLayout,
     pub library: Library,
     pub movie: Movie,
@@ -65,8 +67,6 @@ pub struct Setup<'a> {
     /// The port the client uses; `None`: the fake server's.
     pub port: Option<u16>,
     pub connections: u32,
-    /// Whether the client is enabled.
-    pub enabled: bool,
 }
 
 impl<'a> Setup<'a> {
@@ -78,36 +78,17 @@ impl<'a> Setup<'a> {
             verify: None,
             port: None,
             connections: 4,
-            enabled: true,
         }
     }
 }
 
+/// The on-demand Usenet client with one account on `127.0.0.1:port`.
 pub fn client(port: u16, connections: u32) -> ClientSettings {
-    ClientSettings {
-        name: "Usenet".into(),
-        kind: "usenet".into(),
-        host: "127.0.0.1".into(),
-        port,
-        use_tls: false,
-        url_base: String::new(),
-        username: String::new(),
-        category: "kownip".into(),
-        priority: 1,
-        enabled: true,
-        remove_completed: true,
-        remove_failed: true,
-        watch_folder: String::new(),
-        completed_folder: String::new(),
-        on_demand: true,
-        seed_ratio: None,
-        seed_minutes: None,
-        connections: Some(connections),
-        on_import_failure: None,
-        redownload_failed: None,
-        tags: Vec::new(),
-        idle_connections: None,
-    }
+    super::usenet_client(
+        "Usenet",
+        Mode::OnDemand,
+        vec![super::account("a0", "127.0.0.1", port, connections)],
+    )
 }
 
 /// The video of `r` as a post list.
@@ -120,7 +101,7 @@ pub fn layout_of(r: &Release) -> StoredLayout {
 /// `usenet_downloads` row, a fake server, and the checker.
 pub async fn env(setup: Setup<'_>) -> Env {
     let folder = tempfile::tempdir().unwrap();
-    let usenet = Arc::new(UsenetRuntime::new(folder.path().to_path_buf()));
+    let usenet = Arc::new(UsenetRuntimes::new(folder.path().to_path_buf()));
     let r = release(setup.prefix);
     let nntp = LoopbackServer::start(r.served(setup.missing))
         .await
@@ -130,24 +111,23 @@ pub async fn env(setup: Setup<'_>) -> Env {
 
     let db = dbtest::open_test_db().await;
     let settings = ClientSettings {
-        enabled: setup.enabled,
+        on_unhealthy: Some(setup.action),
         ..client(port, setup.connections)
     };
-    let secret = Secret::new("");
-    let clients = ClientStore::new(db.db().clone());
-    clients
-        .create_client("u0", &settings, &secret, Timestamp::now())
+    ClientStore::new(db.db().clone())
+        .create_client(
+            CLIENT_ID,
+            &settings,
+            &super::passwords(&[]),
+            Timestamp::now(),
+        )
         .await
         .unwrap();
-    let downloader = DownloaderSettings {
-        on_unhealthy: setup.action,
-        ..DownloaderSettings::default()
-    };
-    clients.downloader().put(&downloader).await.unwrap();
-    let server = Server::of(&settings.connection(&secret, &downloader));
-    if setup.enabled {
-        usenet.sync_providers(vec![server.clone()]).await.unwrap();
-    }
+    crate::downloaders::sync(db.db(), &usenet).await.unwrap();
+    let downloader = usenet
+        .get(CLIENT_ID)
+        .await
+        .expect("the client's downloader");
 
     let catalog = Arc::new(moss_catalog::Store::new(db.db().clone()));
     let root = tempfile::tempdir().unwrap();
@@ -193,6 +173,7 @@ pub async fn env(setup: Setup<'_>) -> Env {
         &layout,
         &r.files[0].name,
         Some(JOB_ID),
+        Some(CLIENT_ID),
     )
     .await;
 
@@ -202,7 +183,7 @@ pub async fn env(setup: Setup<'_>) -> Env {
             custom_formats: Vec::new(),
             languages: Vec::new(),
             id: "g1".into(),
-            client_id: Some("u0".into()),
+            client_id: Some(CLIENT_ID.into()),
             client_name: "Usenet".into(),
             client_item_id: JOB_ID.into(),
             protocol: Protocol::Usenet,
@@ -253,8 +234,8 @@ pub async fn env(setup: Setup<'_>) -> Env {
         health,
         searches,
         usenet,
+        downloader,
         release: r,
-        server,
         layout,
         library,
         movie,

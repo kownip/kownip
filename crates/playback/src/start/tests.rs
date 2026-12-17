@@ -1141,6 +1141,7 @@ async fn stream_sources_checks_on_demand_files_only() {
             size: 10,
             name: "a.mkv".to_string(),
             job: None,
+            client: None,
         },
         1,
     )
@@ -1253,4 +1254,144 @@ fn direct_location_names_the_files_extension() {
         let file = probed_file("f1", "", rel);
         assert_eq!(direct_location(&file, &info(container)), want, "{rel}");
     }
+}
+
+// --- an explicit audio track ---------------------------------------------
+
+/// An H.264 MKV with two English tracks: E-AC-3 5.1 (the default) and AC-3
+/// 2.0.
+fn two_english_media_info() -> String {
+    serde_json::json!({
+        "id": "f3",
+        "container": "matroska",
+        "duration_ms": 5_400_000,
+        "tracks": [
+            {"index": 0, "number": 1, "type": "video", "codec": "avc1.640028", "codec_name": "h264",
+             "video": {"width": 1920, "height": 1080}},
+            {"index": 1, "number": 1, "type": "audio", "codec": "ec-3", "codec_name": "eac3",
+             "language": "eng", "default": true, "audio": {"channels": 6}},
+            {"index": 2, "number": 2, "type": "audio", "codec": "ac-3", "codec_name": "ac3",
+             "language": "eng", "audio": {"channels": 2}},
+            {"index": 3, "number": 1, "type": "subtitle", "codec_name": "subrip",
+             "subtitle_format": "srt", "language": "eng"}
+        ]
+    })
+    .to_string()
+}
+
+fn two_english_movie() -> FakeItems {
+    let mut file = probed_file("f3", "", "Films/Two (2020).mkv");
+    file.media_info = two_english_media_info();
+    FakeItems {
+        files: BTreeMap::from([("m1".to_string(), vec![file])]),
+        ..FakeItems::default()
+    }
+}
+
+/// A start body that asks for `audio_track` with the English language
+/// preference, and `extra` fields.
+fn audio_track_body(track: i64, extra: &str) -> String {
+    format!(
+        r#"{{
+		"profile": {{"protocols": ["hls"], "packagers": ["fmp4"], "video_codecs": ["h264"],
+		            "audio_codecs": ["aac", "ac3", "eac3"]{extra}}},
+		"preferences": {{"audio_languages": ["eng"]}},
+		"audio_track": {track}
+	}}"#
+    )
+}
+
+/// The second track of a language is served when the request names it, as a
+/// remux, a direct play and a transcode; the session records that track.
+#[tokio::test]
+async fn audio_track_picks_the_second_track_of_a_language() {
+    let cases = [
+        ("remux", "", None, "remux"),
+        (
+            "direct",
+            r#", "direct_containers": ["mkv"]"#,
+            None,
+            "direct",
+        ),
+        ("transcode", "", Some("720p"), "transcode"),
+    ];
+    for (name, extra, quality, mode) in cases {
+        let sessions = Arc::new(FakeSessions::default());
+        let targets = Arc::new(Mutex::new(Vec::<i64>::new()));
+        let seen = targets.clone();
+        let judge = mode_aware();
+        let engine = engine_with_transcode(Box::new(move |info, target| {
+            seen.lock().expect("targets").push(target.audio);
+            judge(info, target)
+        }));
+        let harness = Harness::new(Arc::new(
+            handler(two_english_movie(), engine).with_sessions(sessions.clone()),
+        ));
+        let mut body: Value = serde_json::from_str(&audio_track_body(2, extra)).expect("body");
+        if let Some(quality) = quality {
+            body["quality"] = quality.into();
+        }
+        let (status, _, raw) = harness.post("m1", &body.to_string()).await;
+        assert_eq!(
+            status,
+            200,
+            "{name}: body = {}",
+            String::from_utf8_lossy(&raw)
+        );
+        let got: Value = serde_json::from_slice(&raw).expect("json");
+        assert_eq!(got["mode"], mode, "{name}");
+        assert_eq!(got["tracks"]["audio"], 2, "{name}");
+        assert!(
+            targets
+                .lock()
+                .expect("targets")
+                .iter()
+                .all(|audio| *audio == 2),
+            "{name}: every target asked about carries track 2"
+        );
+        let opened = sessions.opened.lock().expect("opened");
+        assert_eq!(
+            opened[0]
+                .audio
+                .as_ref()
+                .map(|a| (a.codec.as_str(), a.channels)),
+            Some(("ac3", 2)),
+            "{name}"
+        );
+    }
+}
+
+/// A number that is not an audio track of the file, or one below 1, is a 400
+/// that names `audio_track`.
+#[tokio::test]
+async fn audio_track_unknown_or_out_of_range_is_400() {
+    let harness = server(two_english_movie(), FakeEngine::default());
+    for (track, got_kind) in [(3, "invalid"), (0, "out_of_range"), (-1, "out_of_range")] {
+        let (status, _, raw) = harness.post("m1", &audio_track_body(track, "")).await;
+        assert_eq!(
+            status,
+            400,
+            "{track}: body = {}",
+            String::from_utf8_lossy(&raw)
+        );
+        let env = decode_error(&raw);
+        assert_eq!(env["error"]["code"], "invalid_audio", "{track}");
+        assert_eq!(env["error"]["details"]["field"], "audio_track", "{track}");
+        assert_eq!(env["error"]["details"]["got_kind"], got_kind, "{track}");
+    }
+}
+
+/// An unknown `subtitle_track` names that field, not `burn_subtitle`.
+#[tokio::test]
+async fn subtitle_track_unknown_names_its_field() {
+    let harness = server(two_english_movie(), FakeEngine::default());
+    let body = r#"{
+		"profile": {"protocols": ["hls"], "packagers": ["fmp4"], "video_codecs": ["h264"], "audio_codecs": ["aac", "ac3", "eac3"]},
+		"subtitle_track": 4
+	}"#;
+    let (status, _, raw) = harness.post("m1", body).await;
+    assert_eq!(status, 400, "body = {}", String::from_utf8_lossy(&raw));
+    let env = decode_error(&raw);
+    assert_eq!(env["error"]["code"], "invalid_subtitle");
+    assert_eq!(env["error"]["details"]["field"], "subtitle_track");
 }

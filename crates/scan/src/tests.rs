@@ -1167,6 +1167,7 @@ async fn slow_stream(f: &Fixture) -> (Arc<Scanner>, moss_catalog::VideoFile, Arc
         file: 0,
         size: 1 << 30,
         name: "Slow (2020).mkv".into(),
+        client: None,
     };
     f.mark_stream(rel, &stream).await;
     f.engine.fail(rel); // the scan leaves it unprobed
@@ -1363,6 +1364,7 @@ fn big_stream() -> moss_vodengine::storage::stream::OnDemand {
         file: 0,
         size: 58_900_000_000,
         name: "Night (1968).mkv".into(),
+        client: None,
     }
 }
 
@@ -1429,6 +1431,7 @@ async fn a_new_stream_mark_replaces_the_stream() {
         size: 4_000_000_000,
         name: "Night.1968.mkv".into(),
         job: Some("job".into()),
+        client: None,
     };
     let json = serde_json::to_string(&other).expect("json");
     moss_catalog::file_quality::put_stream_mark(

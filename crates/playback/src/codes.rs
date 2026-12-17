@@ -2,6 +2,7 @@
 
 moss_platform::error_codes! {
     // 400
+    INVALID_AUDIO = "invalid_audio", BAD_REQUEST, "The audio track is invalid.";
     INVALID_CLIENT_NAME = "invalid_client_name", BAD_REQUEST, "The client name is too long.";
     INVALID_CLIENT_VERSION = "invalid_client_version", BAD_REQUEST, "The client version is too long.";
     INVALID_PREFERENCES = "invalid_preferences", BAD_REQUEST, "The preferences document is invalid.";

@@ -130,7 +130,7 @@ impl DbLocator {
 
     fn query(&self, pool: &Pool, connection: &mut Connection, id: &str) -> Result<Located> {
         const SELECT: &str = "SELECT l.root_path, f.rel_path, f.mtime_ms, s.kind, s.name, s.size, \
-             s.job_id, s.layout_key, s.torrent_hash, s.torrent_file FROM video_files f \
+             s.job_id, s.layout_key, s.torrent_hash, s.torrent_file, s.client_id FROM video_files f \
              JOIN libraries l ON l.id = f.library_id \
              LEFT JOIN stream_sources s ON s.file_id = f.id \
              WHERE f.removed_at IS NULL AND f.id = ";
@@ -156,6 +156,7 @@ impl DbLocator {
                             layout_key: row.get(7)?,
                             hash: row.get(8)?,
                             file: row.get(9)?,
+                            client: row.get(10)?,
                         })
                     })
                     .optional()
@@ -179,6 +180,7 @@ impl DbLocator {
                         layout_key: row.get(7),
                         hash: row.get(8),
                         file: row.get::<_, Option<i32>>(9).map(i64::from),
+                        client: row.get(10),
                     }
                     .located(id)),
                     None => Err(ERR_NOT_FOUND.clone()),
@@ -200,6 +202,7 @@ struct Raw {
     layout_key: Option<String>,
     hash: Option<String>,
     file: Option<i64>,
+    client: Option<String>,
 }
 
 impl Raw {
@@ -213,12 +216,14 @@ impl Raw {
                 size,
                 name,
                 job: self.job,
+                client: self.client.clone(),
             }),
             Some(_) => Some(OnDemand::Torrent {
                 hash: self.hash.unwrap_or_default(),
                 file: self.file.unwrap_or(0).max(0) as usize,
                 size,
                 name,
+                client: self.client,
             }),
             None => None,
         };

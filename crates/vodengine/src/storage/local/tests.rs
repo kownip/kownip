@@ -85,14 +85,14 @@ fn locator_database() -> (tempfile::TempDir, String) {
     conn.execute_batch(
         "CREATE TABLE libraries (id TEXT PRIMARY KEY, root_path TEXT NOT NULL);
          CREATE TABLE video_files (id TEXT PRIMARY KEY, library_id TEXT NOT NULL, rel_path TEXT NOT NULL, mtime_ms INTEGER NOT NULL DEFAULT 0, removed_at INTEGER);
-         CREATE TABLE stream_sources (file_id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, size INTEGER NOT NULL, job_id TEXT, layout_key TEXT, torrent_hash TEXT, torrent_file INTEGER);
+         CREATE TABLE stream_sources (file_id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, size INTEGER NOT NULL, job_id TEXT, layout_key TEXT, torrent_hash TEXT, torrent_file INTEGER, client_id TEXT);
          INSERT INTO libraries (id, root_path) VALUES ('lib', '/media/films');
          INSERT INTO video_files (id, library_id, rel_path, removed_at) VALUES ('a', 'lib', 'Dune (2021).mkv', NULL);
          INSERT INTO video_files (id, library_id, rel_path, removed_at) VALUES ('b', 'lib', 'Gone (2000).mkv', 123);
          INSERT INTO video_files (id, library_id, rel_path, mtime_ms, removed_at) VALUES ('u', 'lib', 'Up (2009).mkv', 1700000000000, NULL);
-         INSERT INTO stream_sources VALUES ('u', 'usenet', 'Up.2009.mkv', 4000, 'job-1', 'abc123', NULL, NULL);
+         INSERT INTO stream_sources VALUES ('u', 'usenet', 'Up.2009.mkv', 4000, 'job-1', 'abc123', NULL, NULL, 'od');
          INSERT INTO video_files (id, library_id, rel_path, removed_at) VALUES ('t', 'lib', 'Tide (2010).mkv', NULL);
-         INSERT INTO stream_sources VALUES ('t', 'torrent', 'dir/Tide.mkv', 900, NULL, NULL, 'feed', 2);",
+         INSERT INTO stream_sources VALUES ('t', 'torrent', 'dir/Tide.mkv', 900, NULL, NULL, 'feed', 2, NULL);",
     )
     .expect("schema");
     let dsn = path.to_string_lossy().into_owned();
@@ -128,6 +128,7 @@ fn the_database_locator_returns_on_demand_streams() {
             size: 4000,
             name: "Up.2009.mkv".into(),
             job: Some("job-1".into()),
+            client: Some("od".into()),
         })
     );
     assert_eq!(
@@ -137,6 +138,7 @@ fn the_database_locator_returns_on_demand_streams() {
             file: 2,
             size: 900,
             name: "dir/Tide.mkv".into(),
+            client: None,
         })
     );
 }

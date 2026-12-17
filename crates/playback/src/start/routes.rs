@@ -49,6 +49,7 @@ async fn start(
         quality: body.quality,
         burn_subtitle: body.burn_subtitle,
         subtitle_track: body.subtitle_track,
+        audio_track: body.audio_track,
         client_name: body.client_name,
         client_version: body.client_version,
         client_ip,
@@ -183,6 +184,19 @@ fn invalid_request(invalid: InvalidRequest) -> Error {
                     "subtitle_track must be a subtitle track number and cannot be combined with burn_subtitle",
                 )
         }
+        InvalidRequest::AudioTrack { out_of_range } => {
+            let got = if out_of_range {
+                api::Got::OutOfRange
+            } else {
+                api::Got::Invalid
+            };
+            api::Invalid::new("audio_track", api::Expected::Integer, got)
+                .min(1)
+                .error(
+                    crate::codes::INVALID_AUDIO,
+                    "audio_track must be an audio track number of the file",
+                )
+        }
         InvalidRequest::ClientName => {
             api::Invalid::new("client_name", api::Expected::String, api::Got::TooLong)
                 .max(MAX_CLIENT_NAME)
@@ -260,6 +274,9 @@ struct StartBody {
     /// An explicit subtitle track selection.
     #[serde(default)]
     subtitle_track: Option<i64>,
+    /// An explicit audio track selection; it wins over the audio languages.
+    #[serde(default)]
+    audio_track: Option<i64>,
     /// Labels the session in the streams list. Blank means none.
     #[serde(default)]
     client_name: String,

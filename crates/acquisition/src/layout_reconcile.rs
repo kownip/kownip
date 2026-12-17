@@ -19,7 +19,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::time::{Duration, SystemTime};
 
-use moss_download::engine_usenet::{LayoutHeader, UsenetRuntime};
+use moss_download::engine_usenet::{LayoutHeader, UsenetRuntimes};
 use moss_platform::db::{self, Db};
 use moss_vodengine::storage::stream::OnDemand;
 
@@ -49,12 +49,12 @@ pub struct Report {
 }
 
 /// One pass over the blobs of `usenet`.
-pub async fn run(db: &Db, usenet: &UsenetRuntime) -> Result<Report, String> {
+pub async fn run(db: &Db, usenet: &UsenetRuntimes) -> Result<Report, String> {
     run_with(db, usenet, GRACE).await
 }
 
 /// [`run`] with `grace` for [`GRACE`].
-pub async fn run_with(db: &Db, usenet: &UsenetRuntime, grace: Duration) -> Result<Report, String> {
+pub async fn run_with(db: &Db, usenet: &UsenetRuntimes, grace: Duration) -> Result<Report, String> {
     let ours = crate::database_id::get(db)
         .await
         .map_err(|e| e.to_string())?;
@@ -176,7 +176,7 @@ enum Adopted {
 /// mark for the scan.
 async fn adopt(
     db: &Db,
-    usenet: &UsenetRuntime,
+    usenet: &UsenetRuntimes,
     ours: &str,
     header: LayoutHeader,
 ) -> Result<Adopted, String> {
@@ -198,6 +198,9 @@ async fn adopt(
             size: header.size,
             name: header.name.clone(),
             job: header.job.clone(),
+            // The client ids of another database mean nothing here: the
+            // file goes to the first on-demand Usenet client.
+            client: None,
         })
         .map_err(|e| e.to_string())?;
         let target = header.target.as_ref().map(|t| t.to_string());
@@ -227,7 +230,7 @@ async fn adopt(
 }
 
 async fn keep(
-    usenet: &UsenetRuntime,
+    usenet: &UsenetRuntimes,
     header: LayoutHeader,
     layout: moss_download::engine_usenet::StoredLayout,
 ) -> Result<(), String> {

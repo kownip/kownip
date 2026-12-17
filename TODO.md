@@ -5,12 +5,6 @@ done, verified (its gate passes), committed and merged, **delete it from this
 file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 `docs/backlog.md`. An item needs its gate written before it starts.
 
-- [ ] **WI. Watch Together becomes Watch Party, with a new icon** (owner, 2026-12-17). The name changes everywhere: the
-  app (the phone tab too, which said "Rooms"), `/watch-party` routes and API paths, code, tables (`0008_watch_party`),
-  specs and skills. The icon is a group of three people. Gate: `make check`, kow checks, the migration test, a check in
-  the app at 390px and desktop.
-  Branch: t3/redesign-watch-party-icon, worktree: /home/ahri/.t3/worktrees/kownip-server/t3-d54d5c1e-70c0b3b4880e23dc
-
 - [ ] **TW. Title page hero: full height on ultrawide, scaled like Home** (2026-12-16). At 21:9 the title's art runs
   from the window's top to its bottom, then fades; the hero's text and buttons zoom by `--window-scale` as Home's do.
   Gate: kow checks, verify-kownip `ultrawide`.

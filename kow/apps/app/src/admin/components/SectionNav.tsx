@@ -2,8 +2,7 @@
 // settings view. Both come from SECTION_PAGES; a wide screen keeps the title row's toggles and the tab strips. Both replace
 // the history entry, so Back (or a swipe back) leaves the section instead of stepping through its pages.
 import { SlidersIcon, Tabs, usePhoneLayout } from '@kow/shared'
-import { DOWNLOAD_PATH, SECTION_PAGES, whenBuiltin } from './navItems'
-import { useBuiltinClientOn } from '../api/queries/downloader'
+import { SECTION_PAGES } from './navItems'
 import { useLocation, useNavigate } from '../router'
 import './SectionNav.css'
 
@@ -32,9 +31,7 @@ export function SectionNav({ page }: { page: string }) {
   const phone = usePhoneLayout()
   const navigate = useNavigate()
   const { pathname } = useLocation()
-  // Downloader is a page only while a built-in client is on (or while it is the open page).
-  const { on } = useBuiltinClientOn(page === DOWNLOAD_PATH)
-  const pages = whenBuiltin((SECTION_PAGES[page] ?? []).filter((p) => !p.settings), on || isIn(pathname, `${page}/downloader`))
+  const pages = (SECTION_PAGES[page] ?? []).filter((p) => !p.settings)
   if (!phone || pages.length < 2) return null
   const current = pages.filter((p) => isIn(pathname, p.to)).sort((a, b) => b.to.length - a.to.length)[0]
   return (

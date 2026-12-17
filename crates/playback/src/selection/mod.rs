@@ -32,6 +32,8 @@ pub const ERR_CANNOT_PLAY: &str = "selection: cannot play";
 /// A requested subtitle does not name a subtitle track of the file. It is a
 /// request error, not a refusal: the start endpoint turns it into a 400.
 pub const ERR_INVALID_SUBTITLE: &str = "selection: invalid subtitle";
+/// The prefix of an [`Error::InvalidAudio`] message.
+pub const ERR_INVALID_AUDIO: &str = "selection: invalid audio";
 
 /// These bounds keep a hostile request body from turning validation into a
 /// quadratic scan over huge lists.
@@ -282,6 +284,10 @@ pub struct Preferences {
     /// An explicit per-file selection, supplied by the playback request.
     #[serde(skip)]
     pub subtitle_track: i64,
+    /// An explicit per-file audio track (`Track.number`), supplied by the
+    /// playback request. It wins over `audio_languages`; zero means none.
+    #[serde(skip)]
+    pub audio_track: i64,
 }
 
 impl Preferences {
@@ -380,6 +386,8 @@ pub enum Error {
     CannotPlay(Box<CannotPlayError>),
     /// The requested subtitle is not a subtitle track of the file.
     InvalidSubtitle(String),
+    /// The requested audio track is not an audio track of the file.
+    InvalidAudio(String),
     /// A profile, preference, quality or argument is not valid.
     Invalid(String),
 }
@@ -392,6 +400,7 @@ impl std::fmt::Display for Error {
                 None => f.write_str(ERR_CANNOT_PLAY),
             },
             Error::InvalidSubtitle(detail) => write!(f, "{ERR_INVALID_SUBTITLE}: {detail}"),
+            Error::InvalidAudio(detail) => write!(f, "{ERR_INVALID_AUDIO}: {detail}"),
             Error::Invalid(detail) => f.write_str(detail),
         }
     }
@@ -469,6 +478,10 @@ pub fn select(
 /// and, unlike a quality preset, has no remux fallback: dropping the subtitle
 /// silently is worse than a refusal. Unknown track numbers are
 /// [`Error::InvalidSubtitle`].
+///
+/// `prefs.audio_track`, when set, is the audio track every target carries,
+/// whatever `audio_languages` and the defaults say. A number that is not an
+/// audio track of the file is [`Error::InvalidAudio`].
 #[allow(clippy::too_many_arguments)]
 pub fn select_with_defaults(
     info: &MediaInfo,
@@ -486,13 +499,18 @@ pub fn select_with_defaults(
     let preset = quality_preset(quality)?;
     validate_burn_subtitle(&info.tracks, burn)?;
     validate_burn_subtitle(&info.tracks, prefs.subtitle_track)?;
+    validate_audio_track(&info.tracks, prefs.audio_track)?;
 
     let video = choose_video(&info.tracks, profile);
-    let audio = choose_audio(
-        &info.tracks,
-        &prefs.audio_languages,
-        !defaults.audio_no_default_track,
-    );
+    let audio = if prefs.audio_track > 0 {
+        prefs.audio_track
+    } else {
+        choose_audio(
+            &info.tracks,
+            &prefs.audio_languages,
+            !defaults.audio_no_default_track,
+        )
+    };
     let mut subtitle = choose_subtitle(&info.tracks, audio, &prefs, false);
     if prefs.subtitle_track > 0 {
         subtitle = prefs.subtitle_track;
@@ -1026,6 +1044,21 @@ fn validate_burn_subtitle(tracks: &[Track], burn: i64) -> Result<(), Error> {
     }
     Err(Error::InvalidSubtitle(format!(
         "{burn} is not a subtitle track"
+    )))
+}
+
+/// Checks that `number` names an audio track of the file. Zero means "no
+/// explicit track".
+fn validate_audio_track(tracks: &[Track], number: i64) -> Result<(), Error> {
+    if number == 0
+        || tracks
+            .iter()
+            .any(|track| track.track_type == TRACK_AUDIO && track.number == number)
+    {
+        return Ok(());
+    }
+    Err(Error::InvalidAudio(format!(
+        "{number} is not an audio track"
     )))
 }
 
