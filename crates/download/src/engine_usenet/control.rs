@@ -74,7 +74,8 @@ impl Gate {
     }
 
     /// Returns at once when not paused; otherwise when the pause is cleared or, for a
-    /// timed pause, over. A new pause set while waiting is waited out too.
+    /// timed pause, over. A new pause set while waiting is waited out too, also one set
+    /// just as the timer of an older pause fires.
     pub(super) async fn wait_open(&self) {
         let mut changes = self.pause.subscribe();
         let _parked = Parked::new(&self.parked);
@@ -92,7 +93,14 @@ impl Gate {
                         return;
                     };
                     tokio::select! {
-                        () = sleep(left) => return,
+                        // Both arms can be ready when a new pause lands as the timer is due.
+                        // The timer ends only the pause it was set for: if the pause in
+                        // force is another, go round and wait that one out.
+                        () = sleep(left) => {
+                            if *changes.borrow() == Some(Pause::Until(at)) {
+                                return;
+                            }
+                        }
                         changed = changes.changed() => if changed.is_err() { return },
                     }
                 }
