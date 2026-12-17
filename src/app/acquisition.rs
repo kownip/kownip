@@ -90,8 +90,8 @@ pub(super) struct Parts<'a> {
     pub schedules: &'a Arc<schedules::Registry>,
     pub scans: &'a Arc<moss_scan::Starter>,
     pub background: &'a Background,
-    /// The shared built-in Usenet runtime (NNTP pool, segment cache, jobs).
-    pub usenet: &'a Arc<engine_usenet::UsenetRuntime>,
+    /// The built-in Usenet downloaders, one per client (each with its own NNTP pool and jobs; the segment cache is shared).
+    pub usenet: &'a Arc<engine_usenet::UsenetRuntimes>,
 }
 
 /// Turns acquisition on for an install that already uses it (it has an indexer
@@ -243,6 +243,11 @@ pub(super) async fn start(parts: Parts<'_>) -> Result<Acquisition> {
         persistence: true,
         initial_peers: Vec::new(),
     });
+    // The built-in torrent client's pause and speed limit, now that the engine
+    // can start.
+    if let Err(error) = moss_acquisition::downloaders::sync(db, usenet).await {
+        tracing::warn!(%error, "downloaders: the built-in clients did not all start");
+    }
 
     // The download poller: follows grabs, imports finished downloads,
     // blocklists failed ones.

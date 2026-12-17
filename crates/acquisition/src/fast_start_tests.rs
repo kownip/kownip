@@ -10,19 +10,17 @@ use std::time::Duration as StdDuration;
 use tokio_util::sync::CancellationToken;
 
 use super::fast_start::*;
-use crate::clients::downloader::DownloaderSettings;
-use crate::clients::model::ClientSettings;
+use crate::clients::model::{ClientSettings, Mode};
 use crate::clients::store::Store as ClientStore;
 use moss_catalog::{
     Episode, Library, Movie, Season, Series, VideoFile, KIND_MOVIES, KIND_SHOWS, OWNER_EPISODE,
     OWNER_MOVIE,
 };
-use moss_download::engine_usenet::{self, StoredLayout, UsenetRuntime};
+use moss_download::engine_usenet::{self, StoredLayout, UsenetRuntime, UsenetRuntimes};
 use moss_download::fast_start::{Settings, Store as FastStore};
 use moss_download::usenet_testkit::{plain_layout, post, LoopbackServer};
 use moss_jobs::tasks::{self as sched, Scheduler, TaskState};
 use moss_platform::db::dbtest;
-use moss_platform::secrets::Secret;
 use moss_platform::timestamp::{Duration, Timestamp, MILLISECOND};
 use moss_playback::progress::{self, Entry, Thresholds};
 use moss_vodengine::storage::stream::OnDemand;
@@ -50,6 +48,7 @@ struct Env {
     /// The show of `ep1` and `ep2`.
     series: String,
     wake: Arc<tokio::sync::Notify>,
+    /// The downloader of the test's client.
     runtime: Arc<UsenetRuntime>,
     _nntp: LoopbackServer,
     _folder: tempfile::TempDir,
@@ -63,31 +62,13 @@ impl Env {
     }
 }
 
+/// The on-demand Usenet client `u0` with one account on `127.0.0.1:port`.
 fn client(port: u16) -> ClientSettings {
-    ClientSettings {
-        name: "Usenet".into(),
-        kind: "usenet".into(),
-        host: "127.0.0.1".into(),
-        port,
-        use_tls: false,
-        url_base: String::new(),
-        username: String::new(),
-        category: "kownip".into(),
-        priority: 1,
-        enabled: true,
-        remove_completed: true,
-        remove_failed: true,
-        watch_folder: String::new(),
-        completed_folder: String::new(),
-        on_demand: true,
-        seed_ratio: None,
-        seed_minutes: None,
-        connections: Some(4),
-        on_import_failure: None,
-        redownload_failed: None,
-        tags: Vec::new(),
-        idle_connections: None,
-    }
+    crate::testing::usenet_client(
+        "Usenet",
+        Mode::OnDemand,
+        vec![crate::testing::account("a0", "127.0.0.1", port, 4)],
+    )
 }
 
 /// A file posted to a loopback server: its post list and the server.
@@ -115,22 +96,23 @@ fn file(library: &Library, owner_kind: &str, owner_id: &str, rel: &str) -> Video
     }
 }
 
-async fn env(prefix: &str, downloader: DownloaderSettings) -> Env {
+async fn env(prefix: &str) -> Env {
     let folder = tempfile::tempdir().unwrap();
-    let runtime = Arc::new(UsenetRuntime::new(folder.path().to_path_buf()));
+    let usenet = Arc::new(UsenetRuntimes::new(folder.path().to_path_buf()));
     let (layout, nntp) = posted(prefix).await;
 
     let db = dbtest::open_test_db().await;
-    let settings = client(nntp.addr().port());
-    let secret = Secret::new("");
-    let clients = ClientStore::new(db.db().clone());
-    clients
-        .create_client("u0", &settings, &secret, Timestamp::now())
+    ClientStore::new(db.db().clone())
+        .create_client(
+            "u0",
+            &client(nntp.addr().port()),
+            &crate::testing::passwords(&[]),
+            Timestamp::now(),
+        )
         .await
         .unwrap();
-    clients.downloader().put(&downloader).await.unwrap();
-    let server = engine_usenet::Server::of(&settings.connection(&secret, &downloader));
-    runtime.sync_providers(vec![server.clone()]).await.unwrap();
+    crate::downloaders::sync(db.db(), &usenet).await.unwrap();
+    let runtime = usenet.get("u0").await.expect("the client's downloader");
 
     let catalog = Arc::new(moss_catalog::Store::new(db.db().clone()));
     let root = tempfile::tempdir().unwrap();
@@ -154,6 +136,7 @@ async fn env(prefix: &str, downloader: DownloaderSettings) -> Env {
         file: 0,
         size: 100,
         name: "b.mkv".into(),
+        client: None,
     };
     #[derive(Clone, Copy)]
     enum Kind {
@@ -163,16 +146,25 @@ async fn env(prefix: &str, downloader: DownloaderSettings) -> Env {
     }
     let db_ = db.db().clone();
     let make = |kind: Kind, id: String| {
-        let (db, runtime, layout, torrent) = (
+        let (db, usenet, layout, torrent) = (
             db_.clone(),
-            Arc::clone(&runtime),
+            Arc::clone(&usenet),
             layout.clone(),
             torrent.clone(),
         );
         async move {
             match kind {
                 Kind::Usenet => {
-                    crate::testing::usenet_stream(&db, &runtime, &id, &layout, "a.mkv", None).await;
+                    crate::testing::usenet_stream(
+                        &db,
+                        &usenet,
+                        &id,
+                        &layout,
+                        "a.mkv",
+                        None,
+                        Some("u0"),
+                    )
+                    .await;
                 }
                 Kind::Torrent => {
                     moss_vodengine::storage::stream_sources::record(&db, &id, &torrent, 1)
@@ -250,7 +242,7 @@ async fn env(prefix: &str, downloader: DownloaderSettings) -> Env {
         Arc::clone(&catalog),
         None,
         Thresholds::new(0, progress::DEFAULT_RESUME_MAX_PERCENT),
-        Arc::clone(&runtime),
+        Arc::clone(&usenet),
     ));
     let mut films = films.into_iter();
     let mut episodes = episodes.into_iter();
@@ -339,7 +331,7 @@ impl Env {
 
 #[tokio::test]
 async fn queueing_again_coalesces_per_file() {
-    let e = env("coa", DownloaderSettings::default()).await;
+    let e = env("coa").await;
     e.row().await;
     let s = scheduler(e.db.db(), &e.fast);
     assert_eq!(e.fast.queue(&s).await.unwrap(), 3);
@@ -353,7 +345,7 @@ async fn queueing_again_coalesces_per_file() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_task_waits_while_a_stream_is_open() {
-    let e = env("bsy", DownloaderSettings::default()).await;
+    let e = env("bsy").await;
     let w = Want {
         file_id: e.movie_a.1.clone(),
         reason: Reason::Continue,
@@ -391,7 +383,7 @@ async fn a_task_waits_while_a_stream_is_open() {
 
 #[tokio::test]
 async fn a_saved_position_queues_the_next_episode() {
-    let e = env("wak", DownloaderSettings::default()).await;
+    let e = env("wak").await;
     let s = scheduler(e.db.db(), &e.fast);
     let background = moss_platform::background::Background::new();
     let timer = start_timer(
@@ -424,7 +416,7 @@ async fn a_saved_position_queues_the_next_episode() {
 
 #[tokio::test]
 async fn the_sweep_keeps_live_layouts() {
-    let e = env("swp", DownloaderSettings::default()).await;
+    let e = env("swp").await;
     let dir = tempfile::tempdir().unwrap();
     let store = FastStore::open(dir.path().to_path_buf(), Settings::default()).unwrap();
     let live = e.layout.key().to_string();

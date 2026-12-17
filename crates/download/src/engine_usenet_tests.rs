@@ -10,10 +10,12 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 use super::engine_usenet::{
-    safe, JobState, Level, Patch, Pause, Server, UsenetEngine, UsenetRuntime, DEFAULT_CONNECTIONS,
-    STREAM_PREFIX, WAITING_STEP,
+    safe, JobState, LayoutHeader, Level, Patch, Pause, Server, UsenetEngine, UsenetRuntime,
+    UsenetRuntimes, STREAM_PREFIX, WAITING_STEP,
 };
-use super::usenet_testkit::{plain_layout, post, Article, Impairment, LoopbackServer};
+use super::usenet_testkit::{
+    account, counting_proxy, downloader, plain_layout, post, Article, Impairment, LoopbackServer,
+};
 use super::ItemStatus;
 use super::Verify;
 
@@ -54,16 +56,9 @@ fn nzb_sized(name: &str, articles: &[Article], len: usize, article: usize) -> Ve
     xml.into_bytes()
 }
 
+/// The account "news" of the loopback server at `port`, 4 connections.
 fn server(port: u16) -> Server {
-    Server {
-        host: "127.0.0.1".into(),
-        port,
-        tls: false,
-        username: String::new(),
-        password: String::new(),
-        connections: 4,
-        fast_start: Default::default(),
-    }
+    account("news", port, 4, 0)
 }
 
 async fn wait_done(engine: &UsenetEngine, id: &str) -> super::DownloadItem {
@@ -85,14 +80,17 @@ async fn wait_done(engine: &UsenetEngine, id: &str) -> super::DownloadItem {
     }
 }
 
+/// The downloaders of `folder`, and downloader "dl" on `server` in download mode.
 async fn start_runtime(
     server: &Server,
     folder: std::path::PathBuf,
-) -> (Arc<UsenetRuntime>, Arc<UsenetEngine>) {
-    let runtime = Arc::new(UsenetRuntime::new(folder));
-    runtime.sync_providers(vec![server.clone()]).await.unwrap();
-    let engine = runtime.engine(server).await.unwrap();
-    (runtime, engine)
+) -> (UsenetRuntimes, Arc<UsenetRuntime>) {
+    let runtimes = UsenetRuntimes::new(folder);
+    let runtime = runtimes
+        .ensure(&downloader("dl", vec![server.clone()]))
+        .await
+        .unwrap();
+    (runtimes, runtime)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -102,14 +100,15 @@ async fn a_post_is_downloaded_or_read_on_demand() {
     let xml = nzb("movie.mkv", &articles, data.len());
     let nntp = LoopbackServer::start(articles).await.unwrap();
     let folder = tempfile::tempdir().unwrap();
-    let (runtime, engine) =
+    let (_runtimes, runtime) =
         start_runtime(&server(nntp.addr().port()), folder.path().to_path_buf()).await;
+    let engine = runtime.engine();
 
     // Download mode: the file lands in the job folder.
     let id = engine
         .add(&xml, "The.Movie.2021", "kownip", false, Verify::Full)
         .unwrap();
-    let item = wait_done(&engine, &id).await;
+    let item = wait_done(engine, &id).await;
     assert_eq!(item.status, ItemStatus::Completed, "{:?}", item.message);
     let dir = std::path::PathBuf::from(item.output_path.unwrap());
     assert_eq!(dir, folder.path().join("kownip").join("The.Movie.2021"));
@@ -124,7 +123,7 @@ async fn a_post_is_downloaded_or_read_on_demand() {
     let id = engine
         .add(&xml, "The.Movie.2021.OD", "kownip", true, Verify::Full)
         .unwrap();
-    let item = wait_done(&engine, &id).await;
+    let item = wait_done(engine, &id).await;
     assert_eq!(item.status, ItemStatus::Completed, "{:?}", item.message);
     assert_eq!(
         item.output_path.as_deref(),
@@ -135,7 +134,6 @@ async fn a_post_is_downloaded_or_read_on_demand() {
     assert_eq!(files[0].1.size(), data.len() as u64);
     let mut reader = runtime
         .open_stored(&files[0].1, &files[0].0, Some(&id))
-        .await
         .unwrap();
     reader.seek(std::io::SeekFrom::Start(40_000)).await.unwrap();
     let mut buf = vec![0u8; 30_000];
@@ -153,17 +151,22 @@ async fn jobs_survive_a_restart() {
     let xml = nzb("movie.mkv", &articles, data.len());
     let nntp = LoopbackServer::start(articles).await.unwrap();
     let folder = tempfile::tempdir().unwrap();
-    let (first_rt, first) =
+    let (first_all, first_rt) =
         start_runtime(&server(nntp.addr().port()), folder.path().to_path_buf()).await;
-    let id = first
+    let id = first_rt
+        .engine()
         .add(&xml, "Kept", "kownip", true, Verify::Full)
         .unwrap();
-    assert_eq!(wait_done(&first, &id).await.status, ItemStatus::Completed);
-    drop(first);
+    assert_eq!(
+        wait_done(first_rt.engine(), &id).await.status,
+        ItemStatus::Completed
+    );
     drop(first_rt);
+    drop(first_all);
 
-    let (second_rt, second) =
+    let (_second_all, second_rt) =
         start_runtime(&server(nntp.addr().port()), folder.path().to_path_buf()).await;
+    let second = second_rt.engine();
     let item = second
         .items("kownip")
         .into_iter()
@@ -173,7 +176,6 @@ async fn jobs_survive_a_restart() {
     let files = second.files(&id).unwrap();
     let mut reader = second_rt
         .open_stored(&files[0].1, &files[0].0, Some(&id))
-        .await
         .unwrap();
     let mut buf = vec![0u8; 1000];
     reader.read_exact(&mut buf).await.unwrap();
@@ -182,23 +184,9 @@ async fn jobs_survive_a_restart() {
     assert!(!folder
         .path()
         .join(".jobs")
-        .join(safe(second.key()))
+        .join(safe(second.id()))
         .join(format!("{id}.json"))
         .exists());
-}
-
-#[test]
-fn server_of_uses_the_set_connections() {
-    let mut c = crate::Connection {
-        host: "news.example".into(),
-        port: 563,
-        tls: true,
-        connections: None,
-        ..Default::default()
-    };
-    assert_eq!(Server::of(&c).connections, DEFAULT_CONNECTIONS);
-    c.connections = Some(30);
-    assert_eq!(Server::of(&c).connections, 30);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -213,12 +201,13 @@ async fn a_playback_read_keeps_the_window_in_flight() {
     // answers each BODY after 20 ms and counts its connections.
     let import = LoopbackServer::start(articles.clone()).await.unwrap();
     let folder = tempfile::tempdir().unwrap();
-    let (_first_rt, first) =
+    let (_first_all, first_rt) =
         start_runtime(&server(import.addr().port()), folder.path().to_path_buf()).await;
+    let first = first_rt.engine();
     let id = first
         .add(&xml, "Window", "kownip", true, Verify::Full)
         .unwrap();
-    assert_eq!(wait_done(&first, &id).await.status, ItemStatus::Completed);
+    assert_eq!(wait_done(first, &id).await.status, ItemStatus::Completed);
     let files = first.files(&id).unwrap();
 
     let impairment = Impairment {
@@ -233,11 +222,8 @@ async fn a_playback_read_keeps_the_window_in_flight() {
         connections: 16,
         ..server(nntp.addr().port())
     };
-    let (rt, _engine) = start_runtime(&reading, other.path().to_path_buf()).await;
-    let mut reader = rt
-        .open_stored(&files[0].1, &files[0].0, None)
-        .await
-        .unwrap();
+    let (_all, rt) = start_runtime(&reading, other.path().to_path_buf()).await;
+    let mut reader = rt.open_stored(&files[0].1, &files[0].0, None).unwrap();
     let mut got = Vec::new();
     reader.read_to_end(&mut got).await.unwrap();
     assert!(got == data, "the bytes read back as posted");
@@ -250,13 +236,12 @@ async fn a_playback_read_keeps_the_window_in_flight() {
 
 // ---- kept-open connections ----
 
-fn kept(port: u16, connections: usize, idle_connections: u32) -> Server {
-    let mut server = Server {
+fn kept(port: u16, connections: usize, idle_connections: usize) -> Server {
+    Server {
         connections,
+        idle_connections,
         ..server(port)
-    };
-    server.fast_start.idle_connections = idle_connections;
-    server
+    }
 }
 
 /// Waits until the server has exactly `n` connections open.
@@ -275,17 +260,21 @@ async fn open_now(nntp: &LoopbackServer, n: usize) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn stop_closes_the_kept_open_connections() {
     let folder = tempfile::tempdir().unwrap();
-    let runtime = Arc::new(UsenetRuntime::new(folder.path().to_path_buf()));
+    let runtimes = UsenetRuntimes::new(folder.path().to_path_buf());
     let nntp = LoopbackServer::start(Vec::new()).await.unwrap();
     let server = kept(nntp.addr().port(), 4, 2);
-    runtime.engine(&server).await.unwrap();
+    runtimes
+        .ensure(&downloader("dl", vec![server]))
+        .await
+        .unwrap();
     open_now(&nntp, 2).await;
-    assert!(runtime.stop(&server.key()).await);
+    runtimes.stop("dl").await;
+    assert!(runtimes.get("dl").await.is_none());
     open_now(&nntp, 0).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn two_usenet_runtimes_are_isolated_in_the_same_process() {
+async fn two_registries_are_isolated_in_the_same_process() {
     let data_a = mkv(32_000);
     let data_b = mkv(32_000)
         .into_iter()
@@ -303,34 +292,32 @@ async fn two_usenet_runtimes_are_isolated_in_the_same_process() {
 
     let folder_a = tempfile::tempdir().unwrap();
     let folder_b = tempfile::tempdir().unwrap();
-    let rt_a = Arc::new(UsenetRuntime::new(folder_a.path().to_path_buf()));
-    let rt_b = Arc::new(UsenetRuntime::new(folder_b.path().to_path_buf()));
-
-    let settled_a = Arc::new(AtomicUsize::new(0));
+    let all_a = UsenetRuntimes::new(folder_a.path().to_path_buf());
+    let all_b = UsenetRuntimes::new(folder_b.path().to_path_buf());
+    let settled_a = settled(&all_a);
     let settled_b = Arc::new(AtomicUsize::new(0));
     {
-        let c = Arc::clone(&settled_a);
-        rt_a.on_settled(move || {
-            c.fetch_add(1, Ordering::SeqCst);
-        });
-    }
-    {
         let c = Arc::clone(&settled_b);
-        rt_b.on_settled(move || {
+        all_b.on_settled(move || {
             c.fetch_add(1, Ordering::SeqCst);
         });
     }
+    let rt_a = all_a
+        .ensure(&downloader("a", vec![srv_a.clone()]))
+        .await
+        .unwrap();
+    let rt_b = all_b
+        .ensure(&downloader("b", vec![srv_b.clone()]))
+        .await
+        .unwrap();
 
-    rt_a.sync_providers(vec![srv_a.clone()]).await.unwrap();
-    rt_b.sync_providers(vec![srv_b.clone()]).await.unwrap();
-
-    // Patches are isolated per runtime.
+    // Patches are isolated per registry.
     let seg_id = format!("patch-{}", srv_a.port);
     let patch_rel = "job-a/0.bin".to_string();
-    let patch_file = rt_a.patches_dir().join(&patch_rel);
+    let patch_file = all_a.patches_dir().join(&patch_rel);
     std::fs::create_dir_all(patch_file.parent().unwrap()).unwrap();
     std::fs::write(&patch_file, b"repaired").unwrap();
-    rt_a.add_patches(
+    all_a.add_patches(
         "job-a",
         vec![Patch {
             message_id: seg_id.clone(),
@@ -340,21 +327,23 @@ async fn two_usenet_runtimes_are_isolated_in_the_same_process() {
             file_size: 8,
         }],
     );
-    assert!(rt_a.patched(&seg_id));
-    assert!(!rt_b.patched(&seg_id));
+    assert!(all_a.patched(&seg_id));
+    assert!(!all_b.patched(&seg_id));
 
-    // Engine lookup & callback firing are isolated per runtime.
-    let eng_a = rt_a.engine(&srv_a).await.unwrap();
-    assert!(rt_b.running(&srv_a.key()).await.is_none());
-    let id = eng_a
+    // Downloader lookup & callback firing are isolated per registry.
+    assert!(all_b.get("a").await.is_none());
+    let id = rt_a
+        .engine()
         .add(&xml_a, "Iso.A", "kownip", true, Verify::Full)
         .unwrap();
-    assert_eq!(wait_done(&eng_a, &id).await.status, ItemStatus::Completed);
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    assert!(settled_a.load(Ordering::SeqCst) >= 1);
+    within(settled_a.notified()).await;
+    assert_eq!(
+        wait_done(rt_a.engine(), &id).await.status,
+        ItemStatus::Completed
+    );
     assert_eq!(settled_b.load(Ordering::SeqCst), 0);
 
-    // Providers are isolated per runtime: rt_a reads real bytes with zero misses;
+    // Providers are isolated per registry: rt_a reads real bytes with zero misses;
     // rt_b only knows srv_b, so playback zero-fills + records a miss on rt_b alone,
     // and strict reading fails on rt_b while succeeding on rt_a.
     let mut reader_a = rt_a
@@ -363,7 +352,6 @@ async fn two_usenet_runtimes_are_isolated_in_the_same_process() {
             "a.mkv",
             Some(&id),
         )
-        .await
         .unwrap();
     let mut buf = Vec::new();
     reader_a.read_to_end(&mut buf).await.unwrap();
@@ -372,7 +360,6 @@ async fn two_usenet_runtimes_are_isolated_in_the_same_process() {
 
     let mut reader_b = rt_b
         .open_stored(&StoredLayout::from_json(&layout_a).unwrap(), "a.mkv", None)
-        .await
         .unwrap();
     let mut dummy = Vec::new();
     reader_b.read_to_end(&mut dummy).await.unwrap();
@@ -388,33 +375,28 @@ async fn two_usenet_runtimes_are_isolated_in_the_same_process() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn second_engine_on_same_runtime_does_not_resume_first_engines_jobs() {
+async fn a_second_downloader_does_not_resume_the_first_ones_jobs() {
     let data = mkv(ARTICLE * 8);
     let articles = post("shared-rt", "movie.mkv", &data, ARTICLE);
     let xml = nzb("movie.mkv", &articles, data.len());
     let nntp_a = LoopbackServer::start(articles.clone()).await.unwrap();
     let nntp_b = LoopbackServer::start(Vec::new()).await.unwrap();
-    let srv_a = server(nntp_a.addr().port());
-    let srv_b = server(nntp_b.addr().port());
 
     let folder = tempfile::tempdir().unwrap();
-    let runtime = Arc::new(UsenetRuntime::new(folder.path().to_path_buf()));
-    let settled = Arc::new(AtomicUsize::new(0));
-    {
-        let c = Arc::clone(&settled);
-        runtime.on_settled(move || {
-            c.fetch_add(1, Ordering::SeqCst);
-        });
-    }
-    runtime
-        .sync_providers(vec![srv_a.clone(), srv_b.clone()])
+    let runtimes = UsenetRuntimes::new(folder.path().to_path_buf());
+    let settled = settled(&runtimes);
+    let a = runtimes
+        .ensure(&downloader(
+            "a",
+            vec![account("a-news", nntp_a.addr().port(), 4, 0)],
+        ))
         .await
         .unwrap();
 
-    // Start Engine A and pause its download mid-flight after `<id>.json` is saved.
-    let eng_a = runtime.engine(&srv_a).await.unwrap();
+    // Downloader A's download waits mid-flight after `<id>.json` is saved.
     let (arrived, release) = nntp_a.hold_article(&articles[5].message_id);
-    let id = eng_a
+    let id = a
+        .engine()
         .add(&xml, "Scoped.Job", "kownip", false, Verify::Full)
         .unwrap();
     tokio::time::timeout(Duration::from_secs(10), arrived)
@@ -425,24 +407,29 @@ async fn second_engine_on_same_runtime_does_not_resume_first_engines_jobs() {
     assert!(folder
         .path()
         .join(".jobs")
-        .join(safe(eng_a.key()))
+        .join(safe(a.id()))
         .join(format!("{id}.json"))
         .exists());
 
-    // Starting Engine B on the same runtime must NOT load or run Engine A's job.
-    let eng_b = runtime.engine(&srv_b).await.unwrap();
-    assert!(eng_b.items("kownip").is_empty());
+    // Starting downloader B beside it must NOT load or run A's job.
+    let b = runtimes
+        .ensure(&downloader(
+            "b",
+            vec![account("b-news", nntp_b.addr().port(), 4, 0)],
+        ))
+        .await
+        .unwrap();
+    assert!(b.engine().items("kownip").is_empty());
     assert_eq!(
-        runtime.with_job(&id).await.map(|e| e.key().to_string()),
-        Some(eng_a.key().to_string())
+        runtimes.with_job(&id).await.map(|e| e.id().to_string()),
+        Some("a".to_string())
     );
 
     let _ = release.send(());
-    let item = wait_done(&eng_a, &id).await;
+    within(settled.notified()).await;
+    let item = wait_done(a.engine(), &id).await;
     assert_eq!(item.status, ItemStatus::Completed, "{:?}", item.message);
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    assert_eq!(settled.load(Ordering::SeqCst), 1);
-    assert!(eng_b.items("kownip").is_empty());
+    assert!(b.engine().items("kownip").is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -453,7 +440,8 @@ async fn remove_active_download_cancels_task_and_deletes_state_and_files() {
     let nntp = LoopbackServer::start(articles.clone()).await.unwrap();
     let srv = server(nntp.addr().port());
     let folder = tempfile::tempdir().unwrap();
-    let (_rt, engine) = start_runtime(&srv, folder.path().to_path_buf()).await;
+    let (_rt, engine_rt) = start_runtime(&srv, folder.path().to_path_buf()).await;
+    let engine = engine_rt.engine();
 
     let (arrived, release) = nntp.hold_article(&articles[5].message_id);
     let id = engine
@@ -487,13 +475,14 @@ async fn remove_active_download_cancels_task_and_deletes_state_and_files() {
     let job_file = folder
         .path()
         .join(".jobs")
-        .join(safe(engine.key()))
+        .join(safe(engine.id()))
         .join(format!("{id}.json"));
     assert!(!job_file.exists(), "job json must stay deleted");
     assert!(!job_file.with_extension("json.tmp").exists());
     assert!(!job_dir.exists(), "job dir must stay deleted");
 
-    let (_rt2, fresh) = start_runtime(&srv, folder.path().to_path_buf()).await;
+    let (_rt2, fresh_rt) = start_runtime(&srv, folder.path().to_path_buf()).await;
+    let fresh = fresh_rt.engine();
     assert!(fresh.items("kownip").is_empty());
 }
 
@@ -506,7 +495,8 @@ async fn remove_importing_job_mid_plan_or_retry_wait_never_resurrects_json() {
     let nntp = LoopbackServer::start(articles.clone()).await.unwrap();
     let srv = server(nntp.addr().port());
     let folder = tempfile::tempdir().unwrap();
-    let (_rt, engine) = start_runtime(&srv, folder.path().to_path_buf()).await;
+    let (_rt, engine_rt) = start_runtime(&srv, folder.path().to_path_buf()).await;
+    let engine = engine_rt.engine();
 
     let (arrived, release) = nntp.hold_article(&articles[0].message_id);
     let id = engine
@@ -527,7 +517,7 @@ async fn remove_importing_job_mid_plan_or_retry_wait_never_resurrects_json() {
     let job_file = folder
         .path()
         .join(".jobs")
-        .join(safe(engine.key()))
+        .join(safe(engine.id()))
         .join(format!("{id}.json"));
     assert!(!job_file.exists(), "mid-plan job json must not resurrect");
 
@@ -538,7 +528,8 @@ async fn remove_importing_job_mid_plan_or_retry_wait_never_resurrects_json() {
     };
     let offline = server(closed_port);
     let folder2 = tempfile::tempdir().unwrap();
-    let (_rt2, engine2) = start_runtime(&offline, folder2.path().to_path_buf()).await;
+    let (_rt2, engine2_rt) = start_runtime(&offline, folder2.path().to_path_buf()).await;
+    let engine2 = engine2_rt.engine();
     engine2.set_retry_delays(vec![Duration::from_secs(30)]);
     let id2 = engine2
         .add(&xml, "Cancel.RetryWait", "kownip", false, Verify::Full)
@@ -568,7 +559,7 @@ async fn remove_importing_job_mid_plan_or_retry_wait_never_resurrects_json() {
     let job_file2 = folder2
         .path()
         .join(".jobs")
-        .join(safe(engine2.key()))
+        .join(safe(engine2.id()))
         .join(format!("{id2}.json"));
     assert!(
         !job_file2.exists(),
@@ -576,44 +567,50 @@ async fn remove_importing_job_mid_plan_or_retry_wait_never_resurrects_json() {
     );
 }
 
+/// Concurrent `ensure` calls for one downloader, with different accounts, start it
+/// once, and it ends with the accounts of one of the calls, its NNTP client and
+/// its installed list agreeing (the snapshot lists the accounts in both).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn concurrent_sync_providers_and_engine_calls_converge_to_synced() {
-    let srv1 = server(11191);
-    let srv2 = server(11192);
-    let srv3 = server(11193);
+async fn concurrent_ensures_start_one_downloader_on_the_accounts_of_one_call() {
+    let one = account("one", 11191, 4, 0);
+    let two = account("two", 11192, 4, 0);
+    let configs = [
+        vec![one.clone()],
+        vec![two.clone()],
+        vec![one.clone(), two.clone()],
+    ];
 
     for _ in 0..8 {
         let folder = tempfile::tempdir().unwrap();
-        let runtime = Arc::new(UsenetRuntime::new(folder.path().to_path_buf()));
+        let runtimes = Arc::new(UsenetRuntimes::new(folder.path().to_path_buf()));
 
         let mut tasks = tokio::task::JoinSet::new();
         for round in 0..6 {
-            let rt = Arc::clone(&runtime);
-            let s1 = srv1.clone();
-            let s2 = srv2.clone();
-            tasks.spawn(async move {
-                let list = match round % 3 {
-                    0 => vec![s1],
-                    1 => vec![s2],
-                    _ => vec![s1, s2],
-                };
-                rt.sync_providers(list).await.unwrap();
-            });
+            let runtimes = Arc::clone(&runtimes);
+            let servers = configs[round % 3].clone();
+            tasks.spawn(async move { runtimes.ensure(&downloader("dl", servers)).await.unwrap() });
         }
-        for s in [&srv1, &srv3] {
-            let rt = Arc::clone(&runtime);
-            let srv = s.clone();
-            tasks.spawn(async move {
-                let _ = rt.engine(&srv).await.unwrap();
-            });
-        }
+        let mut started = Vec::new();
         while let Some(res) = tasks.join_next().await {
-            res.unwrap();
+            started.push(res.unwrap());
         }
 
-        let synced = runtime.synced_provider_keys().expect("sync_providers ran");
-        assert_eq!(runtime.provider_keys(), synced);
-        assert_eq!(runtime.client_provider_keys(), synced);
+        assert!(started.iter().all(|r| Arc::ptr_eq(r, &started[0])));
+        assert_eq!(runtimes.ids().await, vec!["dl".to_string()]);
+        let mut ids: Vec<String> = started[0]
+            .snapshot()
+            .await
+            .servers
+            .into_iter()
+            .map(|s| s.id)
+            .collect();
+        ids.sort();
+        assert!(
+            configs
+                .iter()
+                .any(|c| c.iter().map(|s| s.id.clone()).collect::<Vec<_>>() == ids),
+            "{ids:?}"
+        );
     }
 }
 
@@ -626,13 +623,14 @@ async fn a_refused_post_fails_with_the_reason_alone() {
     served.remove(2);
     let nntp = LoopbackServer::start(served).await.unwrap();
     let folder = tempfile::tempdir().unwrap();
-    let (_runtime, engine) =
+    let (_runtimes, runtime) =
         start_runtime(&server(nntp.addr().port()), folder.path().to_path_buf()).await;
+    let engine = runtime.engine();
 
     let id = engine
         .add(&xml, "The.Movie.2021", "kownip", false, Verify::Full)
         .unwrap();
-    let item = wait_done(&engine, &id).await;
+    let item = wait_done(engine, &id).await;
     assert_eq!(item.status, ItemStatus::Failed);
     // The message is the reason alone, without the file it names.
     let message = item.message.expect("a message");
@@ -640,129 +638,110 @@ async fn a_refused_post_fails_with_the_reason_alone() {
     assert!(!message.contains(".mkv"), "{message}");
 }
 
-/// The download client's provider account changed (here its user name): the
-/// jobs of the old key's engine move to the new key's engine, which finishes
-/// them. Before, the jobs stayed in the old key's folder, which no engine
-/// read, and their grabs were lost.
+/// The download client's account changed (here to another provider) while a
+/// job waits: the downloader keeps the job, and it runs on the new account.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn an_account_change_moves_the_jobs_to_the_new_key() {
+async fn an_account_change_keeps_the_jobs_and_they_run_on_the_new_account() {
     let data = mkv(ARTICLE * 8);
     let articles = post("rekey", "movie.mkv", &data, ARTICLE);
     let xml = nzb("movie.mkv", &articles, data.len());
-    let nntp = LoopbackServer::start(articles.clone()).await.unwrap();
+    let old_nntp = LoopbackServer::start(articles.clone()).await.unwrap();
+    let new_nntp = LoopbackServer::start(articles.clone()).await.unwrap();
     let old = Server {
         username: "old".into(),
-        ..server(nntp.addr().port())
+        ..server(old_nntp.addr().port())
     };
     let new = Server {
         username: "new".into(),
-        ..old.clone()
+        ..server(new_nntp.addr().port())
     };
     let folder = tempfile::tempdir().unwrap();
-    let runtime = Arc::new(UsenetRuntime::new(folder.path().to_path_buf()));
-    runtime.sync_providers(vec![old.clone()]).await.unwrap();
-    let engine = runtime.engine(&old).await.unwrap();
-    let (arrived, release) = nntp.hold_article(&articles[5].message_id);
-    let id = engine
+    let runtimes = UsenetRuntimes::new(folder.path().to_path_buf());
+    let settled = settled(&runtimes);
+    let dl = runtimes.ensure(&downloader("dl", vec![old])).await.unwrap();
+    // Held by a pause, the job waits before its first article.
+    dl.set_pause(Some(Pause::Indefinite));
+    let id = dl
+        .engine()
         .add(&xml, "Moved.Job", "kownip", false, Verify::Full)
         .unwrap();
-    tokio::time::timeout(Duration::from_secs(10), arrived)
-        .await
-        .expect("download reaches held middle segment")
-        .unwrap();
-    let old_dir = folder.path().join(".jobs").join(safe(&old.key()));
-    assert!(old_dir.join(format!("{id}.json")).exists());
+    within(dl.wait_parked(1)).await;
+    let saved = folder
+        .path()
+        .join(".jobs")
+        .join("dl")
+        .join(format!("{id}.json"));
+    assert!(saved.exists());
 
-    runtime.sync_providers(vec![new.clone()]).await.unwrap();
-    let rekey = {
-        let runtime = Arc::clone(&runtime);
-        let new = new.clone();
-        let old = old.key();
-        tokio::spawn(async move { runtime.rekey(&old, &new).await })
-    };
-    let _ = release.send(());
-    rekey.await.unwrap().unwrap();
-    drop(engine);
+    let changed = runtimes.ensure(&downloader("dl", vec![new])).await.unwrap();
+    assert!(Arc::ptr_eq(&dl, &changed), "the same downloader goes on");
+    changed.set_pause(None);
+    within(settled.notified()).await;
 
-    assert!(runtime.running(&old.key()).await.is_none());
-    assert!(!old_dir.exists(), "the old key's folder is gone");
-    let moved = runtime
-        .with_job(&id)
-        .await
-        .expect("a running engine has the job");
-    assert_eq!(moved.key(), new.key());
-    let item = wait_done(&moved, &id).await;
+    let item = wait_done(changed.engine(), &id).await;
     assert_eq!(item.status, ItemStatus::Completed, "{:?}", item.message);
+    assert_eq!(downloaded(folder.path(), "Moved.Job"), data);
+    assert_eq!(
+        old_nntp.body_commands() + old_nntp.stat_commands(),
+        0,
+        "the old account was not asked"
+    );
+    assert!(new_nntp.body_commands() >= articles.len());
+    let snapshot = changed.snapshot().await;
+    assert_eq!(snapshot.servers.len(), 1);
+    assert_eq!(snapshot.servers[0].username, "new");
+    assert!(saved.exists());
 }
 
-/// A rekey moves only the jobs the old engine still holds. A `<id>.json`
-/// that it does not hold (a `remove` took the job out and has not yet
-/// deleted the file) is deleted, not moved: the removed download does not
-/// come back on the new key. After the rekey, the old engine adds nothing
-/// (a grab that still holds it gets an error, not a job in a folder that no
-/// engine reads).
+/// A deleted download client's downloader is removed: it stops, its saved jobs
+/// and fast start store are deleted, and its engine, which a grab may still
+/// hold, adds nothing (a job there would sit in a folder no downloader reads).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn an_account_change_moves_only_the_held_jobs_and_retires_the_old_engine() {
+async fn a_removed_downloader_deletes_its_jobs_and_store_and_adds_nothing() {
     let data = mkv(ARTICLE * 4);
     let articles = post("retire", "movie.mkv", &data, ARTICLE);
     let xml = nzb("movie.mkv", &articles, data.len());
     let nntp = LoopbackServer::start(articles.clone()).await.unwrap();
-    let old = Server {
-        username: "old".into(),
-        ..server(nntp.addr().port())
-    };
-    let new = Server {
-        username: "new".into(),
-        ..old.clone()
-    };
     let folder = tempfile::tempdir().unwrap();
-    let runtime = Arc::new(UsenetRuntime::new(folder.path().to_path_buf()));
-    runtime.sync_providers(vec![old.clone()]).await.unwrap();
-    let engine = runtime.engine(&old).await.unwrap();
-    let (_arrived, release) = nntp.hold_article(&articles[1].message_id);
+    let runtimes = Arc::new(UsenetRuntimes::new(folder.path().to_path_buf()));
+    let config = super::engine_usenet::DownloaderConfig {
+        fast_start: Some(super::fast_start::Settings::default()),
+        ..downloader("dl", vec![server(nntp.addr().port())])
+    };
+    let dl = runtimes.ensure(&config).await.unwrap();
+    let engine = Arc::clone(dl.engine());
+    drop(dl);
+    let (arrived, release) = nntp.hold_article(&articles[1].message_id);
     let id = engine
         .add(&xml, "Held.Job", "kownip", false, Verify::Full)
         .unwrap();
-    let old_dir = folder.path().join(".jobs").join(safe(&old.key()));
-    let new_dir = folder.path().join(".jobs").join(safe(&new.key()));
-    std::fs::copy(
-        old_dir.join(format!("{id}.json")),
-        old_dir.join("removing.json"),
-    )
-    .unwrap();
+    within(arrived).await.unwrap();
+    let jobs = folder.path().join(".jobs").join("dl");
+    let store = super::fast_start::store_dir(folder.path(), "dl");
+    assert!(jobs.join(format!("{id}.json")).exists());
+    assert!(store.exists());
 
-    runtime.sync_providers(vec![new.clone()]).await.unwrap();
-    let rekey = {
-        let runtime = Arc::clone(&runtime);
-        let new = new.clone();
-        let old = old.key();
-        tokio::spawn(async move { runtime.rekey(&old, &new).await })
+    let removing = {
+        let runtimes = Arc::clone(&runtimes);
+        tokio::spawn(async move { runtimes.remove("dl").await })
     };
     let _ = release.send(());
-    rekey.await.unwrap().unwrap();
+    removing.await.unwrap();
 
-    assert!(
-        new_dir.join(format!("{id}.json")).exists(),
-        "the held job moved"
-    );
-    assert!(
-        !new_dir.join("removing.json").exists() && !old_dir.join("removing.json").exists(),
-        "a job the engine let go of is not moved"
-    );
-    assert!(runtime.with_job("removing").await.is_none());
+    assert!(runtimes.get("dl").await.is_none());
+    assert!(runtimes.with_job(&id).await.is_none());
+    assert!(!jobs.exists(), "the saved jobs are gone");
+    assert!(!store.exists(), "the fast start store is gone");
     let refused = engine.add(&xml, "Late.Job", "kownip", false, Verify::Full);
-    assert!(refused.is_err(), "the retired engine adds nothing");
-    assert!(
-        !old_dir.exists(),
-        "nothing was written to the old key's folder"
-    );
+    assert!(refused.is_err(), "the removed downloader adds nothing");
+    assert!(!jobs.exists(), "nothing was written to its folder");
 }
 
-/// Fires each time a job of `runtime` completes or fails.
-fn settled(runtime: &UsenetRuntime) -> Arc<tokio::sync::Notify> {
+/// Fires each time a job of any of `runtimes`' downloaders completes or fails.
+fn settled(runtimes: &UsenetRuntimes) -> Arc<tokio::sync::Notify> {
     let settled = Arc::new(tokio::sync::Notify::new());
     let hook = Arc::clone(&settled);
-    runtime.on_settled(move || hook.notify_one());
+    runtimes.on_settled(move || hook.notify_one());
     settled
 }
 
@@ -790,9 +769,10 @@ async fn a_download_shows_in_the_snapshot_by_server_job_and_rate() {
     let xml = nzb("movie.mkv", &articles, data.len());
     let nntp = LoopbackServer::start(articles).await.unwrap();
     let folder = tempfile::tempdir().unwrap();
-    let (runtime, engine) =
+    let (runtimes, runtime) =
         start_runtime(&server(nntp.addr().port()), folder.path().to_path_buf()).await;
-    let settled = settled(&runtime);
+    let engine = runtime.engine();
+    let settled = settled(&runtimes);
 
     let idle = runtime.snapshot().await;
     assert!(!idle.paused && idle.jobs.is_empty() && idle.warnings.is_empty());
@@ -801,7 +781,7 @@ async fn a_download_shows_in_the_snapshot_by_server_job_and_rate() {
     assert_eq!(idle.working_folder, folder.path());
     assert!(idle.free_bytes.is_some_and(|free| free > 0));
     assert_eq!(idle.servers.len(), 1);
-    assert_eq!(idle.servers[0].key, server(nntp.addr().port()).key());
+    assert_eq!(idle.servers[0].id, "news");
     assert_eq!(idle.servers[0].articles.ok, 0);
 
     let id = engine
@@ -845,9 +825,10 @@ async fn a_missing_article_fails_the_job_and_is_counted_and_warned_about() {
     served.remove(4);
     let nntp = LoopbackServer::start(served).await.unwrap();
     let folder = tempfile::tempdir().unwrap();
-    let (runtime, engine) =
+    let (runtimes, runtime) =
         start_runtime(&server(nntp.addr().port()), folder.path().to_path_buf()).await;
-    let settled = settled(&runtime);
+    let engine = runtime.engine();
+    let settled = settled(&runtimes);
 
     let id = engine
         .add(&xml, "The.Movie.2021", "kownip", false, Verify::Header)
@@ -881,9 +862,10 @@ async fn a_pause_holds_the_check_and_asks_no_server_until_it_ends() {
     let xml = nzb("movie.mkv", &articles, data.len());
     let nntp = LoopbackServer::start(articles).await.unwrap();
     let folder = tempfile::tempdir().unwrap();
-    let (runtime, engine) =
+    let (runtimes, runtime) =
         start_runtime(&server(nntp.addr().port()), folder.path().to_path_buf()).await;
-    let settled = settled(&runtime);
+    let engine = runtime.engine();
+    let settled = settled(&runtimes);
 
     runtime.set_pause(Some(Pause::Indefinite));
     engine
@@ -913,9 +895,10 @@ async fn a_pause_stops_a_download_at_the_next_article_and_it_goes_on_whole() {
     let xml = nzb("movie.mkv", &articles, data.len());
     let nntp = LoopbackServer::start(articles.clone()).await.unwrap();
     let folder = tempfile::tempdir().unwrap();
-    let (runtime, engine) =
+    let (runtimes, runtime) =
         start_runtime(&server(nntp.addr().port()), folder.path().to_path_buf()).await;
-    let settled = settled(&runtime);
+    let engine = runtime.engine();
+    let settled = settled(&runtimes);
 
     // The download's read-ahead asks for the sixth article, which waits; the check
     // never asks for it.
@@ -952,7 +935,8 @@ async fn a_pause_stops_a_download_at_the_next_article_and_it_goes_on_whole() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_timed_pause_reports_when_it_ends() {
     let folder = tempfile::tempdir().unwrap();
-    let runtime = UsenetRuntime::new(folder.path().to_path_buf());
+    let runtimes = UsenetRuntimes::new(folder.path().to_path_buf());
+    let runtime = runtimes.ensure(&downloader("dl", vec![])).await.unwrap();
     let at = std::time::SystemTime::now() + Duration::from_secs(3600);
     runtime.set_pause(Some(Pause::Until(at)));
     let snapshot = runtime.snapshot().await;
@@ -970,7 +954,8 @@ async fn a_timed_pause_reports_when_it_ends() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn controls_read_and_applied_together_and_a_failed_read_changes_nothing() {
     let folder = tempfile::tempdir().unwrap();
-    let runtime = UsenetRuntime::new(folder.path().to_path_buf());
+    let runtimes = UsenetRuntimes::new(folder.path().to_path_buf());
+    let runtime = runtimes.ensure(&downloader("dl", vec![])).await.unwrap();
     runtime
         .apply_controls(async { Ok::<_, ()>((Some(Pause::Indefinite), Some(4096))) })
         .await
@@ -1000,9 +985,10 @@ async fn the_speed_limit_slows_downloads_and_not_playback_and_a_change_applies_a
     let xml = nzb("movie.mkv", &articles, data.len());
     let nntp = LoopbackServer::start(articles).await.unwrap();
     let folder = tempfile::tempdir().unwrap();
-    let (runtime, engine) =
+    let (runtimes, runtime) =
         start_runtime(&server(nntp.addr().port()), folder.path().to_path_buf()).await;
-    let settled = settled(&runtime);
+    let engine = runtime.engine();
+    let settled = settled(&runtimes);
 
     // An on-demand copy to play while the download is limited.
     let od = engine
@@ -1024,7 +1010,6 @@ async fn the_speed_limit_slows_downloads_and_not_playback_and_a_change_applies_a
     // Playback is not charged: 64 KiB are read while the download waits on its limit.
     let mut reader = runtime
         .open_stored(&files[0].1, &files[0].0, Some(&od))
-        .await
         .unwrap();
     let mut buf = vec![0u8; 64 * 1024];
     within(reader.read_exact(&mut buf)).await.unwrap();
@@ -1049,4 +1034,453 @@ async fn settled_count(runtime: &UsenetRuntime) -> usize {
         .iter()
         .filter(|j| !j.is_active() && j.name == "The.Movie.2021")
         .count()
+}
+
+// ---- one downloader per download client ----
+
+/// Reads all of `articles` (`len` bytes in `article`-byte posts) through a
+/// playback stream of `runtime`.
+async fn play(
+    runtime: &UsenetRuntime,
+    articles: &[Article],
+    len: usize,
+    article: usize,
+) -> Vec<u8> {
+    let layout = StoredLayout::from_json(&plain_layout(articles, len, article)).unwrap();
+    let mut reader = runtime.open_stored(&layout, "movie.mkv", None).unwrap();
+    let mut got = Vec::new();
+    within(reader.read_to_end(&mut got)).await.unwrap();
+    got
+}
+
+/// Two download clients on the same provider account (same host, port and
+/// login) are two downloaders, each with its own `N` connections: the provider
+/// sees `2N`, where one shared set would be `N`. Each keeps its `N` open
+/// (kept-open connections) while both stream reads that want more, so a
+/// downloader that went over `N` would put the provider above `2N`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_downloaders_on_one_account_each_open_their_own_connections() {
+    const N: usize = 2;
+    let article = 256 << 10;
+    let data_a = mkv(16 * article);
+    let data_b: Vec<u8> = data_a.iter().map(|b| b ^ 0x5A).collect();
+    let articles_a = post("own-a", "a.mkv", &data_a, article);
+    let articles_b = post("own-b", "b.mkv", &data_b, article);
+    let slow = Impairment {
+        response_delay: Duration::from_millis(20),
+        ..Default::default()
+    };
+    let nntp = LoopbackServer::start_impaired(articles_a.iter().chain(&articles_b).cloned(), slow)
+        .await
+        .unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let runtimes = UsenetRuntimes::new(folder.path().to_path_buf());
+    let on_account = |id: &str| Server {
+        idle_connections: N,
+        ..account(id, nntp.addr().port(), N, 0)
+    };
+    let a = runtimes
+        .ensure(&downloader("a", vec![on_account("a-news")]))
+        .await
+        .unwrap();
+    let b = runtimes
+        .ensure(&downloader("b", vec![on_account("b-news")]))
+        .await
+        .unwrap();
+    open_now(&nntp, 2 * N).await;
+
+    // A playback read keeps more than 2 articles in flight when it may
+    // (a_playback_read_keeps_the_window_in_flight), so each wants more than N.
+    let (got_a, got_b) = tokio::join!(
+        play(&a, &articles_a, data_a.len(), article),
+        play(&b, &articles_b, data_b.len(), article),
+    );
+    assert!(got_a == data_a && got_b == data_b, "each read its file");
+    assert_eq!(nntp.peak_connections(), 2 * N);
+    for runtime in [&a, &b] {
+        let snapshot = runtime.snapshot().await;
+        assert_eq!(snapshot.servers[0].connections.limit, N);
+        assert!(snapshot.servers[0].connections.open <= N);
+    }
+}
+
+/// An article the priority 0 account lacks comes from the priority 1 account,
+/// which is asked for nothing else.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_priority_1_account_is_asked_only_for_what_priority_0_lacks() {
+    let data = mkv(ARTICLE * 8);
+    let articles = post("prio", "movie.mkv", &data, ARTICLE);
+    let mut lacking = articles.clone();
+    let gone = lacking.remove(3).message_id;
+    let first = LoopbackServer::start(lacking).await.unwrap();
+    let second = LoopbackServer::start(articles.clone()).await.unwrap();
+    let asked_second = counting_proxy(second.addr(), Duration::ZERO).await;
+    let folder = tempfile::tempdir().unwrap();
+    let runtimes = UsenetRuntimes::new(folder.path().to_path_buf());
+    let dl = runtimes
+        .ensure(&downloader(
+            "dl",
+            vec![
+                account("second", asked_second.addr.port(), 4, 1),
+                account("first", first.addr().port(), 4, 0),
+            ],
+        ))
+        .await
+        .unwrap();
+
+    assert!(play(&dl, &articles, data.len(), ARTICLE).await == data);
+    let asked: Vec<String> = asked_second
+        .bodies
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|id| id.trim_matches(['<', '>']).to_string())
+        .collect();
+    assert_eq!(asked, vec![gone]);
+    assert!(first.body_commands() >= articles.len() - 1);
+}
+
+/// Two accounts at the same priority both serve the articles of one read.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn accounts_of_equal_priority_share_the_load() {
+    let data = mkv(ARTICLE * 32);
+    let articles = post("share", "movie.mkv", &data, ARTICLE);
+    let slow = Impairment {
+        response_delay: Duration::from_millis(10),
+        ..Default::default()
+    };
+    let one = LoopbackServer::start_impaired(articles.clone(), slow)
+        .await
+        .unwrap();
+    let two = LoopbackServer::start_impaired(articles.clone(), slow)
+        .await
+        .unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let runtimes = UsenetRuntimes::new(folder.path().to_path_buf());
+    let dl = runtimes
+        .ensure(&downloader(
+            "dl",
+            vec![
+                account("one", one.addr().port(), 2, 0),
+                account("two", two.addr().port(), 2, 0),
+            ],
+        ))
+        .await
+        .unwrap();
+
+    assert!(play(&dl, &articles, data.len(), ARTICLE).await == data);
+    let (by_one, by_two) = (one.body_commands(), two.body_commands());
+    assert!(by_one > 0 && by_two > 0, "{by_one} and {by_two}");
+    assert!(by_one + by_two >= articles.len());
+}
+
+/// Downloaders "a" and "b" in download mode, each on its own account of `nntp`.
+async fn two_downloaders(
+    runtimes: &UsenetRuntimes,
+    nntp: &LoopbackServer,
+) -> (Arc<UsenetRuntime>, Arc<UsenetRuntime>) {
+    let port = nntp.addr().port();
+    let a = runtimes
+        .ensure(&downloader("a", vec![account("a-news", port, 4, 0)]))
+        .await
+        .unwrap();
+    let b = runtimes
+        .ensure(&downloader("b", vec![account("b-news", port, 4, 0)]))
+        .await
+        .unwrap();
+    (a, b)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn pausing_one_downloader_leaves_another_downloading() {
+    let data = mkv(ARTICLE * 8);
+    let articles = post("pause-one", "movie.mkv", &data, ARTICLE);
+    let xml = nzb("movie.mkv", &articles, data.len());
+    let nntp = LoopbackServer::start(articles).await.unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let runtimes = UsenetRuntimes::new(folder.path().to_path_buf());
+    let settled = settled(&runtimes);
+    let (a, b) = two_downloaders(&runtimes, &nntp).await;
+
+    a.set_pause(Some(Pause::Indefinite));
+    a.engine()
+        .add(&xml, "Held.Movie", "kownip", false, Verify::Full)
+        .unwrap();
+    within(a.wait_parked(1)).await;
+    b.engine()
+        .add(&xml, "Free.Movie", "kownip", false, Verify::Full)
+        .unwrap();
+    within(settled.notified()).await;
+
+    let free = b.snapshot().await;
+    assert!(!free.paused);
+    assert_eq!(free.jobs[0].state, JobState::Completed);
+    assert_eq!(downloaded(folder.path(), "Free.Movie"), data);
+    let held = a.snapshot().await;
+    assert!(held.paused);
+    assert_eq!(held.jobs[0].state, JobState::Waiting);
+    assert_eq!(held.jobs[0].articles_done, 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_speed_limit_on_one_downloader_does_not_limit_another() {
+    let data = mkv(ARTICLE * 8);
+    let articles = post("limit-one", "movie.mkv", &data, ARTICLE);
+    let xml = nzb("movie.mkv", &articles, data.len());
+    let nntp = LoopbackServer::start(articles).await.unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let runtimes = UsenetRuntimes::new(folder.path().to_path_buf());
+    let settled = settled(&runtimes);
+    let (a, b) = two_downloaders(&runtimes, &nntp).await;
+
+    // 1 KiB/s: a's download of 128 KiB would take over two minutes.
+    a.set_speed_limit(Some(1024));
+    a.engine()
+        .add(&xml, "Slow.Movie", "kownip", false, Verify::Header)
+        .unwrap();
+    b.engine()
+        .add(&xml, "Fast.Movie", "kownip", false, Verify::Header)
+        .unwrap();
+    within(settled.notified()).await;
+
+    assert_eq!(downloaded(folder.path(), "Fast.Movie"), data);
+    assert_eq!(b.snapshot().await.speed_limit_bytes_per_second, None);
+    let limited = a.snapshot().await;
+    assert_eq!(limited.speed_limit_bytes_per_second, Some(1024));
+    assert!(limited.jobs[0].is_active(), "{:?}", limited.jobs[0]);
+
+    // a's own limit was what held it.
+    a.set_speed_limit(None);
+    within(settled.notified()).await;
+    assert_eq!(downloaded(folder.path(), "Slow.Movie"), data);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_open_playback_stream_is_listed_with_its_bytes_read_until_dropped() {
+    let data = mkv(ARTICLE * 8);
+    let articles = post("listed", "movie.mkv", &data, ARTICLE);
+    let nntp = LoopbackServer::start(articles.clone()).await.unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let (runtimes, dl) =
+        start_runtime(&server(nntp.addr().port()), folder.path().to_path_buf()).await;
+    let layout = StoredLayout::from_json(&plain_layout(&articles, data.len(), ARTICLE)).unwrap();
+    let header = LayoutHeader {
+        database: "db-1".into(),
+        file_id: "file-1".into(),
+        library_id: "lib-1".into(),
+        library_root: "/media/movies".into(),
+        rel_path: "Movie (2021)/Movie (2021).mkv".into(),
+        name: "movie.mkv".into(),
+        size: 0,
+        job: None,
+        layout_key: String::new(),
+        target: None,
+    };
+    let stored = runtimes.store_layout(&header, &layout).unwrap();
+    assert!(dl.snapshot().await.open_streams.is_empty());
+
+    let mut stream = dl
+        .open_stream("file-1", &stored.layout_key, "movie.mkv", None)
+        .await
+        .unwrap();
+    let mut buf = vec![0u8; 1000];
+    stream.read_exact(&mut buf).await.unwrap();
+    let listed = dl.snapshot().await.open_streams;
+    let [open] = listed.as_slice() else {
+        panic!("one open stream: {listed:?}")
+    };
+    assert_eq!(
+        (open.file_id.as_str(), open.name.as_str(), open.bytes_read),
+        ("file-1", "movie.mkv", 1000)
+    );
+
+    let mut more = vec![0u8; 30_000];
+    stream.read_exact(&mut more).await.unwrap();
+    assert_eq!(more, data[1000..31_000]);
+    assert_eq!(dl.snapshot().await.open_streams[0].bytes_read, 31_000);
+
+    drop(stream);
+    assert!(dl.snapshot().await.open_streams.is_empty());
+}
+
+/// A client switched off after an adapter read it on: the adapter does not start
+/// its downloader again (it would hold its connections until the next sync).
+#[tokio::test]
+async fn an_adapter_that_read_a_client_on_does_not_start_it_once_switched_off() {
+    use crate::DownloadClient as _;
+
+    let nntp = LoopbackServer::start(Vec::new()).await.unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let runtimes = Arc::new(UsenetRuntimes::new(folder.path().to_path_buf()));
+    let servers = vec![server(nntp.addr().port())];
+    runtimes
+        .ensure(&downloader("dl", servers.clone()))
+        .await
+        .unwrap();
+    let adapter = super::engine_usenet::BuiltinUsenet::new(
+        crate::Connection {
+            client_id: "dl".into(),
+            enabled: true,
+            servers,
+            ..Default::default()
+        },
+        Some(Arc::clone(&runtimes)),
+    );
+
+    runtimes.stop("dl").await;
+
+    assert!(adapter.items().await.is_err());
+    assert!(
+        runtimes.get("dl").await.is_none(),
+        "the downloader started again"
+    );
+}
+
+/// Switching a downloader off then on again: the old downloader's job task has
+/// ended before the new one loads the job, so the job never runs twice, and it
+/// finishes whole on the new one.
+#[tokio::test]
+async fn off_then_on_runs_a_job_in_one_downloader_at_a_time() {
+    use futures_util::FutureExt as _;
+
+    let data = mkv(ARTICLE * 8);
+    let articles = post("off-on", "movie.mkv", &data, ARTICLE);
+    let xml = nzb("movie.mkv", &articles, data.len());
+    let nntp = LoopbackServer::start(articles.clone()).await.unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let runtimes = UsenetRuntimes::new(folder.path().to_path_buf());
+    let settled = settled(&runtimes);
+    let config = downloader("dl", vec![server(nntp.addr().port())]);
+    let old = runtimes.ensure(&config).await.unwrap();
+
+    let (arrived, release) = nntp.hold_article(&articles[5].message_id);
+    let id = old
+        .engine()
+        .add(&xml, "Off.On", "kownip", false, Verify::Full)
+        .unwrap();
+    within(arrived).await.unwrap();
+
+    runtimes.stop("dl").await;
+    assert!(
+        old.engine().halt_and_wait().now_or_never().is_some(),
+        "a job task of the stopped downloader still runs"
+    );
+
+    let new = runtimes.ensure(&config).await.unwrap();
+    let _ = release.send(());
+    within(settled.notified()).await;
+    let item = wait_done(new.engine(), &id).await;
+    assert_eq!(item.status, ItemStatus::Completed, "{:?}", item.message);
+    assert_eq!(downloaded(folder.path(), "Off.On"), data);
+}
+
+/// A remove still waiting for its job's task when the downloader is switched off
+/// then on: the stop waits for the remove, so the new downloader does not load
+/// the removed job from its saved file and run it again.
+#[tokio::test]
+async fn a_remove_in_flight_when_switched_off_and_on_does_not_bring_the_job_back() {
+    let data = mkv(ARTICLE * 8);
+    let articles = post("rm-off-on", "movie.mkv", &data, ARTICLE);
+    let xml = nzb("movie.mkv", &articles, data.len());
+    let nntp = LoopbackServer::start(articles.clone()).await.unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let runtimes = UsenetRuntimes::new(folder.path().to_path_buf());
+    let config = downloader("dl", vec![server(nntp.addr().port())]);
+    let old = runtimes.ensure(&config).await.unwrap();
+
+    let (arrived, _release) = nntp.hold_article(&articles[5].message_id);
+    let id = old
+        .engine()
+        .add(&xml, "Removed", "kownip", false, Verify::Full)
+        .unwrap();
+    within(arrived).await.unwrap();
+
+    // The remove takes the job out and waits for its task: polled once here, it
+    // goes on as a task of its own once this test yields.
+    let mut removing = {
+        let engine = Arc::clone(old.engine());
+        let id = id.clone();
+        Box::pin(async move { engine.remove(&id, true).await })
+    };
+    assert!(futures_util::poll!(removing.as_mut()).is_pending());
+    assert!(old.engine().items("kownip").is_empty());
+    let removing = tokio::spawn(removing);
+
+    runtimes.stop("dl").await;
+    let new = runtimes.ensure(&config).await.unwrap();
+    within(removing).await.unwrap().unwrap();
+
+    assert!(
+        new.engine().items("kownip").is_empty(),
+        "the removed job runs again"
+    );
+    let saved = folder
+        .path()
+        .join(".jobs")
+        .join(safe("dl"))
+        .join(format!("{id}.json"));
+    // Once the new downloader is stopped too, nothing that could save the job
+    // is left running: the stop returns after its in-flight work has ended.
+    runtimes.stop("dl").await;
+    assert!(!saved.exists(), "the removed job was saved back");
+}
+
+/// An add still reading its NZB when the downloader is switched off and then
+/// deleted: the stop waits for it, so the deleted downloader's folder gets no
+/// job file after the delete.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_add_in_flight_when_switched_off_and_deleted_leaves_no_job_file() {
+    let data = mkv(ARTICLE * 2);
+    let articles = post("add-off-del", "movie.mkv", &data, ARTICLE);
+    let xml = nzb("movie.mkv", &articles, data.len());
+    let nntp = LoopbackServer::start(articles).await.unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let runtimes = Arc::new(UsenetRuntimes::new(folder.path().to_path_buf()));
+    let runtime = runtimes
+        .ensure(&downloader("dl", vec![server(nntp.addr().port())]))
+        .await
+        .unwrap();
+    let engine = Arc::clone(runtime.engine());
+    drop(runtime);
+
+    // The add reads its NZB, then waits before it saves the job.
+    let (got_there, go_on) = engine.hold_next_add();
+    let adding = {
+        let handle = tokio::runtime::Handle::current();
+        let engine = Arc::clone(&engine);
+        std::thread::spawn(move || {
+            let _entered = handle.enter();
+            let _ = engine.add(&xml, "Held", "kownip", false, Verify::Header);
+        })
+    };
+    tokio::task::spawn_blocking(move || got_there.recv().unwrap())
+        .await
+        .unwrap();
+
+    // Switched off, then deleted, while the add is held: let it go on only once
+    // both are done, or once the stop waits for it.
+    let off_and_deleted = {
+        let runtimes = Arc::clone(&runtimes);
+        tokio::spawn(async move {
+            runtimes.stop("dl").await;
+            runtimes.remove("dl").await;
+        })
+    };
+    within(async {
+        while !off_and_deleted.is_finished() && !engine.halt_waits() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await;
+    go_on.send(()).unwrap();
+    within(off_and_deleted).await.unwrap();
+    tokio::task::spawn_blocking(move || adding.join().unwrap())
+        .await
+        .unwrap();
+
+    let jobs = folder.path().join(".jobs").join(safe("dl"));
+    let left: Vec<_> = std::fs::read_dir(&jobs)
+        .map(|d| d.flatten().map(|e| e.path()).collect())
+        .unwrap_or_default();
+    assert!(left.is_empty(), "the deleted downloader got {left:?}");
 }

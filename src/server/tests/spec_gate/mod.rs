@@ -97,7 +97,6 @@ areas! {
     detection_off: segments::detection_off,
     device_sign_in: device_signin::run,
     download_clients: acquisition::download_clients,
-    downloader: acquisition::downloader,
     event_stream: events::run,
     exports: exports::run,
     first_setup: accounts::first_setup,
@@ -140,6 +139,14 @@ fn block_on(area: impl std::future::Future<Output = Report>) -> Report {
 
 /// Lists that are empty in every answer, with the reason.
 const EMPTY: &[(&str, &str)] = &[
+    (
+        "/components/schemas/TorrentSnapshot/properties/torrents",
+        "a torrent in the gate would start the engine with DHT on; engine_torrent_tests checks the engine",
+    ),
+    (
+        "/components/schemas/UsenetSnapshot/properties/streams",
+        "a stream needs a stored post list and a provider; engine_usenet_tests checks one",
+    ),
     (
         "/components/schemas/MetadataResult/properties/errors",
         "a refresh that fails waits for the provider for minutes; job_result_spec_tests checks one",

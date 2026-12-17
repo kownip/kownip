@@ -35,6 +35,9 @@ pub enum OnDemand {
         size: u64,
         /// The file's path in the torrent.
         name: String,
+        /// The built-in torrent client that added it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        client: Option<String>,
     },
     /// A file of a post, read through the built-in Usenet engine. Its post
     /// list is the Usenet engine's blob of `file_id`.
@@ -51,10 +54,21 @@ pub enum OnDemand {
         /// and posted date are stored under it (`usenet_downloads`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         job: Option<String>,
+        /// The built-in Usenet client whose downloader serves it. When that
+        /// client is gone or off, any enabled on-demand Usenet client does.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        client: Option<String>,
     },
 }
 
 impl OnDemand {
+    /// The download client that serves it, when known.
+    pub fn client(&self) -> Option<&str> {
+        match self {
+            OnDemand::Torrent { client, .. } | OnDemand::Usenet { client, .. } => client.as_deref(),
+        }
+    }
+
     /// The file's size.
     pub fn size(&self) -> u64 {
         match self {

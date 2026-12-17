@@ -59,9 +59,8 @@ pub const MAX_PER_MINUTE: u32 = 300;
 /// Default connections kept open when idle.
 pub const DEFAULT_IDLE_CONNECTIONS: u32 = 2;
 
-/// What a built-in Usenet server's fast start store runs on: the downloader's
-/// settings and the server's own `idle_connections`. Field names are the API
-/// names.
+/// What an on-demand Usenet downloader's fast start store and download ahead
+/// run on. Field names are the API names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Settings {
     /// Store reads and writes; off leaves the store as it is.
@@ -82,14 +81,12 @@ pub struct Settings {
     pub prefetch_hover: bool,
     /// Download ahead: opening a title page.
     pub prefetch_title_open: bool,
-    /// Connections download ahead may use (inside the server's).
+    /// Connections download ahead may use (inside the downloader's).
     pub prefetch_connections: u32,
     /// Hover wait before download ahead, in ms.
     pub prefetch_hover_dwell_ms: u32,
     /// Warm requests per user per minute.
     pub prefetch_per_minute: u32,
-    /// Connections kept open when idle (inside the client's).
-    pub idle_connections: u32,
 }
 
 impl Default for Settings {
@@ -107,7 +104,6 @@ impl Default for Settings {
             prefetch_connections: DEFAULT_PREFETCH_CONNECTIONS,
             prefetch_hover_dwell_ms: DEFAULT_HOVER_DWELL_MS,
             prefetch_per_minute: DEFAULT_PER_MINUTE,
-            idle_connections: DEFAULT_IDLE_CONNECTIONS,
         }
     }
 }
@@ -121,14 +117,16 @@ pub fn max_prefetch_connections(connections: u32) -> u32 {
         .clamp(1, MAX_PREFETCH_CONNECTIONS)
 }
 
-/// The most `idle_connections` may be with `connections` in all.
-pub fn max_idle_connections(connections: u32) -> u32 {
-    connections.min(MAX_PREFETCH_CONNECTIONS)
+/// The store folder of downloader `id` under the downloaders' `folder`.
+pub fn store_dir(folder: &Path, id: &str) -> PathBuf {
+    folder
+        .join("fast-start")
+        .join(crate::engine_usenet::safe(id))
 }
 
-/// The store folder of the engine for provider `key` under the engines'
-/// `folder`. The key is hashed: it names the provider's user.
-pub fn store_dir(folder: &Path, key: &str) -> PathBuf {
+/// The store folder an engine of provider `key` (`host:port:user`) used
+/// before each downloader had its own; only the start-up move reads it.
+pub fn legacy_store_dir(folder: &Path, key: &str) -> PathBuf {
     use sha2::Digest as _;
     let digest = sha2::Sha256::digest(key.as_bytes());
     folder.join("fast-start").join(hex::encode(&digest[..12]))

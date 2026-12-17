@@ -1,6 +1,6 @@
 //! The dependents of a download client. The
 //! admin routes over them (the `dependents` rules of a delete and a change,
-//! the redownload job, syncing `UsenetRuntime` and stopping unused engines)
+//! the redownload job, syncing the downloaders and stopping unused engines)
 //! are tested in moss-admin (`acquisition/client_dependents_tests.rs`).
 
 use super::grab::{state as grab_state, GrabRecord, GrabStore};
@@ -107,13 +107,14 @@ async fn changing_the_only_usenet_client_provider_counts_zero_and_kind_or_disabl
         .await
         .unwrap();
 
-    // Changing provider settings (host, port, username, tls, connections) keeps the Usenet source.
+    // Changing the account (host, port, username, tls, connections) keeps the Usenet source.
     let mut moved = clients[0].clone();
-    moved.settings.host = "other.example".into();
-    moved.settings.port = 119;
-    moved.settings.username = "ub".into();
-    moved.settings.use_tls = true;
-    moved.settings.connections = Some(20);
+    let account = &mut moved.settings.accounts[0];
+    account.host = "other.example".into();
+    account.port = 119;
+    account.username = "ub".into();
+    account.use_tls = true;
+    account.connections = 20;
     let gone = stream_sources::gone_on_update(&clients, "a", &moved);
     assert_eq!(gone, None);
     assert_eq!(
@@ -145,6 +146,15 @@ async fn changing_the_only_usenet_client_provider_counts_zero_and_kind_or_disabl
     disabled.settings.enabled = false;
     assert_eq!(
         stream_sources::gone_on_update(&clients, "a", &disabled),
+        Some(Source::Usenet)
+    );
+
+    // So does switching off its only account: a client with no enabled
+    // account serves nothing.
+    let mut no_account = clients[0].clone();
+    no_account.settings.accounts[0].enabled = false;
+    assert_eq!(
+        stream_sources::gone_on_update(&clients, "a", &no_account),
         Some(Source::Usenet)
     );
 }

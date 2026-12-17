@@ -4,12 +4,12 @@
 use super::usenet_check::{
     execute, run, run_bench, BenchOptions, Command, CommandReport, Input, Verdict,
 };
-use crate::clients::model::ClientSettings;
+use crate::clients::model::{ClientSettings, Mode};
 use crate::clients::store::Store;
-use moss_download::engine_usenet::{StoredLayout, UsenetRuntime};
+use crate::testing::passwords;
+use moss_download::engine_usenet::{StoredLayout, UsenetRuntimes};
 use moss_download::usenet_testkit::{plain_layout, release, LoopbackServer, ARTICLE, UNSAMPLED};
 use moss_platform::db::dbtest;
-use moss_platform::secrets::Secret;
 use moss_platform::timestamp::Timestamp;
 
 /// The post list of `video`.
@@ -25,41 +25,26 @@ async fn blob_in(
     file_id: &str,
     video: &moss_download::usenet_testkit::Posted,
 ) -> std::path::PathBuf {
-    let runtime = UsenetRuntime::new(dir.join("usenet"));
-    crate::testing::keep_layout(db, &runtime, file_id, &layout_of(video), &video.name, None).await;
+    let runtime = UsenetRuntimes::new(dir.join("usenet"));
+    crate::testing::keep_layout(
+        db,
+        &runtime,
+        file_id,
+        &layout_of(video),
+        &video.name,
+        None,
+        None,
+    )
+    .await;
     runtime.layout_store().path(file_id).unwrap()
 }
 
-fn test_usenet_settings(
-    host: &str,
-    port: u16,
-    username: &str,
-    connections: Option<u32>,
-) -> ClientSettings {
-    ClientSettings {
-        name: "Usenet".into(),
-        kind: "usenet".into(),
-        host: host.into(),
-        port,
-        use_tls: false,
-        url_base: String::new(),
-        username: username.into(),
-        category: "kownip".into(),
-        priority: 1,
-        enabled: true,
-        remove_completed: true,
-        remove_failed: true,
-        watch_folder: String::new(),
-        completed_folder: String::new(),
-        on_demand: true,
-        seed_ratio: None,
-        seed_minutes: None,
-        connections,
-        on_import_failure: None,
-        redownload_failed: None,
-        tags: Vec::new(),
-        idle_connections: None,
-    }
+/// An on-demand Usenet client with one account (`a0`) on `host:port` as
+/// `username`, opening `connections`.
+fn test_usenet_settings(host: &str, port: u16, username: &str, connections: u32) -> ClientSettings {
+    let mut account = crate::testing::account("a0", host, port, connections);
+    account.username = username.into();
+    crate::testing::usenet_client("Usenet", Mode::OnDemand, vec![account])
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -67,32 +52,9 @@ async fn the_command_reports_on_an_nzb_with_the_configured_client() {
     let r = release("cm");
     let nntp = LoopbackServer::start(r.served(&[UNSAMPLED])).await.unwrap();
     let db = dbtest::open_test_db().await;
-    let settings = ClientSettings {
-        name: "Usenet".into(),
-        kind: "usenet".into(),
-        host: "127.0.0.1".into(),
-        port: nntp.addr().port(),
-        use_tls: false,
-        url_base: String::new(),
-        username: String::new(),
-        category: "kownip".into(),
-        priority: 1,
-        enabled: true,
-        remove_completed: true,
-        remove_failed: true,
-        watch_folder: String::new(),
-        completed_folder: String::new(),
-        on_demand: true,
-        seed_ratio: None,
-        seed_minutes: None,
-        connections: Some(8),
-        on_import_failure: None,
-        redownload_failed: None,
-        tags: Vec::new(),
-        idle_connections: None,
-    };
+    let settings = test_usenet_settings("127.0.0.1", nntp.addr().port(), "", 8);
     Store::new(db.db().clone())
-        .create_client("u0", &settings, &Secret::new(""), Timestamp::now())
+        .create_client("u0", &settings, &passwords(&[]), Timestamp::now())
         .await
         .unwrap();
     let dir = tempfile::tempdir().unwrap();
@@ -114,7 +76,7 @@ async fn the_command_reports_on_an_nzb_with_the_configured_client() {
 
     let healthy = LoopbackServer::start(r.served(&[])).await.unwrap();
     let mut settings = settings;
-    settings.port = healthy.addr().port();
+    settings.accounts[0].port = healthy.addr().port();
     Store::new(db.db().clone())
         .update_client("u0", &settings, None, Timestamp::now())
         .await
@@ -271,17 +233,12 @@ async fn benchmark_reads_catalog_file_layout_and_hides_provider_secrets() {
     let r = release("bench-file");
     let nntp = LoopbackServer::start(r.served(&[])).await.unwrap();
     let db = dbtest::open_test_db().await;
-    let settings = test_usenet_settings(
-        "127.0.0.1",
-        nntp.addr().port(),
-        "bench-sentinel-user",
-        Some(8),
-    );
+    let settings = test_usenet_settings("127.0.0.1", nntp.addr().port(), "bench-sentinel-user", 8);
     Store::new(db.db().clone())
         .create_client(
             "u0",
             &settings,
-            &Secret::new("bench-sentinel-pass"),
+            &passwords(&[("a0", "bench-sentinel-pass")]),
             Timestamp::now(),
         )
         .await
@@ -293,7 +250,7 @@ async fn benchmark_reads_catalog_file_layout_and_hides_provider_secrets() {
     let data = tempfile::tempdir().unwrap();
     let db_path = data.path().join("x.db");
     db.db()
-        .query("INSERT INTO libraries (id, name, kind, root_path, created_at) VALUES ('lib1', 'Movies', 'movies', ?1, 0)")
+        .query("INSERT INTO libraries (id, name, kind, root_path, created_at) VALUES ('lib1', 'Movies', 'movies', ?, 0)")
         .bind(lib_dir.path().to_str().unwrap())
         .execute(db.db())
         .await
@@ -305,14 +262,14 @@ async fn benchmark_reads_catalog_file_layout_and_hides_provider_secrets() {
     db.db()
         .query(
             "INSERT INTO video_files (id, owner_kind, owner_id, library_id, rel_path, size, mtime_ms, version, added_at) \
-             VALUES ('vf-bench', 'movie', 'mv1', 'lib1', ?1, ?2, 0, 'v1', 0)",
+             VALUES ('vf-bench', 'movie', 'mv1', 'lib1', ?, ?, 0, 'v1', 0)",
         )
         .bind(rel_path)
         .bind(video.len as i64)
         .execute(db.db())
         .await
         .unwrap();
-    let runtime = UsenetRuntime::new(data.path().join("usenet"));
+    let runtime = UsenetRuntimes::new(data.path().join("usenet"));
     crate::testing::usenet_stream(
         db.db(),
         &runtime,
@@ -320,6 +277,7 @@ async fn benchmark_reads_catalog_file_layout_and_hides_provider_secrets() {
         &layout_of(video),
         &video.name,
         None,
+        Some("u0"),
     )
     .await;
 
@@ -380,17 +338,12 @@ async fn benchmark_supports_layout_path_parallel_readers_and_window_overrides() 
     let r = release("bench-layout");
     let nntp = LoopbackServer::start(r.served(&[])).await.unwrap();
     let db = dbtest::open_test_db().await;
-    let settings = test_usenet_settings(
-        "127.0.0.1",
-        nntp.addr().port(),
-        "bench-sentinel-user",
-        Some(6),
-    );
+    let settings = test_usenet_settings("127.0.0.1", nntp.addr().port(), "bench-sentinel-user", 6);
     Store::new(db.db().clone())
         .create_client(
             "u0",
             &settings,
-            &Secret::new("bench-sentinel-pass"),
+            &passwords(&[("a0", "bench-sentinel-pass")]),
             Timestamp::now(),
         )
         .await
@@ -452,17 +405,12 @@ async fn benchmark_supports_layout_path_parallel_readers_and_window_overrides() 
 async fn benchmark_errors_never_leak_provider_credentials() {
     let r = release("bench-err");
     let db = dbtest::open_test_db().await;
-    let settings = test_usenet_settings(
-        "sentinel-host.example.invalid",
-        1,
-        "sentinel-err-user",
-        Some(4),
-    );
+    let settings = test_usenet_settings("sentinel-host.example.invalid", 1, "sentinel-err-user", 4);
     Store::new(db.db().clone())
         .create_client(
             "u0",
             &settings,
-            &Secret::new("sentinel-err-pass"),
+            &passwords(&[("a0", "sentinel-err-pass")]),
             Timestamp::now(),
         )
         .await

@@ -13,9 +13,10 @@ use serde_json::Value;
 use tower::ServiceExt as _;
 
 use super::Handler;
-use moss_acquisition::clients::model::ClientSettings;
+use moss_acquisition::clients::model::{ClientSettings, Mode};
 use moss_acquisition::clients::store::Store;
-use moss_download::engine_usenet::{Server, UsenetRuntime};
+use moss_acquisition::testing::{account, usenet_client};
+use moss_download::engine_usenet::UsenetRuntimes;
 use moss_download::fast_start::{self, store_dir};
 use moss_platform::api;
 use moss_platform::db::dbtest;
@@ -30,16 +31,16 @@ const BIG: u64 = 64 * 1024 * KIB;
 const PIECE: u64 = 256 * KIB;
 
 struct Env {
-    _db: dbtest::TestDb,
+    db: dbtest::TestDb,
     _folder: tempfile::TempDir,
-    usenet: Arc<UsenetRuntime>,
+    usenet: Arc<UsenetRuntimes>,
     store: Store,
     app: axum::Router,
 }
 
 async fn env() -> Env {
     let folder = tempfile::tempdir().unwrap();
-    let usenet = Arc::new(UsenetRuntime::new(folder.path().to_path_buf()));
+    let usenet = Arc::new(UsenetRuntimes::new(folder.path().to_path_buf()));
     let db = dbtest::open_test_db().await;
     let mut mux = api::Mux::new();
     Handler::new(
@@ -54,35 +55,16 @@ async fn env() -> Env {
         app: mux.router(),
         usenet,
         _folder: folder,
-        _db: db,
+        db,
     }
 }
 
-fn settings(kind: &str, host: &str) -> ClientSettings {
-    ClientSettings {
-        name: format!("{kind} {host}"),
-        kind: kind.into(),
-        host: host.into(),
-        port: 563,
-        use_tls: false,
-        url_base: String::new(),
-        username: "u".into(),
-        category: "kownip".into(),
-        priority: 1,
-        enabled: true,
-        remove_completed: true,
-        remove_failed: true,
-        watch_folder: String::new(),
-        completed_folder: String::new(),
-        on_demand: kind == "usenet",
-        seed_ratio: None,
-        seed_minutes: None,
-        connections: (kind == "usenet").then_some(4),
-        on_import_failure: None,
-        redownload_failed: None,
-        tags: Vec::new(),
-        idle_connections: Some(0),
-    }
+/// An on-demand Usenet client with one account on `host`, which keeps no
+/// connection open.
+fn settings(host: &str) -> ClientSettings {
+    let mut account = account("acc", host, 563, 4);
+    account.idle_connections = Some(0);
+    usenet_client(&format!("usenet {host}"), Mode::OnDemand, vec![account])
 }
 
 impl Env {
@@ -134,15 +116,22 @@ impl Env {
         assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
     }
 
-    fn dir_of(&self, s: &ClientSettings) -> PathBuf {
-        store_dir(self.usenet.folder(), &server(s).key())
+    fn dir_of(&self, id: &str) -> PathBuf {
+        store_dir(self.usenet.folder(), id)
     }
 
-    /// Fills the store of `s` on disk with no engine running.
-    async fn fill_on_disk(&self, s: &ClientSettings) {
-        let dir = self.dir_of(s);
-        let store =
-            fast_start::Store::open(dir.clone(), s.engine_settings(&Default::default())).unwrap();
+    /// Starts the downloaders of the stored clients, as a client change does.
+    async fn sync(&self) {
+        moss_acquisition::downloaders::sync(self.db.db(), &self.usenet)
+            .await
+            .unwrap();
+    }
+
+    /// Fills the store of client `id` (settings `s`) on disk with no
+    /// downloader running.
+    async fn fill_on_disk(&self, id: &str, s: &ClientSettings) {
+        let dir = self.dir_of(id);
+        let store = fast_start::Store::open(dir.clone(), s.engine_settings().unwrap()).unwrap();
         put_two(&store);
         drop(store);
         // The writer handles the queue, writes the metas and ends.
@@ -151,10 +140,6 @@ impl Env {
         })
         .await;
     }
-}
-
-fn server(s: &ClientSettings) -> Server {
-    Server::of(&s.connection(&Secret::new("p"), &Default::default()))
 }
 
 /// A whole small file and part of a big one, both download ahead.
@@ -194,10 +179,11 @@ fn assert_two(body: &Value) {
 #[tokio::test]
 async fn stats_and_clear_with_a_running_engine() {
     let env = env().await;
-    let s = settings("usenet", "fs-running.invalid");
+    let s = settings("fs-running.invalid");
     env.client("c", &s).await;
-    let engine = env.usenet.engine(&server(&s)).await.unwrap();
-    let store = Arc::clone(engine.fast_start().unwrap());
+    env.sync().await;
+    let runtime = env.usenet.get("c").await.expect("the downloader runs");
+    let store = Arc::clone(runtime.fast_start().unwrap());
     put_two(&store);
     until("stored", || store.stats().bytes == SMALL + PIECE).await;
 
@@ -209,30 +195,29 @@ async fn stats_and_clear_with_a_running_engine() {
     let body = env.stats("c").await;
     assert_eq!(body["entries"], 0, "{body}");
     assert_eq!(body["bytes_used"], 0, "{body}");
-    let dir = env.dir_of(&s);
+    let dir = env.dir_of("c");
     until("files deleted", || files_in(&dir) == 0).await;
     // The store fills again.
     put_two(&store);
     until("stored again", || store.stats().files == 2).await;
-    env.usenet.stop(&server(&s).key()).await;
+    env.usenet.stop("c").await;
 }
 
 #[tokio::test]
 async fn stats_and_clear_without_an_engine_read_the_disk() {
     let env = env().await;
-    let s = settings("usenet", "fs-disk.invalid");
+    let s = settings("fs-disk.invalid");
     env.client("c", &s).await;
-    env.fill_on_disk(&s).await;
+    env.fill_on_disk("c", &s).await;
 
     let body = env.stats("c").await;
     assert_two(&body);
     assert_eq!(body["running"], false);
     assert_eq!(body["hits_bytes"], 0);
-    let key = server(&s).key();
-    assert!(env.usenet.running(&key).await.is_none(), "not started");
+    assert!(env.usenet.get("c").await.is_none(), "not started");
 
     env.clear("c").await;
-    assert_eq!(files_in(&env.dir_of(&s)), 0);
+    assert_eq!(files_in(&env.dir_of("c")), 0);
     assert_eq!(env.stats("c").await["entries"], 0);
-    assert!(env.usenet.running(&key).await.is_none(), "not started");
+    assert!(env.usenet.get("c").await.is_none(), "not started");
 }

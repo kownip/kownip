@@ -317,13 +317,20 @@ pub struct StreamFile {
 /// Where the bytes of an on-demand file are.
 #[derive(Debug, Clone)]
 pub enum StreamSource {
-    /// File `file` of torrent `hash` in the built-in torrent engine.
-    Torrent { hash: String, file: usize },
-    /// A post list of the built-in Usenet engine's job `job`. The import
-    /// keeps it as a blob named by the catalog file ([`StreamFiles::keep`]).
+    /// File `file` of torrent `hash` in the built-in torrent engine, added
+    /// by built-in torrent client `client`.
+    Torrent {
+        hash: String,
+        file: usize,
+        client: Option<String>,
+    },
+    /// A post list of job `job` of built-in Usenet client `client`'s
+    /// downloader. The import keeps it as a blob named by the catalog file
+    /// ([`StreamFiles::keep`]).
     Usenet {
         layout: moss_download::engine_usenet::StoredLayout,
         job: Option<String>,
+        client: Option<String>,
     },
 }
 
@@ -332,18 +339,24 @@ impl StreamFile {
     pub fn on_demand(&self, file_id: &str) -> moss_vodengine::storage::stream::OnDemand {
         use moss_vodengine::storage::stream::OnDemand;
         match &self.source {
-            StreamSource::Torrent { hash, file } => OnDemand::Torrent {
+            StreamSource::Torrent { hash, file, client } => OnDemand::Torrent {
                 hash: hash.clone(),
                 file: *file,
                 size: self.size,
                 name: self.path.clone(),
+                client: client.clone(),
             },
-            StreamSource::Usenet { layout, job } => OnDemand::Usenet {
+            StreamSource::Usenet {
+                layout,
+                job,
+                client,
+            } => OnDemand::Usenet {
                 file_id: file_id.to_string(),
                 layout_key: layout.key().to_string(),
                 size: self.size,
                 name: self.path.clone(),
                 job: job.clone(),
+                client: client.clone(),
             },
         }
     }

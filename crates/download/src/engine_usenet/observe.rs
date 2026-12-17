@@ -36,7 +36,7 @@ pub struct Warning {
     /// The last time it happened.
     pub at: SystemTime,
     pub level: Level,
-    /// The server's key ([`super::provider_key`]).
+    /// The id of the account it is about.
     pub server: Option<String>,
     /// The id of the job.
     pub job: Option<String>,

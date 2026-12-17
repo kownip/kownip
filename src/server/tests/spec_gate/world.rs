@@ -129,6 +129,7 @@ impl World {
             size: 40_000,
             name: "Dune.mkv".into(),
             job: None,
+            client: None,
         })
         .expect("stream");
         moss_catalog::file_quality::put_stream_mark(

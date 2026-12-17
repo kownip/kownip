@@ -1,4 +1,4 @@
-//! Download ahead (`UsenetEngine::prefetch`) against the loopback NNTP
+//! Download ahead (`UsenetRuntime::prefetch`) against the loopback NNTP
 //! server, read through a proxy that logs each BODY request.
 
 use crate::engine_usenet::layouts::StoredLayout;
@@ -7,10 +7,10 @@ use std::time::Duration;
 
 use tokio_util::sync::CancellationToken;
 
-use super::engine_usenet::{Server, UsenetEngine, UsenetRuntime};
+use super::engine_usenet::{UsenetRuntime, UsenetRuntimes};
 use super::fast_start::{Settings, Store};
 use super::usenet_testkit::{
-    counting_proxy, plain_layout, post, Article, CountingProxy, LoopbackServer,
+    account, counting_proxy, downloader, plain_layout, post, Article, CountingProxy, LoopbackServer,
 };
 
 const ARTICLE: usize = 16 << 10;
@@ -25,8 +25,6 @@ struct Setup {
     _nntp: LoopbackServer,
     _proxy: CountingProxy,
     runtime: Arc<UsenetRuntime>,
-    server: Server,
-    engine: Arc<UsenetEngine>,
     _folder: tempfile::TempDir,
 }
 
@@ -35,7 +33,7 @@ fn blob_of(articles: &[Article]) -> String {
     plain_layout(articles, articles.len() * ARTICLE, ARTICLE)
 }
 
-/// A posted file, an engine with a small head and tail reading it through
+/// A posted file, an on-demand downloader with a small head and tail reading it through
 /// the proxy, and the file's stream blob. `gone` names an article the
 /// provider does not have. A second file (`other`) is posted too.
 async fn setup(gone: Option<usize>) -> Setup {
@@ -53,39 +51,30 @@ async fn setup(gone: Option<usize>) -> Setup {
     let served: Vec<Article> = articles.iter().chain(&other_articles).cloned().collect();
     let nntp = LoopbackServer::start(served).await.unwrap();
     let proxy = counting_proxy(nntp.addr(), Duration::from_millis(10)).await;
-    let server = Server {
-        host: "127.0.0.1".into(),
-        port: proxy.addr.port(),
-        tls: false,
-        username: String::new(),
-        password: String::new(),
-        connections: 8,
-        fast_start: Settings {
+    let config = super::engine_usenet::DownloaderConfig {
+        fast_start: Some(Settings {
             fast_start_head_bytes: HEAD,
             fast_start_tail_bytes: TAIL,
-            idle_connections: 0,
             ..Settings::default()
-        },
+        }),
+        ..downloader("dl", vec![account("news", proxy.addr.port(), 8, 0)])
     };
     let folder = tempfile::tempdir().unwrap();
-    let runtime = Arc::new(UsenetRuntime::new(folder.path().to_path_buf()));
-    runtime.sync_providers(vec![server.clone()]).await.unwrap();
-    let engine = runtime.engine(&server).await.unwrap();
+    let runtimes = UsenetRuntimes::new(folder.path().to_path_buf());
+    let runtime = runtimes.ensure(&config).await.unwrap();
     Setup {
         data,
         blob,
         _nntp: nntp,
         _proxy: proxy,
         runtime,
-        server,
-        engine,
         _folder: folder,
     }
 }
 
 impl Setup {
     fn store(&self) -> &Store {
-        self.engine.fast_start().expect("the store opened")
+        self.runtime.fast_start().expect("the store opened")
     }
 
     /// Waits until the store holds `bytes`.
@@ -112,7 +101,6 @@ impl Setup {
                 "movie.mkv",
                 None,
             )
-            .await
             .unwrap();
         reader.seek(std::io::SeekFrom::Start(a)).await.unwrap();
         let mut buf = vec![0; (b - a) as usize];
@@ -129,7 +117,6 @@ async fn a_missing_article_fails_the_fill_and_stores_only_real_bytes() {
     assert!(s
         .runtime
         .prefetch(
-            &s.server,
             &StoredLayout::from_json(&s.blob).unwrap(),
             2,
             &CancellationToken::new()

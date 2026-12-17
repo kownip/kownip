@@ -14,7 +14,7 @@ pub mod kind {
 
 /// The columns [`of_row`] reads, for a query on `stream_sources s`.
 pub const COLUMNS: &str = "s.file_id, s.kind, s.name, s.size, s.job_id, s.layout_key, \
-     s.torrent_hash, s.torrent_file";
+     s.torrent_hash, s.torrent_file, s.client_id";
 
 /// Sets the row of file `id` to `stream` (`updated_at` = `now`, Unix ms).
 pub async fn record(db: &Db, id: &str, stream: &OnDemand, now: i64) -> Result<(), db::Error> {
@@ -29,12 +29,12 @@ pub async fn record(db: &Db, id: &str, stream: &OnDemand, now: i64) -> Result<()
     };
     db.query(
         "INSERT INTO stream_sources (file_id, kind, source_key, name, size, job_id, layout_key, \
-         torrent_hash, torrent_file, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+         torrent_hash, torrent_file, client_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
          ON CONFLICT (file_id) DO UPDATE SET kind = excluded.kind, \
          source_key = excluded.source_key, name = excluded.name, size = excluded.size, \
          job_id = excluded.job_id, layout_key = excluded.layout_key, \
          torrent_hash = excluded.torrent_hash, torrent_file = excluded.torrent_file, \
-         updated_at = excluded.updated_at",
+         client_id = excluded.client_id, updated_at = excluded.updated_at",
     )
     .bind(id)
     .bind(kind)
@@ -45,10 +45,21 @@ pub async fn record(db: &Db, id: &str, stream: &OnDemand, now: i64) -> Result<()
     .bind(layout_key)
     .bind(hash)
     .bind(file)
+    .bind(stream.client())
     .bind(now)
     .execute(db)
     .await?;
     Ok(())
+}
+
+/// Moves the stream files of client `from` to client `to` (`None`: to no
+/// client, to be served by any that can). Returns how many moved.
+pub async fn move_client(db: &Db, from: &str, to: Option<&str>) -> Result<u64, db::Error> {
+    db.query("UPDATE stream_sources SET client_id = ? WHERE client_id = ?")
+        .bind(to)
+        .bind(from)
+        .execute(db)
+        .await
 }
 
 /// Drops the row of file `id`: it is not on-demand (any more).
@@ -84,6 +95,7 @@ pub fn of_row(row: &Row) -> Result<OnDemand, db::Error> {
             size,
             name,
             job: row.get("job_id")?,
+            client: row.get("client_id")?,
         }),
         _ => Ok(OnDemand::Torrent {
             hash: row
@@ -92,6 +104,7 @@ pub fn of_row(row: &Row) -> Result<OnDemand, db::Error> {
             file: row.get::<Option<i64>>("torrent_file")?.unwrap_or(0).max(0) as usize,
             size,
             name,
+            client: row.get("client_id")?,
         }),
     }
 }

@@ -278,9 +278,9 @@ pub struct App {
     pub restart: Option<moss_admin::settings::http::Restart>,
     /// Finding and downloading new media; `None` when it is off.
     pub acquisition: Option<acquisition::Acquisition>,
-    /// The shared built-in Usenet runtime (NNTP pool, segment cache, jobs).
+    /// The built-in Usenet downloaders, one per client (each with its own NNTP pool and jobs; the segment cache is shared).
     /// On-demand files read through it even while acquisition is off.
-    pub usenet_runtime: Arc<moss_download::engine_usenet::UsenetRuntime>,
+    pub usenet_runtime: Arc<moss_download::engine_usenet::UsenetRuntimes>,
     /// The timers, loops and one-off tasks the services run in the
     /// background; [`App::close`] stops them and waits for them.
     background: Background,
@@ -512,14 +512,10 @@ impl App {
 
         // 15. the vod engine, unless the caller injected one. It reads an
         // on-demand file through `opener`, as every other reader does.
-        let usenet_runtime = Arc::new(moss_download::engine_usenet::UsenetRuntime::new(
+        let usenet_runtime = Arc::new(moss_download::engine_usenet::UsenetRuntimes::new(
             std::path::Path::new(&cfg.data_dir).join("usenet"),
         ));
-        if let Err(error) =
-            moss_acquisition::usenet_health::sync_runtime(&database, &usenet_runtime).await
-        {
-            tracing::warn!(%error, "usenet: initial provider sync failed");
-        }
+        start_downloaders(&database, &usenet_runtime).await;
         let opener: Arc<dyn moss_vodengine::storage::stream::Opener> = Arc::new(
             moss_acquisition::streams::EngineOpener::new(
                 tokio::runtime::Handle::current(),
@@ -2321,5 +2317,28 @@ fn credits_model(
             tracing::warn!(%error, "segments: running without a credits model");
             None
         }
+    }
+}
+
+/// Readies the built-in Usenet downloaders at start: seals each Usenet client's
+/// account passwords the way the clients keep them now, moves the jobs and fast
+/// start stores kept per provider account to their downloader, then starts a
+/// downloader per enabled Usenet client. Each step does nothing when it already
+/// ran; a failure is logged and the server starts.
+async fn start_downloaders(
+    database: &moss_platform::db::Db,
+    usenet: &moss_download::engine_usenet::UsenetRuntimes,
+) {
+    let clients = moss_acquisition::clients::store::Store::new(database.clone());
+    match clients.reseal_account_passwords().await {
+        Ok(0) => {}
+        Ok(n) => tracing::info!(clients = n, "usenet: account passwords sealed per account"),
+        Err(error) => tracing::warn!(%error, "usenet: cannot seal the account passwords"),
+    }
+    if let Err(error) = moss_acquisition::downloaders::move_legacy_files(database, usenet).await {
+        tracing::warn!(%error, "usenet: cannot move the files kept per provider account");
+    }
+    if let Err(error) = moss_acquisition::downloaders::sync(database, usenet).await {
+        tracing::warn!(%error, "usenet: the downloaders did not all start");
     }
 }

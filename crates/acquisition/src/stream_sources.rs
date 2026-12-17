@@ -6,8 +6,9 @@
 //!   from its import's stream mark, and drops it when a file on disk takes the path.
 //!   A row goes with its file (`ON DELETE CASCADE`).
 //! - A client's *gone source* is what its removal or kind/enabled change
-//!   takes away: the Usenet source when no other enabled built-in Usenet
-//!   client remains, or the torrent engine when the client is the only
+//!   takes away: the Usenet source when no other enabled on-demand Usenet
+//!   client with an enabled account remains (any of them serves every Usenet
+//!   file, [`crate::downloaders::for_stream`]), or the torrent engine when the client is the only
 //!   built-in torrent client. Other clients serve no on-demand files and
 //!   take nothing away.
 //! - [`dependents`] counts the live files on a gone source; [`files`] lists
@@ -25,7 +26,7 @@ use moss_vodengine::storage::stream_sources::kind;
 /// A source that on-demand files read their bytes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Source {
-    /// The built-in Usenet engine (all Usenet files).
+    /// The on-demand Usenet downloaders (all Usenet files).
     Usenet,
     /// The built-in torrent engine (all torrent files).
     Torrent,
@@ -55,7 +56,13 @@ impl Dependents {
 /// serves none.
 pub fn source_of(client: &Stored<ClientSettings>) -> Option<Source> {
     match client.settings.client_kind() {
-        ClientKind::BuiltinUsenet if client.settings.enabled => Some(Source::Usenet),
+        ClientKind::BuiltinUsenet
+            if client.settings.enabled
+                && client.settings.on_demand()
+                && !client.settings.enabled_accounts().is_empty() =>
+        {
+            Some(Source::Usenet)
+        }
         ClientKind::BuiltinTorrent => Some(Source::Torrent),
         _ => None,
     }

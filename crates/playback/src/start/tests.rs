@@ -1141,6 +1141,7 @@ async fn stream_sources_checks_on_demand_files_only() {
             size: 10,
             name: "a.mkv".to_string(),
             job: None,
+            client: None,
         },
         1,
     )

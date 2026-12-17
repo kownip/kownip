@@ -21,6 +21,8 @@ use librqbit::{
     SessionPersistenceConfig, TorrentStatsState,
 };
 
+use crate::engine_usenet::Pause;
+
 use super::{
     info_hash_of_magnet, ClientKind, ClientStatus, Connection, DownloadClient, DownloadItem, Error,
     Grab, GrabSource, ItemStatus,
@@ -102,6 +104,10 @@ pub struct TorrentJob {
 /// Every torrent of the engine, and the speeds across them.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TorrentSnapshot {
+    /// The downloader's pause in force now.
+    pub pause: Option<Pause>,
+    /// The session's download limit, in bytes per second.
+    pub speed_limit_bytes_per_second: Option<u64>,
     pub rate_bytes_per_second: u64,
     pub upload_bytes_per_second: u64,
     pub torrents: Vec<TorrentJob>,
@@ -112,6 +118,19 @@ pub struct TorrentEngine {
     session: Arc<Session>,
     options: EngineOptions,
     finished_at: FinishedAt,
+    controls: tokio::sync::Mutex<Controls>,
+}
+
+/// The pause of the built-in torrent downloader. librqbit runs one session per
+/// process, so the one built-in torrent client is the whole engine.
+#[derive(Default)]
+struct Controls {
+    pause: Option<Pause>,
+    /// The torrents the pause stopped, which its end starts again (a torrent
+    /// paused on its own stays paused).
+    held: std::collections::HashSet<String>,
+    /// Ends a pause for a set time.
+    timer: Option<tokio::task::JoinHandle<()>>,
 }
 
 /// When each torrent was first seen seeding, by info hash. An entry lasts
@@ -276,6 +295,7 @@ impl TorrentEngine {
             session,
             options,
             finished_at: FinishedAt::default(),
+            controls: tokio::sync::Mutex::default(),
         }))
     }
 
@@ -309,9 +329,12 @@ impl TorrentEngine {
             GrabSource::Magnet(m) | GrabSource::Url(m) => AddTorrent::from_url(m.clone()),
             GrabSource::File { bytes, .. } => AddTorrent::from_bytes(bytes.clone()),
         };
+        let mut controls = self.controls.lock().await;
+        let held = controls.pause.is_some() && !on_demand;
         let options = AddTorrentOptions {
             output_folder: Some(self.category_folder(category).display().to_string()),
             only_files: on_demand.then(Vec::new),
+            paused: held,
             overwrite: true,
             initial_peers: (!self.options.initial_peers.is_empty())
                 .then(|| self.options.initial_peers.clone()),
@@ -327,7 +350,108 @@ impl TorrentEngine {
             AddTorrentResponse::Added(_, h) | AddTorrentResponse::AlreadyManaged(_, h) => h,
             AddTorrentResponse::ListOnly(_) => return Err(err("the torrent was only listed")),
         };
-        Ok(hex(&handle))
+        let hash = hex(&handle);
+        if held {
+            controls.held.insert(hash.clone());
+        }
+        Ok(hash)
+    }
+
+    /// Pauses the downloader's torrents (`Some`) or starts again the ones its pause
+    /// stopped (`None`). On-demand torrents fetch for playback and are never held.
+    /// A pause until a time ends by itself then.
+    pub async fn set_pause(self: &Arc<Self>, pause: Option<Pause>) {
+        let pause = pause.filter(|p| match p {
+            Pause::Until(at) => *at > std::time::SystemTime::now(),
+            Pause::Indefinite => true,
+        });
+        let mut controls = self.controls.lock().await;
+        if let Some(timer) = controls.timer.take() {
+            timer.abort();
+        }
+        controls.pause = pause;
+        match pause {
+            Some(pause) => {
+                let live = std::cell::RefCell::new(Vec::new());
+                self.session.with_torrents(|all| {
+                    for (_, handle) in all {
+                        let on_demand = handle.only_files().is_some_and(|f| f.is_empty());
+                        if !on_demand && matches!(handle.stats().state, TorrentStatsState::Live) {
+                            live.borrow_mut().push(Arc::clone(handle));
+                        }
+                    }
+                });
+                for handle in live.into_inner() {
+                    match self.session.pause(&handle).await {
+                        Ok(()) => {
+                            controls.held.insert(hex(&handle));
+                        }
+                        Err(e) => {
+                            tracing::warn!(error = %e, "torrent engine: a torrent did not pause")
+                        }
+                    }
+                }
+                if let Pause::Until(at) = pause {
+                    let wait = at
+                        .duration_since(std::time::SystemTime::now())
+                        .unwrap_or_default();
+                    let engine = Arc::downgrade(self);
+                    controls.timer = Some(tokio::spawn(async move {
+                        tokio::time::sleep(wait).await;
+                        if let Some(engine) = engine.upgrade() {
+                            engine.end_timed_pause(at).await;
+                        }
+                    }));
+                }
+            }
+            None => {
+                for hash in std::mem::take(&mut controls.held) {
+                    if let Some(handle) = self.handle(&hash) {
+                        if let Err(e) = self.session.unpause(&handle).await {
+                            tracing::warn!(error = %e, "torrent engine: a torrent did not start again");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Ends the pause until `at`, unless another pause replaced it meanwhile.
+    /// Boxed: it calls [`Self::set_pause`], which spawns it.
+    fn end_timed_pause(
+        self: Arc<Self>,
+        at: std::time::SystemTime,
+    ) -> futures_util::future::BoxFuture<'static, ()> {
+        Box::pin(async move {
+            let current = self.controls.lock().await.pause;
+            if current == Some(Pause::Until(at)) {
+                self.set_pause(None).await;
+            }
+        })
+    }
+
+    /// The pause in force now.
+    pub async fn pause_state(&self) -> Option<Pause> {
+        self.controls.lock().await.pause.filter(|p| match p {
+            Pause::Until(at) => *at > std::time::SystemTime::now(),
+            Pause::Indefinite => true,
+        })
+    }
+
+    /// Limits the session's downloads to `bytes_per_second`; `None` is no limit.
+    pub fn set_speed_limit(&self, bytes_per_second: Option<u64>) {
+        let bps = bytes_per_second
+            .map(|b| u32::try_from(b).unwrap_or(u32::MAX))
+            .and_then(std::num::NonZeroU32::new);
+        self.session.ratelimits.set_download_bps(bps);
+    }
+
+    /// The session's download limit, in bytes per second.
+    pub fn speed_limit(&self) -> Option<u64> {
+        self.session
+            .ratelimits
+            .get_download_bps()
+            .map(|b| u64::from(b.get()))
     }
 
     /// The files of a torrent whose metadata is known.
@@ -415,8 +539,9 @@ impl TorrentEngine {
     }
 
     /// Every torrent in the engine with what librqbit reports of it now: its state,
-    /// progress, speeds, peers and time left, and the speeds added up.
-    pub fn snapshot(&self) -> TorrentSnapshot {
+    /// progress, speeds, peers and time left, and the speeds added up; and the
+    /// downloader's pause and limit.
+    pub async fn snapshot(&self) -> TorrentSnapshot {
         let torrents = std::cell::RefCell::new(Vec::new());
         self.session.with_torrents(|all| {
             for (_, handle) in all {
@@ -425,6 +550,8 @@ impl TorrentEngine {
         });
         let torrents = torrents.into_inner();
         TorrentSnapshot {
+            pause: self.pause_state().await,
+            speed_limit_bytes_per_second: self.speed_limit(),
             rate_bytes_per_second: torrents.iter().map(|t| t.rate_bytes_per_second).sum(),
             upload_bytes_per_second: torrents.iter().map(|t| t.upload_bytes_per_second).sum(),
             torrents,
