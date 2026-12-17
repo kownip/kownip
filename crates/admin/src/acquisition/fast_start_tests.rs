@@ -4,7 +4,6 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
 
 use axum::body::Body;
 use http::{Method, Request, StatusCode};
@@ -133,12 +132,9 @@ impl Env {
         let dir = self.dir_of(id);
         let store = fast_start::Store::open(dir.clone(), s.engine_settings().unwrap()).unwrap();
         put_two(&store);
+        store.flushed().await;
+        assert!(dir.join("aa01.meta").exists() && dir.join("bb02.meta").exists());
         drop(store);
-        // The writer handles the queue, writes the metas and ends.
-        until("metas written", || {
-            dir.join("aa01.meta").exists() && dir.join("bb02.meta").exists()
-        })
-        .await;
     }
 }
 
@@ -149,14 +145,6 @@ fn put_two(store: &fast_start::Store) {
         store.put("aa01", SMALL, at, &data);
     }
     store.put("bb02", BIG, 0, &data);
-}
-
-async fn until(what: &str, mut done: impl FnMut() -> bool) {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-    while !done() {
-        assert!(tokio::time::Instant::now() < deadline, "{what}");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
 }
 
 fn files_in(dir: &Path) -> usize {
@@ -185,7 +173,8 @@ async fn stats_and_clear_with_a_running_engine() {
     let runtime = env.usenet.get("c").await.expect("the downloader runs");
     let store = Arc::clone(runtime.fast_start().unwrap());
     put_two(&store);
-    until("stored", || store.stats().bytes == SMALL + PIECE).await;
+    store.flushed().await;
+    assert_eq!(store.stats().bytes, SMALL + PIECE);
 
     let body = env.stats("c").await;
     assert_two(&body);
@@ -195,11 +184,12 @@ async fn stats_and_clear_with_a_running_engine() {
     let body = env.stats("c").await;
     assert_eq!(body["entries"], 0, "{body}");
     assert_eq!(body["bytes_used"], 0, "{body}");
-    let dir = env.dir_of("c");
-    until("files deleted", || files_in(&dir) == 0).await;
+    store.flushed().await;
+    assert_eq!(files_in(&env.dir_of("c")), 0);
     // The store fills again.
     put_two(&store);
-    until("stored again", || store.stats().files == 2).await;
+    store.flushed().await;
+    assert_eq!(store.stats().files, 2);
     env.usenet.stop("c").await;
 }
 

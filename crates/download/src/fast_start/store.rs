@@ -19,6 +19,8 @@
 //! pushes out what was played: an entry it makes has `last_used` 0 (never
 //! played) until a stream opens it, so the budget drops it before any played
 //! entry; it fills only free budget; and it never changes `last_used`.
+//!
+//! Tests wait for the writer with [`Store::flushed`].
 
 use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
@@ -335,6 +337,10 @@ enum Msg {
         ahead: bool,
     },
     Wake,
+    /// [`Store::flushed`]: answered once every earlier message, the control
+    /// requests made before it, and the meta they change are on disk.
+    #[cfg(any(test, feature = "testing"))]
+    Flush(tokio::sync::oneshot::Sender<()>),
 }
 
 /// What the store holds and how it served reads since it opened.
@@ -708,6 +714,38 @@ impl Store {
     pub fn dir(&self) -> &Path {
         &self.shared.dir
     }
+
+    /// Returns once the writer has applied everything handed to it before
+    /// the call: the queued chunks (their bytes on disk, the index and
+    /// [`Stats`] updated), the clear, remove, poison and discard requests,
+    /// and the meta of every changed entry. Also returns when the writer
+    /// stopped or the folder was removed: nothing more is written then.
+    /// The request goes through the writer's queue, so it waits for queue
+    /// space off the runtime, as download ahead does.
+    #[cfg(any(test, feature = "testing"))]
+    pub async fn flushed(&self) {
+        let tx = self.tx.clone();
+        let answer = tokio::task::spawn_blocking(move || flush_request(&tx))
+            .await
+            .expect("the flush request is sent");
+        // An error: the writer dropped the request (stopped or removed).
+        let _ = answer.await;
+    }
+
+    /// Queues a flush request; the receiver gets a value once the writer
+    /// handled it. Blocks the thread while the queue is full.
+    #[cfg(test)]
+    pub(super) fn flush_request(&self) -> tokio::sync::oneshot::Receiver<()> {
+        flush_request(&self.tx)
+    }
+}
+
+#[cfg(any(test, feature = "testing"))]
+fn flush_request(tx: &SyncSender<Msg>) -> tokio::sync::oneshot::Receiver<()> {
+    let (done, answer) = tokio::sync::oneshot::channel();
+    // A send error drops `done`: the writer ended, and `answer` says so.
+    let _ = tx.send(Msg::Flush(done));
+    answer
 }
 
 /// The bytes the files in `dir` take on disk (0 when it cannot be read).
@@ -900,15 +938,20 @@ impl Writer {
     }
 
     fn handle(&mut self, msg: Msg) {
-        if let Msg::Chunk {
-            key,
-            size,
-            at,
-            data,
-            ahead,
-        } = msg
-        {
-            self.write(&key, size, at, &data, ahead);
+        match msg {
+            Msg::Chunk {
+                key,
+                size,
+                at,
+                data,
+                ahead,
+            } => self.write(&key, size, at, &data, ahead),
+            Msg::Wake => {}
+            #[cfg(any(test, feature = "testing"))]
+            Msg::Flush(done) => {
+                self.maintain(true);
+                let _ = done.send(());
+            }
         }
     }
 

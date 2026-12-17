@@ -69,3 +69,55 @@ fn a_never_played_entry_ages_from_when_it_was_made() {
     writer.drain();
     assert_eq!(store.filled_run(KEY, 0), None);
 }
+
+/// A flush request is answered only once the writer handled it, after the
+/// writes queued before it: an early answer would find the bytes missing.
+#[test]
+fn a_flush_is_answered_after_the_writes_before_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, mut writer) = open(dir.path(), settings());
+    store.put(KEY, SIZE, 0, &bytes(0, MIB));
+    let mut answer = store.flush_request();
+    assert_eq!(
+        answer.try_recv(),
+        Err(tokio::sync::oneshot::error::TryRecvError::Empty),
+        "not answered before the writer ran"
+    );
+    assert_eq!(store.filled_run(KEY, 0), None);
+    assert!(!dir.path().join("aa01.meta").exists());
+
+    writer.drain();
+    assert_eq!(answer.try_recv(), Ok(()));
+    assert_eq!(store.filled_run(KEY, 0), Some(MIB));
+    assert!(dir.path().join("aa01.meta").exists());
+}
+
+/// [`Store::flushed`] with the writer thread running: the bytes, the stats
+/// and the meta of every earlier write are there when it returns.
+#[tokio::test]
+async fn flushed_returns_with_earlier_writes_applied() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().to_path_buf(), settings()).unwrap();
+    for at in (0..HEAD).step_by(CHUNK) {
+        store.put(KEY, SIZE, at, &bytes(at, at + CHUNK as u64));
+    }
+    store.flushed().await;
+    assert_eq!(store.stats().bytes, HEAD);
+    assert_eq!(store.filled_run(KEY, 0), Some(HEAD));
+    assert!(dir.path().join("aa01.meta").exists());
+
+    store.clear();
+    store.flushed().await;
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+/// Once the store folder is removed the writer drops requests, and
+/// [`Store::flushed`] still returns.
+#[tokio::test]
+async fn flushed_returns_after_the_folder_is_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("fs"), settings()).unwrap();
+    store.remove().await.unwrap();
+    store.flushed().await;
+    assert!(!dir.path().join("fs").exists());
+}
