@@ -82,10 +82,15 @@ impl Env {
 
     /// As [`Env::open`], from the client `client`.
     async fn open_as(&self, owner: &str, client: &str) -> String {
+        self.open_with(owner, client, logic::MODE_REMUX).await
+    }
+
+    /// As [`Env::open_as`], in the delivery mode `mode`.
+    async fn open_with(&self, owner: &str, client: &str, mode: &str) -> String {
         let now = self.now();
         let mut session = sessions::Session::default();
         session.user.id = "u1".to_string();
-        session.mode = "remux".to_string();
+        session.mode = mode.to_string();
         session.expires_at = now.add(Duration(60 * 60 * SECOND.0));
         let id = self.registry.start(session, now);
         self.recorder
@@ -96,7 +101,7 @@ impl Env {
                 owner_id: owner.to_string(),
                 library_id: "l1".to_string(),
                 file_id: "f1".to_string(),
-                mode: "remux".to_string(),
+                mode: mode.to_string(),
                 client_name: client.to_string(),
                 duration_ms: 100 * MIN,
                 started_at: now,
@@ -197,6 +202,25 @@ async fn open_update_close_reopen_and_forget() {
         env.stored(&id).await.ended_at,
         Some(Timestamp(T0 + 30 * MIN))
     );
+}
+
+/// A direct-play session is recorded like any other: its row is there at once
+/// with its mode, and each pass writes the session's news.
+#[tokio::test]
+async fn a_direct_play_session_is_recorded() {
+    let env = Env::new().await;
+    let id = env.open_with("m1", "tv", logic::MODE_DIRECT).await;
+    let row = env.stored(&id).await;
+    assert_eq!(row.mode, logic::MODE_DIRECT);
+    assert_eq!(row.ended_at, None);
+
+    env.at(MIN);
+    env.request(&id, 2_000);
+    env.recorder.tick().await;
+    let row = env.stored(&id).await;
+    assert_eq!(row.mode, logic::MODE_DIRECT);
+    assert_eq!(row.bytes, 2_000);
+    assert_eq!(row.last_seen_at, Timestamp(T0 + MIN));
 }
 
 #[tokio::test]
