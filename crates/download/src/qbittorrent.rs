@@ -258,6 +258,9 @@ fn item(t: &Value) -> Option<DownloadItem> {
             .and_then(Value::as_u64)
             .filter(|&e| e > 0 && e < ETA_UNKNOWN)
             .map(Duration::from_secs),
+        rate: (status == ItemStatus::Downloading)
+            .then(|| t.get("dlspeed").and_then(Value::as_u64))
+            .flatten(),
         output_path,
         message,
         seeding,

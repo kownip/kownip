@@ -18,6 +18,8 @@ pub struct Live<'a> {
     total_bytes: Option<u64>,
     remaining_bytes: Option<u64>,
     eta_seconds: Option<u64>,
+    /// While `downloading`: bytes per second over the last few seconds.
+    rate_bytes_per_second: Option<u64>,
     message: Option<&'a str>,
     seeding: bool,
     /// While `checking`: the step the engine is on, as a label.
@@ -33,6 +35,7 @@ impl<'a> Live<'a> {
             total_bytes: i.total_bytes,
             remaining_bytes: i.remaining_bytes,
             eta_seconds: i.eta.map(|d| d.as_secs()),
+            rate_bytes_per_second: i.rate.filter(|_| i.status == ItemStatus::Downloading),
             message: i.message.as_deref(),
             seeding: i.seeding,
             step: i.step.as_deref(),

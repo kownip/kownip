@@ -25,9 +25,11 @@ use moss_release::Protocol;
 /// A SABnzbd that downloads `nzo_1` and lists nothing else.
 fn sab(seen: &Seen) -> moss_mock::http::Reply {
     match seen.q("mode") {
-        "queue" => ok(r#"{"queue": {"paused": false, "slots": [
+        "queue" => ok(
+            r#"{"queue": {"paused": false, "kbpersec": "2048", "slots": [
             {"nzo_id": "nzo_1", "filename": "Show.S02", "cat": "kownip", "status": "Downloading",
-             "mb": "2048", "mbleft": "512", "timeleft": "0:02:00"}]}}"#),
+             "mb": "2048", "mbleft": "512", "timeleft": "0:02:00"}]}}"#,
+        ),
         "history" => ok(r#"{"history": {"slots": []}}"#),
         _ => ok("{}"),
     }
@@ -369,6 +371,7 @@ async fn a_show_lists_requests_and_downloads_in_order() {
         g1["live"],
         json!({"status": "downloading", "total_bytes": 2048u64 * 1024 * 1024,
                "remaining_bytes": 512u64 * 1024 * 1024, "eta_seconds": 120,
+               "rate_bytes_per_second": 2048 * 1024,
                "message": null, "seeding": false, "step": null, "step_percent": null}),
         "the client's id matches in any case"
     );

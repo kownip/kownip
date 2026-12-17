@@ -28,7 +28,7 @@ const RESULT_TONE: Record<string, string> = {
 export const GRABBED_COLUMN: DataTableColumn<Grab, 'when'> = {
   id: 'when',
   header: 'Grabbed',
-  defaultWidth: 172,
+  defaultWidth: 140,
   cellClassName: 'dl-when',
   label: false,
   render: (g) => (

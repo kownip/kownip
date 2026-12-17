@@ -31,6 +31,9 @@ mod client;
 pub mod layouts;
 #[cfg(test)]
 mod layouts_tests;
+mod rate;
+#[cfg(test)]
+mod rate_tests;
 mod runtime;
 
 use std::collections::{BTreeMap, HashSet};
@@ -59,6 +62,7 @@ pub use layouts::{LayoutHeader, LayoutStore, StoredLayout};
 pub use runtime::{Activity, Patch, UsenetRuntime, PATCH_LIST};
 
 use client::release_from_plan;
+use rate::RateMeter;
 use runtime::{open_source_reader, Settled, Signals};
 
 use super::{
@@ -147,6 +151,10 @@ struct Job {
     /// How far the running check got, while the job is `Importing`. In
     /// memory only: a job that starts again after a restart gets a new one.
     progress: Option<Arc<Progress>>,
+    /// The bytes written over the last seconds, while the job is
+    /// `Downloading`. In memory only, like `progress`; cleared each time the
+    /// job starts to download.
+    rate: RateMeter,
     /// The encoded size of the post (the NZB's article sizes), known once
     /// the check starts; shown as the size while the job is checked.
     nzb_bytes: Option<u64>,
@@ -445,6 +453,7 @@ impl UsenetEngine {
                 dir,
                 nzb: nzb_bytes.to_vec(),
                 progress: None,
+                rate: RateMeter::default(),
                 nzb_bytes: None,
                 finished_at: None,
                 retry_attempt: 0,
@@ -734,6 +743,7 @@ impl UsenetEngine {
                     dir: saved.dir,
                     nzb: b64.decode(&saved.nzb).unwrap_or_default(),
                     progress: None,
+                    rate: RateMeter::default(),
                     nzb_bytes: None,
                     finished_at: None,
                     retry_attempt: saved.retry_attempt,
@@ -750,6 +760,11 @@ impl UsenetEngine {
     }
 
     fn set(&self, id: &str, state: State) {
+        self.set_at(id, state, Instant::now());
+    }
+
+    /// [`set`](Self::set) at `now`.
+    fn set_at(&self, id: &str, state: State, now: Instant) {
         let (changed, settled_now) = {
             let mut jobs = self.jobs.lock().expect("jobs");
             let Some(job) = jobs.get_mut(id) else { return };
@@ -758,8 +773,17 @@ impl UsenetEngine {
             if changed && !matches!(state, State::Importing) {
                 job.progress = None;
             }
+            // The download (re)starts: also a resumed job, which is already
+            // `Downloading` when it starts again. Its progress goes through
+            // `advance`.
+            if changed || matches!(state, State::Downloading { .. }) {
+                job.rate.reset();
+                if let State::Downloading { done } = state {
+                    job.rate.record(now, done);
+                }
+            }
             if settled_now {
-                job.finished_at = Some(Instant::now());
+                job.finished_at = Some(now);
             }
             job.state = state;
             (changed, settled_now)
@@ -771,6 +795,18 @@ impl UsenetEngine {
             if let Some(hook) = self.on_settled.read().expect("settled hook").clone() {
                 hook();
             }
+        }
+    }
+
+    /// Records that a downloading job has written `done` bytes by `at`: its
+    /// state and its rate change under one lock. A job that is no longer
+    /// `Downloading` (removed, or failed by another path) is left as it is.
+    fn advance(&self, id: &str, done: u64, at: Instant) {
+        let mut jobs = self.jobs.lock().expect("jobs");
+        let Some(job) = jobs.get_mut(id) else { return };
+        if let State::Downloading { done: now_done } = &mut job.state {
+            *now_done = done;
+            job.rate.record(at, done);
         }
     }
 
@@ -852,7 +888,7 @@ impl UsenetEngine {
                 }
                 out.write_all(&buf[..n]).await.map_err(err)?;
                 done += n as u64;
-                self.set(id, State::Downloading { done });
+                self.advance(id, done, Instant::now());
             }
             if cancel.is_cancelled() {
                 drop(out);
@@ -871,6 +907,11 @@ impl UsenetEngine {
 
     /// The jobs of `category`, as client items.
     pub fn items(&self, category: &str) -> Vec<DownloadItem> {
+        self.items_at(category, Instant::now())
+    }
+
+    /// [`items`](Self::items), with the download rates measured at `now`.
+    fn items_at(&self, category: &str, now: Instant) -> Vec<DownloadItem> {
         let jobs = self.jobs.lock().expect("jobs");
         jobs.iter()
             .filter(|(_, j)| j.category == category)
@@ -907,6 +948,17 @@ impl UsenetEngine {
                     )),
                     _ => None,
                 };
+                let rate = match &j.state {
+                    State::Downloading { .. } => j.rate.rate(now),
+                    _ => None,
+                };
+                // Time left at the current rate; none while nothing arrives.
+                let download_eta = match (rate, remaining) {
+                    (Some(r), Some(left)) if r > 0 && status == ItemStatus::Downloading => {
+                        Some(Duration::from_secs(left.div_ceil(r)))
+                    }
+                    _ => None,
+                };
                 DownloadItem {
                     id: id.clone(),
                     title: j.name.clone(),
@@ -914,7 +966,10 @@ impl UsenetEngine {
                     status,
                     total_bytes,
                     remaining_bytes: remaining,
-                    eta: waiting.or_else(|| snapshot.and_then(|s| s.eta)),
+                    eta: waiting
+                        .or_else(|| snapshot.and_then(|s| s.eta))
+                        .or(download_eta),
+                    rate,
                     output_path,
                     message,
                     seeding: false,

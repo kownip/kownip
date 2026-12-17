@@ -2,7 +2,7 @@ import { type ReactNode } from 'react'
 import { PauseIcon, PlayIcon, TrashIcon, useErrorToast, useToast } from '@kow/shared'
 import { AppLink } from '../../router'
 import { usePauseGrab, useResumeGrab, useRetryGrabImport, type Grab, type QueueEntry } from '../../api/queries/downloads'
-import { type StatusTone, episodeHref, episodeLabel, progressPercent, statusDetail, statusTone, statusWord, targetTitle, titleHref } from './queueModel'
+import { DETAIL_SEP, type StatusTone, episodeHref, episodeLabel, progressPercent, queueRate, statusDetail, statusTone, statusWord, targetTitle, titleHref } from './queueModel'
 
 /** The Title cell: the title (with the film's year), linked to its title page, then the release name, faint, on one
     line. */
@@ -68,15 +68,16 @@ export const formatsTitle = (g: Pick<Grab, 'custom_formats' | 'languages'>) =>
 /** The total custom format score, for sorting. */
 export const formatScore = (g: Pick<Grab, 'custom_formats'>) => g.custom_formats.reduce((sum, f) => sum + f.score, 0)
 
-/** The Status cell, one line: the word in its tone, the detail (cut short; the cell's hover text has it whole), the
-    percent, and a thin bar under them while the percent is known. */
-export function StatusCell({ word, tone, percent, detail }: { word: string; tone: StatusTone; percent: number | null; detail: { text: string; error: boolean } }) {
+/** The Status cell: the word in its tone, the download rate beside it and the percent at the end of the line; a thin
+    bar under them while the percent is known; then the detail. The detail wraps between its parts (the sizes, the time
+    left), so no part is cut short at the column's width. An error wraps where it must. */
+export function StatusCell({ word, tone, percent, detail, rate }: { word: string; tone: StatusTone; percent: number | null; detail: { text: string; error: boolean }; rate?: string }) {
   const bar = percent != null && !detail.error
   return (
     <>
       <span className="dl-st">
         <span className={`dl-word tone-${tone}`}>{word}</span>
-        {detail.text && <span className={detail.error ? 'dl-t3 dl-error' : 'dl-t3'}>{detail.text}</span>}
+        {rate && <span className="dl-rate">{rate}</span>}
         {bar && <span className="dl-pct">{percent}%</span>}
       </span>
       {bar && (
@@ -84,12 +85,19 @@ export function StatusCell({ word, tone, percent, detail }: { word: string; tone
           <span style={{ width: `${Math.min(100, Math.max(0, percent))}%` }} />
         </span>
       )}
+      {detail.text && (detail.error ? (
+        <span className="dl-t3 dl-detail dl-error">{detail.text}</span>
+      ) : (
+        <span className="dl-t3 dl-detail">
+          {detail.text.split(DETAIL_SEP).map((part, i) => <span key={i} className="dl-detail-part">{part}</span>)}
+        </span>
+      ))}
     </>
   )
 }
 
 export const QueueStatusCell = ({ entry }: { entry: QueueEntry }) => (
-  <StatusCell word={statusWord(entry)} tone={statusTone(entry)} percent={progressPercent(entry)} detail={statusDetail(entry)} />
+  <StatusCell word={statusWord(entry)} tone={statusTone(entry)} percent={progressPercent(entry)} detail={statusDetail(entry)} rate={queueRate(entry)} />
 )
 
 /** The row's actions: Retry import on a failed import (always shown), then Pause or Resume where the client can pause,
@@ -144,21 +152,27 @@ export function QueueActions({ entry, onRemove }: { entry: QueueEntry; onRemove:
   )
 }
 
-/** One part of a summary line: the number in the text colour, then its words. */
-export const Part = ({ n, children, tone }: { n: string | number; children: string; tone?: 'negative' }) => (
+/** One part of a summary line: the number in the text colour, then its words (a rate needs none). */
+export const Part = ({ n, children, tone }: { n: string | number; children?: string; tone?: 'negative' }) => (
   <span className="dl-part"><b className={tone ? `tone-${tone}` : undefined}>{n}</b>{children}</span>
 )
 
 /** The line over a table. The caller leaves out the parts at zero. */
 export const Summary = ({ children }: { children: ReactNode }) => <p className="dl-summary">{children}</p>
 
-// The columns the queue and one request's downloads share. Title takes the slack.
-export const TITLE_COLUMN = { id: 'title', header: 'Title', hideable: false, minWidth: 240, cellClassName: 'dl-title', label: false } as const
+// The columns the queue, the history and one request's downloads share. Title takes the slack. The fixed widths are
+// sized so the queue (with Status and Actions) and the history fit the content area at the narrowest wide layout
+// (1321 px with the side menu open, 990 px): Episode holds `3x12 (60)` and cuts the episode title short, Quality one
+// pill, Formats its first chip; each cell's hover text has the rest.
+export const TITLE_COLUMN = { id: 'title', header: 'Title', hideable: false, minWidth: 160, cellClassName: 'dl-title', label: false } as const
 
-export const EPISODE_COLUMN = { id: 'episode', header: 'Episode', defaultWidth: 240, cellClassName: 'dl-episode', label: false } as const
+export const EPISODE_COLUMN = { id: 'episode', header: 'Episode', defaultWidth: 112, cellClassName: 'dl-episode', label: false } as const
 
-export const QUALITY_COLUMN = { id: 'quality', header: 'Quality', defaultWidth: 156, cellClassName: 'dl-quality', label: false } as const
+export const QUALITY_COLUMN = { id: 'quality', header: 'Quality', defaultWidth: 136, cellClassName: 'dl-quality', label: false } as const
 
-export const FORMATS_COLUMN = { id: 'formats', header: 'Formats', defaultWidth: 196, cellClassName: 'dl-formats', label: false } as const
+export const FORMATS_COLUMN = { id: 'formats', header: 'Formats', defaultWidth: 144, cellClassName: 'dl-formats', label: false } as const
+
+/** The live Status cell: `Downloading  48.2 MB/s  72%` on its first line needs about 232 px with the padding. */
+export const STATUS_WIDTH = 248
 
 export const ACT_COLUMN = { id: 'act', header: 'Actions', headerHidden: true, hideable: false, resizable: false, label: false, cellClassName: 'act dl-act', pinned: 'right' } as const
