@@ -15,7 +15,7 @@ use moss_vodengine::storage::stream::Stream;
 use super::client::{to_provider, DownloaderConfig, Server, UsenetClient, IDLE_TIMEOUT};
 use super::control::{Gate, Limiter, Pause};
 use super::layouts::{LayoutHeader, LayoutStore, StoredLayout};
-use super::observe::{Collector, Throughput};
+use super::observe::Collector;
 use super::open_streams::OpenStreams;
 use super::snapshot::FreeSpace;
 use super::{err, safe, UsenetEngine};
@@ -212,13 +212,11 @@ fn repair_lookup(patches: PatchMap, dir: PathBuf) -> RepairLookup {
     })
 }
 
-/// What paces and measures the downloads of one downloader, shared with its engine:
-/// the pause, the speed limit, the rate across its downloads, and the counts and
-/// warnings of its NNTP client.
+/// What paces and measures one downloader, shared with its engine: the pause and the
+/// speed limit of its downloads, and the counts, rate and warnings of its NNTP client.
 pub(super) struct Flow {
     pub(super) gate: Gate,
     pub(super) limiter: Limiter,
-    pub(super) throughput: Throughput,
     pub(super) collector: Arc<Collector>,
 }
 
@@ -645,7 +643,6 @@ impl UsenetRuntime {
         let flow = Arc::new(Flow {
             gate: Gate::default(),
             limiter: Limiter::default(),
-            throughput: Throughput::new(),
             collector: Arc::new(Collector::new()),
         });
         // Before the engine loads its jobs from disk: a stored pause holds them

@@ -1,6 +1,6 @@
-//! What a [`super::UsenetRuntime`] counts about its downloads: per server (the
-//! [`Collector`], which the shared NNTP client reports to), and across every download
-//! ([`Throughput`]). Read by [`super::snapshot`].
+//! What a [`super::UsenetRuntime`] counts about what its accounts deliver: per server,
+//! and across every server ([`Throughput`]), both in the [`Collector`] its NNTP client
+//! reports to. Read by [`super::snapshot`].
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -122,19 +122,25 @@ pub(super) struct ServerCounts {
     pub(super) error: Option<(String, SystemTime)>,
 }
 
-/// Counts what the shared NNTP client does, per server, and keeps the warnings. The
-/// counting is atomics; only a warning takes a lock.
+/// Counts what the downloader's NNTP client does, per server and across them, and
+/// keeps the warnings. The per-server counting is atomics; the rate across servers
+/// and a warning take a lock.
 pub(super) struct Collector {
     origin: Instant,
     servers: RwLock<HashMap<String, std::sync::Arc<ServerStats>>>,
+    /// The bytes every server delivered, for every workload: downloads, streams,
+    /// probes and checks.
+    pub(super) throughput: Throughput,
     warnings: Mutex<VecDeque<Warning>>,
 }
 
 impl Collector {
     pub(super) fn new() -> Self {
+        let origin = Instant::now();
         Self {
-            origin: Instant::now(),
+            origin,
             servers: RwLock::default(),
+            throughput: Throughput::counting_from(origin),
             warnings: Mutex::default(),
         }
     }
@@ -267,8 +273,10 @@ impl Metrics for Collector {
             }
         }
         if bytes > 0 {
+            let now = Instant::now();
             stats.bytes.fetch_add(u64::from(bytes), Ordering::Relaxed);
-            stats.rate.add(Instant::now(), u64::from(bytes));
+            stats.rate.add(now, u64::from(bytes));
+            self.throughput.add(u64::from(bytes), now);
         }
     }
 
@@ -293,10 +301,10 @@ impl Metrics for Collector {
     }
 }
 
-/// The download rate across every download of a runtime: the bytes of each write, as
-/// a rate over the last seconds and as a bucket per second for the last
-/// [`HISTORY_SECONDS`]. Written on each write; nothing runs on a timer, and the seconds
-/// nothing was written in are zeros when read.
+/// The rate of a runtime across its servers: the bytes of each article they deliver,
+/// as a rate over the last seconds and as a bucket per second for the last
+/// [`HISTORY_SECONDS`]. Written on each article; nothing runs on a timer, and the
+/// seconds nothing arrived in are zeros when read.
 pub(super) struct Throughput {
     origin: Instant,
     inner: Mutex<Written>,
@@ -310,10 +318,6 @@ struct Written {
 }
 
 impl Throughput {
-    pub(super) fn new() -> Self {
-        Self::counting_from(Instant::now())
-    }
-
     /// Seconds are counted from `origin`.
     pub(super) fn counting_from(origin: Instant) -> Self {
         Self {
@@ -330,7 +334,7 @@ impl Throughput {
         at.saturating_duration_since(self.origin).as_secs()
     }
 
-    /// Notes `bytes` written at `at`.
+    /// Notes `bytes` delivered at `at`.
     pub(super) fn add(&self, bytes: u64, at: Instant) {
         if bytes == 0 {
             return;
@@ -348,7 +352,7 @@ impl Throughput {
         }
     }
 
-    /// Bytes per second over the last few seconds, 0 before enough was written to tell.
+    /// Bytes per second over the last few seconds, 0 before enough arrived to tell.
     pub(super) fn rate(&self, now: Instant) -> u64 {
         self.inner
             .lock()
@@ -358,8 +362,8 @@ impl Throughput {
             .unwrap_or(0)
     }
 
-    /// Bytes written in each of the last [`HISTORY_SECONDS`] seconds up to the one `now`
-    /// is in, oldest first.
+    /// Bytes delivered in each of the last [`HISTORY_SECONDS`] seconds up to the one
+    /// `now` is in, oldest first.
     pub(super) fn history(&self, now: Instant) -> Vec<u64> {
         let current = self.second(now);
         let written = self.inner.lock().unwrap_or_else(PoisonError::into_inner);

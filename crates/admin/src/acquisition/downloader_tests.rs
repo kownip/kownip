@@ -766,19 +766,21 @@ async fn a_usenet_downloader_lists_its_jobs_held_by_its_pause_and_what_it_counte
     assert_eq!(job["remaining_bytes"], 0);
     assert_eq!(done["remaining_bytes"], 0);
     assert!(job["finished_at"].is_string(), "{job}");
-    let bytes: u64 = done["rate_history"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|b| b.as_u64().unwrap())
-        .sum();
-    assert_eq!(bytes, data.len() as u64);
     let main = &done["accounts"][0];
     assert!(main["articles"]["ok"].as_u64().unwrap() >= 8, "{main}");
     assert!(
         main["bytes"].as_u64().unwrap() >= data.len() as u64,
         "{main}"
     );
+    // The history holds every byte the account delivered: the check's and the
+    // download's.
+    let bytes: u64 = done["rate_history"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b.as_u64().unwrap())
+        .sum();
+    assert_eq!(bytes, main["bytes"].as_u64().unwrap());
     assert!(done["free_bytes"].as_u64().is_some_and(|free| free > 0));
 }
 
