@@ -417,6 +417,25 @@ describe('PlayerHost', () => {
     expect(playMock).not.toHaveBeenCalled()
   })
 
+  it('a pause brings the controls up; while paused a touch tap hides them, and so does the idle time', async () => {
+    await opened()
+    await advanceUntil(() => !root().hasAttribute('data-up'), IDLE_WAIT)
+    playMock.mockClear(); pauseMock.mockClear()
+    key('k')
+    expect(pauseMock).toHaveBeenCalledTimes(1)
+    expect(root()).toHaveAttribute('data-up')
+    // The mouse is still: the controls fade after the idle time, though the picture is paused.
+    await advanceUntil(() => !root().hasAttribute('data-up'), IDLE_WAIT)
+    expect(root()).not.toHaveAttribute('data-up')
+    // A touch tap shows them and the next one hides them, as during playback, and neither plays.
+    const touchTap = () => { fireEvent.pointerDown(video(), { pointerType: 'touch', pointerId: 2 }); fireEvent.click(video()) }
+    touchTap()
+    expect(root()).toHaveAttribute('data-up')
+    touchTap()
+    expect(root()).not.toHaveAttribute('data-up')
+    expect(playMock).not.toHaveBeenCalled()
+  })
+
   /** A file with an English and a Spanish text subtitle, moss answering each pick with that track, and a video whose
       stream lists both as text tracks. Returns the two tracks. */
   async function withTwoSubtitles() {
