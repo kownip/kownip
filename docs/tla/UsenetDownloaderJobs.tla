@@ -12,12 +12,18 @@
 (* map. An instance out of the map lives on while its job tasks run (they  *)
 (* hold the `Arc`), with its own `jobs` map and its own `disk_lock`.       *)
 (*                                                                         *)
-(* `UsenetRuntimes::stop` (client switched off): out of the map, then      *)
-(* `shut_down` cancels `stopped` (the parent of every job token) and       *)
-(* returns; it does not wait for the tasks, so a later `ensure` (Second)  *)
-(* or a delete can run beside them (finding 8). MaxStops = 0 leaves the    *)
-(* switch-off out (`UsenetDownloaderJobsNoStop.cfg`), so the other guards *)
-(* are checked while finding 8 is open.                                    *)
+(* `ensure`, `stop` and `remove` hold the registry's `decided` lock from   *)
+(* their decision to their end (`lock`); a start waits for it.             *)
+(* `UsenetRuntimes::stop` (client switched off): out of the map,           *)
+(* `shut_down` cancels `stopped` (the parent of every job token), then     *)
+(* `halt_and_wait` waits for the tasks of the jobs in the engine's map     *)
+(* when it is called (`waitJob`; not a job a `remove` already took out).   *)
+(* StopWaits = FALSE (broken variant): `stop` before `4c41ca01`, which     *)
+(* returned at once (finding 8).                                           *)
+(* RemoveBesideStop = FALSE and AddAfterStop = FALSE are bounds, not code  *)
+(* (`UsenetDownloaderJobsNoOverlap.cfg`): no `UsenetEngine::remove` is     *)
+(* under way when a `stop` begins, and no grab adds to an engine a `stop`  *)
+(* halted. With either TRUE (the code) the checks fail: finding 10.        *)
 (* `UsenetRuntimes::remove` (client deleted), with a runtime: out of the   *)
 (* map, `shut_down`, `halt_and_wait` (`DelWaited`), `retire` (under        *)
 (* `disk_lock`: mark retired, delete `.jobs/<client id>/`). Without one:   *)
@@ -65,6 +71,9 @@ CONSTANTS
     Fixed,           \* BOOLEAN: TRUE = the code since findings 3 and 4
     RetireMarks,     \* BOOLEAN: `retire` marks the engine retired under `disk_lock`
     GateCancellable, \* BOOLEAN: a task held by a pause stops when its job is cancelled
+    StopWaits,       \* BOOLEAN: `stop` holds `decided` until the collected tasks ended
+    RemoveBesideStop, \* BOOLEAN: a `UsenetEngine::remove` may be under way across a `stop` (the code)
+    AddAfterStop,    \* BOOLEAN: a grab may `add` to an engine a `stop` halted (the code)
     MaxStops,        \* `stop` calls (the client switched off)
     MaxPauses,       \* pauses of the client
     MaxResumes       \* resumes of the client
@@ -91,12 +100,16 @@ VARIABLES
     settledCount, \* Nat: `on_settled` calls for this job
     del,          \* the delete of the client: "idle", "halt", "waited", "done"
     delOf,        \* the instance the delete took out of the map
+    lock,         \* the `decided` lock: "free", "stop", "del"
+    halted,       \* the instance the stop or delete holding `lock` halted
+    waitJob,      \* BOOLEAN: its `halt_and_wait` collected the job's task
+    stopped,      \* [Engines -> BOOLEAN]: halted by a `stop`
     paused,       \* BOOLEAN: the client's pause
     pauses,       \* pauses made
     resumes       \* resumes made
 
 gateVars == <<paused, pauses, resumes>>
-regVars == <<started, begun, retired, del, delOf, stops>>
+regVars == <<started, begun, retired, del, delOf, stops, lock, halted, waitJob, stopped>>
 jobVars == <<inMem, memState, runPc, savePending, cancelled, retries, removing>>
 
 vars == <<regVars, jobVars, diskJob, diskData, added, removed, settledCount, gateVars>>
@@ -120,6 +133,10 @@ TypeOK ==
     /\ settledCount \in Nat
     /\ del \in {"idle", "halt", "waited", "done"}
     /\ delOf \in Engines
+    /\ lock \in {"free", "stop", "del"}
+    /\ halted \in Engines
+    /\ waitJob \in BOOLEAN
+    /\ stopped \in [Engines -> BOOLEAN]
     /\ paused \in BOOLEAN
     /\ pauses \in 0..MaxPauses
     /\ resumes \in 0..MaxResumes
@@ -143,6 +160,10 @@ Init ==
     /\ settledCount = 0
     /\ del = "idle"
     /\ delOf = First
+    /\ lock = "free"
+    /\ halted = First
+    /\ waitJob = FALSE
+    /\ stopped = [e \in Engines |-> FALSE]
     /\ paused = FALSE
     /\ pauses = 0
     /\ resumes = 0
@@ -164,6 +185,7 @@ StartEngine(e) ==
     /\ ~begun[e]
     /\ e # First => begun[First]
     /\ del = "idle"
+    /\ lock = "free"
     /\ started' = [started EXCEPT ![e] = TRUE]
     /\ begun' = [begun EXCEPT ![e] = TRUE]
     /\ IF diskJob # "none" THEN
@@ -172,19 +194,34 @@ StartEngine(e) ==
            /\ runPc' = [runPc EXCEPT ![e] = LoadState(diskJob)]
        ELSE
            UNCHANGED <<inMem, memState, runPc>>
-    /\ UNCHANGED <<retired, del, delOf, stops, savePending, cancelled, retries, removing, diskJob,
+    /\ UNCHANGED <<retired, del, delOf, stops, lock, halted, waitJob, stopped, savePending, cancelled, retries, removing, diskJob,
                    diskData, added, removed, settledCount, gateVars>>
 
-\* `UsenetRuntimes::stop`: out of the map; `shut_down` cancels the engine's tasks.
+\* `UsenetRuntimes::stop`: takes `decided`, out of the map, `shut_down` cancels the
+\* engine's tasks, `halt_and_wait` collects the tasks of the jobs in its map.
 Stop(e) ==
     /\ started[e]
+    /\ lock = "free"
+    /\ RemoveBesideStop \/ \A x \in Engines : removing[x] => removed
     /\ stops < MaxStops
     /\ stops' = stops + 1
     /\ started' = [started EXCEPT ![e] = FALSE]
     /\ cancelled' = [cancelled EXCEPT ![e] = TRUE]
+    /\ lock' = IF StopWaits THEN "stop" ELSE "free"
+    /\ halted' = e
+    /\ waitJob' = inMem[e]
+    /\ stopped' = [stopped EXCEPT ![e] = TRUE]
     /\ UNCHANGED <<begun, retired, del, delOf, inMem, memState, runPc, savePending,
                    retries, removing, diskJob, diskData, added, removed, settledCount,
                    gateVars>>
+
+\* `halt_and_wait` returned: the collected tasks ended; `stop` lets go of `decided`.
+StopDone ==
+    /\ lock = "stop"
+    /\ waitJob => Quiet(halted)
+    /\ lock' = "free"
+    /\ UNCHANGED <<started, begun, retired, del, delOf, stops, halted, waitJob, stopped, jobVars,
+                   diskJob, diskData, added, removed, settledCount, gateVars>>
 
 \* `UsenetEngine::add` (a grab that got the engine from `ensure`, maybe out of the
 \* map since): under `disk_lock`, refused when retired; inserts the job, writes
@@ -192,6 +229,7 @@ Stop(e) ==
 AddJob(e) ==
     /\ begun[e]
     /\ ~retired[e]
+    /\ AddAfterStop \/ ~stopped[e]
     /\ ~added
     /\ added' = TRUE
     /\ inMem' = [inMem EXCEPT ![e] = TRUE]
@@ -358,19 +396,21 @@ RemoveLegacy(e) ==
 \* `halt_and_wait` begins.
 DelBegin(e) ==
     /\ del = "idle"
+    /\ lock = "free"
     /\ started[e]
     /\ del' = "halt" /\ delOf' = e
+    /\ lock' = "del" /\ halted' = e /\ waitJob' = inMem[e]
     /\ started' = [started EXCEPT ![e] = FALSE]
     /\ cancelled' = [cancelled EXCEPT ![e] = TRUE]
-    /\ UNCHANGED <<begun, retired, stops, inMem, memState, runPc, savePending, retries,
+    /\ UNCHANGED <<begun, retired, stops, stopped, inMem, memState, runPc, savePending, retries,
                    removing, diskJob, diskData, added, removed, settledCount, gateVars>>
 
 \* `halt_and_wait` returned: the job tasks it collected stopped.
 DelWaited ==
     /\ del = "halt"
-    /\ Quiet(delOf)
+    /\ waitJob => Quiet(delOf)
     /\ del' = "waited"
-    /\ UNCHANGED <<started, begun, retired, delOf, stops, jobVars, diskJob, diskData, added,
+    /\ UNCHANGED <<started, begun, retired, delOf, stops, lock, halted, waitJob, stopped, jobVars, diskJob, diskData, added,
                    removed, settledCount, gateVars>>
 
 \* `retire`: under `disk_lock`, mark retired (RetireMarks) and delete the jobs folder.
@@ -379,16 +419,18 @@ DelRetire ==
     /\ del' = "done"
     /\ retired' = IF RetireMarks THEN [retired EXCEPT ![delOf] = TRUE] ELSE retired
     /\ diskJob' = "none"
-    /\ UNCHANGED <<started, begun, delOf, stops, jobVars, diskData, added, removed,
+    /\ lock' = "free"
+    /\ UNCHANGED <<started, begun, delOf, stops, halted, waitJob, stopped, jobVars, diskData, added, removed,
                    settledCount, gateVars>>
 
 \* `UsenetRuntimes::remove` without a runtime (switched off): delete the folder.
 DelNoRuntime ==
     /\ del = "idle"
+    /\ lock = "free"
     /\ \A e \in Engines : ~started[e]
     /\ del' = "done"
     /\ diskJob' = "none"
-    /\ UNCHANGED <<started, begun, retired, delOf, stops, jobVars, diskData, added, removed,
+    /\ UNCHANGED <<started, begun, retired, delOf, stops, lock, halted, waitJob, stopped, jobVars, diskData, added, removed,
                    settledCount, gateVars>>
 
 \* `set_pause` of the client.
@@ -414,6 +456,7 @@ Resume ==
 Done ==
     /\ added \/ del = "done"
     /\ del \in {"idle", "done"}
+    /\ lock = "free"
     /\ \A e \in Engines :
            /\ \/ runPc[e] \in {"none", "done"}
               \/ paused /\ runPc[e] = "gate" /\ ~cancelled[e]
@@ -428,7 +471,7 @@ Next ==
            \/ StartDownload(e) \/ WriteStart(e) \/ WriteBack(e) \/ WriteFinish(e)
            \/ CancelRun(e) \/ RemoveStart(e) \/ RemoveFinish(e) \/ RemoveLegacy(e)
            \/ DelBegin(e)
-    \/ DelWaited \/ DelRetire \/ DelNoRuntime
+    \/ StopDone \/ DelWaited \/ DelRetire \/ DelNoRuntime
     \/ Pause \/ Resume
     \/ Done
 

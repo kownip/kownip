@@ -3,8 +3,8 @@
 (* Keeping a built-in Usenet downloader in step with its stored client    *)
 (* (`crates/acquisition/src/downloaders.rs` `sync`, `run`, `for_stream`;   *)
 (* `crates/download/src/engine_usenet/runtime.rs`                          *)
-(* `UsenetRuntimes::{ensure, stop, remove}`, `UsenetRuntime::apply`;       *)
-(* `engine_usenet/mod.rs` `BuiltinUsenet::engine`).                        *)
+(* `UsenetRuntimes::{syncing, ensure, start, stop, remove}`,               *)
+(* `UsenetRuntime::apply`; `engine_usenet/mod.rs` `BuiltinUsenet::engine`). *)
 (*                                                                         *)
 (* One client. `stored` is its row: enabled on account set "A" or "B",     *)
 (* "off" (switched off) or "gone" (deleted). `rt` is what the registry     *)
@@ -15,43 +15,48 @@
 (* each is one step here.                                                  *)
 (*                                                                         *)
 (* An administrator's change stores the row, then calls `sync`             *)
-(* (`sync_downloaders`). `sync` reads every client (`list_clients`), then  *)
-(* for this one: gone -> `remove`, off -> `stop`, else `ensure` with what  *)
-(* it read (`Syncs`). A grab, a poll or a stream (`Callers`) reads the     *)
-(* client (`get_client`, `on_demand_clients`), awaits other work (the NZB  *)
-(* from the indexer, other clients' items), then `BuiltinUsenet::engine`   *)
-(* refuses when the connection it read is off, else `ensure`s it; a client *)
-(* it found gone is not ensured.                                           *)
+(* (`sync_downloaders`). `sync` holds `syncing` from `list_clients` to its *)
+(* last change (`Syncs`); for this client: gone -> `remove`, off ->        *)
+(* `stop`, else `ensure` with what it read. Each records the decision in   *)
+(* `decided` under its lock (`dec`). A grab, a poll or a stream            *)
+(* (`Callers`) reads the client, awaits other work, then                   *)
+(* `BuiltinUsenet::engine` (refused when the connection it read is off) or *)
+(* `for_stream` calls `start`: `None` when the decision is not to run, the *)
+(* running downloader as it is, else one started on the decided config.    *)
 (*                                                                         *)
-(* ReadInLock = FALSE is the code: what `ensure` installs is what the      *)
-(* caller read before it took the lock. ReadInLock = TRUE (not the code:   *)
-(* the shape `apply_controls` already has for the pause and the limit)     *)
-(* reads the row inside the lock.                                          *)
+(* Broken variants: SyncsSerialized = FALSE (no `syncing` lock) and        *)
+(* StartStale = TRUE (`start` installs the caller's config, the `ensure`   *)
+(* of the adapter before `4c41ca01`): finding 9.                           *)
 (***************************************************************************)
 EXTENDS Naturals
 
 CONSTANTS
-    Syncs,       \* `sync` calls, one per administrator change
-    Callers,     \* grabs, polls, streams that read the client earlier
-    MaxEdits,    \* administrator changes
-    ReadInLock   \* BOOLEAN: FALSE = the code
+    Syncs,           \* `sync` calls, one per administrator change
+    Callers,         \* grabs, polls, streams that read the client earlier
+    MaxEdits,        \* administrator changes
+    SyncsSerialized, \* BOOLEAN: `sync` holds `syncing` (TRUE = the code)
+    StartStale       \* BOOLEAN: callers install what they read (FALSE = the code)
 
 Rows == {"A", "B", "off", "gone"}
 
 VARIABLES
     stored,  \* the client's row
     rt,      \* "none" | "A" | "B": the downloader the registry runs for it
+    dec,     \* "none" | "A" | "B": `decided` for it (the last sync's decision)
+    lk,      \* the `syncing` lock: "free" or the sync holding it
     edits,   \* changes made
     spc,     \* [Syncs -> "idle" | "ready" | "read" | "done"]
     srd,     \* [Syncs -> the row it read]
     cpc,     \* [Callers -> "idle" | "read" | "done"]
     crd      \* [Callers -> the row it read]
 
-vars == <<stored, rt, edits, spc, srd, cpc, crd>>
+vars == <<stored, rt, dec, lk, edits, spc, srd, cpc, crd>>
 
 TypeOK ==
     /\ stored \in Rows
     /\ rt \in {"none", "A", "B"}
+    /\ dec \in {"none", "A", "B"}
+    /\ lk \in Syncs \union {"free"}
     /\ edits \in 0..MaxEdits
     /\ spc \in [Syncs -> {"idle", "ready", "read", "done"}]
     /\ srd \in [Syncs -> Rows]
@@ -62,6 +67,8 @@ TypeOK ==
 Init ==
     /\ stored = "A"
     /\ rt = "A"
+    /\ dec = "A"
+    /\ lk = "free"
     /\ edits = 0
     /\ spc = [y \in Syncs |-> "idle"]
     /\ srd = [y \in Syncs |-> "A"]
@@ -82,20 +89,25 @@ Edit(v) ==
            /\ spc' = [spc EXCEPT ![y] = "ready"]
     /\ stored' = v
     /\ edits' = edits + 1
-    /\ UNCHANGED <<rt, srd, cpc, crd>>
+    /\ UNCHANGED <<rt, dec, lk, srd, cpc, crd>>
 
-\* `sync`: `list_clients`.
+\* `sync`: takes `syncing`, then `list_clients`.
 SyncRead(y) ==
     /\ spc[y] = "ready"
+    /\ SyncsSerialized => lk = "free"
+    /\ lk' = IF SyncsSerialized THEN y ELSE lk
     /\ spc' = [spc EXCEPT ![y] = "read"]
     /\ srd' = [srd EXCEPT ![y] = stored]
-    /\ UNCHANGED <<stored, rt, edits, cpc, crd>>
+    /\ UNCHANGED <<stored, rt, dec, edits, cpc, crd>>
 
-\* `sync` for this client: `remove`, `stop`, or `run` -> `ensure`.
+\* `sync` for this client: `remove`, `stop`, or `run` -> `ensure`, each recording
+\* the decision under `decided`; then `syncing` is let go.
 SyncApply(y) ==
     /\ spc[y] = "read"
     /\ spc' = [spc EXCEPT ![y] = "done"]
-    /\ rt' = Want(IF ReadInLock THEN stored ELSE srd[y])
+    /\ rt' = Want(srd[y])
+    /\ dec' = Want(srd[y])
+    /\ lk' = IF SyncsSerialized THEN "free" ELSE lk
     /\ UNCHANGED <<stored, edits, srd, cpc, crd>>
 
 \* A grab, poll or stream reads the client.
@@ -103,17 +115,21 @@ CallerRead(g) ==
     /\ cpc[g] = "idle"
     /\ cpc' = [cpc EXCEPT ![g] = "read"]
     /\ crd' = [crd EXCEPT ![g] = stored]
-    /\ UNCHANGED <<stored, rt, edits, spc, srd>>
+    /\ UNCHANGED <<stored, rt, dec, lk, edits, spc, srd>>
 
-\* `BuiltinUsenet::engine`: refused when the connection it read is off (and nothing
-\* asks for a client it found gone); else `ensure` with that connection.
+\* `BuiltinUsenet::engine` / `for_stream`: refused when the connection it read is off
+\* (and nothing asks for a client it found gone); else `start` under `decided`:
+\* nothing when the decision is not to run, the running one as it is, else one on
+\* the decided config. StartStale: the caller's config is installed.
 CallerApply(g) ==
     /\ cpc[g] = "read"
     /\ cpc' = [cpc EXCEPT ![g] = "done"]
     /\ rt' = IF crd[g] \notin {"A", "B"} THEN rt
-             ELSE IF ReadInLock THEN Want(stored)
-             ELSE crd[g]
-    /\ UNCHANGED <<stored, edits, spc, srd, crd>>
+             ELSE IF StartStale THEN crd[g]
+             ELSE IF dec = "none" THEN rt
+             ELSE IF rt # "none" THEN rt
+             ELSE dec
+    /\ UNCHANGED <<stored, dec, lk, edits, spc, srd, crd>>
 
 AtRest ==
     /\ \A y \in Syncs : spc[y] \in {"idle", "done"}

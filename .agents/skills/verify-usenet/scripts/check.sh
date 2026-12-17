@@ -31,11 +31,10 @@ fi
 models=(
     "UsenetPoolAdmission:docs/tla/UsenetPoolAdmission.tla:docs/tla/UsenetPoolAdmission.cfg"
     "SegmentCache:docs/tla/SegmentCache.tla:docs/tla/SegmentCache.cfg"
-    # The code; fails while finding 8 is open (`stop` does not wait for the engine's tasks).
+    # The code; fails while finding 10 is open (a remove or an add under way across a stop).
     "UsenetDownloaderJobs:docs/tla/UsenetDownloaderJobs.tla:docs/tla/UsenetDownloaderJobs.cfg"
-    # The code without a switch-off: every other guard of the jobs.
-    "UsenetDownloaderJobs:docs/tla/UsenetDownloaderJobs.tla:docs/tla/UsenetDownloaderJobsNoStop.cfg"
-    # The code; fails while finding 9 is open (a caller that read the client earlier installs it).
+    # The code without the two overlaps of finding 10: every other guard of the jobs.
+    "UsenetDownloaderJobs:docs/tla/UsenetDownloaderJobs.tla:docs/tla/UsenetDownloaderJobsNoOverlap.cfg"
     "UsenetRuntimeSync:docs/tla/UsenetRuntimeSync.tla:docs/tla/UsenetRuntimeSync.cfg"
     "UsenetHealthFirstCheck:docs/tla/UsenetHealthFirstCheck.tla:docs/tla/UsenetHealthFirstCheck.cfg"
     # Safety of the pause and the speed limit (2 downloads), then its liveness (1 download).
@@ -82,6 +81,11 @@ done
 # `Deadlock` for a variant that must hang (TLC reports "Deadlock reached").
 must_fail=(
     "UsenetDownloaderJobs:docs/tla/UsenetDownloaderJobs.tla:docs/tla/UsenetDownloaderJobsRetireUnmarked.cfg:DeletedDownloaderLeavesNoJob"
+    # `stop` before 4c41ca01 (finding 8): returned without waiting for the engine's tasks.
+    "UsenetDownloaderJobs:docs/tla/UsenetDownloaderJobs.tla:docs/tla/UsenetDownloaderJobsStopNoWait.cfg:SettledAtMostOnce"
+    # Finding 9 before 4c41ca01: a caller installs the config it read; syncs not serialized.
+    "UsenetRuntimeSync:docs/tla/UsenetRuntimeSync.tla:docs/tla/UsenetRuntimeSyncStaleStart.cfg:RunningMatchesStoredAtRest"
+    "UsenetRuntimeSync:docs/tla/UsenetRuntimeSync.tla:docs/tla/UsenetRuntimeSyncUnserialized.cfg:RunningMatchesStoredAtRest"
     "UsenetDownloaderJobs:docs/tla/UsenetDownloaderJobs.tla:docs/tla/UsenetDownloaderJobsHeldUncancellable.cfg:Deadlock"
     # UsenetDownloadControlsOld.cfg is the code before the stale-timer fix (a resolved finding, see SKILL.md).
     "UsenetDownloadControls:docs/tla/UsenetDownloadControls.tla:docs/tla/UsenetDownloadControlsOld.cfg:ReleasedOnlyWhenOpen"
