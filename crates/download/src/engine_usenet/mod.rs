@@ -317,6 +317,9 @@ pub struct UsenetEngine {
     stopped: tokio_util::sync::CancellationToken,
     /// Adds, removes and job tasks in flight; closed when the engine halts.
     in_flight: Arc<InFlight>,
+    /// Tests: the next add waits here once its NZB is read ([`Self::hold_next_add`]).
+    #[cfg(test)]
+    add_hold: Mutex<Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>>,
     fast_start: Option<Arc<super::fast_start::Store>>,
     signals: Arc<Signals>,
     flow: Arc<Flow>,
@@ -468,6 +471,8 @@ impl UsenetEngine {
             retry_delays: Mutex::new(PROVIDER_RETRY_DELAYS.to_vec()),
             stopped: tokio_util::sync::CancellationToken::new(),
             in_flight: Arc::default(),
+            #[cfg(test)]
+            add_hold: Mutex::new(None),
             fast_start,
             signals,
             flow,
@@ -487,6 +492,25 @@ impl UsenetEngine {
     pub(super) async fn halt_and_wait(&self) {
         self.stopped.cancel();
         self.in_flight.close_and_wait().await;
+    }
+
+    /// Tests: holds the next [`Self::add`] once it has read its NZB, before it
+    /// saves the job. Answers when it got there, and the sender that lets it go on.
+    #[cfg(test)]
+    pub(super) fn hold_next_add(
+        &self,
+    ) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+        let (arrived, got_there) = std::sync::mpsc::channel();
+        let (go_on, release) = std::sync::mpsc::channel();
+        *self.add_hold.lock().expect("add hold") = Some((arrived, release));
+        (got_there, go_on)
+    }
+
+    /// Tests: whether a halt is waiting for work in flight.
+    #[cfg(test)]
+    pub(super) fn halt_waits(&self) -> bool {
+        let state = self.in_flight.state.lock().expect("in flight");
+        state.0 && state.1 > 0
     }
 
     /// Gives the fast start store new settings.
@@ -550,6 +574,11 @@ impl UsenetEngine {
         let work = self.in_flight.enter().ok_or_else(stopping)?;
         let xml = nzb::decompress(nzb_bytes).map_err(err)?;
         nzb::parse(&xml).map_err(err)?;
+        #[cfg(test)]
+        if let Some((arrived, release)) = self.add_hold.lock().expect("add hold").take() {
+            let _ = arrived.send(());
+            let _ = release.recv();
+        }
         let id = moss_platform::random::uuid_v4();
         let dir = self.folder.join(safe(category)).join(safe(name));
         // The insert and the first save are one step under `disk_lock`, so a

@@ -1424,47 +1424,57 @@ async fn a_remove_in_flight_when_switched_off_and_on_does_not_bring_the_job_back
 }
 
 /// An add still reading its NZB when the downloader is switched off and then
-/// deleted: the stop waits for it (or the add is refused), so the deleted
-/// downloader's folder gets no job file after the delete.
+/// deleted: the stop waits for it, so the deleted downloader's folder gets no
+/// job file after the delete.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_add_in_flight_when_switched_off_and_deleted_leaves_no_job_file() {
-    // An NZB large enough that reading it outlasts the stop and the delete.
-    let mut xml = String::from("<?xml version=\"1.0\"?>\n<nzb>\n");
-    xml.push_str("<file poster=\"p\" date=\"0\" subject=\"big.mkv\"><groups><group>a.b</group></groups><segments>");
-    for i in 0..300_000 {
-        write!(
-            xml,
-            "<segment bytes=\"16384\" number=\"{}\">big-{i}@example</segment>",
-            i + 1
-        )
-        .unwrap();
-    }
-    xml.push_str("</segments></file>\n</nzb>\n");
-    let xml = xml.into_bytes();
-
-    let nntp = LoopbackServer::start(Vec::new()).await.unwrap();
+    let data = mkv(ARTICLE * 2);
+    let articles = post("add-off-del", "movie.mkv", &data, ARTICLE);
+    let xml = nzb("movie.mkv", &articles, data.len());
+    let nntp = LoopbackServer::start(articles).await.unwrap();
     let folder = tempfile::tempdir().unwrap();
-    let runtimes = UsenetRuntimes::new(folder.path().to_path_buf());
+    let runtimes = Arc::new(UsenetRuntimes::new(folder.path().to_path_buf()));
     let runtime = runtimes
         .ensure(&downloader("dl", vec![server(nntp.addr().port())]))
         .await
         .unwrap();
-
-    let handle = tokio::runtime::Handle::current();
     let engine = Arc::clone(runtime.engine());
     drop(runtime);
-    let adding = std::thread::spawn(move || {
-        let _entered = handle.enter();
-        let _ = engine.add(&xml, "Big", "kownip", false, Verify::Header);
-    });
-    tokio::time::sleep(Duration::from_millis(20)).await;
 
-    runtimes.stop("dl").await;
-    runtimes.remove("dl").await;
+    // The add reads its NZB, then waits before it saves the job.
+    let (got_there, go_on) = engine.hold_next_add();
+    let adding = {
+        let handle = tokio::runtime::Handle::current();
+        let engine = Arc::clone(&engine);
+        std::thread::spawn(move || {
+            let _entered = handle.enter();
+            let _ = engine.add(&xml, "Held", "kownip", false, Verify::Header);
+        })
+    };
+    tokio::task::spawn_blocking(move || got_there.recv().unwrap())
+        .await
+        .unwrap();
+
+    // Switched off, then deleted, while the add is held: let it go on only once
+    // both are done, or once the stop waits for it.
+    let off_and_deleted = {
+        let runtimes = Arc::clone(&runtimes);
+        tokio::spawn(async move {
+            runtimes.stop("dl").await;
+            runtimes.remove("dl").await;
+        })
+    };
+    within(async {
+        while !off_and_deleted.is_finished() && !engine.halt_waits() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await;
+    go_on.send(()).unwrap();
+    within(off_and_deleted).await.unwrap();
     tokio::task::spawn_blocking(move || adding.join().unwrap())
         .await
         .unwrap();
-    tokio::time::sleep(Duration::from_millis(200)).await;
 
     let jobs = folder.path().join(".jobs").join(safe("dl"));
     let left: Vec<_> = std::fs::read_dir(&jobs)
