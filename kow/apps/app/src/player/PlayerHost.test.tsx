@@ -393,7 +393,7 @@ describe('PlayerHost', () => {
     expect(video().currentTime).toBe(300)
   })
 
-  it('a touch tap on the picture shows or hides the controls and never plays or pauses; a mouse click still pauses', async () => {
+  it('a touch tap on the picture shows or hides the controls; neither a tap nor a mouse click plays or pauses', async () => {
     await opened()
     await advanceUntil(() => !document.querySelector('.pl')!.hasAttribute('data-up'), IDLE_WAIT)
     expect(root()).not.toHaveAttribute('data-up') // playing, the controls have gone
@@ -409,10 +409,12 @@ describe('PlayerHost', () => {
     touchTap()
     fireEvent.click(screen.getByRole('button', { name: 'Back 10 seconds' }))
     expect(root()).toHaveAttribute('data-up')
-    // A mouse click on the picture pauses, as before.
+    // A mouse click on the picture does nothing, also after the double-click window.
     fireEvent.pointerDown(video(), { pointerType: 'mouse', pointerId: 1 })
     fireEvent.click(video())
-    expect(pauseMock).toHaveBeenCalledTimes(1)
+    await advance(DOUBLE_TAP_MS + 10)
+    expect(pauseMock).not.toHaveBeenCalled()
+    expect(playMock).not.toHaveBeenCalled()
   })
 
   /** A file with an English and a Spanish text subtitle, moss answering each pick with that track, and a video whose
@@ -648,16 +650,20 @@ describe('PlayerHost', () => {
     })
   })
 
-  it('pauses on a click while the picture is loading', async () => {
+  it('a click on the picture while it loads brings the buttons back without pausing; Pause then pauses', async () => {
     await opened()
     await fire(video(), 'waiting')
+    expect(root()).toHaveAttribute('data-hush')
     playMock.mockClear(); pauseMock.mockClear()
     fireEvent.click(video())
-    expect(pauseMock).toHaveBeenCalledTimes(1)
+    expect(root()).not.toHaveAttribute('data-hush')
+    expect(pauseMock).not.toHaveBeenCalled()
     expect(playMock).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+    expect(pauseMock).toHaveBeenCalledTimes(1)
   })
 
-  it('desktop double-click on right or left seeks by 10s every two clicks, supports slower 300ms double-clicks, and single click in center pauses immediately', async () => {
+  it('desktop double-click on right or left seeks by 10s every two clicks, supports slower 300ms double-clicks, and a single click never pauses', async () => {
     await opened()
     mockVideoRect()
     setTime(video(), 100)
@@ -683,13 +689,11 @@ describe('PlayerHost', () => {
     expect(pauseMock).not.toHaveBeenCalled()
     await advance(TALLY_MS + 10)
     tapVideo('mouse', 800)
-    await advance(DOUBLE_TAP_MS - 50)
+    await advance(DOUBLE_TAP_MS + 10)
+    tapVideo('mouse', 500) // the centre strip
+    await advance(DOUBLE_TAP_MS + 10)
     expect(pauseMock).not.toHaveBeenCalled()
-    await advance(60)
-    expect(pauseMock).toHaveBeenCalledTimes(1)
-    // Center strip (middle 20%) pauses/plays immediately without waiting for DOUBLE_TAP_MS.
-    tapVideo('mouse', 500)
-    expect(playMock).toHaveBeenCalledTimes(1)
+    expect(playMock).not.toHaveBeenCalled()
   })
 
   it('mobile double-tap with controls hidden seeks every two taps, keeps controls hidden, shows side tally, and single tap toggles controls after DOUBLE_TAP_MS', async () => {

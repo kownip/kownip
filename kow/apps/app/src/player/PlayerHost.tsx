@@ -355,7 +355,7 @@ function Player({ session, full, stage, onMinimize, onStop, onBack, onExpand, on
   // the picture that has just started (a click before it starts, when the browser held it back, still starts it).
   const locked = intro || (opening && playing)
   // While a seek or a rebuffer shows the ring, the play and skip buttons stay away so they do not sit on it. A click on the picture
-  // then pauses, and the paused picture stays paused when the load ends: the buttons come back (`peek`) until it plays again.
+  // brings them back (`peek`) until the load ends. A pause then (`pauseLoading`) stays a pause when the load ends.
   const [peek, setPeek] = useState(false)
   const ringing = started && !intro && (seeking || waiting)
   const hush = ringing && !peek
@@ -376,7 +376,11 @@ function Player({ session, full, stage, onMinimize, onStop, onBack, onExpand, on
     controller.save()
     playTitle({ id: target.id, title: target.title, sub: target.sub })
   }
-  const toggle = () => { if (!locked) controller.toggle() }
+  const toggle = () => {
+    if (locked) return
+    if (ringing && !controller.paused) pauseLoading()
+    else controller.toggle()
+  }
   const skipLabel = skipButtons && snap.segment && started && !intro && !hostOnly && snap.phase !== 'upnext' ? SKIP_LABELS[snap.segment.kind] : undefined
   const skip = (by: number) => {
     if (booting || hostOnly) return
@@ -395,7 +399,8 @@ function Player({ session, full, stage, onMinimize, onStop, onBack, onExpand, on
     canSeek: !booting && !locked && !hostOnly && !failed,
     up,
     onSingle: (touch, wasUp) => {
-      if (!touch) { if (hush) pauseLoading(); else toggle(); return }
+      // A mouse click on the picture does not play or pause: the buttons and Space do that.
+      if (!touch) { if (hush) setPeek(true); return }
       if (wasUp) { window.clearTimeout(idle.current); setUp(false) } else wake()
     },
     onSeek: (side, wasUp) => {
