@@ -100,6 +100,11 @@ body.dt-resizing * { cursor: col-resize !important; }
 .dt-scroll[data-overflow] .dt.dt-flat tbody tr[data-selected]:hover td.pinned { background: linear-gradient(rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.12)), var(--pinned-base); }
 .dt.dt-flat td.act { overflow: visible; text-align: right; }
 
+/* A row's detail (`renderDetail`): one cell across the columns, with no wash of its own. */
+.dt.dt-flat tbody tr.dt-detail td { height: auto; padding-top: 0; padding-bottom: 14px; }
+.dt.dt-flat tbody tr.dt-detail:hover td, .dt-scroll[data-overflow] .dt.dt-flat tbody tr.dt-detail:hover td { background: none; }
+.dt.dt-flat tbody tr[aria-expanded="true"] td { border-bottom-color: transparent; }
+
 /* The wide table becomes a card list before its first column gets squeezed. */
 @media (max-width: 1320px) {
   /* Cards never scroll sideways, so the wrapper must not be a scroll container at all: overflow-x:auto
@@ -128,6 +133,10 @@ body.dt-resizing * { cursor: col-resize !important; }
   .dt-scroll[data-overflow] .dt.dt-flat tbody tr[data-selected]:hover td.pinned { position: static; background: none; box-shadow: none; }
   .dt.dt-flat tbody tr:hover td:first-child,
   .dt.dt-flat tbody tr:hover td:last-child { border-radius: 0; }
+  /* A detail sits in the card of its row: no rule between them, and the row gives up its bottom padding. */
+  .dt.dt-flat tbody tr[aria-expanded="true"] { padding-bottom: 0; }
+  .dt.dt-flat tbody tr.dt-detail { display: block; padding-top: 4px; border-top: 0; }
+  .dt.dt-flat tbody tr.dt-detail td { padding: 0; }
 }
 
 /* Wide, scrolling table: the row's hover and selected wash is one strip drawn from the action

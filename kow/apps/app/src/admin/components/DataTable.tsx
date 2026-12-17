@@ -8,6 +8,7 @@
 
 import { SkeletonBar, usePhoneLayout } from '@kow/shared'
 import {
+  Fragment,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -107,6 +108,10 @@ export interface DataTableProps<Row, Id extends string = string> {
    * column is dragged, the others keep the width they had when the drag began.
    */
   fit?: boolean
+  /** A second line under a row, for a row whose id is in `expandedIds`: the page draws it, the table lays it across every
+      column. The row gets `aria-expanded`; the page decides what opens it (`onRowOpen`). */
+  renderDetail?: (row: Row) => ReactNode
+  expandedIds?: ReadonlySet<string>
 }
 
 const HOLD_MS = 450
@@ -158,6 +163,8 @@ export function DataTable<Row, Id extends string = string>({
   rowClassName,
   className,
   fit = false,
+  renderDetail,
+  expandedIds,
 }: DataTableProps<Row, Id>) {
   // A phone shows ten rows a page, unless the page offers its own page-size choice (then that choice holds).
   const phone = usePhoneLayout()
@@ -564,9 +571,12 @@ export function DataTable<Row, Id extends string = string>({
           {shownRows.map((row) => {
             const id = rowKey(row)
             const isSelected = selectedIds?.has(id) ?? false
+            const expanded = !!renderDetail && (expandedIds?.has(id) ?? false)
             return (
+              <Fragment key={id}>
               <tr
-                key={id}
+                data-row={id}
+                aria-expanded={renderDetail ? expanded : undefined}
                 className={rowClassName?.(row)}
                 data-selected={isSelected ? '' : undefined}
                 data-interactive={interactive ? '' : undefined}
@@ -627,6 +637,12 @@ export function DataTable<Row, Id extends string = string>({
                   </td>
                 ))}
               </tr>
+              {expanded && (
+                <tr className="dt-detail" data-detail-for={id}>
+                  <td colSpan={Math.max(1, visible.length)}>{renderDetail(row)}</td>
+                </tr>
+              )}
+              </Fragment>
             )
           })}
         </tbody>
