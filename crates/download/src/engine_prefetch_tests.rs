@@ -77,19 +77,6 @@ impl Setup {
         self.runtime.fast_start().expect("the store opened")
     }
 
-    /// Waits until the store holds `bytes`.
-    async fn stored(&self, bytes: u64) {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-        while self.store().stats().bytes < bytes {
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "stored: {:?}",
-                self.store().stats()
-            );
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    }
-
     /// Reads `a..b` through a stream and checks it came from the store.
     async fn served_from_store(&self, a: u64, b: u64) {
         use tokio::io::{AsyncReadExt, AsyncSeekExt};
@@ -124,7 +111,7 @@ async fn a_missing_article_fails_the_fill_and_stores_only_real_bytes() {
         .await
         .is_err());
     // The tail came first and is real; nothing of the head is stored.
-    s.stored(TAIL).await;
+    s.store().flushed().await;
     assert_eq!(s.store().stats().bytes, TAIL);
     s.served_from_store(size - TAIL, size).await;
 }

@@ -287,11 +287,9 @@ async fn deleting_one_of_two_usenet_clients_with_different_providers_needs_no_de
     let b_store = Arc::clone(b_runtime.fast_start().unwrap());
     b_store.put("aa01", 1024, 0, &[9u8; 64]);
     let b_dir = store_dir(env.usenet.folder(), &id_b);
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
-    while b_store.stats().bytes != 64 || !b_dir.join("aa01.meta").exists() {
-        assert!(tokio::time::Instant::now() < deadline, "fast_start stored");
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
+    b_store.flushed().await;
+    assert_eq!(b_store.stats().bytes, 64);
+    assert!(b_dir.join("aa01.meta").exists());
     assert!(b_dir.exists());
 
     let movie = env.movie("Film", true).await;

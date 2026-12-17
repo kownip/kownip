@@ -422,11 +422,8 @@ async fn the_sweep_keeps_live_layouts() {
     let live = e.layout.key().to_string();
     store.put(&live, 1 << 20, 0, &[1; 4096]);
     store.put("orphan", 1 << 20, 0, &[2; 4096]);
-    let deadline = tokio::time::Instant::now() + StdDuration::from_secs(10);
-    while store.stats().bytes < 8192 {
-        assert!(tokio::time::Instant::now() < deadline);
-        tokio::time::sleep(StdDuration::from_millis(20)).await;
-    }
+    store.flushed().await;
+    assert_eq!(store.stats().bytes, 8192);
 
     // The orphan goes, the live layout stays.
     let stores = [Arc::clone(&store)];
