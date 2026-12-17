@@ -803,13 +803,14 @@ async fn a_download_shows_in_the_snapshot_by_server_job_and_rate() {
     assert_eq!(snapshot.remaining_bytes, 0);
     assert_eq!(snapshot.downloads, 0);
 
-    // Every written byte is in the history, in the last seconds.
-    assert_eq!(snapshot.rate_history.iter().sum::<u64>(), data.len() as u64);
     // The server counted the articles of the check and of the download, and their bytes.
     let server = &snapshot.servers[0];
     assert!(server.articles.ok >= 8, "{:?}", server.articles);
     assert_eq!((server.articles.missing, server.articles.failed), (0, 0));
     assert!(server.bytes >= data.len() as u64);
+    // Every byte the server delivered, for the check and the download, is in the
+    // history, in the last seconds.
+    assert_eq!(snapshot.rate_history.iter().sum::<u64>(), server.bytes);
     assert_eq!(server.error, None);
     assert!(snapshot.warnings.is_empty(), "{:?}", snapshot.warnings);
 }

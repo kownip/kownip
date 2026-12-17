@@ -130,9 +130,11 @@ pub struct UsenetSnapshot {
     /// When a timed pause ends.
     pub resume_at: Option<SystemTime>,
     pub speed_limit_bytes_per_second: Option<u64>,
-    /// Bytes per second over every download, over the last few seconds.
+    /// Bytes per second its accounts delivered over the last few seconds, for every
+    /// download, stream, probe and check. Bytes a stream reads from the shared cache
+    /// or the fast start store are not in it (each stream's own rate has them).
     pub rate_bytes_per_second: u64,
-    /// Bytes written in each of the last 300 seconds, oldest first.
+    /// The bytes its accounts delivered in each of the last 300 seconds, oldest first.
     pub rate_history: Vec<u64>,
     /// What the downloads that are not over still have to fetch.
     pub remaining_bytes: u64,
@@ -302,7 +304,7 @@ impl UsenetRuntime {
     pub async fn snapshot(&self) -> UsenetSnapshot {
         let (now, wall) = (Instant::now(), SystemTime::now());
         let pause = self.flow.gate.current(wall);
-        let rate = self.flow.throughput.rate(now);
+        let rate = self.flow.collector.throughput.rate(now);
 
         let (jobs, remaining) = self.engine.job_snapshots(now);
         let (mut active, mut finished): (Vec<_>, Vec<_>) =
@@ -321,7 +323,7 @@ impl UsenetRuntime {
             },
             speed_limit_bytes_per_second: self.flow.limiter.rate(),
             rate_bytes_per_second: rate,
-            rate_history: self.flow.throughput.history(now),
+            rate_history: self.flow.collector.throughput.history(now),
             remaining_bytes: remaining,
             eta_seconds: (rate > 0 && remaining > 0).then(|| remaining.div_ceil(rate)),
             working_folder: self.shared.folder.clone(),

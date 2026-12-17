@@ -1017,7 +1017,6 @@ impl UsenetEngine {
         let mut jobs = self.jobs.lock().expect("jobs");
         let Some(job) = jobs.get_mut(id) else { return };
         if let State::Downloading { done: now_done } = &mut job.state {
-            self.flow.throughput.add(done.saturating_sub(*now_done), at);
             *now_done = done;
             job.articles = articles;
             job.rate.record(at, done);
