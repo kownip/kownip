@@ -1373,3 +1373,102 @@ async fn off_then_on_runs_a_job_in_one_downloader_at_a_time() {
     assert_eq!(item.status, ItemStatus::Completed, "{:?}", item.message);
     assert_eq!(downloaded(folder.path(), "Off.On"), data);
 }
+
+/// A remove still waiting for its job's task when the downloader is switched off
+/// then on: the stop waits for the remove, so the new downloader does not load
+/// the removed job from its saved file and run it again.
+#[tokio::test]
+async fn a_remove_in_flight_when_switched_off_and_on_does_not_bring_the_job_back() {
+    let data = mkv(ARTICLE * 8);
+    let articles = post("rm-off-on", "movie.mkv", &data, ARTICLE);
+    let xml = nzb("movie.mkv", &articles, data.len());
+    let nntp = LoopbackServer::start(articles.clone()).await.unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let runtimes = UsenetRuntimes::new(folder.path().to_path_buf());
+    let config = downloader("dl", vec![server(nntp.addr().port())]);
+    let old = runtimes.ensure(&config).await.unwrap();
+
+    let (arrived, _release) = nntp.hold_article(&articles[5].message_id);
+    let id = old
+        .engine()
+        .add(&xml, "Removed", "kownip", false, Verify::Full)
+        .unwrap();
+    within(arrived).await.unwrap();
+
+    // The remove takes the job out and waits for its task: polled once here, it
+    // goes on as a task of its own once this test yields.
+    let mut removing = {
+        let engine = Arc::clone(old.engine());
+        let id = id.clone();
+        Box::pin(async move { engine.remove(&id, true).await })
+    };
+    assert!(futures_util::poll!(removing.as_mut()).is_pending());
+    assert!(old.engine().items("kownip").is_empty());
+    let removing = tokio::spawn(removing);
+
+    runtimes.stop("dl").await;
+    let new = runtimes.ensure(&config).await.unwrap();
+    within(removing).await.unwrap().unwrap();
+
+    assert!(
+        new.engine().items("kownip").is_empty(),
+        "the removed job runs again"
+    );
+    let saved = folder
+        .path()
+        .join(".jobs")
+        .join(safe("dl"))
+        .join(format!("{id}.json"));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!saved.exists(), "the removed job was saved back");
+}
+
+/// An add still reading its NZB when the downloader is switched off and then
+/// deleted: the stop waits for it (or the add is refused), so the deleted
+/// downloader's folder gets no job file after the delete.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_add_in_flight_when_switched_off_and_deleted_leaves_no_job_file() {
+    // An NZB large enough that reading it outlasts the stop and the delete.
+    let mut xml = String::from("<?xml version=\"1.0\"?>\n<nzb>\n");
+    xml.push_str("<file poster=\"p\" date=\"0\" subject=\"big.mkv\"><groups><group>a.b</group></groups><segments>");
+    for i in 0..300_000 {
+        write!(
+            xml,
+            "<segment bytes=\"16384\" number=\"{}\">big-{i}@example</segment>",
+            i + 1
+        )
+        .unwrap();
+    }
+    xml.push_str("</segments></file>\n</nzb>\n");
+    let xml = xml.into_bytes();
+
+    let nntp = LoopbackServer::start(Vec::new()).await.unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let runtimes = UsenetRuntimes::new(folder.path().to_path_buf());
+    let runtime = runtimes
+        .ensure(&downloader("dl", vec![server(nntp.addr().port())]))
+        .await
+        .unwrap();
+
+    let handle = tokio::runtime::Handle::current();
+    let engine = Arc::clone(runtime.engine());
+    drop(runtime);
+    let adding = std::thread::spawn(move || {
+        let _entered = handle.enter();
+        let _ = engine.add(&xml, "Big", "kownip", false, Verify::Header);
+    });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+
+    runtimes.stop("dl").await;
+    runtimes.remove("dl").await;
+    tokio::task::spawn_blocking(move || adding.join().unwrap())
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let jobs = folder.path().join(".jobs").join(safe("dl"));
+    let left: Vec<_> = std::fs::read_dir(&jobs)
+        .map(|d| d.flatten().map(|e| e.path()).collect())
+        .unwrap_or_default();
+    assert!(left.is_empty(), "the deleted downloader got {left:?}");
+}

@@ -235,6 +235,70 @@ struct Saved {
     finished_ms: Option<i64>,
 }
 
+/// The work in flight on an engine that can write its saved jobs: adds, removes
+/// and job tasks. Closing it refuses new work; [`InFlight::close_and_wait`]
+/// returns once what was in flight has ended.
+#[derive(Default)]
+struct InFlight {
+    /// Closed, and how many are in flight.
+    state: Mutex<(bool, usize)>,
+    idle: tokio::sync::Notify,
+}
+
+impl InFlight {
+    /// Counts a new piece of work; `None` once closed.
+    fn enter(self: &Arc<Self>) -> Option<Working> {
+        let mut state = self.state.lock().expect("in flight");
+        if state.0 {
+            return None;
+        }
+        state.1 += 1;
+        Some(Working(Arc::clone(self)))
+    }
+
+    /// Refuses new work and waits until none is in flight.
+    async fn close_and_wait(&self) {
+        loop {
+            let idle = self.idle.notified();
+            tokio::pin!(idle);
+            idle.as_mut().enable();
+            {
+                let mut state = self.state.lock().expect("in flight");
+                state.0 = true;
+                if state.1 == 0 {
+                    return;
+                }
+            }
+            idle.await;
+        }
+    }
+}
+
+/// One piece of work counted in an [`InFlight`], until dropped.
+struct Working(Arc<InFlight>);
+
+impl Working {
+    /// Work this one starts (a job task an add spawns): counted even once
+    /// closed, as the close is still waiting for this one.
+    fn also(&self) -> Working {
+        self.0.state.lock().expect("in flight").1 += 1;
+        Working(Arc::clone(&self.0))
+    }
+}
+
+impl Drop for Working {
+    fn drop(&mut self) {
+        let idle = {
+            let mut state = self.0.state.lock().expect("in flight");
+            state.1 -= 1;
+            state.1 == 0
+        };
+        if idle {
+            self.0.idle.notify_waiters();
+        }
+    }
+}
+
 /// The jobs of one downloader, on its [`UsenetRuntime`]'s NNTP client, with the
 /// segment cache and reader budget every downloader shares.
 pub struct UsenetEngine {
@@ -251,10 +315,17 @@ pub struct UsenetEngine {
     disk_lock: Mutex<bool>,
     retry_delays: Mutex<Vec<Duration>>,
     stopped: tokio_util::sync::CancellationToken,
+    /// Adds, removes and job tasks in flight; closed when the engine halts.
+    in_flight: Arc<InFlight>,
     fast_start: Option<Arc<super::fast_start::Store>>,
     signals: Arc<Signals>,
     flow: Arc<Flow>,
     on_settled: Arc<RwLock<Option<Settled>>>,
+}
+
+/// What an add or a remove on a halted engine answers.
+fn stopping() -> Error {
+    Error::Refused("the downloader is stopping".into())
 }
 
 pub(super) async fn remove_store_dir(dir: PathBuf) {
@@ -396,6 +467,7 @@ impl UsenetEngine {
             disk_lock: Mutex::new(false),
             retry_delays: Mutex::new(PROVIDER_RETRY_DELAYS.to_vec()),
             stopped: tokio_util::sync::CancellationToken::new(),
+            in_flight: Arc::default(),
             fast_start,
             signals,
             flow,
@@ -409,20 +481,12 @@ impl UsenetEngine {
         self.stopped.cancel();
     }
 
-    /// Halts the engine and waits until every job task stopped, so nothing
-    /// writes the engine's saved jobs any more (see [`UsenetRuntimes::remove`]).
+    /// Halts the engine and waits until every add, remove and job task in flight
+    /// has ended; from then on it takes no new add or remove, so nothing writes
+    /// the engine's saved jobs any more (see [`UsenetRuntimes::stop`]).
     pub(super) async fn halt_and_wait(&self) {
         self.stopped.cancel();
-        let tasks: Vec<_> = self
-            .jobs
-            .lock()
-            .expect("jobs")
-            .values()
-            .filter_map(|j| j.task.clone())
-            .collect();
-        for task in tasks {
-            task.await;
-        }
+        self.in_flight.close_and_wait().await;
     }
 
     /// Gives the fast start store new settings.
@@ -483,6 +547,7 @@ impl UsenetEngine {
         on_demand: bool,
         verify: Verify,
     ) -> Result<String, Error> {
+        let work = self.in_flight.enter().ok_or_else(stopping)?;
         let xml = nzb::decompress(nzb_bytes).map_err(err)?;
         nzb::parse(&xml).map_err(err)?;
         let id = moss_platform::random::uuid_v4();
@@ -524,11 +589,12 @@ impl UsenetEngine {
         );
         self.write(&id);
         drop(disk);
-        self.spawn_run(&id);
+        self.spawn_run(&id, work.also());
         Ok(id)
     }
 
-    fn spawn_run(self: &Arc<Self>, id: &str) {
+    /// Runs job `id` in a task of its own, counted in flight by `work`.
+    fn spawn_run(self: &Arc<Self>, id: &str, work: Working) {
         let mut jobs = self.jobs.lock().expect("jobs");
         let Some(job) = jobs.get_mut(id) else {
             return;
@@ -538,6 +604,7 @@ impl UsenetEngine {
         let job_id = id.to_string();
         let handle = tokio::spawn(async move {
             engine.run(job_id, cancel).await;
+            drop(work);
         });
         job.task = Some(
             async move {
@@ -858,7 +925,10 @@ impl UsenetEngine {
             );
         }
         for id in unfinished {
-            self.spawn_run(&id);
+            let Some(work) = self.in_flight.enter() else {
+                return;
+            };
+            self.spawn_run(&id, work);
         }
     }
 
@@ -1140,6 +1210,7 @@ impl UsenetEngine {
 
     /// Forgets a job, cancels any active work, and deletes its folder when `delete_files`.
     pub async fn remove(&self, id: &str, delete_files: bool) -> Result<(), Error> {
+        let _work = self.in_flight.enter().ok_or_else(stopping)?;
         let job = self.jobs.lock().expect("jobs").remove(id);
         if let Some(job) = &job {
             job.cancel.cancel();
