@@ -1,0 +1,16 @@
+diff --git a/crates/playback/src/selection/mod.rs b/crates/playback/src/selection/mod.rs
+--- a/crates/playback/src/selection/mod.rs
++++ b/crates/playback/src/selection/mod.rs
+@@ -640,7 +640,11 @@
+     // stream at all, so a remux of it is never returned. When only the audio is
+     // outside, it is converted alone and the video stays a remux; the full
+     // transcode follows, and a refusal of both is cannot_play.
+-    let audio_excluded = !audio_fits_profile(&info.tracks, audio, profile);
++    let audio_excluded = !audio_fits_profile(
++        &info.tracks,
++        choose_audio(&info.tracks, &prefs.audio_languages, true),
++        profile,
++    );
+     // A file over the bitrate cap needs its video re-encoded, whatever its
+     // codec.
+     let video_excluded =

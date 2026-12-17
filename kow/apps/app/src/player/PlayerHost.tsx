@@ -5,8 +5,8 @@ import type { ErrorDescription } from '@kow/shared'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { readStored, writeStored, useStored, AudioIcon, BackIcon, CastIcon, FullscreenIcon, MiniPlayerIcon, MutedIcon, NextEpisodeIcon, OpenPlayerIcon, PauseIcon, PlayIcon, PrevEpisodeIcon, ResizeIcon, SkipBackIcon, SkipForwardIcon, CloseIcon, ConfirmDialog, DisclosureChevronIcon, ErrorDialog, Preview, WarningIcon, QualityIcon, SettingsIcon, SubtitlesIcon, VolumeIcon, serverInfoQuery, reducedMotion } from '@kow/shared'
 import { KeyList } from '../help/KeyList'
-import { PROFILE, QUALITIES, reportPlayback, requestPlayback, saveProgress, stopPlayback, saveSubtitle, saveItemAudio, type Quality, type SubtitlePick } from '../title/playback'
-import { audioChoices, heightClass, resolution, subtitleChoices } from '../title/specs'
+import { PROFILE, QUALITIES, audioPickFor, reportPlayback, requestPlayback, saveProgress, stopPlayback, saveSubtitle, saveItemAudio, type AudioPick, type Quality, type SubtitlePick } from '../title/playback'
+import { audioChoices, heightClass, resolution, subtitleChoices, type AudioChoice } from '../title/specs'
 import { OpenItemContext, PlayContext, PlayLoadingContext, useRawPlay, type PlayFn } from './context'
 import { adjacentEpisodes, nextUpOf, targetFromNext, type EpisodeTarget } from './upNext'
 import { watchChanged } from '../changed'
@@ -184,7 +184,7 @@ function Player({ session, full, stage, onMinimize, onStop, onBack, onExpand, on
   const autoplayNext = playbackPref.data?.autoplay_next_episode ?? PLAYBACK_DEFAULTS.autoplay_next_episode
   const rememberVolume = playbackPref.data?.remember_volume ?? PLAYBACK_DEFAULTS.remember_volume
   // Once, when the saved choices, the playback preference and the current file have loaded, the first stream is asked for.
-  const [initial, setInitial] = useState<{ quality?: Quality; audio?: string; subtitle?: SubtitlePick }>()
+  const [initial, setInitial] = useState<{ quality?: Quality; audio?: AudioPick; subtitle?: SubtitlePick }>()
   if (!initial && !savedSubtitle.isPending && !savedAudio.isPending && !playbackPref.isPending && !files.isPending) {
     const saved = savedSubtitle.data
     const file = files.data?.files.find((f) => f.playable) ?? files.data?.files[0]
@@ -193,7 +193,7 @@ function Player({ session, full, stage, onMinimize, onStop, onBack, onExpand, on
     const pref = playbackPref.data?.quality
     const height = heightClass(file?.tracks.find((t) => t.type === 'video'))
     const cap = QUALITIES.find((q) => q.id === pref)?.height
-    setInitial({ quality: cap && height && cap >= height ? 'original' : pref, audio: savedAudio.data ?? undefined, subtitle: fits ? saved.pick : undefined })
+    setInitial({ quality: cap && height && cap >= height ? 'original' : pref, audio: audioPickFor(savedAudio.data, file), subtitle: fits ? saved.pick : undefined })
   }
   // With Remember volume on, the first stream starts at the volume last used on this device.
   const startVolume = useEffectEvent(() => { if (rememberVolume) controller.setVolume(readStored(PLAYER_VOLUME)) })
@@ -210,7 +210,7 @@ function Player({ session, full, stage, onMinimize, onStop, onBack, onExpand, on
   // A new subtitle in the address (a Play with a track) is the viewer's pick.
   useEffect(() => { if (session.subtitle) controller.setSubtitle(session.subtitle) }, [controller, session.subtitle])
 
-  // Moss picks an audio track by language, so a track without one cannot be asked for. The menu shows only when there is a choice.
+  // One row per audio track: moss plays the track the viewer picks by its number.
   const audios = audioChoices(files.data?.files.find((f) => f.playable) ?? files.data?.files[0])
   const file = files.data?.files.find((f) => f.playable) ?? files.data?.files[0]
   const fits = (codec: string | undefined, allowed: string[]) => !codec || allowed.includes(codec.toLowerCase())
@@ -446,10 +446,12 @@ function Player({ session, full, stage, onMinimize, onStop, onBack, onExpand, on
     controller.setSubtitle(next, n === activeSub ? undefined : n || undefined)
     void saveSubtitle(session.id, next, file?.id).then(() => queryClient.invalidateQueries({ queryKey: itemSubtitleKeys.one(session.id) })).catch(() => setToast("Couldn't save subtitle choice"))
   }
-  const pickAudio = (a: { number: number; language: string }) => {
-    if (a.number === activeAudio && audioPick === a.language) return
-    void saveItemAudio(session.id, a.language).then(() => queryClient.invalidateQueries({ queryKey: itemAudioKeys.one(session.id) })).catch(() => setToast("Couldn't save audio choice"))
-    controller.setAudio(a.language, a.number)
+  // A pick of the track that plays is saved, and the stream stays (unless another pick is still on its way).
+  const pickAudio = (a: AudioChoice) => {
+    if (!file) return
+    void saveItemAudio(session.id, { track: a.number, fileId: file.id, language: a.language }).then(() => queryClient.invalidateQueries({ queryKey: itemAudioKeys.one(session.id) })).catch(() => setToast("Couldn't save audio choice"))
+    const pending = audioPick && 'track' in audioPick && audioPick.track !== activeAudio
+    if (a.number !== activeAudio || pending) controller.setAudio({ track: a.number, fileId: file.id })
   }
   const minimize = () => { if (document.fullscreenElement) void document.exitFullscreen(); controller.save(); onMinimize() }
 

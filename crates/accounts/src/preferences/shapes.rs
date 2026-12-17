@@ -427,11 +427,31 @@ fn language_document(map: &Map<String, Value>) -> Check {
     language(map, "", "language")
 }
 
-/// The choices for one item: a subtitle pick and the audio language.
+/// The choices for one item: a subtitle pick, the audio language and the audio
+/// track picked of one file.
 fn item_subtitle(map: &Map<String, Value>) -> Check {
-    top(map, &["pick", "fileId", "audioLanguage"])?;
+    top(
+        map,
+        &[
+            "pick",
+            "fileId",
+            "audioLanguage",
+            "audioTrack",
+            "audioFileId",
+        ],
+    )?;
     text(map, "", "fileId", MAX_ID, "a file id", id_ok)?;
     language(map, "", "audioLanguage")?;
+    whole(map, "", "audioTrack", 1, 4096)?;
+    text(map, "", "audioFileId", MAX_ID, "a file id", id_ok)?;
+    if map.contains_key("audioTrack") != map.contains_key("audioFileId") {
+        return Err(fail(
+            "audioTrack".to_string(),
+            Expected::Object,
+            Got::Invalid,
+            "audioTrack and audioFileId must both be set or both be left out".to_string(),
+        ));
+    }
     if let Some(pick) = sub(map, "", "pick", &["off", "track", "burn"])? {
         if pick.len() != 1 {
             return Err(fail(

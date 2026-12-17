@@ -1,0 +1,24 @@
+diff --git a/crates/playback/src/selection/mod.rs b/crates/playback/src/selection/mod.rs
+--- a/crates/playback/src/selection/mod.rs
++++ b/crates/playback/src/selection/mod.rs
+@@ -502,15 +502,11 @@
+     validate_audio_track(&info.tracks, prefs.audio_track)?;
+ 
+     let video = choose_video(&info.tracks, profile);
+-    let audio = if prefs.audio_track > 0 {
+-        prefs.audio_track
+-    } else {
+-        choose_audio(
+-            &info.tracks,
+-            &prefs.audio_languages,
+-            !defaults.audio_no_default_track,
+-        )
+-    };
++    let audio = choose_audio(
++        &info.tracks,
++        &prefs.audio_languages,
++        !defaults.audio_no_default_track,
++    );
+     let mut subtitle = choose_subtitle(&info.tracks, audio, &prefs, false);
+     if prefs.subtitle_track > 0 {
+         subtitle = prefs.subtitle_track;

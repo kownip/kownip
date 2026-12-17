@@ -881,13 +881,16 @@ fn engine() -> impl Strategy<Value = Engine> {
         )
 }
 
-/// A request: the quality, the burn-in track and the subtitle mode.
+/// A request: the quality, the burn-in track, the subtitle mode, the audio
+/// language and an explicit audio track (0 for none; a number past the file's
+/// audio tracks is a request error).
 #[derive(Debug, Clone)]
 struct Request {
     quality: &'static str,
     burn: i64,
     subtitle_mode: &'static str,
     audio_language: Option<&'static str>,
+    audio_track: i64,
 }
 
 fn request() -> impl Strategy<Value = Request> {
@@ -904,13 +907,17 @@ fn request() -> impl Strategy<Value = Request> {
         select(&[0i64, 0, 0, 1, 2][..]),
         select(&["off", "on", "forced"][..]),
         select(&[None, Some("en"), Some("ja")][..]),
+        select(&[0i64, 0, 0, 1, 2, 3][..]),
     )
-        .prop_map(|(quality, burn, subtitle_mode, audio_language)| Request {
-            quality,
-            burn,
-            subtitle_mode,
-            audio_language,
-        })
+        .prop_map(
+            |(quality, burn, subtitle_mode, audio_language, audio_track)| Request {
+                quality,
+                burn,
+                subtitle_mode,
+                audio_language,
+                audio_track,
+            },
+        )
 }
 
 // ---------------------------------------------------------------------------
@@ -935,6 +942,7 @@ fn negotiate(
         subtitle_languages: Vec::new(),
         subtitle_mode: request.subtitle_mode.into(),
         subtitle_track: 0,
+        audio_track: request.audio_track,
     };
     match select_with_defaults(
         &file.info,
@@ -950,7 +958,12 @@ fn negotiate(
             let stream = delivered(file, &selection);
             Some((selection, stream))
         }
-        Err(Error::CannotPlay(_) | Error::InvalidSubtitle(_) | Error::Invalid(_)) => None,
+        Err(
+            Error::CannotPlay(_)
+            | Error::InvalidSubtitle(_)
+            | Error::InvalidAudio(_)
+            | Error::Invalid(_),
+        ) => None,
     }
 }
 
@@ -1032,6 +1045,15 @@ fn outcome(engine: &Engine, profile: &ClientProfile, file: &File, request: &Requ
     let Some((selection, stream)) = negotiate(engine, profile, file, request) else {
         return Outcome::Fine;
     };
+    // N2: an explicit audio track is the one the stream carries.
+    if request.audio_track > 0
+        && (selection.audio != request.audio_track || selection.target.audio != request.audio_track)
+    {
+        return Outcome::Broken(format!(
+            "the request named audio track {}, the stream carries {} (target {})",
+            request.audio_track, selection.audio, selection.target.audio,
+        ));
+    }
     let Err(why) = fits(profile, &stream) else {
         return Outcome::Fine;
     };
@@ -1165,6 +1187,7 @@ fn exhaustive_client_plays_what_it_is_sent() {
         burn: 0,
         subtitle_mode: "off",
         audio_language: None,
+        audio_track: 0,
     };
     let subset = |names: &[&'static str], mask: u32| -> Vec<String> {
         names
@@ -1272,6 +1295,7 @@ fn open_findings_still_reproduce() {
         burn: 0,
         subtitle_mode: "off",
         audio_language: None,
+        audio_track: 0,
     };
     let one_file = |video: VideoFacts, audio: Option<AudioFacts>| {
         let (track, shown) = video_track(0, 1, &video, true);

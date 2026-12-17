@@ -1074,3 +1074,199 @@ async fn select_limits_rule_out_direct_play() {
 }
 
 mod negotiation;
+
+// --- an explicit audio track ---------------------------------------------
+
+/// Two English tracks (E-AC-3 5.1, the default, and AC-3 2.0) and a French
+/// AAC track.
+fn two_english_tracks() -> MediaInfo {
+    let audio = |index, number, codec, language, channels, default| {
+        let mut track = track(index, number, TRACK_AUDIO, codec, language);
+        track.default = default;
+        track.audio = Some(AudioInfo {
+            channels,
+            ..AudioInfo::default()
+        });
+        track
+    };
+    test_info(vec![
+        track(0, 1, TRACK_VIDEO, "h264", "und"),
+        audio(1, 1, "eac3", "eng", 6, true),
+        audio(2, 2, "ac3", "eng", 2, false),
+        audio(3, 3, "aac", "fra", 2, false),
+        track(4, 1, TRACK_SUBTITLE, "subrip", "eng"),
+    ])
+}
+
+/// A client that decodes all three audio codecs of [`two_english_tracks`].
+fn surround_profile() -> ClientProfile {
+    ClientProfile {
+        audio_codecs: vec!["aac".to_string(), "ac3".to_string(), "eac3".to_string()],
+        ..test_profile()
+    }
+}
+
+/// Answers every target with its own mode.
+fn mode_aware() -> impl Fn(&MediaInfo, &Target) -> moss_vodengine::Result<Verdict> {
+    |_info, target| {
+        let mode = if target.transcode.is_some() || target.audio_transcode.is_some() {
+            MODE_TRANSCODE
+        } else {
+            MODE_REMUX
+        };
+        Ok(Verdict {
+            ok: true,
+            mode: mode.to_string(),
+            ..Verdict::default()
+        })
+    }
+}
+
+fn pick_audio(track: i64, languages: &[&str]) -> Preferences {
+    Preferences {
+        audio_languages: languages.iter().map(|l| l.to_string()).collect(),
+        audio_track: track,
+        ..Preferences::default()
+    }
+}
+
+/// The track a request names is the one every kind of stream carries, over
+/// the request's languages and the server's default language.
+#[test]
+fn explicit_audio_track_wins_in_every_mode() {
+    let defaults = Defaults {
+        audio_language: "fra".to_string(),
+        ..Defaults::default()
+    };
+    let judge = mode_aware();
+    let cases: Vec<(&str, ClientProfile, &str, &str)> = vec![
+        (
+            "direct",
+            ClientProfile {
+                direct_containers: vec!["mkv".to_string()],
+                ..surround_profile()
+            },
+            QUALITY_ORIGINAL,
+            MODE_DIRECT,
+        ),
+        ("remux", surround_profile(), QUALITY_ORIGINAL, MODE_REMUX),
+        (
+            "transcode",
+            surround_profile(),
+            QUALITY_720P,
+            MODE_TRANSCODE,
+        ),
+    ];
+    for (name, profile, quality, mode) in cases {
+        for languages in [&[][..], &["eng"][..], &["fra"][..]] {
+            let got = select_with_defaults(
+                &two_english_tracks(),
+                &transcode_caps(),
+                &profile,
+                pick_audio(2, languages),
+                quality,
+                0,
+                &judge,
+                &defaults,
+            )
+            .unwrap_or_else(|e| panic!("{name} {languages:?}: {e}"));
+            assert_eq!(got.mode, mode, "{name} {languages:?}");
+            assert_eq!(got.audio, 2, "{name} {languages:?}");
+            assert_eq!(got.target.audio, 2, "{name} {languages:?}");
+        }
+    }
+}
+
+/// Without a track, the language picks the first English track, so the second
+/// one is reachable only by its number.
+#[test]
+fn language_alone_picks_the_first_track_of_it() {
+    let got = select(
+        &two_english_tracks(),
+        &test_caps(),
+        &surround_profile(),
+        pick_audio(0, &["eng"]),
+        QUALITY_ORIGINAL,
+        0,
+        &playable(),
+    )
+    .expect("remux");
+    assert_eq!((got.audio, got.target.audio), (1, 1));
+}
+
+/// The profile is checked against the track the request names, not the one
+/// the language would pick: an AC-3 track for an AAC-only client is converted
+/// alone, though the default track is AAC.
+#[test]
+fn explicit_audio_track_is_checked_against_the_profile() {
+    let mut info = two_english_tracks();
+    info.tracks.retain(|t| t.codec_name != "eac3");
+    info.tracks
+        .iter_mut()
+        .filter(|t| t.track_type == TRACK_AUDIO)
+        .for_each(|t| t.number -= 1);
+    // Now: 1 = AC-3 2.0 English, 2 = AAC French. Make the AAC track the default.
+    info.tracks
+        .iter_mut()
+        .for_each(|t| t.default = t.codec_name == "aac");
+    let profile = ClientProfile {
+        protocols: vec![PROTOCOL_HLS.to_string()],
+        packagers: vec![PACKAGER_FMP4.to_string()],
+        audio_codecs: vec!["aac".to_string()],
+        ..test_profile()
+    };
+    let judge = mode_aware();
+    let plain = select(
+        &info,
+        &audio_only_caps(),
+        &profile,
+        pick_audio(0, &[]),
+        QUALITY_ORIGINAL,
+        0,
+        &judge,
+    )
+    .expect("remux");
+    assert_eq!((plain.mode.as_str(), plain.audio), (MODE_REMUX, 2));
+    let got = select(
+        &info,
+        &audio_only_caps(),
+        &profile,
+        pick_audio(1, &[]),
+        QUALITY_ORIGINAL,
+        0,
+        &judge,
+    )
+    .expect("audio-only transcode");
+    assert_eq!(got.mode, MODE_TRANSCODE);
+    assert_eq!((got.audio, got.target.audio), (1, 1));
+    assert!(got.target.transcode.is_none(), "the video stays a remux");
+    assert_eq!(
+        got.target
+            .audio_transcode
+            .as_ref()
+            .map(|a| a.codec.as_str()),
+        Some("aac")
+    );
+}
+
+/// A number that is not an audio track of the file is a request error, also
+/// when another kind of track has that number.
+#[test]
+fn unknown_audio_track_is_invalid_audio() {
+    let mut info = two_english_tracks();
+    info.tracks
+        .push(track(5, 4, TRACK_SUBTITLE, "subrip", "fra"));
+    for number in [4, 9] {
+        let err = select(
+            &info,
+            &test_caps(),
+            &surround_profile(),
+            pick_audio(number, &[]),
+            QUALITY_ORIGINAL,
+            0,
+            &playable(),
+        )
+        .expect_err("invalid");
+        assert!(matches!(err, Error::InvalidAudio(_)), "{number}: {err:?}");
+    }
+}
