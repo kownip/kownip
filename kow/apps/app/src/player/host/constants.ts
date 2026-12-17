@@ -16,7 +16,8 @@ export const FADE_MS = 220 // the picture's fade-in (`--dur-base`), before it st
 export const HOLD_MS = 300 // how long the play button stays over the picture once it is playing, before it turns into Pause
 export const TALLY_MS = 900 // taps closer together than this add up in the skipped total
 export const TALLY_FADE_MS = 220 // the total's fade-out (`--dur-base`)
-export const DOUBLE_TAP_MS = 400 // taps within this window count as a double-tap or double-click to seek; single taps in the side zones wait this long so slower double-clicks do not pause playback
+export const DOUBLE_TAP_MS = 400 // two taps or clicks on the same side within this window seek
+export const TAP_ACT_MS = 200 // a single touch tap in a side zone acts after this long; a second tap until DOUBLE_TAP_MS still seeks. A mouse click waits the whole DOUBLE_TAP_MS, so that a double-click does not pause and then play
 export const LATE_MS = 700 // how long a shortcut's animations wait for the controls to come up (`--dur-base`), plus their own time
 export const EP_HOVER_MS = 900 // hover delay before showing the target episode preview card on Previous / Next
 

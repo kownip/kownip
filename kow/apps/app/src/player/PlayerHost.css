@@ -262,15 +262,13 @@ html[data-reduced-motion] .pl-ring:not([data-closing]) .pl-ring-arc { stroke-das
 @keyframes pl-hop-fwd { 35% { transform: rotate(32deg) scale(1.12); } }
 @keyframes pl-tally-pop { from { transform: translateY(6px) scale(.7); opacity: .4; } }
 
-/* A double-tap or double-click seek while controls are hidden shows the hop indicator on the tapped side. */
-.pl-side-hop { position: absolute; top: 50%; display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-radius: var(--radius-control); pointer-events: none; transform: translate(-50%, -50%); transition: opacity var(--dur-base) var(--ease-soft); animation: pl-side-in var(--dur-base) var(--ease-overshoot); --reduced-animation: var(--reduced-fade); }
+/* A double-tap or double-click seek while controls are hidden shows the total on the tapped side: plain text, as the
+   total beside the skip buttons when the controls are up. */
+.pl-side-hop { position: absolute; top: 50%; pointer-events: none; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; font-weight: 600; text-shadow: 0 1px 8px color-mix(in srgb, var(--ground) 70%, transparent); transform: translate(-50%, -50%); transition: opacity var(--dur-base) var(--ease-soft); animation: pl-side-in var(--dur-base) var(--ease-overshoot); --reduced-animation: var(--reduced-fade); }
 .pl-side-hop[data-dir="-1"] { left: 25%; }
 .pl-side-hop[data-dir="1"] { left: 75%; }
 .pl-side-hop[data-done] { opacity: 0; }
-.pl-side-hop .pl-hop { width: 20px; height: 20px; }
-.pl-side-hop svg { width: 100%; height: 100%; stroke-width: 1.4px; }
-.pl-side-hop svg * { vector-effect: non-scaling-stroke; }
-.pl-side-hop b { font-size: var(--fs-sm); font-variant-numeric: tabular-nums; animation: pl-tally-pop var(--dur-fast) var(--ease-out); }
+.pl-side-hop > span { display: inline-block; animation: pl-tally-pop var(--dur-base) var(--ease-overshoot); }
 @keyframes pl-side-in { from { opacity: 0; transform: translate(-50%, -50%) scale(.9); } }
 
 /* Every shortcut answers: a press on its button, and a readout for the volume keys and M. */

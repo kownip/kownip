@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, type MouseEvent, type PointerEvent } from 'react'
-import { DOUBLE_TAP_MS } from './constants'
+import { DOUBLE_TAP_MS, TAP_ACT_MS } from './constants'
 
 export type TapSide = 'left' | 'right'
 
@@ -14,17 +14,20 @@ export function tapSide(clientX: number, rect: { left: number; width: number }):
 
 type Gesture =
   | { kind: 'idle' }
-  | { kind: 'pending'; side: TapSide; timer: number; single: () => void }
+  | { kind: 'pending'; side: TapSide; timer: number; wasUp: boolean }
 
 export interface PictureTapOptions {
   enabled: boolean
   canSeek: boolean
   up: boolean
   onSingle: (touch: boolean, wasUp: boolean) => void
-  onSeek: (side: TapSide) => void
+  /** `wasUp`: the controls were up before the first tap. The seek puts them back that way, so a double-tap never shows or hides them. */
+  onSeek: (side: TapSide, wasUp: boolean) => void
 }
 
-/** Handles single-tap vs double-tap/double-click on the full player picture. */
+/** Handles single-tap vs double-tap/double-click on the full player picture. In a side zone, a touch tap acts after
+    TAP_ACT_MS and a mouse click after DOUBLE_TAP_MS. A second tap or click on the same side within DOUBLE_TAP_MS seeks,
+    also after the single-tap action ran. */
 export function usePictureTap(opts: PictureTapOptions) {
   const optsRef = useRef(opts)
   useLayoutEffect(() => {
@@ -62,11 +65,20 @@ export function usePictureTap(opts: PictureTapOptions) {
     }
 
     const schedulePending = (nextSide: TapSide) => {
+      if (!touch) {
+        const timer = window.setTimeout(() => {
+          gesture.current = { kind: 'idle' }
+          single()
+        }, DOUBLE_TAP_MS)
+        gesture.current = { kind: 'pending', side: nextSide, timer, wasUp }
+        return
+      }
       const timer = window.setTimeout(() => {
-        gesture.current = { kind: 'idle' }
         single()
-      }, DOUBLE_TAP_MS)
-      gesture.current = { kind: 'pending', side: nextSide, timer, single }
+        const close = window.setTimeout(() => { gesture.current = { kind: 'idle' } }, DOUBLE_TAP_MS - TAP_ACT_MS)
+        gesture.current = { kind: 'pending', side: nextSide, timer: close, wasUp }
+      }, TAP_ACT_MS)
+      gesture.current = { kind: 'pending', side: nextSide, timer, wasUp }
     }
 
     const g = gesture.current
@@ -77,7 +89,7 @@ export function usePictureTap(opts: PictureTapOptions) {
     window.clearTimeout(g.timer)
     if (g.side === side) {
       gesture.current = { kind: 'idle' }
-      optsRef.current.onSeek(side)
+      optsRef.current.onSeek(side, g.wasUp)
     } else {
       schedulePending(side)
     }
