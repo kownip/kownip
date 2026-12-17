@@ -2,13 +2,14 @@ import '../AcquisitionDownloads.css'
 import { useState, type FormEvent } from 'react'
 import { AddIcon, ApiError, DownloadIcon, Drawer, ErrorPanel, PlayIcon, SkeletonBar, Surface, useErrorToast, useToast, EmptyState } from '@kow/shared'
 import { canResume, indexerPause, useIndexers, useResumeIndexer, type Indexer } from '../../api/queries/indexers'
-import { clientEngineName, kindInfo, useClientItems, useClients, useFastStart, useDeleteMapping, useMappings, useSaveMapping, type DownloadClient } from '../../api/queries/downloadClients'
+import { kindInfo, useClientItems, useClients, useDeleteMapping, useMappings, useSaveMapping, type DownloadClient } from '../../api/queries/downloadClients'
+import { isDownloader, type Downloader, type DownloaderMode } from '../../api/queries/downloader'
 import { ClientModal } from '../../components/ClientModal'
-import { useNavigate } from '../../router'
-import { settingsPath } from '../downloader/settings/settingsLink'
+import { CreateDownloaderModal } from '../downloader/CreateDownloaderModal'
+import { DownloaderList } from '../downloader/DownloaderList'
 import { IndexerModal } from '../../components/IndexerModal'
 import { AddCard, SettingsCard } from '../../components/SettingsCard'
-import { byName, gigabytes } from '../acquisitionModel'
+import { byName } from '../acquisitionModel'
 import { bytes } from './queueModel'
 import { CLIENT_SECRET_UNREADABLE_TEXT, SECRET_UNREADABLE_TEXT } from '../../../queries/releases'
 
@@ -92,73 +93,70 @@ export function IndexersPanel() {
 
 // --- download clients --------------------------------------------------------------
 
-/** The fast start store of a built-in Usenet client: its use, or that it is off. */
-function FastStartChip({ client }: { client: DownloadClient }) {
-  const stats = useFastStart(client.id)
-  if (!stats.data) return null
-  if (!stats.data.enabled) return <span className="card-chip" data-muted><span className="card-chip-text">Fast start off</span></span>
-  return <span className="card-chip"><span className="card-chip-text">Fast start {gigabytes(stats.data.bytes_used)} / {gigabytes(stats.data.bytes_limit)} GB</span></span>
-}
-
-/** The download clients as cards, then the remote path mappings. A card's Queue action lists its downloads. */
+/** The Clients page: kownip's own downloaders first, a row each that opens its page; then the other programs as cards
+    that open their dialog, with the card that adds a client; then the remote path mappings. */
 export function ClientsPanel() {
   const toast = useToast()
-  const navigate = useNavigate()
   const clientsQ = useClients()
   const [open, setOpen] = useState<{ client?: DownloadClient } | null>(null)
+  const [making, setMaking] = useState<{ kind: Downloader['kind']; mode: DownloaderMode }>()
   const [queue, setQueue] = useState<DownloadClient>()
   if (clientsQ.isPending) return <Loading />
   if (clientsQ.isError && !clientsQ.data) return <ErrorPanel error={clientsQ.error} title="Couldn't load the download clients" onRetry={() => void clientsQ.refetch()} />
-  const clients = byName(clientsQ.data?.items ?? [])
-  // One editor for kownip's own clients: the Downloader's settings, at the server or at the torrent client.
-  const edit = (client: DownloadClient) => {
-    if (!kindInfo(client.kind).builtin) return setOpen({ client })
-    navigate(client.kind === 'usenet' ? settingsPath('servers', { server: client.id }) : settingsPath('torrent'))
-  }
+  const all = clientsQ.data?.items ?? []
+  const downloaders = byName(all.filter(isDownloader))
+  const external = byName(all.filter((c) => !isDownloader(c)))
+  const torrent = downloaders.find((c) => c.kind === 'torrent')
   return (
-    <>
-      <ul className="acq-cards" aria-label="Clients">
-        {clients.map((client) => {
-          const info = kindInfo(client.kind)
-          const unreadable = client.secret_problem === 'secret_unreadable'
-          return (
-            <SettingsCard
-              key={client.id}
-              name={client.name}
-              openLabel={`Edit ${client.name}`}
-              onOpen={() => edit(client)}
-              actions={[{ label: `Queue of ${client.name}`, icon: <DownloadIcon />, onPress: () => setQueue(client) }]}
-              status={{
-                dot: !client.enabled ? 'muted' : unreadable ? 'warning' : 'active',
-                segments: [clientEngineName(client.kind, client.on_demand), `Priority ${client.priority}`, client.enabled ? unreadable ? CLIENT_SECRET_UNREADABLE_TEXT : null : 'Off'],
-              }}
-            >
-              <span className="card-chips">
-                <span className="card-chip"><span className="card-chip-text">{info.protocol === 'usenet' ? 'Usenet' : 'Torrents'}</span></span>
-                {client.on_demand && <span className="card-chip"><span className="card-chip-text">On demand</span></span>}
-                {client.host && <span className="card-chip"><span className="card-chip-text">{client.host}{client.port ? `:${client.port}` : ''}</span></span>}
-                {client.kind === 'usenet' && <FastStartChip client={client} />}
-              </span>
-            </SettingsCard>
-          )
-        })}
-        <AddCard label="Add download client" icon={<AddIcon />} onPress={() => setOpen({})} />
-      </ul>
+    <div className="dlr-clients">
+      {downloaders.length > 0 && (
+        <section className="dlr-group" aria-labelledby="clients-builtin">
+          <h2 className="dlr-group-title" id="clients-builtin">Built-in downloaders</h2>
+          <DownloaderList clients={downloaders} />
+        </section>
+      )}
+      <section className="dlr-group" aria-labelledby="clients-external">
+        <h2 className="dlr-group-title" id="clients-external">{external.length > 0 ? 'External clients' : 'Add a client'}</h2>
+        <ul className="acq-cards" aria-label="External clients">
+          {external.map((client) => {
+            const info = kindInfo(client.kind)
+            const unreadable = client.secret_problem === 'secret_unreadable'
+            return (
+              <SettingsCard
+                key={client.id}
+                name={client.name}
+                openLabel={`Edit ${client.name}`}
+                onOpen={() => setOpen({ client })}
+                actions={[{ label: `Queue of ${client.name}`, icon: <DownloadIcon />, onPress: () => setQueue(client) }]}
+                status={{
+                  dot: !client.enabled ? 'muted' : unreadable ? 'warning' : 'active',
+                  segments: [info.label, `Priority ${client.priority}`, client.enabled ? unreadable ? CLIENT_SECRET_UNREADABLE_TEXT : null : 'Off'],
+                }}
+              >
+                <span className="card-chips">
+                  <span className="card-chip"><span className="card-chip-text">{info.protocol === 'usenet' ? 'Usenet' : 'Torrents'}</span></span>
+                  {client.host && <span className="card-chip"><span className="card-chip-text">{client.host}{client.port ? `:${client.port}` : ''}</span></span>}
+                </span>
+              </SettingsCard>
+            )
+          })}
+          <AddCard label="Add download client" icon={<AddIcon />} onPress={() => setOpen({})} />
+        </ul>
+      </section>
       <MappingsSection />
       {open && (
         <ClientModal
           key={open.client?.id ?? 'new'}
           client={open.client}
+          torrentTaken={torrent?.name}
           onClose={() => setOpen(null)}
           onSaved={(message) => { setOpen(null); toast(message) }}
-          onNative={({ protocol, onDemand }) => {
-            setOpen(null)
-            navigate(protocol === 'usenet' ? settingsPath('servers', { server: 'new', demand: onDemand }) : settingsPath('torrent', { demand: onDemand }))
-          }}
+          onNative={({ protocol, onDemand }) => { setOpen(null); setMaking({ kind: protocol, mode: onDemand ? 'on_demand' : 'download' }) }}
         />
       )}
+      {making && <CreateDownloaderModal kind={making.kind} mode={making.mode} clients={all} onClose={() => setMaking(undefined)} />}
       {queue && <QueueModal client={queue} onClose={() => setQueue(undefined)} />}
-    </>
+    </div>
   )
 }
 

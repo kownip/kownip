@@ -1,7 +1,7 @@
 import { useId, useState, type FormEvent } from 'react'
 import { type Library, useUpdateLibrary } from '../api/queries/libraries'
 import { mutationMessage } from '../api/jobActions'
-import { Drawer, FolderIcon, WatchTogetherIcon, MetadataIcon, SlidersIcon } from '@kow/shared'
+import { Drawer, FolderIcon, WatchPartyIcon, MetadataIcon, SlidersIcon } from '@kow/shared'
 import { ScheduleInput } from '../components/ScheduleInput'
 import { FactList, FactRow, Field, FormGroup, FormNotice, FormSections, ToggleList, ToggleRow, type FormSection } from '../components/ModalForm'
 import { KIND_LABEL, scheduleOf } from './librariesModel'
@@ -28,7 +28,7 @@ export function LibraryEditModal({ library, onClose }: LibraryEditModalProps) {
   const [scanSchedule, setScanSchedule] = useState(scheduleOf(library))
   const [scheduleOk, setScheduleOk] = useState(true)
   const [autoMetadata, setAutoMetadata] = useState(library.auto_metadata)
-  const [watchTogetherSharing, setWatchTogetherSharing] = useState(library.watch_together_sharing ?? false)
+  const [watchPartySharing, setWatchPartySharing] = useState(library.watch_party_sharing ?? false)
   const [nameError, setNameError] = useState<string>()
   const [formError, setFormError] = useState<string>()
 
@@ -60,7 +60,7 @@ export function LibraryEditModal({ library, onClose }: LibraryEditModalProps) {
       {
         id: library.id,
         // The sharing setting goes only when it changed, so saving a rename never touches it.
-        patch: { name: trimmed, scan_schedule: scanSchedule, auto_metadata: autoMetadata, ...(watchTogetherSharing !== (library.watch_together_sharing ?? false) ? { watch_together_sharing: watchTogetherSharing } : {}) },
+        patch: { name: trimmed, scan_schedule: scanSchedule, auto_metadata: autoMetadata, ...(watchPartySharing !== (library.watch_party_sharing ?? false) ? { watch_party_sharing: watchPartySharing } : {}) },
       },
       { onSuccess: onClose },
     )
@@ -133,15 +133,15 @@ export function LibraryEditModal({ library, onClose }: LibraryEditModalProps) {
     {
       id: sharingId,
       title: 'Sharing',
-      icon: <WatchTogetherIcon />,
+      icon: <WatchPartyIcon />,
       content: (
         <FormGroup title="Sharing" lead="Who else can watch titles from this library." columns={1}>
           <ToggleList>
             <ToggleRow
-              label="Allow sharing in Watch Together"
+              label="Allow sharing in Watch Party"
               hint="A host can share titles from this library with people who cannot open it."
-              checked={watchTogetherSharing}
-              onChange={(on) => { setWatchTogetherSharing(on); clearErrors() }}
+              checked={watchPartySharing}
+              onChange={(on) => { setWatchPartySharing(on); clearErrors() }}
             />
           </ToggleList>
         </FormGroup>

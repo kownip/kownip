@@ -29,5 +29,12 @@ node --no-warnings $V drive player-debug-info --phone
 
 ## Gotchas
 
+- The panel's `max-height` is `calc(100% - 210px)` (`PlayerHost.css`), a fixed 210px, while the panel and the foot
+  both grow with `--pl-ui` (up to 1.9x in windows from 1440x900). In a large window the panel may reach the foot;
+  `pd-stays` runs at 1280x800 and 390x844, where the scale is 1, so it does not see this.
+
 - A value that is not known has no row. `Download speed` shows only after HLS.js has measured a download.
 - On a phone the panel is limited to the space above the centre buttons, so its last rows need a scroll.
+- The Video row of the Stream section reads `H.264 · Direct play`, `H.264 · Direct stream` (a remux) or
+  `H.264 · Transcoding` (`kow/apps/app/src/player/trackNote.ts`). On 2026-12-17 the fresh film played as a remux
+  (Direct stream), which the journey did not allow before.

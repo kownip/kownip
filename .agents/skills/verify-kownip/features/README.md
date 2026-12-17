@@ -1,8 +1,9 @@
 # kownip verification map
 
 This folder is the maintained list of what kownip does for a user and what proves that it works. Read this index,
-then use the feature file as the recipe. The map covers search, the Home layout on wide windows, the ultrawide layout, the settings pages at every width, the Segments tab, the Reduce motion preference, player seeking, the Player settings page, the player subtitle size, the player's quality names and PGS subtitles, the player's debug info, the acquisition switch, what the app hides while acquisition is off, reporting problems to the admin (issues), signing in a device with a code, a 4K film from Usenet on demand on a new server, films downloaded from Usenet into a library on a real server
-(kn-dev), and the admin Insights page. Add other features with the same shape.
+then use the feature file as the recipe. The map covers search, the Home layout on wide windows, the ultrawide layout, the settings pages at every width, the Segments tab, the Reduce motion preference, player seeking, the Player settings page, the player subtitle size, the player's quality names and PGS subtitles, the player's debug info, the acquisition switch, what the app hides while acquisition is off, reporting problems to the admin (issues), signing in a device with a code, a 4K film from Usenet on demand on a new server, films, seasons, episodes and anime downloaded from Usenet into a
+library on a real server (kn-dev), the admin Insights page, every button and menu of a title page, and every control of
+the player. The Usenet features use a new title each run and delete the previous one (SKILL.md, A real server). Add other features with the same shape.
 
 ## Baseline preconditions
 
@@ -42,39 +43,34 @@ Each feature file starts with an H1 and one paragraph on what the user sees. The
 
 | Feature | File | Journey | Status |
 |---|---|---|---|
-| Keyboard focus ring only after an arrow key or Tab | [keyboard-ring.md](./keyboard-ring.md) | `keyboard-ring` | passes (2026-12-16, `launch --fresh`) |
-| Search pane on Home | [search-pane.md](./search-pane.md) | `search-pane` | passes (2026-12-14, after a reindex of the copied search index: see its Preconditions) |
-| Search page | [search-page.md](./search-page.md) | `search-page` | passes (2026-12-14) |
-| A title no library has: the request card | [search-request.md](./search-request.md) | `search-request` | passes (2026-12-14) |
-| System results for an admin | [search-admin.md](./search-admin.md) | `search-admin` | passes (2026-12-14) |
-| Search at phone width | [search-phone.md](./search-phone.md) | `search-phone --phone` | passes (2026-12-14) |
-| Home on wide windows: margins, hero under the bar, scale with the window | [home-layout.md](./home-layout.md) | `home-layout` | passes (2026-12-14) |
-| Reduce motion: only fades, desktop and phone | [reduce-motion.md](./reduce-motion.md) | `reduce-motion`, and `reduce-motion --phone` | passes (2026-12-14) |
-| Player seek interval and all seek methods | [player-seek.md](./player-seek.md) | `player-seek` | passes on desktop; `--phone` fails at `seek-mini` (2026-12-11 app bug, still on 2026-12-14) |
-| Player settings: Video and Audio rows that work, and the player following them | [player-settings.md](./player-settings.md) | `player-settings` | passes, desktop and `--phone` (2026-12-14) |
-| Player subtitle size against the picture when the window changes shape | [player-subtitle-size.md](./player-subtitle-size.md) | `player-subtitle-size` | passes (2026-12-14, after the format tags) |
-| Player quality names (4K, Original tag) and PGS subtitles drawn in the browser | [player-quality-pgs.md](./player-quality-pgs.md) | `player-quality-pgs` | passes (2026-12-14) |
-| Player debug info: the Other settings tab and the panel, desktop and phone | [player-debug-info.md](./player-debug-info.md) | `player-debug-info`, and `player-debug-info --phone`, after `launch --fresh` | passes (2026-12-14) |
-| Settings pages at ultrawide, desktop and phone: layout, width, no errors | [settings-pages.md](./settings-pages.md) | `settings-pages` | passes (2026-12-14) |
-| Ultrawide: Home and title heroes as the page backdrop, 2560x1080 and 3440x1440 | [ultrawide.md](./ultrawide.md) | `ultrawide`, `ultrawide --webkit`, then the Safari pass in the file | passes in Chrome and WebKit; Safari pass done by hand (2026-12-14) |
-| Segments tab of the Library settings, desktop and phone | [segments.md](./segments.md) | `segments`, and `segments --phone`, after `launch --fresh` | passes (2026-12-14) |
-| The acquisition switch (off, on, off) | [acquisition.md](./acquisition.md) | `acquisition`, after `launch --fresh` | fails at `acq-default` on the `usenet.layouts` app bug (2026-12-14, Gotchas); passes past it |
-| Nothing of acquisition while it is off, desktop and phone | [acquisition-hidden.md](./acquisition-hidden.md) | `acquisition-hidden`, and Bombadil `fuzz acquisition-off`, after `launch --fresh` | fails at `/admin/jobs` and in the admin fuzz on the `usenet.layouts` app bug (2026-12-14, see acquisition.md); passes past it, viewer fuzz passes |
-| Admin Insights: a play is recorded and every tab lays out at three widths | [admin-insights.md](./admin-insights.md) | `admin-insights`, after `launch --fresh` | passes (2026-12-14) |
-| Admin: one user's page, every tab at four widths, edit, disable | [admin-user.md](./admin-user.md) | `admin-user`, after `launch --fresh` | passes (2026-12-15) |
-| Admin Libraries cards: a running job in the header, read-only details, desktop and phone | [library-cards.md](./library-cards.md) | `library-cards`, and `library-cards --phone` | passes (2026-12-15) |
-| Issues: report a problem with a title or a playback error, and the admin reads it | [issues.md](./issues.md) | `issues`, and `issues --phone`, after `launch --fresh` | passes, desktop and `--phone` (2026-12-14) |
-| Device sign-in: approve a TV with a code in Preferences, desktop and phone | [device-sign-in.md](./device-sign-in.md) | `device-sign-in`, and `device-sign-in --phone`, after `launch --fresh` | passes, desktop and `--phone` (2026-12-15) |
-| Restart prompt: a setting that needs a restart shows a prompt on every admin page; Restart now restarts moss in place | [restart-prompt.md](./restart-prompt.md) | `restart-prompt`, and `restart-prompt --phone`, after `launch --fresh` (a fresh launch for each drive) | passes, desktop and `--phone` (2026-12-15) |
-| Home waits for a title's first metadata lookup, then fills in live | [home-waits-for-lookup.md](./home-waits-for-lookup.md) | `home-waits-for-lookup`, after `launch --fresh` | passes (2026-12-15) |
-| A new server gets a 4K film on demand and plays it (Chrome, WebKit) | [watch-on-demand-4k.md](./watch-on-demand-4k.md) | `watch-on-demand-4k`, after `launch --usenet`; `VERIFY_BROWSER=webkit` for Safari's engine | passes in Chrome and WebKit (2026-12-14, after the HDR10 fix in Gotchas); Safari is checked by hand |
-| A server downloads requested films from Usenet into a library: grab, check, download, import, counts, Insights, search, play | [download-movie-usenet.md](./download-movie-usenet.md) | `server/download.py` (`baseline`, `request`, `watch`, `verify`) and `server/play.mjs`, against kn-dev (not a `launch` run) | passes on kn-dev (2026-12-17): verify 25/25, play 12/12 |
-
-## Known drift (found 2026-12-17, not yet re-driven)
-
-Since `8340a2bc` (2026-12-15, title information modal) a search hit opens a details dialog instead of the title page;
-the page is behind the dialog's Open link. These journeys click a hit and expect `#/title/` at once, so they likely fail
-at that step until they click Open: `player-quality-pgs`, `player-seek`, `player-settings`, `player-subtitle-size`,
-`reduce-motion`, `search-page`, `search-pane`, `ultrawide`, `watch-on-demand-4k`. Their statuses above predate the
-change. Fix and re-drive them in the next `/pstack:maintain-verification-skill` pass (the working locator is in
-download-movie-usenet.md, Gotchas).
+| Keyboard focus ring only after an arrow key or Tab | [keyboard-ring.md](./keyboard-ring.md) | `keyboard-ring` | passes (2026-12-17, `launch --fresh`) |
+| Search pane on Home | [search-pane.md](./search-pane.md) | `search-pane` | passes (2026-12-17) only after a reindex of the copied search index: the copy had no library rows (app gap, see its Gotchas) |
+| Search page | [search-page.md](./search-page.md) | `search-page` | passes (2026-12-17) |
+| A title no library has: the request card | [search-request.md](./search-request.md) | `search-request` | passes (2026-12-17, after `req-cancel` was fixed) |
+| System results for an admin | [search-admin.md](./search-admin.md) | `search-admin` | passes (2026-12-17) |
+| Search at phone width | [search-phone.md](./search-phone.md) | `search-phone --phone` | passes (2026-12-17) |
+| Home on wide windows: margins, hero under the bar, scale with the window | [home-layout.md](./home-layout.md) | `home-layout` | passes (2026-12-17) |
+| Reduce motion: only fades, desktop and phone | [reduce-motion.md](./reduce-motion.md) | `reduce-motion`, and `reduce-motion --phone` | passes, desktop and `--phone` (2026-12-17) |
+| Player seek interval and all seek methods | [player-seek.md](./player-seek.md) | `player-seek` | passes on desktop; `--phone` fails at `seek-mini`: the mini player is under the title sheet (app bug, player-controls.md, Gotchas) (2026-12-17) |
+| Player settings: Video and Audio rows that work, and the player following them | [player-settings.md](./player-settings.md) | `player-settings` | passes, desktop and `--phone` (2026-12-17, after the phone tap on Open) |
+| Player subtitle size against the picture when the window changes shape | [player-subtitle-size.md](./player-subtitle-size.md) | `player-subtitle-size` | passes (2026-12-17) |
+| Player quality names (4K, Original tag) and PGS subtitles drawn in the browser | [player-quality-pgs.md](./player-quality-pgs.md) | `player-quality-pgs` | passes (2026-12-17) |
+| Player debug info: the Other settings tab and the panel, desktop and phone | [player-debug-info.md](./player-debug-info.md) | `player-debug-info`, and `player-debug-info --phone`, after `launch --fresh` | passes, desktop and `--phone` (2026-12-17, after `Direct stream` was allowed) |
+| Settings pages at ultrawide, desktop and phone: layout, width, no errors | [settings-pages.md](./settings-pages.md) | `settings-pages` | passes (2026-12-17, after the page cap was scaled by the page zoom) |
+| Ultrawide: Home and title heroes as the page backdrop, 2560x1080 and 3440x1440 | [ultrawide.md](./ultrawide.md) | `ultrawide`, `ultrawide --webkit`, then the Safari pass in the file | passes in Chrome and WebKit (2026-12-17, after the Home blur area and the card click were fixed); Safari pass done by hand (2026-12-14) |
+| Segments tab of the Library settings, desktop and phone | [segments.md](./segments.md) | `segments`, and `segments --phone`, after `launch --fresh` | passes, desktop and `--phone` (2026-12-17) |
+| The acquisition switch (off, on, off) | [acquisition.md](./acquisition.md) | `acquisition`, after `launch --fresh` | passes (2026-12-17, after the `admin/downloaders` route and the `Not monitored` wording) |
+| Nothing of acquisition while it is off, desktop and phone | [acquisition-hidden.md](./acquisition-hidden.md) | `acquisition-hidden`, and Bombadil `fuzz acquisition-off`, after `launch --fresh` | passes (2026-12-17, after the viewer series More menu and the `DENY` words); Bombadil fuzz not run on 2026-12-17 |
+| Admin Insights: a play is recorded and every tab lays out at three widths | [admin-insights.md](./admin-insights.md) | `admin-insights`, after `launch --fresh` | passes (2026-12-17) |
+| Admin: one user's page, every tab at four widths, edit, disable | [admin-user.md](./admin-user.md) | `admin-user`, after `launch --fresh` | passes (2026-12-17, after the zoom-aware geometry checks) |
+| Admin Libraries cards: a running job in the header, read-only details, desktop and phone | [library-cards.md](./library-cards.md) | `library-cards`, and `library-cards --phone` | passes, desktop and `--phone` (2026-12-17) |
+| Issues: report a problem with a title or a playback error, and the admin reads it | [issues.md](./issues.md) | `issues`, and `issues --phone`, after `launch --fresh` | passes, desktop and `--phone` (2026-12-17) |
+| Device sign-in: approve a TV with a code in Preferences, desktop and phone | [device-sign-in.md](./device-sign-in.md) | `device-sign-in`, and `device-sign-in --phone`, after `launch --fresh` | passes, desktop and `--phone` (2026-12-17) |
+| Restart prompt: a setting that needs a restart shows a prompt on every admin page; Restart now restarts moss in place | [restart-prompt.md](./restart-prompt.md) | `restart-prompt`, and `restart-prompt --phone`, after `launch --fresh` (a fresh launch for each drive) | passes, desktop and `--phone` (2026-12-17) |
+| Home waits for a title's first metadata lookup, then fills in live | [home-waits-for-lookup.md](./home-waits-for-lookup.md) | `home-waits-for-lookup`, after `launch --fresh` | passes (2026-12-17, after the stub restarts from the run's own binary) |
+| A new server gets a 4K film on demand and plays it (Chrome, WebKit) | [watch-on-demand-4k.md](./watch-on-demand-4k.md) | `watch-on-demand-4k`, after `launch --usenet`; `VERIFY_BROWSER=webkit` for Safari's engine | fails (2026-12-17, Top Gun: Maverick): no grab, the request search wanted nothing although 90 releases fit (app bug, Gotchas); passed in Chrome and WebKit on 2026-12-14; Safari is checked by hand |
+| A server downloads one requested 4K film from Usenet into a library (a new film each run; the previous one is deleted): grab, check, download, import, counts, Insights, search, play | [download-movie-usenet.md](./download-movie-usenet.md) | `server/download.py` (`pick`, `cleanup`, `baseline`, `request`, `watch`, `verify`) and `server/play.mjs`, against kn-dev (not a `launch` run) | passes on kn-dev (2026-12-17, Jurassic Park): verify 23/23, play 10/10 |
+| A server downloads a season pack, single episodes and absolute-numbered anime episodes from Usenet (a new series each run): folders, names, episode match, owned on the title page, play | [download-show-usenet.md](./download-show-usenet.md) | `server/download_show.py` and `server/play.mjs` (`VERIFY_EPISODES`), against kn-dev | fails on kn-dev (2026-12-17, The Bear, Mushoku Tensei): verify 27/42 on three app bugs (Gotchas), play 11/11 |
+| The player's opening: the big button and the controls do not flicker | [player-opening.md](./player-opening.md) | `player-opening`, after `launch --fresh` | passes (2026-12-17) |
+| Title page: every button and menu entry, one checked row after each pick, viewer and admin, desktop and phone | [title-actions.md](./title-actions.md) | `title-actions`, and `title-actions --phone`, after `launch --fresh` | passes on desktop; `--phone` fails at `ta-episode-admin.more.delete` (2026-12-17 app bug, Gotchas) |
+| Player: every control, key, Playback settings row, the mini player, episode steps and the error card | [player-controls.md](./player-controls.md) | `player-controls`, and `player-controls --phone`, after `launch --fresh` | fails at `pc-play-end` (desktop and phone) and `pc-mini` (phone) on two 2026-12-17 app bugs (Gotchas); everything else passes |

@@ -11,7 +11,7 @@ const ARTICLE: usize = 16 << 10;
 
 struct Env {
     db: dbtest::TestDb,
-    usenet: UsenetRuntime,
+    usenet: UsenetRuntimes,
     layout: StoredLayout,
     library: String,
     _folder: tempfile::TempDir,
@@ -19,7 +19,7 @@ struct Env {
 
 async fn env() -> Env {
     let folder = tempfile::tempdir().unwrap();
-    let usenet = UsenetRuntime::new(folder.path().to_path_buf());
+    let usenet = UsenetRuntimes::new(folder.path().to_path_buf());
     let data: Vec<u8> = (0..(4 * ARTICLE) as u32).map(|i| (i % 251) as u8).collect();
     let articles = post("rc", "a.mkv", &data, ARTICLE);
     let layout = StoredLayout::from_json(&plain_layout(&articles, data.len(), ARTICLE)).unwrap();
@@ -88,7 +88,8 @@ impl Env {
         .execute(db)
         .await
         .unwrap();
-        crate::testing::usenet_stream(db, &self.usenet, file_id, &self.layout, "a.mkv", None).await;
+        crate::testing::usenet_stream(db, &self.usenet, file_id, &self.layout, "a.mkv", None, None)
+            .await;
     }
 }
 
@@ -163,6 +164,7 @@ async fn a_blob_of_another_database_is_taken_over_and_its_file_marked() {
             size: e.layout.size(),
             name: "a.mkv".into(),
             job: Some("job".into()),
+            client: None,
         }
     );
 

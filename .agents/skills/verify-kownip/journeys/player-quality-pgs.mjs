@@ -40,7 +40,9 @@ export default async function playerQualityPgs({ page, app, expect, step, eviden
   step('pq-4k: a 4K film names its own picture "4K", tagged Original only while its video plays as it is')
   await page.setViewportSize({ width: 1280, height: 720 })
   await page.goto(app(`/search?q=${encodeURIComponent(FILM_QUERY)}`))
-  await page.getByRole('button', { name: new RegExp(`^${FILM}`) }).first().click()
+  await page.getByRole('region', { name: 'In your library', exact: true }).getByRole('button', { name: new RegExp(`^${FILM}`) }).first().click()
+  // A search hit opens its details dialog; the Open link goes to the title page (since 8340a2bc).
+  await page.getByRole('dialog').getByRole('link', { name: 'Open', exact: true }).click()
   await expect(page).toHaveURL(/#\/title\/[^/?]+/)
   const filmAnswer = page.waitForResponse((r) => PLAYBACK.test(r.url()) && r.request().method() === 'POST')
   await page.getByRole('button', { name: /^(Play|Resume|Continue)/ }).first().click()

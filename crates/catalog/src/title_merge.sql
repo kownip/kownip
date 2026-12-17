@@ -160,7 +160,7 @@ UPDATE segment_scope SET owner_id = (SELECT t.keep_id FROM title_merge t
     WHERE EXISTS (SELECT 1 FROM title_merge t
         WHERE t.kind = segment_scope.owner_kind AND t.drop_id = segment_scope.owner_id);
 
--- History, Watch Together rooms and segment runs.
+-- History, Watch Party rooms and segment runs.
 UPDATE title_history SET title_id = (SELECT t.keep_id FROM title_merge t
         WHERE t.kind = title_history.title_kind AND t.drop_id = title_history.title_id)
     WHERE EXISTS (SELECT 1 FROM title_merge t
@@ -168,8 +168,8 @@ UPDATE title_history SET title_id = (SELECT t.keep_id FROM title_merge t
 UPDATE title_history SET episode_id = (SELECT t.keep_id FROM title_merge t
         WHERE t.kind = 'episode' AND t.drop_id = title_history.episode_id)
     WHERE episode_id IN (SELECT drop_id FROM title_merge WHERE kind = 'episode');
-UPDATE watch_together_rooms SET item_id = (SELECT t.keep_id FROM title_merge t
-        WHERE t.kind IN ('movie', 'episode') AND t.drop_id = watch_together_rooms.item_id)
+UPDATE watch_party_rooms SET item_id = (SELECT t.keep_id FROM title_merge t
+        WHERE t.kind IN ('movie', 'episode') AND t.drop_id = watch_party_rooms.item_id)
     WHERE item_id IN (SELECT drop_id FROM title_merge WHERE kind IN ('movie', 'episode'));
 -- A merged season's episodes changed: its stored run no longer holds.
 DELETE FROM segment_runs WHERE season_id IN (

@@ -1187,9 +1187,11 @@ export interface paths {
          * Add a download client
          * @description A field that breaks a rule is `invalid_download_client`
          *     (`error.details.field` names it); an unknown `kind` is `invalid_kind`.
-         *     A name another client has (ignoring case) is
-         *     `download_client_name_taken`. Nothing is contacted: use
-         *     `testDownloadClient`.
+         *     A field that does not belong to the client's `mode` is 422
+         *     `field_not_for_mode`. A name another client has (ignoring case) is
+         *     `download_client_name_taken`. Only one built-in `torrent` client can
+         *     exist: a second is 409 `torrent_client_exists`. Nothing is contacted:
+         *     use `testDownloadClient`.
          */
         post: operations["createDownloadClient"];
         delete?: never;
@@ -1212,23 +1214,22 @@ export interface paths {
         /**
          * Replace a download client
          * @description Same checks as `createDownloadClient`. A `secret` left out keeps the
-         *     stored one; an empty one clears it. A `usenet` client whose host,
-         *     port or user name changes makes its `suspect` and `inconclusive`
-         *     stream files due for a health check now, with state `unknown`.
+         *     stored one; an empty one clears it. An account `password` left out
+         *     keeps the one stored for that account `id`. A built-in client keeps
+         *     its `kind` and `mode`, and an external client cannot become a
+         *     built-in one: such a change is 422 `mode_fixed`. When
+         *     an account of an `on_demand` client changes host, port or user name,
+         *     the client's `suspect` and `inconclusive` stream files are due for a
+         *     health check now, with state `unknown`. The client's jobs and fast
+         *     start store stay with the client.
          *
-         *     A change that takes a source away from library files (changing the
-         *     only enabled built-in `usenet` client to another kind or disabling
-         *     it, leaving no enabled built-in Usenet client, or changing the only
-         *     built-in `torrent` client to another kind) needs `dependents` while
-         *     files stream from that source or the client has open grabs (see
+         *     A change that takes a source away from library files (disabling the
+         *     last enabled `on_demand` built-in `usenet` client, or the `on_demand`
+         *     built-in `torrent` client) needs `dependents` while files
+         *     stream from that source or the client has open grabs (see
          *     `getDownloadClientDependents`); without it the answer is 409
-         *     `client_has_dependents` and nothing changes. Moving a `usenet` client
-         *     to another provider keeps the Usenet source in the Usenet engine's
-         *     provider pool and needs no `dependents`. When a built-in `usenet`
-         *     client's host, port or user name changes, its engine's jobs move to
-         *     the new provider account and go on; the old account's fast start
-         *     store is deleted. Creating or changing a client lets files whose
-         *     probe failed be probed again at once.
+         *     `client_has_dependents` and nothing changes. Creating or changing a
+         *     client lets files whose probe failed be probed again at once.
          *
          *     Each grab keeps the category it was sent with, and moss looks for it
          *     there: a change of `category` does not lose open downloads. While
@@ -1243,16 +1244,15 @@ export interface paths {
          * Delete a download client
          * @description Removes the client from moss; nothing is removed from the client.
          *     While library files stream from a source only this client provides
-         *     (the last enabled built-in `usenet` client, or the only built-in
-         *     `torrent` client), or the client has open grabs on that source (see
-         *     `getDownloadClientDependents`), `dependents` is required; without it
-         *     the answer is 409 `client_has_dependents` and nothing is deleted.
-         *     Deleting one of multiple enabled `usenet` clients (even with
-         *     different providers) leaves the Usenet engine's provider pool active
-         *     and requires no `dependents`. The Usenet engine of a provider no
-         *     other client has stops, and its fast start store is deleted. The
-         *     built-in torrent engine serves the whole server and keeps running
-         *     until restart. Open grabs of the client stay; they no longer name a
+         *     (the last enabled `on_demand` built-in `usenet` client, or the
+         *     `on_demand` built-in `torrent` client), or the client has open grabs
+         *     on that source (see `getDownloadClientDependents`), `dependents` is
+         *     required; without it the answer is 409 `client_has_dependents` and
+         *     nothing is deleted. Stream files of a deleted `on_demand` Usenet
+         *     client move to another enabled `on_demand` Usenet client, so they
+         *     need no `dependents`. A built-in client's engine stops, and its jobs
+         *     and fast start store are deleted. The built-in torrent engine keeps
+         *     running until restart. Open grabs of the client stay; they no longer name a
          *     client. While indexers or open requests (pending, wanted or grabbed)
          *     pin the client, the answer is 409 `client_in_use` (`details.indexers`
          *     lists `{id, name}`, `details.requests` the request ids) and nothing
@@ -1276,13 +1276,13 @@ export interface paths {
         /**
          * What depends on a download client
          * @description The library files that would lose their source if the client were
-         *     deleted: every on-demand Usenet stream file when it is the only
-         *     enabled built-in Usenet client (Usenet streams read from the Usenet
-         *     engine's provider pool, not a single client's provider), or every
-         *     on-demand torrent file when it is the only built-in torrent client.
-         *     A client that serves no on-demand files, a disabled Usenet client, or
-         *     one whose source another client also provides has no dependents (all
-         *     counts 0, also `open_grabs`).
+         *     deleted: every Usenet stream file when it is the only enabled
+         *     `on_demand` built-in Usenet client (a stream file is served by its
+         *     own client, else by any enabled `on_demand` Usenet client), or every
+         *     torrent stream file when it is the `on_demand` built-in torrent
+         *     client. A client that serves no stream files, a disabled Usenet
+         *     client, or one whose source another client also provides has no
+         *     dependents (all counts 0, also `open_grabs`).
          */
         get: operations["getDownloadClientDependents"];
         put?: never;
@@ -1329,11 +1329,10 @@ export interface paths {
         };
         /**
          * A Usenet client's fast start store
-         * @description What the fast start store of a built-in Usenet client holds. The
-         *     store belongs to the provider (host, port and user name), so clients
-         *     of one provider share it. When the provider's engine does not run,
-         *     the numbers come from the store's files and the engine is not
-         *     started; the read counters are then 0.
+         * @description What the fast start store of an `on_demand` built-in Usenet client
+         *     holds. Each such client has a store of its own. When the client's
+         *     engine does not run, the numbers come from the store's files and the
+         *     engine is not started; the read counters are then 0.
          */
         get: operations["getDownloadClientFastStart"];
         put?: never;
@@ -1349,7 +1348,68 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/admin/downloader": {
+    "/api/v1/admin/download-clients/{id}/live": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * What a built-in downloader is doing
+         * @description The full state of one built-in client, for its own page, which asks
+         *     every couple of seconds. `kind` says which shape it is. A Usenet
+         *     downloader lists its accounts in priority order, the primary first.
+         *     A disabled downloader answers with nothing running.
+         */
+        get: operations["getDownloaderLive"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/download-clients/{id}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Pause a built-in downloader
+         * @description Pauses one built-in client in `download` mode for `minutes` (1 to
+         *     1440), or until it is resumed when `minutes` is null or left out. A
+         *     pause that is already on is replaced. The pause is kept across a
+         *     restart. It holds new checks and download fetches of this client
+         *     only; other downloaders, playback and health checks go on. A paused
+         *     torrent client pauses its torrents. A `minutes` out of range is 400
+         *     `invalid_download_client` with `details.field` `minutes`. An
+         *     `on_demand` client has no pause (it would hold playback), and an
+         *     external client is paused in its own app: both are 409
+         *     `not_pausable`.
+         */
+        put: operations["pauseDownloader"];
+        post?: never;
+        /**
+         * Resume a built-in downloader
+         * @description Ends the client's pause. A client that is not paused stays as it
+         *     is. `on_demand` and external clients are 409 `not_pausable`.
+         */
+        delete: operations["resumeDownloader"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/downloaders": {
         parameters: {
             query?: never;
             header?: never;
@@ -1357,14 +1417,12 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * What the built-in download engines are doing
-         * @description The state of kownip's built-in Usenet downloader and torrent engine, for the
-         *     Downloader page, which asks every couple of seconds. `usenet` is `null` while
-         *     no built-in Usenet client is enabled, `torrent` while no built-in torrent
-         *     client is. The Usenet downloader has one entry in `servers` for each provider
-         *     (host, port and user name); built-in clients of one provider are one server.
+         * What each built-in downloader is doing
+         * @description A brief live state of every built-in client, enabled or not, for the
+         *     Clients list, which asks every couple of seconds. Ordered as
+         *     `listDownloadClients` orders them. External clients are not listed.
          */
-        get: operations["getDownloader"];
+        get: operations["listDownloaders"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1387,69 +1445,14 @@ export interface paths {
          * @description Signs in, reads the version and the folders finished downloads land
          *     in, maps each through the remote path mappings and checks that moss
          *     can read it. A qBittorrent client gets moss's category if it lacks
-         *     it. With `id`, a left-out `secret` uses the saved one. A client that
-         *     fails answers 200 with `ok: false`; only a bad body is a 4xx.
+         *     it. With `id`, a left-out `secret` uses the saved one. A built-in
+         *     `usenet` client tests one account: send exactly one in `accounts`.
+         *     With `id` and the account's `id`, a left-out `password` uses the
+         *     saved one. A client that fails answers 200 with `ok: false`; only a
+         *     bad body is a 4xx.
          */
         post: operations["testDownloadClient"];
         delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/downloader/settings": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * The built-in downloader's settings
-         * @description What the whole built-in downloader runs on, whichever servers it has:
-         *     the speed limit, how many articles a grab checks, PAR2 repair, what a
-         *     failed health check does, fast start and download ahead. These were
-         *     once set on each built-in Usenet client; a server update took them
-         *     from the first enabled one.
-         */
-        get: operations["getDownloaderSettings"];
-        /**
-         * Replace the built-in downloader's settings
-         * @description Replaces every setting; a field left out takes its default, and the
-         *     speed limit left out or null is no limit. The pause is not touched.
-         *     A change applies to the running downloader at once. A value out of
-         *     range is 400 `invalid_downloader_settings` with `details.field`.
-         */
-        put: operations["putDownloaderSettings"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/downloader/pause": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /**
-         * Pause the built-in downloader
-         * @description Pauses the downloader for `minutes` (1 to 1440), or until it is
-         *     resumed when `minutes` is null or left out. A pause that is already on
-         *     is replaced. The pause is kept across a restart. Playback and health
-         *     checks keep running.
-         */
-        put: operations["pauseDownloader"];
-        post?: never;
-        /**
-         * Resume the built-in downloader
-         * @description Ends a pause. A downloader that is not paused stays as it is.
-         */
-        delete: operations["resumeDownloader"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2635,9 +2638,9 @@ export interface paths {
          * @description Runs the health check of a Usenet stream file now (STAT of every
          *     segment, BODY of the first and 2 random ones) and answers its new
          *     health. The two-miss rule holds: a first miss gives `suspect`; only
-         *     a second miss in a row gives `unhealthy` and runs the downloader's
-         *     `on_unhealthy` action. When the release kept PAR2 volumes and the
-         *     downloader's `repair` is `on`, a second miss gives `repairing` instead
+         *     a second miss in a row gives `unhealthy` and runs the `on_unhealthy`
+         *     action of the file's client. When the release kept PAR2 volumes and
+         *     that client's `repair` is `on`, a second miss gives `repairing` instead
          *     and the repair runs in the background. When the action removed the
          *     file, `health` is null. A connection, login or time-out error gives
          *     `inconclusive`. A file that is not a live Usenet stream file is
@@ -4930,7 +4933,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/watch-together/rooms": {
+    "/api/v1/watch-party/rooms": {
         parameters: {
             query?: never;
             header?: never;
@@ -4949,10 +4952,10 @@ export interface paths {
          *     entries. Hidden rooms are listed only to members and invitees. Order:
          *     `invited`, `open`, `locked`, then by name.
          */
-        get: operations["listWatchTogetherRooms"];
+        get: operations["listWatchPartyRooms"];
         put?: never;
         /**
-         * Create a Watch Together room
+         * Create a Watch Party room
          * @description Creates a room that plays `item_id` and makes the caller its host. A
          *     user is in at most one room at a time. Without `name` the server picks
          *     one. `file_id` picks a file the way `startPlayback` does.
@@ -4961,14 +4964,14 @@ export interface paths {
          *     are null and its phase is `idle` until the host sends `set_item` on
          *     the socket. The response is the same.
          */
-        post: operations["createWatchTogetherRoom"];
+        post: operations["createWatchPartyRoom"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/v1/watch-together/rooms/current": {
+    "/api/v1/watch-party/rooms/current": {
         parameters: {
             query?: never;
             header?: never;
@@ -4980,7 +4983,7 @@ export interface paths {
          * @description The room the caller is a member of, so a client can open it again on
          *     start-up.
          */
-        get: operations["getCurrentWatchTogetherRoom"];
+        get: operations["getCurrentWatchPartyRoom"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4989,7 +4992,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/watch-together/rooms/by-code/{code}": {
+    "/api/v1/watch-party/rooms/by-code/{code}": {
         parameters: {
             query?: never;
             header?: never;
@@ -5003,7 +5006,7 @@ export interface paths {
          *     room answer the same 404. Wrong codes are limited to 5 per minute per
          *     user.
          */
-        get: operations["getWatchTogetherRoomByCode"];
+        get: operations["getWatchPartyRoomByCode"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5012,7 +5015,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/watch-together/rooms/{id}/invitable": {
+    "/api/v1/watch-party/rooms/{id}/invitable": {
         parameters: {
             query?: never;
             header?: never;
@@ -5029,7 +5032,7 @@ export interface paths {
          *     host-like member answers (the host, or a device of the acting host);
          *     any other caller, a missing room and an ended room get the same 404.
          */
-        get: operations["listWatchTogetherInvitable"];
+        get: operations["listWatchPartyInvitable"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5108,7 +5111,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/watch-together/rooms/{id}/ws": {
+    "/api/v1/watch-party/rooms/{id}/ws": {
         parameters: {
             query?: never;
             header?: never;
@@ -5125,7 +5128,7 @@ export interface paths {
          *     ignored, default ports 80 and 443 ignored), else 403
          *     `forbidden_origin`; a client without `Origin` (not a browser) is allowed.
          *     An unknown room is 404 and a wrong `code` counts toward the 5 per
-         *     minute limit of `getWatchTogetherRoomByCode` (429 `rate_limited`).
+         *     minute limit of `getWatchPartyRoomByCode` (429 `rate_limited`).
          *
          *     Frames are JSON text, `{"t": "<type>", ...}`, snake_case keys. Times
          *     are epoch milliseconds of the server clock, positions are
@@ -5157,8 +5160,8 @@ export interface paths {
          *     `members {members}`, `resync {}`, `error {code}`,
          *     `join_prompt {members}`, `share_prompt {kind: join|next|item, users:
          *     [{user_id, name}], item_id, shareable}`, `pending {reason: "approval"}`,
-         *     `removed {reason}`, `ended {reason}`. `room` is `WatchTogetherRoom` and each
-         *     member is `WatchTogetherMember`.
+         *     `removed {reason}`, `ended {reason}`. `room` is `WatchPartyRoom` and each
+         *     member is `WatchPartyMember`.
          *
          *     A room with no title has phase `idle` and null `item_id` and
          *     `file_id`. In `idle`, `play`, `pause`, `seek`, `next_now` and
@@ -5266,7 +5269,7 @@ export interface paths {
          *     has been silent for 45 s. When the socket closes the member goes
          *     offline but stays in the room.
          */
-        get: operations["connectWatchTogether"];
+        get: operations["connectWatchParty"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5275,7 +5278,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/admin/watch-together/rooms": {
+    "/api/v1/admin/watch-party/rooms": {
         parameters: {
             query?: never;
             header?: never;
@@ -5283,10 +5286,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Every Watch Together room
+         * Every Watch Party room
          * @description Every room, hidden ones included, with its code and members.
          */
-        get: operations["listAdminWatchTogetherRooms"];
+        get: operations["listAdminWatchPartyRooms"];
         put?: never;
         post?: never;
         delete?: never;
@@ -6027,8 +6030,8 @@ export interface paths {
         /**
          * Skip segments of a movie or episode
          * @description The segments of the file a playback start would pick, or of
-         *     `file_id`. Same access rule as the playback start; a Watch Together
-         *     room member passes `watch_together`.
+         *     `file_id`. Same access rule as the playback start; a Watch Party
+         *     room member passes `watch_party`.
          */
         get: operations["getItemSegments"];
         put?: never;
@@ -6092,8 +6095,8 @@ export interface paths {
          *     with a file.
          *
          *     The answer is 202 at once; the download is queued, never awaited.
-         *     Nothing is queued when fast start or the reason's switch is off in the
-         *     downloader's settings, or the file is not a Usenet stream. Each user may
+         *     Nothing is queued when fast start or the reason's switch is off for the
+         *     file's client, or the file is not a Usenet stream. Each user may
          *     queue `prefetch.prefetch_per_minute` files per minute per client; a file
          *     already queued does not count.
          */
@@ -6114,7 +6117,7 @@ export interface paths {
         /**
          * When the client should ask to download ahead
          * @description Whether to send `warmItem` on hover and on title open, merged over
-         *     the enabled built-in Usenet clients that have fast start on. All
+         *     the enabled `on_demand` Usenet clients that have fast start on. All
          *     false when there is none.
          */
         get: operations["getFastStart"];
@@ -8237,7 +8240,7 @@ export interface components {
              */
             skipped: components["schemas"]["SkippedEpisode"][];
         };
-        WatchTogetherCreate: {
+        WatchPartyCreate: {
             /** @description The title to play; the room starts with no title (phase `idle`) when omitted. */
             item_id?: string;
             /** @description A file of the item; the default file when omitted. Ignored without `item_id`. */
@@ -8245,63 +8248,63 @@ export interface components {
             /** @description 1 to 40 characters after trimming; generated when omitted. */
             name?: string;
         };
-        WatchTogetherCreated: {
+        WatchPartyCreated: {
             id: string;
             /** @description The join code. */
             code: string;
             name: string;
         };
-        WatchTogetherUserRef: {
+        WatchPartyUserRef: {
             id: string;
             name: string;
         };
-        WatchTogetherItemRef: {
+        WatchPartyItemRef: {
             id: string;
             /** @description For an episode, the series, the episode code and its title. */
             title: string;
             /** @enum {string} */
             kind: "movie" | "episode";
         };
-        WatchTogetherListEntry: {
+        WatchPartyListEntry: {
             id: string;
             name: string;
-            host: components["schemas"]["WatchTogetherUserRef"];
+            host: components["schemas"]["WatchPartyUserRef"];
             member_count: number;
             /** @description Up to 3 other users in the room, in join order. The host is not in it. */
-            members: components["schemas"]["WatchTogetherUserRef"][];
+            members: components["schemas"]["WatchPartyUserRef"][];
             /** @enum {string} */
             join: "open" | "invited" | "locked";
             /** @description The room has reached `max_members`. */
             full: boolean;
             /** @description Present for `open` and `invited` entries of a room with a title. */
-            item?: components["schemas"]["WatchTogetherItemRef"];
+            item?: components["schemas"]["WatchPartyItemRef"];
         };
-        WatchTogetherPreview: {
+        WatchPartyPreview: {
             id: string;
             name: string;
-            host: components["schemas"]["WatchTogetherUserRef"];
+            host: components["schemas"]["WatchPartyUserRef"];
             member_count: number;
             /** @description Absent while the room has no title. */
-            item?: components["schemas"]["WatchTogetherItemRef"];
+            item?: components["schemas"]["WatchPartyItemRef"];
         };
-        WatchTogetherCurrent: {
+        WatchPartyCurrent: {
             id: string;
             code: string;
             name: string;
             /** @description Absent while the room has no title. */
-            item?: components["schemas"]["WatchTogetherItemRef"];
+            item?: components["schemas"]["WatchPartyItemRef"];
         };
-        WatchTogetherInvitable: {
+        WatchPartyInvitable: {
             id: string;
             name: string;
             /** @description The user can see the room's current item through their own grants. Always true while the room has no title. */
             own_access: boolean;
         };
-        WatchTogetherAdminEntry: {
+        WatchPartyAdminEntry: {
             id: string;
             name: string;
             code: string;
-            host: components["schemas"]["WatchTogetherUserRef"];
+            host: components["schemas"]["WatchPartyUserRef"];
             /** @description Null while the room has no title. */
             item_id: string | null;
             /** @enum {string} */
@@ -8315,7 +8318,7 @@ export interface components {
                 connected: boolean;
             }[];
         };
-        WatchTogetherSettings: {
+        WatchPartySettings: {
             name: string;
             /** @enum {string} */
             control: "everyone" | "host";
@@ -8362,7 +8365,7 @@ export interface components {
             code: "unauthenticated";
         };
         /** @description The room state of a `welcome` or `state` frame. */
-        WatchTogetherRoom: {
+        WatchPartyRoom: {
             rev: number;
             name: string;
             /** @description Null while the room has no title. */
@@ -8378,7 +8381,7 @@ export interface components {
             position_ms: number;
             /** @description The server time (epoch ms) `position_ms` applies to. */
             anchor: number;
-            settings: components["schemas"]["WatchTogetherSettings"];
+            settings: components["schemas"]["WatchPartySettings"];
             /** @description The host's user id. */
             host: string;
             /** @description The member id acting as host while the host is away. */
@@ -8413,7 +8416,7 @@ export interface components {
             }[];
         };
         /** @description One device of a `members` frame. */
-        WatchTogetherMember: {
+        WatchPartyMember: {
             id: string;
             user_id: string;
             name: string;
@@ -8715,7 +8718,6 @@ export interface components {
          *     - `invalid_dependents` (400): The `dependents` value is not one the route allows (`keep` or `redownload`; `remove` for a sign-in provider).
          *     - `invalid_device` (400): A device field is empty, longer than 128 characters or has a control character; `details.field` names it.
          *     - `invalid_download_client` (400): The download client settings are invalid.
-         *     - `invalid_downloader_settings` (400): The downloader settings or the pause are invalid; `details.field` names the field.
          *     - `invalid_email` (400): The email address is not valid.
          *     - `invalid_format` (400): The custom format is invalid.
          *     - `invalid_genre` (400): The genre filter is too long.
@@ -8834,12 +8836,14 @@ export interface components {
          *     - `no_playable_file` (409): The item has no file to play.
          *     - `no_profile` (409): No quality profile exists to judge releases.
          *     - `not_failed` (409): The task is not failed.
+         *     - `not_builtin_client` (409): The download client is an external one, not a built-in downloader.
          *     - `not_in_library` (409): No library holds the title.
+         *     - `not_pausable` (409): Only a built-in download client in `download` mode can pause.
          *     - `not_paused` (409): The job is not paused.
          *     - `not_probed` (409): The file has not been probed.
          *     - `not_runnable` (409): The schedule starts no job; it is a listener such as the NFS export.
          *     - `not_running` (409): The job is no longer active.
-         *     - `not_usenet_client` (409): Fast start is only for the built-in Usenet client.
+         *     - `not_usenet_client` (409): Fast start is only for a built-in Usenet client in `on_demand` mode.
          *     - `oidc_unavailable` (409): Signing in to other apps needs KOWNIP_SERVER_PUBLIC_URL set to an https address.
          *     - `passkey_exists` (409): The passkey is already registered.
          *     - `passkeys_unavailable` (409): Passkeys are off. They need KOWNIP_ACCOUNTS_SIGNIN_METHODS both or passkey and KOWNIP_SERVER_PUBLIC_URL set to an https address with a host name.
@@ -8855,14 +8859,17 @@ export interface components {
          *     - `request_state` (409): The request is not in a state that allows this.
          *     - `signin_provider_off` (409): The sign-in provider is turned off.
          *     - `too_many_secrets` (409): The client keeps the most secrets allowed.
-         *     - `user_in_room` (409): The user is already in a Watch Together room.
+         *     - `torrent_client_exists` (409): A built-in torrent client already exists; there can be only one.
+         *     - `user_in_room` (409): The user is already in a Watch Party room.
          *     - `username_taken` (409): Another user has that username.
          *     - `body_too_large` (413): The request body is too large.
          *     - `unsupported_media_type` (415): The request body is not sent as application/json.
-         *     - `bad_name` (422): The Watch Together room name is invalid.
+         *     - `bad_name` (422): The Watch Party room name is invalid.
          *     - `cannot_play` (422): No playback plan fits the file and client.
+         *     - `field_not_for_mode` (422): The field does not belong to the download client's mode; `details.field` names it.
          *     - `invalid_stream_layout` (422): The on-demand file's post list is invalid or cannot be read.
-         *     - `no_file` (422): The item has no playable file for a Watch Together room.
+         *     - `mode_fixed` (422): A built-in download client's kind and mode are set when it is made and cannot change.
+         *     - `no_file` (422): The item has no playable file for a Watch Party room.
          *     - `probe_failed` (422): The file could not be probed.
          *     - `issues_full` (429): The issue list is full until an admin resolves or deletes issues.
          *     - `rate_limited` (429): Too many requests; wait for Retry-After.
@@ -8882,7 +8889,7 @@ export interface components {
          *     - `unhealthy` (503): The database is unreachable.
          * @enum {string}
          */
-        ErrorCode: "dotted_setting_name" | "empty_patch" | "invalid_access" | "invalid_after" | "invalid_audio" | "invalid_client" | "invalid_client_field" | "invalid_client_name" | "invalid_client_version" | "invalid_collection_id" | "invalid_cursor" | "invalid_dependents" | "invalid_device" | "invalid_download_client" | "invalid_downloader_settings" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_offset" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_player_report" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_provider_field" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_reason" | "invalid_release_name" | "invalid_removal" | "invalid_replacement" | "invalid_report" | "invalid_request" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_segments" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_stream_layout" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_width" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "dav_needs_https" | "files_not_writable" | "forbidden" | "forbidden_origin" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "public_url_mismatch" | "recent_sign_in_required" | "device_sign_in_not_found" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "session_not_found" | "unknown_preference" | "body_timeout" | "already_running" | "already_set_up" | "client_has_dependents" | "client_in_use" | "client_is_public" | "detection_off" | "device_sign_in_approved" | "device_sign_in_pending" | "download_client_name_taken" | "email_taken" | "export_off" | "folder_taken" | "format_in_naming" | "format_name_taken" | "frames_unreadable" | "grab_closed" | "grab_exists" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "issuer_has_links" | "issuer_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "library_busy" | "library_exists" | "no_download_client" | "no_playable_file" | "no_profile" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_runnable" | "not_running" | "not_usenet_client" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "path_mapping_taken" | "pause_unsupported" | "profile_in_use" | "profile_name_taken" | "provider_has_dependents" | "provider_label_taken" | "public_url_required" | "reauthentication_required" | "request_exists" | "request_state" | "signin_provider_off" | "too_many_secrets" | "user_in_room" | "username_taken" | "body_too_large" | "unsupported_media_type" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "signin_provider_unreachable" | "no_providers" | "preparing" | "signin_busy" | "source_unavailable" | "transcode_busy" | "unhealthy";
+        ErrorCode: "dotted_setting_name" | "empty_patch" | "invalid_access" | "invalid_after" | "invalid_audio" | "invalid_client" | "invalid_client_field" | "invalid_client_name" | "invalid_client_version" | "invalid_collection_id" | "invalid_cursor" | "invalid_dependents" | "invalid_device" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_offset" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_player_report" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_provider_field" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_reason" | "invalid_release_name" | "invalid_removal" | "invalid_replacement" | "invalid_report" | "invalid_request" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_segments" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_stream_layout" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_width" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "dav_needs_https" | "files_not_writable" | "forbidden" | "forbidden_origin" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "public_url_mismatch" | "recent_sign_in_required" | "device_sign_in_not_found" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "session_not_found" | "unknown_preference" | "body_timeout" | "already_running" | "already_set_up" | "client_has_dependents" | "client_in_use" | "client_is_public" | "detection_off" | "device_sign_in_approved" | "device_sign_in_pending" | "download_client_name_taken" | "email_taken" | "export_off" | "folder_taken" | "format_in_naming" | "format_name_taken" | "frames_unreadable" | "grab_closed" | "grab_exists" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "issuer_has_links" | "issuer_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "library_busy" | "library_exists" | "no_download_client" | "no_playable_file" | "no_profile" | "not_failed" | "not_builtin_client" | "not_in_library" | "not_pausable" | "not_paused" | "not_probed" | "not_runnable" | "not_running" | "not_usenet_client" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "path_mapping_taken" | "pause_unsupported" | "profile_in_use" | "profile_name_taken" | "provider_has_dependents" | "provider_label_taken" | "public_url_required" | "reauthentication_required" | "request_exists" | "request_state" | "signin_provider_off" | "too_many_secrets" | "torrent_client_exists" | "user_in_room" | "username_taken" | "body_too_large" | "unsupported_media_type" | "bad_name" | "cannot_play" | "field_not_for_mode" | "mode_fixed" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "signin_provider_unreachable" | "no_providers" | "preparing" | "signin_busy" | "source_unavailable" | "transcode_busy" | "unhealthy";
         User: {
             id: string;
             username: string;
@@ -9218,8 +9225,8 @@ export interface components {
              *     Off, new titles stay unmatched until an admin refreshes metadata.
              */
             auto_metadata: boolean;
-            /** @description Members of a Watch Together room may watch this library's titles through a room pass. */
-            watch_together_sharing: boolean;
+            /** @description Members of a Watch Party room may watch this library's titles through a room pass. */
+            watch_party_sharing: boolean;
             /**
              * @description Whether the server can write to the library's folder, which is what
              *     deleting the library's files (`delete_files` on `deleteLibrary`) needs.
@@ -9360,7 +9367,7 @@ export interface components {
             scan_interval_s?: components["schemas"]["ScanInterval"];
             scan_schedule?: components["schemas"]["ScanSchedule"];
             auto_metadata?: boolean;
-            watch_together_sharing?: boolean;
+            watch_party_sharing?: boolean;
         };
         /**
          * @description When a library is scanned on its own: an interval of 1m to 365 days such as `6h`,
@@ -10932,8 +10939,8 @@ export interface components {
             preferences?: components["schemas"]["Preferences"];
             /** @description A specific file of the item. Omit to let kownip choose. */
             file_id?: string;
-            /** @description A Watch Together room id. Lets a member without library access play the room's current item with a room pass. */
-            watch_together?: string;
+            /** @description A Watch Party room id. Lets a member without library access play the room's current item with a room pass. */
+            watch_party?: string;
             /**
              * @description `original` plays the file as it is (remux) and transcodes only when
              *     the client cannot play it. A preset forces a transcode capped at
@@ -11601,37 +11608,83 @@ export interface components {
             refreshSeconds?: 0 | 5 | 15 | 60;
             showAdvancedSettings?: boolean;
         };
-        /** @description What the built-in download engines are doing now. */
-        DownloaderSnapshot: {
-            /** @description `null` when no built-in Usenet client is enabled. */
-            usenet: components["schemas"]["UsenetSnapshot"] | null;
-            /** @description `null` when no built-in torrent client is enabled. */
-            torrent: components["schemas"]["TorrentSnapshot"] | null;
+        /** @description The brief live state of one built-in downloader, for the Clients list. */
+        DownloaderSummary: {
+            /** @description The download client's `id`. */
+            client_id: string;
+            /** @enum {string} */
+            kind: "usenet" | "torrent";
+            /** @enum {string} */
+            mode: "download" | "on_demand";
+            /**
+             * @description `downloading`: a job fetches now. `streaming`: playback reads now
+             *     and nothing downloads. `idle`: nothing runs. `paused`: held by
+             *     `pauseDownloader`. `error`: no enabled account answers (see
+             *     `error`); a disabled client is `idle`.
+             * @enum {string}
+             */
+            state: "downloading" | "streaming" | "idle" | "paused" | "error";
+            /**
+             * Format: int64
+             * @description Bytes received by downloads and streams, per second over the last 5 seconds.
+             */
+            rate_bytes_per_second: number;
+            /** @description Jobs that are not over. */
+            queue: number;
+            /** @description Playback streams open now (as `UsenetSnapshot.streams` lists them); 0 in `download` mode and for `torrent`. */
+            streams: number;
+            /** @description Summed over the accounts. Null for `torrent`. */
+            connections: {
+                open: number;
+                /** @description Open connections with a request on them. */
+                busy: number;
+                /** @description The most that may be open now. */
+                limit: number;
+            } | null;
+            /** @description Why the downloader cannot work, in plain words; null when it can. */
+            error: string | null;
         };
-        /** @description The built-in Usenet downloader. */
+        /**
+         * @description What one built-in downloader is doing now, for its own page. `kind`
+         *     says which shape it is.
+         */
+        DownloaderLive: components["schemas"]["UsenetSnapshot"] | components["schemas"]["TorrentSnapshot"];
+        /**
+         * @description A built-in Usenet downloader. `paused`, `resume_at` and
+         *     `speed_limit_bytes_per_second` are there in `download` mode only.
+         */
         UsenetSnapshot: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "usenet";
+            /** @description The download client's `id`. */
+            client_id: string;
+            /** @enum {string} */
+            mode: "download" | "on_demand";
             /** @description Downloads take no new article and no new check starts. Playback and health checks go on. */
-            paused: boolean;
+            paused?: boolean;
             /**
              * Format: date-time
              * @description When a pause for a set time ends. `null` when not paused, or paused until resumed.
              */
-            resume_at: string | null;
+            resume_at?: string | null;
             /**
              * Format: int64
-             * @description The limit on all downloads together; `null` is none. Playback and health checks are not limited.
+             * @description The limit on this downloader's downloads together; `null` is none. Playback and health checks are not limited.
              */
-            speed_limit_bytes_per_second: number | null;
+            speed_limit_bytes_per_second?: number | null;
             /**
              * Format: int64
-             * @description Bytes written by all downloads, per second over the last 5 seconds.
+             * @description Bytes received by this downloader, per second over the last 5 seconds.
              */
             rate_bytes_per_second: number;
-            /** @description Bytes written in each of the last 300 seconds, oldest first; zeros when idle. */
+            /** @description Bytes received in each of the last 300 seconds, oldest first; zeros when idle. */
             rate_history: number[];
             /**
              * Format: int64
-             * @description What the downloads that are not over still have to fetch.
+             * @description What the jobs that are not over still have to fetch.
              */
             remaining_bytes: number;
             /**
@@ -11639,7 +11692,7 @@ export interface components {
              * @description `remaining_bytes` at the current rate; `null` when idle.
              */
             eta_seconds: number | null;
-            /** @description The folder downloads are written to (a path on the server). */
+            /** @description The folder the downloader writes to (a path on the server). */
             working_folder: string;
             /**
              * Format: int64
@@ -11647,12 +11700,18 @@ export interface components {
              */
             free_bytes: number | null;
             activity: {
-                /** @description Playback streams reading now. */
+                /** @description Playback streams reading from the accounts now; 0 in `download` mode. A stream served from the fast start store does not count here, but is in `streams`. */
                 streams: number;
-                /** @description Downloads running now (not held by a pause). */
+                /** @description Jobs running now (not held by a pause). */
                 downloads: number;
             };
-            /** @description The article cache streams and downloads share. */
+            /**
+             * @description Every playback stream open on this downloader, the oldest first;
+             *     empty in `download` mode. A player that seeks may open more than
+             *     one stream on a file.
+             */
+            streams: components["schemas"]["UsenetStream"][];
+            /** @description The article cache every downloader shares (an article is the same bytes whoever fetched it). */
             cache: {
                 /** Format: int64 */
                 used_bytes: number;
@@ -11663,32 +11722,50 @@ export interface components {
                 /** Format: int64 */
                 misses: number;
             };
-            /** @description One per provider, in the order they are asked. */
-            servers: components["schemas"]["UsenetServer"][];
+            /** @description One per account, in priority order, the primary first. */
+            accounts: components["schemas"]["UsenetAccountState"][];
             /** @description The jobs that are not over, oldest first, then the most recent finished ones (at most 50). */
             jobs: components["schemas"]["UsenetJob"][];
             /** @description Newest first, at most 100. */
             warnings: components["schemas"]["DownloaderWarning"][];
         };
-        /** @description One Usenet provider (host, port and user name). Built-in clients that share it are one server. */
-        UsenetServer: {
-            /** @description Stable for a host, port and user name; use it as an opaque id. */
-            key: string;
-            /** @description The built-in download clients that use it. */
-            client_ids: string[];
-            /** @description The first client's name. */
+        /** @description One playback stream open on a Usenet downloader. */
+        UsenetStream: {
+            /** @description The library file it plays. */
+            file_id: string;
+            /** @description The file's name in its release. */
+            name: string;
+            /** Format: date-time */
+            opened_at: string;
+            /**
+             * Format: int64
+             * @description Bytes the player has read from it, from the fast start store or the accounts.
+             */
+            bytes_read: number;
+            /**
+             * Format: int64
+             * @description Bytes read per second, over the last 5 whole seconds.
+             */
+            rate_bytes_per_second: number;
+        };
+        /** @description What one account of a Usenet downloader is doing. */
+        UsenetAccountState: {
+            /**
+             * Format: uuid
+             * @description The account's `id` in the client's `accounts`.
+             */
+            id: string;
             name: string;
             host: string;
             port: number;
             tls: boolean;
             username: string;
-            /** @description The first client's priority; 1 is asked first. */
+            /** @description 0 is the primary; higher numbers are fallbacks. */
             priority: number;
-            backup: boolean;
             /**
              * @description `connected`: connections are open. `connecting`: opening the first one. `idle`: none open
              *     and nothing wrong. `error`: the server refuses or kept failing (see `error`). `disabled`:
-             *     every client of it is switched off.
+             *     the account or the client is switched off.
              * @enum {string}
              */
             state: "connected" | "connecting" | "idle" | "error" | "disabled";
@@ -11697,15 +11774,15 @@ export interface components {
                 /** @description Open connections with a request on them. */
                 busy: number;
                 connecting: number;
-                /** @description The most that may be open now; lower than the client's setting while the server turns connections away. */
+                /** @description The most that may be open now; lower than the account's `connections` while the server turns connections away. */
                 limit: number;
             };
             /**
              * Format: int64
-             * @description Bytes from this server per second, over the last 5 whole seconds.
+             * @description Bytes from this account per second, over the last 5 whole seconds.
              */
             rate_bytes_per_second: number;
-            /** @description Articles asked of this server since kownip started. */
+            /** @description Articles this downloader asked of this account since kownip started. */
             articles: {
                 /** Format: int64 */
                 ok: number;
@@ -11727,7 +11804,7 @@ export interface components {
             /** Format: date-time */
             error_at: string | null;
         };
-        /** @description One download of the built-in Usenet downloader. */
+        /** @description One job of a built-in Usenet downloader. */
         UsenetJob: {
             /** @description The job's id, which the grab keeps as its `client_item_id`. */
             id: string;
@@ -11775,7 +11852,7 @@ export interface components {
             /** Format: date-time */
             finished_at: string | null;
         };
-        /** @description Something that went wrong in a download engine. */
+        /** @description Something that went wrong in a downloader. */
         DownloaderWarning: {
             /**
              * Format: date-time
@@ -11784,16 +11861,40 @@ export interface components {
             at: string;
             /** @enum {string} */
             level: "warning" | "error";
-            /** @description The server's `name`. */
-            server: string | null;
+            /** @description The account's `id`. */
+            account: string | null;
             /** @description The job's `id`. */
             job: string | null;
             text: string;
             /** @description How many times the same text came within a minute of each other; they are one entry. */
             repeats: number;
         };
-        /** @description The built-in torrent engine. */
+        /**
+         * @description The built-in torrent downloader. `paused`, `resume_at` and
+         *     `speed_limit_bytes_per_second` are there in `download` mode only.
+         */
         TorrentSnapshot: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "torrent";
+            /** @description The download client's `id`. */
+            client_id: string;
+            /** @enum {string} */
+            mode: "download" | "on_demand";
+            /** @description Its torrents are paused. */
+            paused?: boolean;
+            /**
+             * Format: date-time
+             * @description When a pause for a set time ends. `null` when not paused, or paused until resumed.
+             */
+            resume_at?: string | null;
+            /**
+             * Format: int64
+             * @description The download limit of the torrent session; `null` is none.
+             */
+            speed_limit_bytes_per_second?: number | null;
             /** Format: int64 */
             rate_bytes_per_second: number;
             /** Format: int64 */
@@ -11830,7 +11931,7 @@ export interface components {
         };
         /** @description What a Usenet client's fast start store holds. */
         FastStartStats: {
-            /** @description The downloader's `fast_start.fast_start`. */
+            /** @description The client's `fast_start.fast_start`. */
             enabled: boolean;
             /**
              * Format: int64
@@ -11839,7 +11940,7 @@ export interface components {
             bytes_used: number;
             /**
              * Format: int64
-             * @description The downloader's `fast_start.fast_start_bytes`.
+             * @description The client's `fast_start.fast_start_bytes`.
              */
             bytes_limit: number;
             /**
@@ -11879,7 +11980,7 @@ export interface components {
              *     volume cannot be read.
              */
             ceiling_bytes: number | null;
-            /** @description Whether the provider's engine runs. */
+            /** @description Whether the client's engine runs. */
             running: boolean;
         };
         /** @description When to ask the server to download ahead. */
@@ -13037,15 +13138,15 @@ export interface components {
         /**
          * @description A download client to add, replace or test. Unknown fields are refused.
          *     A blackhole needs `watch_folder` and `completed_folder` and no host.
-         *     `torrent` is moss's own torrent engine: no host; with `on_demand`
-         *     it streams files into the library instead of downloading them.
-         *     `usenet` is moss's own Usenet engine: `host`, `port`, `use_tls`,
-         *     `username` and `secret` are the Usenet provider's; `on_demand` works
-         *     as for `torrent`. `connections` and `idle_connections` are for `usenet` only.
-         *     What the Usenet engine does with a release (how it checks and repairs
-         *     it, fast start, download ahead) is not set per client: see
-         *     `DownloaderSettings`.
-         *     Every other kind needs `host`.
+         *     Every other external kind needs `host`.
+         *     `usenet` and `torrent` are kownip's own downloaders. Each is a
+         *     separate entity with its own engine, pause, speed limit and
+         *     settings. Its `mode` is set when it is made and never changes.
+         *     `torrent` has no host. `usenet` has no `host`, `port`, `use_tls`,
+         *     `username` or `secret`: it reaches the Usenet providers through its
+         *     `accounts`. A field that belongs to the other `mode` is 422
+         *     `field_not_for_mode`; a field of another kind is
+         *     `invalid_download_client`.
          */
         DownloadClientInput: {
             /** @description Test only. A saved client whose secret is used when `secret` is left out. */
@@ -13054,19 +13155,22 @@ export interface components {
             name: string;
             /** @enum {string} */
             kind: "sabnzbd" | "nzbget" | "qbittorrent" | "transmission" | "deluge" | "usenet_blackhole" | "torrent_blackhole" | "torrent" | "usenet";
-            /** @description A host name or address; no scheme or path. */
+            /** @description External kinds. A host name or address; no scheme or path. */
             host?: string;
-            /** @description Default: SABnzbd and qBittorrent 8080, NZBGet 6789, Transmission 9091, Deluge 8112. */
+            /** @description External kinds. Default: SABnzbd and qBittorrent 8080, NZBGet 6789, Transmission 9091, Deluge 8112. */
             port?: number;
-            /** @default false */
+            /**
+             * @description External kinds.
+             * @default false
+             */
             use_tls?: boolean;
             /** @description A path prefix behind a reverse proxy (`/sabnzbd`). */
             url_base?: string;
             /** @description NZBGet, qBittorrent and Transmission. */
             username?: string;
             /**
-             * @description The API key (SABnzbd) or password (the others). Left out on a
-             *     replace keeps the stored one; empty clears it.
+             * @description External kinds. The API key (SABnzbd) or password (the others).
+             *     Left out on a replace keeps the stored one; empty clears it.
              */
             secret?: string;
             /** @default kownip */
@@ -13084,22 +13188,72 @@ export interface components {
             /** @description Blackholes; absolute. Finished downloads appear here. */
             completed_folder?: string;
             /**
-             * @description `torrent` and `usenet` only. Grabs are not downloaded: once a release's files are
-             *     known, each video is added to the library with nothing on disk, and its bytes
-             *     are fetched as they are played.
-             * @default false
+             * @description `torrent` and `usenet` only. `download` downloads each grab to disk.
+             *     `on_demand` does not: once a release's files are known, each video
+             *     is added to the library with nothing on disk, and its bytes are
+             *     fetched as they are played. Set when the client is made; a replace
+             *     that changes it is 422 `mode_fixed`.
+             * @default download
+             * @enum {string}
              */
-            on_demand?: boolean;
+            mode?: "download" | "on_demand";
+            /**
+             * @description `usenet` only, and required for it: the Usenet provider accounts
+             *     the client downloads from, like SABnzbd's servers. At least one
+             *     must be enabled. A replace sends the whole list: an account left
+             *     out is removed. Accounts of different clients never share
+             *     connections: two clients with 50 connections each to one account
+             *     open 100.
+             */
+            accounts?: components["schemas"]["DownloadClientAccountInput"][];
             /** @description `torrent` only: stop seeding a finished download at this upload ratio. Unset seeds on. */
             seed_ratio?: number;
             /** @description `torrent` only: stop seeding this many minutes after the download finished. Unset seeds on. */
             seed_minutes?: number;
             /**
-             * @description `usenet` only: connections the engine opens to the provider. Left
-             *     out, 8. Match your provider's plan. A change applies to the running
-             *     engine. Any other kind refuses it.
+             * @description `usenet` and `torrent` in `download` mode only. The most bytes per
+             *     second this client's downloads may use. Null or left out is no
+             *     limit. Playback and health checks are never throttled.
              */
-            connections?: number;
+            speed_limit_bytes_per_second?: number | null;
+            /**
+             * @description `usenet` only, both modes. How many articles a grab checks before
+             *     it is imported or downloaded. `header` reads each file's first
+             *     article and probes its head and tail, then goes on at once; for a
+             *     stream file the health check STATs every article right after the
+             *     import. `full` checks every segment of every playable file first.
+             *     A grab with an article gone fails and its release is blocklisted.
+             *     A stream file imported after a `full` check counts as
+             *     health-checked at import.
+             * @default header
+             * @enum {string}
+             */
+            verify?: "header" | "full";
+            /**
+             * @description `usenet` in `on_demand` mode only. Whether a stream file that misses
+             *     articles at two health checks in a row is first repaired from the
+             *     release's PAR2 volumes. `on` runs the repair in the background (one
+             *     at a time) and the `on_unhealthy` action only when it fails; `off`
+             *     runs the action at once.
+             * @default on
+             * @enum {string}
+             */
+            repair?: "on" | "off";
+            /**
+             * @description `usenet` in `on_demand` mode only. What happens when a stream file
+             *     misses articles at two health checks in a row. `research`
+             *     blocklists the release, deletes the file and searches again when
+             *     the item is monitored; `remove` does the same without the search;
+             *     `nothing` only writes the `health_check_failed` history event
+             *     (every action writes it once).
+             * @default research
+             * @enum {string}
+             */
+            on_unhealthy?: "research" | "remove" | "nothing";
+            /** @description `usenet` in `on_demand` mode only. Left out: every default. */
+            fast_start?: components["schemas"]["FastStartSettings"];
+            /** @description `usenet` in `on_demand` mode only. Left out: every default. */
+            prefetch?: components["schemas"]["PrefetchSettings"];
             /**
              * @description What a finished download that cannot be imported does (any kind).
              *     `wait` keeps the download and sets the grab `import_failed` until
@@ -13123,13 +13277,76 @@ export interface components {
              *     out: none. A bad tag is `invalid_download_client`, field `tags`.
              */
             tags?: components["schemas"]["TagList"];
+        };
+        /**
+         * @description One Usenet provider account of a built-in `usenet` client. Unknown
+         *     fields are refused. A bad value is `invalid_download_client` with
+         *     `details.field` such as `accounts.0.connections`.
+         */
+        DownloadClientAccountInput: {
             /**
-             * @description `usenet` only: connections kept open while nothing plays, out of
-             *     `connections` (no more than it). Left out, 2, or less to fit.
+             * Format: uuid
+             * @description The account to keep, on a replace or a test with the client's `id`.
+             *     Left out: a new account, and the server makes its id. On create,
+             *     and for an id the client does not have, it is refused.
+             */
+            id?: string;
+            /** @description Shown in the account list, the warnings and the jobs. */
+            name: string;
+            /** @description The provider's news server; a host name or address. */
+            host: string;
+            port: number;
+            /** @default false */
+            use_tls?: boolean;
+            username?: string;
+            /** @description Left out keeps the one stored for this `id`; empty clears it. */
+            password?: string;
+            /**
+             * @description Connections this client opens to the account. Match your
+             *     provider's plan, counting every client that uses the account. A
+             *     change applies to the running engine.
+             * @default 8
+             */
+            connections?: number;
+            /**
+             * @description `on_demand` mode only. Connections kept open while nothing plays,
+             *     out of `connections` (no more than it). Left out, 2, or less to
+             *     fit.
              * @default 2
              */
             idle_connections?: number;
+            /**
+             * @description 0 is the primary. An account with a higher number is a fallback:
+             *     it is asked for an article only after every account with a lower
+             *     number missed it or failed. Accounts with the same number share
+             *     the load.
+             * @default 0
+             */
+            priority?: number;
+            /** @default true */
+            enabled?: boolean;
         };
+        /** @description One Usenet provider account of a built-in `usenet` client. */
+        DownloadClientAccount: {
+            /** Format: uuid */
+            readonly id: string;
+            name: string;
+            host: string;
+            port: number;
+            use_tls: boolean;
+            username: string;
+            readonly password_set: boolean;
+            connections: number;
+            /** @description `on_demand` mode only; absent in `download` mode. */
+            idle_connections?: number;
+            /** @description 0 is the primary; higher numbers are fallbacks. */
+            priority: number;
+            enabled: boolean;
+        };
+        /**
+         * @description A download client. Fields of a kind or `mode` the client does not
+         *     have are absent, as `DownloadClientInput` describes each.
+         */
         DownloadClient: {
             id: string;
             name: string;
@@ -13137,16 +13354,19 @@ export interface components {
             kind: "sabnzbd" | "nzbget" | "qbittorrent" | "transmission" | "deluge" | "usenet_blackhole" | "torrent_blackhole" | "torrent" | "usenet";
             /** @enum {string} */
             protocol: "usenet" | "torrent";
+            /** @description Empty for `usenet` and `torrent`. */
             host: string;
             port: number;
             use_tls: boolean;
             url_base: string;
             username: string;
+            /** @description False for `usenet` and `torrent`; a `usenet` account has `password_set`. */
             secret_set: boolean;
             /**
-             * @description `secret_unreadable`: the stored password does not open with the
-             *     server's secret key (damaged, or copied from another row). Enter
-             *     it again. Null: no problem.
+             * @description `secret_unreadable`: the stored password (for `usenet`, the
+             *     stored passwords of its accounts) does not open with the server's
+             *     secret key (damaged, or copied from another row). Enter it again.
+             *     Null: no problem.
              * @enum {string|null}
              */
             secret_problem: "secret_unreadable" | null;
@@ -13157,11 +13377,47 @@ export interface components {
             remove_failed: boolean;
             watch_folder: string;
             completed_folder: string;
-            on_demand: boolean;
+            /**
+             * @description `torrent` and `usenet` only.
+             * @enum {string}
+             */
+            mode?: "download" | "on_demand";
+            /** @description `usenet` only. In priority order, the primary first. */
+            accounts?: components["schemas"]["DownloadClientAccount"][];
             seed_ratio: number | null;
             seed_minutes: number | null;
-            /** @description `usenet`: connections to the provider. Null for other kinds. */
-            connections: number | null;
+            /** @description `usenet` and `torrent` in `download` mode only. Null is no limit. */
+            speed_limit_bytes_per_second?: number | null;
+            /**
+             * @description `usenet` only.
+             * @enum {string}
+             */
+            verify?: "header" | "full";
+            /**
+             * @description `usenet` in `on_demand` mode only.
+             * @enum {string}
+             */
+            repair?: "on" | "off";
+            /**
+             * @description `usenet` in `on_demand` mode only.
+             * @enum {string}
+             */
+            on_unhealthy?: "research" | "remove" | "nothing";
+            /** @description `usenet` in `on_demand` mode only. */
+            fast_start?: components["schemas"]["FastStartSettings"];
+            /** @description `usenet` in `on_demand` mode only. */
+            prefetch?: components["schemas"]["PrefetchSettings"];
+            /**
+             * @description `usenet` and `torrent` in `download` mode only. Set with
+             *     `pauseDownloader` and `resumeDownloader`.
+             */
+            readonly paused?: boolean;
+            /**
+             * Format: date-time
+             * @description `usenet` and `torrent` in `download` mode only. When a pause for a
+             *     set time ends. Null when not paused, or paused until resumed.
+             */
+            readonly resume_at?: string | null;
             /**
              * @description What a finished download that cannot be imported does. A client saved before the setting shows `wait`.
              * @enum {string}
@@ -13170,61 +13426,15 @@ export interface components {
             /** @description Whether a failed download is searched for again. A client saved before the setting shows `true`. */
             redownload_failed: boolean;
             tags: components["schemas"]["TagList"];
-            /** @description `usenet`: connections kept open while nothing plays. */
-            idle_connections: number | null;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
             updated_at: string;
         };
         /**
-         * @description The settings of the whole built-in downloader. Unknown fields are
-         *     refused.
-         */
-        DownloaderSettings: {
-            /**
-             * @description The most bytes per second downloads may use. Null or left out is no
-             *     limit. Playback and health checks are never throttled.
-             */
-            speed_limit_bytes_per_second?: number | null;
-            /**
-             * @description How many articles a grab checks before it is imported. `header`
-             *     reads each file's first article and probes its head and tail,
-             *     then imports at once; the health check STATs every article right
-             *     after the import. `full` checks every segment of every playable
-             *     file before the import. A grab with an article gone fails and its
-             *     release is blocklisted. A file imported after a `full` check counts
-             *     as health-checked at import.
-             * @default header
-             * @enum {string}
-             */
-            verify?: "header" | "full";
-            /**
-             * @description Whether a stream file that misses articles at two health checks in
-             *     a row is first repaired from the release's PAR2 volumes. `on` runs
-             *     the repair in the background (one at a time) and the `on_unhealthy`
-             *     action only when it fails; `off` runs the action at once.
-             * @default on
-             * @enum {string}
-             */
-            repair?: "on" | "off";
-            /**
-             * @description What happens when a stream file misses articles at two health
-             *     checks in a row. `research` blocklists the release, deletes the
-             *     file and searches again when the item is monitored; `remove` does
-             *     the same without the search; `nothing` only writes the
-             *     `health_check_failed` history event (every action writes it once).
-             * @default research
-             * @enum {string}
-             */
-            on_unhealthy?: "research" | "remove" | "nothing";
-            fast_start?: components["schemas"]["FastStartSettings"];
-            prefetch?: components["schemas"]["PrefetchSettings"];
-        };
-        /**
          * @description Fast start: the head and tail of each streamed file kept on local disk,
-         *     so playback starts without waiting on the provider. Every server of the
-         *     downloader has a store of its own with these settings. A field left out
+         *     so playback starts without waiting on the provider. Each `on_demand`
+         *     Usenet client has a store of its own with these settings. A field left out
          *     takes its default. Unknown fields are refused.
          */
         FastStartSettings: {
@@ -13282,9 +13492,9 @@ export interface components {
              */
             prefetch_title_open?: boolean;
             /**
-             * @description Connections download ahead may use on a server. A server with few
-             *     connections gets fewer: at most one less than its `connections`
-             *     (1 with a single connection).
+             * @description Connections download ahead may use on an account. An account with
+             *     few connections gets fewer: at most one less than its
+             *     `connections` (1 with a single connection).
              * @default 2
              */
             prefetch_connections?: number;
@@ -13316,8 +13526,8 @@ export interface components {
          *     live library files; `episodes` and `movies` count the distinct
          *     titles they belong to; `open_grabs` are the client's grabs whose
          *     download is not over. All 0 when the source stays (another client
-         *     provides it, e.g. another enabled Usenet client in the Usenet
-         *     engine's provider pool, or the client serves no on-demand files).
+         *     provides it, e.g. another enabled `on_demand` Usenet client, or the
+         *     client serves no stream files).
          */
         ClientDependents: {
             files: number;
@@ -17128,7 +17338,28 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
-            409: components["responses"]["DownloadClientNameTaken"];
+            /**
+             * @description Another download client already has that name
+             *     (`download_client_name_taken`), or a built-in `torrent` client
+             *     already exists (`torrent_client_exists`).
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description A field does not belong to the client's `mode` (`field_not_for_mode`, `details.field` names it). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     getDownloadClient: {
@@ -17204,6 +17435,20 @@ export interface operations {
              *     requests need (`client_in_use`).
              */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /**
+             * @description The change would alter a built-in client's `kind` or `mode`, or make an
+             *     external client a built-in one (`mode_fixed`), or a field does not
+             *     belong to the client's `mode` (`field_not_for_mode`, `details.field`
+             *     names it).
+             */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -17341,7 +17586,7 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description The client is not a built-in Usenet client (`not_usenet_client`). */
+            /** @description The client is not an `on_demand` built-in Usenet client (`not_usenet_client`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -17373,7 +17618,7 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description The client is not a built-in Usenet client (`not_usenet_client`). */
+            /** @description The client is not an `on_demand` built-in Usenet client (`not_usenet_client`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -17384,7 +17629,114 @@ export interface operations {
             };
         };
     };
-    getDownloader: {
+    getDownloaderLive: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The downloader. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DownloaderLive"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The client is an external one, not a built-in downloader (`not_builtin_client`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    pauseDownloader: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DownloaderPauseInput"];
+            };
+        };
+        responses: {
+            /** @description The pause. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DownloaderPause"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The client is in `on_demand` mode or external (`not_pausable`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    resumeDownloader: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The pause, now off. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DownloaderPause"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The client is in `on_demand` mode or external (`not_pausable`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listDownloaders: {
         parameters: {
             query?: never;
             header?: never;
@@ -17393,13 +17745,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The engines. */
+            /** @description The downloaders. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DownloaderSnapshot"];
+                    "application/json": {
+                        items: components["schemas"]["DownloaderSummary"][];
+                    };
                 };
             };
             401: components["responses"]["Unauthenticated"];
@@ -17432,104 +17786,6 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-        };
-    };
-    getDownloaderSettings: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The settings. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DownloaderSettings"];
-                };
-            };
-            401: components["responses"]["Unauthenticated"];
-            403: components["responses"]["Forbidden"];
-        };
-    };
-    putDownloaderSettings: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DownloaderSettings"];
-            };
-        };
-        responses: {
-            /** @description The stored settings. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DownloaderSettings"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthenticated"];
-            403: components["responses"]["Forbidden"];
-        };
-    };
-    pauseDownloader: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DownloaderPauseInput"];
-            };
-        };
-        responses: {
-            /** @description The pause. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DownloaderPause"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthenticated"];
-            403: components["responses"]["Forbidden"];
-        };
-    };
-    resumeDownloader: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The pause, now off. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DownloaderPause"];
-                };
-            };
-            401: components["responses"]["Unauthenticated"];
-            403: components["responses"]["Forbidden"];
         };
     };
     listRemotePathMappings: {
@@ -22296,7 +22552,7 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
         };
     };
-    listWatchTogetherRooms: {
+    listWatchPartyRooms: {
         parameters: {
             query?: never;
             header?: never;
@@ -22312,14 +22568,14 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        items: components["schemas"]["WatchTogetherListEntry"][];
+                        items: components["schemas"]["WatchPartyListEntry"][];
                     };
                 };
             };
             401: components["responses"]["Unauthenticated"];
         };
     };
-    createWatchTogetherRoom: {
+    createWatchPartyRoom: {
         parameters: {
             query?: never;
             header?: never;
@@ -22328,7 +22584,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["WatchTogetherCreate"];
+                "application/json": components["schemas"]["WatchPartyCreate"];
             };
         };
         responses: {
@@ -22338,7 +22594,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["WatchTogetherCreated"];
+                    "application/json": components["schemas"]["WatchPartyCreated"];
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -22376,7 +22632,7 @@ export interface operations {
             };
         };
     };
-    getCurrentWatchTogetherRoom: {
+    getCurrentWatchPartyRoom: {
         parameters: {
             query?: never;
             header?: never;
@@ -22391,7 +22647,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["WatchTogetherCurrent"];
+                    "application/json": components["schemas"]["WatchPartyCurrent"];
                 };
             };
             401: components["responses"]["Unauthenticated"];
@@ -22406,7 +22662,7 @@ export interface operations {
             };
         };
     };
-    getWatchTogetherRoomByCode: {
+    getWatchPartyRoomByCode: {
         parameters: {
             query?: never;
             header?: never;
@@ -22423,7 +22679,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["WatchTogetherPreview"];
+                    "application/json": components["schemas"]["WatchPartyPreview"];
                 };
             };
             401: components["responses"]["Unauthenticated"];
@@ -22449,7 +22705,7 @@ export interface operations {
             };
         };
     };
-    listWatchTogetherInvitable: {
+    listWatchPartyInvitable: {
         parameters: {
             query?: never;
             header?: never;
@@ -22467,7 +22723,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        items: components["schemas"]["WatchTogetherInvitable"][];
+                        items: components["schemas"]["WatchPartyInvitable"][];
                     };
                 };
             };
@@ -22511,7 +22767,7 @@ export interface operations {
             };
         };
     };
-    connectWatchTogether: {
+    connectWatchParty: {
         parameters: {
             query?: {
                 /** @description The join code, for a closed or hidden room. */
@@ -22564,7 +22820,7 @@ export interface operations {
             };
         };
     };
-    listAdminWatchTogetherRooms: {
+    listAdminWatchPartyRooms: {
         parameters: {
             query?: never;
             header?: never;
@@ -22580,7 +22836,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        items: components["schemas"]["WatchTogetherAdminEntry"][];
+                        items: components["schemas"]["WatchPartyAdminEntry"][];
                     };
                 };
             };
@@ -23199,8 +23455,8 @@ export interface operations {
              *     Or the file streams on demand from a source that is not
              *     available (`source_unavailable`, no `Retry-After`):
              *     `details.reason` is `engine_stopped` (the download engine is not
-             *     set up), `provider_removed` (no enabled built-in Usenet client is
-             *     set up), `torrent_removed` (no built-in torrent client,
+             *     set up), `provider_removed` (the file's client is gone or off and
+             *     no other `on_demand` built-in Usenet client is enabled), `torrent_removed` (no built-in torrent client,
              *     or the engine no longer has the torrent) or
              *     `provider_unreachable` (the source did not answer in time). The
              *     check runs on every start, also for a file probed before; once
@@ -23332,7 +23588,7 @@ export interface operations {
         parameters: {
             query?: {
                 file_id?: string;
-                watch_together?: string;
+                watch_party?: string;
             };
             header?: never;
             path: {

@@ -138,7 +138,7 @@ async fn a_second_engine_downloads_and_streams_from_the_first() {
 
     // The snapshot reads librqbit's stats of each torrent.
     let total = data.len() as u64;
-    let snapshot = leech.snapshot();
+    let snapshot = leech.snapshot().await;
     let [job] = snapshot.torrents.as_slice() else {
         panic!("one torrent: {:?}", snapshot.torrents)
     };
@@ -150,14 +150,14 @@ async fn a_second_engine_downloads_and_streams_from_the_first() {
     assert_eq!(job.eta_seconds, None, "nothing left to fetch");
     assert!(job.ratio.is_some());
     assert_eq!(snapshot.rate_bytes_per_second, job.rate_bytes_per_second);
-    let seeding = seed.snapshot();
+    let seeding = seed.snapshot().await;
     assert_eq!(seeding.torrents[0].state, TorrentState::Seeding);
     assert_eq!(seeding.torrents[0].total_bytes, Some(total));
-    let on_demand = streamer.snapshot();
+    let on_demand = streamer.snapshot().await;
     assert_eq!(on_demand.torrents[0].state, TorrentState::Completed);
 
     leech.remove(&h, true).await.unwrap();
-    assert!(leech.snapshot().torrents.is_empty());
+    assert!(leech.snapshot().await.torrents.is_empty());
     assert!(leech.items("kownip").is_empty());
     leech.remove(&h, true).await.unwrap();
 }

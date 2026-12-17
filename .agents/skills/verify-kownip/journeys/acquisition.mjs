@@ -5,11 +5,13 @@ const PAGES = ['requests', 'requests/settings', 'releases', 'releases/profiles',
 const NAV = ['Requests', 'Releases', 'Download']
 /** One read route of each acquisition area. None may exist while the feature is off. */
 const ROUTES = ['requests', 'fast-start', 'admin/indexers', 'admin/download-clients', 'admin/download-queue', 'admin/grabs', 'admin/blocklist',
-  'admin/quality-profiles', 'admin/custom-formats', 'admin/library-profiles', 'admin/tags', 'admin/remote-path-mappings'].map((r) => `/api/v1/${r}`)
+  'admin/quality-profiles', 'admin/custom-formats', 'admin/library-profiles', 'admin/tags', 'admin/remote-path-mappings', 'admin/downloaders'].map((r) => `/api/v1/${r}`)
 /** A library server's own routes, which answer in both states. */
 const LIBRARY_ROUTES = ['libraries', 'admin/config', 'admin/naming', 'admin/schedules', 'admin/dashboard', 'continue-watching'].map((r) => `/api/v1/${r}`)
 const ONLINE_SEARCH = '/api/v1/search/online'
-const SCHEDULES = /^(downloads|requests|usenet|wanted)\./
+// The schedules only acquisition has (src/app/acquisition_tests.rs, off_starts_no_acquisition_timers_or_jobs).
+// `usenet.layouts` stays while it is off: on-demand files read through the Usenet runtime (src/app/mod.rs).
+const SCHEDULES = /^(downloads\.refresh|requests\.sweep|usenet\.(fast_start|health)|wanted\.(cutoff|missing|rss))$/
 /** A title that the TMDB stub answers and no library holds. */
 const ONLINE = /^Dune/
 
@@ -124,7 +126,7 @@ export default async function acquisition(t) {
       await visit(page, `/title/${await titleOf('shows', 'Breaking Bad')}`)
       const episodes = page.getByRole('region', { name: 'Episodes' })
       await expect(episodes.locator('.td-count')).toHaveText(on ? /^([2-9]|\d\d) episodes$/ : '1 episode')
-      await expect(episodes.getByText(/Not downloaded|^Airs/).first()).toBeVisible({ visible: on })
+      await expect(episodes.getByText(/Not downloaded|Not monitored|^Airs/).first()).toBeVisible({ visible: on })
       await evidence(page, `${id}.episodes-${label}`)
       if (phone) {
         await visit(page, '/more/system')

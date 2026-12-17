@@ -238,3 +238,68 @@ async fn the_first_start_creates_the_key_and_seals_old_plain_values() {
         KEY
     );
 }
+
+/// `0008_downloaders` left each built-in Usenet client's one password sealed
+/// as it was; the start turns it into the password of the client's first
+/// account, once.
+#[tokio::test]
+async fn resealing_account_passwords_turns_an_old_plain_secret_into_the_map_for_the_first_account_once(
+) {
+    use super::model::{AccountPasswords, Mode};
+    use crate::testing::{account, usenet_client};
+
+    let db = dbtest::open_test_db().await;
+    let store = Store::new(db.db().clone());
+    let settings = usenet_client(
+        "Usenet",
+        Mode::Download,
+        vec![
+            account("first", "news.example", 563, 8),
+            account("second", "backup.example", 563, 4),
+        ],
+    );
+    let now = Timestamp::now();
+    store
+        .create_client("u1", &settings, &Secret::new("hunter2"), now)
+        .await
+        .unwrap();
+    let sab = super::model::ClientSettings {
+        kind: "sabnzbd".into(),
+        name: "SAB".into(),
+        mode: None,
+        accounts: Vec::new(),
+        verify: None,
+        ..settings.clone()
+    };
+    store
+        .create_client("s1", &sab, &Secret::new(KEY), now)
+        .await
+        .unwrap();
+
+    assert_eq!(store.reseal_account_passwords().await.unwrap(), 1);
+    let client = store.get_client("u1").await.unwrap();
+    let map = AccountPasswords::parse(&client.secret).expect("a password map");
+    assert_eq!(map.ids().collect::<Vec<_>>(), ["first"]);
+    assert_eq!(map.get("first"), "hunter2");
+    let passwords: Vec<(String, String)> = client
+        .settings
+        .servers(&client.secret)
+        .into_iter()
+        .map(|s| (s.id, s.password))
+        .collect();
+    assert_eq!(
+        passwords,
+        [
+            ("first".to_string(), "hunter2".to_string()),
+            ("second".to_string(), String::new())
+        ]
+    );
+    // Another kind of client keeps its secret.
+    assert_eq!(store.get_client("s1").await.unwrap().secret.reveal(), KEY);
+
+    // Again: nothing changes, not even the sealed bytes.
+    let before = raw_secret(db.db(), "download_clients", "u1").await;
+    assert_eq!(store.reseal_account_passwords().await.unwrap(), 0);
+    assert_eq!(raw_secret(db.db(), "download_clients", "u1").await, before);
+    assert_eq!(store.get_client("u1").await.unwrap().secret, client.secret);
+}

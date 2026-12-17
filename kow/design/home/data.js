@@ -100,7 +100,7 @@ window.KOW_HOME = (() => {
   const continueWatching = inLibrary.filter(t => t.resume).sort((a, b) => a.added - b.added)
   const recent = [...inLibrary].sort((a, b) => a.added - b.added).slice(0, 10)
   const count = id => inLibrary.filter(t => t.lib === id).length
-  // The prototype user and a watch-together presence (needs: watch-together session API).
+  // The prototype user and a watch-party presence (needs: watch-party session API).
   const user = { name: 'Ren', is_admin: true }
   const together = [{ who: 'Mika', title: 'Ashfall Tapes', ep: 'S2 E3' }]
   const epLabel = t => t.resume && t.resume.s ? `S${t.resume.s} E${t.resume.e}` : ''

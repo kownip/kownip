@@ -1,40 +1,59 @@
 import { ChoiceList } from '@kow/shared'
-import type { DownloaderSettings } from '../../../api/queries/downloader'
-import { FormGroup, ToggleList, ToggleRow } from '../../../components/ModalForm'
+import type { Downloader } from '../../../api/queries/downloader'
+import { Field, FormGroup } from '../../../components/ModalForm'
 import { SaveFooter } from './SectionFooter'
-import { UNHEALTHY_CHOICES, VERIFY_CHOICES, downloadsOf } from './settingsModel'
+import { VERIFY_CHOICES, seedingOf, seedingPart, seedingProblems, type SeedingForm, type Verify } from './settingsModel'
 import { useSettingsForm } from './useSettingsForm'
 
-/** How a release is checked before it is imported, and what happens to a file that goes bad. */
-export function DownloadsSection({ settings }: { settings: DownloaderSettings }) {
+/** How a downloader in download mode treats a grab: a Usenet one checks its articles first, a torrent one seeds it. */
+export function DownloadsSection({ client }: { client: Downloader }) {
+  return client.kind === 'usenet' ? <VerifyForm client={client} /> : <SeedingForm client={client} />
+}
+
+function VerifyForm({ client }: { client: Downloader }) {
   const f = useSettingsForm({
-    saved: downloadsOf(settings),
+    client,
+    saved: { verify: client.verify ?? 'header' },
     problems: () => ({}),
     part: (form) => form,
   })
   return (
     <>
       <form id={f.formId} className="mform" onSubmit={f.submit} noValidate aria-label="Downloads settings">
-        <FormGroup title="Article check" lead="How much of a release kownip checks on the servers before it imports it.">
+        <FormGroup title="Article check" lead="How much of a release kownip checks on your provider before it downloads it.">
           <div className="mform-wide">
-            <ChoiceList label="Article check" stacked value={f.form.verify} choices={VERIFY_CHOICES}
-              onChange={(verify) => f.set({ verify: verify as typeof f.form.verify })} />
-          </div>
-        </FormGroup>
-        <FormGroup title="Repair" lead="A file can lose articles after it is imported. The health check finds it, and kownip tries to fix the file first.">
-          <ToggleList>
-            <ToggleRow label="Repair with PAR2" hint="kownip repairs the file from the release's PAR2 files, one file at a time."
-              checked={f.form.repair === 'on'} onChange={(on) => f.set({ repair: on ? 'on' : 'off' })} />
-          </ToggleList>
-        </FormGroup>
-        <FormGroup title="When a file stays broken" lead="What kownip does when a file misses articles at two health checks in a row, and repair is off or fails.">
-          <div className="mform-wide">
-            <ChoiceList label="When a file stays broken" stacked value={f.form.on_unhealthy} choices={UNHEALTHY_CHOICES}
-              onChange={(on_unhealthy) => f.set({ on_unhealthy: on_unhealthy as typeof f.form.on_unhealthy })} />
+            <ChoiceList label="Article check" stacked value={f.form.verify} choices={VERIFY_CHOICES} onChange={(verify) => f.set({ verify: verify as Verify })} />
           </div>
         </FormGroup>
       </form>
       <SaveFooter formId={f.formId} dirty={f.dirty} saving={f.saving} refusal={f.refusal} onCancel={f.cancel} />
+      {f.dialog}
+    </>
+  )
+}
+
+function SeedingForm({ client }: { client: Downloader }) {
+  const f = useSettingsForm<SeedingForm>({
+    client,
+    saved: seedingOf(client),
+    problems: seedingProblems,
+    part: seedingPart,
+    fields: { seed_ratio: 'seedRatio', seed_minutes: 'seedMinutes' },
+  })
+  return (
+    <>
+      <form id={f.formId} className="mform" onSubmit={f.submit} noValidate aria-label="Downloads settings">
+        <FormGroup title="Seeding" lead="When kownip stops sharing a finished download with other peers.">
+          <Field label="Stop seeding at ratio" hint="Leave it empty to seed with no end." error={f.errorOf('seedRatio')}>
+            <input type="number" min={0} max={1000} step="0.1" value={f.form.seedRatio} placeholder="Never" onChange={(e) => f.set({ seedRatio: e.target.value })} />
+          </Field>
+          <Field label="Stop seeding after minutes" hint="Leave it empty to seed with no end." error={f.errorOf('seedMinutes')}>
+            <input type="number" min={0} value={f.form.seedMinutes} placeholder="Never" onChange={(e) => f.set({ seedMinutes: e.target.value })} />
+          </Field>
+        </FormGroup>
+      </form>
+      <SaveFooter formId={f.formId} dirty={f.dirty} saving={f.saving} refusal={f.refusal} onCancel={f.cancel} />
+      {f.dialog}
     </>
   )
 }

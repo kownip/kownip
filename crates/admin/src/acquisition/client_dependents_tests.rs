@@ -1,7 +1,8 @@
 //! The admin download-client routes over the dependents fixture of
 //! moss-acquisition: the dependents counts, the `dependents` rules of a
-//! delete and a change, the redownload job they start, syncing `UsenetRuntime`
-//! providers, and preserving fast-start stores while another client uses them.
+//! delete and a change, the redownload job they start, and what a delete
+//! does to the deleted client's downloader, its stream files and the other
+//! downloaders.
 
 use std::ops::Deref;
 use std::sync::Arc;
@@ -21,19 +22,19 @@ use moss_acquisition::testing::client_dependents::{
 };
 use moss_acquisition::usenet_health::Owner;
 use moss_catalog::{history, OWNER_MOVIE};
-use moss_download::engine_usenet::{Server, UsenetRuntime};
+use moss_download::engine_usenet::UsenetRuntimes;
 use moss_download::fast_start::{self, store_dir};
 use moss_platform::api;
 use moss_platform::identity::{with_user, User};
-use moss_platform::secrets::Secret;
 use moss_platform::timestamp::Timestamp;
 use moss_release::Protocol;
+use moss_vodengine::storage::stream::OnDemand;
 
-/// The fixture with the admin download-client routes and a `UsenetRuntime` over it.
+/// The fixture with the admin download-client routes and the Usenet downloaders.
 struct Env {
     env: fixture::Env,
     _folder: tempfile::TempDir,
-    usenet: Arc<UsenetRuntime>,
+    usenet: Arc<UsenetRuntimes>,
     app: axum::Router,
 }
 
@@ -48,7 +49,7 @@ impl Deref for Env {
 async fn env() -> Env {
     let env = fixture::env().await;
     let folder = tempfile::tempdir().unwrap();
-    let usenet = Arc::new(UsenetRuntime::new(folder.path().to_path_buf()));
+    let usenet = Arc::new(UsenetRuntimes::new(folder.path().to_path_buf()));
     let mut mux = api::Mux::new();
     super::Handler::new(
         ClientStore::new(env.db.db().clone()),
@@ -107,15 +108,60 @@ impl Env {
     }
 }
 
+/// `s` with no connection kept open, so no provider is ever reached.
 fn no_idle(mut s: ClientSettings) -> ClientSettings {
-    s.idle_connections = Some(0);
+    for account in &mut s.accounts {
+        account.idle_connections = Some(0);
+    }
     s
 }
 
+/// The create or replace body of `s`; every password is `p`. Accounts are sent
+/// without an id, as new ones.
 fn input_body(s: &ClientSettings) -> Value {
-    let mut value = serde_json::to_value(s).unwrap();
-    value["secret"] = json!("p");
-    value
+    let mut body = json!({
+        "name": s.name,
+        "kind": s.kind,
+        "category": s.category,
+        "priority": s.priority,
+        "enabled": s.enabled,
+    });
+    match s.builtin_mode() {
+        Some(mode) => body["mode"] = json!(mode),
+        None => {
+            body["host"] = json!(s.host);
+            body["port"] = json!(s.port);
+            body["username"] = json!(s.username);
+            body["secret"] = json!("p");
+        }
+    }
+    if !s.accounts.is_empty() {
+        body["accounts"] = s
+            .accounts
+            .iter()
+            .map(|a| {
+                json!({
+                    "name": a.name,
+                    "host": a.host,
+                    "port": a.port,
+                    "username": a.username,
+                    "password": "p",
+                    "connections": a.connections,
+                    "idle_connections": a.idle_connections,
+                    "priority": a.priority,
+                    "enabled": a.enabled,
+                })
+            })
+            .collect();
+    }
+    body
+}
+
+/// The ids of the Usenet downloaders that run, sorted.
+async fn running(usenet: &UsenetRuntimes) -> Vec<String> {
+    let mut ids = usenet.ids().await;
+    ids.sort();
+    ids
 }
 
 fn code(body: &Value) -> &str {
@@ -232,22 +278,18 @@ async fn deleting_one_of_two_usenet_clients_with_different_providers_needs_no_de
     let b = no_idle(settings("B", "usenet", "news-b.invalid", "ub"));
     let id_a = env.create_client(&a).await;
     let id_b = env.create_client(&b).await;
-    assert_eq!(
-        env.usenet.provider_keys(),
-        vec!["news-a.invalid:563:ua", "news-b.invalid:563:ub"]
-    );
+    let mut both = vec![id_a.clone(), id_b.clone()];
+    both.sort();
+    assert_eq!(running(&env.usenet).await, both);
 
     // Keep fast-start data in B's store to prove deleting A does not touch it.
-    let b_server = Server::of(&b.connection(&Secret::new("p"), &Default::default()));
-    let b_engine = env.usenet.engine(&b_server).await.unwrap();
-    let b_store = Arc::clone(b_engine.fast_start().unwrap());
+    let b_runtime = env.usenet.get(&id_b).await.expect("B's downloader runs");
+    let b_store = Arc::clone(b_runtime.fast_start().unwrap());
     b_store.put("aa01", 1024, 0, &[9u8; 64]);
-    let b_dir = store_dir(env.usenet.folder(), &b_server.key());
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
-    while b_store.stats().bytes != 64 || !b_dir.join("aa01.meta").exists() {
-        assert!(tokio::time::Instant::now() < deadline, "fast_start stored");
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
+    let b_dir = store_dir(env.usenet.folder(), &id_b);
+    b_store.flushed().await;
+    assert_eq!(b_store.stats().bytes, 64);
+    assert!(b_dir.join("aa01.meta").exists());
     assert!(b_dir.exists());
 
     let movie = env.movie("Film", true).await;
@@ -284,12 +326,11 @@ async fn deleting_one_of_two_usenet_clients_with_different_providers_needs_no_de
     assert!(env.live(&file).await);
     assert!(env.plan().await.is_none());
 
-    // Runtime synced to B alone, and B's engine and fast-start store stayed intact.
-    assert_eq!(env.usenet.provider_keys(), vec!["news-b.invalid:563:ub"]);
-    assert!(env.usenet.running(&b_server.key()).await.is_some());
+    // B's downloader alone runs, and its fast-start store stayed intact.
+    assert_eq!(running(&env.usenet).await, vec![id_b.clone()]);
     assert!(b_dir.exists());
     assert_eq!(
-        fast_start::disk_stats(&b_dir, &b.engine_settings(&Default::default())).bytes,
+        fast_start::disk_stats(&b_dir, &b.engine_settings().unwrap()).bytes,
         b_store.stats().bytes
     );
 
@@ -326,13 +367,12 @@ async fn deleting_one_of_two_usenet_clients_with_different_providers_needs_no_de
         )
         .await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
-    assert!(!env.usenet.has_providers());
-    assert!(env.usenet.running(&b_server.key()).await.is_none());
+    assert!(running(&env.usenet).await.is_empty());
     assert!(env.live(&file).await);
 }
 
 #[tokio::test]
-async fn changing_only_usenet_client_provider_needs_no_choice_but_kind_or_disable_does() {
+async fn changing_the_only_usenet_clients_account_needs_no_choice_but_disabling_it_does() {
     let env = env().await;
     let a = no_idle(settings("A", "usenet", "news-a.invalid", "ua"));
     let id = env.create_client(&a).await;
@@ -342,18 +382,31 @@ async fn changing_only_usenet_client_provider_needs_no_choice_but_kind_or_disabl
         .await;
     let uri = format!("/api/v1/admin/download-clients/{id}");
 
-    // Changing the sole Usenet client's provider (host, port, username, connections) needs no `?dependents=`.
+    // Moving the only Usenet client's account (host, port, username,
+    // connections) needs no `?dependents=`; its downloader takes the new one.
     let mut moved = a.clone();
-    moved.host = "news-b.invalid".into();
-    moved.port = 119;
-    moved.username = "ub".into();
-    moved.connections = Some(12);
+    let account = &mut moved.accounts[0];
+    account.host = "news-b.invalid".into();
+    account.port = 119;
+    account.username = "ub".into();
+    account.connections = 12;
     let (status, answer) = env.call(Method::PUT, &uri, Some(input_body(&moved))).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
-    assert_eq!(answer["host"], "news-b.invalid");
-    assert_eq!(env.usenet.provider_keys(), vec!["news-b.invalid:119:ub"]);
+    assert_eq!(answer["accounts"][0]["host"], "news-b.invalid");
+    let runtime = env.usenet.get(&id).await.expect("the downloader runs");
+    let servers: Vec<_> = runtime
+        .snapshot()
+        .await
+        .servers
+        .into_iter()
+        .map(|s| (s.host, s.port, s.username, s.connections.limit))
+        .collect();
+    assert_eq!(
+        servers,
+        [("news-b.invalid".to_string(), 119, "ub".to_string(), 12)]
+    );
 
-    // Disabling the sole enabled Usenet client removes the Usenet source and requires `?dependents=`.
+    // Disabling the only enabled Usenet client removes the Usenet source and requires `?dependents=`.
     let mut disabled = moved.clone();
     disabled.enabled = false;
     let (status, answer) = env
@@ -364,30 +417,77 @@ async fn changing_only_usenet_client_provider_needs_no_choice_but_kind_or_disabl
     assert_eq!(answer["error"]["details"]["files"], 1);
     assert!(env.clients.get_client(&id).await.unwrap().settings.enabled);
 
-    // Changing the sole Usenet client to another kind removes the Usenet source and requires `?dependents=`.
-    let mut sab = settings("S", "sabnzbd", "sab.invalid", "");
-    sab.on_demand = false;
-    sab.connections = None;
+    // A built-in client cannot become another kind, whatever its files.
+    let sab = settings("S", "sabnzbd", "sab.invalid", "");
     let (status, answer) = env.call(Method::PUT, &uri, Some(input_body(&sab))).await;
-    assert_eq!(status, StatusCode::CONFLICT, "{answer}");
-    assert_eq!(code(&answer), "client_has_dependents");
-    assert_eq!(answer["error"]["details"]["files"], 1);
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+    assert_eq!(code(&answer), "mode_fixed");
     assert_eq!(
         env.clients.get_client(&id).await.unwrap().settings.kind,
         "usenet"
     );
 
+    // Disabled with a redownload, its downloader stops.
     let (status, answer) = env
         .call(
             Method::PUT,
             &format!("{uri}?dependents=redownload"),
-            Some(input_body(&sab)),
+            Some(input_body(&disabled)),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{answer}");
-    assert_eq!(answer["kind"], "sabnzbd");
-    assert!(!env.usenet.has_providers());
+    assert_eq!(answer["enabled"], false);
+    assert!(env.usenet.get(&id).await.is_none());
     assert_eq!(env.plan().await.map(|p| p.files), Some(vec![file]));
+}
+
+#[tokio::test]
+async fn deleting_an_on_demand_usenet_client_moves_its_stream_files_and_removes_its_downloader() {
+    let env = env().await;
+    let a = no_idle(settings("A", "usenet", "news-a.invalid", "ua"));
+    let mut b = no_idle(settings("B", "usenet", "news-b.invalid", "ub"));
+    b.priority = 2;
+    let id_a = env.create_client(&a).await;
+    let id_b = env.create_client(&b).await;
+    let movie = env.movie("Film", true).await;
+    let stream = OnDemand::Usenet {
+        file_id: String::new(),
+        layout_key: "0123456789abcdef01234567".into(),
+        size: 10,
+        name: "1.mkv".into(),
+        job: None,
+        client: Some(id_a.clone()),
+    };
+    let file = env.file(OWNER_MOVIE, &movie.id, "f1", Some(stream)).await;
+    assert!(env.usenet.get(&id_a).await.is_some(), "A's downloader runs");
+    // A job A saved: its folder goes with A.
+    let jobs = env
+        .usenet
+        .folder()
+        .join(".jobs")
+        .join(moss_download::engine_usenet::safe(&id_a));
+    std::fs::create_dir_all(&jobs).unwrap();
+    std::fs::write(jobs.join("job.json"), b"{}").unwrap();
+
+    let (status, body) = env
+        .call(
+            Method::DELETE,
+            &format!("/api/v1/admin/download-clients/{id_a}"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+
+    let served = moss_vodengine::storage::stream_sources::get(env.db.db(), &file)
+        .await
+        .unwrap()
+        .expect("the file stays on demand");
+    assert_eq!(served.client(), Some(id_b.as_str()));
+    assert!(env.live(&file).await);
+    assert!(env.usenet.get(&id_a).await.is_none());
+    assert_eq!(running(&env.usenet).await, vec![id_b]);
+    assert!(!jobs.exists(), "{jobs:?}");
+    assert!(env.plan().await.is_none());
 }
 
 #[tokio::test]
@@ -417,12 +517,12 @@ async fn torrent_client_dependents_rule_stays_unchanged() {
     assert_eq!(status, StatusCode::CONFLICT, "{conflict}");
     assert_eq!(code(&conflict), "client_has_dependents");
 
+    // A built-in client cannot become another kind.
     let mut qbit = settings("Q", "qbittorrent", "qbit.invalid", "u");
-    qbit.on_demand = false;
     qbit.port = 8080;
-    let (status, conflict) = env.call(Method::PUT, &uri, Some(input_body(&qbit))).await;
-    assert_eq!(status, StatusCode::CONFLICT, "{conflict}");
-    assert_eq!(code(&conflict), "client_has_dependents");
+    let (status, refused) = env.call(Method::PUT, &uri, Some(input_body(&qbit))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    assert_eq!(code(&refused), "mode_fixed");
 
     let (status, body) = env
         .call(

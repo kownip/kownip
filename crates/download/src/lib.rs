@@ -31,6 +31,8 @@ mod engine_prefetch_tests;
 #[cfg(test)]
 mod engine_torrent_tests;
 #[cfg(test)]
+mod engine_usenet_resume_tests;
+#[cfg(test)]
 mod engine_usenet_tests;
 #[cfg(test)]
 mod engine_viewers_tests;
@@ -147,10 +149,10 @@ impl ClientKind {
         matches!(self, ClientKind::BuiltinTorrent | ClientKind::BuiltinUsenet)
     }
 
-    /// Whether it needs a host to reach (the Usenet engine's is its
-    /// provider).
+    /// Whether it needs a host to reach (a built-in Usenet client reaches
+    /// its providers through its accounts).
     pub fn needs_host(self) -> bool {
-        !self.is_blackhole() && self != ClientKind::BuiltinTorrent
+        !self.is_blackhole() && !self.is_builtin()
     }
 
     /// Whether moss can pause and resume its downloads. A blackhole has no
@@ -195,13 +197,22 @@ pub struct Connection {
     pub seed_ratio: Option<f64>,
     /// Built-in torrent engine: stop seeding after this many minutes.
     pub seed_minutes: Option<u32>,
-    /// Built-in Usenet engine: connections to open to the provider; `None`
-    /// uses the engine's default.
-    pub connections: Option<u32>,
+    /// Built-in engines: the download client's id, which names its downloader.
+    pub client_id: String,
+    /// Built-in Usenet engine: the client's enabled provider accounts.
+    pub servers: Vec<engine_usenet::Server>,
     /// Built-in Usenet engine: how many articles a grab checks.
     pub verify: Verify,
-    /// Built-in Usenet engine: fast start and download ahead.
-    pub fast_start: fast_start::Settings,
+    /// Built-in Usenet engine in on-demand mode: fast start and download
+    /// ahead. `None` in download mode, which keeps no fast start store.
+    pub fast_start: Option<fast_start::Settings>,
+    /// Built-in engines: whether the client is switched on. A switched-off
+    /// built-in Usenet client's downloader does not run.
+    pub enabled: bool,
+    /// Built-in engines in download mode: the stored pause.
+    pub pause: Option<engine_usenet::Pause>,
+    /// Built-in engines in download mode: the speed limit in bytes per second.
+    pub speed_limit: Option<u64>,
 }
 
 /// How many articles the built-in Usenet engine checks (STAT) when it adds
@@ -572,13 +583,13 @@ pub fn build(
     build_with(kind, connection, http, None)
 }
 
-/// The adapter for `kind`, using `usenet` when `kind` is
-/// [`ClientKind::BuiltinUsenet`].
+/// The adapter for `kind`. A [`ClientKind::BuiltinUsenet`] client reaches its
+/// own downloader in `usenet` (the one of `connection.client_id`).
 pub fn build_with(
     kind: ClientKind,
     connection: Connection,
     http: reqwest::Client,
-    usenet: Option<&std::sync::Arc<engine_usenet::UsenetRuntime>>,
+    usenet: Option<&std::sync::Arc<engine_usenet::UsenetRuntimes>>,
 ) -> Box<dyn DownloadClient> {
     match kind {
         ClientKind::Sabnzbd => Box::new(sabnzbd::Sabnzbd::new(connection, http)),

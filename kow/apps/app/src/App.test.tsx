@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, useLocation } from 'react-router'
 import { AuthProvider } from '@kow/shared'
 import { AppRoutes } from './App'
-import { watchTogetherEnabled, setWatchTogetherEnabled } from './watch-together/enabled'
+import { watchPartyEnabled, setWatchPartyEnabled } from './watch-party/enabled'
 import { seriesFixtureAnswer } from './title/seriesFixture'
 
 const admin = { id: 'u1', username: 'ada', display_name: 'Ada Lovelace', is_admin: true }
@@ -112,16 +112,16 @@ test('signing out returns to the sign-in page', async () => {
 })
 
 
-test('with Watch Together off a join link shows a notice; turning it on shows the room', async () => {
-  setWatchTogetherEnabled(viewer.id, false)
+test('with Watch Party off a join link shows a notice; turning it on shows the room', async () => {
+  setWatchPartyEnabled(viewer.id, false)
   moss({
     'GET /api/v1/auth/me': () => json(200, viewer),
-    'GET /api/v1/watch-together/rooms/by-code/ABC': () => json(200, { id: 'r1', name: 'Movie night', host: { id: 'u1', name: 'Ada' }, member_count: 1 }),
+    'GET /api/v1/watch-party/rooms/by-code/ABC': () => json(200, { id: 'r1', name: 'Movie night', host: { id: 'u1', name: 'Ada' }, member_count: 1 }),
   })
-  renderAt('/watch-together/ABC')
-  expect(await screen.findByRole('heading', { name: 'Watch Together is off' })).toBeInTheDocument()
-  expect(screen.getByTestId('location').textContent).toBe('/watch-together/ABC')
-  fireEvent.click(screen.getByRole('button', { name: 'Turn on Watch Together' }))
+  renderAt('/watch-party/ABC')
+  expect(await screen.findByRole('heading', { name: 'Watch Party is off' })).toBeInTheDocument()
+  expect(screen.getByTestId('location').textContent).toBe('/watch-party/ABC')
+  fireEvent.click(screen.getByRole('button', { name: 'Turn on Watch Party' }))
   expect(await screen.findByRole('heading', { name: 'Join a room' })).toBeInTheDocument()
-  expect(watchTogetherEnabled(viewer.id)).toBe(true)
+  expect(watchPartyEnabled(viewer.id)).toBe(true)
 })

@@ -22,7 +22,7 @@ volume level itself stays on the device (`kow.player.volume`).
 
 ## How to get to it (user POV)
 
-Account menu, Preferences, Player, then the Video and Audio tabs. The player: search a title, open it, Play. An
+Account menu, Preferences, Player, then the Video and Audio tabs. The player: search a title, choose it under "In your library", Open in its details dialog, Play. An
 episode: the series page's Episodes list (desktop: the row's "Play <title>"; phone: tap the row, then Play in its
 sheet).
 
@@ -62,3 +62,5 @@ with them.
 - Closing the player saves the position. The journey waits for the network to settle before it deletes E1's progress,
   or the save comes back and the button says Resume.
 - At phone width the player has no volume slider, so `ps-volume` runs on desktop only.
+- On a phone the search hit's details dialog is a bottom sheet, and a mouse click on its Open link does nothing; the
+  journey taps it (2026-12-17, see title-actions.md, Gotchas).

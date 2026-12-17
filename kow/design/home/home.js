@@ -73,7 +73,7 @@
     return `<section class="shelf ${o.land ? 'is-land' : ''}"><header><h2 ${o.coll ? 'data-needs="collections"' : ''}>${title}</h2></header><div class="row">${items.slice(0, MAX_ROW).join('')}${end}</div></section>`
   }
 
-  /* Navigation. Core: Home, Libraries, Search, Watch party. Then the user's pinned hubs (saved filters over tags).
+  /* Navigation. Core: Home, Libraries, Search, Watch Party. Then the user's pinned hubs (saved filters over tags).
      ?nav=bar shows pinned views inline; ?nav=menu folds them into one "Hubs" menu. */
   const curView = () => S.view && D.views.find(v => v.id === S.view)
   const navBtn = (on, act, attrs, label, extra = '') => `<button class="${on ? 'on' : ''}" data-act="${act}" ${attrs} ${on ? 'aria-current="page"' : ''}>${label}${extra}</button>`
@@ -88,7 +88,7 @@
     ${navSeg()}
     ${iconBtn('search', 'Search', 'search', { cls: 'nav-search' })}
     <div class="tools">
-      ${iconBtn('party', 'Watch party', 'users', { dot: D.together.length > 0 })}
+      ${iconBtn('party', 'Watch Party', 'users', { dot: D.together.length > 0 })}
       ${iconBtn('avatar', 'Account', 'user', { cls: 'me' })}
     </div></header>`
   const tagChips = v => `<p class="tagrow" data-needs="filters, hubs">${v.kind ? `<span class="tg kind">${v.kind === 'movie' ? 'Movies' : 'TV shows'}</span>` : ''}${v.tags.map(g => `<span class="tg">${esc(g)}</span>`).join('')}<button class="tg add" data-act="addtag">${ic('plus2')}Add filter</button></p>`
@@ -128,7 +128,7 @@
           ${pillBtn('open', 'Details', 'info', { lg: true, id: t.id, cls: 'sm-icon' })}
           ${iconBtn('more', 'More actions', 'more', { id: t.id, d: 55 })}
         </div>
-        ${mine ? `<p class="together" data-needs="watch together"><span class="live"></span>${mine.who} is watching ${mine.ep} <button class="link" data-act="join">Join</button></p>` : ''}
+        ${mine ? `<p class="together" data-needs="watch party"><span class="live"></span>${mine.who} is watching ${mine.ep} <button class="link" data-act="join">Join</button></p>` : ''}
       </div></section>` : ''
     return `${topbar()}<main class="a ${home ? '' : 'plain'}">${hero}<div class="shelves">${rows}${home ? personalNote() : ''}</div></main>`
   }
@@ -163,7 +163,7 @@
       <div class="cols">
         <section class="resume"><header><h2>Pick up where you left off</h2></header>
           <div class="rlist" ${G ? '' : 'data-material="panel"'}>${resume}</div>
-          <p class="together" data-needs="watch together"><span class="live"></span>Mika is watching Ashfall Tapes S2 E3 <button class="link" data-act="join">Join</button></p>
+          <p class="together" data-needs="watch party"><span class="live"></span>Mika is watching Ashfall Tapes S2 E3 <button class="link" data-act="join">Join</button></p>
         </section>
         <section class="wall"><header><h2>${ttl}</h2>${view ? tagChips(view) : ''}${S.lib !== 'all' || view ? `<button class="more" data-act="lib" data-lib="all">Show recent</button>` : ''}</header>
           <div class="grid">${sel.map(poster).join('')}</div>${S.lib === 'all' && !view ? personalNote() : ''}</section>
@@ -184,7 +184,7 @@
       <div class="actions">
         ${pillBtn('play', r ? `Resume<span class="ep"> ${D.epLabel(t)}</span>` : 'Play', 'play', { primary: true, lg: true, id: t.id })}
         ${pillBtn('open', 'Details', 'info', { lg: true, id: t.id, cls: 'sm-icon' })}
-        ${iconBtn('together', 'Watch together', 'users', { id: t.id, d: 55 })}
+        ${iconBtn('together', 'Watch Party', 'users', { id: t.id, d: 55 })}
       </div>`
   }
   function layoutC() {
@@ -212,7 +212,7 @@
     return `<div class="sh-head"><span class="mini" style="${D.art(t)}"></span><div><h2>${esc(t.title)}</h2><p class="meta">${[t.kind === 'series' ? 'Series' : 'Movie', t.year, t.rating, D.runtime(t)].filter(Boolean).join(' · ')}</p></div>
         <button class="icon-btn" data-act="close" aria-label="Close">${ic('x')}</button></div>
       ${t.overview ? `<p class="ov">${esc(t.overview)}</p>` : ''}
-      <div class="sh-actions">${play}${req ? '' : plainBtn('together', 'Watch together', 'users', { id: t.id })}</div>
+      <div class="sh-actions">${play}${req ? '' : plainBtn('together', 'Watch Party', 'users', { id: t.id })}</div>
       <dl class="facts">
         <div data-needs="cluster, availability"><dt>Availability</dt><dd>${cl}</dd></div>
         ${req ? '' : `<div data-needs="playback decision"><dt>On this device</dt><dd>${m.direct ? '<span class="pill ok">Direct play</span> no conversion' : `<span class="pill warn">Will transcode</span> ${esc(m.why)}`}</dd></div>
@@ -354,7 +354,7 @@
     if (kind === 'lib') return [['open-lib', 'Open library', 'library'], ['pin', 'Pin to navigation', 'list']]
     const st = stateOf(D.byId[id])
     return ({
-      ready: [['play', 'Play', 'play'], ['together', 'Watch together', 'users'], ['list', 'Add to my list', 'list'], ['seen', 'Mark as watched', 'check'], ['-'], ['open', 'Details', 'info']],
+      ready: [['play', 'Play', 'play'], ['together', 'Watch Party', 'users'], ['list', 'Add to my list', 'list'], ['seen', 'Mark as watched', 'check'], ['-'], ['open', 'Details', 'info']],
       offline: [['notify', 'Tell me when it is back', 'check'], ['list', 'Add to my list', 'list'], ['-'], ['open', 'Details', 'info']],
       missing: [['req-row', 'Request', 'plus'], ['open', 'Details', 'info']],
       failed: [['retry', 'Try again', 'plus'], ['cancel', 'Cancel request', 'x'], ['-'], ['open', 'Details', 'info']],
@@ -393,7 +393,7 @@
     else if (act === 'libmenu') openMenu(b, [], { raw: libMenuHTML(), wide: true, left: true })
     else if (act === 'libmenu-all' || act === 'libmenu-pinned') { const m = layer.querySelector('.menu'); if (m) { GLASS.unmount(m); m.innerHTML = libMenuHTML(act === 'libmenu-all'); if (G) GLASS.refresh() } e.stopPropagation(); return }
     else if (act === 'libpin') { const l = D.libraries.find(x => x.id === id); l.pinned = !l.pinned; b.classList.toggle('on', l.pinned); b.setAttribute('aria-pressed', l.pinned); toast(l.pinned ? `Pinned ${esc(l.name)} to Browse` : `Unpinned ${esc(l.name)}`) }
-    else if (act === 'party') openMenu(b, [['join', `Join ${D.together[0].who}: ${D.together[0].title} ${D.together[0].ep}`, 'users'], ['partynew', 'Start a watch party', 'plus2'], ['partycode', 'Join with a code', 'right']])
+    else if (act === 'party') openMenu(b, [['join', `Join ${D.together[0].who}: ${D.together[0].title} ${D.together[0].ep}`, 'users'], ['partynew', 'Start a Watch Party', 'plus2'], ['partycode', 'Join with a code', 'right']])
     else if (act === 'view') { closeAll(); S.lib = 'all'; S.view = id; render(); scrollTo({ top: 0 }) }
     else if (act === 'pin-toggle') { const v = D.views.find(x => x.id === id); v.pinned = !v.pinned; b.classList.toggle('is-pinned', v.pinned); b.querySelector('.lbl').textContent = v.pinned ? 'Pinned' : 'Pin to navigation'; render(); toast(v.pinned ? `Pinned “${esc(v.name)}” to your navigation` : `Unpinned “${esc(v.name)}”`) }
     else if (act === 'hubsettings') { closeAll(); toast('Opens Settings: Hubs and pins') }
@@ -418,7 +418,7 @@
       openMenu(b, [], { raw: [['prefs', 'Preferences', 'user'], ['hubsettings', 'Hubs and pins', 'list']].map(mi).join('') + `<div class="sizeset" data-needs="per-user preference"><span>Card size</span><div class="opts" role="group" aria-label="Card size">${sizes}</div></div>` + [...(D.user.is_admin ? [['admin', 'Open admin', 'admin']] : []), ['-'], ['out', 'Sign out', 'out']].map(mi).join('') })
     }
     else if (act === 'size') { S.size = b.dataset.size; localStorage.setItem('kow-card-size', S.size); document.documentElement.dataset.size = S.size; b.parentElement.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); e.stopPropagation() }
-    else if (act === 'more') openMenu(b, [['together', 'Watch together', 'users', id], ['list', 'Add to my list', 'list', id], ['seen', 'Mark as watched', 'check', id], ['-'], ['open', 'Details', 'info', id]])
+    else if (act === 'more') openMenu(b, [['together', 'Watch Party', 'users', id], ['list', 'Add to my list', 'list', id], ['seen', 'Mark as watched', 'check', id], ['-'], ['open', 'Details', 'info', id]])
     else if (act === 'play') { closeAll(); toast(`Playing ${esc(D.byId[id].title)}`) }
     else if (act === 'together') { closeAll(); toast('Invite link copied. Anyone with it can join this viewing.') }
     else if (act === 'join') toast('Joining Mika at S2 E3')

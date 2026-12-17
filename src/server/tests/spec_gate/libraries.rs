@@ -34,7 +34,7 @@ pub(super) async fn run() -> Report {
     .await;
     g.send(
         patch("/api/v1/libraries/{id}").p("id", &w.spare).json(
-            json!({"name": "Spare films", "auto_metadata": false, "watch_together_sharing": true,
+            json!({"name": "Spare films", "auto_metadata": false, "watch_party_sharing": true,
                          "scan_schedule": "6h"}),
         ),
         200,

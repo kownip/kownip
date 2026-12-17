@@ -17,12 +17,6 @@ const clientBase = {
 
 /** moss's indexer, client, mapping, search, grab, blocklist and request routes, in memory. */
 type Dependents = { files: number; episodes: number; movies: number; open_grabs: number }
-/** The downloader's settings as moss holds them, for the Downloader's settings dialog that a client's edit opens. */
-const DOWNLOADER_SETTINGS = {
-  speed_limit_bytes_per_second: null, verify: 'header', repair: 'on', on_unhealthy: 'research',
-  fast_start: { fast_start: true, fast_start_bytes: 20_000_000_000, fast_start_head_bytes: 33_554_432, fast_start_tail_bytes: 2_097_152, fast_start_max_age_days: 0 },
-  prefetch: { prefetch_continue: true, prefetch_next_episode: true, prefetch_hover: true, prefetch_title_open: true, prefetch_connections: 2, prefetch_hover_dwell_ms: 500, prefetch_per_minute: 30 },
-}
 const NO_DEPENDENTS: Dependents = { files: 0, episodes: 0, movies: 0, open_grabs: 0 }
 
 /** `dependents`: what `GET .../dependents` answers. `conflict`: the counts of a 409 `client_has_dependents` that a
@@ -98,8 +92,7 @@ function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: un
       return json(200, indexers[0])
     }
     if (path === '/api/v1/admin/indexer-tests') return json(200, opts.indexerTest ?? { ok: true, caps: { server_title: 'Example', limit_max: 100, limit_default: 50, search: { available: true, params: ['q'] }, tv_search: { available: false, params: [] }, movie_search: { available: false, params: [] }, categories: [] } })
-    if (path === '/api/v1/admin/downloader') return json(200, { usenet: null, torrent: null })
-    if (path === '/api/v1/admin/downloader/settings') return json(200, DOWNLOADER_SETTINGS)
+    if (path === '/api/v1/admin/downloaders') return json(200, { items: [] })
     if (path === '/api/v1/admin/download-clients' && method === 'POST') return json(201, { ...clients[0]!, ...body, id: 'c2' })
     if (path === '/api/v1/admin/download-clients') return json(200, { items: clients })
     if (path.startsWith('/api/v1/admin/download-clients/') && path.endsWith('/dependents')) return json(200, opts.dependents ?? NO_DEPENDENTS)
@@ -297,7 +290,7 @@ test('shows a paused indexer, resumes it, and saves its limits', async () => {
 
 test('shows a client, its queue, and adds a path mapping', async () => {
   renderPage('/download/clients')
-  const list = await screen.findByRole('list', { name: 'Clients' })
+  const list = await screen.findByRole('list', { name: 'External clients' })
   expect(within(list).getByText('sab.lan:8080')).toBeTruthy()
   fireEvent.click(within(list).getByRole('button', { name: 'Queue of SAB' }))
   expect(await screen.findByText('Some.Download')).toBeTruthy()
@@ -314,7 +307,7 @@ test('shows a client, its queue, and adds a path mapping', async () => {
 
 test('selects an engine, edits its settings, and keeps a custom name when changing engines', async () => {
   renderPage('/download/clients')
-  const list = await screen.findByRole('list', { name: 'Clients' })
+  const list = await screen.findByRole('list', { name: 'External clients' })
   fireEvent.click(within(list).getByRole('button', { name: /Add download client/ }))
   const form = within(await screen.findByRole('form', { name: 'Add Download Client' }))
   const panel = within(screen.getByRole('dialog', { name: 'Add Download Client' }))
@@ -324,29 +317,28 @@ test('selects an engine, edits its settings, and keeps a custom name when changi
   const engine = (name: string) => within(form.getByRole('radiogroup', { name: 'Engine' })).getByRole('radio', { name })
 
   expect(form.getByRole('radio', { name: 'Torrent' })).toHaveProperty('checked', true)
-  expect(within(form.getByRole('group', { name: 'Native' })).getByRole('radio', { name: 'Torrent DAV' })).toBeTruthy()
+  expect(within(form.getByRole('group', { name: 'Native' })).getByRole('radio', { name: 'Torrent on demand' })).toBeTruthy()
   expect(within(form.getByRole('group', { name: 'External Torrent Engines' })).getByRole('radio', { name: 'qBittorrent' })).toBeTruthy()
-  expect(engine('Torrent Engine')).toHaveProperty('checked', true)
-  const torrentEngineDetails = form.getByRole('region', { name: 'kownip Torrent Engine' })
+  expect(engine('Torrent download')).toHaveProperty('checked', true)
+  const torrentEngineDetails = form.getByRole('region', { name: 'kownip Torrent download' })
   expect(within(torrentEngineDetails).getByText(/^The kownip server downloads the full torrent from peers/)).toBeTruthy()
-  const torrentEngineTitle = within(torrentEngineDetails).getByRole('heading', { name: 'kownip Torrent Engine' })
+  const torrentEngineTitle = within(torrentEngineDetails).getByRole('heading', { name: 'kownip Torrent download' })
   expect(torrentEngineTitle.querySelector('svg.acq-pick-wordmark')).toHaveAttribute('aria-hidden', 'true')
   expect(torrentEngineDetails.querySelector('[data-native="engine"] .acq-native-mark')).toBeTruthy()
   expect(form.queryByRole('tablist')).toBeNull()
   expect(form.getByRole('link', { name: 'librqbit' })).toHaveProperty('href', 'https://github.com/ikatson/rqbit')
   expect(form.queryByRole('heading', { name: 'What stays on disk' })).toBeNull()
-  fireEvent.click(engine('Torrent DAV'))
-  const torrentDavDetails = form.getByRole('region', { name: 'kownip Torrent DAV' })
+  fireEvent.click(engine('Torrent on demand'))
+  const torrentDavDetails = form.getByRole('region', { name: 'kownip Torrent on demand' })
   expect(within(torrentDavDetails).getByText(/^The kownip server adds a stream link/)).toBeTruthy()
   expect(torrentDavDetails.querySelector('[data-native="dav"] .acq-native-mark')).toBeTruthy()
   expect(form.getByRole('link', { name: 'librqbit' })).toHaveProperty('href', 'https://github.com/ikatson/rqbit')
   expect(form.getByRole('heading', { name: 'What stays on disk' })).toBeTruthy()
   expect(form.getByText(/saves the \.torrent metadata/)).toBeTruthy()
-  fireEvent.click(engine('Torrent Engine'))
-  // kownip's own engines have no form here: they are set up in the Downloader's settings.
+  fireEvent.click(engine('Torrent download'))
+  // kownip's own downloaders have no form here: Next opens a form of their own.
   expect(panel.queryByRole('button', { name: 'Save' })).toBeNull()
-  expect(panel.queryByRole('button', { name: 'Next' })).toBeNull()
-  expect(button('Open settings')).toBeTruthy()
+  expect(button('Next')).toBeTruthy()
 
   fireEvent.click(engine('qBittorrent'))
   const details = form.getByRole('region', { name: 'qBittorrent' })
@@ -372,14 +364,14 @@ test('selects an engine, edits its settings, and keeps a custom name when changi
 
   fireEvent.click(button('Change engine'))
   fireEvent.click(form.getByRole('radio', { name: 'Usenet' }))
-  expect(engine('Usenet Engine')).toHaveProperty('checked', true)
+  expect(engine('Usenet download')).toHaveProperty('checked', true)
   expect(form.getByText(/^The kownip server reads the \.nzb and downloads the full release/)).toBeTruthy()
   expect(form.getByRole('link', { name: 'InfiniDysk' })).toHaveProperty('href', 'https://github.com/infinidysk/infinidysk')
   expect(form.queryByRole('heading', { name: 'What stays on disk' })).toBeNull()
   fireEvent.click(engine('Usenet blackhole'))
   expect(form.getByText('Install and run a separate download client that supports a watch folder.')).toBeTruthy()
-  fireEvent.click(engine('Usenet DAV'))
-  expect(form.getByRole('heading', { name: 'kownip Usenet DAV' })).toBeTruthy()
+  fireEvent.click(engine('Usenet on demand'))
+  expect(form.getByRole('heading', { name: 'kownip Usenet on demand' })).toBeTruthy()
   expect(form.getByText(/^The kownip server reads the \.nzb and checks the file layout/)).toBeTruthy()
   expect(form.getByRole('heading', { name: 'What stays on disk' })).toBeTruthy()
   expect(form.getByText(/saves the \.nzb/)).toBeTruthy()
@@ -399,57 +391,9 @@ test('selects an engine, edits its settings, and keeps a custom name when changi
   for (const key of ['on_demand', 'connections', 'idle_connections', 'seed_ratio']) expect(body).not.toHaveProperty(key)
 })
 
-describe("kownip's own clients are set up in the Downloader's settings", () => {
-  const pickNative = async (protocol: 'Torrent' | 'Usenet', engine: string) => {
-    renderPage('/download/clients')
-    const list = await screen.findByRole('list', { name: 'Clients' })
-    fireEvent.click(within(list).getByRole('button', { name: /Add download client/ }))
-    const form = within(await screen.findByRole('form', { name: 'Add Download Client' }))
-    fireEvent.click(form.getByRole('radio', { name: protocol }))
-    fireEvent.click(within(form.getByRole('radiogroup', { name: 'Engine' })).getByRole('radio', { name: engine }))
-    fireEvent.click(within(screen.getByRole('dialog', { name: 'Add Download Client' })).getByRole('button', { name: 'Open settings' }))
-    return screen.findByRole('dialog', { name: 'Downloader settings' })
-  }
-
-  test('adding a Usenet engine opens the form of a new server', async () => {
-    const settings = within(await pickNative('Usenet', 'Usenet Engine'))
-    expect(await settings.findByRole('form', { name: 'Add a server' })).toBeTruthy()
-    expect(settings.getByRole('switch', { name: /On demand/ })).toHaveAttribute('aria-checked', 'false')
-    expect(sent('POST', '/api/v1/admin/download-clients')).toHaveLength(0)
-  })
-
-  test('adding a Usenet DAV engine opens that form with On demand on', async () => {
-    const settings = within(await pickNative('Usenet', 'Usenet DAV'))
-    expect(await settings.findByRole('switch', { name: /On demand/ })).toHaveAttribute('aria-checked', 'true')
-  })
-
-  test('adding the torrent engine opens the Torrent section', async () => {
-    const settings = within(await pickNative('Torrent', 'Torrent Engine'))
-    expect(await settings.findByRole('form', { name: 'Torrent settings' })).toBeTruthy()
-    expect(settings.getByRole('tab', { name: 'Torrent' })).toHaveAttribute('aria-selected', 'true')
-  })
-
-  test('the edit action of a built-in client opens the settings at that server, and an external client keeps its form', async () => {
-    server = fakeServer([{ id: 'c3', name: 'News', kind: 'usenet', host: 'news.example', port: 563, username: 'me', use_tls: true, connections: 12 }], [], [])
-    vi.stubGlobal('fetch', server.fetcher)
-    renderPage('/download/clients')
-    const list = await screen.findByRole('list', { name: 'Clients' })
-    fireEvent.click(within(list).getByRole('button', { name: 'Edit SAB' }))
-    expect(await screen.findByRole('dialog', { name: 'Edit SAB' })).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit SAB' })).toBeNull())
-
-    fireEvent.click(within(list).getByRole('button', { name: 'Edit News' }))
-    const settings = within(await screen.findByRole('dialog', { name: 'Downloader settings' }))
-    expect(await settings.findByRole('form', { name: 'Edit News' })).toBeTruthy()
-    expect(settings.getByLabelText('Host')).toHaveProperty('value', 'news.example')
-    expect(screen.queryByRole('dialog', { name: 'Edit News' })).toBeNull()
-  })
-})
-
 test('saves a new external client under the name of its engine', async () => {
   renderPage('/download/clients')
-  const list = await screen.findByRole('list', { name: 'Clients' })
+  const list = await screen.findByRole('list', { name: 'External clients' })
   fireEvent.click(within(list).getByRole('button', { name: /Add download client/ }))
   const panel = within(await screen.findByRole('dialog', { name: 'Add Download Client' }))
   fireEvent.click(panel.getByRole('radio', { name: 'qBittorrent' }))
@@ -464,7 +408,7 @@ test('an external client keeps its tags when it is saved again', async () => {
   server = fakeServer([{ id: 'c3', name: 'Qbit', kind: 'qbittorrent', host: 'qbit.lan', tags: ['anime'] }], [], [])
   vi.stubGlobal('fetch', server.fetcher)
   renderPage('/download/clients')
-  const list = await screen.findByRole('list', { name: 'Clients' })
+  const list = await screen.findByRole('list', { name: 'External clients' })
   fireEvent.click(within(list).getByRole('button', { name: 'Edit Qbit' }))
   fireEvent.click(within(await screen.findByRole('dialog', { name: 'Edit Qbit' })).getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(sent('PUT', '/api/v1/admin/download-clients/c3')).toHaveLength(1))
@@ -848,7 +792,7 @@ describe('a client that library files stream from', () => {
   }
   const edit = async () => {
     renderPage('/download/clients')
-    const list = await screen.findByRole('list', { name: 'Clients' })
+    const list = await screen.findByRole('list', { name: 'External clients' })
     fireEvent.click(within(list).getByRole('button', { name: 'Edit News' }))
     return within(await screen.findByRole('dialog', { name: 'Edit News' }))
   }

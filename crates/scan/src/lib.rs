@@ -61,9 +61,9 @@ pub struct Scanner {
     /// Runs after each directory's checkpoint is saved; a test hook that holds
     /// a walk at a known place.
     after_dir: Option<Arc<dyn AfterDir>>,
-    /// Watch Together, told when a scan removes files. Set once, after the
+    /// Watch Party, told when a scan removes files. Set once, after the
     /// rooms exist (they probe through this scanner).
-    watch_together: std::sync::OnceLock<Arc<dyn moss_catalog::libraries::WatchTogetherRooms>>,
+    watch_party: std::sync::OnceLock<Arc<dyn moss_catalog::libraries::WatchPartyRooms>>,
     /// The probes running now, one per file version; a second caller joins.
     flights: Arc<probe::Flights>,
 }
@@ -88,18 +88,15 @@ impl Scanner {
             purge_grace: DEFAULT_PURGE_GRACE,
             now: Arc::new(Timestamp::now),
             after_dir: None,
-            watch_together: std::sync::OnceLock::new(),
+            watch_party: std::sync::OnceLock::new(),
             flights: Arc::new(probe::Flights::new(background)),
         }
     }
 
-    /// Tells Watch Together about files a scan removes. Later calls do
+    /// Tells Watch Party about files a scan removes. Later calls do
     /// nothing.
-    pub fn set_watch_together(
-        &self,
-        watch_together: Arc<dyn moss_catalog::libraries::WatchTogetherRooms>,
-    ) {
-        let _ = self.watch_together.set(watch_together);
+    pub fn set_watch_party(&self, watch_party: Arc<dyn moss_catalog::libraries::WatchPartyRooms>) {
+        let _ = self.watch_party.set(watch_party);
     }
 
     /// Replaces the clock, as Go's unexported `now` field let its tests.

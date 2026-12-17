@@ -17,9 +17,9 @@ export { noUncaughtExceptions, noUnhandledPromiseRejections } from "@antithesish
 const acquisitionText = extract((state) => {
   const DENY = [
     /Not in your library/, /Not downloaded/, /\b(All|\d+) downloaded\b/, /^Airs\b/, /My requests/,
-    /^Requests?$/, /^Request\b(?! id)/, /^Releases$/, /Download clients?/, /Indexers?\b/, /Usenet/,
+    /^Requests?$/, /^Request\b(?! id)/, /^Releases$/, /Download clients?/, /Indexers?\b/, /Usenet(?! post list cleanup)/,
     /Torrent/, /\bMonitor(ed|ing)\b/, /Quality profiles?/, /Search (Movie|Monitored|Online)/, /\bWanted\b/, /\bGrab(bed|s)?\b/,
-    /Blocklist/, /Custom formats?/, /Cutoff/, /on[- ]demand/i,
+    /Blocklist/, /Custom formats?/, /Cutoff/, /on[- ]demand/i, /Not monitored/, /^Manual Search$/,
   ];
   const body = state.document.body;
   if (!body) return [];
@@ -78,7 +78,7 @@ const goTo = registerCustomAction("goTo", async (_document, window, route: strin
   window.location.hash = route;
 });
 const ROUTES = [
-  "/", "/library", "/search?q=dune", "/search?q=breaking", "/search?q=test", "/watch-together", "/preferences/appearance",
+  "/", "/library", "/search?q=dune", "/search?q=breaking", "/search?q=test", "/watch-party", "/preferences/appearance",
   "/preferences/playback", "/more", "/more/system", "/admin/dashboard", "/admin/library", "/admin/library/settings/defaults",
   "/admin/library/settings/naming", "/admin/jobs", "/admin/queue", "/admin/settings", "/admin/playback", "/admin/playback/settings/playback", "/admin/library/settings/segments",
   "/admin/apps", "/admin/apps/strm", "/admin/users", "/admin/issues", "/admin/logs",

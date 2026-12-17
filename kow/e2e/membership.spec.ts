@@ -1,6 +1,6 @@
 import { expect, test } from './fixtures'
 import { readPosition } from './support/measure'
-import { CLOCK_SETTLE_MS, joinByCode, openWidget, press, reveal, roomOfTwo, startRoom, strip } from './support/watchTogether'
+import { CLOCK_SETTLE_MS, joinByCode, openWidget, press, reveal, roomOfTwo, startRoom, strip } from './support/watchParty'
 
 test('leave and rejoin: one strip entry per user', async ({ peer, movie }) => {
   const host = await peer()
@@ -18,7 +18,7 @@ test('leave and rejoin: one strip entry per user', async ({ peer, movie }) => {
   expect(new Set(names.map((n) => n.split(',')[0])).size, 'one entry per user').toBe(2)
   await expect.poll(() => strip(guest.page)).toHaveLength(2)
   await reveal(guest.page)
-  await expect(guest.page.getByRole('button', { name: /^Watch Together, 2 members/ }).first()).toBeVisible()
+  await expect(guest.page.getByRole('button', { name: /^Watch Party, 2 members/ }).first()).toBeVisible()
 })
 
 test('a late joiner: the host is asked to wait or keep playing', async ({ peer, movie }) => {

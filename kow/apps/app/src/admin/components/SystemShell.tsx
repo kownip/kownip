@@ -3,7 +3,6 @@ import { useNavigate as useAppNavigate } from 'react-router'
 import { AccountMenu, NavIcon, PhoneTopBar, Shell, usePhoneLayout, ToastProvider, originLabel, originPath, originTarget, goToOrigin, slideTo, useAcquisition, type ShellItem } from '@kow/shared'
 import { PENDING_REQUESTS, useRequests } from '../api/queries/requests'
 import { useIssueSummary } from '../api/queries/issues'
-import { useBuiltinClientOn } from '../api/queries/downloader'
 import { useSignInApprovals } from '../api/queries/signInProviders'
 import { useNavPrimary } from '../hooks/useNavPrimary'
 import { adminPath, stripAdminBase, useLocation, useNavigate } from '../router'
@@ -15,23 +14,16 @@ import { LibrarySettingsNav } from './LibrarySettingsNav'
 import { PlaybackSettingsNav } from './PlaybackSettingsNav'
 import { SettingsNav } from './SettingsNav'
 import {
-  APPS_PATH, APPS_VIEWS, DOWNLOAD_PATH, DOWNLOAD_VIEWS, whenBuiltin, JOBS_PATH, JOBS_SETTINGS, SEGMENTS_PATH, LIBRARY_PATH, LIBRARY_SETTINGS, MORE_PATH, navGroups, PLAYBACK_PATH, RELEASE_VIEWS, RELEASES_PATH,
+  APPS_PATH, APPS_VIEWS, DOWNLOAD_PATH, DOWNLOAD_VIEWS, JOBS_PATH, JOBS_SETTINGS, SEGMENTS_PATH, LIBRARY_PATH, LIBRARY_SETTINGS, MORE_PATH, navGroups, PLAYBACK_PATH, RELEASE_VIEWS, RELEASES_PATH,
   REQUESTS_PATH, REQUESTS_SETTINGS, SECTION_PAGES, type NavItem,
 } from './navItems'
-
-/** The Download pages in the side rail: Downloader is listed while a built-in client is on, or while it is the open page. */
-function DownloadNav() {
-  const { on } = useBuiltinClientOn()
-  const { pathname } = useLocation()
-  return <SettingsNav page={DOWNLOAD_PATH} views={whenBuiltin(DOWNLOAD_VIEWS, on || isIn(pathname, `${DOWNLOAD_PATH}/downloader`))} />
-}
 
 /** The pages that list their other pages and settings under them in the side rail. */
 const SUB_NAVS: { page: string; sub: () => ReactNode }[] = [
   { page: LIBRARY_PATH, sub: () => <LibrarySettingsNav /> },
   { page: REQUESTS_PATH, sub: () => <SettingsNav page={REQUESTS_PATH} settings={REQUESTS_SETTINGS} /> },
   { page: RELEASES_PATH, sub: () => <SettingsNav page={RELEASES_PATH} views={RELEASE_VIEWS} /> },
-  { page: DOWNLOAD_PATH, sub: () => <DownloadNav /> },
+  { page: DOWNLOAD_PATH, sub: () => <SettingsNav page={DOWNLOAD_PATH} views={DOWNLOAD_VIEWS} /> },
   { page: APPS_PATH, sub: () => <SettingsNav page={APPS_PATH} views={APPS_VIEWS} /> },
   { page: JOBS_PATH, sub: () => <SettingsNav page={JOBS_PATH} settings={JOBS_SETTINGS} /> },
   { page: PLAYBACK_PATH, sub: () => <PlaybackSettingsNav /> },
@@ -125,7 +117,7 @@ function Frame() {
       brandLabel={originLabel()}
       primary={adminPrimary}
       morePath={MORE}
-      // The Downloads chip takes the Watch Together chip's place; on a phone the Watch Together button follows the user's setting.
+      // The Downloads chip takes the Watch Party chip's place; on a phone the Watch Party button follows the user's setting.
       phone={(hidden) => phone && <><PhoneTopBar hidden={hidden} onBack={back.go} backLabel={back.label} actions={<PhoneBarButtons extra={acquisition && <DownloadsButton />} />} /><PhoneTabs hidden={hidden} /></>}
       account={
         <AccountMenu

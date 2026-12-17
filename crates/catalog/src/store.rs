@@ -9,7 +9,7 @@ use super::*;
 use moss_platform::db::{self, Db, DbRef, Tx};
 use moss_platform::timestamp::Timestamp;
 
-const LIBRARY_COLS: &str = "id, name, kind, storage_type, root_path, scan_interval_s, scan_schedule, last_scan_at, created_at, auto_metadata, watch_together_sharing";
+const LIBRARY_COLS: &str = "id, name, kind, storage_type, root_path, scan_interval_s, scan_schedule, last_scan_at, created_at, auto_metadata, watch_party_sharing";
 
 const MOVIE_COLS: &str = "id, library_id, title, sort_title, year, match_status, added_at, updated_at, \
     original_title, original_language, release_date, runtime_s, status, overview, tagline, homepage, \
@@ -283,7 +283,7 @@ impl Store {
         }
         library.created_at = Timestamp(self.now());
         library.auto_metadata = true;
-        library.watch_together_sharing = true;
+        library.watch_party_sharing = true;
         let refs = self.index_refs(&[IndexRef {
             kind: INDEX_LIBRARY.to_string(),
             id: library.id.clone(),
@@ -292,7 +292,7 @@ impl Store {
         let mut tx = self.db.begin().await?;
         tx.execute(
             tx.query(
-                "INSERT INTO libraries (id, name, kind, storage_type, root_path, scan_interval_s, scan_schedule, last_scan_at, created_at, auto_metadata, watch_together_sharing) \
+                "INSERT INTO libraries (id, name, kind, storage_type, root_path, scan_interval_s, scan_schedule, last_scan_at, created_at, auto_metadata, watch_party_sharing) \
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, TRUE, TRUE)",
             )
             .bind(library.id.clone())
@@ -377,8 +377,8 @@ impl Store {
             sets.push("auto_metadata = ?");
             args.push(db::Value::Bool(auto));
         }
-        if let Some(share) = patch.watch_together_sharing {
-            sets.push("watch_together_sharing = ?");
+        if let Some(share) = patch.watch_party_sharing {
+            sets.push("watch_party_sharing = ?");
             args.push(db::Value::Bool(share));
         }
         if !sets.is_empty() {
@@ -2493,7 +2493,7 @@ fn scan_library(row: &db::Row) -> Result<Library> {
         scan_interval_s: row.get("scan_interval_s")?,
         scan_schedule: row.get("scan_schedule")?,
         auto_metadata: row.get("auto_metadata")?,
-        watch_together_sharing: row.get("watch_together_sharing")?,
+        watch_party_sharing: row.get("watch_party_sharing")?,
         last_scan_at: Timestamp(row.get::<Option<i64>>("last_scan_at")?.unwrap_or(0)),
         created_at: Timestamp(row.get("created_at")?),
     })
@@ -2911,8 +2911,8 @@ pub struct LibraryPatch {
     pub scan_schedule: Option<String>,
     /// A new automatic-lookup switch.
     pub auto_metadata: Option<bool>,
-    /// A new Watch Together sharing switch.
-    pub watch_together_sharing: Option<bool>,
+    /// A new Watch Party sharing switch.
+    pub watch_party_sharing: Option<bool>,
 }
 
 /// What [`Store::delete_library`] removed.

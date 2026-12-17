@@ -144,7 +144,7 @@ test('at phone width Download has a chip for every page and no gear', () => {
   expect(within(chips).getAllByRole('tab').map((t) => t.textContent)).toEqual(['Queue', 'History', 'Blocklist', 'Indexers', 'Clients'])
 })
 
-test('at phone width the admin top bar has the Downloads pill (no WatchTogether): count and percent, the queue in a sheet, and See all', async () => {
+test('at phone width the admin top bar has the Downloads pill (no WatchParty): count and percent, the queue in a sheet, and See all', async () => {
   phoneWidth()
   const entry = (id: string, status: string) => ({ id, client_id: 'c', client_name: 'SAB', client_item_id: id, protocol: 'usenet', indexer_id: null, release_title: `Release ${id}`, guid: id, info_hash: null, size: 1, quality: '1080p', quality_name: '1080p', custom_formats: [], languages: [], target: null, state: 'downloading', message: null, created_at: '2026-11-01T00:00:00Z', updated_at: '2026-11-01T00:00:00Z', live: { status, total_bytes: 100, remaining_bytes: 40, eta_seconds: 120 } })
   vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL) => String(url).includes('/download-queue')
@@ -152,7 +152,7 @@ test('at phone width the admin top bar has the Downloads pill (no WatchTogether)
     : new Response(JSON.stringify({ items: [], dropped: 0 }), { status: 200 })))
   renderAt('/users')
   const bar = document.querySelector<HTMLElement>('header.ph-bar')!
-  expect(within(bar).queryByRole('button', { name: /^Watch Together/ })).toBeNull()
+  expect(within(bar).queryByRole('button', { name: /^Watch Party/ })).toBeNull()
   const button = within(bar).getByRole('button', { name: 'Downloads' })
   expect(button.closest('.dl-pill')).toHaveAttribute('data-state', 'idle')
   // Two downloading, each 60 of 100 bytes in: the pill widens to "2 · 60%" round a ring at 60%.

@@ -3,7 +3,7 @@ import { createContext } from 'react'
 /** Who asked: the viewer (`user`) or the player itself (`auto`, for example the resume after the loading screen). */
 export type Origin = 'user' | 'auto'
 
-/** A Watch Together room that drives the player: it moves the element itself, and the viewer's commands go to it first. */
+/** A Watch Party room that drives the player: it moves the element itself, and the viewer's commands go to it first. */
 export interface RoomSync {
   /** Gives the room the element to drive; a getter that returns null takes it away. */
   attach(getVideo: () => HTMLVideoElement | null): void

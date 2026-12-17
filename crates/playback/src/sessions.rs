@@ -71,7 +71,7 @@ pub struct Session {
     pub item: Item,
     /// The file being served.
     pub file_id: String,
-    /// Whether only a Watch Together room pass covers the file.
+    /// Whether only a Watch Party room pass covers the file.
     pub via_pass: bool,
     /// "remux" or "transcode".
     pub mode: String,
@@ -209,7 +209,7 @@ pub struct Viewer {
     pub user_id: String,
     /// The file.
     pub file_id: String,
-    /// Whether only a Watch Together room pass covers the file.
+    /// Whether only a Watch Party room pass covers the file.
     pub via_pass: bool,
 }
 
@@ -299,7 +299,7 @@ impl Registry {
     }
 
     /// Who watches what in session `id`: the user, the file and whether only
-    /// a Watch Together room pass covers it. `None` for an unknown session.
+    /// a Watch Party room pass covers it. `None` for an unknown session.
     pub fn viewer(&self, id: &str) -> Option<Viewer> {
         let inner = self.inner.lock().expect("sessions: lock");
         inner.sessions.get(id).map(|session| Viewer {

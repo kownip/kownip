@@ -1,7 +1,8 @@
 //! The built-in Usenet engine, backed by `moss-usenet`.
 //!
-//! The `usenet` download client kind runs against the enabled Usenet providers
-//! synced into [`UsenetRuntime`]. An NZB is planned with `moss_usenet::plan`:
+//! Each `usenet` download client is a downloader of its own: a
+//! [`UsenetRuntime`] in the [`UsenetRuntimes`] registry, with its own NNTP
+//! client over its enabled accounts, pause, speed limit and jobs. An NZB is planned with `moss_usenet::plan`:
 //! it reads the first articles, names obfuscated files from the PAR2 index,
 //! maps stored RAR and 7z members to byte ranges, verifies container headers,
 //! and checks that the articles exist. Then, per mode:
@@ -22,10 +23,21 @@
 //! The import also keeps the PAR2 set and the posted date
 //! ([`UsenetRelease`]); the poller stores them for later checks and repair.
 //!
-//! Jobs are saved under `<folder>/.jobs/<key>/` (state, `Source` JSON layouts, the NZB):
+//! Jobs are saved under `<folder>/.jobs/<client id>/` (state, `Source` JSON layouts, the NZB):
 //! after a restart an unfinished job starts again where it can (a known
 //! layout skips the import). On-demand files survive anyway: their markers
 //! hold the `Source` JSON.
+//!
+//! A download goes on where it stopped. Each file is written to
+//! `<target>.kownip-partial` and renamed to its target once whole (and synced). Every
+//! [`CHECKPOINT_BYTES`] written, and when the engine halts (the downloader is switched
+//! off, the server stops), the partial is synced and a checkpoint (the file and
+//! how many of its first bytes are kept) is saved with the job. When the download
+//! starts again, a file whose target is there at its full size is counted as done and
+//! not fetched; the file of the checkpoint is cut back to the checkpoint and read on
+//! from there (the bytes after it may be torn by a crash and are never kept); any
+//! other file starts from its first byte. The job's progress starts from what is kept.
+//! A removed job (its partials) and a failed one (its partial) are deleted instead.
 
 mod client;
 mod control;
@@ -37,6 +49,7 @@ mod layouts_tests;
 mod observe;
 #[cfg(test)]
 mod observe_tests;
+mod open_streams;
 mod rate;
 #[cfg(test)]
 mod rate_tests;
@@ -63,13 +76,14 @@ use moss_usenet::reader::{Budget, Cache, Fault, ReaderOpts, Report};
 use moss_vodengine::storage::stream::Stream;
 
 pub use client::{
-    client_for, client_for_servers, provider_key, ArticleBody, ArticleError, DataFile, Par2Segment,
+    client_for_servers, ArticleBody, ArticleError, DataFile, DownloaderConfig, Par2Segment,
     Par2Volume, Server, UsenetClient, UsenetRelease, Workload, DEFAULT_CONNECTIONS, IDLE_TIMEOUT,
 };
 pub use control::Pause;
 pub use layouts::{LayoutHeader, LayoutStore, StoredLayout};
 pub use observe::{Level, Warning};
-pub use runtime::{Activity, Patch, UsenetRuntime, PATCH_LIST};
+pub use open_streams::StreamSnapshot;
+pub use runtime::{move_legacy_jobs, Activity, Patch, UsenetRuntime, UsenetRuntimes, PATCH_LIST};
 pub use snapshot::{
     ArticleCounts, CacheSnapshot, JobSnapshot, JobState, ServerConnections, ServerSnapshot,
     ServerState, UsenetSnapshot,
@@ -137,6 +151,82 @@ fn unix_ms() -> i64 {
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
+/// Every this many bytes written, a download syncs its partial file and saves a
+/// [`Checkpoint`].
+pub const CHECKPOINT_BYTES: u64 = 64 << 20;
+
+/// How much of the file in progress of a downloading job is on disk: its partial
+/// file holds at least `offset` bytes, flushed and synced, that are the first bytes of
+/// `file`. Bytes after `offset` are never trusted: a crash can leave them unsynced or
+/// torn.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct Checkpoint {
+    /// The file's path in the job.
+    file: String,
+    /// The bytes kept.
+    offset: u64,
+    /// The articles read for them.
+    articles: u64,
+}
+
+/// Where a file of a job's download starts, read from the disk when the download
+/// (re)starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FileStart {
+    /// Its target is there at its full size: it is not fetched.
+    Done,
+    /// It is written from byte `offset` on (0: from the start), `articles` read for
+    /// the bytes before it.
+    At { offset: u64, articles: u64 },
+}
+
+/// Where a job's download goes on from: each file's [`FileStart`], and the bytes and
+/// articles they hold already.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Resume {
+    starts: Vec<FileStart>,
+    done: u64,
+    articles: u64,
+}
+
+/// Why a file's download stopped before its end.
+enum Stopped {
+    /// The job's token fired: the job was removed, or the engine halts.
+    Cancelled,
+    Failed(Error),
+}
+
+/// The file a download writes, and how far it is.
+#[derive(Clone, Copy)]
+struct FileWrite<'a> {
+    /// Its path in the job.
+    path: &'a str,
+    /// The bytes in its partial file.
+    written: u64,
+    /// The bytes written since the last checkpoint.
+    since: u64,
+    /// The articles read for the bytes written.
+    articles: u64,
+    /// The bytes of the job's other files done before it.
+    done: u64,
+    /// The articles of the job's other files done before it.
+    before: u64,
+}
+
+/// The target of file `path` of a job written to `dir`.
+fn target_of(dir: &Path, path: &str) -> PathBuf {
+    let mut target = dir.to_path_buf();
+    for part in path.split('/') {
+        target.push(safe(part));
+    }
+    target
+}
+
+/// Where the file of `target` is written until it is whole.
+fn partial_of(target: &Path) -> PathBuf {
+    target.with_extension("kownip-partial")
+}
+
 /// What a job is doing.
 #[derive(Debug, Clone, PartialEq)]
 enum State {
@@ -190,8 +280,11 @@ struct Job {
     /// The job waits for a pause to end: its check does not start, or its
     /// download takes no new article.
     held: bool,
-    /// Articles the download has read, over every file so far. In memory only.
+    /// Articles the download has read, over every file so far (an article read again
+    /// after a restart counts again). In memory only.
     articles: u64,
+    /// How much of the file in progress is kept on disk, while the job downloads.
+    checkpoint: Option<Checkpoint>,
     /// Articles the download found no provider has. In memory only.
     missing: Arc<AtomicU64>,
     /// Cancels this job's background `run()` task on removal or engine halt.
@@ -200,7 +293,7 @@ struct Job {
     task: Option<Shared<BoxFuture<'static, ()>>>,
 }
 
-/// A job as saved in `<folder>/.jobs/<key>/<id>.json`.
+/// A job as saved in `<folder>/.jobs/<client id>/<id>.json`.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Saved {
     name: String,
@@ -230,28 +323,108 @@ struct Saved {
     added_ms: Option<i64>,
     #[serde(default)]
     finished_ms: Option<i64>,
+    /// A job saved before checkpoints were kept has none: its file in progress
+    /// starts again from its first byte.
+    #[serde(default)]
+    checkpoint: Option<Checkpoint>,
 }
 
-/// The running engine for one client/provider key, sharing a [`UsenetRuntime`]'s
-/// NNTP client, segment cache, reader budget, and activity/miss signals.
+/// The work in flight on an engine that can write its saved jobs: adds, removes
+/// and job tasks. Closing it refuses new work; [`InFlight::close_and_wait`]
+/// returns once what was in flight has ended.
+#[derive(Default)]
+struct InFlight {
+    /// Closed, and how many are in flight.
+    state: Mutex<(bool, usize)>,
+    idle: tokio::sync::Notify,
+}
+
+impl InFlight {
+    /// Counts a new piece of work; `None` once closed.
+    fn enter(self: &Arc<Self>) -> Option<Working> {
+        let mut state = self.state.lock().expect("in flight");
+        if state.0 {
+            return None;
+        }
+        state.1 += 1;
+        Some(Working(Arc::clone(self)))
+    }
+
+    /// Refuses new work and waits until none is in flight.
+    async fn close_and_wait(&self) {
+        loop {
+            let idle = self.idle.notified();
+            tokio::pin!(idle);
+            idle.as_mut().enable();
+            {
+                let mut state = self.state.lock().expect("in flight");
+                state.0 = true;
+                if state.1 == 0 {
+                    return;
+                }
+            }
+            idle.await;
+        }
+    }
+}
+
+/// One piece of work counted in an [`InFlight`], until dropped.
+struct Working(Arc<InFlight>);
+
+impl Working {
+    /// Work this one starts (a job task an add spawns): counted even once
+    /// closed, as the close is still waiting for this one.
+    fn also(&self) -> Working {
+        self.0.state.lock().expect("in flight").1 += 1;
+        Working(Arc::clone(&self.0))
+    }
+}
+
+impl Drop for Working {
+    fn drop(&mut self) {
+        let idle = {
+            let mut state = self.0.state.lock().expect("in flight");
+            state.1 -= 1;
+            state.1 == 0
+        };
+        if idle {
+            self.0.idle.notify_waiters();
+        }
+    }
+}
+
+/// The jobs of one downloader, on its [`UsenetRuntime`]'s NNTP client, with the
+/// segment cache and reader budget every downloader shares.
 pub struct UsenetEngine {
-    key: String,
+    /// The download client's id.
+    id: String,
     client: Arc<Client>,
     cache: Arc<Cache>,
     budget: Budget,
     folder: PathBuf,
     jobs: Mutex<BTreeMap<String, Job>>,
     /// Serializes `<id>.json` writes and deletes (`disk_lock` -> `jobs`, never
-    /// reverse). Holds `true` once [`UsenetEngine::retire`] moved the saved
-    /// jobs away: the engine then saves and adds nothing.
+    /// reverse). Holds `true` once [`UsenetEngine::retire`] deleted the saved
+    /// jobs (the downloader was deleted): the engine then saves and adds nothing.
     disk_lock: Mutex<bool>,
-    applied: Mutex<Server>,
     retry_delays: Mutex<Vec<Duration>>,
+    /// The bytes a download writes between two checkpoints: [`CHECKPOINT_BYTES`].
+    checkpoint_bytes: AtomicU64,
     stopped: tokio_util::sync::CancellationToken,
+    /// Adds, removes and job tasks in flight; closed when the engine halts.
+    in_flight: Arc<InFlight>,
+    /// Tests: the next add waits here once its NZB is read ([`Self::hold_next_add`]).
+    #[cfg(test)]
+    add_hold: Mutex<Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>>,
     fast_start: Option<Arc<super::fast_start::Store>>,
     signals: Arc<Signals>,
     flow: Arc<Flow>,
     on_settled: Arc<RwLock<Option<Settled>>>,
+}
+
+/// What an add or a remove on a halted engine answers.
+fn stopping() -> Error {
+    Error::Refused("the downloader is stopping".into())
 }
 
 pub(super) async fn remove_store_dir(dir: PathBuf) {
@@ -352,7 +525,8 @@ impl Drop for UsenetEngine {
 impl UsenetEngine {
     #[allow(clippy::too_many_arguments)]
     async fn start_on(
-        server: &Server,
+        id: &str,
+        fast_start: Option<super::fast_start::Settings>,
         folder: PathBuf,
         client: Arc<Client>,
         cache: Arc<Cache>,
@@ -361,34 +535,41 @@ impl UsenetEngine {
         flow: Arc<Flow>,
         on_settled: Arc<RwLock<Option<Settled>>>,
     ) -> Result<Arc<UsenetEngine>, Error> {
-        let dir = super::fast_start::store_dir(&folder, &server.key());
-        let settings = server.fast_start;
-        let fast_start = match tokio::task::spawn_blocking(move || {
-            super::fast_start::Store::open(dir, settings)
-        })
-        .await
-        {
-            Ok(Ok(store)) => Some(store),
-            Ok(Err(e)) => {
-                tracing::warn!(error = %e, "fast start: the store could not be opened; streams read from the provider only");
-                None
-            }
-            Err(e) => {
-                tracing::warn!(error = %e, "fast start: opening the store did not finish; streams read from the provider only");
-                None
+        let fast_start = match fast_start {
+            None => None,
+            Some(settings) => {
+                let dir = super::fast_start::store_dir(&folder, id);
+                match tokio::task::spawn_blocking(move || {
+                    super::fast_start::Store::open(dir, settings)
+                })
+                .await
+                {
+                    Ok(Ok(store)) => Some(store),
+                    Ok(Err(e)) => {
+                        tracing::warn!(error = %e, "fast start: the store could not be opened; streams read from the provider only");
+                        None
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, "fast start: opening the store did not finish; streams read from the provider only");
+                        None
+                    }
+                }
             }
         };
         let engine = Arc::new(UsenetEngine {
-            key: server.key(),
+            id: id.to_string(),
             client,
             cache,
             budget,
             folder,
             jobs: Mutex::new(BTreeMap::new()),
             disk_lock: Mutex::new(false),
-            applied: Mutex::new(server.clone()),
             retry_delays: Mutex::new(PROVIDER_RETRY_DELAYS.to_vec()),
+            checkpoint_bytes: AtomicU64::new(CHECKPOINT_BYTES),
             stopped: tokio_util::sync::CancellationToken::new(),
+            in_flight: Arc::default(),
+            #[cfg(test)]
+            add_hold: Mutex::new(None),
             fast_start,
             signals,
             flow,
@@ -402,38 +583,43 @@ impl UsenetEngine {
         self.stopped.cancel();
     }
 
-    /// Halts the engine and waits until every job task stopped, so nothing
-    /// writes the engine's saved jobs any more (see [`UsenetRuntime::rekey`]).
+    /// Halts the engine and waits until every add, remove and job task in flight
+    /// has ended; from then on it takes no new add or remove, so nothing writes
+    /// the engine's saved jobs any more (see [`UsenetRuntimes::stop`]).
     pub(super) async fn halt_and_wait(&self) {
         self.stopped.cancel();
-        let tasks: Vec<_> = self
-            .jobs
-            .lock()
-            .expect("jobs")
-            .values()
-            .filter_map(|j| j.task.clone())
-            .collect();
-        for task in tasks {
-            task.await;
+        self.in_flight.close_and_wait().await;
+    }
+
+    /// Tests: holds the next [`Self::add`] once it has read its NZB, before it
+    /// saves the job. Answers when it got there, and the sender that lets it go on.
+    #[cfg(test)]
+    pub(super) fn hold_next_add(
+        &self,
+    ) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+        let (arrived, got_there) = std::sync::mpsc::channel();
+        let (go_on, release) = std::sync::mpsc::channel();
+        *self.add_hold.lock().expect("add hold") = Some((arrived, release));
+        (got_there, go_on)
+    }
+
+    /// Tests: whether a halt is waiting for work in flight.
+    #[cfg(test)]
+    pub(super) fn halt_waits(&self) -> bool {
+        let state = self.in_flight.state.lock().expect("in flight");
+        state.0 && state.1 > 0
+    }
+
+    /// Gives the fast start store new settings.
+    pub(super) fn set_fast_start(&self, settings: Option<super::fast_start::Settings>) {
+        if let (Some(store), Some(settings)) = (&self.fast_start, settings) {
+            store.set_settings(settings);
         }
     }
 
-    /// Updates fast-start and client settings for this engine.
-    pub fn apply(&self, server: &Server) -> Result<(), Error> {
-        let mut applied = self.applied.lock().expect("applied");
-        if *applied == *server {
-            return Ok(());
-        }
-        if let Some(store) = &self.fast_start {
-            store.set_settings(server.fast_start);
-        }
-        *applied = server.clone();
-        Ok(())
-    }
-
-    /// The engine's provider key.
-    pub fn key(&self) -> &str {
-        &self.key
+    /// The download client's id.
+    pub fn id(&self) -> &str {
+        &self.id
     }
 
     /// The fast start store, when it opened.
@@ -444,6 +630,12 @@ impl UsenetEngine {
     /// Sets the waits between tries when the providers are unavailable (tests).
     pub fn set_retry_delays(&self, delays: Vec<Duration>) {
         *self.retry_delays.lock().expect("retry delays") = delays;
+    }
+
+    /// Tests: the bytes a download writes between two checkpoints.
+    #[cfg(test)]
+    pub(super) fn set_checkpoint_bytes(&self, bytes: u64) {
+        self.checkpoint_bytes.store(bytes, Ordering::Relaxed);
     }
 
     fn retry_wait(&self, id: &str) -> Option<Duration> {
@@ -472,11 +664,6 @@ impl UsenetEngine {
         true
     }
 
-    /// The provider settings in use.
-    pub fn applied(&self) -> Server {
-        self.applied.lock().expect("applied").clone()
-    }
-
     /// Takes an NZB and returns the job id. The import and, in download
     /// mode, the download run in the background.
     pub fn add(
@@ -487,17 +674,21 @@ impl UsenetEngine {
         on_demand: bool,
         verify: Verify,
     ) -> Result<String, Error> {
+        let work = self.in_flight.enter().ok_or_else(stopping)?;
         let xml = nzb::decompress(nzb_bytes).map_err(err)?;
         nzb::parse(&xml).map_err(err)?;
+        #[cfg(test)]
+        if let Some((arrived, release)) = self.add_hold.lock().expect("add hold").take() {
+            let _ = arrived.send(());
+            let _ = release.recv();
+        }
         let id = moss_platform::random::uuid_v4();
         let dir = self.folder.join(safe(category)).join(safe(name));
         // The insert and the first save are one step under `disk_lock`, so a
         // rekey moves the job with its saved file, or the add is refused.
         let disk = self.disk_lock.lock().expect("disk lock");
         if *disk {
-            return Err(Error::Refused(
-                "the provider account changed; send the download again".into(),
-            ));
+            return Err(Error::Refused("the downloader was deleted".into()));
         }
         self.jobs.lock().expect("jobs").insert(
             id.clone(),
@@ -523,6 +714,7 @@ impl UsenetEngine {
                 finished_ms: None,
                 held: false,
                 articles: 0,
+                checkpoint: None,
                 missing: Arc::default(),
                 cancel: self.stopped.child_token(),
                 task: None,
@@ -530,11 +722,12 @@ impl UsenetEngine {
         );
         self.write(&id);
         drop(disk);
-        self.spawn_run(&id);
+        self.spawn_run(&id, work.also());
         Ok(id)
     }
 
-    fn spawn_run(self: &Arc<Self>, id: &str) {
+    /// Runs job `id` in a task of its own, counted in flight by `work`.
+    fn spawn_run(self: &Arc<Self>, id: &str, work: Working) {
         let mut jobs = self.jobs.lock().expect("jobs");
         let Some(job) = jobs.get_mut(id) else {
             return;
@@ -544,6 +737,7 @@ impl UsenetEngine {
         let job_id = id.to_string();
         let handle = tokio::spawn(async move {
             engine.run(job_id, cancel).await;
+            drop(work);
         });
         job.task = Some(
             async move {
@@ -700,8 +894,15 @@ impl UsenetEngine {
             engine.set(&job_id, State::Completed);
             return;
         }
-        engine.set(&job_id, State::Downloading { done: 0 });
-        match engine.download(&job_id, &files, &cancel).await {
+        // A job that was downloading before a restart goes on with what it kept. Its
+        // progress starts there, and the rate counts only what is written from now on.
+        let resuming = matches!(job.state, State::Downloading { .. });
+        let resume = engine
+            .resume_point(&job.dir, &files, job.checkpoint.as_ref(), resuming)
+            .await;
+        engine.set(&job_id, State::Downloading { done: resume.done });
+        engine.advance(&job_id, resume.done, resume.articles, Instant::now());
+        match engine.download(&job_id, &files, resume, &cancel).await {
             Ok(()) => engine.set(&job_id, State::Completed),
             Err(_) if cancel.is_cancelled() => {}
             Err(e) => engine.set(&job_id, State::Failed(e.to_string())),
@@ -709,7 +910,7 @@ impl UsenetEngine {
     }
 
     fn jobs_dir(&self) -> PathBuf {
-        self.folder.join(".jobs").join(safe(&self.key))
+        self.folder.join(".jobs").join(safe(&self.id))
     }
 
     fn save(&self, id: &str) {
@@ -757,6 +958,7 @@ impl UsenetEngine {
                 retryable: j.retryable,
                 added_ms: Some(j.added_ms),
                 finished_ms: j.finished_ms,
+                checkpoint: j.checkpoint.clone(),
             }
         };
         let dir = self.jobs_dir();
@@ -771,31 +973,28 @@ impl UsenetEngine {
         }
     }
 
-    fn resume(self: &Arc<Self>) {
-        self.load(None);
-    }
-
-    /// Retires the engine for [`UsenetRuntime::rekey`]: from now on it saves
-    /// and adds nothing, and the saved jobs it still holds move to `to`. A job
-    /// that a `remove` let go of is not moved (its file is deleted). Call
-    /// after [`UsenetEngine::halt_and_wait`]. Returns the ids moved.
-    pub(super) fn retire(&self, to: &Path) -> std::io::Result<HashSet<String>> {
+    /// Retires the engine of a deleted downloader: from now on it saves and
+    /// adds nothing, and its saved jobs are deleted. Call after
+    /// [`UsenetEngine::halt_and_wait`].
+    pub(super) fn retire(&self) {
         let mut retired = self.disk_lock.lock().expect("disk lock");
         *retired = true;
-        let held: HashSet<String> = self.jobs.lock().expect("jobs").keys().cloned().collect();
-        runtime::move_jobs(&self.jobs_dir(), to, Some(&held))
+        if let Err(e) = std::fs::remove_dir_all(self.jobs_dir()) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                tracing::warn!(error = %e, "usenet engine: the saved jobs of a deleted downloader could not be deleted");
+            }
+        }
+        // The halt kept the partial files of the downloads in progress for a next
+        // start; there is none.
+        for job in self.jobs.lock().expect("jobs").values() {
+            if matches!(job.state, State::Downloading { .. }) {
+                remove_partials(job);
+            }
+        }
     }
 
-    /// Loads the saved jobs `ids` that this engine does not hold yet (jobs
-    /// moved here from another provider key by [`UsenetRuntime::rekey`]),
-    /// and starts the unfinished ones.
-    pub(super) fn adopt(self: &Arc<Self>, ids: &HashSet<String>) {
-        self.load(Some(ids));
-    }
-
-    /// Loads the saved jobs (`only` those, when set) that the engine does
-    /// not hold yet, and starts the unfinished ones.
-    fn load(self: &Arc<Self>, only: Option<&HashSet<String>>) {
+    /// Loads the saved jobs and starts the unfinished ones.
+    fn resume(self: &Arc<Self>) {
         let Ok(entries) = std::fs::read_dir(self.jobs_dir()) else {
             return;
         };
@@ -812,9 +1011,7 @@ impl UsenetEngine {
             else {
                 continue;
             };
-            if only.is_some_and(|ids| !ids.contains(&id))
-                || self.jobs.lock().expect("jobs").contains_key(&id)
-            {
+            if self.jobs.lock().expect("jobs").contains_key(&id) {
                 continue;
             }
             let Ok(saved) = std::fs::read(&path)
@@ -869,6 +1066,7 @@ impl UsenetEngine {
                     finished_ms: saved.finished_ms.or(settled.then_some(saved_at)),
                     held: false,
                     articles: 0,
+                    checkpoint: saved.checkpoint,
                     missing: Arc::default(),
                     cancel: self.stopped.child_token(),
                     task: None,
@@ -876,7 +1074,10 @@ impl UsenetEngine {
             );
         }
         for id in unfinished {
-            self.spawn_run(&id);
+            let Some(work) = self.in_flight.enter() else {
+                return;
+            };
+            self.spawn_run(&id, work);
         }
     }
 
@@ -936,7 +1137,6 @@ impl UsenetEngine {
         let mut jobs = self.jobs.lock().expect("jobs");
         let Some(job) = jobs.get_mut(id) else { return };
         if let State::Downloading { done: now_done } = &mut job.state {
-            self.flow.throughput.add(done.saturating_sub(*now_done), at);
             *now_done = done;
             job.articles = articles;
             job.rate.record(at, done);
@@ -966,30 +1166,67 @@ impl UsenetEngine {
         open
     }
 
+    /// Where the download of `files` (written to `dir`) starts. When `resuming` (the
+    /// job was downloading before), a file whose target is there at its full size is
+    /// done, and one there at another size is deleted to be fetched again; the file of
+    /// `checkpoint` goes on from it when its partial holds at least that much. Every
+    /// other file starts from its first byte.
+    async fn resume_point(
+        &self,
+        dir: &Path,
+        files: &[(String, Source)],
+        checkpoint: Option<&Checkpoint>,
+        resuming: bool,
+    ) -> Resume {
+        let mut resume = Resume {
+            starts: Vec::with_capacity(files.len()),
+            done: 0,
+            articles: 0,
+        };
+        for (path, source) in files {
+            let target = target_of(dir, path);
+            if resuming {
+                match tokio::fs::metadata(&target).await {
+                    Ok(meta) if meta.is_file() && meta.len() == source.len() => {
+                        resume.starts.push(FileStart::Done);
+                        resume.done += source.len();
+                        resume.articles += source.segments().count() as u64;
+                        continue;
+                    }
+                    Ok(_) => {
+                        if let Err(e) = tokio::fs::remove_file(&target).await {
+                            tracing::warn!(error = %e, "usenet engine: a downloaded file of the wrong size could not be deleted");
+                        }
+                    }
+                    Err(_) => {}
+                }
+            }
+            let kept = match checkpoint {
+                Some(c) if c.file == *path && c.offset <= source.len() => {
+                    tokio::fs::metadata(partial_of(&target))
+                        .await
+                        .is_ok_and(|meta| meta.is_file() && meta.len() >= c.offset)
+                        .then_some((c.offset, c.articles))
+                }
+                _ => None,
+            };
+            let (offset, articles) = kept.unwrap_or((0, 0));
+            resume.starts.push(FileStart::At { offset, articles });
+            resume.done += offset;
+            resume.articles += articles;
+        }
+        resume
+    }
+
+    /// Downloads `files` from `resume` on. A cancel (a remove, or the engine halts)
+    /// keeps the file in progress to a checkpoint; a failure deletes its partial.
     async fn download(
         &self,
         id: &str,
         files: &[(String, Source)],
+        resume: Resume,
         cancel: &tokio_util::sync::CancellationToken,
     ) -> Result<(), Error> {
-        struct PartialGuard {
-            path: Option<PathBuf>,
-        }
-
-        impl PartialGuard {
-            fn disarm(&mut self) {
-                self.path = None;
-            }
-        }
-
-        impl Drop for PartialGuard {
-            fn drop(&mut self) {
-                if let Some(path) = self.path.take() {
-                    let _ = std::fs::remove_file(path);
-                }
-            }
-        }
-
         let (dir, missing) = self
             .jobs
             .lock()
@@ -1002,93 +1239,238 @@ impl UsenetEngine {
                 missing.fetch_add(1, Ordering::Relaxed);
             }
         });
-        let mut done = 0u64;
-        let mut articles = 0u64;
-        for (path, source) in files {
+        // The bytes and articles of every file done, and of what is kept of the one
+        // in progress.
+        let mut done = resume.done;
+        let mut articles = resume.articles;
+        for ((path, source), start) in files.iter().zip(resume.starts) {
+            let FileStart::At {
+                offset,
+                articles: kept_articles,
+            } = start
+            else {
+                continue;
+            };
             if cancel.is_cancelled() {
                 return Err(err("cancelled"));
             }
-            let mut target = dir.clone();
-            for part in path.split('/') {
-                target.push(safe(part));
-            }
+            let target = target_of(&dir, path);
             if let Some(parent) = target.parent() {
                 tokio::fs::create_dir_all(parent).await.map_err(err)?;
             }
             if cancel.is_cancelled() {
                 return Err(err("cancelled"));
             }
-            let mut activity = Some(Activity::download(&self.signals));
-            let mut reader = source
-                .open(
-                    Arc::clone(&self.client),
-                    ReaderOpts::download(),
-                    self.budget.clone(),
-                )
-                .map_err(err)?
-                .with_report(Arc::clone(&report));
-            let tmp = target.with_extension("kownip-partial");
-            let mut partial = PartialGuard {
-                path: Some(tmp.clone()),
+            let tmp = partial_of(&target);
+            let mut file = FileWrite {
+                path,
+                written: offset,
+                since: 0,
+                articles: kept_articles,
+                done: done - offset,
+                before: articles - kept_articles,
             };
-            let mut out = tokio::fs::File::create(&tmp).await.map_err(err)?;
-            let mut buf = vec![0u8; 1024 * 1024];
-            loop {
-                // Between two reads the download holds no request slot and no
-                // connection: a pause or the speed limit waits here. A paused
-                // download also lets go of its read-ahead and of its activity, so
-                // playback and the background checks have the room.
-                if self.flow.gate.is_paused() {
-                    reader.release_ahead();
-                    drop(activity.take());
-                    if !self.clear_to_go(id, cancel).await {
-                        drop(out);
-                        return Err(err("cancelled"));
+            let result = match self.open_partial(source, &tmp, offset, &report).await {
+                Ok((reader, mut out)) => {
+                    let mut written = self.copy(id, reader, &mut out, &mut file, cancel).await;
+                    if written.is_ok() {
+                        written = self.finish_file(&mut out, &tmp, &target, cancel).await;
                     }
-                    activity = Some(Activity::download(&self.signals));
+                    // A halt also closes the connections: a read that fails as it
+                    // stops is the stop, not a fault of the post.
+                    if matches!(written, Err(Stopped::Failed(_))) && cancel.is_cancelled() {
+                        written = Err(Stopped::Cancelled);
+                    }
+                    if let Err(Stopped::Cancelled) = written {
+                        self.keep(id, &mut out, &file).await;
+                    }
+                    written
                 }
-                let Some(read) = cancel
-                    .run_until_cancelled(tokio::io::AsyncReadExt::read(&mut reader, &mut buf))
-                    .await
-                else {
-                    drop(out);
-                    return Err(err("cancelled"));
-                };
-                let n = read.map_err(err)?;
-                if n == 0 {
-                    break;
+                Err(e) => Err(Stopped::Failed(e)),
+            };
+            match result {
+                Ok(()) => {
+                    done = file.done + file.written;
+                    articles = file.before + file.articles;
+                    if let Some(job) = self.jobs.lock().expect("jobs").get_mut(id) {
+                        job.checkpoint = None;
+                    }
                 }
-                if cancel.is_cancelled() {
-                    drop(out);
-                    return Err(err("cancelled"));
+                // The job was removed (`remove` deletes the partial once this task
+                // ended) or the engine halts (the partial and its checkpoint stay for
+                // the next start).
+                Err(Stopped::Cancelled) => return Err(err("cancelled")),
+                Err(Stopped::Failed(e)) => {
+                    if let Some(job) = self.jobs.lock().expect("jobs").get_mut(id) {
+                        job.checkpoint = None;
+                    }
+                    if let Err(remove) = tokio::fs::remove_file(&tmp).await {
+                        if remove.kind() != std::io::ErrorKind::NotFound {
+                            tracing::warn!(error = %remove, "usenet engine: the partial file of a failed download could not be deleted");
+                        }
+                    }
+                    return Err(e);
                 }
-                if cancel
-                    .run_until_cancelled(self.flow.limiter.charge(n as u64))
-                    .await
-                    .is_none()
-                {
-                    drop(out);
-                    return Err(err("cancelled"));
-                }
-                out.write_all(&buf[..n]).await.map_err(err)?;
-                done += n as u64;
-                self.advance(id, done, articles + reader.segments_read(), Instant::now());
             }
-            articles += reader.segments_read();
-            drop(activity);
-            if cancel.is_cancelled() {
-                drop(out);
-                return Err(err("cancelled"));
-            }
-            out.flush().await.map_err(err)?;
-            drop(out);
-            if cancel.is_cancelled() {
-                return Err(err("cancelled"));
-            }
-            tokio::fs::rename(&tmp, &target).await.map_err(err)?;
-            partial.disarm();
         }
         Ok(())
+    }
+
+    /// Opens the reader of `source` at `offset`, and its partial file `tmp` cut to
+    /// `offset` and written from there.
+    async fn open_partial(
+        &self,
+        source: &Source,
+        tmp: &Path,
+        offset: u64,
+        report: &Report,
+    ) -> Result<(moss_usenet::plan::SourceReader, tokio::fs::File), Error> {
+        use tokio::io::AsyncSeekExt as _;
+        let mut reader = source
+            .open(
+                Arc::clone(&self.client),
+                ReaderOpts::download(),
+                self.budget.clone(),
+            )
+            .map_err(err)?
+            .with_report(Arc::clone(report));
+        let mut out = tokio::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(tmp)
+            .await
+            .map_err(err)?;
+        out.set_len(offset).await.map_err(err)?;
+        if offset > 0 {
+            out.seek(std::io::SeekFrom::Start(offset))
+                .await
+                .map_err(err)?;
+            reader
+                .seek(std::io::SeekFrom::Start(offset))
+                .await
+                .map_err(err)?;
+        }
+        Ok((reader, out))
+    }
+
+    /// Reads `reader` to its end into `out`, a checkpoint every [`CHECKPOINT_BYTES`]
+    /// (`checkpoint_bytes`).
+    async fn copy(
+        &self,
+        id: &str,
+        mut reader: moss_usenet::plan::SourceReader,
+        out: &mut tokio::fs::File,
+        file: &mut FileWrite<'_>,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<(), Stopped> {
+        let failed = |e| Stopped::Failed(err(e));
+        let mut activity = Some(Activity::download(&self.signals));
+        let mut buf = vec![0u8; 1024 * 1024];
+        let read_before = file.articles;
+        loop {
+            // Between two reads the download holds no request slot and no
+            // connection: a pause or the speed limit waits here. A paused
+            // download also lets go of its read-ahead and of its activity, so
+            // playback and the background checks have the room.
+            if self.flow.gate.is_paused() {
+                reader.release_ahead();
+                drop(activity.take());
+                if !self.clear_to_go(id, cancel).await {
+                    return Err(Stopped::Cancelled);
+                }
+                activity = Some(Activity::download(&self.signals));
+            }
+            let Some(read) = cancel
+                .run_until_cancelled(tokio::io::AsyncReadExt::read(&mut reader, &mut buf))
+                .await
+            else {
+                return Err(Stopped::Cancelled);
+            };
+            let n = read.map_err(failed)?;
+            if n == 0 {
+                break;
+            }
+            if cancel.is_cancelled() {
+                return Err(Stopped::Cancelled);
+            }
+            if cancel
+                .run_until_cancelled(self.flow.limiter.charge(n as u64))
+                .await
+                .is_none()
+            {
+                return Err(Stopped::Cancelled);
+            }
+            out.write_all(&buf[..n]).await.map_err(failed)?;
+            file.written += n as u64;
+            file.since += n as u64;
+            file.articles = read_before + reader.segments_read();
+            self.advance(
+                id,
+                file.done + file.written,
+                file.before + file.articles,
+                Instant::now(),
+            );
+            if file.since >= self.checkpoint_bytes.load(Ordering::Relaxed) {
+                self.checkpoint(id, out, file).await.map_err(failed)?;
+            }
+        }
+        drop(activity);
+        if cancel.is_cancelled() {
+            return Err(Stopped::Cancelled);
+        }
+        Ok(())
+    }
+
+    /// Syncs `out` and saves the checkpoint of `file`.
+    async fn checkpoint(
+        &self,
+        id: &str,
+        out: &mut tokio::fs::File,
+        file: &mut FileWrite<'_>,
+    ) -> std::io::Result<()> {
+        out.flush().await?;
+        out.sync_data().await?;
+        file.since = 0;
+        if let Some(job) = self.jobs.lock().expect("jobs").get_mut(id) {
+            job.checkpoint = Some(Checkpoint {
+                file: file.path.to_string(),
+                offset: file.written,
+                articles: file.articles,
+            });
+        }
+        // Nothing is written for a removed job (`write` finds it gone).
+        self.save(id);
+        Ok(())
+    }
+
+    /// The download of `file` stopped for a cancel: what it wrote is kept to a
+    /// checkpoint. When that fails, the last checkpoint saved stays: the bytes before
+    /// it were not written again.
+    async fn keep(&self, id: &str, out: &mut tokio::fs::File, file: &FileWrite<'_>) {
+        let mut file = *file;
+        if let Err(e) = self.checkpoint(id, out, &mut file).await {
+            tracing::warn!(error = %e, "usenet engine: the partial file of a stopped download could not be kept to its end");
+        }
+    }
+
+    /// The file was read whole: synced, then renamed to its target.
+    async fn finish_file(
+        &self,
+        out: &mut tokio::fs::File,
+        tmp: &Path,
+        target: &Path,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<(), Stopped> {
+        let failed = |e| Stopped::Failed(err(e));
+        out.flush().await.map_err(failed)?;
+        // A restart counts a target at its full size as done: its bytes are on disk
+        // before it has its name.
+        out.sync_data().await.map_err(failed)?;
+        if cancel.is_cancelled() {
+            return Err(Stopped::Cancelled);
+        }
+        tokio::fs::rename(tmp, target).await.map_err(failed)
     }
 
     /// The jobs of `category`, as client items.
@@ -1127,12 +1509,12 @@ impl UsenetEngine {
         Some(self.jobs.lock().expect("jobs").get(id)?.verify)
     }
 
-    /// Counts one more open stream or running download on the shared runtime while held.
+    /// Counts one more open stream or running download on its downloader while held.
     pub fn activity(&self) -> Activity {
         Activity::start(&self.signals)
     }
 
-    /// Whether a stream is open or a download runs on the shared runtime.
+    /// Whether a stream is open or a download runs on its downloader.
     pub fn busy(&self) -> bool {
         self.signals.is_open()
     }
@@ -1158,6 +1540,7 @@ impl UsenetEngine {
 
     /// Forgets a job, cancels any active work, and deletes its folder when `delete_files`.
     pub async fn remove(&self, id: &str, delete_files: bool) -> Result<(), Error> {
+        let _work = self.in_flight.enter().ok_or_else(stopping)?;
         let job = self.jobs.lock().expect("jobs").remove(id);
         if let Some(job) = &job {
             job.cancel.cancel();
@@ -1171,6 +1554,11 @@ impl UsenetEngine {
             let _ = std::fs::remove_file(dir.join(format!("{id}.json")));
             let _ = std::fs::remove_file(dir.join(format!("{id}.json.tmp")));
         }
+        // Its task has ended: a download it stopped kept its partial file, which goes
+        // with the job (a halt keeps it, a remove does not).
+        if let Some(job) = &job {
+            remove_partials(job);
+        }
         if let (Some(job), true) = (job, delete_files) {
             if !job.on_demand && job.dir.starts_with(&self.folder) {
                 let _ = tokio::fs::remove_dir_all(&job.dir).await;
@@ -1182,6 +1570,22 @@ impl UsenetEngine {
     /// Where the engine writes.
     pub fn folder(&self) -> &Path {
         &self.folder
+    }
+}
+
+/// Deletes the partial files of download-mode `job` (those of every file: only the
+/// one in progress has one).
+fn remove_partials(job: &Job) {
+    if job.on_demand {
+        return;
+    }
+    for (path, _) in &job.files {
+        let partial = partial_of(&target_of(&job.dir, path));
+        if let Err(e) = std::fs::remove_file(&partial) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                tracing::warn!(error = %e, "usenet engine: the partial file of a stopped download could not be deleted");
+            }
+        }
     }
 }
 
@@ -1258,25 +1662,41 @@ fn item_of(id: &str, j: &Job, now: Instant) -> DownloadItem {
     }
 }
 
-/// The `usenet` download client: the built-in engine.
+/// The `usenet` download client: its own downloader in the registry.
 pub struct BuiltinUsenet {
     connection: Connection,
-    runtime: Option<Arc<UsenetRuntime>>,
+    runtimes: Option<Arc<UsenetRuntimes>>,
 }
 
 impl BuiltinUsenet {
-    /// An adapter for the provider in `connection` on `runtime`.
-    pub fn new(connection: Connection, runtime: Option<Arc<UsenetRuntime>>) -> BuiltinUsenet {
+    /// An adapter for the downloader of `connection.client_id` in `runtimes`.
+    pub fn new(connection: Connection, runtimes: Option<Arc<UsenetRuntimes>>) -> BuiltinUsenet {
         BuiltinUsenet {
             connection,
-            runtime,
+            runtimes,
         }
     }
 
-    fn runtime(&self) -> Result<&Arc<UsenetRuntime>, Error> {
-        self.runtime
+    fn runtimes(&self) -> Result<&Arc<UsenetRuntimes>, Error> {
+        self.runtimes
             .as_ref()
             .ok_or_else(|| Error::Refused("the built-in Usenet engine is not configured".into()))
+    }
+
+    /// The client's downloader, started when it does not run. A switched-off
+    /// client's downloader does not run, also when it was switched off after
+    /// this adapter read it ([`UsenetRuntimes::start`]).
+    async fn engine(&self) -> Result<Arc<UsenetEngine>, Error> {
+        let off = || Error::Refused("the downloader is switched off".into());
+        if !self.connection.enabled {
+            return Err(off());
+        }
+        let runtime = self
+            .runtimes()?
+            .start(&DownloaderConfig::of(&self.connection))
+            .await?
+            .ok_or_else(off)?;
+        Ok(Arc::clone(runtime.engine()))
     }
 }
 
@@ -1286,15 +1706,18 @@ impl DownloadClient for BuiltinUsenet {
         ClientKind::BuiltinUsenet
     }
 
+    /// Tests the accounts of the connection (the test route sends one).
     async fn test(&self) -> Result<ClientStatus, Error> {
-        let server = Server::of(&self.connection);
-        let client = client_for(&server)?;
+        if self.connection.servers.is_empty() {
+            return Err(Error::Refused("no account to test".into()));
+        }
+        let client = client_for_servers(&self.connection.servers)?;
         client.verify_connection().await?;
         let output_dirs = if self.connection.on_demand {
             Vec::new()
         } else {
             let folder = self
-                .runtime()?
+                .runtimes()?
                 .folder()
                 .join(safe(self.connection.category()));
             let _ = tokio::fs::create_dir_all(&folder).await;
@@ -1312,11 +1735,7 @@ impl DownloadClient for BuiltinUsenet {
                 "the Usenet engine needs the NZB file".into(),
             ));
         };
-        let engine = self
-            .runtime()?
-            .engine(&Server::of(&self.connection))
-            .await?;
-        engine.add(
+        self.engine().await?.add(
             bytes,
             &grab.name,
             self.connection.category(),
@@ -1326,18 +1745,10 @@ impl DownloadClient for BuiltinUsenet {
     }
 
     async fn items(&self) -> Result<Vec<DownloadItem>, Error> {
-        Ok(self
-            .runtime()?
-            .engine(&Server::of(&self.connection))
-            .await?
-            .items(self.connection.category()))
+        Ok(self.engine().await?.items(self.connection.category()))
     }
 
     async fn remove(&self, id: &str, delete_data: bool) -> Result<(), Error> {
-        self.runtime()?
-            .engine(&Server::of(&self.connection))
-            .await?
-            .remove(id, delete_data)
-            .await
+        self.engine().await?.remove(id, delete_data).await
     }
 }

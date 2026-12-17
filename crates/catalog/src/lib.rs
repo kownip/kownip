@@ -159,9 +159,9 @@ pub struct Library {
     pub scan_schedule: String,
     /// The automatic metadata-lookup switch.
     pub auto_metadata: bool,
-    /// Whether Watch Together room members may watch this library's titles through a
+    /// Whether Watch Party room members may watch this library's titles through a
     /// room pass.
-    pub watch_together_sharing: bool,
+    pub watch_party_sharing: bool,
     /// When the library was last scanned; zero if never.
     pub last_scan_at: Timestamp,
     /// When the library was created.
@@ -759,8 +759,8 @@ pub struct RouteOptions {
     /// The scan interval a new library gets when its create request names
     /// none.
     pub default_scan_schedule: Option<std::sync::Arc<dyn Fn() -> String + Send + Sync>>,
-    /// Watch Together, told when a library changes or goes.
-    pub watch_together: Option<std::sync::Arc<dyn libraries::WatchTogetherRooms>>,
+    /// Watch Party, told when a library changes or goes.
+    pub watch_party: Option<std::sync::Arc<dyn libraries::WatchPartyRooms>>,
 }
 
 /// [`routes`] with the app's extras. Go's `libraries.New(...).WithDelete(a,
@@ -785,7 +785,7 @@ pub fn routes_with(
     let mut libraries_handler = libraries::Handler::new(std::sync::Arc::clone(&store))
         .with_access(access)
         .with_data_dir(data_dir)
-        .with_watch_together(options.watch_together.clone());
+        .with_watch_party(options.watch_party.clone());
     if options.busy.is_some() || options.invalidator.is_some() {
         libraries_handler =
             libraries_handler.with_delete(options.busy, options.invalidator, data_dir);

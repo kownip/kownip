@@ -1,6 +1,6 @@
 //! What every moss WebSocket shares: the Origin check before the upgrade,
 //! keep-alive timings, the close handshake, and the watch on the sign-in
-//! session a socket opened with. The Watch Together room socket and the event stream
+//! session a socket opened with. The Watch Party room socket and the event stream
 //! use it. Both are routed as `GET|CONNECT`, so they open over an HTTP/1.1
 //! Upgrade and over HTTP/2 extended CONNECT alike.
 

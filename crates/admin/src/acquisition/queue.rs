@@ -162,15 +162,9 @@ impl Handler {
                 kind.key()
             )));
         }
-        let downloader = self
-            .store
-            .downloader()
-            .get()
-            .await
-            .map_err(Failure::internal)?;
         let adapter = moss_download::build_with(
             kind,
-            grab.connection(&stored, &downloader),
+            grab.connection(&stored),
             self.client_http.clone(),
             self.usenet.as_ref(),
         );
@@ -432,13 +426,9 @@ pub(super) async fn delete_grab(
     // and what follows the remove (history, the request) still happens.
     let client_failure = match client {
         Some(stored) => {
-            let downloader = match h.store.downloader().get().await {
-                Ok(downloader) => downloader,
-                Err(e) => return Err(Failure::internal(e)),
-            };
             let adapter = moss_download::build_with(
                 stored.settings.client_kind(),
-                grab.connection(&stored, &downloader),
+                grab.connection(&stored),
                 h.client_http.clone(),
                 h.usenet.as_ref(),
             );

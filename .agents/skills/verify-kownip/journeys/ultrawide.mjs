@@ -33,7 +33,10 @@ export default async function ({ open, app, expect, step, evidence, saveJson, we
     // The soft backdrop left of the sharp art, above the text, has no hard column (a tiled soft picture has many).
     const homePicture = await box(page.locator('.hm-main > .hero .hero-fill .hero-picture').filter({ visible: true }).first())
     const homeCopyTop = (await box(page.locator('.hm-main > .hero .hero-copy > *').first())).y
-    const homeBlur = { x: 0, y: homeBox.y + 20, width: Math.max(0, homePicture.x - 40), height: Math.max(0, homeCopyTop - homeBox.y - 40) }
+    // Below the header bar, which floats over the hero (its logo is a hard edge, not a seam of the backdrop).
+    const barBottom = ((await box(page.getByRole('banner').first())) ?? { y: 0, height: 0 })
+    const top = Math.max(homeBox.y + 20, barBottom.y + barBottom.height + 20)
+    const homeBlur = { x: 0, y: top, width: Math.max(0, homePicture.x - 40), height: Math.max(0, homeCopyTop - top - 20) }
     expect(homeBlur.width * homeBlur.height).toBeGreaterThan(40_000)
     const home = await look([['blur', 'edges', homeBlur]])
     step(`uw-home ${size}: ${JSON.stringify(home)}`)
@@ -41,8 +44,10 @@ export default async function ({ open, app, expect, step, evidence, saveJson, we
 
     // uw-open: a card on Home opens the title.
     const card = page.getByRole('button', { name: new RegExp(`^${TITLE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`) }).first()
+    // Home draws its lower shelves as they come into view: scroll down as a user does until the card is there.
+    for (let i = 0; i < 30 && !(await card.count()); i++) { await page.mouse.wheel(0, 600); await page.waitForTimeout(250) }
     await card.scrollIntoViewIfNeeded()
-    await card.click()
+    await card.click({ position: { x: 16, y: 16 } }) // a corner of the poster: its centre holds the Play disc
     const hero = page.locator('.td .hero')
     await expect(hero).toBeVisible()
     await expect(page.getByRole('button', { name: 'Play' })).toBeVisible()
@@ -70,7 +75,7 @@ export default async function ({ open, app, expect, step, evidence, saveJson, we
     expect(m.blur.worst, `a hard column at x=${m.blur.at} in the blurred backdrop`).toBeLessThan(Math.max(1.5, m.blur.typical * 6))
 
     // uw-glass: hover the glass buttons over the backdrop, then leave them; no black square stays behind a button.
-    const buttons = { back: hero.getByRole('button', { name: 'Back' }), more: hero.getByRole('button', { name: 'More actions' }), watched: hero.getByRole('button', { name: 'Mark watched' }) }
+    const buttons = { back: hero.getByRole('button', { name: 'Back', exact: true }), more: hero.getByRole('button', { name: 'More actions', exact: true }), watched: hero.getByRole('button', { name: 'Mark watched', exact: true }) }
     for (const b of Object.values(buttons)) await b.hover()
     await page.mouse.move(viewport.width / 2, heroBox.y + 40)
     await page.waitForTimeout(400)
@@ -117,7 +122,7 @@ export default async function ({ open, app, expect, step, evidence, saveJson, we
       await first.click()
       await expect(page.locator('.td .hero')).toHaveAttribute('aria-label', name)
       step(`uw-more ${size}: opened ${name}`)
-      await page.locator('.td .hero').getByRole('button', { name: 'Back' }).click()
+      await page.locator('.td .hero').getByRole('button', { name: 'Back', exact: true }).click()
       await expect(page.locator('.td .hero')).toHaveAttribute('aria-label', TITLE)
     } else step(`uw-more ${size}: not verified, the title has no "More from" row`)
     await saveJson(`uw-${size}-${engine}`, { size, engine, url: page.url() })

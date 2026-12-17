@@ -1,7 +1,7 @@
 import '../AcquisitionDownloads.css'
 import { ErrorPanel, EmptyState } from '@kow/shared'
 import { useDownloadQueue, type QueueEntry } from '../../api/queries/downloads'
-import { useBuiltinClientIds } from '../../api/queries/downloader'
+import { useDownloaderIds } from '../../api/queries/downloader'
 import { DataTable, type DataTableColumn } from '../../components/DataTable'
 import { useTablePrefs } from '../../components/tablePrefs'
 import { QUEUE_TABLE } from './tables'
@@ -16,7 +16,7 @@ export function QueuePanel() {
   const queueQ = useDownloadQueue()
   const prefs = useTablePrefs(QUEUE_TABLE, [])
   const removal = useQueueRemove()
-  const builtin = useBuiltinClientIds()
+  const builtin = useDownloaderIds()
   const items = queueQ.data?.items ?? []
   const sum = queueSummary(items)
 

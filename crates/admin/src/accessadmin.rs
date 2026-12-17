@@ -10,12 +10,12 @@ use serde::Deserialize;
 
 use moss_accounts::access;
 use moss_platform::api::{self, Failure, Level};
-use moss_playback::watch_together::registry::Registry;
+use moss_playback::watch_party::registry::Registry;
 
 /// Serves `/api/v1/admin/libraries/{id}/access` and `/api/v1/admin/users/{id}/libraries`.
 pub struct Handler {
     access: Arc<access::Service>,
-    watch_together: Option<Registry>,
+    watch_party: Option<Registry>,
 }
 
 impl Handler {
@@ -23,19 +23,19 @@ impl Handler {
     pub fn new(access: Arc<access::Service>) -> Handler {
         Handler {
             access,
-            watch_together: None,
+            watch_party: None,
         }
     }
 
-    /// Has the Watch Together rooms check their members again after a grant changes.
-    pub fn with_watch_together(mut self, watch_together: Option<Registry>) -> Handler {
-        self.watch_together = watch_together;
+    /// Has the Watch Party rooms check their members again after a grant changes.
+    pub fn with_watch_party(mut self, watch_party: Option<Registry>) -> Handler {
+        self.watch_party = watch_party;
         self
     }
 
     fn access_changed(&self) {
-        if let Some(watch_together) = &self.watch_together {
-            watch_together.recheck_soon();
+        if let Some(watch_party) = &self.watch_party {
+            watch_party.recheck_soon();
         }
     }
 

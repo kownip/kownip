@@ -14,7 +14,7 @@ pub mod sessions;
 pub mod signedlink;
 pub mod sources;
 pub mod start;
-pub mod watch_together;
+pub mod watch_party;
 
 use serde::{Deserialize, Serialize};
 

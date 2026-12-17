@@ -35,7 +35,7 @@
   --tone-wait: #a78bfa;    /* a person must act (approval) */
   --tone-check: #5aa9e6;   /* the download is checked */
   --tone-move: #4fd1c5;    /* the file goes into the library */
-  /* Watch Together debug readout (opt-in, per device): the room's time and this device's gap to it, in hues that are not the
+  /* Watch Party debug readout (opt-in, per device): the room's time and this device's gap to it, in hues that are not the
      player's own white time */
   --debug-room: #6cc7e8;
   --debug-delta: #c9a2ff;

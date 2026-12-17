@@ -93,4 +93,17 @@ export default async function searchRequest({ page, open, app, expect, step, evi
   // Close goes back in the app's history, or to #/search when the link was the first page.
   await expect(page).toHaveURL(/#\/search/)
   await evidence(page, 'req-discover.closed')
+
+  step('req-cancel: Cancel request on the card cancels the open request; the card offers Quick request again')
+  await page.goto(app(`/discover/${hit.id}`))
+  const again = page.getByRole('dialog', { name: hit.title })
+  const [deleted] = await Promise.all([
+    page.waitForResponse((r) => r.request().method() === 'DELETE' && /\/api\/v1\/requests\/[^/]+$/.test(r.url())),
+    again.getByRole('button', { name: 'Cancel request' }).click(),
+  ])
+  expect(deleted.status()).toBeLessThan(300)
+  saveJson('req-cancel.delete-request', await deleted.json().catch(() => null))
+  await expect(again.getByRole('button', { name: 'Quick request' })).toBeVisible({ timeout: 15000 })
+  expect((await viewer.get('/api/v1/requests')).items.some(isOpen(hit.id))).toBe(false)
+  await evidence(page, 'req-cancel')
 }

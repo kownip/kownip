@@ -9,7 +9,7 @@ never sees this filter or these results.
 - `sys-chip` the `System` filter shows for an admin and not for a viewer.
 - `sys-hits` a query lists a `System` group with a count, at most 3 results under All and 5 under System. The
   count label shows only when there are results.
-- `sys-open` a result opens its admin page (for example a user opens `#/admin/users`, a job opens
+- `sys-open` a result opens its admin page (for example a user opens its own page `#/admin/users/<id>`, a job opens
   `#/admin/jobs/<id>`).
 - `sys-down` when the admin search fails, the group says `unavailable`.
 

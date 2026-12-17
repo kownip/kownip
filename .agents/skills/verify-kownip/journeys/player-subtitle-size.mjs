@@ -13,7 +13,9 @@ export default async function playerSubtitleSize({ page, app, expect, step, evid
   step('sub-size-play: open the series and play its first episode')
   await page.setViewportSize({ width: 1280, height: 720 })
   await page.goto(app(`/search?q=${encodeURIComponent(QUERY)}`))
-  await page.getByRole('button', { name: SERIES }).first().click()
+  await page.getByRole('region', { name: 'In your library', exact: true }).getByRole('button', { name: SERIES }).first().click()
+  // A search hit opens its details dialog; the Open link goes to the title page (since 8340a2bc).
+  await page.getByRole('dialog').getByRole('link', { name: 'Open', exact: true }).click()
   await expect(page).toHaveURL(/#\/title\/[^/?]+/)
   await page.getByRole('button', { name: /^(Play|Resume|Continue)/ }).first().click()
   await expect(page).toHaveURL(/#\/watch\/[^/?]+/)

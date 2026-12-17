@@ -52,9 +52,9 @@ pub trait Invalidator: Send + Sync {
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>>;
 }
 
-/// The Watch Together rooms, as the library routes and the scan tell them about
+/// The Watch Party rooms, as the library routes and the scan tell them about
 /// changes.
-pub trait WatchTogetherRooms: Send + Sync {
+pub trait WatchPartyRooms: Send + Sync {
     /// Rechecks every room in the background, after access or a library
     /// changed.
     fn recheck_soon(&self);
@@ -74,7 +74,7 @@ pub struct Handler {
     delete_configured: bool,
     /// Lists the folders an import offers.
     dirs: crate::fs::Service,
-    watch_together: Option<Arc<dyn WatchTogetherRooms>>,
+    watch_party: Option<Arc<dyn WatchPartyRooms>>,
 }
 
 impl Handler {
@@ -89,7 +89,7 @@ impl Handler {
             data_dir: String::new(),
             delete_configured: false,
             dirs: crate::fs::Service::new(crate::fs::MAX_ENTRIES),
-            watch_together: None,
+            watch_party: None,
         }
     }
 
@@ -123,12 +123,9 @@ impl Handler {
             );
     }
 
-    /// Has Watch Together react to library changes and deletes.
-    pub fn with_watch_together(
-        mut self,
-        watch_together: Option<Arc<dyn WatchTogetherRooms>>,
-    ) -> Handler {
-        self.watch_together = watch_together;
+    /// Has Watch Party react to library changes and deletes.
+    pub fn with_watch_party(mut self, watch_party: Option<Arc<dyn WatchPartyRooms>>) -> Handler {
+        self.watch_party = watch_party;
         self
     }
 
@@ -309,13 +306,13 @@ impl Handler {
         Ok(response)
     }
 
-    /// Tells Watch Together and vod that the files `ids` are gone.
+    /// Tells Watch Party and vod that the files `ids` are gone.
     async fn files_gone(&self, ids: &[String]) {
         if ids.is_empty() {
             return;
         }
-        if let Some(watch_together) = &self.watch_together {
-            watch_together.files_gone_soon(ids.to_vec());
+        if let Some(watch_party) = &self.watch_party {
+            watch_party.files_gone_soon(ids.to_vec());
         }
         if let Some(invalidator) = &self.invalidator {
             for id in ids {
@@ -411,7 +408,7 @@ async fn patch(
         && body.scan_interval_s.is_none()
         && body.scan_schedule.is_none()
         && body.auto_metadata.is_none()
-        && body.watch_together_sharing.is_none()
+        && body.watch_party_sharing.is_none()
     {
         return Err(
             api::Invalid::new("body", api::Expected::Object, api::Got::Missing)
@@ -420,18 +417,18 @@ async fn patch(
                     "scan_interval_s",
                     "scan_schedule",
                     "auto_metadata",
-                    "watch_together_sharing",
+                    "watch_party_sharing",
                 ])
                 .error(
                     crate::codes::EMPTY_PATCH,
-                    "patch must set name, scan_schedule, auto_metadata or watch_together_sharing",
+                    "patch must set name, scan_schedule, auto_metadata or watch_party_sharing",
                 )
                 .into(),
         );
     }
     let mut patch = LibraryPatch {
         auto_metadata: body.auto_metadata,
-        watch_together_sharing: body.watch_together_sharing,
+        watch_party_sharing: body.watch_party_sharing,
         ..LibraryPatch::default()
     };
     if let Some(name) = &body.name {
@@ -453,8 +450,8 @@ async fn patch(
         }
         Err(e) => return Err(Failure::internal(e)),
     };
-    if let Some(watch_together) = &h.watch_together {
-        watch_together.recheck_soon();
+    if let Some(watch_party) = &h.watch_party {
+        watch_party.recheck_soon();
     }
     let counts = match h.store.library_counts_for(&library.id).await {
         Ok(counts) => counts,
@@ -517,8 +514,8 @@ async fn delete(
         }
         Err(e) => return Err(Failure::internal(e)),
     };
-    if let Some(watch_together) = &h.watch_together {
-        watch_together.files_gone_soon(deleted.file_ids.clone());
+    if let Some(watch_party) = &h.watch_party {
+        watch_party.files_gone_soon(deleted.file_ids.clone());
     }
     if let Some(invalidator) = &h.invalidator {
         for file_id in &deleted.file_ids {
@@ -642,7 +639,7 @@ struct PatchRequest {
     scan_interval_s: Option<i64>,
     scan_schedule: Option<String>,
     auto_metadata: Option<bool>,
-    watch_together_sharing: Option<bool>,
+    watch_party_sharing: Option<bool>,
 }
 
 #[derive(Serialize)]
@@ -678,7 +675,7 @@ pub struct LibraryJson {
     last_scan_at: Timestamp,
     created_at: Timestamp,
     auto_metadata: bool,
-    watch_together_sharing: bool,
+    watch_party_sharing: bool,
     can_delete_files: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     counts: Option<CountsJson>,
@@ -707,7 +704,7 @@ pub fn to_json(library: &Library, counts: Option<&LibraryCounts>) -> LibraryJson
         last_scan_at: library.last_scan_at,
         created_at: library.created_at,
         auto_metadata: library.auto_metadata,
-        watch_together_sharing: library.watch_together_sharing,
+        watch_party_sharing: library.watch_party_sharing,
         can_delete_files: can_delete_files(&library.root_path),
         counts: None,
         size_bytes: None,

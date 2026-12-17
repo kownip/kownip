@@ -1,19 +1,22 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { Drawer, ExternalIcon, KownipWordmark, Segmented, SettingsIcon } from '@kow/shared'
-import { clientEngineName, kindInfo, useTestClient, type ClientKind, type DownloadClient, type DownloadClientInput, type DownloadClientTestResult } from '../api/queries/downloadClients'
+import { kindInfo, useTestClient, type ClientKind, type DownloadClient, type DownloadClientInput, type DownloadClientTestResult } from '../api/queries/downloadClients'
 import { TestNotice, refusalFor, useClientWrites, type Refusal } from './clientWrites'
 import { CLIENT_SECRET_UNREADABLE_TEXT } from '../../queries/releases'
 import { Field, FormGroup, FormNotice, FormSections, ToggleList, ToggleRow, type FormSection } from './ModalForm'
 import { ENGINE_DETAILS } from './downloadEngineDetails'
+import { FLAVOURS } from '../pages/downloader/flavours'
 import './AcquisitionForms.css'
 import { ENGINE_ABOUT, ENGINE_WHAT, type Engine, EngineLogo, NATIVE_DETAILS, type Protocol, enginesFor, needsOf } from './ClientEngines'
 
 interface ClientModalProps {
   /** The client being edited, one of another program; omit to add one. */
   client?: DownloadClient
+  /** The name of the built-in torrent downloader, when there is one: kownip runs only one, so it cannot be added. */
+  torrentTaken?: string
   onClose: () => void
   onSaved: (message: string) => void
-  /** Called when the person picks one of kownip's own engines: it is set up in the Downloader's settings, not here. */
+  /** Called when the person picks one of kownip's own downloaders: it is made in a form of its own, not here. */
   onNative: (choice: { protocol: Protocol; onDemand: boolean }) => void
 }
 
@@ -30,12 +33,12 @@ const SECTION_OF: Record<string, SectionKey> = {
   category: 'downloads', priority: 'downloads',
 }
 
-/** Add or edit a download client, in two steps. First the engine: Kind is Torrent or Usenet; Engine is kownip's own
-    engine, its on-demand engine, or another program (SABnzbd, NZBGet, qBittorrent, Transmission, Deluge, a blackhole
-    folder pair). A choice of kownip's own engine goes on to the Downloader's settings (`onNative`), the one place
-    where those are set up. For another program come its settings: the fields the engine uses. Test signs in and
-    checks the output folders. */
-export function ClientModal({ client, onClose, onSaved, onNative }: ClientModalProps) {
+/** Add or edit a download client, in two steps. First the engine: Kind is Torrent or Usenet; Engine is one of kownip's
+    own downloaders (download or on demand), or another program (SABnzbd, NZBGet, qBittorrent, Transmission, Deluge, a
+    blackhole folder pair). A choice of kownip's own goes on to its own form (`onNative`); a second built-in torrent
+    downloader is not offered. For another program come its settings: the fields the engine uses. Test signs in and
+    checks the output folders. Only another program's client is edited here: a built-in one has a page of its own. */
+export function ClientModal({ client, torrentTaken, onClose, onSaved, onNative }: ClientModalProps) {
   const test = useTestClient()
   const formId = useId()
   // Add: pick the engine, then set it up. Edit: open on the settings; the gear goes back to the engines.
@@ -44,7 +47,9 @@ export function ClientModal({ client, onClose, onSaved, onNative }: ClientModalP
   // A new client's name is its engine's name until the user types one.
   const [name, setName] = useState(client?.name)
   const [protocol, setProtocol] = useState<Protocol>(client ? kindInfo(client.kind).protocol : 'torrent')
-  const [engine, setEngine] = useState<Engine>(client ? client.kind : 'torrent')
+  /** A built-in torrent downloader cannot be added while one exists. */
+  const unavailable = (option: Engine, of: Protocol = protocol) => !!torrentTaken && of === 'torrent' && (option === 'on_demand' || kindInfo(option).builtin === true)
+  const [engine, setEngine] = useState<Engine>(client ? client.kind : torrentTaken ? 'qbittorrent' : 'torrent')
   // On demand is kownip's own engine of the protocol with `on_demand` set.
   const onDemand = engine === 'on_demand'
   const kind: ClientKind = onDemand ? protocol : engine
@@ -68,7 +73,8 @@ export function ClientModal({ client, onClose, onSaved, onNative }: ClientModalP
   // Empty: the first section shows (Connection when the engine has one), until a tab is picked.
   const [section, setSection] = useState('')
   const info = kindInfo(kind)
-  const engineName = (choice: Engine) => clientEngineName(choice === 'on_demand' ? protocol : choice, choice === 'on_demand')
+  // kownip's own downloaders are named by their kind and mode (`Usenet on demand`), the others by their program.
+  const engineName = (choice: Engine) => choice === 'on_demand' ? FLAVOURS[`${protocol}_on_demand`].label : kindInfo(choice).builtin ? FLAVOURS[`${protocol}_download`].label : kindInfo(choice).label
   const defaultName = engineName(engine)
   const needsHost = !info.folders
 
@@ -127,7 +133,7 @@ export function ClientModal({ client, onClose, onSaved, onNative }: ClientModalP
   const submit = (event: FormEvent) => {
     event.preventDefault()
     if (step === 'engine') {
-      // One of kownip's own engines is set up in the Downloader's settings.
+      // One of kownip's own downloaders is made in a form of its own.
       if (onDemand || info.builtin) return onNative({ protocol, onDemand })
       setSection('')
       go('settings')
@@ -154,7 +160,7 @@ export function ClientModal({ client, onClose, onSaved, onNative }: ClientModalP
     <>
       {client && <button className="btn drawer-foot-start" type="button" onClick={() => go('settings')}>Back</button>}
       <button className="btn" type="button" onClick={onClose}>Cancel</button>
-      <button className="btn primary" type="submit" form={formId}>{onDemand || info.builtin ? 'Open settings' : 'Next'}</button>
+      <button className="btn primary" type="submit" form={formId} disabled={unavailable(engine)}>Next</button>
     </>
   ) : (
     <>
@@ -168,10 +174,13 @@ export function ClientModal({ client, onClose, onSaved, onNative }: ClientModalP
     </>
   )
 
-  // A new kind keeps the on-demand engine, else starts on kownip's own engine of that kind.
+  // A new kind keeps the on-demand engine, else starts on kownip's own engine of that kind; on the first other program
+  // when kownip's own torrent downloader exists.
   const chooseProtocol = (next: string) => {
-    setProtocol(next as Protocol)
-    if (!onDemand) setEngine(next as ClientKind)
+    const kindNext = next as Protocol
+    setProtocol(kindNext)
+    const keep: Engine = onDemand ? 'on_demand' : kindNext
+    setEngine(unavailable(keep, kindNext) ? 'qbittorrent' : keep)
     edit()
   }
   const engines = enginesFor(protocol)
@@ -190,8 +199,8 @@ export function ClientModal({ client, onClose, onSaved, onNative }: ClientModalP
   const listId = `${formId}-engines`
 
   const row = (option: Engine) => (
-    <label key={option} className="acq-pick-row">
-      <input type="radio" name={`${formId}-engine`} value={option} checked={engine === option}
+    <label key={option} className="acq-pick-row" data-disabled={unavailable(option) ? '' : undefined}>
+      <input type="radio" name={`${formId}-engine`} value={option} checked={engine === option} disabled={unavailable(option)}
         data-autofocus={engine === option ? '' : undefined} data-step-focus={engine === option ? '' : undefined}
         onChange={() => { setEngine(option); edit() }} />
       <EngineLogo engine={option} size="sm" />
@@ -223,6 +232,7 @@ export function ClientModal({ client, onClose, onSaved, onNative }: ClientModalP
           <div className="acq-pick-options" role="group" aria-labelledby={`${listId}-native`}>
             <span className="acq-pick-group" id={`${listId}-native`}>Native</span>
             {engines.native.map(row)}
+            {protocol === 'torrent' && torrentTaken && <p className="acq-pick-note">kownip runs one torrent downloader, and {torrentTaken} is it.</p>}
           </div>
           <div className="acq-pick-options" role="group" aria-labelledby={`${listId}-external`}>
             <span className="acq-pick-group" id={`${listId}-external`}>External {protocolName} Engines</span>

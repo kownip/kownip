@@ -164,6 +164,7 @@ impl Fixture {
             file: 3,
             size: 5000,
             name: "Lost.S01E02/lost.s01e02.mp4".into(),
+            client: None,
         };
         add_stream(
             db.db(),
@@ -581,6 +582,7 @@ async fn listing_never_touches_a_source_or_a_file() {
         file: 4,
         size: 6000,
         name: "Lost.S01E03/lost.s01e03.mp4".into(),
+        client: None,
     };
     add_stream(
         fx.db.db(),

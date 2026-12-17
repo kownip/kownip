@@ -35,7 +35,7 @@ pub const PROTOCOL: &str = "download";
 /// this prefix and the id of the user the link was made for. A playback
 /// session id is hex, so it never starts with it. The `/video/` mount serves
 /// a download only for such a claim, so a link made to play a file (also one
-/// from a Watch Together room pass) cannot fetch the original, and it checks the
+/// from a Watch Party room pass) cannot fetch the original, and it checks the
 /// user again on every request.
 const CLAIM_PREFIX: &str = "download.";
 

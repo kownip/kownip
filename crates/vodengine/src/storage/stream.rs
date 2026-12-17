@@ -35,6 +35,9 @@ pub enum OnDemand {
         size: u64,
         /// The file's path in the torrent.
         name: String,
+        /// The built-in torrent client that added it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        client: Option<String>,
     },
     /// A file of a post, read through the built-in Usenet engine. Its post
     /// list is the Usenet engine's blob of `file_id`.
@@ -51,10 +54,21 @@ pub enum OnDemand {
         /// and posted date are stored under it (`usenet_downloads`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         job: Option<String>,
+        /// The built-in Usenet client whose downloader serves it. When that
+        /// client is gone or off, any enabled on-demand Usenet client does.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        client: Option<String>,
     },
 }
 
 impl OnDemand {
+    /// The download client that serves it, when known.
+    pub fn client(&self) -> Option<&str> {
+        match self {
+            OnDemand::Torrent { client, .. } | OnDemand::Usenet { client, .. } => client.as_deref(),
+        }
+    }
+
     /// The file's size.
     pub fn size(&self) -> u64 {
         match self {
@@ -317,8 +331,9 @@ type SharedStream = Arc<tokio::sync::Mutex<Pin<Box<dyn Stream>>>>;
 struct Slot {
     id: u64,
     stream: SharedStream,
-    /// Where the last read given to it ends.
-    end: u64,
+    /// Where the last read given to it ends; `None` until it is given one. A
+    /// stream never read has no read-ahead window yet, so any read may take it.
+    end: Option<u64>,
     /// Reads given to it that have not finished.
     busy: usize,
     /// When it was last given a read (for least recently used).
@@ -347,7 +362,7 @@ impl Pool {
         self.slots.push(Slot {
             id,
             stream: Arc::new(tokio::sync::Mutex::new(stream)),
-            end: 0,
+            end: None,
             busy: 0,
             used: 0,
             idle_since: std::time::Instant::now(),
@@ -366,25 +381,37 @@ impl Pool {
             .expect("the slot is in the pool");
         slot.busy += 1;
         slot.used = tick;
-        slot.end = end;
+        slot.end = Some(end);
         Arc::clone(&slot.stream)
     }
 
-    /// The idle slot whose last read ends nearest `offset`, within reach.
+    /// The idle slot whose last read ends nearest `offset`, within reach; else an
+    /// idle slot never read (it reaches everywhere).
     fn nearest_idle(&self, offset: u64) -> Option<u64> {
         self.slots
             .iter()
             .filter(|s| s.busy == 0)
             .filter_map(|s| {
-                let distance = if offset >= s.end {
-                    (offset - s.end <= NEAR_AHEAD).then_some(offset - s.end)
-                } else {
-                    (s.end - offset <= NEAR_BEHIND).then_some(s.end - offset)
+                let distance = match s.end {
+                    None => Some(u64::MAX),
+                    Some(end) if offset >= end => {
+                        (offset - end <= NEAR_AHEAD).then_some(offset - end)
+                    }
+                    Some(end) => (end - offset <= NEAR_BEHIND).then_some(end - offset),
                 };
                 distance.map(|d| (d, s.id))
             })
             .min()
             .map(|(_, id)| id)
+    }
+
+    /// Takes out an idle slot never read, for the point stream.
+    fn take_unread(&mut self) -> Option<Slot> {
+        let at = self
+            .slots
+            .iter()
+            .position(|s| s.busy == 0 && s.end.is_none())?;
+        Some(self.slots.remove(at))
     }
 
     /// The least recently used slot, idle ones first.
@@ -446,7 +473,9 @@ impl Drop for Busy {
 ///
 /// It holds a small pool of streams over the same bytes (see
 /// [`POOL_STREAMS`]): each read goes to the idle stream whose last read ends
-/// nearest the offset; failing that a new stream is opened (up to the limit);
+/// nearest the offset; failing that an idle stream not read yet (the one the
+/// open made, wherever the first read is); failing that a new stream is opened
+/// (up to the limit);
 /// failing that the least recently used idle stream; and when all are busy,
 /// the read waits for the least recently used one.
 ///
@@ -583,8 +612,9 @@ impl BlockingReader {
         }
     }
 
-    /// The point stream, marked busy; opened on first use. `None` when no
-    /// stream can be opened for it (no reopen, or the engine refused).
+    /// The point stream, marked busy; on first use an idle stream not read yet,
+    /// else a new one. `None` when no stream can be opened for it (no reopen, or
+    /// the engine refused).
     fn pick_point(&self) -> std::io::Result<Option<(u64, SharedStream)>> {
         let Some(reopen) = self.reopen.as_ref() else {
             return Ok(None);
@@ -603,6 +633,9 @@ impl BlockingReader {
             return Err(std::io::Error::other("the file is closed"));
         }
         let stale = pool.take_stale(std::time::Instant::now());
+        if pool.point.is_none() {
+            pool.point = pool.take_unread();
+        }
         let found = take(&mut pool);
         drop(pool);
         self.drop_on_runtime(stale);
@@ -626,7 +659,7 @@ impl BlockingReader {
             pool.point = Some(Slot {
                 id,
                 stream: Arc::new(tokio::sync::Mutex::new(opened)),
-                end: 0,
+                end: None,
                 busy: 0,
                 used: 0,
                 idle_since: std::time::Instant::now(),
@@ -879,6 +912,42 @@ mod tests {
             reader.read_at(&mut buf, 0).is_err(),
             "a closed reader fails"
         );
+    }
+
+    /// A file opened for a read far from its start (a player's range request,
+    /// a resume) reads on the stream the open made: no second stream is
+    /// opened beside one that was never read.
+    #[test]
+    fn a_first_read_far_from_the_start_uses_the_stream_the_open_made() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let rt = runtime();
+        let (reader, counters) = counted_reader(&rt, 1 << 30);
+        let mut buf = vec![0u8; 1 << 20];
+        let at = 500u64 << 20;
+        assert_eq!(reader.read_at(&mut buf, at).unwrap(), buf.len());
+        assert_eq!(buf[0], (at % 251) as u8);
+        assert_eq!(counters.opened.load(SeqCst), 1, "only the open's stream");
+        assert_eq!(reader.streams(), 1);
+    }
+
+    /// A small read first (a probe) takes the stream the open made as the
+    /// point stream: no stream stays open that nothing reads.
+    #[test]
+    fn a_first_small_read_uses_the_stream_the_open_made() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let rt = runtime();
+        let (reader, counters) = counted_reader(&rt, 1 << 30);
+        let mut buf = vec![0u8; 4096];
+        let at = 300u64 << 20;
+        assert_eq!(reader.read_small(&mut buf, at).unwrap(), buf.len());
+        assert_eq!(buf[0], (at % 251) as u8);
+        assert_eq!(counters.opened.load(SeqCst), 1, "only the open's stream");
+
+        // The next read in sequence opens the read-ahead stream it needs.
+        let mut big = vec![0u8; 1 << 20];
+        reader.read_at(&mut big, 0).unwrap();
+        assert_eq!(counters.opened.load(SeqCst), 2);
+        assert_eq!(reader.streams(), 1);
     }
 
     /// A fired read cancellation stops the reads of the calling thread at

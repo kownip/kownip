@@ -61,13 +61,18 @@ export default async function searchPage({ page, app, expect, step, evidence, sa
   step('page-view: "Cards" shows the results as a poster grid; "List" brings the list back')
   const views = page.getByRole('radiogroup', { name: 'Show results as' })
   await views.getByRole('radio', { name: 'Cards' }).check({ force: true })
-  await expect(owned.getByRole('link', { name: new RegExp(SERIES) }).first()).toBeVisible()
+  // In cards, a film or a series is a button that opens its details dialog (other kinds are links).
+  await expect(owned.getByRole('button', { name: new RegExp(SERIES) }).first()).toBeVisible()
   await evidence(page, 'page-view.cards')
   await views.getByRole('radio', { name: 'List' }).check({ force: true })
   await expect(series).toBeVisible()
 
-  step('page-open: choosing the series opens its title page')
+  step('page-open: choosing the series opens its details dialog; its Open link opens the title page')
   await series.click()
+  const details = page.getByRole('dialog', { name: SERIES })
+  await expect(details.getByRole('status')).toHaveText('In your library.')
+  await evidence(page, 'page-open.dialog')
+  await details.getByRole('link', { name: 'Open', exact: true }).click()
   await expect(page).toHaveURL(/#\/title\/[^/?]+/)
   await expect(page.getByText(SERIES).first()).toBeVisible()
 

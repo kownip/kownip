@@ -1,0 +1,451 @@
+/* The Watch Party widget: the header button, its popover (a bottom sheet on a phone) and the views inside. Surfaces are material
+   roles (Glass `menu` for the panel, `well` for rows); this file only lays them out. */
+
+.wp-btn { position: relative; }
+.wp-btn svg { width: var(--icon); height: var(--icon); }
+.wp-badge { position: absolute; top: 2px; right: 0; min-width: 16px; height: 16px; padding: 0 4px; border-radius: var(--radius-control); background: var(--accent); color: var(--ground); font-size: var(--fs-2xs); font-weight: 600; line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; animation: wp-pop-in var(--dur-base) var(--ease-overshoot); --reduced-animation: var(--reduced-fade); }
+@keyframes wp-pop-in { from { transform: scale(0.5); opacity: 0; } }
+/* A prompt waits for this person: the button breathes until it is answered. */
+.wp-btn[data-pulse] svg { animation: wp-pulse var(--dur-loop) var(--ease-in-out) infinite alternate; }
+.wp-btn[data-pulse]::after { content: ''; position: absolute; top: 4px; left: 4px; width: 8px; height: 8px; border-radius: 50%; background: var(--warning); }
+@keyframes wp-pulse { to { transform: scale(1.18); } }
+.wp-btn--player { width: 40px; height: 40px; }
+.pl-btn.wp-player-pill { width: auto; height: 40px; padding: 0 12px 0 6px; display: inline-flex; align-items: center; gap: 8px; flex: none; border-color: color-mix(in srgb, var(--accent) 75%, transparent); }
+.pl-btn.wp-player-pill[data-material="control"] { box-shadow: inset 0 1px 0 color-mix(in srgb, var(--accent) 32%, rgba(255, 255, 255, 0.3)), 0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent), 0 8px 24px rgba(0, 0, 0, 0.35); }
+.pl-btn.wp-player-pill[data-needs] { background-image: linear-gradient(var(--notice-tint), var(--notice-tint)); border-color: var(--notice-line); }
+.wp-player-faces { display: inline-flex; align-items: center; flex: none; }
+.wp-player-faces .pl-member { margin-left: -6px; }
+.wp-player-faces .pl-member:first-child { margin-left: 0; }
+.wp-player-faces .pl-member[data-mark]::after { width: 9px; height: 9px; border: 1.5px solid var(--ground); z-index: 2; }
+.wp-player-faces .avatar-disc { width: 28px; height: 28px; font-size: var(--fs-2xs); box-shadow: 0 0 0 2px var(--ground); }
+.wp-player-faces .pl-more { margin-left: 4px; display: inline-grid; place-items: center; min-width: 28px; height: 28px; padding: 0 6px; border-radius: 999px; font-size: var(--fs-2xs); font-weight: 600; box-shadow: 0 0 0 2px var(--ground); }
+.pl-btn.wp-player-pill .wp-player-chev { width: 12px; height: 12px; rotate: 90deg; transition: rotate var(--dur-base) var(--ease-out); opacity: 0.78; flex: none; }
+.pl-btn.wp-player-pill[aria-expanded="true"] .wp-player-chev { rotate: -90deg; }
+@media (max-width: 700px) {
+  .wp-btn--player { width: 38px; height: 38px; }
+  .pl-btn.wp-player-pill { width: auto; height: 38px; padding: 0 10px 0 5px; gap: 6px; }
+  .wp-player-faces .avatar-disc { width: 24px; height: 24px; }
+  .wp-player-faces .pl-more { min-width: 24px; height: 24px; }
+}
+
+/* The header pill. Out of a room it is the round icon button. In a room the same button grows into a pill: still, status,
+   title, avatars, and a Join button when a title waits for this person. The width eases to the measured content
+   (`--dur-slow`, `--ease-elastic`), so a join, a leave or a new title resizes it smoothly; each part cross-fades. */
+.wp-pill { position: relative; display: inline-block; flex: none; height: 44px; overflow: hidden; border-radius: var(--radius-control); vertical-align: middle; transition: width var(--dur-slow) var(--ease-elastic), background-color var(--dur-fast) var(--ease-soft), box-shadow var(--dur-fast) var(--ease-soft); }
+.wp-pill .wp-btn { margin: 0; }
+.wp-pill-in { display: inline-flex; align-items: center; gap: 4px; width: max-content; max-width: 300px; height: 100%; }
+/* The pill is always a glass control, like the nav capsule and the account button beside it (data-material="control").
+   Its 1px border sits outside the measured width, and the height drops by 2px so the pill stays 44px tall. Out of a
+   room it is a 44px circle with the icon; in a room it widens to show the room. */
+.wp-pill[data-material] { box-sizing: content-box; height: 42px; }
+.wp-pill[data-needs] { background-image: linear-gradient(var(--notice-tint), var(--notice-tint)); border-color: var(--notice-line); }
+.wp-pill .wp-btn { display: flex; align-items: center; justify-content: flex-start; gap: 8px; width: auto; min-width: 0; flex: 0 1 auto; height: 100%; margin: 0; padding: 0 12px 0 6px; border-radius: var(--radius-control); background: none; color: var(--text); }
+.wp-pill[data-state="out"] .wp-btn { justify-content: center; width: 42px; padding: 0; }
+/* The whole pill is the button: the trigger's ::before covers the pill, and the Join button sits above it. The lit
+   state is drawn on the pill, not on the trigger alone. */
+.wp-pill .wp-btn, .wp-pill .wp-btn:hover, .wp-pill .wp-btn[aria-expanded="true"] { position: static; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.wp-pill .wp-btn::before { content: ''; position: absolute; inset: 0; border-radius: inherit; }
+.wp-pill:has(.wp-btn:hover, .wp-btn[aria-expanded="true"]) { background-image: linear-gradient(var(--glass-row-hover), var(--glass-row-hover)); }
+.wp-fade { animation: wp-fade-in var(--dur-base) var(--ease-soft); --reduced-animation: var(--reduced-fade); }
+@keyframes wp-fade-in { from { opacity: 0; } }
+.wp-fade:has(> svg) { display: grid; place-items: center; }
+
+.wp-still { display: grid; place-items: center; flex: none; width: 30px; height: 30px; overflow: hidden; border-radius: 50%; background: var(--well); color: var(--muted); }
+.wp-still img { width: 100%; height: 100%; object-fit: cover; }
+/* With no poster (no title yet) the icon sits right on the glass, like the out-of-room button, not in a dark well. */
+.wp-pill .wp-still:not(:has(img)) { background: none; color: var(--text); }
+.wp-pill .wp-still svg { width: var(--icon); height: var(--icon); }
+@media (min-width: 861px) {
+  /* Beside the name the bare icon takes only its own size: the 30px poster circle around it pushed the name away. */
+  .wp-pill .wp-still:not(:has(img)) { width: var(--icon); height: var(--icon); margin-left: 9px; }
+  /* The name ends the chip (no one else in the room): the same room after it as before the icon. */
+  .wp-pill .wp-btn:has(> .wp-txt:last-child) { padding-right: 16px; }
+}
+.wp-status { display: grid; place-items: center; flex: none; width: 14px; height: 14px; color: var(--text); }
+.wp-status:empty { display: none; }
+.wp-pill .wp-status svg { width: 12px; height: 12px; }
+/* Solid pause bars: outlined at 12px they look like a missing-glyph box. */
+.wp-pill .wp-status svg rect { fill: currentColor; }
+/* Playing: three bars that rise and fall. Under reduced motion they stand still at three heights. */
+.wp-bars { display: flex; align-items: flex-end; gap: 2px; height: 12px; }
+.wp-bars i { width: 3px; height: 100%; border-radius: var(--radius-control); background: var(--accent); transform-origin: bottom; animation: wp-bar var(--dur-loop) var(--ease-in-out) infinite alternate; }
+.wp-bars i:nth-child(1) { scale: 1 0.5; animation-delay: calc(var(--dur-loop) * -0.6); }
+.wp-bars i:nth-child(2) { scale: 1 1; animation-delay: calc(var(--dur-loop) * -0.2); }
+.wp-bars i:nth-child(3) { scale: 1 0.7; animation-delay: calc(var(--dur-loop) * -0.9); }
+@keyframes wp-bar { from { scale: 1 0.3; } to { scale: 1 1; } }
+
+/* The title. When it is wider than the pill it travels slowly to its end and back, resting at each end, with faded edges. */
+.wp-txt { display: block; flex: 0 1 auto; min-width: 0; margin: 0 -6px; padding: 0 6px; overflow: hidden; color: var(--text); font-size: var(--fs-sm); white-space: nowrap; }
+.wp-marq { display: inline-block; white-space: nowrap; }
+.wp-pill[data-marquee] .wp-txt { -webkit-mask-image: linear-gradient(90deg, transparent, #000 6px, #000 calc(100% - 6px), transparent); mask-image: linear-gradient(90deg, transparent, #000 6px, #000 calc(100% - 6px), transparent); }
+.wp-pill[data-marquee] .wp-marq { animation: wp-marquee calc(var(--dur-loop) * var(--wp-marquee-n, 6)) var(--ease-in-out) infinite; }
+@keyframes wp-marquee {
+  0%, 18% { translate: 0; }
+  50%, 68% { translate: var(--wp-shift); }
+  100% { translate: 0; }
+}
+
+/* Reduced motion: the title does not travel. It is cut with an ellipsis (the full text is the tooltip). */
+html[data-reduced-motion] .wp-pill[data-marquee] .wp-txt { -webkit-mask-image: none; mask-image: none; }
+html[data-reduced-motion] .wp-marq { display: block; overflow: hidden; text-overflow: ellipsis; }
+
+.wp-avs { display: flex; align-items: center; flex: none; padding-left: 2px; }
+.wp-av { display: grid; border-radius: 50%; box-shadow: 0 0 0 2px var(--ground); }
+.wp-av + .wp-av { margin-left: -6px; }
+.wp-av[data-ring] { box-shadow: 0 0 0 2px var(--warning); }
+.wp-av .avatar-disc { width: 20px; height: 20px; font-size: var(--fs-2xs); }
+.wp-more { margin-left: 4px; color: var(--muted); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; }
+.wp-pill-join { position: relative; z-index: 1; flex: none; height: 30px; margin-right: 7px; padding: 0 14px; font-size: var(--fs-xs); }
+
+@media (max-width: 860px) {
+  /* A phone keeps the still and the status only; the amber edge stays. */
+  .wp-txt, .wp-avs, .wp-pill-join { display: none; }
+  .wp-pill:not([data-state="out"]) .wp-btn { gap: 6px; height: 100%; padding: 0 9px 0 4px; }
+  .wp-pill[data-state="out"] .wp-btn { width: 38px; }
+  .wp-pill { height: 40px; }
+  .wp-pill[data-material] { height: 38px; }
+}
+
+.wp-btn--player .wp-badge { top: -4px; right: -4px; }
+
+/* The open fade runs on the glass itself, not on .wp-pop. Opacity below 1 on an ancestor turns off the glass blur (the
+   ancestor becomes the backdrop root), so the panel would show clear and then snap to frosted at the end of the fade. */
+.wp-pop { position: fixed; z-index: 52; width: min(380px, calc(100vw - 24px)); max-height: min(72vh, 560px); }
+/* Above the phone layout the panel from the header grows with the window by --hero-scale, as every page does: its size by
+   the scale, what is in the glass by a zoom. The boxes are not zoomed, because the panel is placed in screen pixels
+   (WatchPartyWidget.tsx). The player's panel (inside .pl, not on the body) is left to the player. */
+@media (min-width: 761px) {
+  body > .wp-pop { width: min(calc(380px * var(--hero-scale, 1)), calc(100vw - 24px)); max-height: min(72vh, calc(560px * var(--hero-scale, 1))); }
+  body > .wp-pop > .wp-glass > * { zoom: var(--hero-scale, 1); }
+}
+.wp-glass { max-height: inherit; overflow-y: auto; overscroll-behavior: contain; padding: 10px; scrollbar-width: thin; scrollbar-color: var(--control) transparent; animation: wp-open var(--dur-fast) var(--ease-out); --reduced-animation: var(--reduced-fade); }
+@keyframes wp-open { from { opacity: 0; translate: 0 -4px; } }
+.wp-drawer .wp-view { padding: 0; }
+/* The phone sheet is the bottom Drawer: its grab bar on top, its close button at the top right. */
+.wp-drawer .drawer-body { padding-top: 4px; }
+
+.wp-view { display: grid; gap: 10px; align-content: start; color: var(--text); font-size: var(--fs-sm); }
+.wp-head { display: flex; align-items: center; gap: 8px; min-height: var(--control-height); }
+.wp-head h2 { flex: 1; min-width: 0; margin: 0; padding-left: 4px; font-size: var(--fs-md); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wp-back { width: var(--control-height); height: var(--control-height); }
+.wp-title { margin: 0; color: var(--muted); }
+.wp-state { margin: 0; font-variant-numeric: tabular-nums; }
+.wp-note { margin: 0; padding: 0 4px; color: var(--muted); }
+.wp-hint { margin: 0; padding: 0 4px; color: var(--faint); font-size: var(--fs-xs); }
+.wp-sub { margin: 4px 4px 0; color: var(--muted); font-size: var(--fs-xs); font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; }
+.wp-link { padding: 0; border: 0; background: none; color: var(--text); font: inherit; text-decoration: underline; cursor: pointer; }
+
+.wp-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; max-height: 40vh; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--control) transparent; }
+.wp-main { display: grid; flex: 1; min-width: 0; gap: 2px; }
+.wp-main b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wp-main span { color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* A room to join: the picture of its title, the name and title, the Join button, and the faces row underneath. A locked
+   room's code form opens under the row, inside the same card. */
+.wp-room { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: 12px; row-gap: 10px; padding: 8px; border-radius: var(--radius-nested); color: var(--text); transition: background-color var(--dur-fast) var(--ease-soft); }
+.wp-room:has(.wp-room-join:hover:not(:disabled)) { background-image: linear-gradient(var(--glass-row-hover), var(--glass-row-hover)); }
+.wp-room[data-full] .wp-room-art, .wp-room[data-full] .wp-main, .wp-room[data-full] .wp-room-meta { opacity: 0.6; }
+.wp-room-art { display: grid; place-items: center; flex: none; width: 120px; aspect-ratio: 16 / 9; overflow: hidden; border-radius: var(--radius-item); background: var(--well); color: var(--muted); }
+.wp-room-art img { width: 100%; height: 100%; object-fit: cover; }
+.wp-room-art svg { width: var(--icon); height: var(--icon); }
+.wp-room .wp-main { gap: 4px; }
+.wp-room .wp-main b { font-size: var(--fs-md); }
+/* Join: the same glass text button as "Join with code" below the list, small enough to sit beside the title. */
+.btn.wp-room-join { flex: none; gap: 6px; height: var(--control-height); padding: 0 14px 0 12px; font-size: var(--fs-sm); transition: scale var(--dur-base) var(--ease-elastic), background-color var(--dur-fast) var(--ease-soft); }
+.btn.wp-room-join svg { width: 16px; height: 16px; }
+.btn.wp-room-join:active:not(:disabled) { scale: 0.95; transform: none; transition-duration: var(--dur-fast); }
+.btn.wp-room-join:disabled { opacity: 0.4; cursor: default; }
+.wp-main .wp-room-title { color: var(--text); font-size: var(--fs-sm); }
+.wp-main .wp-room-title[data-none] { color: var(--faint); font-style: italic; }
+/* A rule splits what plays (above) from who is in the room (below). The top padding leaves room for the host crown. */
+.wp-room-meta { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; min-width: 0; padding: 14px 4px 2px; border-top: 1px solid var(--surface-line); color: var(--muted); }
+/* Faces: the host in front with a crown, up to 3 members behind it, each cut out of the one behind by a dark ring. */
+/* The crown hangs above the faces (out of flow), so the faces stay centred on the text. The row's top padding makes room for it. */
+.wp-faces { display: flex; flex: none; isolation: isolate; }
+.wp-face { position: relative; display: grid; }
+.wp-face + .wp-face { margin-left: -8px; }
+.wp-face:nth-child(1) { z-index: 4; }
+.wp-face:nth-child(2) { z-index: 3; }
+.wp-face:nth-child(3) { z-index: 2; }
+.wp-face:nth-child(4) { z-index: 1; }
+.wp-face .avatar-disc { width: 26px; height: 26px; box-shadow: 0 0 0 2px var(--surface); font-size: var(--fs-2xs); letter-spacing: -0.02em; line-height: 1; }
+.wp-face:not([data-host]) .avatar-disc { color: var(--muted); }
+/* Fitted to the 26px face: the viewBox starts 5px above the circle, so the points rise over it and the band follows its top edge. */
+/* The host's crown sits on the top right of the 26px face, turned 30deg. Its base line (9px wide at 15px) is a chord
+   of the circle: both ends lie on the edge. The base centre is 12.2px out from the face centre, along the 30deg line (0deg is straight up). */
+.wp-face-crown { position: absolute; z-index: 1; top: -10.3px; left: 11.6px; width: 15px; height: 15px; transform-origin: 7.5px 12.75px; rotate: 30deg; color: var(--warning); fill: var(--warning); filter: drop-shadow(0 0 1px var(--surface)); pointer-events: none; }
+.wp-room-who { flex: 1; min-width: 0; overflow: hidden; font-size: var(--fs-xs); text-overflow: ellipsis; white-space: nowrap; }
+.wp-room-tag { display: inline-flex; align-items: center; gap: 3px; flex: none; padding: 1px 6px; border-radius: var(--radius-control); background: var(--pill-neutral-bg); color: var(--pill-neutral-ink); font-size: var(--fs-2xs); }
+.wp-room-tag svg { width: 11px; height: 11px; }
+.wp-room-code { grid-column: 1 / -1; padding: 0 0 2px; }
+
+/* The round Join (and Invite) button: lit glass, so it reads as the row's one action. */
+.icon-btn.wp-join { width: var(--control-height); height: var(--control-height); margin: 0; border-radius: var(--radius-control); color: var(--text); }
+.icon-btn.wp-join svg { width: 18px; height: 18px; }
+.icon-btn.wp-join:hover:not(:disabled) { color: var(--accent); }
+.icon-btn.wp-join:disabled { opacity: 0.4; cursor: default; }
+.icon-btn.wp-join[data-on] { color: var(--accent); }
+.icon-btn.wp-join:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 2px; }
+
+/* Below the rooms: the code field with its Join button, then Start across the width. */
+.wp-browse-foot { display: grid; gap: 8px; padding-top: 10px; border-top: 1px solid var(--surface-line); }
+.wp-field-row { align-items: center; }
+.btn.wp-start { display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: 100%; }
+.btn.wp-start svg { width: 16px; height: 16px; }
+.wp-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.wp-pair .btn.wp-start { padding: 0 12px; white-space: nowrap; transition: scale var(--dur-base) var(--ease-elastic), background-color var(--dur-fast) var(--ease-soft); }
+.wp-pair .btn.wp-start:active { scale: 0.95; transform: none; transition-duration: var(--dur-fast); }
+/* The field grows out of the button that opened it (left half: join, right half: create); its buttons pop in after. */
+/* The swap between the two buttons and a field is one quick fade with a small rise. It runs on each child, not on the
+   row: the glass buttons would lose their blur while a parent fades (see .wp-glass). */
+.wp-field-row[data-from] > *, .wp-pair[data-back] > * { animation: wp-swap-in var(--dur-base) var(--ease-out); --reduced-animation: var(--reduced-fade); }
+@keyframes wp-swap-in { from { opacity: 0; translate: 0 4px; } }
+
+/* Invite: the search field with its glass, the people under it, then the code to share. */
+.wp-find { position: relative; display: block; }
+.wp-find > svg { position: absolute; top: 50%; left: 12px; width: 16px; height: 16px; color: var(--muted); transform: translateY(-50%); pointer-events: none; }
+.wp-find .kow-input { width: 100%; padding-left: 36px; }
+.wp-find .kow-input:disabled { opacity: 0.6; }
+.wp-people { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; max-height: 40vh; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--control) transparent; }
+.wp-person { display: flex; align-items: center; gap: 10px; padding: 6px 4px 6px 6px; border-radius: var(--radius-item); }
+.wp-main .wp-person-warn { color: var(--warning); }
+.wp-code-text { display: grid; flex: 1; min-width: 0; gap: 1px; }
+.wp-code-text span { font-size: var(--fs-2xs); }
+.wp-act:disabled { opacity: 0.4; cursor: default; }
+.wp-mark { flex: none; padding: 2px 8px; border-radius: var(--radius-control); background: var(--pill-neutral-bg); color: var(--pill-neutral-ink); font-size: var(--fs-2xs); white-space: nowrap; }
+.wp-mark[data-mark="cant_play"], .wp-mark[data-mark="behind"], .wp-mark[data-mark="waited"] { background: var(--pill-warning-bg); color: var(--pill-warning-ink); }
+
+.wp-inline { display: flex; gap: 8px; }
+.wp-inline .kow-input { flex: 1; }
+
+.wp-members { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.wp-member { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 6px 4px; }
+.wp-member[data-offline] .wp-avatar, .wp-member[data-offline] .wp-name { opacity: 0.55; }
+.wp-avatar .avatar-disc { width: 28px; height: 28px; font-size: var(--fs-2xs); }
+.wp-name-wrap { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
+.wp-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wp-crown { display: inline-grid; color: var(--warning); }
+.wp-crown svg { width: 16px; height: 16px; }
+/* A row the host or acting host may act on is one button the width of the row; it opens the member's menu. */
+.wp-member[data-acts] { padding: 0; }
+.wp-member[data-acts] > .menu-wrap { flex: 1; min-width: 0; }
+.wp-member-btn { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 4px; border: 0; border-radius: var(--radius-item); background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; transition: background-color var(--dur-fast) var(--ease-soft); }
+.wp-member-btn:hover, .wp-member-btn[aria-expanded="true"] { background: color-mix(in srgb, var(--text) 8%, transparent); }
+
+.wp-code { display: flex; align-items: center; gap: 4px; padding: 8px 8px 8px 14px; border-radius: var(--radius-nested); }
+.wp-code span { color: var(--muted); }
+.wp-code b { flex: 1; font-family: var(--mono); font-weight: 600; letter-spacing: 0.06em; }
+.wp-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* The room's settings: the shared grouped list (SettingList). The name field fills the rest of its row, right-aligned. */
+.wp-settings { display: flex; flex-direction: column; }
+.wp-settings .kow-srow:has(.wp-name-input) .kow-srow-label { flex: none; }
+.wp-settings .kow-srow:has(.wp-name-input) .kow-srow-end { flex: 1; min-width: 0; }
+.wp-name-input { width: 100%; max-width: none; text-align: end; }
+
+/* The name field of the start dialog. */
+
+/* The join page and the resume card. */
+.wp-join { display: grid; gap: 12px; justify-items: start; max-width: 420px; }
+.wp-join h2 { margin: 0; font-size: var(--fs-md); }
+/* Above the player (z-index 60): after a reload on the watch page the card must still be reachable. */
+
+/* Room title header when nothing is playing (replaces the empty placeholder box in the dropdown). */
+.wp-room-header { display: grid; gap: 2px; padding: 4px 4px 10px; border-bottom: 1px solid var(--surface-line); }
+.wp-room-name { margin: 0; font-size: var(--fs-lg); font-weight: 600; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* The in-room panel: the Now Playing card (or the room title), the members, then the icon row. */
+.wp-now { display: grid; grid-template-columns: 112px minmax(0, 1fr) auto; column-gap: 12px; row-gap: 10px; align-items: center; padding: 10px; border-radius: var(--radius-nested); }
+.wp-now[data-open] { cursor: pointer; transition: background-color var(--dur-fast) var(--ease-soft); }
+.wp-now[data-open]:hover { background: var(--glass-row-hover); }
+.wp-now-still { display: grid; place-items: center; aspect-ratio: 16 / 9; overflow: hidden; border-radius: var(--radius-item); background: var(--well); color: var(--muted); }
+.wp-now-still img { width: 100%; height: 100%; object-fit: cover; }
+.wp-now-still svg { width: var(--icon); height: var(--icon); }
+.wp-now-main { display: grid; gap: 2px; min-width: 0; }
+.wp-now-label { color: var(--muted); font-size: var(--fs-2xs); font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wp-now-show { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wp-now-ep { color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wp-now-bar { display: grid; gap: 6px; grid-column: 1 / -1; }
+.wp-progress { display: block; height: 4px; overflow: hidden; border-radius: var(--radius-control); background: var(--surface-line); }
+.wp-progress i { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+.wp-now-times { display: flex; justify-content: space-between; color: var(--muted); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; }
+.wp-act { width: var(--control-height); height: var(--control-height); margin: 0; }
+.wp-act svg { width: var(--icon); height: var(--icon); }
+.wp-act:hover { background: var(--glass-row-hover); color: var(--text); }
+.wp-act:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 2px; }
+.wp-act[data-tone="danger"] { color: var(--pill-negative-ink); }
+.wp-act[data-tone="danger"]:hover { background: var(--pill-negative-bg); color: var(--pill-negative-ink); }
+
+.wp-empty { display: grid; justify-items: center; gap: 4px; padding: 22px 16px; border-radius: var(--radius-nested); text-align: center; }
+.wp-empty-icon { display: grid; place-items: center; width: 40px; height: 40px; margin-bottom: 4px; border-radius: 50%; background: var(--well); color: var(--muted); }
+.wp-empty-icon svg { width: var(--icon); height: var(--icon); }
+.wp-empty b { font-weight: 600; }
+.wp-note-small { color: var(--muted); font-size: var(--fs-xs); }
+
+/* A member's status dot sits on the avatar's edge: green in sync, grey idle or offline, amber when it needs attention. */
+.wp-avatar { position: relative; display: grid; }
+.wp-dot { position: absolute; right: -1px; bottom: -1px; width: 10px; height: 10px; border-radius: 50%; box-shadow: 0 0 0 2px var(--ground); }
+.wp-dot[data-dot="sync"] { background: var(--positive); }
+.wp-dot[data-dot="quiet"] { background: var(--control); }
+.wp-dot[data-dot="warn"] { background: var(--warning); }
+.wp-state-text { flex: none; color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
+.wp-state-text[data-mark="sync"] { color: var(--positive); }
+.wp-state-text[data-mark="cant_play"] { color: var(--warning); }
+
+/* Invite at the left, Settings in the middle, Leave and End at the right. */
+.wp-bar { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 4px; padding-top: 6px; border-top: 1px solid var(--surface-line); }
+.wp-bar-side { display: flex; align-items: center; gap: 4px; grid-column: 1; }
+.wp-bar-end { justify-content: flex-end; grid-column: 3; }
+.wp-bar-settings { grid-column: 2; height: var(--control-height-sm); gap: 6px; padding: 0 12px; font-size: var(--fs-xs); }
+/* The icon is as tall as the text: 1em of the button's font size. */
+.wp-bar-settings svg { width: 1em; height: 1em; flex: none; }
+.wp-code .wp-act { flex: none; }
+/* Leaving asks in the bottom row: Cancel and Leave for a guest; Cancel, Leave, and End room for the host. The swap in
+   and back out is the same fade and rise as "Join with code" (on the children, so the glass keeps its blur). */
+.wp-bar.wp-ask { display: flex; align-items: center; gap: 8px; }
+.wp-bar.wp-ask--host { flex-direction: column; align-items: stretch; gap: 8px; }
+.wp-ask-text { flex: 1; min-width: 0; padding-left: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); font-size: var(--fs-xs); font-weight: 500; }
+.wp-ask--host .wp-ask-text { white-space: normal; }
+.wp-ask-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex: none; }
+.btn.wp-ask-btn { flex: none; gap: 6px; height: var(--control-height-sm); padding: 0 12px; font-size: var(--fs-xs); white-space: nowrap; }
+.btn.wp-ask-btn svg { width: 1em; height: 1em; flex: none; }
+.wp-ask > *, .wp-bar[data-back] > * { animation: wp-swap-in var(--dur-base) var(--ease-out); --reduced-animation: var(--reduced-fade); }
+
+
+@keyframes wp-pop-in { from { opacity: 0; scale: 0.8; } }
+
+/* On a phone, simplify the room card to room name + profile icons on the left and a large icon-only Join button on the right. */
+@media (max-width: 860px) {
+  .wp-room { grid-template-columns: minmax(0, 1fr) auto; row-gap: 8px; padding: 12px 12px 12px 14px; }
+  .wp-room-art, .wp-main .wp-room-title, .wp-room-who, .wp-room-join-label { display: none; }
+  .wp-room .wp-main { grid-column: 1; grid-row: 1; }
+  .wp-room-meta { grid-column: 1; grid-row: 2; padding: 8px 0 0; border-top: 0; }
+  .btn.wp-room-join { grid-column: 2; grid-row: 1 / span 2; gap: 0; width: 48px; height: 48px; padding: 0; }
+  .btn.wp-room-join svg { width: 22px; height: 22px; }
+  .wp-room-code { grid-column: 1 / -1; grid-row: 3; }
+}
+
+/* Rail-tabbed Room settings view, matching PlaybackMenu's left icon rail + scrollable body layout. */
+.wp-glass:has(> .wp-set-panel) { padding: 0; overflow: hidden; }
+.wp-set-panel {
+  display: grid;
+  grid-template-columns: 54px minmax(0, 1fr);
+  height: min(360px, 68vh);
+  min-height: 260px;
+  color: var(--text);
+  font-size: var(--fs-sm);
+}
+.wp-set-panel[data-sheet] {
+  height: min(420px, 62vh);
+  border-radius: var(--radius-nested);
+  overflow: hidden;
+  border: 1px solid var(--surface-line);
+}
+.wp-set-rail {
+  padding: 8px 6px;
+  border-right: 1px solid var(--glass-line);
+  background: color-mix(in srgb, var(--ground) 22%, transparent);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.wp-set-tabs {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.wp-set-rule {
+  width: 24px;
+  height: 1px;
+  background: var(--glass-line);
+  margin: 2px 0;
+}
+.wp-set-tab {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-item);
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-soft), color var(--dur-fast) var(--ease-soft);
+}
+.wp-set-tab svg { width: 19px; height: 19px; }
+.wp-set-tab:hover { background: color-mix(in srgb, var(--text) 10%, transparent); color: var(--text); }
+.wp-set-tab[aria-selected="true"] { background: color-mix(in srgb, var(--text) 16%, transparent); color: var(--text); }
+.wp-set-tab:focus-visible:where([data-input-mode="keyboard"] *) {
+  outline: 0;
+  box-shadow: inset 0 0 0 2px var(--text);
+}
+.wp-set-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.wp-set-head {
+  display: flex;
+  align-items: center;
+  min-height: 56px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--glass-line);
+  flex: none;
+}
+.wp-set-panel[data-sheet] .wp-set-head { min-height: 46px; }
+.wp-set-title {
+  color: var(--text);
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  line-height: 1.2;
+}
+.wp-set-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 12px 10px 10px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--control) transparent;
+}
+/* Compact setting rows inside the popover panel. */
+.wp-set-panel .kow-sgroup + .kow-sgroup { margin-top: 14px; }
+
+/* ---- the header menu on a wide window: a launcher (views/Launcher.tsx) ---- */
+.wp-launch-lede { margin: -4px 4px 2px; color: var(--muted); font-size: var(--fs-xs); line-height: 1.45; }
+.wp-launch-label { margin: 6px 4px 0; color: var(--muted); font-size: var(--fs-xs); font-weight: 600; }
+.wp-launch-empty { margin: 0; padding: 14px 8px; border-radius: var(--radius-nested); background: var(--well); color: var(--muted); font-size: var(--fs-xs); text-align: center; }
+.wp-launch-list { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.wp-launch-row { display: flex; align-items: center; gap: 10px; padding: 6px; border-radius: var(--radius-item); }
+.wp-launch-thumb { display: grid; place-items: center; flex: none; width: 64px; aspect-ratio: 16 / 9; overflow: hidden; border-radius: var(--radius-item); background: var(--well); color: var(--muted); }
+.wp-launch-thumb img, .wp-launch-still img { width: 100%; height: 100%; object-fit: cover; }
+.wp-launch-thumb svg { width: var(--icon); height: var(--icon); }
+.wp-launch-now { position: relative; height: 140px; overflow: hidden; border-radius: var(--radius-nested); }
+.wp-launch-now[data-empty] { height: 84px; }
+.wp-launch-still { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); }
+.wp-launch-still::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 15%, color-mix(in srgb, var(--ground) 88%, transparent)); }
+.wp-launch-now[data-empty] .wp-launch-still { display: none; }
+.wp-launch-cap { position: absolute; left: 12px; right: 12px; bottom: 14px; display: flex; align-items: center; gap: 10px; }
+.wp-launch-what { display: grid; flex: 1; gap: 2px; min-width: 0; }
+.wp-launch-what b { font-size: var(--fs-md); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wp-launch-what span { color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.wp-launch-play { position: absolute; inset: 0; display: grid; place-items: center; border: 0; border-radius: inherit; background: transparent; color: var(--ground); cursor: pointer; transition: background-color var(--dur-fast) var(--ease-soft); }
+.wp-launch-play > span { display: grid; place-items: center; width: 52px; height: 52px; border-radius: 50%; background: var(--text); opacity: 0; scale: 0.85; transition: opacity var(--dur-fast) var(--ease-soft), scale var(--dur-base) var(--ease-elastic); }
+.wp-launch-play svg { width: 22px; height: 22px; fill: currentColor; translate: 1px 0; }
+.wp-launch-play:hover, .wp-launch-play:focus-visible:where([data-input-mode="keyboard"] *) { background: color-mix(in srgb, var(--ground) 35%, transparent); }
+.wp-launch-play:hover > span, .wp-launch-play:focus-visible:where([data-input-mode="keyboard"] *) > span { opacity: 1; scale: 1; }
+.wp-launch-play:active > span { scale: 0.94; transition-duration: var(--dur-fast); }
+.wp-launch-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; border-radius: 0; }
+.wp-launch-avs .avatar-disc { width: 26px; height: 26px; font-size: var(--fs-2xs); }
+.wp-launch-avs .wp-av + .wp-av { margin-left: -8px; }
+.wp-launch-warn { display: flex; align-items: center; gap: 6px; margin: 0; padding: 0 6px; color: var(--muted); font-size: var(--fs-xs); }
+.wp-launch-warn::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.wp-launch-warn[data-tone="warn"] { color: var(--warning); }
+.wp-launch-open { justify-content: center; gap: 6px; width: 100%; height: 44px; margin-top: 2px; padding: 0 16px; font-size: var(--fs-sm); white-space: nowrap; }
+.wp-launch-rest { padding: 2px 6px; color: var(--muted); font-size: var(--fs-xs); }
+.wp-launch-open svg { flex: none; width: 16px; height: 16px; }

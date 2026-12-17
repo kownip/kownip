@@ -16,7 +16,7 @@ feature on. `acquisition.md` covers the switch; this file covers what the app sh
   `kow/apps/app/src/admin/AdminRoutes.tsx`) show `Not found`, cleanly.
 - `hidden-discover` a request card link, `#/discover/<id>`, goes to Home.
 - `hidden-menus` the More menu of a movie and a series has no acquisition item and no divider left at an edge or
-  doubled. A viewer's series page has no More button at all (nothing to put in it).
+  doubled. A viewer's series page has a More menu with Get Info and Report a problem (since 2026-12-17; before, it had no More button).
 - `hidden-pane` the search pane on Home has no `My requests` chip.
 - `hidden-control` with acquisition on, the same scanner finds acquisition text on search, the series page, the
   admin navigation, Settings, the movie menu and the pane. Without it, a blind scanner would pass.
@@ -26,7 +26,7 @@ feature on. `acquisition.md` covers the switch; this file covers what the app sh
 ## How to get to it (user POV)
 
 Install kownip and do not turn acquisition on. Every page a user can reach is in scope: Home and its search pane,
-Library, a title, Search, Watch Together, Preferences, the phone's More, and for an admin the whole admin portal.
+Library, a title, Search, Watch Party, Preferences, the phone's More, and for an admin the whole admin portal.
 
 ## Driving it with verify-kownip
 
@@ -87,8 +87,11 @@ ACQUISITION=default node --no-warnings $V drive set-acquisition
 - Bombadil does not report `noHttpErrorCodes` or `noConsoleErrors`. kow asks for unset preferences and gets 404
   by design, and the dev build logs React style warnings. The spec checks for error panels instead.
 - Bombadil's jumps to admin routes do nothing for a viewer: a viewer sees `Not found` there by design.
-- **App bug (2026-12-14), open.** moss registers the `usenet.layouts` schedule ("Usenet post list cleanup") also
-  while acquisition is off (`src/app/upkeep.rs`, `register` and the schedule list; from `226c3130`). `hidden-pages` fails
-  at `/admin/jobs`, which lists it. Until it is fixed, the journey and the fuzz runs fail there.
+- `usenet.layouts` ("Usenet post list cleanup") on `/admin/jobs` is not acquisition: it stays while acquisition is off
+  (acquisition.md, Gotchas). The `Usenet` pattern of `DENY` leaves that label out. Until 2026-12-17 this map called it
+  an app bug.
 - A page that matches `DENY` with text that is not about acquisition needs a narrower pattern, never an exception
   for the page.
+- Since 2026-12-17 the series page with acquisition on shows `Not monitored` and a `Manual Search` button on an episode
+  that has no file, and no longer the earlier words, so `DENY` has both (the control found nothing on the series page
+  without them).

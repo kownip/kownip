@@ -2,7 +2,7 @@
 // and back, the scroll lock, the sheet's open and close, and frame timing while the Home hero and the sheet scroll.
 // Runs only in the webkit project (playwright.config.ts).
 import { expect, test } from './fixtures'
-import { appUrl, leaveCurrentRoom } from './support/watchTogether'
+import { appUrl, leaveCurrentRoom } from './support/watchParty'
 import { ADMIN, servers } from './support/env'
 import type { Browser, Page } from '@playwright/test'
 

@@ -1432,8 +1432,9 @@ async fn a_library_default_profile_is_kept() {
 async fn a_usenet_provider_change_resets_suspect_and_inconclusive_files() {
     let (app, db) = app().await;
     let usenet = |host: &str| {
-        json!({"name": "U", "kind": "usenet", "host": host, "port": 563,
-               "use_tls": true, "username": "u", "secret": "p"})
+        json!({"name": "U", "kind": "usenet", "mode": "on_demand",
+               "accounts": [{"name": "News", "host": host, "port": 563,
+                             "use_tls": true, "username": "u", "password": "p"}]})
     };
     let (status, created) = call(
         &app,
@@ -1586,22 +1587,25 @@ async fn indexer_and_client_tags_round_trip() {
 }
 
 /// A built-in engine client body for the test endpoint; `kind` is `usenet`
-/// or `torrent`.
+/// (one account on the loopback server at `port`) or `torrent`.
 fn builtin(kind: &str, port: u16, category: &str, on_demand: bool) -> Value {
-    json!({
+    let mode = if on_demand { "on_demand" } else { "download" };
+    let mut body = json!({
         "name": "Engine",
         "kind": kind,
-        "host": "127.0.0.1",
-        "port": port,
+        "mode": mode,
         "category": category,
-        "on_demand": on_demand,
-    })
+    });
+    if kind == "usenet" {
+        body["accounts"] = json!([{"name": "Loopback", "host": "127.0.0.1", "port": port}]);
+    }
+    body
 }
 
 /// An app wired with a fresh temporary Usenet runtime folder.
 async fn usenet_app() -> (axum::Router, dbtest::TestDb, tempfile::TempDir) {
     let folder = tempfile::tempdir().unwrap();
-    let usenet = Arc::new(moss_download::engine_usenet::UsenetRuntime::new(
+    let usenet = Arc::new(moss_download::engine_usenet::UsenetRuntimes::new(
         folder.path().to_path_buf(),
     ));
     let db = dbtest::open_test_db().await;

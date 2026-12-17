@@ -1,7 +1,8 @@
-/* What the Downloader page says about the snapshot: the words, the sums and the order. No React here. */
+/* What a downloader's page says about its live state: the words, the sums and the order. No React here. */
 import { bytes, duration } from '../acquisition/queueModel'
 import type { StatusTone } from '../acquisition/queueModel'
-import { MIN_SPEED_LIMIT, type TorrentJob, type UsenetJob, type UsenetServer, type UsenetSnapshot } from '../../api/queries/downloader'
+import { MIN_SPEED_LIMIT, type TorrentJob, type UsenetAccountState, type UsenetJob, type UsenetSnapshot, type UsenetStream } from '../../api/queries/downloader'
+import type { DownloadClient } from '../../api/queries/downloadClients'
 
 /** `10 MB`, not `10.0 MB`. */
 const plain = (text: string) => text.replace(/\.0 /, ' ')
@@ -48,7 +49,7 @@ export const pausedText = (u: Pick<UsenetSnapshot, 'resume_at'>) => (u.resume_at
 export const isActive = (job: Pick<UsenetJob, 'state'>) => job.state === 'waiting' || job.state === 'checking' || job.state === 'downloading'
 
 /** Nothing runs: not paused, no job open, no bytes moving. */
-export const isIdle = (u: UsenetSnapshot) => !u.paused && u.rate_bytes_per_second === 0 && !u.jobs.some(isActive)
+export const isIdle = (u: Pick<UsenetSnapshot, 'paused' | 'rate_bytes_per_second' | 'jobs'>) => !u.paused && u.rate_bytes_per_second === 0 && !u.jobs.some(isActive)
 
 /** `4.6 GB · 12 min` for the cell that is captioned Left, or null when nothing is left. */
 export function leftText(u: Pick<UsenetSnapshot, 'remaining_bytes' | 'eta_seconds'>): string | null {
@@ -94,10 +95,30 @@ export function orderedJobs(jobs: UsenetJob[]): UsenetJob[] {
   return [...jobs.filter(isActive), ...jobs.filter((j) => !isActive(j))]
 }
 
-// --- the servers ---------------------------------------------------------------
+// --- the streams ---------------------------------------------------------------
 
-/** The state of a server as a word and a pill tone. */
-export const SERVER_STATE: Record<UsenetServer['state'], { word: string; tone: 'positive' | 'neutral' | 'warning' | 'negative' | 'running' }> = {
+/** The open streams in table order: those reading now first, then the idle ones, each newest first (the API gives them
+    oldest first). A player that seeks opens a new stream and leaves the old one idle, so the one playing comes first.
+    `key` tells apart two streams of one file opened in the same second. */
+export function orderedStreams(streams: readonly UsenetStream[]): (UsenetStream & { key: string })[] {
+  const seen = new Map<string, number>()
+  const keyed = streams.map((s) => {
+    const base = `${s.file_id}@${s.opened_at}`
+    const n = seen.get(base) ?? 0
+    seen.set(base, n + 1)
+    return { ...s, key: n ? `${base}#${n}` : base }
+  })
+  const reading = (s: UsenetStream) => (s.rate_bytes_per_second > 0 ? 0 : 1)
+  return keyed.reverse().sort((a, b) => reading(a) - reading(b))
+}
+
+/** Seconds a stream has been open, never below 0 (the server's clock may run ahead of this one). */
+export const openSeconds = (s: Pick<UsenetStream, 'opened_at'>, now: Date) => Math.max(0, (now.getTime() - Date.parse(s.opened_at)) / 1000)
+
+// --- the accounts --------------------------------------------------------------
+
+/** The state of an account as a word and a pill tone. */
+export const ACCOUNT_STATE: Record<UsenetAccountState['state'], { word: string; tone: 'positive' | 'neutral' | 'warning' | 'negative' | 'running' }> = {
   connected: { word: 'Connected', tone: 'positive' },
   connecting: { word: 'Connecting', tone: 'running' },
   idle: { word: 'Idle', tone: 'neutral' },
@@ -106,21 +127,60 @@ export const SERVER_STATE: Record<UsenetServer['state'], { word: string; tone: '
 }
 
 /** `12 of 25 in use`. */
-export const connectionsText = (c: UsenetServer['connections']) => `${c.busy} of ${c.limit} in use`
+export const connectionsText = (c: UsenetAccountState['connections']) => `${c.busy} of ${c.limit} in use`
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
-/** One line for each account (a host and a user name) that more than one server signs in to: the providers count the
-    connections of all those servers together, so the sum is what the account's limit has to cover. */
-export function sharedAccounts(servers: { name: string; host: string; username: string; connections: number }[]): { key: string; text: string }[] {
-  const groups = new Map<string, typeof servers>()
-  for (const server of servers) {
-    const key = `${server.host.toLowerCase()}|${server.username}`
-    groups.set(key, [...(groups.get(key) ?? []), server])
-  }
-  return [...groups.entries()]
-    .filter(([, group]) => group.length > 1)
-    .map(([key, group]) => ({ key, text: `${group[0]!.name}: ${plural(group.reduce((sum, s) => sum + s.connections, 0), 'connection')} across ${group.length} servers` }))
+/** The names as a sentence: `A`, `A and B`, `A, B and C`. */
+export const listText = (names: string[]) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`)
+
+interface Ranked { id?: string; name: string; priority: number }
+
+/** The accounts in the order kownip asks them, each with its role: the lowest priority number is the Primary, each
+    higher number the next fallback. Accounts with the same number share the load (`shares`: the names of the others). */
+export function accountRoles<A extends Ranked>(accounts: readonly A[]): { account: A; role: string; shares: string[] }[] {
+  const sorted = accounts.toSorted((a, b) => a.priority - b.priority)
+  const levels = [...new Set(sorted.map((a) => a.priority))]
+  return sorted.map((account) => {
+    const level = levels.indexOf(account.priority)
+    return {
+      account,
+      role: level === 0 ? 'Primary' : `Fallback ${level}`,
+      shares: sorted.filter((other) => other !== account && other.priority === account.priority).map((other) => other.name),
+    }
+  })
+}
+
+/** `Shares load with A and B`, or null for an account alone at its priority. */
+export const sharesText = (shares: string[]) => (shares.length > 0 ? `Shares load with ${listText(shares)}` : null)
+
+/** The provider counts every connection of one account (a host and a user name), whoever opens it. For an account of
+    downloader `self`, the other enabled downloaders that sign in to the same account with an enabled account of their
+    own, and how many connections each opens. */
+export function sameAccountElsewhere(
+  account: { host: string; username: string },
+  self: string,
+  clients: readonly DownloadClient[],
+): { name: string; connections: number }[] {
+  const host = account.host.trim().toLowerCase()
+  const user = account.username.trim()
+  if (!host) return []
+  return clients
+    .filter((c) => c.id !== self && c.kind === 'usenet' && c.enabled)
+    .map((c) => ({
+      name: c.name,
+      connections: (c.accounts ?? [])
+        .filter((a) => a.enabled && a.host.trim().toLowerCase() === host && a.username.trim() === user)
+        .reduce((sum, a) => sum + a.connections, 0),
+    }))
+    .filter((use) => use.connections > 0)
+}
+
+/** The hint under an account that another downloader also uses, or null. */
+export function sharedAccountHint(uses: { name: string; connections: number }[]): string | null {
+  if (uses.length === 0) return null
+  const parts = uses.map((use) => `${use.name} with ${plural(use.connections, 'connection')}`)
+  return `Also used by ${listText(parts)}. Your provider's plan must cover ${uses.length === 1 ? 'both' : 'all of them'}.`
 }
 
 /** `1,204,311`. */

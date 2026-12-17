@@ -4,7 +4,7 @@ import { PlayerController } from '../controller/PlayerController'
 import { fraction, stamp } from '../time'
 import type { EpisodeTarget } from '../upNext'
 import { thumbSrc } from '../../title/titleImages'
-import { RoomClock } from '../../watch-together/RoomClock'
+import { RoomClock } from '../../watch-party/RoomClock'
 import { EP_HOVER_MS } from './constants'
 
 /** `disabled`: why the button is off; its tooltip says it. */

@@ -5,8 +5,10 @@ page's backdrop, edge to edge of the window. On the left is a soft blurred copy 
 right is the sharp art, which fades in from its left edge. The art fades into the page below the hero, under the
 season chips or the movie's Details. The soft copy is a small picture that the hero blurs in a canvas
 (`soften` in `packages/shared/src/components/Hero.tsx`), stretched across the layer. It is not a CSS `filter: blur()`,
-because Safari blurs a layer that wide tile by tile. The CSS rules are the `min-aspect-ratio: 21 / 9` block in
-`apps/app/src/title/TitleDetail.css` and the `min-width: 761px` blocks in `apps/app/src/home/HomePage.css`.
+because Safari blurs a layer that wide tile by tile. The ultrawide rules are the `(min-width: 821px) and (min-aspect-ratio: 21 / 9)` blocks in
+`apps/app/src/home/HomePage.css` and `apps/app/src/title/TitleDetail.css` (the `min-width: 761px` blocks are the wide
+hero below that). On the title page the hero's text and list are zoomed by `--hero-scale` (home-layout.md), and the
+title is a button that opens the details dialog.
 
 ## Sub-features
 
@@ -73,6 +75,10 @@ Reference scores from real Safari on 2026-12-14, the same title at 2560 wide:
 
 ## Gotchas
 
+- `HomePage.css` still sets `filter: blur(80px)` on `.hero-wide-blur` in two places: in the 821px block, overridden
+  for Home's own hero by the later rule that sets `filter: none`, and on `.hero-outgoing` (the hero that fades out).
+  `uw-home` checks `filter: none` on the hero that shows.
+
 - 2026-12-14: Safari blurred the wide soft layer (`filter: blur(80px)` across about 2700px, under the fill's
   mask) tile by tile. This made seams every 512px and black squares behind the glass buttons. The fix
   `will-change: transform` removed the seams, but Safari then stopped drawing the backdrop after any scroll. The
@@ -92,3 +98,7 @@ Reference scores from real Safari on 2026-12-14, the same title at 2560 wide:
 - At 3440x1440 a movie page fits the window, so there is nothing to scroll. The journey logs that and still
   checks the art.
 - Two buttons are named `Back` on a title (the top bar's and the hero's). Scope to `.td .hero`.
+- The Home blur area starts below the header bar (the `banner`). The bar floats over the hero, and its logo made a hard
+  column at x=137 in the measure (2026-12-17, after #77 made the bar grow with the window).
+- Home draws its lower shelves as they scroll into view, so `uw-open` scrolls with the wheel until the card is there,
+  and clicks a corner of the poster (its centre is the Play disc, which takes the click) (2026-12-17).

@@ -45,7 +45,7 @@ mod service;
 mod settings;
 mod title_admin;
 mod titles;
-mod watch_together;
+mod watch_party;
 mod world;
 
 /// What an area sent.
@@ -97,7 +97,6 @@ areas! {
     detection_off: segments::detection_off,
     device_sign_in: device_signin::run,
     download_clients: acquisition::download_clients,
-    downloader: acquisition::downloader,
     event_stream: events::run,
     exports: exports::run,
     first_setup: accounts::first_setup,
@@ -127,7 +126,7 @@ areas! {
     title_moves_and_removal: title_admin::moves_and_removal,
     title_searches: title_admin::searches,
     users_and_roles: accounts::users_and_roles,
-    watch_together: watch_together::run,
+    watch_party: watch_party::run,
 }
 
 fn block_on(area: impl std::future::Future<Output = Report>) -> Report {
@@ -140,6 +139,14 @@ fn block_on(area: impl std::future::Future<Output = Report>) -> Report {
 
 /// Lists that are empty in every answer, with the reason.
 const EMPTY: &[(&str, &str)] = &[
+    (
+        "/components/schemas/TorrentSnapshot/properties/torrents",
+        "a torrent in the gate would start the engine with DHT on; engine_torrent_tests checks the engine",
+    ),
+    (
+        "/components/schemas/UsenetSnapshot/properties/streams",
+        "a stream needs a stored post list and a provider; engine_usenet_tests checks one",
+    ),
     (
         "/components/schemas/MetadataResult/properties/errors",
         "a refresh that fails waits for the provider for minutes; job_result_spec_tests checks one",

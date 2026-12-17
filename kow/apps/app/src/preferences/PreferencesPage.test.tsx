@@ -84,13 +84,13 @@ test('General: each side has a preview that names what its swipes do, follows th
   expect(toggle.getAttribute('aria-label')).not.toBe(before)
 })
 
-test('Watch Together is its own page: General has no switch for it, /preferences/watch-together does', async () => {
+test('Watch Party is its own page: General has no switch for it, /preferences/watch-party does', async () => {
   const { unmount } = renderAt('/preferences/general')
   expect(await screen.findByRole('heading', { name: 'Swipe actions' })).toBeInTheDocument()
-  expect(screen.queryByRole('switch', { name: 'Watch Together' })).toBeNull()
+  expect(screen.queryByRole('switch', { name: 'Watch Party' })).toBeNull()
   unmount()
-  renderAt('/preferences/watch-together')
-  expect(await screen.findByRole('switch', { name: 'Watch Together' })).toBeInTheDocument()
+  renderAt('/preferences/watch-party')
+  expect(await screen.findByRole('switch', { name: 'Watch Party' })).toBeInTheDocument()
 })
 
 test('Player Video shows Controls as a section of its own, without the removed settings', () => {

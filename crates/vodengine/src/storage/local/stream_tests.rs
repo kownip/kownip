@@ -20,6 +20,7 @@ fn local_storage_reads_an_on_demand_file_through_the_opener() {
         file: 3,
         size: data.len() as u64,
         name: "x.mkv".into(),
+        client: None,
     };
     let source = local::new(Arc::new(local::Fixed::default().with_stream(
         "f1",
@@ -58,6 +59,7 @@ async fn dropping_a_serve_stops_reading_the_download() {
         file: 0,
         size: 1 << 30,
         name: "Slow.mkv".into(),
+        client: None,
     };
     let read = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let source = local::new(Arc::new(local::Fixed::default().with_stream(

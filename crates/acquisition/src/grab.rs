@@ -15,7 +15,6 @@ use thiserror::Error;
 
 use super::health::{Health, HitKind};
 use super::search::MatchedFormat;
-use crate::clients::downloader::DownloaderSettings;
 use crate::clients::model::ClientSettings;
 use crate::clients::store::{Store as ClientStore, Stored};
 use moss_download::{Grab, GrabSource};
@@ -170,12 +169,8 @@ impl GrabRecord {
     /// The connection to reach this grab in `client` (its client): the
     /// client's settings, in the category the grab was sent with. A change
     /// of the client's category so does not lose open downloads.
-    pub fn connection(
-        &self,
-        client: &Stored<ClientSettings>,
-        downloader: &DownloaderSettings,
-    ) -> moss_download::Connection {
-        let mut connection = client.settings.connection(&client.secret, downloader);
+    pub fn connection(&self, client: &Stored<ClientSettings>) -> moss_download::Connection {
+        let mut connection = client.connection();
         if let Some(category) = self.category.as_deref().filter(|c| !c.trim().is_empty()) {
             connection.category = category.to_string();
         }
@@ -643,7 +638,7 @@ pub struct Grabber {
     /// go through the address rule (`indexer::outbound`). A redirect to a
     /// magnet link is not followed, so the link can be read.
     fetch_http: moss_download::indexer::Outbound,
-    usenet: Option<Arc<moss_download::engine_usenet::UsenetRuntime>>,
+    usenet: Option<Arc<moss_download::engine_usenet::UsenetRuntimes>>,
 }
 
 /// A file name for the release: its name with path and control characters
@@ -677,17 +672,17 @@ impl Grabber {
         }
     }
 
-    /// Attaches the built-in Usenet runtime.
+    /// Attaches the built-in Usenet downloaders.
     pub fn with_usenet(
         mut self,
-        usenet: Arc<moss_download::engine_usenet::UsenetRuntime>,
+        usenet: Arc<moss_download::engine_usenet::UsenetRuntimes>,
     ) -> Grabber {
         self.usenet = Some(usenet);
         self
     }
 
-    /// The built-in Usenet runtime, when configured.
-    pub fn usenet(&self) -> Option<&Arc<moss_download::engine_usenet::UsenetRuntime>> {
+    /// The built-in Usenet downloaders, when configured.
+    pub fn usenet(&self) -> Option<&Arc<moss_download::engine_usenet::UsenetRuntimes>> {
         self.usenet.as_ref()
     }
 
@@ -1066,13 +1061,7 @@ impl Grabber {
                 });
             }
         };
-        let downloader = self
-            .clients
-            .downloader()
-            .get()
-            .await
-            .map_err(|e| GrabError::Store(e.to_string()))?;
-        let connection = client.settings.connection(&client.secret, &downloader);
+        let connection = client.connection();
         let category = connection.category().to_string();
         let adapter = moss_download::build_with(
             client.settings.client_kind(),

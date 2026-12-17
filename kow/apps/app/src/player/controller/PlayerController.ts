@@ -555,7 +555,7 @@ export class PlayerController implements EventListenerObject {
 
   // The room
 
-  /** Lets a Watch Together room drive the element. While it drives, the viewer's commands go to the room first, and the
+  /** Lets a Watch Party room drive the element. While it drives, the viewer's commands go to the room first, and the
       player's own (`auto`) play, pause and seek do nothing: the room decides. Returns the call that ends it. */
   attachSync(sync: RoomSync): () => void {
     this.detachSync()

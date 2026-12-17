@@ -12,3 +12,5 @@ export const BLOCKED_TABLE = localStorageTablePrefs(ADMIN_TABLES.acquisitionBloc
 export const DOWNLOADER_TABLE = localStorageTablePrefs(ADMIN_TABLES.downloaderQueue)
 
 export const DOWNLOADER_TORRENTS_TABLE = localStorageTablePrefs(ADMIN_TABLES.downloaderTorrents)
+
+export const DOWNLOADER_STREAMS_TABLE = localStorageTablePrefs(ADMIN_TABLES.downloaderStreams)

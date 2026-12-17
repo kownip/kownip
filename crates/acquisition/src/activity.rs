@@ -72,7 +72,7 @@ impl Activity {
     pub async fn ask<'g>(
         clients: &ClientStore,
         http: &reqwest::Client,
-        usenet: Option<&std::sync::Arc<moss_download::engine_usenet::UsenetRuntime>>,
+        usenet: Option<&std::sync::Arc<moss_download::engine_usenet::UsenetRuntimes>>,
         grabs: impl IntoIterator<Item = &'g GrabRecord>,
     ) -> Result<Activity, StoreError> {
         let mut answers: HashMap<(String, Option<String>), Answer> = HashMap::new();
@@ -86,11 +86,10 @@ impl Activity {
             }
             let answer = match clients.get_client(client_id).await {
                 Ok(stored) => {
-                    let downloader = clients.downloader().get().await?;
                     let kind = stored.settings.client_kind();
                     let adapter = moss_download::build_with(
                         kind,
-                        g.connection(&stored, &downloader),
+                        g.connection(&stored),
                         http.clone(),
                         usenet,
                     );

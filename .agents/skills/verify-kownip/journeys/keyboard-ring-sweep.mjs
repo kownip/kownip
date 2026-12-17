@@ -1,8 +1,8 @@
 // Feature map: features/keyboard-ring.md (sweep). On every route, a pointer opens each control that opens something,
 // Esc closes it, and no focus ring and no keyboard mode may appear. Use `launch --fresh`.
 // Run: node <skill>/bin/verify-kownip.mjs drive keyboard-ring-sweep
-const ONLY = process.env.SWEEP_ONLY?.split(',') // limit the seed routes, for a quick run: SWEEP_ONLY=/watch-together
-const VIEWER = ['/', '/search', '/library', '/watch-together', '/preferences', '/preferences/appearance', '/preferences/playback', '/more']
+const ONLY = process.env.SWEEP_ONLY?.split(',') // limit the seed routes, for a quick run: SWEEP_ONLY=/watch-party
+const VIEWER = ['/', '/search', '/library', '/watch-party', '/preferences', '/preferences/appearance', '/preferences/playback', '/more']
 const ADMIN = ['/admin/dashboard', '/admin/libraries', '/admin/users', '/admin/jobs', '/admin/jobs/settings', '/admin/issues', '/admin/requests',
   '/admin/queue', '/admin/history', '/admin/insights', '/admin/logs', '/admin/apps', '/admin/settings', '/admin/library/settings',
   '/admin/download/clients', '/admin/download/indexers', '/admin/releases/profiles', '/admin/releases/formats', '/admin/releases/sizes', '/admin/acquisition']
@@ -45,7 +45,7 @@ export default async function sweep({ page, open, app, step, saveJson, expect })
   const admin = await open('admin')
   const queue = []
   const known = new Set([...VIEWER, ...ADMIN])
-  /** A click that moved to another page: sweep that page too (a title, a user, a job, a Watch Together room, the player). */
+  /** A click that moved to another page: sweep that page too (a title, a user, a job, a Watch Party room, the player). */
   const discover = (url) => {
     const route = '/' + (url.split('#/')[1] ?? '').split('?')[0]
     if (route === '/' || known.has(route) || known.size > MAX_ROUTES + 30) return
@@ -85,13 +85,13 @@ export default async function sweep({ page, open, app, step, saveJson, expect })
     }
     step(`${route}: ${list.length} controls, ${opened} popups opened and closed with Esc`)
   }
-  // A Watch Together room needs two clicks (Create room opens a form, the second Create room makes it), so discovery cannot find it.
+  // A Watch Party room needs two clicks (Create room opens a form, the second Create room makes it), so discovery cannot find it.
   // A viewer is in one room at most: a second create answers 409, and the room the viewer is in is the one to sweep.
-  await page.goto(app('/watch-together'))
+  await page.goto(app('/watch-party'))
   await page.getByRole('button', { name: 'Create room' }).click()
   await page.getByRole('button', { name: 'Create room' }).click()
-  const room = await expect.poll(() => page.evaluate(() => fetch('/api/v1/watch-together/rooms/current').then((r) => (r.ok ? r.json() : null)))).not.toBeNull().then(() => page.evaluate(() => fetch('/api/v1/watch-together/rooms/current').then((r) => r.json())))
-  discover(`#/watch-together/${room.code}`)
+  const room = await expect.poll(() => page.evaluate(() => fetch('/api/v1/watch-party/rooms/current').then((r) => (r.ok ? r.json() : null)))).not.toBeNull().then(() => page.evaluate(() => fetch('/api/v1/watch-party/rooms/current').then((r) => r.json())))
+  discover(`#/watch-party/${room.code}`)
   for (const r of VIEWER) if (!ONLY || ONLY.includes(r)) await sweepRoute(page, r)
   for (const r of ADMIN) if (!ONLY || ONLY.includes(r)) await sweepRoute(admin, r)
   while (queue.length) { const r = queue.shift(); await sweepRoute(r.startsWith('/admin') ? admin : page, r) }

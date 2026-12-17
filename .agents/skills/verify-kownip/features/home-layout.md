@@ -14,7 +14,8 @@ the header, the text and the rows also keep further from the window's edges.
   first shelf keep their place below the bar.
 - `home-scale` a card is `168 * --card-px` wide (medium size). `--card-px` is 1px up to a 1600x900 window, then the
   smaller of width / 1600 and height / 900, at most 2px. The card's image is asked at that width. The hero's clear art,
-  text and buttons are zoomed by the same scale (`--window-scale` on the root).
+  text and buttons are zoomed by a smaller scale, `--hero-scale` on the root: 60% of the card scale's growth, at most
+  1.2 (1.12 at 1920x1080, 1.2 at 3440x1440).
 - `home-resize` after many fast resizes the page is the same as a fresh load at that size.
 
 ## How to get to it (user POV)
@@ -31,7 +32,7 @@ Preconditions:
 
 Run `drive home-layout` (journeys/home-layout.mjs). It loads Home at 1440x900, 1920x1080 and 3440x1440 and checks the
 margin, that the hero starts at the top edge, the card width and the image width asked for, and the scale. The clear art
-and the Play button must be 1.6 times larger at 3440x1440 than at 1440x900. Then it resizes the window 60 times at
+and the Play button must be 1.2 times larger at 3440x1440 than at 1440x900. Then it resizes the window 60 times at
 random (380 to 3480 px wide) and, at the end of each burst, compares the page with the fresh load at that size.
 Evidence: `home-<size>.json` and `.png`, and `home-resize.png`.
 
@@ -41,8 +42,9 @@ Evidence: `home-<size>.json` and `.png`, and `home-resize.png`.
   fresh load, so the journey compares only what no title changes (the clear art's size, the Play label and a tall
   text's hero height depend on the title).
 - The scale uses the smaller of the two ratios, so a short ultrawide (3440x1440) gets the scale of its height, 1.6.
-- `--card-px` is pure CSS. `--window-scale` is set by `installWindowScale` (`kow/apps/app/src/cardSize.ts`) on each
-  resize, because CSS cannot get a plain number from a length. Cards re-render only when the scale crosses a 0.05
+- `--card-px` is pure CSS. `--hero-scale` is set by `installHeroScale` (`kow/apps/app/src/cardSize.ts`) on each
+  resize, because CSS cannot get a plain number from a length. Until 2026-12-17 this map named `--window-scale` and
+  a hero at the card scale (1.6); `7c424e7c` and `778c3f31` capped the hero at 1.2. Cards re-render only when the scale crosses a 0.05
   step, for the image width.
 - The title page's wide blurred backdrop showed as blocks in Safari (fixed 2026-12-14 with `will-change`). Headless
   WebKit does not show that bug: check it in Safari by hand (an iframe of 3440x1440 in a small tab puts the page in

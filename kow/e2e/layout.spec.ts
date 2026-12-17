@@ -1,6 +1,6 @@
-// No sideways scrolling at 390 px wide, on the pages a Watch Together room touches.
+// No sideways scrolling at 390 px wide, on the pages a Watch Party room touches.
 import { expect, test } from './fixtures'
-import { appUrl, joinByCode, startRoom } from './support/watchTogether'
+import { appUrl, joinByCode, startRoom } from './support/watchParty'
 import type { Page } from '@playwright/test'
 
 const overflow = (page: Page) => page.evaluate(() => {
@@ -26,7 +26,7 @@ test('390 px: home, title, join and player pages do not overflow', async ({ peer
   await expectNoSideways(phone.page, 'title')
 
   const room = await startRoom(host, movie)
-  await phone.page.goto(appUrl(`/watch-together/${room.code}`))
+  await phone.page.goto(appUrl(`/watch-party/${room.code}`))
   await expect(phone.page.getByRole('button', { name: 'Join room' })).toBeVisible()
   await expectNoSideways(phone.page, 'join')
 

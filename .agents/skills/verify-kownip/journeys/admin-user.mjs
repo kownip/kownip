@@ -15,13 +15,16 @@ function faults() {
   const name = (el) => `${el.tagName.toLowerCase()}.${[...el.classList].join('.')} "${(el.textContent ?? '').trim().slice(0, 40)}"`
   const scroller = (el) => { for (let p = el.parentElement; p && p !== root; p = p.parentElement) if (/auto|scroll/.test(getComputedStyle(p).overflowX)) return true; return false }
   const edge = root.getBoundingClientRect()
+  // The page is zoomed by --hero-scale above the phone layout (Shell.css, since #77); the crumb's chevron hangs 4 page
+  // pixels left of the page by design, which is 4 times the zoom on the screen.
+  const hang = 4 * (root.currentCSSZoom ?? 1) + 0.5
   for (const el of root.querySelectorAll('*')) {
     if (!el.checkVisibility() || el.closest('svg, .ins-sr')) continue
     const style = getComputedStyle(el)
     const box = el.getBoundingClientRect()
     if (style.backdropFilter !== 'none' && el.dataset.material !== 'control') out.push(`glass in the content: ${name(el)}`)
-    if (!scroller(el) && (box.right > edge.right + 1 || box.left < edge.left - 4) && box.width > 1) out.push(`out of the page: ${name(el)}`)
-    if (el.scrollWidth > el.clientWidth + 1 && el.clientWidth > 1 && style.overflowX === 'hidden' && style.textOverflow !== 'ellipsis' && !el.matches('input')) out.push(`cut without an ellipsis: ${name(el)}`)
+    if (!scroller(el) && (box.right > edge.right + 1 || box.left < edge.left - hang) && box.width > 1) out.push(`out of the page: ${name(el)}`)
+    if (el.scrollWidth > el.clientWidth + 1 && el.clientWidth > 1 && style.overflowX === 'hidden' && style.textOverflow !== 'ellipsis' && !el.matches('input') && el.textContent.trim()) out.push(`cut without an ellipsis: ${name(el)}`)
     if (el.matches('button, a.btn') && !el.closest('label') && box.height > 0 && box.height < 24) out.push(`small target (${Math.round(box.height)}px): ${name(el)}`)
   }
   for (const list of root.querySelectorAll('.ins-kpis, .ins-pair')) {

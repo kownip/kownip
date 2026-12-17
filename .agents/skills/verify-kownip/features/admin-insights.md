@@ -1,7 +1,8 @@
 # Admin Insights
 
 The admin's Insights page (`/admin/insights`) shows what people watched and how the server delivered it over a range:
-Playback, Titles, Library, People, Devices, Bandwidth and Problems tabs. moss writes one playback history row per
+Live (the open sessions; the page opens on it), Playback, Titles, Library, People, Devices, Bandwidth and Problems
+tabs. moss writes one playback history row per
 session (`playback_history`) and a daily record of peaks (`playback_daily`); the page reads
 `GET /api/v1/admin/insights/<tab>`.
 
@@ -9,6 +10,7 @@ session (`playback_history`) and a daily record of peaks (`playback_daily`); the
 
 - `ins-record` the viewer plays `Test Movie` (20 s) to the end in the player. Within one recorder pass (30 s) the
   admin API counts one completed movie play with at least 15 s of watch time, and `range.history_since` is set.
+- `ins-live` the page opens with the Live tab selected (`GET /api/v1/admin/insights/live`).
 - `ins-tabs` each tab at 2560x1080, 1440x900 and 390x844: no script error, no 4xx or 5xx from the insights API, no
   error panel, no sideways scroll, no tab left loading. At desktop width the Playback tab has a chart, Titles names
   `Test Movie`, and People names the viewer.

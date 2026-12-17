@@ -203,8 +203,8 @@ pub struct App {
     pub scans: Arc<moss_scan::Starter>,
     /// Probes one file on demand.
     pub scanner: Arc<moss_scan::Scanner>,
-    /// Watch Together.
-    pub watch_together: Arc<moss_playback::watch_together::registry::Registry>,
+    /// Watch Party.
+    pub watch_party: Arc<moss_playback::watch_party::registry::Registry>,
     /// Intro and credits detection; `None` when it is switched off or there
     /// is no ffmpeg.
     pub segments: Option<Arc<moss_metadata::segments::tasks::Tasks>>,
@@ -278,9 +278,9 @@ pub struct App {
     pub restart: Option<moss_admin::settings::http::Restart>,
     /// Finding and downloading new media; `None` when it is off.
     pub acquisition: Option<acquisition::Acquisition>,
-    /// The shared built-in Usenet runtime (NNTP pool, segment cache, jobs).
+    /// The built-in Usenet downloaders, one per client (each with its own NNTP pool and jobs; the segment cache is shared).
     /// On-demand files read through it even while acquisition is off.
-    pub usenet_runtime: Arc<moss_download::engine_usenet::UsenetRuntime>,
+    pub usenet_runtime: Arc<moss_download::engine_usenet::UsenetRuntimes>,
     /// The timers, loops and one-off tasks the services run in the
     /// background; [`App::close`] stops them and waits for them.
     background: Background,
@@ -512,14 +512,10 @@ impl App {
 
         // 15. the vod engine, unless the caller injected one. It reads an
         // on-demand file through `opener`, as every other reader does.
-        let usenet_runtime = Arc::new(moss_download::engine_usenet::UsenetRuntime::new(
+        let usenet_runtime = Arc::new(moss_download::engine_usenet::UsenetRuntimes::new(
             std::path::Path::new(&cfg.data_dir).join("usenet"),
         ));
-        if let Err(error) =
-            moss_acquisition::usenet_health::sync_runtime(&database, &usenet_runtime).await
-        {
-            tracing::warn!(%error, "usenet: initial provider sync failed");
-        }
+        start_downloaders(&database, &usenet_runtime).await;
         let opener: Arc<dyn moss_vodengine::storage::stream::Opener> = Arc::new(
             moss_acquisition::streams::EngineOpener::new(
                 tokio::runtime::Handle::current(),
@@ -1403,8 +1399,8 @@ impl App {
         );
 
         let reindex = Arc::new(moss_search::tasks::Starter::new(Arc::clone(&scheduler)));
-        let watch_together_deps = Arc::new(
-            moss_playback::watch_together::catalog_deps::CatalogDeps::new(
+        let watch_party_deps =
+            Arc::new(moss_playback::watch_party::catalog_deps::CatalogDeps::new(
                 Arc::clone(&store),
                 Arc::clone(&access_service),
                 Arc::clone(&scanner) as Arc<dyn moss_catalog::probe::Prober>,
@@ -1417,26 +1413,25 @@ impl App {
                     )
                     .with_thresholds(Some(Arc::clone(&thresholds))),
                 ),
-            ),
-        );
-        let watch_together = match moss_playback::watch_together::registry::Registry::boot(
-            Arc::new(moss_playback::watch_together::store::Store::new(
+            ));
+        let watch_party = match moss_playback::watch_party::registry::Registry::boot(
+            Arc::new(moss_playback::watch_party::store::Store::new(
                 database.clone(),
             )),
-            watch_together_deps,
+            watch_party_deps,
             Arc::new(Timestamp::now),
             background.token(),
         )
         .await
         {
-            Ok(watch_together) => {
-                watch_together.metrics().register(&registry);
-                scanner.set_watch_together(Arc::new(watch_together.clone()));
-                Arc::new(watch_together)
+            Ok(watch_party) => {
+                watch_party.metrics().register(&registry);
+                scanner.set_watch_party(Arc::new(watch_party.clone()));
+                Arc::new(watch_party)
             }
             Err(e) => {
                 return Err(fail_engine(
-                    format!("app: Watch Together: {e}"),
+                    format!("app: Watch Party: {e}"),
                     &engine,
                     owns_engine,
                     &recorder,
@@ -1479,7 +1474,7 @@ impl App {
             online,
             scans,
             scanner,
-            watch_together,
+            watch_party,
             segments: segments_tasks,
             attributions,
             metadata: metadata_tasks,
@@ -1615,7 +1610,7 @@ impl App {
     }
 
     /// Stops the background work and releases the database: every loop is
-    /// cancelled, Watch Together, the NFS export and the scheduler stop,
+    /// cancelled, Watch Party, the NFS export and the scheduler stop,
     /// and the remaining background tasks get up to [`SHUTDOWN_GRACE`] to
     /// end. Then the engine (if this app built it), the activity recorder
     /// and the database close.
@@ -1629,7 +1624,7 @@ impl App {
         }
         let mut errors: Vec<String> = Vec::new();
         self.background.cancel();
-        self.watch_together.shutdown().await;
+        self.watch_party.shutdown().await;
         self.nfs.close().await;
         self.jellyfin.close().await;
         self.tasks.close().await;
@@ -1640,6 +1635,8 @@ impl App {
                 &[("tasks", left.join(", "))],
             );
         }
+        // The built-in Usenet downloads stop with a checkpoint, to go on at the next start.
+        self.usenet_runtime.close().await;
         if self.owns_engine {
             if let Err(e) = self.engine.close().await {
                 errors.push(e.to_string());
@@ -2321,5 +2318,28 @@ fn credits_model(
             tracing::warn!(%error, "segments: running without a credits model");
             None
         }
+    }
+}
+
+/// Readies the built-in Usenet downloaders at start: seals each Usenet client's
+/// account passwords the way the clients keep them now, moves the jobs and fast
+/// start stores kept per provider account to their downloader, then starts a
+/// downloader per enabled Usenet client. Each step does nothing when it already
+/// ran; a failure is logged and the server starts.
+async fn start_downloaders(
+    database: &moss_platform::db::Db,
+    usenet: &moss_download::engine_usenet::UsenetRuntimes,
+) {
+    let clients = moss_acquisition::clients::store::Store::new(database.clone());
+    match clients.reseal_account_passwords().await {
+        Ok(0) => {}
+        Ok(n) => tracing::info!(clients = n, "usenet: account passwords sealed per account"),
+        Err(error) => tracing::warn!(%error, "usenet: cannot seal the account passwords"),
+    }
+    if let Err(error) = moss_acquisition::downloaders::move_legacy_files(database, usenet).await {
+        tracing::warn!(%error, "usenet: cannot move the files kept per provider account");
+    }
+    if let Err(error) = moss_acquisition::downloaders::sync(database, usenet).await {
+        tracing::warn!(%error, "usenet: the downloaders did not all start");
     }
 }

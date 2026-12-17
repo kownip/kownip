@@ -40,7 +40,7 @@ export default async function searchAdmin({ page, open, app, expect, step, evide
   await adminChips.getByRole('button', { name: 'System' }).click()
   const first = body.items[0]
   const want = first.kind === 'page' ? first.id.replace(/^admin\.pages\./, '') : null
-  const route = first.kind === 'user' ? '/admin/users' : first.kind === 'setting' ? '/admin/settings' : first.kind === 'file' ? '/admin/library'
+  const route = first.kind === 'user' ? `/admin/users/${first.id}` : first.kind === 'setting' ? '/admin/settings' : first.kind === 'file' ? '/admin/library'
     : first.kind === 'job' ? `/admin/jobs/${first.id}` : want === 'activity' || want === 'streams' ? '/admin/dashboard' : `/admin/${want}`
   step(`sys-open: first hit is ${first.kind} ${first.id}: expect #${route}`)
   await evidence(admin, 'sys-open.system-chip')

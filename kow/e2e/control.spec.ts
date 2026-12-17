@@ -1,6 +1,6 @@
 import { expect, test } from './fixtures'
 import { diffMs, readPair, readPosition } from './support/measure'
-import { openWidget, press, reveal, roomOfTwo, seekTo, setControl } from './support/watchTogether'
+import { openWidget, press, reveal, roomOfTwo, seekTo, setControl } from './support/watchParty'
 
 const MID = '.pl-mid button'
 
