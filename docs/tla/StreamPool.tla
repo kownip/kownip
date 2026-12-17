@@ -1,8 +1,11 @@
 -------------------------------- MODULE StreamPool --------------------------------
 (* All readers of one on-demand file (direct play, remux, each ffmpeg) go        *)
 (* through one pool of engine streams (crates/vodengine/src/storage/stream.rs:   *)
-(* Pool, Busy, BlockingReader::{pick,read_on}). The pool mutex guards each step  *)
-(* on the slots; a stream's own async mutex lets one read use it at a time.      *)
+(* Pool, Busy, BlockingReader::{pick,read_on}, spawn_idle_close). The pool      *)
+(* mutex guards each step on the slots; a stream's own async mutex lets one read *)
+(* use it at a time. The download engine counts a stream as playback while it is *)
+(* open, so an open stream nobody reads keeps the downloader busy: the idle      *)
+(* timer closes every stream idle for IDLE_CLOSE, the last one too.              *)
 EXTENDS Integers, FiniteSets
 
 CONSTANTS
@@ -10,7 +13,8 @@ CONSTANTS
   Max,       \* POOL_STREAMS
   MaxReads,  \* reads per reader
   MaxIds,    \* streams ever opened
-  Bug        \* "none", "openuncounted", "leakbusy", "closebusy", "noturn"
+  Bug        \* "none", "openuncounted", "leakbusy", "closebusy", "noturn",
+             \* "keeplast"
 
 VARIABLES slots, busy, opening, holder, rd, nextId
 vars == <<slots, busy, opening, holder, rd, nextId>>
@@ -25,7 +29,8 @@ Init ==
   /\ rd = [r \in Readers |-> [pc |-> "idle", s |-> 0, left |-> MaxReads]]
 
 \* pick(): an idle stream near the offset (any idle one, here), else open one,
-\* else queue on the least recently used (any one, here).
+\* else queue on the least recently used (any one, here). With no stream open
+\* and the limit taken by opens under way, it waits for them (no step here).
 Pick(r) ==
   LET idle == {i \in slots : busy[i] = 0}
       counted == IF Bug = "openuncounted" THEN 0 ELSE opening
@@ -65,9 +70,12 @@ Ends(r, cancelled) ==
   /\ rd' = [rd EXCEPT ![r].pc = "idle", ![r].s = 0]
   /\ UNCHANGED <<slots, opening, nextId>>
 
-\* take_stale: an extra stream unused for IDLE_CLOSE is closed.
+\* spawn_idle_close / take_stale: a stream unused for IDLE_CLOSE is closed; the
+\* pool has a reopen, so the last one too. Time is not modelled: any idle stream
+\* may close, and the timer does close it (fairness below).
 CloseIdle(i) ==
-  /\ i \in slots /\ Cardinality(slots) > 1
+  /\ i \in slots
+  /\ Bug # "keeplast" \/ Cardinality(slots) > 1
   /\ busy[i] = 0 \/ Bug = "closebusy"
   /\ slots' = slots \ {i}
   /\ UNCHANGED <<busy, opening, holder, rd, nextId>>
@@ -80,6 +88,7 @@ Next ==
 Spec == Init /\ [][Next]_vars
         /\ \A r \in Readers : /\ WF_vars(Pick(r)) /\ WF_vars(Opened(r))
                               /\ SF_vars(Locks(r)) /\ WF_vars(Ends(r, FALSE))
+        /\ \A i \in Ids : WF_vars(CloseIdle(i))
 
 \* One file never uses more than Max provider streams, however many viewers.
 AtMostMaxStreams == Cardinality(slots) + opening <= Max
@@ -90,4 +99,8 @@ BusyCountsReads ==
 \* No stream is closed under a read.
 StreamInUseStaysOpen == \A r \in Readers : rd[r].s # 0 => rd[r].s \in slots
 EveryReadEnds == \A r \in Readers : <>(rd[r].pc = "idle" /\ rd[r].left = 0)
+\* Once nobody reads, the file holds no stream, though it stays open: the
+\* downloader stops counting it as playback and background work goes on.
+Done == \A r \in Readers : rd[r].pc = "idle" /\ rd[r].left = 0
+IdlePoolLetsGo == Done ~> (slots = {} /\ opening = 0)
 =============================================================================

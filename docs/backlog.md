@@ -272,11 +272,24 @@ implementation items. The first four need the release choice work first, because
   An opt-in, dev-only setting (off by default) that saves each grabbed NZB to a folder outside any repo, to compare the
   in-house engine with nzbdav. Most useful before U4, whose planner tests need real NZBs. Gate: a test that off writes
   nothing and on writes the exact fetched bytes; the files are never committed; `make check`.
-- **U12. Does fast start earn its keep?** (owner, 2026-12-17) Measure time to first frame of an on-demand file with
-  and without fast start on kn-dev, cold and warm; keep, simplify or remove it from the numbers.
 - **U13. A rename_props proptest failure seen once.** A Postgres run on 2026-12-17 logged a new failing case for
   `rename_props` (custom formats and profiles); it was reverted unreproduced. Rerun the verify-acquisition-renames
   skill on Postgres until it reproduces or is ruled out.
+- **U15. The fast-start store loses its meta at shutdown.** Nothing waits for the store's writer when moss stops: meta
+  changed up to 2 s before exit is lost, and at the next start the store deletes the bytes that have no meta. Fix:
+  `App::close` awaits the writer (make `Store::flushed()` product API, today test-only). Gate: a test that stops the
+  app right after a fill and finds the entry after restart; `make check`.
+- **U16. Fast start: a smaller head.** Measured on kn-dev 2026-12-17 (3 films, 15 trials each): cold first segment
+  2.16 s with fast start, 2.91 s without; three segments, seeks and warm plays the same. The gain is all before the
+  first segment (master playlist 330 ms vs 1053 ms). Try an 8–16 MiB head instead of 32 MiB and keep the smallest that
+  keeps the gain. Evidence: `.agents/reports/downloaders-v2-2026-12-17/verify/followups/` (workspace).
+- **U17. Cold-start over-read.** On kn-dev a cold on-demand start fetched 240–480 MB from the provider to deliver
+  6–60 MB of segments, and after imports 9 of 10 connections showed busy for ~80 s with no stream. Measure again after
+  OS (idle pools now close); find what reads ahead that far.
+- **U18. `activity.streams` counts readers, not files.** The downloader's Streams list is one entry per file since OS;
+  the activity count still counts engine readers.
+- **U19. A request whose film was deleted stays `available`.** Deleting an imported film from the library leaves its
+  request at `available`.
 
 ## Quality profiles: follow-ups from item 2
 

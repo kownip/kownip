@@ -21,7 +21,7 @@ export function StreamsTab({ usenet: u, job }: { usenet: UsenetSnapshot; job?: s
   const columns: DataTableColumn<UsenetStream & { key: string }, Column>[] = [
     {
       id: 'name', header: 'Name', hideable: false, minWidth: 200, cellClassName: 'dlr-name', label: false,
-      render: (s) => <span className="dl-t1">{s.name}</span>,
+      render: (s) => <span className="dl-t1">{s.name}{s.readers > 1 && <span className="dlr-readers"> · {s.readers} readers</span>}</span>,
       cellTitle: (s) => s.name,
       sortValue: (s) => s.name.toLowerCase(),
     },
@@ -46,7 +46,7 @@ export function StreamsTab({ usenet: u, job }: { usenet: UsenetSnapshot; job?: s
   return (
     <>
       {streams.length === 0 ? (
-        <EmptyState className="acq-empty dlr-empty" fill={false}>Nothing is playing. A file that plays from this downloader shows here while it is open.</EmptyState>
+        <EmptyState className="acq-empty dlr-empty" fill={false}>Nothing is playing. A file that plays from this downloader shows here while a player reads it.</EmptyState>
       ) : (
         <DataTable
           className="dl-table dt-flat dlr-table dlr-streams"

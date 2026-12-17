@@ -17252,9 +17252,10 @@ components:
         streams:
           type: array
           description: |
-            Every playback stream open on this downloader, the oldest first;
-            empty in `download` mode. A player that seeks may open more than
-            one stream on a file.
+            The files streamed from this downloader, one entry per file, the
+            oldest first; empty in `download` mode. A file is listed while one
+            of its readers reads or read less than 30 seconds ago: a file the
+            player left open but no longer reads drops off.
           items: { $ref: "#/components/schemas/UsenetStream" }
         cache:
           type: object
@@ -17279,20 +17280,28 @@ components:
           items: { $ref: "#/components/schemas/DownloaderWarning" }
     UsenetStream:
       type: object
-      description: One playback stream open on a Usenet downloader.
-      required: [file_id, name, opened_at, bytes_read, rate_bytes_per_second]
+      description: |
+        One file streamed from a Usenet downloader. Players of the file share
+        up to 4 readers (one per place being read); the entry sums them.
+      required: [file_id, name, opened_at, bytes_read, rate_bytes_per_second, readers]
       properties:
         file_id: { type: string, description: The library file it plays. }
         name: { type: string, description: The file's name in its release. }
-        opened_at: { type: string, format: date-time }
+        opened_at:
+          type: string
+          format: date-time
+          description: When its first reader opened, since the file was last idle.
         bytes_read:
           type: integer
           format: int64
-          description: Bytes the player has read from it, from the fast start store or the accounts.
+          description: Bytes its readers have read since `opened_at`, from the fast start store or the accounts.
         rate_bytes_per_second:
           type: integer
           format: int64
-          description: Bytes read per second, over the last 5 whole seconds.
+          description: Bytes its readers read per second, over the last 5 whole seconds.
+        readers:
+          type: integer
+          description: Readers of the file open now (at least 1).
     UsenetAccountState:
       type: object
       description: What one account of a Usenet downloader is doing.

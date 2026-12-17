@@ -670,6 +670,7 @@ async fn the_live_state_lists_every_account_in_priority_order_and_the_open_strea
     };
     assert_eq!(open["file_id"], "file-1");
     assert_eq!(open["name"], "movie.mkv");
+    assert_eq!(open["readers"], 1);
     assert!(open["opened_at"].is_string(), "{open}");
     drop(stream);
     assert_eq!(env.live(&id).await["streams"], json!([]));

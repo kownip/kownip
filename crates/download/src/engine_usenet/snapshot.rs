@@ -144,7 +144,7 @@ pub struct UsenetSnapshot {
     pub free_bytes: Option<u64>,
     /// Streams reading from the providers now.
     pub streams: usize,
-    /// Every playback stream open on it, the oldest first.
+    /// Every file streamed from it (one with a reader open), the oldest first.
     pub open_streams: Vec<super::StreamSnapshot>,
     /// Downloads running now.
     pub downloads: usize,

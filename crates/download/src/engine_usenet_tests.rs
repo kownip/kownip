@@ -1304,6 +1304,218 @@ async fn an_open_playback_stream_is_listed_with_its_bytes_read_until_dropped() {
     assert!(dl.snapshot().await.open_streams.is_empty());
 }
 
+/// The header of `file_id`'s layout in [`stored_file`].
+fn header(file_id: &str) -> LayoutHeader {
+    LayoutHeader {
+        database: "db-1".into(),
+        file_id: file_id.into(),
+        library_id: "lib-1".into(),
+        library_root: "/media/movies".into(),
+        rel_path: format!("{file_id}.mkv"),
+        name: "movie.mkv".into(),
+        size: 0,
+        job: None,
+        layout_key: String::new(),
+        target: None,
+    }
+}
+
+/// Stores the post list of `data` (posted as `articles`) for `file_id`; returns
+/// its layout key.
+fn stored_file(
+    runtimes: &UsenetRuntimes,
+    file_id: &str,
+    articles: &[Article],
+    len: usize,
+) -> String {
+    let layout = StoredLayout::from_json(&plain_layout(articles, len, ARTICLE)).unwrap();
+    runtimes
+        .store_layout(&header(file_id), &layout)
+        .unwrap()
+        .layout_key
+}
+
+/// The readers vod's pool opens on one file are one entry on the downloader's page:
+/// their bytes and rates summed, since the first opened, with their number.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_readers_of_one_file_are_one_entry() {
+    let data = mkv(ARTICLE * 8);
+    let articles = post("pooled", "movie.mkv", &data, ARTICLE);
+    let nntp = LoopbackServer::start(articles.clone()).await.unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let (runtimes, dl) =
+        start_runtime(&server(nntp.addr().port()), folder.path().to_path_buf()).await;
+    let key = stored_file(&runtimes, "file-1", &articles, data.len());
+    let other = stored_file(&runtimes, "file-2", &articles, data.len());
+
+    let mut readers = Vec::new();
+    for (n, at) in [
+        (1000usize, 0u64),
+        (2000, 40_000),
+        (3000, 80_000),
+        (4000, 120_000),
+    ] {
+        let mut r = dl
+            .open_stream("file-1", &key, "movie.mkv", None)
+            .await
+            .unwrap();
+        r.seek(std::io::SeekFrom::Start(at)).await.unwrap();
+        let mut buf = vec![0u8; n];
+        r.read_exact(&mut buf).await.unwrap();
+        assert_eq!(buf, data[at as usize..at as usize + n]);
+        readers.push(r);
+    }
+    let mut second = dl
+        .open_stream("file-2", &other, "movie.mkv", None)
+        .await
+        .unwrap();
+    second.read_exact(&mut [0u8; 500]).await.unwrap();
+
+    let listed = dl.snapshot().await.open_streams;
+    let [first, two] = listed.as_slice() else {
+        panic!("one entry per file: {listed:?}")
+    };
+    assert_eq!(
+        (first.file_id.as_str(), first.readers, first.bytes_read),
+        ("file-1", 4, 10_000)
+    );
+    assert_eq!(
+        (two.file_id.as_str(), two.readers, two.bytes_read),
+        ("file-2", 1, 500)
+    );
+    assert!(first.opened_at <= two.opened_at);
+
+    // A reader that closes leaves the file listed with what it read.
+    readers.truncate(1);
+    let listed = dl.snapshot().await.open_streams;
+    assert_eq!((listed[0].readers, listed[0].bytes_read), (1, 10_000));
+    assert_eq!(listed[0].opened_at, first.opened_at);
+    readers.clear();
+    let listed = dl.snapshot().await.open_streams;
+    let [only] = listed.as_slice() else {
+        panic!("file-1 is gone with its last reader: {listed:?}")
+    };
+    assert_eq!(only.file_id, "file-2");
+}
+
+/// Reads `len` bytes at `at` through vod's reader on a blocking thread, as vod
+/// does (a small read when `small`).
+async fn pooled_read(
+    reader: &Arc<moss_vodengine::storage::stream::BlockingReader>,
+    at: u64,
+    len: usize,
+    small: bool,
+) -> Vec<u8> {
+    let reader = Arc::clone(reader);
+    tokio::task::spawn_blocking(move || {
+        let mut buf = vec![0u8; len];
+        let n = if small {
+            reader.read_small(&mut buf, at)
+        } else {
+            reader.read_at(&mut buf, at)
+        }
+        .unwrap();
+        assert_eq!(n, len);
+        buf
+    })
+    .await
+    .unwrap()
+}
+
+/// A player stops while vod keeps the file open: `IDLE_CLOSE` after the last read
+/// the file leaves the downloader's page, the downloader is no longer busy, and a
+/// caller of `wait_idle` goes on. A later read opens a reader again and lists the
+/// file again.
+#[tokio::test]
+async fn a_file_left_open_unread_frees_the_downloader() {
+    use moss_vodengine::storage::stream::{BlockingReader, Reopen, IDLE_CLOSE, POOL_STREAMS};
+    let data = mkv(ARTICLE * 8);
+    let articles = post("idle", "movie.mkv", &data, ARTICLE);
+    let nntp = LoopbackServer::start(articles.clone()).await.unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let (runtimes, dl) =
+        start_runtime(&server(nntp.addr().port()), folder.path().to_path_buf()).await;
+    let key = stored_file(&runtimes, "file-1", &articles, data.len());
+
+    // vod's open file: a pool whose readers the downloader opens, as the app's
+    // opener does (crates/acquisition/src/streams.rs).
+    let handle = tokio::runtime::Handle::current();
+    let open = {
+        let (dl, key, handle) = (Arc::clone(&dl), key.clone(), handle.clone());
+        move || {
+            let (dl, key) = (Arc::clone(&dl), key.clone());
+            let (tx, rx) = std::sync::mpsc::channel();
+            handle.spawn(async move {
+                let _ = tx.send(dl.open_stream("file-1", &key, "movie.mkv", None).await);
+            });
+            rx.recv().unwrap().map_err(|e| e.to_string())
+        }
+    };
+    let first = dl
+        .open_stream("file-1", &key, "movie.mkv", None)
+        .await
+        .unwrap();
+    let reopen: Reopen = Arc::new(open);
+    let reader = Arc::new(
+        BlockingReader::new(first, handle, data.len() as u64).with_pool(reopen, POOL_STREAMS),
+    );
+
+    tokio::time::pause();
+    // A probe's small read, then playback from the start: two readers.
+    assert_eq!(
+        pooled_read(&reader, 100_000, 4096, true).await,
+        data[100_000..104_096]
+    );
+    assert_eq!(pooled_read(&reader, 0, 32_000, false).await, data[..32_000]);
+    let listed = dl.snapshot().await.open_streams;
+    let [file] = listed.as_slice() else {
+        panic!("one entry: {listed:?}")
+    };
+    assert_eq!((file.readers, file.bytes_read), (2, 36_096));
+    assert!(dl.busy());
+
+    let waiting = {
+        let dl = Arc::clone(&dl);
+        tokio::spawn(async move { dl.wait_idle().await })
+    };
+    dl.wait_idle_waiters(1).await;
+
+    tokio::time::advance(IDLE_CLOSE - Duration::from_millis(1)).await;
+    assert_eq!(
+        dl.snapshot().await.open_streams.len(),
+        1,
+        "listed until IDLE_CLOSE"
+    );
+    assert!(dl.busy());
+    assert!(!waiting.is_finished());
+
+    tokio::time::advance(Duration::from_millis(1)).await;
+    tokio::time::timeout(Duration::from_millis(1), waiting)
+        .await
+        .expect("wait_idle returns at IDLE_CLOSE")
+        .unwrap();
+    assert!(!dl.busy());
+    assert!(dl.snapshot().await.open_streams.is_empty());
+    assert_eq!(
+        reader.streams(),
+        0,
+        "the file is still open, with no reader"
+    );
+
+    // Playback goes on: the bytes are right and the file is listed again.
+    tokio::time::resume();
+    assert_eq!(
+        pooled_read(&reader, 32_000, 32_000, false).await,
+        data[32_000..64_000]
+    );
+    let listed = dl.snapshot().await.open_streams;
+    let [file] = listed.as_slice() else {
+        panic!("listed again: {listed:?}")
+    };
+    assert_eq!((file.readers, file.bytes_read), (1, 32_000));
+    assert!(dl.busy());
+}
+
 /// An on-demand downloader's work is its streams: the bytes a stream reads from the
 /// accounts are the downloader's rate, and bytes served again from the shared cache
 /// are not (no account delivered them), though the stream's own count has them.

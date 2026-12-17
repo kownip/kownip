@@ -73,6 +73,7 @@ struct StreamBody {
     opened_at: Timestamp,
     bytes_read: u64,
     rate_bytes_per_second: u64,
+    readers: usize,
 }
 
 #[derive(Serialize)]
@@ -394,6 +395,7 @@ pub(super) fn usenet_body(
                 opened_at: timestamp(s.opened_at),
                 bytes_read: s.bytes_read,
                 rate_bytes_per_second: s.rate_bytes_per_second,
+                readers: s.readers,
             })
             .collect(),
         cache: CacheBody {
