@@ -2,6 +2,7 @@
 export const acquisitionKeys = {
   indexers: ['indexers'],
   clients: ['download-clients'],
+  downloaders: ['downloaders'],
   mappings: ['remote-path-mappings'],
   grabs: ['grabs'],
   blocklist: ['blocklist'],

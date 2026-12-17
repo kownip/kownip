@@ -37,8 +37,8 @@ export const useClients = (enabled = true) => useQuery({ queryKey: acquisitionKe
 
 export const useMappings = () => useQuery({ queryKey: acquisitionKeys.mappings, queryFn: () => api.get('/api/v1/admin/remote-path-mappings') })
 
-/** The fast start store of a built-in Usenet client. Clients of one provider share one store. The key is under the
-    clients key, so a client save reads it again. Off without a client (a client not saved yet). */
+/** The fast start store of an on-demand Usenet downloader; each has its own. The key is under the clients key, so a
+    client save reads it again. Off without a client. */
 export const useFastStart = (client: string | undefined) =>
   useQuery({
     queryKey: [...acquisitionKeys.clients, 'fast-start', client],
@@ -57,15 +57,14 @@ export const useClientItems = (client: string | undefined) =>
 const clientsChanged = (client: QueryClient) => { downloadsChanged(client); titleFilesChanged(client) }
 
 export const useSaveClient = () =>
-  useSaving(({ client, existing, dependents }: { client: DownloadClientInput; existing?: string; dependents?: DependentsChoice }) => saveClient(client, existing, dependents), [acquisitionKeys.clients], clientsChanged)
+  useSaving(({ client, existing, dependents }: { client: DownloadClientInput; existing?: string; dependents?: DependentsChoice }) => saveClient(client, existing, dependents), [acquisitionKeys.clients, acquisitionKeys.downloaders], clientsChanged)
 
-export const useDeleteClient = () => useSaving(deleteClient, [acquisitionKeys.clients], clientsChanged)
+export const useDeleteClient = () => useSaving(deleteClient, [acquisitionKeys.clients, acquisitionKeys.downloaders], clientsChanged)
 
 export const useClearFastStart = () => {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: clearFastStart,
-    // Every client of the provider shows the same store.
     onSuccess: () => queryClient.invalidateQueries({ queryKey: [...acquisitionKeys.clients, 'fast-start'] }),
   })
 }
@@ -89,14 +88,8 @@ export const CLIENT_KINDS: { value: ClientKind; label: string; protocol: 'usenet
   { value: 'deluge', label: 'Deluge', protocol: 'torrent', url: 'https://deluge-torrent.org', port: 8112, secret: 'Password' },
   { value: 'usenet_blackhole', label: 'Usenet blackhole', protocol: 'usenet', folders: true, secret: '' },
   { value: 'torrent_blackhole', label: 'Torrent blackhole', protocol: 'torrent', folders: true, secret: '' },
-  { value: 'torrent', label: 'Torrent Engine', protocol: 'torrent', builtin: true, secret: '' },
-  { value: 'usenet', label: 'Usenet Engine', protocol: 'usenet', port: 563, builtin: true, user: true, secret: 'Provider password' },
+  { value: 'torrent', label: 'Torrent', protocol: 'torrent', builtin: true, secret: '' },
+  { value: 'usenet', label: 'Usenet', protocol: 'usenet', builtin: true, secret: '' },
 ]
 
 export const kindInfo = (kind: string) => CLIENT_KINDS.find((k) => k.value === kind) ?? CLIENT_KINDS[0]!
-
-export function clientEngineName(kind: ClientKind, onDemand: boolean) {
-  const info = kindInfo(kind)
-  if (!onDemand || !info.builtin) return info.label
-  return info.protocol === 'torrent' ? 'Torrent DAV' : 'Usenet DAV'
-}

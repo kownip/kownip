@@ -1,6 +1,6 @@
 :where(html[data-app="admin"]) {
-/* The Downloader's settings dialog (DownloaderSettingsModal.tsx): the client form's size, with its own rail. The
-   sections are laid out by ModalForm.css; this file adds the server list and the few rows that are new. */
+/* A downloader's settings dialog (DownloaderSettingsModal.tsx): the client form's size, with its own rail. The
+   sections are laid out by ModalForm.css; this file adds the account list and the few rows that are new. */
 .dlr-settings { --modal-w: var(--modal-w-form-nav); }
 /* A fixed height: a section never resizes the dialog; the body scrolls when it needs more. A phone shows it full screen. */
 @media (min-width: 521px) {
@@ -14,13 +14,7 @@
 /* The groups of a section stand apart. */
 .dlr-settings .mform-panel .mform-group + .mform-group { margin-top: var(--space-md); }
 
-/* The pause row: the state, and the button that changes it. */
-.dlr-set-state { display: flex; align-items: center; justify-content: space-between; gap: var(--space-md); min-width: 0; }
-.dlr-set-state [data-tone="warning"] { color: var(--pill-warning-ink); }
-.dlr-set-state .btn { flex: none; gap: 6px; }
-.dlr-set-state svg { width: 16px; height: 16px; }
-
-/* The servers: a row each, then the row that adds one. */
+/* The accounts: a row each, then the row that adds one. */
 .dlr-set-list { display: grid; gap: var(--space-2xs); margin: 0; padding: 0; list-style: none; }
 .dlr-set-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-md); padding: 8px 12px 8px 4px; border-radius: var(--radius-nested); }
 .dlr-set-row[data-state="error"] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pill-negative-ink) 45%, var(--surface-line)); }
@@ -30,22 +24,27 @@
 .dlr-set-open:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: -2px; --focus-ring-start: -8px; }
 .dlr-set-line { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; min-width: 0; }
 .dlr-set-name { min-width: 0; overflow-wrap: anywhere; font-size: var(--fs-md); font-weight: 500; line-height: 22px; }
+.dlr-set-role { color: var(--faint); font-size: var(--fs-xs); font-weight: 500; font-variant-numeric: tabular-nums; }
+/* Another downloader signs in to the same account: the provider counts both. */
+.dlr-set-hint { color: var(--pill-warning-ink); font-size: var(--fs-sm); line-height: 20px; overflow-wrap: anywhere; }
 .dlr-set-meta { min-width: 0; color: var(--muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; line-height: 20px; overflow-wrap: anywhere; }
 .dlr-set-result { grid-column: 1 / -1; padding: 0 0 4px 12px; }
 .dlr-set-add { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; height: var(--control-height); border: 1px dashed var(--control); border-radius: var(--radius-nested); background: none; color: var(--muted); font: inherit; font-size: var(--fs-md); font-weight: 500; cursor: pointer; transition: color var(--dur-fast) var(--ease-soft), background-color var(--dur-fast) var(--ease-soft); }
 .dlr-set-add:hover { background: var(--glass-row-hover); color: var(--text); }
 .dlr-set-add:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 2px; }
 .dlr-set-add svg { width: 18px; height: 18px; }
-.dlr-set-servers .dlr-shared, .mform-body .dlr-shared { margin: 0; }
 @media (max-width: 520px) {
   .dlr-set-row { grid-template-columns: minmax(0, 1fr); padding: 8px 12px 12px 4px; }
   .dlr-set-row > .btn { justify-self: start; margin-left: 12px; }
 }
 
-/* The form of one server: a way back, and what it is. */
+/* The form of one account: a way back, and what it is. */
 .dlr-set-back { display: flex; align-items: center; gap: var(--space-md); }
-.dlr-set-back .btn.text { gap: 6px; margin-left: -8px; text-decoration: none; }
+/* The crumb and the title share a size, so their words sit on one baseline. */
+.dlr-set-back .btn.text { gap: 6px; margin-left: -8px; font-size: var(--fs-md); text-decoration: none; }
 .dlr-set-back .btn.text:hover { text-decoration: none; color: var(--text); }
 .dlr-set-back svg { width: 16px; height: 16px; }
 .dlr-set-title { margin: 0; min-width: 0; overflow-wrap: anywhere; font-size: var(--fs-md); font-weight: 500; }
+/* On a phone, Remove sits under the fields, apart from them. */
+.dlr-set-remove { margin-top: var(--space-lg); padding-top: var(--space-md); border-top: 1px solid var(--surface-faint); }
 }

@@ -30,18 +30,20 @@ export function InFooter({ children }: { children: ReactNode }) {
 }
 
 /** The footer of a form with one Save: Cancel (drops the edits) and Save while something changed, else Close. A
-    refusal that names no field shows above the buttons. */
-export function SaveFooter({ formId, dirty, saving, refusal, onCancel }: {
+    refusal that names no field shows above the buttons; `start` sits at the left (a Delete). */
+export function SaveFooter({ formId, dirty, saving, refusal, onCancel, start }: {
   formId: string
   dirty: boolean
   saving: boolean
   refusal?: string
   onCancel: () => void
+  start?: ReactNode
 }) {
   const { close } = useContext(SectionContext)
   return (
     <InFooter>
       {refusal && <FormNotice tone="negative">{refusal}</FormNotice>}
+      {start}
       {dirty ? (
         <>
           <button className="btn" type="button" onClick={onCancel} disabled={saving}>Cancel</button>

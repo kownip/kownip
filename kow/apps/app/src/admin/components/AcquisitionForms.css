@@ -61,6 +61,11 @@
   .acq-pick-row:has(input:checked) { background: var(--glass-select); color: var(--text); box-shadow: inset 0 0 0 1px var(--glass-edge-hover); }
   .acq-pick-row:has(input:focus-visible:where([data-input-mode="keyboard"] *)) { outline: 2px solid var(--text); outline-offset: -2px; }
   .acq-pick-row input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+  /* An engine that cannot be added now (kownip runs one torrent downloader); the note under the group says why. */
+  .acq-pick-row[data-disabled] { color: var(--faint); cursor: default; }
+  .acq-pick-row[data-disabled]:hover { background: none; color: var(--faint); }
+  .acq-pick-row[data-disabled] input { cursor: default; }
+  .acq-pick-note { margin: 2px 12px 0 8px; color: var(--faint); font-size: var(--fs-xs); line-height: 18px; }
   .acq-pick-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .acq-pick-body { display: grid; gap: var(--space-lg); align-content: start; min-width: 0; min-height: 0; padding: var(--space-lg); border-radius: var(--radius-nested); background: var(--well); box-shadow: inset 0 0 0 1px var(--surface-line); }
   .acq-pick-body:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: -2px; --focus-ring-start: -8px; }

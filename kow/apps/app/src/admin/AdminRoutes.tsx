@@ -23,6 +23,7 @@ import { AccessKeys } from './pages/AccessKeys'
 import { Issues } from './pages/Issues'
 import { Logs } from './pages/Logs'
 import { Download } from './pages/Download'
+import { DownloaderPage } from './pages/downloader/DownloaderPage'
 import { ReleaseRules } from './pages/ReleaseSettings'
 import { Releases } from './pages/Releases'
 import { RequestSettings, Requests } from './pages/Requests'
@@ -105,7 +106,9 @@ const ACQUISITION_ROUTES = (
     <Route path="download/blocklist" element={<Download view="blocklist" />} />
     <Route path="download/indexers" element={<Download view="indexers" />} />
     <Route path="download/clients" element={<Download view="clients" />} />
-    <Route path="download/downloader" element={<Download view="downloader" />} />
+    <Route path="download/clients/:id" element={<DownloaderPage />} />
+    {/* The old page of every built-in client: each downloader has its own page under Clients now. */}
+    <Route path="download/downloader" element={<Navigate to="/download/clients" replace />} />
     <Route path="download/settings" element={<Navigate to="/download/indexers" replace />} />
     <Route path="download/settings/:area" element={<FromOldSettings page="/download" first="indexers" />} />
     <Route path="acquisition" element={<FromAcquisition />} />
