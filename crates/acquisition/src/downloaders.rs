@@ -47,6 +47,8 @@ pub async fn sync(
     db: &Db,
     runtimes: &UsenetRuntimes,
 ) -> Result<Vec<Stored<ClientSettings>>, String> {
+    // A sync that read the clients before another must not decide after it.
+    let _syncing = runtimes.syncing().await;
     let store = ClientStore::new(db.clone());
     let clients = store
         .list_clients()
@@ -172,21 +174,29 @@ pub fn serving<'c>(
 }
 
 /// The downloader that serves a stream file of client `client_id`
-/// ([`serving`]), and its client. Starts it when it does not run.
+/// ([`serving`]), and its client. Starts it when it does not run; a client
+/// that the sync switched off since it was read here is read again.
 pub async fn for_stream(
     db: &Db,
     runtimes: &UsenetRuntimes,
     client_id: Option<&str>,
 ) -> Result<(Arc<UsenetRuntime>, Stored<ClientSettings>), Unserved> {
-    let clients = on_demand_clients(db).await.map_err(Unserved::Failed)?;
-    let client = serving(&clients, client_id)
-        .cloned()
-        .ok_or(Unserved::NoDownloader)?;
-    let runtime = runtimes
-        .ensure(&DownloaderConfig::of(&client.connection()))
-        .await
-        .map_err(|e| Unserved::Failed(format!("the Usenet downloader cannot start: {e}")))?;
-    Ok((runtime, client))
+    for _ in 0..3 {
+        let clients = on_demand_clients(db).await.map_err(Unserved::Failed)?;
+        let client = serving(&clients, client_id)
+            .cloned()
+            .ok_or(Unserved::NoDownloader)?;
+        let started = runtimes
+            .start(&DownloaderConfig::of(&client.connection()))
+            .await
+            .map_err(|e| Unserved::Failed(format!("the Usenet downloader cannot start: {e}")))?;
+        if let Some(runtime) = started {
+            return Ok((runtime, client));
+        }
+    }
+    Err(Unserved::Failed(
+        "the Usenet downloaders are changing; try again".to_string(),
+    ))
 }
 
 /// Moves what was kept per provider account before each downloader had its

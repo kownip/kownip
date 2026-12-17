@@ -1262,15 +1262,18 @@ impl BuiltinUsenet {
     }
 
     /// The client's downloader, started when it does not run. A switched-off
-    /// client's downloader does not run.
+    /// client's downloader does not run, also when it was switched off after
+    /// this adapter read it ([`UsenetRuntimes::start`]).
     async fn engine(&self) -> Result<Arc<UsenetEngine>, Error> {
+        let off = || Error::Refused("the downloader is switched off".into());
         if !self.connection.enabled {
-            return Err(Error::Refused("the downloader is switched off".into()));
+            return Err(off());
         }
         let runtime = self
             .runtimes()?
-            .ensure(&DownloaderConfig::of(&self.connection))
-            .await?;
+            .start(&DownloaderConfig::of(&self.connection))
+            .await?
+            .ok_or_else(off)?;
         Ok(Arc::clone(runtime.engine()))
     }
 }

@@ -1302,3 +1302,74 @@ async fn an_open_playback_stream_is_listed_with_its_bytes_read_until_dropped() {
     drop(stream);
     assert!(dl.snapshot().await.open_streams.is_empty());
 }
+
+/// A client switched off after an adapter read it on: the adapter does not start
+/// its downloader again (it would hold its connections until the next sync).
+#[tokio::test]
+async fn an_adapter_that_read_a_client_on_does_not_start_it_once_switched_off() {
+    use crate::DownloadClient as _;
+
+    let nntp = LoopbackServer::start(Vec::new()).await.unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let runtimes = Arc::new(UsenetRuntimes::new(folder.path().to_path_buf()));
+    let servers = vec![server(nntp.addr().port())];
+    runtimes
+        .ensure(&downloader("dl", servers.clone()))
+        .await
+        .unwrap();
+    let adapter = super::engine_usenet::BuiltinUsenet::new(
+        crate::Connection {
+            client_id: "dl".into(),
+            enabled: true,
+            servers,
+            ..Default::default()
+        },
+        Some(Arc::clone(&runtimes)),
+    );
+
+    runtimes.stop("dl").await;
+
+    assert!(adapter.items().await.is_err());
+    assert!(
+        runtimes.get("dl").await.is_none(),
+        "the downloader started again"
+    );
+}
+
+/// Switching a downloader off then on again: the old downloader's job task has
+/// ended before the new one loads the job, so the job never runs twice, and it
+/// finishes whole on the new one.
+#[tokio::test]
+async fn off_then_on_runs_a_job_in_one_downloader_at_a_time() {
+    use futures_util::FutureExt as _;
+
+    let data = mkv(ARTICLE * 8);
+    let articles = post("off-on", "movie.mkv", &data, ARTICLE);
+    let xml = nzb("movie.mkv", &articles, data.len());
+    let nntp = LoopbackServer::start(articles.clone()).await.unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let runtimes = UsenetRuntimes::new(folder.path().to_path_buf());
+    let settled = settled(&runtimes);
+    let config = downloader("dl", vec![server(nntp.addr().port())]);
+    let old = runtimes.ensure(&config).await.unwrap();
+
+    let (arrived, release) = nntp.hold_article(&articles[5].message_id);
+    let id = old
+        .engine()
+        .add(&xml, "Off.On", "kownip", false, Verify::Full)
+        .unwrap();
+    within(arrived).await.unwrap();
+
+    runtimes.stop("dl").await;
+    assert!(
+        old.engine().halt_and_wait().now_or_never().is_some(),
+        "a job task of the stopped downloader still runs"
+    );
+
+    let new = runtimes.ensure(&config).await.unwrap();
+    let _ = release.send(());
+    within(settled.notified()).await;
+    let item = wait_done(new.engine(), &id).await;
+    assert_eq!(item.status, ItemStatus::Completed, "{:?}", item.message);
+    assert_eq!(downloaded(folder.path(), "Off.On"), data);
+}

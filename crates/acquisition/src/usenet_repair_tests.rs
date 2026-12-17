@@ -454,6 +454,10 @@ async fn an_unreachable_provider_keeps_the_repair_for_later() {
         .update_client(&e.client_id, &moved, None, Timestamp::now())
         .await
         .unwrap();
+    // As a save does: the downloader takes the new account through the sync.
+    crate::downloaders::sync(e.db.db(), &e.usenet)
+        .await
+        .unwrap();
     drop(held);
     tokio::time::timeout(
         StdDuration::from_secs(120),

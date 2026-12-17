@@ -324,9 +324,19 @@ impl Shared {
 /// enabled accounts, so it opens exactly the connections set on them whatever other
 /// downloaders use the same account; its own pause, speed limit, rate and warnings;
 /// its own jobs (`<folder>/.jobs/<client id>/`) and fast start store.
+///
+/// What runs is what the client sync last decided ([`ensure`](Self::ensure),
+/// [`stop`](Self::stop), [`remove`](Self::remove)); a caller acting on settings
+/// it read earlier can only [`start`](Self::start) what that decision allows.
 pub struct UsenetRuntimes {
     pub(super) shared: Arc<Shared>,
     runtimes: tokio::sync::Mutex<HashMap<String, Arc<UsenetRuntime>>>,
+    /// The last decision for each client: run on this config, or not run
+    /// (`None`: switched off or deleted). Held by whatever starts or stops a
+    /// downloader until it has done so, a stop until the old jobs' tasks ended.
+    decided: tokio::sync::Mutex<HashMap<String, Option<DownloaderConfig>>>,
+    /// Held by the client sync from its read of the clients to its last change.
+    syncing: tokio::sync::Mutex<()>,
 }
 
 impl UsenetRuntimes {
@@ -354,6 +364,8 @@ impl UsenetRuntimes {
         Self {
             shared: Arc::new(shared),
             runtimes: tokio::sync::Mutex::new(HashMap::new()),
+            decided: tokio::sync::Mutex::new(HashMap::new()),
+            syncing: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -438,10 +450,19 @@ impl UsenetRuntimes {
             .map_err(err)
     }
 
-    /// The downloader of `config.id`, started when it does not run. A running one
-    /// takes `config`'s accounts and fast start settings; its pause and speed limit
-    /// change only through [`UsenetRuntime::apply_controls`].
+    /// Held while the stored clients are read and the downloaders brought in step
+    /// with them, so that the sync that read last is the one that decides last.
+    pub async fn syncing(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.syncing.lock().await
+    }
+
+    /// Decides that the downloader of `config.id` runs on `config`, and starts it
+    /// when it does not run. A running one takes `config`'s accounts and fast
+    /// start settings; its pause and speed limit change only through
+    /// [`UsenetRuntime::apply_controls`]. The client sync calls it.
     pub async fn ensure(&self, config: &DownloaderConfig) -> Result<Arc<UsenetRuntime>, Error> {
+        let mut decided = self.decided.lock().await;
+        decided.insert(config.id.clone(), Some(config.clone()));
         let mut runtimes = self.runtimes.lock().await;
         if let Some(runtime) = runtimes.get(&config.id) {
             runtime.apply(config)?;
@@ -450,6 +471,29 @@ impl UsenetRuntimes {
         let runtime = UsenetRuntime::start(Arc::clone(&self.shared), config).await?;
         runtimes.insert(config.id.clone(), Arc::clone(&runtime));
         Ok(runtime)
+    }
+
+    /// The downloader of `config.id` for a caller that read `config` some time
+    /// ago: the running one as it is, else one started on what the last decision
+    /// set (or on `config` when none was made yet). `None` when the client was
+    /// switched off or deleted since: it does not start again.
+    pub async fn start(
+        &self,
+        config: &DownloaderConfig,
+    ) -> Result<Option<Arc<UsenetRuntime>>, Error> {
+        let decided = self.decided.lock().await;
+        let config = match decided.get(&config.id) {
+            Some(None) => return Ok(None),
+            Some(Some(decided)) => decided,
+            None => config,
+        };
+        let mut runtimes = self.runtimes.lock().await;
+        if let Some(runtime) = runtimes.get(&config.id) {
+            return Ok(Some(Arc::clone(runtime)));
+        }
+        let runtime = UsenetRuntime::start(Arc::clone(&self.shared), config).await?;
+        runtimes.insert(config.id.clone(), Arc::clone(&runtime));
+        Ok(Some(runtime))
     }
 
     /// The downloader of client `id`, when it runs.
@@ -467,12 +511,17 @@ impl UsenetRuntimes {
         self.runtimes.lock().await.keys().cloned().collect()
     }
 
-    /// Stops the downloader of client `id` (switched off): its connections close and
-    /// its jobs stop; they stay on disk and go on when it starts again.
+    /// Decides that the downloader of client `id` does not run (switched off) and
+    /// stops it: its connections close and its jobs stop; they stay on disk and go
+    /// on when it starts again. Returns once its job tasks have ended, so a
+    /// downloader started after never runs a job beside them.
     pub async fn stop(&self, id: &str) {
+        let mut decided = self.decided.lock().await;
+        decided.insert(id.to_string(), None);
         let runtime = self.runtimes.lock().await.remove(id);
         if let Some(runtime) = runtime {
             runtime.shut_down();
+            runtime.engine.halt_and_wait().await;
             tracing::info!("usenet engine: a downloader stopped");
         }
     }
@@ -480,6 +529,8 @@ impl UsenetRuntimes {
     /// Removes the downloader of client `id` (deleted): it stops, and its jobs and
     /// fast start store are deleted.
     pub async fn remove(&self, id: &str) {
+        let mut decided = self.decided.lock().await;
+        decided.insert(id.to_string(), None);
         let runtime = self.runtimes.lock().await.remove(id);
         match runtime {
             Some(runtime) => {
