@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run TLC on all Usenet engine and downloader TLA+ models (~1 min total, most of it
+# Run TLC on all Usenet engine and downloader TLA+ models (~2 min total, most of it
 # UsenetDownloadControls).
 #
 # Usage:
@@ -31,7 +31,11 @@ fi
 models=(
     "UsenetPoolAdmission:docs/tla/UsenetPoolAdmission.tla:docs/tla/UsenetPoolAdmission.cfg"
     "SegmentCache:docs/tla/SegmentCache.tla:docs/tla/SegmentCache.cfg"
+    # The code; fails while finding 8 is open (`stop` does not wait for the engine's tasks).
     "UsenetDownloaderJobs:docs/tla/UsenetDownloaderJobs.tla:docs/tla/UsenetDownloaderJobs.cfg"
+    # The code without a switch-off: every other guard of the jobs.
+    "UsenetDownloaderJobs:docs/tla/UsenetDownloaderJobs.tla:docs/tla/UsenetDownloaderJobsNoStop.cfg"
+    # The code; fails while finding 9 is open (a caller that read the client earlier installs it).
     "UsenetRuntimeSync:docs/tla/UsenetRuntimeSync.tla:docs/tla/UsenetRuntimeSync.cfg"
     "UsenetHealthFirstCheck:docs/tla/UsenetHealthFirstCheck.tla:docs/tla/UsenetHealthFirstCheck.cfg"
     # Safety of the pause and the speed limit (2 downloads), then its liveness (1 download).
@@ -39,6 +43,9 @@ models=(
     "UsenetDownloadControls:docs/tla/UsenetDownloadControls.tla:docs/tla/UsenetDownloadControlsLive.cfg"
     # Two timed pauses (1 download): a newer timed pause set as the older timer fires is waited out.
     "UsenetDownloadControls:docs/tla/UsenetDownloadControls.tla:docs/tla/UsenetDownloadControlsNewerTimer.cfg"
+    # Two downloaders, one download each: one's pause or limit never holds the other's (safety, liveness).
+    "UsenetDownloadControls:docs/tla/UsenetDownloadControls.tla:docs/tla/UsenetDownloadControlsTwo.cfg"
+    "UsenetDownloadControls:docs/tla/UsenetDownloadControls.tla:docs/tla/UsenetDownloadControlsTwoLive.cfg"
 )
 
 
@@ -74,12 +81,13 @@ done
 # Broken variants: "<name>:<tla>:<cfg>:<invariant it must break>". The last field is
 # `Deadlock` for a variant that must hang (TLC reports "Deadlock reached").
 must_fail=(
-    "UsenetDownloaderJobs:docs/tla/UsenetDownloaderJobs.tla:docs/tla/UsenetDownloaderJobsUnlockedRekey.cfg:SingleEngineRunsJob"
-    "UsenetDownloaderJobs:docs/tla/UsenetDownloaderJobs.tla:docs/tla/UsenetDownloaderJobsMoveAll.cfg:RemovedJobNeverResurrectsOnDisk"
+    "UsenetDownloaderJobs:docs/tla/UsenetDownloaderJobs.tla:docs/tla/UsenetDownloaderJobsRetireUnmarked.cfg:DeletedDownloaderLeavesNoJob"
     "UsenetDownloaderJobs:docs/tla/UsenetDownloaderJobs.tla:docs/tla/UsenetDownloaderJobsHeldUncancellable.cfg:Deadlock"
     # UsenetDownloadControlsOld.cfg is the code before the stale-timer fix (a resolved finding, see SKILL.md).
     "UsenetDownloadControls:docs/tla/UsenetDownloadControls.tla:docs/tla/UsenetDownloadControlsOld.cfg:ReleasedOnlyWhenOpen"
     "UsenetDownloadControls:docs/tla/UsenetDownloadControls.tla:docs/tla/UsenetDownloadControlsParkHolds.cfg:ParkedHoldNothing"
+    # One Flow for every downloader (the single runtime before 892a10ff).
+    "UsenetDownloadControls:docs/tla/UsenetDownloadControls.tla:docs/tla/UsenetDownloadControlsSharedFlow.cfg:PauseParksOnlyItsOwn"
 )
 
 for entry in "${must_fail[@]}"; do
