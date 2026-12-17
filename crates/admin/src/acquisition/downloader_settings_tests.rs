@@ -658,8 +658,10 @@ async fn the_speed_limit_reaches_the_engine_and_leaving_it_out_lifts_it() {
 async fn a_start_applies_the_stored_pause_and_limit() {
     let env = env().await;
     let stored = env.store.downloader();
-    let mut s = moss_acquisition::clients::downloader::DownloaderSettings::default();
-    s.speed_limit_bytes_per_second = Some(2_000_000);
+    let s = moss_acquisition::clients::downloader::DownloaderSettings {
+        speed_limit_bytes_per_second: Some(2_000_000),
+        ..Default::default()
+    };
     stored.put(&s).await.unwrap();
 
     let folder = tempfile::tempdir().unwrap();
