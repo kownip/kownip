@@ -26,6 +26,12 @@
 //! that other tables reference: SQLite's drop deletes their rows through the
 //! foreign keys. Each migration runs in one transaction.
 //!
+//! SQLite and Postgres share no JSON functions (`json_extract` against
+//! `jsonb`), so a migration that reads or rewrites a JSON column keeps the
+//! two spellings in one file: the lines between `-- @sqlite` and `-- @end` run
+//! on SQLite only, and the lines between `-- @postgres` and `-- @end` on
+//! Postgres only ([`for_dialect`]). Everything outside a block runs on both.
+//!
 //! **Squashing.** Folding old migrations into a new baseline is allowed only
 //! when every database that matters is already at the latest migration, and is
 //! meant for a release boundary, at most once per release. A database from
@@ -77,6 +83,13 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../migrations/0005_acquisition_defaults.sql"
+        )),
+    ),
+    (
+        "0006_downloader_settings",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../migrations/0006_downloader_settings.sql"
         )),
     ),
 ];
@@ -281,6 +294,33 @@ async fn applied_versions(db: &Db) -> Result<HashSet<String>, Error> {
     Ok(applied)
 }
 
+/// `body` for one engine: the lines of the other engine's `-- @sqlite` or
+/// `-- @postgres` block are dropped. The marker lines are SQL comments and stay.
+/// The checksum is of the whole file, so both engines record the same one.
+pub(super) fn for_dialect(body: &str, postgres: bool) -> String {
+    let (mine, other) = if postgres {
+        ("-- @postgres", "-- @sqlite")
+    } else {
+        ("-- @sqlite", "-- @postgres")
+    };
+    let mut out = String::with_capacity(body.len());
+    let mut skipping = false;
+    for line in body.split_inclusive('\n') {
+        let marker = line.trim();
+        if marker == other {
+            skipping = true;
+        } else if marker == mine {
+            skipping = false;
+        } else if marker == "-- @end" {
+            skipping = false;
+        } else if skipping {
+            continue;
+        }
+        out.push_str(line);
+    }
+    out
+}
+
 /// Applies one migration in its own transaction and records it with its
 /// checksum.
 async fn apply_migration(db: &Db, version: &str, body: &str) -> Result<(), Error> {
@@ -291,7 +331,7 @@ async fn apply_migration(db: &Db, version: &str, body: &str) -> Result<(), Error
 
     // Migrations hold several statements, so they need the raw multi-statement
     // executor rather than a prepared query.
-    tx.execute_raw(body)
+    tx.execute_raw(&for_dialect(body, db.is_postgres()))
         .await
         .map_err(|e| Error::query(format!("apply migration {version}"), e))?;
 
