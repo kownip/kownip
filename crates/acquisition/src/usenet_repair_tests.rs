@@ -9,6 +9,7 @@ use std::time::Duration as StdDuration;
 use md5::{Digest as _, Md5};
 
 use super::*;
+use crate::clients::downloader::DownloaderSettings;
 use crate::clients::model::ClientSettings;
 use crate::clients::store::Store as ClientStore;
 use crate::usenet_health::{state, UsenetHealth};
@@ -212,7 +213,7 @@ impl<'a> Setup<'a> {
     }
 }
 
-fn client(port: u16, repair: RepairSetting, connections: u32) -> ClientSettings {
+fn client(port: u16, connections: u32) -> ClientSettings {
     ClientSettings {
         name: "Usenet".into(),
         kind: "usenet".into(),
@@ -232,13 +233,10 @@ fn client(port: u16, repair: RepairSetting, connections: u32) -> ClientSettings 
         seed_ratio: None,
         seed_minutes: None,
         connections: Some(connections),
-        verify: None,
-        on_unhealthy: Some(OnUnhealthy::Remove),
         on_import_failure: None,
         redownload_failed: None,
-        repair: Some(repair),
         tags: Vec::new(),
-        fast_start: Default::default(),
+        idle_connections: None,
     }
 }
 
@@ -302,13 +300,20 @@ async fn env(setup: Setup<'_>) -> Env {
     }
 
     let db = dbtest::open_test_db().await;
-    let settings = client(port, setup.repair, setup.connections);
+    let settings = client(port, setup.connections);
     let secret = Secret::new("");
-    let stored = ClientStore::new(db.db().clone())
+    let clients = ClientStore::new(db.db().clone());
+    let stored = clients
         .create_client("u0", &settings, &secret, Timestamp::now())
         .await
         .unwrap();
-    let server = Server::of(&settings.connection(&secret));
+    let downloader = DownloaderSettings {
+        on_unhealthy: OnUnhealthy::Remove,
+        repair: setup.repair,
+        ..DownloaderSettings::default()
+    };
+    clients.downloader().put(&downloader).await.unwrap();
+    let server = Server::of(&settings.connection(&secret, &downloader));
     usenet.sync_providers(vec![server.clone()]).await.unwrap();
 
     let catalog = Arc::new(moss_catalog::Store::new(db.db().clone()));
@@ -505,14 +510,15 @@ async fn second_provider(e: &Env, enabled: bool) -> Server {
     let settings = ClientSettings {
         name: "Usenet B".into(),
         enabled,
-        ..client(nntp.addr().port(), RepairSetting::On, 2)
+        ..client(nntp.addr().port(), 2)
     };
     let secret = Secret::new("");
-    ClientStore::new(e.db.db().clone())
+    let clients = ClientStore::new(e.db.db().clone());
+    clients
         .create_client("u1", &settings, &secret, Timestamp::now())
         .await
         .unwrap();
-    Server::of(&settings.connection(&secret))
+    Server::of(&clients.connection(&settings, &secret).await.unwrap())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

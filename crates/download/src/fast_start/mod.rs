@@ -5,7 +5,8 @@
 //! [`Store`] keeps the bytes, one entry per file ([`crate::engine_usenet::layouts::layout_key`]);
 //! [`FastStart`] wraps the engine's reader for on-demand playback: it
 //! serves what the store has and copies what the engine returns in scope.
-//! The settings ([`Settings`]) belong to the built-in Usenet client.
+//! The settings ([`Settings`]) are the built-in downloader's, except the
+//! kept-open connections, which are each server's own.
 
 mod prefetch;
 mod store;
@@ -58,8 +59,9 @@ pub const MAX_PER_MINUTE: u32 = 300;
 /// Default connections kept open when idle.
 pub const DEFAULT_IDLE_CONNECTIONS: u32 = 2;
 
-/// The fast start settings of a built-in Usenet client. Field names are the
-/// client's JSON and API names.
+/// What a built-in Usenet server's fast start store runs on: the downloader's
+/// settings and the server's own `idle_connections`. Field names are the API
+/// names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Settings {
     /// Store reads and writes; off leaves the store as it is.
@@ -80,7 +82,7 @@ pub struct Settings {
     pub prefetch_hover: bool,
     /// Download ahead: opening a title page.
     pub prefetch_title_open: bool,
-    /// Connections download ahead may use (inside the client's).
+    /// Connections download ahead may use (inside the server's).
     pub prefetch_connections: u32,
     /// Hover wait before download ahead, in ms.
     pub prefetch_hover_dwell_ms: u32,

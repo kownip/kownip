@@ -13,7 +13,7 @@ use serde_json::Value;
 use tower::ServiceExt as _;
 
 use super::Handler;
-use moss_acquisition::clients::model::{ClientSettings, FastStartFields};
+use moss_acquisition::clients::model::ClientSettings;
 use moss_acquisition::clients::store::Store;
 use moss_download::engine_usenet::{Server, UsenetRuntime};
 use moss_download::fast_start::{self, store_dir};
@@ -78,16 +78,10 @@ fn settings(kind: &str, host: &str) -> ClientSettings {
         seed_ratio: None,
         seed_minutes: None,
         connections: (kind == "usenet").then_some(4),
-        verify: None,
-        on_unhealthy: None,
         on_import_failure: None,
         redownload_failed: None,
-        repair: None,
         tags: Vec::new(),
-        fast_start: FastStartFields {
-            idle_connections: Some(0),
-            ..FastStartFields::default()
-        },
+        idle_connections: Some(0),
     }
 }
 
@@ -147,7 +141,8 @@ impl Env {
     /// Fills the store of `s` on disk with no engine running.
     async fn fill_on_disk(&self, s: &ClientSettings) {
         let dir = self.dir_of(s);
-        let store = fast_start::Store::open(dir.clone(), s.fast_start_settings()).unwrap();
+        let store =
+            fast_start::Store::open(dir.clone(), s.engine_settings(&Default::default())).unwrap();
         put_two(&store);
         drop(store);
         // The writer handles the queue, writes the metas and ends.
@@ -159,7 +154,7 @@ impl Env {
 }
 
 fn server(s: &ClientSettings) -> Server {
-    Server::of(&s.connection(&Secret::new("p")))
+    Server::of(&s.connection(&Secret::new("p"), &Default::default()))
 }
 
 /// A whole small file and part of a big one, both download ahead.

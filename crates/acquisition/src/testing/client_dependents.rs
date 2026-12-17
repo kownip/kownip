@@ -97,13 +97,10 @@ pub fn settings(name: &str, kind: &str, host: &str, username: &str) -> ClientSet
         seed_ratio: None,
         seed_minutes: None,
         connections: (kind == "usenet").then_some(4),
-        verify: None,
-        on_unhealthy: None,
         on_import_failure: None,
         redownload_failed: None,
-        repair: None,
         tags: Vec::new(),
-        fast_start: Default::default(),
+        idle_connections: None,
     }
 }
 

@@ -309,9 +309,7 @@ pub(super) fn for_dialect(body: &str, postgres: bool) -> String {
         let marker = line.trim();
         if marker == other {
             skipping = true;
-        } else if marker == mine {
-            skipping = false;
-        } else if marker == "-- @end" {
+        } else if marker == mine || marker == "-- @end" {
             skipping = false;
         } else if skipping {
             continue;

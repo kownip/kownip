@@ -598,13 +598,10 @@ fn removing_client(port: u16) -> moss_acquisition::clients::model::ClientSetting
         seed_ratio: None,
         seed_minutes: None,
         connections: None,
-        verify: None,
-        on_unhealthy: None,
         on_import_failure: None,
         redownload_failed: None,
-        repair: None,
         tags: Vec::new(),
-        fast_start: Default::default(),
+        idle_connections: None,
     }
 }
 

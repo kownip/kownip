@@ -129,7 +129,7 @@ pub(super) async fn download_clients() -> Report {
     let port = moss_mock::http::closed_port().await;
     let usenet = json!({"name": "News", "kind": "usenet", "host": "127.0.0.1", "port": port,
         "username": "u", "secret": "p", "priority": 50, "connections": 2, "on_demand": true, "tags": ["fast"],
-        "verify": "header", "repair": "off", "on_unhealthy": "nothing"});
+        "idle_connections": 1});
     let news = g
         .send(
             post("/api/v1/admin/download-clients").json(usenet.clone()),
@@ -298,6 +298,45 @@ pub(super) async fn download_clients() -> Report {
         .await;
     g.send(delete(template).p("id", &news).q("dependents=keep"), 204)
         .await;
+    s.w.g.report()
+}
+
+pub(super) async fn downloader() -> Report {
+    let s = Shop::open().await;
+    let g = &s.w.g;
+    let settings = "/api/v1/admin/downloader/settings";
+    let pause = "/api/v1/admin/downloader/pause";
+    let defaults = g.send(get(settings), 200).await;
+    assert_eq!(
+        defaults.json["verify"],
+        json!("header"),
+        "{}",
+        defaults.json
+    );
+    let body = json!({"speed_limit_bytes_per_second": 5_000_000, "verify": "full", "repair": "off",
+        "on_unhealthy": "nothing", "fast_start": {"fast_start": false},
+        "prefetch": {"prefetch_hover": false, "prefetch_connections": 3}});
+    let saved = g.send(put(settings).json(body), 200).await;
+    assert_eq!(saved.json["verify"], json!("full"), "{}", saved.json);
+    let read = g.send(get(settings), 200).await;
+    assert_eq!(read.json, saved.json);
+    g.send(
+        put(settings).json(json!({"speed_limit_bytes_per_second": 1})),
+        400,
+    )
+    .await;
+    g.send(put(settings).json(json!({"verify": "never"})), 400)
+        .await;
+
+    let paused = g.send(put(pause).json(json!({"minutes": 15})), 200).await;
+    assert_eq!(paused.json["paused"], json!(true), "{}", paused.json);
+    assert!(paused.json["resume_at"].is_string(), "{}", paused.json);
+    let held = g.send(put(pause).json(json!({"minutes": null})), 200).await;
+    assert_eq!(held.json["resume_at"], json!(null), "{}", held.json);
+    g.send(put(pause).json(json!({"minutes": 0})), 400).await;
+    g.send(put(pause).json(json!({"minutes": 1441})), 400).await;
+    let resumed = g.send(delete(pause), 200).await;
+    assert_eq!(resumed.json, json!({"paused": false, "resume_at": null}));
     s.w.g.report()
 }
 

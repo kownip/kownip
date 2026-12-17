@@ -8,9 +8,9 @@ use serde::{Deserialize, Serialize};
 
 use moss_download::fast_start;
 use moss_download::indexer::{check_base_url, Feed, IndexerKind};
-use moss_download::{
-    ClientKind, Connection, OnImportFailure, OnUnhealthy, Repair, Verify, DEFAULT_CATEGORY,
-};
+use moss_download::{ClientKind, Connection, OnImportFailure, DEFAULT_CATEGORY};
+
+use super::downloader::DownloaderSettings;
 use moss_platform::api::{self, ErrorCode, Expected, Got, Invalid};
 use moss_platform::secrets::Secret;
 
@@ -201,16 +201,6 @@ pub struct ClientSettings {
     /// The built-in Usenet engine: connections to open to the provider.
     #[serde(default)]
     pub connections: Option<u32>,
-    /// The built-in Usenet engine: how many articles a grab checks. `None`
-    /// for other kinds, and for a client saved before the setting (it
-    /// works as `full`).
-    #[serde(default)]
-    pub verify: Option<Verify>,
-    /// The built-in Usenet engine: what a failed health check does. `None`
-    /// for other kinds, and for a client saved before the setting (it
-    /// works as `research`).
-    #[serde(default)]
-    pub on_unhealthy: Option<OnUnhealthy>,
     /// What a finished download that cannot be imported does. `None` for a
     /// client saved before the setting (it works as `wait`).
     #[serde(default)]
@@ -219,110 +209,15 @@ pub struct ClientSettings {
     /// before the setting (it works as `true`).
     #[serde(default)]
     pub redownload_failed: Option<bool>,
-    /// The built-in Usenet engine: whether a failed health check repairs
-    /// from PAR2 first. `None` for other kinds, and for a client saved
-    /// before the setting (it works as `on`).
-    #[serde(default)]
-    pub repair: Option<Repair>,
     /// Tags: a title's grabs go to the client only when it has none or
     /// shares one with the title (`acquisition::tags`).
     #[serde(default)]
     pub tags: Vec<String>,
-    /// The built-in Usenet engine: fast start and download ahead. All
-    /// `None` for other kinds; a field missing from a stored client takes
-    /// its default.
-    #[serde(flatten)]
-    pub fast_start: FastStartFields,
-}
-
-/// The fast start settings of a built-in Usenet client as stored and sent
-/// (flat in the client's JSON). See [`fast_start::Settings`].
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct FastStartFields {
-    #[serde(default)]
-    pub fast_start: Option<bool>,
-    #[serde(default)]
-    pub fast_start_bytes: Option<u64>,
-    #[serde(default)]
-    pub fast_start_head_bytes: Option<u64>,
-    #[serde(default)]
-    pub fast_start_tail_bytes: Option<u64>,
-    #[serde(default)]
-    pub fast_start_max_age_days: Option<u32>,
-    #[serde(default)]
-    pub prefetch_continue: Option<bool>,
-    #[serde(default)]
-    pub prefetch_next_episode: Option<bool>,
-    #[serde(default)]
-    pub prefetch_hover: Option<bool>,
-    #[serde(default)]
-    pub prefetch_title_open: Option<bool>,
-    #[serde(default)]
-    pub prefetch_connections: Option<u32>,
-    #[serde(default)]
-    pub prefetch_hover_dwell_ms: Option<u32>,
-    #[serde(default)]
-    pub prefetch_per_minute: Option<u32>,
+    /// The built-in Usenet engine: connections kept open when idle, inside
+    /// `connections`. `None` for other kinds, and for a client saved before
+    /// the setting (it works as the default).
     #[serde(default)]
     pub idle_connections: Option<u32>,
-}
-
-impl FastStartFields {
-    /// The settings, with defaults for missing fields, for a client with
-    /// `connections` in all.
-    pub fn resolve(&self, connections: u32) -> fast_start::Settings {
-        let d = fast_start::Settings::default();
-        fast_start::Settings {
-            fast_start: self.fast_start.unwrap_or(d.fast_start),
-            fast_start_bytes: self.fast_start_bytes.unwrap_or(d.fast_start_bytes),
-            fast_start_head_bytes: self
-                .fast_start_head_bytes
-                .unwrap_or(d.fast_start_head_bytes),
-            fast_start_tail_bytes: self
-                .fast_start_tail_bytes
-                .unwrap_or(d.fast_start_tail_bytes),
-            fast_start_max_age_days: self
-                .fast_start_max_age_days
-                .unwrap_or(d.fast_start_max_age_days),
-            prefetch_continue: self.prefetch_continue.unwrap_or(d.prefetch_continue),
-            prefetch_next_episode: self
-                .prefetch_next_episode
-                .unwrap_or(d.prefetch_next_episode),
-            prefetch_hover: self.prefetch_hover.unwrap_or(d.prefetch_hover),
-            prefetch_title_open: self.prefetch_title_open.unwrap_or(d.prefetch_title_open),
-            prefetch_connections: self.prefetch_connections.unwrap_or(
-                d.prefetch_connections
-                    .min(fast_start::max_prefetch_connections(connections)),
-            ),
-            prefetch_hover_dwell_ms: self
-                .prefetch_hover_dwell_ms
-                .unwrap_or(d.prefetch_hover_dwell_ms),
-            prefetch_per_minute: self.prefetch_per_minute.unwrap_or(d.prefetch_per_minute),
-            idle_connections: self.idle_connections.unwrap_or(
-                d.idle_connections
-                    .min(fast_start::max_idle_connections(connections)),
-            ),
-        }
-    }
-
-    /// Every field set from `settings`.
-    pub fn of(settings: &fast_start::Settings) -> FastStartFields {
-        FastStartFields {
-            fast_start: Some(settings.fast_start),
-            fast_start_bytes: Some(settings.fast_start_bytes),
-            fast_start_head_bytes: Some(settings.fast_start_head_bytes),
-            fast_start_tail_bytes: Some(settings.fast_start_tail_bytes),
-            fast_start_max_age_days: Some(settings.fast_start_max_age_days),
-            prefetch_continue: Some(settings.prefetch_continue),
-            prefetch_next_episode: Some(settings.prefetch_next_episode),
-            prefetch_hover: Some(settings.prefetch_hover),
-            prefetch_title_open: Some(settings.prefetch_title_open),
-            prefetch_connections: Some(settings.prefetch_connections),
-            prefetch_hover_dwell_ms: Some(settings.prefetch_hover_dwell_ms),
-            prefetch_per_minute: Some(settings.prefetch_per_minute),
-            idle_connections: Some(settings.idle_connections),
-        }
-    }
 }
 
 impl ClientSettings {
@@ -332,9 +227,11 @@ impl ClientSettings {
             .unwrap_or(moss_download::engine_usenet::DEFAULT_CONNECTIONS as u32)
     }
 
-    /// The fast start settings, with defaults for missing fields.
-    pub fn fast_start_settings(&self) -> fast_start::Settings {
-        self.fast_start.resolve(self.effective_connections())
+    /// What the engine of this client's server runs on: the downloader's
+    /// fast start and download ahead settings and the client's own idle
+    /// connections.
+    pub fn engine_settings(&self, downloader: &DownloaderSettings) -> fast_start::Settings {
+        downloader.engine_settings(self.effective_connections(), self.idle_connections)
     }
 
     /// The kind; settings are checked before they are stored.
@@ -342,8 +239,9 @@ impl ClientSettings {
         ClientKind::from_key(&self.kind).unwrap_or(ClientKind::Sabnzbd)
     }
 
-    /// How to reach the client with `secret`.
-    pub fn connection(&self, secret: &Secret) -> Connection {
+    /// How to reach the client with `secret`; `downloader` supplies what the
+    /// built-in Usenet engine takes from the downloader, not the client.
+    pub fn connection(&self, secret: &Secret, downloader: &DownloaderSettings) -> Connection {
         Connection {
             host: self.host.clone(),
             port: self.port,
@@ -358,8 +256,8 @@ impl ClientSettings {
             seed_ratio: self.seed_ratio,
             seed_minutes: self.seed_minutes,
             connections: self.connections,
-            verify: self.verify.unwrap_or_default(),
-            fast_start: self.fast_start_settings(),
+            verify: downloader.verify,
+            fast_start: self.engine_settings(downloader),
         }
     }
 }
@@ -471,269 +369,13 @@ pub struct ClientInput {
     #[serde(default)]
     connections: Option<i64>,
     #[serde(default)]
-    verify: Option<String>,
-    #[serde(default)]
-    on_unhealthy: Option<String>,
-    #[serde(default)]
     on_import_failure: Option<String>,
     #[serde(default)]
     redownload_failed: Option<bool>,
     #[serde(default)]
-    repair: Option<String>,
-    #[serde(default)]
     tags: Vec<String>,
     #[serde(default)]
-    fast_start: Option<bool>,
-    #[serde(default)]
-    fast_start_bytes: Option<i64>,
-    #[serde(default)]
-    fast_start_head_bytes: Option<i64>,
-    #[serde(default)]
-    fast_start_tail_bytes: Option<i64>,
-    #[serde(default)]
-    fast_start_max_age_days: Option<i64>,
-    #[serde(default)]
-    prefetch_continue: Option<bool>,
-    #[serde(default)]
-    prefetch_next_episode: Option<bool>,
-    #[serde(default)]
-    prefetch_hover: Option<bool>,
-    #[serde(default)]
-    prefetch_title_open: Option<bool>,
-    #[serde(default)]
-    prefetch_connections: Option<i64>,
-    #[serde(default)]
-    prefetch_hover_dwell_ms: Option<i64>,
-    #[serde(default)]
-    prefetch_per_minute: Option<i64>,
-    #[serde(default)]
     idle_connections: Option<i64>,
-}
-
-/// The fast start fields of a client body, as sent.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct FastStartInput {
-    pub fast_start: Option<bool>,
-    pub fast_start_bytes: Option<i64>,
-    pub fast_start_head_bytes: Option<i64>,
-    pub fast_start_tail_bytes: Option<i64>,
-    pub fast_start_max_age_days: Option<i64>,
-    pub prefetch_continue: Option<bool>,
-    pub prefetch_next_episode: Option<bool>,
-    pub prefetch_hover: Option<bool>,
-    pub prefetch_title_open: Option<bool>,
-    pub prefetch_connections: Option<i64>,
-    pub prefetch_hover_dwell_ms: Option<i64>,
-    pub prefetch_per_minute: Option<i64>,
-    pub idle_connections: Option<i64>,
-}
-
-impl FastStartInput {
-    /// The name of the first field sent.
-    fn first_sent(&self) -> Option<&'static str> {
-        let flags = [
-            ("fast_start", self.fast_start.is_some()),
-            ("fast_start_bytes", self.fast_start_bytes.is_some()),
-            (
-                "fast_start_head_bytes",
-                self.fast_start_head_bytes.is_some(),
-            ),
-            (
-                "fast_start_tail_bytes",
-                self.fast_start_tail_bytes.is_some(),
-            ),
-            (
-                "fast_start_max_age_days",
-                self.fast_start_max_age_days.is_some(),
-            ),
-            ("prefetch_continue", self.prefetch_continue.is_some()),
-            (
-                "prefetch_next_episode",
-                self.prefetch_next_episode.is_some(),
-            ),
-            ("prefetch_hover", self.prefetch_hover.is_some()),
-            ("prefetch_title_open", self.prefetch_title_open.is_some()),
-            ("prefetch_connections", self.prefetch_connections.is_some()),
-            (
-                "prefetch_hover_dwell_ms",
-                self.prefetch_hover_dwell_ms.is_some(),
-            ),
-            ("prefetch_per_minute", self.prefetch_per_minute.is_some()),
-            ("idle_connections", self.idle_connections.is_some()),
-        ];
-        flags
-            .into_iter()
-            .find(|(_, sent)| *sent)
-            .map(|(name, _)| name)
-    }
-}
-
-/// `value` when it runs from `min` to `max`; `None` when not sent.
-fn bounded(
-    code: ErrorCode,
-    field: &'static str,
-    value: Option<i64>,
-    min: u64,
-    max: u64,
-    message: impl FnOnce() -> String,
-) -> Result<Option<u64>, api::Error> {
-    let Some(v) = value else {
-        return Ok(None);
-    };
-    u64::try_from(v)
-        .ok()
-        .filter(|v| (min..=max).contains(v))
-        .map(Some)
-        .ok_or_else(|| {
-            Invalid::new(field, Expected::Integer, Got::OutOfRange)
-                .range(min, max)
-                .error(code, message())
-        })
-}
-
-/// Checks the fast start fields of a client. `usenet`: the client is the
-/// built-in Usenet engine, with `connections` in all; others take none of
-/// the fields. `ceiling` is the largest budget the data volume allows
-/// ([`fast_start::ceiling`]; `None` when unknown), asked only when a budget
-/// is sent. A field not sent takes its default.
-pub fn check_fast_start(
-    code: ErrorCode,
-    usenet: bool,
-    connections: u32,
-    input: &FastStartInput,
-    ceiling: impl FnOnce() -> Option<u64>,
-) -> Result<FastStartFields, api::Error> {
-    use fast_start::{GB, MIB};
-    if !usenet {
-        if let Some(field) = input.first_sent() {
-            return Err(Invalid::new(field, Expected::Integer, Got::Malformed)
-                .error(code, format!("{field} is only for the usenet kind")));
-        }
-        return Ok(FastStartFields::default());
-    }
-    let max_bytes = match input.fast_start_bytes {
-        Some(_) => ceiling().unwrap_or(u64::MAX),
-        None => u64::MAX,
-    };
-    let bytes = bounded(
-        code,
-        "fast_start_bytes",
-        input.fast_start_bytes,
-        fast_start::MIN_BYTES,
-        max_bytes,
-        || {
-            if max_bytes < fast_start::MIN_BYTES {
-                format!(
-                    "fast_start_bytes cannot be set: the data volume has less than {} GB free",
-                    (fast_start::MIN_BYTES + fast_start::KEEP_FREE_BYTES) / GB
-                )
-            } else {
-                format!(
-                    "fast_start_bytes runs from {} GB to {max_bytes} bytes (the free space of the data volume plus what the store holds, less {} GB)",
-                    fast_start::MIN_BYTES / GB,
-                    fast_start::KEEP_FREE_BYTES / GB
-                )
-            }
-        },
-    )?;
-    let head = bounded(
-        code,
-        "fast_start_head_bytes",
-        input.fast_start_head_bytes,
-        fast_start::MIN_HEAD_BYTES,
-        fast_start::MAX_HEAD_BYTES,
-        || {
-            format!(
-                "fast_start_head_bytes runs from {} MiB to {} MiB",
-                fast_start::MIN_HEAD_BYTES / MIB,
-                fast_start::MAX_HEAD_BYTES / MIB
-            )
-        },
-    )?;
-    let tail = bounded(
-        code,
-        "fast_start_tail_bytes",
-        input.fast_start_tail_bytes,
-        0,
-        fast_start::MAX_TAIL_BYTES,
-        || {
-            format!(
-                "fast_start_tail_bytes runs from 0 to {} MiB",
-                fast_start::MAX_TAIL_BYTES / MIB
-            )
-        },
-    )?;
-    let small = |field: &'static str, value: Option<i64>, min: u32, max: u32, message: String| {
-        bounded(code, field, value, min.into(), max.into(), || message).map(|v| v.map(|v| v as u32))
-    };
-    let max_age = small(
-        "fast_start_max_age_days",
-        input.fast_start_max_age_days,
-        0,
-        fast_start::MAX_AGE_DAYS,
-        format!(
-            "fast_start_max_age_days runs from 0 (off) to {}",
-            fast_start::MAX_AGE_DAYS
-        ),
-    )?;
-    let max_prefetch = fast_start::max_prefetch_connections(connections);
-    let prefetch_connections = small(
-        "prefetch_connections",
-        input.prefetch_connections,
-        1,
-        max_prefetch,
-        format!(
-            "prefetch_connections runs from 1 to {max_prefetch} (at most {}, and fewer than connections)",
-            fast_start::MAX_PREFETCH_CONNECTIONS
-        ),
-    )?;
-    let dwell = small(
-        "prefetch_hover_dwell_ms",
-        input.prefetch_hover_dwell_ms,
-        0,
-        fast_start::MAX_HOVER_DWELL_MS,
-        format!(
-            "prefetch_hover_dwell_ms runs from 0 to {}",
-            fast_start::MAX_HOVER_DWELL_MS
-        ),
-    )?;
-    let per_minute = small(
-        "prefetch_per_minute",
-        input.prefetch_per_minute,
-        1,
-        fast_start::MAX_PER_MINUTE,
-        format!(
-            "prefetch_per_minute runs from 1 to {}",
-            fast_start::MAX_PER_MINUTE
-        ),
-    )?;
-    let max_idle = fast_start::max_idle_connections(connections);
-    let idle = small(
-        "idle_connections",
-        input.idle_connections,
-        0,
-        max_idle,
-        format!(
-            "idle_connections runs from 0 to {max_idle} (at most {}, and no more than connections)",
-            fast_start::MAX_PREFETCH_CONNECTIONS
-        ),
-    )?;
-    let sent = FastStartFields {
-        fast_start: input.fast_start,
-        fast_start_bytes: bytes,
-        fast_start_head_bytes: head,
-        fast_start_tail_bytes: tail,
-        fast_start_max_age_days: max_age,
-        prefetch_continue: input.prefetch_continue,
-        prefetch_next_episode: input.prefetch_next_episode,
-        prefetch_hover: input.prefetch_hover,
-        prefetch_title_open: input.prefetch_title_open,
-        prefetch_connections,
-        prefetch_hover_dwell_ms: dwell,
-        prefetch_per_minute: per_minute,
-        idle_connections: idle,
-    };
-    Ok(FastStartFields::of(&sent.resolve(connections)))
 }
 
 fn text_error(code: ErrorCode, field: &'static str, got: Got, max: usize) -> api::Error {
@@ -954,15 +596,6 @@ impl IndexerInput {
 impl ClientInput {
     /// The checked settings and the secret (`None`: keep the stored one).
     pub fn check(&self) -> Result<(ClientSettings, Option<Secret>), api::Error> {
-        self.check_in(None)
-    }
-
-    /// Like [`check`](Self::check), also checking the fast-start budget
-    /// ceiling against `usenet_folder` when provided.
-    pub fn check_in(
-        &self,
-        usenet_folder: Option<&std::path::Path>,
-    ) -> Result<(ClientSettings, Option<Secret>), api::Error> {
         const CODE: ErrorCode = crate::codes::INVALID_DOWNLOAD_CLIENT;
         let name = text(CODE, "name", &self.name, MAX_NAME, true)?;
         let kind = ClientKind::from_key(self.kind.trim())
@@ -1025,42 +658,6 @@ impl ClientInput {
                 )
             }
         };
-        let verify = match (kind == ClientKind::BuiltinUsenet, self.verify.as_deref()) {
-            (true, None) => Some(Verify::default()),
-            (true, Some(v)) => Some(Verify::from_key(v.trim()).ok_or_else(|| {
-                let keys = Verify::ALL.map(Verify::key);
-                Invalid::new("verify", Expected::OneOf, Got::Unknown)
-                    .allowed(keys)
-                    .error(CODE, format!("verify must be one of {}", keys.join(", ")))
-            })?),
-            (false, None) => None,
-            (false, Some(_)) => {
-                return Err(Invalid::new("verify", Expected::OneOf, Got::Malformed)
-                    .error(CODE, "verify is only for the usenet kind"))
-            }
-        };
-        let on_unhealthy = match (
-            kind == ClientKind::BuiltinUsenet,
-            self.on_unhealthy.as_deref(),
-        ) {
-            (true, None) => Some(OnUnhealthy::default()),
-            (true, Some(v)) => Some(OnUnhealthy::from_key(v.trim()).ok_or_else(|| {
-                let keys = OnUnhealthy::ALL.map(OnUnhealthy::key);
-                Invalid::new("on_unhealthy", Expected::OneOf, Got::Unknown)
-                    .allowed(keys)
-                    .error(
-                        CODE,
-                        format!("on_unhealthy must be one of {}", keys.join(", ")),
-                    )
-            })?),
-            (false, None) => None,
-            (false, Some(_)) => {
-                return Err(
-                    Invalid::new("on_unhealthy", Expected::OneOf, Got::Malformed)
-                        .error(CODE, "on_unhealthy is only for the usenet kind"),
-                )
-            }
-        };
         let on_import_failure = match self.on_import_failure.as_deref() {
             None => Some(OnImportFailure::default()),
             Some(v) => Some(OnImportFailure::from_key(v.trim()).ok_or_else(|| {
@@ -1072,20 +669,6 @@ impl ClientInput {
                         format!("on_import_failure must be one of {}", keys.join(", ")),
                     )
             })?),
-        };
-        let repair = match (kind == ClientKind::BuiltinUsenet, self.repair.as_deref()) {
-            (true, None) => Some(Repair::default()),
-            (true, Some(v)) => Some(Repair::from_key(v.trim()).ok_or_else(|| {
-                let keys = Repair::ALL.map(Repair::key);
-                Invalid::new("repair", Expected::OneOf, Got::Unknown)
-                    .allowed(keys)
-                    .error(CODE, format!("repair must be one of {}", keys.join(", ")))
-            })?),
-            (false, None) => None,
-            (false, Some(_)) => {
-                return Err(Invalid::new("repair", Expected::OneOf, Got::Malformed)
-                    .error(CODE, "repair is only for the usenet kind"))
-            }
         };
         let watch_folder = folder("watch_folder", &self.watch_folder)?;
         let completed_folder = folder("completed_folder", &self.completed_folder)?;
@@ -1122,18 +705,34 @@ impl ClientInput {
         } else {
             category
         };
-        let usenet = kind == ClientKind::BuiltinUsenet;
-        let provider = moss_download::engine_usenet::provider_key(&host, port, &username);
-        let fast_start = check_fast_start(
-            CODE,
-            usenet,
-            connections.unwrap_or(moss_download::engine_usenet::DEFAULT_CONNECTIONS as u32),
-            &self.fast_start_input(),
-            || {
-                let folder = usenet_folder?;
-                fast_start::ceiling(&fast_start::store_dir(folder, &provider))
-            },
-        )?;
+        let idle_connections = match (kind == ClientKind::BuiltinUsenet, self.idle_connections) {
+            (true, sent) => {
+                let all =
+                    connections.unwrap_or(moss_download::engine_usenet::DEFAULT_CONNECTIONS as u32);
+                let max = fast_start::max_idle_connections(all);
+                Some(match sent {
+                    None => fast_start::DEFAULT_IDLE_CONNECTIONS.min(max),
+                    Some(n) => u32::try_from(n).ok().filter(|n| *n <= max).ok_or_else(|| {
+                        Invalid::new("idle_connections", Expected::Integer, Got::OutOfRange)
+                            .range(0, u64::from(max))
+                            .error(
+                                CODE,
+                                format!(
+                                    "idle_connections runs from 0 to {max} (at most {}, and no more than connections)",
+                                    fast_start::MAX_PREFETCH_CONNECTIONS
+                                ),
+                            )
+                    })?,
+                })
+            }
+            (false, None) => None,
+            (false, Some(_)) => {
+                return Err(
+                    Invalid::new("idle_connections", Expected::Integer, Got::Malformed)
+                        .error(CODE, "idle_connections is only for the usenet kind"),
+                )
+            }
+        };
         let settings = ClientSettings {
             name,
             kind: kind.key().to_string(),
@@ -1153,33 +752,12 @@ impl ClientInput {
             seed_ratio,
             seed_minutes,
             connections,
-            verify,
-            on_unhealthy,
             on_import_failure,
             redownload_failed: Some(self.redownload_failed.unwrap_or(true)),
-            repair,
             tags: crate::tags::check(CODE, "tags", &self.tags)?,
-            fast_start,
+            idle_connections,
         };
         Ok((settings, secret(CODE, "secret", self.secret.as_deref())?))
-    }
-
-    fn fast_start_input(&self) -> FastStartInput {
-        FastStartInput {
-            fast_start: self.fast_start,
-            fast_start_bytes: self.fast_start_bytes,
-            fast_start_head_bytes: self.fast_start_head_bytes,
-            fast_start_tail_bytes: self.fast_start_tail_bytes,
-            fast_start_max_age_days: self.fast_start_max_age_days,
-            prefetch_continue: self.prefetch_continue,
-            prefetch_next_episode: self.prefetch_next_episode,
-            prefetch_hover: self.prefetch_hover,
-            prefetch_title_open: self.prefetch_title_open,
-            prefetch_connections: self.prefetch_connections,
-            prefetch_hover_dwell_ms: self.prefetch_hover_dwell_ms,
-            prefetch_per_minute: self.prefetch_per_minute,
-            idle_connections: self.idle_connections,
-        }
     }
 }
 

@@ -62,7 +62,13 @@ pub(super) async fn get_fast_start(
     Path(id): Path<String>,
 ) -> Result<Response, Failure> {
     let (stored, key) = h.usenet_client(&id).await?;
-    let settings = stored.settings.fast_start_settings();
+    let downloader = h
+        .store
+        .downloader()
+        .get()
+        .await
+        .map_err(Failure::internal)?;
+    let settings = stored.settings.engine_settings(&downloader);
     let (stats, running, ceiling_bytes) = match &h.usenet {
         Some(usenet) => {
             let (stats, running) = usenet.fast_start_stats(&key, settings).await;

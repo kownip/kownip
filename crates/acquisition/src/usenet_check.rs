@@ -472,15 +472,14 @@ async fn load_servers(
     limit: Option<usize>,
     cap_with_db: bool,
 ) -> Result<Vec<Server>, String> {
-    let clients = crate::clients::store::Store::new(db.clone())
-        .list_clients()
-        .await
-        .map_err(|e| e.to_string())?;
+    let store = crate::clients::store::Store::new(db.clone());
+    let clients = store.list_clients().await.map_err(|e| e.to_string())?;
+    let downloader = store.downloader().get().await.map_err(|e| e.to_string())?;
     let mut servers: Vec<Server> = clients
         .iter()
         .filter(|c| c.settings.client_kind() == moss_download::ClientKind::BuiltinUsenet)
         .filter(|c| c.settings.enabled)
-        .map(|c| Server::of(&c.settings.connection(&c.secret)))
+        .map(|c| Server::of(&c.settings.connection(&c.secret, &downloader)))
         .collect();
     if servers.is_empty() {
         return Err("no enabled usenet download client in the database".into());

@@ -86,10 +86,11 @@ impl Activity {
             }
             let answer = match clients.get_client(client_id).await {
                 Ok(stored) => {
+                    let downloader = clients.downloader().get().await?;
                     let kind = stored.settings.client_kind();
                     let adapter = moss_download::build_with(
                         kind,
-                        g.connection(&stored),
+                        g.connection(&stored, &downloader),
                         http.clone(),
                         usenet,
                     );

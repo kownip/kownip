@@ -9,6 +9,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 
 use super::blocklist::Blocklist;
+use super::clients::downloader::DownloaderSettings;
 use super::grab::{state, GrabRecord, GrabStore};
 use super::import::{Importer, Libraries, LibraryRoot, Target};
 use super::poll::Poller;
@@ -43,7 +44,7 @@ impl Libraries for Libs {
     }
 }
 
-fn client(port: u16, verify: Option<Verify>) -> ClientSettings {
+fn client(port: u16) -> ClientSettings {
     ClientSettings {
         name: "Usenet".into(),
         kind: "usenet".into(),
@@ -63,13 +64,10 @@ fn client(port: u16, verify: Option<Verify>) -> ClientSettings {
         seed_ratio: None,
         seed_minutes: None,
         connections: Some(4),
-        verify,
-        on_unhealthy: None,
         on_import_failure: None,
         redownload_failed: None,
-        repair: None,
         tags: Vec::new(),
-        fast_start: Default::default(),
+        idle_connections: None,
     }
 }
 
@@ -93,17 +91,25 @@ async fn grab_and_poll_with(prefix: &str, verify: Option<Verify>, missing: &[usi
     let r = release(prefix);
     let nntp = LoopbackServer::start(r.served(missing)).await.unwrap();
     let db = dbtest::open_test_db().await;
-    let settings = client(nntp.addr().port(), verify);
+    let settings = client(nntp.addr().port());
     let secret = Secret::new("");
     let store = Store::new(db.db().clone());
     store
         .create_client("u0", &settings, &secret, Timestamp::now())
         .await
         .unwrap();
+    store
+        .downloader()
+        .put(&DownloaderSettings {
+            verify: verify.unwrap_or_default(),
+            ..DownloaderSettings::default()
+        })
+        .await
+        .unwrap();
     sync_runtime(&db, &usenet).await.unwrap();
     let adapter = moss_download::build_with(
         ClientKind::BuiltinUsenet,
-        settings.connection(&secret),
+        store.connection(&settings, &secret).await.unwrap(),
         reqwest::Client::new(),
         Some(&usenet),
     );
@@ -343,18 +349,26 @@ async fn end_to_end_on_demand_grab_keeps_the_post_list_and_reads_byte_exact() {
     ));
     let nntp = LoopbackServer::start(r.served(&[])).await.unwrap();
     let db = dbtest::open_test_db().await;
-    let settings = client(nntp.addr().port(), Some(Verify::Full));
+    let settings = client(nntp.addr().port());
     let secret = Secret::new("");
     let store = Store::new(db.db().clone());
     store
         .create_client("u0", &settings, &secret, Timestamp::now())
         .await
         .unwrap();
+    store
+        .downloader()
+        .put(&DownloaderSettings {
+            verify: Verify::Full,
+            ..DownloaderSettings::default()
+        })
+        .await
+        .unwrap();
     sync_runtime(&db, &usenet).await.unwrap();
 
     let adapter = moss_download::build_with(
         ClientKind::BuiltinUsenet,
-        settings.connection(&secret),
+        store.connection(&settings, &secret).await.unwrap(),
         reqwest::Client::new(),
         Some(&usenet),
     );
@@ -478,9 +492,17 @@ async fn a_stream_is_portable_across_client_replacement() {
     let db = dbtest::open_test_db().await;
     let store = Store::new(db.db().clone());
     let secret = Secret::new("");
-    let settings_a = client(nntp_a.addr().port(), Some(Verify::Full));
+    let settings_a = client(nntp_a.addr().port());
     store
         .create_client("ua", &settings_a, &secret, Timestamp::now())
+        .await
+        .unwrap();
+    store
+        .downloader()
+        .put(&DownloaderSettings {
+            verify: Verify::Full,
+            ..DownloaderSettings::default()
+        })
         .await
         .unwrap();
     sync_runtime(&db, &usenet).await.unwrap();
@@ -488,7 +510,7 @@ async fn a_stream_is_portable_across_client_replacement() {
     // Import via client A.
     let adapter = moss_download::build_with(
         ClientKind::BuiltinUsenet,
-        settings_a.connection(&secret),
+        store.connection(&settings_a, &secret).await.unwrap(),
         reqwest::Client::new(),
         Some(&usenet),
     );
@@ -515,7 +537,9 @@ async fn a_stream_is_portable_across_client_replacement() {
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     let files = usenet
-        .engine(&engine_usenet::Server::of(&settings_a.connection(&secret)))
+        .engine(&engine_usenet::Server::of(
+            &store.connection(&settings_a, &secret).await.unwrap(),
+        ))
         .await
         .unwrap()
         .files(&job)
@@ -534,7 +558,7 @@ async fn a_stream_is_portable_across_client_replacement() {
     drop(nntp_a);
     store.delete_client("ua").await.unwrap();
     let nntp_b = LoopbackServer::start(r.served(&[])).await.unwrap();
-    let settings_b = client(nntp_b.addr().port(), Some(Verify::Full));
+    let settings_b = client(nntp_b.addr().port());
     store
         .create_client("ub", &settings_b, &secret, Timestamp::now())
         .await

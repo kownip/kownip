@@ -97,6 +97,7 @@ areas! {
     detection_off: segments::detection_off,
     device_sign_in: device_signin::run,
     download_clients: acquisition::download_clients,
+    downloader: acquisition::downloader,
     event_stream: events::run,
     exports: exports::run,
     first_setup: accounts::first_setup,

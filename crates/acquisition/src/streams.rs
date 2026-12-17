@@ -169,12 +169,15 @@ async fn source(
                 .list_clients()
                 .await
                 .map_err(|e| OpenError::Failed(format!("cannot read the download clients: {e}")))?;
+            let downloader = clients.downloader().get().await.map_err(|e| {
+                OpenError::Failed(format!("cannot read the downloader settings: {e}"))
+            })?;
             let servers: Vec<engine_usenet::Server> = list
                 .into_iter()
                 .filter(|c| {
                     c.settings.client_kind() == ClientKind::BuiltinUsenet && c.settings.enabled
                 })
-                .map(|c| engine_usenet::Server::of(&c.settings.connection(&c.secret)))
+                .map(|c| engine_usenet::Server::of(&c.settings.connection(&c.secret, &downloader)))
                 .collect();
             if servers.is_empty() {
                 Err(Unavailable::ProviderRemoved.into())

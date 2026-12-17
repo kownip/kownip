@@ -523,6 +523,7 @@ async fn the_acquisition_defaults_keep_the_old_first_by_name_choice() {
         .await
         .unwrap();
     assert_eq!(row.get::<Option<String>>("shows_library_id").unwrap(), None);
+}
 
 /// A stored download client body as the server wrote it before
 /// `0006_downloader_settings`: the engine settings sit in the client's JSON.

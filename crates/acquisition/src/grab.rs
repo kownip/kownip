@@ -15,6 +15,7 @@ use thiserror::Error;
 
 use super::health::{Health, HitKind};
 use super::search::MatchedFormat;
+use crate::clients::downloader::DownloaderSettings;
 use crate::clients::model::ClientSettings;
 use crate::clients::store::{Store as ClientStore, Stored};
 use moss_download::{Grab, GrabSource};
@@ -169,8 +170,12 @@ impl GrabRecord {
     /// The connection to reach this grab in `client` (its client): the
     /// client's settings, in the category the grab was sent with. A change
     /// of the client's category so does not lose open downloads.
-    pub fn connection(&self, client: &Stored<ClientSettings>) -> moss_download::Connection {
-        let mut connection = client.settings.connection(&client.secret);
+    pub fn connection(
+        &self,
+        client: &Stored<ClientSettings>,
+        downloader: &DownloaderSettings,
+    ) -> moss_download::Connection {
+        let mut connection = client.settings.connection(&client.secret, downloader);
         if let Some(category) = self.category.as_deref().filter(|c| !c.trim().is_empty()) {
             connection.category = category.to_string();
         }
@@ -1061,7 +1066,13 @@ impl Grabber {
                 });
             }
         };
-        let connection = client.settings.connection(&client.secret);
+        let downloader = self
+            .clients
+            .downloader()
+            .get()
+            .await
+            .map_err(|e| GrabError::Store(e.to_string()))?;
+        let connection = client.settings.connection(&client.secret, &downloader);
         let category = connection.category().to_string();
         let adapter = moss_download::build_with(
             client.settings.client_kind(),

@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use tower::ServiceExt as _;
 
 use moss_acquisition::client_redownload::Plan;
-use moss_acquisition::clients::model::{ClientSettings, FastStartFields};
+use moss_acquisition::clients::model::ClientSettings;
 use moss_acquisition::clients::store::Store as ClientStore;
 use moss_acquisition::grab::{state as grab_state, GrabRecord, GrabStore};
 use moss_acquisition::testing::client_dependents::{
@@ -108,10 +108,7 @@ impl Env {
 }
 
 fn no_idle(mut s: ClientSettings) -> ClientSettings {
-    s.fast_start = FastStartFields {
-        idle_connections: Some(0),
-        ..FastStartFields::default()
-    };
+    s.idle_connections = Some(0);
     s
 }
 
@@ -241,7 +238,7 @@ async fn deleting_one_of_two_usenet_clients_with_different_providers_needs_no_de
     );
 
     // Keep fast-start data in B's store to prove deleting A does not touch it.
-    let b_server = Server::of(&b.connection(&Secret::new("p")));
+    let b_server = Server::of(&b.connection(&Secret::new("p"), &Default::default()));
     let b_engine = env.usenet.engine(&b_server).await.unwrap();
     let b_store = Arc::clone(b_engine.fast_start().unwrap());
     b_store.put("aa01", 1024, 0, &[9u8; 64]);
@@ -292,7 +289,7 @@ async fn deleting_one_of_two_usenet_clients_with_different_providers_needs_no_de
     assert!(env.usenet.running(&b_server.key()).await.is_some());
     assert!(b_dir.exists());
     assert_eq!(
-        fast_start::disk_stats(&b_dir, &b.fast_start_settings()).bytes,
+        fast_start::disk_stats(&b_dir, &b.engine_settings(&Default::default())).bytes,
         b_store.stats().bytes
     );
 
