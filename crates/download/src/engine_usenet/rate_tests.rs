@@ -1,5 +1,5 @@
-//! The download rate: the meter with fixed instants, and the rate and time
-//! left that the engine lists for a downloading job.
+//! The download rate: the meter with fixed instants, and the time left that
+//! the engine lists for a downloading job.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -174,7 +174,7 @@ fn item(engine: &UsenetEngine, id: &str, now: Instant) -> DownloadItem {
 }
 
 #[tokio::test]
-async fn a_downloading_job_lists_its_rate_and_time_left() {
+async fn a_downloading_job_lists_its_time_left() {
     let folder = tempfile::tempdir().unwrap();
     let engine = idle_engine(folder.path()).await;
     put_job(&engine, "job", 100 * MB);
@@ -182,10 +182,13 @@ async fn a_downloading_job_lists_its_rate_and_time_left() {
 
     let checking = item(&engine, "job", t0);
     assert_eq!(checking.status, ItemStatus::Checking);
-    assert_eq!(checking.rate, None, "a check has no rate");
+    assert_eq!(
+        checking.eta, None,
+        "a check that does not wait has no time left"
+    );
 
     engine.set_at("job", State::Downloading { done: 0 }, t0);
-    assert_eq!(item(&engine, "job", t0).rate, None, "nothing measured yet");
+    assert_eq!(item(&engine, "job", t0).eta, None, "nothing measured yet");
 
     // 20 MB in 2 s: 10 MB/s, 80 MB left, 8 s.
     engine.advance("job", 10 * MB, t0 + secs(1.0));
@@ -193,21 +196,19 @@ async fn a_downloading_job_lists_its_rate_and_time_left() {
     let now = item(&engine, "job", t0 + secs(2.0));
     assert_eq!(now.status, ItemStatus::Downloading);
     assert_eq!(now.remaining_bytes, Some(80 * MB));
-    assert_eq!(now.rate, Some(10 * MB));
     assert_eq!(now.eta, Some(Duration::from_secs(8)));
 
     // A stall: the rate falls to 0 and no time left is given.
     let stalled = item(&engine, "job", t0 + secs(2.0) + WINDOW + secs(0.1));
-    assert_eq!(stalled.rate, Some(0));
     assert_eq!(stalled.eta, None, "no time left at 0 bytes/s");
 
-    // The download starts again: the old rate is gone.
+    // The download starts again: the old rate is gone, and with it the time
+    // left.
     engine.set_at("job", State::Downloading { done: 0 }, t0 + secs(10.0));
-    assert_eq!(item(&engine, "job", t0 + secs(10.0)).rate, None);
+    assert_eq!(item(&engine, "job", t0 + secs(10.0)).eta, None);
 
     engine.set_at("job", State::Completed, t0 + secs(20.0));
     let done = item(&engine, "job", t0 + secs(20.0));
-    assert_eq!(done.rate, None, "a finished job has no rate");
     assert_eq!(done.eta, None);
 }
 
@@ -221,5 +222,5 @@ async fn advance_leaves_a_job_that_no_longer_downloads() {
     engine.advance("job", 5 * MB, t0 + secs(1.0));
     let failed = item(&engine, "job", t0 + secs(1.0));
     assert_eq!(failed.status, ItemStatus::Failed);
-    assert_eq!(failed.rate, None);
+    assert_eq!(failed.eta, None);
 }

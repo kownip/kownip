@@ -12946,8 +12946,6 @@ export interface components {
             total_bytes: number | null;
             remaining_bytes: number | null;
             eta_seconds: number | null;
-            /** @description While `downloading`, the download rate in bytes per second over the last few seconds, as the client measures it; null when the client does not report it or the item is not downloading. */
-            rate_bytes_per_second: number | null;
             /** @description As the client sees it. */
             output_path: string | null;
             /** @description As moss sees it, through the mappings. */
@@ -13491,8 +13489,6 @@ export interface components {
             total_bytes: number | null;
             remaining_bytes: number | null;
             eta_seconds: number | null;
-            /** @description While `downloading`, the download rate in bytes per second over the last few seconds, as the client measures it; null when the client does not report it or the item is not downloading. */
-            rate_bytes_per_second: number | null;
             message: string | null;
             seeding: boolean;
             /** @description While `checking`, the step the engine is on, as a label (for example "Checking articles"); null otherwise. */

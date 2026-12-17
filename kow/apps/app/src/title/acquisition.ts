@@ -391,7 +391,7 @@ export function useAcquisitionActions(titleId: string) {
   const setLive = useCallback((grabId: string, status: DownloadLive['status']) => {
     client.setQueryData(titleAcquisitionQuery(titleId).queryKey, (old) => old && {
       items: old.items.map((item) => (item.grab?.id === grabId
-        ? { ...item, grab: { ...item.grab, live: { total_bytes: null, remaining_bytes: null, eta_seconds: null, rate_bytes_per_second: null, message: null, seeding: false, step: null, step_percent: null, ...item.grab.live, status } } }
+        ? { ...item, grab: { ...item.grab, live: { total_bytes: null, remaining_bytes: null, eta_seconds: null, message: null, seeding: false, step: null, step_percent: null, ...item.grab.live, status } } }
         : item)),
     })
   }, [client, titleId])

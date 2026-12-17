@@ -10,7 +10,7 @@ import { type StatusTone, episodeLabel, episodeSort, statusWord, targetTitle } f
 import { QUEUE_TABLE } from './tables'
 import { useQueueRemove } from './useQueueRemove'
 import { requestTitle } from './requestModel'
-import { ACT_COLUMN, EPISODE_COLUMN, EpisodeCell, FORMATS_COLUMN, FormatsCell, QUALITY_COLUMN, QualityCell, STATUS_WIDTH, QueueActions, QueueStatusCell, StatusCell, TITLE_COLUMN, TitleCell, formatScore, formatsTitle } from './DownloadCells'
+import { ACT_COLUMN, EPISODE_COLUMN, EpisodeCell, FORMATS_COLUMN, FormatsCell, QUALITY_COLUMN, QualityCell, STATUS_COLUMN, QueueActions, QueueStatusCell, StatusCell, TITLE_COLUMN, TitleCell, actionsWidth, formatScore, formatsTitle } from './DownloadCells'
 import { GRABBED_COLUMN } from './HistoryPanels'
 
 /** A grab's state in the words of the queue and the history, for a grab the queue does not list now. */
@@ -69,11 +69,7 @@ export function GrabsPanel({ request, grab }: { request?: string; grab?: string 
     { ...QUALITY_COLUMN, render: (g) => <QualityCell g={g} />, cellTitle: (g) => g.quality_name ?? g.quality ?? undefined, sortValue: (g) => g.quality_name ?? g.quality ?? '' },
     { ...FORMATS_COLUMN, render: (g) => <FormatsCell g={g} />, cellTitle: (g) => formatsTitle(g), sortValue: (g) => formatScore(g) },
     {
-      id: 'status',
-      header: 'Status',
-      defaultWidth: STATUS_WIDTH,
-      cellClassName: 'dl-status',
-      label: false,
+      ...STATUS_COLUMN,
       render: (g) => {
         const e = live(g)
         if (e) return <QueueStatusCell entry={e} />
@@ -86,7 +82,8 @@ export function GrabsPanel({ request, grab }: { request?: string; grab?: string 
     { ...GRABBED_COLUMN },
     {
       ...ACT_COLUMN,
-      defaultWidth: 164,
+      // Only a grab the queue lists has actions; a finished one has none.
+      defaultWidth: actionsWidth(items.map(live).filter((e) => e !== undefined)),
       render: (g) => {
         const e = live(g)
         return e ? <QueueActions entry={e} onRemove={removal.ask} /> : null
@@ -118,6 +115,7 @@ export function GrabsPanel({ request, grab }: { request?: string; grab?: string 
           rowKey={(g) => g.id}
           label={heading}
           prefs={prefs}
+          fit
           pageSize={50}
           loading={pending}
           selectedIds={grab ? new Set([grab]) : undefined}

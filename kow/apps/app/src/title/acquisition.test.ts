@@ -12,7 +12,7 @@ const req = (over: Partial<TitleAcquisitionRequest> = {}): TitleAcquisitionReque
   job_id: null, episodes_total: null, episodes_covered: null, ...over,
 })
 const live = (over: Partial<DownloadLive> = {}): DownloadLive => ({
-  status: 'downloading', total_bytes: 1_400_000_000, remaining_bytes: 810_000_000, eta_seconds: 240, rate_bytes_per_second: null, message: null, seeding: false, step: null, step_percent: null, ...over,
+  status: 'downloading', total_bytes: 1_400_000_000, remaining_bytes: 810_000_000, eta_seconds: 240, message: null, seeding: false, step: null, step_percent: null, ...over,
 })
 const grab = (over: Partial<TitleAcquisitionGrab> = {}): TitleAcquisitionGrab => ({
   id: 'g1', state: 'downloading', imported_at: null, release_title: 'Show.S01E02.1080p', indexer_name: 'NZBgeek', client_name: 'SABnzbd', protocol: 'usenet',

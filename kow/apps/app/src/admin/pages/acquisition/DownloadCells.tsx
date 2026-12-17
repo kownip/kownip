@@ -2,7 +2,7 @@ import { type ReactNode } from 'react'
 import { PauseIcon, PlayIcon, TrashIcon, useErrorToast, useToast } from '@kow/shared'
 import { AppLink } from '../../router'
 import { usePauseGrab, useResumeGrab, useRetryGrabImport, type Grab, type QueueEntry } from '../../api/queries/downloads'
-import { DETAIL_SEP, type StatusTone, episodeHref, episodeLabel, progressPercent, queueRate, statusDetail, statusTone, statusWord, targetTitle, titleHref } from './queueModel'
+import { DETAIL_SEP, type StatusTone, episodeHref, episodeLabel, progressPercent, statusDetail, statusTone, statusWord, targetTitle, titleHref } from './queueModel'
 
 /** The Title cell: the title (with the film's year), linked to its title page, then the release name, faint, on one
     line. */
@@ -68,16 +68,15 @@ export const formatsTitle = (g: Pick<Grab, 'custom_formats' | 'languages'>) =>
 /** The total custom format score, for sorting. */
 export const formatScore = (g: Pick<Grab, 'custom_formats'>) => g.custom_formats.reduce((sum, f) => sum + f.score, 0)
 
-/** The Status cell: the word in its tone, the download rate beside it and the percent at the end of the line; a thin
-    bar under them while the percent is known; then the detail. The detail wraps between its parts (the sizes, the time
-    left), so no part is cut short at the column's width. An error wraps where it must. */
-export function StatusCell({ word, tone, percent, detail, rate }: { word: string; tone: StatusTone; percent: number | null; detail: { text: string; error: boolean }; rate?: string }) {
+/** The Status cell: the word in its tone and the percent at the end of the line; a thin bar under them while the
+    percent is known; then the detail. The detail wraps between its parts (the sizes, the time left), so no part is cut
+    short at the column's width. An error keeps one line, cut short. */
+export function StatusCell({ word, tone, percent, detail }: { word: string; tone: StatusTone; percent: number | null; detail: { text: string; error: boolean } }) {
   const bar = percent != null && !detail.error
   return (
     <>
       <span className="dl-st">
         <span className={`dl-word tone-${tone}`}>{word}</span>
-        {rate && <span className="dl-rate">{rate}</span>}
         {bar && <span className="dl-pct">{percent}%</span>}
       </span>
       {bar && (
@@ -97,8 +96,12 @@ export function StatusCell({ word, tone, percent, detail, rate }: { word: string
 }
 
 export const QueueStatusCell = ({ entry }: { entry: QueueEntry }) => (
-  <StatusCell word={statusWord(entry)} tone={statusTone(entry)} percent={progressPercent(entry)} detail={statusDetail(entry)} rate={queueRate(entry)} />
+  <StatusCell word={statusWord(entry)} tone={statusTone(entry)} percent={progressPercent(entry)} detail={statusDetail(entry)} />
 )
+
+/** Which of its optional buttons a queue row shows. QueueActions draws from it and actionsWidth sizes the column from
+    it, so the two cannot disagree. Remove always shows. */
+const queueButtons = (entry: Pick<QueueEntry, 'state' | 'can_pause'>) => ({ retry: entry.state === 'import_failed', pause: entry.can_pause })
 
 /** The row's actions: Retry import on a failed import (always shown), then Pause or Resume where the client can pause,
     then Remove. The icon buttons show on hover at desktop width. */
@@ -109,9 +112,10 @@ export function QueueActions({ entry, onRemove }: { entry: QueueEntry; onRemove:
   const pause = usePauseGrab()
   const resume = useResumeGrab()
   const paused = entry.live?.status === 'paused'
+  const shows = queueButtons(entry)
   return (
     <span className="dl-acts">
-      {entry.state === 'import_failed' && (
+      {shows.retry && (
         <button
           type="button"
           className="btn text dl-retry"
@@ -122,7 +126,7 @@ export function QueueActions({ entry, onRemove }: { entry: QueueEntry; onRemove:
           Retry import
         </button>
       )}
-      {entry.can_pause && (paused ? (
+      {shows.pause && (paused ? (
         <button
           type="button"
           className="icon-btn dl-ib"
@@ -152,27 +156,56 @@ export function QueueActions({ entry, onRemove }: { entry: QueueEntry; onRemove:
   )
 }
 
-/** One part of a summary line: the number in the text colour, then its words (a rate needs none). */
-export const Part = ({ n, children, tone }: { n: string | number; children?: string; tone?: 'negative' }) => (
+/* The Actions column's parts, as the CSS draws them: the cell's padding (--gap on each side), an icon button
+   (--control-height), the space between buttons (.dl-acts) and the Retry import text button (94 px in Chrome with Inter;
+   the rest is room for a font that sets it wider). */
+const ACT_PADDING = 2 * 14
+const ICON_BUTTON = 36
+const BUTTON_GAP = 2
+const RETRY_BUTTON = 98
+
+/** The Actions column's width for these queue entries: the buttons of the row that has the most, so the column keeps
+    room for Retry import only while a row shows it. With no entry (a finished grab has none) only the padding is
+    left. */
+export function actionsWidth(entries: readonly Pick<QueueEntry, 'state' | 'can_pause'>[]): number {
+  let widest = 0
+  for (const entry of entries) {
+    const shows = queueButtons(entry)
+    const buttons = [...(shows.retry ? [RETRY_BUTTON] : []), ...(shows.pause ? [ICON_BUTTON] : []), ICON_BUTTON]
+    const width = buttons.reduce((sum, button) => sum + button, 0) + BUTTON_GAP * (buttons.length - 1)
+    widest = Math.max(widest, width)
+  }
+  return ACT_PADDING + widest
+}
+
+/** One part of a summary line: the number in the text colour, then its words. */
+export const Part = ({ n, children, tone }: { n: string | number; children: string; tone?: 'negative' }) => (
   <span className="dl-part"><b className={tone ? `tone-${tone}` : undefined}>{n}</b>{children}</span>
 )
 
 /** The line over a table. The caller leaves out the parts at zero. */
 export const Summary = ({ children }: { children: ReactNode }) => <p className="dl-summary">{children}</p>
 
-// The columns the queue, the history and one request's downloads share. Title takes the slack. The fixed widths are
-// sized so the queue (with Status and Actions) and the history fit the content area at the narrowest wide layout
-// (1321 px with the side menu open, 990 px): Episode holds `3x12 (60)` and cuts the episode title short, Quality one
-// pill, Formats its first chip; each cell's hover text has the rest.
+// The columns the queue, the history and one request's downloads share. Title takes the slack. The default widths
+// leave each column room for its usual content: Episode `3x12 (60)` and the start of the episode title, Quality one
+// pill, Formats its first chip, Status a live line. The tables pass `fit`, so where the content area is too narrow for
+// them (the narrowest wide layout is 1321 px with the side menu open, 990 px) the columns give up width down to their
+// minimums: Episode still holds `3x12 (60)`, Quality and Formats the start of a pill and a chip, Status its first line
+// and each part of its detail; each cell's hover text has the rest.
 export const TITLE_COLUMN = { id: 'title', header: 'Title', hideable: false, minWidth: 160, cellClassName: 'dl-title', label: false } as const
 
-export const EPISODE_COLUMN = { id: 'episode', header: 'Episode', defaultWidth: 112, cellClassName: 'dl-episode', label: false } as const
+export const EPISODE_COLUMN = { id: 'episode', header: 'Episode', defaultWidth: 112, minWidth: 100, cellClassName: 'dl-episode', label: false } as const
 
-export const QUALITY_COLUMN = { id: 'quality', header: 'Quality', defaultWidth: 136, cellClassName: 'dl-quality', label: false } as const
+export const QUALITY_COLUMN = { id: 'quality', header: 'Quality', defaultWidth: 136, minWidth: 104, cellClassName: 'dl-quality', label: false } as const
 
-export const FORMATS_COLUMN = { id: 'formats', header: 'Formats', defaultWidth: 144, cellClassName: 'dl-formats', label: false } as const
+export const FORMATS_COLUMN = { id: 'formats', header: 'Formats', defaultWidth: 144, minWidth: 96, cellClassName: 'dl-formats', label: false } as const
 
-/** The live Status cell: `Downloading  48.2 MB/s  72%` on its first line needs about 232 px with the padding. */
-export const STATUS_WIDTH = 248
+/** The Status column, from widths measured in Chrome with Inter, plus the cell's padding (28 px). The minimum (226)
+    holds the widest first line (`Adding to library  100%`, 166 px) and the widest part of a detail with its separator
+    (`Waiting for the Usenet provider ·`, 198 px), so nothing is cut; a live detail such as `7.5 of 15.6 GB · 1 min
+    left` (159 px) stays on one line. The default (236) also keeps `15.6 of 15.6 GB · 10 h 55 min left` (207 px) on one
+    line. */
+export const STATUS_COLUMN = { id: 'status', header: 'Status', defaultWidth: 236, minWidth: 226, cellClassName: 'dl-status', label: false } as const
 
+/** The Actions column. Each table sets its width: `actionsWidth` of the rows for queue entries. */
 export const ACT_COLUMN = { id: 'act', header: 'Actions', headerHidden: true, hideable: false, resizable: false, label: false, cellClassName: 'act dl-act', pinned: 'right' } as const

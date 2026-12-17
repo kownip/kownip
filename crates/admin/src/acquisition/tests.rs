@@ -607,7 +607,7 @@ fn queue_sab() -> impl Fn(&Seen) -> moss_mock::http::Reply + Send + Sync + 'stat
                     })
                     .collect();
                 ok(format!(
-                    r#"{{"queue": {{"paused": false, "kbpersec": "1024", "slots": [{}]}}}}"#,
+                    r#"{{"queue": {{"paused": false, "slots": [{}]}}}}"#,
                     slots.join(",")
                 ))
             }
@@ -659,22 +659,7 @@ async fn the_queue_shows_live_progress_and_a_download_can_be_removed() {
     assert_eq!(entry["live"]["total_bytes"], 2048u64 * 1024 * 1024);
     assert_eq!(entry["live"]["remaining_bytes"], 1024u64 * 1024 * 1024);
     assert_eq!(entry["live"]["eta_seconds"], 60);
-    assert_eq!(
-        entry["live"]["rate_bytes_per_second"],
-        1024 * 1024,
-        "the only downloading job has the queue's rate"
-    );
     assert_eq!(entry["can_pause"], true);
-
-    // The client's items route shows the same rate.
-    let uri = format!(
-        "/api/v1/admin/download-clients/{}/items",
-        client["id"].as_str().unwrap()
-    );
-    let (status, items) = call(&app, Method::GET, &uri, None, ADMIN).await;
-    assert_eq!(status, StatusCode::OK, "{items}");
-    assert_eq!(items["items"][0]["id"], "nzo_1");
-    assert_eq!(items["items"][0]["rate_bytes_per_second"], 1024 * 1024);
 
     // A grab whose import failed stays in the queue, with its message.
     let grabs = moss_acquisition::grab::GrabStore::new(db.db().clone());

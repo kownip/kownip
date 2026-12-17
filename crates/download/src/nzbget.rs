@@ -112,9 +112,6 @@ fn queue_item(g: &Value) -> Option<DownloadItem> {
         total_bytes: size(g, "FileSize"),
         remaining_bytes: size(g, "RemainingSize"),
         eta: None,
-        // NZBGet gives one rate for the whole server (`status`), none per
-        // group.
-        rate: None,
         output_path: None,
         message: None,
         seeding: false,
@@ -147,7 +144,6 @@ fn history_item(h: &Value) -> Option<DownloadItem> {
         total_bytes: size(h, "FileSize"),
         remaining_bytes: (status == ItemStatus::Completed).then_some(0),
         eta: None,
-        rate: None,
         output_path,
         message,
         seeding: false,

@@ -65,8 +65,8 @@
        table (dl-table) of one-line rows, in the manner of sonarr. A cell has its main text (dl-t1) and may have a
        faint second text (dl-t2): the table shows the episode's title after its number and leaves out the others
        (the release name, the client), which the cell's hover text and the card layout show. The status cell has
-       its word, the download rate and the percent on one line, a thin bar under them, and a faint detail (dl-t3)
-       under the bar. Tone classes set --tone. */
+       its word and the percent on one line, a thin bar under them, and a faint detail (dl-t3) under the bar. Tone
+       classes set --tone. */
     .tone-positive { --tone: var(--pill-positive-ink); }
     .tone-warning { --tone: var(--pill-warning-ink); }
     .tone-negative { --tone: var(--pill-negative-ink); }
@@ -109,11 +109,9 @@
       .dl-cf { background: var(--pill-positive-bg); color: var(--pill-positive-ink); }
       .dl-cf-score { font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; opacity: .75; }
       .dl-lang { border: 1px solid var(--surface-line); color: var(--muted); }
-      /* The line wraps before the rate when the column is too narrow for it, so nothing is cut. */
-      .dl-st { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; min-width: 0; }
+      .dl-st { display: flex; align-items: center; gap: 8px; min-width: 0; }
       .dl-word { flex: none; color: var(--tone); font-weight: 500; }
       .dl-st .pill { flex: none; }
-      .dl-rate { flex: none; color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
       .dl-pct { flex: none; margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
       .dl-bar { display: block; height: 3px; margin-top: 4px; overflow: hidden; border-radius: var(--radius-control); background: var(--surface-line); }
       .dl-bar > span { display: block; height: 100%; border-radius: inherit; background: var(--tone); transition: width var(--dur-base) var(--ease-soft); }

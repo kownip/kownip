@@ -257,3 +257,75 @@ test('a page size sorts first and pages after, with a pager below', () => {
   expect(names()).toEqual(['Gamma', 'Beta'])
   expect(screen.getByText('Page 1 of 2')).toBeInTheDocument()
 })
+
+const FIT_COLUMNS: DataTableColumn<Row>[] = [
+  { id: 'name', header: 'Name', minWidth: 140, hideable: false, render: (row) => row.name },
+  { id: 'wide', header: 'Wide', defaultWidth: 200, minWidth: 100, render: (row) => row.note },
+  { id: 'narrow', header: 'Narrow', defaultWidth: 150, minWidth: 100, render: (row) => row.score ?? '—' },
+  { id: 'act', header: 'Actions', defaultWidth: 44, hideable: false, headerHidden: true, resizable: false, pinned: 'right', render: () => null },
+]
+
+function FitToy({ fit = true }: { fit?: boolean }) {
+  const prefs = useTablePrefs(store, [])
+  return <DataTable label="Toy" rows={ROWS} columns={FIT_COLUMNS} rowKey={(row) => row.id} prefs={prefs} fit={fit} />
+}
+
+const widthsOf = (...ids: string[]) => ids.map(colWidth)
+const overflowing = () => table().closest('.dt-scroll')!.hasAttribute('data-overflow')
+
+test('fit: the sized columns give up width in proportion to what they have over their minimum', () => {
+  // At their defaults the columns need 140 + 200 + 150 + 44 = 534 px. Wide has 100 px over its minimum, Narrow 50.
+  const wrapper = container(474)
+  render(<FitToy />)
+  expect(widthsOf('name', 'wide', 'narrow', 'act')).toEqual(['140px', '160px', '130px', '44px'])
+  expect(table().style.width).toBe('474px')
+  expect(overflowing()).toBe(false)
+
+  // The pixel the rounding leaves goes to the first column: 134 px from 150 of slack is 89.3 and 44.7.
+  act(() => wrapper.resize(400))
+  expect(widthsOf('name', 'wide', 'narrow', 'act')).toEqual(['140px', '110px', '106px', '44px'])
+  expect(table().style.width).toBe('400px')
+
+  // Room for everything: the auto column takes the rest, as without fit.
+  act(() => wrapper.resize(800))
+  expect(widthsOf('name', 'wide', 'narrow', 'act')).toEqual(['406px', '200px', '150px', '44px'])
+})
+
+test('fit: below every minimum the table scrolls, and the pinned column keeps its width', () => {
+  container(300)
+  render(<FitToy />)
+  expect(widthsOf('name', 'wide', 'narrow', 'act')).toEqual(['140px', '100px', '100px', '44px'])
+  expect(table().style.width).toBe('384px')
+  expect(overflowing()).toBe(true)
+})
+
+test('without fit the columns keep their widths and the table scrolls', () => {
+  container(474)
+  render(<FitToy fit={false} />)
+  expect(widthsOf('name', 'wide', 'narrow', 'act')).toEqual(['140px', '200px', '150px', '44px'])
+  expect(table().style.width).toBe('534px')
+  expect(overflowing()).toBe(true)
+})
+
+test('fit: a stored width shrinks like a default one and stays stored', () => {
+  localStorage.setItem('test.table', JSON.stringify({ v: 1, hidden: [], widths: { wide: 300 } }))
+  container(474)
+  render(<FitToy />)
+  // 160 px too wide; Wide has 200 px over its minimum and Narrow 50, so they give 128 and 32.
+  expect(widthsOf('name', 'wide', 'narrow')).toEqual(['140px', '172px', '118px'])
+  expect(savedWidths()?.wide).toBe(300)
+})
+
+test('fit: during a drag the other columns keep the width they had on screen', () => {
+  container(474)
+  render(<FitToy />)
+  const handle = screen.getByRole('separator', { name: 'Resize Wide column' })
+  fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientX: 200 })
+  fireEvent.pointerMove(handle, { pointerId: 1, clientX: 220 })
+  expect(colWidth('narrow')).toBe('130px')
+  expect(colWidth('name')).toBe('140px')
+  fireEvent.pointerUp(handle, { pointerId: 1, clientX: 220 })
+  // Released: only the dragged column is stored, and the fit runs again from the stored widths.
+  expect(savedWidths()?.narrow).toBeUndefined()
+  expect(table().style.width).toBe('474px')
+})
