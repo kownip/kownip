@@ -1,13 +1,26 @@
 import { useEffect, useState, type RefObject } from 'react'
 import { isStreamSubtitle, streamTrackIndex } from '../subtitles/streamTrack'
+import { CONTROLS_SCALE } from './constants'
 
-/** Keeps the controls the same physical size when the browser zoom changes: `--pl-ui` is the pixel density the page
-    opened with over the density now, and the controls' CSS `zoom` cancels the difference. A page that was already
-    zoomed on arrival counts as its own 100%, since the browser does not say what zoom is. */
+/** How much the window enlarges the full player's controls (CONTROLS_SCALE). */
+export const controlsScale = (width: number, height: number) => {
+  const { width: w, height: h, max } = CONTROLS_SCALE
+  return Math.min(max, Math.max(1, Math.min(width / w, height / h)))
+}
+
+/** Sets the controls' size. `--pl-zoom` keeps them the same physical size when the browser zoom changes: it is the pixel
+    density the page opened with over the density now, and the controls' CSS `zoom` cancels the difference. A page that
+    was already zoomed on arrival counts as its own 100%, since the browser does not say what zoom is. `--pl-window` is
+    `controlsScale` of the window's size in the pixels of that 100%, so a browser zoom does not change it either.
+    PlayerHost.css applies `--pl-window` in the full player only. */
 export function useZoomCompensation(root: RefObject<HTMLDivElement | null>) {
   useEffect(() => {
     const base = window.devicePixelRatio
-    const set = () => root.current?.style.setProperty('--pl-ui', String(base / window.devicePixelRatio))
+    const set = () => {
+      const zoom = base / window.devicePixelRatio
+      root.current?.style.setProperty('--pl-zoom', String(zoom))
+      root.current?.style.setProperty('--pl-window', String(controlsScale(window.innerWidth / zoom, window.innerHeight / zoom)))
+    }
     set()
     window.addEventListener('resize', set)
     return () => window.removeEventListener('resize', set)
