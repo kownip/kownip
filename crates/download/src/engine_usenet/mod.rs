@@ -27,6 +27,17 @@
 //! after a restart an unfinished job starts again where it can (a known
 //! layout skips the import). On-demand files survive anyway: their markers
 //! hold the `Source` JSON.
+//!
+//! A download goes on where it stopped. Each file is written to
+//! `<target>.kownip-partial` and renamed to its target once whole (and synced). Every
+//! [`CHECKPOINT_BYTES`] written, and when the engine halts (the downloader is switched
+//! off, the server stops), the partial is synced and a checkpoint (the file and
+//! how many of its first bytes are kept) is saved with the job. When the download
+//! starts again, a file whose target is there at its full size is counted as done and
+//! not fetched; the file of the checkpoint is cut back to the checkpoint and read on
+//! from there (the bytes after it may be torn by a crash and are never kept); any
+//! other file starts from its first byte. The job's progress starts from what is kept.
+//! A removed job (its partials) and a failed one (its partial) are deleted instead.
 
 mod client;
 mod control;
@@ -140,6 +151,82 @@ fn unix_ms() -> i64 {
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
+/// Every this many bytes written, a download syncs its partial file and saves a
+/// [`Checkpoint`].
+pub const CHECKPOINT_BYTES: u64 = 64 << 20;
+
+/// How much of the file in progress of a downloading job is on disk: its partial
+/// file holds at least `offset` bytes, flushed and synced, that are the first bytes of
+/// `file`. Bytes after `offset` are never trusted: a crash can leave them unsynced or
+/// torn.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct Checkpoint {
+    /// The file's path in the job.
+    file: String,
+    /// The bytes kept.
+    offset: u64,
+    /// The articles read for them.
+    articles: u64,
+}
+
+/// Where a file of a job's download starts, read from the disk when the download
+/// (re)starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FileStart {
+    /// Its target is there at its full size: it is not fetched.
+    Done,
+    /// It is written from byte `offset` on (0: from the start), `articles` read for
+    /// the bytes before it.
+    At { offset: u64, articles: u64 },
+}
+
+/// Where a job's download goes on from: each file's [`FileStart`], and the bytes and
+/// articles they hold already.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Resume {
+    starts: Vec<FileStart>,
+    done: u64,
+    articles: u64,
+}
+
+/// Why a file's download stopped before its end.
+enum Stopped {
+    /// The job's token fired: the job was removed, or the engine halts.
+    Cancelled,
+    Failed(Error),
+}
+
+/// The file a download writes, and how far it is.
+#[derive(Clone, Copy)]
+struct FileWrite<'a> {
+    /// Its path in the job.
+    path: &'a str,
+    /// The bytes in its partial file.
+    written: u64,
+    /// The bytes written since the last checkpoint.
+    since: u64,
+    /// The articles read for the bytes written.
+    articles: u64,
+    /// The bytes of the job's other files done before it.
+    done: u64,
+    /// The articles of the job's other files done before it.
+    before: u64,
+}
+
+/// The target of file `path` of a job written to `dir`.
+fn target_of(dir: &Path, path: &str) -> PathBuf {
+    let mut target = dir.to_path_buf();
+    for part in path.split('/') {
+        target.push(safe(part));
+    }
+    target
+}
+
+/// Where the file of `target` is written until it is whole.
+fn partial_of(target: &Path) -> PathBuf {
+    target.with_extension("kownip-partial")
+}
+
 /// What a job is doing.
 #[derive(Debug, Clone, PartialEq)]
 enum State {
@@ -193,8 +280,11 @@ struct Job {
     /// The job waits for a pause to end: its check does not start, or its
     /// download takes no new article.
     held: bool,
-    /// Articles the download has read, over every file so far. In memory only.
+    /// Articles the download has read, over every file so far (an article read again
+    /// after a restart counts again). In memory only.
     articles: u64,
+    /// How much of the file in progress is kept on disk, while the job downloads.
+    checkpoint: Option<Checkpoint>,
     /// Articles the download found no provider has. In memory only.
     missing: Arc<AtomicU64>,
     /// Cancels this job's background `run()` task on removal or engine halt.
@@ -233,6 +323,10 @@ struct Saved {
     added_ms: Option<i64>,
     #[serde(default)]
     finished_ms: Option<i64>,
+    /// A job saved before checkpoints were kept has none: its file in progress
+    /// starts again from its first byte.
+    #[serde(default)]
+    checkpoint: Option<Checkpoint>,
 }
 
 /// The work in flight on an engine that can write its saved jobs: adds, removes
@@ -314,6 +408,8 @@ pub struct UsenetEngine {
     /// jobs (the downloader was deleted): the engine then saves and adds nothing.
     disk_lock: Mutex<bool>,
     retry_delays: Mutex<Vec<Duration>>,
+    /// The bytes a download writes between two checkpoints: [`CHECKPOINT_BYTES`].
+    checkpoint_bytes: AtomicU64,
     stopped: tokio_util::sync::CancellationToken,
     /// Adds, removes and job tasks in flight; closed when the engine halts.
     in_flight: Arc<InFlight>,
@@ -469,6 +565,7 @@ impl UsenetEngine {
             jobs: Mutex::new(BTreeMap::new()),
             disk_lock: Mutex::new(false),
             retry_delays: Mutex::new(PROVIDER_RETRY_DELAYS.to_vec()),
+            checkpoint_bytes: AtomicU64::new(CHECKPOINT_BYTES),
             stopped: tokio_util::sync::CancellationToken::new(),
             in_flight: Arc::default(),
             #[cfg(test)]
@@ -533,6 +630,12 @@ impl UsenetEngine {
     /// Sets the waits between tries when the providers are unavailable (tests).
     pub fn set_retry_delays(&self, delays: Vec<Duration>) {
         *self.retry_delays.lock().expect("retry delays") = delays;
+    }
+
+    /// Tests: the bytes a download writes between two checkpoints.
+    #[cfg(test)]
+    pub(super) fn set_checkpoint_bytes(&self, bytes: u64) {
+        self.checkpoint_bytes.store(bytes, Ordering::Relaxed);
     }
 
     fn retry_wait(&self, id: &str) -> Option<Duration> {
@@ -611,6 +714,7 @@ impl UsenetEngine {
                 finished_ms: None,
                 held: false,
                 articles: 0,
+                checkpoint: None,
                 missing: Arc::default(),
                 cancel: self.stopped.child_token(),
                 task: None,
@@ -790,8 +894,15 @@ impl UsenetEngine {
             engine.set(&job_id, State::Completed);
             return;
         }
-        engine.set(&job_id, State::Downloading { done: 0 });
-        match engine.download(&job_id, &files, &cancel).await {
+        // A job that was downloading before a restart goes on with what it kept. Its
+        // progress starts there, and the rate counts only what is written from now on.
+        let resuming = matches!(job.state, State::Downloading { .. });
+        let resume = engine
+            .resume_point(&job.dir, &files, job.checkpoint.as_ref(), resuming)
+            .await;
+        engine.set(&job_id, State::Downloading { done: resume.done });
+        engine.advance(&job_id, resume.done, resume.articles, Instant::now());
+        match engine.download(&job_id, &files, resume, &cancel).await {
             Ok(()) => engine.set(&job_id, State::Completed),
             Err(_) if cancel.is_cancelled() => {}
             Err(e) => engine.set(&job_id, State::Failed(e.to_string())),
@@ -847,6 +958,7 @@ impl UsenetEngine {
                 retryable: j.retryable,
                 added_ms: Some(j.added_ms),
                 finished_ms: j.finished_ms,
+                checkpoint: j.checkpoint.clone(),
             }
         };
         let dir = self.jobs_dir();
@@ -870,6 +982,13 @@ impl UsenetEngine {
         if let Err(e) = std::fs::remove_dir_all(self.jobs_dir()) {
             if e.kind() != std::io::ErrorKind::NotFound {
                 tracing::warn!(error = %e, "usenet engine: the saved jobs of a deleted downloader could not be deleted");
+            }
+        }
+        // The halt kept the partial files of the downloads in progress for a next
+        // start; there is none.
+        for job in self.jobs.lock().expect("jobs").values() {
+            if matches!(job.state, State::Downloading { .. }) {
+                remove_partials(job);
             }
         }
     }
@@ -947,6 +1066,7 @@ impl UsenetEngine {
                     finished_ms: saved.finished_ms.or(settled.then_some(saved_at)),
                     held: false,
                     articles: 0,
+                    checkpoint: saved.checkpoint,
                     missing: Arc::default(),
                     cancel: self.stopped.child_token(),
                     task: None,
@@ -1046,30 +1166,67 @@ impl UsenetEngine {
         open
     }
 
+    /// Where the download of `files` (written to `dir`) starts. When `resuming` (the
+    /// job was downloading before), a file whose target is there at its full size is
+    /// done, and one there at another size is deleted to be fetched again; the file of
+    /// `checkpoint` goes on from it when its partial holds at least that much. Every
+    /// other file starts from its first byte.
+    async fn resume_point(
+        &self,
+        dir: &Path,
+        files: &[(String, Source)],
+        checkpoint: Option<&Checkpoint>,
+        resuming: bool,
+    ) -> Resume {
+        let mut resume = Resume {
+            starts: Vec::with_capacity(files.len()),
+            done: 0,
+            articles: 0,
+        };
+        for (path, source) in files {
+            let target = target_of(dir, path);
+            if resuming {
+                match tokio::fs::metadata(&target).await {
+                    Ok(meta) if meta.is_file() && meta.len() == source.len() => {
+                        resume.starts.push(FileStart::Done);
+                        resume.done += source.len();
+                        resume.articles += source.segments().count() as u64;
+                        continue;
+                    }
+                    Ok(_) => {
+                        if let Err(e) = tokio::fs::remove_file(&target).await {
+                            tracing::warn!(error = %e, "usenet engine: a downloaded file of the wrong size could not be deleted");
+                        }
+                    }
+                    Err(_) => {}
+                }
+            }
+            let kept = match checkpoint {
+                Some(c) if c.file == *path && c.offset <= source.len() => {
+                    tokio::fs::metadata(partial_of(&target))
+                        .await
+                        .is_ok_and(|meta| meta.is_file() && meta.len() >= c.offset)
+                        .then_some((c.offset, c.articles))
+                }
+                _ => None,
+            };
+            let (offset, articles) = kept.unwrap_or((0, 0));
+            resume.starts.push(FileStart::At { offset, articles });
+            resume.done += offset;
+            resume.articles += articles;
+        }
+        resume
+    }
+
+    /// Downloads `files` from `resume` on. A cancel (a remove, or the engine halts)
+    /// keeps the file in progress to a checkpoint; a failure deletes its partial.
     async fn download(
         &self,
         id: &str,
         files: &[(String, Source)],
+        resume: Resume,
         cancel: &tokio_util::sync::CancellationToken,
     ) -> Result<(), Error> {
-        struct PartialGuard {
-            path: Option<PathBuf>,
-        }
-
-        impl PartialGuard {
-            fn disarm(&mut self) {
-                self.path = None;
-            }
-        }
-
-        impl Drop for PartialGuard {
-            fn drop(&mut self) {
-                if let Some(path) = self.path.take() {
-                    let _ = std::fs::remove_file(path);
-                }
-            }
-        }
-
         let (dir, missing) = self
             .jobs
             .lock()
@@ -1082,93 +1239,238 @@ impl UsenetEngine {
                 missing.fetch_add(1, Ordering::Relaxed);
             }
         });
-        let mut done = 0u64;
-        let mut articles = 0u64;
-        for (path, source) in files {
+        // The bytes and articles of every file done, and of what is kept of the one
+        // in progress.
+        let mut done = resume.done;
+        let mut articles = resume.articles;
+        for ((path, source), start) in files.iter().zip(resume.starts) {
+            let FileStart::At {
+                offset,
+                articles: kept_articles,
+            } = start
+            else {
+                continue;
+            };
             if cancel.is_cancelled() {
                 return Err(err("cancelled"));
             }
-            let mut target = dir.clone();
-            for part in path.split('/') {
-                target.push(safe(part));
-            }
+            let target = target_of(&dir, path);
             if let Some(parent) = target.parent() {
                 tokio::fs::create_dir_all(parent).await.map_err(err)?;
             }
             if cancel.is_cancelled() {
                 return Err(err("cancelled"));
             }
-            let mut activity = Some(Activity::download(&self.signals));
-            let mut reader = source
-                .open(
-                    Arc::clone(&self.client),
-                    ReaderOpts::download(),
-                    self.budget.clone(),
-                )
-                .map_err(err)?
-                .with_report(Arc::clone(&report));
-            let tmp = target.with_extension("kownip-partial");
-            let mut partial = PartialGuard {
-                path: Some(tmp.clone()),
+            let tmp = partial_of(&target);
+            let mut file = FileWrite {
+                path,
+                written: offset,
+                since: 0,
+                articles: kept_articles,
+                done: done - offset,
+                before: articles - kept_articles,
             };
-            let mut out = tokio::fs::File::create(&tmp).await.map_err(err)?;
-            let mut buf = vec![0u8; 1024 * 1024];
-            loop {
-                // Between two reads the download holds no request slot and no
-                // connection: a pause or the speed limit waits here. A paused
-                // download also lets go of its read-ahead and of its activity, so
-                // playback and the background checks have the room.
-                if self.flow.gate.is_paused() {
-                    reader.release_ahead();
-                    drop(activity.take());
-                    if !self.clear_to_go(id, cancel).await {
-                        drop(out);
-                        return Err(err("cancelled"));
+            let result = match self.open_partial(source, &tmp, offset, &report).await {
+                Ok((reader, mut out)) => {
+                    let mut written = self.copy(id, reader, &mut out, &mut file, cancel).await;
+                    if written.is_ok() {
+                        written = self.finish_file(&mut out, &tmp, &target, cancel).await;
                     }
-                    activity = Some(Activity::download(&self.signals));
+                    // A halt also closes the connections: a read that fails as it
+                    // stops is the stop, not a fault of the post.
+                    if matches!(written, Err(Stopped::Failed(_))) && cancel.is_cancelled() {
+                        written = Err(Stopped::Cancelled);
+                    }
+                    if let Err(Stopped::Cancelled) = written {
+                        self.keep(id, &mut out, &file).await;
+                    }
+                    written
                 }
-                let Some(read) = cancel
-                    .run_until_cancelled(tokio::io::AsyncReadExt::read(&mut reader, &mut buf))
-                    .await
-                else {
-                    drop(out);
-                    return Err(err("cancelled"));
-                };
-                let n = read.map_err(err)?;
-                if n == 0 {
-                    break;
+                Err(e) => Err(Stopped::Failed(e)),
+            };
+            match result {
+                Ok(()) => {
+                    done = file.done + file.written;
+                    articles = file.before + file.articles;
+                    if let Some(job) = self.jobs.lock().expect("jobs").get_mut(id) {
+                        job.checkpoint = None;
+                    }
                 }
-                if cancel.is_cancelled() {
-                    drop(out);
-                    return Err(err("cancelled"));
+                // The job was removed (`remove` deletes the partial once this task
+                // ended) or the engine halts (the partial and its checkpoint stay for
+                // the next start).
+                Err(Stopped::Cancelled) => return Err(err("cancelled")),
+                Err(Stopped::Failed(e)) => {
+                    if let Some(job) = self.jobs.lock().expect("jobs").get_mut(id) {
+                        job.checkpoint = None;
+                    }
+                    if let Err(remove) = tokio::fs::remove_file(&tmp).await {
+                        if remove.kind() != std::io::ErrorKind::NotFound {
+                            tracing::warn!(error = %remove, "usenet engine: the partial file of a failed download could not be deleted");
+                        }
+                    }
+                    return Err(e);
                 }
-                if cancel
-                    .run_until_cancelled(self.flow.limiter.charge(n as u64))
-                    .await
-                    .is_none()
-                {
-                    drop(out);
-                    return Err(err("cancelled"));
-                }
-                out.write_all(&buf[..n]).await.map_err(err)?;
-                done += n as u64;
-                self.advance(id, done, articles + reader.segments_read(), Instant::now());
             }
-            articles += reader.segments_read();
-            drop(activity);
-            if cancel.is_cancelled() {
-                drop(out);
-                return Err(err("cancelled"));
-            }
-            out.flush().await.map_err(err)?;
-            drop(out);
-            if cancel.is_cancelled() {
-                return Err(err("cancelled"));
-            }
-            tokio::fs::rename(&tmp, &target).await.map_err(err)?;
-            partial.disarm();
         }
         Ok(())
+    }
+
+    /// Opens the reader of `source` at `offset`, and its partial file `tmp` cut to
+    /// `offset` and written from there.
+    async fn open_partial(
+        &self,
+        source: &Source,
+        tmp: &Path,
+        offset: u64,
+        report: &Report,
+    ) -> Result<(moss_usenet::plan::SourceReader, tokio::fs::File), Error> {
+        use tokio::io::AsyncSeekExt as _;
+        let mut reader = source
+            .open(
+                Arc::clone(&self.client),
+                ReaderOpts::download(),
+                self.budget.clone(),
+            )
+            .map_err(err)?
+            .with_report(Arc::clone(report));
+        let mut out = tokio::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(tmp)
+            .await
+            .map_err(err)?;
+        out.set_len(offset).await.map_err(err)?;
+        if offset > 0 {
+            out.seek(std::io::SeekFrom::Start(offset))
+                .await
+                .map_err(err)?;
+            reader
+                .seek(std::io::SeekFrom::Start(offset))
+                .await
+                .map_err(err)?;
+        }
+        Ok((reader, out))
+    }
+
+    /// Reads `reader` to its end into `out`, a checkpoint every [`CHECKPOINT_BYTES`]
+    /// (`checkpoint_bytes`).
+    async fn copy(
+        &self,
+        id: &str,
+        mut reader: moss_usenet::plan::SourceReader,
+        out: &mut tokio::fs::File,
+        file: &mut FileWrite<'_>,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<(), Stopped> {
+        let failed = |e| Stopped::Failed(err(e));
+        let mut activity = Some(Activity::download(&self.signals));
+        let mut buf = vec![0u8; 1024 * 1024];
+        let read_before = file.articles;
+        loop {
+            // Between two reads the download holds no request slot and no
+            // connection: a pause or the speed limit waits here. A paused
+            // download also lets go of its read-ahead and of its activity, so
+            // playback and the background checks have the room.
+            if self.flow.gate.is_paused() {
+                reader.release_ahead();
+                drop(activity.take());
+                if !self.clear_to_go(id, cancel).await {
+                    return Err(Stopped::Cancelled);
+                }
+                activity = Some(Activity::download(&self.signals));
+            }
+            let Some(read) = cancel
+                .run_until_cancelled(tokio::io::AsyncReadExt::read(&mut reader, &mut buf))
+                .await
+            else {
+                return Err(Stopped::Cancelled);
+            };
+            let n = read.map_err(failed)?;
+            if n == 0 {
+                break;
+            }
+            if cancel.is_cancelled() {
+                return Err(Stopped::Cancelled);
+            }
+            if cancel
+                .run_until_cancelled(self.flow.limiter.charge(n as u64))
+                .await
+                .is_none()
+            {
+                return Err(Stopped::Cancelled);
+            }
+            out.write_all(&buf[..n]).await.map_err(failed)?;
+            file.written += n as u64;
+            file.since += n as u64;
+            file.articles = read_before + reader.segments_read();
+            self.advance(
+                id,
+                file.done + file.written,
+                file.before + file.articles,
+                Instant::now(),
+            );
+            if file.since >= self.checkpoint_bytes.load(Ordering::Relaxed) {
+                self.checkpoint(id, out, file).await.map_err(failed)?;
+            }
+        }
+        drop(activity);
+        if cancel.is_cancelled() {
+            return Err(Stopped::Cancelled);
+        }
+        Ok(())
+    }
+
+    /// Syncs `out` and saves the checkpoint of `file`.
+    async fn checkpoint(
+        &self,
+        id: &str,
+        out: &mut tokio::fs::File,
+        file: &mut FileWrite<'_>,
+    ) -> std::io::Result<()> {
+        out.flush().await?;
+        out.sync_data().await?;
+        file.since = 0;
+        if let Some(job) = self.jobs.lock().expect("jobs").get_mut(id) {
+            job.checkpoint = Some(Checkpoint {
+                file: file.path.to_string(),
+                offset: file.written,
+                articles: file.articles,
+            });
+        }
+        // Nothing is written for a removed job (`write` finds it gone).
+        self.save(id);
+        Ok(())
+    }
+
+    /// The download of `file` stopped for a cancel: what it wrote is kept to a
+    /// checkpoint. When that fails, the last checkpoint saved stays: the bytes before
+    /// it were not written again.
+    async fn keep(&self, id: &str, out: &mut tokio::fs::File, file: &FileWrite<'_>) {
+        let mut file = *file;
+        if let Err(e) = self.checkpoint(id, out, &mut file).await {
+            tracing::warn!(error = %e, "usenet engine: the partial file of a stopped download could not be kept to its end");
+        }
+    }
+
+    /// The file was read whole: synced, then renamed to its target.
+    async fn finish_file(
+        &self,
+        out: &mut tokio::fs::File,
+        tmp: &Path,
+        target: &Path,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<(), Stopped> {
+        let failed = |e| Stopped::Failed(err(e));
+        out.flush().await.map_err(failed)?;
+        // A restart counts a target at its full size as done: its bytes are on disk
+        // before it has its name.
+        out.sync_data().await.map_err(failed)?;
+        if cancel.is_cancelled() {
+            return Err(Stopped::Cancelled);
+        }
+        tokio::fs::rename(tmp, target).await.map_err(failed)
     }
 
     /// The jobs of `category`, as client items.
@@ -1252,6 +1554,11 @@ impl UsenetEngine {
             let _ = std::fs::remove_file(dir.join(format!("{id}.json")));
             let _ = std::fs::remove_file(dir.join(format!("{id}.json.tmp")));
         }
+        // Its task has ended: a download it stopped kept its partial file, which goes
+        // with the job (a halt keeps it, a remove does not).
+        if let Some(job) = &job {
+            remove_partials(job);
+        }
         if let (Some(job), true) = (job, delete_files) {
             if !job.on_demand && job.dir.starts_with(&self.folder) {
                 let _ = tokio::fs::remove_dir_all(&job.dir).await;
@@ -1263,6 +1570,22 @@ impl UsenetEngine {
     /// Where the engine writes.
     pub fn folder(&self) -> &Path {
         &self.folder
+    }
+}
+
+/// Deletes the partial files of download-mode `job` (those of every file: only the
+/// one in progress has one).
+fn remove_partials(job: &Job) {
+    if job.on_demand {
+        return;
+    }
+    for (path, _) in &job.files {
+        let partial = partial_of(&target_of(&job.dir, path));
+        if let Err(e) = std::fs::remove_file(&partial) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                tracing::warn!(error = %e, "usenet engine: the partial file of a stopped download could not be deleted");
+            }
+        }
     }
 }
 

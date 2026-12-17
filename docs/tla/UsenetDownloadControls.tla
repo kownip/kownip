@@ -28,8 +28,9 @@
 (*   new     the job's `run()` calls `clear_to_go` before its check: not   *)
 (*           paused -> `open`; paused -> parked in `Gate::wait_open`       *)
 (*           (`cgsw`), released by `Leave`.                                *)
-(*   open    the file is created (`.kownip-partial`, `PartialGuard`) and   *)
-(*           the `Activity` of the download starts counting.               *)
+(*   open    the partial file is opened (`.kownip-partial`, cut to its     *)
+(*           checkpoint) and the `Activity` of the download starts         *)
+(*           counting.                                                     *)
 (*   top     the loop top: `gate.is_paused()` read. Paused -> `rel`.       *)
 (*   rel     `reader.release_ahead()`: the fetches ahead of the read       *)
 (*           position are aborted (`abort_all`), the buffered article and  *)
@@ -87,10 +88,13 @@
 (* (`QueueCap` = MaxConn - `health_reserve`); a health check waits for a   *)
 (* queue waiter that fits. The pool itself is `UsenetPoolAdmission`.       *)
 (*                                                                         *)
-(* Merged steps (no other thread can tell them from one): `ReadEof` and    *)
-(* `CancelExit` drop the activity, the partial file guard and the reader   *)
-(* together; the limiter's FIFO `turn` is not modelled (downloads that     *)
-(* wait for their turn are `throttled` too).                               *)
+(* Merged steps (no other thread can tell them from one): `ReadEof` drops  *)
+(* the activity and the reader and renames the partial file; `CancelExit`  *)
+(* drops the activity and the reader and keeps the partial file (`keep`:   *)
+(* synced, its checkpoint saved, for the next start; `remove` deletes it   *)
+(* once the task ended, see `UsenetDownloaderJobs`); the limiter's FIFO    *)
+(* `turn` is not modelled (downloads that wait for their turn are          *)
+(* `throttled` too).                                                       *)
 (***************************************************************************)
 EXTENDS Naturals, FiniteSets, TLC
 
@@ -496,14 +500,13 @@ Unthrottle(d) ==
                    partial, reads, cx, oph, free, acts, ghostVars>>
 
 \* A await of the download saw the token fired: `wait_open`, the read and `charge` are
-\* inside `run_until_cancelled`. `Parked`, the partial file guard, the activity and the
-\* reader drop on the way out.
+\* inside `run_until_cancelled`. `Parked`, the activity and the reader drop on the way
+\* out; the partial file stays, kept to a checkpoint.
 CancelExit(d) ==
     /\ ph[d] \in {"cgsw", "cglw", "read", "charge", "throttled"} /\ cx[d]
     /\ ph' = [ph EXCEPT ![d] = "cancelled"]
     /\ w' = [w EXCEPT ![d] = "none"]
     /\ held' = [held EXCEPT ![d] = FALSE]
-    /\ partial' = [partial EXCEPT ![d] = FALSE]
     /\ acts' = IF act[d] THEN [acts EXCEPT ![Owner[d]] = @ - 1] ELSE acts
     /\ act' = [act EXCEPT ![d] = FALSE]
     /\ dr' = [dr EXCEPT ![d] = IF fq[d] = "hold" THEN @ + 1 ELSE @]
@@ -511,7 +514,7 @@ CancelExit(d) ==
     /\ buf' = [buf EXCEPT ![d] = FALSE]
     /\ seen' = [seen EXCEPT ![d] = 0]
     /\ wat' = [wat EXCEPT ![d] = 0]
-    /\ UNCHANGED <<gateVars, limVars, now, reads, cx, oph, free, ghostVars>>
+    /\ UNCHANGED <<gateVars, limVars, now, partial, reads, cx, oph, free, ghostVars>>
 
 \* ---- The request slots of each downloader's client ----
 
@@ -647,13 +650,16 @@ HeldMatchesWait ==
         /\ held[d] = (w[d] # "none")
         /\ (ph[d] \in ParkedPhases) = (w[d] # "none")
 
-\* A cancelled or finished download keeps no slot of its own, no activity, no partial
-\* file and no wait. A fetch that finishes in the background still counts in `dr`.
+\* A cancelled or finished download keeps no slot of its own, no activity and no wait;
+\* a finished one no partial file (a cancelled one keeps its partial for the next start,
+\* or for `remove` to delete). A fetch that finishes in the background still counts in
+\* `dr`.
 FinishedHoldsNothing ==
     \A d \in Downloads :
         ph[d] \in Finished =>
-            (~act[d] /\ ~partial[d] /\ ~held[d] /\ w[d] = "none"
-             /\ fq[d] = "none" /\ ~buf[d])
+            (~act[d] /\ ~held[d] /\ w[d] = "none"
+             /\ fq[d] = "none" /\ ~buf[d]
+             /\ (ph[d] = "done" => ~partial[d]))
 
 \* ---- Liveness ----
 
