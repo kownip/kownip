@@ -446,6 +446,7 @@ impl Titles for moss_catalog::Store {
             season: r.season.map(i64::from),
             episodes: r.episodes.iter().map(|n| i64::from(*n)).collect(),
             request_id: r.id.clone(),
+            profile_id: r.profile_id.clone(),
             settings: moss_catalog::monitoring::RequestSettings::parse(Some(&options)),
         };
         self.monitor_wanted(&r.metadata_id, &r.library_id, &wanted)

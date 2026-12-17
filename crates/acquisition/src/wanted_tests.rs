@@ -1575,3 +1575,213 @@ async fn a_timed_rss_sync_that_grabbed_nothing_leaves_no_job_and_one_that_grabbe
     token.cancel();
     run.await.unwrap();
 }
+
+// --- a request's quality profile -------------------------------------------
+
+/// A library of `kind` with no default profile of its own.
+async fn library_without_profile(env: &mut Env, kind: &str) -> Library {
+    let root = tempfile::tempdir().unwrap();
+    let mut library = Library {
+        name: kind.to_string(),
+        kind: kind.to_string(),
+        root_path: root.path().to_str().unwrap().to_string(),
+        ..Library::default()
+    };
+    env.catalog.create_library(&mut library).await.unwrap();
+    env.roots.push(root);
+    library
+}
+
+/// The guide row `tm-film` of "The Movie" (2021, TMDB 603).
+async fn film_guide_row(env: &Env) {
+    env.exec(
+        "INSERT INTO titles_metadata (id, kind, provider, provider_id, title, year, fetched_at) \
+         VALUES ('tm-film', 'movie', 'tmdb', '603', 'The Movie', 2021, 0)",
+        &[],
+    )
+    .await;
+}
+
+fn request_service(env: &Env) -> Requests {
+    Requests::from_db(
+        env.db.db().clone(),
+        Arc::clone(&env.catalog),
+        moss_platform::background::Background::new(),
+        crate::poll::PollWaker::default(),
+    )
+}
+
+const ADMIN: super::requests::Actor = super::requests::Actor {
+    id: String::new(),
+    is_admin: true,
+};
+
+/// A request for `tm-film` in `library` with the profile `profile_id`.
+fn film_request(library: &Library, profile_id: &str) -> super::requests::NewRequest {
+    super::requests::NewRequest {
+        metadata_id: "tm-film".into(),
+        library_id: library.id.clone(),
+        profile_id: Some(profile_id.into()),
+        ..Default::default()
+    }
+}
+
+/// The id of the film row of `tm-film` in `library`.
+async fn film_row(env: &Env, library: &Library) -> String {
+    env.db
+        .db()
+        .query("SELECT id FROM movies WHERE metadata_id = 'tm-film' AND library_id = ?")
+        .bind(library.id.as_str())
+        .fetch_one(env.db.db())
+        .await
+        .unwrap()
+        .get("id")
+        .unwrap()
+}
+
+/// The `profile_id` column of the title row `id` in `table`.
+async fn profile_column(env: &Env, table: &str, id: &str) -> Option<String> {
+    env.db
+        .db()
+        .query(&format!("SELECT profile_id FROM {table} WHERE id = ?"))
+        .bind(id)
+        .fetch_one(env.db.db())
+        .await
+        .unwrap()
+        .get("profile_id")
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_film_requested_in_a_profile_is_searched_and_kept_in_that_profile() {
+    // As on the server of the report: the film, its library and the server
+    // name no profile, so the request's profile is the only one there is.
+    let mut env = env().await;
+    env.exec("UPDATE acquisition_defaults SET profile_id = NULL", &[])
+        .await;
+    let films = library_without_profile(&mut env, KIND_MOVIES).await;
+    film_guide_row(&env).await;
+    let requests = request_service(&env);
+    env.list(&["The.Movie.2021.1080p.WEB-DL.H.264-GRP"]);
+
+    let r = requests
+        .create(&ADMIN, film_request(&films, "hd"))
+        .await
+        .unwrap();
+    assert_eq!(r.state, "grabbed", "{:?}", r.reason);
+    assert_eq!(env.grabs_sent(), 1);
+
+    // The film the request added takes the request's profile, so the wanted
+    // sweep searches and upgrades it in that profile.
+    let movie = film_row(&env, &films).await;
+    assert_eq!(
+        profile_column(&env, "movies", &movie).await.as_deref(),
+        Some("hd")
+    );
+    let title = env
+        .search
+        .title(super::titles::TitleKind::Movie, &movie)
+        .await
+        .unwrap();
+    assert_eq!(title.profile_id, "hd");
+}
+
+#[tokio::test]
+async fn a_request_into_a_library_with_a_default_still_sets_its_own_profile() {
+    // The library's default ("A 720p") would refuse the 1080p release; the
+    // film was asked for in "HD", and stays in it after the request.
+    let mut env = env().await;
+    let films = env.library(KIND_MOVIES, "pa").await;
+    film_guide_row(&env).await;
+    let requests = request_service(&env);
+    env.list(&["The.Movie.2021.1080p.WEB-DL.H.264-GRP"]);
+
+    let r = requests
+        .create(&ADMIN, film_request(&films, "hd"))
+        .await
+        .unwrap();
+    assert_eq!(r.state, "grabbed", "{:?}", r.reason);
+    let movie = film_row(&env, &films).await;
+    assert_eq!(
+        profile_column(&env, "movies", &movie).await.as_deref(),
+        Some("hd")
+    );
+}
+
+#[tokio::test]
+async fn a_request_leaves_a_titles_own_profile() {
+    let mut env = env().await;
+    let films = env.library(KIND_MOVIES, "pa").await;
+    let movie = env.movie(&films).await;
+    film_guide_row(&env).await;
+    env.exec(
+        "UPDATE movies SET metadata_id = 'tm-film', profile_id = 'nu' WHERE id = ?",
+        &[&movie.id],
+    )
+    .await;
+    let requests = request_service(&env);
+    env.list(&["The.Movie.2021.1080p.WEB-DL.H.264-GRP"]);
+
+    let r = requests
+        .create(&ADMIN, film_request(&films, "hd"))
+        .await
+        .unwrap();
+    // The request is searched in its own profile; the title keeps the
+    // profile an administrator gave it.
+    assert_eq!(r.state, "grabbed", "{:?}", r.reason);
+    assert_eq!(
+        profile_column(&env, "movies", &movie.id).await.as_deref(),
+        Some("nu")
+    );
+}
+
+#[tokio::test]
+async fn a_series_requested_in_a_profile_takes_it() {
+    let mut env = env().await;
+    let (shows, _, _) = request_env(&mut env).await;
+    let r = RequestRecord {
+        profile_id: "hd".into(),
+        ..season_request(&env, &shows).await
+    };
+    RequestStore::new(env.db.db().clone())
+        .save(&r)
+        .await
+        .unwrap();
+    super::requests::Titles::monitor(env.catalog.as_ref(), &r)
+        .await
+        .unwrap();
+    let series: String = env
+        .db
+        .db()
+        .query("SELECT id FROM series WHERE metadata_id = 'tm-show'")
+        .fetch_one(env.db.db())
+        .await
+        .unwrap()
+        .get("id")
+        .unwrap();
+    assert_eq!(
+        profile_column(&env, "series", &series).await.as_deref(),
+        Some("hd")
+    );
+}
+
+#[tokio::test]
+async fn a_request_is_searched_in_its_profile_when_its_title_has_none() {
+    // The series, its library and the server name no profile, and the
+    // request's settings are not on the series yet: the search judges by
+    // the request's profile alone.
+    let mut env = env().await;
+    let (shows, _, requests) = request_env(&mut env).await;
+    env.exec(
+        "DELETE FROM library_profiles WHERE library_id = ?",
+        &[&shows.id],
+    )
+    .await;
+    env.exec("UPDATE acquisition_defaults SET profile_id = NULL", &[])
+        .await;
+    env.list(&SINGLES);
+    let r = season_request(&env, &shows).await;
+    let r = requests.run_search(r).await;
+    assert_eq!(r.state, "grabbed", "{:?}", r.reason);
+    assert_eq!(env.grabs_sent(), 3);
+}

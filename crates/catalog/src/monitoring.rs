@@ -6,6 +6,10 @@
 //! `acquisition::requests::TitleOptions`). Its title settings (tags, series
 //! type, new-season monitoring, minimum availability) are written once, when
 //! the title row is first found, and the request is marked `applied`. Its
+//! quality profile (`requests.profile_id`) is written then too, onto a title
+//! that has no profile of its own: the title is then searched and upgraded in
+//! the profile it was asked for. A title's own profile is an administrator's
+//! choice, which a request does not change. Its
 //! `monitor` value picks the episodes inside the request's season with the
 //! rule of the series preset of the same name (`first` is `first_season`,
 //! `latest` is `last_season`): the request's season limits what the preset
@@ -32,6 +36,8 @@ pub struct Wanted {
     pub episodes: Vec<i64>,
     /// The request id; empty for a request that is not stored.
     pub request_id: String,
+    /// The request's quality profile; empty for none.
+    pub profile_id: String,
     /// The options the request carries.
     pub settings: RequestSettings,
 }
@@ -258,7 +264,7 @@ async fn open_requests_tx(tx: &mut Tx, metadata_id: &str, library_id: &str) -> R
     let states = vec!["?"; OPEN_REQUEST_STATES.len()].join(", ");
     let mut query = tx
         .query(&format!(
-            "SELECT id, kind, season, episodes, options FROM requests \
+            "SELECT id, kind, season, episodes, options, profile_id FROM requests \
              WHERE metadata_id = ? AND library_id = ? AND state IN ({states})"
         ))
         .bind(metadata_id.to_string())
@@ -279,6 +285,7 @@ async fn open_requests_tx(tx: &mut Tx, metadata_id: &str, library_id: &str) -> R
                 .and_then(|e| serde_json::from_str(&e).ok())
                 .unwrap_or_default(),
             request_id: row.get("id")?,
+            profile_id: row.get("profile_id")?,
             settings: RequestSettings::parse(options.as_deref()),
         });
     }
@@ -325,6 +332,23 @@ async fn add_tags_tx(tx: &mut Tx, title_kind: &str, id: &str, tags: &[String]) -
     Ok(())
 }
 
+/// Gives the title row `id` of `table` the quality profile `profile_id`
+/// when it has none of its own (an empty `profile_id` writes nothing).
+async fn set_profile_tx(tx: &mut Tx, table: TitleTable, id: &str, profile_id: &str) -> Result<()> {
+    if profile_id.is_empty() {
+        return Ok(());
+    }
+    tx.query(&format!(
+        "UPDATE {} SET profile_id = ? WHERE id = ? AND (profile_id IS NULL OR profile_id = '')",
+        table.as_sql()
+    ))
+    .bind(profile_id.to_string())
+    .bind(id.to_string())
+    .execute_tx(tx)
+    .await?;
+    Ok(())
+}
+
 /// Marks the options of request `id` applied, so its title settings are
 /// written once.
 async fn mark_applied_tx(tx: &mut Tx, id: &str) -> Result<()> {
@@ -367,7 +391,8 @@ async fn monitor_wanted_tx(
     wanted: &Wanted,
 ) -> Result<bool> {
     let settings = &wanted.settings;
-    let write_settings = !settings.applied && settings.has_title_settings();
+    let write_settings =
+        !settings.applied && (settings.has_title_settings() || !wanted.profile_id.is_empty());
     if wanted.kind == "movie" {
         let n = tx
             .query("UPDATE movies SET monitored = TRUE WHERE metadata_id = ? AND library_id = ?")
@@ -392,6 +417,7 @@ async fn monitor_wanted_tx(
                         .await?;
                 }
                 add_tags_tx(tx, TITLE_MOVIE, &id, &settings.tags).await?;
+                set_profile_tx(tx, TitleTable::Movies, &id, &wanted.profile_id).await?;
             }
             mark_applied_tx(tx, &wanted.request_id).await?;
         }
@@ -421,6 +447,7 @@ async fn monitor_wanted_tx(
                     .await?;
             }
             add_tags_tx(tx, TITLE_SERIES, &series_id, &settings.tags).await?;
+            set_profile_tx(tx, TitleTable::Series, &series_id, &wanted.profile_id).await?;
         }
         mark_applied_tx(tx, &wanted.request_id).await?;
     }

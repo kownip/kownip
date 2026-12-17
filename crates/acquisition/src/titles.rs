@@ -633,6 +633,19 @@ impl TitleSearch {
 
     /// The title row `id` of `kind`, with its ids, profile and tags.
     pub(super) async fn title(&self, kind: TitleKind, id: &str) -> Result<Title, Error> {
+        self.title_judged_by(kind, id, None).await
+    }
+
+    /// The title row `id` of `kind` as [`Self::title`] reads it, judged by
+    /// the profile `profile_id` (a request's) in place of the title's own
+    /// when one is given: the title's own profile then plays no part, so a
+    /// title with none is searched in the profile it was asked for.
+    async fn title_judged_by(
+        &self,
+        kind: TitleKind,
+        id: &str,
+        profile_id: Option<&str>,
+    ) -> Result<Title, Error> {
         let sql = match kind {
             TitleKind::Movie => {
                 "SELECT id, library_id, title, year, runtime_s, metadata_id, monitored, profile_id, \
@@ -659,7 +672,10 @@ impl TitleSearch {
         let mut title: String = row.get("title")?;
         let mut year: Option<i64> = row.get("year")?;
         let mut runtime_s: Option<i64> = row.get("runtime_s")?;
-        let profile_id: Option<String> = row.get("profile_id")?;
+        let profile_id: Option<String> = match profile_id {
+            Some(id) => Some(id.to_string()),
+            None => row.get("profile_id")?,
+        };
         let series_type: String = row.get("series_type")?;
         let episode_order: String = row.get("episode_order")?;
         let mut tmdb_id = None;
@@ -1174,12 +1190,9 @@ impl TitleSearch {
         scope: &RequestScope,
         progress: &(dyn Fn(&JobResult) + Send + Sync),
     ) -> Result<JobResult, Error> {
-        let mut title = self.title(scope.kind, &scope.title_id).await?;
-        let (profile_id, profile) = self
-            .profile(&title.library_id, Some(&scope.profile_id))
+        let mut title = self
+            .title_judged_by(scope.kind, &scope.title_id, Some(&scope.profile_id))
             .await?;
-        title.profile_id = profile_id;
-        title.profile = profile;
         if let Some(anime) = scope.anime {
             title.anime = anime;
         }
