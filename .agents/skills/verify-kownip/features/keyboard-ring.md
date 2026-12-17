@@ -13,8 +13,8 @@ trigger by script, sees no ring. `installInputModality()` (`kow/packages/shared/
 - `kr-title-dialog` the same for the title heading button on a title page (details dialog).
 - `kr-more-actions` the same for `More actions` on a title page (menu).
 - `kr-controls` ArrowDown sets `data-input-mode="keyboard"`; a pointer press clears it.
-- `kr-sweep` every popup-style control on 8 viewer routes and 20 admin routes, then on each page a click reaches (titles, the player, libraries, users, jobs, preferences and admin sub-pages, a Lounge room), is opened with the mouse and closed with Esc: no ring, no keyboard mode (`keyboard-ring-sweep`). Run with `KOWNIP_ACQUISITION_ENABLED=true` on `launch --fresh` so the acquisition pages exist.
-- Result (2026-12-17): 230 popups on 57 pages, 0 violations; the Lounge room page: 4 popups, 0 violations. `SWEEP_ONLY=/lounge` limits the seed routes for a quick run.
+- `kr-sweep` every popup-style control on 8 viewer routes and 20 admin routes, then on each page a click reaches (titles, the player, libraries, users, jobs, preferences and admin sub-pages, a Watch Together room), is opened with the mouse and closed with Esc: no ring, no keyboard mode (`keyboard-ring-sweep`). Run with `KOWNIP_ACQUISITION_ENABLED=true` on `launch --fresh` so the acquisition pages exist.
+- Result (2026-12-17): 230 popups on 57 pages, 0 violations; the Watch Together room page: 4 popups, 0 violations. `SWEEP_ONLY=/watch-together` limits the seed routes for a quick run.
 - Not driven: controls named sign out, delete, remove, reset, stop and the like.
 
 ## How to get to it (user POV)

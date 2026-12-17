@@ -6,7 +6,6 @@ pub mod activity;
 pub mod admission;
 pub mod codes;
 pub mod history;
-pub mod lounge;
 pub mod mediabytes;
 pub mod progress;
 pub mod selection;
@@ -15,6 +14,7 @@ pub mod sessions;
 pub mod signedlink;
 pub mod sources;
 pub mod start;
+pub mod watch_together;
 
 use serde::{Deserialize, Serialize};
 

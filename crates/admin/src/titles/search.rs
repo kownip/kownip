@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use super::{not_found, Handler};
 use crate::acquisition::{grab_failure, grab_view, release_search_response, GrabView};
 use crate::jobsapi::StartedJson;
+use moss_acquisition::clients::store::ClientNames;
 use moss_acquisition::titles::{Error, OutcomeKind, Reason, TitleKind};
 use moss_platform::api::{self, Failure};
 use moss_platform::identity::CurrentUser;
@@ -99,11 +100,13 @@ pub(super) async fn search_episode(
         .search_episode(&id)
         .await
         .map_err(search_failure("episode", &id))?;
+    // A grab made now kept its client's name now: no names to look up.
+    let names = ClientNames::default();
     Ok(api::write_json(
         StatusCode::OK,
         &EpisodeSearchBody {
             outcome: outcome.kind,
-            grab: outcome.grab.as_ref().map(grab_view),
+            grab: outcome.grab.as_ref().map(|g| grab_view(g, &names)),
             reasons: &outcome.reasons,
             releases_found: outcome.releases,
             indexers_asked: outcome.indexers_asked,

@@ -699,3 +699,16 @@ async fn title_acquisition_hides_ungranted_catalog_titles() {
     let (status, _) = get(&app, "/api/v1/titles/sr1/acquisition", "u-admin", true).await;
     assert_eq!(status, StatusCode::OK);
 }
+
+#[tokio::test]
+async fn a_download_shows_its_client_by_the_name_the_client_has_now() {
+    let s = setup().await;
+    let grabs = GrabStore::new(s.db.db().clone());
+    // The grab kept the name its client had then; the client is "SAB" now.
+    let mut g = grab("g1", "c1", "NZO_1", episode_target(121361, 2, &[]));
+    g.client_name = "Old name".into();
+    grabs.insert(&g).await.unwrap();
+    let (status, body) = get(&s.app, "/api/v1/titles/sr1/acquisition", "u-admin", true).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["items"][0]["grab"]["client_name"], "SAB", "{body}");
+}

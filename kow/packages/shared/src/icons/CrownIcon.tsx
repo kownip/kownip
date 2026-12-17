@@ -1,6 +1,6 @@
 import { Icon, type IconProps } from './Icon'
 
-/** Crown: the host of a Lounge Room. */
+/** Crown: the host of a Watch Together room. */
 export function CrownIcon(props: IconProps) {
   return (
     <Icon {...props}>

@@ -4,9 +4,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
 import { AuthProvider, ToastProvider } from '@kow/shared'
 import { PlayContext, type PlayFn } from '../player/context'
-import { SessionContext, type LoungeSession } from '../lounge/session'
-import { LoungeContext, type Lounge } from '../lounge/useLounge'
-import { expectWire, makeLounge, makeMember, makeRoom } from '../lounge/testing'
+import { SessionContext, type WatchTogetherSession } from '../watch-together/session'
+import { WatchTogetherContext, type WatchTogether } from '../watch-together/useWatchTogether'
+import { expectWire, makeWatchTogether, makeMember, makeRoom } from '../watch-together/testing'
 import { TitleDetail } from './TitleDetail'
 import { type LoadedTitle, loadEpisode, loadSeason, loadSeriesEpisodes, loadSeriesProgress } from '../queries/titleCalls'
 import { resetWarmed } from '../fast-start/warm'
@@ -40,11 +40,11 @@ const movie = { kind: 'movie', movie: { id: 'm1', library_id: 'l1', title: 'Dune
 const series = { kind: 'series', series: { id: 's1', library_id: 'l1', title: 'Ashfall', year: 2024, genres: [], seasons: [{ id: 'se1', number: 1 }], ratings: [] } } as unknown as LoadedTitle
 
 const sam = makeMember({ id: 'u2:d2', user_id: 'u2', name: 'Sam' })
-const inRoom = (room = {}, me = makeMember()) => makeLounge({ room: makeRoom(room), memberId: me.id, members: [me, sam], send: vi.fn(expectWire) })
+const inRoom = (room = {}, me = makeMember()) => makeWatchTogether({ room: makeRoom(room), memberId: me.id, members: [me, sam], send: vi.fn(expectWire) })
 
 const noRetry = { defaultOptions: { queries: { retry: false } } }
-function mount(title: LoadedTitle, lounge: Lounge | null, play: PlayFn = vi.fn(), { startCollapsed = false, path = '/', acquisition = true } = {}) {
-  const session: LoungeSession = { entered: lounge ? { id: 'r1' } : null, enter: vi.fn(), claim: vi.fn(), exit: vi.fn(), farewell: null, clearFarewell: vi.fn() }
+function mount(title: LoadedTitle, watchTogether: WatchTogether | null, play: PlayFn = vi.fn(), { startCollapsed = false, path = '/', acquisition = true } = {}) {
+  const session: WatchTogetherSession = { entered: watchTogether ? { id: 'r1' } : null, enter: vi.fn(), claim: vi.fn(), exit: vi.fn(), farewell: null, clearFarewell: vi.fn() }
   render(
     <QueryClientProvider client={acquisition ? acquisitionClient(noRetry) : new QueryClient(noRetry)}>
       <AuthProvider>
@@ -52,7 +52,7 @@ function mount(title: LoadedTitle, lounge: Lounge | null, play: PlayFn = vi.fn()
           <ToastProvider>
             <SessionContext.Provider value={session}>
               <PlayContext.Provider value={play}>
-                <LoungeContext.Provider value={lounge}><TitleDetail title={title} startCollapsed={startCollapsed} /></LoungeContext.Provider>
+                <WatchTogetherContext.Provider value={watchTogether}><TitleDetail title={title} startCollapsed={startCollapsed} /></WatchTogetherContext.Provider>
               </PlayContext.Provider>
             </SessionContext.Provider>
           </ToastProvider>
@@ -175,11 +175,13 @@ const fullPilot = {
   crew: [credit('Dee Rector', { department: 'Directing', job: 'Director' }), credit('Wren Writer', { department: 'Writing', job: 'Writer' })],
 }
 
-test('wide: Details opens the panel with the credits; Next steps to the next episode; the row has no description toggle', async () => {
+test('wide: the selected row\'s title opens the details panel with the credits; Next steps to the next episode; the row has no description toggle', async () => {
   vi.mocked(loadSeriesEpisodes).mockResolvedValue(guide as never)
   vi.mocked(loadEpisode).mockImplementation(async (id) => (id === 'e1' ? fullPilot : { ...fullPilot, id, title: 'Second', cast: [], crew: [] }) as never)
   mount(twoSeasons, null)
-  fireEvent.click(await screen.findByRole('button', { name: 'Details for Pilot' }))
+  const pilot = await waitFor(() => { const r = document.querySelector<HTMLElement>('[data-ep="e1"]'); expect(r).toHaveClass('is-sel'); return r! })
+  expect(within(pilot).queryByRole('button', { name: /^Details/ })).toBeNull()
+  fireEvent.click(pilot.querySelector('.td-title')!)
   expect(screen.queryByRole('button', { name: /description/ })).toBeNull()
   const panel = await screen.findByRole('dialog', { name: 'S1 · E1 · Pilot' })
   expect(within(panel).getByText('It starts.')).toBeInTheDocument()
@@ -239,11 +241,12 @@ test('wide: a missing episode fetches its full details, shows the air date and N
   } as never)
   vi.mocked(loadEpisode).mockImplementation(async (id) => ({ ...fullPilot, id, title: 'Lost', external_ids: { imdb: 'tt999' } }) as never)
   mount(twoSeasons, null)
-  await screen.findByRole('button', { name: 'Details for Lost' })
-  const row = document.querySelector<HTMLElement>('[data-ep="1-9"]')!
-  fireEvent.click(row.querySelector('.td-pick')!)
+  const row = await waitFor(() => { const r = document.querySelector<HTMLElement>('[data-ep="1-9"]'); expect(r).toBeInTheDocument(); return r! })
+  // A click on an unselected row's title selects the row; on the selected row it opens the details.
+  fireEvent.click(row.querySelector('.td-title')!)
+  await waitFor(() => expect(row).toHaveClass('is-sel'))
   expect(within(row).getAllByText('Not downloaded')).toHaveLength(1)
-  fireEvent.click(within(row).getByRole('button', { name: 'Details for Lost' }))
+  fireEvent.click(row.querySelector('.td-title')!)
   const panel = await screen.findByRole('dialog', { name: 'S1 · E9 · Lost' })
   expect(loadEpisode).toHaveBeenCalledWith('e9')
   await waitFor(() => expect(within(panel).getByText('Directed by').nextElementSibling).toHaveTextContent('Dee Rector'))

@@ -1,0 +1,36 @@
+/* `#/watch-together` (WatchTogetherPage.tsx): the Watch Together pieces of the widget (WatchTogetherWidget.css) as grouped sections on one page. */
+.wtp-main { display: grid; gap: 22px; max-width: 560px; margin: 0 auto; padding-top: 4px; }
+:root:is([data-slide='forward'], [data-slide='back']) .wtp-main { view-transition-name: shell-page; }
+.wtp-subhead { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.wtp-back { flex: none; }
+.wtp-title { margin: 4px 4px 0; overflow: hidden; font-size: var(--fs-title); line-height: 1.15; font-weight: 600; letter-spacing: -0.01em; white-space: nowrap; text-overflow: ellipsis; }
+.wtp-section { display: grid; gap: 8px; }
+.wtp-head { margin: 0 16px; color: var(--muted); font-size: var(--fs-xs); font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; }
+.wtp-stack { display: grid; gap: 10px; }
+.wtp-now { display: grid; gap: 10px; }
+.wtp-now .wt-now { padding: 14px; }
+.wtp-now .wt-now-still { width: 96px; height: 54px; }
+.wtp-list { margin: 0; padding: 4px 12px; border-radius: var(--radius-panel); }
+.wtp-list .menu-wrap { margin-left: 4px; }
+.wtp-wide { justify-content: center; width: 100%; height: 44px; }
+.wtp-wide svg { width: 18px; height: 18px; }
+.wtp-exit { display: grid; gap: 8px; }
+.wtp-danger { color: var(--pill-negative-ink); }
+
+/* The actions are the last part of the page. On a phone they stay at the foot of the screen, just above the tab bar: a
+   short page puts them at the bottom edge, a long page keeps them pinned while the content scrolls under them. */
+.wtp-foot { display: grid; }
+@media (max-width: 760px) {
+  .lgp { display: flex; flex-direction: column; }
+  .wtp-main { display: flex; flex: 1; flex-direction: column; width: 100%; }
+  .wtp-foot { position: sticky; bottom: calc(env(safe-area-inset-bottom, 0px) + 12px); z-index: 5; margin-top: auto; }
+  html[data-phone-tabs] .wtp-foot { bottom: calc(var(--phone-tabs-h) + env(safe-area-inset-bottom, 0px) + 12px); transition: translate var(--dur-base) var(--ease-out), bottom var(--dur-base) var(--ease-in-out); }
+  /* The open keyboard covers the bottom of the screen, so the field moves above it. The lift follows the field's
+     focus, not the keyboard size: iOS reports the closed keyboard late, and the foot must drop as soon as the field goes. */
+  html[data-keyboard] .wtp-foot:has(input:focus) { bottom: calc(var(--keyboard-inset, 0px) + 12px); }
+  /* When scrolling hides the tab bar (PhoneChrome.css), the actions move down into its place, and back up with it. */
+  html[data-phone-tabs]:not([data-keyboard]:has(.wtp-foot input:focus)):has(.ph-rail[data-hidden] .side-rail:not(:focus-within)) .wtp-foot { translate: 0 var(--phone-tabs-h); }
+  .wtp-foot .wt-browse-foot { padding-top: 0; border-top: 0; }
+  .wtp-exit { grid-template-columns: 1fr; }
+  .wtp-exit:has(> :nth-child(2)) { grid-template-columns: 1fr 1fr; }
+}

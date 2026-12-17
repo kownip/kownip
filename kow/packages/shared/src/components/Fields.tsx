@@ -132,11 +132,12 @@ export function Switch({ label, hint, checked, disabled = false, onChange }: { l
 
 export interface Choice { value: string; label: string; hint?: string; disabled?: boolean; /** Draws the label in its own face, e.g. `{ fontFamily }`. */ style?: CSSProperties }
 
-/** A vertical single-select list (radio group) for choices that need a hint or can be unavailable. Use Segmented for a short row. */
-export function ChoiceList({ label, choices, value, onChange }: { label: string; choices: Choice[]; value: string; onChange: (value: string) => void }) {
+/** A vertical single-select list (radio group) for choices that need a hint or can be unavailable. Use Segmented for a short row.
+    The hint sits at the row's right; `stacked` puts it under the label, for a hint that is a sentence. */
+export function ChoiceList({ label, choices, value, onChange, stacked = false }: { label: string; choices: Choice[]; value: string; onChange: (value: string) => void; stacked?: boolean }) {
   const name = useId()
   return (
-    <div className="kow-choices" role="radiogroup" aria-label={label}>
+    <div className="kow-choices" role="radiogroup" aria-label={label} data-stacked={stacked || undefined}>
       {choices.map((c) => (
         <label key={c.value} className="kow-choice" data-disabled={c.disabled || undefined}>
           <input type="radio" name={name} value={c.value} checked={c.value === value} disabled={c.disabled} onChange={() => onChange(c.value)} />

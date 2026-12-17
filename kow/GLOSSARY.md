@@ -73,8 +73,8 @@ Home, the title page and the search pages use none of these: they sit under the 
 
 | Term | Meaning | Status |
 |---|---|---|
-| **Watch party** | A shared viewing session (nav icon, "Join Mika", "Start a watch party"). | provisional |
-| **Watch together** | The action on a title that starts a watch party. Same feature, verb form. | open: one name for both, or keep noun and verb |
+| **Watch Together** | The feature: people watch one title in sync (`#/watch-together`). Short label, as on the phone tab bar: "Rooms". | decided |
+| **Room** | One Watch Together session ("Join a room", "Start a room"). Where "room" alone is unclear (admin pages, logs, API errors): "Watch Together room". | decided |
 | **Activity** | Reserved for a stream of what people did (friends' progress, finished titles). | reserved |
 | **Notifications** | Reserved for alerts such as "your request is ready". | reserved |
 | **Continue watching** | Titles the user started and has not finished. | decided |

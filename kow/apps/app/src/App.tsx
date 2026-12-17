@@ -12,11 +12,11 @@ import { LibraryPage } from './libraries/LibraryPage'
 import { PlayerProvider } from './player/PlayerHost'
 import { tokensChrome } from './home/TokensChrome'
 import { AdminRoutes, loadAdmin } from './adminChunk'
-import { LoungeRoot } from './lounge/session'
+import { WatchTogetherRoot } from './watch-together/session'
 import { EventStreamProvider } from './events/EventStream'
-import { LoungeBridge } from './lounge/LoungeBridge'
-import { LoungeGate } from './lounge/LoungeGate'
-import { JoinPage } from './lounge/JoinPage'
+import { WatchTogetherBridge } from './watch-together/WatchTogetherBridge'
+import { WatchTogetherGate } from './watch-together/WatchTogetherGate'
+import { JoinPage } from './watch-together/JoinPage'
 import { LoginCodePage } from './login/LoginCodePage'
 import { AuthorizePage } from './oidc/AuthorizePage'
 import { AuthorizeErrorPage } from './oidc/AuthorizeErrorPage'
@@ -24,7 +24,7 @@ import { LogoutPage } from './oidc/LogoutPage'
 import { SignedOutPage } from './oidc/SignedOutPage'
 import { KeyboardTip } from './help/KeyboardTip'
 import { MorePage, MorePreferencesPage, MoreSystemPage } from './phone/MorePage'
-import { LoungeInvitePage, LoungePage, LoungeSettingsPage, LoungeSettingsSectionPage } from './lounge/LoungePage'
+import { WatchTogetherInvitePage, WatchTogetherPage, WatchTogetherSettingsPage, WatchTogetherSettingsSectionPage } from './watch-together/WatchTogetherPage'
 import { TitleSheet } from './title/TitleSheet'
 import { closeTitle } from './title/transition'
 import { forgetHomeCopies } from './home/homeCopy'
@@ -155,14 +155,14 @@ export function AppRoutes() {
         <Route path="library/:id" element={<LibraryPage />} />
       </Route>
       <Route path="title/:id" element={<RequireAuth><ToastProvider><TitlePage /></ToastProvider></RequireAuth>} />
-      <Route path="lounge" element={<RequireAuth><ToastProvider><LoungeGate><LoungePage /></LoungeGate></ToastProvider></RequireAuth>} />
-      <Route path="lounge/invite" element={<RequireAuth><ToastProvider><LoungeGate><LoungeInvitePage /></LoungeGate></ToastProvider></RequireAuth>} />
-      <Route path="lounge/settings" element={<RequireAuth><ToastProvider><LoungeGate><LoungeSettingsPage /></LoungeGate></ToastProvider></RequireAuth>} />
-      <Route path="lounge/settings/:section" element={<RequireAuth><ToastProvider><LoungeGate><LoungeSettingsSectionPage /></LoungeGate></ToastProvider></RequireAuth>} />
+      <Route path="watch-together" element={<RequireAuth><ToastProvider><WatchTogetherGate><WatchTogetherPage /></WatchTogetherGate></ToastProvider></RequireAuth>} />
+      <Route path="watch-together/invite" element={<RequireAuth><ToastProvider><WatchTogetherGate><WatchTogetherInvitePage /></WatchTogetherGate></ToastProvider></RequireAuth>} />
+      <Route path="watch-together/settings" element={<RequireAuth><ToastProvider><WatchTogetherGate><WatchTogetherSettingsPage /></WatchTogetherGate></ToastProvider></RequireAuth>} />
+      <Route path="watch-together/settings/:section" element={<RequireAuth><ToastProvider><WatchTogetherGate><WatchTogetherSettingsSectionPage /></WatchTogetherGate></ToastProvider></RequireAuth>} />
       <Route path="more" element={<RequireAuth><ToastProvider><MorePage /></ToastProvider></RequireAuth>} />
       <Route path="more/preferences" element={<RequireAuth><MorePreferencesPage /></RequireAuth>} />
       <Route path="more/system" element={<RequireAuth><MoreSystemPage /></RequireAuth>} />
-      <Route path="lounge/:code" element={<RequireAuth><ToastProvider><LoungeGate><JoinPage /></LoungeGate></ToastProvider></RequireAuth>} />
+      <Route path="watch-together/:code" element={<RequireAuth><ToastProvider><WatchTogetherGate><JoinPage /></WatchTogetherGate></ToastProvider></RequireAuth>} />
       <Route path="watch/:id" element={<RequireAuth><div /></RequireAuth>} />
       <Route path="*" element={<RequireAuth><ToastProvider><HomePage chrome={tokensChrome} /></ToastProvider></RequireAuth>} />
     </Routes>
@@ -179,13 +179,13 @@ export function App() {
       <AuthProvider>
         <EventStreamProvider>
           <HashRouter useTransitions={false}>
-            <LoungeRoot>
+            <WatchTogetherRoot>
               <PlayerProvider>
-                {/* The phone top bar's right slot (the account menu; on a phone Lounge Rooms is on the More page) and the header's middle and actions, for the app and the admin portal alike. */}
-                <PhoneBarActions.Provider value={PHONE_BAR_ACTIONS}><ShellBar.Provider value={SYSTEM_BAR}><LoungeBridge><AppRoutes /></LoungeBridge></ShellBar.Provider></PhoneBarActions.Provider>
+                {/* The phone top bar's right slot (the account menu; on a phone Watch Together is on the More page) and the header's middle and actions, for the app and the admin portal alike. */}
+                <PhoneBarActions.Provider value={PHONE_BAR_ACTIONS}><ShellBar.Provider value={SYSTEM_BAR}><WatchTogetherBridge><AppRoutes /></WatchTogetherBridge></ShellBar.Provider></PhoneBarActions.Provider>
                 <KeyboardTip />
               </PlayerProvider>
-            </LoungeRoot>
+            </WatchTogetherRoot>
           </HashRouter>
         </EventStreamProvider>
       </AuthProvider>

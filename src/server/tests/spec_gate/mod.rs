@@ -34,7 +34,6 @@ mod insights;
 mod jobs;
 mod libraries;
 mod logs;
-mod lounges;
 mod market;
 mod me;
 mod oidc;
@@ -46,6 +45,7 @@ mod service;
 mod settings;
 mod title_admin;
 mod titles;
+mod watch_together;
 mod world;
 
 /// What an area sent.
@@ -108,7 +108,6 @@ areas! {
     jobs_and_queue: jobs::run,
     library_administration: libraries::run,
     logs_and_issues: logs::run,
-    lounges: lounges::run,
     own_settings: me::run,
     passkeys: accounts::passkeys,
     passkeys_off: accounts::passkeys_off,
@@ -127,6 +126,7 @@ areas! {
     title_moves_and_removal: title_admin::moves_and_removal,
     title_searches: title_admin::searches,
     users_and_roles: accounts::users_and_roles,
+    watch_together: watch_together::run,
 }
 
 fn block_on(area: impl std::future::Future<Output = Report>) -> Report {

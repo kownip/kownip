@@ -41,6 +41,22 @@ pub enum Error {
     },
 }
 
+/// The download clients' names now, by id. A grab keeps the name its client
+/// had when the grab was made; a route that shows the grab shows the
+/// client's name now (a rename shows at once), and the kept name only once
+/// the client is deleted.
+#[derive(Debug, Default, Clone)]
+pub struct ClientNames(std::collections::HashMap<String, String>);
+
+impl ClientNames {
+    /// The name to show for a grab of `client_id` that kept `kept`.
+    pub fn of<'a>(&'a self, client_id: Option<&str>, kept: &'a str) -> &'a str {
+        client_id
+            .and_then(|id| self.0.get(id))
+            .map_or(kept, String::as_str)
+    }
+}
+
 /// A stored row with its settings, secret and times.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Stored<T> {
@@ -459,6 +475,17 @@ impl Store {
         rows.iter()
             .map(|r| scan(r, Table::Clients, key.as_deref()))
             .collect()
+    }
+
+    /// The download clients' names now, by id.
+    pub async fn client_names(&self) -> Result<ClientNames, Error> {
+        let key = self.db.sealing_key();
+        let mut names = std::collections::HashMap::new();
+        for r in self.rows(Table::Clients).await? {
+            let stored: Stored<ClientSettings> = scan(&r, Table::Clients, key.as_deref())?;
+            names.insert(stored.id, stored.settings.name);
+        }
+        Ok(ClientNames(names))
     }
 
     /// Whether an indexer or a download client is saved, readable or not.

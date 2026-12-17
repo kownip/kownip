@@ -6,8 +6,10 @@
 //! - `GET /api/v1/admin/grabs?state=..&limit=..&cursor=..`: grabs, newest
 //!   first, a page at a time (the history is the finished states).
 //! - `GET /api/v1/admin/grabs/{id}`: one grab, in any state.
-//! - `DELETE /api/v1/admin/grabs/{id}?blocklist=..&delete_data=..`: remove
-//!   an open grab from its client.
+//! - `DELETE /api/v1/admin/grabs/{id}?blocklist=..&removal=..`: remove an
+//!   open grab, as Sonarr's remove asks: block the release (and search for
+//!   the next one now, or let the request wait), and remove the download and
+//!   its files from the client or leave it there.
 //! - `POST /api/v1/admin/grabs/{id}/pause`, `.../resume`: pause or resume
 //!   an open grab in its client.
 //! - `POST /api/v1/admin/grabs/{id}/import`: retry the import of a grab
@@ -27,6 +29,7 @@ use super::{client_problem, no_content, Handler};
 use moss_acquisition::activity::{Activity, Live};
 use moss_acquisition::blocklist::Blocklist;
 use moss_acquisition::grab::{state, GrabRecord, GrabStore};
+use moss_acquisition::poll::Removed;
 use moss_download::ClientKind;
 use moss_platform::api::{self, Expected, Failure, Got, Invalid, Query};
 use moss_platform::timestamp::Timestamp;
@@ -81,9 +84,36 @@ fn parse_cursor(raw: &str) -> Result<(Timestamp, String), Failure> {
     Ok((Timestamp(at), id.to_string()))
 }
 
-/// A truthy flag: `true` or `1`.
-fn flag(query: &Query, name: &str) -> bool {
-    matches!(query.get(name), Some("true" | "1"))
+/// The `blocklist` values of a remove, and what each one does next.
+const BLOCKLIST: [(&str, Removed); 3] = [
+    ("none", Removed::Cancel),
+    ("search", Removed::BlockAndSearch),
+    ("only", Removed::BlockOnly),
+];
+/// The `removal` values of a remove: `remove` deletes the download and its
+/// files in the client; `ignore` leaves them there and moss stops following
+/// the download.
+const REMOVAL: [&str; 2] = ["remove", "ignore"];
+
+/// The value of the enum parameter `name` (`default` when it is absent), or
+/// `invalid_removal` when it is not one of `allowed`.
+fn removal_param<'a>(
+    query: &'a Query,
+    name: &'static str,
+    allowed: &[&'static str],
+    default: &'a str,
+) -> Result<&'a str, Failure> {
+    let value = query.get(name).unwrap_or(default);
+    if allowed.contains(&value) {
+        return Ok(value);
+    }
+    Err(Invalid::new(name, Expected::OneOf, Got::Unknown)
+        .allowed(allowed.iter().copied())
+        .error(
+            crate::codes::INVALID_REMOVAL,
+            format!("{name} must be one of {}", allowed.join(", ")),
+        )
+        .into())
 }
 
 impl Handler {
@@ -214,7 +244,8 @@ pub(super) async fn list_grabs(
     } else {
         None
     };
-    let items: Vec<GrabView> = page.iter().map(grab_view).collect();
+    let names = h.store.client_names().await.map_err(Failure::internal)?;
+    let items: Vec<GrabView> = page.iter().map(|g| grab_view(g, &names)).collect();
     Ok(api::write_json(
         StatusCode::OK,
         &json!({ "items": items, "next_cursor": next_cursor }),
@@ -226,6 +257,7 @@ pub(super) async fn queue(State(h): State<Arc<Handler>>) -> Result<Response, Fai
     let activity = Activity::ask(&h.store, &h.client_http, h.usenet.as_ref(), &open)
         .await
         .map_err(Failure::internal)?;
+    let names = h.store.client_names().await.map_err(Failure::internal)?;
     // Newest first, as the history.
     let entries: Vec<QueueEntry> = open
         .iter()
@@ -233,7 +265,7 @@ pub(super) async fn queue(State(h): State<Arc<Handler>>) -> Result<Response, Fai
         .map(|g| {
             let look = activity.look(g);
             QueueEntry {
-                grab: grab_view(g),
+                grab: grab_view(g, &names),
                 live: look.live,
                 client_error: look.client_error,
                 // Only an open download can be paused (`switch_grab`).
@@ -291,7 +323,11 @@ pub(super) async fn retry_grab_import(
         .await
         .map_err(Failure::internal)?
         .ok_or_else(|| Failure::from(api::not_found("grab", &id, "grab not found")))?;
-    Ok(api::write_json(StatusCode::ACCEPTED, &grab_view(&grab)))
+    let names = h.store.client_names().await.map_err(Failure::internal)?;
+    Ok(api::write_json(
+        StatusCode::ACCEPTED,
+        &grab_view(&grab, &names),
+    ))
 }
 
 pub(super) async fn resume_grab(
@@ -312,7 +348,8 @@ pub(super) async fn get_grab(
         .await
         .map_err(Failure::internal)?
         .ok_or_else(|| Failure::from(api::not_found("grab", &id, "grab not found")))?;
-    Ok(api::write_json(StatusCode::OK, &grab_view(&grab)))
+    let names = h.store.client_names().await.map_err(Failure::internal)?;
+    Ok(api::write_json(StatusCode::OK, &grab_view(&grab, &names)))
 }
 
 pub(super) async fn delete_grab(
@@ -321,8 +358,14 @@ pub(super) async fn delete_grab(
     request: Request,
 ) -> Result<Response, Failure> {
     let query = Query::parse(request.uri().query().unwrap_or_default())?;
-    let block = flag(&query, "blocklist");
-    let delete_data = flag(&query, "delete_data");
+    let names = BLOCKLIST.map(|(name, _)| name);
+    let blocklist = removal_param(&query, "blocklist", &names, "none")?;
+    let how = BLOCKLIST
+        .iter()
+        .find(|(name, _)| *name == blocklist)
+        .map_or(Removed::Cancel, |(_, how)| *how);
+    let block = how.blocked();
+    let ignore = removal_param(&query, "removal", &REMOVAL, "remove")? == "ignore";
     let grab = h
         .grab_store
         .get(&id)
@@ -332,8 +375,9 @@ pub(super) async fn delete_grab(
     if let Some(message) = remove_refused(&grab.state) {
         return Err(closed(message, &grab.state));
     }
-    // A client that is gone has nothing left to remove.
-    let client = match grab.client_id.as_deref() {
+    // A client that is gone has nothing left to remove; an ignored download
+    // stays in its client.
+    let client = match grab.client_id.as_deref().filter(|_| !ignore) {
         Some(client_id) => match h.store.get_client(client_id).await {
             Ok(stored) => Some(stored),
             Err(moss_acquisition::clients::store::Error::NotFound) => None,
@@ -389,7 +433,7 @@ pub(super) async fn delete_grab(
                 h.usenet.as_ref(),
             );
             adapter
-                .remove(&grab.client_item_id, delete_data)
+                .remove(&grab.client_item_id, true)
                 .await
                 .err()
                 .map(|e| {
@@ -413,7 +457,7 @@ pub(super) async fn delete_grab(
         .await;
     }
     if let Some(events) = &h.events {
-        events.removed(&grab.id, block).await;
+        events.removed(&grab.id, how).await;
     }
     match client_failure {
         Some(failure) => Err(failure),

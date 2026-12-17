@@ -32,8 +32,8 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
   - K-X7: a real moss, a real certificate, a phone.
   - K-C4: download both files from the Developer page of a real moss.
   - K-P3-2: look at the three timing changes in motion (list skeletons, busy pulse, side rail scale).
-  - K-P3-3: a passkey sign-in and a Lounge Room with two people against a real moss.
-  - K-C6: the Lounge widget, the phone library page and an expanded row on admin Libraries.
+  - K-P3-3: a passkey sign-in and a Watch Together room with two people against a real moss.
+  - K-C6: the Watch Together widget, the phone library page and an expanded row on admin Libraries.
 
 - [ ] Default port 23976, after moss DP1 is committed: run `npm run gen:api`; change the example address in `StrmExport.tsx`, the sample addresses in `OtherApps.test.tsx` and `PhoneLibraries.test.tsx`, the `vite.config.ts` comment, the README, and `RESERVED_PORTS` in `e2e/support/env.ts`. The SABnzbd and qBittorrent 8080 defaults stay. Gate: tests for the changed components, lint and typecheck.
 
@@ -49,12 +49,14 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 
 ## Title page
 
+- [ ] Episode status control center: status pills tinted per state and clickable (open a status modal with a timeline and every action), no Details button or status card on the row, the title opens episode details, the "…" menu holds every row action, no empty bar on a lane with nothing moving. Gate: tests for changed components, lint and typecheck; desktop and 390px check. Branch: kow/episode-import-control-modal, worktree: /Users/littlerandom/.worktrees/kownip-server/t3-da302b36-4303ce17a9666d08
+
 - [ ] Check the import-failed screens in a browser (client settings, title page Import failed with Retry import and Pick another release, admin queue row). Gate: desktop and 390px.
 
 
 ## Modern web platform pass
 
-- [ ] Check the native dialog, popover and IME changes in Safari (Chrome is checked at desktop and 390px). Gate: in Safari, open a drawer, a drawer over a drawer, a page confirm, the keyboard shortcuts preview and a menu inside a drawer; Escape and the backdrop close only the top layer; the episode details panel opens from Details and Previous and Next step through the season; with a Japanese IME, Enter that picks a candidate in the Lounge name field does not submit.
+- [ ] Check the native dialog, popover and IME changes in Safari (Chrome is checked at desktop and 390px). Gate: in Safari, open a drawer, a drawer over a drawer, a page confirm, the keyboard shortcuts preview and a menu inside a drawer; Escape and the backdrop close only the top layer; the episode details panel opens from Details and Previous and Next step through the season; with a Japanese IME, Enter that picks a candidate in the room name field does not submit.
 
 ## Home progressive loading
 
@@ -156,17 +158,17 @@ Decided 2026-12-09 (night question 7): the centred Edit library modal replaces t
   step after I9. Design: `docs/importer.md` at the repo root section 12. Gate: a test per step and its request body, error
   states, lint and typecheck, a browser check at desktop and 390px.
 
-## Lounge Rooms (synchronized group watching)
+## Watch Together (synchronized group watching)
 
-Plan: `../docs/lounge-rooms.md` (local only). L1 to L13 and the phone, presence and room UI work are merged; their gates are met (L8 Safari: 2026-11-23, medians 35, 7 and 15 ms).
+Plan: `../docs/watch-together.md` (local only). L1 to L13 and the phone, presence and room UI work are merged; their gates are met (L8 Safari: 2026-11-23, medians 35, 7 and 15 ms).
 
-- [ ] **L14 (kow). Acknowledged Lounge commands.** After moss L14 and regenerated types. The driver gives each
+- [ ] **L14 (kow). Acknowledged Watch Together commands.** After moss L14 and regenerated types. The driver gives each
   command a `cid` and keeps it until moss answers. With no answer in time, or after a reconnect, it sends the command
   again, unless the room has moved past it (rev). The player stays as the user set it until the answer; a refusal or
   a command that cannot be delivered shows "Couldn't reach the room". Gate: unit tests (resend after a reconnect,
   no resend when the room moved on, a refusal returns the player to the room state); e2e: the guest's socket drops
   right after a pause, and the pause still reaches the room after the reconnect.
-- [ ] **Safari refuses 4K HDR10 HEVC remux** (found 2026-11-21 in the Lounge Safari runs; not Lounge code). kow's
+- [ ] **Safari refuses 4K HDR10 HEVC remux** (found 2026-11-21 in Watch Together runs in Safari; not Watch Together code). kow's
   capability probe (`apps/app/src/title/capabilities.ts`) asks for `hvc1.1.6.L93.B0` (Main, SDR, 1080p), so moss serves
   the 4K PQ Main 10 remux (`CODECS="hvc1.2.4.H150.90,ec-3"`, `VIDEO-RANGE=PQ`), and Safari 27 fails at the master
   playlist (`video.error` 3). The media playlist alone loads. Evidence: `/tmp/l8b`. Decided 2026-12-09 (night question 11):
@@ -214,7 +216,7 @@ UI change also needs a browser check at 390px and desktop. Each item also gets i
   10,000 acts; under load it passed vitest's 5 s timeout, vitest does not stop a timed-out body, and its acts overlapped the next
   tests' (5 passed, 1 timed out, 45 failed). Now one act per timer: slowest test 330 to 55 ms. Reproduced before and gone after with
   `--testTimeout=300` and `150`. Left: any test in any file that times out still breaks the tests after it (vitest behaviour);
-  `PlayerHostLounge.test.tsx` uses the same helper for 0 to 20 ms only. Merged into perf/optimization-high as `cb1eddc`; fixture typed against the spec in `a250c7d`.
+  `PlayerHostWatchTogether.test.tsx` uses the same helper for 0 to 20 ms only. Merged into perf/optimization-high as `cb1eddc`; fixture typed against the spec in `a250c7d`.
   Found: `admin/testEmptyAnswer.ts` lacks the now-required `jobs.queued` and `paused`, so `npm test` exited 1 with an unhandled error
   from `Login.test.tsx` even with every test passing.
 - [ ] **K-N2. Show `last_error_code` on indexer and client status** once moss M-N7 lands (follow-up of the quality-names work): map the code to kow's own text.

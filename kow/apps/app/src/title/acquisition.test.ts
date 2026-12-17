@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import {
+  statusSteps, statusTone,
   activityLabel, ago, barMode, bytes, detailLine, duration, episodeActivity, scopeLine, 
   type DownloadLive, type TitleAcquisition, type TitleAcquisitionGrab, type TitleAcquisitionRequest,
 } from './acquisition'
@@ -83,5 +84,29 @@ describe('words', () => {
     expect(stage(at({ grab: grab({ state: 'import_failed' }) }))).toEqual(['Import failed', 'The download could not be imported', 'none'])
     expect(stage(at({ grab: grab({ state: 'importing' }) }))).toEqual(['Importing', 'Adding the file to your library', 'indeterminate'])
     expect(stage(at({ grab: grab({ state: 'imported' }) }))).toEqual(['Adding to library', 'Reading the file…', 'indeterminate'])
+  })
+})
+
+describe('statusTone and statusSteps', () => {
+  test('each stage has its tone; green is not one', () => {
+    expect(statusTone('searching')).toBe('look')
+    expect(statusTone('requested')).toBe('wait')
+    expect(statusTone('downloading')).toBe('bytes')
+    expect(statusTone('verifying')).toBe('check')
+    expect(statusTone('importing')).toBe('move')
+    expect(statusTone('stalled')).toBe('hold')
+    expect(statusTone('import_failed')).toBe('fail')
+  })
+  test('a failed import: every stage before it is done, the import failed, the library is still to come', () => {
+    const a = episodeActivity([item({ request: req({ state: 'grabbed' }), grab: grab({ state: 'import_failed', message: 'No episode matches' }) })], 1, 2, false)!
+    expect(statusSteps(a, NOW).map((s) => [s.key, s.state])).toEqual([
+      ['requested', 'done'], ['searched', 'done'], ['grabbed', 'done'], ['downloaded', 'done'], ['verified', 'done'], ['imported', 'failed'], ['library', 'todo'],
+    ])
+  })
+  test('a request that found nothing yet: searched is where moss is, nothing is grabbed', () => {
+    const a = episodeActivity([item({ request: req({ state: 'wanted', searching: false }) })], 1, 2, false)!
+    const steps = statusSteps(a, NOW)
+    expect(steps.find((s) => s.key === 'searched')).toMatchObject({ label: 'Not found yet', state: 'now' })
+    expect(steps.find((s) => s.key === 'grabbed')?.state).toBe('todo')
   })
 })

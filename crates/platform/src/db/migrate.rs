@@ -15,8 +15,13 @@
 //!
 //! One body runs on SQLite and on Postgres, so it uses the SQL both accept
 //! (`CREATE TABLE`, `ALTER TABLE ... ADD COLUMN`, `DROP COLUMN` on a plain
-//! column, `INSERT ... SELECT`, `CREATE INDEX`). SQLite cannot change a column
-//! type or drop a primary key in place; rebuild the table (create the new one,
+//! column, `ALTER TABLE ... RENAME TO`, `ALTER TABLE ... RENAME COLUMN`,
+//! `INSERT ... SELECT`, `CREATE INDEX`, `DROP INDEX`). A table rename keeps the
+//! foreign keys that point at the table, on both engines. An index keeps its
+//! name, and SQLite cannot rename one: drop it and create it again under the
+//! new name. Postgres keeps the constraint names a renamed table had
+//! (`<old table>_pkey`, `<old table>_<column>_key`). SQLite cannot change a
+//! column type or drop a primary key in place; rebuild the table (create the new one,
 //! copy, drop the old, rename) and recreate its indexes. Never drop a table
 //! that other tables reference: SQLite's drop deletes their rows through the
 //! foreign keys. Each migration runs in one transaction.
@@ -58,6 +63,13 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../migrations/0003_lounge_queue.sql"
+        )),
+    ),
+    (
+        "0004_watch_together",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../migrations/0004_watch_together.sql"
         )),
     ),
 ];

@@ -128,15 +128,15 @@
 .td-lhead { padding-inline: var(--td-inset); display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 8px; }
 .td-chips { display: flex; flex: 1 1 0; min-width: 0; gap: 14px; padding: 16px; margin: -16px; overflow-x: auto; scrollbar-width: none; }
 .td-chip { flex: none; height: 32px; padding: 0 14px; white-space: nowrap; border: 1px solid transparent; color: var(--muted); font: inherit; font-size: var(--fs-sm); }
-/* The chosen chip's fill is its slot's ::before. On a new pick the old fill collapses to its middle, then the new one
-   grows out from its middle (the delay on the way in). clip-path keeps the round ends while it grows. The chip itself
-   stays clear so the fill shows through, and its text turns dark as the fill arrives. */
-.td-chip-slot { position: relative; display: flex; flex: none; isolation: isolate; }
+/* The chosen chip's fill is its slot's ::before and simply fades in or out; the chip's text fades to dark with it. A press
+   squeezes the slot, and on release it springs back past its size (the overshoot curve) for a small bounce. */
+.td-chip-slot { position: relative; display: flex; flex: none; isolation: isolate; transition: scale 0.38s cubic-bezier(0.34, 1.8, 0.5, 1); }
+.td-chip-slot:has(.td-chip:active) { scale: 0.92; transition-duration: 0.1s; transition-timing-function: ease-out; }
+html[data-reduced-motion] .td-chip-slot { scale: none !important; }
 .td-chip-slot::before { content: ''; position: absolute; inset: 0; z-index: -1; border-radius: 999px; background: var(--text); pointer-events: none;
-  clip-path: inset(0 50% round 999px); transition: clip-path 0.16s cubic-bezier(0.4, 0, 1, 1); }
-.td-chip-slot[data-on]::before { clip-path: inset(0 0 round 999px); transition: clip-path 0.26s cubic-bezier(0.2, 0.8, 0.2, 1) 0.12s; }
-.td-chip { transition: color 0.16s ease, padding 0.28s cubic-bezier(0.2, 0.8, 0.2, 1); }
-.td-chip[aria-pressed='true'] { transition: color 0.2s ease 0.14s, padding 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) 0.12s; }
+  opacity: 0; transition: opacity 0.2s ease; }
+.td-chip-slot[data-on]::before { opacity: 1; }
+.td-chip { transition: color 0.2s ease, padding 0.28s cubic-bezier(0.2, 0.8, 0.2, 1); }
 .td-chip[aria-pressed='true'] { background: transparent; backdrop-filter: none; color: var(--ground); border-color: transparent; padding-right: 6px; }
 /* The chosen chip grows an info button at its end, inside the pill. Other chips hold it at zero width. */
 .td-chip-info { display: grid; place-items: center; width: 0; margin: 0; padding: 0; overflow: hidden; border: 0; border-radius: 999px; background: none; color: var(--ground); opacity: 0; cursor: pointer;
@@ -218,6 +218,9 @@ html[data-reduced-motion] .td-disc { scale: none !important; }
 .td-pick:focus-visible:where([data-input-mode="keyboard"] *) { outline: none; }
 .td-pick:focus-visible:where([data-input-mode="keyboard"] *)::after { outline: 2px solid var(--text); outline-offset: 6px; }
 .td-pick b { display: block; font-weight: 600; }
+/* A selected row's title opens the episode details: it underlines on hover, and only the words take the click. */
+.td-ep.is-sel .td-title { width: fit-content; max-width: 100%; text-decoration: underline; text-decoration-color: transparent; text-decoration-thickness: 1px; text-underline-offset: 4px; transition: text-decoration-color var(--dur-fast) var(--ease-soft); }
+.td-ep.is-sel .td-title:hover { text-decoration-color: color-mix(in srgb, var(--text) 60%, transparent); }
 .td-eyebrow { display: none; margin: 0 0 4px; color: var(--muted); font-size: var(--fs-xs); font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; }
 .td-ep.is-sel .td-eyebrow { display: block; }
 .td-d { display: -webkit-box; max-width: calc(100% - 108px); -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--muted); font-size: var(--fs-sm); }

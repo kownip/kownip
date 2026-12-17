@@ -1,4 +1,4 @@
-// Lounge Rooms browser suite. Run it with `npm run e2e` (see README.md, "Browser tests").
+// Watch Together browser suite. Run it with `npm run e2e` (see README.md, "Browser tests").
 import { existsSync } from 'node:fs'
 import { chromium, defineConfig } from '@playwright/test'
 

@@ -1,5 +1,5 @@
 import { queryOptions } from '@tanstack/react-query'
-import { api, type ApiAnswer } from '@kow/shared'
+import { api, type ApiAnswer, type ApiQuery } from '@kow/shared'
 
 /* The downloads of a title and the actions on a grab. The portal uses the actions too. */
 
@@ -17,4 +17,8 @@ export const resumeGrab = (id: string) => api.post('/api/v1/admin/grabs/{id}/res
 /** Try again to import a download that finished but could not be imported. */
 export const retryGrabImport = (id: string) => api.post('/api/v1/admin/grabs/{id}/import', { path: { id } })
 /** Stop a download. `blocklist` true also blocks its release, and moss searches for another one. */
-export const removeGrab = (id: string, blocklist?: boolean) => api.delete('/api/v1/admin/grabs/{id}', { path: { id }, query: { blocklist } })
+/** How a remove ends, as Sonarr asks: `blocklist` is `none` (the request is cancelled), `search` (block, then search for
+    the next release now) or `only` (block; the request waits for the next scheduled search). `removal` is `remove` (the
+    client deletes the download and its files) or `ignore` (they stay in the client). */
+export type GrabRemoval = ApiQuery<'delete', '/api/v1/admin/grabs/{id}'>
+export const removeGrab = (id: string, how: GrabRemoval = {}) => api.delete('/api/v1/admin/grabs/{id}', { path: { id }, query: how })

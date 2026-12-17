@@ -63,12 +63,12 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
   `KOWNIP_SERVER_HTTP_ADDR=0.0.0.0:23976`. Gate: config and settings tests; moss started with no address set answers
   `/healthz` on 23976; `make check`; then the kow item.
 
-- [ ] **L14 (moss). Acknowledged Lounge commands.** Every client command (`play`, `pause`, `seek`, `set_item`,
+- [ ] **L14 (moss). Acknowledged Watch Together commands.** Every client command (`play`, `pause`, `seek`, `set_item`,
   `next_now`, `set_settings`, ...) carries `cid`, a counter per device. moss answers each one: `ack {cid, rev}`, also
   when the command changes nothing, or `error {code, cid}`. moss drops a repeated `cid` from the same device, so a
-  resent command applies once. Plan: add a section to `docs/lounge-rooms.md` (4.1) before code. Gate: room tests (ack
+  resent command applies once. Plan: add a section to `docs/watch-together.md` (4.1) before code. Gate: room tests (ack
   for an applied command, ack for a no-op, error with cid, a duplicate cid applied once, also after a reconnect);
-  spec and `src/lounge/wire_examples.json`; `make check`.
+  spec and `src/watch_together/wire_examples.json`; `make check`.
 
 - [ ] **TP1. Seek-bar previews (trickplay) as a background job.** Proposed, not started. Decided 2026-12-09 (owner,
   option C+D of the vod thumbnails decision; vod's item is closed as not vod's job): after scan, moss makes previews
@@ -145,6 +145,8 @@ or test file. Items 1 to 5 (the release name parser, the quality list, profile a
 - [ ] **8. File naming: left over.** The engine, the settings API (`/admin/naming`, `/admin/naming/test`), the rename preview and apply, and the kow screens (Acquisition → Naming, a library's Rename files) are done. Still to do by hand on a copy of `.content`: `PUT /admin/naming`, `POST /admin/naming/test`, a read-only folder (403 `files_not_writable`), a busy library (409 `library_busy`), and the `too_long` and `missing_metadata` plan statuses. Gate: each shown on the copy.
 
 ## Indexers and download clients
+
+- [ ] Remove a download as Sonarr does: `DELETE /api/v1/admin/grabs/{id}` takes `search` (with `blocklist`: search at once; without it the request waits for the sweep, "Blocklist only") and `keep_in_client` (moss stops following the download and leaves it in the client, "Ignore download"). kow's Cancel download dialog offers both. Gate: `make check`, kow title tests. Branch: kow/episode-import-control-modal, worktree: /Users/littlerandom/.worktrees/kownip-server/t3-da302b36-4303ce17a9666d08
 
 Design: `docs/downloaders.md` (read it first). Decided 2026-11-22: indexers are
 Newznab and Torznab feeds (Prowlarr feeds included, Prowlarr not embedded);
@@ -406,7 +408,7 @@ Take them in this order.
 - [ ] **M-L2b. Move `download/` from moss-files to moss-playback** (Sonnet). Moves only. Gate: `make check`.
 - [ ] **M-L2c. Check whether the release profile has LTO** (Sonnet). Gate: binary size and release build time with and without.
 - [ ] **M-P3-5. Split the longest files** (Sonnet; Opus for `App::new`). Moves only, one file per commit. `server/mod.rs` is done by
-  M-X10 and M-X3; `lounge/room.rs` waits for Lounge step L14. Gate: `make check` after each file.
+  M-X10 and M-X3; `watch_together/room.rs` waits for Watch Together step L14. Gate: `make check` after each file.
 - [ ] **M-X8. Make a wrong start-up order impossible** (Opus). After M-X1, M-X3 and the `App::new` part of M-P3-5. M-X1, M-X3 and M-X8
   all change `app/mod.rs`: never at the same time. Gate: registering a task kind after the scheduler starts does not compile;
   the start-up tests; `make check`.

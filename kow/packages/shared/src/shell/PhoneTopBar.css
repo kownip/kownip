@@ -19,7 +19,7 @@
 .ph-search:focus-within, .ph-search:focus-visible:where([data-input-mode="keyboard"] *) { outline: 0; box-shadow: inset 0 0 0 1px var(--text); }
 button.ph-search:active { scale: 0.98; }
 
-/* The round buttons at the right (the avatar, the Lounge button) are as tall as the search field, and sit the bar's gap
+/* The round buttons at the right (the avatar, the Watch Together button) are as tall as the search field, and sit the bar's gap
    apart, so every item in the bar has the same space between it and the next. */
 .ph-bar .account-btn { width: var(--control-height); height: var(--control-height); margin-left: 0; }
 .ph-bar .account-btn .avatar-disc:has(img) { width: 30px; height: 30px; }

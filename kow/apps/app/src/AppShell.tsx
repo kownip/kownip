@@ -5,17 +5,17 @@ import { loadAdmin } from './adminChunk'
 import { ChromeProvider } from './home/chrome'
 import { tokensChrome } from './home/TokensChrome'
 import { TopNav } from './home/page/TopBar'
-import { LoungeWidget } from './lounge/LoungeWidget'
+import { WatchTogetherWidget } from './watch-together/WatchTogetherWidget'
 import { LibraryTree } from './libraries/LibraryTree'
 import { PhoneChrome } from './phone/PhoneChrome'
 
 /** The client's browse frame: the left side rail (Back to home, then Search, Browse with its libraries underneath, and below a
     divider Preferences and System) under the same top nav as Home. Search and the library pages sit in it.
     The account menu lists the same items. */
-/** The header the admin portal gets through `ShellBar`: the same top nav (Home, Browse, Search; `/` opens Search) and the same Lounge button as the app. No item is marked as the current page. */
+/** The header the admin portal gets through `ShellBar`: the same top nav (Home, Browse, Search; `/` opens Search) and the same Watch Together button as the app. No item is marked as the current page. */
 export const SYSTEM_BAR = {
   middle: <ChromeProvider value={tokensChrome}><TopNav current={null} /></ChromeProvider>,
-  actions: <LoungeWidget />,
+  actions: <WatchTogetherWidget />,
 }
 
 export function AppShell({ children }: { children: ReactNode }) {
@@ -66,7 +66,7 @@ function AppFrame({ children }: { children: ReactNode }) {
         brandHref="#/"
         brandLabel="Back to Home"
         middle={<TopNav current={current} />}
-        actions={<LoungeWidget />}
+        actions={<WatchTogetherWidget />}
         phone={(hidden) => <PhoneChrome hidden={hidden} onBack={pathname.startsWith('/library/') ? () => void slideTo(navigate, '/library', 'fade') : undefined} />}
         account={<AccountMenu navigate={(to) => void slideTo(navigate, to, 'fade')} onSettings={admin ? openSystem : undefined} />}
       >

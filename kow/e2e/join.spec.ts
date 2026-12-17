@@ -1,5 +1,5 @@
 import { expect, test } from './fixtures'
-import { appUrl, joinByCode, joinFromList, startRoom, strip } from './support/lounge'
+import { appUrl, joinByCode, joinFromList, startRoom, strip } from './support/watchTogether'
 import { readPosition } from './support/measure'
 
 test('start a room and join by code: the player opens for both', async ({ peer, movie }) => {
@@ -22,13 +22,13 @@ test('join from the room list on the home page', async ({ peer, movie }) => {
   const room = await startRoom(host, movie)
   await joinFromList(guest, host)
   await expect.poll(() => strip(host.page)).toHaveLength(2)
-  const mine = await guest.context.request.get(`${new URL(guest.page.url()).origin}/api/v1/lounges/current`)
+  const mine = await guest.context.request.get(`${new URL(guest.page.url()).origin}/api/v1/watch-together/rooms/current`)
   expect(((await mine.json()) as { id: string }).id).toBe(room.id)
 })
 
 test('a wrong code says so and does not open the player', async ({ peer }) => {
   const guest = await peer()
-  await guest.page.goto(appUrl('/lounge/nosuchroom'))
+  await guest.page.goto(appUrl('/watch-together/nosuchroom'))
   await expect(guest.page.getByRole('alert')).toBeVisible()
   await expect(guest.page.locator('video')).toHaveCount(0)
 })

@@ -4,7 +4,7 @@ import { AccountMenu, BrowseIcon, HomeIcon, Keycap, KownipMark, KownipWordmark, 
 import { useChrome } from '../chrome'
 import { Popover } from '../Popover'
 import { FINDER_SCALE, LARGE_LIST, useLarge, useSpot } from '../finderSpot'
-import { LoungeWidget } from '../../lounge/LoungeWidget'
+import { WatchTogetherWidget } from '../../watch-together/WatchTogetherWidget'
 import { WindowPhoneChrome, usePhoneLayout } from '../../phone/PhoneChrome'
 import { RequestCard } from '../../search/RequestCard'
 import { Finder, isTyping } from './Finder'
@@ -128,7 +128,7 @@ export function TopBar({ onBack }: { onBack?: () => void } = {}) {
       <a className="hm-brand" href="#/" aria-label="kownip home"><KownipWordmark className="brand-name" aria-hidden="true" /><KownipMark className="brand-mark" aria-hidden="true" /></a>
       <TopNav />
       <div className="hm-tools">
-        <LoungeWidget />
+        <WatchTogetherWidget />
         <AccountMenu keyboardNavigation
           navigate={navigate}
           onSettings={state.status === 'signedIn' && state.user.is_admin ? () => navigate('/admin') : undefined}
