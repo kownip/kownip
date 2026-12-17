@@ -218,6 +218,9 @@ html[data-reduced-motion] .td-disc { scale: none !important; }
 .td-pick:focus-visible:where([data-input-mode="keyboard"] *) { outline: none; }
 .td-pick:focus-visible:where([data-input-mode="keyboard"] *)::after { outline: 2px solid var(--text); outline-offset: 6px; }
 .td-pick b { display: block; font-weight: 600; }
+/* A selected row's title opens the episode details: it underlines on hover, and only the words take the click. */
+.td-ep.is-sel .td-title { width: fit-content; max-width: 100%; text-decoration: underline; text-decoration-color: transparent; text-decoration-thickness: 1px; text-underline-offset: 4px; transition: text-decoration-color var(--dur-fast) var(--ease-soft); }
+.td-ep.is-sel .td-title:hover { text-decoration-color: color-mix(in srgb, var(--text) 60%, transparent); }
 .td-eyebrow { display: none; margin: 0 0 4px; color: var(--muted); font-size: var(--fs-xs); font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; }
 .td-ep.is-sel .td-eyebrow { display: block; }
 .td-d { display: -webkit-box; max-width: calc(100% - 108px); -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--muted); font-size: var(--fs-sm); }

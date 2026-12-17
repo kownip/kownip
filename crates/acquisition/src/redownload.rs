@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use super::grab::{GrabError, GrabStore};
-use super::poll::GrabEvents;
+use super::poll::{GrabEvents, Removed};
 use super::requests::RequestStore;
 use super::titles::{Error as SearchError, TitleKind, TitleSearch};
 use moss_catalog::history::{self, TitleRef};
@@ -211,8 +211,8 @@ impl GrabEvents for Redownload {
         }
     }
 
-    async fn removed(&self, grab_id: &str, blocked: bool) {
-        if blocked {
+    async fn removed(&self, grab_id: &str, how: Removed) {
+        if how == Removed::BlockAndSearch {
             self.spawn(grab_id);
         }
     }

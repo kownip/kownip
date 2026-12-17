@@ -90,6 +90,26 @@ pub struct PollReport {
     pub client_errors: Vec<String>,
 }
 
+/// What follows an administrator's remove of a grab (Sonarr's "Blocklist
+/// Release" choice).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Removed {
+    /// The release is not blocked; the request that held the grab is
+    /// cancelled.
+    Cancel,
+    /// The release is blocked and the next one is searched for at once.
+    BlockAndSearch,
+    /// The release is blocked; the request waits for the sweep's next search.
+    BlockOnly,
+}
+
+impl Removed {
+    /// Whether the release went on the blocklist.
+    pub fn blocked(self) -> bool {
+        self != Removed::Cancel
+    }
+}
+
 /// Told when a grab ends, so whatever asked for it can move on.
 #[async_trait::async_trait]
 pub trait GrabEvents: Send + Sync {
@@ -101,10 +121,10 @@ pub trait GrabEvents: Send + Sync {
     /// every retry): the release is not blocklisted, and a search now would
     /// hit the same outage. Otherwise the release is blocklisted by now.
     async fn failed(&self, grab_id: &str, reason: &str, research: bool, transient: bool);
-    /// An administrator removed the grab from its client; `blocked` when the
-    /// release went on the blocklist too.
-    async fn removed(&self, grab_id: &str, blocked: bool) {
-        let _ = (grab_id, blocked);
+    /// An administrator removed the grab; `how` says whether the release
+    /// went on the blocklist and whether the next one is searched for now.
+    async fn removed(&self, grab_id: &str, how: Removed) {
+        let _ = (grab_id, how);
     }
     /// The import of the finished download failed and waits for an
     /// administrator.
@@ -137,9 +157,9 @@ impl GrabEvents for Fanout {
             e.failed(grab_id, reason, research, transient).await;
         }
     }
-    async fn removed(&self, grab_id: &str, blocked: bool) {
+    async fn removed(&self, grab_id: &str, how: Removed) {
         for e in &self.0 {
-            e.removed(grab_id, blocked).await;
+            e.removed(grab_id, how).await;
         }
     }
     async fn import_failed(&self, grab_id: &str, reason: &str) {

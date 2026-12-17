@@ -236,7 +236,8 @@ Components on top:
   `--dur-base`; pass `label` for a row, or `aria-label` for a bare box in a table or tile), `Switch` (a `role="switch"` button; the track
   is `--well` with a `--control` hairline and turns `--accent` when on, the thumb
   `--accent`-side `--ground`), and `ChoiceList` (a vertical radio list where a
-  choice can carry a hint, e.g. "Coming soon", or be disabled), and `Select` (the
+  choice can carry a hint, e.g. "Coming soon", or be disabled; `stacked` puts a hint that is a sentence under its
+  label and lights the chosen row), and `Select` (the
   standard dropdown: a hairline pill with a muted name, the current value and a
   chevron, opening a single-choice `Menu`; `HeroSelector` is `Select` at hero size).
 - **Swatches** (`Swatches.tsx`): a radio group of round colour dots with a name under each, spread across the
@@ -470,6 +471,12 @@ buttons; `--phone-action` in the phone sheet) on the `control` material, with it
 count is `--faint` on a chip at rest and a dark tint on the pressed (white) chip. Transitions use `--dur-*` and
 `--ease-*` only. New icons (`packages/shared/src/icons/`, 20px, stroke 1.5): `SwapIcon` (Try another release),
 `ClockIcon` (queued, requested) and `WarningIcon` (stalled, failed).
+
+The status pill (`StatusPill`) and the status dialog (`EpisodeStatusDialog`, `acq-dlg-*`) tint the `control` glass with
+the stage's tone (`--acq-tone`, mixed into the fill and the edge): `--tone-look` (searching, not found), `--tone-wait`
+(waiting for approval), `--text` (queued, downloading), `--tone-check` (verifying), `--tone-move` (importing, adding),
+`--warning` (paused, stalled) and `--negative` (failed, import failed). The tone is always shown with a label and an
+icon. Green (`--accent`) is not a tone.
 
 ## Added with the Watch Together widget
 

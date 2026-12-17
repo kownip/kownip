@@ -46,6 +46,23 @@ button.acq-pbtn:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2
 .acq-plabel { overflow: hidden; text-overflow: ellipsis; }
 .acq-pleft { padding-left: 10px; border-left: 1px solid color-mix(in srgb, var(--text) 25%, transparent); color: var(--muted); font-weight: 400; }
 
+/* The status pill: the progress button's look, tinted with the stage's tone (statusTone in acquisition.ts) over the
+   control material, with a chevron, since it opens the status dialog. The tint is a layer of its own: the material stays. */
+.acq-status { --acq-tone: var(--text); --acq-tint: 0%; cursor: pointer; padding-right: 12px; }
+.acq-status[data-tone="look"] { --acq-tone: var(--tone-look); --acq-tint: 16%; }
+.acq-status[data-tone="wait"] { --acq-tone: var(--tone-wait); --acq-tint: 18%; }
+.acq-status[data-tone="check"] { --acq-tone: var(--tone-check); --acq-tint: 18%; }
+.acq-status[data-tone="move"] { --acq-tone: var(--tone-move); --acq-tint: 18%; }
+.acq-status[data-tone="hold"] { --acq-tone: var(--warning); --acq-tint: 18%; }
+.acq-status[data-tone="fail"] { --acq-tone: var(--negative); --acq-tint: 20%; }
+.acq-status::before { content: ''; position: absolute; inset: 0; z-index: -2; border-radius: inherit; background: color-mix(in srgb, var(--acq-tone) var(--acq-tint), transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--acq-tone) calc(var(--acq-tint) * 2), transparent); transition: background-color var(--dur-fast) var(--ease-soft); }
+.acq-status:hover::before { background: color-mix(in srgb, var(--acq-tone) calc(var(--acq-tint) + 8%), transparent); }
+.acq-status:not([data-tone="bytes"]) { color: color-mix(in srgb, var(--acq-tone) 45%, var(--text)); }
+.acq-status:not([data-tone="bytes"]) .acq-pfill { background: color-mix(in srgb, var(--acq-tone) 30%, transparent); }
+.acq-status:not([data-tone="bytes"])[data-bar="indeterminate"] .acq-pfill { background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--acq-tone) 26%, transparent) 0 6px, transparent 6px 12px); }
+.acq-status:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 4px; }
+.acq-pchev { flex: none; width: 14px; height: 14px; margin-left: -2px; opacity: 0.7; }
+.acq-status.is-compact { padding-left: 12px; }
 .acq-primary { gap: 8px; white-space: nowrap; }
 .acq-primary.is-wide { width: 100%; height: var(--phone-action); }
 .acq-primary svg { width: 18px; height: 18px; }
@@ -56,8 +73,7 @@ button.acq-pbtn:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2
 .acq-bar.acq-sbar { position: absolute; right: 12px; bottom: 4px; left: 10px; height: 2px; }
 .td-ibtn.acq-danger:is(:hover, :focus-visible:where([data-input-mode="keyboard"] *)) { color: var(--negative); }
 
-/* ---- the card, in the place of the row's spec line ---- */
-.td-foot.acq-foot { display: block; padding-top: 0; border-top: 0; }
+/* ---- the card: the film's status under the hero, and the phone sheet's ---- */
 .acq-card { display: grid; gap: 10px; min-width: 0; padding: 12px 14px; }
 .acq-card p { margin: 0; }
 .acq-card-head { color: var(--text); font-size: var(--fs-sm); font-weight: 600; }
@@ -133,3 +149,9 @@ button.acq-pbtn:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2
 @media (max-width: 820px) {
   .td-ep .acq-pbtn, .td-ep .acq-primary { flex: 1 1 0; min-width: 0; height: 44px; }
 }
+
+/* Cancel download's question: the release, then what happens in the client and what follows, each a labelled list. */
+.acq-cancel { display: grid; gap: var(--space-md); }
+.acq-cancel-rel { color: var(--text); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.acq-cancel-sec { display: grid; gap: 4px; }
+.acq-cancel-h { color: var(--faint); font-size: var(--fs-2xs); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }

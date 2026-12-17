@@ -62,6 +62,12 @@
 .kow-choice-hint { margin-left: auto; color: var(--faint); font-size: var(--fs-xs); font-weight: 400; }
 
 .kow-choice-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Stacked: the radio, then the label with its hint under it; the chosen row is lit. */
+.kow-choices[data-stacked] .kow-choice { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; row-gap: 2px; padding: 10px 12px; border-radius: var(--radius-item); }
+.kow-choices[data-stacked] .kow-choice input { grid-row: 1 / span 2; margin-top: 3px; }
+.kow-choices[data-stacked] .kow-choice:has(input:checked) { background: var(--active); }
+.kow-choices[data-stacked] .kow-choice-label { white-space: normal; }
+.kow-choices[data-stacked] .kow-choice-hint { grid-column: 2; margin-left: 0; }
 
 .kow-slider { display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: 12px; min-width: 0; }
 .kow-slider-label { color: var(--muted); font-size: var(--fs-sm); font-weight: 500; }

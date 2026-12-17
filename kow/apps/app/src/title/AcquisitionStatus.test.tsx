@@ -109,29 +109,82 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const importFailed: TitleAcquisition[] = [{ season: 1, episodes: [2], request: null, grab: grab({ state: 'import_failed', message: 'No episode matches', live: { ...live, status: 'completed' } }) as never }]
 
-test('a failed import shows the reason, with Retry import and Pick another release for an administrator', async () => {
+test('a failed import shows the reason, with Try another release and Retry import for an administrator', async () => {
   const moss = server(true, importFailed)
   mount()
   const sel = await selectRow('1-2')
-  expect(within(sel).getByRole('progressbar', { name: 'Import failed' })).toBeInTheDocument()
-  expect(sel.querySelector('.acq-card-note')).toHaveTextContent('No episode matches')
+  // The row has no card and no Details button: the status pill opens the status dialog.
+  expect(sel.querySelector('.acq-card')).toBeNull()
+  expect(within(sel).queryByRole('button', { name: /^Details/ })).toBeNull()
   fireEvent.click(within(sel).getByRole('button', { name: 'Retry import' }))
   await waitFor(() => expect(moss.actions()).toEqual([{ method: 'POST', url: '/api/v1/admin/grabs/g1/import' }]))
-  fireEvent.click(within(sel).getByRole('button', { name: 'Pick another release' }))
-  await waitFor(() => expect(moss.actions()).toContainEqual({ method: 'DELETE', url: '/api/v1/admin/grabs/g1?blocklist=true' }))
+  const pill = within(sel).getByRole('button', { name: 'Status: Import failed' })
+  expect(pill).toHaveAttribute('data-tone', 'fail')
+  fireEvent.click(pill)
+  const dialog = await screen.findByRole('dialog', { name: /E2/ })
+  expect(within(dialog).getByRole('status')).toHaveTextContent('No episode matches')
+  expect(dialog.querySelector('.acq-stage[data-state="failed"]')).toHaveTextContent('Import failed')
+  expect(within(dialog).getByRole('button', { name: 'Open in Downloads' })).toBeInTheDocument()
+  expect(within(dialog).queryByRole('button', { name: /Episode details/ })).toBeNull()
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Try another release' }))
+  await waitFor(() => expect(moss.actions()).toContainEqual({ method: 'DELETE', url: '/api/v1/admin/grabs/g1?blocklist=search' }))
 })
 
-test('Cancel download asks first, then removes the grab and the request', async () => {
+test('the "…" menu holds every action of the selected row, and Status… opens the status dialog', async () => {
+  server(true, importFailed)
+  mount()
+  const sel = await selectRow('1-2')
+  fireEvent.click(within(sel).getByRole('button', { name: /^Actions for/ }))
+  const menu = await screen.findByRole('menu')
+  const names = within(menu).getAllByRole('menuitem').map((i) => i.textContent)
+  for (const b of within(sel.querySelector('.td-acts')!).getAllByRole('button')) {
+    const name = b.getAttribute('aria-label') ?? b.textContent
+    if (name?.startsWith('Status:')) continue
+    expect(names).toContain(name)
+  }
+  expect(names).toContain('Details…')
+  fireEvent.click(within(menu).getByRole('menuitem', { name: 'Status…' }))
+  expect(await screen.findByRole('dialog', { name: /E2/ })).toBeInTheDocument()
+})
+
+test('Cancel download asks as Sonarr does: a running download starts on Remove and Do not blocklist', async () => {
   const moss = server(true, [{ season: 1, episodes: [2], request: request() as never, grab: grab() as never }])
   mount()
   const sel = await selectRow('1-2')
-  fireEvent.click(within(sel).getByRole('button', { name: 'Cancel download' }))
+  fireEvent.click(within(sel).getByRole('button', { name: 'Cancel download…' }))
   const ask = await screen.findByRole('alertdialog', { name: 'Cancel this download?' })
+  expect(within(ask).getByRole('radio', { name: /^Remove from/ })).toBeChecked()
+  expect(within(ask).getByRole('radio', { name: /^Do not blocklist/ })).toBeChecked()
   fireEvent.click(within(ask).getByRole('button', { name: 'Cancel download' }))
-  await waitFor(() => expect(moss.actions()).toEqual([
-    { method: 'DELETE', url: '/api/v1/admin/grabs/g1' },
-    { method: 'DELETE', url: '/api/v1/requests/r1' },
-  ]))
+  // moss cancels the request itself when the release is not blocked.
+  await waitFor(() => expect(moss.actions()).toEqual([{ method: 'DELETE', url: '/api/v1/admin/grabs/g1?removal=remove&blocklist=none' }]))
+})
+
+test('Cancel download on a failed import starts on Blocklist and search; Blocklist only and Leave in the client can be chosen', async () => {
+  const moss = server(true, importFailed)
+  mount()
+  const sel = await selectRow('1-2')
+  fireEvent.click(within(sel).getByRole('button', { name: 'Cancel download…' }))
+  const ask = await screen.findByRole('alertdialog', { name: 'Cancel this download?' })
+  expect(within(ask).getByRole('radio', { name: /^Blocklist and search/ })).toBeChecked()
+  fireEvent.click(within(ask).getByRole('radio', { name: /^Blocklist only/ }))
+  fireEvent.click(within(ask).getByRole('radio', { name: /^Leave in/ }))
+  fireEvent.click(within(ask).getByRole('button', { name: 'Cancel download' }))
+  await waitFor(() => expect(moss.actions()).toEqual([{ method: 'DELETE', url: '/api/v1/admin/grabs/g1?removal=ignore&blocklist=only' }]))
+})
+
+test('the actions follow the stage: Pause while it downloads, nothing to cancel while it imports', async () => {
+  server(true, downloading)
+  mount()
+  let sel = await selectRow('1-2')
+  expect(within(sel).getByRole('button', { name: 'Pause download' })).toBeInTheDocument()
+  expect(within(sel).queryByRole('button', { name: 'Try another release' })).toBeNull()
+  cleanup()
+  server(true, [{ season: 1, episodes: [2], request: null, grab: grab({ state: 'importing', live: { ...live, status: 'completed' } }) as never }])
+  mount()
+  sel = await selectRow('1-2')
+  expect(within(sel).queryByRole('button', { name: 'Cancel download…' })).toBeNull()
+  expect(within(sel).queryByRole('button', { name: 'Pause download' })).toBeNull()
 })
 
 test('Download overview: More turns the strip on, the setting is kept per user, and × hides it', async () => {
@@ -188,7 +241,7 @@ test('phone: the row says how far the download is, and the sheet shows the progr
   fireEvent.click(within(item).getByRole('button', { name: /Second/ }))
   const sheet = await screen.findByRole('dialog')
   const actions = within(sheet).getByRole('group', { name: 'Download actions' })
-  expect(within(actions).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Try another release', 'Cancel download', 'Open in Downloads', 'More'])
+  expect(within(actions).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Cancel download…', 'Open in Downloads'])
   expect(sheet.querySelector('.acq-card.is-compact')).toBeInTheDocument()
   fireEvent.click(within(sheet).getByRole('button', { name: 'Pause download' }))
   await waitFor(() => expect(moss.actions()).toEqual([{ method: 'POST', url: '/api/v1/admin/grabs/g1/pause' }]))
@@ -219,9 +272,12 @@ test('a wanted request between searches shows Not found yet, the reason and the 
   const l = await lane()
   expect(l).toHaveTextContent('Not found yet')
   expect(l).toHaveTextContent('No releases were found · Tries again in 5 h')
-  expect(l.querySelector('.acq-bar')).toHaveAttribute('data-bar', 'none')
+  // Nothing moves, so the lane has no bar.
+  expect(l.querySelector('.acq-bar')).toBeNull()
   const r = await selectRow('1-2')
-  expect(r.querySelector('.acq-card')).toHaveTextContent('No releases were found')
+  fireEvent.click(within(r).getByRole('button', { name: 'Status: Not found yet' }))
+  const dialog = await screen.findByRole('dialog', { name: /E2/ })
+  expect(within(dialog).getByRole('status')).toHaveTextContent('No releases were found')
   fireEvent.click(within(r).getByRole('button', { name: 'Search now' }))
   await waitFor(() => expect(moss.actions()).toEqual([{ method: 'POST', url: '/api/v1/admin/requests/r1/search' }]))
 })

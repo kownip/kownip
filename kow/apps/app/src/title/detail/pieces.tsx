@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react'
-import { InfoIcon, PlayIcon } from '@kow/shared'
+import { PlayIcon } from '@kow/shared'
 import { isPartial, type Progress } from '../playback'
 import { left } from './model'
 
@@ -53,9 +53,4 @@ export function PlayBtn({ label, progress, onClick }: { label: string; progress?
       <PlayIcon filled /><span className="td-plbl">{label}</span>{remaining && <span className="td-left">{remaining}</span>}
     </button>
   )
-}
-
-/** The button at the end of a selected row's foot that opens the episode details. */
-export function DetailsBtn({ label, onClick }: { label: string; onClick: () => void }) {
-  return <button type="button" className="td-ibtn td-details quiet" data-material="control" aria-label={`Details for ${label}`} aria-haspopup="dialog" onClick={onClick}><InfoIcon /><span>Details</span></button>
 }

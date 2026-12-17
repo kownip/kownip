@@ -1,6 +1,7 @@
 //! `POST /api/v1/admin/grabs`: send a release to a client. The grab list
 //! and removal are in `queue.rs`.
 
+use moss_acquisition::clients::store::ClientNames;
 use std::sync::Arc;
 
 use axum::extract::{Request, State};
@@ -151,11 +152,12 @@ pub(crate) struct GrabView<'a> {
     request_id: Option<&'a str>,
 }
 
-pub(crate) fn grab_view(g: &GrabRecord) -> GrabView<'_> {
+/// `names` gives the client's name now (see [`ClientNames`]).
+pub(crate) fn grab_view<'a>(g: &'a GrabRecord, names: &'a ClientNames) -> GrabView<'a> {
     GrabView {
         id: &g.id,
         client_id: g.client_id.as_deref(),
-        client_name: &g.client_name,
+        client_name: names.of(g.client_id.as_deref(), &g.client_name),
         client_item_id: &g.client_item_id,
         protocol: protocol_key(g.protocol),
         indexer_id: g.indexer_id.as_deref(),
@@ -350,7 +352,11 @@ pub(super) async fn create_grab(
     let body: GrabBody = api::decode_json(request).await?;
     let req = body.check()?;
     match h.grabber.grab_as(&req, true).await {
-        Ok(record) => Ok(api::write_json(StatusCode::CREATED, &grab_view(&record))),
+        // A grab made now kept its client's name now.
+        Ok(record) => Ok(api::write_json(
+            StatusCode::CREATED,
+            &grab_view(&record, &ClientNames::default()),
+        )),
         Err(e) => Err(grab_failure(e, req.protocol)),
     }
 }

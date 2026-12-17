@@ -175,11 +175,13 @@ const fullPilot = {
   crew: [credit('Dee Rector', { department: 'Directing', job: 'Director' }), credit('Wren Writer', { department: 'Writing', job: 'Writer' })],
 }
 
-test('wide: Details opens the panel with the credits; Next steps to the next episode; the row has no description toggle', async () => {
+test('wide: the selected row\'s title opens the details panel with the credits; Next steps to the next episode; the row has no description toggle', async () => {
   vi.mocked(loadSeriesEpisodes).mockResolvedValue(guide as never)
   vi.mocked(loadEpisode).mockImplementation(async (id) => (id === 'e1' ? fullPilot : { ...fullPilot, id, title: 'Second', cast: [], crew: [] }) as never)
   mount(twoSeasons, null)
-  fireEvent.click(await screen.findByRole('button', { name: 'Details for Pilot' }))
+  const pilot = await waitFor(() => { const r = document.querySelector<HTMLElement>('[data-ep="e1"]'); expect(r).toHaveClass('is-sel'); return r! })
+  expect(within(pilot).queryByRole('button', { name: /^Details/ })).toBeNull()
+  fireEvent.click(pilot.querySelector('.td-title')!)
   expect(screen.queryByRole('button', { name: /description/ })).toBeNull()
   const panel = await screen.findByRole('dialog', { name: 'S1 · E1 · Pilot' })
   expect(within(panel).getByText('It starts.')).toBeInTheDocument()
@@ -239,11 +241,12 @@ test('wide: a missing episode fetches its full details, shows the air date and N
   } as never)
   vi.mocked(loadEpisode).mockImplementation(async (id) => ({ ...fullPilot, id, title: 'Lost', external_ids: { imdb: 'tt999' } }) as never)
   mount(twoSeasons, null)
-  await screen.findByRole('button', { name: 'Details for Lost' })
-  const row = document.querySelector<HTMLElement>('[data-ep="1-9"]')!
-  fireEvent.click(row.querySelector('.td-pick')!)
+  const row = await waitFor(() => { const r = document.querySelector<HTMLElement>('[data-ep="1-9"]'); expect(r).toBeInTheDocument(); return r! })
+  // A click on an unselected row's title selects the row; on the selected row it opens the details.
+  fireEvent.click(row.querySelector('.td-title')!)
+  await waitFor(() => expect(row).toHaveClass('is-sel'))
   expect(within(row).getAllByText('Not downloaded')).toHaveLength(1)
-  fireEvent.click(within(row).getByRole('button', { name: 'Details for Lost' }))
+  fireEvent.click(row.querySelector('.td-title')!)
   const panel = await screen.findByRole('dialog', { name: 'S1 · E9 · Lost' })
   expect(loadEpisode).toHaveBeenCalledWith('e9')
   await waitFor(() => expect(within(panel).getByText('Directed by').nextElementSibling).toHaveTextContent('Dee Rector'))

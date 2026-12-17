@@ -1105,8 +1105,12 @@ async fn title_acquisition(
 
     // Owned, so the future stays Send.
     let grabs: Vec<GrabRecord> = parts.iter().filter_map(|p| p.1.cloned()).collect();
-    let (activity, indexers) = if grabs.is_empty() {
-        (Activity::default(), std::collections::HashMap::new())
+    let (activity, indexers, client_names) = if grabs.is_empty() {
+        (
+            Activity::default(),
+            std::collections::HashMap::new(),
+            Default::default(),
+        )
     } else {
         let clients = h.requests.grabber().client_store();
         // Grabs that are over (imported, or failed and searched again)
@@ -1131,7 +1135,8 @@ async fn title_acquisition(
             .into_iter()
             .map(|i| (i.row.id, i.row.settings.name))
             .collect();
-        (activity, indexers)
+        let client_names = clients.client_names().await.map_err(Failure::internal)?;
+        (activity, indexers, client_names)
     };
     // The guide's episode counts, for season packs with no episodes
     // listed in their target.
@@ -1210,7 +1215,7 @@ async fn title_acquisition(
                     state: &g.state,
                     release_title: &g.release_title,
                     indexer_name: g.indexer_id.as_ref().and_then(|i| indexers.get(i).cloned()),
-                    client_name: &g.client_name,
+                    client_name: client_names.of(g.client_id.as_deref(), &g.client_name),
                     protocol: protocol_key(g.protocol),
                     size: g.size,
                     quality: g.quality.as_deref(),

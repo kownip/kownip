@@ -694,7 +694,7 @@ async fn the_queue_shows_live_progress_and_a_download_can_be_removed() {
 
     // Remove it and block the release.
     let uri = format!(
-        "/api/v1/admin/grabs/{}?blocklist=true",
+        "/api/v1/admin/grabs/{}?blocklist=search",
         grab["id"].as_str().unwrap()
     );
     let (status, body) = call(&app, Method::DELETE, &uri, None, ADMIN).await;
@@ -702,7 +702,7 @@ async fn the_queue_shows_live_progress_and_a_download_can_be_removed() {
     assert!(fake
         .seen()
         .iter()
-        .any(|s| s.q("name") == "delete" && s.q("value") == "nzo_1"));
+        .any(|s| s.q("name") == "delete" && s.q("value") == "nzo_1" && s.q("del_files") == "1"));
     let (_, queue) = call(
         &app,
         Method::GET,
@@ -1046,14 +1046,14 @@ async fn a_failed_import_can_be_retried_or_removed() {
 
 /// Records the `removed` events the handler sends.
 #[derive(Default)]
-struct Removals(std::sync::Mutex<Vec<(String, bool)>>);
+struct Removals(std::sync::Mutex<Vec<(String, moss_acquisition::poll::Removed)>>);
 
 #[async_trait::async_trait]
 impl moss_acquisition::poll::GrabEvents for Removals {
     async fn imported(&self, _grab_id: &str) {}
     async fn failed(&self, _grab_id: &str, _reason: &str, _research: bool, _transient: bool) {}
-    async fn removed(&self, grab_id: &str, blocked: bool) {
-        self.0.lock().unwrap().push((grab_id.to_string(), blocked));
+    async fn removed(&self, grab_id: &str, how: moss_acquisition::poll::Removed) {
+        self.0.lock().unwrap().push((grab_id.to_string(), how));
     }
 }
 
@@ -1071,7 +1071,7 @@ async fn deleting_a_grab_tells_the_listeners_whether_it_was_blocked() {
     .routes(&mut mux);
     let app = mux.router();
     let grabs = moss_acquisition::grab::GrabStore::new(db.db().clone());
-    for id in ["g1", "g2"] {
+    for id in ["g1", "g2", "g3", "g4"] {
         let now = Timestamp::now();
         grabs
             .insert(&moss_acquisition::grab::GrabRecord {
@@ -1099,16 +1099,69 @@ async fn deleting_a_grab_tells_the_listeners_whether_it_was_blocked() {
             .unwrap();
     }
     for uri in [
-        "/api/v1/admin/grabs/g1?blocklist=true",
+        "/api/v1/admin/grabs/g1?blocklist=search",
         "/api/v1/admin/grabs/g2",
+        "/api/v1/admin/grabs/g3?blocklist=only",
     ] {
         let (status, body) = call(&app, Method::DELETE, uri, None, ADMIN).await;
         assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
     }
+    use moss_acquisition::poll::Removed;
     assert_eq!(
         *events.0.lock().unwrap(),
-        [("g1".to_string(), true), ("g2".to_string(), false)]
+        [
+            ("g1".to_string(), Removed::BlockAndSearch),
+            ("g2".to_string(), Removed::Cancel),
+            ("g3".to_string(), Removed::BlockOnly),
+        ]
     );
+    // A value the route does not know is refused, and the grab stays open.
+    for uri in [
+        "/api/v1/admin/grabs/g4?blocklist=true",
+        "/api/v1/admin/grabs/g4?removal=keep",
+    ] {
+        let (status, body) = call(&app, Method::DELETE, uri, None, ADMIN).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(code(&body), "invalid_removal");
+    }
+    assert_eq!(grabs.get("g4").await.unwrap().unwrap().state, "downloading");
+}
+
+#[tokio::test]
+async fn an_ignored_download_is_removed_from_moss_but_stays_in_its_client() {
+    let fake = FakeHttp::start(queue_sab()).await;
+    let (app, db) = app().await;
+    let (status, client) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/download-clients",
+        Some(sab("SAB", fake.port)),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{client}");
+    let indexer_id = fake_indexer(&app, &fake).await;
+    let release = json!({"indexer_id": indexer_id, "title": "Release", "guid": "g1",
+                         "protocol": "usenet", "download_url": format!("{}/get/1", fake.url())});
+    let (status, grab) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/grabs",
+        Some(release),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{grab}");
+    let id = grab["id"].as_str().unwrap();
+    let uri = format!("/api/v1/admin/grabs/{id}?removal=ignore");
+    let (status, body) = call(&app, Method::DELETE, &uri, None, ADMIN).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert!(
+        !fake.seen().iter().any(|s| s.q("name") == "delete"),
+        "the client is not asked"
+    );
+    let grabs = moss_acquisition::grab::GrabStore::new(db.db().clone());
+    assert_eq!(grabs.get(id).await.unwrap().unwrap().state, "removed");
 }
 
 #[tokio::test]
@@ -1764,4 +1817,74 @@ async fn a_secret_that_does_not_open_shows_as_needing_input() {
     .await;
     assert_eq!(got["secret_problem"], Value::Null);
     assert_eq!(got["api_key_set"], true);
+}
+
+#[tokio::test]
+async fn a_grab_shows_its_client_by_the_name_the_client_has_now() {
+    let fake = FakeHttp::start(queue_sab()).await;
+    let (app, _db) = app().await;
+    let (status, client) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/download-clients",
+        Some(sab("SAB", fake.port)),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{client}");
+    let indexer_id = fake_indexer(&app, &fake).await;
+    let release = json!({"indexer_id": indexer_id, "title": "Release", "guid": "g1",
+                         "protocol": "usenet", "download_url": format!("{}/get/1", fake.url())});
+    let (status, grab) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/grabs",
+        Some(release),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{grab}");
+    assert_eq!(grab["client_name"], "SAB");
+    let grab_uri = format!("/api/v1/admin/grabs/{}", grab["id"].as_str().unwrap());
+    let client_uri = format!(
+        "/api/v1/admin/download-clients/{}",
+        client["id"].as_str().unwrap()
+    );
+
+    // Renamed: every route that shows the grab says the new name.
+    let (status, body) = call(
+        &app,
+        Method::PUT,
+        &client_uri,
+        Some(sab("Renamed", fake.port)),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, queue) = call(
+        &app,
+        Method::GET,
+        "/api/v1/admin/download-queue",
+        None,
+        ADMIN,
+    )
+    .await;
+    assert_eq!(queue["items"][0]["client_name"], "Renamed", "{queue}");
+    let (_, page) = call(&app, Method::GET, "/api/v1/admin/grabs", None, ADMIN).await;
+    assert_eq!(page["items"][0]["client_name"], "Renamed", "{page}");
+    let (_, one) = call(&app, Method::GET, &grab_uri, None, ADMIN).await;
+    assert_eq!(one["client_name"], "Renamed", "{one}");
+
+    // Deleted: the grab shows the name it kept.
+    let (status, body) = call(
+        &app,
+        Method::DELETE,
+        &format!("{client_uri}?dependents=keep"),
+        None,
+        ADMIN,
+    )
+    .await;
+    assert!(status.is_success(), "{status} {body}");
+    let (_, one) = call(&app, Method::GET, &grab_uri, None, ADMIN).await;
+    assert_eq!(one["client_name"], "SAB", "{one}");
 }
