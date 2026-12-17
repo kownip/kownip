@@ -26,7 +26,7 @@ use std::time::Duration;
 use futures_util::StreamExt as _;
 use moss_download::engine_usenet::{
     self, ArticleBody, ArticleError, Par2Volume, Patch, UsenetClient, UsenetRelease, UsenetRuntime,
-    Workload,
+    UsenetRuntimes, Workload,
 };
 use moss_par2::{Id, Rank, Reader, Repair};
 use tokio_util::sync::CancellationToken;
@@ -178,9 +178,11 @@ impl Source {
 }
 
 /// Repairs the file with post list `layout` (named `name`) of job `job`
-/// from `release`'s PAR2 set, and writes the patches. It reads through
-/// `runtime` and pauses while a stream or download on it is open.
+/// from `release`'s PAR2 set, and writes the patches into `runtimes`. It
+/// reads through downloader `runtime` and pauses while a stream or download on
+/// it is open.
 pub(crate) async fn repair(
+    runtimes: &UsenetRuntimes,
     runtime: &UsenetRuntime,
     release: &UsenetRelease,
     layout: &engine_usenet::StoredLayout,
@@ -204,7 +206,7 @@ pub(crate) async fn repair(
     if rebuilt.is_empty() {
         return Outcome::Repaired(Vec::new());
     }
-    match write_patches(runtime, job, rebuilt).await {
+    match write_patches(runtimes, job, rebuilt).await {
         Ok(patches) => Outcome::Repaired(patches),
         Err(why) => Outcome::Retry(why),
     }
@@ -771,9 +773,9 @@ impl SliceBuf {
 }
 
 /// Writes rebuilt articles as patch files of `job`, adds them to the job's
-/// patch list, and serves them on `runtime`.
+/// patch list, and serves them on every downloader of `runtimes`.
 async fn write_patches(
-    runtime: &UsenetRuntime,
+    runtime: &UsenetRuntimes,
     job: &str,
     rebuilt: Vec<Rebuilt>,
 ) -> Result<Vec<Patch>, String> {
@@ -842,7 +844,7 @@ pub async fn save_patches(db: &Db, job: &str, patches: &[Patch]) -> Result<(), d
 /// Deletes the patches of jobs no live file uses any more (no
 /// `usenet_health` row): rows, files and the served copies. Returns how
 /// many jobs it cleared.
-pub async fn drop_orphans(db: &Db, runtime: Option<&UsenetRuntime>) -> Result<usize, db::Error> {
+pub async fn drop_orphans(db: &Db, runtime: Option<&UsenetRuntimes>) -> Result<usize, db::Error> {
     let rows = db
         .query(
             "SELECT DISTINCT job_id FROM usenet_patches WHERE job_id NOT IN \

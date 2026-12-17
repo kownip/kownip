@@ -16,8 +16,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures_util::StreamExt as _;
 use moss_download::engine_usenet::{
-    self, client_for_servers, ArticleError, LayoutStore, Server, StoredLayout, UsenetClient,
-    UsenetRuntime, Workload,
+    self, client_for_servers, ArticleError, DownloaderConfig, LayoutStore, Server, StoredLayout,
+    UsenetClient, UsenetRuntime, UsenetRuntimes, Workload,
 };
 use moss_vodengine::storage::stream::OnDemand;
 use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _};
@@ -473,17 +473,26 @@ async fn load_servers(
     cap_with_db: bool,
 ) -> Result<Vec<Server>, String> {
     let store = crate::clients::store::Store::new(db.clone());
-    let clients = store.list_clients().await.map_err(|e| e.to_string())?;
-    let downloader = store.downloader().get().await.map_err(|e| e.to_string())?;
-    let mut servers: Vec<Server> = clients
-        .iter()
+    let mut clients: Vec<_> = store
+        .list_clients()
+        .await
+        .map_err(|e| e.to_string())?
+        .into_iter()
         .filter(|c| c.settings.client_kind() == moss_download::ClientKind::BuiltinUsenet)
-        .filter(|c| c.settings.enabled)
-        .map(|c| Server::of(&c.settings.connection(&c.secret, &downloader)))
+        .filter(|c| c.settings.enabled && !c.settings.enabled_accounts().is_empty())
         .collect();
-    if servers.is_empty() {
+    // The downloader that serves stream files first, as playback reads.
+    clients.sort_by(|a, b| {
+        (!a.settings.on_demand(), a.settings.priority, &a.id).cmp(&(
+            !b.settings.on_demand(),
+            b.settings.priority,
+            &b.id,
+        ))
+    });
+    let Some(client) = clients.first() else {
         return Err("no enabled usenet download client in the database".into());
-    }
+    };
+    let mut servers = client.settings.servers(&client.secret);
     for s in &mut servers {
         s.connections = match (limit, cap_with_db) {
             (Some(n), true) => s.connections.min(n).max(1),
@@ -634,9 +643,15 @@ pub async fn run_bench(cmd: &Command, db: &moss_platform::db::Db) -> Result<Benc
         .clamp(1, max_ahead);
 
     let temp_dir = TempBenchDir::create()?;
-    let runtime = UsenetRuntime::new(temp_dir.path().to_path_buf());
-    runtime
-        .sync_providers(servers)
+    let runtimes = UsenetRuntimes::new(temp_dir.path().to_path_buf());
+    let runtime = runtimes
+        .ensure(&DownloaderConfig {
+            id: "bench".to_string(),
+            servers,
+            fast_start: None,
+            pause: None,
+            speed_limit: None,
+        })
         .await
         .map_err(|_| "cannot set up the provider".to_string())?;
 

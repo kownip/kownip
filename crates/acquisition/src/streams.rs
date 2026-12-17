@@ -11,6 +11,7 @@ use async_trait::async_trait;
 
 use super::import::{Placed, StreamFile, StreamFiles, StreamSource};
 use crate::clients::store::Store as ClientStore;
+use crate::downloaders;
 use moss_download::{engine_torrent, engine_usenet, ClientKind, STREAM_PREFIX};
 use moss_vodengine::storage::stream::{
     CheckError, OnDemand, OpenError, Opener, Stream, Unavailable,
@@ -21,7 +22,7 @@ const OPEN_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Lists on-demand downloads of the built-in engines.
 pub struct EngineStreams {
-    usenet: Arc<engine_usenet::UsenetRuntime>,
+    usenet: Arc<engine_usenet::UsenetRuntimes>,
     db: moss_platform::db::Db,
 }
 
@@ -29,10 +30,21 @@ impl EngineStreams {
     /// Lists on-demand downloads using `usenet` for built-in Usenet jobs;
     /// post lists are kept for the files of `db`.
     pub fn new(
-        usenet: Arc<engine_usenet::UsenetRuntime>,
+        usenet: Arc<engine_usenet::UsenetRuntimes>,
         db: moss_platform::db::Db,
     ) -> EngineStreams {
         EngineStreams { usenet, db }
+    }
+
+    /// The built-in torrent client, which every torrent stream file belongs to.
+    async fn torrent_client(&self) -> Result<Option<String>, String> {
+        Ok(ClientStore::new(self.db.clone())
+            .list_clients()
+            .await
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .find(|c| c.settings.client_kind() == ClientKind::BuiltinTorrent)
+            .map(|c| c.id))
     }
 }
 
@@ -56,6 +68,7 @@ impl StreamFiles for EngineStreams {
                     source: StreamSource::Usenet {
                         layout,
                         job: Some(id.to_string()),
+                        client: Some(engine.id().to_string()),
                     },
                 })
                 .collect());
@@ -67,6 +80,7 @@ impl StreamFiles for EngineStreams {
         let files = engine
             .files(hash)
             .ok_or_else(|| "the torrent's files are not known yet".to_string())?;
+        let client = self.torrent_client().await?;
         Ok(files
             .into_iter()
             .map(|f| StreamFile {
@@ -75,13 +89,14 @@ impl StreamFiles for EngineStreams {
                 source: StreamSource::Torrent {
                     hash: hash.to_string(),
                     file: f.index,
+                    client: client.clone(),
                 },
             })
             .collect())
     }
 
     async fn keep(&self, file: &StreamFile, at: Placed<'_>) -> Result<(), String> {
-        let StreamSource::Usenet { layout, job } = &file.source else {
+        let StreamSource::Usenet { layout, job, .. } = &file.source else {
             return Ok(());
         };
         let database = crate::database_id::get(&self.db)
@@ -111,16 +126,16 @@ impl StreamFiles for EngineStreams {
 /// Opens on-demand files on the app's runtime.
 pub struct EngineOpener {
     runtime: tokio::runtime::Handle,
-    usenet: Arc<engine_usenet::UsenetRuntime>,
+    usenet: Arc<engine_usenet::UsenetRuntimes>,
     clients: Option<ClientStore>,
 }
 
 impl EngineOpener {
-    /// An opener that drives the engines on `runtime`, using `usenet` for
-    /// Usenet files.
+    /// An opener that drives the engines on `runtime`, using the downloaders
+    /// in `usenet` for Usenet files.
     pub fn new(
         runtime: tokio::runtime::Handle,
-        usenet: Arc<engine_usenet::UsenetRuntime>,
+        usenet: Arc<engine_usenet::UsenetRuntimes>,
     ) -> EngineOpener {
         EngineOpener {
             runtime,
@@ -129,10 +144,11 @@ impl EngineOpener {
         }
     }
 
-    /// Checks files against the download clients in `clients`: a Usenet
-    /// file requires at least one enabled built-in Usenet client, and a
-    /// torrent file requires the built-in torrent client. Without a store,
-    /// Usenet reads require at least one provider configured on `usenet`.
+    /// Checks files against the download clients in `clients`: a Usenet file
+    /// is served by its own on-demand Usenet client, else by any enabled one
+    /// ([`downloaders::for_stream`]); a torrent file requires the built-in
+    /// torrent client. Without a store, a Usenet file reads through its own
+    /// downloader when it runs, else any running one with an account.
     pub fn with_clients(mut self, clients: ClientStore) -> EngineOpener {
         self.clients = Some(clients);
         self
@@ -141,9 +157,8 @@ impl EngineOpener {
 
 /// What a file's source is, once [`source`] found it set up.
 enum Source {
-    /// Enabled Usenet provider settings from `clients` (`None` when the opener
-    /// has no client store and `usenet` already holds providers).
-    Usenet(Option<Vec<engine_usenet::Server>>),
+    /// The downloader that serves the Usenet file.
+    Usenet(Arc<engine_usenet::UsenetRuntime>),
     /// A torrent file with the built-in torrent client set up.
     Torrent,
 }
@@ -153,36 +168,30 @@ enum Source {
 /// that cannot be read is an error (not [`Unavailable`]).
 async fn source(
     clients: Option<&ClientStore>,
-    usenet: &engine_usenet::UsenetRuntime,
+    usenet: &engine_usenet::UsenetRuntimes,
     stream: &OnDemand,
 ) -> Result<Source, OpenError> {
     match stream {
-        OnDemand::Usenet { .. } => {
+        OnDemand::Usenet { client, .. } => {
             let Some(clients) = clients else {
-                return if usenet.has_providers() {
-                    Ok(Source::Usenet(None))
-                } else {
-                    Err(Unavailable::ProviderRemoved.into())
+                let own = match client {
+                    Some(id) => usenet.get(id).await,
+                    None => None,
                 };
+                let runtime = match own {
+                    Some(own) => Some(own),
+                    None => usenet.all().await.into_iter().find(|r| r.has_providers()),
+                };
+                return runtime
+                    .map(Source::Usenet)
+                    .ok_or(Unavailable::ProviderRemoved.into());
             };
-            let list = clients
-                .list_clients()
-                .await
-                .map_err(|e| OpenError::Failed(format!("cannot read the download clients: {e}")))?;
-            let downloader = clients.downloader().get().await.map_err(|e| {
-                OpenError::Failed(format!("cannot read the downloader settings: {e}"))
-            })?;
-            let servers: Vec<engine_usenet::Server> = list
-                .into_iter()
-                .filter(|c| {
-                    c.settings.client_kind() == ClientKind::BuiltinUsenet && c.settings.enabled
-                })
-                .map(|c| engine_usenet::Server::of(&c.settings.connection(&c.secret, &downloader)))
-                .collect();
-            if servers.is_empty() {
-                Err(Unavailable::ProviderRemoved.into())
-            } else {
-                Ok(Source::Usenet(Some(servers)))
+            match downloaders::for_stream(&clients.db(), usenet, client.as_deref()).await {
+                Ok((runtime, _)) => Ok(Source::Usenet(runtime)),
+                Err(downloaders::Unserved::NoDownloader) => {
+                    Err(Unavailable::ProviderRemoved.into())
+                }
+                Err(downloaders::Unserved::Failed(e)) => Err(OpenError::Failed(e)),
             }
         }
         OnDemand::Torrent { hash, .. } => {
@@ -271,19 +280,11 @@ impl Opener for EngineOpener {
                             job,
                             ..
                         },
-                        Source::Usenet(servers),
-                    ) => {
-                        if let Some(servers) = servers {
-                            usenet
-                                .sync_providers(servers)
-                                .await
-                                .map_err(|e| OpenError::Failed(e.to_string()))?;
-                        }
-                        usenet
-                            .open_stream(&file_id, &layout_key, &name, job.as_deref())
-                            .await
-                            .map_err(|e| OpenError::Failed(e.to_string()))
-                    }
+                        Source::Usenet(runtime),
+                    ) => runtime
+                        .open_stream(&file_id, &layout_key, &name, job.as_deref())
+                        .await
+                        .map_err(|e| OpenError::Failed(e.to_string())),
                     (OnDemand::Usenet { .. }, Source::Torrent) => {
                         unreachable!("a Usenet file checked as a torrent")
                     }
@@ -310,9 +311,9 @@ impl Opener for EngineOpener {
 mod tests {
     use super::*;
 
-    fn runtime() -> (tempfile::TempDir, Arc<engine_usenet::UsenetRuntime>) {
+    fn runtime() -> (tempfile::TempDir, Arc<engine_usenet::UsenetRuntimes>) {
         let dir = tempfile::tempdir().expect("tempdir");
-        let rt = Arc::new(engine_usenet::UsenetRuntime::new(dir.path().to_path_buf()));
+        let rt = Arc::new(engine_usenet::UsenetRuntimes::new(dir.path().to_path_buf()));
         (dir, rt)
     }
 
@@ -323,6 +324,7 @@ mod tests {
             size: 10,
             name: "a.mkv".to_string(),
             job: None,
+            client: None,
         }
     }
 
@@ -338,17 +340,25 @@ mod tests {
         );
 
         usenet
-            .sync_providers(vec![engine_usenet::Server {
-                host: "news.example".to_string(),
-                port: 563,
-                tls: true,
-                username: String::new(),
-                password: String::new(),
-                connections: 2,
-                fast_start: Default::default(),
-            }])
+            .ensure(&engine_usenet::DownloaderConfig {
+                id: "od".to_string(),
+                servers: vec![engine_usenet::Server {
+                    id: "a".to_string(),
+                    host: "news.example".to_string(),
+                    port: 563,
+                    tls: true,
+                    username: String::new(),
+                    password: String::new(),
+                    connections: 2,
+                    idle_connections: 0,
+                    priority: 0,
+                }],
+                fast_start: None,
+                pause: None,
+                speed_limit: None,
+            })
             .await
-            .expect("sync providers");
+            .expect("start the downloader");
 
         // No blob kept for the file: its post list cannot be read.
         assert!(matches!(

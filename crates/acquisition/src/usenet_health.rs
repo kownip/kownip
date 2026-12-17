@@ -38,14 +38,12 @@ use serde::Serialize;
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
-use crate::clients::downloader::DownloaderSettings;
-use crate::clients::store::Store as ClientStore;
 use moss_catalog::history;
 use moss_catalog::libraries::{delete_catalog_file, Invalidator, Removed};
 use moss_download::engine_usenet::{
-    self, ArticleError, Server, UsenetClient, UsenetRuntime, Workload,
+    self, ArticleError, UsenetClient, UsenetRuntime, UsenetRuntimes, Workload,
 };
-use moss_download::{ClientKind, OnUnhealthy, Repair};
+use moss_download::{OnUnhealthy, Repair};
 use moss_jobs::tasks::{self, Kind, Priority, Scheduler, TaskFailure};
 use moss_platform::db::{self, Db};
 use moss_platform::timestamp::{Duration, Timestamp, MINUTE};
@@ -177,18 +175,29 @@ pub async fn health_of(db: &Db, ids: &[String]) -> Result<HashMap<String, Health
     Ok(out)
 }
 
-/// The post list and name of on-demand Usenet file `id`: `Ok(None)` when the
-/// file is not one (no `stream_sources` row, or a torrent), `Err` with why
-/// when its post list cannot be read.
+/// An on-demand Usenet file as a check reads it.
+pub(crate) struct UsenetFile {
+    /// Its post list.
+    pub layout: engine_usenet::StoredLayout,
+    /// Its name in the release.
+    pub name: String,
+    /// The client that serves it; `None` when it is gone.
+    pub client: Option<String>,
+}
+
+/// On-demand Usenet file `id`: `Ok(None)` when the file is not one (no
+/// `stream_sources` row, or a torrent), `Err` with why when its post list
+/// cannot be read.
 pub(crate) async fn usenet_layout(
     db: &Db,
-    usenet: &UsenetRuntime,
+    usenet: &UsenetRuntimes,
     id: &str,
-) -> Result<Option<Result<(engine_usenet::StoredLayout, String), String>>, db::Error> {
+) -> Result<Option<Result<UsenetFile, String>>, db::Error> {
     let Some(OnDemand::Usenet {
         file_id,
         layout_key,
         name,
+        client,
         ..
     }) = moss_vodengine::storage::stream_sources::get(db, id).await?
     else {
@@ -198,14 +207,18 @@ pub(crate) async fn usenet_layout(
         usenet
             .load_layout(&file_id, &layout_key)
             .await
-            .map(|layout| (layout, name))
+            .map(|layout| UsenetFile {
+                layout,
+                name,
+                client,
+            })
             .map_err(|e| format!("cannot read the post list: {e}")),
     ))
 }
 
 /// Gives each live on-demand Usenet file without a row one, and drops the
 /// rows of files that left the catalog. Returns how many rows it added.
-async fn seed(db: &Db, usenet: Option<&UsenetRuntime>, now: i64) -> Result<usize, db::Error> {
+async fn seed(db: &Db, usenet: Option<&UsenetRuntimes>, now: i64) -> Result<usize, db::Error> {
     db.query(
         "DELETE FROM usenet_health WHERE file_id NOT IN \
          (SELECT id FROM video_files WHERE removed_at IS NULL)",
@@ -277,10 +290,10 @@ async fn seed(db: &Db, usenet: Option<&UsenetRuntime>, now: i64) -> Result<usize
 }
 
 /// Makes due now the files a playback read zero-filled an article of
-/// ([`UsenetRuntime::take_misses`]). Their state stays.
-pub async fn drain_misses(db: &Db, usenet: &UsenetRuntime, now: i64) -> Result<u64, db::Error> {
+/// on any downloader ([`UsenetRuntimes::take_misses`]). Their state stays.
+pub async fn drain_misses(db: &Db, usenet: &UsenetRuntimes, now: i64) -> Result<u64, db::Error> {
     let mut n = 0;
-    for key in usenet.take_misses() {
+    for key in usenet.take_misses().await {
         n += db
             .query(
                 "UPDATE usenet_health SET next_check_at = ?, updated_at = ? \
@@ -593,6 +606,14 @@ pub struct TickResult {
     pub left: usize,
 }
 
+/// The downloader a check or a repair of one file reads through, and what
+/// its client does about a failed file.
+pub(crate) struct Serving {
+    runtime: Arc<UsenetRuntime>,
+    action: OnUnhealthy,
+    repair: Repair,
+}
+
 /// Runs the checks.
 #[derive(Clone)]
 pub struct UsenetHealth {
@@ -605,8 +626,8 @@ pub struct UsenetHealth {
     claims: Arc<Claims>,
     /// The PAR2 repairs, one at a time.
     repairs: Arc<super::usenet_repair::Repairs>,
-    /// The shared Usenet runtime.
-    usenet: Arc<UsenetRuntime>,
+    /// The built-in Usenet downloaders.
+    usenet: Arc<UsenetRuntimes>,
 }
 
 impl UsenetHealth {
@@ -616,7 +637,7 @@ impl UsenetHealth {
         catalog: Arc<moss_catalog::Store>,
         invalidator: Option<Arc<dyn Invalidator>>,
         background: &moss_platform::background::Background,
-        usenet: Arc<UsenetRuntime>,
+        usenet: Arc<UsenetRuntimes>,
     ) -> UsenetHealth {
         UsenetHealth {
             db,
@@ -775,8 +796,8 @@ impl UsenetHealth {
         if allow_repair && self.repairs.pending(id) {
             return self.current(id).await;
         }
-        let ids = match usenet_layout(&self.db, &self.usenet, id).await? {
-            Some(Ok((layout, _))) => layout.segments(),
+        let (ids, client) = match usenet_layout(&self.db, &self.usenet, id).await? {
+            Some(Ok(file)) => (file.layout.segments(), file.client),
             None => {
                 self.drop_row(id).await?;
                 return Err(CheckError::NotFound);
@@ -786,17 +807,18 @@ impl UsenetHealth {
                 return self.current(id).await;
             }
         };
-        let (action, repair) = match self.provider().await {
+        let serving = match self.provider(client.as_deref()).await {
             Ok(p) => p,
             Err(e) => {
                 self.inconclusive(&target, &e).await?;
                 return self.current(id).await;
             }
         };
+        let (action, repair) = (serving.action, serving.repair);
         if let Some(job) = &target.job_id {
             self.usenet.load_patches(job);
         }
-        let result = probe(&self.usenet.client(), &ids, self.in_flight).await;
+        let result = probe(&serving.runtime.client(), &ids, self.in_flight).await;
         let now = Timestamp::now().0;
         match result {
             Probe::Healthy => {
@@ -920,8 +942,18 @@ impl UsenetHealth {
             return Ok(());
         };
         let outcome = match self.repair_input(&target).await? {
-            Ok((release, layout, name, job, action)) => {
-                let o = repair::repair(&self.usenet, &release, &layout, &name, &job, cancel).await;
+            Ok((release, file, job, serving)) => {
+                let action = serving.action;
+                let o = repair::repair(
+                    &self.usenet,
+                    &serving.runtime,
+                    &release,
+                    &file.layout,
+                    &file.name,
+                    &job,
+                    cancel,
+                )
+                .await;
                 (o, action, job)
             }
             Err(why) => {
@@ -990,19 +1022,10 @@ impl UsenetHealth {
         &self,
         target: &Target,
     ) -> Result<
-        Result<
-            (
-                engine_usenet::UsenetRelease,
-                engine_usenet::StoredLayout,
-                String,
-                String,
-                OnUnhealthy,
-            ),
-            String,
-        >,
+        Result<(engine_usenet::UsenetRelease, UsenetFile, String, Serving), String>,
         db::Error,
     > {
-        let (layout, name) = match usenet_layout(&self.db, &self.usenet, &target.file_id).await? {
+        let file = match usenet_layout(&self.db, &self.usenet, &target.file_id).await? {
             Some(Ok(found)) => found,
             None => return Ok(Err("not a Usenet file".into())),
             Some(Err(e)) => return Ok(Err(e)),
@@ -1016,11 +1039,11 @@ impl UsenetHealth {
         else {
             return Ok(Err("the release is not stored".into()));
         };
-        let (action, _) = match self.provider().await {
+        let serving = match self.provider(file.client.as_deref()).await {
             Ok(p) => p,
             Err(e) => return Ok(Err(e)),
         };
-        Ok(Ok((stored.release, layout, name, job, action)))
+        Ok(Ok((stored.release, file, job, serving)))
     }
 
     /// The repair could not run now: stays `repairing`, due again in 30
@@ -1116,14 +1139,18 @@ impl UsenetHealth {
         }))
     }
 
-    /// Syncs enabled Usenet clients into the shared runtime and returns the
-    /// downloader's unhealthy action and repair switch.
-    async fn provider(&self) -> Result<(OnUnhealthy, Repair), String> {
-        let (servers, downloader) = sync_runtime(&self.db, &self.usenet).await?;
-        if servers.is_empty() {
-            return Err("no Usenet provider is set up".to_string());
-        }
-        Ok((downloader.on_unhealthy, downloader.repair))
+    /// The downloader that serves a file of client `client`
+    /// ([`downloaders::for_stream`](crate::downloaders::for_stream)), with that
+    /// client's unhealthy action and repair switch.
+    async fn provider(&self, client: Option<&str>) -> Result<Serving, String> {
+        let (runtime, stored) = crate::downloaders::for_stream(&self.db, &self.usenet, client)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(Serving {
+            runtime,
+            action: stored.settings.on_unhealthy.unwrap_or_default(),
+            repair: stored.settings.repair.unwrap_or_default(),
+        })
     }
 
     /// The file failed twice: blocklist, remove and search per `action`,
@@ -1267,56 +1294,6 @@ pub async fn monitored_owner(
         _ => None,
     };
     Ok(on)
-}
-
-/// The enabled built-in Usenet clients' servers in priority order, with the
-/// downloader settings they run on.
-pub(crate) async fn usenet_clients(db: &Db) -> Result<(Vec<Server>, DownloaderSettings), String> {
-    let store = ClientStore::new(db.clone());
-    let clients = store
-        .list_clients()
-        .await
-        .map_err(|_| "cannot read the download clients".to_string())?;
-    let downloader = store
-        .downloader()
-        .get()
-        .await
-        .map_err(|_| "cannot read the downloader settings".to_string())?;
-    let servers = clients
-        .into_iter()
-        .filter(|c| c.settings.client_kind() == ClientKind::BuiltinUsenet && c.settings.enabled)
-        .map(|c| Server::of(&c.settings.connection(&c.secret, &downloader)))
-        .collect();
-    Ok((servers, downloader))
-}
-
-/// Syncs all enabled built-in Usenet clients and the downloader settings from
-/// `db` into `usenet` and returns them, and holds `usenet` to the stored pause
-/// and speed limit. Call it after any of them changes: a running engine takes
-/// the new values at once.
-pub async fn sync_runtime(
-    db: &Db,
-    usenet: &UsenetRuntime,
-) -> Result<(Vec<Server>, DownloaderSettings), String> {
-    let (servers, downloader) = usenet_clients(db).await?;
-    // The pause and the limit go first: an engine that starts below picks up
-    // jobs from disk, and they must not take an article before a stored pause
-    // holds them.
-    let store = ClientStore::new(db.clone()).downloader();
-    usenet
-        .apply_controls(async {
-            let (speed_limit, pause) = store.controls(Timestamp::now()).await?;
-            Ok((pause.engine(), speed_limit))
-        })
-        .await
-        .map_err(|_: crate::clients::store::Error| {
-            "cannot read the downloader settings".to_string()
-        })?;
-    usenet
-        .sync_providers(servers.clone())
-        .await
-        .map_err(|_| "the Usenet engine cannot start".to_string())?;
-    Ok((servers, downloader))
 }
 
 /// Adds the job's task kind to `scheduler`. Call it before the scheduler

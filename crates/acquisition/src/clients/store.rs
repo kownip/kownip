@@ -9,7 +9,8 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 use thiserror::Error;
 
-use super::model::{ClientSettings, IndexerSettings, MappingSettings};
+use super::downloader::Pause;
+use super::model::{AccountPasswords, ClientSettings, IndexerSettings, MappingSettings};
 use moss_download::indexer::Caps;
 use moss_platform::db::{self, Db, Row};
 use moss_platform::sealed::{self, SealError, SealingKey};
@@ -234,21 +235,6 @@ impl Store {
     /// The database, for stores that sit beside this one.
     pub fn db(&self) -> Db {
         self.db.clone()
-    }
-
-    /// The downloader-wide settings and pause, kept beside the clients.
-    pub fn downloader(&self) -> super::downloader::Store {
-        super::downloader::Store::new(self.db.clone())
-    }
-
-    /// How to reach a client with `settings` and `secret`, with the
-    /// downloader's settings as they are now.
-    pub async fn connection(
-        &self,
-        settings: &ClientSettings,
-        secret: &Secret,
-    ) -> Result<moss_download::Connection, Error> {
-        Ok(settings.connection(secret, &self.downloader().get().await?))
     }
 
     /// `secret` sealed for the row `id` of `table`.
@@ -568,6 +554,71 @@ impl Store {
     /// Removes a download client.
     pub async fn delete_client(&self, id: &str) -> Result<(), Error> {
         self.delete(Table::Clients, id).await
+    }
+
+    /// Stores the pause of client `id` in its body; nothing else changes.
+    pub async fn set_pause(&self, id: &str, pause: Pause) -> Result<Stored<ClientSettings>, Error> {
+        let mut stored = self.get_client(id).await?;
+        stored.settings.paused = pause.paused();
+        stored.settings.resume_at = pause.resume_at().map(|at| at.0);
+        let body = serde_json::to_string(&stored.settings).expect("settings are JSON");
+        self.db
+            .query("UPDATE download_clients SET body = ? WHERE id = ?")
+            .bind(body)
+            .bind(id)
+            .execute(&self.db)
+            .await?;
+        self.get_client(id).await
+    }
+
+    /// Clears the pause of client `id` when it was for a set time that has
+    /// run out at `now`, so the stored body stops saying paused once somebody
+    /// looks (a start, a sync). Everything else that reads a pause goes by
+    /// [`Pause::at`], which needs no clearing. Returns the client as stored.
+    pub async fn settle_pause(
+        &self,
+        id: &str,
+        now: Timestamp,
+    ) -> Result<Stored<ClientSettings>, Error> {
+        let stored = self.get_client(id).await?;
+        let s = &stored.settings;
+        if s.paused && s.resume_at.is_some_and(|at| at <= now.0) {
+            return self.set_pause(id, Pause::Running).await;
+        }
+        Ok(stored)
+    }
+
+    /// Seals the passwords of each built-in Usenet client as the map of
+    /// account id to password ([`AccountPasswords`]). `0008_downloaders` gave
+    /// each such client one account but could not re-seal its secret (sealing
+    /// needs the server's key): the secret still holds the one password, which
+    /// becomes the password of the client's first account. A secret that is
+    /// already a map, or that does not open, stays. Running it again changes
+    /// nothing. Returns how many clients it re-sealed.
+    pub async fn reseal_account_passwords(&self) -> Result<usize, Error> {
+        let mut done = 0;
+        for client in self.list_clients().await? {
+            let s = &client.settings;
+            if s.client_kind() != moss_download::ClientKind::BuiltinUsenet
+                || client.secret_unreadable
+                || AccountPasswords::parse(&client.secret).is_some()
+            {
+                continue;
+            }
+            let mut passwords = AccountPasswords::default();
+            if let Some(first) = s.accounts.first() {
+                passwords.set(&first.id, client.secret.reveal());
+            }
+            let sealed = self.seal(Table::Clients, &client.id, &passwords.to_secret())?;
+            self.db
+                .query("UPDATE download_clients SET secret = ? WHERE id = ?")
+                .bind(sealed)
+                .bind(&client.id)
+                .execute(&self.db)
+                .await?;
+            done += 1;
+        }
+        Ok(done)
     }
 
     // --- library default profiles -------------------------------------

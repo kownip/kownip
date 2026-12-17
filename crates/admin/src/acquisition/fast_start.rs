@@ -1,9 +1,9 @@
 //! `GET` and `DELETE /api/v1/admin/download-clients/{id}/fast-start`: the
-//! fast start store of a built-in Usenet client, and clearing it.
+//! fast start store of an on-demand Usenet client, and clearing it.
 //!
-//! The store belongs to the client's provider (host, port and user), so
-//! clients of one provider share it. Without a running engine the numbers
-//! come from the store's files on disk; the engine is not started.
+//! Each on-demand Usenet client has a store of its own. Without a running
+//! downloader the numbers come from the store's files on disk; the downloader
+//! is not started.
 
 use std::sync::Arc;
 
@@ -14,8 +14,7 @@ use serde::Serialize;
 
 use super::{lookup_error, no_content, ClientSettings, Handler, CLIENT_TAKEN};
 use moss_acquisition::clients::store::Stored;
-use moss_download::engine_usenet::provider_key;
-use moss_download::{fast_start, ClientKind};
+use moss_download::fast_start;
 use moss_platform::api::{self, Failure};
 
 /// The store of a client, as the stats route returns it.
@@ -36,24 +35,22 @@ struct FastStartStats {
 }
 
 impl Handler {
-    /// The client `id` and its provider key; 409 `not_usenet_client` for
-    /// any other kind.
-    async fn usenet_client(&self, id: &str) -> Result<(Stored<ClientSettings>, String), Failure> {
+    /// The client `id`; 409 `not_usenet_client` for any but an on-demand
+    /// Usenet client.
+    async fn usenet_client(&self, id: &str) -> Result<Stored<ClientSettings>, Failure> {
         let stored = self.store.get_client(id).await.map_err(lookup_error(
             "download client",
             id,
             CLIENT_TAKEN,
         ))?;
-        if stored.settings.client_kind() != ClientKind::BuiltinUsenet {
+        if !stored.settings.usenet_on_demand() {
             return Err(api::conflict(
                 crate::codes::NOT_USENET_CLIENT,
-                "fast start is only for the built-in Usenet client",
+                "fast start is only for an on-demand built-in Usenet client",
             )
             .into());
         }
-        let s = &stored.settings;
-        let key = provider_key(&s.host, s.port, &s.username);
-        Ok((stored, key))
+        Ok(stored)
     }
 }
 
@@ -61,18 +58,12 @@ pub(super) async fn get_fast_start(
     State(h): State<Arc<Handler>>,
     Path(id): Path<String>,
 ) -> Result<Response, Failure> {
-    let (stored, key) = h.usenet_client(&id).await?;
-    let downloader = h
-        .store
-        .downloader()
-        .get()
-        .await
-        .map_err(Failure::internal)?;
-    let settings = stored.settings.engine_settings(&downloader);
+    let stored = h.usenet_client(&id).await?;
+    let settings = stored.settings.engine_settings().unwrap_or_default();
     let (stats, running, ceiling_bytes) = match &h.usenet {
         Some(usenet) => {
-            let (stats, running) = usenet.fast_start_stats(&key, settings).await;
-            let dir = fast_start::store_dir(usenet.folder(), &key);
+            let (stats, running) = usenet.fast_start_stats(&id, settings).await;
+            let dir = fast_start::store_dir(usenet.folder(), &id);
             let ceiling_bytes = tokio::task::spawn_blocking(move || fast_start::ceiling(&dir))
                 .await
                 .map_err(Failure::internal)?;
@@ -100,10 +91,10 @@ pub(super) async fn clear_fast_start(
     State(h): State<Arc<Handler>>,
     Path(id): Path<String>,
 ) -> Result<Response, Failure> {
-    let (_, key) = h.usenet_client(&id).await?;
+    h.usenet_client(&id).await?;
     if let Some(usenet) = &h.usenet {
         usenet
-            .clear_fast_start(&key)
+            .clear_fast_start(&id)
             .await
             .map_err(Failure::internal)?;
     }

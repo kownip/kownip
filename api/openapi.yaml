@@ -17174,7 +17174,7 @@ components:
           description: Jobs that are not over.
         streams:
           type: integer
-          description: Playback streams reading now; 0 in `download` mode.
+          description: Playback streams open now (as `UsenetSnapshot.streams` lists them); 0 in `download` mode and for `torrent`.
         connections:
           type: [object, "null"]
           description: Summed over the accounts. Null for `torrent`.
@@ -17203,7 +17203,7 @@ components:
       description: |
         A built-in Usenet downloader. `paused`, `resume_at` and
         `speed_limit_bytes_per_second` are there in `download` mode only.
-      required: [kind, client_id, mode, rate_bytes_per_second, rate_history, remaining_bytes, eta_seconds, working_folder, free_bytes, activity, cache, accounts, jobs, warnings]
+      required: [kind, client_id, mode, rate_bytes_per_second, rate_history, remaining_bytes, eta_seconds, working_folder, free_bytes, activity, streams, cache, accounts, jobs, warnings]
       properties:
         kind: { type: string, const: usenet }
         client_id: { type: string, description: The download client's `id`. }
@@ -17247,8 +17247,15 @@ components:
           type: object
           required: [streams, downloads]
           properties:
-            streams: { type: integer, description: Playback streams reading now; 0 in `download` mode. }
+            streams: { type: integer, description: "Playback streams reading from the accounts now; 0 in `download` mode. A stream served from the fast start store does not count here, but is in `streams`." }
             downloads: { type: integer, description: Jobs running now (not held by a pause). }
+        streams:
+          type: array
+          description: |
+            Every playback stream open on this downloader, the oldest first;
+            empty in `download` mode. A player that seeks may open more than
+            one stream on a file.
+          items: { $ref: "#/components/schemas/UsenetStream" }
         cache:
           type: object
           description: The article cache every downloader shares (an article is the same bytes whoever fetched it).
@@ -17270,6 +17277,22 @@ components:
           type: array
           description: Newest first, at most 100.
           items: { $ref: "#/components/schemas/DownloaderWarning" }
+    UsenetStream:
+      type: object
+      description: One playback stream open on a Usenet downloader.
+      required: [file_id, name, opened_at, bytes_read, rate_bytes_per_second]
+      properties:
+        file_id: { type: string, description: The library file it plays. }
+        name: { type: string, description: The file's name in its release. }
+        opened_at: { type: string, format: date-time }
+        bytes_read:
+          type: integer
+          format: int64
+          description: Bytes the player has read from it, from the fast start store or the accounts.
+        rate_bytes_per_second:
+          type: integer
+          format: int64
+          description: Bytes read per second, over the last 5 whole seconds.
     UsenetAccountState:
       type: object
       description: What one account of a Usenet downloader is doing.
@@ -18926,7 +18949,7 @@ components:
             The account to keep, on a replace or a test with the client's `id`.
             Left out: a new account, and the server makes its id. On create,
             and for an id the client does not have, it is refused.
-        name: { type: string, maxLength: 100, description: Shown in the account list, the warnings and the jobs. }
+        name: { type: string, maxLength: 100, description: "Shown in the account list, the warnings and the jobs." }
         host: { type: string, maxLength: 253, description: The provider's news server; a host name or address. }
         port: { type: integer, minimum: 1, maximum: 65535 }
         use_tls: { type: boolean, default: false }

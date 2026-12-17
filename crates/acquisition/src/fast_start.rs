@@ -12,8 +12,8 @@
 //!   save).
 //! - How: one task per file, key `<file id>@<layout key>`, so a file queued
 //!   again while pending is one task. Tasks share the `prefetch` lane (one
-//!   at a time), wait while a Usenet stream or download is open, and read
-//!   with the client's `prefetch_connections`.
+//!   at a time), wait while a stream or download is open on the downloader
+//!   that serves the file, and read with its client's `prefetch_connections`.
 //! - Warm (`fast_start.warm`): kow asks for the file Play would start when
 //!   the pointer rests on a card or a title page opens
 //!   ([`super::fast_start_http`]). Same task key and reads, but its own
@@ -29,10 +29,12 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
-use super::usenet_health::{sync_runtime, usenet_clients};
+use crate::clients::model::ClientSettings;
+use crate::clients::store::Stored;
+use crate::downloaders;
 use moss_accounts::users;
 use moss_catalog::VideoFile;
-use moss_download::engine_usenet::{Server, UsenetRuntime};
+use moss_download::engine_usenet::UsenetRuntimes;
 use moss_download::fast_start::{Filled, Settings, Store as FastStore, DEFAULT_HOVER_DWELL_MS};
 use moss_jobs::tasks::{
     self, JobSpec, Kind, NewTask, Priority, Scheduler, TaskFailure, LANE_PREFETCH,
@@ -128,7 +130,7 @@ impl Reason {
     }
 }
 
-/// What kow needs to know to warm: the merge of the enabled built-in
+/// What kow needs to know to warm: the merge of the enabled on-demand
 /// Usenet clients that have fast start on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FastStartClient {
@@ -161,7 +163,7 @@ impl FastStartClient {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WarmTarget {
     pub queued: Queued,
-    /// The client's provider key.
+    /// The id of the client that serves the file.
     pub client: String,
     /// The client's `prefetch_per_minute`.
     pub per_minute: u32,
@@ -250,10 +252,16 @@ pub struct FastStart {
     /// `None`: every user sees every library (as the progress routes).
     access: Option<Arc<dyn identity::Access>>,
     thresholds: Arc<Thresholds>,
-    usenet: Arc<UsenetRuntime>,
+    usenet: Arc<UsenetRuntimes>,
 }
 
-type Clients = Vec<Server>;
+/// The clients that serve stream files ([`downloaders::on_demand_clients`]).
+type Clients = Vec<Stored<ClientSettings>>;
+
+/// The fast start settings client `client` runs on.
+fn settings_of(client: &Stored<ClientSettings>) -> Settings {
+    client.settings.engine_settings().unwrap_or_default()
+}
 
 impl FastStart {
     pub fn new(
@@ -262,7 +270,7 @@ impl FastStart {
         catalog: Arc<moss_catalog::Store>,
         access: Option<Arc<dyn identity::Access>>,
         thresholds: Arc<Thresholds>,
-        usenet: Arc<UsenetRuntime>,
+        usenet: Arc<UsenetRuntimes>,
     ) -> FastStart {
         FastStart {
             db,
@@ -279,7 +287,7 @@ impl FastStart {
     /// The files to fetch ahead, in queue order: each user's row (most
     /// recent user first), each item's file then its next episode's.
     pub async fn wanted(&self) -> Result<Vec<Queued>, String> {
-        let (clients, _) = usenet_clients(&self.db).await?;
+        let clients = downloaders::on_demand_clients(&self.db).await?;
         if clients.is_empty() {
             return Ok(Vec::new());
         }
@@ -387,24 +395,26 @@ impl FastStart {
             .ok()
     }
 
-    /// `file` queued for `reason` and its client, when it is a Usenet
-    /// stream file whose client allows it.
+    /// `file` queued for `reason` and the client that serves it, when it is
+    /// a Usenet stream file whose client allows it.
     async fn usenet<'c>(
         &self,
         clients: &'c Clients,
         file: VideoFile,
         reason: Reason,
-    ) -> Option<(Queued, &'c Server)> {
-        let layout_key = match stream_sources::get(&self.db, &file.id).await {
-            Ok(Some(OnDemand::Usenet { layout_key, .. })) => layout_key,
+    ) -> Option<(Queued, &'c Stored<ClientSettings>)> {
+        let (layout_key, client) = match stream_sources::get(&self.db, &file.id).await {
+            Ok(Some(OnDemand::Usenet {
+                layout_key, client, ..
+            })) => (layout_key, client),
             Ok(_) => return None,
             Err(e) => {
                 tracing::debug!(file = %file.id, error = %e, "fast start: skipped a file");
                 return None;
             }
         };
-        let s = clients.first()?;
-        if !reason.on(&s.fast_start) {
+        let s = downloaders::serving(clients, client.as_deref())?;
+        if !reason.on(&settings_of(s)) {
             return None;
         }
         Some((
@@ -419,12 +429,11 @@ impl FastStart {
         ))
     }
 
-    /// The enabled built-in Usenet clients' fast start settings, merged.
+    /// The enabled on-demand Usenet clients' fast start settings, merged.
     pub async fn client(&self) -> Result<FastStartClient, String> {
-        let (clients, _) = usenet_clients(&self.db).await?;
-        Ok(FastStartClient::merge(
-            clients.iter().map(|s| &s.fast_start),
-        ))
+        let clients = downloaders::on_demand_clients(&self.db).await?;
+        let settings: Vec<Settings> = clients.iter().map(settings_of).collect();
+        Ok(FastStartClient::merge(&settings))
     }
 
     /// The file Play would start on `item_id` (a movie, an episode or a
@@ -459,8 +468,10 @@ impl FastStart {
                 return Err(WarmError::Missing);
             }
         }
-        let (clients, _) = usenet_clients(&self.db).await.map_err(WarmError::Failed)?;
-        if !clients.iter().any(|s| reason.on(&s.fast_start)) {
+        let clients = downloaders::on_demand_clients(&self.db)
+            .await
+            .map_err(WarmError::Failed)?;
+        if !clients.iter().any(|s| reason.on(&settings_of(s))) {
             return Ok(None);
         }
         let play = if kind == moss_catalog::OWNER_SERIES {
@@ -489,8 +500,8 @@ impl FastStart {
             .await
             .map(|(queued, s)| WarmTarget {
                 queued,
-                client: s.key(),
-                per_minute: s.fast_start.prefetch_per_minute,
+                client: s.id.clone(),
+                per_minute: settings_of(s).prefetch_per_minute,
             }))
     }
 
@@ -585,27 +596,31 @@ impl FastStart {
         {
             return Ok(Outcome::NotUsenet);
         }
-        let (file_id, layout_key, job) =
+        let (file_id, layout_key, job, client) =
             match stream_sources::of_row(&row).map_err(|e| e.to_string())? {
                 OnDemand::Usenet {
                     file_id,
                     layout_key,
                     job,
+                    client,
                     ..
-                } => (file_id, layout_key, job),
+                } => (file_id, layout_key, job, client),
                 OnDemand::Torrent { .. } => return Ok(Outcome::NotUsenet),
             };
-        let (clients, _) = sync_runtime(&self.db, &self.usenet).await?;
-        let Some(server) = clients.first().cloned() else {
-            return Ok(Outcome::NoProvider);
-        };
-        if !want.reason.on(&server.fast_start) {
+        let (runtime, stored) =
+            match downloaders::for_stream(&self.db, &self.usenet, client.as_deref()).await {
+                Ok(found) => found,
+                Err(downloaders::Unserved::NoDownloader) => return Ok(Outcome::NoProvider),
+                Err(downloaders::Unserved::Failed(e)) => return Err(e),
+            };
+        let settings = settings_of(&stored);
+        if !want.reason.on(&settings) {
             return Ok(Outcome::Off);
         }
         if want.reason.waits() {
             tokio::select! {
                 () = cancel.cancelled() => return Ok(Outcome::Cancelled),
-                () = self.usenet.wait_idle() => {}
+                () = runtime.wait_idle() => {}
             }
         }
         if let Some(job) = &job {
@@ -616,14 +631,8 @@ impl FastStart {
             .load_layout(&file_id, &layout_key)
             .await
             .map_err(|e| e.to_string())?;
-        let filled = self
-            .usenet
-            .prefetch(
-                &server,
-                &layout,
-                server.fast_start.prefetch_connections as usize,
-                cancel,
-            )
+        let filled = runtime
+            .prefetch(&layout, settings.prefetch_connections as usize, cancel)
             .await
             .map_err(|e| e.to_string())?;
         Ok(filled.into())
@@ -717,10 +726,10 @@ pub async fn sweep(db: &Db, stores: &[Arc<FastStore>]) -> Result<(), String> {
     Ok(())
 }
 
-/// The stores of the engines that run now on `usenet`.
-async fn running_stores(usenet: &UsenetRuntime) -> Vec<Arc<FastStore>> {
+/// The stores of the downloaders that run now on `usenet`.
+async fn running_stores(usenet: &UsenetRuntimes) -> Vec<Arc<FastStore>> {
     usenet
-        .all_running()
+        .all()
         .await
         .iter()
         .filter_map(|e| e.fast_start().cloned())

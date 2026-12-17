@@ -570,7 +570,7 @@ proptest! {
         category in "[a-z]{0,6}",
     ) {
         let now = client("c1", &name, 1, 0, &category);
-        let got = grab(sent.clone()).connection(&now, &Default::default()).category;
+        let got = grab(sent.clone()).connection(&now).category;
         prop_assert_eq!(got, sent.unwrap_or(category));
     }
 }

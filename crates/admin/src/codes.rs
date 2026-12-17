@@ -45,16 +45,19 @@ moss_platform::error_codes! {
     LAST_ADMIN = "last_admin", CONFLICT, "The change would leave no enabled administrator.";
     NO_DOWNLOAD_CLIENT = "no_download_client", CONFLICT, "No enabled download client takes the release's protocol, or none the title's tags allow.";
     NO_PROFILE = "no_profile", CONFLICT, "No quality profile exists to judge releases.";
+    NOT_BUILTIN_CLIENT = "not_builtin_client", CONFLICT, "The download client is an external one, not a built-in downloader.";
     NOT_FAILED = "not_failed", CONFLICT, "The task is not failed.";
     NOT_IN_LIBRARY = "not_in_library", CONFLICT, "No library holds the title.";
+    NOT_PAUSABLE = "not_pausable", CONFLICT, "Only a built-in download client in `download` mode can pause.";
     NOT_PAUSED = "not_paused", CONFLICT, "The job is not paused.";
     NOT_RUNNABLE = "not_runnable", CONFLICT, "The schedule starts no job; it is a listener such as the NFS export.";
     NOT_RUNNING = "not_running", CONFLICT, "The job is no longer active.";
-    NOT_USENET_CLIENT = "not_usenet_client", CONFLICT, "Fast start is only for the built-in Usenet client.";
+    NOT_USENET_CLIENT = "not_usenet_client", CONFLICT, "Fast start is only for a built-in Usenet client in `on_demand` mode.";
     PAUSE_UNSUPPORTED = "pause_unsupported", CONFLICT, "The download client cannot pause or resume the download, or it was deleted.";
     PATH_MAPPING_TAKEN = "path_mapping_taken", CONFLICT, "Another mapping has that host and remote folder.";
     PROFILE_IN_USE = "profile_in_use", CONFLICT, "Titles, requests, libraries or the server default use the profile; delete it with `replacement` set to another profile. `details` has the counts.";
     PROFILE_NAME_TAKEN = "profile_name_taken", CONFLICT, "Another profile has that name.";
+    TORRENT_CLIENT_EXISTS = "torrent_client_exists", CONFLICT, "A built-in torrent client already exists; there can be only one.";
     USERNAME_TAKEN = "username_taken", CONFLICT, "Another user has that username.";
     // 429
     ISSUES_FULL = "issues_full", TOO_MANY_REQUESTS, "The issue list is full until an admin resolves or deletes issues.";

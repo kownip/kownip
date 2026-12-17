@@ -11,20 +11,19 @@
 //!   moss's category.
 //! - `GET /api/v1/admin/download-clients/{id}/dependents`: the library files
 //!   that would lose their source if the client went. `DELETE`, and a `PUT`
-//!   that takes a source away (leaving no enabled built-in Usenet client, or
-//!   removing the only built-in torrent client), answer 409
+//!   that takes a source away (leaving no enabled on-demand Usenet client,
+//!   or removing the only built-in torrent client), answer 409
 //!   `client_has_dependents` while there are any, unless `?dependents=keep`
 //!   (the files stay and fail to play) or `?dependents=redownload` (a
 //!   background job removes them and searches their monitored titles again)
 //!   is set.
 //! - `GET`, `DELETE /api/v1/admin/download-clients/{id}/fast-start`: the
-//!   fast start store of a built-in Usenet client, and clearing it (see
-//!   `fast_start.rs`). Deleting the last client of a provider deletes it.
-//! - `GET /api/v1/admin/downloader`: what the built-in Usenet and torrent engines
-//!   are doing now (see `downloader.rs`).
-//! - `GET`, `PUT /api/v1/admin/downloader/settings`; `PUT`, `DELETE
-//!   /api/v1/admin/downloader/pause`: the built-in downloader's own settings
-//!   and its pause (see `downloader_settings.rs`).
+//!   fast start store of an on-demand Usenet client, and clearing it (see
+//!   `fast_start.rs`). Deleting the client deletes it.
+//! - `GET /api/v1/admin/downloaders`, `GET /api/v1/admin/download-clients/{id}/live`:
+//!   what each built-in downloader is doing now; `PUT`, `DELETE
+//!   /api/v1/admin/download-clients/{id}/pause`: a download-mode downloader's
+//!   pause (see `downloader.rs`).
 //! - `POST /api/v1/admin/download-client-tests`: version and output folders.
 //! - `GET`, `POST /api/v1/admin/grabs`: the newest grabs; send a release to
 //!   a client (see [`grabs`]).
@@ -42,7 +41,6 @@
 
 mod blocked;
 mod downloader;
-mod downloader_settings;
 mod fast_start;
 mod grabs;
 mod queue;
@@ -77,15 +75,6 @@ pub(crate) fn protocol_key(p: Protocol) -> &'static str {
         Protocol::Usenet => "usenet",
         Protocol::Torrent => "torrent",
     }
-}
-
-/// The key of the provider a built-in Usenet client's server is.
-fn provider_key_of(settings: &ClientSettings) -> String {
-    moss_download::engine_usenet::provider_key(
-        settings.host.trim(),
-        settings.port,
-        &settings.username,
-    )
 }
 
 /// An indexer as the routes show it.
@@ -141,7 +130,8 @@ fn indexer_body(s: &StoredIndexer, status: StatusBody) -> IndexerBody<'_> {
     }
 }
 
-/// A download client as the routes show it.
+/// A download client as the routes show it. Fields of a kind or mode the
+/// client does not have are absent.
 #[derive(Serialize)]
 struct ClientBody<'a> {
     id: &'a str,
@@ -152,8 +142,27 @@ struct ClientBody<'a> {
     /// `secret_unreadable`: the stored password does not open; enter it
     /// again.
     secret_problem: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    accounts: Option<Vec<AccountBody<'a>>>,
+    /// Download mode only (`null` is no limit).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    speed_limit_bytes_per_second: Option<Option<u64>>,
+    /// Download mode only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    paused: Option<bool>,
+    /// Download mode only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    resume_at: Option<Option<Timestamp>>,
     created_at: Timestamp,
     updated_at: Timestamp,
+}
+
+/// A Usenet account as the routes show it: its password only as set or not.
+#[derive(Serialize)]
+struct AccountBody<'a> {
+    #[serde(flatten)]
+    account: &'a moss_acquisition::clients::model::Account,
+    password_set: bool,
 }
 
 /// The problem code of a stored secret that does not open.
@@ -162,26 +171,57 @@ fn secret_problem(unreadable: bool) -> Option<&'static str> {
 }
 
 fn client_body(s: &Stored<ClientSettings>) -> ClientBody<'_> {
+    use moss_acquisition::clients::model::{AccountPasswords, Mode};
+    use moss_download::ClientKind;
     let mut settings = s.settings.clone();
     // A client saved before `on_import_failure` works as `wait`.
     settings.on_import_failure = Some(settings.on_import_failure.unwrap_or_default());
     // A client saved before `redownload_failed` works as `true`.
     settings.redownload_failed = Some(settings.redownload_failed.unwrap_or(true));
-    // A Usenet client saved before `idle_connections` existed works as the
-    // default.
-    if settings.client_kind() == moss_download::ClientKind::BuiltinUsenet {
-        settings.idle_connections = Some(
-            settings
-                .engine_settings(&Default::default())
-                .idle_connections,
-        );
+    let kind = s.settings.client_kind();
+    let mode = s.settings.builtin_mode();
+    let usenet = kind == ClientKind::BuiltinUsenet;
+    // Shown below, with their own rules for what is absent.
+    settings.accounts = Vec::new();
+    settings.speed_limit_bytes_per_second = None;
+    settings.paused = false;
+    settings.resume_at = None;
+    settings.mode = mode;
+    if usenet {
+        settings.verify = Some(settings.verify.unwrap_or_default());
     }
+    if usenet && mode == Some(Mode::OnDemand) {
+        settings.repair = Some(settings.repair.unwrap_or_default());
+        settings.on_unhealthy = Some(settings.on_unhealthy.unwrap_or_default());
+        settings.fast_start = Some(settings.fast_start.unwrap_or_default());
+        settings.prefetch = Some(settings.prefetch.unwrap_or_default());
+    }
+    let passwords = AccountPasswords::parse(&s.secret).unwrap_or_default();
+    let accounts = usenet.then(|| {
+        let mut accounts: Vec<AccountBody> = s
+            .settings
+            .accounts
+            .iter()
+            .map(|a| AccountBody {
+                account: a,
+                password_set: passwords.is_set(&a.id),
+            })
+            .collect();
+        accounts.sort_by_key(|a| a.account.priority);
+        accounts
+    });
+    let download = mode == Some(Mode::Download);
+    let pause = s.settings.pause(Timestamp::now());
     ClientBody {
         id: &s.id,
         settings,
-        protocol: protocol_key(s.settings.client_kind().protocol()),
-        secret_set: s.secret.is_set(),
+        protocol: protocol_key(kind.protocol()),
+        secret_set: !kind.is_builtin() && s.secret.is_set(),
         secret_problem: secret_problem(s.secret_unreadable),
+        accounts,
+        speed_limit_bytes_per_second: download.then_some(s.settings.speed_limit_bytes_per_second),
+        paused: download.then_some(pause.paused()),
+        resume_at: download.then_some(pause.resume_at()),
         created_at: s.created_at,
         updated_at: s.updated_at,
     }
@@ -317,7 +357,7 @@ pub struct Handler {
     client_http: reqwest::Client,
     scheduler: Option<Arc<moss_jobs::tasks::Scheduler>>,
     clients_changed: Option<Arc<dyn Fn() + Send + Sync>>,
-    usenet: Option<Arc<moss_download::engine_usenet::UsenetRuntime>>,
+    usenet: Option<Arc<moss_download::engine_usenet::UsenetRuntimes>>,
 }
 
 /// What `?dependents=` asks for the files of a client's gone source.
@@ -384,11 +424,12 @@ impl Handler {
         }
     }
 
-    /// Attaches the built-in Usenet runtime for built-in Usenet clients,
-    /// fast-start stats, and live provider sync.
+    /// Attaches the built-in Usenet downloaders: grabs and items of built-in
+    /// Usenet clients, their live state and pause, fast start stats, and
+    /// applying client changes to them.
     pub fn with_usenet(
         mut self,
-        usenet: Arc<moss_download::engine_usenet::UsenetRuntime>,
+        usenet: Arc<moss_download::engine_usenet::UsenetRuntimes>,
     ) -> Handler {
         self.grabber = self.grabber.clone().with_usenet(Arc::clone(&usenet));
         self.usenet = Some(usenet);
@@ -474,9 +515,24 @@ impl Handler {
                 client_items,
             )
             .add(
-                "GET /api/v1/admin/downloader",
+                "GET /api/v1/admin/downloaders",
                 Level::Admin,
-                downloader::get_downloader,
+                downloader::list_downloaders,
+            )
+            .add(
+                "GET /api/v1/admin/download-clients/{id}/live",
+                Level::Admin,
+                downloader::get_live,
+            )
+            .add(
+                "PUT /api/v1/admin/download-clients/{id}/pause",
+                Level::Admin,
+                downloader::put_pause,
+            )
+            .add(
+                "DELETE /api/v1/admin/download-clients/{id}/pause",
+                Level::Admin,
+                downloader::delete_pause,
             )
             .add(
                 "GET /api/v1/admin/download-clients/{id}/fast-start",
@@ -487,26 +543,6 @@ impl Handler {
                 "DELETE /api/v1/admin/download-clients/{id}/fast-start",
                 Level::Admin,
                 fast_start::clear_fast_start,
-            )
-            .add(
-                "GET /api/v1/admin/downloader/settings",
-                Level::Admin,
-                downloader_settings::get_settings,
-            )
-            .add(
-                "PUT /api/v1/admin/downloader/settings",
-                Level::Admin,
-                downloader_settings::put_settings,
-            )
-            .add(
-                "PUT /api/v1/admin/downloader/pause",
-                Level::Admin,
-                downloader_settings::put_pause,
-            )
-            .add(
-                "DELETE /api/v1/admin/downloader/pause",
-                Level::Admin,
-                downloader_settings::delete_pause,
             )
             .add(
                 "POST /api/v1/admin/download-client-tests",
@@ -767,6 +803,28 @@ impl Handler {
         }
     }
 
+    /// Moves the stream files of deleted client `id` to the client that
+    /// serves them now ([`moss_acquisition::downloaders::serving`]), or to none
+    /// when no client can. The delete is saved by now, so a failure here is
+    /// logged: a file whose client is gone is served the same way.
+    async fn move_stream_files(&self, id: &str) {
+        let db = self.store.db();
+        let to = match moss_acquisition::downloaders::on_demand_clients(&db).await {
+            Ok(clients) => {
+                moss_acquisition::downloaders::serving(&clients, None).map(|c| c.id.clone())
+            }
+            Err(e) => {
+                tracing::warn!(client = %id, error = %e, "cannot move the stream files of a deleted client");
+                return;
+            }
+        };
+        if let Err(e) =
+            moss_vodengine::storage::stream_sources::move_client(&db, id, to.as_deref()).await
+        {
+            tracing::warn!(client = %id, error = %e, "cannot move the stream files of a deleted client");
+        }
+    }
+
     /// After client `id` lost source `gone`: starts the redownload job of `plan`.
     /// The torrent engine serves the whole process and keeps running. The
     /// client change is saved by now, so a failure here is logged.
@@ -789,61 +847,53 @@ impl Handler {
         }
     }
 
-    async fn sync_usenet(&self) {
+    /// Brings the built-in downloaders in step with the stored clients
+    /// ([`moss_acquisition::downloaders::sync`]). The change is saved by
+    /// now, so a failure here is logged.
+    async fn sync_downloaders(&self) {
         let Some(usenet) = &self.usenet else { return };
-        if let Err(e) =
-            moss_acquisition::usenet_health::sync_runtime(&self.store.db(), usenet).await
-        {
-            tracing::warn!(error = %e, "usenet engine: cannot sync download clients");
+        if let Err(e) = moss_acquisition::downloaders::sync(&self.store.db(), usenet).await {
+            tracing::warn!(error = %e, "downloaders: cannot apply the download clients");
         }
     }
 
-    /// After a change to or the delete of client `before`: when no client
-    /// uses `before`'s Usenet provider key any more, its engine goes. When
-    /// the same client is still a built-in Usenet client (`after`), its
-    /// account changed (host, port or user): the engine's jobs move to the
-    /// new key, so its open downloads go on. Otherwise the engine stops.
-    async fn stop_unused_usenet(
-        &self,
-        before: Option<&Stored<ClientSettings>>,
-        after: Option<&Stored<ClientSettings>>,
-    ) {
-        use moss_download::engine_usenet::Server;
-        use moss_download::ClientKind;
-        let Some(usenet) = &self.usenet else { return };
-        let Some(before) = before else { return };
-        if before.settings.client_kind() != ClientKind::BuiltinUsenet {
-            return;
-        }
-        let old_key = provider_key_of(&before.settings);
-        let Ok(clients) = self.store.list_clients().await else {
-            return;
+    /// The largest fast start budget the store of client `id` may have; `None`
+    /// when unknown.
+    async fn fast_start_ceiling(&self, id: &str) -> Result<Option<u64>, Failure> {
+        let Some(usenet) = &self.usenet else {
+            return Ok(None);
         };
-        let still_used = clients.iter().any(|c| {
-            c.settings.client_kind() == ClientKind::BuiltinUsenet
-                && provider_key_of(&c.settings) == old_key
-        });
-        if still_used {
-            return;
+        let dir = moss_download::fast_start::store_dir(usenet.folder(), id);
+        tokio::task::spawn_blocking(move || moss_download::fast_start::ceiling(&dir))
+            .await
+            .map_err(Failure::internal)
+    }
+
+    /// 409 `torrent_client_exists` when a built-in torrent client other than
+    /// `id` exists: the process has one torrent engine.
+    async fn refuse_second_torrent(
+        &self,
+        settings: &ClientSettings,
+        id: &str,
+    ) -> Result<(), Failure> {
+        if settings.client_kind() != moss_download::ClientKind::BuiltinTorrent {
+            return Ok(());
         }
-        match after.filter(|a| a.settings.client_kind() == ClientKind::BuiltinUsenet) {
-            Some(after) => {
-                let connection = match self.store.connection(&after.settings, &after.secret).await {
-                    Ok(connection) => connection,
-                    Err(e) => {
-                        tracing::warn!(error = %e, "usenet engine: cannot read the downloader settings");
-                        return;
-                    }
-                };
-                let server = Server::of(&connection);
-                if let Err(e) = usenet.rekey(&old_key, &server).await {
-                    tracing::warn!(error = %e, "usenet engine: cannot move the jobs to the new provider account");
-                }
-            }
-            None => {
-                usenet.stop(&old_key).await;
-            }
+        let clients = self
+            .store
+            .list_clients()
+            .await
+            .map_err(map_error(CLIENT_TAKEN))?;
+        if clients.iter().any(|c| {
+            c.id != id && c.settings.client_kind() == moss_download::ClientKind::BuiltinTorrent
+        }) {
+            return Err(api::conflict(
+                crate::codes::TORRENT_CLIENT_EXISTS,
+                "there is a built-in torrent client already; kownip runs one torrent engine",
+            )
+            .into());
         }
+        Ok(())
     }
 
     /// 409 `client_in_use` when indexers or open requests send their
@@ -1086,18 +1136,21 @@ async fn create_client(
     request: Request,
 ) -> Result<Response, Failure> {
     let input: ClientInput = api::decode_json(request).await?;
-    let (settings, secret) = input.check()?;
+    let id = moss_catalog::new_id();
+    let ceiling = h.fast_start_ceiling(&id).await?;
+    let (settings, secret) = input.check(None, || ceiling)?;
+    h.refuse_second_torrent(&settings, &id).await?;
     let stored = h
         .store
         .create_client(
-            &moss_catalog::new_id(),
+            &id,
             &settings,
             &secret.unwrap_or_default(),
             Timestamp::now(),
         )
         .await
         .map_err(map_error(CLIENT_TAKEN))?;
-    h.sync_usenet().await;
+    h.sync_downloaders().await;
     h.notify_clients_changed();
     Ok(api::write_json(StatusCode::CREATED, &client_body(&stored)))
 }
@@ -1122,13 +1175,20 @@ async fn put_client(
 ) -> Result<Response, Failure> {
     let choice = Dependents::of(&request)?;
     let input: ClientInput = api::decode_json(request).await?;
-    let (settings, secret) = input.check()?;
     let clients = h
         .store
         .list_clients()
         .await
         .map_err(map_error(CLIENT_TAKEN))?;
-    let before = clients.iter().find(|c| c.id == id).cloned();
+    let Some(before) = clients.iter().find(|c| c.id == id).cloned() else {
+        return Err(lookup_error("download client", &id, CLIENT_TAKEN)(
+            Error::NotFound,
+        ));
+    };
+    let ceiling = h.fast_start_ceiling(&id).await?;
+    let (settings, secret) = input.check(Some(&before), || ceiling)?;
+    h.refuse_second_torrent(&settings, &id).await?;
+    let before = Some(before);
     if before
         .as_ref()
         .is_some_and(|b| b.settings.client_kind().protocol() != settings.client_kind().protocol())
@@ -1154,15 +1214,22 @@ async fn put_client(
         .update_client(&id, &settings, secret.as_ref(), Timestamp::now())
         .await
         .map_err(lookup_error("download client", &id, CLIENT_TAKEN))?;
-    h.sync_usenet().await;
-    h.stop_unused_usenet(before.as_ref(), Some(&stored)).await;
+    h.sync_downloaders().await;
     h.source_gone(&id, gone, plan, &user.id).await;
     h.notify_clients_changed();
-    // A new Usenet provider: suspect and inconclusive files start over.
+    // A stream client reads from other providers now: suspect and
+    // inconclusive files start over.
+    let providers = |s: &ClientSettings| {
+        let mut p: Vec<(String, u16, String)> = s
+            .enabled_accounts()
+            .iter()
+            .map(|a| (a.host.clone(), a.port, a.username.clone()))
+            .collect();
+        p.sort();
+        p
+    };
     let moved = before.is_some_and(|b| {
-        let (old, new) = (&b.settings, &stored.settings);
-        new.client_kind() == moss_download::ClientKind::BuiltinUsenet
-            && (old.host != new.host || old.port != new.port || old.username != new.username)
+        stored.settings.usenet_on_demand() && providers(&b.settings) != providers(&stored.settings)
     });
     if moved {
         let db = h.store.db();
@@ -1198,8 +1265,11 @@ async fn delete_client(
         .delete_client(&id)
         .await
         .map_err(lookup_error("download client", &id, CLIENT_TAKEN))?;
-    h.sync_usenet().await;
-    h.stop_unused_usenet(before.as_ref(), None).await;
+    // Its stream files go to the client that serves them from now on.
+    if before.is_some() {
+        h.move_stream_files(&id).await;
+    }
+    h.sync_downloaders().await;
     h.source_gone(&id, gone, plan, &user.id).await;
     Ok(no_content())
 }
@@ -1234,11 +1304,7 @@ async fn client_items(
         &id,
         CLIENT_TAKEN,
     ))?;
-    let connection = h
-        .store
-        .connection(&stored.settings, &stored.secret)
-        .await
-        .map_err(map_error(CLIENT_TAKEN))?;
+    let connection = stored.connection();
     let client = moss_download::build_with(
         stored.settings.client_kind(),
         connection,
@@ -1280,23 +1346,19 @@ async fn client_items(
 
 async fn test_client(State(h): State<Arc<Handler>>, request: Request) -> Result<Response, Failure> {
     let input: ClientInput = api::decode_json(request).await?;
-    let (settings, secret) = input.check()?;
-    let saved_secret: Option<Secret> = match input.id.as_deref() {
-        Some(id) => Some(
-            h.store
-                .get_client(id)
-                .await
-                .map_err(lookup_error("download client", id, CLIENT_TAKEN))?
-                .secret,
-        ),
+    let saved = match input.id.as_deref() {
+        Some(id) => Some(h.store.get_client(id).await.map_err(lookup_error(
+            "download client",
+            id,
+            CLIENT_TAKEN,
+        ))?),
         None => None,
     };
+    let (settings, secret) = input.check(saved.as_ref(), || None)?;
+    let saved_secret: Option<Secret> = saved.as_ref().map(|s| s.secret.clone());
     let secret = secret.or(saved_secret).unwrap_or_default();
-    let connection = h
-        .store
-        .connection(&settings, &secret)
-        .await
-        .map_err(map_error(CLIENT_TAKEN))?;
+    let id = saved.as_ref().map_or("test", |s| s.id.as_str());
+    let connection = settings.connection(id, &secret, Timestamp::now());
     let client = moss_download::build_with(
         settings.client_kind(),
         connection,
@@ -1560,8 +1622,6 @@ pub(super) fn no_content() -> Response {
 
 #[cfg(test)]
 mod client_dependents_tests;
-#[cfg(test)]
-mod downloader_settings_tests;
 #[cfg(test)]
 mod downloader_tests;
 #[cfg(test)]

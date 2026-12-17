@@ -62,7 +62,7 @@ pub const LAYOUTS: OneTaskJob = OneTaskJob {
 #[derive(Clone)]
 pub struct Layouts {
     pub db: Db,
-    pub usenet: Arc<moss_download::engine_usenet::UsenetRuntime>,
+    pub usenet: Arc<moss_download::engine_usenet::UsenetRuntimes>,
     /// Scans the libraries a taken-over file was marked in.
     pub scans: Arc<moss_scan::Starter>,
 }
