@@ -5,9 +5,16 @@ import { audioPickFor, browserName, clearItemAudio, clearItemSubtitle, clientIde
 
 test('a subtitle pick can select a specific track, a language, off, or a burned-in track', () => {
   expect(preferencesOf({ subtitle: { off: true } })).toMatchObject({ preferences: { subtitle_mode: 'off' } })
-  expect(preferencesOf({ subtitle: { track: 4 } })).toEqual({ subtitle_track: 4 })
+  expect(preferencesOf({ subtitle: { track: 4, fileId: 'f1' } })).toEqual({ subtitle_track: 4, file_id: 'f1' })
   expect(preferencesOf({ subtitle: { language: 'ja' } })).toMatchObject({ preferences: { subtitle_mode: 'on', subtitle_languages: ['ja'] } })
-  expect(preferencesOf({ subtitle: { burn: 4 } })).toMatchObject({ burn_subtitle: 4 })
+  expect(preferencesOf({ subtitle: { burn: 4, fileId: 'f1' } })).toEqual({ burn_subtitle: 4, file_id: 'f1' })
+})
+
+test('a request names one file: the chosen file, else the file of a track pick; a track of another file is not sent', () => {
+  expect(preferencesOf({ fileId: 'f2' })).toEqual({ file_id: 'f2' })
+  expect(preferencesOf({ fileId: 'f2', subtitle: { track: 3, fileId: 'f2' }, audio: { track: 2, fileId: 'f1' } })).toEqual({ subtitle_track: 3, file_id: 'f2' })
+  expect(preferencesOf({ subtitle: { track: 3, fileId: 'f2' }, audio: { track: 2, fileId: 'f2' } })).toEqual({ subtitle_track: 3, audio_track: 2, file_id: 'f2' })
+  expect(preferencesOf({ fileId: 'f2', audio: { language: 'en' }, subtitle: { off: true } })).toEqual({ file_id: 'f2', preferences: { audio_languages: ['en'], subtitle_mode: 'off' } })
 })
 
 test('an audio pick asks for a track of a file by its number, or for a language', () => {

@@ -4,6 +4,9 @@ import { deleteProgress, fileDownload, putProgress, startPlayback, type Playback
 import { loadPreference, savePreference } from '../queries/preferences'
 import { randomId } from '../randomId'
 import { codecsFor, playbackProbe } from './capabilities'
+import { fileOfPick, type AudioPick, type SubtitlePick } from './picks'
+
+export { fileOfPick, type AudioPick, type SubtitlePick }
 
 export type { Progress }
 
@@ -36,10 +39,9 @@ export function isPartial(progress: Progress | null | undefined): progress is Pr
   return !!progress && !progress.watched && progress.position_ms > 0 && progress.duration_ms > progress.position_ms
 }
 
-/** The viewer's choices for one play request, each optional: moss picks when it is left out. */
+/** The viewer's choices for one play request, each optional: moss picks when it is left out. A track pick names its
+    file, and a request names one file only: a pick of another file than `fileId` is not sent. */
 export interface PlayChoice {
-  /** Subtitle track number to burn in. */
-  burn?: number
   /** A specific file of the item, for a version other than moss's pick. */
   fileId?: string
   /** The audio track of a file, or a preferred language. */
@@ -50,12 +52,6 @@ export interface PlayChoice {
   subtitle?: SubtitlePick
 }
 
-/** A specific audio track of a file (its `Track.number`), or a language as the tracks name it ("en"). A track number
-    belongs to its file, so the request also names the file. */
-export type AudioPick = { track: number; fileId: string } | { language: string }
-
-/** Off; a specific text track; a language preference; or a picture track burned into the video. */
-export type SubtitlePick = { off: true } | { track: number } | { language: string } | { burn: number }
 
 export type Quality = components['schemas']['PlaybackRequest']['quality']
 /** The presets moss accepts, best first, with the name the player shows and the height a preset caps the picture at. */
@@ -68,8 +64,10 @@ export const QUALITIES: { id: Quality; label: string; height?: number }[] = [
 
 /** The request's own `preferences`, which win over the viewer's saved settings and the server's defaults. */
 export function preferencesOf(choice: PlayChoice): Pick<PlaybackRequest, 'preferences' | 'subtitle_track' | 'burn_subtitle' | 'audio_track' | 'file_id'> {
-  const sub = choice.subtitle
-  const audio = choice.audio
+  const fileId = choice.fileId ?? fileOfPick(choice.subtitle) ?? fileOfPick(choice.audio)
+  const ofFile = <P extends AudioPick | SubtitlePick>(pick: P | undefined) => (pick && 'fileId' in pick && pick.fileId !== fileId ? undefined : pick)
+  const sub = ofFile(choice.subtitle)
+  const audio = ofFile(choice.audio)
   const preferences: components['schemas']['Preferences'] = {
     ...(audio && 'language' in audio ? { audio_languages: [audio.language] } : {}),
     ...(sub && 'off' in sub ? { subtitle_mode: 'off' as const } : {}),
@@ -79,7 +77,8 @@ export function preferencesOf(choice: PlayChoice): Pick<PlaybackRequest, 'prefer
     ...(Object.keys(preferences).length ? { preferences } : {}),
     ...(sub && 'track' in sub ? { subtitle_track: sub.track } : {}),
     ...(sub && 'burn' in sub ? { burn_subtitle: sub.burn } : {}),
-    ...(audio && 'track' in audio ? { audio_track: audio.track, file_id: audio.fileId } : {}),
+    ...(audio && 'track' in audio ? { audio_track: audio.track } : {}),
+    ...(fileId ? { file_id: fileId } : {}),
   }
 }
 
@@ -104,9 +103,7 @@ export function requestPlayback(itemId: string, choice: PlayChoice = {}) {
   return startPlayback(itemId, {
     profile: PROFILE,
     ...clientIdentity(),
-    ...(choice.burn === undefined ? {} : { burn_subtitle: choice.burn }),
     ...preferencesOf(choice),
-    ...(choice.fileId ? { file_id: choice.fileId } : {}),
     ...(choice.quality && choice.quality !== 'original' ? { quality: choice.quality } : {}),
   })
 }
@@ -141,7 +138,7 @@ export function saveProgress(itemId: string, positionMs: number, durationMs: num
 }
 
 /** Per-item track choices. Subtitle track numbers are tied to the selected file. */
-export type SavedPick = Extract<SubtitlePick, { off: true } | { track: number } | { burn: number }>
+export type SavedPick = { off: true } | { track: number } | { burn: number }
 export interface SavedSubtitle { pick: SavedPick; fileId?: string }
 type ItemChoices = components['schemas']['ItemSubtitlePreference']
 const subtitleKey = (itemId: string) => `item-subtitle-${itemId}`

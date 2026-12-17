@@ -52,7 +52,7 @@ let saves: [number, number][]
 let notes: string[]
 let controller: PlayerController
 let fetch: ReturnType<typeof vi.fn<PlayerOptions['fetch']>>
-const answer = (url: string, o: object = {}) => ({ url, mode: 'remux', tracks: { audio: 1 }, next_episode: null, next_missing: null, segments: [], ...o }) as unknown as Awaited<ReturnType<PlayerOptions['fetch']>>
+const answer = (url: string, o: object = {}) => ({ url, mode: 'remux', file_id: 'f1', tracks: { audio: 1 }, next_episode: null, next_missing: null, segments: [], ...o }) as unknown as Awaited<ReturnType<PlayerOptions['fetch']>>
 const make = (o: Partial<PlayerOptions> = {}) => {
   controller = new PlayerController({ startMs: 0, fetch, kindOf: async () => 'episode', notify: (t) => notes.push(t), save: (p, d) => saves.push([p, d]), ...o })
   controller.start(vid as unknown as HTMLVideoElement)
@@ -189,7 +189,7 @@ describe('the stream', () => {
     fetch.mockResolvedValue(answer('/b.m3u8', { mode: 'transcode' }))
     controller.setQuality('720p')
     await flush()
-    expect(fetch).toHaveBeenLastCalledWith({ quality: '720p', subtitle: undefined, audio: undefined })
+    expect(fetch).toHaveBeenLastCalledWith({ quality: '720p', subtitle: undefined, audio: undefined, fileId: 'f1' })
     expect(streams()).toEqual(['/a.m3u8', '/b.m3u8'])
     vid.currentTime = 0
     vid.paused = true
@@ -214,7 +214,7 @@ describe('the stream', () => {
     await flush()
     expect(stopped).toEqual(['s1'])
     fetch.mockResolvedValue(answer('/b2.m3u8', { mode: 'transcode', session_id: 's3', tracks: { audio: 1, subtitle: 3 } }))
-    controller.setSubtitle({ track: 3 }, 3) // a text subtitle: the loaded stream stays
+    controller.setSubtitle({ track: 3, fileId: 'f1' }, 3) // a text subtitle: the loaded stream stays
     await flush()
     expect(streams()).toEqual(['/a.m3u8', '/b.m3u8'])
     expect(stopped).toEqual(['s1', 's3'])
@@ -225,16 +225,50 @@ describe('the stream', () => {
   it('a text subtitle swaps the subtitle and keeps the stream; a burned-in one is a new stream', async () => {
     await loaded()
     fetch.mockResolvedValue(answer('/a2.m3u8', { tracks: { audio: 1, subtitle: 3 }, subtitle: { format: 'vtt', segments: { playlist_url: '/s.m3u8', segment_url: '/s/{index}.vtt', first_index: 0, lookback_ms: 0 } } }))
-    controller.setSubtitle({ track: 2 }, 2)
+    controller.setSubtitle({ track: 2, fileId: 'f1' }, 2)
     await flush()
     expect(streams()).toEqual(['/a.m3u8'])
     expect(controller.snapshot()).toMatchObject({ activeSub: 3, subtitle: { format: 'vtt' } })
     expect(notes).toEqual(['The server chose another subtitle track'])
     fetch.mockResolvedValue(answer('/burn.m3u8', { mode: 'transcode', tracks: { audio: 1 } }))
-    controller.setSubtitle({ burn: 4 })
+    controller.setSubtitle({ burn: 4, fileId: 'f1' })
     await flush()
     expect(streams()).toEqual(['/a.m3u8', '/burn.m3u8'])
     expect(controller.snapshot()).toMatchObject({ activeSub: 4, subtitle: null })
+  })
+
+  it('the first request names no file and moss picks; from its answer on, every request names the file that plays', async () => {
+    fetch.mockResolvedValue(answer('/a.m3u8', { file_id: 'f2' }))
+    await loaded()
+    expect(fetch.mock.calls[0]![0].fileId).toBeUndefined()
+    expect(controller.snapshot().choice.fileId).toBe('f2')
+    expect(controller.snapshot().stream?.fileId).toBe('f2')
+    fetch.mockResolvedValue(answer('/b.m3u8', { mode: 'transcode', file_id: 'f2' }))
+    controller.setQuality('720p')
+    await flush()
+    expect(fetch).toHaveBeenLastCalledWith({ quality: '720p', subtitle: undefined, audio: undefined, fileId: 'f2' })
+    expect(fetch).toHaveBeenCalledTimes(2) // naming the file is not a new stream
+  })
+
+  it('a track pick before the first answer names its file; a pick of another file leaves the request', async () => {
+    make()
+    controller.setSubtitle({ track: 3, fileId: 'f2' })
+    controller.begin({ audio: { track: 2, fileId: 'f1' } })
+    await flush()
+    expect(fetch).toHaveBeenLastCalledWith({ quality: 'original', subtitle: { track: 3, fileId: 'f2' }, audio: undefined, fileId: 'f2' })
+  })
+
+  it('another file is a new stream, and the track picks of the old file go', async () => {
+    await loaded()
+    fetch.mockResolvedValue(answer('/a2.m3u8', { tracks: { audio: 2 } }))
+    controller.setAudio({ track: 2, fileId: 'f1' })
+    await flush()
+    fetch.mockResolvedValue(answer('/b.m3u8', { file_id: 'f2' }))
+    controller.setFile('f2', { subtitle: { off: true } })
+    await flush()
+    expect(fetch).toHaveBeenLastCalledWith({ quality: 'original', subtitle: { off: true }, audio: undefined, fileId: 'f2' })
+    expect(streams()).toEqual(['/a.m3u8', '/a2.m3u8', '/b.m3u8'])
+    expect(controller.snapshot().stream?.fileId).toBe('f2')
   })
 
   it('a change that fails or that the server cannot make keeps the stream and the old choice', async () => {
@@ -255,7 +289,7 @@ describe('the stream', () => {
     make()
     controller.begin({ quality: '720p' })
     await flush()
-    expect(fetch).toHaveBeenLastCalledWith({ quality: '720p', subtitle: undefined, audio: undefined })
+    expect(fetch).toHaveBeenLastCalledWith({ quality: '720p', subtitle: undefined, audio: undefined, fileId: undefined })
     expect(controller.snapshot().choice.quality).toBe('720p')
     controller.dispose()
     make()

@@ -5,13 +5,13 @@ import type { ErrorDescription } from '@kow/shared'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { readStored, writeStored, useStored, AudioIcon, BackIcon, CastIcon, FullscreenIcon, MiniPlayerIcon, MutedIcon, NextEpisodeIcon, OpenPlayerIcon, PauseIcon, PlayIcon, PrevEpisodeIcon, ResizeIcon, SkipBackIcon, SkipForwardIcon, CloseIcon, ConfirmDialog, DisclosureChevronIcon, ErrorDialog, Preview, WarningIcon, QualityIcon, SettingsIcon, SubtitlesIcon, VolumeIcon, serverInfoQuery, reducedMotion } from '@kow/shared'
 import { KeyList } from '../help/KeyList'
-import { PROFILE, QUALITIES, audioPickFor, reportPlayback, requestPlayback, saveProgress, stopPlayback, saveSubtitle, saveItemAudio, type AudioPick, type Quality, type SubtitlePick } from '../title/playback'
+import { PROFILE, QUALITIES, audioPickFor, fileOfPick, reportPlayback, requestPlayback, saveProgress, stopPlayback, saveSubtitle, saveItemAudio, type AudioPick, type Quality, type SavedPick, type SubtitlePick } from '../title/playback'
 import { audioChoices, heightClass, resolution, subtitleChoices, type AudioChoice } from '../title/specs'
 import { OpenItemContext, PlayContext, PlayLoadingContext, useRawPlay, type PlayFn } from './context'
 import { adjacentEpisodes, nextUpOf, targetFromNext, type EpisodeTarget } from './upNext'
 import { watchChanged } from '../changed'
 import { MissingNextPrompt, UpNextPrompt } from './UpNextPrompt'
-import { PlayerController } from './controller/PlayerController'
+import { PlayerController, type Choice } from './controller/PlayerController'
 import type { PlaybackFailure } from './mediaError'
 import { PREPARING_TEXT } from './preparing'
 import { Subtitles } from './subtitles/Subtitles'
@@ -41,8 +41,9 @@ import { Btn, CornerLine, EpisodeStepBtn, SeekBar } from './host/controls'
 import { DebugInfo } from './host/DebugInfo'
 import { PlaybackMenu, type PlaybackMenuHandle, type PlaybackTab } from './host/PlaybackMenu'
 
-/** What is playing. The id is moss's item id; the rest is what the page says about it. */
-interface Session { id: string; title: string; sub: string; start: number; subtitle?: SubtitlePick }
+/** What is playing. The id is moss's item id; the rest is what the page says about it, and the file and tracks the
+    viewer chose there. */
+interface Session { id: string; title: string; sub: string; start: number; fileId?: string; audio?: AudioPick; subtitle?: SubtitlePick }
 
 interface PlayerProps {
   session: Session
@@ -60,6 +61,16 @@ interface PlayerProps {
   onLoading: (loading: boolean) => void
   /** Open the player page again from the corner. */
   onExpand: (atMs: number) => void
+}
+
+/** A saved subtitle choice as a pick: off, or its track while its file still has a track of that number and kind (drawn
+    by the player, or burned in). */
+function savedSubtitleOf(pick: SavedPick, file: Parameters<typeof subtitleChoices>[0]): SubtitlePick | undefined {
+  if ('off' in pick) return { off: true }
+  if (!file) return undefined
+  const choices = subtitleChoices(file)
+  if ('track' in pick) return choices.some((c) => !c.burn && c.number === pick.track) ? { track: pick.track, fileId: file.id } : undefined
+  return choices.some((c) => c.burn && c.number === pick.burn) ? { burn: pick.burn, fileId: file.id } : undefined
 }
 
 /** One stream. Mounted for as long as something is playing, on the player page or in the corner: the video element
@@ -92,7 +103,6 @@ function Player({ session, full, stage, onMinimize, onStop, onBack, onExpand, on
   const [toast, setToast] = useState<string>()
   const [controller] = useState(() => new PlayerController({
     startMs: session.start,
-    subtitle: session.subtitle,
     fetch: (choice) => requestPlayback(session.id, choice),
     kindOf: () => queryClient.fetchQuery(filesQuery(session.id)).then((f) => f.kind, () => undefined),
     onDemandOff: () => queryClient.getQueryData(serverInfoQuery().queryKey)?.acquisition === false,
@@ -172,7 +182,12 @@ function Player({ session, full, stage, onMinimize, onStop, onBack, onExpand, on
   const booting = !started || intro
   const bootOff = booting && 'Available when the video has loaded'
   const [speed, setSpeed] = useState(1)
-  const choices = subtitleChoices(files.data?.files.find((f) => f.playable) ?? files.data?.files[0])
+  const itemFiles = files.data?.files
+  // The file whose tracks the menu lists: the file moss plays, from its answer. Before the first answer it is the file
+  // that the request names; when the request names none, moss picks, and the menu waits for the answer.
+  const listedId = stream?.fileId ?? snap.choice.fileId
+  const file = useMemo(() => itemFiles?.find((f) => f.id === listedId), [itemFiles, listedId])
+  const choices = subtitleChoices(file)
   // No retry, as for the files: the stream waits for both, and it starts without a saved choice.
   const savedSubtitle = useQuery({ ...itemSubtitleQuery(session.id), retry: false })
   const savedAudio = useQuery({ ...itemAudioQuery(session.id), retry: false })
@@ -183,17 +198,29 @@ function Player({ session, full, stage, onMinimize, onStop, onBack, onExpand, on
   const skipButtons = playbackPref.data?.skip_buttons ?? PLAYBACK_DEFAULTS.skip_buttons
   const autoplayNext = playbackPref.data?.autoplay_next_episode ?? PLAYBACK_DEFAULTS.autoplay_next_episode
   const rememberVolume = playbackPref.data?.remember_volume ?? PLAYBACK_DEFAULTS.remember_volume
-  // Once, when the saved choices, the playback preference and the current file have loaded, the first stream is asked for.
-  const [initial, setInitial] = useState<{ quality?: Quality; audio?: AudioPick; subtitle?: SubtitlePick }>()
+  // Once, when the saved choices, the playback preference and the item's files have loaded, the first stream is asked for.
+  const [initial, setInitial] = useState<Partial<Choice>>()
   if (!initial && !savedSubtitle.isPending && !savedAudio.isPending && !playbackPref.isPending && !files.isPending) {
+    const all = itemFiles ?? []
+    const fileOf = (id: string | undefined) => all.find((f) => f.id === id)
+    // A saved track belongs to the file it was picked on. It applies while that file still has it, and the request then
+    // names that file. moss's own pick of a file is not known before its answer.
     const saved = savedSubtitle.data
-    const file = files.data?.files.find((f) => f.playable) ?? files.data?.files[0]
-    const fits = !session.subtitle && saved && ('off' in saved.pick || (file?.id === saved.fileId && choices.some((c) => ('track' in saved.pick && !c.burn && c.number === saved.pick.track) || ('burn' in saved.pick && c.burn && c.number === saved.pick.burn))))
-    // A saved cap at or above the file's own height changes nothing in the picture: play the file as it is.
+    const savedSub = saved ? savedSubtitleOf(saved.pick, fileOf(saved.fileId)) : undefined
+    const savedAudioTrack = savedAudio.data?.track
+    const audioFile = savedAudioTrack ? fileOf(savedAudioTrack.fileId) : undefined
+    // The file to ask for: the page's choice, else the file of a saved subtitle track, else the file of a saved audio
+    // track (a saved audio track on another file still gives its language), else none: moss picks.
+    const fileId = session.fileId ?? fileOfPick(session.subtitle) ?? fileOfPick(session.audio) ?? fileOfPick(savedSub) ?? fileOfPick(audioPickFor(savedAudio.data, audioFile))
+    const subtitle = session.subtitle ?? savedSub
+    const audio = session.audio ?? audioPickFor(savedAudio.data, fileOf(fileId))
+    // A saved cap at or above the file's own height changes nothing in the picture: play the file as it is. When the
+    // file is not known yet, that holds only if it holds for every file of the item.
     const pref = playbackPref.data?.quality
-    const height = heightClass(file?.tracks.find((t) => t.type === 'video'))
     const cap = QUALITIES.find((q) => q.id === pref)?.height
-    setInitial({ quality: cap && height && cap >= height ? 'original' : pref, audio: audioPickFor(savedAudio.data, file), subtitle: fits ? saved.pick : undefined })
+    const heights = (fileId ? [fileOf(fileId)] : all).map((f) => heightClass(f?.tracks.find((t) => t.type === 'video')))
+    const asIs = !!cap && heights.length > 0 && heights.every((h) => h !== undefined && cap >= h)
+    setInitial({ quality: asIs ? 'original' : pref, fileId, audio, subtitle })
   }
   // With Remember volume on, the first stream starts at the volume last used on this device.
   const startVolume = useEffectEvent(() => { if (rememberVolume) controller.setVolume(readStored(PLAYER_VOLUME)) })
@@ -207,12 +234,21 @@ function Player({ session, full, stage, onMinimize, onStop, onBack, onExpand, on
     controller.setVolume(level)
     if (rememberVolume) writeStored(PLAYER_VOLUME, controller.volume)
   }
-  // A new subtitle in the address (a Play with a track) is the viewer's pick.
-  useEffect(() => { if (session.subtitle) controller.setSubtitle(session.subtitle) }, [controller, session.subtitle])
+  // A new Play of this title with a file or tracks (also in the address) is the viewer's pick.
+  useEffect(() => {
+    const fileId = session.fileId ?? fileOfPick(session.subtitle) ?? fileOfPick(session.audio)
+    if (fileId) {
+      controller.setFile(fileId, { audio: session.audio, subtitle: session.subtitle })
+    } else {
+      if (session.subtitle) controller.setSubtitle(session.subtitle)
+      if (session.audio) controller.setAudio(session.audio)
+    }
+  }, [controller, session.fileId, session.audio, session.subtitle])
 
   // One row per audio track: moss plays the track the viewer picks by its number.
-  const audios = audioChoices(files.data?.files.find((f) => f.playable) ?? files.data?.files[0])
-  const file = files.data?.files.find((f) => f.playable) ?? files.data?.files[0]
+  const audios = audioChoices(file)
+  // Until the menu knows which file plays, its audio and subtitle tabs wait.
+  const tracksPending = !initial || (!file && !stream && !failed)
   const fits = (codec: string | undefined, allowed: string[]) => !codec || allowed.includes(codec.toLowerCase())
   const videoCodec = file?.tracks.find((t) => t.type === 'video')?.codec
   const audioCodec = file?.tracks.find((t) => t.type === 'audio' && t.number === activeAudio)?.codec
@@ -440,11 +476,14 @@ function Player({ session, full, stage, onMinimize, onStop, onBack, onExpand, on
     if (q === quality || q === shownQuality) return
     controller.setQuality(q)
   }
+  // A track pick names the file that the menu lists: the track numbers are that file's.
   const pickSub = (c: { number: number; language?: string; burn: boolean } | 'off') => {
+    if (c !== 'off' && !file) return
     const n = c === 'off' ? 0 : c.number
-    const next: SubtitlePick = c === 'off' ? { off: true } : c.burn ? { burn: c.number } : { track: c.number }
+    const saved: SavedPick = c === 'off' ? { off: true } : c.burn ? { burn: c.number } : { track: c.number }
+    const next: SubtitlePick = 'off' in saved || !file ? { off: true } : 'burn' in saved ? { burn: saved.burn, fileId: file.id } : { track: saved.track, fileId: file.id }
     controller.setSubtitle(next, n === activeSub ? undefined : n || undefined)
-    void saveSubtitle(session.id, next, file?.id).then(() => queryClient.invalidateQueries({ queryKey: itemSubtitleKeys.one(session.id) })).catch(() => setToast("Couldn't save subtitle choice"))
+    void saveSubtitle(session.id, saved, file?.id).then(() => queryClient.invalidateQueries({ queryKey: itemSubtitleKeys.one(session.id) })).catch(() => setToast("Couldn't save subtitle choice"))
   }
   // A pick of the track that plays is saved, and the stream stays (unless another pick is still on its way).
   const pickAudio = (a: AudioChoice) => {
@@ -476,7 +515,7 @@ function Player({ session, full, stage, onMinimize, onStop, onBack, onExpand, on
       lateTimer.current = window.setTimeout(() => setLate(false), LATE_MS)
     }
     const openTab = (tab: PlaybackTab, unavailable?: string) => {
-      if (!initial) return // the tracks are not known yet
+      if (tracksPending) return // the tracks are not known yet
       if (unavailable) { setToast(unavailable); return }
       playbackMenu.current?.openTab(tab)
     }
@@ -518,8 +557,8 @@ function Player({ session, full, stage, onMinimize, onStop, onBack, onExpand, on
           label: 'Audio',
           icon: <AudioIcon />,
           // One track still opens the tab, so that its language and codec show.
-          disabled: !initial || audios.length === 0,
-          unavailableNote: !initial ? 'Loading audio tracks' : audios.length === 0 ? 'No audio tracks for this title' : undefined,
+          disabled: tracksPending || audios.length === 0,
+          unavailableNote: tracksPending ? 'Loading audio tracks' : audios.length === 0 ? 'No audio tracks for this title' : undefined,
           options: audios.map((a) => ({ key: String(a.number), label: a.name, badge: a.badge, checked: a.number === activeAudio, onSelect: () => pickAudio(a) })),
           footer: audioNote,
         },
@@ -527,8 +566,8 @@ function Player({ session, full, stage, onMinimize, onStop, onBack, onExpand, on
           id: 'subtitles',
           label: 'Subtitles',
           icon: <SubtitlesIcon />,
-          disabled: !initial,
-          unavailableNote: !initial ? 'Loading subtitles' : undefined,
+          disabled: tracksPending,
+          unavailableNote: tracksPending ? 'Loading subtitles' : undefined,
           footer: choices.length === 0 ? 'No subtitles for this title' : undefined,
           options: [
             { key: 'off', label: 'Off', checked: activeSub === 0, onSelect: () => pickSub('off') },
@@ -568,7 +607,7 @@ function Player({ session, full, stage, onMinimize, onStop, onBack, onExpand, on
         <Suspense fallback={null}>
           <PgsLayer key={subtitle.url} video={video} url={subtitle.url} onFail={() => {
             setToast("Couldn't draw the subtitles. They are burned into the video instead")
-            controller.setSubtitle({ burn: activeSub })
+            if (file) controller.setSubtitle({ burn: activeSub, fileId: file.id })
           }} />
         </Suspense>
       )}
@@ -597,7 +636,7 @@ function Player({ session, full, stage, onMinimize, onStop, onBack, onExpand, on
           {debugInfo && (
             <DebugInfo
               video={video}
-              file={files.data?.files.find((f) => f.id === stream?.fileId) ?? file}
+              file={file}
               stream={stream}
               audioNumber={activeAudio}
               videoNote={videoNote}
@@ -779,6 +818,38 @@ function playbackError(failed: PlaybackFailure, session: Session, player: string
   }
 }
 
+type Choices = Pick<Session, 'fileId' | 'audio' | 'subtitle'>
+
+/** The file and tracks in the player's address: `file=<id>`, `subtitle=off|track:<n>|burn:<n>`, `audio=track:<n>|lang:<code>`.
+    A track is a track of the file in `file`, and without `file` it is left out. */
+function choicesOf(q: URLSearchParams): Choices {
+  const fileId = q.get('file') || undefined
+  const sub = /^(track|burn):(\d+)$/.exec(q.get('subtitle') ?? '')
+  const audio = /^(track|lang):(.+)$/.exec(q.get('audio') ?? '')
+  const n = (m: RegExpExecArray) => Number(m[2])
+  return {
+    ...(fileId ? { fileId } : {}),
+    ...(q.get('subtitle') === 'off' ? { subtitle: { off: true } as const } : sub && fileId ? { subtitle: sub[1] === 'burn' ? { burn: n(sub), fileId } : { track: n(sub), fileId } } : {}),
+    ...(audio?.[1] === 'lang' ? { audio: { language: audio[2]! } } : audio && fileId && /^\d+$/.test(audio[2]!) ? { audio: { track: n(audio), fileId } } : {}),
+  }
+}
+
+function writeChoices(s: Choices, params: URLSearchParams) {
+  const fileId = s.fileId ?? fileOfPick(s.subtitle) ?? fileOfPick(s.audio)
+  if (fileId) params.set('file', fileId)
+  const sub = s.subtitle
+  if (sub && 'off' in sub) params.set('subtitle', 'off')
+  else if (sub && 'track' in sub) params.set('subtitle', `track:${sub.track}`)
+  else if (sub && 'burn' in sub) params.set('subtitle', `burn:${sub.burn}`)
+  const audio = s.audio
+  if (audio && 'track' in audio) params.set('audio', `track:${audio.track}`)
+  else if (audio) params.set('audio', `lang:${audio.language}`)
+}
+
+/** The choices of a Play, when it has any: they replace the session's. */
+const choicesIn = (item: Choices): Choices | undefined =>
+  item.fileId || item.audio || item.subtitle ? { fileId: item.fileId, audio: item.audio, subtitle: item.subtitle } : undefined
+
 /** The one player. It sits above the routes, so a stream outlives the page: on `#/watch/:id` it fills the window, and on
     any other page it shrinks into a corner card that keeps playing. Stop (or Back from the player page) ends it.
     `?t=` starts at a position in ms, and `?title=` and `?sub=` say what it is. `usePlay` starts something: with a
@@ -801,10 +872,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const q = new URLSearchParams(search)
   if (watch?.params.id && watch.params.id !== session?.id && !stopped) {
-    const value = q.get('subtitle')
-    const match = /^(track|burn):(\d+)$/.exec(value ?? '')
-    const subtitle: SubtitlePick | undefined = value === 'off' ? { off: true } : match ? (match[1] === 'burn' ? { burn: Number(match[2]) } : { track: Number(match[2]) }) : undefined
-    setSession({ id: watch.params.id, title: q.get('title') ?? '', sub: q.get('sub') ?? '', start: Number(q.get('t') ?? 0), subtitle })
+    setSession({ id: watch.params.id, title: q.get('title') ?? '', sub: q.get('sub') ?? '', start: Number(q.get('t') ?? 0), ...choicesOf(q) })
   } else if (session && pathname.startsWith('/login')) {
     setSession(null) // signed out
   }
@@ -817,11 +885,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const open = (s: Session) => {
     const params = new URLSearchParams({ t: String(Math.round(s.start)), title: s.title, sub: s.sub })
-    if (s.subtitle) {
-      if ('off' in s.subtitle) params.set('subtitle', 'off')
-      else if ('track' in s.subtitle) params.set('subtitle', `track:${s.subtitle.track}`)
-      else if ('burn' in s.subtitle) params.set('subtitle', `burn:${s.subtitle.burn}`)
-    }
+    writeChoices(s, params)
     // From the player page (the next episode, a room's new title, or a concurrent open before navigation commits)
     // replace the current entry so Back and Esc always leave the player in one step.
     const replace = !!watch || watchPending.current
@@ -840,28 +904,29 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     if (watchId && autoEntered && sameId(roomItemId, watchId)) claimRoom()
   }, [watchId, autoEntered, roomItemId, claimRoom])
 
-  const play: PlayFn = ({ id, title, sub = '', startMs = 0, onNavigate, subtitle, page }) => {
+  const play: PlayFn = ({ id, title, sub = '', startMs = 0, onNavigate, page, ...item }) => {
+    const picked = choicesIn(item)
     // Opening the room's title is a join: a room the page entered by itself now drives this player.
     if (watchTogetherSession.entered?.auto && watchTogether?.room && sameId(watchTogether.room.item_id, id)) watchTogetherSession.claim()
-    const next = { id, title, sub, start: startMs, subtitle }
+    const next: Session = { id, title, sub, start: startMs, ...picked }
     // The page shows a stage for this title: the stream plays there, without the player page. Every way in docks it (Watch
     // here, Join, the room's next title); only an explicit "Open player" (`page`) goes to the player page.
     if (!page && !watch && slot?.item != null && sameId(slot.item, id)) {
       if (!session || session.id !== id) setSession(next)
-      else if (subtitle) setSession({ ...session, subtitle })
+      else if (picked) setSession({ ...session, ...picked })
       onNavigate?.()
       return
     }
     // Already showing this title full-screen: keep the active player and history entry as-is.
     if (watch && session?.id === id) {
-      if (subtitle) setSession({ ...session, subtitle })
+      if (picked) setSession({ ...session, ...picked })
       onNavigate?.()
       return
     }
     // In the corner a different title replaces the stream there; the same one opens the page.
     if (session && !watch && session.id !== id) setSession(next)
     else {
-      if (session?.id === id && subtitle) setSession({ ...session, subtitle })
+      if (session?.id === id && picked) setSession({ ...session, ...picked })
       onNavigate?.(); void open(next)
     }
   }

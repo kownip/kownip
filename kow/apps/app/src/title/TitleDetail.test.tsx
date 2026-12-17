@@ -723,3 +723,42 @@ test('desktop: the Audio selector lists both English tracks and ticks only the s
   const menu = await screen.findByRole('menu')
   expect(checks(menu)).toEqual([['English · E-AC-3 5.1', 'false'], ['English · AC-3 2.0', 'true']])
 })
+
+/* ---- a film with two files ---- */
+
+const twoFiles = { kind: 'movie', movie: { ...(movie as Extract<LoadedTitle, { kind: 'movie' }>).movie, files: [
+  { id: 'f1', playable: true, tracks: [
+    { type: 'video', number: 1, codec: 'h264', width: 1920, height: 1080 },
+    { type: 'audio', number: 2, codec: 'aac', channels: 2, language: 'en', default: true },
+  ] },
+  { id: 'f2', playable: true, tracks: [
+    { type: 'video', number: 1, codec: 'hevc', width: 3840, height: 2160 },
+    { type: 'audio', number: 2, codec: 'eac3', channels: 6, language: 'en', default: true },
+    { type: 'audio', number: 3, codec: 'ac3', channels: 2, language: 'ja', default: false },
+    { type: 'subtitle', number: 4, codec: 'subrip', language: 'es' },
+  ] },
+] } } as unknown as LoadedTitle
+
+test('desktop: Play sends the file picked in Video, with the audio and subtitle tracks the page shows for it', async () => {
+  const saved = preferenceServer()
+  saved.push({ version: 1, audioLanguage: 'ja', audioTrack: 3, audioFileId: 'f2' })
+  const play = vi.fn<PlayFn>()
+  mount(twoFiles, null, play)
+  fireEvent.click(await screen.findByRole('button', { name: /Video/ }))
+  fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitemradio', { name: /4K/ }))
+  fireEvent.click(await screen.findByRole('button', { name: /Subtitles/ }))
+  fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitemradio', { name: /Spanish/ }))
+  await waitFor(() => expect(screen.getByRole('button', { name: /Audio/ })).toHaveTextContent('Japanese'))
+  fireEvent.click(screen.getByRole('button', { name: /^Play/ }))
+  expect(play).toHaveBeenCalledWith(expect.objectContaining({ id: 'm1', fileId: 'f2', audio: { track: 3, fileId: 'f2' }, subtitle: { track: 4, fileId: 'f2' } }))
+})
+
+test('desktop: without a Video pick, Play names no file, and moss picks it', async () => {
+  preferenceServer()
+  const play = vi.fn<PlayFn>()
+  mount(twoFiles, null, play)
+  await screen.findByRole('button', { name: /Video/ })
+  fireEvent.click(screen.getByRole('button', { name: /^Play/ }))
+  expect(play.mock.lastCall?.[0].fileId).toBeUndefined()
+  expect(play.mock.lastCall?.[0].subtitle).toBeUndefined()
+})

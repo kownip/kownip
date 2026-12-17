@@ -3,11 +3,11 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAcquisition, useErrorToast, useServerInfo, useToast } from '@kow/shared'
 import { useRoomPlay } from '../../watch-together/roomPlay'
 import { episodeQuery, itemAudioKeys, itemAudioQuery, itemSubtitleKeys, seasonQuery, itemSubtitleQuery, progressKeys, progressQuery, seriesEpisodesQuery, seriesProgressKeys, seriesProgressQuery } from '../../queries/titles'
-import { saveItemAudio, saveSubtitle, setWatched, type Progress, type SavedAudio, type SavedPick, type SubtitlePick } from '../playback'
+import { audioPickFor, saveItemAudio, saveSubtitle, setWatched, type Progress, type SavedAudio, type SavedPick, type SubtitlePick } from '../playback'
 import { subtitleChoices, type AudioChoice, type SubtitleChoice } from '../specs'
 import { mainFile } from '../titleMore'
 import { watchChanged } from '../../changed'
-import { type OwnedEpisode, type Play, type Series, heldOnly, isHeldSeason, isOwned } from './model'
+import { type Movie, type OwnedEpisode, type Play, type Series, heldOnly, isHeldSeason, isOwned } from './model'
 
 export function useProgress(id: string | undefined) {
   return useQuery(progressQuery(id))
@@ -43,19 +43,24 @@ export function useListedSeasons(series: Series | undefined): Series['seasons'] 
 /* ---- playback ---- */
 
 /** Playing is the player's: it opens the player page, or swaps the stream when one is already in the corner. A movie's
-    audio pick is saved on moss (per item, with its file), where the player reads it. */
-export function usePlayer(movieId?: string) {
+    audio pick is saved on moss (per item, with its file), where the player reads it. Play sends the movie's choices on
+    this page: the file picked in Video, and the audio and subtitle tracks that the page shows for the file. */
+export function usePlayer(movie?: Movie) {
+  const movieId = movie?.id
   const start = useRoomPlay()
   const toast = useToast()
   const client = useQueryClient()
   const [burn, setBurn] = useState<number>()
   const [subtitlePick, setSubtitlePick] = useState<SubtitlePick>()
+  const [fileId, setFileId] = useState<string>()
+  // The file that Video shows: the one picked, else the file playback is expected to start with.
+  const shown = movie && (movie.files.find((f) => f.id === fileId) ?? mainFile(movie.files))
+  // The choices list the tracks of the shown file, so a track pick names that file.
   const selectSubtitle = (n: number | undefined, choices: SubtitleChoice[]) => {
     setBurn(n)
     const choice = choices.find((c) => c.number === n)
-    setSubtitlePick(n === undefined ? { off: true } : choice?.burn ? { burn: n } : { track: n })
+    setSubtitlePick(n === undefined || !shown ? { off: true } : choice?.burn ? { burn: n, fileId: shown.id } : { track: n, fileId: shown.id })
   }
-  const [fileId, setFileId] = useState<string>()
   const audio = useQuery({ ...itemAudioQuery(movieId ?? ''), enabled: !!movieId }).data
   const setAudio = (a: AudioChoice, file: { id: string }) => {
     if (!movieId) return
@@ -64,7 +69,8 @@ export function usePlayer(movieId?: string) {
     client.setQueryData(itemAudioKeys.one(movieId), saved)
     void saveItemAudio(movieId, { track: a.number, fileId: file.id, language: a.language }).catch(() => { toast("Couldn't save audio choice"); void client.invalidateQueries({ queryKey: itemAudioKeys.one(movieId) }) })
   }
-  const play: Play = (itemId, from, label, sub, onNavigate) => start({ id: itemId, title: label, sub, startMs: from, onNavigate, subtitle: itemId === movieId ? subtitlePick : undefined })
+  const choices = { ...(fileId ? { fileId } : {}), audio: audioPickFor(audio, shown), subtitle: subtitlePick }
+  const play: Play = (itemId, from, label, sub, onNavigate) => start({ id: itemId, title: label, sub, startMs: from, onNavigate, ...(itemId === movieId ? choices : {}) })
   return { play, player: null, burn, setBurn: selectSubtitle, fileId, setFileId, audio, setAudio }
 }
 

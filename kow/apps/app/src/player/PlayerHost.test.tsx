@@ -50,7 +50,7 @@ vi.mock('../queries/titleCalls', () => ({
 }))
 vi.mock('../title/playback', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../title/playback')>()),
-  requestPlayback: vi.fn(async () => ({ url: '/stream/a.m3u8', mode: 'remux', segments: NO_SEGMENTS, tracks: { audio: 1 }, next_episode: null, next_missing: null })),
+  requestPlayback: vi.fn(async () => ({ url: '/stream/a.m3u8', mode: 'remux', file_id: 'f1', segments: NO_SEGMENTS, tracks: { audio: 1 }, next_episode: null, next_missing: null })),
   loadSubtitle: vi.fn(async () => null),
   loadItemAudio: vi.fn(async () => null),
   saveProgress: vi.fn(async () => ({})),
@@ -61,7 +61,7 @@ vi.mock('../title/playback', async (importOriginal) => ({
 const NEXT = { id: 'e2', series_id: 's1', season_id: 'z1', season_number: 1, number: 2, title: 'Two', skipped: [] }
 const MISSING = { id: 'e4', season_number: 1, number: 4, title: 'Four' }
 /** What moss says with the stream of every item this test plays. */
-const answerWith = (more: object) => vi.mocked(requestPlayback).mockImplementation(async () => ({ url: '/stream/a.m3u8', mode: 'remux', segments: NO_SEGMENTS, tracks: { audio: 1 }, next_episode: null, next_missing: null, ...more }) as never)
+const answerWith = (more: object) => vi.mocked(requestPlayback).mockImplementation(async () => ({ url: '/stream/a.m3u8', mode: 'remux', file_id: 'f1', segments: NO_SEGMENTS, tracks: { audio: 1 }, next_episode: null, next_missing: null, ...more }) as never)
 
 // The timings of PlayerHost.tsx: TURN_MS 1100, then CLOSE_MS + 300 (220 + 300), then FADE_MS 220.
 const TURN_MS = 1100, CLOSE_MS = 220, FADE_MS = 220
@@ -256,7 +256,7 @@ describe('PlayerHost', () => {
       expect(asked()).toEqual([])
       answer({ language: 'de' })
       await advance(50)
-      expect(asked()).toEqual([{ subtitle: { track: 2 }, audio: { language: 'de' } }])
+      expect(asked()).toEqual([{ subtitle: { track: 2, fileId: 'f1' }, audio: { language: 'de' } }])
     })
 
     it('a saved audio track of this file is asked by its number; one of another file falls back to its language', async () => {
@@ -274,9 +274,9 @@ describe('PlayerHost', () => {
 
     it('the track in the address wins over the saved one', async () => {
       vi.mocked(loadSubtitle).mockResolvedValue({ pick: { track: 2 }, fileId: 'f1' })
-      await open('/watch/m1?title=Movie&subtitle=track:1')
+      await open('/watch/m1?title=Movie&file=f1&subtitle=track:1')
       await advance(50)
-      expect(asked()).toEqual([{ subtitle: { track: 1 }, audio: undefined }])
+      expect(asked()).toEqual([{ subtitle: { track: 1, fileId: 'f1' }, audio: undefined }])
     })
   })
 
@@ -463,9 +463,9 @@ describe('PlayerHost', () => {
     }] }))
     vi.mocked(requestPlayback).mockImplementation(async (_id, choice) => {
       const pick = choice?.subtitle
-      if (pick && 'off' in pick) return { url: '/stream/a.m3u8', mode: 'remux', segments: NO_SEGMENTS, tracks: { audio: 1 } } as Awaited<ReturnType<typeof requestPlayback>>
+      if (pick && 'off' in pick) return { url: '/stream/a.m3u8', mode: 'remux', file_id: 'f1', segments: NO_SEGMENTS, tracks: { audio: 1 } } as Awaited<ReturnType<typeof requestPlayback>>
       const n = pick && 'track' in pick ? pick.track : 2
-      return { url: '/stream/a.m3u8', mode: 'remux', segments: NO_SEGMENTS, tracks: { audio: 1, subtitle: n }, subtitle: { format: 'vtt', segments: { playlist_url: `/s${n}.m3u8`, segment_url: `/s${n}-{index}.vtt`, first_index: 0, lookback_ms: 30000 } } } as Awaited<ReturnType<typeof requestPlayback>>
+      return { url: '/stream/a.m3u8', mode: 'remux', file_id: 'f1', segments: NO_SEGMENTS, tracks: { audio: 1, subtitle: n }, subtitle: { format: 'vtt', segments: { playlist_url: `/s${n}.m3u8`, segment_url: `/s${n}-{index}.vtt`, first_index: 0, lookback_ms: 30000 } } } as Awaited<ReturnType<typeof requestPlayback>>
     })
     // The page's WebVTT layer never gets its segments; the viewer has no playback preference stored.
     vi.spyOn(globalThis, 'fetch').mockImplementation((input) => String(input instanceof Request ? input.url : input).includes('/me/preferences/')
@@ -479,7 +479,7 @@ describe('PlayerHost', () => {
     Object.defineProperty(video(), 'textTracks', { configurable: true, get: () => list })
     return { eng, spa }
   }
-  afterEach(() => { vi.mocked(loadFiles).mockImplementation(async () => ({ kind: 'movie', files: [] })); vi.mocked(requestPlayback).mockReset().mockImplementation(async () => ({ url: '/stream/a.m3u8', mode: 'remux', segments: NO_SEGMENTS, tracks: { audio: 1 } }) as Awaited<ReturnType<typeof requestPlayback>>) })
+  afterEach(() => { vi.mocked(loadFiles).mockImplementation(async () => ({ kind: 'movie', files: [] })); vi.mocked(requestPlayback).mockReset().mockImplementation(async () => ({ url: '/stream/a.m3u8', mode: 'remux', file_id: 'f1', segments: NO_SEGMENTS, tracks: { audio: 1 } }) as Awaited<ReturnType<typeof requestPlayback>>) })
 
   it("Safari's own full-screen player (iPhone): only the picked track shows while in it, all go back on leaving, and the stream is not reloaded", async () => {
     const { eng, spa } = await withTwoSubtitles()
@@ -508,7 +508,7 @@ describe('PlayerHost', () => {
     fireEvent.click(screen.getByRole('menuitemradio', { name: /^Spanish/ }))
     await advance(0)
     expect(vi.mocked(requestPlayback).mock.calls.length).toBe(loads + 1)
-    expect(vi.mocked(requestPlayback).mock.calls.at(-1)?.[1]?.subtitle).toEqual({ track: 3 })
+    expect(vi.mocked(requestPlayback).mock.calls.at(-1)?.[1]?.subtitle).toEqual({ track: 3, fileId: 'f1' })
     expect([eng.mode, spa.mode]).toEqual(['disabled', 'showing'])
     fireEvent.click(screen.getByRole('button', { name: 'Playback settings' }))
     fireEvent.click(screen.getByRole('tab', { name: 'Subtitles' }))
@@ -582,7 +582,7 @@ describe('PlayerHost', () => {
     vi.mocked(loadFiles).mockResolvedValue({ kind: 'movie', files: [{ id: 'f1', playable: true, tracks: [audio(1, 'eac3', 6, true), audio(2, 'ac3', 2, false)] }] } as never)
     vi.mocked(requestPlayback).mockImplementation(async (_id, choice) => {
       const pick = choice?.audio
-      return { url: '/stream/a.m3u8', mode: 'remux', segments: NO_SEGMENTS, tracks: { audio: pick && 'track' in pick ? pick.track : 1 }, next_episode: null, next_missing: null } as never
+      return { url: '/stream/a.m3u8', mode: 'remux', file_id: 'f1', segments: NO_SEGMENTS, tracks: { audio: pick && 'track' in pick ? pick.track : 1 }, next_episode: null, next_missing: null } as never
     })
     const ticks = () => screen.getAllByRole('menuitemradio').map((o) => [o.querySelector('.pm-opt-badge')!.textContent, o.getAttribute('aria-checked')])
     try {
@@ -598,6 +598,66 @@ describe('PlayerHost', () => {
       vi.mocked(loadFiles).mockResolvedValue({ files: [] } as never)
       answerWith({})
     }
+  })
+
+  describe('the file that plays', () => {
+    const track = (type: string, number: number, language: string, codec = 'aac') => ({ type, number, language, codec, default: false, forced: false, channels: 2 })
+    // kow's first playable file (an edition) is not the file moss picks (the one without an edition).
+    const edition = { id: 'f1', edition: "Director's Cut", playable: true, tracks: [track('audio', 1, 'en'), track('subtitle', 2, 'fr', 'webvtt')] }
+    const plain = { id: 'f2', playable: true, tracks: [track('audio', 1, 'de'), track('audio', 2, 'ja'), track('subtitle', 3, 'es', 'webvtt')] }
+    const lastAsked = () => vi.mocked(requestPlayback).mock.lastCall?.[1]
+    beforeEach(() => { vi.mocked(loadFiles).mockResolvedValue({ kind: 'movie', files: [edition, plain] } as never) })
+    afterEach(() => {
+      vi.mocked(loadFiles).mockResolvedValue({ files: [] } as never)
+      vi.mocked(loadSubtitle).mockResolvedValue(null)
+      vi.mocked(loadItemAudio).mockResolvedValue(null)
+    })
+
+    it('the Audio and Subtitles tabs list the tracks of the file moss plays, and a subtitle pick names that file', async () => {
+      answerWith({ file_id: 'f2' })
+      await opened()
+      expect(lastAsked()?.fileId).toBeUndefined() // moss picks the file
+      key('a')
+      expect(screen.getAllByRole('menuitemradio').map((o) => o.querySelector('.pm-opt-label')!.textContent)).toEqual(['German', 'Japanese'])
+      fireEvent.click(screen.getByRole('tab', { name: 'Subtitles' }))
+      expect(screen.queryByRole('menuitemradio', { name: /French/ })).toBeNull()
+      fireEvent.click(screen.getByRole('menuitemradio', { name: /Spanish/ }))
+      await advance(0)
+      expect(lastAsked()).toMatchObject({ fileId: 'f2', subtitle: { track: 3, fileId: 'f2' } })
+    })
+
+    it('a saved subtitle track of a file that is not the first is asked with its file', async () => {
+      vi.mocked(loadSubtitle).mockResolvedValue({ pick: { track: 3 }, fileId: 'f2' })
+      answerWith({ file_id: 'f2', tracks: { audio: 1, subtitle: 3 } })
+      await open()
+      await advance(50)
+      expect(vi.mocked(requestPlayback).mock.calls.map(([, c]) => c)).toEqual([{ quality: 'original', fileId: 'f2', subtitle: { track: 3, fileId: 'f2' }, audio: undefined }])
+    })
+
+    it('the file and the audio track in the address are asked for', async () => {
+      answerWith({ file_id: 'f1' })
+      await open('/watch/m1?title=Movie&file=f1&audio=track:1&subtitle=track:2')
+      await advance(50)
+      expect(lastAsked()).toMatchObject({ fileId: 'f1', audio: { track: 1, fileId: 'f1' }, subtitle: { track: 2, fileId: 'f1' } })
+    })
+
+    it('a Play with a file and an audio track opens the player on that file', async () => {
+      function Page() {
+        const play = useRawPlay()
+        return <button type="button" onClick={() => play({ id: 'm1', title: 'Movie', fileId: 'f1', audio: { track: 1, fileId: 'f1' } })}>Play</button>
+      }
+      answerWith({ file_id: 'f1' })
+      render(
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <MemoryRouter initialEntries={['/title/m1']}><PlayerProvider><Where /><Page /></PlayerProvider></MemoryRouter>
+        </QueryClientProvider>,
+      )
+      await advance(0)
+      fireEvent.click(screen.getByRole('button', { name: 'Play' }))
+      await advance(50)
+      expect(screen.getByTestId('where').textContent).toBe('/watch/m1')
+      expect(lastAsked()).toMatchObject({ fileId: 'f1', audio: { track: 1, fileId: 'f1' } })
+    })
   })
 
   it('Other settings turns the debug info on and off, keeps the choice on this device, and describes the file moss chose', async () => {
@@ -987,7 +1047,7 @@ describe('the playback preference', () => {
       expect(screen.queryByText(/burned in/)).toBeNull()
       await pickEnglish()
       await advanceUntil(() => pgs.made.length > 0 && !!pgs.made[0]!.buffer, 1000)
-      expect(vi.mocked(requestPlayback).mock.calls.at(-1)?.[1]?.subtitle).toEqual({ track: 3 })
+      expect(vi.mocked(requestPlayback).mock.calls.at(-1)?.[1]?.subtitle).toEqual({ track: 3, fileId: 'f1' })
       const canvas = pgs.made[0]!.canvas
       expect(canvas).toHaveClass('pl-pgs')
       expect(canvas.previousElementSibling).toBe(video()) // under the controls
@@ -1001,7 +1061,7 @@ describe('the playback preference', () => {
       answerWith({ tracks: { audio: 1, subtitle: 3 }, subtitle: { number: 3, format: 'pgs', codec: 'hdmv_pgs_subtitle', url: sup } })
       await pickEnglish()
       await advanceUntil(() => vi.mocked(requestPlayback).mock.calls.length >= 3, 1000)
-      expect(vi.mocked(requestPlayback).mock.calls.at(-1)?.[1]?.subtitle).toEqual({ burn: 3 })
+      expect(vi.mocked(requestPlayback).mock.calls.at(-1)?.[1]?.subtitle).toEqual({ burn: 3, fileId: 'f1' })
       expect(document.querySelector(".pl-toast")?.textContent).toBe("Couldn't draw the subtitles. They are burned into the video instead")
     })
 
@@ -1009,7 +1069,7 @@ describe('the playback preference', () => {
       withFile('mov,mp4,m4a,3gp,3g2,mj2')
       await opened()
       await pickEnglish()
-      expect(vi.mocked(requestPlayback).mock.calls.at(-1)?.[1]?.subtitle).toEqual({ burn: 3 })
+      expect(vi.mocked(requestPlayback).mock.calls.at(-1)?.[1]?.subtitle).toEqual({ burn: 3, fileId: 'f1' })
     })
   })
 
@@ -1084,7 +1144,7 @@ describe('the playback preference', () => {
 
 describe('a file that moss is still preparing', () => {
   const preparing = () => new ApiError(503, 'preparing', 'Preparing', undefined, 5)
-  const ok = { url: '/stream/a.m3u8', mode: 'remux', segments: NO_SEGMENTS, tracks: { audio: 1 } } as Awaited<ReturnType<typeof requestPlayback>>
+  const ok = { url: '/stream/a.m3u8', mode: 'remux', file_id: 'f1', segments: NO_SEGMENTS, tracks: { audio: 1 } } as Awaited<ReturnType<typeof requestPlayback>>
   const run = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
   afterEach(() => { vi.mocked(requestPlayback).mockReset().mockImplementation(async () => ok) })
 
@@ -1122,7 +1182,7 @@ describe('a file that moss is still preparing', () => {
 
 describe('a file whose source is not available', () => {
   const unavailable = (reason: string, message = 'The source is gone') => new ApiError(503, 'source_unavailable', message, { reason })
-  const ok = { url: '/stream/a.m3u8', mode: 'remux', segments: NO_SEGMENTS, tracks: { audio: 1 } } as Awaited<ReturnType<typeof requestPlayback>>
+  const ok = { url: '/stream/a.m3u8', mode: 'remux', file_id: 'f1', segments: NO_SEGMENTS, tracks: { audio: 1 } } as Awaited<ReturnType<typeof requestPlayback>>
   // The messages name a film: every test starts on a movie, whichever test ran before it.
   beforeEach(() => { vi.mocked(loadFiles).mockImplementation(async () => ({ kind: 'movie', files: [] })) })
   afterEach(() => {

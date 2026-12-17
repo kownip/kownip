@@ -1,11 +1,12 @@
 import { createContext, useContext } from 'react'
-import type { SubtitlePick } from '../title/playback'
+import type { AudioPick, SubtitlePick } from '../title/playback'
 
 /** Start playing something. With a stream already in the corner it swaps that stream and stays in the corner; with
     nothing playing (or the player page open) it opens the player page. `startMs` is where to begin. While the page shows a
     stage for this title (the Watch Together page's screen), it plays there and the player page does not open, unless `page` asks
-    for the player page. */
-export type PlayFn = (item: { id: string; title: string; sub?: string; startMs?: number; subtitle?: SubtitlePick; onNavigate?: () => void; page?: boolean }) => void
+    for the player page. `fileId`, `audio` and `subtitle` are the viewer's choices on the page: the file to play and its
+    tracks (a track pick names its file). Left out, the player uses the saved choices, and moss picks the file. */
+export type PlayFn = (item: { id: string; title: string; sub?: string; startMs?: number; fileId?: string; audio?: AudioPick; subtitle?: SubtitlePick; onNavigate?: () => void; page?: boolean }) => void
 
 export const PlayContext = createContext<PlayFn>(() => {})
 
