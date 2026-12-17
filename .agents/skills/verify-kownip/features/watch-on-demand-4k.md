@@ -88,7 +88,7 @@ screenshots of each step. On a player error the journey saves `<step>-error.png`
   the master first and plays an HDR-only stream with hls.js; other streams keep native HLS. WebKit now passes at
   3840x2160 and seeks; Chrome is unchanged (passes, video passed through). Headless WebKit reports no HDR display,
   so it matches Safari on an SDR display only. Safari itself is checked by hand.
-- App bug (2026-12-17, open): Top Gun: Maverick was requested in Ultra-HD on `launch --usenet` (run
+- App bug (2026-12-17, fixed the same day): Top Gun: Maverick was requested in Ultra-HD on `launch --usenet` (run
   `2026-12-17T18-25-58`), and no grab was made in 20 min. The request's search job ended in 6 ms with `wanted 0,
   searched 0`. An interactive search with the same profile finds 90 fitting releases (2 indexers, no errors), so the
   triage is product. The request search builds the film's item and keeps it only when it is not covered and
@@ -96,6 +96,13 @@ screenshots of each step. On a player error the journey saves `<step>-error.png`
   wanted sweep then logs `title search: no quality profile` for the film. The film has no profile of its own,
   `Movies 4K` has no library profile and the run has no server default, so `profile()` falls through
   (`titles.rs:613-631`). That text is now the request's reason.
+  Cause: a request's profile never reached its title. The catalog wrote a request's other title settings onto the
+  film row but not its profile, and the request search read the film's own profile (none) before it used the
+  request's. Fix: the request's profile is written onto a title that has none (`crates/catalog/src/monitoring.rs`),
+  and the request search judges by the request's profile alone (`TitleSearch::title_judged_by`). Run
+  `2026-12-17T20-53-48` (The Dark Knight, Ultra-HD): grabbed and imported a 2160p remux in 30 s, played and seeked; the
+  film row has the Ultra-HD profile. The `--usenet` launch copies the seed's profiles without a server default, which
+  a real server never has (the first profile becomes the default); the journey still passes without one.
 - When no grab is made, the journey runs the same search itself, with the request's profile, through
   `POST /admin/release-searches`. It grabs nothing. If a release fits, the triage is `product`; if none fits, it is
   `release/indexer` (`add-import.no-grab.json`). Before 2026-12-17 every missing grab was `release/indexer`.
