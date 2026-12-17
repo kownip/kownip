@@ -98,6 +98,40 @@ async fn changing_the_pause_while_held_takes_effect_at_once() {
     assert!(started.elapsed() < 5 * MINUTE, "{:?}", started.elapsed());
 }
 
+/// Polls `future` once, on the task that runs the test.
+async fn poll_once<F: std::future::Future>(
+    future: std::pin::Pin<&mut F>,
+) -> std::task::Poll<F::Output> {
+    let mut future = future;
+    std::future::poll_fn(|cx| std::task::Poll::Ready(future.as_mut().poll(cx))).await
+}
+
+/// `wait_open` returns when its timer fires, whatever was set since: the timer and the
+/// change are both ready the next time it is polled, and `select!` takes either one.
+/// Each round shows it with a chance of one half on the unfixed code, so a pass of the
+/// forty rounds on it is one in 2^40. Found by `docs/tla/UsenetDownloadControls.tla`
+/// (`UsenetDownloadControlsOld.cfg`, `ReleasedOnlyWhenOpen`).
+#[ignore = "open finding: the wait returns when its timer fires, even if a newer pause was set; remove this when `Gate::wait_open` reads the pause again after the timer"]
+#[tokio::test(start_paused = true)]
+async fn a_pause_set_as_the_timer_of_an_older_one_fires_is_waited_out() {
+    for round in 0..40 {
+        let gate = gate();
+        gate.set(Some(Pause::Until(SystemTime::now() + MINUTE)));
+        let mut waiter = std::pin::pin!(gate.wait_open());
+        assert!(poll_once(waiter.as_mut()).await.is_pending());
+
+        // The old pause is over on the clock, and before the wait runs again the
+        // administrator pauses downloads until further notice.
+        tokio::time::advance(MINUTE + Duration::from_secs(1)).await;
+        gate.set(Some(Pause::Indefinite));
+
+        assert!(
+            poll_once(waiter.as_mut()).await.is_pending(),
+            "round {round}: the wait returned with an indefinite pause in force"
+        );
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn with_no_limit_nothing_waits() {
     let limiter = Limiter::default();
