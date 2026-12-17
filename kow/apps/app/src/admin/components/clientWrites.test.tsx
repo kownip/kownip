@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { folderNote } from './ClientModal'
+import { folderNote } from './clientWrites'
 
 test('a folder moss can read is just readable', () => {
   expect(folderNote(true, true)).toBe('kownip can read it')
