@@ -144,6 +144,7 @@ fn queue_item(slot: &Value, queue_paused: bool) -> Option<DownloadItem> {
             .get("timeleft")
             .and_then(Value::as_str)
             .and_then(time_left),
+        rate: None,
         output_path: None,
         message: None,
         seeding: false,
@@ -152,6 +153,29 @@ fn queue_item(slot: &Value, queue_paused: bool) -> Option<DownloadItem> {
         finished_at: None,
         retryable: false,
     })
+}
+
+/// The slots of a `queue` answer. SABnzbd gives no rate per slot, only
+/// `kbpersec` (KiB/s) for the whole queue: a slot gets it when it is the only
+/// one downloading, else no slot has a rate. The answer lists only moss's
+/// category, so a job of another category that downloads at the same time
+/// is in that rate too.
+fn queue_items(queue: &Value) -> Vec<DownloadItem> {
+    let paused = queue.pointer("/queue/paused") == Some(&Value::Bool(true));
+    let mut items: Vec<DownloadItem> = queue
+        .pointer("/queue/slots")
+        .and_then(Value::as_array)
+        .map(|slots| slots.iter().filter_map(|s| queue_item(s, paused)).collect())
+        .unwrap_or_default();
+    let mut downloading = items
+        .iter_mut()
+        .filter(|i| i.status == ItemStatus::Downloading);
+    if let (Some(only), None) = (downloading.next(), downloading.next()) {
+        only.rate = number(queue.pointer("/queue/kbpersec"))
+            .filter(|k| *k >= 0.0)
+            .map(|k| (k * 1024.0) as u64);
+    }
+    items
 }
 
 fn history_item(slot: &Value) -> Option<DownloadItem> {
@@ -174,6 +198,7 @@ fn history_item(slot: &Value) -> Option<DownloadItem> {
         total_bytes: total,
         remaining_bytes: (status == ItemStatus::Completed).then_some(0),
         eta: None,
+        rate: None,
         output_path: text(slot.get("storage")),
         message: if status == ItemStatus::Failed {
             fail.or_else(|| Some("SABnzbd reports the download failed".into()))
@@ -279,7 +304,6 @@ impl DownloadClient for Sabnzbd {
                 &[("cat", category), ("start", "0"), ("limit", "0")],
             )
             .await?;
-        let paused = queue.pointer("/queue/paused") == Some(&Value::Bool(true));
         let limit = HISTORY_LIMIT.to_string();
         let history = self
             .get(
@@ -288,11 +312,7 @@ impl DownloadClient for Sabnzbd {
             )
             .await?;
         let in_category = |item: &DownloadItem| item.category.eq_ignore_ascii_case(category);
-        let mut items: Vec<DownloadItem> = queue
-            .pointer("/queue/slots")
-            .and_then(Value::as_array)
-            .map(|slots| slots.iter().filter_map(|s| queue_item(s, paused)).collect())
-            .unwrap_or_default();
+        let mut items = queue_items(&queue);
         if let Some(slots) = history.pointer("/history/slots").and_then(Value::as_array) {
             items.extend(slots.iter().filter_map(history_item));
         }

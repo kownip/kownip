@@ -176,6 +176,11 @@ fn item(hash: &str, t: &Value) -> DownloadItem {
             .and_then(Value::as_f64)
             .filter(|&e| e > 0.0)
             .map(|e| Duration::from_secs(e as u64)),
+        rate: (status == ItemStatus::Downloading)
+            .then(|| t.get("download_payload_rate").and_then(Value::as_f64))
+            .flatten()
+            .filter(|r| *r >= 0.0)
+            .map(|r| r as u64),
         output_path: (!save.is_empty() && !name.is_empty())
             .then(|| format!("{}/{name}", save.trim_end_matches(['/', '\\']))),
         message,
@@ -264,7 +269,7 @@ impl DownloadClient for Deluge {
                 "web.update_ui",
                 json!([
                     ["name", "state", "total_size", "total_done", "eta", "save_path", "label",
-                     "is_finished", "message"],
+                     "is_finished", "message", "download_payload_rate"],
                     { "label": label }
                 ]),
             )

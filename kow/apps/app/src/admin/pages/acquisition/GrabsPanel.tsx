@@ -10,7 +10,7 @@ import { type StatusTone, episodeLabel, episodeSort, statusWord, targetTitle } f
 import { QUEUE_TABLE } from './tables'
 import { useQueueRemove } from './useQueueRemove'
 import { requestTitle } from './requestModel'
-import { ACT_COLUMN, EPISODE_COLUMN, EpisodeCell, FORMATS_COLUMN, FormatsCell, QUALITY_COLUMN, QualityCell, QueueActions, QueueStatusCell, StatusCell, TITLE_COLUMN, TitleCell, formatScore, formatsTitle } from './DownloadCells'
+import { ACT_COLUMN, EPISODE_COLUMN, EpisodeCell, FORMATS_COLUMN, FormatsCell, QUALITY_COLUMN, QualityCell, STATUS_WIDTH, QueueActions, QueueStatusCell, StatusCell, TITLE_COLUMN, TitleCell, formatScore, formatsTitle } from './DownloadCells'
 import { GRABBED_COLUMN } from './HistoryPanels'
 
 /** A grab's state in the words of the queue and the history, for a grab the queue does not list now. */
@@ -71,7 +71,7 @@ export function GrabsPanel({ request, grab }: { request?: string; grab?: string 
     {
       id: 'status',
       header: 'Status',
-      defaultWidth: 216,
+      defaultWidth: STATUS_WIDTH,
       cellClassName: 'dl-status',
       label: false,
       render: (g) => {

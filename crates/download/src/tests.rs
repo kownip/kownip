@@ -47,7 +47,8 @@ fn sab_responder(seen: &Seen) -> Reply {
         }}"#),
         ("addurl", _) | ("addfile", _) => ok(r#"{"status": true, "nzo_ids": ["SABnzbd_nzo_abc"]}"#),
         ("queue", "delete") | ("history", "delete") => ok(r#"{"status": true}"#),
-        ("queue", _) => ok(r#"{"queue": {"paused": false, "slots": [
+        ("queue", _) => ok(
+            r#"{"queue": {"paused": false, "kbpersec": "2048.50", "slots": [
             {"nzo_id": "SABnzbd_nzo_1", "filename": "The.Movie.2021.1080p.WEB-DL-GRP", "cat": "kownip",
              "status": "Downloading", "mb": "1024.00", "mbleft": "512.00", "timeleft": "0:10:00"},
             {"nzo_id": "SABnzbd_nzo_2", "filename": "Waiting", "cat": "kownip",
@@ -56,7 +57,8 @@ fn sab_responder(seen: &Seen) -> Reply {
              "status": "Paused", "mb": 10, "mbleft": 10},
             {"nzo_id": "SABnzbd_nzo_x", "filename": "Not ours", "cat": "tv",
              "status": "Downloading", "mb": "1", "mbleft": "1"}
-        ]}}"#),
+        ]}}"#,
+        ),
         ("history", _) => ok(r#"{"history": {"slots": [
             {"nzo_id": "SABnzbd_nzo_4", "name": "Done.Movie", "category": "kownip", "status": "Completed",
              "bytes": 2147483648, "storage": "/downloads/complete/kownip/Done.Movie", "fail_message": ""},
@@ -92,6 +94,10 @@ async fn sabnzbd_items_map_queue_and_history() {
     assert_eq!(active.total_bytes, Some(1024 * 1024 * 1024));
     assert_eq!(active.remaining_bytes, Some(512 * 1024 * 1024));
     assert_eq!(active.eta, Some(Duration::from_secs(600)));
+    assert_eq!(
+        active.rate, None,
+        "two slots download (one in another category): the queue's rate is theirs together"
+    );
     assert_eq!(items[1].status, ItemStatus::Queued);
     assert_eq!(items[1].eta, None);
     assert_eq!(items[2].status, ItemStatus::Paused);
@@ -118,6 +124,35 @@ async fn sabnzbd_items_map_queue_and_history() {
     assert_eq!(seen[0].q("cat"), "kownip");
     assert_eq!(seen[1].q("mode"), "history");
     assert_eq!(seen[1].q("cat"), "kownip");
+}
+
+/// [`sab_responder`] with one slot downloading in the whole queue.
+fn sab_one_downloading(seen: &Seen) -> Reply {
+    match (seen.q("mode"), seen.q("name")) {
+        ("queue", "") if seen.q("apikey") == SAB_KEY => ok(
+            r#"{"queue": {"paused": false, "kbpersec": "2048.50", "slots": [
+            {"nzo_id": "SABnzbd_nzo_1", "filename": "Active", "cat": "kownip",
+             "status": "Downloading", "mb": "1024.00", "mbleft": "512.00", "timeleft": "0:10:00"},
+            {"nzo_id": "SABnzbd_nzo_2", "filename": "Waiting", "cat": "kownip",
+             "status": "Queued", "mb": "100", "mbleft": "100"}
+        ]}}"#,
+        ),
+        _ => sab_responder(seen),
+    }
+}
+
+#[tokio::test]
+async fn sabnzbd_gives_the_queue_rate_to_the_only_downloading_slot() {
+    let fake = Fake::start(sab_one_downloading).await;
+    let sab = build(ClientKind::Sabnzbd, fake.connection(SAB_KEY), http_client());
+    let items = sab.items().await.unwrap();
+    assert_eq!(items[0].id, "SABnzbd_nzo_1");
+    assert_eq!(items[0].rate, Some(2_097_664), "2048.5 KiB/s");
+    assert_eq!(items[1].rate, None, "a queued slot has no rate");
+    assert!(
+        items[2..].iter().all(|i| i.rate.is_none()),
+        "history slots have no rate"
+    );
 }
 
 // --- qBittorrent -----------------------------------------------------------
@@ -162,9 +197,10 @@ fn qb_responder(sid: &'static str) -> impl Fn(&Seen) -> Reply + Send + Sync {
                 r#"[
                 {{"hash": "{}", "name": "The.Movie.2021.2160p", "category": "kownip", "state": "downloading",
                   "total_size": 1000, "amount_left": 400, "eta": 120, "save_path": "/downloads/",
-                  "content_path": "/downloads/The.Movie.2021.2160p"}},
+                  "content_path": "/downloads/The.Movie.2021.2160p", "dlspeed": 1048576}},
                 {{"hash": "b", "name": "Seeding", "category": "kownip", "state": "stalledUP",
-                  "size": 50, "amount_left": 0, "eta": 8640000, "save_path": "/downloads"}},
+                  "size": 50, "amount_left": 0, "eta": 8640000, "save_path": "/downloads",
+                  "dlspeed": 9}},
                 {{"hash": "c", "name": "Stopped", "category": "kownip", "state": "stoppedUP",
                   "total_size": 5, "amount_left": 0, "eta": 0, "content_path": "/downloads/Stopped"}},
                 {{"hash": "d", "name": "Stalled", "category": "kownip", "state": "stalledDL"}},
@@ -197,6 +233,7 @@ async fn qbittorrent_items_map_states() {
     assert_eq!(active.total_bytes, Some(1000));
     assert_eq!(active.remaining_bytes, Some(400));
     assert_eq!(active.eta, Some(Duration::from_secs(120)));
+    assert_eq!(active.rate, Some(1_048_576));
     assert_eq!(
         active.output_path.as_deref(),
         Some("/downloads/The.Movie.2021.2160p")
@@ -206,6 +243,7 @@ async fn qbittorrent_items_map_states() {
     assert_eq!(seeding.status, ItemStatus::Completed);
     assert!(seeding.seeding);
     assert_eq!(seeding.eta, None, "8640000 means unknown");
+    assert_eq!(seeding.rate, None, "only a download has a rate");
     assert_eq!(seeding.total_bytes, Some(50));
     assert_eq!(seeding.output_path.as_deref(), Some("/downloads/Seeding"));
 

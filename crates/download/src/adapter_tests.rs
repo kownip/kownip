@@ -193,9 +193,11 @@ fn transmission(seen: &Seen) -> Reply {
         }
         "torrent-get" => reply(json!({"torrents": [
             {"hashString": HASH, "name": "Active", "downloadDir": "/downloads/kownip", "status": 4,
-             "totalSize": 100, "leftUntilDone": 40, "eta": 30, "error": 0, "percentDone": 0.6},
+             "totalSize": 100, "leftUntilDone": 40, "eta": 30, "error": 0, "percentDone": 0.6,
+             "rateDownload": 2048},
             {"hashString": "b", "name": "Seeding", "downloadDir": "/downloads/kownip", "status": 6,
-             "totalSize": 100, "leftUntilDone": 0, "eta": -1, "error": 0, "percentDone": 1.0},
+             "totalSize": 100, "leftUntilDone": 0, "eta": -1, "error": 0, "percentDone": 1.0,
+             "rateDownload": 7},
             {"hashString": "c", "name": "Stopped", "downloadDir": "/downloads/kownip/", "status": 0,
              "percentDone": 1.0, "error": 0},
             {"hashString": "d", "name": "Held", "downloadDir": "/downloads/kownip", "status": 0,
@@ -254,12 +256,26 @@ async fn transmission_handshake_add_items_and_remove() {
     let by = |id: &str| items.iter().find(|i| i.id == id).unwrap().clone();
     assert_eq!(by(HASH).status, ItemStatus::Downloading);
     assert_eq!(by(HASH).eta, Some(Duration::from_secs(30)));
+    assert_eq!(by(HASH).rate, Some(2048));
     assert_eq!(
         by(HASH).output_path.as_deref(),
         Some("/downloads/kownip/Active")
     );
     assert_eq!(by("b").status, ItemStatus::Completed);
     assert!(by("b").seeding);
+    assert_eq!(by("b").rate, None, "only a download has a rate");
+    let get = fake
+        .seen()
+        .into_iter()
+        .find(|s| body(s)["method"] == "torrent-get")
+        .unwrap();
+    assert!(
+        body(&get)["arguments"]["fields"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("rateDownload")),
+        "the rate is asked for"
+    );
     assert_eq!(by("c").status, ItemStatus::Completed);
     assert!(!by("c").seeding);
     assert_eq!(by("d").status, ItemStatus::Paused);
@@ -310,9 +326,11 @@ fn deluge(seen: &Seen) -> Reply {
         "core.add_torrent_magnet" => rpc(json!(HASH)),
         "web.update_ui" => rpc(json!({"torrents": {
             HASH: {"name": "Active", "state": "Downloading", "total_size": 100, "total_done": 25,
-                   "eta": 60, "save_path": "/downloads", "label": "kownip", "is_finished": false},
+                   "eta": 60, "save_path": "/downloads", "label": "kownip", "is_finished": false,
+                   "download_payload_rate": 4096.0},
             "b": {"name": "Seeding", "state": "Seeding", "total_size": 10, "total_done": 10,
-                  "save_path": "/downloads", "label": "kownip", "is_finished": true},
+                  "save_path": "/downloads", "label": "kownip", "is_finished": true,
+                  "download_payload_rate": 3},
             "c": {"name": "Broken", "state": "Error", "message": "disk full", "label": "kownip"},
         }})),
         "core.remove_torrent" => rpc(json!(true)),
@@ -364,9 +382,23 @@ async fn deluge_signs_in_labels_and_lists() {
     let by = |id: &str| items.iter().find(|i| i.id == id).unwrap().clone();
     assert_eq!(by(HASH).status, ItemStatus::Downloading);
     assert_eq!(by(HASH).remaining_bytes, Some(75));
+    assert_eq!(by(HASH).rate, Some(4096));
     assert_eq!(by(HASH).output_path.as_deref(), Some("/downloads/Active"));
     assert_eq!(by("b").status, ItemStatus::Completed);
     assert!(by("b").seeding);
+    assert_eq!(by("b").rate, None, "only a download has a rate");
+    let update = fake
+        .seen()
+        .into_iter()
+        .find(|s| body(s)["method"] == "web.update_ui")
+        .unwrap();
+    assert!(
+        body(&update)["params"][0]
+            .as_array()
+            .unwrap()
+            .contains(&json!("download_payload_rate")),
+        "the rate is asked for"
+    );
     assert_eq!(by("c").status, ItemStatus::Warning);
     assert_eq!(by("c").message.as_deref(), Some("disk full"));
 

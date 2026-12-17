@@ -1,8 +1,8 @@
 # kownip verification map
 
 This folder is the maintained list of what kownip does for a user and what proves that it works. Read this index,
-then use the feature file as the recipe. The map covers search, the Home layout on wide windows, the ultrawide layout, the settings pages at every width, the Segments tab, the Reduce motion preference, player seeking, the Player settings page, the player subtitle size, the player's quality names and PGS subtitles, the player's debug info, the acquisition switch, what the app hides while acquisition is off, reporting problems to the admin (issues), signing in a device with a code, a 4K film from Usenet on demand on a new server, and the admin Insights page. Add other features with the
-same shape.
+then use the feature file as the recipe. The map covers search, the Home layout on wide windows, the ultrawide layout, the settings pages at every width, the Segments tab, the Reduce motion preference, player seeking, the Player settings page, the player subtitle size, the player's quality names and PGS subtitles, the player's debug info, the acquisition switch, what the app hides while acquisition is off, reporting problems to the admin (issues), signing in a device with a code, a 4K film from Usenet on demand on a new server, films downloaded from Usenet into a library on a real server
+(kn-dev), and the admin Insights page. Add other features with the same shape.
 
 ## Baseline preconditions
 
@@ -68,3 +68,13 @@ Each feature file starts with an H1 and one paragraph on what the user sees. The
 | Restart prompt: a setting that needs a restart shows a prompt on every admin page; Restart now restarts moss in place | [restart-prompt.md](./restart-prompt.md) | `restart-prompt`, and `restart-prompt --phone`, after `launch --fresh` (a fresh launch for each drive) | passes, desktop and `--phone` (2026-12-15) |
 | Home waits for a title's first metadata lookup, then fills in live | [home-waits-for-lookup.md](./home-waits-for-lookup.md) | `home-waits-for-lookup`, after `launch --fresh` | passes (2026-12-15) |
 | A new server gets a 4K film on demand and plays it (Chrome, WebKit) | [watch-on-demand-4k.md](./watch-on-demand-4k.md) | `watch-on-demand-4k`, after `launch --usenet`; `VERIFY_BROWSER=webkit` for Safari's engine | passes in Chrome and WebKit (2026-12-14, after the HDR10 fix in Gotchas); Safari is checked by hand |
+| A server downloads requested films from Usenet into a library: grab, check, download, import, counts, Insights, search, play | [download-movie-usenet.md](./download-movie-usenet.md) | `server/download.py` (`baseline`, `request`, `watch`, `verify`) and `server/play.mjs`, against kn-dev (not a `launch` run) | passes on kn-dev (2026-12-17): verify 25/25, play 12/12 |
+
+## Known drift (found 2026-12-17, not yet re-driven)
+
+Since `8340a2bc` (2026-12-15, title information modal) a search hit opens a details dialog instead of the title page;
+the page is behind the dialog's Open link. These journeys click a hit and expect `#/title/` at once, so they likely fail
+at that step until they click Open: `player-quality-pgs`, `player-seek`, `player-settings`, `player-subtitle-size`,
+`reduce-motion`, `search-page`, `search-pane`, `ultrawide`, `watch-on-demand-4k`. Their statuses above predate the
+change. Fix and re-drive them in the next `/pstack:maintain-verification-skill` pass (the working locator is in
+download-movie-usenet.md, Gotchas).

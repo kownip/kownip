@@ -11,6 +11,11 @@ export function bytes(n?: number | null): string {
   return `${value >= 100 || unit === 0 ? Math.round(value) : value.toFixed(1)} ${units[unit]}`
 }
 
+/** `48 MB/s`, `700 KB/s`: a rate in the units of `bytes`; empty when unknown. */
+export function rate(bytesPerSecond?: number | null): string {
+  return bytesPerSecond == null ? '' : `${bytes(bytesPerSecond)}/s`
+}
+
 export const when = (iso?: string | null) => (iso ? new Date(iso).toLocaleString() : '')
 
 // --- download: queue, history, blocklist -------------------------------------------------
@@ -25,6 +30,12 @@ export function duration(seconds?: number | null): string {
   return minutes % 60 ? `${hours} h ${minutes % 60} min` : `${hours} h`
 }
 
+/** `3 min left`, `1 h 5 min left`, `under a minute left`; empty when unknown. */
+export function timeLeft(seconds?: number | null): string {
+  if (seconds == null) return ''
+  return seconds < 60 ? 'under a minute left' : `${duration(seconds)} left`
+}
+
 type QueueRow = QueueEntry
 
 type QueueLive = NonNullable<QueueEntry['live']>
@@ -32,8 +43,20 @@ type QueueLive = NonNullable<QueueEntry['live']>
 /** True while the built-in Usenet engine waits for its provider; `eta_seconds` is the time to the next try. */
 export const providerWait = (live: QueueLive | null | undefined): boolean => live?.status === 'checking' && live.step === PROVIDER_WAIT_STEP
 
+/** The seconds left: the client's estimate, else the bytes left at the current rate. Null while the engine waits for
+    its provider (`eta_seconds` is then the time to the next try), and when neither is known. */
+export function secondsLeft(live: QueueLive | null | undefined): number | null {
+  if (!live || providerWait(live)) return null
+  if (live.eta_seconds != null) return live.eta_seconds
+  const r = live.rate_bytes_per_second
+  return r && live.remaining_bytes != null ? Math.ceil(live.remaining_bytes / r) : null
+}
+
 /** The time left, or empty while the engine waits for its provider (the status says when it tries again). */
-export const queueEta = (entry: QueueEntry): string => (providerWait(entry.live) ? '' : duration(entry.live?.eta_seconds))
+export const queueEta = (entry: QueueEntry): string => duration(secondsLeft(entry.live))
+
+/** The download rate of a row while it downloads (`48 MB/s`); empty when the client gives none. */
+export const queueRate = (entry: QueueEntry): string => (statusWord(entry) === 'Downloading' ? rate(entry.live?.rate_bytes_per_second) : '')
 
 /** The client's word for a download, in the stage names of the title page. */
 const liveLabel = (entry: QueueRow, live: QueueLive): string => {
@@ -164,8 +187,11 @@ export function bytesOf(done: number, total: number): string {
   return `${show(done)} of ${show(total)} ${units[unit]}`
 }
 
-/** The third line of a queue row's status: the sizes and the time left, the check's step, the client's name while the
-    download waits in it, or the error (`error`) that replaces the bar. */
+/** What joins the parts of a status detail. The status cell breaks the line between parts, never inside one. */
+export const DETAIL_SEP = ' · '
+
+/** The line under a queue row's status bar: the sizes and the time left, the check's step, the client's name while the
+    download waits in it, or the error (`error`) that replaces the bar. The parts are joined with `DETAIL_SEP`. */
 export function statusDetail(entry: QueueEntry): { text: string; error: boolean } {
   if (entry.state === 'import_failed') return { text: entry.message ?? '', error: true }
   const live = entry.live
@@ -173,26 +199,28 @@ export function statusDetail(entry: QueueEntry): { text: string; error: boolean 
   if (live.status === 'failed') return { text: live.message ?? '', error: true }
   if (live.status === 'checking') {
     const retry = providerWait(live) && live.eta_seconds ? `retrying in ${duration(live.eta_seconds)}` : ''
-    return { text: [live.step, retry].filter(Boolean).join(' · '), error: false }
+    return { text: [live.step, retry].filter(Boolean).join(DETAIL_SEP), error: false }
   }
-  if (live.status === 'queued') return { text: [entry.client_name, bytes(live.total_bytes)].filter(Boolean).join(' · '), error: false }
+  if (live.status === 'queued') return { text: [entry.client_name, bytes(live.total_bytes)].filter(Boolean).join(DETAIL_SEP), error: false }
   const size = live.total_bytes ? bytesOf(live.total_bytes - (live.remaining_bytes ?? 0), live.total_bytes) : ''
-  const eta = queueEta(entry)
   const why = live.status === 'warning' ? live.message ?? '' : ''
-  return { text: [size, why || (eta ? `${eta} left` : '')].filter(Boolean).join(' · '), error: false }
+  return { text: [size, why || timeLeft(secondsLeft(live))].filter(Boolean).join(DETAIL_SEP), error: false }
 }
 
-/** The counts of the queue's summary line. `needsYou`: failed imports, unreachable clients, failed or stalled downloads. */
-export function queueSummary(items: QueueEntry[]): { total: number; downloading: number; needsYou: number; bytesLeft: number } {
+/** The counts of the queue's summary line. `needsYou`: failed imports, unreachable clients, failed or stalled downloads.
+    `rate`: the download rates added up, in bytes per second. */
+export function queueSummary(items: QueueEntry[]): { total: number; downloading: number; needsYou: number; bytesLeft: number; rate: number } {
   let downloading = 0
   let needsYou = 0
   let bytesLeft = 0
+  let rate = 0
   for (const e of items) {
     if (statusWord(e) === 'Downloading') downloading++
     if (e.state === 'import_failed' || (!e.live && e.client_error) || e.live?.status === 'failed' || e.live?.status === 'warning') needsYou++
     bytesLeft += e.live?.remaining_bytes ?? 0
+    rate += e.live?.rate_bytes_per_second ?? 0
   }
-  return { total: items.length, downloading, needsYou, bytesLeft }
+  return { total: items.length, downloading, needsYou, bytesLeft, rate }
 }
 
 /** The counts of the history's summary line, over the loaded rows. `failed` counts failed downloads and imports. */
