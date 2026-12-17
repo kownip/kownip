@@ -361,17 +361,26 @@ surfaces with a hairline and a lit top edge, and chrome is glass, not 8px flat
 - Poster cards grow with the window. `--card-px` is 1px up to a 1600x900 window, then the smaller of width / 1600 and
   height / 900, at most 2px. A card's size is a count of it (`168 * var(--card-px) * var(--cs)` for a Home poster), and
   `cardSize.ts` uses the same rule for the width of the image it asks for. The library grid's least column width is
-  `148 * var(--card-px)`. `--hero-scale` (set on the root by `installHeroScale` in `cardSize.ts`) grows at 60% of the
-  card scale's rate, at most 1.2. The hero's text, clear art and buttons on Home and on a title page
-  are zoomed by it, and so are a title page's season chips and episode list, so the page grows as one.
+  `148 * var(--card-px)` on the screen. `--hero-scale` (set on the root by `installHeroScale` in `cardSize.ts`) grows at 60% of the
+  card scale's rate, at most 1.2. Every page grows by it above the phone layout, so nothing on a screen is left at a
+  different size: the shell's header, side rail and page (`Shell.css`), the Home and title page header bar, hero text and
+  buttons, season chips and episode list, the Watch Together pages and the sign-in column. A menu or dropdown takes the
+  zoom of the button that opened it (`Menu`). Code that measures the screen inside a zoomed part divides by
+  `currentCSSZoom` (the magnifier, the sheen). A size that already grows with `--card-px` inside a zoomed page is divided
+  by `--hero-scale` (the library grid), or it grows twice. The Home play disc grows with its card (`--card-px * --cs`).
+  Overlays grow by it too: a drawer or modal (`Drawer`), a confirm dialog, the preview and the Watch Together panel get a
+  width (and a fixed height, when they have one) times `--hero-scale` and zoom their children, so the box keeps its
+  `100vw`/`100vh` limits and its corners. An information modal (`.td-details-panel`: a title's, an episode's or a season's
+  information) keeps its share of the window instead (`--modal-w-title`, `--modal-h-title`), and only its contents zoom.
+  The player is left out (it has its own scaling).
 - Content width: tables use the full width; forms and prose cap at 720px. A settings page (`.kow-set-page`: admin
   Settings, Playback and the other settings pages, Developer, Preferences) caps at `--set-page-w` (1200px) and is centred,
   so on a wide screen a control stays near its name.
   A page of figures and charts (Insights, `.ins-page`) caps at `--data-page-w` (1560px) and is centred.
   A title page's season chips and episode rows cap at `--title-list-w` (1440px) and are centred the same way. Their side
   padding grows, not a max-width, so the list still scrolls when the pointer is beside the rows.
-  On an ultrawide screen the title page's hero text and buttons cap at `--title-hero-w` (2200px, wider than the list) and
-  are centred the same way.
+  Above the phone layout the title page's top section (Back, the breadcrumbs, the hero text and buttons) caps at
+  `--title-top-w` (2200px, wider than the list) and is centred the same way. The hero's art still fills the hero.
 
 ## Motion
 

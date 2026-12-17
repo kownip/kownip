@@ -7,6 +7,9 @@
    so the page shows through them as it does through the panel. Components keep using --active, --well and --control. */
 .preview { --active: var(--stage-fill); --well: var(--stage-well); --control: var(--stage-fill-hover); }
 .preview :is(input:not([type]), select, .wiz-kind, .wiz-tabs, .folder-here, .folder-list, .wiz-banner) { box-shadow: var(--stage-ring); }
+/* Above the phone layout the preview's contents grow with the window by --hero-scale, as every page does. The panel
+   is not zoomed: it keeps its inset from the window's edges. */
+@media (min-width: 521px) { .preview > * { zoom: var(--hero-scale, 1); } }
 .preview:focus { outline: 0; }
 .preview:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: -2px; --focus-ring-start: -8px; }
 .preview-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 64px; padding: 12px 12px 12px 32px; flex: none; border-bottom: 1px solid var(--surface-line); }

@@ -123,3 +123,9 @@ button.dk-person-in:hover, button.dk-person-in[aria-expanded="true"] { backgroun
 .dk-screen .dk-stage { width: 100%; }
 .dk-grid > .dk-rail { grid-column: 2; grid-row: 1 / -1; }
 .dk-grid > .qb { grid-column: 1; grid-row: 2; align-self: start; }
+
+/* Above the phone layout the lobby and the room grow with the window by --hero-scale, as every page does (the header bar
+   too: HomePage.css). The room's sizes stay true: .dk-body, the container they come from, is inside the zoom. */
+@media (min-width: 761px) {
+  .hm.dk .dk-main { zoom: var(--hero-scale, 1); }
+}

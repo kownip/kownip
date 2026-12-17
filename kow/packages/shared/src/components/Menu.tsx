@@ -226,9 +226,14 @@ export function Menu({
     const leader = trigger.current
     const menu = panel.current
     if (!leader || !menu) return
+    // The panel is drawn at the trigger's zoom (a zoomed hero or bar), so it grows with the button that opened it. The
+    // panel is portalled out of the zoomed parts: it gets the zoom itself. Its size and the trigger's box are in screen
+    // pixels; `left` and `top` are in the panel's own zoomed pixels, so they are divided by the zoom.
+    const zoom = leader.currentCSSZoom ?? 1
+    menu.style.zoom = String(zoom / (menu.parentElement?.currentCSSZoom ?? 1))
     const rect = leader.getBoundingClientRect()
-    const width = menu.offsetWidth
-    const height = menu.offsetHeight
+    const width = menu.offsetWidth * zoom
+    const height = menu.offsetHeight * zoom
     const gap = 8
     const margin = 8
     // The fixed panel lives in the layout viewport, which excludes a classic scrollbar.
@@ -243,8 +248,8 @@ export function Menu({
       drop = 'up'
     }
     top = Math.min(Math.max(margin, top), Math.max(margin, window.innerHeight - height - margin))
-    menu.style.left = `${Math.round(left)}px`
-    menu.style.top = `${Math.round(top)}px`
+    menu.style.left = `${Math.round(left) / zoom}px`
+    menu.style.top = `${Math.round(top) / zoom}px`
     menu.dataset.drop = drop
   }, [phoneAlign, alignStart])
 

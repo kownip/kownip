@@ -111,6 +111,13 @@ html[data-reduced-motion] .wt-marq { display: block; overflow: hidden; text-over
 /* The open fade runs on the glass itself, not on .wt-pop. Opacity below 1 on an ancestor turns off the glass blur (the
    ancestor becomes the backdrop root), so the panel would show clear and then snap to frosted at the end of the fade. */
 .wt-pop { position: fixed; z-index: 52; width: min(380px, calc(100vw - 24px)); max-height: min(72vh, 560px); }
+/* Above the phone layout the panel from the header grows with the window by --hero-scale, as every page does: its size by
+   the scale, what is in the glass by a zoom. The boxes are not zoomed, because the panel is placed in screen pixels
+   (WatchTogetherWidget.tsx). The player's panel (inside .pl, not on the body) is left to the player. */
+@media (min-width: 761px) {
+  body > .wt-pop { width: min(calc(380px * var(--hero-scale, 1)), calc(100vw - 24px)); max-height: min(72vh, calc(560px * var(--hero-scale, 1))); }
+  body > .wt-pop > .wt-glass > * { zoom: var(--hero-scale, 1); }
+}
 .wt-glass { max-height: inherit; overflow-y: auto; overscroll-behavior: contain; padding: 10px; scrollbar-width: thin; scrollbar-color: var(--control) transparent; animation: wt-open var(--dur-fast) var(--ease-out); --reduced-animation: var(--reduced-fade); }
 @keyframes wt-open { from { opacity: 0; translate: 0 -4px; } }
 .wt-drawer .wt-view { padding: 0; }

@@ -187,7 +187,8 @@ export function RequestCard({ hit, libraryItem, canOpen = true, onClose }: {
   ]
 
   return (
-    <Drawer variant={phone ? 'bottom' : 'modal'} head="float" title={name} onClose={onClose} className="td-details-panel rqc-panel">
+    // A title's own information (Get Info, or a click on its clear art) fades in, and out before it closes.
+    <Drawer variant={phone ? 'bottom' : 'modal'} head="float" title={name} onClose={onClose} fade={libraryItem && !phone} className="td-details-panel rqc-panel">
       <div className="rqc" style={tint ? { '--rqc-tint': tint } as CSSProperties : undefined}>
         {/* The backdrop behind the top of the card, fading into it. Until it comes (or when the provider has none) the
             poster, blurred; the backdrop fades in over it, so the band never jumps from one picture to the other. */}
