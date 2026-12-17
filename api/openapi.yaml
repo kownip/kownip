@@ -2485,14 +2485,18 @@ paths:
       operationId: deleteGrab
       summary: Remove a download
       description: |
-        Removes an open download, or one whose import failed, from its
-        client and marks the grab `removed`. With `blocklist` the release goes on the blocklist and a
-        request that followed it searches for the next release; without it the
-        request is cancelled. With `blocklist` a grab no request holds is
-        searched again for the next release (the item's episode or film), as
-        Sonarr's "remove and blocklist, search for replacement". A download
-        that is over, or one being imported (`importing`), is `grab_closed`
-        (409, `details.state`).
+        Removes an open download, or one whose import failed, and marks the
+        grab `removed`, as Sonarr's remove asks. `blocklist` says what
+        follows: `none` cancels the request that followed the grab; `search`
+        puts the release on the blocklist and searches for the next release
+        at once (a grab no request holds is searched again for its item's
+        episode or film); `only` puts the release on the blocklist and the
+        request waits for the sweep's next search. `removal` says what
+        happens in the client: `remove` deletes the download and its files;
+        `ignore` leaves them there, and moss stops following the download.
+        A value not listed is `invalid_removal` (400). A download that is
+        over, or one being imported (`importing`), is `grab_closed` (409,
+        `details.state`).
         The grab is marked `removed` before the client is asked; when the
         client then fails (502 `download_client_error`) the grab stays
         removed and the download may still be in the client.
@@ -2503,14 +2507,20 @@ paths:
       parameters:
         - name: blocklist
           in: query
-          schema: { type: boolean, default: false }
-        - name: delete_data
+          schema: { type: string, enum: [none, search, only], default: none }
+          description: What follows the remove.
+        - name: removal
           in: query
-          schema: { type: boolean, default: false }
-          description: Delete what the client downloaded so far.
+          schema: { type: string, enum: [remove, ignore], default: remove }
+          description: Delete the download and its files in the client, or leave them there.
       responses:
         "204":
           description: Removed.
+        "400":
+          description: "`invalid_removal`: a `blocklist` or `removal` value the route does not allow."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -13317,6 +13327,7 @@ components:
         - `invalid_query_string` (400): The query string is malformed.
         - `invalid_reason` (400): The reason is not one of the allowed values.
         - `invalid_release_name` (400): The release name is empty or too long.
+        - `invalid_removal` (400): The `blocklist` or `removal` value of a download remove is not one the route allows.
         - `invalid_report` (400): The report names neither a request nor a job.
         - `invalid_request` (400): The request for a title is invalid; `details.field` names the field.
         - `invalid_root_path` (400): The library root path is invalid.
@@ -13490,6 +13501,7 @@ components:
         - invalid_query_string
         - invalid_reason
         - invalid_release_name
+        - invalid_removal
         - invalid_report
         - invalid_request
         - invalid_root_path
@@ -18862,7 +18874,7 @@ components:
       properties:
         id: { type: string }
         client_id: { type: string, nullable: true, description: Null once the client was deleted. }
-        client_name: { type: string }
+        client_name: { type: string, description: "The client's name now; the name it had when the grab was made once the client is deleted." }
         client_item_id: { type: string, description: The SABnzbd job id or the torrent info hash. }
         protocol: { type: string, enum: [usenet, torrent] }
         indexer_id: { type: string, nullable: true }
@@ -19017,7 +19029,7 @@ components:
         imported_at: { type: string, format: date-time, nullable: true, description: When it was imported; null unless `imported`. }
         release_title: { type: string }
         indexer_name: { type: string, nullable: true, description: Null when the indexer is unknown or was deleted. }
-        client_name: { type: string }
+        client_name: { type: string, description: "The client's name now; the name it had when the grab was made once the client is deleted." }
         protocol: { type: string, enum: [usenet, torrent] }
         size: { type: integer, nullable: true }
         quality: { type: string, nullable: true, description: A quality key. }

@@ -1,0 +1,133 @@
+/* The status dialog (EpisodeStatus.tsx), wide and short: the download card across the top (a tinted alert, then the
+   release on the dark well, as the card under a row was), the stages in a line under it, and the actions in a list at their right. On a narrow window the stages and the actions stack. */
+.acq-dlg-panel { --modal-w: 1080px; }
+.acq-dlg-panel p { margin: 0; }
+.acq-dlg-panel .drawer-body { display: grid; gap: var(--space-lg); }
+
+/* The card: the alert is its top band, tinted with the stage's tone; only the stage's name takes the colour. */
+.acq-dlg-card { overflow: hidden; }
+.acq-dlg-alert { --acq-tone: var(--text); --acq-tint: 6%; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 12px; row-gap: 4px; padding: 12px 16px; background: color-mix(in srgb, var(--acq-tone) var(--acq-tint), transparent); border-bottom: 1px solid color-mix(in srgb, var(--acq-tone) calc(var(--acq-tint) * 2), transparent); }
+.acq-dlg-alert[data-tone="look"] { --acq-tone: var(--tone-look); --acq-tint: 14%; }
+.acq-dlg-alert[data-tone="wait"] { --acq-tone: var(--tone-wait); --acq-tint: 16%; }
+.acq-dlg-alert[data-tone="check"] { --acq-tone: var(--tone-check); --acq-tint: 16%; }
+.acq-dlg-alert[data-tone="move"] { --acq-tone: var(--tone-move); --acq-tint: 16%; }
+.acq-dlg-alert[data-tone="hold"] { --acq-tone: var(--warning); --acq-tint: 16%; }
+.acq-dlg-alert[data-tone="fail"] { --acq-tone: var(--negative); --acq-tint: 18%; }
+.acq-dlg-state { display: flex; align-items: center; gap: 8px; color: color-mix(in srgb, var(--acq-tone) 55%, var(--text)); font-size: var(--fs-md); }
+.acq-dlg-state b { font-weight: 600; }
+.acq-dlg-links { display: flex; grid-area: 1 / 2 / span 2 / 3; margin-right: -8px; }
+.acq-dlg-line { grid-column: 1; overflow-wrap: anywhere; color: var(--muted); font-size: var(--fs-sm); }
+.acq-dlg-body { display: grid; gap: 12px; padding: 12px 16px 14px; }
+.acq-dlg-top { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
+.acq-dlg-rel { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; color: var(--text); font-size: var(--fs-sm); }
+
+.acq-dlg-lower { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: var(--space-lg); }
+.acq-dlg-sec { display: grid; align-content: start; gap: 10px; min-width: 0; }
+.acq-dlg-h { margin: 0; color: var(--faint); font-size: var(--fs-2xs); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
+
+/* The stages in a line, each centred in an equal column: a mark on a rail, then the name, a short note and the time.
+   Done: a small green dot. Still to come: a hollow ring. The stage where the status is is the only one at full
+   contrast: a tinted panel behind it, its icon in a ring in the stage's tone (the ring fills to the progress, turns
+   while moss works with no end to show, or is full and pulses while it waits or after it failed), and a larger name.
+   The other names are dimmed and their notes show on hover. When moss moves on, the rail into the next stage fills
+   green and the panel slides there, then the node grows out of the next dot. */
+.acq-stages-wrap { position: relative; }
+.acq-stages-hl {
+  --acq-tone: var(--text); position: absolute; inset-block: 0; left: calc(var(--i) * 100% / var(--n)); width: calc(100% / var(--n));
+  border: 1px solid color-mix(in srgb, var(--acq-tone) 32%, transparent); border-radius: var(--radius-tile);
+  background: color-mix(in srgb, var(--acq-tone) 12%, transparent);
+  box-shadow: 0 0 24px color-mix(in srgb, var(--acq-tone) 16%, transparent);
+  transition: left var(--dur-slow) var(--ease-overshoot), background-color var(--dur-base) var(--ease-soft), border-color var(--dur-base) var(--ease-soft), box-shadow var(--dur-base) var(--ease-soft);
+}
+.acq-stages-hl[data-tone="look"] { --acq-tone: var(--tone-look); }
+.acq-stages-hl[data-tone="wait"] { --acq-tone: var(--tone-wait); }
+.acq-stages-hl[data-tone="check"] { --acq-tone: var(--tone-check); }
+.acq-stages-hl[data-tone="move"] { --acq-tone: var(--tone-move); }
+.acq-stages-hl[data-tone="hold"] { --acq-tone: var(--warning); }
+.acq-stages-hl[data-tone="fail"] { --acq-tone: var(--negative); }
+
+.acq-stages { position: relative; display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; margin: 0; padding: 0; list-style: none; }
+.acq-stage { --acq-tone: var(--text); --mark: 44px; --rail-l: 13px; --rail-r: 13px; position: relative; display: grid; align-content: start; justify-items: center; gap: 2px; padding: 10px 6px 12px; font-size: var(--fs-sm); text-align: center; }
+.acq-stage[data-tone="look"] { --acq-tone: var(--tone-look); }
+.acq-stage[data-tone="wait"] { --acq-tone: var(--tone-wait); }
+.acq-stage[data-tone="check"] { --acq-tone: var(--tone-check); }
+.acq-stage[data-tone="move"] { --acq-tone: var(--tone-move); }
+.acq-stage[data-tone="hold"] { --acq-tone: var(--warning); }
+.acq-stage[data-state="failed"] { --acq-tone: var(--negative); }
+/* The rail stops short of the marks at both ends: further from the large node than from a dot. */
+.acq-stage:is([data-state="now"], [data-state="failed"]) { --rail-l: 30px; }
+.acq-stage:has(+ .acq-stage:is([data-state="now"], [data-state="failed"])) { --rail-r: 30px; }
+
+/* The rail to the next stage: a track, with a green fill that grows across it when this stage is done. */
+.acq-stage:not(:last-child)::before {
+  content: ''; position: absolute; top: calc(10px + var(--mark) / 2 - 1px); right: calc(-50% + var(--rail-r)); left: calc(50% + var(--rail-l)); height: 2px; border-radius: var(--radius-control);
+  background-image: linear-gradient(color-mix(in srgb, var(--positive) 55%, transparent), color-mix(in srgb, var(--positive) 55%, transparent)), linear-gradient(color-mix(in srgb, var(--text) 12%, transparent), color-mix(in srgb, var(--text) 12%, transparent));
+  background-repeat: no-repeat; background-size: 0% 100%, 100% 100%;
+  transition: background-size var(--dur-slow) var(--ease-in-out), left var(--dur-slow) var(--ease-in-out), right var(--dur-slow) var(--ease-in-out);
+}
+.acq-stage[data-state="done"]:not(:last-child)::before { background-size: 100% 100%, 100% 100%; }
+
+/* The mark: the dot and the node share one place and trade it. Entering the stage waits for the rail to fill. */
+.acq-stage-mark { display: grid; place-items: center; width: var(--mark); height: var(--mark); margin-bottom: 4px; color: var(--acq-tone); }
+.acq-stage-mark > * { grid-area: 1 / 1; transition: scale var(--dur-slow) var(--ease-overshoot), opacity var(--dur-base) var(--ease-soft); }
+.acq-stage-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--positive); }
+.acq-stage[data-state="todo"] .acq-stage-dot { background: transparent; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--text) 35%, transparent); }
+.acq-stage-node { position: relative; display: grid; place-items: center; width: var(--mark); height: var(--mark); border-radius: 50%; background: color-mix(in srgb, var(--acq-tone) 16%, var(--ground)); opacity: 0; scale: 0.25; }
+.acq-stage-node > svg:not(.acq-node-ring) { width: 20px; height: 20px; }
+.acq-node-ring { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke-width: 2.5; stroke-linecap: round; }
+.acq-node-track { stroke: color-mix(in srgb, var(--acq-tone) 22%, transparent); }
+.acq-node-fill { stroke: var(--acq-tone); transition: stroke-dasharray var(--dur-slow) var(--ease-out); }
+.acq-stage-node[data-ring="spin"] .acq-node-ring { animation: acq-turn var(--dur-loop) var(--ease-in-out) infinite; --reduced-animation: var(--reduced-pulse); }
+.acq-stage:is([data-state="now"], [data-state="failed"]) .acq-stage-mark > * { transition-delay: var(--dur-slow); }
+.acq-stage:is([data-state="now"], [data-state="failed"]) .acq-stage-dot { opacity: 0; scale: 3; }
+.acq-stage:is([data-state="now"], [data-state="failed"]) .acq-stage-node { opacity: 1; scale: 1; }
+/* The ring that leaves the node while the stage waits or after it failed; the node itself stays still. */
+.acq-stage[data-wait] .acq-stage-node::after { content: ''; position: absolute; inset: 0; border-radius: inherit; animation: acq-ring var(--dur-loop-slow) var(--ease-out) infinite; --reduced-animation: var(--reduced-pulse); }
+
+.acq-stage-label { font-weight: 500; transition: color var(--dur-base) var(--ease-soft), font-size var(--dur-base) var(--ease-out); }
+.acq-stage[data-state="done"] .acq-stage-label { color: var(--faint); }
+.acq-stage[data-state="todo"] .acq-stage-label { color: color-mix(in srgb, var(--faint) 65%, transparent); }
+.acq-stage:is([data-state="now"], [data-state="failed"]) .acq-stage-label { color: color-mix(in srgb, var(--acq-tone) 45%, var(--text)); font-size: var(--fs-md); font-weight: 600; }
+.acq-stage-note, .acq-stage-at { color: var(--faint); font-size: var(--fs-xs); }
+.acq-stage-at { white-space: nowrap; }
+/* The notes of the other stages take no room (so the panel is as tall as the current stage) and show under their name on hover. */
+.acq-stage-more { display: grid; justify-items: center; gap: 2px; }
+.acq-stage:is([data-state="done"], [data-state="todo"]) .acq-stage-more { position: absolute; top: calc(100% - 12px); inset-inline: 6px; opacity: 0; transition: opacity var(--dur-base) var(--ease-soft); pointer-events: none; }
+.acq-stage:is([data-state="done"], [data-state="todo"]):hover .acq-stage-more { opacity: 1; }
+.acq-stage-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@keyframes acq-ring {
+  from { box-shadow: 0 0 0 0 color-mix(in srgb, var(--acq-tone) 60%, transparent); }
+  to { box-shadow: 0 0 0 7px color-mix(in srgb, var(--acq-tone) 0%, transparent); }
+}
+
+/* The actions: a list at the right of the progress, as a menu's rows. The main one (Pick another release, Search now,
+   Approve) is first and filled; the one that ends the download is last and red. */
+.acq-dlg-acts { padding-left: var(--space-lg); border-left: 1px solid var(--surface-line); }
+.acq-dlg-list { display: grid; gap: 2px; }
+.acq-dlg-act { display: flex; align-items: center; gap: 10px; min-height: 38px; padding: 0 12px; border: 0; border-radius: var(--radius-item); background: none; color: var(--text); font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer; transition: background-color var(--dur-fast) var(--ease-soft); }
+.acq-dlg-act svg { flex: none; width: 18px; height: 18px; color: var(--muted); }
+.acq-dlg-act:hover { background: var(--active); }
+.acq-dlg-act:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); outline-offset: -2px; }
+.acq-dlg-act:disabled { color: var(--faint); cursor: default; }
+.acq-dlg-act:disabled:hover { background: none; }
+.acq-dlg-act.is-primary { margin-bottom: 6px; background: var(--text); color: var(--ground); font-weight: 600; }
+.acq-dlg-act.is-primary svg { color: var(--ground); }
+.acq-dlg-act.is-primary:hover { background: color-mix(in srgb, var(--text) 88%, transparent); }
+.acq-dlg-act.is-danger, .acq-dlg-act.is-danger svg { color: color-mix(in srgb, var(--negative) 70%, var(--text)); }
+.acq-dlg-act.is-danger:hover { background: color-mix(in srgb, var(--negative) 14%, transparent); }
+
+@media (max-width: 720px) {
+  .acq-dlg-panel .acq-cells { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .acq-dlg-top { flex-direction: column; gap: 4px; }
+  .acq-stages { grid-auto-flow: row; gap: 4px; }
+  .acq-stage { --mark: 36px; grid-template-columns: var(--mark) minmax(0, 1fr) auto; justify-items: start; column-gap: 10px; padding: 4px 8px; border-radius: var(--radius-tile); text-align: left; }
+  /* Stacked, the panel is the current row's own background, and every note shows (a phone has no hover). */
+  .acq-stages-hl { display: none; }
+  .acq-stage:is([data-state="now"], [data-state="failed"]) { background: color-mix(in srgb, var(--acq-tone) 12%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--acq-tone) 32%, transparent); }
+  .acq-stage[data-state] .acq-stage-more { display: contents; }
+  .acq-dlg-lower { grid-template-columns: minmax(0, 1fr); }
+  .acq-dlg-acts { padding: var(--space-lg) 0 0; border-top: 1px solid var(--surface-line); border-left: 0; }
+  .acq-stage-mark { grid-row: 1 / span 2; }
+  .acq-stage:not(:last-child)::before { display: none; }
+  .acq-stage-at { grid-column: 3; grid-row: 1; }
+}

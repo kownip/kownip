@@ -146,6 +146,8 @@ or test file. Items 1 to 5 (the release name parser, the quality list, profile a
 
 ## Indexers and download clients
 
+- [ ] Remove a download as Sonarr does: `DELETE /api/v1/admin/grabs/{id}` takes `search` (with `blocklist`: search at once; without it the request waits for the sweep, "Blocklist only") and `keep_in_client` (moss stops following the download and leaves it in the client, "Ignore download"). kow's Cancel download dialog offers both. Gate: `make check`, kow title tests. Branch: kow/episode-import-control-modal, worktree: /Users/littlerandom/.worktrees/kownip-server/t3-da302b36-4303ce17a9666d08
+
 Design: `docs/downloaders.md` (read it first). Decided 2026-11-22: indexers are
 Newznab and Torznab feeds (Prowlarr feeds included, Prowlarr not embedded);
 download clients are outside clients (Sonarr-style adapters) plus two built-in

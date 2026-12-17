@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 
 use super::grab::{GrabRecord, GrabStore, Grabber};
 use super::import::{Libraries, LibraryInfo, Target, TargetEpisode};
-use super::poll::GrabEvents;
+use super::poll::{GrabEvents, Removed};
 use super::search::{SearchInput, Searcher};
 use super::titles::{JobResult, OutcomeKind, RequestScope, RequestTarget, TitleKind, TitleSearch};
 use crate::quality::Store as QualityStore;
@@ -4167,11 +4167,17 @@ impl GrabEvents for Requests {
     }
 
     /// A removed and blocked release counts as a failure: the next release is
-    /// searched for. A release removed without blocking cancels the request.
-    async fn removed(&self, grab_id: &str, blocked: bool) {
-        if blocked {
+    /// searched for at once, or (`BlockOnly`) by the sweep. A release removed
+    /// without blocking cancels the request.
+    async fn removed(&self, grab_id: &str, how: Removed) {
+        if how.blocked() {
             return self
-                .failed(grab_id, "removed by an administrator", true, false)
+                .failed(
+                    grab_id,
+                    "removed by an administrator",
+                    how == Removed::BlockAndSearch,
+                    false,
+                )
                 .await;
         }
         let Ok(Some(mut r)) = self.store.by_grab(grab_id).await else {

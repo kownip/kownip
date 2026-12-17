@@ -49,6 +49,8 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 
 ## Title page
 
+- [ ] Episode status control center: status pills tinted per state and clickable (open a status modal with a timeline and every action), no Details button or status card on the row, the title opens episode details, the "…" menu holds every row action, no empty bar on a lane with nothing moving. Gate: tests for changed components, lint and typecheck; desktop and 390px check. Branch: kow/episode-import-control-modal, worktree: /Users/littlerandom/.worktrees/kownip-server/t3-da302b36-4303ce17a9666d08
+
 - [ ] Check the import-failed screens in a browser (client settings, title page Import failed with Retry import and Pick another release, admin queue row). Gate: desktop and 390px.
 
 

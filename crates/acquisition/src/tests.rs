@@ -2087,7 +2087,10 @@ mod request_flow {
 
         // A second search does not fetch the details again.
         r.requests
-            .removed(req.grab_id.as_deref().unwrap(), true)
+            .removed(
+                req.grab_id.as_deref().unwrap(),
+                crate::poll::Removed::BlockAndSearch,
+            )
             .await;
         assert_eq!(details.asked(), ["t_hit"]);
     }

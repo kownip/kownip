@@ -319,10 +319,12 @@ pub(super) async fn grabs() -> Report {
         202,
     )
     .await;
+    g.send(delete(grab).p("id", &first).q("blocklist=true"), 400)
+        .await;
     g.send(
         delete(grab)
             .p("id", &first)
-            .q("blocklist=true&delete_data=true"),
+            .q("blocklist=search&removal=remove"),
         204,
     )
     .await;

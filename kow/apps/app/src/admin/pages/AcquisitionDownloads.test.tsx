@@ -502,7 +502,7 @@ test('the queue shows live progress, and a download can be removed and blocked',
   fireEvent.click(within(dialog).getByRole('button', { name: 'Remove' }))
   expect(await screen.findByText('Nothing is downloading.')).toBeTruthy()
   expect(server.calls.some((c) => c.method === 'DELETE' && c.path === '/api/v1/admin/grabs/q1')).toBe(true)
-  expect(server.fetcher.mock.calls.some(([u]) => String(u).includes('/grabs/q1?blocklist=true'))).toBe(true)
+  expect(server.fetcher.mock.calls.some(([u]) => String(u).includes('/grabs/q1?blocklist=search'))).toBe(true)
 })
 
 test('the queue shows the quality key when moss sends no name for it', async () => {

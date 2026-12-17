@@ -706,14 +706,15 @@ async fn a_grab_a_request_holds_is_left_to_the_request() {
 }
 
 #[tokio::test]
-async fn a_removed_and_blocked_grab_is_searched_again_but_a_plain_removal_is_not() {
-    use super::poll::GrabEvents;
+async fn a_grab_removed_with_block_and_search_is_searched_again_but_not_otherwise() {
+    use super::poll::{GrabEvents, Removed};
     let mut env = env().await;
     let id = failed_grab(&mut env).await;
-    redownload(&env).removed(&id, false).await;
+    redownload(&env).removed(&id, Removed::Cancel).await;
+    redownload(&env).removed(&id, Removed::BlockOnly).await;
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-    assert_eq!(env.grabs_sent(), 1, "not blocked: nothing");
-    redownload(&env).removed(&id, true).await;
+    assert_eq!(env.grabs_sent(), 1, "not blocked, or blocked only: nothing");
+    redownload(&env).removed(&id, Removed::BlockAndSearch).await;
     let mut waited = 0;
     while env.grabs_sent() < 2 && waited < 100 {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;

@@ -15,6 +15,7 @@ moss_platform::error_codes! {
     INVALID_NOTE = "invalid_note", BAD_REQUEST, "The note is too long.";
     INVALID_PRIORITY = "invalid_priority", BAD_REQUEST, "The priority is not one of the allowed values.";
     INVALID_RELEASE_NAME = "invalid_release_name", BAD_REQUEST, "The release name is empty or too long.";
+    INVALID_REMOVAL = "invalid_removal", BAD_REQUEST, "The `blocklist` or `removal` value of a download remove is not one the route allows.";
     INVALID_REPORT = "invalid_report", BAD_REQUEST, "The report names neither a request nor a job.";
     INVALID_SCHEDULE = "invalid_schedule", BAD_REQUEST, "The schedule is not a valid interval or cron pattern.";
     INVALID_SETTING = "invalid_setting", BAD_REQUEST, "The settings request is invalid.";

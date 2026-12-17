@@ -6,7 +6,7 @@ import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-quer
 import { ApiError, POLL, clearStored, defineKeys, defineTextKey, useAcquisition, useAuth, useErrorToast, useStored, useToast, writeStored, type components } from '@kow/shared'
 import { APP_KEYS } from '../storageKeys'
 import { downloadsChanged, titleFilesChanged } from '../changed'
-import { titleAcquisitionKeys, titleAcquisitionQuery, pauseGrab, removeGrab, resumeGrab, retryGrabImport, type TitleAcquisitionList } from '../queries/downloads'
+import { titleAcquisitionKeys, titleAcquisitionQuery, pauseGrab, removeGrab, resumeGrab, retryGrabImport, type GrabRemoval, type TitleAcquisitionList } from '../queries/downloads'
 import { continueKeys, seriesEpisodesKeys, seriesProgressKeys, titleKeys } from '../queries/titles'
 import { cancelRequest, approveRequest, declineRequest, searchRequest } from '../queries/requests'
 
@@ -308,6 +308,64 @@ export function scopeLine(item: TitleAcquisition, series = false): string {
   return item.episodes.length === 1 ? 'This episode' : `${item.episodes.length} episodes`
 }
 
+/* ---- tone and steps, for the status pill and the status dialog ---- */
+
+/** The tint of a status: `look` while moss looks for a release, `wait` while a person must act, `bytes` while the
+    download runs, `check` while it is checked, `move` while it goes into the library, `hold` when it is paused or
+    stuck, `fail` when it failed. Green stays for "in the library" only. */
+export type StatusTone = 'look' | 'wait' | 'bytes' | 'check' | 'move' | 'hold' | 'fail'
+export function statusTone(kind: ActivityKind): StatusTone {
+  switch (kind) {
+    case 'searching':
+    case 'not_found': return 'look'
+    case 'requested': return 'wait'
+    case 'verifying': return 'check'
+    case 'importing':
+    case 'adding': return 'move'
+    case 'paused':
+    case 'stalled': return 'hold'
+    case 'failed':
+    case 'import_failed': return 'fail'
+    default: return 'bytes'
+  }
+}
+
+/** One stage on the way to the library: done, the one moss is at, the one that failed, or one still to come. */
+export interface StatusStep { key: string; label: string; state: 'done' | 'now' | 'failed' | 'todo'; at?: string; note?: string }
+
+/** The stages of a request or a download, in order, with the time of each one moss records: requested (for a request),
+    searched, grabbed, downloaded, verified, imported, in the library. */
+export function statusSteps(a: EpisodeActivity, now = Date.now()): StatusStep[] {
+  const req = a.request
+  const grab = a.grab
+  const order = ['requested', 'searched', 'grabbed', 'downloaded', 'verified', 'imported', 'library']
+  const at: Record<ActivityKind, string> = {
+    requested: 'requested', searching: 'searched', not_found: 'searched', queued: 'downloaded', downloading: 'downloaded',
+    paused: 'downloaded', stalled: 'downloaded', failed: 'downloaded', verifying: 'verified', importing: 'imported',
+    adding: 'imported', import_failed: 'imported',
+  }
+  const current = order.indexOf(at[a.kind])
+  const failed = a.kind === 'failed' || a.kind === 'import_failed'
+  const stateOf = (key: string): StatusStep['state'] => {
+    const i = order.indexOf(key)
+    if (i < current) return 'done'
+    if (i > current) return 'todo'
+    return failed ? 'failed' : 'now'
+  }
+  const source = grab ? [grab.indexer_name, grab.quality_name ?? grab.quality].filter(Boolean).join(' · ') : ''
+  const steps: StatusStep[] = []
+  if (req) steps.push({ key: 'requested', label: req.state === 'pending' ? 'Waiting for approval' : 'Requested', state: stateOf('requested'), at: req.created_at, note: requesterLine(req) })
+  steps.push(
+    { key: 'searched', label: a.kind === 'not_found' ? 'Not found yet' : a.kind === 'searching' ? 'Searching' : 'Searched', state: grab ? 'done' : stateOf('searched'), at: req?.searched_at ?? undefined, note: a.kind === 'not_found' ? notFoundLine(req, now) : a.failure },
+    { key: 'grabbed', label: 'Grabbed', state: grab ? 'done' : 'todo', at: grab?.created_at, note: source || undefined },
+    { key: 'downloaded', label: a.kind === 'failed' ? 'Download failed' : 'Downloaded', state: stateOf('downloaded'), note: grab ? [downloadedLine(a), grab.client_name].filter((t) => t && t !== '—').join(' · ') : undefined },
+    { key: 'verified', label: 'Verified', state: stateOf('verified') },
+    { key: 'imported', label: a.kind === 'import_failed' ? 'Import failed' : 'Imported', state: stateOf('imported') },
+    { key: 'library', label: 'In the library', state: 'todo' },
+  )
+  return steps
+}
+
 /* ---- actions ---- */
 
 /** The actions on a request or a download. Each one reads the list again when it ends, and says why in a toast when
@@ -345,17 +403,16 @@ export function useAcquisitionActions(titleId: string) {
     /** Block this release and let moss search for another one. */
     retry: (grabId: string) => {
       markCanceled(grabId)
-      return run(() => removeGrab(grabId, true), "Couldn't remove the release", 'Searching for another release…')
+      return run(() => removeGrab(grabId, { blocklist: 'search' }), "Couldn't remove the release", 'Searching for another release…')
     },
     /** Try again to import a finished download that moss could not import. */
     retryImport: (grabId: string) => run(() => retryGrabImport(grabId), "Couldn't retry the import", 'Trying the import again…'),
-    /** Stop the download, and the request it was for, so moss does not search again. */
-    cancelDownload: (grabId: string, requestId?: string) => {
+    /** Cancel the download as Sonarr removes one (see `GrabRemoval`). moss cancels the request itself when the release
+        is not blocked. */
+    cancelDownload: (grabId: string, how: Required<GrabRemoval>) => {
       markCanceled(grabId)
-      return run(async () => {
-        await removeGrab(grabId)
-        if (requestId) await cancelRequest(requestId)
-      }, "Couldn't cancel the download", 'Download canceled')
+      const done = how.blocklist === 'search' ? 'Searching for another release…' : how.blocklist === 'only' ? 'Download canceled and release blocked' : 'Download canceled'
+      return run(() => removeGrab(grabId, how), "Couldn't cancel the download", done)
     },
     cancelRequest: (requestId: string, done = 'Request canceled') => run(() => cancelRequest(requestId), "Couldn't cancel the request", done),
     approve: (requestId: string) => run(() => approveRequest(requestId), "Couldn't approve the request", 'Request approved'),

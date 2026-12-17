@@ -5,14 +5,15 @@
 import { useId, useState, type CSSProperties, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router'
 import {
-  CheckIcon, ClockIcon, CloseIcon, ConfirmDialog, DotsIcon, ExternalIcon, HeroIconButton, PauseIcon, PlayIcon, RefreshIcon, SearchIcon, StopIcon, SwapIcon, UserIcon, WarningIcon,
+  CheckIcon, ChevronIcon, ChoiceList, ClockIcon, CloseIcon, ConfirmDialog, DotsIcon, ExternalIcon, HeroIconButton, InfoIcon, PauseIcon, PlayIcon, RefreshIcon, SearchIcon, StopIcon, SwapIcon, UserIcon, WarningIcon,
   type MenuEntry,
 } from '@kow/shared'
 import { ActionRow, LabelledAction, LabelledMenu } from './LabelledActions'
 import {
-  activityLabel, ago, barMode, detailLine, downloadedLine, episodesLine, etaLine, laneText, notFoundLine, percent, requestedLine, scopeLine, speedLine, duration, until,
+  activityLabel, ago, barMode, detailLine, downloadedLine, episodesLine, etaLine, laneText, notFoundLine, percent, requestedLine, scopeLine, speedLine, statusTone, duration, until,
   type AcquisitionActions, type EpisodeActivity,
 } from './acquisition'
+import type { GrabRemoval } from '../queries/downloads'
 import './AcquisitionStatus.css'
 
 /** The admin portal's download queue. */
@@ -37,7 +38,7 @@ function Ring({ value }: { value: number }) {
 }
 
 /** Something that has no end to show: an arc that turns. */
-function Spinner() {
+export function Spinner() {
   return (
     <svg className="acq-spin" viewBox="0 0 20 20" aria-hidden="true">
       <circle cx="10" cy="10" r="7" className="acq-ring-track" />
@@ -121,7 +122,7 @@ export function StatusLane({ a }: { a: EpisodeActivity }) {
   return (
     <span className="acq-lane" data-kind={a.kind}>
       <span className="acq-lane-top"><ActivityIcon a={a} /><b>{label}</b>{side && <span className="acq-side">{side}</span>}</span>
-      <Bar a={a} />
+      {barMode(a) !== 'none' && <Bar a={a} />}
       {sub && <span className="acq-sub">{sub}</span>}
     </span>
   )
@@ -190,72 +191,168 @@ export function AcquisitionPrimary({ a, admin, actions, wide }: { a: EpisodeActi
   return <ProgressButton a={a} admin={admin} actions={actions} wide={wide} />
 }
 
-/* ---- the actions beside it ---- */
+/* ---- the status pill ---- */
 
-interface Control { key: string; label: string; short: string; icon: ReactNode; danger?: boolean; run: () => void }
+/** A selected row's status: a glass pill tinted with the stage's tone (`statusTone`), with the mark, the label, the time
+    left and a chevron. Its fill grows with the download, and is hatched while moss works with no end to show. It opens
+    the status dialog. */
+export function StatusPill({ a, onOpen, compact }: { a: EpisodeActivity; onOpen: () => void; /** A smaller pill, beside Play on an owned row. */ compact?: boolean }) {
+  const label = activityLabel(a)
+  const left = a.kind === 'downloading' || a.kind === 'verifying' ? etaLine(a) : ''
+  const style = { '--acq-fill': `${fillOf(a) * 100}%` } as CSSProperties
+  return (
+    <button type="button" className={`acq-pbtn acq-status${compact ? ' is-compact' : ''}`} data-material="control" data-kind={a.kind} data-tone={statusTone(a.kind)} data-bar={barMode(a)} style={style}
+      aria-haspopup="dialog" aria-label={`Status: ${label}${left ? `, ${left}` : ''}`} onClick={onOpen}>
+      <span className="acq-pfill" aria-hidden="true" />
+      <span className="acq-picon" aria-hidden="true"><ActivityIcon a={a} /></span>
+      <span className="acq-ptext" aria-hidden="true"><span className="acq-plabel">{label}</span>{left && !compact && <span className="acq-pleft">{left}</span>}</span>
+      <ChevronIcon className="acq-pchev" />
+    </button>
+  )
+}
 
-/** The actions on a request or a download, for the row's round buttons and the phone sheet's labelled ones, and the
-    confirm dialog of Cancel download (which the caller renders). */
+/* ---- the actions ---- */
+
+/** Where an action shows in the status dialog and the "…" menu. */
+export type ActionGroup = 'release' | 'request' | 'download'
+export const ACTION_GROUPS: { key: ActionGroup; name: string }[] = [
+  { key: 'release', name: 'Release' }, { key: 'request', name: 'Request' }, { key: 'download', name: 'Download' },
+]
+
+export interface StatusAction {
+  key: string; label: string; short: string; icon: ReactNode; group: ActionGroup; danger?: boolean
+  /** A round button on the selected row, the film's hero and the phone sheet. */
+  row?: boolean
+  /** A labelled button after the status pill on the selected row (Search now, Approve). */
+  lead?: boolean
+  /** The action that most likely moves the download on: the filled button of the status dialog. */
+  primary?: boolean
+  /** Left out of the dialog and the menu, which have the same action under another name (Choose a release is Manual
+      Search). */
+  unlisted?: boolean
+  run: () => void
+}
+
+/** Every action on a request or a download, and the confirm dialog of Cancel download (which the caller renders). The
+    row, the film's hero and the phone sheet show the `row` ones; the status dialog and the "…" menu show all of them. */
 export function useAcquisitionControls(a: EpisodeActivity | null, admin: boolean, actions: AcquisitionActions, onChoose?: () => void) {
   const [confirm, setConfirm] = useState(false)
-  const controls: Control[] = []
+  const navigate = useNavigate()
+  const controls: StatusAction[] = []
   const grab = a?.grab
   const req = a?.request
   if (a && admin && grab) {
-    if (a.kind === 'import_failed') controls.push({ key: 'retry-import', label: 'Retry import', short: 'Retry import', icon: <RefreshIcon />, run: () => void actions.retryImport(grab.id) })
-    controls.push(
-      a.kind === 'import_failed'
-        ? { key: 'retry', label: 'Pick another release', short: 'Other release', icon: <SwapIcon />, run: () => void actions.retry(grab.id) }
-        : { key: 'retry', label: 'Try another release', short: 'Other release', icon: <SwapIcon />, run: () => void actions.retry(grab.id) },
-      { key: 'cancel', label: 'Cancel download', short: 'Cancel', icon: <CloseIcon />, danger: true, run: () => setConfirm(true) },
-    )
+    // The actions follow the stage. A failed download or import gets Try another release first; every stage moss can
+    // still stop gets Cancel download, whose dialog also offers a search for another release. An import that runs has
+    // none: moss refuses to remove it (grab_closed).
+    const failed = a.kind === 'failed' || a.kind === 'import_failed'
+    if (failed) controls.push({ key: 'retry', label: 'Try another release', short: 'Other release', icon: <SwapIcon />, group: 'release', row: true, primary: true, run: () => void actions.retry(grab.id) })
+    if (a.kind === 'import_failed') controls.push({ key: 'retry-import', label: 'Retry import', short: 'Retry import', icon: <RefreshIcon />, group: 'release', row: true, run: () => void actions.retryImport(grab.id) })
+    if (grab.can_pause && (a.kind === 'downloading' || a.kind === 'queued' || a.kind === 'stalled')) controls.push({ key: 'pause', label: 'Pause download', short: 'Pause', icon: <PauseIcon />, group: 'download', row: true, run: () => void actions.pause(grab.id) })
+    if (grab.can_pause && a.kind === 'paused') controls.push({ key: 'resume', label: 'Resume download', short: 'Resume', icon: <PlayIcon />, group: 'download', row: true, run: () => void actions.resume(grab.id) })
+    controls.push({ key: 'downloads', label: 'Open in Downloads', short: 'Downloads', icon: <ExternalIcon />, group: 'download', run: () => void navigate(grabDownloadsPath(grab.id)) })
+    if (a.kind !== 'importing' && a.kind !== 'adding') controls.push({ key: 'cancel', label: 'Cancel download…', short: 'Cancel', icon: <CloseIcon />, group: 'download', danger: true, row: true, run: () => setConfirm(true) })
   } else if (a && admin && req && (a.kind === 'searching' || a.kind === 'not_found')) {
-    if (onChoose) controls.push({ key: 'choose', label: 'Choose a release', short: 'Choose release', icon: <UserIcon />, run: onChoose })
-    controls.push({ key: 'stop', label: 'Stop searching', short: 'Stop', icon: <StopIcon />, run: () => void actions.cancelRequest(req.id, 'Search stopped') })
+    if (a.kind === 'not_found') controls.push({ key: 'search-now', label: 'Search now', short: 'Search now', icon: <SearchIcon />, group: 'release', lead: true, primary: true, run: () => void actions.searchNow(req.id) })
+    if (onChoose) controls.push({ key: 'choose', label: 'Choose a release', short: 'Choose release', icon: <UserIcon />, group: 'release', row: true, unlisted: true, run: onChoose })
+    controls.push({ key: 'stop', label: 'Stop searching', short: 'Stop', icon: <StopIcon />, group: 'request', row: true, run: () => void actions.cancelRequest(req.id, 'Search stopped') })
   } else if (a && admin && req && a.kind === 'requested') {
-    controls.push({ key: 'decline', label: 'Decline', short: 'Decline', icon: <CloseIcon />, danger: true, run: () => void actions.decline(req.id) })
+    controls.push(
+      { key: 'approve', label: 'Approve', short: 'Approve', icon: <CheckIcon />, group: 'request', lead: true, primary: true, run: () => void actions.approve(req.id) },
+      { key: 'decline', label: 'Decline', short: 'Decline', icon: <CloseIcon />, group: 'request', danger: true, row: true, run: () => void actions.decline(req.id) },
+    )
   } else if (a && !admin && req?.mine) {
-    controls.push({ key: 'cancel-request', label: 'Cancel request', short: 'Cancel request', icon: <CloseIcon />, run: () => void actions.cancelRequest(req.id) })
+    controls.push({ key: 'cancel-request', label: 'Cancel request', short: 'Cancel request', icon: <CloseIcon />, group: 'request', row: true, run: () => void actions.cancelRequest(req.id) })
   }
-  const dialog = confirm && grab && (
-    <ConfirmDialog title="Cancel this download?" confirmLabel="Cancel download" cancelLabel="Keep" tone="danger" layer="page"
-      onCancel={() => setConfirm(false)} onConfirm={() => { setConfirm(false); void actions.cancelDownload(grab.id, req?.id) }}>
-      kownip removes the download from {grab.client_name}{req ? ' and cancels the request' : ''}. It does not search again.
-    </ConfirmDialog>
+  const job = a ? jobOf(a, admin) : null
+  if (job) controls.push({ key: 'job', label: 'View job', short: 'Job', icon: <ExternalIcon />, group: 'request', run: () => void navigate(jobPath(job)) })
+  const dialog = confirm && a && grab && (
+    <CancelDownloadDialog a={a} onClose={() => setConfirm(false)}
+      onConfirm={(how) => { setConfirm(false); void actions.cancelDownload(grab.id, how) }} />
   )
   return { controls, dialog }
 }
 
-/** The selected row's acts and card while something is on the way: the main control, the round actions, Details,
-    Open in Downloads for an administrator, then the card. */
-export function RowAcquisition({ a, admin, actions, onChoose, details }: { a: EpisodeActivity; admin: boolean; actions: AcquisitionActions; onChoose?: () => void; details: ReactNode }) {
-  const { controls, dialog } = useAcquisitionControls(a, admin, actions, onChoose)
+/** Cancel download's question, as Sonarr asks it: what happens in the client (remove the download and its files, or
+    leave them there) and what follows (no blocklist and the request is cancelled; blocklist and search now; blocklist
+    only, and the request waits for the next scheduled search). A download that went wrong starts on Blocklist and
+    search. */
+function CancelDownloadDialog({ a, onClose, onConfirm }: {
+  a: EpisodeActivity; onClose: () => void; onConfirm: (how: Required<GrabRemoval>) => void
+}) {
+  const grab = a.grab!
+  const client = grab.client_name
+  const wrong = a.kind === 'failed' || a.kind === 'import_failed' || a.kind === 'stalled'
+  const [removal, setRemoval] = useState<Removal>('remove')
+  const [blocklist, setBlocklist] = useState<Blocklist>(wrong ? 'search' : 'none')
+  return (
+    <ConfirmDialog title="Cancel this download?" confirmLabel="Cancel download" cancelLabel="Keep" tone="danger" layer="page"
+      onCancel={onClose} onConfirm={() => onConfirm({ removal, blocklist })}>
+      <div className="acq-cancel">
+        <p className="acq-cancel-rel">{grab.release_title}</p>
+        <div className="acq-cancel-sec">
+          <p className="acq-cancel-h">In {client}</p>
+          <ChoiceList label={`In ${client}`} stacked value={removal} onChange={(v) => setRemoval(v as Removal)} choices={[
+            { value: 'remove', label: `Remove from ${client}`, hint: 'Deletes the download and its files.' },
+            { value: 'ignore', label: `Leave in ${client}`, hint: 'kownip stops following the download. The files stay.' },
+          ]} />
+        </div>
+        <div className="acq-cancel-sec">
+          <p className="acq-cancel-h">Blocklist</p>
+          <ChoiceList label="Blocklist" stacked value={blocklist} onChange={(v) => setBlocklist(v as Blocklist)} choices={[
+            { value: 'none', label: 'Do not blocklist', hint: a.request ? 'Cancels the request.' : 'kownip does not search again.' },
+            { value: 'search', label: 'Blocklist and search', hint: 'Blocks this release and searches for the next one now.' },
+            { value: 'only', label: 'Blocklist only', hint: a.request ? 'Blocks this release. The request waits for the next scheduled search.' : 'Blocks this release. kownip does not search now.' },
+          ]} />
+        </div>
+      </div>
+    </ConfirmDialog>
+  )
+}
+
+type Removal = Required<GrabRemoval>['removal']
+type Blocklist = Required<GrabRemoval>['blocklist']
+
+/** The selected row's acts while something is on the way: the status pill (it opens the status dialog), the labelled
+    lead action (Search now, Approve), the round actions, then Open in Downloads or View job for an administrator. */
+export function RowAcquisition({ a, admin, controls, onStatus }: { a: EpisodeActivity; admin: boolean; controls: StatusAction[]; onStatus: () => void }) {
   const job = jobOf(a, admin)
   return (
-    <>
-      <div className="td-acts">
-        <AcquisitionPrimary a={a} admin={admin} actions={actions} />
-        <span className="td-grp">
-          {controls.map((c) => (
-            <button key={c.key} type="button" className={`td-ibtn quiet${c.danger ? ' acq-danger' : ''}`} data-material="control" data-tip={c.label} aria-label={c.label} onClick={c.run}>{c.icon}</button>
-          ))}
-          {details}
+    <div className="td-acts">
+      <StatusPill a={a} onOpen={onStatus} />
+      <span className="td-grp">
+        {controls.filter((c) => c.lead).map((c) => (
+          <button key={c.key} type="button" className="td-ibtn td-details quiet" data-material="control" onClick={c.run}>{c.icon}<span>{c.label}</span></button>
+        ))}
+        {controls.filter((c) => c.row).map((c) => (
+          <button key={c.key} type="button" className={`td-ibtn quiet${c.danger ? ' acq-danger' : ''}`} data-material="control" data-tip={c.label} aria-label={c.label} onClick={c.run}>{c.icon}</button>
+        ))}
+      </span>
+      {admin && a.grab && (
+        <span className="td-end">
+          <Link to={grabDownloadsPath(a.grab.id)} className="td-ibtn quiet" data-material="control" data-tip="Open in Downloads" aria-label="Open in Downloads"><ExternalIcon /></Link>
         </span>
-        {admin && a.grab && (
-          <span className="td-end">
-            <Link to={grabDownloadsPath(a.grab.id)} className="td-ibtn quiet" data-material="control" data-tip="Open in Downloads" aria-label="Open in Downloads"><ExternalIcon /></Link>
-          </span>
-        )}
-        {job && (
-          <span className="td-end">
-            <Link to={jobPath(job)} className="td-ibtn quiet" data-material="control" data-tip="View job" aria-label="View job"><ExternalIcon /></Link>
-          </span>
-        )}
-      </div>
-      <div className="td-foot acq-foot"><AcquisitionCard a={a} /></div>
-      {dialog}
-    </>
+      )}
+      {job && (
+        <span className="td-end">
+          <Link to={jobPath(job)} className="td-ibtn quiet" data-material="control" data-tip="View job" aria-label="View job"><ExternalIcon /></Link>
+        </span>
+      )}
+    </div>
   )
+}
+
+/** The status entries of an episode's "…" menu: Status first, then every action, under its group's name. */
+export function statusMenu(controls: StatusAction[], onStatus: () => void, extra: Partial<Record<ActionGroup, MenuEntry[]>> = {}): MenuEntry[] {
+  const out: MenuEntry[] = [{ label: 'Status…', icon: <InfoIcon />, onSelect: onStatus }]
+  for (const g of ACTION_GROUPS) {
+    const items: MenuEntry[] = [
+      ...(extra[g.key] ?? []),
+      ...controls.filter((c) => c.group === g.key && !c.unlisted).map((c): MenuEntry => ({ label: c.label, icon: c.icon, onSelect: c.run })),
+    ]
+    if (items.length) out.push({ group: g.name }, ...items)
+  }
+  return out
 }
 
 /* ---- a film ---- */
@@ -267,7 +364,7 @@ export function FilmAcquisition({ a, admin, actions }: { a: EpisodeActivity; adm
   return (
     <>
       <AcquisitionPrimary a={a} admin={admin} actions={actions} />
-      {controls.map((c) => <HeroIconButton key={c.key} label={c.label} tip onClick={c.run}>{c.icon}</HeroIconButton>)}
+      {controls.filter((c) => c.row).map((c) => <HeroIconButton key={c.key} label={c.label} tip onClick={c.run}>{c.icon}</HeroIconButton>)}
       {dialog}
     </>
   )
@@ -453,15 +550,19 @@ export function StillRing({ a }: { a: EpisodeActivity }) {
     (More holds an administrator's searches), then the card as a 2×2 grid. */
 export function SheetAcquisition({ a, admin, actions, onChoose, searches = [] }: { a: EpisodeActivity; admin: boolean; actions: AcquisitionActions; onChoose?: () => void; searches?: MenuEntry[] }) {
   const { controls, dialog } = useAcquisitionControls(a, admin, actions, onChoose)
+  // Pause and Resume are the progress button at the top of the sheet. Search and Manual Search belong to a request with
+  // no download yet; once moss has one, Cancel download's dialog offers the search for another release.
+  const rowControls = controls.filter((c) => c.row && c.key !== 'pause' && c.key !== 'resume')
   const navigate = useNavigate()
   const job = jobOf(a, admin)
   const grab = admin ? a.grab : null
+  if (a.grab) searches = []
   return (
     <>
       <div className="acq-sheet-main"><AcquisitionPrimary a={a} admin={admin} actions={actions} wide /></div>
-      {(controls.length > 0 || grab || job || searches.length > 0) && (
+      {(rowControls.length > 0 || grab || job || searches.length > 0) && (
         <ActionRow label="Download actions">
-          {controls.map((c) => <LabelledAction key={c.key} label={c.short} name={c.label} icon={c.icon} onClick={c.run} />)}
+          {rowControls.map((c) => <LabelledAction key={c.key} label={c.short} name={c.label} icon={c.icon} onClick={c.run} />)}
           {grab && <LabelledAction label="Downloads" name="Open in Downloads" icon={<ExternalIcon />} onClick={() => void navigate(grabDownloadsPath(grab.id))} />}
           {job && <LabelledAction label="Job" name="View job" icon={<ExternalIcon />} onClick={() => void navigate(jobPath(job))} />}
           {searches.length > 0 && <LabelledMenu label="More" menuLabel="More for this episode" items={searches} icon={<DotsIcon />} />}

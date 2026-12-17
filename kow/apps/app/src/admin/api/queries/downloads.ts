@@ -70,7 +70,7 @@ export const useHistory = () =>
 export const useDeleteBlocked = () => useSaving(deleteBlocked, [acquisitionKeys.blocklist])
 
 export const useRemoveGrab = () =>
-  useSaving(({ grab, blocklist }: { grab: string; blocklist: boolean }) => removeGrab(grab, blocklist), [acquisitionKeys.downloadQueue, acquisitionKeys.history, acquisitionKeys.grabs, acquisitionKeys.blocklist, acquisitionKeys.requests], downloadsChanged)
+  useSaving(({ grab, blocklist }: { grab: string; blocklist: boolean }) => removeGrab(grab, { blocklist: blocklist ? 'search' : 'none' }), [acquisitionKeys.downloadQueue, acquisitionKeys.history, acquisitionKeys.grabs, acquisitionKeys.blocklist, acquisitionKeys.requests], downloadsChanged)
 
 export const useRetryGrabImport = () => useSaving(retryGrabImport, [acquisitionKeys.downloadQueue, acquisitionKeys.history, acquisitionKeys.grabs], downloadsChanged)
 export const usePauseGrab = () => useSaving(pauseGrab, [acquisitionKeys.downloadQueue, acquisitionKeys.history, acquisitionKeys.grabs], downloadsChanged)
