@@ -40,7 +40,7 @@ function PauseGroup({ usenet }: { usenet: UsenetSnapshot }) {
   const resume = useResume()
   const busy = pause.isPending || resume.isPending
   return (
-    <FormGroup title="Pause" lead="A pause holds new downloads and checks. Playback and health checks go on.">
+    <FormGroup title="Pause" lead="A pause holds downloads and their repair. Playback and health checks go on.">
       <FactList label="Pause">
         <FactRow term="Downloads">
           <span className="dlr-set-state">
