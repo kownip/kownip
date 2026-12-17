@@ -1,12 +1,12 @@
 # Builds the kownip image on every push to main and pushes it to
-# ghcr.io/kownip/kownip-server as :unstable and :sha-<7 chars>, for amd64 and arm64.
+# ghcr.io/kownip/kownip-server as :kn-dev and :sha-<7 chars>, for amd64 and arm64.
 # No :stable or version tags until versioning starts (docs/backlog.md,
 # "Versioning from commit messages").
 #
 # Each platform is built on its own native runner, in parallel (the Dockerfile
 # then compiles natively: no cross compiler, no emulation). Each build pushes its
 # image by digest only; the last job joins the two digests into the one
-# multi-platform :unstable and :sha-<7> tags.
+# multi-platform :kn-dev and :sha-<7> tags.
 #
 # The build cache is in the registry, one tag per platform
 # (:buildcache-amd64, :buildcache-arm64), overwritten on every build from main.
@@ -23,7 +23,7 @@ permissions:
   contents: read
   packages: write
 
-# One build at a time, so an older commit never overwrites :unstable after a
+# One build at a time, so an older commit never overwrites :kn-dev after a
 # newer one. A run that is waiting is replaced by a newer push, so in a burst of
 # pushes only the newest of the waiting commits gets a :sha tag.
 concurrency:
@@ -93,7 +93,7 @@ jobs:
           retention-days: 1
 
   merge:
-    name: publish :unstable
+    name: publish :kn-dev
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -117,7 +117,7 @@ jobs:
         with:
           images: ${{ env.IMAGE }}
           tags: |
-            type=raw,value=unstable
+            type=raw,value=kn-dev
             type=sha,prefix=sha-,format=short
 
       - name: Join the platforms into one tag
@@ -130,4 +130,4 @@ jobs:
             $(printf "$IMAGE@sha256:%s " *)
 
       - name: Show the result
-        run: docker buildx imagetools inspect "$IMAGE:unstable"
+        run: docker buildx imagetools inspect "$IMAGE:kn-dev"
