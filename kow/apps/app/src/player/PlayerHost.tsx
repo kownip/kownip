@@ -236,9 +236,11 @@ function Player({ session, full, stage, onMinimize, onStop, onBack, onExpand, on
   const audioNote = trackNote(stream, 'audio', audioWhy)
   const [debugInfo, setDebugInfo] = useStored(PLAYER_DEBUG_INFO)
   const [up, setUp] = useState(true)
-  // A pause brings the controls up.
+  // A pause brings the controls up, and so does the end of the opening (it held them up): the idle hide starts from there.
   const [seenPlaying, setSeenPlaying] = useState(playing)
   if (playing !== seenPlaying) { setSeenPlaying(playing); if (!playing) setUp(true) }
+  const [seenOpening, setSeenOpening] = useState(opening)
+  if (opening !== seenOpening) { setSeenOpening(opening); if (!opening) setUp(true) }
   // The room closed under this viewer (the host ended it, or they were removed): say so where they are looking. The
   // picture plays on solo.
   const farewell = useWatchTogetherSession().farewell
@@ -324,7 +326,7 @@ function Player({ session, full, stage, onMinimize, onStop, onBack, onExpand, on
     }
   }, [full])
   // The panes behind the buttons follow the picture while the controls show.
-  const shaded = full && (up || !playing)
+  const shaded = full && up
   useEffect(() => { controller.scrim(shaded ? root.current : null) }, [controller, shaded])
   useZoomCompensation(root)
 
@@ -341,15 +343,16 @@ function Player({ session, full, stage, onMinimize, onStop, onBack, onExpand, on
     hideLater()
   }
   const hideLater = () => {
-    if (hideMs > 0) idle.current = window.setTimeout(() => { if (!controller.paused && !menuUp.current) setUp(false) }, hideMs)
+    if (hideMs > 0) idle.current = window.setTimeout(() => { if (!menuUp.current) setUp(false) }, hideMs)
   }
   useEffect(() => () => window.clearTimeout(idle.current), [])
-  // Once the picture starts playing, keep controls visible for a full idle window before fading them out.
+  // After the opening, and on each play or pause, the controls stay up for a full idle window before they fade out. A
+  // paused picture hides them too, so that the viewer can see the frame.
   useEffect(() => {
-    if (!playing) return
+    if (opening) return
     window.clearTimeout(idle.current)
-    if (hideMs > 0) idle.current = window.setTimeout(() => { if (!controller.paused && !menuUp.current) setUp(false) }, hideMs)
-  }, [playing, controller, hideMs])
+    if (hideMs > 0) idle.current = window.setTimeout(() => { if (!menuUp.current) setUp(false) }, hideMs)
+  }, [playing, opening, hideMs])
 
   // Grace period: while the loading screen and the opening play button are still at it, a click or a space cannot pause
   // the picture that has just started (a click before it starts, when the browser held it back, still starts it).
@@ -465,7 +468,7 @@ function Player({ session, full, stage, onMinimize, onStop, onBack, onExpand, on
     // A menu button opens on the arrows and closes on Escape: those keys are the menu's, not volume or Stop.
     if ((e.target as HTMLElement).closest('[aria-haspopup]') && (e.key === 'ArrowUp' || e.key === 'ArrowDown' || (e.key === 'Escape' && (e.target as HTMLElement).closest('[aria-expanded="true"]')))) { wake(); return }
     // Controls that are hidden come up first, showing the icon as it is; only then does the shortcut's animation play.
-    if (!opening && !(up || !playing) && e.key in SHORTCUTS) {
+    if (!opening && !up && e.key in SHORTCUTS) {
       setLate(true)
       window.clearTimeout(lateTimer.current)
       lateTimer.current = window.setTimeout(() => setLate(false), LATE_MS)
@@ -542,7 +545,7 @@ function Player({ session, full, stage, onMinimize, onStop, onBack, onExpand, on
 
   return (
     // eslint-disable-next-line jsx-a11y/no-static-element-interactions -- it holds the controls and is not one itself: the handlers wake them, take the shortcuts and drag the corner card
-    <div ref={root} className="pl" data-mode={mode} data-up={!!failed || up || !playing || opening || undefined} data-opening={opening || undefined} data-locked={locked || undefined} data-hush={hush || undefined} data-late={late || undefined} data-boot={booting ? '' : undefined} data-pour={pouring ? '' : undefined} data-failed={failed ? '' : undefined}
+    <div ref={root} className="pl" data-mode={mode} data-up={!!failed || up || opening || undefined} data-opening={opening || undefined} data-locked={locked || undefined} data-hush={hush || undefined} data-late={late || undefined} data-boot={booting ? '' : undefined} data-pour={pouring ? '' : undefined} data-failed={failed ? '' : undefined}
       style={mode === 'mini' ? mini.style : undefined} onPointerDown={mode === 'mini' ? mini.start : undefined}
       onPointerMove={full ? (e) => { if (e.pointerType === 'mouse') wake() } : undefined} onKeyDown={full ? key : undefined} onKeyUp={full ? spaceUp : undefined} tabIndex={-1} aria-label="Player">
       {/* eslint-disable-next-line jsx-a11y/media-has-caption -- the page draws the subtitles in its own layer */}
