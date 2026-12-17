@@ -59,6 +59,8 @@ pub(super) struct Signals {
     downloads: AtomicUsize,
     /// Notified when `open` drops to 0.
     idle: tokio::sync::Notify,
+    /// Callers waiting in [`UsenetRuntime::wait_idle`] (for tests).
+    idle_waiters: tokio::sync::watch::Sender<usize>,
     /// Layout keys ([`super::layouts::layout_key`]) of files a
     /// reader zero-filled an article for, since the health check last took
     /// them.
@@ -803,13 +805,23 @@ impl UsenetRuntime {
         Activity::start(&self.signals)
     }
 
-    /// Whether any stream is open or any download runs on this downloader.
+    /// Whether any stream is open or any download runs on this downloader. A
+    /// file vod keeps open holds no stream once its readers are idle (see
+    /// [`IDLE_CLOSE`](moss_vodengine::storage::stream::IDLE_CLOSE)).
     pub fn busy(&self) -> bool {
         self.signals.open.load(Ordering::SeqCst) > 0
     }
 
     /// Returns once no stream is open and no download runs on this downloader.
     pub async fn wait_idle(&self) {
+        struct Waiting<'a>(&'a tokio::sync::watch::Sender<usize>);
+        impl Drop for Waiting<'_> {
+            fn drop(&mut self) {
+                self.0.send_modify(|n| *n -= 1);
+            }
+        }
+        self.signals.idle_waiters.send_modify(|n| *n += 1);
+        let _waiting = Waiting(&self.signals.idle_waiters);
         loop {
             let notified = self.signals.idle.notified();
             tokio::pin!(notified);
@@ -838,6 +850,13 @@ impl UsenetRuntime {
     /// probes, health checks and other downloaders are never limited.
     pub fn set_speed_limit(&self, bytes_per_second: Option<u64>) {
         self.flow.limiter.set(bytes_per_second);
+    }
+
+    /// Returns once `n` callers wait in [`wait_idle`](Self::wait_idle) (tests).
+    #[cfg(any(test, feature = "testing"))]
+    pub async fn wait_idle_waiters(&self, n: usize) {
+        let mut waiters = self.signals.idle_waiters.subscribe();
+        let _ = waiters.wait_for(|now| *now == n).await;
     }
 
     /// Returns once `n` downloads or checks wait for a pause to end (tests).

@@ -63,6 +63,7 @@
 .dt.dl-table.dlr-table td.dlr-num { text-align: right; font-variant-numeric: tabular-nums; }
 .dt.dl-table.dlr-table th.n { text-align: right; }
 .dlr-dash { color: var(--faint); }
+.dlr-readers { color: var(--muted); font-weight: 400; }
 .dlr-warn { color: var(--tone); font-weight: 500; }
 .dlr-prog { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .dlr-prog .dl-bar { flex: 1; min-width: 0; height: 4px; margin-top: 0; }

@@ -97,19 +97,11 @@ export function orderedJobs(jobs: UsenetJob[]): UsenetJob[] {
 
 // --- the streams ---------------------------------------------------------------
 
-/** The open streams in table order: those reading now first, then the idle ones, each newest first (the API gives them
-    oldest first). A player that seeks opens a new stream and leaves the old one idle, so the one playing comes first.
-    `key` tells apart two streams of one file opened in the same second. */
+/** The streamed files in table order: those reading now first, then the others, each newest first (the API gives them
+    oldest first, one entry per file). `key` is the file. */
 export function orderedStreams(streams: readonly UsenetStream[]): (UsenetStream & { key: string })[] {
-  const seen = new Map<string, number>()
-  const keyed = streams.map((s) => {
-    const base = `${s.file_id}@${s.opened_at}`
-    const n = seen.get(base) ?? 0
-    seen.set(base, n + 1)
-    return { ...s, key: n ? `${base}#${n}` : base }
-  })
   const reading = (s: UsenetStream) => (s.rate_bytes_per_second > 0 ? 0 : 1)
-  return keyed.reverse().sort((a, b) => reading(a) - reading(b))
+  return streams.map((s) => ({ ...s, key: s.file_id })).reverse().sort((a, b) => reading(a) - reading(b))
 }
 
 /** Seconds a stream has been open, never below 0 (the server's clock may run ahead of this one). */

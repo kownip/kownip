@@ -33,7 +33,7 @@ Models are in `docs/tla/<Model>.tla` with `<Model>.cfg`.
 | `SharedTranscode` | `crates/vod/src/transcode/session.rs`: `segment`, `plan_locked`, `start_locked`, `reaching_locked`, `launch`, `abandon`, `await_segment`, `segment_upload`, `store_segment`, `segment_done_locked`, `stop_locked`, `release`, `supervise`, `SourceHealth`, `WatchedFile`<br>`crates/vod/src/transcode/store.rs`: `stage`, `commit`, `open`, `has` | 596,250 |
 | `EncoderPin` | `crates/vod/src/transcode/session.rs`: `pin`, `pin_hash`, `downgrade`, `reap`, and the init path of `init` | 203 |
 | `SharedAssetLoad` | `crates/vod/src/httpx/engine.rs`: `Flight`, `Lead`, `Waiter`, `Engine::flight` | 36,337 |
-| `StreamPool` | `crates/vodengine/src/storage/stream.rs`: `Pool`, `Busy`, `BlockingReader::{pick,read_on}` | 8,077 |
+| `StreamPool` | `crates/vodengine/src/storage/stream.rs`: `Pool` (`take_stale`, `next_close`), `Busy`, `spawn_idle_close`, `BlockingReader::{pick,read_on}` | 12,483 |
 | `FastStartVerified` | `crates/usenet/src/reader/mod.rs`: `Partial`, `Served`, `check_served`, `read_partial`, `cancel`, `refetch_head`<br>`crates/download/src/fast_start/stream.rs`: `read_engine`; `store.rs`: `tee`, `poison` | 36 |
 
 The memory of decoded articles (`reader/cache.rs`) and the NNTP connections have their own models in the skill `verify-usenet`.
@@ -77,6 +77,7 @@ cargo test -p moss-usenet --locked --lib reader
 | `AtMostMaxStreams` | Many viewers of one file take all provider connections. |
 | `BusyCountsReads` | Each client that leaves makes a stream look taken for ever. |
 | `StreamInUseStaysOpen` | A viewer's read fails because the pool closed its stream. |
+| `IdlePoolLetsGo` | A file vod keeps open after the player left holds a stream: the downloader shows it as playing and stays busy, so download ahead and the background checks wait for ever. |
 | `StoreEndsClean` | Corrupt bytes stay on disk and go to every later viewer, also after a restart. |
 | `EveryRequestEnds`, `EveryReadEnds` | A viewer waits for ever. |
 
@@ -85,7 +86,7 @@ cargo test -p moss-usenet --locked --lib reader
 - `SharedTranscode`: one stream, 2 viewers with one request each, 3 segments, 3 runs, 1 source or launch failure, 1 replan. Once also without `EveryRequestEnds` for 3 viewers, 2 segments and 2 runs (530,420 states). Left out: eviction, pause and resume, the idle reaper, `close`, the concurrency cap against other files, and init uploads. All uploads of a run are assumed to arrive before `supervise` ends it (`unregister` waits for them).
 - `EncoderPin`: 3 viewers, 2 encoders. A viewer's stream counts as in use until it pauses for `idle_timeout`.
 - `SharedAssetLoad`: 3 requests, 4 loads, 1 load error. Left out: revalidation and eviction of the cached entry.
-- `StreamPool`: 3 readers with 2 reads each on 2 streams. "Nearest" and "least recently used" are any choice. Left out: the stream for small reads, and `close`.
+- `StreamPool`: 3 readers with 2 reads each on 2 streams. "Nearest" and "least recently used" are any choice. Time is not modelled: any idle stream may close (the idle timer), and it does close in the end. The pool has a reopen (on-demand files always do), so its last stream closes too. Left out: the stream for small reads, a failed reopen, and `close`.
 - `FastStartVerified`: one article in two parts, one corrupt provider before a good one. A fetch fails in full or not at all.
 - None of the models covers timing: how long a viewer waits, or whether the providers are fast enough.
 
@@ -104,6 +105,7 @@ Known limits that are by design: a whole segment that ffmpeg finishes while the 
 1. A failed source read put a cut segment in the shared cache and ended the film for the others with 404. Now `segment_upload` holds a segment that ends while the source is broken, and the run ends with the reason `source`, so waiters start again. Tests `a_failed_source_read_is_not_the_end_of_the_file`, `a_source_that_recovers_keeps_the_run`, `real_ffmpeg_never_caches_a_segment_cut_by_a_failed_read`.
 2. `reap` dropped the software pin together with the failed hardware stream while viewers used the software stream. Now only the pinned stream takes its pin along. HDR pins were never dropped and counted against `max_sessions` for ever; `pin_hash` fixes that too. Tests `reaping_a_failed_hardware_stream_keeps_the_software_pin`, `reaping_an_hdr_stream_drops_its_pin`.
 3. A corrupt article copy that another provider replaced, or whose reader left, stayed in the fast start store. Now `check_served` compares what was served with the checked article and reports it, which drops the file from the store. Tests in `crates/download/src/engine_viewers_tests.rs`.
+4. A file that vod kept open after the player left kept its streams: the pool always kept one, and closed the others only at the next read. The downloader listed them as playing and stayed busy, so download ahead waited for ever (kn-dev, 2026-12-17). Now a timer closes every idle stream `IDLE_CLOSE` after its last read (`Bug = "keeplast"` puts the old rule back). Tests `idle_streams_close_all_and_a_later_read_opens_one`, `a_file_left_open_unread_frees_the_downloader`, `a_task_goes_on_once_playback_stops_reading`.
 
 ## When code or a check changes
 

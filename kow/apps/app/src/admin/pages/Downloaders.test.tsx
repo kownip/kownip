@@ -58,10 +58,10 @@ const usenetLive = (over: Row = {}): Row => ({
 })
 
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
-const stream = (over: Row = {}): Row => ({ file_id: 'f1', name: 'Some.Film.2024.mkv', opened_at: ago(5), bytes_read: 1_200_000_000, rate_bytes_per_second: 0, ...over })
+const stream = (over: Row = {}): Row => ({ file_id: 'f1', name: 'Some.Film.2024.mkv', opened_at: ago(5), bytes_read: 1_200_000_000, rate_bytes_per_second: 0, readers: 1, ...over })
 
 const onDemandLive = (over: Row = {}): Row => {
-  const streams = [stream({ name: 'Old.Idle.mkv', opened_at: ago(40) }), stream({ file_id: 'f2', name: 'Reading.Now.mkv', opened_at: ago(12), rate_bytes_per_second: 3_100_000 }), stream()]
+  const streams = [stream({ name: 'Old.Idle.mkv', opened_at: ago(40) }), stream({ file_id: 'f2', name: 'Reading.Now.mkv', opened_at: ago(12), rate_bytes_per_second: 3_100_000, readers: 3 }), stream({ file_id: 'f3' })]
   const base = usenetLive({ client_id: 'd2', mode: 'on_demand', activity: { streams: 1, downloads: 0 }, streams, jobs: [], accounts: [accountState({ id: 'a9' })], ...over })
   delete base.paused
   delete base.resume_at
@@ -273,13 +273,13 @@ describe('a downloader page', () => {
     expect(await screen.findByText('1.0 GB of 20.0 GB')).toBeTruthy()
   })
 
-  test('Streams lists the open streams, the one reading first, then the idle ones newest first', async () => {
+  test('Streams lists the streamed files, the one reading first, then the idle ones newest first', async () => {
     use(fakeServer({ clients: [onDemand()], live: LIVE }))
     renderPage('/download/clients/d2')
     const table = await screen.findByRole('table', { name: 'Streams' })
     const rows = within(table).getAllByRole('row').slice(1)
     expect(rows.map((r) => within(r).getAllByRole('cell').map((c) => c.textContent))).toEqual([
-      ['Reading.Now.mkv', '12 min', '1.2 GB', '3.1 MB/s'],
+      ['Reading.Now.mkv · 3 readers', '12 min', '1.2 GB', '3.1 MB/s'],
       ['Some.Film.2024.mkv', '5 min', '1.2 GB', 'Idle'],
       ['Old.Idle.mkv', '40 min', '1.2 GB', 'Idle'],
     ])
@@ -291,7 +291,7 @@ describe('a downloader page', () => {
     const check = { ...(usenetLive().jobs as Row[])[0]!, id: 'k1', client_id: 'd2', name: 'Arcane.S02E01', state: 'checking', step: 'Verify', step_percent: 42 }
     use(fakeServer({ clients: [onDemand()], live: { d2: onDemandLive({ streams: [], jobs: [check] }) } }))
     renderPage('/download/clients/d2')
-    expect(await screen.findByText('Nothing is playing. A file that plays from this downloader shows here while it is open.')).toBeTruthy()
+    expect(await screen.findByText('Nothing is playing. A file that plays from this downloader shows here while a player reads it.')).toBeTruthy()
     const checks = within(screen.getByRole('region', { name: 'Checks' }))
     const row = within(checks.getByRole('table', { name: 'Checks' })).getByText('Arcane.S02E01').closest('tr')!
     // The state cell holds the whole state: the step and its percent.

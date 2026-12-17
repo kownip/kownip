@@ -50,6 +50,7 @@ struct Env {
     wake: Arc<tokio::sync::Notify>,
     /// The downloader of the test's client.
     runtime: Arc<UsenetRuntime>,
+    usenet: Arc<UsenetRuntimes>,
     _nntp: LoopbackServer,
     _folder: tempfile::TempDir,
     _root: tempfile::TempDir,
@@ -259,6 +260,7 @@ async fn env(prefix: &str) -> Env {
         series: series.id,
         wake,
         runtime,
+        usenet,
         _nntp: nntp,
         _folder: folder,
         _root: root,
@@ -379,6 +381,93 @@ async fn a_task_waits_while_a_stream_is_open() {
         Outcome::Cancelled
     );
     drop(open);
+}
+
+/// Reads `len` bytes at `at` of the posted file through vod's reader on a
+/// blocking thread, as vod does, and checks them.
+async fn play(reader: &Arc<moss_vodengine::storage::stream::BlockingReader>, at: u64, len: usize) {
+    let reader = Arc::clone(reader);
+    let read = tokio::task::spawn_blocking(move || {
+        let mut buf = vec![0u8; len];
+        reader.read_at(&mut buf, at).map(|n| (n, buf))
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    let want: Vec<u8> = (at..at + len as u64)
+        .map(|i| (i as u32 * 7 % 251) as u8)
+        .collect();
+    assert!(read == (len, want), "the bytes at {at}");
+}
+
+/// Download ahead waits while a file plays and goes on once the player stops
+/// reading, though vod keeps the file open: the reader's streams close
+/// `IDLE_CLOSE` after its last read.
+#[tokio::test]
+async fn a_task_goes_on_once_playback_stops_reading() {
+    use moss_vodengine::storage::stream::{
+        BlockingReader, Opener, Reopen, IDLE_CLOSE, POOL_STREAMS,
+    };
+    let e = env("ply").await;
+    // vod's open file of episode 1, through the app's opener.
+    let opener: Arc<dyn Opener> = Arc::new(
+        crate::streams::EngineOpener::new(tokio::runtime::Handle::current(), Arc::clone(&e.usenet))
+            .with_clients(ClientStore::new(e.db.db().clone())),
+    );
+    let file = OnDemand::Usenet {
+        file_id: e.ep1.1.clone(),
+        layout_key: e.layout.key().to_string(),
+        size: e.layout.size(),
+        name: "a.mkv".into(),
+        job: None,
+        client: Some("u0".into()),
+    };
+    let size = e.layout.size();
+    let reader = tokio::task::spawn_blocking(move || {
+        let (first, runtime) = opener.open(&file).unwrap();
+        let reopen: Reopen = Arc::new(move || {
+            opener
+                .open(&file)
+                .map(|(stream, _)| stream)
+                .map_err(|e| e.to_string())
+        });
+        BlockingReader::new(first, runtime, size).with_pool(reopen, POOL_STREAMS)
+    })
+    .await
+    .unwrap();
+    let reader = Arc::new(reader);
+    play(&reader, 0, ARTICLE).await;
+    assert!(e.runtime.busy(), "playing");
+
+    let w = Want {
+        file_id: e.movie_a.1.clone(),
+        reason: Reason::Continue,
+    };
+    let fast = Arc::clone(&e.fast);
+    let task = tokio::spawn(async move { fast.prefetch(&w, &CancellationToken::new()).await });
+    e.runtime.wait_idle_waiters(1).await;
+
+    // The player's last read, then nothing: the file stays open.
+    tokio::time::pause();
+    play(&reader, ARTICLE as u64, ARTICLE).await;
+    tokio::time::advance(IDLE_CLOSE - StdDuration::from_millis(1)).await;
+    assert!(e.runtime.busy());
+    assert!(!task.is_finished(), "it waits while the file is read");
+
+    tokio::time::advance(StdDuration::from_millis(1)).await;
+    tokio::time::timeout(StdDuration::from_millis(1), e.runtime.wait_idle())
+        .await
+        .expect("idle IDLE_CLOSE after the last read");
+    assert!(!e.runtime.busy());
+    assert_eq!(reader.streams(), 0, "the file is open with no stream");
+
+    tokio::time::resume();
+    let outcome = tokio::time::timeout(StdDuration::from_secs(30), task)
+        .await
+        .expect("download ahead goes on")
+        .unwrap()
+        .unwrap();
+    assert!(matches!(outcome, Outcome::Filled { .. }), "{outcome:?}");
 }
 
 #[tokio::test]

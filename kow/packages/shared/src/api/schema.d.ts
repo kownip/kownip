@@ -11706,9 +11706,10 @@ export interface components {
                 downloads: number;
             };
             /**
-             * @description Every playback stream open on this downloader, the oldest first;
-             *     empty in `download` mode. A player that seeks may open more than
-             *     one stream on a file.
+             * @description The files streamed from this downloader, one entry per file, the
+             *     oldest first; empty in `download` mode. A file is listed while one
+             *     of its readers reads or read less than 30 seconds ago: a file the
+             *     player left open but no longer reads drops off.
              */
             streams: components["schemas"]["UsenetStream"][];
             /** @description The article cache every downloader shares (an article is the same bytes whoever fetched it). */
@@ -11729,24 +11730,32 @@ export interface components {
             /** @description Newest first, at most 100. */
             warnings: components["schemas"]["DownloaderWarning"][];
         };
-        /** @description One playback stream open on a Usenet downloader. */
+        /**
+         * @description One file streamed from a Usenet downloader. Players of the file share
+         *     up to 4 readers (one per place being read); the entry sums them.
+         */
         UsenetStream: {
             /** @description The library file it plays. */
             file_id: string;
             /** @description The file's name in its release. */
             name: string;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description When its first reader opened, since the file was last idle.
+             */
             opened_at: string;
             /**
              * Format: int64
-             * @description Bytes the player has read from it, from the fast start store or the accounts.
+             * @description Bytes its readers have read since `opened_at`, from the fast start store or the accounts.
              */
             bytes_read: number;
             /**
              * Format: int64
-             * @description Bytes read per second, over the last 5 whole seconds.
+             * @description Bytes its readers read per second, over the last 5 whole seconds.
              */
             rate_bytes_per_second: number;
+            /** @description Readers of the file open now (at least 1). */
+            readers: number;
         };
         /** @description What one account of a Usenet downloader is doing. */
         UsenetAccountState: {
