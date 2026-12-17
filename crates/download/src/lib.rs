@@ -31,6 +31,8 @@ mod engine_prefetch_tests;
 #[cfg(test)]
 mod engine_torrent_tests;
 #[cfg(test)]
+mod engine_usenet_resume_tests;
+#[cfg(test)]
 mod engine_usenet_tests;
 #[cfg(test)]
 mod engine_viewers_tests;

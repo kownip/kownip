@@ -44,6 +44,12 @@
 (* `WriteFinish` (the last `rename` returned: `download` returns `Ok` and  *)
 (* `run` calls `set(Completed)`, which saves and fires `on_settled` when   *)
 (* the job is in the instance's map; no cancel check on the way).          *)
+(* `Checkpoint`: the download saves the job with its checkpoint (every     *)
+(* `CHECKPOINT_BYTES`, and once more when a cancel stops it, after the     *)
+(* `flush`/`sync_data` of the partial, which do not observe the cancel):   *)
+(* a `save` from the task, cancelled or not. The partial file itself is    *)
+(* not modelled: a cancel keeps it, `remove` deletes it after the task     *)
+(* ended (with `job.dir` here), `retire` deletes it with the jobs.         *)
 (*                                                                         *)
 (* Fixed = FALSE models the code before findings 3 and 4: `save()` writes  *)
 (* outside `disk_lock` without re-checking `jobs`, `remove()` neither      *)
@@ -328,6 +334,17 @@ StartDownload(e) ==
     /\ UNCHANGED <<regVars, inMem, cancelled, retries, removing, diskJob, diskData,
                    added, removed, settledCount, gateVars>>
 
+\* `download()` saves the job with its checkpoint: `checkpoint` (`save`) from the
+\* read loop, or from `keep` once a cancel stopped it. A removed job is not in the
+\* instance's map, so nothing is prepared (and `write` re-checks under `disk_lock`).
+Checkpoint(e) ==
+    /\ runPc[e] = "downloading"
+    /\ savePending[e] = "none"
+    /\ inMem[e]
+    /\ savePending' = [savePending EXCEPT ![e] = memState[e]]
+    /\ UNCHANGED <<regVars, inMem, memState, runPc, cancelled, retries, removing, diskJob,
+                   diskData, added, removed, settledCount, gateVars>>
+
 \* `download()`: `cancel.is_cancelled()` read, then a `tokio::fs` await (`create`,
 \* `write_all`, `flush`, `rename`) that the cancel does not interrupt.
 \* Fixed = FALSE: no cancel check.
@@ -495,7 +512,7 @@ Next ==
     \/ \E e \in Engines :
            StartEngine(e) \/ Stop(e) \/ AddEnter(e) \/ AddWrite(e) \/ GateOpen(e) \/ PlanUnavailableRetry(e)
            \/ PlanOkSnapshot(e) \/ SaveFlush(e)
-           \/ StartDownload(e) \/ WriteStart(e) \/ WriteBack(e) \/ WriteFinish(e)
+           \/ StartDownload(e) \/ Checkpoint(e) \/ WriteStart(e) \/ WriteBack(e) \/ WriteFinish(e)
            \/ CancelRun(e) \/ RemoveStart(e) \/ RemoveFinish(e) \/ RemoveLegacy(e)
            \/ DelBegin(e)
     \/ StopDone \/ DelWaited \/ DelRetire \/ DelNoRuntime

@@ -1635,6 +1635,8 @@ impl App {
                 &[("tasks", left.join(", "))],
             );
         }
+        // The built-in Usenet downloads stop with a checkpoint, to go on at the next start.
+        self.usenet_runtime.close().await;
         if self.owns_engine {
             if let Err(e) = self.engine.close().await {
                 errors.push(e.to_string());

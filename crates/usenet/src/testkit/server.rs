@@ -80,6 +80,9 @@ struct HeldBody {
 
 type Holds = Arc<Mutex<HashMap<String, HeldBody>>>;
 
+/// Per message-id: BODY commands received.
+type BodyCounts = Arc<Mutex<HashMap<String, usize>>>;
+
 #[derive(Clone)]
 struct Acceptor {
     articles: Arc<HashMap<String, Vec<u8>>>,
@@ -91,6 +94,7 @@ struct Acceptor {
     stats: Arc<AtomicUsize>,
     stalls: Stalls,
     holds: Holds,
+    asked: BodyCounts,
 }
 
 impl Acceptor {
@@ -109,6 +113,7 @@ impl Acceptor {
                     stats: Arc::clone(&self.stats),
                     stalls: Arc::clone(&self.stalls),
                     holds: Arc::clone(&self.holds),
+                    asked: Arc::clone(&self.asked),
                 };
                 // A failed connection only affects the test that owns it.
                 tokio::spawn(async move {
@@ -258,6 +263,7 @@ impl LoopbackServer {
             stats: Arc::default(),
             stalls: Arc::default(),
             holds: Arc::default(),
+            asked: Arc::default(),
         };
         Ok(Self {
             addr,
@@ -302,6 +308,18 @@ impl LoopbackServer {
     #[must_use]
     pub fn body_commands(&self) -> usize {
         self.bodies.load(Ordering::SeqCst)
+    }
+
+    /// BODY commands received for `message_id` across all connections.
+    #[must_use]
+    pub fn body_commands_for(&self, message_id: &str) -> usize {
+        self.acceptor
+            .asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(message_id)
+            .copied()
+            .unwrap_or(0)
     }
 
     /// STAT commands received across all connections.
@@ -386,6 +404,7 @@ struct Limit {
     stats: Arc<AtomicUsize>,
     stalls: Stalls,
     holds: Holds,
+    asked: BodyCounts,
 }
 
 async fn delay(duration: Duration) {
@@ -434,6 +453,12 @@ async fn serve<S: AsyncRead + AsyncWrite>(
                 }
                 delay(impairment.response_delay).await;
                 let id = arg.trim().trim_start_matches('<').trim_end_matches('>');
+                *limit
+                    .asked
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .entry(id.to_owned())
+                    .or_default() += 1;
                 let hold = limit
                     .holds
                     .lock()
