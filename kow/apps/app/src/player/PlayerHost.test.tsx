@@ -14,7 +14,7 @@ import { SyncContext, type RoomSync } from './transport'
 import { WatchTogetherContext, type WatchTogether } from '../watch-together/useWatchTogether'
 import { makeWatchTogether, makeMember, makeRoom } from '../watch-together/testing'
 import type { PlaybackSegment } from './segments'
-import { DOUBLE_TAP_MS, EP_HOVER_MS, TALLY_MS } from './host/constants'
+import { DOUBLE_TAP_MS, EP_HOVER_MS, TALLY_MS, TAP_ACT_MS } from './host/constants'
 
 const NO_SEGMENTS: PlaybackSegment[] = []
 
@@ -700,15 +700,44 @@ describe('PlayerHost', () => {
     expect(document.querySelector('.pl-side-hop')).toHaveAttribute('data-dir', '-1')
     await advance(TALLY_MS + 300)
     tapVideo('touch', 800)
-    await advance(DOUBLE_TAP_MS - 50)
+    await advance(TAP_ACT_MS - 50)
     expect(root()).not.toHaveAttribute('data-up')
     await advance(60)
     expect(root()).toHaveAttribute('data-up')
+    await advance(DOUBLE_TAP_MS)
     tapVideo('touch', 800)
-    await advance(DOUBLE_TAP_MS + 10)
+    await advance(TAP_ACT_MS + 10)
     expect(root()).not.toHaveAttribute('data-up')
     expect(pauseMock).not.toHaveBeenCalled()
     expect(playMock).not.toHaveBeenCalled()
+  })
+
+  it('a second tap after the controls came up still seeks within DOUBLE_TAP_MS, and puts the controls back as they were', async () => {
+    await opened()
+    mockVideoRect()
+    await advanceUntil(() => !root().hasAttribute('data-up'), IDLE_WAIT)
+    setTime(video(), 100)
+    // Controls hidden: the first tap shows them at TAP_ACT_MS; the second tap seeks and hides them again.
+    tapVideo('touch', 800)
+    await advance(TAP_ACT_MS + 50)
+    expect(root()).toHaveAttribute('data-up')
+    tapVideo('touch', 800)
+    expect(video().currentTime).toBe(110)
+    expect(root()).not.toHaveAttribute('data-up')
+    expect(document.querySelector('.pl-side-hop')).toHaveTextContent('+10s')
+    // After DOUBLE_TAP_MS the window is closed: the next tap is a new single tap, not a seek.
+    await advance(TALLY_MS + 300)
+    tapVideo('touch', 800)
+    await advance(DOUBLE_TAP_MS + 10)
+    expect(root()).toHaveAttribute('data-up')
+    expect(video().currentTime).toBe(110)
+    // Controls up: the first tap hides them at TAP_ACT_MS; the second tap seeks and shows them again.
+    tapVideo('touch', 200)
+    await advance(TAP_ACT_MS + 50)
+    expect(root()).not.toHaveAttribute('data-up')
+    tapVideo('touch', 200)
+    expect(video().currentTime).toBe(100)
+    expect(root()).toHaveAttribute('data-up')
   })
 
   it('double-tap when controls are up seeks and keeps controls up without a duplicate side tally', async () => {

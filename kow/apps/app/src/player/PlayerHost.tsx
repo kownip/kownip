@@ -398,9 +398,9 @@ function Player({ session, full, stage, onMinimize, onStop, onBack, onExpand, on
       if (!touch) { if (hush) pauseLoading(); else toggle(); return }
       if (wasUp) { window.clearTimeout(idle.current); setUp(false) } else wake()
     },
-    onSeek: (side) => {
+    onSeek: (side, wasUp) => {
       skip(side === 'left' ? -skipSeconds : skipSeconds)
-      if (up) wake()
+      if (wasUp) wake(); else { window.clearTimeout(idle.current); setUp(false) }
     },
   })
   const showHud = (level: number, off: boolean) => {
@@ -630,9 +630,8 @@ function Player({ session, full, stage, onMinimize, onStop, onBack, onExpand, on
           )}
           {toast && <div className="kow-glass kow-glass--toast pl-toast" data-material="toast" role="status">{toast}</div>}
           {hop && !shaded && (
-            <div key={hop.dir} className="kow-glass kow-glass--toast pl-side-hop" data-material="toast" data-dir={hop.dir} data-done={hop.done || undefined} aria-hidden="true">
-              <span key={hop.n} className="pl-hop" data-dir={hop.dir}>{hop.dir < 0 ? <SkipBackIcon seconds={skipSeconds} /> : <SkipForwardIcon seconds={skipSeconds} />}</span>
-              <b key={`t-${hop.n}`}>{hop.dir < 0 ? '−' : '+'}{hop.total}s</b>
+            <div key={hop.dir} className="pl-side-hop" data-dir={hop.dir} data-done={hop.done || undefined} aria-hidden="true">
+              <span key={hop.n}>{hop.dir < 0 ? '−' : '+'}{hop.total}s</span>
             </div>
           )}
 
