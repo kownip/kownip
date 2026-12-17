@@ -558,17 +558,12 @@ impl Store {
 
     /// Stores the pause of client `id` in its body; nothing else changes.
     pub async fn set_pause(&self, id: &str, pause: Pause) -> Result<Stored<ClientSettings>, Error> {
-        let mut stored = self.get_client(id).await?;
-        stored.settings.paused = pause.paused();
-        stored.settings.resume_at = pause.resume_at().map(|at| at.0);
-        let body = serde_json::to_string(&stored.settings).expect("settings are JSON");
-        self.db
-            .query("UPDATE download_clients SET body = ? WHERE id = ?")
-            .bind(body)
-            .bind(id)
-            .execute(&self.db)
-            .await?;
-        self.get_client(id).await
+        self.change_client(id, |s| {
+            s.paused = pause.paused();
+            s.resume_at = pause.resume_at().map(|at| at.0);
+            true
+        })
+        .await
     }
 
     /// Clears the pause of client `id` when it was for a set time that has
@@ -580,12 +575,52 @@ impl Store {
         id: &str,
         now: Timestamp,
     ) -> Result<Stored<ClientSettings>, Error> {
-        let stored = self.get_client(id).await?;
-        let s = &stored.settings;
-        if s.paused && s.resume_at.is_some_and(|at| at <= now.0) {
-            return self.set_pause(id, Pause::Running).await;
+        self.change_client(id, |s| {
+            let ran_out = s.paused && s.resume_at.is_some_and(|at| at <= now.0);
+            if ran_out {
+                s.paused = false;
+                s.resume_at = None;
+            }
+            ran_out
+        })
+        .await
+    }
+
+    /// Makes `change` to the stored body of client `id` and writes it only over
+    /// the body it read: a save that lands between the read and the write (a new
+    /// set of accounts, whose passwords it seals in the secret) makes the write
+    /// match no row, and the change is made again on the saved body. So a write
+    /// of a few fields never puts back the rest of an older body. `change`
+    /// returns whether it changed anything; when not, nothing is written.
+    async fn change_client(
+        &self,
+        id: &str,
+        mut change: impl FnMut(&mut ClientSettings) -> bool,
+    ) -> Result<Stored<ClientSettings>, Error> {
+        loop {
+            let read: String = self.row(Table::Clients, id).await?.get("body")?;
+            let mut settings: ClientSettings =
+                serde_json::from_str(&read).map_err(|e| Error::Corrupt {
+                    id: id.to_string(),
+                    message: e.to_string(),
+                })?;
+            if !change(&mut settings) {
+                return self.get_client(id).await;
+            }
+            let body = serde_json::to_string(&settings).expect("settings are JSON");
+            let written = self
+                .db
+                .query("UPDATE download_clients SET body = ? WHERE id = ? AND body = ?")
+                .bind(body)
+                .bind(id)
+                .bind(&read)
+                .execute(&self.db)
+                .await?;
+            if written > 0 {
+                return self.get_client(id).await;
+            }
+            // Saved (or deleted) since the read: `row` says which on the next turn.
         }
-        Ok(stored)
     }
 
     /// Seals the passwords of each built-in Usenet client as the map of
@@ -598,27 +633,54 @@ impl Store {
     pub async fn reseal_account_passwords(&self) -> Result<usize, Error> {
         let mut done = 0;
         for client in self.list_clients().await? {
+            if self.reseal_client(&client.id).await? {
+                done += 1;
+            }
+        }
+        Ok(done)
+    }
+
+    /// [`reseal_account_passwords`](Self::reseal_account_passwords) for client
+    /// `id`. The secret is written only over the body and secret it was made
+    /// from: a save between (new accounts, their passwords sealed as a map)
+    /// makes the write match no row, and the client is read again.
+    async fn reseal_client(&self, id: &str) -> Result<bool, Error> {
+        let key = self.db.sealing_key();
+        loop {
+            let row = match self.row(Table::Clients, id).await {
+                Err(Error::NotFound) => return Ok(false),
+                row => row?,
+            };
+            let client: Stored<ClientSettings> = scan(&row, Table::Clients, key.as_deref())?;
             let s = &client.settings;
             if s.client_kind() != moss_download::ClientKind::BuiltinUsenet
                 || client.secret_unreadable
                 || AccountPasswords::parse(&client.secret).is_some()
             {
-                continue;
+                return Ok(false);
             }
             let mut passwords = AccountPasswords::default();
             if let Some(first) = s.accounts.first() {
                 passwords.set(&first.id, client.secret.reveal());
             }
-            let sealed = self.seal(Table::Clients, &client.id, &passwords.to_secret())?;
-            self.db
-                .query("UPDATE download_clients SET secret = ? WHERE id = ?")
+            let sealed = self.seal(Table::Clients, id, &passwords.to_secret())?;
+            let read_body: String = row.get("body")?;
+            let read_secret: String = row.get("secret")?;
+            let written = self
+                .db
+                .query(
+                    "UPDATE download_clients SET secret = ? WHERE id = ? AND body = ? AND secret = ?",
+                )
                 .bind(sealed)
-                .bind(&client.id)
+                .bind(id)
+                .bind(read_body)
+                .bind(read_secret)
                 .execute(&self.db)
                 .await?;
-            done += 1;
+            if written > 0 {
+                return Ok(true);
+            }
         }
-        Ok(done)
     }
 
     // --- library default profiles -------------------------------------
