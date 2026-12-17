@@ -600,6 +600,45 @@ describe('PlayerHost', () => {
     }
   })
 
+  // The picks of the verify-kownip journey player-controls (pc-remux-track, then pc-menu.Audio.pick-1 to pick-3).
+  it('picks one after another: each asks moss for its track of the file, only that row is ticked, and the track that plays asks nothing', async () => {
+    const audio = (number: number, language: string, codec: string, channels: number, isDefault: boolean) => ({ type: 'audio', number, language, codec, channels, default: isDefault, forced: false })
+    const tracks = [audio(1, 'en', 'eac3', 6, true), audio(2, 'en', 'ac3', 2, false), audio(3, 'fr', 'aac', 2, false)]
+    vi.mocked(loadFiles).mockResolvedValue({ kind: 'movie', files: [{ id: 'f1', playable: true, tracks }] } as never)
+    // As moss does: a track pick plays that track, a language plays the first track in it, and no pick plays the default.
+    vi.mocked(requestPlayback).mockImplementation(async (_id, choice) => {
+      const pick = choice?.audio as { track: number } | { language: string } | string | undefined
+      const lang = typeof pick === 'string' ? pick : pick && 'language' in pick ? pick.language : undefined
+      const played = pick && typeof pick === 'object' && 'track' in pick ? pick.track : (tracks.find((t) => t.language === lang)?.number ?? 1)
+      return { url: `/stream/a${played}.m3u8`, mode: 'remux', file_id: 'f1', segments: NO_SEGMENTS, tracks: { audio: played }, next_episode: null, next_missing: null } as never
+    })
+    const ticks = () => screen.getAllByRole('menuitemradio').map((o) => o.getAttribute('aria-checked'))
+    const pick = async (row: number) => {
+      key('a')
+      fireEvent.click(screen.getAllByRole('menuitemradio')[row]!)
+      await advance(0)
+    }
+    try {
+      await opened()
+      for (const [row, number] of [[2, 3], [0, 1], [1, 2]] as const) {
+        const asked = vi.mocked(requestPlayback).mock.calls.length
+        await pick(row)
+        expect(vi.mocked(requestPlayback).mock.calls.length, `a pick of track ${number} asks once`).toBe(asked + 1)
+        expect(vi.mocked(requestPlayback).mock.lastCall?.[1]).toMatchObject({ audio: { track: number, fileId: 'f1' }, fileId: 'f1' })
+        key('a')
+        expect(ticks()).toEqual(['false', 'false', 'false'].map((v, i) => (i === row ? 'true' : v)))
+        key('Escape')
+        await advance(0)
+      }
+      const asked = vi.mocked(requestPlayback).mock.calls.length
+      await pick(1)
+      expect(vi.mocked(requestPlayback).mock.calls.length).toBe(asked)
+    } finally {
+      vi.mocked(loadFiles).mockResolvedValue({ files: [] } as never)
+      answerWith({})
+    }
+  })
+
   describe('the file that plays', () => {
     const track = (type: string, number: number, language: string, codec = 'aac') => ({ type, number, language, codec, default: false, forced: false, channels: 2 })
     // kow's first playable file (an edition) is not the file moss picks (the one without an edition).
