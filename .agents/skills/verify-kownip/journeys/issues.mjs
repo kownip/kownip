@@ -32,7 +32,7 @@ export default async function issues({ page, open, app, expect, step, evidence, 
   /** Opens Report a problem from `trigger`'s menu, picks `problem`, writes `note`, sends, and returns moss's answer. */
   const report = async (label, openMenu, problem, note) => {
     await openMenu()
-    await page.getByRole('menuitem', { name: 'Report a problem…' }).click()
+    await page.getByRole('menuitem', { name: 'Report a problem', exact: true }).click()
     const dialog = page.getByRole('alertdialog', { name: 'Report a problem' })
     await expect(dialog).toBeVisible()
     await expect(dialog.getByRole('button', { name: 'Send' })).toBeDisabled() // nothing picked yet

@@ -5,8 +5,14 @@ release, and imports it on demand: the library lists the film, but nothing is wr
 `stream_sources` row and a post list in `<data>/usenet/layouts/`). A viewer then plays the film, and the picture
 moves from the start and after a seek to the middle.
 
+Each drive uses a different 4K film (the rotation below), so a drive can find a fault that no fixed film shows.
+
 ## Sub-features
 
+- `rot-cleanup` the drive first deletes what an earlier drive of this run added to `Movies 4K`: the titles with their
+  files (`DELETE /api/v1/admin/movies/<id>?delete_files=true`), open grabs and open requests.
+- `rot-pick` the drive takes a film from `films-4k.json` that no earlier drive used (`bin/rotation.mjs`) and names
+  it in `steps.log` and `rot-pick.json`.
 - `add-request` the search card of a film that is not in a library: Request… → Request movie, Quality profile
   `Ultra-HD`, Library `Movies 4K`, Request. `POST /api/v1/requests` answers with the request.
 - `add-import` the request's grab reaches `imported` (`GET /api/v1/admin/grabs?request=<id>`), and the library
@@ -18,7 +24,8 @@ moves from the start and after a seek to the middle.
 ## How to get to it (user POV)
 
 - Admin: search for the film, open its card under "Not in your library", Request…, choose the profile, Request.
-- Viewer: search for the film, open it, Play. Seek with the Seek slider.
+- Viewer: search for the film, choose it under "In your library", Open in its details dialog, Play. Seek with the
+  Seek slider.
 
 ## Driving it with verify-kownip
 
@@ -27,8 +34,10 @@ Preconditions:
 - A run from `launch --usenet` that `doctor` reports as ready. The seed has a Usenet client and indexers that find
   the film (`launch` sets `on_demand` on every copied client). The `Quality profile` field needs `request_advanced`,
   which the admin has.
-- The default film is `Avengers: Endgame` (query `Avengers Endgame`). `VERIFY_MOVIE` and `VERIFY_MOVIE_QUERY` choose
-  another one; it must have a 2160p release on the indexers.
+- The film comes from the rotation: `films-4k.json` (the pool) and `kow/e2e/.state/verify-kownip/rotation.json` (the
+  used list, git-ignored; `VERIFY_ROTATION` names another file). A drive takes a film this feature never used, else
+  the one used longest ago, and writes the outcome (`pass`, or `fail` with the triage) on its used-list entry.
+  `VERIFY_MOVIE` and `VERIFY_MOVIE_QUERY` choose a film by hand; such a drive does not touch the used list.
 
 Journey: `journeys/watch-on-demand-4k.mjs`. Run it per browser engine:
 
@@ -38,9 +47,13 @@ node --no-warnings $V drive watch-on-demand-4k                         # Google 
 VERIFY_BROWSER=webkit node --no-warnings $V drive watch-on-demand-4k   # Safari's engine (an SDR display)
 ```
 
-A second drive in the same run finds the film requested and imported: `add-request` then fails at the card (the
-film is in the library). For another engine after the first drive, play the same title with a journey that starts
-at `watch-start`, or `stop` and `launch --usenet` again.
+A second drive in the same run deletes the first drive's film (`rot-cleanup`) and takes the next film. `stop` deletes
+the run's temp folder, so nothing of a drive outlives the run.
+
+Triage: a failure is never skipped or retried. `steps.log` gets a `TRIAGE` line and `triage.json` names the side:
+`release/indexer` when no release was grabbed, or the grab failed or stalled in the download (the release or the
+indexer is at fault); `product` from the import on (moss or kow is at fault). Read the evidence before you agree with
+the side: a grab can fail on a moss bug too.
 
 Proof: `add-request.json` (the request), `add-import.grab.json` (state `imported`, the release),
 `add-import.library-folder.json` (empty), `watch-start.playback.json` (mode and what is remuxed or converted),
@@ -48,6 +61,11 @@ Proof: `add-request.json` (the request), `add-import.grab.json` (state `imported
 screenshots of each step. On a player error the journey saves `<step>-error.png` with the technical details open.
 
 ## Gotchas
+
+- 2026-12-17: the journey clicked a search hit and expected the title page. Since `8340a2bc` (2026-12-15) a hit
+  opens a details dialog; the journey now clicks Open in it, inside the "In your library" region.
+- A pool title can start another title (`Dune`, `Dune: Part Two`): the journey matches the title followed by no `:` or
+  letter.
 
 - The import takes about a minute with `verify: header` (launch sets it). A grab that fails is reported with its
   state and message; the indexers' daily grab limits apply.
@@ -70,3 +88,14 @@ screenshots of each step. On a player error the journey saves `<step>-error.png`
   the master first and plays an HDR-only stream with hls.js; other streams keep native HLS. WebKit now passes at
   3840x2160 and seeks; Chrome is unchanged (passes, video passed through). Headless WebKit reports no HDR display,
   so it matches Safari on an SDR display only. Safari itself is checked by hand.
+- App bug (2026-12-17, open): Top Gun: Maverick was requested in Ultra-HD on `launch --usenet` (run
+  `2026-12-17T18-25-58`), and no grab was made in 20 min. The request's search job ended in 6 ms with `wanted 0,
+  searched 0`. An interactive search with the same profile finds 90 fitting releases (2 indexers, no errors), so the
+  triage is product. The request search builds the film's item and keeps it only when it is not covered and
+  `Item::wanted(profile)` (`crates/acquisition/src/titles.rs:1192-1217`, `search_request`); that kept nothing. The
+  wanted sweep then logs `title search: no quality profile` for the film. The film has no profile of its own,
+  `Movies 4K` has no library profile and the run has no server default, so `profile()` falls through
+  (`titles.rs:613-631`). That text is now the request's reason.
+- When no grab is made, the journey runs the same search itself, with the request's profile, through
+  `POST /admin/release-searches`. It grabs nothing. If a release fits, the triage is `product`; if none fits, it is
+  `release/indexer` (`add-import.no-grab.json`). Before 2026-12-17 every missing grab was `release/indexer`.

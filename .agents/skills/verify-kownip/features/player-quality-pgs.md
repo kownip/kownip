@@ -24,7 +24,7 @@ and the menu showed a 4K file as "1080p".
 
 ## How to get to it (user POV)
 
-- Search a title, open it, Play (an episode: its series page → the season chip → `Play <title>`).
+- Search a title, choose it under "In your library", Open in its details dialog, Play (an episode: its series page → the season chip → `Play <title>`).
 - In the player: the `Playback settings` button (sliders icon) → the tab `Video quality` or `Subtitles`.
 
 ## Driving it with verify-kownip

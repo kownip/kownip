@@ -14,9 +14,10 @@ Library settings. The pages of a series, a title and a file open under that tab.
   On a phone, Back on a series goes to the tab; on a wide screen the link over the title does.
 - `seg-edit` an intro set by hand shows as used and locked, and the viewer's `GET /items/{id}/segments` has it. Reset
   removes the edit and the lock.
-- `seg-title` the "…" menu of an episode has "Intro and credits…" for an admin, and the series' More menu has
-  "Intro and Credits". The dialog shows the episode's times. Check this episode and Check the entire series
-  start a `segments.now` job, and the dialog follows it. The automatic choice changes the series' rule. Set times or Change times opens the file's page.
+- `seg-title` the "…" menu of an episode has "Intro/Credits" for an admin, and the series' More menu has
+  "Intro/Credits" (this map said "Intro and credits…" until 2026-12-17). The dialog
+  "Intro/Credits" shows the episode's times. Check this episode and Check the entire series
+  start a `segments.now` job, and the dialog follows it. The automatic choice changes the series' rule. Set times or Change times opens the "Change times" editor in the same dialog: a timeline per segment with a strip of frames, edges to drag, and 1-second steps.
 - `seg-old-links` `/segments`, `/segments/settings` and `/segments/files/:id` open the same pages under the tab. The query is kept.
 
 ## How to get to it (user POV)

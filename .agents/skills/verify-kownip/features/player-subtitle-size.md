@@ -8,7 +8,7 @@ bars. libass (override off) draws on the same box.
 
 ## Sub-features
 
-- `sub-size-play` the series plays from its title page.
+- `sub-size-play` the series opens from search (details dialog, Open) and plays from its title page.
 - `sub-size-track` Playback settings → Subtitles lists the file's ASS tracks; the English one is picked.
 - `sub-size-cue` a cue shows in the viewer's style (`.kow-subtitle`).
 - `sub-size-window` at 1280x720, 700x1100, 1500x500 and 1280x720 again, the cue layer's box is the picture's box (±1 px),

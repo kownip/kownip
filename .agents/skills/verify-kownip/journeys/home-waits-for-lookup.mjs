@@ -1,7 +1,7 @@
 // Feature map: features/home-waits-for-lookup.md. A new title stays off Home until its first metadata lookup ends;
 // the library page lists it at once; Home then fills in with no reload.
 // Run (after `launch --fresh`): node <skill>/bin/verify-kownip.mjs drive home-waits-for-lookup
-import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { spawn } from 'node:child_process'
 
@@ -62,7 +62,9 @@ export default async function homeWaitsForLookup({ page, api, app, expect, step,
   await page.goto(app('/'))
   await page.locator('.hm-main').waitFor({ timeout: 30000 })
   // A new process, in its own session so it outlives this drive. `stop` kills it by the pid in the state file.
-  const bin = join(process.cwd(), 'target/debug/tmdb-stub')
+  // The binary `launch` started (state.stubBin): the checkout the drive runs from may have no build of its own.
+  const bin = run.stubBin
+  if (!bin || !existsSync(bin)) throw new Error(`no tmdb-stub binary in the run's state (${bin}): stop, then launch --fresh again`)
   const child = spawn('sh', ['-c', `nohup "${bin}" -addr 127.0.0.1:${run.stubPort} </dev/null >/dev/null 2>&1 & echo $!`], { stdio: ['ignore', 'pipe', 'ignore'] })
   let pid = ''
   child.stdout.on('data', (d) => { pid += d })

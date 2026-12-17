@@ -39,7 +39,7 @@ export default async function playerDebugInfo({ page, app, expect, step, evidenc
   await expect(value('Player', 'Engine')).toHaveText(/^HLS\.js \d|^Browser$/)
   await expect(value('Source file', 'Resolution')).toHaveText('640 × 360')
   await expect(value('Source file', 'Video')).toHaveText('H.264')
-  await expect(value('Stream', 'Video')).toHaveText(/^H\.264 · (Direct play|Transcoding)/)
+  await expect(value('Stream', 'Video')).toHaveText(/^H\.264 · (Direct play|Direct stream|Transcoding)/) // trackNote.ts: direct, remux, transcode
   await evidence(page, 'pd-on')
 
   step('pd-stays: the panel stays when the controls hide, its numbers change, and it is clear of the seek bar')

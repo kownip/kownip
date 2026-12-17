@@ -34,3 +34,6 @@ node --no-warnings $V drive admin-user   # about 2 minutes
 
 - A play shows within one recorder pass (30 s), so `usr-data` waits for it.
 - The journey puts the viewer's name back at the end. After a failure between `usr-edit` and the end, `launch` again.
+- Since #77 (2026-12-17) the page is zoomed by `--hero-scale` above the phone layout. The crumb's chevron hangs 4 page
+  pixels left of the page by design, so the out-of-the-page check allows 4 times the zoom. An empty loading skeleton
+  line (`span.sk`) is not text that is cut, so the ellipsis check skips elements with no text.

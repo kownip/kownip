@@ -1,20 +1,44 @@
 // Feature map: features/watch-on-demand-4k.md. A new server gets a 4K film by a request, imports it on demand
 // (nothing on disk), and the film plays and seeks in the browser.
 // Run after `launch --usenet`: node <skill>/bin/verify-kownip.mjs drive watch-on-demand-4k
-// VERIFY_MOVIE and VERIFY_MOVIE_QUERY choose another film (default: Avengers: Endgame, a 4K HDR remux on the indexers).
+// Each drive takes a 4K film that no earlier drive used (films-4k.json, bin/rotation.mjs) and first deletes the film of
+// the previous drive in this run. VERIFY_MOVIE and VERIFY_MOVIE_QUERY choose a film by hand instead.
 import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { pickFilm, recordOutcome } from '../bin/rotation.mjs'
 
-const MOVIE = process.env.VERIFY_MOVIE ?? 'Avengers: Endgame'
-const QUERY = process.env.VERIFY_MOVIE_QUERY ?? 'Avengers Endgame'
+const FEATURE = 'watch-on-demand-4k'
 const PROFILE = 'Ultra-HD'
 const LIBRARY = 'Movies 4K'
 const GRAB_MINUTES = 20
 
-export default async function watchOnDemand4k({ page, open, app, expect, step, evidence, saveJson, api, state }) {
+export default async function watchOnDemand4k({ page, open, app, expect, step, evidence, saveJson, api, state, evidenceDir }) {
   if (!state.usenet) throw new Error('this journey needs `launch --usenet` (a Usenet client and indexers)')
   const admin = await api('admin')
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+  step('rot-cleanup: delete what an earlier drive in this run added to Movies 4K (titles with their files, open grabs and requests)')
+  const lib = (await admin.get('/api/v1/libraries')).items.find((l) => l.name === LIBRARY)
+  const deleted = []
+  for (const r of (await admin.get('/api/v1/requests')).items.filter((r) => r.library_id === lib.id)) {
+    if (r.grab_id) await admin.del(`/api/v1/admin/grabs/${r.grab_id}?blocklist=none&removal=remove`).catch(() => {}) // a closed grab is 409
+    if (['pending', 'wanted', 'grabbed'].includes(r.state)) await admin.del(`/api/v1/requests/${r.id}`)
+  }
+  for (const t of (await admin.get(`/api/v1/libraries/${lib.id}/titles`)).items) {
+    await admin.del(`/api/v1/admin/movies/${t.id}?delete_files=true`)
+    deleted.push(t.title)
+  }
+  saveJson('rot-cleanup', { deleted })
+
+  const film = process.env.VERIFY_MOVIE ? { title: process.env.VERIFY_MOVIE, query: process.env.VERIFY_MOVIE_QUERY ?? process.env.VERIFY_MOVIE }
+    : pickFilm(FEATURE, state.run ?? evidenceDir)
+  const MOVIE = film.title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const QUERY = film.query
+  step(`rot-pick: this drive's film is ${film.title}${film.year ? ` (${film.year})` : ''}`)
+  saveJson('rot-pick', film)
+  // A failure is triaged: release/indexer when no release was found or the grab failed in the download; product otherwise.
+  let side = 'product'
+  try {
 
   step('add-request: as the admin, request the film in the Ultra-HD profile from its search card')
   const adminPage = await open('admin')
@@ -22,7 +46,7 @@ export default async function watchOnDemand4k({ page, open, app, expect, step, e
   await adminPage.goto(app(`/search?q=${encodeURIComponent(QUERY)}`))
   await online
   const notOwned = adminPage.getByRole('region', { name: 'Not in your library' })
-  await notOwned.getByRole('button', { name: new RegExp(`^${MOVIE}`) }).first().click()
+  await notOwned.getByRole('button', { name: new RegExp(`^${MOVIE}(?![:\\w])`) }).first().click()
   const card = adminPage.getByRole('dialog', { name: new RegExp(MOVIE) })
   await expect(card).toBeVisible()
   await card.getByRole('button', { name: 'Request…' }).click()
@@ -51,6 +75,17 @@ export default async function watchOnDemand4k({ page, open, app, expect, step, e
     if (grab && ['failed', 'import_failed', 'lost', 'removed'].includes(grab.state)) break
   }
   saveJson('add-import.grab', grab ?? null)
+  if (grab && (['failed', 'lost'].includes(grab.state) || ['grabbed', 'downloading'].includes(grab.state))) side = 'release/indexer'
+  if (!grab) {
+    // No grab: ask the indexers the same question with the request's profile (a search only, nothing is grabbed). If a
+    // release fits, moss had one to take and did not: product. If none fits: release/indexer.
+    const asked = await admin.post('/api/v1/admin/release-searches', { kind: 'movie', profile_id: request.profile_id, title: film.title, year: film.year }).catch((e) => ({ error: String(e) }))
+    const fits = (asked.releases ?? []).filter((x) => !(x.rejections ?? []).length).map((x) => x.title)
+    const now = (await admin.get('/api/v1/requests')).items.find((r) => r.id === request.id)
+    const job = now?.job_id ? await admin.get(`/api/v1/jobs/${now.job_id}`).catch(() => null) : null // its search: wanted, searched, grabbed
+    saveJson('add-import.no-grab', { fitting: fits.slice(0, 10), fittingCount: fits.length, indexerErrors: asked.indexer_errors ?? asked.error, request: now, job })
+    side = fits.length ? 'product' : 'release/indexer'
+  }
   if (grab?.state !== 'imported') throw new Error(`the grab did not import: ${grab ? `${grab.state} ${grab.message ?? ''} (${grab.release_title})` : 'no grab was made'}`)
   const onDisk = readdirSync(join(state.root, 'movies'), { recursive: true }).filter((f) => /\.\w+$/.test(String(f)))
   saveJson('add-import.library-folder', onDisk)
@@ -58,8 +93,12 @@ export default async function watchOnDemand4k({ page, open, app, expect, step, e
 
   step('watch-start: the viewer opens the film from search and presses Play; the picture moves')
   const playback = page.waitForResponse((r) => /\/api\/v1\/items\/[^/]+\/playback$/.test(r.url()) && r.request().method() === 'POST', { timeout: 120_000 })
+  side = 'product'
   await page.goto(app(`/search?q=${encodeURIComponent(QUERY)}`))
-  await page.getByRole('button', { name: new RegExp(`^${MOVIE}`) }).first().click()
+  // A search hit opens the details dialog; its Open link goes to the title page. Online results load first: scope
+  // the click to "In your library".
+  await page.getByRole('region', { name: 'In your library', exact: true }).getByRole('button', { name: new RegExp(`^${MOVIE}(?![:\\w])`) }).first().click()
+  await page.getByRole('dialog').getByRole('link', { name: 'Open', exact: true }).click()
   await expect(page).toHaveURL(/#\/title\/[^/?]+/)
   await evidence(page, 'watch-title')
   await page.getByRole('button', { name: /^(Play|Resume|Continue)/ }).first().click()
@@ -106,4 +145,12 @@ export default async function watchOnDemand4k({ page, open, app, expect, step, e
   const seeked = await playsFrom(await video.evaluate((v) => v.currentTime), 'watch-seek')
   saveJson('watch-seek.video', { started, seeked, duration: facts.duration })
   await evidence(page, 'watch-seek')
+  if (!film.year) return
+  recordOutcome(FEATURE, film.title, { outcome: 'pass', release: grab.release_title })
+  } catch (e) {
+    step(`TRIAGE ${side}: ${String(e.message ?? e).slice(0, 300)}`)
+    saveJson('triage', { film: film.title, side, error: String(e.message ?? e) })
+    if (film.year) recordOutcome(FEATURE, film.title, { outcome: 'fail', triage: side, error: String(e.message ?? e).slice(0, 300) })
+    throw e
+  }
 }

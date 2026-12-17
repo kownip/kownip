@@ -143,6 +143,32 @@ function makeMedia(root) {
     '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', files[0]], { encoding: 'utf8' })
   if (made.status !== 0) throw new Error(`ffmpeg could not make the test media: ${made.error?.message ?? made.stderr}`)
   for (const f of files.slice(1)) cpSync(files[0], f)
+  makeTracksMovie(root)
+}
+
+/** `Track Test` (library Films): one Matroska file with the tracks that the menus choose between. Audio 1 and 2 are
+    both English (E-AC-3 5.1, the default, and AC-3 stereo), audio 3 is French AAC; subtitle 1 is an English SRT and
+    subtitle 2 a forced English SRT. The TMDB stub has no such title, so it stays unmatched, under its folder name. */
+const TRACKS_MOVIE = 'Track Test'
+function makeTracksMovie(root) {
+  const dir = join(root, 'films', `${TRACKS_MOVIE} (2021)`)
+  mkdirSync(dir, { recursive: true })
+  const srt = (name, text) => {
+    const f = join(root, name)
+    writeFileSync(f, [1, 2, 3, 4].map((n) => `${n}\n00:00:${String(n * 4 - 3).padStart(2, '0')},000 --> 00:00:${String(n * 4).padStart(2, '0')},000\n${text} ${n}\n`).join('\n'))
+    return f
+  }
+  const subs = [srt('tracks-en.srt', 'English line'), srt('tracks-forced.srt', 'Forced line')]
+  const tone = (hz, layout) => ['-f', 'lavfi', '-i', `sine=frequency=${hz}:duration=20,aformat=channel_layouts=${layout}`]
+  const made = spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=24:duration=20',
+    ...tone(440, '5.1'), ...tone(550, 'stereo'), ...tone(660, 'stereo'), '-i', subs[0], '-i', subs[1],
+    '-map', '0:v', '-map', '1:a', '-map', '2:a', '-map', '3:a', '-map', '4:s', '-map', '5:s',
+    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a:0', 'eac3', '-c:a:1', 'ac3', '-c:a:2', 'aac', '-c:s', 'srt',
+    '-metadata:s:a:0', 'language=eng', '-metadata:s:a:1', 'language=eng', '-metadata:s:a:1', 'title=Stereo',
+    '-metadata:s:a:2', 'language=fre', '-metadata:s:s:0', 'language=eng', '-metadata:s:s:1', 'language=eng',
+    '-disposition:a:0', 'default', '-disposition:a:1', '0', '-disposition:a:2', '0',
+    '-disposition:s:0', '0', '-disposition:s:1', 'forced', '-shortest', join(dir, `${TRACKS_MOVIE} (2021).mkv`)], { encoding: 'utf8' })
+  if (made.status !== 0) throw new Error(`ffmpeg could not make the tracks movie: ${made.error?.message ?? made.stderr}`)
 }
 
 /** First-run setup of a fresh install: the admin, and a movie and a show library with their titles scanned in. */
@@ -153,8 +179,9 @@ async function setUpFresh(s) {
   for (const [name, kind, dir] of [['Films', 'movies', 'films'], ['Shows', 'shows', 'shows']]) {
     const lib = await admin.post('/api/v1/libraries', { name, kind, root_path: join(s.root, dir) })
     await admin.post(`/api/v1/libraries/${lib.id}/scan`)
-    for (let i = 0; !(await admin.get(`/api/v1/libraries/${lib.id}/titles`)).items.length; i++) {
-      if (i > 100) throw new Error(`the scan of ${name} found no title after 30 s`)
+    // Films holds two movies, Shows two series: wait for all of them, so no journey looks before the scan is done.
+    for (let i = 0; (await admin.get(`/api/v1/libraries/${lib.id}/titles`)).items.length < 2; i++) {
+      if (i > 100) throw new Error(`the scan of ${name} found fewer than 2 titles after 30 s`)
       await sleep(300)
     }
   }
@@ -264,6 +291,7 @@ async function launch(mode) {
       Object.assign(state.mossEnv, Object.fromEntries(inherited.map((k) => [k, null])),
         { KOWNIP_METADATA_TMDB_BASE_URL: `http://127.0.0.1:${stubPort}/3`, KOWNIP_METADATA_TMDB_API_KEY: 'stub' })
       state.stubPort = stubPort
+      state.stubBin = stubBin // home-waits-for-lookup starts the stub again from it
     } else {
       state.mossEnv.KOWNIP_ACQUISITION_ENABLED = 'true' // the other journeys use requests; a copy without clients would start with them off
     }
