@@ -1464,7 +1464,7 @@ impl moss_vodengine::storage::stream::Stream for Closing {
 /// later read opens a reader again and lists the file again.
 #[tokio::test]
 async fn a_file_left_open_unread_frees_the_downloader() {
-    use moss_vodengine::storage::stream::{BlockingReader, Reopen, IDLE_CLOSE, POOL_STREAMS};
+    use moss_vodengine::storage::stream::IDLE_CLOSE;
     let data = mkv(ARTICLE * 8);
     let articles = post("idle", "movie.mkv", &data, ARTICLE);
     let nntp = LoopbackServer::start(articles.clone()).await.unwrap();
@@ -1472,46 +1472,8 @@ async fn a_file_left_open_unread_frees_the_downloader() {
     let (runtimes, dl) =
         start_runtime(&server(nntp.addr().port()), folder.path().to_path_buf()).await;
     let key = stored_file(&runtimes, "file-1", &articles, data.len());
-
-    // vod's open file: a pool whose readers the downloader opens, as the app's
-    // opener does (crates/acquisition/src/streams.rs). `closed` counts the
-    // readers the pool dropped.
     let closed = Arc::new(tokio::sync::watch::Sender::new(0));
-    let closing = {
-        let closed = Arc::clone(&closed);
-        move |inner| -> std::pin::Pin<Box<dyn moss_vodengine::storage::stream::Stream>> {
-            Box::pin(Closing {
-                inner: Some(inner),
-                closed: Arc::clone(&closed),
-            })
-        }
-    };
-    let handle = tokio::runtime::Handle::current();
-    let open = {
-        let (dl, key, handle, closing) = (
-            Arc::clone(&dl),
-            key.clone(),
-            handle.clone(),
-            closing.clone(),
-        );
-        move || {
-            let (dl, key) = (Arc::clone(&dl), key.clone());
-            let (tx, rx) = std::sync::mpsc::channel();
-            handle.spawn(async move {
-                let _ = tx.send(dl.open_stream("file-1", &key, "movie.mkv", None).await);
-            });
-            rx.recv().unwrap().map(&closing).map_err(|e| e.to_string())
-        }
-    };
-    let first = closing(
-        dl.open_stream("file-1", &key, "movie.mkv", None)
-            .await
-            .unwrap(),
-    );
-    let reopen: Reopen = Arc::new(open);
-    let reader = Arc::new(
-        BlockingReader::new(first, handle, data.len() as u64).with_pool(reopen, POOL_STREAMS),
-    );
+    let reader = vod_file(&dl, "file-1", &key, data.len(), &closed).await;
 
     tokio::time::pause();
     // A probe's small read, then playback from the start: two readers.
@@ -1563,6 +1525,101 @@ async fn a_file_left_open_unread_frees_the_downloader() {
     };
     assert_eq!((file.readers, file.bytes_read), (1, 32_000));
     assert!(dl.busy());
+}
+
+/// `streams` counts the files streamed, as `open_streams` lists them, not their
+/// readers: vod's pool opens several on one file. When the readers close at
+/// `IDLE_CLOSE`, the count drops to 0 with the list.
+#[tokio::test]
+async fn streams_counts_files_not_readers() {
+    use moss_vodengine::storage::stream::IDLE_CLOSE;
+    let data = mkv(ARTICLE * 8);
+    let articles = post("counted", "movie.mkv", &data, ARTICLE);
+    let nntp = LoopbackServer::start(articles.clone()).await.unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let (runtimes, dl) =
+        start_runtime(&server(nntp.addr().port()), folder.path().to_path_buf()).await;
+    let first_key = stored_file(&runtimes, "file-1", &articles, data.len());
+    let second_key = stored_file(&runtimes, "file-2", &articles, data.len());
+    let closed = Arc::new(tokio::sync::watch::Sender::new(0));
+    let first = vod_file(&dl, "file-1", &first_key, data.len(), &closed).await;
+
+    tokio::time::pause();
+    // A probe's small read, then playback from the start: two readers, one file.
+    pooled_read(&first, 100_000, 4096, true).await;
+    pooled_read(&first, 0, 32_000, false).await;
+    let snapshot = dl.snapshot().await;
+    let [file] = snapshot.open_streams.as_slice() else {
+        panic!("one entry: {:?}", snapshot.open_streams)
+    };
+    assert_eq!(file.readers, 2);
+    assert_eq!(snapshot.streams, 1, "one file, however many readers");
+
+    let second = vod_file(&dl, "file-2", &second_key, data.len(), &closed).await;
+    pooled_read(&second, 0, 32_000, false).await;
+    let snapshot = dl.snapshot().await;
+    assert_eq!(snapshot.open_streams.len(), 2);
+    assert_eq!(snapshot.streams, 2);
+
+    tokio::time::advance(IDLE_CLOSE).await;
+    tokio::time::timeout(
+        Duration::from_millis(1),
+        closed.subscribe().wait_for(|n| *n == 3),
+    )
+    .await
+    .expect("every reader closes at IDLE_CLOSE")
+    .unwrap();
+    let snapshot = dl.snapshot().await;
+    assert!(snapshot.open_streams.is_empty());
+    assert_eq!(snapshot.streams, 0);
+}
+
+/// vod's open file `file_id` (layout `key`, `len` bytes): a pool whose readers
+/// the downloader opens, as the app's opener does
+/// (crates/acquisition/src/streams.rs). `closed` counts the readers the pool
+/// dropped.
+async fn vod_file(
+    dl: &Arc<UsenetRuntime>,
+    file_id: &str,
+    key: &str,
+    len: usize,
+    closed: &Arc<tokio::sync::watch::Sender<usize>>,
+) -> Arc<moss_vodengine::storage::stream::BlockingReader> {
+    use moss_vodengine::storage::stream::{BlockingReader, Reopen, Stream, POOL_STREAMS};
+    let closing = {
+        let closed = Arc::clone(closed);
+        move |inner| -> std::pin::Pin<Box<dyn Stream>> {
+            Box::pin(Closing {
+                inner: Some(inner),
+                closed: Arc::clone(&closed),
+            })
+        }
+    };
+    let handle = tokio::runtime::Handle::current();
+    let open = {
+        let (dl, file_id, key, handle, closing) = (
+            Arc::clone(dl),
+            file_id.to_string(),
+            key.to_string(),
+            handle.clone(),
+            closing.clone(),
+        );
+        move || {
+            let (dl, file_id, key) = (Arc::clone(&dl), file_id.clone(), key.clone());
+            let (tx, rx) = std::sync::mpsc::channel();
+            handle.spawn(async move {
+                let _ = tx.send(dl.open_stream(&file_id, &key, "movie.mkv", None).await);
+            });
+            rx.recv().unwrap().map(&closing).map_err(|e| e.to_string())
+        }
+    };
+    let first = closing(
+        dl.open_stream(file_id, key, "movie.mkv", None)
+            .await
+            .unwrap(),
+    );
+    let reopen: Reopen = Arc::new(open);
+    Arc::new(BlockingReader::new(first, handle, len as u64).with_pool(reopen, POOL_STREAMS))
 }
 
 /// An on-demand downloader's work is its streams: the bytes a stream reads from the

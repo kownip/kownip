@@ -17034,7 +17034,7 @@ components:
           description: Jobs that are not over.
         streams:
           type: integer
-          description: Playback streams open now (as `UsenetSnapshot.streams` lists them); 0 in `download` mode and for `torrent`.
+          description: Files streamed now, one per entry of `UsenetSnapshot.streams`; 0 in `download` mode and for `torrent`.
         connections:
           type: [object, "null"]
           description: Summed over the accounts. Null for `torrent`.
@@ -17107,7 +17107,7 @@ components:
           type: object
           required: [streams, downloads]
           properties:
-            streams: { type: integer, description: "Playback streams reading from the accounts now; 0 in `download` mode." }
+            streams: { type: integer, description: "Files streamed now, one per entry of `streams` however many readers each has open; 0 in `download` mode." }
             downloads: { type: integer, description: Jobs running now (not held by a pause). }
         streams:
           type: array

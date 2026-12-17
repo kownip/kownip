@@ -73,13 +73,6 @@ impl Signals {
         self.downloads.load(Ordering::SeqCst)
     }
 
-    /// Streams open now (everything that counts as activity but a download).
-    pub(super) fn streams(&self) -> usize {
-        self.open
-            .load(Ordering::SeqCst)
-            .saturating_sub(self.downloads())
-    }
-
     /// Notes that a read zero-filled an article of the file with layout key
     /// `key`.
     pub(super) fn note_miss(&self, key: &str) {
