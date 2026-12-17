@@ -71,26 +71,26 @@ the mini player have a page to go back to. A `/watch/` address opened directly h
 `about:blank`. When a check fails, the journey notes it and goes on. When an error card is up, it opens the film
 again. At the end, it fails on `pc-failures.json`.
 
-Last result: 2026-12-17, run `2026-12-17T17-06-36`, main at `114d72fb`.
-- Desktop: everything passes except `pc-play-end`.
-- `--phone`: everything passes except `pc-mini` and `pc-play-end`.
+Last result: 2026-12-17, runs `2026-12-17T21-23-52` (this branch) and `2026-12-17T21-28-58` (the same kow with
+moss at `261c5252`, for comparison), branch kownip-server/transcode-segment-plan.
+- Desktop: everything passes except `pc-menu.Audio.pick-2`.
+- `--phone`: everything passes except `pc-menu.Audio.pick-2` and `pc-mini`.
 
-Both are app bugs (Gotchas).
+Both are app bugs (Gotchas). `pc-play-end` passes on both since the transcode grid fix. With moss at `261c5252` it
+failed: `seg-5-a1-qaac6r384.m4s` answered 502 four times.
 
 ## Gotchas
 
-- App bug (2026-12-17, open): the end of a transcoded stream fails.
-  - The container is 16.021 s long (the AAC and subtitle tail). The E-AC-3 track is 15.987 s.
-  - The transcode plan has `ceil(16021 / 4000) = 5` segments (`crates/vod/src/httpx/transcode.rs:835`,
-    `transcode_durations`). ffmpeg writes 4.
-  - Segment 5 gets a 404 "segment is past the end of the output" (`crates/vod/src/transcode/session.rs:694`).
-  - The new run that starts at segment 5 makes an init that differs from the pinned one
-    (`crates/vod/src/transcode/initcache.rs:7`). So every later request for segment 5 is a 502.
-  - What the user sees depends on timing:
-    - From the start, the player shows "Can't play this" at about 6 s, because it fetches ahead.
-    - From the middle, it can reach the end before the card shows.
-
-  `pc-play-end` checks the media answers for this reason.
+- App bug (2026-12-17, open): picking a second audio track in the same language does nothing.
+  - kow keys the audio choice by language. `PlayerController.setAudio` calls `choose({ audio })`, and
+    `sameChoice` stops it, so no playback request is sent. The request carries only `audio_languages`, never the
+    track number.
+  - After picking "English AC-3 2.0", "English E-AC-3 5.1" stays checked.
+  - It also fails with moss at `261c5252`. Earlier runs hid it: the end-of-stream error card made the journey open
+    the film again, and the pick then ran on a fresh player.
+- Fixed (2026-12-17): the end of a transcoded stream failed. Its segment grid was measured on vod's served timeline
+  (84 ms later than the source here, for the B-frame delay), so the `-qa` rendition listed a fifth segment that
+  ffmpeg never wrote. `pc-play-end` still checks the media answers.
 - App bug (2026-12-17, open): on a phone the mini player is under the title page sheet it went back to, and its
   buttons cannot be tapped.
   - `document.elementFromPoint` at the mini player's centre is `div.menu-wrap`, the title sheet's More menu.

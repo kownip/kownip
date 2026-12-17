@@ -530,6 +530,77 @@ pub fn timeline_total_millis(segment_ms: u64, tracks: &[impl Borrow<media::Track
     }
 }
 
+/// The total of a transcode's fixed segment grid, in ms: where the encoder's
+/// output of `tracks` ends, cut back to the end of the segment its last frame
+/// starts in. `transcode_durations`, `transcode_window` and the session's
+/// segment count all come from it, so it must count the segments ffmpeg
+/// writes.
+///
+/// It is measured on ffmpeg's output timeline, not the served one. The
+/// transcode seeks its input to `origin_ms` ([`presentation_origin_millis`]),
+/// so output 0 is that point of the source's own timeline, and a served
+/// position `p` of a track is `p + start_shift - timeline_late - ffmpeg_skew`
+/// there (see `media::Track`). The encoder cuts at the first frame at or after
+/// each multiple of `segment_ms` (forced key frames on the video; any packet of
+/// an audio-only stream), so segment k exists when a frame starts at or after
+/// `k * segment_ms` on that timeline. The comparison is exact, in the track's
+/// ticks. 0 when nothing of `tracks` presents after `origin_ms`.
+pub fn transcode_total_millis(
+    segment_ms: u64,
+    origin_ms: u64,
+    tracks: &[impl Borrow<media::Track>],
+) -> u64 {
+    // Output times are kept as `ms * timescale` (exact for both the ticks and
+    // the ms origin); `end` is in ms, rounded up so it stays past the last
+    // frame's start.
+    let mut end_ms: i128 = 0;
+    let mut segments: i128 = 0;
+    for t in tracks.iter().map(Borrow::borrow) {
+        let scale = i128::from(t.media_info.timescale);
+        if scale == 0 {
+            continue;
+        }
+        let out = |served: u64| {
+            (i128::from(served) + i128::from(t.start_shift)
+                - i128::from(t.timeline_late)
+                - i128::from(t.ffmpeg_skew))
+                * 1000
+                - i128::from(origin_ms) * scale
+        };
+        let dts_end = t.first_frame_time_offset + t.total_frames_duration;
+        let mut end = out(dts_end);
+        let mut last_start = None::<i128>;
+        // The frame that presents last is among the last few in decode order
+        // (B-frames reorder only within a short run).
+        let mut dts = dts_end;
+        for f in t.frames.iter().rev().take(32) {
+            dts = dts.saturating_sub(u64::from(f.duration));
+            let pts = dts + u64::from(f.pts_delay);
+            end = end.max(out(pts + u64::from(f.duration)));
+            last_start = last_start.max(Some(out(pts)));
+        }
+        end_ms = end_ms.max((end.max(0) + scale - 1) / scale);
+        if segment_ms == 0 {
+            continue;
+        }
+        let n = match last_start {
+            Some(s) if s >= 0 => s / (i128::from(segment_ms) * scale) + 1,
+            Some(_) => 0,
+            // No frames (a Cues-loaded Matroska track): the track's end is all
+            // that is known.
+            None if end > 0 => (end - 1) / (i128::from(segment_ms) * scale) + 1,
+            None => 0,
+        };
+        segments = segments.max(n);
+    }
+    let total = if segment_ms == 0 {
+        end_ms
+    } else {
+        end_ms.min(segments * i128::from(segment_ms))
+    };
+    u64::try_from(total).unwrap_or(0)
+}
+
 /// [`timeline_total_millis`] of the [`serve_tracks`] tracks, from segment
 /// tracks.
 pub fn segment_total_millis(segment_ms: u64, tracks: &[SegmentTrack<'_>]) -> u64 {

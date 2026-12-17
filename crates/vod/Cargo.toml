@@ -44,6 +44,7 @@ process_guard = "0.5"
 
 [dev-dependencies]
 vod = { path = ".", features = ["test-support", "test-server"] }
+proptest.workspace = true
 
 [[bench]]
 name = "index_bench"
