@@ -1,0 +1,29 @@
+{
+  "about": "Series for features/download-show-usenet.md. `series`: a whole season to grab as a season pack (6 to 10 episodes) and two single episodes of another season. `anime`: a series whose releases use absolute numbers (\"Show - 26\"); `absolute` lists the two episodes to grab by their absolute number, picked after the first season so the absolute numbering matters. Each run takes an entry no earlier run used (rotation.json).",
+  "series": [
+    { "title": "Severance", "year": 2022, "query": "Severance", "season": 1, "episodes": { "season": 2, "numbers": [1, 2] } },
+    { "title": "Mindhunter", "year": 2017, "query": "Mindhunter", "season": 2, "episodes": { "season": 1, "numbers": [1, 2] } },
+    { "title": "Barry", "year": 2018, "query": "Barry", "season": 1, "episodes": { "season": 2, "numbers": [1, 2] } },
+    { "title": "The Bear", "year": 2022, "query": "The Bear", "season": 1, "episodes": { "season": 2, "numbers": [1, 2] } },
+    { "title": "True Detective", "year": 2014, "query": "True Detective", "season": 1, "episodes": { "season": 2, "numbers": [1, 2] } },
+    { "title": "Peaky Blinders", "year": 2013, "query": "Peaky Blinders", "season": 1, "episodes": { "season": 2, "numbers": [1, 2] } },
+    { "title": "Broadchurch", "year": 2013, "query": "Broadchurch", "season": 1, "episodes": { "season": 2, "numbers": [1, 2] } },
+    { "title": "Killing Eve", "year": 2018, "query": "Killing Eve", "season": 1, "episodes": { "season": 2, "numbers": [1, 2] } },
+    { "title": "The White Lotus", "year": 2021, "query": "The White Lotus", "season": 1, "episodes": { "season": 2, "numbers": [1, 2] } },
+    { "title": "Dark", "year": 2017, "query": "Dark", "season": 2, "episodes": { "season": 1, "numbers": [1, 2] } },
+    { "title": "The Boys", "year": 2019, "query": "The Boys", "season": 1, "episodes": { "season": 2, "numbers": [1, 2] } },
+    { "title": "Utopia", "year": 2013, "query": "Utopia 2013", "season": 1, "episodes": { "season": 2, "numbers": [1, 2] } }
+  ],
+  "anime": [
+    { "title": "Jujutsu Kaisen", "year": 2020, "query": "Jujutsu Kaisen", "absolute": [25, 26] },
+    { "title": "SPY x FAMILY", "year": 2022, "query": "Spy x Family", "absolute": [26, 27] },
+    { "title": "Vinland Saga", "year": 2019, "query": "Vinland Saga", "absolute": [25, 26] },
+    { "title": "Oshi no Ko", "year": 2023, "query": "Oshi no Ko", "absolute": [12, 13] },
+    { "title": "Dandadan", "year": 2024, "query": "Dandadan", "absolute": [13, 14] },
+    { "title": "Solo Leveling", "year": 2024, "query": "Solo Leveling", "absolute": [13, 14] },
+    { "title": "Kaiju No. 8", "year": 2024, "query": "Kaiju No 8", "absolute": [13, 14] },
+    { "title": "Dr. STONE", "year": 2019, "query": "Dr Stone", "absolute": [25, 26] },
+    { "title": "Mushoku Tensei: Jobless Reincarnation", "year": 2021, "query": "Mushoku Tensei", "absolute": [24, 25] },
+    { "title": "Bocchi the Rock!", "year": 2022, "query": "Bocchi the Rock", "absolute": [3, 4] }
+  ]
+}

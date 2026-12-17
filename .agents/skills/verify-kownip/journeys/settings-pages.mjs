@@ -45,6 +45,8 @@ export default async function settingsPages({ open, app, expect, step, evidence,
     const box = r(root)
     // A page can be narrower on purpose (Preferences' [data-narrow] sections are 720px); it keeps its own cap.
     max = Math.min(max, parseFloat(getComputedStyle(root).maxWidth) || max)
+    // Above the phone layout the page is zoomed by --hero-scale (Shell.css, since #77): its cap is in page pixels.
+    max = Math.round(max * (root.currentCSSZoom ?? 1))
     if (box.width > max + 1) out.push(`page is ${Math.round(box.width)}px wide, over ${max}px`)
     const parent = root.parentElement
     const ps = getComputedStyle(parent)

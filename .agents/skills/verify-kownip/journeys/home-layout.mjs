@@ -1,12 +1,13 @@
 // Feature map: features/home-layout.md. The wide Home page: the side margin on ultrawide, the hero art behind the
 // header bar, and cards, clear art and hero text that grow with the window, also after many resizes.
 // Run: node <skill>/bin/verify-kownip.mjs drive home-layout
-/** Window, expected --card-px (1 up to 1600x900, then min(w/1600, h/900), at most 2), expected side margin of the
-    page. The header bar keeps 24px (--pad) at every size, so on ultrawide it is wider than the page. */
+/** Window, expected card scale (--card-px: 1 up to 1600x900, then min(w/1600, h/900), at most 2), expected side margin
+    of the page, expected --hero-scale (60% of the card scale's growth, at most 1.2: cardSize.ts heroScale). The header
+    bar keeps 24px (--pad) at every size, so on ultrawide it is wider than the page. */
 const SIZES = [
-  ['desktop', 1440, 900, 1, 24],
-  ['fullhd', 1920, 1080, 1.2, 24],
-  ['ultrawide', 3440, 1440, 1.6, 96], // 21:9: --page-x-wide is 3% of the width, at most 96px
+  ['desktop', 1440, 900, 1, 24, 1],
+  ['fullhd', 1920, 1080, 1.2, 24, 1.12],
+  ['ultrawide', 3440, 1440, 1.6, 96, 1.2], // 21:9: --page-x-wide is 3% of the width, at most 96px
 ]
 const POSTER = 168 // a medium Home poster at scale 1 (cardSize.ts)
 
@@ -17,7 +18,7 @@ const read = () => {
   return {
     bar: box('.hm-bar'), hero: box('.hm-main > .hero'), title: box('.hm-hero-title'), play: box('.hm-main [data-hero-play]'),
     shelf: box('.hm-shelf h2'), card: card && +card.getBoundingClientRect().width.toFixed(1), sizes: card?.querySelector('img')?.sizes,
-    scale: getComputedStyle(document.documentElement).getPropertyValue('--window-scale'), scrollWidth: document.documentElement.scrollWidth, width: innerWidth,
+    scale: getComputedStyle(document.documentElement).getPropertyValue('--hero-scale'), scrollWidth: document.documentElement.scrollWidth, width: innerWidth,
   }
 }
 
@@ -35,7 +36,7 @@ export default async function homeLayout({ page, app, expect, step, evidence, sa
   }
 
   const fresh = {}
-  for (const [label, w, h, scale, margin] of SIZES) {
+  for (const [label, w, h, scale, margin, hero] of SIZES) {
     step(`home-${label}: ${w}x${h}: margin ${margin}px, hero from the window's top, cards ${POSTER * scale}px`)
     const m = await load(page, w, h)
     saveJson(`home-${label}`, m)
@@ -49,13 +50,13 @@ export default async function homeLayout({ page, app, expect, step, evidence, sa
     expect(m.bar.t).toBeGreaterThan(0)
     expect(m.card).toBeCloseTo(POSTER * scale, 0) // home-scale
     expect(parseFloat(m.sizes)).toBeCloseTo(m.card, 0) // the image is asked at the drawn width
-    expect(parseFloat(m.scale)).toBeCloseTo(scale, 2)
+    expect(parseFloat(m.scale)).toBeCloseTo(hero, 2) // home-scale: the hero's text, buttons and clear art
     expect(m.scrollWidth).toBe(w)
     await evidence(page, `home-${label}`)
   }
-  // The clear art and the Play button grow with the scale (home-scale): compare with the 1440 desktop.
-  expect(fresh.ultrawide.play.h / fresh.desktop.play.h).toBeCloseTo(1.6, 1)
-  expect(fresh.ultrawide.title.h / fresh.desktop.title.h).toBeCloseTo(1.6, 1)
+  // The clear art and the Play button grow with the hero scale (home-scale), 1.2 at most: compare with the 1440 desktop.
+  expect(fresh.ultrawide.play.h / fresh.desktop.play.h).toBeCloseTo(1.2, 1)
+  expect(fresh.ultrawide.title.h / fresh.desktop.title.h).toBeCloseTo(1.2, 1)
 
   step('home-resize: after 60 fast random resizes the page is the same as a fresh load at each size')
   let seed = 7

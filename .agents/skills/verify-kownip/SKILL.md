@@ -1,6 +1,6 @@
 ---
 name: verify-kownip
-description: Drive the real kownip web app (kow on a private moss) in a browser to prove that a feature works as a user sees it, with screenshots, ARIA snapshots and API answers as evidence. Use it after a change to kow or moss that a user can see (the map covers search, the Home layout on wide windows, the settings pages at every width, the Segments tab of the Library settings, reduce motion, player seeking, the Player settings page and the player following it, the player's quality names and PGS subtitles drawn in the browser, the player's debug info panel, the acquisition switch, what is hidden while it is off, reporting a problem with a title or a playback error to the admin's Issues page, signing in a TV with a code from Preferences, a new server that requests a 4K film from Usenet on demand and plays it, a real server (kn-dev) that downloads requested films from Usenet into a library, the admin Insights page after a recorded play, the admin Libraries cards with a running job, and the admin page of one user), when asked to "verify in the app", or to check a bug report. Never use it against the developer's own servers on 8080, 5174 or 4174; the only real server it drives is the test host kn-dev, through `server/`.
+description: Drive the real kownip web app (kow on a private moss) in a browser to prove that a feature works as a user sees it, with screenshots, ARIA snapshots and API answers as evidence. Use it after a change to kow or moss that a user can see (the map covers search, the Home layout on wide windows, the settings pages at every width, the Segments tab of the Library settings, reduce motion, player seeking, the Player settings page and the player following it, the player's quality names and PGS subtitles drawn in the browser, the player's debug info panel, the acquisition switch, what is hidden while it is off, reporting a problem with a title or a playback error to the admin's Issues page, signing in a TV with a code from Preferences, a new server that requests a 4K film from Usenet on demand and plays it, a real server (kn-dev) that downloads requested films, seasons, episodes and absolute-numbered anime from Usenet into a library, the admin Insights page after a recorded play, the admin Libraries cards with a running job, the admin page of one user, every button and menu entry of a title page, and every control, key and settings row of the player), when asked to "verify in the app", or to check a bug report. Never use it against the developer's own servers on 8080, 5174 or 4174; the only real server it drives is the test host kn-dev, through `server/`.
 ---
 
 # verify-kownip
@@ -51,7 +51,7 @@ Chromium.
    file.
 
 `launch --fresh` is for what a new install does. It needs no data folder, but it needs `ffmpeg` and the TMDB stub
-(`make tmdb-stub`). Instead of steps 1 and 2 it makes one movie (`Test Movie`, library `Films`) and two series
+(`make tmdb-stub`). Instead of steps 1 and 2 it makes two movies (`Test Movie`, and `Track Test` with three audio and two subtitle tracks, library `Films`) and two series
 (`Test Show` and `Breaking Bad`, library `Shows`, one episode each), does the first-run setup, and starts the stub as the metadata provider. No `KOWNIP_`
 variable of your shell reaches that moss, so every setting has its default. Acquisition is thus off. A run on a copy
 always has it on.
@@ -214,19 +214,31 @@ evidence, delete `kow/e2e/.state/verify-kownip/evidence/<run>/` by hand.
 
 ## A real server (`server/`)
 
-Most features run on a private `launch`. `features/download-movie-usenet.md` instead drives a server that is already
-running, the test host kn-dev by default, because it downloads whole films with the real Usenet account into a real
-library. Its tools do not use `launch`, `doctor`, `drive` or `stop`:
+Most features run on a private `launch`. Two features drive a server that is already running instead, the test host
+kn-dev by default, because they download whole films and seasons with the real Usenet account into a real library:
+`features/download-movie-usenet.md` and `features/download-show-usenet.md`. Their tools do not use `launch`,
+`doctor`, `drive` or `stop`:
 
 ```sh
-python3 -I .agents/skills/verify-kownip/server/download.py baseline|request <query>...|watch|verify
-node .agents/skills/verify-kownip/server/play.mjs <film title>...
+D=.agents/skills/verify-kownip/server
+python3 -I $D/download.py pick|cleanup|baseline|request|watch|verify|film|evidence        # one 4K film
+python3 -I $D/download_show.py pick|cleanup|baseline|request|anime|watch|verify|play-args|evidence  # a series and an anime
+node $D/play.mjs <film title>...     # or VERIFY_EPISODES="$(… play-args)" for episodes
 ```
+
+Each run picks a title that no earlier run used, from `films-4k.json` or `series-pool.json` (the used lists are in
+`kow/e2e/.state/verify-kownip/rotation.json`, git-ignored; `VERIFY_ROTATION` moves it). `pick` makes the
+earlier run's title the "previous" one, and `cleanup` then deletes it with its files, open requests and grabs, so the
+library does not grow. A run's evidence folder is new each run (`server-<feature>-<time>`). A failure is never
+skipped or retried: `verify` triages it as `product` or `release/indexer` (`triage.txt`) and records the outcome on
+the used list. `journeys/watch-on-demand-4k.mjs` uses the same rotation (`bin/rotation.mjs`) on a `launch --usenet`
+run.
 
 They sign in as the seed admin (`VERIFY_SEED_DIR/users.json`) and never print a password or token. `KOWNIP_URL`,
 `VERIFY_LIBRARY`, `VERIFY_VIEWER`, `VERIFY_SSH`, `VERIFY_CONTAINER`, `VERIFY_USENET_CAP` and `VERIFY_EVIDENCE` are
 described at the top of each script. Never point them at the developer's own servers. Before a run, count every
 client of the Usenet account (feature file, Preconditions): the provider allows 100 connections over all of them.
+kn-dev is shared: its queue and history can hold other users' grabs, so the checks count only the run's own.
 
 ## Feature map
 

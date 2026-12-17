@@ -116,7 +116,7 @@ export default async function segments({ open, app, expect, step, evidence, save
   expect(new URL(page.url()).hash.slice(1), 'the query (the name and the series) is kept').toBe(filePath)
   await evidence(page, 'seg-old-links.file')
 
-  step('seg-title: the episode menu on the series page opens Intro and credits, and a check runs as a job')
+  step('seg-title: the episode menu on the series page opens Intro/Credits, and a check runs as a job')
   await page.goto('about:blank')
   await page.goto(app(`/title/${seriesId}`))
   const openDialog = async () => {
@@ -124,10 +124,10 @@ export default async function segments({ open, app, expect, step, evidence, save
       await page.getByRole('button', { name: /^(S1 · )?E?1\b|Pilot/ }).first().click()
       await page.getByRole('button', { name: 'More for this episode' }).or(page.getByRole('group', { name: 'Episode actions' }).getByRole('button', { name: 'More' })).first().click()
     } else await page.getByRole('button', { name: /^Actions for / }).first().click()
-    await page.getByRole('menuitem', { name: 'Intro and credits…' }).click()
+    await page.getByRole('menuitem', { name: 'Intro/Credits', exact: true }).click()
   }
   await openDialog()
-  const times = page.getByRole('dialog', { name: 'Intro and credits' })
+  const times = page.getByRole('dialog', { name: 'Intro/Credits' })
   await expect(times.getByRole('region', { name: 'Times in this episode' })).toBeVisible()
   await evidence(page, 'seg-title.dialog')
   const [queued] = await Promise.all([

@@ -29,8 +29,8 @@ Run `node --no-warnings $V drive acquisition`. It takes about 2 minutes and rest
 desktop and phone pages itself, so it needs no `--phone`. It does the checks below in the states `acq-default` (off),
 `acq-on` (on) and `acq-off` (off, with a client saved):
 
-- **Server.** `GET /api/v1/server` gives the state. Twelve acquisition routes answer 404 (off) or 200 (on). The
-  library routes answer 200. Online search is one of the routes that are off. The schedules of downloads, requests, Usenet and wanted titles exist only when on
+- **Server.** `GET /api/v1/server` gives the state. Thirteen acquisition routes (with `admin/downloaders`, the live state of the built-in downloaders) answer 404 (off) or 200 (on). The
+  library routes answer 200. Online search is one of the routes that are off. The 7 schedules of downloads, requests, Usenet fast start and health, and wanted titles exist only when on
   (`<id>.server.json`).
 - **Admin portal.** `Requests`, `Releases` and `Download` are in the navigation only when on. Their addresses show
   `Not found` when off.
@@ -57,6 +57,8 @@ cover parts of the server side.
 - The sections of Settings have no ARIA name. The journey finds `Acquisition` by its heading.
 - The switch's accessible name is its state (`On` or `Off`), not the setting's name.
 - The online titles and their missing posters come from `tmdb-stub`, not from TMDB.
-- **App bug (2026-12-14), open.** moss registers the `usenet.layouts` schedule ("Usenet post list cleanup") also
-  while acquisition is off (`src/app/upkeep.rs`, `register` and the schedule list; from `226c3130`). `acq-default` fails at
-  `acquisition schedules`. Until it is fixed, the journey fails there.
+- `usenet.layouts` ("Usenet post list cleanup") stays registered while acquisition is off, by design: on-demand files
+  read through the Usenet runtime then too (`src/app/mod.rs`), and moss's own test lists the 7 schedules that go
+  (`src/app/acquisition_tests.rs`). Until 2026-12-17 this map called it an app bug and the journey failed on it; the
+  journey now checks those 7 ids.- With acquisition on, an episode that has no file shows `Not monitored` (or `Airs …`) since 2026-12-17; the
+  `acq-on` episode check takes it with the older `Not downloaded`.

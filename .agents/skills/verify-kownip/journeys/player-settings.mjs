@@ -83,7 +83,11 @@ async function journey({ page, app, expect, step, evidence, saveJson, viewer, ph
 
   step('ps-play: the movie starts at 720p and the controls stay up (Never)')
   await page.goto(app(`/search?q=${encodeURIComponent(QUERY)}`))
-  await page.getByRole('button', { name: new RegExp(`^${MOVIE}`) }).first().click()
+  await page.getByRole('region', { name: 'In your library', exact: true }).getByRole('button', { name: new RegExp(`^${MOVIE}`) }).first().click()
+  // A search hit opens its details dialog; the Open link goes to the title page (since 8340a2bc).
+  // On a phone the dialog is a bottom sheet, and only a tap opens the link (features/title-actions.md, Gotchas).
+  const openLink = page.getByRole('dialog').getByRole('link', { name: 'Open', exact: true })
+  await (phone ? openLink.tap() : openLink.click())
   await expect(page).toHaveURL(/#\/title\/[^/?]+/)
   const playReq = page.waitForRequest((r) => /\/api\/v1\/items\/[^/]+\/playback$/.test(r.url()) && r.method() === 'POST')
   await page.getByRole('button', { name: /^(Play|Resume|Continue)/ }).first().click()

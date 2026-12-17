@@ -10,14 +10,14 @@ const SETTING = 'KOWNIP_ACQUISITION_ENABLED'
     and placeholder, case-sensitive. Each was seen in the app with acquisition on; the control step proves it. */
 const DENY = [
   /Not in your library/, /Not downloaded/, /\b(All|\d+) downloaded\b/, /^Airs\b/, /My requests/,
-  /^Requests?$/, /^Request\b(?! id)/, /^Releases$/, /Download clients?/, /Indexers?\b/, /Usenet/,
+  /^Requests?$/, /^Request\b(?! id)/, /^Releases$/, /Download clients?/, /Indexers?\b/, /Usenet(?! post list cleanup)/,
   /Torrent/, /\bMonitor(ed|ing)\b/, /Quality profiles?/, /Search (Movie|Monitored|Online)/, /\bWanted\b/, /\bGrab(bed|s)?\b/,
-  /Blocklist/, /Custom formats?/, /Cutoff/, /on[- ]demand/i,
+  /Blocklist/, /Custom formats?/, /Cutoff/, /on[- ]demand/i, /Not monitored/, /^Manual Search$/,
 ]
 /** The routes of acquisition and online search (the list in src/server/app_tests_acquisition.rs). The app must not
     even ask for them while it is off. The path alone says it: PATCH of a season or an episode and the qualities
     routes are left out, because their paths are not acquisition's only. */
-const ASK = /^\/api\/v1\/(requests|fast-start|search\/online|items\/[^/]+\/warm|admin\/(indexers|indexer-tests|download-clients|download-queue|grabs|blocklist|quality-profiles|custom-formats|custom-format-tests|library-profiles|remote-path-mappings|release-searches|requests\/|tags|libraries\/[^/]+\/quality-profile|series\/[^/]+\/(monitoring|search)|movies\/[^/]+\/(search|release-search)|episodes\/([^/]+\/search|monitored)|history\/[^/]+\/failed|files\/[^/]+\/health-check))(\/|$)|^\/api\/v1\/titles\/[^/]+\/acquisition/
+const ASK = /^\/api\/v1\/(requests|fast-start|search\/online|items\/[^/]+\/warm|admin\/(indexers|indexer-tests|download-clients|downloaders|download-queue|grabs|blocklist|quality-profiles|custom-formats|custom-format-tests|library-profiles|remote-path-mappings|release-searches|requests\/|tags|libraries\/[^/]+\/quality-profile|series\/[^/]+\/(monitoring|search)|movies\/[^/]+\/(search|release-search)|episodes\/([^/]+\/search|monitored)|history\/[^/]+\/failed|files\/[^/]+\/health-check))(\/|$)|^\/api\/v1\/titles\/[^/]+\/acquisition/
 /** An error panel or a missing page. */
 const BROKEN = /^(Not found|Couldn't load.*|Could not load.*|Something went wrong.*)$/m
 
@@ -43,7 +43,7 @@ const ADMIN_PAGES = (ids) => [
     found while acquisition is off. */
 const GONE = ['/admin/requests', '/admin/requests/settings', '/admin/releases', '/admin/releases/profiles',
   '/admin/releases/formats', '/admin/releases/sizes', '/admin/download', '/admin/download/history',
-  '/admin/download/blocklist', '/admin/download/indexers', '/admin/download/clients', '/admin/acquisition']
+  '/admin/download/blocklist', '/admin/download/indexers', '/admin/download/clients', '/admin/download/downloader', '/admin/acquisition']
 
 export default async function acquisitionHidden(t) {
   const { open, app, expect, step, evidence, saveJson, api, restartMoss, evidenceDir, state } = t
@@ -121,15 +121,7 @@ export default async function acquisitionHidden(t) {
     page.problems.length = 0
     await visit(page, route)
     const button = page.getByRole('button', { name: /^More/ })
-    if (who === 'viewer' && name === 'series') {
-      // A viewer has no title actions, and without acquisition a series has no general item: no More button at all,
-      // not one that opens an empty menu.
-      await expect(page.getByRole('button', { name: /^Play/ }).first()).toBeVisible()
-      await expect(button).toHaveCount(0)
-      await evidence(page, `${who}-${device}.${name}-no-menu`)
-      gallery.push([`${who}-${device}.${name}-no-menu`, who, device, route])
-      return []
-    }
+    // Since 2026-12-17 a viewer's series has a More menu too (Get Info, Report a problem): it is checked like the rest.
     await button.first().click()
     const menu = page.getByRole('menu').last()
     await expect(menu.getByRole('menuitem').first()).toBeVisible()

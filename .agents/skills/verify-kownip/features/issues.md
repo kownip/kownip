@@ -1,16 +1,16 @@
 # Issues: report a problem to the admin
 
-A viewer tells the server admin about a problem: with a film, a series or an episode (Report a problem… in its menu),
+A viewer tells the server admin about a problem: with a film, a series or an episode (Report a problem in its menu),
 or with a playback error (Report problem on the player's "Can't play this" screen). moss keeps each one as an issue with a
 report (the sender, the title and its files, what kow knew, the end of moss.log, the system). The admin reads it on
 `#/admin/issues`, and Open title in the issue goes to the title.
 
 ## Sub-features
 
-- `iss-movie` a film's More menu has Report a problem…. The dialog needs a pick before Send; the problem and the note go to
+- `iss-movie` a film's More menu has Report a problem. The dialog needs a pick before Send; the problem and the note go to
   `POST /api/v1/issues` with `item_id`, without `request_id`. The toast says "Sent to the admin."
 - `iss-series` a series offers only Episodes are missing, The title, poster or details are wrong, Something else.
-- `iss-episode` an episode row's "…" menu has Report a problem…, sent with the episode's id (desktop only in the journey).
+- `iss-episode` an episode row's "…" menu has Report a problem, sent with the episode's id (desktop only in the journey).
 - `iss-player` a stream that fails shows "Can't play this": Retry and Close, then a quiet line with Technical details
   (opens the browser's message in a panel) and Report problem. The error dialog's View report has
   `## What kow knows` (the item, the stream mode, the stream path, the element state), and Send to admin sends it with
@@ -23,7 +23,7 @@ report (the sender, the title and its files, what kow knew, the end of moss.log,
 
 ## How to get to it (user POV)
 
-- Film or series page: More (⋯) at the top, Report a problem…. On a phone: More in the title actions.
+- Film or series page: More (⋯) at the top, Report a problem. On a phone: More in the title actions.
 - Episode: the "…" at the end of its row on a wide screen; on a phone, the episode sheet's More.
 - Player: when a stream fails, Report problem under Retry and Close (full player only, not the corner player).
 - Admin: Issues in the side rail (its badge counts open issues), or `#/admin/issues`.

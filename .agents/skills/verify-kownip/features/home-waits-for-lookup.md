@@ -23,7 +23,7 @@ once their lookup has ended.
 
 Preconditions:
 
-- `launch --fresh` and `target/debug/tmdb-stub` built (`make tmdb-stub`). The run's `doctor` is all `ok`.
+- `launch --fresh` and a `target/debug/tmdb-stub` built (`make tmdb-stub`) that `launch` can find. The run's `doctor` is all `ok`.
 - The journey stops the TMDB stub, adds the library `Late`, and starts the stub again. It takes about 4 minutes.
 
 ```sh
@@ -41,3 +41,6 @@ node --no-warnings $V drive home-waits-for-lookup
   scan asks it.
 - The viewer sees only the libraries it was given at launch, so the journey gives it the new library. Without that, the
   library page redirects to `#/library`.
+- The journey starts the stub again from the binary `launch` used (`stubBin` in the run's state). Before 2026-12-17 it
+  used `target/debug/tmdb-stub` under the current folder, which a worktree has not built. The stub then never came back,
+  the film never appeared, and `doctor` reported the stub's pid as gone.

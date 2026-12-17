@@ -52,7 +52,11 @@ export default async function playerSeek({ page, app, expect, step, evidence, sa
 
   step('seek-buttons: open movie, verify 15 s Back/Forward buttons, and verify footer shield')
   await page.goto(app(`/search?q=${encodeURIComponent(QUERY)}`))
-  await page.getByRole('button', { name: new RegExp(`^${MOVIE}`) }).first().click()
+  await page.getByRole('region', { name: 'In your library', exact: true }).getByRole('button', { name: new RegExp(`^${MOVIE}`) }).first().click()
+  // A search hit opens its details dialog; the Open link goes to the title page (since 8340a2bc).
+  // On a phone the dialog is a bottom sheet, and only a tap opens the link (features/title-actions.md, Gotchas).
+  const openLink = page.getByRole('dialog').getByRole('link', { name: 'Open', exact: true })
+  await (phone ? openLink.tap() : openLink.click())
   await expect(page).toHaveURL(/#\/title\/[^/?]+/)
   const playBtn = page.getByRole('button', { name: /^(Play|Resume|Continue)/ }).first()
   await expect(playBtn).toBeVisible()
@@ -106,12 +110,14 @@ export default async function playerSeek({ page, app, expect, step, evidence, sa
   await expect.poll(() => video.evaluate((v) => v.currentTime), { timeout: 10_000 }).toBeLessThanOrEqual(beforeBtnBack - 10)
 
   // Clicking/tapping 6 px above the Seek slider or near the bottom edge underneath it must not pause or hide controls.
+  // Since 2026-12-17 a mouse click on the picture never pauses, so the real checks are: the video still plays (read
+  // from the element, not from the Pause button, which stays in the DOM while the controls fade) and data-up stays.
   const seekBox = await player.getByRole('slider', { name: 'Seek' }).boundingBox()
   if (!seekBox) throw new Error('missing seek slider bounding box')
   await tapAt(seekBox.x + seekBox.width * 0.5, seekBox.y - 6)
   await tapAt(seekBox.x + seekBox.width * 0.5, box.y + box.height - 8)
   await page.waitForTimeout(450)
-  await expect(player.getByRole('button', { name: 'Pause' })).toBeVisible()
+  expect(await video.evaluate((v) => v.paused), 'the video still plays').toBe(false)
   await expect(player).toHaveAttribute('data-up', /.*/)
 
   // Park desktop cursor on rightX before waiting for controls to hide so no mousemove wakes controls during double-click.
@@ -134,6 +140,8 @@ export default async function playerSeek({ page, app, expect, step, evidence, sa
   await page.waitForTimeout(60)
   await (phone ? tapAt(rightX, midY) : clickParked())
   await expect(sideHop).toHaveText('+30s')
+  // The 4th tap came within TAP_ACT_MS (200 ms) of the 3rd, so the 3rd tap's single action never ran: controls stay down.
+  await expect(player).not.toHaveAttribute('data-up', /.*/)
   await expect.poll(() => video.evaluate((v) => v.currentTime), { timeout: 10_000 }).toBeGreaterThanOrEqual(beforeRight + 24)
 
   step('seek-double-left: double-tap/click left side seeks -15s with controls hidden')

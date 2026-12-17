@@ -17,9 +17,9 @@ export { noUncaughtExceptions, noUnhandledPromiseRejections } from "@antithesish
 const acquisitionText = extract((state) => {
   const DENY = [
     /Not in your library/, /Not downloaded/, /\b(All|\d+) downloaded\b/, /^Airs\b/, /My requests/,
-    /^Requests?$/, /^Request\b(?! id)/, /^Releases$/, /Download clients?/, /Indexers?\b/, /Usenet/,
+    /^Requests?$/, /^Request\b(?! id)/, /^Releases$/, /Download clients?/, /Indexers?\b/, /Usenet(?! post list cleanup)/,
     /Torrent/, /\bMonitor(ed|ing)\b/, /Quality profiles?/, /Search (Movie|Monitored|Online)/, /\bWanted\b/, /\bGrab(bed|s)?\b/,
-    /Blocklist/, /Custom formats?/, /Cutoff/, /on[- ]demand/i,
+    /Blocklist/, /Custom formats?/, /Cutoff/, /on[- ]demand/i, /Not monitored/, /^Manual Search$/,
   ];
   const body = state.document.body;
   if (!body) return [];

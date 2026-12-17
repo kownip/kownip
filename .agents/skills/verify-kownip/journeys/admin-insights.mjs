@@ -2,7 +2,7 @@
 // admin's Insights page shows it: every tab at ultrawide (2560), desktop (1440) and phone (390), with no error and no
 // sideways scroll.
 // Run: node <skill>/bin/verify-kownip.mjs launch --fresh, then drive admin-insights
-const TABS = ['Playback', 'Titles', 'Library', 'People', 'Devices', 'Bandwidth', 'Problems']
+const TABS = ['Live', 'Playback', 'Titles', 'Library', 'People', 'Devices', 'Bandwidth', 'Problems']
 const VIEWPORTS = [['ultrawide', { width: 2560, height: 1080 }], ['desktop', { width: 1440, height: 900 }], ['phone', null]]
 const BROKEN = /^(Not found|Couldn't load.*|Could not load.*|Something went wrong.*)$/m
 
@@ -55,6 +55,8 @@ export default async function adminInsights({ page, open, app, api, expect, step
     p.on('response', (r) => { if (r.status() >= 400 && r.url().includes('/api/v1/admin/insights')) problems.push(`${r.status()} ${new URL(r.url()).pathname}`) })
     await p.goto(app('/admin/insights'))
     await expect(p.getByRole('heading', { name: 'Insights', level: 1 })).toBeVisible()
+    // ins-live: the page opens on the Live tab (the open sessions; none after the play ended).
+    await expect(p.getByRole('tab', { name: 'Live', exact: true })).toHaveAttribute('aria-selected', 'true')
     for (const tab of TABS) {
       await p.getByRole('tab', { name: tab, exact: true }).click()
       await p.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => {})

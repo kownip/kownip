@@ -1,0 +1,29 @@
+{
+  "about": "Films with 4K (2160p) releases on the indexers, for the journeys that request a different 4K film on each run (features/watch-on-demand-4k.md, features/download-movie-usenet.md). The query is what online search gets; the title and year pick the hit.",
+  "films": [
+    { "title": "Dune", "year": 2021, "query": "Dune 2021" },
+    { "title": "Blade Runner 2049", "year": 2017, "query": "Blade Runner 2049" },
+    { "title": "Mad Max: Fury Road", "year": 2015, "query": "Mad Max Fury Road" },
+    { "title": "Interstellar", "year": 2014, "query": "Interstellar" },
+    { "title": "Inception", "year": 2010, "query": "Inception" },
+    { "title": "Top Gun: Maverick", "year": 2022, "query": "Top Gun Maverick" },
+    { "title": "Oppenheimer", "year": 2023, "query": "Oppenheimer" },
+    { "title": "Dune: Part Two", "year": 2024, "query": "Dune Part Two" },
+    { "title": "The Matrix", "year": 1999, "query": "The Matrix 1999" },
+    { "title": "Gladiator", "year": 2000, "query": "Gladiator 2000" },
+    { "title": "Jurassic Park", "year": 1993, "query": "Jurassic Park" },
+    { "title": "Back to the Future", "year": 1985, "query": "Back to the Future" },
+    { "title": "Alien", "year": 1979, "query": "Alien 1979" },
+    { "title": "Arrival", "year": 2016, "query": "Arrival 2016" },
+    { "title": "Sicario", "year": 2015, "query": "Sicario" },
+    { "title": "1917", "year": 2019, "query": "1917" },
+    { "title": "Joker", "year": 2019, "query": "Joker 2019" },
+    { "title": "John Wick", "year": 2014, "query": "John Wick" },
+    { "title": "The Dark Knight", "year": 2008, "query": "The Dark Knight" },
+    { "title": "Spider-Man: Into the Spider-Verse", "year": 2018, "query": "Spider-Man Into the Spider-Verse" },
+    { "title": "Godzilla Minus One", "year": 2023, "query": "Godzilla Minus One" },
+    { "title": "Everything Everywhere All at Once", "year": 2022, "query": "Everything Everywhere All at Once" },
+    { "title": "The Lord of the Rings: The Fellowship of the Ring", "year": 2001, "query": "Fellowship of the Ring" },
+    { "title": "Avengers: Endgame", "year": 2019, "query": "Avengers Endgame" }
+  ]
+}

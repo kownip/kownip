@@ -66,3 +66,6 @@ Not in the journey yet: the round search button with a query, the arrow keys thr
 - moss ranks by match first, so a title no library holds can come before the held one. Take the first item from
   the saved answer, not from this file.
 - `My requests` shows "No requests in this mock" (2026-12-09). It is not a feature to prove yet.
+- 2026-12-17: the copied index had no library rows (`/api/v1/search?q=silver` found nothing for the viewer or the
+  admin). After `POST /api/v1/admin/search/reindex` the journey passes. App gap, still open: moss does not repair a
+  search index that lacks its library rows.

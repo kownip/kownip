@@ -18,6 +18,8 @@ seasons, cast and links. From there they can request it with all defaults (Quick
 - `req-owned` a result that a library already holds shows "In your library." and an Open link.
 - `req-discover` `#/discover/<id>` opens the card over the search page. Close goes back in the app's history, or to
   the search page when the link was the first page.
+- `req-cancel` an open request (`pending` or `wanted`) shows Cancel request on the card. It cancels the request
+  (`DELETE /api/v1/requests/<id>`), and the card offers Quick request and Request… again.
 
 ## How to get to it (user POV)
 

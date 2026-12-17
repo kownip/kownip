@@ -14,8 +14,9 @@ the search, and the results show as a list or as cards.
 - `page-library` Advanced, Library: only that library's titles, and no online search.
 - `page-year` Advanced, Year: filters the online results only.
 - `page-view` "Show results as" List or Cards (desktop only, saved in `kow.search.view`).
-- `page-open` a result a library holds opens its title page. A title no library holds opens the request card
-  (search-request.md).
+- `page-open` a film or series a library holds opens its details dialog (`In your library.`); the dialog's Open link
+  opens the title page. A title no library holds opens the same dialog with the request buttons (search-request.md).
+  An episode, a library or a setting still opens its page at once.
 - `page-miss` a query with no match shows "No library has a match.".
 - `page-more` "Show more" loads the next 20 library results.
 
@@ -50,9 +51,11 @@ Run `node --no-warnings $V drive search-page`. The steps:
   `In your library` shows `No library has a match.`. Untick it: the series comes back.
 - **Type, online off.** Tick only `Episodes`. The URL has `kind=episode`. `In your library` shows the episode
   `Frieren the Slayer` and not the series, and region `Not in your library` does not show. Untick it.
-- **View.** In radiogroup `Show results as` choose `Cards`. The series shows as a link in `In your library`.
+- **View.** In radiogroup `Show results as` choose `Cards`. The series shows as a poster button in `In your library`
+  (films and series are buttons that open the dialog; other kinds are links).
   Choose `List`: the button comes back.
-- **Open.** Choose the series. The URL is `#/title/<id>` and the page shows its title.
+- **Open.** Choose the series. Dialog `<series>` opens; its status reads `In your library.` (`page-open.dialog`).
+  Choose its link `Open`: the URL is `#/title/<id>` and the page shows its title.
 - **Miss.** Go to `app('/search?q=qzxvykw')`. `In your library` shows `No library has a match.`.
 - **Library.** Go to `app('/search?q=Frieren')`, choose `Advanced`, choose `Silver Screen` in combobox `Library`.
   The URL has `library=`. `In your library` must show `No library has a match.`, and region
@@ -64,6 +67,9 @@ Not in the journey yet: `page-year`, `page-more` (needs more than 20 matches), t
 section, and the "No title matched … Showing results for …" status.
 
 ## Gotchas
+
+- 2026-12-17: since `8340a2bc` (2026-12-15) a held film or series opens the details dialog, not the title page, and in
+  Cards it is a button, not a link. The journey expected the old behaviour; it was changed to match.
 
 - **Fixed bug (2026-12-09), `page-library` and `page-kind-offline`.** A filter that turns the online search off left the
   cached online answer on the page, because the online query's key does not hold the library, and with only Episodes
