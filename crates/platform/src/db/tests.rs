@@ -234,3 +234,27 @@ async fn optimize_writes_planner_statistics() {
         assert!(detail.contains(index), "{query}: {detail}");
     }
 }
+
+/// Test databases that are made and dropped at the same time all open, on a
+/// default Postgres server too. Each one is a schema that its migration and
+/// its `DROP SCHEMA` lock object by object, from one lock table the whole
+/// server shares; unbounded, they filled it and a test failed at random with
+/// "out of shared memory" (a property test reported that as a counterexample,
+/// U13). The second wave opens while the first one's schemas are dropped.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_databases_made_and_dropped_together_all_open() {
+    const AT_ONCE: usize = 12;
+    let mut previous = Vec::new();
+    for _wave in 0..2 {
+        let mut opening = tokio::task::JoinSet::new();
+        for _ in 0..AT_ONCE {
+            opening.spawn(dbtest::open_test_db());
+        }
+        drop(std::mem::take(&mut previous));
+        while let Some(test) = opening.join_next().await {
+            let test = test.expect("a test database opens");
+            exec(test.db(), "SELECT 1 FROM libraries").await.unwrap();
+            previous.push(test);
+        }
+    }
+}

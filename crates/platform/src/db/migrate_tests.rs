@@ -530,9 +530,11 @@ async fn upgrading_in_steps_matches_applying_all_at_once() {
          CREATE INDEX step_marker_n ON step_marker (n);",
     )]);
 
-    let whole = dbtest::open_empty_db().await;
-    migrate_with(whole.db(), &all).await.unwrap();
-    let expected = schema(whole.db()).await;
+    let expected = {
+        let whole = dbtest::open_empty_db().await;
+        migrate_with(whole.db(), &all).await.unwrap();
+        schema(whole.db()).await
+    };
     assert!(
         expected.iter().any(|line| line.contains("step_marker_n")),
         "the schema listing misses an index: {expected:?}"
@@ -846,6 +848,7 @@ async fn the_downloader_settings_start_at_the_defaults() {
     assert_eq!(row.get::<i64>("fast_start_bytes").unwrap(), 20_000_000_000);
     assert_eq!(row.get::<i64>("prefetch_per_minute").unwrap(), 30);
     assert!(body_of(db, "off").await.get("verify").is_none());
+    drop(test);
 
     let sparse = dbtest::open_empty_db().await;
     let db = sparse.db();

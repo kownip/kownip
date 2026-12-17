@@ -43,6 +43,18 @@ bash .agents/skills/verify-acquisition-renames/scripts/check.sh           # prop
 bash .agents/skills/verify-acquisition-renames/scripts/check.sh --props   # the properties only
 ```
 
+The stores run on SQLite in memory. To run them on Postgres, set `KOWNIP_TEST_POSTGRES_DSN` to a throwaway server,
+one suite at a time per server:
+
+```sh
+B=/opt/homebrew/opt/postgresql@15/bin D="$(mktemp -d)/pg"
+$B/initdb -D "$D" -U postgres -A trust >/dev/null
+$B/pg_ctl -D "$D" -o "-p 54329 -k /tmp -c listen_addresses=127.0.0.1" -l "$D.log" -w start
+$B/createdb -h 127.0.0.1 -p 54329 -U postgres moss_test
+KOWNIP_TEST_POSTGRES_DSN=postgres://postgres@127.0.0.1:54329/moss_test bash .agents/skills/verify-acquisition-renames/scripts/check.sh --props
+$B/pg_ctl -D "$D" stop
+```
+
 Exit 0 means every property holds and every broken variant fails the property named for it. A line marked `FAIL` says
 what moved. A failing property prints the shortest failing step list (`step N <op>: got X, want Y`, or `after step N:
 <what differs>`).

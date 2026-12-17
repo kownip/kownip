@@ -272,9 +272,6 @@ implementation items. The first four need the release choice work first, because
   An opt-in, dev-only setting (off by default) that saves each grabbed NZB to a folder outside any repo, to compare the
   in-house engine with nzbdav. Most useful before U4, whose planner tests need real NZBs. Gate: a test that off writes
   nothing and on writes the exact fetched bytes; the files are never committed; `make check`.
-- **U13. A rename_props proptest failure seen once.** A Postgres run on 2026-12-17 logged a new failing case for
-  `rename_props` (custom formats and profiles); it was reverted unreproduced. Rerun the verify-acquisition-renames
-  skill on Postgres until it reproduces or is ruled out.
 - **U15. The fast-start store loses its meta at shutdown.** Nothing waits for the store's writer when moss stops: meta
   changed up to 2 s before exit is lost, and at the next start the store deletes the bytes that have no meta. Fix:
   `App::close` awaits the writer (make `Store::flushed()` product API, today test-only). Gate: a test that stops the
