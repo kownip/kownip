@@ -1,4 +1,4 @@
-//! Playback: start, the signed links, progress, warm-up and downloads.
+//! Playback: start, the signed links, progress and downloads.
 
 use serde_json::{json, Value};
 
@@ -191,21 +191,6 @@ pub(super) async fn run() -> Report {
         204,
     )
     .await;
-    g.send(
-        post("/api/v1/items/{id}/warm")
-            .p("id", &w.batman)
-            .q("reason=title_open"),
-        202,
-    )
-    .await;
-    g.send(
-        post("/api/v1/items/{id}/warm")
-            .p("id", &w.batman)
-            .q("reason=never"),
-        400,
-    )
-    .await;
-    g.send(get("/api/v1/fast-start"), 200).await;
 
     let download = g
         .send(

@@ -23,7 +23,6 @@ moss-metadata.workspace = true
 moss-par2.workspace = true
 moss-platform.workspace = true
 moss-jobs.workspace = true
-moss-playback.workspace = true
 moss-scan.workspace = true
 moss-release.workspace = true
 moss-vodengine.workspace = true
@@ -46,7 +45,6 @@ moss-metadata = { workspace = true, features = ["testing"] }
 moss-mock.workspace = true
 moss-platform = { workspace = true, features = ["testing"] }
 moss-jobs = { workspace = true, features = ["testing"] }
-moss-playback = { workspace = true, features = ["testing"] }
 moss-vodengine = { workspace = true, features = ["testing"] }
 proptest.workspace = true
 tempfile.workspace = true

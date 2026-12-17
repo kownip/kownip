@@ -1,13 +1,13 @@
 ---
 name: verify-shared-playback
-description: "Formally verify what several clients that watch the same video at the same time share, with TLA+ and /statechart: ffmpeg runs, the transcode segment cache, encoder pins, the metadata load, the stream pool of an on-demand (Usenet) file, and the fast start store. Covers transcoding, remux and direct play. Use before finishing any change to crates/vod/src/transcode/{session,store}.rs, Engine::flight in crates/vod/src/httpx/engine.rs, crates/vodengine/src/storage/stream.rs, the partial reads in crates/usenet/src/reader/mod.rs, or crates/download/src/fast_start/{stream,store}.rs."
+description: "Formally verify what several clients that watch the same video at the same time share, with TLA+ and /statechart: ffmpeg runs, the transcode segment cache, encoder pins, the metadata load, and the stream pool of an on-demand (Usenet) file. Covers transcoding, remux and direct play. Use before finishing any change to crates/vod/src/transcode/{session,store}.rs, Engine::flight in crates/vod/src/httpx/engine.rs, or crates/vodengine/src/storage/stream.rs."
 ---
 
 # Verify shared playback
 
 Viewers of one video share almost everything below their HTTP request. That makes a second viewer cheap, and it means one viewer's failure, seek or disconnect can reach the others. These models check that it does not.
 
-**Sync commit:** `7d7e0f9c`, plus the changes that were committed together with this skill. At the first use after that commit, replace the hash here with it.
+**Sync commit:** `78b7902b`, plus the changes that were committed together with this skill. At the first use after that commit, replace the hash here with it.
 
 ## When this applies
 
@@ -20,7 +20,7 @@ If a file of the coverage record is listed, follow this skill before you call th
 ## How the parts share
 
 1. A request opens the file through `Engine::flight`: one load per file, and one open `File` for all clients.
-2. An on-demand file reads through one `BlockingReader`: at most `POOL_STREAMS` streams for all clients, then the fast start store on disk, then the shared memory of decoded articles, then the providers.
+2. An on-demand file reads through one `BlockingReader`: at most `POOL_STREAMS` streams for all clients, then the shared memory of decoded articles, then the providers.
 3. Direct play and remux read that `File` for each request. ffmpeg reads it through the loopback server.
 4. Transcoding adds `session::Manager`: viewers at one position share one ffmpeg run, and all runs write to one segment cache.
 
@@ -34,7 +34,6 @@ Models are in `docs/tla/<Model>.tla` with `<Model>.cfg`.
 | `EncoderPin` | `crates/vod/src/transcode/session.rs`: `pin`, `pin_hash`, `downgrade`, `reap`, and the init path of `init` | 203 |
 | `SharedAssetLoad` | `crates/vod/src/httpx/engine.rs`: `Flight`, `Lead`, `Waiter`, `Engine::flight` | 36,337 |
 | `StreamPool` | `crates/vodengine/src/storage/stream.rs`: `Pool` (`take_stale`, `next_close`), `Busy`, `spawn_idle_close`, `BlockingReader::{pick,read_on}` | 12,483 |
-| `FastStartVerified` | `crates/usenet/src/reader/mod.rs`: `Partial`, `Served`, `check_served`, `read_partial`, `cancel`, `refetch_head`<br>`crates/download/src/fast_start/stream.rs`: `read_engine`; `store.rs`: `tee`, `poison` | 36 |
 
 The memory of decoded articles (`reader/cache.rs`) and the NNTP connections have their own models in the skill `verify-usenet`.
 
@@ -58,7 +57,6 @@ Then run the tests that hold the models to the real code. The first needs ffmpeg
 cargo test -p vod --locked --lib -- --include-ignored transcode
 cargo test -p moss-download --locked --lib engine_viewers_tests
 cargo test -p moss-vodengine --locked --lib storage::stream
-cargo test -p moss-usenet --locked --lib reader
 ```
 
 **Read every TLC result with the pstack `/statechart` skill**, the passing ones too. It needs a spec and a config; make the config of a fault or a finding with `check.sh --cfg EncoderPin 'LateFail = TRUE'`. `/statechart` works with TLC 1.7.4, not with 1.8.0.
@@ -77,8 +75,7 @@ cargo test -p moss-usenet --locked --lib reader
 | `AtMostMaxStreams` | Many viewers of one file take all provider connections. |
 | `BusyCountsReads` | Each client that leaves makes a stream look taken for ever. |
 | `StreamInUseStaysOpen` | A viewer's read fails because the pool closed its stream. |
-| `IdlePoolLetsGo` | A file vod keeps open after the player left holds a stream: the downloader shows it as playing and stays busy, so download ahead and the background checks wait for ever. |
-| `StoreEndsClean` | Corrupt bytes stay on disk and go to every later viewer, also after a restart. |
+| `IdlePoolLetsGo` | A file vod keeps open after the player left holds a stream: the downloader shows it as playing and stays busy, so the background repairs wait for ever. |
 | `EveryRequestEnds`, `EveryReadEnds` | A viewer waits for ever. |
 
 ## Bounds, and what is left out
@@ -87,7 +84,6 @@ cargo test -p moss-usenet --locked --lib reader
 - `EncoderPin`: 3 viewers, 2 encoders. A viewer's stream counts as in use until it pauses for `idle_timeout`.
 - `SharedAssetLoad`: 3 requests, 4 loads, 1 load error. Left out: revalidation and eviction of the cached entry.
 - `StreamPool`: 3 readers with 2 reads each on 2 streams. "Nearest" and "least recently used" are any choice. Time is not modelled: any idle stream may close (the idle timer), and it does close in the end. The pool has a reopen (on-demand files always do), so its last stream closes too. Left out: the stream for small reads, a failed reopen, and `close`.
-- `FastStartVerified`: one article in two parts, one corrupt provider before a good one. A fetch fails in full or not at all.
 - None of the models covers timing: how long a viewer waits, or whether the providers are fast enough.
 
 Known limits that are by design: a whole segment that ffmpeg finishes while the source is broken waits until ffmpeg's retries end, a few seconds; with more than `POOL_STREAMS` distant positions in one on-demand file the readers take turns, so playback can stall; a read that gets no bytes holds its stream for up to `READ_TIMEOUT`.
@@ -98,14 +94,12 @@ Known limits that are by design: a whole segment that ffmpeg finishes while the 
 
 1. **Long pause, other encoder** (`EncoderPin`, `AllowIdle = TRUE`). After `idle_timeout` without requests `reap` drops the pin. If the policy then answers differently (`max_sessions` reached, backend degraded), a viewer that resumes gets segments of the other encoder under its old init. Only with hardware encoding and fMP4. Keeping the pin longer would also keep a broken encoder longer, so the fix is a product choice.
 2. **Hardware fails between init and first segment** (`EncoderPin`, `LateFail = TRUE`). `downgrade` checks only `served` segments, so a client that has the hardware init gets software segments. Same condition as 1.
-3. **Outage in the middle of a corrupt article** (`FastStartVerified`, `MaxOutages = 1`). If the fetch fails for good after some unchecked bytes were served, nothing compares them, and they stay in the fast start store. Needs a corrupt copy and an outage in the same article.
 
 ## Findings fixed with this skill
 
 1. A failed source read put a cut segment in the shared cache and ended the film for the others with 404. Now `segment_upload` holds a segment that ends while the source is broken, and the run ends with the reason `source`, so waiters start again. Tests `a_failed_source_read_is_not_the_end_of_the_file`, `a_source_that_recovers_keeps_the_run`, `real_ffmpeg_never_caches_a_segment_cut_by_a_failed_read`.
 2. `reap` dropped the software pin together with the failed hardware stream while viewers used the software stream. Now only the pinned stream takes its pin along. HDR pins were never dropped and counted against `max_sessions` for ever; `pin_hash` fixes that too. Tests `reaping_a_failed_hardware_stream_keeps_the_software_pin`, `reaping_an_hdr_stream_drops_its_pin`.
-3. A corrupt article copy that another provider replaced, or whose reader left, stayed in the fast start store. Now `check_served` compares what was served with the checked article and reports it, which drops the file from the store. Tests in `crates/download/src/engine_viewers_tests.rs`.
-4. A file that vod kept open after the player left kept its streams: the pool always kept one, and closed the others only at the next read. The downloader listed them as playing and stayed busy, so download ahead waited for ever (kn-dev, 2026-12-17). Now a timer closes every idle stream `IDLE_CLOSE` after its last read (`Bug = "keeplast"` puts the old rule back). Tests `idle_streams_close_all_and_a_later_read_opens_one`, `a_file_left_open_unread_frees_the_downloader`, `a_task_goes_on_once_playback_stops_reading`.
+3. A file that vod kept open after the player left kept its streams: the pool always kept one, and closed the others only at the next read. The downloader listed them as playing and stayed busy (kn-dev, 2026-12-17). Now a timer closes every idle stream `IDLE_CLOSE` after its last read (`Bug = "keeplast"` puts the old rule back). Tests `idle_streams_close_all_and_a_later_read_opens_one`, `a_file_left_open_unread_frees_the_downloader`.
 
 ## When code or a check changes
 

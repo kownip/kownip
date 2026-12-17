@@ -1,9 +1,9 @@
-/* The download clients, the remote path mappings and the fast start stores (moss `docs/downloaders.md`). */
+/* The download clients and the remote path mappings (moss `docs/downloaders.md`). */
 import { api, pollWhile, type components } from '@kow/shared'
 import { acquisitionKeys } from './acquisitionKeys'
 import { useSaving } from '../useSaving'
 import { downloadsChanged, titleFilesChanged } from '../../../changed'
-import { useQuery, skipToken, type QueryClient, useQueryClient, useMutation } from '@tanstack/react-query'
+import { useQuery, skipToken, type QueryClient, useMutation } from '@tanstack/react-query'
 
 type S = components['schemas']
 export type DownloadClient = S['DownloadClient']
@@ -14,7 +14,6 @@ export type DownloadItem = S['DownloadItem']
 export type RemotePathMapping = S['RemotePathMapping']
 export type RemotePathMappingInput = S['RemotePathMappingInput']
 export type ClientDependents = S['ClientDependents']
-export type FastStartStats = S['FastStartStats']
 /** What happens to library files that lose their source when a client is deleted or its provider changes: `keep`
     leaves them (they cannot play until a client has the source again); `redownload` removes them and searches again. */
 export type DependentsChoice = components['parameters']['ClientDependents']
@@ -28,7 +27,6 @@ const deleteClient = ({ client, dependents }: { client: string; dependents?: Dep
 /** The library files, films, episodes and open downloads that lose their source if the client goes or its provider changes. */
 const getClientDependents = (id: string) => api.get('/api/v1/admin/download-clients/{id}/dependents', { path: { id } })
 const testClient = (client: DownloadClientInput) => api.post('/api/v1/admin/download-client-tests', { body: client })
-const clearFastStart = (id: string) => api.delete('/api/v1/admin/download-clients/{id}/fast-start', { path: { id } })
 const saveMapping = (body: RemotePathMappingInput, id?: string) =>
   id ? api.put('/api/v1/admin/remote-path-mappings/{id}', { path: { id }, body }) : api.post('/api/v1/admin/remote-path-mappings', { body })
 const deleteMapping = (id: string) => api.delete('/api/v1/admin/remote-path-mappings/{id}', { path: { id } })
@@ -36,14 +34,6 @@ const deleteMapping = (id: string) => api.delete('/api/v1/admin/remote-path-mapp
 export const useClients = (enabled = true) => useQuery({ queryKey: acquisitionKeys.clients, queryFn: () => api.get('/api/v1/admin/download-clients'), enabled })
 
 export const useMappings = () => useQuery({ queryKey: acquisitionKeys.mappings, queryFn: () => api.get('/api/v1/admin/remote-path-mappings') })
-
-/** The fast start store of an on-demand Usenet downloader; each has its own. The key is under the clients key, so a
-    client save reads it again. Off without a client. */
-export const useFastStart = (client: string | undefined) =>
-  useQuery({
-    queryKey: [...acquisitionKeys.clients, 'fast-start', client],
-    queryFn: client ? () => api.get('/api/v1/admin/download-clients/{id}/fast-start', { path: { id: client } }) : skipToken,
-  })
 
 /** The client's items, read live from the client; every 10 seconds while one downloads or is checked, else every minute. */
 export const useClientItems = (client: string | undefined) =>
@@ -60,14 +50,6 @@ export const useSaveClient = () =>
   useSaving(({ client, existing, dependents }: { client: DownloadClientInput; existing?: string; dependents?: DependentsChoice }) => saveClient(client, existing, dependents), [acquisitionKeys.clients, acquisitionKeys.downloaders], clientsChanged)
 
 export const useDeleteClient = () => useSaving(deleteClient, [acquisitionKeys.clients, acquisitionKeys.downloaders], clientsChanged)
-
-export const useClearFastStart = () => {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: clearFastStart,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: [...acquisitionKeys.clients, 'fast-start'] }),
-  })
-}
 
 /** `getClientDependents` on demand: the client modal asks just before a delete or a save that can take a source away. */
 export const useCheckClientDependents = () => useMutation({ mutationFn: getClientDependents })

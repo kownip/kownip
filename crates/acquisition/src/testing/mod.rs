@@ -54,8 +54,6 @@ pub fn usenet_client(name: &str, mode: Mode, accounts: Vec<Account>) -> ClientSe
         verify: Some(moss_download::Verify::default()),
         repair: on_demand.then(moss_download::Repair::default),
         on_unhealthy: on_demand.then(moss_download::OnUnhealthy::default),
-        fast_start: on_demand.then(Default::default),
-        prefetch: on_demand.then(Default::default),
         paused: false,
         resume_at: None,
         on_import_failure: None,

@@ -10,7 +10,6 @@
 /* The footer's buttons are the buttons of the section that shows: they come in through a portal, so the slot takes no box. */
 .dlr-set-footer { display: contents; }
 .dlr-set-loading { display: grid; gap: var(--gap); padding: var(--gap) 0; }
-.dlr-set-slider { display: grid; gap: var(--space-2xs); }
 /* The groups of a section stand apart. */
 .dlr-settings .mform-panel .mform-group + .mform-group { margin-top: var(--space-md); }
 

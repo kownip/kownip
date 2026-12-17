@@ -58,7 +58,6 @@ mod snapshot;
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
@@ -72,8 +71,7 @@ use tokio::io::AsyncWriteExt;
 use moss_usenet::nntp::Client;
 use moss_usenet::nzb;
 use moss_usenet::plan::{is_checkable, plan, PlanError, Progress, Rules, Source, Step};
-use moss_usenet::reader::{Budget, Cache, Fault, ReaderOpts, Report};
-use moss_vodengine::storage::stream::Stream;
+use moss_usenet::reader::{Budget, Fault, ReaderOpts, Report};
 
 pub use client::{
     client_for_servers, ArticleBody, ArticleError, DataFile, DownloaderConfig, Par2Segment,
@@ -91,7 +89,7 @@ pub use snapshot::{
 
 use client::release_from_plan;
 use rate::RateMeter;
-use runtime::{open_source_reader, Flow, Settled, Signals};
+use runtime::{Flow, Settled, Signals};
 
 use super::{
     ClientKind, ClientStatus, Connection, DownloadClient, DownloadItem, Error, Grab, GrabSource,
@@ -394,12 +392,11 @@ impl Drop for Working {
 }
 
 /// The jobs of one downloader, on its [`UsenetRuntime`]'s NNTP client, with the
-/// segment cache and reader budget every downloader shares.
+/// reader budget every downloader shares.
 pub struct UsenetEngine {
     /// The download client's id.
     id: String,
     client: Arc<Client>,
-    cache: Arc<Cache>,
     budget: Budget,
     folder: PathBuf,
     jobs: Mutex<BTreeMap<String, Job>>,
@@ -416,7 +413,6 @@ pub struct UsenetEngine {
     /// Tests: the next add waits here once its NZB is read ([`Self::hold_next_add`]).
     #[cfg(test)]
     add_hold: Mutex<Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>>,
-    fast_start: Option<Arc<super::fast_start::Store>>,
     signals: Arc<Signals>,
     flow: Arc<Flow>,
     on_settled: Arc<RwLock<Option<Settled>>>,
@@ -425,23 +421,6 @@ pub struct UsenetEngine {
 /// What an add or a remove on a halted engine answers.
 fn stopping() -> Error {
     Error::Refused("the downloader is stopping".into())
-}
-
-pub(super) async fn remove_store_dir(dir: PathBuf) {
-    let done = tokio::task::spawn_blocking(move || match std::fs::remove_dir_all(&dir) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-        _ => Ok(()),
-    })
-    .await;
-    match done {
-        Ok(Ok(())) => {}
-        Ok(Err(e)) => {
-            tracing::warn!(error = %e, "fast start: the store folder could not be deleted")
-        }
-        Err(e) => {
-            tracing::warn!(error = %e, "fast start: deleting the store folder did not finish")
-        }
-    }
 }
 
 pub(super) fn err(e: impl std::fmt::Display) -> Error {
@@ -523,43 +502,18 @@ impl Drop for UsenetEngine {
 }
 
 impl UsenetEngine {
-    #[allow(clippy::too_many_arguments)]
-    async fn start_on(
+    fn start_on(
         id: &str,
-        fast_start: Option<super::fast_start::Settings>,
         folder: PathBuf,
         client: Arc<Client>,
-        cache: Arc<Cache>,
         budget: Budget,
         signals: Arc<Signals>,
         flow: Arc<Flow>,
         on_settled: Arc<RwLock<Option<Settled>>>,
-    ) -> Result<Arc<UsenetEngine>, Error> {
-        let fast_start = match fast_start {
-            None => None,
-            Some(settings) => {
-                let dir = super::fast_start::store_dir(&folder, id);
-                match tokio::task::spawn_blocking(move || {
-                    super::fast_start::Store::open(dir, settings)
-                })
-                .await
-                {
-                    Ok(Ok(store)) => Some(store),
-                    Ok(Err(e)) => {
-                        tracing::warn!(error = %e, "fast start: the store could not be opened; streams read from the provider only");
-                        None
-                    }
-                    Err(e) => {
-                        tracing::warn!(error = %e, "fast start: opening the store did not finish; streams read from the provider only");
-                        None
-                    }
-                }
-            }
-        };
+    ) -> Arc<UsenetEngine> {
         let engine = Arc::new(UsenetEngine {
             id: id.to_string(),
             client,
-            cache,
             budget,
             folder,
             jobs: Mutex::new(BTreeMap::new()),
@@ -570,13 +524,12 @@ impl UsenetEngine {
             in_flight: Arc::default(),
             #[cfg(test)]
             add_hold: Mutex::new(None),
-            fast_start,
             signals,
             flow,
             on_settled,
         });
         engine.resume();
-        Ok(engine)
+        engine
     }
 
     pub(super) fn halt(&self) {
@@ -610,21 +563,9 @@ impl UsenetEngine {
         state.0 && state.1 > 0
     }
 
-    /// Gives the fast start store new settings.
-    pub(super) fn set_fast_start(&self, settings: Option<super::fast_start::Settings>) {
-        if let (Some(store), Some(settings)) = (&self.fast_start, settings) {
-            store.set_settings(settings);
-        }
-    }
-
     /// The download client's id.
     pub fn id(&self) -> &str {
         &self.id
-    }
-
-    /// The fast start store, when it opened.
-    pub fn fast_start(&self) -> Option<&Arc<super::fast_start::Store>> {
-        self.fast_start.as_ref()
     }
 
     /// Sets the waits between tries when the providers are unavailable (tests).
@@ -1517,25 +1458,6 @@ impl UsenetEngine {
     /// Whether a stream is open or a download runs on its downloader.
     pub fn busy(&self) -> bool {
         self.signals.is_open()
-    }
-
-    /// Opens a seekable playback reader over `layout` using this engine's fast-start
-    /// store and its runtime's shared client, cache, budget, and miss/activity
-    /// tracking.
-    pub fn open_layout(
-        &self,
-        layout: &StoredLayout,
-        name: &str,
-    ) -> Result<Pin<Box<dyn Stream>>, Error> {
-        open_source_reader(
-            &self.client,
-            &self.cache,
-            &self.budget,
-            &self.signals,
-            layout,
-            name,
-            self.fast_start.clone(),
-        )
     }
 
     /// Forgets a job, cancels any active work, and deletes its folder when `delete_files`.

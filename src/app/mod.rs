@@ -823,18 +823,14 @@ impl App {
         } else {
             None
         };
-        // The resume thresholds and the watch progress. A saved position
-        // wakes the download ahead.
+        // The resume thresholds and the watch progress.
         let resume_max = if cfg.resume_max_percent == 0 {
             progress::DEFAULT_RESUME_MAX_PERCENT
         } else {
             cfg.resume_max_percent
         };
         let thresholds = progress::Thresholds::new(cfg.resume_min_percent, resume_max);
-        let prefetch_wake = Arc::new(tokio::sync::Notify::new());
-        let progress_store = Arc::new(
-            progress::Store::new(database.clone(), None).with_saved(Arc::clone(&prefetch_wake)),
-        );
+        let progress_store = Arc::new(progress::Store::new(database.clone(), None));
         // The playback history: the rows a crash left open close first, then
         // the recorder follows the session registry.
         let playback_history = Arc::new(
@@ -1059,9 +1055,6 @@ impl App {
                 engine: &engine,
                 metadata: &service,
                 metadata_tasks: &metadata_tasks,
-                progress: &progress_store,
-                progress_saved: prefetch_wake,
-                thresholds: &thresholds,
                 scheduler: &scheduler,
                 schedules: &schedules,
                 scans: &scans,
@@ -1160,7 +1153,7 @@ impl App {
         }
 
         // 28. the selection defaults, the server name and the scan interval
-        // (the resume thresholds are made with download ahead).
+        // (the resume thresholds are made with the watch progress).
         let playback_defaults = Arc::new(selection::DefaultsHolder::new(selection_defaults(&cfg)));
         let server_name = Arc::new(Live::new(cfg.server_name.clone()));
         let trusted_proxies = Arc::new(TrustedProxies::from_text(&cfg.trusted_proxies));
@@ -2322,8 +2315,8 @@ fn credits_model(
 }
 
 /// Readies the built-in Usenet downloaders at start: seals each Usenet client's
-/// account passwords the way the clients keep them now, moves the jobs and fast
-/// start stores kept per provider account to their downloader, then starts a
+/// account passwords the way the clients keep them now, moves the jobs kept per
+/// provider account to their downloader, then starts a
 /// downloader per enabled Usenet client. Each step does nothing when it already
 /// ran; a failure is logged and the server starts.
 async fn start_downloaders(

@@ -648,7 +648,6 @@ pub async fn run_bench(cmd: &Command, db: &moss_platform::db::Db) -> Result<Benc
         .ensure(&DownloaderConfig {
             id: "bench".to_string(),
             servers,
-            fast_start: None,
             pause: None,
             speed_limit: None,
         })

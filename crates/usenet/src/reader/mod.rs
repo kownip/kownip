@@ -118,15 +118,6 @@ impl ReaderOpts {
         self.filler = filler;
         self
     }
-
-    /// Exactly `segments` (at least 1) in flight from the first read on.
-    #[must_use]
-    pub const fn with_window(mut self, segments: usize) -> Self {
-        let segments = if segments == 0 { 1 } else { segments };
-        self.initial_ahead = segments;
-        self.max_ahead = segments;
-        self
-    }
 }
 
 /// Why a segment is not served as posted: no provider has it, or every copy fails to

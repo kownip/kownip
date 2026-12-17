@@ -1,5 +1,5 @@
 //! The Continue Watching row: which saved positions it shows, in which order.
-//! The endpoint and download ahead both use it, so they agree.
+//! The endpoint, the Jellyfin layer and Watch Party all use it, so they agree.
 
 use super::http::OwnerLibraries;
 use super::items::{Items, Summary};

@@ -6,15 +6,15 @@ import { count, rate } from './downloaderModel'
 /** The article cache's hit rate, or null before the first read. */
 const hitRate = (hits: number, misses: number) => (hits + misses > 0 ? Math.round((hits / (hits + misses)) * 100) : null)
 
-/** What a Usenet downloader is doing inside, read only. In download mode: its downloads, the article cache and its
-    folder. On demand: its streams and checks (the cache has a tab of its own there). */
+/** What a Usenet downloader is doing inside, read only: its downloads (in download mode) or its streams and checks (on
+    demand), the article cache, and in download mode its folder. */
 export function UsenetStatusTab({ usenet: u }: { usenet: UsenetSnapshot }) {
   const onDemand = u.mode === 'on_demand'
   return (
     <div className="dlr-status">
       <SettingsGroup title="Activity" label="Activity">
         {onDemand && (
-          <SettingsRow name="Streams" desc="Streams reading from your provider now. One served from the fast start store does not count.">
+          <SettingsRow name="Streams" desc="Streams reading from your provider now.">
             <span className="dlr-value">{count(u.activity.streams)}</span>
           </SettingsRow>
         )}
@@ -26,7 +26,7 @@ export function UsenetStatusTab({ usenet: u }: { usenet: UsenetSnapshot }) {
         </SettingsRow>
       </SettingsGroup>
 
-      {!onDemand && <ArticleCache usenet={u} />}
+      <ArticleCache usenet={u} />
 
       {!onDemand && (
         <SettingsGroup title="Folder" label="Folder">
@@ -43,7 +43,7 @@ export function UsenetStatusTab({ usenet: u }: { usenet: UsenetSnapshot }) {
 }
 
 /** The article cache that every downloader shares: an article is the same bytes whoever fetched it. */
-export function ArticleCache({ usenet: u }: { usenet: UsenetSnapshot }) {
+function ArticleCache({ usenet: u }: { usenet: UsenetSnapshot }) {
   const { used_bytes: used, capacity_bytes: capacity, hits, misses } = u.cache
   const rateNow = hitRate(hits, misses)
   const full = capacity > 0 ? Math.min(100, (used / capacity) * 100) : 0

@@ -36,7 +36,7 @@ const acquisitionText = extract((state) => {
 
 /** The acquisition and online-search API routes that the page has asked for since it loaded. */
 const acquisitionRequests = extract((state) => {
-  const ASK = /^\/api\/v1\/(requests|fast-start|search\/online|items\/[^/]+\/warm|admin\/(indexers|indexer-tests|download-clients|download-queue|grabs|blocklist|quality-profiles|custom-formats|custom-format-tests|library-profiles|remote-path-mappings|release-searches|requests\/|tags|libraries\/[^/]+\/quality-profile|series\/[^/]+\/(monitoring|search)|movies\/[^/]+\/(search|release-search)|episodes\/([^/]+\/search|monitored)|history\/[^/]+\/failed|files\/[^/]+\/health-check))(\/|$)|^\/api\/v1\/titles\/[^/]+\/acquisition/;
+  const ASK = /^\/api\/v1\/(requests|search\/online|admin\/(indexers|indexer-tests|download-clients|download-queue|grabs|blocklist|quality-profiles|custom-formats|custom-format-tests|library-profiles|remote-path-mappings|release-searches|requests\/|tags|libraries\/[^/]+\/quality-profile|series\/[^/]+\/(monitoring|search)|movies\/[^/]+\/(search|release-search)|episodes\/([^/]+\/search|monitored)|history\/[^/]+\/failed|files\/[^/]+\/health-check))(\/|$)|^\/api\/v1\/titles\/[^/]+\/acquisition/;
   return state.window.performance.getEntriesByType("resource")
     .map((e) => new URL(e.name).pathname)
     .filter((p) => ASK.test(p))

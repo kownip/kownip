@@ -224,18 +224,19 @@ async fn a_check_and_a_stream_read_side_by_side() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_stream_counts_as_open_from_its_first_provider_read_until_dropped() {
+async fn a_stream_counts_as_open_from_its_open_until_dropped() {
     let e = env(Setup::new("co")).await;
+    assert!(!e.downloader.busy());
     let mut reader = e
         .downloader
         .open_stored(&e.layout, &e.release.files[0].name, None)
         .unwrap();
-    // Nothing of the file is in the fast start store: the read goes to
-    // the provider and counts the stream.
+    assert!(e.downloader.busy());
     let mut byte = [0u8; 1];
     reader.read_exact(&mut byte).await.unwrap();
     assert!(e.downloader.busy());
     drop(reader);
+    assert!(!e.downloader.busy());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

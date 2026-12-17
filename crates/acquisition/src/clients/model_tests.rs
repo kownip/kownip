@@ -14,7 +14,7 @@ fn input(body: Value) -> ClientInput {
 
 /// Checks `body` as a create.
 fn create(body: Value) -> Result<(ClientSettings, Option<Secret>), api::Error> {
-    input(body).check(None, || None)
+    input(body).check(None)
 }
 
 /// Checks `body` as a replace of `stored`.
@@ -22,7 +22,7 @@ fn replace(
     stored: &Stored<ClientSettings>,
     body: Value,
 ) -> Result<(ClientSettings, Option<Secret>), api::Error> {
-    input(body).check(Some(stored), || None)
+    input(body).check(Some(stored))
 }
 
 /// The client `create` makes of `body`, as stored.
@@ -115,8 +115,6 @@ fn changing_the_mode_on_replace_is_422_mode_fixed() {
 #[test]
 fn a_field_of_the_other_mode_is_422_field_not_for_mode() {
     let cases = [
-        ("download", "fast_start", json!({})),
-        ("download", "prefetch", json!({})),
         ("download", "repair", json!("on")),
         ("download", "on_unhealthy", json!("remove")),
         (

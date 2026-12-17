@@ -10,7 +10,6 @@ DELETE /api/v1/admin/access-keys/{id} admin
 DELETE /api/v1/admin/blocklist/{id} admin
 DELETE /api/v1/admin/custom-formats/{id} admin
 DELETE /api/v1/admin/download-clients/{id} admin
-DELETE /api/v1/admin/download-clients/{id}/fast-start admin
 DELETE /api/v1/admin/grabs/{id} admin
 DELETE /api/v1/admin/indexers/{id} admin
 DELETE /api/v1/admin/issues/{id} admin
@@ -53,7 +52,6 @@ GET /api/v1/admin/diagnostics/report admin
 GET /api/v1/admin/download-clients admin
 GET /api/v1/admin/download-clients/{id} admin
 GET /api/v1/admin/download-clients/{id}/dependents admin
-GET /api/v1/admin/download-clients/{id}/fast-start admin
 GET /api/v1/admin/download-clients/{id}/items admin
 GET /api/v1/admin/download-queue admin
 GET /api/v1/admin/downloader admin
@@ -117,7 +115,6 @@ GET /api/v1/collections/{id} user
 GET /api/v1/continue-watching user
 GET /api/v1/episodes/{id} user
 GET /api/v1/events user
-GET /api/v1/fast-start user
 GET /api/v1/items/{id}/progress user
 GET /api/v1/items/{id}/segments user
 GET /api/v1/jobs admin
@@ -261,7 +258,6 @@ POST /api/v1/auth/setup public
 POST /api/v1/files/{id}/download user
 POST /api/v1/issues user
 POST /api/v1/items/{id}/playback user
-POST /api/v1/items/{id}/warm user
 POST /api/v1/jobs/{id}/cancel admin
 POST /api/v1/jobs/{id}/pause admin
 POST /api/v1/jobs/{id}/promote admin

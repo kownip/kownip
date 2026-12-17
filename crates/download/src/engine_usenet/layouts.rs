@@ -92,8 +92,8 @@ pub enum LayoutError {
     Body(String),
 }
 
-/// The key of a post list: a short hash of its compact form. Fast-start and the health
-/// checks name a file's data by it.
+/// The key of a post list: a short hash of its compact form. The health checks name a
+/// file's data by it.
 pub fn layout_key(compact: &[u8]) -> String {
     use sha2::Digest as _;
     hex::encode(&sha2::Sha256::digest(compact)[..12])
@@ -396,8 +396,7 @@ impl StoredLayout {
         Self { key, source }
     }
 
-    /// The list's key ([`layout_key`]): what fast-start and the health checks name the
-    /// file's data by.
+    /// The list's key ([`layout_key`]): what the health checks name the file's data by.
     pub fn key(&self) -> &str {
         &self.key
     }
@@ -437,7 +436,7 @@ fn distinct<'a>(ids: impl Iterator<Item = &'a str>) -> Vec<String> {
 
 /// Parsed post lists shared by every reader of a file, bounded by their memory.
 ///
-/// A file opened by vod, the byte server and the fast-start fill, with up to four pooled
+/// A file opened by vod and the byte server, with up to four pooled
 /// readers each, parses its list once; every reader holds the same `Arc<Source>`.
 pub struct LayoutCache {
     memory: quick_cache::sync::Cache<String, Arc<Source>, ByMemory>,

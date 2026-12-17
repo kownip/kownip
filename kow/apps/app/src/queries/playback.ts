@@ -1,7 +1,6 @@
-import { queryOptions } from '@tanstack/react-query'
 import { api, on404, type components } from '@kow/shared'
 
-/* Playing an item: the stream, the saved position and the download ahead. */
+/* Playing an item: the stream and the saved position. */
 
 /** A saved position: of an item, or of an episode in its series' progress. */
 export type Progress = Pick<components['schemas']['Progress'], 'position_ms' | 'duration_ms' | 'watched'>
@@ -29,7 +28,3 @@ export const putProgress = (id: string, body: components['schemas']['ProgressUpd
   api.put('/api/v1/items/{id}/progress', { path: { id }, body, keepalive })
 export const deleteProgress = (id: string) => api.delete('/api/v1/items/{id}/progress', { path: { id } })
 
-export const fastStartQuery = () =>
-  queryOptions({ queryKey: ['fast-start'], queryFn: () => api.get('/api/v1/fast-start', { priority: 'low' }), staleTime: 10 * 60_000 })
-export type WarmReason = 'hover' | 'title_open'
-export const warmItem = (id: string, reason: WarmReason) => api.post('/api/v1/items/{id}/warm', { path: { id }, query: { reason }, priority: 'low' })

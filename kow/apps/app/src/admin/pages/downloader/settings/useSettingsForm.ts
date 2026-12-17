@@ -30,7 +30,7 @@ export function useSettingsForm<F extends object>({ client, saved, problems, par
   useReportDirty(draft.dirty)
 
   const local = problems(draft.value)
-  /** The form's field for a field the API names: `fast_start.fast_start_bytes` is `fast_start_bytes`. */
+  /** The form's field for a field the API names: `accounts.0.idle_connections` is `idle_connections`. */
   const formField = (field?: string): string | undefined => {
     if (!field) return undefined
     const last = field.split('.').at(-1) ?? field

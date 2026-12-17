@@ -17,9 +17,6 @@
 //!   (the files stay and fail to play) or `?dependents=redownload` (a
 //!   background job removes them and searches their monitored titles again)
 //!   is set.
-//! - `GET`, `DELETE /api/v1/admin/download-clients/{id}/fast-start`: the
-//!   fast start store of an on-demand Usenet client, and clearing it (see
-//!   `fast_start.rs`). Deleting the client deletes it.
 //! - `GET /api/v1/admin/downloaders`, `GET /api/v1/admin/download-clients/{id}/live`:
 //!   what each built-in downloader is doing now; `PUT`, `DELETE
 //!   /api/v1/admin/download-clients/{id}/pause`: a download-mode downloader's
@@ -41,7 +38,6 @@
 
 mod blocked;
 mod downloader;
-mod fast_start;
 mod grabs;
 mod queue;
 mod searches;
@@ -193,8 +189,6 @@ fn client_body(s: &Stored<ClientSettings>) -> ClientBody<'_> {
     if usenet && mode == Some(Mode::OnDemand) {
         settings.repair = Some(settings.repair.unwrap_or_default());
         settings.on_unhealthy = Some(settings.on_unhealthy.unwrap_or_default());
-        settings.fast_start = Some(settings.fast_start.unwrap_or_default());
-        settings.prefetch = Some(settings.prefetch.unwrap_or_default());
     }
     let passwords = AccountPasswords::parse(&s.secret).unwrap_or_default();
     let accounts = usenet.then(|| {
@@ -425,8 +419,8 @@ impl Handler {
     }
 
     /// Attaches the built-in Usenet downloaders: grabs and items of built-in
-    /// Usenet clients, their live state and pause, fast start stats, and
-    /// applying client changes to them.
+    /// Usenet clients, their live state and pause, and applying client
+    /// changes to them.
     pub fn with_usenet(
         mut self,
         usenet: Arc<moss_download::engine_usenet::UsenetRuntimes>,
@@ -533,16 +527,6 @@ impl Handler {
                 "DELETE /api/v1/admin/download-clients/{id}/pause",
                 Level::Admin,
                 downloader::delete_pause,
-            )
-            .add(
-                "GET /api/v1/admin/download-clients/{id}/fast-start",
-                Level::Admin,
-                fast_start::get_fast_start,
-            )
-            .add(
-                "DELETE /api/v1/admin/download-clients/{id}/fast-start",
-                Level::Admin,
-                fast_start::clear_fast_start,
             )
             .add(
                 "POST /api/v1/admin/download-client-tests",
@@ -857,18 +841,6 @@ impl Handler {
         }
     }
 
-    /// The largest fast start budget the store of client `id` may have; `None`
-    /// when unknown.
-    async fn fast_start_ceiling(&self, id: &str) -> Result<Option<u64>, Failure> {
-        let Some(usenet) = &self.usenet else {
-            return Ok(None);
-        };
-        let dir = moss_download::fast_start::store_dir(usenet.folder(), id);
-        tokio::task::spawn_blocking(move || moss_download::fast_start::ceiling(&dir))
-            .await
-            .map_err(Failure::internal)
-    }
-
     /// 409 `torrent_client_exists` when a built-in torrent client other than
     /// `id` exists: the process has one torrent engine.
     async fn refuse_second_torrent(
@@ -1137,8 +1109,7 @@ async fn create_client(
 ) -> Result<Response, Failure> {
     let input: ClientInput = api::decode_json(request).await?;
     let id = moss_catalog::new_id();
-    let ceiling = h.fast_start_ceiling(&id).await?;
-    let (settings, secret) = input.check(None, || ceiling)?;
+    let (settings, secret) = input.check(None)?;
     h.refuse_second_torrent(&settings, &id).await?;
     let stored = h
         .store
@@ -1185,8 +1156,7 @@ async fn put_client(
             Error::NotFound,
         ));
     };
-    let ceiling = h.fast_start_ceiling(&id).await?;
-    let (settings, secret) = input.check(Some(&before), || ceiling)?;
+    let (settings, secret) = input.check(Some(&before))?;
     h.refuse_second_torrent(&settings, &id).await?;
     let before = Some(before);
     if before
@@ -1354,7 +1324,7 @@ async fn test_client(State(h): State<Arc<Handler>>, request: Request) -> Result<
         ))?),
         None => None,
     };
-    let (settings, secret) = input.check(saved.as_ref(), || None)?;
+    let (settings, secret) = input.check(saved.as_ref())?;
     let saved_secret: Option<Secret> = saved.as_ref().map(|s| s.secret.clone());
     let secret = secret.or(saved_secret).unwrap_or_default();
     let id = saved.as_ref().map_or("test", |s| s.id.as_str());
@@ -1624,7 +1594,5 @@ pub(super) fn no_content() -> Response {
 mod client_dependents_tests;
 #[cfg(test)]
 mod downloader_tests;
-#[cfg(test)]
-mod fast_start_tests;
 #[cfg(test)]
 mod tests;

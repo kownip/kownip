@@ -15,7 +15,6 @@ pub mod blackhole;
 pub mod deluge;
 pub mod engine_torrent;
 pub mod engine_usenet;
-pub mod fast_start;
 pub mod indexer;
 pub mod nzbget;
 pub mod paths;
@@ -26,8 +25,6 @@ pub mod transmission;
 
 #[cfg(test)]
 mod adapter_tests;
-#[cfg(test)]
-mod engine_prefetch_tests;
 #[cfg(test)]
 mod engine_torrent_tests;
 #[cfg(test)]
@@ -203,9 +200,6 @@ pub struct Connection {
     pub servers: Vec<engine_usenet::Server>,
     /// Built-in Usenet engine: how many articles a grab checks.
     pub verify: Verify,
-    /// Built-in Usenet engine in on-demand mode: fast start and download
-    /// ahead. `None` in download mode, which keeps no fast start store.
-    pub fast_start: Option<fast_start::Settings>,
     /// Built-in engines: whether the client is switched on. A switched-off
     /// built-in Usenet client's downloader does not run.
     pub enabled: bool,

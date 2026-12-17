@@ -431,12 +431,7 @@ async fn a_built_in_client_keeps_its_mode_and_takes_only_the_fields_of_it() {
 
     // Fields of on-demand mode on a client in download mode, sent on a
     // replace or a create.
-    for (field, value) in [
-        ("repair", json!("off")),
-        ("on_unhealthy", json!("nothing")),
-        ("fast_start", json!({"fast_start": false})),
-        ("prefetch", json!({"prefetch_hover": false})),
-    ] {
+    for (field, value) in [("repair", json!("off")), ("on_unhealthy", json!("nothing"))] {
         let mut body = idle_usenet("News");
         body[field] = value;
         for (method, path) in [

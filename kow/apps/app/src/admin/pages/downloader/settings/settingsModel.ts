@@ -1,7 +1,7 @@
 /* What the settings forms of one downloader say: the values of each section as a form holds them, the part of the client
    a form sends, and what it refuses before it sends. No React here. */
 import type { DownloadClientInput } from '../../../api/queries/downloadClients'
-import { accountInputs, type Downloader, type FastStartSettings, type PrefetchSettings } from '../../../api/queries/downloader'
+import { accountInputs, type Downloader } from '../../../api/queries/downloader'
 import { MAX_LIMIT_MB, MB, MIN_LIMIT_MB, limitBytes } from '../downloaderModel'
 import { hasControls } from '../flavours'
 
@@ -81,66 +81,19 @@ export const UNHEALTHY_CHOICES: { value: OnUnhealthy; label: string; hint: strin
   { value: 'nothing', label: 'Leave it', hint: 'Keeps the file and only writes a line to the history.' },
 ]
 
-export const GB = 1_000_000_000
-export const MIB = 1024 * 1024
-
-/** The spec's defaults: the API leaves a field out when it holds its default. */
-export const FAST_START_DEFAULTS: Required<FastStartSettings> = {
-  fast_start: true, fast_start_bytes: 20 * GB, fast_start_head_bytes: 32 * MIB, fast_start_tail_bytes: 2 * MIB, fast_start_max_age_days: 0,
-}
-export const PREFETCH_DEFAULTS: Required<PrefetchSettings> = {
-  prefetch_continue: true, prefetch_next_episode: true, prefetch_hover: true, prefetch_title_open: true,
-  prefetch_connections: 2, prefetch_hover_dwell_ms: 500, prefetch_per_minute: 30,
-}
-
-/** The ranges of the API, so a form can refuse a number before it sends it. */
-export const RANGES = {
-  fast_start_max_age_days: [0, 365],
-  prefetch_connections: [1, 8],
-  prefetch_hover_dwell_ms: [0, 3000],
-  prefetch_per_minute: [1, 300],
-} as const
-
-/** The size fields hold bytes, the others the text of what is typed. `idle` is the connections each account keeps
-    open, by account id. */
+/** `idle` is the connections each account keeps open, by account id, as typed. */
 export interface StreamingForm {
   verify: Verify
   repair: boolean
   on_unhealthy: OnUnhealthy
-  fast_start: boolean
-  fast_start_bytes: number
-  fast_start_head_bytes: number
-  fast_start_tail_bytes: number
-  fast_start_max_age_days: string
-  prefetch_continue: boolean
-  prefetch_next_episode: boolean
-  prefetch_hover: boolean
-  prefetch_title_open: boolean
-  prefetch_connections: string
-  prefetch_hover_dwell_ms: string
-  prefetch_per_minute: string
   idle: Record<string, string>
 }
 
 export function streamingOf(c: Downloader): StreamingForm {
-  const f = { ...FAST_START_DEFAULTS, ...c.fast_start }
-  const p = { ...PREFETCH_DEFAULTS, ...c.prefetch }
   return {
     verify: c.verify ?? 'header',
     repair: (c.repair ?? 'on') === 'on',
     on_unhealthy: c.on_unhealthy ?? 'research',
-    fast_start: f.fast_start,
-    fast_start_bytes: f.fast_start_bytes,
-    fast_start_head_bytes: f.fast_start_head_bytes,
-    fast_start_tail_bytes: f.fast_start_tail_bytes,
-    fast_start_max_age_days: String(f.fast_start_max_age_days),
-    prefetch_continue: p.prefetch_continue,
-    prefetch_next_episode: p.prefetch_next_episode,
-    prefetch_hover: p.prefetch_hover,
-    prefetch_title_open: p.prefetch_title_open,
-    prefetch_connections: String(p.prefetch_connections),
-    prefetch_hover_dwell_ms: String(p.prefetch_hover_dwell_ms),
-    prefetch_per_minute: String(p.prefetch_per_minute),
     idle: Object.fromEntries((c.accounts ?? []).map((a) => [a.id, a.idle_connections != null ? String(a.idle_connections) : ''])),
   }
 }
@@ -153,19 +106,11 @@ export function idleError(idle: string, connections: number): string | undefined
   return `Use 0 to ${connections}.`
 }
 
-/** The numbers that are typed, by field, that are not a whole number in their range. A bad kept-open count is under
-    `idle`, with the first account it is wrong for. */
+/** A bad kept-open count, under `idle`, with the first account it is wrong for. */
 export function streamingProblems(c: Downloader) {
   return (form: StreamingForm): Problems<StreamingForm> => {
-    const problems: Problems<StreamingForm> = {}
-    for (const [field, [min, max]] of Object.entries(RANGES) as [keyof typeof RANGES, readonly [number, number]][]) {
-      const text = form[field].trim()
-      const n = Number(text)
-      if (!text || !Number.isInteger(n) || n < min || n > max) problems[field] = `Use a whole number from ${min} to ${max}.`
-    }
     const bad = (c.accounts ?? []).map((a) => ({ a, error: idleError(form.idle[a.id] ?? '', a.connections) })).find((x) => x.error)
-    if (bad) problems.idle = `${bad.a.name}: ${bad.error}`
-    return problems
+    return bad ? { idle: `${bad.a.name}: ${bad.error}` } : {}
   }
 }
 
@@ -173,22 +118,6 @@ export const streamingPart = (c: Downloader) => (form: StreamingForm): Part => (
   verify: form.verify,
   repair: form.repair ? 'on' : 'off',
   on_unhealthy: form.on_unhealthy,
-  fast_start: {
-    fast_start: form.fast_start,
-    fast_start_bytes: form.fast_start_bytes,
-    fast_start_head_bytes: form.fast_start_head_bytes,
-    fast_start_tail_bytes: form.fast_start_tail_bytes,
-    fast_start_max_age_days: Number(form.fast_start_max_age_days),
-  },
-  prefetch: {
-    prefetch_continue: form.prefetch_continue,
-    prefetch_next_episode: form.prefetch_next_episode,
-    prefetch_hover: form.prefetch_hover,
-    prefetch_title_open: form.prefetch_title_open,
-    prefetch_connections: Number(form.prefetch_connections),
-    prefetch_hover_dwell_ms: Number(form.prefetch_hover_dwell_ms),
-    prefetch_per_minute: Number(form.prefetch_per_minute),
-  },
   // An empty field leaves the count out: the server keeps 2, or fewer to fit.
   accounts: accountInputs(c).map((account) => {
     const idle = account.id ? form.idle[account.id] : undefined

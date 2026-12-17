@@ -600,8 +600,6 @@ fn removing_client(port: u16) -> moss_acquisition::clients::model::ClientSetting
         verify: None,
         repair: None,
         on_unhealthy: None,
-        fast_start: None,
-        prefetch: None,
         paused: false,
         resume_at: None,
         seed_ratio: None,

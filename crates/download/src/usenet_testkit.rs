@@ -56,7 +56,6 @@ pub fn downloader(id: &str, servers: Vec<Server>) -> DownloaderConfig {
     DownloaderConfig {
         id: id.into(),
         servers,
-        fast_start: None,
         pause: None,
         speed_limit: None,
     }

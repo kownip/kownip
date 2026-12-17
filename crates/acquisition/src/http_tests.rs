@@ -67,8 +67,6 @@ fn client(name: &str, port: u16) -> ClientSettings {
         verify: None,
         repair: None,
         on_unhealthy: None,
-        fast_start: None,
-        prefetch: None,
         paused: false,
         resume_at: None,
         seed_ratio: None,

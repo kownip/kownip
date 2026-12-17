@@ -17,7 +17,7 @@ use super::control::{Gate, Limiter, Pause};
 use super::layouts::{LayoutHeader, LayoutStore, StoredLayout};
 use super::observe::Collector;
 use super::open_streams::OpenStreams;
-use super::snapshot::FreeSpace;
+use super::snapshot::{free_bytes, FreeSpace};
 use super::{err, safe, UsenetEngine};
 use crate::Error;
 
@@ -50,17 +50,13 @@ pub struct Patch {
 pub(super) type Settled = Arc<dyn Fn() + Send + Sync>;
 
 /// What the readers and downloads of a runtime tell background work
-/// on Usenet (health checks, repairs, fast start), which gives way to them.
+/// on Usenet (health checks, repairs), which gives way to them.
 #[derive(Default)]
 pub(super) struct Signals {
     /// Readers open for playback, plus downloads running.
     open: AtomicUsize,
     /// Of `open`, the downloads running.
     downloads: AtomicUsize,
-    /// Notified when `open` drops to 0.
-    idle: tokio::sync::Notify,
-    /// Callers waiting in [`UsenetRuntime::wait_idle`] (for tests).
-    idle_waiters: tokio::sync::watch::Sender<usize>,
     /// Layout keys ([`super::layouts::layout_key`]) of files a
     /// reader zero-filled an article for, since the health check last took
     /// them.
@@ -116,9 +112,7 @@ impl Drop for Activity {
         if self.1 {
             self.0.downloads.fetch_sub(1, Ordering::SeqCst);
         }
-        if self.0.open.fetch_sub(1, Ordering::SeqCst) == 1 {
-            self.0.idle.notify_waiters();
-        }
+        self.0.open.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -323,7 +317,7 @@ impl Shared {
 /// Each downloader is a [`UsenetRuntime`] of its own: its own NNTP client over its
 /// enabled accounts, so it opens exactly the connections set on them whatever other
 /// downloaders use the same account; its own pause, speed limit, rate and warnings;
-/// its own jobs (`<folder>/.jobs/<client id>/`) and fast start store.
+/// and its own jobs (`<folder>/.jobs/<client id>/`).
 ///
 /// What runs is what the client sync last decided ([`ensure`](Self::ensure),
 /// [`stop`](Self::stop), [`remove`](Self::remove)); a caller acting on settings
@@ -340,7 +334,7 @@ pub struct UsenetRuntimes {
 }
 
 impl UsenetRuntimes {
-    /// The downloaders rooted at `folder` (`.jobs`, `patches`, `fast-start`, `layouts`),
+    /// The downloaders rooted at `folder` (`.jobs`, `patches`, `layouts`),
     /// none running yet.
     pub fn new(folder: PathBuf) -> Self {
         Self::with_idle_timeout(folder, IDLE_TIMEOUT)
@@ -348,7 +342,7 @@ impl UsenetRuntimes {
 
     /// [`new`](Self::new) with idle connections closing after `idle_timeout` (for tests).
     pub fn with_idle_timeout(folder: PathBuf, idle_timeout: Duration) -> Self {
-        let free_space = FreeSpace::new(folder.clone(), Box::new(crate::fast_start::free_bytes));
+        let free_space = FreeSpace::new(folder.clone(), Box::new(free_bytes));
         let shared = Shared {
             layouts: LayoutStore::new(folder.join("layouts")),
             folder,
@@ -379,7 +373,7 @@ impl UsenetRuntimes {
         self
     }
 
-    /// Root folder for jobs, patches, and fast-start stores.
+    /// Root folder for jobs and patches.
     pub fn folder(&self) -> &Path {
         &self.shared.folder
     }
@@ -457,8 +451,7 @@ impl UsenetRuntimes {
     }
 
     /// Decides that the downloader of `config.id` runs on `config`, and starts it
-    /// when it does not run. A running one takes `config`'s accounts and fast
-    /// start settings; its pause and speed limit change only through
+    /// when it does not run. A running one takes `config`'s accounts; its pause and speed limit change only through
     /// [`UsenetRuntime::apply_controls`]. The client sync calls it.
     pub async fn ensure(&self, config: &DownloaderConfig) -> Result<Arc<UsenetRuntime>, Error> {
         let mut decided = self.decided.lock().await;
@@ -538,8 +531,8 @@ impl UsenetRuntimes {
         }
     }
 
-    /// Removes the downloader of client `id` (deleted): it stops, and its jobs and
-    /// fast start store are deleted.
+    /// Removes the downloader of client `id` (deleted): it stops, and its jobs are
+    /// deleted.
     pub async fn remove(&self, id: &str) {
         let mut decided = self.decided.lock().await;
         decided.insert(id.to_string(), None);
@@ -549,16 +542,12 @@ impl UsenetRuntimes {
                 runtime.shut_down();
                 runtime.engine.halt_and_wait().await;
                 runtime.engine.retire();
-                if let Some(store) = runtime.engine.fast_start() {
-                    let _ = store.remove().await;
-                }
             }
             None => {
                 let jobs = self.shared.folder.join(".jobs").join(safe(id));
                 let _ = tokio::fs::remove_dir_all(jobs).await;
             }
         }
-        super::remove_store_dir(crate::fast_start::store_dir(&self.shared.folder, id)).await;
     }
 
     /// The engine that holds job `id`, whichever downloader runs it.
@@ -580,48 +569,10 @@ impl UsenetRuntimes {
         }
         keys.into_iter().collect()
     }
-
-    /// The fast start store stats of downloader `id`, and whether it runs. A
-    /// downloader that does not run is read from its store's files.
-    pub async fn fast_start_stats(
-        &self,
-        id: &str,
-        settings: crate::fast_start::Settings,
-    ) -> (crate::fast_start::Stats, bool) {
-        if let Some(runtime) = self.get(id).await {
-            let stats = runtime
-                .engine
-                .fast_start()
-                .map(|s| s.stats())
-                .unwrap_or_default();
-            return (stats, true);
-        }
-        let dir = crate::fast_start::store_dir(&self.shared.folder, id);
-        let stats =
-            tokio::task::spawn_blocking(move || crate::fast_start::disk_stats(&dir, &settings))
-                .await
-                .unwrap_or_default();
-        (stats, false)
-    }
-
-    /// Empties the fast start store of downloader `id`.
-    pub async fn clear_fast_start(&self, id: &str) -> Result<(), Error> {
-        if let Some(runtime) = self.get(id).await {
-            if let Some(store) = runtime.engine.fast_start() {
-                store.clear();
-            }
-            return Ok(());
-        }
-        let dir = crate::fast_start::store_dir(&self.shared.folder, id);
-        tokio::task::spawn_blocking(move || crate::fast_start::clear_dir(&dir))
-            .await
-            .map_err(err)?
-            .map_err(err)
-    }
 }
 
 /// One built-in Usenet downloader: its NNTP client over its enabled accounts, its
-/// jobs, its pause, speed limit and rate, and its fast start store.
+/// jobs, its pause, speed limit and rate.
 pub struct UsenetRuntime {
     id: String,
     pub(super) shared: Arc<Shared>,
@@ -638,7 +589,6 @@ pub struct UsenetRuntime {
     controls: tokio::sync::Mutex<()>,
     rewarm: Arc<tokio::sync::Notify>,
     stopped: CancellationToken,
-    fill_gate: crate::fast_start::Gate,
 }
 
 impl Drop for UsenetRuntime {
@@ -684,16 +634,13 @@ impl UsenetRuntime {
         let signals: Arc<Signals> = Arc::default();
         let engine = UsenetEngine::start_on(
             &config.id,
-            config.fast_start,
             shared.folder.clone(),
             Arc::clone(&client),
-            Arc::clone(&shared.cache),
             shared.budget.clone(),
             Arc::clone(&signals),
             Arc::clone(&flow),
             Arc::clone(&shared.on_settled),
-        )
-        .await?;
+        );
         let runtime = Arc::new(Self {
             id: config.id.clone(),
             shared,
@@ -706,13 +653,12 @@ impl UsenetRuntime {
             controls: tokio::sync::Mutex::new(()),
             rewarm: Arc::new(tokio::sync::Notify::new()),
             stopped: CancellationToken::new(),
-            fill_gate: crate::fast_start::Gate::default(),
         });
         runtime.spawn_warm();
         Ok(runtime)
     }
 
-    /// Takes `config`'s accounts and fast start settings.
+    /// Takes `config`'s accounts.
     fn apply(&self, config: &DownloaderConfig) -> Result<(), Error> {
         {
             let mut installed = self.installed.lock().expect("installed");
@@ -724,7 +670,6 @@ impl UsenetRuntime {
                 self.rewarm.notify_one();
             }
         }
-        self.engine.set_fast_start(config.fast_start);
         Ok(())
     }
 
@@ -770,7 +715,7 @@ impl UsenetRuntime {
         &self.engine
     }
 
-    /// Root folder for jobs, patches, and fast-start stores.
+    /// Root folder for jobs and patches.
     pub fn folder(&self) -> &Path {
         &self.shared.folder
     }
@@ -783,11 +728,6 @@ impl UsenetRuntime {
     /// Whether any account is installed.
     pub fn has_providers(&self) -> bool {
         !self.client.providers().is_empty()
-    }
-
-    /// The fast start store, when the downloader is on demand and the store opened.
-    pub fn fast_start(&self) -> Option<&Arc<crate::fast_start::Store>> {
-        self.engine.fast_start()
     }
 
     /// Reads the patch list of `job` from disk, once (see [`UsenetRuntimes::load_patches`]).
@@ -812,27 +752,6 @@ impl UsenetRuntime {
         self.signals.open.load(Ordering::SeqCst) > 0
     }
 
-    /// Returns once no stream is open and no download runs on this downloader.
-    pub async fn wait_idle(&self) {
-        struct Waiting<'a>(&'a tokio::sync::watch::Sender<usize>);
-        impl Drop for Waiting<'_> {
-            fn drop(&mut self) {
-                self.0.send_modify(|n| *n -= 1);
-            }
-        }
-        self.signals.idle_waiters.send_modify(|n| *n += 1);
-        let _waiting = Waiting(&self.signals.idle_waiters);
-        loop {
-            let notified = self.signals.idle.notified();
-            tokio::pin!(notified);
-            notified.as_mut().enable();
-            if !self.busy() {
-                return;
-            }
-            notified.await;
-        }
-    }
-
     /// Holds the downloads of this downloader: a download takes no new article and a
     /// check does not start until the pause ends. `None` lets them go on. Playback,
     /// probes, health checks and other downloaders are never held.
@@ -850,13 +769,6 @@ impl UsenetRuntime {
     /// probes, health checks and other downloaders are never limited.
     pub fn set_speed_limit(&self, bytes_per_second: Option<u64>) {
         self.flow.limiter.set(bytes_per_second);
-    }
-
-    /// Returns once `n` callers wait in [`wait_idle`](Self::wait_idle) (tests).
-    #[cfg(any(test, feature = "testing"))]
-    pub async fn wait_idle_waiters(&self, n: usize) {
-        let mut waiters = self.signals.idle_waiters.subscribe();
-        let _ = waiters.wait_for(|now| *now == n).await;
     }
 
     /// Returns once `n` downloads or checks wait for a pause to end (tests).
@@ -910,26 +822,14 @@ impl UsenetRuntime {
         Ok(self.open_streams.track(file_id, name, stream))
     }
 
-    /// Opens an on-demand playback stream over `layout` with this downloader's fast
-    /// start store, loading `job`'s PAR2 repair patches first if provided.
+    /// Opens an on-demand playback stream over `layout` on this downloader's NNTP
+    /// client, with the shared cache and budget and this downloader's miss and
+    /// activity tracking, loading `job`'s PAR2 repair patches first if provided.
     pub fn open_stored(
         &self,
         layout: &StoredLayout,
         name: &str,
         job: Option<&str>,
-    ) -> Result<Pin<Box<dyn Stream>>, Error> {
-        let store = self.engine.fast_start().cloned();
-        self.open_layout_with(layout, name, job, store)
-    }
-
-    /// Opens a playback stream over `layout` on this downloader's NNTP client, with
-    /// the shared cache and budget and this downloader's miss and activity tracking.
-    pub fn open_layout_with(
-        &self,
-        layout: &StoredLayout,
-        name: &str,
-        job: Option<&str>,
-        store: Option<Arc<crate::fast_start::Store>>,
     ) -> Result<Pin<Box<dyn Stream>>, Error> {
         if let Some(job) = job {
             self.shared.load_patches(job);
@@ -941,7 +841,8 @@ impl UsenetRuntime {
             &self.signals,
             layout,
             name,
-            store,
+            None,
+            None,
         )
     }
 
@@ -960,14 +861,13 @@ impl UsenetRuntime {
         initial_ahead: Option<usize>,
         max_ahead: Option<usize>,
     ) -> Result<Pin<Box<dyn Stream>>, Error> {
-        open_source_reader_with_window(
+        open_source_reader(
             &self.client,
             &self.shared.cache,
             &self.shared.budget,
             &self.signals,
             layout,
             name,
-            None,
             initial_ahead,
             max_ahead,
         )
@@ -983,88 +883,36 @@ impl UsenetRuntime {
         max_ahead: Option<usize>,
     ) -> Result<Pin<Box<dyn Stream>>, Error> {
         let cold_cache = Arc::new(Cache::new(SEGMENT_CACHE_BYTES));
-        open_source_reader_with_window(
+        open_source_reader(
             &self.client,
             &cold_cache,
             &self.shared.budget,
             &self.signals,
             layout,
             name,
-            None,
             initial_ahead,
             max_ahead,
         )
     }
-
-    /// Opens a strict bounded-window reader over `layout` for fast-start prefetching.
-    pub fn open_window(
-        &self,
-        layout: &StoredLayout,
-        connections: usize,
-    ) -> Result<Pin<Box<dyn Stream>>, Error> {
-        open_window_with(
-            &self.client,
-            &self.shared.cache,
-            &self.shared.budget,
-            layout,
-            connections,
-        )
-    }
-
-    /// Download ahead: fills this downloader's fast start store with the head and
-    /// tail of `layout`, `connections` articles at a time.
-    pub async fn prefetch(
-        &self,
-        layout: &StoredLayout,
-        connections: usize,
-        cancel: &CancellationToken,
-    ) -> Result<crate::fast_start::Filled, Error> {
-        let Some(store) = self.engine.fast_start().cloned() else {
-            return Ok(crate::fast_start::Filled::Off);
-        };
-        self.fill_gate
-            .fill(&store, self, layout, connections, cancel)
-            .await
-    }
 }
 
-pub(super) fn open_source_reader(
-    client: &Arc<Client>,
-    cache: &Arc<Cache>,
-    budget: &Budget,
-    signals: &Arc<Signals>,
-    layout: &StoredLayout,
-    name: &str,
-    store: Option<Arc<crate::fast_start::Store>>,
-) -> Result<Pin<Box<dyn Stream>>, Error> {
-    open_source_reader_with_window(
-        client, cache, budget, signals, layout, name, store, None, None,
-    )
-}
-
+/// Opens a playback reader over `layout`, with optional read-ahead window overrides
+/// (defaulting to [`ReaderOpts::playback`]). A zero-filled article notes a miss of
+/// the file in `signals`; the reader counts as activity while it is open.
 #[allow(clippy::too_many_arguments)]
-fn open_source_reader_with_window(
+fn open_source_reader(
     client: &Arc<Client>,
     cache: &Arc<Cache>,
     budget: &Budget,
     signals: &Arc<Signals>,
     layout: &StoredLayout,
     name: &str,
-    store: Option<Arc<crate::fast_start::Store>>,
     initial_ahead: Option<usize>,
     max_ahead: Option<usize>,
 ) -> Result<Pin<Box<dyn Stream>>, Error> {
     let (key, source) = (layout.key().to_string(), layout.source());
-    let store = store.filter(|s| s.enabled());
-    let report_key = key.clone();
-    let report_store = store.clone();
     let miss_signals = Arc::clone(signals);
-    let report: Report = Arc::new(move |_, _| {
-        miss_signals.note_miss(&report_key);
-        if let Some(store) = &report_store {
-            store.poison(&report_key);
-        }
-    });
+    let report: Report = Arc::new(move |_, _| miss_signals.note_miss(&key));
     let filler = Filler::for_name(name);
     let mut opts = ReaderOpts::playback().with_filler(filler);
     if let Some(max) = max_ahead {
@@ -1079,39 +927,10 @@ fn open_source_reader_with_window(
         .map_err(err)?
         .with_cache(Arc::clone(cache))
         .with_report(report);
-    let reader = ReadAhead(reader);
-    let Some(store) = store else {
-        return Ok(Box::pin(Counted {
-            inner: Box::pin(reader),
-            _activity: Activity::start(signals),
-        }));
-    };
-    Ok(Box::pin(crate::fast_start::FastStart::new(
-        store,
-        key,
-        source.len(),
-        Box::pin(reader),
-        {
-            let signals = Arc::clone(signals);
-            Box::new(move || Box::new(Activity::start(&signals)))
-        },
-    )))
-}
-
-pub(super) fn open_window_with(
-    client: &Arc<Client>,
-    cache: &Arc<Cache>,
-    budget: &Budget,
-    layout: &StoredLayout,
-    connections: usize,
-) -> Result<Pin<Box<dyn Stream>>, Error> {
-    let source = layout.source();
-    let opts = ReaderOpts::probe().with_window(connections);
-    let reader = source
-        .open(Arc::clone(client), opts, budget.clone())
-        .map_err(err)?
-        .with_cache(Arc::clone(cache));
-    Ok(Box::pin(ReadAhead(reader)))
+    Ok(Box::pin(Counted {
+        inner: Box::pin(ReadAhead(reader)),
+        _activity: Activity::start(signals),
+    }))
 }
 
 /// Moves the jobs saved before each downloader had its own folder: every

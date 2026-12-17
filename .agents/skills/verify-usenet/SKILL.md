@@ -7,11 +7,11 @@ description: "Formally verify kownip's Usenet engine (NNTP connection pool, prio
 
 This skill formally verifies the high-consequence concurrency and state-machine invariants of `moss-usenet` (`crates/usenet/`) and the built-in Usenet downloader (`crates/download/src/engine_usenet/`) using bounded TLA+ models checked by TLC.
 
-**Sync commit:** `b4962fd1`
+**Sync commit:** `78b7902b`
 
 ## When this skill applies
 
-Run `git diff --name-only b4962fd1..HEAD` (and `git status --short` for uncommitted edits). If any file listed in the **Coverage record** below changed, follow this skill before calling the change done.
+Run `git diff --name-only 78b7902b..HEAD` (and `git status --short` for uncommitted edits). If any file listed in the **Coverage record** below changed, follow this skill before calling the change done.
 
 ## Coverage record
 
@@ -58,7 +58,7 @@ bash .agents/skills/verify-usenet/scripts/check.sh UsenetPoolAdmission
 - **Properties & user harm:**
   - `SingleEngineRunsJob` / `SettledAtMostOnce`: only one `UsenetEngine` runs a job at a time, and `on_settled` fires at most once. *Harm:* two engines on one job write the same `.kownip-partial` and job files, download twice and settle twice. A cancelled task does not count in `SingleEngineRunsJob` once it is at an await that observes the cancel; its `tokio::fs` awaits do not, and `SettledAtMostOnce` sees what it does there.
   - `RemovedJobNeverResurrectsOnDisk` / `RemovedJobNeverWritesDataFiles`: once `remove(id, delete_files = true)` returns, `<id>.json` is never written back and the download's files are never recreated. *Harm:* deleted jobs reappear after restart or leave orphaned files.
-  - `DeletedDownloaderLeavesNoJob`: once `UsenetRuntimes::remove` (the client deleted) returns, `.jobs/<client id>/` holds no job: the halt waits for every add, remove and job task in flight and refuses new ones, then `retire` deletes the folder. *Harm:* a deleted downloader's job file is left on disk, logged at every start as belonging to no downloader. Added with the registry (the doc comment of `UsenetRuntimes::remove`: "its jobs and fast start store are deleted").
+  - `DeletedDownloaderLeavesNoJob`: once `UsenetRuntimes::remove` (the client deleted) returns, `.jobs/<client id>/` holds no job: the halt waits for every add, remove and job task in flight and refuses new ones, then `retire` deletes the folder. *Harm:* a deleted downloader's job file is left on disk, logged at every start as belonging to no downloader. Added with the registry (the doc comment of `UsenetRuntimes::remove`: "its jobs are deleted").
   - `RetryBounded`: unavailable-provider retries stay within `MaxRetries`.
   - Held by the pause: a task parked at `clear_to_go` stops when its job is cancelled (`HeldUncancellable.cfg` deadlocks). *Harm:* removing a download or deleting the downloader hangs while it is paused.
 - **Bounds & assumptions:** one client (one jobs folder), two engine instances over time (`First`; `Second` from an `ensure` once `First` left the map), 1 download-mode job, `MaxRetries = 1`, at most one `stop` and one delete, one pause and one resume. `decided` is `lock` (held by `stop` until `halt_and_wait` returned, by the delete until `retire`); a start waits for it. An add is two steps: `enter` (`AddEnter`) and, after the NZB parse, the write under `disk_lock` (`AddWrite`); a remove enters with its first step. `HaltWaitsInFlight = FALSE` is the halt before `72ae7bd6`. `paused` is the client's stored pause (a new runtime's gate starts from it). No `ensure` after a delete (a caller that read the client before the delete is `UsenetRuntimeSync`, finding 9). A grab that got an engine from `ensure` can `add` to it until it is retired. `Fixed = FALSE` (no cfg) is the code before findings 3 and 4. Does not model NZB parsing, planner internals, disk-full errors, `on_demand = true` markers, `move_legacy_jobs` (it runs before any downloader starts), or the partial file itself (see finding 8).
@@ -108,7 +108,7 @@ Findings 1 to 5 of the initial TLA+ pass were fixed (through `43a92963`) in `b7b
 
 ## How to handle a change or a failure
 
-1. **Check for drift first**: Run `git diff b4962fd1..HEAD -- crates/usenet/src/nntp/ crates/usenet/src/reader/ crates/download/src/engine_usenet/ crates/acquisition/src/usenet_health.rs crates/acquisition/src/downloaders.rs`. Inspect every changed lock scope, await point, guard condition, or state transition against the corresponding TLA+ action.
+1. **Check for drift first**: Run `git diff 78b7902b..HEAD -- crates/usenet/src/nntp/ crates/usenet/src/reader/ crates/download/src/engine_usenet/ crates/acquisition/src/usenet_health.rs crates/acquisition/src/downloaders.rs`. Inspect every changed lock scope, await point, guard condition, or state transition against the corresponding TLA+ action.
 2. **Update the model to match the code**: Every TLA+ action must remain 1-to-1 with an indivisible step in Rust (one mutex critical section or one atomic operation). If the code splits a lock into two, split the TLA+ action into two; if the code removes a guard, remove it in the model.
 3. **Run `check.sh` and inspect with `/statechart`**:
    - **Real bug vs modeling error**: Walk the shortest counterexample line by line against the Rust code. If every step in the counterexample is reachable in the Rust code (e.g. a real await point or lock release allows that interleaving), **it is a real bug** — fix the Rust code (or report the finding). Only adjust the model if a step is genuinely impossible in Rust (and cite the exact lock/ownership invariant that prevents it).

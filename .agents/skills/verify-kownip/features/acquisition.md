@@ -29,8 +29,8 @@ Run `node --no-warnings $V drive acquisition`. It takes about 2 minutes and rest
 desktop and phone pages itself, so it needs no `--phone`. It does the checks below in the states `acq-default` (off),
 `acq-on` (on) and `acq-off` (off, with a client saved):
 
-- **Server.** `GET /api/v1/server` gives the state. Thirteen acquisition routes (with `admin/downloaders`, the live state of the built-in downloaders) answer 404 (off) or 200 (on). The
-  library routes answer 200. Online search is one of the routes that are off. The 7 schedules of downloads, requests, Usenet fast start and health, and wanted titles exist only when on
+- **Server.** `GET /api/v1/server` gives the state. Twelve acquisition routes (with `admin/downloaders`, the live state of the built-in downloaders) answer 404 (off) or 200 (on). The
+  library routes answer 200. Online search is one of the routes that are off. The 6 schedules of downloads, requests, Usenet health and wanted titles exist only when on
   (`<id>.server.json`).
 - **Admin portal.** `Requests`, `Releases` and `Download` are in the navigation only when on. Their addresses show
   `Not found` when off.

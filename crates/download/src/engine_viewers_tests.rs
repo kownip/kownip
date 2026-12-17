@@ -1,6 +1,6 @@
 //! Several viewers of one on-demand file, over the loopback NNTP server: what
-//! they share (the reader pool, the decoded articles, the fast start store)
-//! must give each of them the file's bytes.
+//! they share (the reader pool, the decoded articles) must give each of them
+//! the file's bytes.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -9,8 +9,7 @@ use moss_vodengine::storage::stream::{with_read_cancel, BlockingReader, POOL_STR
 use tokio_util::sync::CancellationToken;
 
 use super::engine_usenet::layouts::StoredLayout;
-use super::engine_usenet::{DownloaderConfig, Server, UsenetRuntime, UsenetRuntimes};
-use super::fast_start::Settings;
+use super::engine_usenet::{Server, UsenetRuntime, UsenetRuntimes};
 use super::usenet_testkit::{
     account, downloader, plain_layout, post, Article, Impairment, LoopbackServer,
 };
@@ -25,8 +24,8 @@ fn file() -> Vec<u8> {
         .collect()
 }
 
-/// An on-demand downloader whose store keeps the first 4 articles and the last
-/// one, asking `providers` in order (the first at priority 0, the next at 1, ...).
+/// A downloader asking `providers` in order (the first at priority 0, the next
+/// at 1, ...).
 async fn runtime_on(
     providers: &[&LoopbackServer],
     folder: &tempfile::TempDir,
@@ -36,16 +35,8 @@ async fn runtime_on(
         .zip(0..)
         .map(|(p, priority)| account(&format!("news-{priority}"), p.addr().port(), 8, priority))
         .collect();
-    let config = DownloaderConfig {
-        fast_start: Some(Settings {
-            fast_start_head_bytes: 4 * ARTICLE as u64,
-            fast_start_tail_bytes: ARTICLE as u64,
-            ..Settings::default()
-        }),
-        ..downloader("dl", servers)
-    };
     let runtimes = UsenetRuntimes::new(folder.path().to_path_buf());
-    runtimes.ensure(&config).await.unwrap()
+    runtimes.ensure(&downloader("dl", servers)).await.unwrap()
 }
 
 fn layout(articles: &[Article]) -> StoredLayout {
@@ -169,7 +160,7 @@ async fn second_viewer_of_a_corrupt_copy(taken: usize) {
         }
         assert!(
             tokio::time::Instant::now() < deadline,
-            "the store keeps serving the corrupt copy"
+            "the corrupt copy is still served"
         );
     }
 }

@@ -9,15 +9,12 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 use moss_download::engine_usenet::Server;
-use moss_download::fast_start;
 use moss_download::indexer::{check_base_url, Feed, IndexerKind};
 use moss_download::{
     ClientKind, Connection, OnImportFailure, OnUnhealthy, Repair, Verify, DEFAULT_CATEGORY,
 };
 
-use super::downloader::{
-    self, FastStartInput, FastStartSettings, Pause, PrefetchInput, PrefetchSettings,
-};
+use super::downloader::{self, Pause};
 use super::store::Stored;
 use moss_platform::api::{self, ErrorCode, Expected, Got, Invalid};
 use moss_platform::secrets::Secret;
@@ -227,12 +224,6 @@ pub struct ClientSettings {
     /// The built-in Usenet client on demand: what a failed health check does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_unhealthy: Option<OnUnhealthy>,
-    /// The built-in Usenet client on demand: fast start.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fast_start: Option<FastStartSettings>,
-    /// The built-in Usenet client on demand: download ahead.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub prefetch: Option<PrefetchSettings>,
     /// Built-in clients in download mode: paused (kept across a restart).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub paused: bool,
@@ -393,32 +384,6 @@ impl ClientSettings {
         accounts
     }
 
-    /// The connections of the primary accounts (the enabled ones of the
-    /// lowest priority) together: what download ahead may share.
-    pub fn primary_connections(&self) -> u32 {
-        let enabled = self.enabled_accounts();
-        let Some(first) = enabled.first().map(|a| a.priority) else {
-            return 0;
-        };
-        enabled
-            .iter()
-            .filter(|a| a.priority == first)
-            .map(|a| a.connections)
-            .sum()
-    }
-
-    /// What an on-demand Usenet client's fast start store runs on; `None` for
-    /// any other client.
-    pub fn engine_settings(&self) -> Option<fast_start::Settings> {
-        self.usenet_on_demand().then(|| {
-            downloader::engine_settings(
-                &self.fast_start.unwrap_or_default(),
-                &self.prefetch.unwrap_or_default(),
-                self.primary_connections(),
-            )
-        })
-    }
-
     /// The enabled accounts of a built-in Usenet client as the engine takes
     /// them, with their passwords from `secret`.
     pub fn servers(&self, secret: &Secret) -> Vec<Server> {
@@ -473,7 +438,6 @@ impl ClientSettings {
                 Vec::new()
             },
             verify: self.verify.unwrap_or_default(),
-            fast_start: self.engine_settings(),
             enabled: self.enabled,
             pause: if self.pausable() {
                 self.pause(now).engine()
@@ -497,9 +461,13 @@ impl Stored<ClientSettings> {
     }
 }
 
+/// The kept-open connections of an on-demand account when none are set, at most
+/// its `connections`.
+pub const DEFAULT_IDLE_CONNECTIONS: u32 = 2;
+
 /// The kept-open connections of an account with `connections` when none are set.
 pub fn default_idle_connections(connections: u32) -> u32 {
-    fast_start::DEFAULT_IDLE_CONNECTIONS.min(connections)
+    DEFAULT_IDLE_CONNECTIONS.min(connections)
 }
 
 /// A remote path mapping.
@@ -616,10 +584,6 @@ pub struct ClientInput {
     repair: Option<String>,
     #[serde(default)]
     on_unhealthy: Option<String>,
-    #[serde(default)]
-    fast_start: Option<FastStartInput>,
-    #[serde(default)]
-    prefetch: Option<PrefetchInput>,
     #[serde(default)]
     on_import_failure: Option<String>,
     #[serde(default)]
@@ -1045,13 +1009,10 @@ impl ClientInput {
     /// The checked settings and the secret to store (`None`: keep the stored
     /// one). `stored` is the saved client a replace changes or a test names;
     /// its kind and mode stay, and its passwords and pause are kept where the
-    /// body leaves them out. `ceiling` is the largest fast start budget the
-    /// data volume allows ([`fast_start::ceiling`]; `None` when unknown),
-    /// asked only when a budget is sent.
+    /// body leaves them out.
     pub fn check(
         &self,
         stored: Option<&Stored<ClientSettings>>,
-        ceiling: impl FnOnce() -> Option<u64>,
     ) -> Result<(ClientSettings, Option<Secret>), api::Error> {
         const CODE: ErrorCode = crate::codes::INVALID_DOWNLOAD_CLIENT;
         let name = text(CODE, "name", &self.name, MAX_NAME, true)?;
@@ -1190,8 +1151,6 @@ impl ClientInput {
             ("verify", self.verify.is_some()),
             ("repair", self.repair.is_some()),
             ("on_unhealthy", self.on_unhealthy.is_some()),
-            ("fast_start", self.fast_start.is_some()),
-            ("prefetch", self.prefetch.is_some()),
         ];
         if !usenet {
             if let Some((field, _)) = usenet_only.iter().find(|(_, sent)| *sent) {
@@ -1205,8 +1164,6 @@ impl ClientInput {
             let on_demand_only = [
                 ("repair", self.repair.is_some()),
                 ("on_unhealthy", self.on_unhealthy.is_some()),
-                ("fast_start", self.fast_start.is_some()),
-                ("prefetch", self.prefetch.is_some()),
             ];
             let wrong = match mode {
                 Mode::Download => on_demand_only
@@ -1285,22 +1242,6 @@ impl ClientInput {
                     OnUnhealthy::ALL,
                     OnUnhealthy::key,
                 )?)
-            } else {
-                None
-            },
-            fast_start: if on_demand_usenet {
-                Some(match &self.fast_start {
-                    Some(f) => f.check(ceiling)?,
-                    None => FastStartSettings::default(),
-                })
-            } else {
-                None
-            },
-            prefetch: if on_demand_usenet {
-                Some(match &self.prefetch {
-                    Some(p) => p.check()?,
-                    None => PrefetchSettings::default(),
-                })
             } else {
                 None
             },

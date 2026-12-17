@@ -8,7 +8,6 @@ import { isDownloader, useDownloaderLive, type Downloader, type DownloaderLive }
 import { CLIENTS_PATH } from '../../components/navItems'
 import { Link, Navigate } from '../../router'
 import { AccountsTab } from './AccountsTab'
-import { CacheTab } from './CacheTab'
 import { PART_LABELS, flavourOf, kindBesideName, type Part } from './flavours'
 import { QueueTab } from './QueueTab'
 import { StatusStrip } from './StatusStrip'
@@ -112,7 +111,6 @@ function Body({ client, live, stale, retry, retrying }: { client: Downloader; li
     switch (panel as Part) {
       case 'streams':
         return <StreamsTab usenet={live} job={job} />
-      case 'cache': return <CacheTab client={client} usenet={live} onSettings={() => link.open('streaming')} />
       case 'accounts': return <AccountsTab usenet={live} onRetry={retry} retrying={retrying} onEdit={(id) => link.editAccount(id)} />
       case 'warnings': return <WarningsTab usenet={live} />
       case 'status': return <UsenetStatusTab usenet={live} />

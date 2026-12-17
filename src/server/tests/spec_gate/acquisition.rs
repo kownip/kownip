@@ -365,13 +365,6 @@ pub(super) async fn download_clients() -> Report {
     )
     .await;
 
-    let store = "/api/v1/admin/download-clients/{id}/fast-start";
-    g.send(get(store).p("id", &news), 200).await;
-    g.send(get(store).p("id", &s.client), 409).await;
-    g.send(get(store).p("id", &grabber), 409).await;
-    g.send(delete(store).p("id", &news), 204).await;
-    g.send(delete(store).p("id", &s.client), 409).await;
-
     // Dune from World::boot streams from the built-in Usenet source, so deleting the sole
     // on-demand Usenet client leaves it without a provider.
     let lost = g

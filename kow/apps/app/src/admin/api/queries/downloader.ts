@@ -21,8 +21,6 @@ export type TorrentJob = S['TorrentJob']
 export type TorrentState = TorrentJob['state']
 export type DownloadClientAccount = S['DownloadClientAccount']
 export type DownloadClientAccountInput = S['DownloadClientAccountInput']
-export type FastStartSettings = S['FastStartSettings']
-export type PrefetchSettings = S['PrefetchSettings']
 
 /** What a downloader does with a grab: downloads it to disk, or adds its files to the library and fetches them as
     they play. Set when the downloader is made; it never changes. */
@@ -118,8 +116,6 @@ export function downloaderInput(client: Downloader): DownloadClientInput {
     ...(usenet && client.verify ? { verify: client.verify } : {}),
     ...(client.repair ? { repair: client.repair } : {}),
     ...(client.on_unhealthy ? { on_unhealthy: client.on_unhealthy } : {}),
-    ...(client.fast_start ? { fast_start: client.fast_start } : {}),
-    ...(client.prefetch ? { prefetch: client.prefetch } : {}),
     ...(!usenet && client.seed_ratio != null ? { seed_ratio: client.seed_ratio } : {}),
     ...(!usenet && client.seed_minutes != null ? { seed_minutes: client.seed_minutes } : {}),
   }
