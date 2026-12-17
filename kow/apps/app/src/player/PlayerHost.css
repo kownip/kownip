@@ -223,8 +223,13 @@ html[data-reduced-motion] .pl-ring:not([data-closing]) .pl-ring-arc { stroke-das
 .pl-corner-line { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: color-mix(in srgb, var(--text) 25%, transparent); }
 .pl-corner-line i { display: block; height: 100%; width: var(--played); background: var(--text); }
 
-/* The controls keep their physical size at any browser zoom (PlayerHost useZoomCompensation). */
-.pl-head, .pl-mid, .pl-foot, .pl-toast, .pl-side-hop, .pl-debug { zoom: var(--pl-ui, 1); }
+/* The controls keep their physical size at any browser zoom, and in the full player they grow with the window
+   (useZoomCompensation in host/hooks.ts). */
+.pl { --pl-ui: var(--pl-zoom, 1); }
+.pl[data-mode="full"] { --pl-ui: calc(var(--pl-zoom, 1) * var(--pl-window, 1)); }
+.pl-head, .pl-mid, .pl-foot, .pl-toast, .pl-side-hop, .pl-debug, .pl-hud, .pl-error-card, .pm-panel { zoom: var(--pl-ui, 1); }
+/* The keyboard shortcuts sheet keeps its place on the screen; its contents grow. */
+.pl-keys > * { zoom: var(--pl-ui, 1); }
 
 @media (max-width: 700px) {
   .pl[data-mode="full"] { --pl-big: 64px; }

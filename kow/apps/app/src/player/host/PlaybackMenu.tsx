@@ -126,8 +126,10 @@ export function PlaybackMenu({ ref, categories, container, onOpenChange }: Playb
     const menu = panel.current
     if (!leader || !menu) return
     const rect = leader.getBoundingClientRect()
-    const width = menu.offsetWidth
-    const height = menu.offsetHeight
+    // The player zooms the menu with its controls (PlayerHost.css): its size on the screen is the zoomed one, and the
+    // browser zooms the left and top that are set on it as well, so they are given in its own unzoomed pixels.
+    const zoom = Number.parseFloat(getComputedStyle(menu).zoom) || 1
+    const { width, height } = menu.getBoundingClientRect()
     const gap = 8
     const margin = 8
     const viewport = document.documentElement.clientWidth || window.innerWidth
@@ -140,8 +142,8 @@ export function PlaybackMenu({ ref, categories, container, onOpenChange }: Playb
       drop = 'up'
     }
     top = Math.min(Math.max(margin, top), Math.max(margin, window.innerHeight - height - margin))
-    menu.style.left = `${Math.round(left)}px`
-    menu.style.top = `${Math.round(top)}px`
+    menu.style.left = `${Math.round(left / zoom)}px`
+    menu.style.top = `${Math.round(top / zoom)}px`
     menu.dataset.drop = drop
   }, [])
 

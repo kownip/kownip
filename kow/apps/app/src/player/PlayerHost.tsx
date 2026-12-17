@@ -726,7 +726,7 @@ function Player({ session, full, stage, onMinimize, onStop, onBack, onExpand, on
         </div>
       )}
 
-      {full && helpOpen && <Preview title="Keyboard shortcuts" container={root} onClose={() => setHelpOpen(false)}><KeyList keys={playerKeys(skipSeconds)} /></Preview>}
+      {full && helpOpen && <Preview title="Keyboard shortcuts" className="pl-keys" container={root} onClose={() => setHelpOpen(false)}><KeyList keys={playerKeys(skipSeconds)} /></Preview>}
       {full && confirmExit && (
         <ConfirmDialog layer="page" focusConfirm title="Close the player?" confirmLabel="Close" onConfirm={stop} onCancel={() => setConfirmExit(false)}>
           <p>Playback will stop.</p>
