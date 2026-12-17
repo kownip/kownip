@@ -8,7 +8,7 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::sync::CancellationToken;
 
-use super::{BlockingReader, Budget, Cache, Filler, Gaps, ReaderOpts, SegmentReader};
+use super::{BlockingReader, Budget, Cache, Fault, Filler, Gaps, ReaderOpts, SegmentReader};
 use crate::layout::Layout;
 use crate::nntp::Client;
 use crate::testkit::{self, Corpus, LoopbackServer};
@@ -301,4 +301,58 @@ async fn flight_rechecks_memory_under_inflight_lock_without_duplicate_fetch() {
     assert_eq!(r2.unwrap(), expected);
     assert_eq!(r3.unwrap(), expected);
     assert_eq!(server.body_commands(), 1, "at most one NNTP BODY command");
+}
+
+#[tokio::test]
+async fn a_strict_read_reports_the_segment_it_fails_on() {
+    let corpus = Corpus::generate(1026, 8, ARTICLE_SIZE);
+    let mut served = corpus.articles.clone();
+    served.remove(MISSING);
+    let server = LoopbackServer::start(served).await.unwrap();
+    let (client, layout) = setup(&corpus, &[&server]);
+    let reported = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = Arc::clone(&reported);
+    let mut reader = SegmentReader::new(client, layout, ReaderOpts::download(), budget())
+        .with_report(Arc::new(move |index, fault| {
+            sink.lock().unwrap().push((index, fault));
+        }));
+
+    assert!(reader.read_to_end(&mut Vec::new()).await.is_err());
+    assert_eq!(*reported.lock().unwrap(), [(MISSING, Fault::Missing)]);
+    assert_eq!(reader.segments_read(), MISSING as u64, "the five before it");
+}
+
+#[tokio::test]
+async fn a_reader_that_let_go_of_its_read_ahead_reads_on_from_where_it_stood() {
+    let corpus = Corpus::generate(1027, 8, ARTICLE_SIZE);
+    let server = LoopbackServer::start(corpus.articles.clone())
+        .await
+        .unwrap();
+    let (client, layout) = setup(&corpus, &[&server]);
+    let budget = budget();
+    let mut reader = SegmentReader::new(client, layout, ReaderOpts::download(), budget.clone());
+
+    let mut head = vec![0; 3 * ARTICLE_SIZE];
+    reader.read_exact(&mut head).await.unwrap();
+    assert!(head == corpus.data[..3 * ARTICLE_SIZE]);
+    assert_eq!(reader.segments_read(), 3);
+
+    reader.release_ahead();
+    // The read-ahead held budget; letting go gives it back. Only the segment the
+    // reader stands in stays held, which the rest of the budget being free at once shows.
+    let all = tokio::time::timeout(
+        Duration::from_secs(5),
+        budget
+            .semaphore
+            .acquire_many(budget.capacity() - ARTICLE_SIZE as u32),
+    )
+    .await
+    .expect("the read-ahead let go of the budget")
+    .unwrap();
+    drop(all);
+
+    let mut rest = Vec::new();
+    reader.read_to_end(&mut rest).await.unwrap();
+    assert!(rest == corpus.data[3 * ARTICLE_SIZE..]);
+    assert_eq!(reader.segments_read(), 8);
 }

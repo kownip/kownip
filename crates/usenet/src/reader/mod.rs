@@ -139,7 +139,8 @@ pub enum Fault {
 
 /// Told the layout index of every segment filled, or padded or cut to the layout size,
 /// for a [`Fault`], and of every segment whose first bytes were read from a copy that
-/// turned out corrupt.
+/// turned out corrupt. A strict read, which fills nothing, tells it of the segment it
+/// fails on.
 pub type Report = Arc<dyn Fn(usize, Fault) + Send + Sync>;
 
 /// Bytes standing in for a segment no provider can serve.
@@ -391,6 +392,8 @@ pub struct SegmentReader {
     next: usize,
     /// Segments read or skipped since the window last reset.
     consumed: usize,
+    /// Segments the reader has moved onto to read them, over its whole life.
+    read: u64,
     current: Option<(usize, Fetched)>,
     /// The segment read before `current`, kept outside the budget so reads that arrive
     /// slightly out of order (kernel readahead) do not reset the window.
@@ -429,6 +432,7 @@ impl SegmentReader {
             head: usize::MAX,
             next: usize::MAX,
             consumed: 0,
+            read: 0,
             current: None,
             previous: None,
             latencies: VecDeque::with_capacity(LATENCY_SAMPLES),
@@ -477,6 +481,23 @@ impl SegmentReader {
     #[must_use]
     pub fn len(&self) -> u64 {
         self.layout.len()
+    }
+
+    /// How many segments the reader has moved onto to read them (one that failed does
+    /// not count). A segment skipped by a
+    /// seek does not count; one read again after [`release_ahead`](Self::release_ahead)
+    /// or a seek back counts again.
+    #[must_use]
+    pub const fn segments_read(&self) -> u64 {
+        self.read
+    }
+
+    /// Drops every fetch ahead of the read position and the budget they hold, for a
+    /// reader that will not read for a while. The next read fetches again from where it
+    /// stands.
+    pub fn release_ahead(&mut self) {
+        self.abort_all();
+        (self.head, self.next, self.consumed) = (usize::MAX, usize::MAX, 0);
     }
 
     #[must_use]
@@ -856,6 +877,7 @@ impl SegmentReader {
                 self.head += 1;
                 self.consumed = self.consumed.saturating_add(1);
                 let data = result?;
+                self.read += 1;
                 self.account(index, data.2)?;
                 self.current = Some((index, data));
                 self.schedule(index);
@@ -1127,6 +1149,9 @@ async fn fetch(
     }
     if let Some((id, data)) = misfit {
         if spec.strict {
+            if let Some(report) = &hole.report {
+                report(hole.index, Fault::Corrupt);
+            }
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "decoded size differs from layout",
@@ -1150,6 +1175,9 @@ async fn fetch(
         return Ok((data.into(), false));
     }
     if spec.strict {
+        if let Some(report) = &hole.report {
+            report(hole.index, fault_of(&last));
+        }
         return Err(failure(last));
     }
     let suppressed = hole.gaps.as_ref().map_or(Some(0), |gaps| {
@@ -1166,13 +1194,17 @@ async fn fetch(
         );
     }
     if let Some(report) = &hole.report {
-        let fault = match *last {
-            Error::NotFound => Fault::Missing,
-            _ => Fault::Corrupt,
-        };
-        report(hole.index, fault);
+        report(hole.index, fault_of(&last));
     }
     Ok((hole.filler.fill(hole.at, size).into(), true))
+}
+
+/// Why no provider could serve a segment, given the last error.
+fn fault_of(last: &Error) -> Fault {
+    match last {
+        Error::NotFound => Fault::Missing,
+        _ => Fault::Corrupt,
+    }
 }
 
 /// No provider has an intact copy of this message-id: a repost may.

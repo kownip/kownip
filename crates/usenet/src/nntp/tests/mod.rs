@@ -88,6 +88,7 @@ pub(crate) struct Recorder {
     bytes: Mutex<HashMap<String, u64>>,
     failed: Mutex<HashMap<(String, Workload), u64>>,
     connect_failures: Mutex<HashMap<String, u64>>,
+    connect_problems: Mutex<HashMap<String, (Reason, String)>>,
     trips: Mutex<HashMap<String, u64>>,
     rescues: Mutex<Vec<(String, String, Outcome)>>,
 }
@@ -113,6 +114,15 @@ impl Recorder {
             .get(&provider.to_string())
             .copied()
             .unwrap_or_default()
+    }
+
+    /// The kind and the words of the last connect failure of `provider`.
+    pub(crate) fn connect_problem(&self, provider: u16) -> Option<(Reason, String)> {
+        self.connect_problems
+            .lock()
+            .unwrap()
+            .get(&provider.to_string())
+            .cloned()
     }
 
     pub(crate) fn connect_failures(&self, provider: u16) -> u64 {
@@ -155,7 +165,11 @@ impl Metrics for Recorder {
             .or_default() += 1;
     }
 
-    fn connect_failed(&self, provider: &str) {
+    fn connect_failed(&self, provider: &str, reason: Reason, problem: &str) {
+        self.connect_problems
+            .lock()
+            .unwrap()
+            .insert(provider.to_owned(), (reason, problem.to_owned()));
         *self
             .connect_failures
             .lock()

@@ -777,7 +777,7 @@ impl Pool {
             let conn = match Connection::connect_staged_until(&endpoint, until).await {
                 Ok(conn) => conn,
                 Err((stage, error)) => {
-                    meter.connect_failed();
+                    meter.connect_failed(&error);
                     let mut state = connecting.lock();
                     let live = state.workers.iter().filter(|w| !w.tx.is_closed()).count();
                     // Excludes this attempt, whose slot `connecting` still holds.

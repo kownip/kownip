@@ -177,6 +177,21 @@ impl MemberReader {
         self.len() == 0
     }
 
+    /// Segments the reader has moved onto to read them (see
+    /// [`SegmentReader::segments_read`]).
+    #[must_use]
+    pub fn segments_read(&self) -> u64 {
+        match &self.0 {
+            Inner::Parts(r) => r.inner.segments_read(),
+            Inner::Crypt(r) => r.inner.inner.segments_read(),
+        }
+    }
+
+    /// Drops the fetches ahead of the read position (see [`SegmentReader::release_ahead`]).
+    pub fn release_ahead(&mut self) {
+        self.inner_reader_mut().release_ahead();
+    }
+
     /// Serves and keeps volume segments through `cache`, shared with other readers.
     #[must_use]
     pub fn with_cache(mut self, cache: Arc<Cache>) -> Self {

@@ -6,7 +6,7 @@ use tokio::net::TcpListener;
 
 use super::{eventually, new_client, options, provider, slot, ARTICLE_SIZE};
 use crate::nntp::metrics::Outcome;
-use crate::nntp::{Body, BodyOpts, Client, Error, Provider, Workload};
+use crate::nntp::{Body, BodyOpts, Client, Error, Provider, Reason, Workload};
 use crate::testkit::{Corpus, LoopbackServer};
 
 async fn body(client: &Client, id: &str) -> Result<Body, Error> {
@@ -107,6 +107,12 @@ async fn client_fails_over_and_reports_misses_conclusively() {
     ));
     let states = client.providers();
     assert!(recorder.connect_failures(dead) >= 1);
+    let (reason, problem) = recorder.connect_problem(dead).expect("a connect failed");
+    assert_eq!(reason, Reason::Network);
+    assert!(
+        problem.starts_with("Could not reach the server"),
+        "{problem}"
+    );
     assert!(!states[0].connected);
     assert!(
         states[0]
