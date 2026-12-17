@@ -49,7 +49,7 @@ export function StatusStrip({ client, live, end }: { client: Downloader; live: D
       {usenet && !controls && (
         <div className="dlr-stat">
           <span className="dlr-cap">Streams</span>
-          <span className="dlr-val" data-tone={usenet.activity.streams > 0 ? undefined : 'faint'}>{usenet.activity.streams > 0 ? `${count(usenet.activity.streams)} playing` : 'None playing'}</span>
+          <span className="dlr-val" data-tone={usenet.streams.length > 0 ? undefined : 'faint'}>{usenet.streams.length > 0 ? `${count(usenet.streams.length)} open` : 'None open'}</span>
         </div>
       )}
 

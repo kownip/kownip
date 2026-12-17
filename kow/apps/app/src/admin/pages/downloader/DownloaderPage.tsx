@@ -4,16 +4,15 @@ import type { ReactNode } from 'react'
 import { useParams, useSearchParams } from 'react-router'
 import { BackIcon, EmptyState, ErrorPanel, SettingsArea, SettingsIcon, SettingsTabs, SkeletonBar, Surface, useQueryTabs, type SettingsTabItem } from '@kow/shared'
 import { useClients } from '../../api/queries/downloadClients'
-import { isDownloader, useDownloaderLive, type Downloader, type DownloaderLive, type UsenetSnapshot } from '../../api/queries/downloader'
+import { isDownloader, useDownloaderLive, type Downloader, type DownloaderLive } from '../../api/queries/downloader'
 import { CLIENTS_PATH } from '../../components/navItems'
 import { Link, Navigate } from '../../router'
 import { AccountsTab } from './AccountsTab'
 import { CacheTab } from './CacheTab'
 import { PART_LABELS, flavourOf, kindBesideName, type Part } from './flavours'
-import { Part as SummaryPart, Summary } from '../acquisition/DownloadCells'
-import { count, isActive } from './downloaderModel'
 import { QueueTab } from './QueueTab'
 import { StatusStrip } from './StatusStrip'
+import { StreamsTab } from './StreamsTab'
 import { TorrentStatusTab, UsenetStatusTab } from './StatusTab'
 import { TorrentTab } from './TorrentTab'
 import { WarningsTab } from './WarningsTab'
@@ -54,18 +53,6 @@ export function DownloaderPage() {
         <Body client={client} live={live.data} stale={live.isError} retry={() => void live.refetch()} retrying={live.isFetching} />
       )}
     </Frame>
-  )
-}
-
-/** The line over an on-demand downloader's checks: what is playing and what is being checked. The snapshot counts
-    the streams but does not list them. */
-function StreamsSummary({ usenet: u }: { usenet: UsenetSnapshot }) {
-  const checking = u.jobs.filter(isActive).length
-  return (
-    <Summary>
-      {u.activity.streams > 0 ? <SummaryPart n={count(u.activity.streams)}> playing</SummaryPart> : 'Nothing playing'}
-      {checking > 0 && <SummaryPart n={count(checking)}> being checked</SummaryPart>}
-    </Summary>
   )
 }
 
@@ -124,13 +111,7 @@ function Body({ client, live, stale, retry, retrying }: { client: Downloader; li
     }
     switch (panel as Part) {
       case 'streams':
-        return (
-          <>
-            <StreamsSummary usenet={live} />
-            <QueueTab usenet={live} job={job} label="Checks"
-              empty="Nothing is being checked. A release that kownip grabs is checked here before its files are added to the library." />
-          </>
-        )
+        return <StreamsTab usenet={live} job={job} />
       case 'cache': return <CacheTab client={client} usenet={live} onSettings={() => link.open('streaming')} />
       case 'accounts': return <AccountsTab usenet={live} onRetry={retry} retrying={retrying} onEdit={(id) => link.editAccount(id)} />
       case 'warnings': return <WarningsTab usenet={live} />

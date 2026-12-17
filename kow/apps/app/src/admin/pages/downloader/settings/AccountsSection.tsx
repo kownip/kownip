@@ -1,5 +1,5 @@
 import { useContext, useId, useState, type FormEvent } from 'react'
-import { AddIcon, ApiError, BackIcon, Pill, useToast } from '@kow/shared'
+import { AddIcon, ApiError, BackIcon, Pill, usePhoneLayout, useToast } from '@kow/shared'
 import { useClients, useTestClient, type DownloadClientTestResult } from '../../../api/queries/downloadClients'
 import { downloaderInput, type DownloadClientAccount, type DownloadClientAccountInput, type Downloader, type UsenetAccountState } from '../../../api/queries/downloader'
 import { FormGroup, FormNotice } from '../../../components/ModalForm'
@@ -149,6 +149,14 @@ function AccountEditor({ client, account, onBack }: { client: Downloader; accoun
     removal.save({ ...downloaderInput(client), accounts: withoutAccount(client, account.id) }, true)
   }
   const title = account ? `Edit ${account.name}` : 'Add an account'
+  // On a phone the footer holds Test, Cancel and Save on one row; Remove goes under the fields.
+  const phone = usePhoneLayout()
+  const removeButton = account && (
+    <button className={phone ? 'btn danger' : 'btn danger drawer-foot-start'} type="button" disabled={only || removal.saving || !!removal.checking}
+      title={only ? 'A Usenet downloader needs at least one account.' : undefined} onClick={remove}>
+      {removal.checking ? 'Checking…' : 'Remove'}
+    </button>
+  )
 
   return (
     <>
@@ -160,17 +168,13 @@ function AccountEditor({ client, account, onBack }: { client: Downloader; accoun
         <FormGroup title="Account" lead="The host, port, user name and password are your Usenet provider's.">
           <AccountFields form={form} set={set} errorOf={errorOf} passwordSaved={!!account?.password_set} self={client.id} />
         </FormGroup>
+        {phone && removeButton && <div className="dlr-set-remove">{removeButton}</div>}
       </form>
       <InFooter>
         {result
           ? <TestNotice result={result} builtin />
           : footerRefusal && <FormNotice tone="negative">{footerRefusal}</FormNotice>}
-        {account && (
-          <button className="btn danger drawer-foot-start" type="button" disabled={only || removal.saving || !!removal.checking}
-            title={only ? 'A Usenet downloader needs at least one account.' : undefined} onClick={remove}>
-            {removal.checking ? 'Checking…' : 'Remove'}
-          </button>
-        )}
+        {!phone && removeButton}
         <button className="btn" type="button" onClick={runTest} disabled={test.isPending}>{test.isPending ? 'Testing…' : 'Test'}</button>
         <button className="btn" type="button" onClick={onBack}>Cancel</button>
         <button className="btn primary" type="submit" form={formId} disabled={writes.saving || !!writes.checking}>{writes.saving ? 'Saving…' : 'Save'}</button>

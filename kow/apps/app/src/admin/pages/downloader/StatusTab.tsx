@@ -14,7 +14,7 @@ export function UsenetStatusTab({ usenet: u }: { usenet: UsenetSnapshot }) {
     <div className="dlr-status">
       <SettingsGroup title="Activity" label="Activity">
         {onDemand && (
-          <SettingsRow name="Streams" desc="Titles that play from Usenet now.">
+          <SettingsRow name="Streams" desc="Streams reading from your provider now. One served from the fast start store does not count.">
             <span className="dlr-value">{count(u.activity.streams)}</span>
           </SettingsRow>
         )}

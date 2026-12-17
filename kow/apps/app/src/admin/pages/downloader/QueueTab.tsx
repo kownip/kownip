@@ -46,7 +46,7 @@ export function QueueTab({ usenet: u, job, label = 'Downloads', empty = 'Nothing
       sortValue: (j) => j.name.toLowerCase(),
     },
     {
-      id: 'state', header: 'State', defaultWidth: 168, minWidth: 140, cellClassName: 'dl-status dlr-state', label: false,
+      id: 'state', header: 'State', defaultWidth: 216, minWidth: 180, cellClassName: 'dl-status dlr-state', label: false,
       render: (j) => {
         const { word, tone } = jobWord(j)
         const percent = jobStatePercent(j)

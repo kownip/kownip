@@ -66,6 +66,10 @@
 .dlr-warn { color: var(--tone); font-weight: 500; }
 .dlr-prog { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .dlr-prog .dl-bar { flex: 1; min-width: 0; height: 4px; margin-top: 0; }
+/* The state is never cut: `Checking · Verify 42%` wraps before the percent when the column is narrow. */
+.dt.dl-table.dlr-table td.dlr-state { overflow: visible; white-space: normal; }
+.dt.dl-table.dlr-table .dlr-state .dl-st { flex-wrap: wrap; row-gap: 0; }
+.dt.dl-table.dlr-table .dlr-state .dl-word { flex: 0 1 auto; min-width: 0; }
 .dt.dl-table.dlr-table .dlr-state .dl-pct { margin-left: 0; }
 .dlr-pct { flex: none; min-width: 3.4ch; color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; text-align: right; }
 .dt.dl-table.dlr-table tr.dlr-done .dl-t1 { color: var(--muted); font-weight: 400; }
@@ -89,15 +93,21 @@
   .dt.dl-table.dlr-table tbody tr { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .dt.dl-table.dlr-table td.dlr-name { grid-column: 1 / -1; padding: 0; }
   .dt.dl-table.dlr-table td.dlr-name .dl-t1 { white-space: normal; overflow-wrap: anywhere; font-size: var(--fs-base); }
-  .dt.dl-table.dlr-table td.dlr-state { grid-column: 1 / span 2; padding-top: 0; }
-  .dt.dl-table.dlr-table td.dlr-left { grid-column: 3 / span 2; grid-row: 2; align-self: center; text-align: right; }
+  .dt.dl-table.dlr-table td.dlr-state { grid-column: 1 / span 3; padding-top: 0; }
+  .dt.dl-table.dlr-table td.dlr-left { grid-column: 4; grid-row: 2; align-self: center; text-align: right; }
   .dt.dl-table.dlr-table td.dlr-left::before { content: none; }
   .dt.dl-table.dlr-table td.dlr-progress { grid-column: 1 / -1; }
   .dt.dl-table.dlr-table td.dlr-num:not(.dlr-left) { grid-column: auto; padding-top: var(--space-2xs); text-align: left; font-size: var(--fs-sm); }
   .dt.dl-table.dlr-table td.dlr-num:not(.dlr-left)::before { content: attr(data-label); display: block; color: var(--faint); font-size: var(--fs-2xs); line-height: 14px; }
   .dt.dl-table.dlr-table tr.dt-detail td { padding: 0; }
+  /* A stream's card: the name, then its three figures. */
+  .dt.dl-table.dlr-streams tbody tr { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .dlr-detail dl { grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: var(--gap); }
 }
+
+/* --- the checks under the streams of an on-demand downloader --- */
+.dlr-checks { display: grid; gap: var(--space-2xs); min-width: 0; margin-top: var(--space-md); }
+.dlr-checks .kow-set-group-title { margin: 0; }
 
 /* --- the accounts: a card each, in as many columns as fit --- */
 .dlr-servers { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: var(--gap); align-items: start; margin: 0; padding: 0; list-style: none; }

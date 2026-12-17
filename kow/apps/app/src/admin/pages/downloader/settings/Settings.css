@@ -40,8 +40,11 @@
 
 /* The form of one account: a way back, and what it is. */
 .dlr-set-back { display: flex; align-items: center; gap: var(--space-md); }
-.dlr-set-back .btn.text { gap: 6px; margin-left: -8px; text-decoration: none; }
+/* The crumb and the title share a size, so their words sit on one baseline. */
+.dlr-set-back .btn.text { gap: 6px; margin-left: -8px; font-size: var(--fs-md); text-decoration: none; }
 .dlr-set-back .btn.text:hover { text-decoration: none; color: var(--text); }
 .dlr-set-back svg { width: 16px; height: 16px; }
 .dlr-set-title { margin: 0; min-width: 0; overflow-wrap: anywhere; font-size: var(--fs-md); font-weight: 500; }
+/* On a phone, Remove sits under the fields, apart from them. */
+.dlr-set-remove { margin-top: var(--space-lg); padding-top: var(--space-md); border-top: 1px solid var(--surface-faint); }
 }

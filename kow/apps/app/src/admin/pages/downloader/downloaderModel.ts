@@ -1,7 +1,7 @@
 /* What a downloader's page says about its live state: the words, the sums and the order. No React here. */
 import { bytes, duration } from '../acquisition/queueModel'
 import type { StatusTone } from '../acquisition/queueModel'
-import { MIN_SPEED_LIMIT, type TorrentJob, type UsenetAccountState, type UsenetJob, type UsenetSnapshot } from '../../api/queries/downloader'
+import { MIN_SPEED_LIMIT, type TorrentJob, type UsenetAccountState, type UsenetJob, type UsenetSnapshot, type UsenetStream } from '../../api/queries/downloader'
 import type { DownloadClient } from '../../api/queries/downloadClients'
 
 /** `10 MB`, not `10.0 MB`. */
@@ -94,6 +94,26 @@ export const jobEta = (job: UsenetJob): number | null => (job.state === 'downloa
 export function orderedJobs(jobs: UsenetJob[]): UsenetJob[] {
   return [...jobs.filter(isActive), ...jobs.filter((j) => !isActive(j))]
 }
+
+// --- the streams ---------------------------------------------------------------
+
+/** The open streams in table order: those reading now first, then the idle ones, each newest first (the API gives them
+    oldest first). A player that seeks opens a new stream and leaves the old one idle, so the one playing comes first.
+    `key` tells apart two streams of one file opened in the same second. */
+export function orderedStreams(streams: readonly UsenetStream[]): (UsenetStream & { key: string })[] {
+  const seen = new Map<string, number>()
+  const keyed = streams.map((s) => {
+    const base = `${s.file_id}@${s.opened_at}`
+    const n = seen.get(base) ?? 0
+    seen.set(base, n + 1)
+    return { ...s, key: n ? `${base}#${n}` : base }
+  })
+  const reading = (s: UsenetStream) => (s.rate_bytes_per_second > 0 ? 0 : 1)
+  return keyed.reverse().sort((a, b) => reading(a) - reading(b))
+}
+
+/** Seconds a stream has been open, never below 0 (the server's clock may run ahead of this one). */
+export const openSeconds = (s: Pick<UsenetStream, 'opened_at'>, now: Date) => Math.max(0, (now.getTime() - Date.parse(s.opened_at)) / 1000)
 
 // --- the accounts --------------------------------------------------------------
 

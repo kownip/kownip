@@ -51,14 +51,18 @@ const accountState = (over: Row = {}): Row => ({
 const usenetLive = (over: Row = {}): Row => ({
   kind: 'usenet', client_id: 'd1', mode: 'download', paused: false, resume_at: null, speed_limit_bytes_per_second: null, rate_bytes_per_second: 12_400_000,
   rate_history: [0, 5e6, 12e6], remaining_bytes: 4_600_000_000, eta_seconds: 720, working_folder: '/data/usenet', free_bytes: 200_000_000_000,
-  activity: { streams: 0, downloads: 1 }, cache: { used_bytes: 0, capacity_bytes: 1_000_000_000, hits: 0, misses: 0 }, accounts: [accountState()],
+  activity: { streams: 0, downloads: 1 }, streams: [], cache: { used_bytes: 0, capacity_bytes: 1_000_000_000, hits: 0, misses: 0 }, accounts: [accountState()],
   jobs: [{ id: 'j1', client_id: 'd1', grab_id: 'g1', name: 'Some.Show.S01E01', category: 'kownip', state: 'downloading', step: null, step_percent: null, total_bytes: 2e9,
     remaining_bytes: 5e8, rate_bytes_per_second: 12_400_000, eta_seconds: 90, articles: { done: 1200, missing: 0 }, message: null, added_at: T, finished_at: null }],
   warnings: [], ...over,
 })
 
+const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
+const stream = (over: Row = {}): Row => ({ file_id: 'f1', name: 'Some.Film.2024.mkv', opened_at: ago(5), bytes_read: 1_200_000_000, rate_bytes_per_second: 0, ...over })
+
 const onDemandLive = (over: Row = {}): Row => {
-  const base = usenetLive({ client_id: 'd2', mode: 'on_demand', activity: { streams: 2, downloads: 0 }, jobs: [], accounts: [accountState({ id: 'a9' })], ...over })
+  const streams = [stream({ name: 'Old.Idle.mkv', opened_at: ago(40) }), stream({ file_id: 'f2', name: 'Reading.Now.mkv', opened_at: ago(12), rate_bytes_per_second: 3_100_000 }), stream()]
+  const base = usenetLive({ client_id: 'd2', mode: 'on_demand', activity: { streams: 1, downloads: 0 }, streams, jobs: [], accounts: [accountState({ id: 'a9' })], ...over })
   delete base.paused
   delete base.resume_at
   delete base.speed_limit_bytes_per_second
@@ -263,9 +267,35 @@ describe('a downloader page', () => {
     expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Streams', 'Cache and read-ahead', 'Accounts', 'Warnings', 'Status'])
     expect(strip.queryByRole('button', { name: 'Pause' })).toBeNull()
     expect(strip.queryByText('Speed limit')).toBeNull()
-    expect(strip.getByText('2 playing')).toBeTruthy()
+    // Every open stream counts, also one the fast start store serves (activity counts only those reading the provider).
+    expect(strip.getByText('3 open')).toBeTruthy()
     fireEvent.click(screen.getByRole('tab', { name: 'Cache and read-ahead' }))
     expect(await screen.findByText('1.0 GB of 20.0 GB')).toBeTruthy()
+  })
+
+  test('Streams lists the open streams, the one reading first, then the idle ones newest first', async () => {
+    use(fakeServer({ clients: [onDemand()], live: LIVE }))
+    renderPage('/download/clients/d2')
+    const table = await screen.findByRole('table', { name: 'Streams' })
+    const rows = within(table).getAllByRole('row').slice(1)
+    expect(rows.map((r) => within(r).getAllByRole('cell').map((c) => c.textContent))).toEqual([
+      ['Reading.Now.mkv', '12 min', '1.2 GB', '3.1 MB/s'],
+      ['Some.Film.2024.mkv', '5 min', '1.2 GB', 'Idle'],
+      ['Old.Idle.mkv', '40 min', '1.2 GB', 'Idle'],
+    ])
+    // No check runs, so there is no Checks section.
+    expect(screen.queryByRole('region', { name: 'Checks' })).toBeNull()
+  })
+
+  test('Streams says when nothing plays, and the checks show under it as their own section', async () => {
+    const check = { ...(usenetLive().jobs as Row[])[0]!, id: 'k1', client_id: 'd2', name: 'Arcane.S02E01', state: 'checking', step: 'Verify', step_percent: 42 }
+    use(fakeServer({ clients: [onDemand()], live: { d2: onDemandLive({ streams: [], jobs: [check] }) } }))
+    renderPage('/download/clients/d2')
+    expect(await screen.findByText('Nothing is playing. A file that plays from this downloader shows here while it is open.')).toBeTruthy()
+    const checks = within(screen.getByRole('region', { name: 'Checks' }))
+    const row = within(checks.getByRole('table', { name: 'Checks' })).getByText('Arcane.S02E01').closest('tr')!
+    // The state cell holds the whole state: the step and its percent.
+    expect(row.querySelector('.dlr-state')!.textContent).toBe('Checking · Verify42%')
   })
 
   test('torrent on demand: Torrents and Status, and no Pause', async () => {
@@ -383,6 +413,27 @@ describe('the settings of a downloader', () => {
     renderPage('/download/clients/d1?settings=accounts&account=a1')
     await screen.findByRole('form', { name: 'Edit Newshosting' })
     expect(screen.getByRole('button', { name: 'Remove' })).toHaveProperty('disabled', true)
+  })
+
+  test('on a phone, Remove is under the fields and the footer keeps Test, Cancel and Save', async () => {
+    const accounts = [account(), account({ id: 'a2', name: 'Eweka', host: 'news.eweka.nl', priority: 1 })]
+    use(fakeServer({ clients: [downloader({ accounts })], live: LIVE }))
+    renderPage('/download/clients/d1?settings=accounts&account=a2')
+    await screen.findByRole('form', { name: 'Edit Eweka' })
+    expect(screen.getByRole('button', { name: 'Remove' }).closest('form')).toBeNull()
+    cleanup()
+
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(max-width: 760px)', media: query, addEventListener: () => {}, removeEventListener: () => {} }))
+    use(fakeServer({ clients: [downloader({ accounts })], live: LIVE }))
+    renderPage('/download/clients/d1?settings=accounts&account=a2')
+    const form = within(await screen.findByRole('form', { name: 'Edit Eweka' }))
+    const remove = form.getByRole('button', { name: 'Remove' })
+    expect(remove).toHaveProperty('disabled', false)
+    const footer = screen.getByRole('button', { name: 'Save' }).parentElement!
+    expect(within(footer).getAllByRole('button').map((b) => b.textContent)).toEqual(['Test', 'Cancel', 'Save'])
+    fireEvent.click(remove)
+    await waitFor(() => expect(fake.sent('PUT', '/api/v1/admin/download-clients/d1')).toHaveLength(1))
+    expect((fake.sent('PUT', '/api/v1/admin/download-clients/d1')[0]!.body.accounts as Row[]).map((a) => a.id)).toEqual(['a1'])
   })
 
   test('Test sends the downloader with the one account, by id, so the saved password is used', async () => {
