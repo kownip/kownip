@@ -22,6 +22,10 @@
 .dlr-now > span:first-child { min-width: 7ch; }
 .dlr-speed { min-width: 13rem; }
 .dlr-end { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.dlr-end .btn, .dlr-bar .btn { gap: 8px; }
+.dlr-end svg, .dlr-bar svg { width: 18px; height: 18px; }
+/* The Settings button alone, where there is no Usenet downloader to have a strip. */
+.dlr-bar { display: flex; justify-content: flex-end; margin-bottom: var(--gap); }
 /* The pause control is one pill of two buttons: the pause (or resume) and the menu of lengths. */
 .dlr-pause { display: inline-flex; }
 .dlr-pause .btn { height: var(--control-height); }
@@ -39,7 +43,8 @@
   .dlr-pause-main { flex: 1; }
   .dlr-speed { min-width: 0; }
   .dlr-val { white-space: normal; }
-  .dlr-end { margin-left: 0; }
+  .dlr-end { margin-left: 0; order: 9; }
+  .dlr-end .btn { flex: 1; }
   .dlr-limit { grid-column: 1 / -1; order: 5; }
   .dlr-limit-select { margin-left: 0; }
 }

@@ -437,8 +437,10 @@ activation (no `manual` prop).
 
 `TabItem.count` (a small number after a tab's or chip's label while it is above zero: `.kow-tab-count`), `DataTable`
 `renderDetail` with `expandedIds` (a second row across the columns under an open row: `tr.dt-detail`) and `Sparkline`
-(`admin/components/Sparkline.tsx`: a line with no axes in `--chart-1`, with the label a screen reader hears; it has no
-motion). The page's own classes are `.dlr-*` in `pages/downloader/Downloader.css`.
+(`admin/components/Sparkline.tsx`: a line with no axes in the accent tone (`--accent`), with the label a screen reader hears; it has no
+motion). The page's own classes are `.dlr-*` in `pages/downloader/Downloader.css`; the settings dialog's are `.dlr-set-*`
+in `pages/downloader/settings/Settings.css`. `TagsField` (`admin/components/TagsField.tsx`) is the chips input for a
+list of tags (Enter or a comma adds, a chip's X removes).
 
 ## Added with the Browse page
 

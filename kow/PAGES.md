@@ -187,12 +187,20 @@ now, and the old `/releases/settings/<tab>` and `/download/settings/<tab>` links
   rail and the tab strip only while an enabled built-in client exists (`whenBuiltin`, `useBuiltinClientOn`); its route
   with none says so and links to Clients. One query (`useDownloaderSnapshot`) asks every 2 seconds while the page is
   visible. A strip of facts (`StatusStrip`: the pause pill with its lengths, the speed with a `Sparkline` of the last
-  5 minutes, the limit, what is left, free space in the warning tone when the queue does not fit) sits over the tabs of
-  the Usenet downloader, in one `SettingsTabs` strip with the Torrent tab (`?engine=&part=`; no engine strip when only one is
+  5 minutes, the limit, what is left, free space in the warning tone when the queue does not fit, and the Settings
+  button at its end) stands above the tabs. The tabs of
+  the Usenet downloader are in one `SettingsTabs` strip with the Torrent tab (`?engine=&part=`; no engine strip when only one is
   on; on a phone plain `Chips` that scroll with the page, because the page's own chips already stick). **Queue**: a `dl-table` of the
   jobs (open first), a row opens to its detail (`DataTable` `renderDetail` and `expandedIds`); `?job=<id>` opens it,
   scrolls to it and lights it once. **Connections**: a card for each server, with a note for an account that more than one
-  server uses. **Warnings** (a count after the tab), **Status** (rows of `SettingsGroup`). A Download queue row of a built-in client has a
+  server uses. The **Settings** button opens the downloader's settings dialog (`pages/downloader/settings/`, `?settings=`
+  `general|servers|downloads|streaming|torrent`, `&server=<id|new>`; state lives in the address, `useSettingsLink`): a
+  centred `FormSections` dialog whose sections each save on their own (`useSettingsForm`: whole-object PUT merged over
+  the settings as the server holds them now; a 400 shows under its field). The Save/Cancel of the shown section are in
+  the dialog's footer through a portal (`SectionFooter`); sections stay mounted so each keeps its edits, and closing
+  with edits asks first. Servers lists the Usenet servers and edits one (`ServerEditor`), Torrent shows while there is
+  a torrent client. The Clients page edits and adds built-in clients here (`ClientModal` has external clients only).
+  **Warnings** (a count after the tab), **Status** (rows of `SettingsGroup`). A Download queue row of a built-in client has a
   Details in Downloader icon link.
 - **Releases** (`pages/Releases.tsx`, `/releases`): the release search. Every release shows its rank or why it was
   refused, and Grab sends it to a client. **Profiles**, **Formats** and **Sizes** (`pages/ReleaseSettings.tsx`,

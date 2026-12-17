@@ -4,6 +4,8 @@ import { AddIcon, ApiError, DownloadIcon, Drawer, ErrorPanel, PlayIcon, Skeleton
 import { canResume, indexerPause, useIndexers, useResumeIndexer, type Indexer } from '../../api/queries/indexers'
 import { clientEngineName, kindInfo, useClientItems, useClients, useFastStart, useDeleteMapping, useMappings, useSaveMapping, type DownloadClient } from '../../api/queries/downloadClients'
 import { ClientModal } from '../../components/ClientModal'
+import { useNavigate } from '../../router'
+import { settingsPath } from '../downloader/settings/settingsLink'
 import { IndexerModal } from '../../components/IndexerModal'
 import { AddCard, SettingsCard } from '../../components/SettingsCard'
 import { byName, gigabytes } from '../acquisitionModel'
@@ -101,12 +103,18 @@ function FastStartChip({ client }: { client: DownloadClient }) {
 /** The download clients as cards, then the remote path mappings. A card's Queue action lists its downloads. */
 export function ClientsPanel() {
   const toast = useToast()
+  const navigate = useNavigate()
   const clientsQ = useClients()
   const [open, setOpen] = useState<{ client?: DownloadClient } | null>(null)
   const [queue, setQueue] = useState<DownloadClient>()
   if (clientsQ.isPending) return <Loading />
   if (clientsQ.isError && !clientsQ.data) return <ErrorPanel error={clientsQ.error} title="Couldn't load the download clients" onRetry={() => void clientsQ.refetch()} />
   const clients = byName(clientsQ.data?.items ?? [])
+  // One editor for kownip's own clients: the Downloader's settings, at the server or at the torrent client.
+  const edit = (client: DownloadClient) => {
+    if (!kindInfo(client.kind).builtin) return setOpen({ client })
+    navigate(client.kind === 'usenet' ? settingsPath('servers', { server: client.id }) : settingsPath('torrent'))
+  }
   return (
     <>
       <ul className="acq-cards" aria-label="Clients">
@@ -118,7 +126,7 @@ export function ClientsPanel() {
               key={client.id}
               name={client.name}
               openLabel={`Edit ${client.name}`}
-              onOpen={() => setOpen({ client })}
+              onOpen={() => edit(client)}
               actions={[{ label: `Queue of ${client.name}`, icon: <DownloadIcon />, onPress: () => setQueue(client) }]}
               status={{
                 dot: !client.enabled ? 'muted' : unreadable ? 'warning' : 'active',
@@ -143,6 +151,10 @@ export function ClientsPanel() {
           client={open.client}
           onClose={() => setOpen(null)}
           onSaved={(message) => { setOpen(null); toast(message) }}
+          onNative={({ protocol, onDemand }) => {
+            setOpen(null)
+            navigate(protocol === 'usenet' ? settingsPath('servers', { server: 'new', demand: onDemand }) : settingsPath('torrent', { demand: onDemand }))
+          }}
         />
       )}
       {queue && <QueueModal client={queue} onClose={() => setQueue(undefined)} />}
