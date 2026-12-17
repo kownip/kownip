@@ -18,7 +18,7 @@ import { Subtitles } from './subtitles/Subtitles'
 import { ManifestSubtitles } from './subtitles/ManifestSubtitles'
 // libpgs loads only when a PGS track is drawn.
 const PgsLayer = lazy(() => import('./subtitles/PgsLayer'))
-import { nextSpeed, stamp } from './time'
+import { nextSpeed } from './time'
 import { SKIP_LABELS } from './segments'
 import { SyncContext } from './transport'
 import { useWatchTogether } from '../watch-together/useWatchTogether'
@@ -89,7 +89,7 @@ function Player({ session, full, stage, onMinimize, onStop, onBack, onExpand, on
   // The failure whose technical details are open: a new failure starts with them closed.
   const [detailsFor, setDetailsFor] = useState<PlaybackFailure | null>(null)
   const detailsId = useId()
-  const [toast, setToast] = useState<string | undefined>(() => (session.start > 1000 ? `Resuming at ${stamp(session.start / 1000)}` : undefined))
+  const [toast, setToast] = useState<string>()
   const [controller] = useState(() => new PlayerController({
     startMs: session.start,
     subtitle: session.subtitle,

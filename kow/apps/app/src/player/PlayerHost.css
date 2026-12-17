@@ -82,9 +82,7 @@ html:has(.pl[data-mode="full"]) body { overflow: hidden; overscroll-behavior: no
 .pl[data-mode="full"][data-boot]:not([data-pour]) .pl-toast { opacity: 1; }
 .pl[data-mode="full"][data-boot]:not([data-pour]) .pl-name { visibility: hidden; }
 .pl-mid > .pl-btn[data-material="control"] { transition: --pl-scrim var(--dur-slow) var(--ease-soft), transform var(--dur-base) var(--ease-overshoot), opacity var(--dur-base) var(--ease-out), scale var(--dur-base) var(--ease-overshoot); }
-.pl-mid > .pl-big { transition-delay: 0s, calc(var(--dur-fast) * 1.2), calc(var(--dur-fast) * 1.2); } /* the button rises out of the ring as it completes */
 .pl[data-boot]:not([data-pour]) .pl-mid > .pl-btn { opacity: 0; transform: scale(.55); }
-.pl-mid > .pl-btn:not(.pl-big) { transition-delay: 0s, calc(var(--dur-fast) * 1.8), calc(var(--dur-fast) * 1.8); } /* the skips follow the play button */
 
 .pl-head { position: absolute; top: max(24px, env(safe-area-inset-top)); left: max(28px, env(safe-area-inset-left)); right: max(28px, env(safe-area-inset-right)); display: flex; gap: 12px; align-items: center; }
 .pl-name { min-width: 0; flex: 1; }
