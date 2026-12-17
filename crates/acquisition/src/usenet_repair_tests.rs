@@ -9,22 +9,20 @@ use std::time::Duration as StdDuration;
 use md5::{Digest as _, Md5};
 
 use super::*;
-use crate::clients::downloader::DownloaderSettings;
-use crate::clients::model::ClientSettings;
+use crate::clients::model::{ClientSettings, Mode};
 use crate::clients::store::Store as ClientStore;
 use crate::usenet_health::{state, UsenetHealth};
 use crate::usenet_release::UsenetReleases;
 use moss_catalog::history::event;
 use moss_catalog::{Library, Movie, VideoFile, KIND_MOVIES, OWNER_MOVIE};
 use moss_download::engine_usenet::{
-    self, DataFile, Par2Segment, Server, UsenetRelease, UsenetRuntime,
+    self, DataFile, Par2Segment, UsenetRelease, UsenetRuntime, UsenetRuntimes,
 };
 use moss_download::usenet_testkit::{
     counting_proxy, nzb_bytes, plain_layout, posted, Article, LoopbackServer, Posted, ARTICLE,
 };
 use moss_download::{OnUnhealthy, Repair as RepairSetting};
 use moss_platform::db::dbtest;
-use moss_platform::secrets::Secret;
 
 const TITLE: &str = "The.Movie.2021.1080p.WEB-DL.H.264-GRP";
 /// Slices of 1.5 articles, so slices and articles straddle.
@@ -173,8 +171,9 @@ fn par2_files(name: &str, data: &[u8], blocks: &[u32]) -> Vec<(String, Vec<u8>)>
 struct Env {
     db: dbtest::TestDb,
     health: UsenetHealth,
-    usenet: Arc<UsenetRuntime>,
-    server: Server,
+    usenet: Arc<UsenetRuntimes>,
+    /// The downloader of the file's client.
+    downloader: Arc<UsenetRuntime>,
     job: String,
     file_id: String,
     client_id: String,
@@ -213,31 +212,19 @@ impl<'a> Setup<'a> {
     }
 }
 
-fn client(port: u16, connections: u32) -> ClientSettings {
-    ClientSettings {
-        name: "Usenet".into(),
-        kind: "usenet".into(),
-        host: "127.0.0.1".into(),
-        port,
-        use_tls: false,
-        url_base: String::new(),
-        username: String::new(),
-        category: "kownip".into(),
-        priority: 1,
-        enabled: true,
-        remove_completed: true,
-        remove_failed: true,
-        watch_folder: String::new(),
-        completed_folder: String::new(),
-        on_demand: true,
-        seed_ratio: None,
-        seed_minutes: None,
-        connections: Some(connections),
-        on_import_failure: None,
-        redownload_failed: None,
-        tags: Vec::new(),
-        idle_connections: None,
-    }
+/// An on-demand Usenet client with one account (`account`) on
+/// `127.0.0.1:port`.
+fn client(account: &str, port: u16, connections: u32) -> ClientSettings {
+    crate::testing::usenet_client(
+        "Usenet",
+        Mode::OnDemand,
+        vec![crate::testing::account(
+            account,
+            "127.0.0.1",
+            port,
+            connections,
+        )],
+    )
 }
 
 fn segments(p: &Posted) -> Vec<Par2Segment> {
@@ -269,7 +256,7 @@ fn layout_of(video: &Posted) -> moss_download::engine_usenet::StoredLayout {
 /// already has one miss, so the next check is the second.
 async fn env(setup: Setup<'_>) -> Env {
     let folder = tempfile::tempdir().unwrap();
-    let usenet = Arc::new(UsenetRuntime::new(folder.path().to_path_buf()));
+    let usenet = Arc::new(UsenetRuntimes::new(folder.path().to_path_buf()));
     let job = setup.job;
     let data: Vec<u8> = (0..LEN as u64)
         .map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8)
@@ -300,21 +287,22 @@ async fn env(setup: Setup<'_>) -> Env {
     }
 
     let db = dbtest::open_test_db().await;
-    let settings = client(port, setup.connections);
-    let secret = Secret::new("");
-    let clients = ClientStore::new(db.db().clone());
-    let stored = clients
-        .create_client("u0", &settings, &secret, Timestamp::now())
+    let settings = ClientSettings {
+        on_unhealthy: Some(OnUnhealthy::Remove),
+        repair: Some(setup.repair),
+        ..client("a0", port, setup.connections)
+    };
+    let stored = ClientStore::new(db.db().clone())
+        .create_client(
+            "u0",
+            &settings,
+            &crate::testing::passwords(&[]),
+            Timestamp::now(),
+        )
         .await
         .unwrap();
-    let downloader = DownloaderSettings {
-        on_unhealthy: OnUnhealthy::Remove,
-        repair: setup.repair,
-        ..DownloaderSettings::default()
-    };
-    clients.downloader().put(&downloader).await.unwrap();
-    let server = Server::of(&settings.connection(&secret, &downloader));
-    usenet.sync_providers(vec![server.clone()]).await.unwrap();
+    crate::downloaders::sync(db.db(), &usenet).await.unwrap();
+    let downloader = usenet.get("u0").await.expect("the client's downloader");
 
     let catalog = Arc::new(moss_catalog::Store::new(db.db().clone()));
     let root = tempfile::tempdir().unwrap();
@@ -347,7 +335,16 @@ async fn env(setup: Setup<'_>) -> Env {
         ..VideoFile::default()
     };
     catalog.save_video_file(&mut file, &mut []).await.unwrap();
-    crate::testing::usenet_stream(db.db(), &usenet, &file.id, &layout, &name, Some(job)).await;
+    crate::testing::usenet_stream(
+        db.db(),
+        &usenet,
+        &file.id,
+        &layout,
+        &name,
+        Some(job),
+        Some("u0"),
+    )
+    .await;
 
     let release = UsenetRelease {
         posted_at: Some(1_700_000_000_000),
@@ -387,7 +384,7 @@ async fn env(setup: Setup<'_>) -> Env {
         db,
         health,
         usenet,
-        server,
+        downloader,
         job: job.into(),
         file_id: file.id,
         client_id: stored.id,
@@ -452,7 +449,7 @@ async fn an_unreachable_provider_keeps_the_repair_for_later() {
     let h = e.health.check(&e.file_id).await.unwrap().unwrap();
     assert_eq!(h.state, state::REPAIRING);
     let mut moved = e.settings.clone();
-    moved.port = moss_mock::http::closed_port().await;
+    moved.accounts[0].port = moss_mock::http::closed_port().await;
     ClientStore::new(e.db.db().clone())
         .update_client(&e.client_id, &moved, None, Timestamp::now())
         .await
@@ -485,7 +482,7 @@ async fn an_unreachable_provider_keeps_the_repair_for_later() {
 async fn a_repair_waits_while_a_stream_is_open() {
     let _serial = SERIAL.lock().await;
     let e = env(Setup::new("rp7")).await;
-    let open = e.usenet.engine(&e.server).await.unwrap().activity();
+    let open = e.downloader.activity();
     let h = e.health.check(&e.file_id).await.unwrap().unwrap();
     assert_eq!(h.state, state::REPAIRING);
     tokio::time::sleep(StdDuration::from_millis(1500)).await;
@@ -502,48 +499,48 @@ async fn a_repair_waits_while_a_stream_is_open() {
     assert_eq!(e.state().await.as_deref(), Some(state::REPAIRED));
 }
 
-/// Adds a second client with a provider of its own, whose engine does not
-/// run yet.
-async fn second_provider(e: &Env, enabled: bool) -> Server {
+/// Adds a second on-demand client with an account of its own and starts
+/// its downloader.
+async fn second_downloader(e: &Env) -> Arc<UsenetRuntime> {
     let nntp = LoopbackServer::start(Vec::new()).await.unwrap();
     let nntp: &'static LoopbackServer = Box::leak(Box::new(nntp));
     let settings = ClientSettings {
         name: "Usenet B".into(),
-        enabled,
-        ..client(nntp.addr().port(), 2)
+        ..client("a1", nntp.addr().port(), 2)
     };
-    let secret = Secret::new("");
-    let clients = ClientStore::new(e.db.db().clone());
-    clients
-        .create_client("u1", &settings, &secret, Timestamp::now())
+    ClientStore::new(e.db.db().clone())
+        .create_client(
+            "u1",
+            &settings,
+            &crate::testing::passwords(&[]),
+            Timestamp::now(),
+        )
         .await
         .unwrap();
-    Server::of(&clients.connection(&settings, &secret).await.unwrap())
+    crate::downloaders::sync(e.db.db(), &e.usenet)
+        .await
+        .unwrap();
+    e.usenet.get("u1").await.expect("the second downloader")
 }
 
+/// A repair waits only for its own downloader: a stream open on another
+/// client's downloader does not hold it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_repair_waits_for_a_stream_on_an_engine_that_started_after_it() {
+async fn a_stream_on_another_downloader_does_not_hold_the_repair() {
     let _serial = SERIAL.lock().await;
     let e = env(Setup::new("rp7b")).await;
-    let other = second_provider(&e, true).await;
-    let own = e.usenet.engine(&e.server).await.unwrap().activity();
+    let other = second_downloader(&e).await;
+    let open = other.activity();
+    assert!(other.busy());
     let h = e.health.check(&e.file_id).await.unwrap().unwrap();
     assert_eq!(h.state, state::REPAIRING);
-    // The repair waits for the first stream. The other provider's engine
-    // starts only now, and its stream holds the repair after the first ends.
-    assert!(e.usenet.running(&other.key()).await.is_none());
-    let late = e.usenet.engine(&other).await.unwrap().activity();
-    drop(own);
-    tokio::time::sleep(StdDuration::from_millis(1500)).await;
-    assert!(e.health.repairs().pending(&e.file_id));
-    assert_eq!(e.state().await.as_deref(), Some(state::REPAIRING));
-    assert!(!e.patch_dir().exists());
-    drop(late);
     tokio::time::timeout(
         StdDuration::from_secs(120),
         e.health.repairs().wait(&e.file_id),
     )
     .await
-    .expect("the repair ends");
+    .expect("the repair ends while the other stream is open");
     assert_eq!(e.state().await.as_deref(), Some(state::REPAIRED));
+    assert!(e.patch_dir().exists());
+    drop(open);
 }

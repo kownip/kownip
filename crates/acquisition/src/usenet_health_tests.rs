@@ -16,6 +16,7 @@ use super::usenet_health::*;
 use crate::testing::usenet_health::*;
 use moss_download::usenet_testkit::{counting_proxy, release, LoopbackServer, ARTICLE};
 use moss_download::OnUnhealthy;
+use moss_platform::timestamp::Timestamp;
 use moss_release::{
     decide, Context, FormatSet, Profile, Propers, Protocol, RejectionCode, Release as Candidate,
     TermSet,
@@ -119,14 +120,77 @@ async fn a_check_keeps_at_most_ten_requests_in_flight() {
     assert!(peak > MAX_IN_FLIGHT, "peak {peak}");
 }
 
+/// Another on-demand client comes first by priority, has every article and
+/// would search again; the file's own client lacks one article and removes.
+/// The check reads through the file's own downloader and does what its
+/// client says.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_health_check_reads_through_the_files_own_client_and_uses_its_on_unhealthy() {
+    let e = env(Setup {
+        missing: &[5],
+        action: OnUnhealthy::Remove,
+        ..Setup::new("own")
+    })
+    .await;
+    let clients = crate::clients::store::Store::new(e.db.db().clone());
+    let mut own = clients.get_client(CLIENT_ID).await.unwrap();
+    own.settings.priority = 2;
+    clients
+        .update_client(CLIENT_ID, &own.settings, None, Timestamp::now())
+        .await
+        .unwrap();
+    let whole = LoopbackServer::start(e.release.served(&[])).await.unwrap();
+    let other = crate::clients::model::ClientSettings {
+        name: "Other".into(),
+        priority: 1,
+        on_unhealthy: Some(OnUnhealthy::Research),
+        ..crate::testing::usenet_client(
+            "Other",
+            crate::clients::model::Mode::OnDemand,
+            vec![crate::testing::account(
+                "a1",
+                "127.0.0.1",
+                whole.addr().port(),
+                4,
+            )],
+        )
+    };
+    clients
+        .create_client(
+            "other",
+            &other,
+            &crate::testing::passwords(&[]),
+            Timestamp::now(),
+        )
+        .await
+        .unwrap();
+    crate::downloaders::sync(e.db.db(), &e.usenet)
+        .await
+        .unwrap();
+
+    e.health.seed(now()).await.unwrap();
+    let first = e.health.check(&e.file_id).await.unwrap().unwrap();
+    assert_eq!(first.state, state::SUSPECT);
+    e.health.check(&e.file_id).await.unwrap();
+    assert_eq!(whole.stat_commands() + whole.body_commands(), 0);
+
+    // Removed and blocklisted, and no search: the own client's `remove`.
+    assert!(e.removed().await);
+    assert_eq!(e.blocked().await.len(), 1);
+    assert!(e.searches.0.lock().unwrap().is_empty());
+    let events = e.events().await;
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["action"], "remove");
+}
+
 // ---- stream signals ----
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_job_checks_a_file_while_a_stream_is_open() {
     let e = env(Setup::new("cy")).await;
     e.health.seed(now()).await.unwrap();
-    let open = e.usenet.activity();
-    assert!(e.usenet.busy());
+    let open = e.downloader.activity();
+    assert!(e.downloader.busy());
     let result = e.health.tick(BUDGET, &|_| {}).await.unwrap();
     assert_eq!(result.checked, 1, "{result:?}");
     assert_eq!(result.healthy, 1, "{result:?}");
@@ -142,13 +206,12 @@ async fn a_check_and_a_stream_read_side_by_side() {
     let e = env(Setup::new("cz")).await;
     e.health.seed(now()).await.unwrap();
     let mut reader = e
-        .usenet
+        .downloader
         .open_stored(&e.layout, &e.release.files[0].name, None)
-        .await
         .unwrap();
     let mut first = [0u8; 1];
     reader.read_exact(&mut first).await.unwrap();
-    assert!(e.usenet.busy());
+    assert!(e.downloader.busy());
 
     let health = e.health.clone();
     let id = e.file_id.clone();
@@ -164,15 +227,14 @@ async fn a_check_and_a_stream_read_side_by_side() {
 async fn a_stream_counts_as_open_from_its_first_provider_read_until_dropped() {
     let e = env(Setup::new("co")).await;
     let mut reader = e
-        .usenet
+        .downloader
         .open_stored(&e.layout, &e.release.files[0].name, None)
-        .await
         .unwrap();
     // Nothing of the file is in the fast start store: the read goes to
     // the provider and counts the stream.
     let mut byte = [0u8; 1];
     reader.read_exact(&mut byte).await.unwrap();
-    assert!(e.usenet.busy());
+    assert!(e.downloader.busy());
     drop(reader);
 }
 
@@ -188,9 +250,8 @@ async fn a_streaming_miss_makes_the_file_due_and_keeps_its_state() {
     assert!(e.row().await.unwrap().next_check_at > now() + DAY);
 
     let mut reader = e
-        .usenet
+        .downloader
         .open_stored(&e.layout, &e.release.files[0].name, None)
-        .await
         .unwrap();
     let mut buf = Vec::new();
     reader.read_to_end(&mut buf).await.unwrap();
@@ -205,47 +266,6 @@ async fn a_streaming_miss_makes_the_file_due_and_keeps_its_state() {
     assert_eq!(row.state, state::HEALTHY);
     // Taken once: nothing left to drain.
     assert_eq!(drain_misses(e.db.db(), &e.usenet, at + 1).await.unwrap(), 0);
-}
-
-// Playback reads through a disabled client's provider too.
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_stream_of_a_disabled_client_does_not_hold_the_job_back() {
-    let e = env(Setup {
-        enabled: false,
-        ..Setup::new("cdy")
-    })
-    .await;
-    e.health.seed(now()).await.unwrap();
-    let open = e.usenet.engine(&e.server).await.unwrap().activity();
-    let result = e.health.tick(BUDGET, &|_| {}).await.unwrap();
-    assert_eq!(result.checked, 1, "{result:?}");
-    drop(open);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_streaming_miss_of_a_disabled_client_is_taken() {
-    let e = env(Setup {
-        missing: &[3],
-        verify: Some("full"),
-        enabled: false,
-        ..Setup::new("cdm")
-    })
-    .await;
-    e.health.seed(now()).await.unwrap();
-    assert!(e.row().await.unwrap().next_check_at > now() + DAY);
-    let _engine = e.usenet.engine(&e.server).await.unwrap();
-    let mut reader = e
-        .usenet
-        .open_stored(&e.layout, &e.release.files[0].name, None)
-        .await
-        .unwrap();
-    let mut buf = Vec::new();
-    reader.read_to_end(&mut buf).await.unwrap();
-    drop(reader);
-    let at = now();
-    assert_eq!(drain_misses(e.db.db(), &e.usenet, at).await.unwrap(), 1);
-    assert_eq!(e.row().await.unwrap().next_check_at, at);
 }
 
 // --- timed runs (question 29 (a)) --------------------------------------------
@@ -333,7 +353,7 @@ async fn the_first_check_task_finds_a_gap_while_a_stream_is_open() {
     e.health.seed(now()).await.unwrap();
     let s = health_scheduler(&e);
     assert_eq!(e.health.queue_first_checks(&s, now()).await.unwrap(), 1);
-    let open = e.usenet.activity();
+    let open = e.downloader.activity();
 
     let token = tokio_util::sync::CancellationToken::new();
     let run = {

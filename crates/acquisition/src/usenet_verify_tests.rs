@@ -9,15 +9,14 @@ use std::time::Duration;
 use async_trait::async_trait;
 
 use super::blocklist::Blocklist;
-use super::clients::downloader::DownloaderSettings;
 use super::grab::{state, GrabRecord, GrabStore};
 use super::import::{Importer, Libraries, LibraryRoot, Target};
 use super::poll::Poller;
 use super::streams::{EngineOpener, EngineStreams};
-use super::usenet_health::sync_runtime;
 use super::usenet_release::UsenetReleases;
-use crate::clients::model::ClientSettings;
+use crate::clients::model::{ClientSettings, Mode};
 use crate::clients::store::Store;
+use crate::downloaders;
 use crate::naming::Store as NamingStore;
 use crate::quality::Store as QualityStore;
 use moss_download::usenet_testkit::{
@@ -25,7 +24,6 @@ use moss_download::usenet_testkit::{
 };
 use moss_download::{engine_usenet, ClientKind, Grab, GrabSource, ItemStatus, Verify};
 use moss_platform::db::dbtest;
-use moss_platform::secrets::Secret;
 use moss_platform::timestamp::Timestamp;
 use moss_release::Protocol;
 use moss_vodengine::storage::stream::{OnDemand, Opener as _};
@@ -44,30 +42,16 @@ impl Libraries for Libs {
     }
 }
 
-fn client(port: u16) -> ClientSettings {
+/// An on-demand Usenet client with one account (`account`) on
+/// `127.0.0.1:port` that checks grabs with `verify`.
+fn client(account: &str, port: u16, verify: Verify) -> ClientSettings {
     ClientSettings {
-        name: "Usenet".into(),
-        kind: "usenet".into(),
-        host: "127.0.0.1".into(),
-        port,
-        use_tls: false,
-        url_base: String::new(),
-        username: String::new(),
-        category: "kownip".into(),
-        priority: 1,
-        enabled: true,
-        remove_completed: true,
-        remove_failed: true,
-        watch_folder: String::new(),
-        completed_folder: String::new(),
-        on_demand: true,
-        seed_ratio: None,
-        seed_minutes: None,
-        connections: Some(4),
-        on_import_failure: None,
-        redownload_failed: None,
-        tags: Vec::new(),
-        idle_connections: None,
+        verify: Some(verify),
+        ..crate::testing::usenet_client(
+            "Usenet",
+            Mode::OnDemand,
+            vec![crate::testing::account(account, "127.0.0.1", port, 4)],
+        )
     }
 }
 
@@ -84,32 +68,27 @@ struct Run {
 /// `usenet` client with `verify`, and polls until the grab is done.
 async fn grab_and_poll_with(prefix: &str, verify: Option<Verify>, missing: &[usize]) -> Run {
     let folder = tempfile::tempdir().unwrap();
-    let usenet = Arc::new(engine_usenet::UsenetRuntime::new(
+    let usenet = Arc::new(engine_usenet::UsenetRuntimes::new(
         folder.path().to_path_buf(),
     ));
 
     let r = release(prefix);
     let nntp = LoopbackServer::start(r.served(missing)).await.unwrap();
     let db = dbtest::open_test_db().await;
-    let settings = client(nntp.addr().port());
-    let secret = Secret::new("");
     let store = Store::new(db.db().clone());
-    store
-        .create_client("u0", &settings, &secret, Timestamp::now())
+    let stored = store
+        .create_client(
+            "u0",
+            &client("a0", nntp.addr().port(), verify.unwrap_or_default()),
+            &crate::testing::passwords(&[]),
+            Timestamp::now(),
+        )
         .await
         .unwrap();
-    store
-        .downloader()
-        .put(&DownloaderSettings {
-            verify: verify.unwrap_or_default(),
-            ..DownloaderSettings::default()
-        })
-        .await
-        .unwrap();
-    sync_runtime(&db, &usenet).await.unwrap();
+    downloaders::sync(db.db(), &usenet).await.unwrap();
     let adapter = moss_download::build_with(
         ClientKind::BuiltinUsenet,
-        store.connection(&settings, &secret).await.unwrap(),
+        stored.connection(),
         reqwest::Client::new(),
         Some(&usenet),
     );
@@ -323,7 +302,7 @@ async fn only_stream(db: &moss_platform::db::Db) -> OnDemand {
 }
 
 async fn read_stream(
-    usenet: &Arc<engine_usenet::UsenetRuntime>,
+    usenet: &Arc<engine_usenet::UsenetRuntimes>,
     db: &moss_platform::db::Db,
     stream: OnDemand,
 ) -> Vec<u8> {
@@ -344,31 +323,26 @@ async fn end_to_end_on_demand_grab_keeps_the_post_list_and_reads_byte_exact() {
     let r = release("e2e");
     let expected = mkv(VIDEO_SEGMENTS * ARTICLE);
     let folder = tempfile::tempdir().unwrap();
-    let usenet = Arc::new(engine_usenet::UsenetRuntime::new(
+    let usenet = Arc::new(engine_usenet::UsenetRuntimes::new(
         folder.path().to_path_buf(),
     ));
     let nntp = LoopbackServer::start(r.served(&[])).await.unwrap();
     let db = dbtest::open_test_db().await;
-    let settings = client(nntp.addr().port());
-    let secret = Secret::new("");
     let store = Store::new(db.db().clone());
-    store
-        .create_client("u0", &settings, &secret, Timestamp::now())
+    let stored = store
+        .create_client(
+            "u0",
+            &client("a0", nntp.addr().port(), Verify::Full),
+            &crate::testing::passwords(&[]),
+            Timestamp::now(),
+        )
         .await
         .unwrap();
-    store
-        .downloader()
-        .put(&DownloaderSettings {
-            verify: Verify::Full,
-            ..DownloaderSettings::default()
-        })
-        .await
-        .unwrap();
-    sync_runtime(&db, &usenet).await.unwrap();
+    downloaders::sync(db.db(), &usenet).await.unwrap();
 
     let adapter = moss_download::build_with(
         ClientKind::BuiltinUsenet,
-        store.connection(&settings, &secret).await.unwrap(),
+        stored.connection(),
         reqwest::Client::new(),
         Some(&usenet),
     );
@@ -474,10 +448,13 @@ async fn end_to_end_on_demand_grab_keeps_the_post_list_and_reads_byte_exact() {
     let bytes = std::fs::read(&blob).unwrap();
     assert!(!String::from_utf8_lossy(&bytes).contains("127.0.0.1"));
 
-    // Read the stream byte-exact through EngineOpener + UsenetRuntime.
+    // The stream names the client that imported it.
+    assert_eq!(stream.client(), Some("u0"));
+
+    // Read the stream byte-exact through EngineOpener + the downloader.
     let got = read_stream(&usenet, db.db(), stream).await;
     assert!(got == expected, "stream read differs from posted bytes");
-    assert!(usenet.take_misses().is_empty());
+    assert!(usenet.take_misses().await.is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -485,32 +462,28 @@ async fn a_stream_is_portable_across_client_replacement() {
     let r = release("swap");
     let expected = mkv(VIDEO_SEGMENTS * ARTICLE);
     let folder = tempfile::tempdir().unwrap();
-    let usenet = Arc::new(engine_usenet::UsenetRuntime::new(
+    let usenet = Arc::new(engine_usenet::UsenetRuntimes::new(
         folder.path().to_path_buf(),
     ));
     let nntp_a = LoopbackServer::start(r.served(&[])).await.unwrap();
     let db = dbtest::open_test_db().await;
     let store = Store::new(db.db().clone());
-    let secret = Secret::new("");
-    let settings_a = client(nntp_a.addr().port());
-    store
-        .create_client("ua", &settings_a, &secret, Timestamp::now())
+    let secret = crate::testing::passwords(&[]);
+    let stored_a = store
+        .create_client(
+            "ua",
+            &client("aa", nntp_a.addr().port(), Verify::Full),
+            &secret,
+            Timestamp::now(),
+        )
         .await
         .unwrap();
-    store
-        .downloader()
-        .put(&DownloaderSettings {
-            verify: Verify::Full,
-            ..DownloaderSettings::default()
-        })
-        .await
-        .unwrap();
-    sync_runtime(&db, &usenet).await.unwrap();
+    downloaders::sync(db.db(), &usenet).await.unwrap();
 
     // Import via client A.
     let adapter = moss_download::build_with(
         ClientKind::BuiltinUsenet,
-        store.connection(&settings_a, &secret).await.unwrap(),
+        stored_a.connection(),
         reqwest::Client::new(),
         Some(&usenet),
     );
@@ -537,11 +510,10 @@ async fn a_stream_is_portable_across_client_replacement() {
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     let files = usenet
-        .engine(&engine_usenet::Server::of(
-            &store.connection(&settings_a, &secret).await.unwrap(),
-        ))
+        .get("ua")
         .await
-        .unwrap()
+        .expect("client A's downloader")
+        .engine()
         .files(&job)
         .unwrap();
     let stream = crate::testing::keep_layout(
@@ -551,6 +523,7 @@ async fn a_stream_is_portable_across_client_replacement() {
         &files[0].1,
         &files[0].0,
         Some(&job),
+        Some("ua"),
     )
     .await;
 
@@ -558,15 +531,19 @@ async fn a_stream_is_portable_across_client_replacement() {
     drop(nntp_a);
     store.delete_client("ua").await.unwrap();
     let nntp_b = LoopbackServer::start(r.served(&[])).await.unwrap();
-    let settings_b = client(nntp_b.addr().port());
     store
-        .create_client("ub", &settings_b, &secret, Timestamp::now())
+        .create_client(
+            "ub",
+            &client("ab", nntp_b.addr().port(), Verify::Full),
+            &secret,
+            Timestamp::now(),
+        )
         .await
         .unwrap();
-    sync_runtime(&db, &usenet).await.unwrap();
+    downloaders::sync(db.db(), &usenet).await.unwrap();
 
     // Reading the SAME stream now goes to server B and returns the exact bytes.
     let got = read_stream(&usenet, db.db(), stream).await;
     assert!(got == expected, "swapped provider bytes match posted");
-    assert!(usenet.take_misses().is_empty());
+    assert!(usenet.take_misses().await.is_empty());
 }

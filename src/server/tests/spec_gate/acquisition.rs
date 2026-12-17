@@ -6,7 +6,6 @@ use serde_json::{json, Value};
 use super::market::{self, Shop};
 use super::{delete, get, post, put, Report};
 use moss_acquisition::health::Health;
-use moss_download::engine_usenet::{Pause, Server};
 use moss_download::indexer::client::FetchError;
 use moss_download::usenet_testkit::{mkv, nzb_of, posted};
 use moss_download::Verify;
@@ -125,18 +124,26 @@ pub(super) async fn download_clients() -> Report {
     let s = Shop::open().await;
     let g = &s.w.g;
     let template = "/api/v1/admin/download-clients/{id}";
-    // A built-in Usenet client that nothing answers for.
+    // A built-in on-demand Usenet client whose account nothing answers for.
     let port = moss_mock::http::closed_port().await;
-    let usenet = json!({"name": "News", "kind": "usenet", "host": "127.0.0.1", "port": port,
-        "username": "u", "secret": "p", "priority": 50, "connections": 2, "on_demand": true, "tags": ["fast"],
-        "idle_connections": 1});
-    let news = g
+    let account = json!({"name": "Main", "host": "127.0.0.1", "port": port, "username": "u",
+        "password": "p", "connections": 2, "idle_connections": 1});
+    let usenet = json!({"name": "News", "kind": "usenet", "mode": "on_demand", "priority": 50,
+        "tags": ["fast"], "accounts": [account.clone()]});
+    let created = g
         .send(
             post("/api/v1/admin/download-clients").json(usenet.clone()),
             201,
         )
-        .await
-        .s("id");
+        .await;
+    let news = created.s("id");
+    assert_eq!(
+        created.json["accounts"][0]["password_set"],
+        json!(true),
+        "{}",
+        created.json
+    );
+    assert_eq!(created.json["secret_set"], json!(false), "{}", created.json);
     g.send(
         post("/api/v1/admin/download-clients").json(usenet.clone()),
         409,
@@ -147,46 +154,119 @@ pub(super) async fn download_clients() -> Report {
         400,
     )
     .await;
+    // The mode is fixed, and a field of the other mode is refused.
+    let mut fixed = usenet.clone();
+    fixed["mode"] = json!("download");
+    fixed["accounts"][0]["id"] = created.json["accounts"][0]["id"].clone();
+    g.send(put(template).p("id", &news).json(fixed), 422).await;
+    let mut wrong = usenet.clone();
+    wrong["name"] = json!("Wrong");
+    wrong["speed_limit_bytes_per_second"] = json!(1_000_000);
+    g.send(post("/api/v1/admin/download-clients").json(wrong), 422)
+        .await;
 
-    // The Downloader page: one Usenet server that nothing answers, and a job that fails
-    // for it at once (no wait between tries). No built-in torrent client is on.
-    let runtime = &g.env.app.usenet_runtime;
-    let provider = Server {
-        host: "127.0.0.1".into(),
-        port,
-        tls: false,
-        username: "u".into(),
-        password: "p".into(),
-        connections: 2,
-        fast_start: Default::default(),
-    };
+    // A download-mode Usenet client, and a job that fails for its account at once
+    // (no wait between tries).
+    let mut grabber = json!({"name": "Grabber", "kind": "usenet", "mode": "download",
+        "accounts": [account.clone()]});
+    grabber["accounts"][0]
+        .as_object_mut()
+        .expect("an account")
+        .remove("idle_connections");
+    let grabber = g
+        .send(post("/api/v1/admin/download-clients").json(grabber), 201)
+        .await
+        .s("id");
+    let runtime = g
+        .env
+        .app
+        .usenet_runtime
+        .get(&grabber)
+        .await
+        .expect("the downloader runs");
     let settled = std::sync::Arc::new(tokio::sync::Notify::new());
     let hook = std::sync::Arc::clone(&settled);
-    runtime.on_settled(move || hook.notify_one());
-    let engine = runtime.engine(&provider).await.expect("the engine");
+    g.env
+        .app
+        .usenet_runtime
+        .on_settled(move || hook.notify_one());
+    let engine = runtime.engine();
     engine.set_retry_delays(Vec::new());
     let nzb = nzb_of(&[posted("gate", "movie.mkv", &mkv(20_000), 1_700_000_000)]);
     engine
         .add(&nzb, "Gate.Movie", "kownip", false, Verify::Header)
         .expect("a job");
     settled.notified().await;
-    let downloader = g.send(get("/api/v1/admin/downloader"), 200).await;
-    let queue = &downloader.json["usenet"];
-    assert_eq!(downloader.json["torrent"], Value::Null);
-    assert_eq!(queue["servers"][0]["client_ids"], json!([news]));
+    let live = "/api/v1/admin/download-clients/{id}/live";
+    let queue = g.send(get(live).p("id", &grabber), 200).await.json;
+    assert_eq!(queue["kind"], "usenet", "{queue}");
+    assert_eq!(queue["accounts"][0]["name"], "Main", "{queue}");
     assert_eq!(queue["jobs"][0]["state"], "failed", "{queue}");
     assert_eq!(queue["warnings"][0]["level"], "error", "{queue}");
-    runtime.set_pause(Some(Pause::Until(
-        std::time::SystemTime::now() + std::time::Duration::from_secs(3600),
-    )));
-    let paused = g.send(get("/api/v1/admin/downloader"), 200).await;
-    assert_eq!(paused.json["usenet"]["paused"], true);
     assert!(
-        paused.json["usenet"]["resume_at"].is_string(),
-        "{}",
-        paused.json
+        queue["warnings"]
+            .as_array()
+            .expect("warnings")
+            .iter()
+            .any(|w| w["account"] == queue["accounts"][0]["id"]),
+        "a warning names its account by id: {queue}"
     );
-    runtime.set_pause(None);
+    g.send(get(live).p("id", &news), 200).await;
+    g.send(get(live).p("id", "nope"), 404).await;
+    let list = g.send(get("/api/v1/admin/downloaders"), 200).await.json;
+    let ids: Vec<&str> = list["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .filter_map(|d| d["client_id"].as_str())
+        .collect();
+    // As the client list orders them: by priority (Grabber 1, News 50).
+    assert_eq!(ids, [grabber.as_str(), news.as_str()], "{list}");
+
+    // Only a download-mode downloader pauses, and only it.
+    let pause = "/api/v1/admin/download-clients/{id}/pause";
+    let paused = g
+        .send(
+            put(pause).p("id", &grabber).json(json!({"minutes": 15})),
+            200,
+        )
+        .await;
+    assert_eq!(paused.json["paused"], json!(true), "{}", paused.json);
+    assert!(paused.json["resume_at"].is_string(), "{}", paused.json);
+    let held = g.send(get(live).p("id", &grabber), 200).await.json;
+    assert_eq!(held["paused"], json!(true), "{held}");
+    assert!(runtime.pause().is_some());
+    g.send(
+        put(pause).p("id", &grabber).json(json!({"minutes": 0})),
+        400,
+    )
+    .await;
+    g.send(put(pause).p("id", &news).json(json!({"minutes": 15})), 409)
+        .await;
+    g.send(put(pause).p("id", "nope").json(json!({})), 404)
+        .await;
+    let resumed = g.send(delete(pause).p("id", &grabber), 200).await;
+    assert_eq!(resumed.json, json!({"paused": false, "resume_at": null}));
+    assert!(runtime.pause().is_none());
+    g.send(delete(pause).p("id", &news), 409).await;
+    g.send(delete(pause).p("id", "nope"), 404).await;
+
+    // One built-in torrent client at most.
+    let builtin_torrent = json!({"name": "Engine", "kind": "torrent", "mode": "on_demand"});
+    let engine_client = g
+        .send(
+            post("/api/v1/admin/download-clients").json(builtin_torrent.clone()),
+            201,
+        )
+        .await
+        .s("id");
+    let mut second = builtin_torrent.clone();
+    second["name"] = json!("Second");
+    g.send(post("/api/v1/admin/download-clients").json(second), 409)
+        .await;
+    let torrent_live = g.send(get(live).p("id", &engine_client), 200).await.json;
+    assert_eq!(torrent_live["kind"], "torrent", "{torrent_live}");
+    assert_eq!(torrent_live.get("paused"), None, "{torrent_live}");
 
     let torrent = json!({"name": "Q", "kind": "qbittorrent", "host": "127.0.0.1", "port": port,
                          "seed_ratio": 1.5, "seed_minutes": 60});
@@ -201,10 +281,17 @@ pub(super) async fn download_clients() -> Report {
     g.send(get(template).p("id", &news), 200).await;
     g.send(put(template).p("id", &qbit).json(torrent.clone()), 200)
         .await;
-    g.send(put(template).p("id", &qbit).json(usenet.clone()), 409)
+    let mut taken = torrent.clone();
+    taken["name"] = json!("News");
+    g.send(put(template).p("id", &qbit).json(taken), 409).await;
+    // An external client cannot become a built-in one.
+    g.send(put(template).p("id", &qbit).json(usenet.clone()), 422)
         .await;
     g.send(put(template).p("id", &qbit).json(json!({"name": "x"})), 400)
         .await;
+    g.send(get(live).p("id", &qbit), 409).await;
+    g.send(put(pause).p("id", &qbit).json(json!({})), 409).await;
+    g.send(delete(pause).p("id", &qbit), 409).await;
 
     let sab = market::sabnzbd("SAB", s.market.port);
     let folder = g.env.scratch_dir("downloads");
@@ -281,11 +368,12 @@ pub(super) async fn download_clients() -> Report {
     let store = "/api/v1/admin/download-clients/{id}/fast-start";
     g.send(get(store).p("id", &news), 200).await;
     g.send(get(store).p("id", &s.client), 409).await;
+    g.send(get(store).p("id", &grabber), 409).await;
     g.send(delete(store).p("id", &news), 204).await;
     g.send(delete(store).p("id", &s.client), 409).await;
 
     // Dune from World::boot streams from the built-in Usenet source, so deleting the sole
-    // Usenet client leaves it without a provider.
+    // on-demand Usenet client leaves it without a provider.
     let lost = g
         .send(
             get("/api/v1/admin/download-clients/{id}/dependents").p("id", &news),
@@ -298,45 +386,6 @@ pub(super) async fn download_clients() -> Report {
         .await;
     g.send(delete(template).p("id", &news).q("dependents=keep"), 204)
         .await;
-    s.w.g.report()
-}
-
-pub(super) async fn downloader() -> Report {
-    let s = Shop::open().await;
-    let g = &s.w.g;
-    let settings = "/api/v1/admin/downloader/settings";
-    let pause = "/api/v1/admin/downloader/pause";
-    let defaults = g.send(get(settings), 200).await;
-    assert_eq!(
-        defaults.json["verify"],
-        json!("header"),
-        "{}",
-        defaults.json
-    );
-    let body = json!({"speed_limit_bytes_per_second": 5_000_000, "verify": "full", "repair": "off",
-        "on_unhealthy": "nothing", "fast_start": {"fast_start": false},
-        "prefetch": {"prefetch_hover": false, "prefetch_connections": 3}});
-    let saved = g.send(put(settings).json(body), 200).await;
-    assert_eq!(saved.json["verify"], json!("full"), "{}", saved.json);
-    let read = g.send(get(settings), 200).await;
-    assert_eq!(read.json, saved.json);
-    g.send(
-        put(settings).json(json!({"speed_limit_bytes_per_second": 1})),
-        400,
-    )
-    .await;
-    g.send(put(settings).json(json!({"verify": "never"})), 400)
-        .await;
-
-    let paused = g.send(put(pause).json(json!({"minutes": 15})), 200).await;
-    assert_eq!(paused.json["paused"], json!(true), "{}", paused.json);
-    assert!(paused.json["resume_at"].is_string(), "{}", paused.json);
-    let held = g.send(put(pause).json(json!({"minutes": null})), 200).await;
-    assert_eq!(held.json["resume_at"], json!(null), "{}", held.json);
-    g.send(put(pause).json(json!({"minutes": 0})), 400).await;
-    g.send(put(pause).json(json!({"minutes": 1441})), 400).await;
-    let resumed = g.send(delete(pause), 200).await;
-    assert_eq!(resumed.json, json!({"paused": false, "resume_at": null}));
     s.w.g.report()
 }
 

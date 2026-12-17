@@ -978,6 +978,7 @@ fn an_app_opens_on_demand_files_on_its_own_runtime() {
                 size: 1,
                 name: "a.mkv".into(),
                 job: None,
+                client: None,
             };
             let opened = tokio::task::spawn_blocking(move || opener.open(&stream).map(|_| ()));
             opened.await.expect("open task")

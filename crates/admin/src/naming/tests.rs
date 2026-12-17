@@ -402,6 +402,7 @@ async fn an_on_demand_file_is_renamed_in_the_catalog_only() {
         file: 0,
         size,
         name: "Heat.1995.1080p.BluRay.x264-GRP.mkv".into(),
+        client: None,
     };
     let movie = fixtures::movie(&env.catalog, &films, "Heat", 1995).await;
     let mut file = fixtures::file(&env.catalog, &films, &movie, rel).await;
