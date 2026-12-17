@@ -7,15 +7,15 @@ description: "Formally verify kownip's Usenet engine (NNTP connection pool, prio
 
 This skill formally verifies the high-consequence concurrency and state-machine invariants of `moss-usenet` (`crates/usenet/`) and the built-in Usenet downloader (`crates/download/src/engine_usenet/`) using bounded TLA+ models checked by TLC.
 
-**Sync commit:** `SYNC_SHA`
+**Sync commit:** `d096c53e`
 
 ## When this skill applies
 
-Run `git diff --name-only SYNC_SHA..HEAD` (and `git status --short` for uncommitted edits). If any file listed in the **Coverage record** below changed, follow this skill before calling the change done.
+Run `git diff --name-only d096c53e..HEAD` (and `git status --short` for uncommitted edits). If any file listed in the **Coverage record** below changed, follow this skill before calling the change done.
 
 ## Coverage record
 
-| Model (`docs/tla/`) | Covered codebase files & symbols | What it verifies | Status at `SYNC_SHA` |
+| Model (`docs/tla/`) | Covered codebase files & symbols | What it verifies | Status at `d096c53e` |
 | --- | --- | --- | --- |
 | [UsenetPoolAdmission.tla](../../../../docs/tla/UsenetPoolAdmission.tla) ([.cfg](../../../../docs/tla/UsenetPoolAdmission.cfg)) | `crates/usenet/src/nntp/downloads.rs`: `Downloads::acquire`, `Downloads::release`, `Lanes::{fits,blocks,queued}`, `Permit::drop`<br>`crates/usenet/src/nntp/pool.rs`: `Pool::{worker,open,retire}`, `Account::{reserve,release}`, `Connecting::drop`, `Live::drop`, `headroom`, `health_reserve`<br>`crates/usenet/src/nntp/client.rs`: `Client::replace` | Provider connection cap across `Client::replace`, permit & account slot conservation, cancel-safety without leaks, download-queue cap & headroom leaving room for health checks (`FU1c`) and playback, deadlock freedom. | **PASS** (60,021 distinct states) |
 | [SegmentCache.tla](../../../../docs/tla/SegmentCache.tla) ([.cfg](../../../../docs/tla/SegmentCache.cfg) / [SegmentCacheOld.cfg](../../../../docs/tla/SegmentCacheOld.cfg)) | `crates/usenet/src/reader/cache.rs`: `Cache::body`, `Cache::flight`, `Landing::drop` | At most one NNTP fetch per live cached article; no duplicate fetch when a concurrent reader misses the lock-free check just before another fetch lands in memory (`Fixed = TRUE` matches the re-check under `inflight.lock()`). | **PASS** (213 distinct states) |
@@ -83,7 +83,7 @@ All 5 concurrency/logic findings discovered by the initial TLA+ pass were fixed 
 
 ## How to handle a change or a failure
 
-1. **Check for drift first**: Run `git diff SYNC_SHA..HEAD -- crates/usenet/src/nntp/ crates/usenet/src/reader/cache.rs crates/download/src/engine_usenet/`. Inspect every changed lock scope, await point, guard condition, or state transition against the corresponding TLA+ action.
+1. **Check for drift first**: Run `git diff d096c53e..HEAD -- crates/usenet/src/nntp/ crates/usenet/src/reader/cache.rs crates/download/src/engine_usenet/`. Inspect every changed lock scope, await point, guard condition, or state transition against the corresponding TLA+ action.
 2. **Update the model to match the code**: Every TLA+ action must remain 1-to-1 with an indivisible step in Rust (one mutex critical section or one atomic operation). If the code splits a lock into two, split the TLA+ action into two; if the code removes a guard, remove it in the model.
 3. **Run `check.sh` and inspect with `/statechart`**:
    - **Real bug vs modeling error**: Walk the shortest counterexample line by line against the Rust code. If every step in the counterexample is reachable in the Rust code (e.g. a real await point or lock release allows that interleaving), **it is a real bug** — fix the Rust code (or report the finding). Only adjust the model if a step is genuinely impossible in Rust (and cite the exact lock/ownership invariant that prevents it).

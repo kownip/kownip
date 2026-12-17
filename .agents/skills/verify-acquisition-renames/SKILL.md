@@ -12,7 +12,7 @@ format by its name), a rename must rewrite it in the same transaction. Otherwise
 a request gets, which client a grab goes to, or what a file is called. This skill checks that with property tests on the
 real code.
 
-**Sync commit:** `SYNC_SHA`.
+**Sync commit:** `d096c53e`.
 
 ## When this skill applies
 
