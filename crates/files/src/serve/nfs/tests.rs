@@ -182,6 +182,7 @@ impl Fixture {
             file: 3,
             size: STREAM as u64,
             name: "Lost.S01E02/lost.s01e02.mp4".into(),
+            client: None,
         };
         add_stream(
             &db,
@@ -906,6 +907,7 @@ async fn a_real_mount_lists_reads_refuses_and_is_fast() {
         file: 0,
         size: probe_size,
         name: "Probe/probe.mp4".into(),
+        client: None,
     };
     add_stream(&db, &store, &films, "Probe/Probe.mp4", &probe_stream).await;
     let keys = Keys::new(db.db().clone());
