@@ -895,6 +895,42 @@ mod tests {
         );
     }
 
+    /// A file opened for a read far from its start (a player's range request,
+    /// a resume) reads on the stream the open made: no second stream is
+    /// opened beside one that was never read.
+    #[test]
+    fn a_first_read_far_from_the_start_uses_the_stream_the_open_made() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let rt = runtime();
+        let (reader, counters) = counted_reader(&rt, 1 << 30);
+        let mut buf = vec![0u8; 1 << 20];
+        let at = 500u64 << 20;
+        assert_eq!(reader.read_at(&mut buf, at).unwrap(), buf.len());
+        assert_eq!(buf[0], (at % 251) as u8);
+        assert_eq!(counters.opened.load(SeqCst), 1, "only the open's stream");
+        assert_eq!(reader.streams(), 1);
+    }
+
+    /// A small read first (a probe) takes the stream the open made as the
+    /// point stream: no stream stays open that nothing reads.
+    #[test]
+    fn a_first_small_read_uses_the_stream_the_open_made() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let rt = runtime();
+        let (reader, counters) = counted_reader(&rt, 1 << 30);
+        let mut buf = vec![0u8; 4096];
+        let at = 300u64 << 20;
+        assert_eq!(reader.read_small(&mut buf, at).unwrap(), buf.len());
+        assert_eq!(buf[0], (at % 251) as u8);
+        assert_eq!(counters.opened.load(SeqCst), 1, "only the open's stream");
+
+        // The next read in sequence opens the read-ahead stream it needs.
+        let mut big = vec![0u8; 1 << 20];
+        reader.read_at(&mut big, 0).unwrap();
+        assert_eq!(counters.opened.load(SeqCst), 2);
+        assert_eq!(reader.streams(), 1);
+    }
+
     /// A fired read cancellation stops the reads of the calling thread at
     /// once, and only of that thread.
     #[test]

@@ -11,7 +11,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 use super::engine_usenet::{
     safe, JobState, LayoutHeader, Level, Patch, Pause, Server, UsenetEngine, UsenetRuntime,
-    UsenetRuntimes, STREAM_PREFIX, WAITING_STEP,
+    UsenetRuntimes, UsenetSnapshot, STREAM_PREFIX, WAITING_STEP,
 };
 use super::usenet_testkit::{
     account, counting_proxy, downloader, plain_layout, post, Article, Impairment, LoopbackServer,
@@ -1301,6 +1301,56 @@ async fn an_open_playback_stream_is_listed_with_its_bytes_read_until_dropped() {
 
     drop(stream);
     assert!(dl.snapshot().await.open_streams.is_empty());
+}
+
+/// An on-demand downloader's work is its streams: the bytes a stream reads from the
+/// accounts are the downloader's rate, and bytes served again from the shared cache
+/// are not (no account delivered them), though the stream's own count has them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stream_counts_in_the_downloader_rate_with_the_bytes_its_accounts_delivered() {
+    let data = mkv(ARTICLE * 8);
+    let articles = post("rated", "movie.mkv", &data, ARTICLE);
+    let nntp = LoopbackServer::start(articles.clone()).await.unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let (runtimes, dl) =
+        start_runtime(&server(nntp.addr().port()), folder.path().to_path_buf()).await;
+    let layout = StoredLayout::from_json(&plain_layout(&articles, data.len(), ARTICLE)).unwrap();
+    let header = LayoutHeader {
+        database: "db-1".into(),
+        file_id: "file-1".into(),
+        library_id: "lib-1".into(),
+        library_root: "/media/movies".into(),
+        rel_path: "Movie (2021)/Movie (2021).mkv".into(),
+        name: "movie.mkv".into(),
+        size: 0,
+        job: None,
+        layout_key: String::new(),
+        target: None,
+    };
+    let stored = runtimes.store_layout(&header, &layout).unwrap();
+    let history = |s: &UsenetSnapshot| s.rate_history.iter().sum::<u64>();
+    assert_eq!(history(&dl.snapshot().await), 0);
+
+    let mut stream = dl
+        .open_stream("file-1", &stored.layout_key, "movie.mkv", None)
+        .await
+        .unwrap();
+    let mut read = vec![0u8; data.len()];
+    stream.read_exact(&mut read).await.unwrap();
+    assert_eq!(read, data);
+    let first = dl.snapshot().await;
+    assert_eq!(first.downloads, 0, "no download ran");
+    assert_eq!(first.servers[0].bytes, data.len() as u64);
+    assert_eq!(history(&first), data.len() as u64);
+
+    // The same bytes again come from the shared cache: the stream counts them, the
+    // downloader's rate does not.
+    stream.seek(std::io::SeekFrom::Start(0)).await.unwrap();
+    stream.read_exact(&mut read).await.unwrap();
+    let again = dl.snapshot().await;
+    assert_eq!(again.open_streams[0].bytes_read, 2 * data.len() as u64);
+    assert_eq!(again.servers[0].bytes, data.len() as u64);
+    assert_eq!(history(&again), data.len() as u64);
 }
 
 /// A client switched off after an adapter read it on: the adapter does not start
