@@ -1,7 +1,8 @@
 // The one owner of the player's video element: the engine, the media events, the commands and the saved progress.
 // React reads it with useSyncExternalStore and calls its methods. Every timer and listener it starts ends in dispose().
 import { ApiError, getConfig } from '@kow/shared'
-import type { AudioPick, PlaybackReport, Quality, SubtitlePick, requestPlayback } from '../../title/playback'
+import type { PlaybackReport, Quality, requestPlayback } from '../../title/playback'
+import { fileOfPick, type AudioPick, type SubtitlePick } from '../../title/picks'
 import { attachPlayback } from '../engine'
 import { mediaFailure, type PlaybackFailure } from '../mediaError'
 import { PREPARING_TEXT, PrepareAborted, PrepareTimeout, startWhenPrepared } from '../preparing'
@@ -20,8 +21,10 @@ const MAX_STEP = 5 // seconds; a larger move between two timeupdates is not play
 
 export type Phase = 'idle' | 'loading' | 'playing' | 'paused' | 'ended' | 'upnext' | 'missing'
 
-/** What a stream is asked for: a new quality, audio or burned-in track is a new stream; a text track only swaps the subtitle. */
-export interface Choice { quality: Quality; subtitle: SubtitlePick | undefined; audio: AudioPick | undefined }
+/** What a stream is asked for: a new file, quality, audio or burned-in track is a new stream; a text track only swaps the
+    subtitle. `fileId` is the file to play. It is unset until a choice or moss's answer names one; after the first
+    answer it is the file that plays. */
+export interface Choice { quality: Quality; subtitle: SubtitlePick | undefined; audio: AudioPick | undefined; fileId?: string }
 
 /** The subtitle moss chose: a text track (ass, vtt) in segments, or a pgs track as one raw document at `url`. */
 export interface ShownSubtitle { format: 'ass' | 'pgs' | 'vtt'; segments?: SubtitleSegments; url?: string }
@@ -41,7 +44,15 @@ type Answer = Awaited<ReturnType<typeof requestPlayback>>
 
 const burnOf = (p: SubtitlePick | undefined) => (p && 'burn' in p ? p.burn : undefined)
 const sameAudio = (a: AudioPick | undefined, b: AudioPick | undefined) => JSON.stringify(a) === JSON.stringify(b)
-const sameChoice = (a: Choice, b: Choice) => a.quality === b.quality && sameAudio(a.audio, b.audio) && JSON.stringify(a.subtitle) === JSON.stringify(b.subtitle)
+const sameChoice = (a: Choice, b: Choice) => a.fileId === b.fileId && a.quality === b.quality && sameAudio(a.audio, b.audio) && JSON.stringify(a.subtitle) === JSON.stringify(b.subtitle)
+/** One file per choice: the file named, else the file of a track pick. A track pick of another file is removed, because
+    a track number belongs to its file. */
+const oneFile = (c: Choice): Choice => {
+  const fileId = c.fileId ?? fileOfPick(c.subtitle) ?? fileOfPick(c.audio)
+  if (fileId === undefined) return c
+  const other = (pick: AudioPick | SubtitlePick | undefined) => { const f = fileOfPick(pick); return f !== undefined && f !== fileId }
+  return { ...c, fileId, audio: other(c.audio) ? undefined : c.audio, subtitle: other(c.subtitle) ? undefined : c.subtitle }
+}
 
 export interface PlayerState {
   readonly phase: Phase
@@ -92,8 +103,6 @@ export interface Timeline {
 export interface PlayerOptions {
   /** Where the stream starts, in ms. */
   startMs: number
-  /** The subtitle the page asked for, if any. */
-  subtitle?: SubtitlePick
   /** Asks moss for a stream. */
   fetch(choice: Choice): Promise<Answer>
   /** What the title is, for the words of a failure. */
@@ -154,7 +163,7 @@ export class PlayerController implements EventListenerObject {
   constructor(private readonly options: PlayerOptions) {
     this.state = {
       phase: 'idle', playing: false, waiting: true, seeking: false, started: false, rolls: 0, ended: false, next: null, nextMissing: null, nextDeclined: false, volume: 1, muted: false, failed: undefined,
-      preparing: false, choice: { quality: 'original', subtitle: options.subtitle, audio: undefined }, noOriginal: false, stream: undefined, activeAudio: 0, subtitle: null, activeSub: 0,
+      preparing: false, choice: { quality: 'original', subtitle: undefined, audio: undefined }, noOriginal: false, stream: undefined, activeAudio: 0, subtitle: null, activeSub: 0,
       segments: [], segment: null,
     }
   }
@@ -281,13 +290,19 @@ export class PlayerController implements EventListenerObject {
 
   // The stream
 
-  /** The saved choices are in: asks for the first stream. `quality`, `audio` and `subtitle` replace the choice where given. */
-  begin(saved: { quality?: Quality; audio?: AudioPick; subtitle?: SubtitlePick }): void {
+  /** The saved choices are in: asks for the first stream. `quality`, `audio`, `subtitle` and `fileId` replace the choice
+      where given. */
+  begin(saved: Partial<Choice>): void {
     if (this.begun) return
     this.begun = true
     const c = this.state.choice
-    this.set({ choice: { ...c, quality: saved.quality ?? c.quality, audio: saved.audio ?? c.audio, subtitle: saved.subtitle ?? c.subtitle } })
+    this.set({ choice: oneFile({ quality: saved.quality ?? c.quality, audio: saved.audio ?? c.audio, subtitle: saved.subtitle ?? c.subtitle, fileId: saved.fileId ?? c.fileId }) })
     this.request()
+  }
+
+  /** The page asked to play a file, or tracks of a file: a pick it leaves out of that file is removed. */
+  setFile(fileId: string, picks: { audio?: AudioPick; subtitle?: SubtitlePick } = {}): void {
+    this.choose({ fileId, ...(picks.audio ? { audio: picks.audio } : {}), ...(picks.subtitle ? { subtitle: picks.subtitle } : {}) })
   }
 
   setQuality(quality: Quality): void {
@@ -307,7 +322,7 @@ export class PlayerController implements EventListenerObject {
   }
 
   private choose(patch: Partial<Choice>): void {
-    const choice = { ...this.state.choice, ...patch }
+    const choice = oneFile({ ...this.state.choice, ...patch })
     if (sameChoice(choice, this.state.choice)) return
     this.set({ choice })
     this.request()
@@ -341,13 +356,18 @@ export class PlayerController implements EventListenerObject {
       c = { ...c, quality: 'original' }
       this.set({ choice: { ...this.state.choice, quality: 'original' } })
     }
-    const restream = !was || was.quality !== c.quality || !sameAudio(was.audio, c.audio) || burnOf(was.subtitle) !== burnOf(c.subtitle)
+    const restream = !was || was.fileId !== (c.fileId ?? was.fileId) || was.quality !== c.quality || !sameAudio(was.audio, c.audio) || burnOf(was.subtitle) !== burnOf(c.subtitle)
     // With transcoding off the server plays the file as it is whatever was asked; keep the stream that is loaded.
     if (was && was.quality !== c.quality && c.quality !== 'original' && res.mode === 'remux') {
       this.endSession(res.session_id) // the new stream is not used
       this.set({ choice: { ...this.state.choice, quality: was.quality } })
       this.options.notify("This server can't change the quality")
       return
+    }
+    // From here on every request names the file that plays: moss may pick another one once more files are probed.
+    if (c.fileId !== res.file_id) {
+      c = oneFile({ ...c, fileId: res.file_id })
+      this.set({ choice: oneFile({ ...this.state.choice, fileId: res.file_id }) })
     }
     this.applied = c
     if (this.wantAudio && this.wantAudio !== res.tracks.audio) this.options.notify('The server chose another audio track')

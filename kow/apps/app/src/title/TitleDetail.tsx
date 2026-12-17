@@ -41,7 +41,7 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
   const info = title.kind === 'movie' ? title.movie : title.series
   const toggleWatched = useWatchedToggle()
   const showWatched = useSeriesWatchedToggle(title.kind === 'series' ? title.series.id : '')
-  const { play, player, burn, setBurn, fileId, setFileId, audio, setAudio } = usePlayer(title.kind === 'movie' ? info.id : undefined)
+  const { play, player, burn, setBurn, fileId, setFileId, audio, setAudio } = usePlayer(title.kind === 'movie' ? title.movie : undefined)
   const [search] = useSearchParams()
   const focus = useEpisode(search.get('episode') ?? undefined).data
   // Only a series has an episode to reveal: Continue watching scrolls a series down to it, and a movie opens at the top.
