@@ -159,6 +159,11 @@ fn put_job(engine: &UsenetEngine, id: &str, total: u64) {
             retry_attempt: 0,
             retry_at: None,
             retryable: false,
+            added_ms: 0,
+            finished_ms: None,
+            held: false,
+            articles: 0,
+            missing: Arc::default(),
             cancel: engine.stopped.child_token(),
             task: None,
         },
@@ -191,8 +196,8 @@ async fn a_downloading_job_lists_its_time_left() {
     assert_eq!(item(&engine, "job", t0).eta, None, "nothing measured yet");
 
     // 20 MB in 2 s: 10 MB/s, 80 MB left, 8 s.
-    engine.advance("job", 10 * MB, t0 + secs(1.0));
-    engine.advance("job", 20 * MB, t0 + secs(2.0));
+    engine.advance("job", 10 * MB, 0, t0 + secs(1.0));
+    engine.advance("job", 20 * MB, 0, t0 + secs(2.0));
     let now = item(&engine, "job", t0 + secs(2.0));
     assert_eq!(now.status, ItemStatus::Downloading);
     assert_eq!(now.remaining_bytes, Some(80 * MB));
@@ -219,7 +224,7 @@ async fn advance_leaves_a_job_that_no_longer_downloads() {
     put_job(&engine, "job", 10 * MB);
     let t0 = Instant::now();
     engine.set_at("job", State::Failed("gone".into()), t0);
-    engine.advance("job", 5 * MB, t0 + secs(1.0));
+    engine.advance("job", 5 * MB, 0, t0 + secs(1.0));
     let failed = item(&engine, "job", t0 + secs(1.0));
     assert_eq!(failed.status, ItemStatus::Failed);
     assert_eq!(failed.eta, None);

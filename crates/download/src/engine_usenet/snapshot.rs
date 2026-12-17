@@ -1,0 +1,321 @@
+//! The state of a [`UsenetRuntime`] at one moment, for the Downloader page: its servers,
+//! its jobs, the download rate, what it holds back and what went wrong lately. Plain
+//! data; the admin crate shapes it for the API.
+
+use std::path::PathBuf;
+use std::time::{Duration, Instant, SystemTime};
+
+use super::observe::Warning;
+use super::runtime::UsenetRuntime;
+use super::{item_of, Job, Pause, State, UsenetEngine};
+
+/// Finished jobs a snapshot lists, the newest first.
+pub const FINISHED_JOBS: usize = 50;
+
+/// The words a held job shows as its step.
+pub const PAUSED_STEP: &str = "Paused";
+
+/// How a server is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServerState {
+    /// Connections are open.
+    Connected,
+    /// Opening the first connection.
+    Connecting,
+    /// No connection open and nothing wrong; one opens when a download or stream needs it.
+    Idle,
+    /// The server refuses, or kept failing and is left alone for a while.
+    Error,
+}
+
+/// A server's connections now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ServerConnections {
+    pub open: usize,
+    /// Open connections with a request on them.
+    pub busy: usize,
+    pub connecting: usize,
+    /// The most that may be open now: lower than the configured number while the
+    /// server turns connections away.
+    pub limit: usize,
+}
+
+/// Articles a server was asked for, since the server started.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ArticleCounts {
+    pub ok: u64,
+    /// The server said it does not have it.
+    pub missing: u64,
+    pub failed: u64,
+}
+
+/// One server (provider) the downloads use.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerSnapshot {
+    /// [`super::provider_key`]
+    pub key: String,
+    pub host: String,
+    pub port: u16,
+    pub tls: bool,
+    pub username: String,
+    /// 0 asks first.
+    pub priority: u32,
+    pub backup: bool,
+    pub state: ServerState,
+    pub connections: ServerConnections,
+    /// Bytes per second over the last few seconds, of every kind of request.
+    pub rate_bytes_per_second: u64,
+    pub articles: ArticleCounts,
+    pub bytes: u64,
+    /// The last connect or login error, in plain words, and when it happened.
+    pub error: Option<String>,
+    pub error_at: Option<SystemTime>,
+}
+
+/// What a job is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JobState {
+    /// Held by a pause, or waiting to ask the servers again.
+    Waiting,
+    Checking,
+    Downloading,
+    Completed,
+    Failed,
+}
+
+/// One job (an NZB).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JobSnapshot {
+    /// The job's id, which the grab keeps as its `client_item_id`.
+    pub id: String,
+    pub name: String,
+    pub category: String,
+    pub state: JobState,
+    pub step: Option<String>,
+    pub step_percent: Option<u32>,
+    pub total_bytes: Option<u64>,
+    pub remaining_bytes: Option<u64>,
+    pub rate_bytes_per_second: Option<u64>,
+    pub eta_seconds: Option<u64>,
+    /// Articles the download has read.
+    pub articles_done: u64,
+    /// Articles no server has.
+    pub articles_missing: u64,
+    pub message: Option<String>,
+    pub added_at: SystemTime,
+    pub finished_at: Option<SystemTime>,
+}
+
+impl JobSnapshot {
+    /// Whether the job has not finished.
+    pub fn is_active(&self) -> bool {
+        !matches!(self.state, JobState::Completed | JobState::Failed)
+    }
+}
+
+/// The article cache.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CacheSnapshot {
+    pub used_bytes: u64,
+    pub capacity_bytes: u64,
+    pub hits: u64,
+    pub misses: u64,
+}
+
+/// The downloader's state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UsenetSnapshot {
+    pub paused: bool,
+    /// When a timed pause ends.
+    pub resume_at: Option<SystemTime>,
+    pub speed_limit_bytes_per_second: Option<u64>,
+    /// Bytes per second over every download, over the last few seconds.
+    pub rate_bytes_per_second: u64,
+    /// Bytes written in each of the last 300 seconds, oldest first.
+    pub rate_history: Vec<u64>,
+    /// What the downloads that are not over still have to fetch.
+    pub remaining_bytes: u64,
+    pub eta_seconds: Option<u64>,
+    pub working_folder: PathBuf,
+    /// Free space on the folder's volume; `None` when it cannot be read.
+    pub free_bytes: Option<u64>,
+    /// Streams open now.
+    pub streams: usize,
+    /// Downloads running now.
+    pub downloads: usize,
+    pub cache: CacheSnapshot,
+    /// In the order they are asked.
+    pub servers: Vec<ServerSnapshot>,
+    /// The jobs that are not over, oldest first, then the last [`FINISHED_JOBS`] finished.
+    pub jobs: Vec<JobSnapshot>,
+    /// Newest first, at most 100.
+    pub warnings: Vec<Warning>,
+}
+
+fn at_unix_ms(ms: i64) -> SystemTime {
+    SystemTime::UNIX_EPOCH + Duration::from_millis(u64::try_from(ms).unwrap_or(0))
+}
+
+fn job_snapshot(id: &str, j: &Job, now: Instant) -> JobSnapshot {
+    let item = item_of(id, j, now);
+    let state = match &j.state {
+        State::Importing if j.held || j.retry_at.is_some() => JobState::Waiting,
+        State::Importing => JobState::Checking,
+        State::Downloading { .. } if j.held => JobState::Waiting,
+        State::Downloading { .. } => JobState::Downloading,
+        State::Completed => JobState::Completed,
+        State::Failed(_) => JobState::Failed,
+    };
+    let downloading = state == JobState::Downloading;
+    JobSnapshot {
+        id: id.to_string(),
+        name: j.name.clone(),
+        category: j.category.clone(),
+        state,
+        step: if j.held {
+            Some(PAUSED_STEP.to_string())
+        } else {
+            item.step
+        },
+        step_percent: item.step_percent.map(u32::from),
+        total_bytes: item.total_bytes,
+        remaining_bytes: item.remaining_bytes,
+        rate_bytes_per_second: if downloading { j.rate.rate(now) } else { None },
+        eta_seconds: item.eta.map(|eta| eta.as_secs()),
+        articles_done: j.articles,
+        articles_missing: j.missing.load(std::sync::atomic::Ordering::Relaxed),
+        message: item.message,
+        added_at: at_unix_ms(j.added_ms),
+        finished_at: j.finished_ms.map(at_unix_ms),
+    }
+}
+
+impl UsenetEngine {
+    /// Every job of this engine, as [`JobSnapshot`]s, in no set order, and the bytes the
+    /// downloads that are not over still have to fetch.
+    pub(super) fn job_snapshots(&self, now: Instant) -> (Vec<JobSnapshot>, u64) {
+        let jobs = self.jobs.lock().expect("jobs");
+        let pending = jobs
+            .values()
+            .map(|j| match &j.state {
+                State::Downloading { done } => j.total.saturating_sub(*done),
+                // Its post is not read yet: the size of its articles stands in.
+                State::Importing if !j.on_demand => j.nzb_bytes.unwrap_or(0),
+                _ => 0,
+            })
+            .sum();
+        let snapshots = jobs
+            .iter()
+            .map(|(id, j)| job_snapshot(id, j, now))
+            .collect();
+        (snapshots, pending)
+    }
+}
+
+impl UsenetRuntime {
+    /// The state of the downloader now.
+    pub async fn snapshot(&self) -> UsenetSnapshot {
+        let (now, wall) = (Instant::now(), SystemTime::now());
+        let pause = self.flow.gate.current(wall);
+        let rate = self.flow.throughput.rate(now);
+
+        let mut jobs = Vec::new();
+        let mut remaining = 0u64;
+        for engine in self.all_running().await {
+            let (mut listed, pending) = engine.job_snapshots(now);
+            jobs.append(&mut listed);
+            remaining += pending;
+        }
+        let (mut active, mut finished): (Vec<_>, Vec<_>) =
+            jobs.into_iter().partition(JobSnapshot::is_active);
+        active.sort_by_key(|j| (j.added_at, j.id.clone()));
+        finished.sort_by_key(|j| std::cmp::Reverse((j.finished_at, j.id.clone())));
+        finished.truncate(FINISHED_JOBS);
+        active.append(&mut finished);
+
+        let folder = self.folder.clone();
+        let probe = folder.clone();
+        let free_bytes = tokio::task::spawn_blocking(move || crate::fast_start::free_bytes(&probe))
+            .await
+            .ok()
+            .flatten();
+        let cache = self.cache.stats();
+        UsenetSnapshot {
+            paused: pause.is_some(),
+            resume_at: match pause {
+                Some(Pause::Until(at)) => Some(at),
+                _ => None,
+            },
+            speed_limit_bytes_per_second: self.flow.limiter.rate(),
+            rate_bytes_per_second: rate,
+            rate_history: self.flow.throughput.history(now),
+            remaining_bytes: remaining,
+            eta_seconds: (rate > 0 && remaining > 0).then(|| remaining.div_ceil(rate)),
+            working_folder: folder,
+            free_bytes,
+            streams: self.signals.streams(),
+            downloads: self.signals.downloads(),
+            cache: CacheSnapshot {
+                used_bytes: cache.memory_bytes,
+                capacity_bytes: cache.memory_capacity,
+                hits: cache.memory_hits,
+                misses: cache.misses,
+            },
+            servers: self.server_snapshots(now),
+            jobs: active,
+            warnings: self.flow.collector.warnings(),
+        }
+    }
+
+    fn server_snapshots(&self, now: Instant) -> Vec<ServerSnapshot> {
+        let installed = self.providers.lock().expect("providers").installed.clone();
+        self.client
+            .providers()
+            .into_iter()
+            .filter_map(|p| {
+                let server = installed.iter().find(|s| s.key() == p.key)?;
+                let counts = self.flow.collector.server(&p.key, now);
+                let failing = p.open_for.is_some() || p.connect_error.is_some();
+                let state = if failing {
+                    ServerState::Error
+                } else if p.live > 0 {
+                    ServerState::Connected
+                } else if p.connecting > 0 {
+                    ServerState::Connecting
+                } else {
+                    ServerState::Idle
+                };
+                let (error, error_at) = match (p.connect_error, counts.error) {
+                    (_, Some((text, at))) => (Some(text), Some(at)),
+                    (Some(text), None) => (Some(text.to_string()), None),
+                    (None, None) => (None, None),
+                };
+                Some(ServerSnapshot {
+                    key: p.key,
+                    host: server.host.clone(),
+                    port: server.port,
+                    tls: server.tls,
+                    username: server.username.clone(),
+                    priority: p.priority,
+                    backup: p.backup,
+                    state,
+                    connections: ServerConnections {
+                        open: p.live,
+                        busy: p.active,
+                        connecting: p.connecting,
+                        limit: p.limit,
+                    },
+                    rate_bytes_per_second: counts.rate,
+                    articles: ArticleCounts {
+                        ok: counts.ok,
+                        missing: counts.missing,
+                        failed: counts.failed,
+                    },
+                    bytes: counts.bytes,
+                    error,
+                    error_at,
+                })
+            })
+            .collect()
+    }
+}

@@ -7,13 +7,15 @@ use std::time::Duration;
 
 use tokio_util::sync::CancellationToken;
 
-use moss_usenet::nntp::{Body, Client, ClientOptions, NoMetrics, RepairLookup, Workload};
+use moss_usenet::nntp::{Body, Client, ClientOptions, RepairLookup, Workload};
 use moss_usenet::plan::SourceReader;
 use moss_usenet::reader::{Budget, Cache, Filler, ReaderOpts, Report};
 use moss_vodengine::storage::stream::Stream;
 
 use super::client::{to_provider, Server, UsenetClient, IDLE_TIMEOUT};
+use super::control::{Gate, Limiter, Pause};
 use super::layouts::{LayoutHeader, LayoutStore, StoredLayout};
+use super::observe::{Collector, Throughput};
 use super::{err, safe, UsenetEngine};
 use crate::Error;
 
@@ -51,6 +53,8 @@ pub(super) type Settled = Arc<dyn Fn() + Send + Sync>;
 pub(super) struct Signals {
     /// Readers open for playback, plus downloads running.
     open: AtomicUsize,
+    /// Of `open`, the downloads running.
+    downloads: AtomicUsize,
     /// Notified when `open` drops to 0.
     idle: tokio::sync::Notify,
     /// Layout keys ([`super::layouts::layout_key`]) of files a
@@ -64,6 +68,18 @@ impl Signals {
         self.open.load(Ordering::SeqCst) > 0
     }
 
+    /// Downloads running now.
+    pub(super) fn downloads(&self) -> usize {
+        self.downloads.load(Ordering::SeqCst)
+    }
+
+    /// Streams open now (everything that counts as activity but a download).
+    pub(super) fn streams(&self) -> usize {
+        self.open
+            .load(Ordering::SeqCst)
+            .saturating_sub(self.downloads())
+    }
+
     /// Notes that a read zero-filled an article of the file with layout key
     /// `key`.
     pub(super) fn note_miss(&self, key: &str) {
@@ -75,17 +91,27 @@ impl Signals {
 }
 
 /// Counts one open stream or running download while it lives.
-pub struct Activity(Arc<Signals>);
+pub struct Activity(Arc<Signals>, bool);
 
 impl Activity {
     pub(super) fn start(signals: &Arc<Signals>) -> Activity {
         signals.open.fetch_add(1, Ordering::SeqCst);
-        Activity(Arc::clone(signals))
+        Activity(Arc::clone(signals), false)
+    }
+
+    /// A running download, which [`Signals::downloads`] counts too.
+    pub(super) fn download(signals: &Arc<Signals>) -> Activity {
+        signals.downloads.fetch_add(1, Ordering::SeqCst);
+        signals.open.fetch_add(1, Ordering::SeqCst);
+        Activity(Arc::clone(signals), true)
     }
 }
 
 impl Drop for Activity {
     fn drop(&mut self) {
+        if self.1 {
+            self.0.downloads.fetch_sub(1, Ordering::SeqCst);
+        }
         if self.0.open.fetch_sub(1, Ordering::SeqCst) == 1 {
             self.0.idle.notify_waiters();
         }
@@ -184,25 +210,36 @@ fn repair_lookup(patches: PatchMap, dir: PathBuf) -> RepairLookup {
     })
 }
 
+/// What paces and measures the downloads of a runtime, shared with its engines: the
+/// pause, the speed limit, the rate across every download, and the counts and warnings
+/// of the NNTP client.
+pub(super) struct Flow {
+    pub(super) gate: Gate,
+    pub(super) limiter: Limiter,
+    pub(super) throughput: Throughput,
+    pub(super) collector: Arc<Collector>,
+}
+
 #[derive(Default)]
-struct ProviderSync {
+pub(super) struct ProviderSync {
     /// Present once `sync_providers` has been called (authoritative provider list).
     synced: Option<Vec<Server>>,
     /// Last providers installed into `client`, to avoid no-op `Client::replace`.
-    installed: Vec<Server>,
+    pub(super) installed: Vec<Server>,
 }
 
 /// Process-local runtime owning the Usenet NNTP client, segment cache, reader
 /// budget, repair patches, job folder, and per-client engines.
 pub struct UsenetRuntime {
-    folder: PathBuf,
-    client: Arc<Client>,
-    cache: Arc<Cache>,
-    budget: Budget,
+    pub(super) folder: PathBuf,
+    pub(super) client: Arc<Client>,
+    pub(super) cache: Arc<Cache>,
+    pub(super) budget: Budget,
     idle_timeout: Duration,
-    providers: Mutex<ProviderSync>,
+    pub(super) providers: Mutex<ProviderSync>,
     engines: tokio::sync::Mutex<HashMap<String, Arc<UsenetEngine>>>,
-    signals: Arc<Signals>,
+    pub(super) signals: Arc<Signals>,
+    pub(super) flow: Arc<Flow>,
     patches: PatchMap,
     patched_jobs: Mutex<HashSet<String>>,
     on_settled: Arc<RwLock<Option<Settled>>>,
@@ -233,9 +270,19 @@ impl UsenetRuntime {
             timeout: Duration::from_secs(30),
             idle_timeout,
         };
+        let flow = Arc::new(Flow {
+            gate: Gate::default(),
+            limiter: Limiter::default(),
+            throughput: Throughput::new(),
+            collector: Arc::new(Collector::new()),
+        });
         let client = Arc::new(
-            Client::new(std::iter::empty(), options, Arc::new(NoMetrics))
-                .expect("empty provider pool is valid"),
+            Client::new(
+                std::iter::empty(),
+                options,
+                Arc::clone(&flow.collector) as Arc<dyn moss_usenet::nntp::Metrics>,
+            )
+            .expect("empty provider pool is valid"),
         );
         let cache = Arc::new(Cache::new(SEGMENT_CACHE_BYTES));
         let sink_cache = Arc::clone(&cache);
@@ -258,6 +305,7 @@ impl UsenetRuntime {
             providers: Mutex::new(ProviderSync::default()),
             engines: tokio::sync::Mutex::new(HashMap::new()),
             signals: Arc::default(),
+            flow,
             patches,
             patched_jobs: Mutex::new(HashSet::new()),
             on_settled: Arc::new(RwLock::new(None)),
@@ -436,6 +484,36 @@ impl UsenetRuntime {
         }
     }
 
+    /// Holds the downloads of this runtime: a download takes no new article and a check
+    /// does not start until the pause ends. `None` lets them go on. Playback, probes and
+    /// health checks are never held.
+    pub fn set_pause(&self, pause: Option<Pause>) {
+        self.flow.gate.set(pause);
+    }
+
+    /// The pause in force now: a timed one is gone once its time has come.
+    pub fn pause(&self) -> Option<Pause> {
+        self.flow.gate.current(std::time::SystemTime::now())
+    }
+
+    /// Limits every download of this runtime together to `bytes_per_second`; `None` is no
+    /// limit. Applies at once, to downloads under way too. Playback, probes and health
+    /// checks are never limited.
+    pub fn set_speed_limit(&self, bytes_per_second: Option<u64>) {
+        self.flow.limiter.set(bytes_per_second);
+    }
+
+    /// Returns once `n` downloads or checks wait for a pause to end (tests).
+    #[cfg(test)]
+    pub(crate) async fn wait_parked(&self, n: usize) {
+        self.flow.gate.wait_parked(n).await;
+    }
+
+    /// The speed limit in force, in bytes per second.
+    pub fn speed_limit(&self) -> Option<u64> {
+        self.flow.limiter.rate()
+    }
+
     /// Takes the layout keys of files whose playback read zero-filled an article
     /// since the last call.
     pub fn take_misses(&self) -> Vec<String> {
@@ -538,6 +616,7 @@ impl UsenetRuntime {
             Arc::clone(&self.cache),
             self.budget.clone(),
             Arc::clone(&self.signals),
+            Arc::clone(&self.flow),
             Arc::clone(&self.on_settled),
         )
         .await?;

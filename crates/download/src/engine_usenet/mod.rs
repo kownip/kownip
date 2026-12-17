@@ -28,17 +28,25 @@
 //! hold the `Source` JSON.
 
 mod client;
+mod control;
+#[cfg(test)]
+mod control_tests;
 pub mod layouts;
 #[cfg(test)]
 mod layouts_tests;
+mod observe;
+#[cfg(test)]
+mod observe_tests;
 mod rate;
 #[cfg(test)]
 mod rate_tests;
 mod runtime;
+mod snapshot;
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
@@ -51,19 +59,25 @@ use tokio::io::AsyncWriteExt;
 use moss_usenet::nntp::Client;
 use moss_usenet::nzb;
 use moss_usenet::plan::{is_checkable, plan, PlanError, Progress, Rules, Source, Step};
-use moss_usenet::reader::{Budget, Cache, ReaderOpts};
+use moss_usenet::reader::{Budget, Cache, Fault, ReaderOpts, Report};
 use moss_vodengine::storage::stream::Stream;
 
 pub use client::{
     client_for, client_for_servers, provider_key, ArticleBody, ArticleError, DataFile, Par2Segment,
     Par2Volume, Server, UsenetClient, UsenetRelease, Workload, DEFAULT_CONNECTIONS, IDLE_TIMEOUT,
 };
+pub use control::Pause;
 pub use layouts::{LayoutHeader, LayoutStore, StoredLayout};
+pub use observe::{Level, Warning};
 pub use runtime::{Activity, Patch, UsenetRuntime, PATCH_LIST};
+pub use snapshot::{
+    ArticleCounts, CacheSnapshot, JobSnapshot, JobState, ServerConnections, ServerSnapshot,
+    ServerState, UsenetSnapshot,
+};
 
 use client::release_from_plan;
 use rate::RateMeter;
-use runtime::{open_source_reader, Settled, Signals};
+use runtime::{open_source_reader, Flow, Settled, Signals};
 
 use super::{
     ClientKind, ClientStatus, Connection, DownloadClient, DownloadItem, Error, Grab, GrabSource,
@@ -169,6 +183,17 @@ struct Job {
     /// A failed job that failed because the providers stayed unavailable
     /// through every retry, not for a fault of the post.
     retryable: bool,
+    /// When the job was added (Unix ms).
+    added_ms: i64,
+    /// When the job completed or failed (Unix ms).
+    finished_ms: Option<i64>,
+    /// The job waits for a pause to end: its check does not start, or its
+    /// download takes no new article.
+    held: bool,
+    /// Articles the download has read, over every file so far. In memory only.
+    articles: u64,
+    /// Articles the download found no provider has. In memory only.
+    missing: Arc<AtomicU64>,
     /// Cancels this job's background `run()` task on removal or engine halt.
     cancel: tokio_util::sync::CancellationToken,
     /// Resolves once the spawned `run()` task (if any) has exited.
@@ -200,6 +225,11 @@ struct Saved {
     retry_at: Option<i64>,
     #[serde(default)]
     retryable: bool,
+    /// Unix ms. A job saved before they were kept has them from its file's time.
+    #[serde(default)]
+    added_ms: Option<i64>,
+    #[serde(default)]
+    finished_ms: Option<i64>,
 }
 
 /// The running engine for one client/provider key, sharing a [`UsenetRuntime`]'s
@@ -220,6 +250,7 @@ pub struct UsenetEngine {
     stopped: tokio_util::sync::CancellationToken,
     fast_start: Option<Arc<super::fast_start::Store>>,
     signals: Arc<Signals>,
+    flow: Arc<Flow>,
     on_settled: Arc<RwLock<Option<Settled>>>,
 }
 
@@ -326,6 +357,7 @@ impl UsenetEngine {
         cache: Arc<Cache>,
         budget: Budget,
         signals: Arc<Signals>,
+        flow: Arc<Flow>,
         on_settled: Arc<RwLock<Option<Settled>>>,
     ) -> Result<Arc<UsenetEngine>, Error> {
         let dir = super::fast_start::store_dir(&folder, &server.key());
@@ -358,6 +390,7 @@ impl UsenetEngine {
             stopped: tokio_util::sync::CancellationToken::new(),
             fast_start,
             signals,
+            flow,
             on_settled,
         });
         engine.resume();
@@ -485,6 +518,11 @@ impl UsenetEngine {
                 retry_attempt: 0,
                 retry_at: None,
                 retryable: false,
+                added_ms: unix_ms(),
+                finished_ms: None,
+                held: false,
+                articles: 0,
+                missing: Arc::default(),
                 cancel: self.stopped.child_token(),
                 task: None,
             },
@@ -554,6 +592,9 @@ impl UsenetEngine {
                 }
                 if cancel.is_cancelled() || !engine.jobs.lock().expect("jobs").contains_key(&job_id)
                 {
+                    return;
+                }
+                if !engine.clear_to_go(&job_id, &cancel).await {
                     return;
                 }
                 let progress = Arc::new(Progress::new());
@@ -713,6 +754,8 @@ impl UsenetEngine {
                 retry_attempt: j.retry_attempt,
                 retry_at: j.retry_at,
                 retryable: j.retryable,
+                added_ms: Some(j.added_ms),
+                finished_ms: j.finished_ms,
             }
         };
         let dir = self.jobs_dir();
@@ -785,13 +828,20 @@ impl UsenetEngine {
                 .iter()
                 .filter_map(|(p, json)| Some((p.clone(), Source::from_json(json).ok()?)))
                 .collect();
+            let saved_at = entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
             let state = match saved.state.as_str() {
                 "completed" => State::Completed,
                 "failed" => State::Failed(saved.message.clone().unwrap_or_default()),
                 "downloading" => State::Downloading { done: 0 },
                 _ => State::Importing,
             };
-            if matches!(state, State::Importing | State::Downloading { .. }) {
+            let settled = matches!(state, State::Completed | State::Failed(_));
+            if !settled {
                 unfinished.push(id.clone());
             }
             self.jobs.lock().expect("jobs").insert(
@@ -814,6 +864,11 @@ impl UsenetEngine {
                     retry_attempt: saved.retry_attempt,
                     retry_at: saved.retry_at,
                     retryable: saved.retryable,
+                    added_ms: saved.added_ms.unwrap_or(saved_at),
+                    finished_ms: saved.finished_ms.or(settled.then_some(saved_at)),
+                    held: false,
+                    articles: 0,
+                    missing: Arc::default(),
                     cancel: self.stopped.child_token(),
                     task: None,
                 },
@@ -830,7 +885,7 @@ impl UsenetEngine {
 
     /// [`set`](Self::set) at `now`.
     fn set_at(&self, id: &str, state: State, now: Instant) {
-        let (changed, settled_now) = {
+        let (changed, settled_now, failure) = {
             let mut jobs = self.jobs.lock().expect("jobs");
             let Some(job) = jobs.get_mut(id) else { return };
             let changed = std::mem::discriminant(&job.state) != std::mem::discriminant(&state);
@@ -849,10 +904,20 @@ impl UsenetEngine {
             }
             if settled_now {
                 job.finished_at = Some(now);
+                job.finished_ms = Some(unix_ms());
             }
+            let failure = match (&state, settled_now) {
+                (State::Failed(message), true) => Some(format!("{}: {message}", job.name)),
+                _ => None,
+            };
             job.state = state;
-            (changed, settled_now)
+            (changed, settled_now, failure)
         };
+        if let Some(text) = failure {
+            self.flow
+                .collector
+                .warn(observe::Level::Error, None, Some(id), &text);
+        }
         if changed {
             self.save(id);
         }
@@ -866,13 +931,38 @@ impl UsenetEngine {
     /// Records that a downloading job has written `done` bytes by `at`: its
     /// state and its rate change under one lock. A job that is no longer
     /// `Downloading` (removed, or failed by another path) is left as it is.
-    fn advance(&self, id: &str, done: u64, at: Instant) {
+    fn advance(&self, id: &str, done: u64, articles: u64, at: Instant) {
         let mut jobs = self.jobs.lock().expect("jobs");
         let Some(job) = jobs.get_mut(id) else { return };
         if let State::Downloading { done: now_done } = &mut job.state {
+            self.flow.throughput.add(done.saturating_sub(*now_done), at);
             *now_done = done;
+            job.articles = articles;
             job.rate.record(at, done);
         }
+    }
+
+    /// Marks the job as waiting for a pause, or not.
+    fn set_held(&self, id: &str, held: bool) {
+        if let Some(job) = self.jobs.lock().expect("jobs").get_mut(id) {
+            job.held = held;
+        }
+    }
+
+    /// Returns `true` once downloads may go on: at once when they are not paused,
+    /// else when the pause ends. `false` when `cancel` fired first. The job reports
+    /// itself waiting meanwhile.
+    async fn clear_to_go(&self, id: &str, cancel: &tokio_util::sync::CancellationToken) -> bool {
+        if !self.flow.gate.is_paused() {
+            return true;
+        }
+        self.set_held(id, true);
+        let open = cancel
+            .run_until_cancelled(self.flow.gate.wait_open())
+            .await
+            .is_some();
+        self.set_held(id, false);
+        open
     }
 
     async fn download(
@@ -899,14 +989,20 @@ impl UsenetEngine {
             }
         }
 
-        let dir = self
+        let (dir, missing) = self
             .jobs
             .lock()
             .expect("jobs")
             .get(id)
-            .map(|j| j.dir.clone())
+            .map(|j| (j.dir.clone(), Arc::clone(&j.missing)))
             .ok_or_else(|| err("the job is gone"))?;
+        let report: Report = Arc::new(move |_, fault| {
+            if fault == Fault::Missing {
+                missing.fetch_add(1, Ordering::Relaxed);
+            }
+        });
         let mut done = 0u64;
+        let mut articles = 0u64;
         for (path, source) in files {
             if cancel.is_cancelled() {
                 return Err(err("cancelled"));
@@ -921,14 +1017,15 @@ impl UsenetEngine {
             if cancel.is_cancelled() {
                 return Err(err("cancelled"));
             }
-            let _activity = self.activity();
+            let mut activity = Some(Activity::download(&self.signals));
             let mut reader = source
                 .open(
                     Arc::clone(&self.client),
                     ReaderOpts::download(),
                     self.budget.clone(),
                 )
-                .map_err(err)?;
+                .map_err(err)?
+                .with_report(Arc::clone(&report));
             let tmp = target.with_extension("kownip-partial");
             let mut partial = PartialGuard {
                 path: Some(tmp.clone()),
@@ -936,6 +1033,19 @@ impl UsenetEngine {
             let mut out = tokio::fs::File::create(&tmp).await.map_err(err)?;
             let mut buf = vec![0u8; 1024 * 1024];
             loop {
+                // Between two reads the download holds no request slot and no
+                // connection: a pause or the speed limit waits here. A paused
+                // download also lets go of its read-ahead and of its activity, so
+                // playback and the background checks have the room.
+                if self.flow.gate.is_paused() {
+                    reader.release_ahead();
+                    drop(activity.take());
+                    if !self.clear_to_go(id, cancel).await {
+                        drop(out);
+                        return Err(err("cancelled"));
+                    }
+                    activity = Some(Activity::download(&self.signals));
+                }
                 let Some(read) = cancel
                     .run_until_cancelled(tokio::io::AsyncReadExt::read(&mut reader, &mut buf))
                     .await
@@ -951,10 +1061,20 @@ impl UsenetEngine {
                     drop(out);
                     return Err(err("cancelled"));
                 }
+                if cancel
+                    .run_until_cancelled(self.flow.limiter.charge(n as u64))
+                    .await
+                    .is_none()
+                {
+                    drop(out);
+                    return Err(err("cancelled"));
+                }
                 out.write_all(&buf[..n]).await.map_err(err)?;
                 done += n as u64;
-                self.advance(id, done, Instant::now());
+                self.advance(id, done, articles + reader.segments_read(), Instant::now());
             }
+            articles += reader.segments_read();
+            drop(activity);
             if cancel.is_cancelled() {
                 drop(out);
                 return Err(err("cancelled"));
@@ -980,77 +1100,7 @@ impl UsenetEngine {
         let jobs = self.jobs.lock().expect("jobs");
         jobs.iter()
             .filter(|(_, j)| j.category == category)
-            .map(|(id, j)| {
-                let snapshot = match &j.state {
-                    State::Importing => j.progress.as_ref().map(|p| p.snapshot()),
-                    _ => None,
-                };
-                let (status, remaining, message) = match &j.state {
-                    State::Importing => (ItemStatus::Checking, None, None),
-                    State::Downloading { done } => (
-                        ItemStatus::Downloading,
-                        Some(j.total.saturating_sub(*done)),
-                        None,
-                    ),
-                    State::Completed => (ItemStatus::Completed, Some(0), None),
-                    State::Failed(m) => (ItemStatus::Failed, None, Some(m.clone())),
-                };
-                let output_path = (status == ItemStatus::Completed).then(|| {
-                    if j.on_demand {
-                        format!("{STREAM_PREFIX}{id}")
-                    } else {
-                        j.dir.display().to_string()
-                    }
-                });
-                let total_bytes = match &j.state {
-                    State::Importing => j.nzb_bytes,
-                    _ => (j.total > 0).then_some(j.total),
-                };
-                let checking = status == ItemStatus::Checking;
-                let waiting = match (&j.state, j.retry_at) {
-                    (State::Importing, Some(at)) => Some(Duration::from_millis(
-                        (at - unix_ms()).max(0).unsigned_abs(),
-                    )),
-                    _ => None,
-                };
-                // Time left at the current rate; none before the rate is
-                // known and while nothing arrives.
-                let download_eta = match (&j.state, remaining) {
-                    (State::Downloading { .. }, Some(left)) => j
-                        .rate
-                        .rate(now)
-                        .filter(|&r| r > 0)
-                        .map(|r| Duration::from_secs(left.div_ceil(r))),
-                    _ => None,
-                };
-                DownloadItem {
-                    id: id.clone(),
-                    title: j.name.clone(),
-                    category: j.category.clone(),
-                    status,
-                    total_bytes,
-                    remaining_bytes: remaining,
-                    eta: waiting
-                        .or_else(|| snapshot.and_then(|s| s.eta))
-                        .or(download_eta),
-                    output_path,
-                    message,
-                    seeding: false,
-                    step: checking.then(|| match waiting {
-                        Some(_) => WAITING_STEP.to_string(),
-                        None => snapshot
-                            .map_or(Step::Starting.label(), |s| s.step.label())
-                            .to_string(),
-                    }),
-                    step_percent: checking.then(|| {
-                        snapshot
-                            .filter(|_| waiting.is_none())
-                            .map_or(0, |s| s.percent)
-                    }),
-                    finished_at: j.finished_at,
-                    retryable: matches!(j.state, State::Failed(_)) && j.retryable,
-                }
-            })
+            .map(|(id, j)| item_of(id, j, now))
             .collect()
     }
 
@@ -1131,6 +1181,79 @@ impl UsenetEngine {
     /// Where the engine writes.
     pub fn folder(&self) -> &Path {
         &self.folder
+    }
+}
+
+/// Job `id` as a client item, with the time left measured at `now`.
+fn item_of(id: &str, j: &Job, now: Instant) -> DownloadItem {
+    let snapshot = match &j.state {
+        State::Importing => j.progress.as_ref().map(|p| p.snapshot()),
+        _ => None,
+    };
+    let (status, remaining, message) = match &j.state {
+        State::Importing => (ItemStatus::Checking, None, None),
+        State::Downloading { done } => (
+            ItemStatus::Downloading,
+            Some(j.total.saturating_sub(*done)),
+            None,
+        ),
+        State::Completed => (ItemStatus::Completed, Some(0), None),
+        State::Failed(m) => (ItemStatus::Failed, None, Some(m.clone())),
+    };
+    let output_path = (status == ItemStatus::Completed).then(|| {
+        if j.on_demand {
+            format!("{STREAM_PREFIX}{id}")
+        } else {
+            j.dir.display().to_string()
+        }
+    });
+    let total_bytes = match &j.state {
+        State::Importing => j.nzb_bytes,
+        _ => (j.total > 0).then_some(j.total),
+    };
+    let checking = status == ItemStatus::Checking;
+    let waiting = match (&j.state, j.retry_at) {
+        (State::Importing, Some(at)) => Some(Duration::from_millis(
+            (at - unix_ms()).max(0).unsigned_abs(),
+        )),
+        _ => None,
+    };
+    // Time left at the current rate; none before the rate is
+    // known and while nothing arrives.
+    let download_eta = match (&j.state, remaining) {
+        (State::Downloading { .. }, Some(left)) => j
+            .rate
+            .rate(now)
+            .filter(|&r| r > 0)
+            .map(|r| Duration::from_secs(left.div_ceil(r))),
+        _ => None,
+    };
+    DownloadItem {
+        id: id.to_string(),
+        title: j.name.clone(),
+        category: j.category.clone(),
+        status,
+        total_bytes,
+        remaining_bytes: remaining,
+        eta: waiting
+            .or_else(|| snapshot.and_then(|s| s.eta))
+            .or(download_eta),
+        output_path,
+        message,
+        seeding: false,
+        step: checking.then(|| match waiting {
+            Some(_) => WAITING_STEP.to_string(),
+            None => snapshot
+                .map_or(Step::Starting.label(), |s| s.step.label())
+                .to_string(),
+        }),
+        step_percent: checking.then(|| {
+            snapshot
+                .filter(|_| waiting.is_none())
+                .map_or(0, |s| s.percent)
+        }),
+        finished_at: j.finished_at,
+        retryable: matches!(j.state, State::Failed(_)) && j.retryable,
     }
 }
 

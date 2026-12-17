@@ -8,7 +8,7 @@ use std::time::Duration;
 use sha1::{Digest, Sha1};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
-use super::engine_torrent::{EngineOptions, TorrentEngine};
+use super::engine_torrent::{EngineOptions, TorrentEngine, TorrentState};
 use super::{GrabSource, ItemStatus};
 
 const PIECE: usize = 16 * 1024;
@@ -136,7 +136,28 @@ async fn a_second_engine_downloads_and_streams_from_the_first() {
     assert_eq!(std::fs::read(&path).unwrap(), data, "{path}");
     assert_eq!(item.remaining_bytes, Some(0));
 
+    // The snapshot reads librqbit's stats of each torrent.
+    let total = data.len() as u64;
+    let snapshot = leech.snapshot();
+    let [job] = snapshot.torrents.as_slice() else {
+        panic!("one torrent: {:?}", snapshot.torrents)
+    };
+    assert_eq!(job.id, h);
+    assert_eq!(job.name, "movie.mkv");
+    assert_eq!(job.state, TorrentState::Seeding);
+    assert_eq!((job.progress_percent, job.total_bytes), (100, Some(total)));
+    assert_eq!(job.done_bytes, Some(total));
+    assert_eq!(job.eta_seconds, None, "nothing left to fetch");
+    assert!(job.ratio.is_some());
+    assert_eq!(snapshot.rate_bytes_per_second, job.rate_bytes_per_second);
+    let seeding = seed.snapshot();
+    assert_eq!(seeding.torrents[0].state, TorrentState::Seeding);
+    assert_eq!(seeding.torrents[0].total_bytes, Some(total));
+    let on_demand = streamer.snapshot();
+    assert_eq!(on_demand.torrents[0].state, TorrentState::Completed);
+
     leech.remove(&h, true).await.unwrap();
+    assert!(leech.snapshot().torrents.is_empty());
     assert!(leech.items("kownip").is_empty());
     leech.remove(&h, true).await.unwrap();
 }
