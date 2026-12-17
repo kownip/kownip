@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { ApiError, Drawer, ExternalIcon, KownipWordmark, Segmented, SettingsIcon } from '@kow/shared'
 import { clientEngineName, kindInfo, useCheckClientDependents, useDeleteClient, useSaveClient, useTestClient, type ClientDependents, type ClientKind, type DependentsChoice, type DownloadClient, type DownloadClientInput, type DownloadClientTestResult } from '../api/queries/downloadClients'
 import { ClientDependentsDialog, dependentsOf, hasDependents, type DependentsAction } from './ClientDependentsDialog'
-import { DEFAULT_CONNECTIONS, FAST_START_FIELDS, FastStartGroup, fastStartErrors, useFastStartFields } from './ClientFastStart'
+import { DEFAULT_CONNECTIONS, fittedIdle, idleError } from './ClientFastStart'
 import { CLIENT_SECRET_UNREADABLE_TEXT } from '../../queries/releases'
 import { Field, FormGroup, FormNotice, FormSections, ToggleList, ToggleRow, type FormSection } from './ModalForm'
 import { ENGINE_DETAILS } from './downloadEngineDetails'
@@ -18,28 +18,17 @@ interface ClientModalProps {
 
 interface Refusal { field?: string; text: string }
 
-/** The Usenet engine's article check: every article, or about 5 %. */
-type Verify = NonNullable<DownloadClientInput['verify']>
-
-/** The Usenet engine's action when a health check finds missing articles twice. */
-type OnUnhealthy = NonNullable<DownloadClientInput['on_unhealthy']>
-
-/** Whether a broken Usenet file is first rebuilt from the release's PAR2 files. */
-type Repair = NonNullable<DownloadClientInput['repair']>
-
 /** What kownip does when a finished download cannot be imported: wait for an admin, or search for another release. */
 type OnImportFailure = NonNullable<DownloadClientInput['on_import_failure']>
 
-type SectionKey = 'connection' | 'faststart' | 'downloads' | 'cleanup'
+type SectionKey = 'connection' | 'downloads' | 'cleanup'
 
 /** The section of each field moss can refuse, so a refusal opens it. Name, kind and engine are always in view. */
 const SECTION_OF: Record<string, SectionKey> = {
   host: 'connection', port: 'connection', url_base: 'connection', username: 'connection', secret: 'connection',
-  watch_folder: 'connection', completed_folder: 'connection', connections: 'connection', verify: 'connection',
-  on_unhealthy: 'connection', repair: 'connection',
+  watch_folder: 'connection', completed_folder: 'connection', connections: 'connection', idle_connections: 'connection',
   on_import_failure: 'cleanup', redownload_failed: 'cleanup',
   category: 'downloads', priority: 'downloads', seed_ratio: 'downloads', seed_minutes: 'downloads',
-  ...Object.fromEntries(FAST_START_FIELDS.map((field) => [field, 'faststart'])),
 }
 
 /** What a test says about a folder the client reports; a built-in engine runs inside kownip, so a path mapping never applies to it. */
@@ -107,12 +96,8 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
   const [ratio, setRatio] = useState(client?.seed_ratio != null ? String(client.seed_ratio) : '')
   const [minutes, setMinutes] = useState(client?.seed_minutes != null ? String(client.seed_minutes) : '')
   const [connections, setConnections] = useState(client?.connections != null ? String(client.connections) : '')
-  // A client saved before the setting (null or missing) checks every article.
-  const [verify, setVerify] = useState<Verify>(client?.verify ?? 'header')
-  // The same for the health check settings: null or missing is moss's default.
-  const [onUnhealthy, setOnUnhealthy] = useState<OnUnhealthy>(client?.on_unhealthy ?? 'research')
-  const [repair, setRepair] = useState<Repair>(client?.repair ?? 'on')
-  const fastStart = useFastStartFields(client)
+  // Empty: the server fits its default (2) to the connections.
+  const [idle, setIdle] = useState(client?.idle_connections != null ? String(client.idle_connections) : '')
   const [refusal, setRefusal] = useState<Refusal>()
   const [result, setResult] = useState<DownloadClientTestResult>()
   // Whether the engine the test ran against is built in (the form may change after).
@@ -152,10 +137,10 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
     ...(kind === 'torrent' && minutes ? { seed_minutes: Number(minutes) } : {}),
     // Usenet only; left out, moss opens 8.
     ...(kind === 'usenet' && connections ? { connections: Number(connections) } : {}),
-    ...(kind === 'usenet' ? { verify, on_unhealthy: onUnhealthy, repair, ...fastStart.body() } : {}),
+    ...(kind === 'usenet' && idle ? { idle_connections: Number(idle) } : {}),
   })
   const effectiveConnections = Number(connections) || DEFAULT_CONNECTIONS
-  const fastStartError = kind === 'usenet' ? Object.entries(fastStartErrors(fastStart, effectiveConnections))[0] : undefined
+  const idleProblem = kind === 'usenet' ? idleError(idle, effectiveConnections) : undefined
   const edit = () => { setRefusal(undefined); setResult(undefined) }
 
   /** Shows a refusal, and opens the section of its field. */
@@ -227,9 +212,9 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
       go('settings')
       return
     }
-    // moss refuses these too; open the section and keep the form.
-    if (fastStartError) {
-      setSection(`${formId}-faststart`)
+    // The server refuses this too; open the section and keep the form.
+    if (idleProblem) {
+      setSection(`${formId}-connection`)
       return
     }
     if (takesSource) confirmAfterCheck('save')
@@ -441,28 +426,8 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
           </Field>
         )}
         {kind === 'usenet' && (
-          <Field label="Article check" wide hint="Quick adds a release at once and the health check then looks at every article. Every article first waits for that check, which takes longer the bigger the release." error={errorOf('verify')}>
-            <select value={verify} onChange={(e) => { setVerify(e.target.value as Verify); edit() }}>
-              <option value="header">Quick</option>
-              <option value="full">Every article first</option>
-            </select>
-          </Field>
-        )}
-        {kind === 'usenet' && (
-          <Field label="When a file is broken" wide hint="Health checks look for missing articles after a file is added. This happens when a missing article is found twice." error={errorOf('on_unhealthy')}>
-            <select value={onUnhealthy} onChange={(e) => { setOnUnhealthy(e.target.value as OnUnhealthy); edit() }}>
-              <option value="research">Search for another release</option>
-              <option value="remove">Remove the file</option>
-              <option value="nothing">Do nothing</option>
-            </select>
-          </Field>
-        )}
-        {kind === 'usenet' && (
-          <Field label="PAR2 repair" wide hint="Rebuild missing articles from the release's PAR2 files. This reads the whole release once." error={errorOf('repair')}>
-            <select value={repair} onChange={(e) => { setRepair(e.target.value as Repair); edit() }}>
-              <option value="on">On</option>
-              <option value="off">Off</option>
-            </select>
+          <Field label="Connections kept open" hint="Kept open while nothing plays, so a stream starts at once." error={idleProblem ?? errorOf('idle_connections')}>
+            <input type="number" min={0} value={idle} placeholder={String(fittedIdle(effectiveConnections))} onChange={(e) => { setIdle(e.target.value); edit() }} />
           </Field>
         )}
         {needsHost && kind !== 'usenet' && (
@@ -496,9 +461,6 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
           </ToggleList>
         )}
       </FormGroup>
-    ),
-    faststart: (
-      <FastStartGroup fields={fastStart} client={client?.kind === 'usenet' ? client : undefined} connections={effectiveConnections} errorOf={errorOf} onEdit={edit} />
     ),
     downloads: (
       <FormGroup title="Downloads" lead="How kownip labels and orders what it sends.">
@@ -540,10 +502,9 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
       </FormGroup>
     ),
   }
-  const errorSection = refusal?.field ? SECTION_OF[refusal.field] : fastStartError ? 'faststart' : undefined
+  const errorSection = refusal?.field ? SECTION_OF[refusal.field] : idleProblem ? 'connection' : undefined
   const sections: FormSection[] = ([
     ...(hasConnection ? [['connection', info.folders ? 'Folders' : 'Connection'] as const] : []),
-    ...(kind === 'usenet' ? [['faststart', 'Fast start'] as const] : []),
     ['downloads', 'Downloads'],
     ['cleanup', 'Cleanup'],
   ] as const).map(([key, title]) => ({ id: `${formId}-${key}`, title, invalid: errorSection === key, content: groups[key] }))

@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::Value;
 
 use crate::blocklist::Blocklist;
+use crate::clients::downloader::DownloaderSettings;
 use crate::clients::model::ClientSettings;
 use crate::clients::store::Store as ClientStore;
 use crate::grab::{state as grab_state, GrabRecord, GrabStore};
@@ -82,7 +83,7 @@ impl<'a> Setup<'a> {
     }
 }
 
-pub fn client(port: u16, action: OnUnhealthy, connections: u32) -> ClientSettings {
+pub fn client(port: u16, connections: u32) -> ClientSettings {
     ClientSettings {
         name: "Usenet".into(),
         kind: "usenet".into(),
@@ -102,13 +103,10 @@ pub fn client(port: u16, action: OnUnhealthy, connections: u32) -> ClientSetting
         seed_ratio: None,
         seed_minutes: None,
         connections: Some(connections),
-        verify: None,
-        on_unhealthy: Some(action),
         on_import_failure: None,
         redownload_failed: None,
-        repair: None,
         tags: Vec::new(),
-        fast_start: Default::default(),
+        idle_connections: None,
     }
 }
 
@@ -133,14 +131,20 @@ pub async fn env(setup: Setup<'_>) -> Env {
     let db = dbtest::open_test_db().await;
     let settings = ClientSettings {
         enabled: setup.enabled,
-        ..client(port, setup.action, setup.connections)
+        ..client(port, setup.connections)
     };
     let secret = Secret::new("");
-    ClientStore::new(db.db().clone())
+    let clients = ClientStore::new(db.db().clone());
+    clients
         .create_client("u0", &settings, &secret, Timestamp::now())
         .await
         .unwrap();
-    let server = Server::of(&settings.connection(&secret));
+    let downloader = DownloaderSettings {
+        on_unhealthy: setup.action,
+        ..DownloaderSettings::default()
+    };
+    clients.downloader().put(&downloader).await.unwrap();
+    let server = Server::of(&settings.connection(&secret, &downloader));
     if setup.enabled {
         usenet.sync_providers(vec![server.clone()]).await.unwrap();
     }

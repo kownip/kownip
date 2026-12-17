@@ -236,6 +236,21 @@ impl Store {
         self.db.clone()
     }
 
+    /// The downloader-wide settings and pause, kept beside the clients.
+    pub fn downloader(&self) -> super::downloader::Store {
+        super::downloader::Store::new(self.db.clone())
+    }
+
+    /// How to reach a client with `settings` and `secret`, with the
+    /// downloader's settings as they are now.
+    pub async fn connection(
+        &self,
+        settings: &ClientSettings,
+        secret: &Secret,
+    ) -> Result<moss_download::Connection, Error> {
+        Ok(settings.connection(secret, &self.downloader().get().await?))
+    }
+
     /// `secret` sealed for the row `id` of `table`.
     fn seal(&self, table: Table, id: &str, secret: &Secret) -> Result<String, Error> {
         let key = self.db.sealing_key().ok_or(SealError::NoKey)?;

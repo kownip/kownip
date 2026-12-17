@@ -13,7 +13,8 @@ use tower::ServiceExt as _;
 
 use super::downloader::{accounts, usenet_body, Followed};
 use super::Handler;
-use moss_acquisition::clients::model::{ClientSettings, FastStartFields};
+use moss_acquisition::clients::downloader::DownloaderSettings;
+use moss_acquisition::clients::model::ClientSettings;
 use moss_acquisition::clients::store::Store;
 use moss_acquisition::grab::{state as grab_state, GrabRecord, GrabStore};
 use moss_download::engine_torrent::{self, EngineOptions};
@@ -84,16 +85,10 @@ fn settings(name: &str, kind: &str, host: &str, port: u16, enabled: bool) -> Cli
         seed_ratio: None,
         seed_minutes: None,
         connections: (kind == "usenet").then_some(4),
-        verify: None,
-        on_unhealthy: None,
         on_import_failure: None,
         redownload_failed: None,
-        repair: None,
         tags: Vec::new(),
-        fast_start: FastStartFields {
-            idle_connections: Some(0),
-            ..FastStartFields::default()
-        },
+        idle_connections: Some(0),
     }
 }
 
@@ -177,7 +172,7 @@ impl Env {
 }
 
 fn server(s: &ClientSettings) -> Server {
-    Server::of(&s.connection(&Secret::new("p")))
+    Server::of(&s.connection(&Secret::new("p"), &DownloaderSettings::default()))
 }
 
 #[tokio::test]

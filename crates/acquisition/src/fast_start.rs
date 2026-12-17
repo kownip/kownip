@@ -34,7 +34,6 @@ use moss_accounts::users;
 use moss_catalog::VideoFile;
 use moss_download::engine_usenet::{Server, UsenetRuntime};
 use moss_download::fast_start::{Filled, Settings, Store as FastStore, DEFAULT_HOVER_DWELL_MS};
-use moss_download::{OnUnhealthy, Repair};
 use moss_jobs::tasks::{
     self, JobSpec, Kind, NewTask, Priority, Scheduler, TaskFailure, LANE_PREFETCH,
     LANE_PREFETCH_NOW,
@@ -254,7 +253,7 @@ pub struct FastStart {
     usenet: Arc<UsenetRuntime>,
 }
 
-type Clients = Vec<(Server, OnUnhealthy, Repair)>;
+type Clients = Vec<Server>;
 
 impl FastStart {
     pub fn new(
@@ -280,7 +279,7 @@ impl FastStart {
     /// The files to fetch ahead, in queue order: each user's row (most
     /// recent user first), each item's file then its next episode's.
     pub async fn wanted(&self) -> Result<Vec<Queued>, String> {
-        let clients = usenet_clients(&self.db).await?;
+        let (clients, _) = usenet_clients(&self.db).await?;
         if clients.is_empty() {
             return Ok(Vec::new());
         }
@@ -404,7 +403,7 @@ impl FastStart {
                 return None;
             }
         };
-        let (s, _, _) = clients.first()?;
+        let s = clients.first()?;
         if !reason.on(&s.fast_start) {
             return None;
         }
@@ -422,9 +421,9 @@ impl FastStart {
 
     /// The enabled built-in Usenet clients' fast start settings, merged.
     pub async fn client(&self) -> Result<FastStartClient, String> {
-        let clients = usenet_clients(&self.db).await?;
+        let (clients, _) = usenet_clients(&self.db).await?;
         Ok(FastStartClient::merge(
-            clients.iter().map(|(s, _, _)| &s.fast_start),
+            clients.iter().map(|s| &s.fast_start),
         ))
     }
 
@@ -460,8 +459,8 @@ impl FastStart {
                 return Err(WarmError::Missing);
             }
         }
-        let clients = usenet_clients(&self.db).await.map_err(WarmError::Failed)?;
-        if !clients.iter().any(|(s, _, _)| reason.on(&s.fast_start)) {
+        let (clients, _) = usenet_clients(&self.db).await.map_err(WarmError::Failed)?;
+        if !clients.iter().any(|s| reason.on(&s.fast_start)) {
             return Ok(None);
         }
         let play = if kind == moss_catalog::OWNER_SERIES {
@@ -596,8 +595,8 @@ impl FastStart {
                 } => (file_id, layout_key, job),
                 OnDemand::Torrent { .. } => return Ok(Outcome::NotUsenet),
             };
-        let clients = sync_runtime(&self.db, &self.usenet).await?;
-        let Some((server, _, _)) = clients.first().cloned() else {
+        let (clients, _) = sync_runtime(&self.db, &self.usenet).await?;
+        let Some(server) = clients.first().cloned() else {
             return Ok(Outcome::NoProvider);
         };
         if !want.reason.on(&server.fast_start) {

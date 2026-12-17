@@ -39,6 +39,10 @@ const FROZEN: &[(&str, &str)] = &[
         "0005_acquisition_defaults",
         "0154160dca03bb4716081f303b3b889585a0f54d70f45b75ed40e29dc7dbee33",
     ),
+    (
+        "0006_downloader_settings",
+        "3c1d8d0ae9bc28a163d90317866157b2a408d5ec690f25c14ac04529b6981886",
+    ),
 ];
 
 type Migrations = Vec<(&'static str, &'static str)>;
@@ -519,4 +523,251 @@ async fn the_acquisition_defaults_keep_the_old_first_by_name_choice() {
         .await
         .unwrap();
     assert_eq!(row.get::<Option<String>>("shows_library_id").unwrap(), None);
+}
+
+/// A stored download client body as the server wrote it before
+/// `0006_downloader_settings`: the engine settings sit in the client's JSON.
+fn client_body(kind: &str, priority: u8, enabled: bool, engine: &str) -> String {
+    format!(
+        r#"{{"name":"n","kind":"{kind}","host":"h","port":563,"use_tls":true,"url_base":"","username":"u","category":"kownip","priority":{priority},"enabled":{enabled},"remove_completed":true,"remove_failed":true,"connections":20,"idle_connections":3,"on_demand":true,"tags":[]{engine}}}"#
+    )
+}
+
+async fn insert_client(db: &Db, id: &str, body: &str) {
+    exec(
+        db,
+        &format!(
+            "INSERT INTO download_clients (id, name_key, body, secret, created_at, updated_at) \
+             VALUES ('{id}', '{id}', '{}', 'sealed', 1, 1)",
+            body.replace('\'', "''")
+        ),
+    )
+    .await;
+}
+
+async fn migrate_before_downloader_settings(db: &Db) {
+    let at = MIGRATIONS
+        .iter()
+        .position(|(version, _)| *version == "0006_downloader_settings")
+        .expect("0006_downloader_settings is registered");
+    migrate_with(db, &MIGRATIONS[..at]).await.unwrap();
+}
+
+/// The engine settings that `0006_downloader_settings` takes off the client.
+const MOVED: [&str; 15] = [
+    "verify",
+    "repair",
+    "on_unhealthy",
+    "fast_start",
+    "fast_start_bytes",
+    "fast_start_head_bytes",
+    "fast_start_tail_bytes",
+    "fast_start_max_age_days",
+    "prefetch_continue",
+    "prefetch_next_episode",
+    "prefetch_hover",
+    "prefetch_title_open",
+    "prefetch_connections",
+    "prefetch_hover_dwell_ms",
+    "prefetch_per_minute",
+];
+
+async fn body_of(db: &Db, id: &str) -> serde_json::Value {
+    let row = db
+        .query("SELECT body FROM download_clients WHERE id = ?")
+        .bind(id)
+        .fetch_one(db)
+        .await
+        .unwrap();
+    serde_json::from_str(&row.get::<String>("body").unwrap()).unwrap()
+}
+
+/// The downloader settings take the values of the enabled built-in Usenet
+/// client that is first (priority 1 first, the lowest id on a tie), and no
+/// client keeps them: a disabled client, a client of another priority and a
+/// client of another kind do not decide, and the settings that stay per client
+/// stay.
+#[tokio::test]
+async fn the_downloader_settings_come_from_the_first_enabled_usenet_client() {
+    let test = dbtest::open_empty_db().await;
+    let db = test.db();
+    migrate_before_downloader_settings(db).await;
+    let engine = |verify: &str,
+                  repair: &str,
+                  unhealthy: &str,
+                  fast: bool,
+                  bytes: u64,
+                  conns: u32| {
+        format!(
+            r#","verify":"{verify}","repair":"{repair}","on_unhealthy":"{unhealthy}","fast_start":{fast},"fast_start_bytes":{bytes},"fast_start_head_bytes":8388608,"fast_start_tail_bytes":1048576,"fast_start_max_age_days":30,"prefetch_continue":false,"prefetch_next_episode":true,"prefetch_hover":false,"prefetch_title_open":true,"prefetch_connections":{conns},"prefetch_hover_dwell_ms":900,"prefetch_per_minute":60"#
+        )
+    };
+    // Second by priority.
+    insert_client(
+        db,
+        "a",
+        &client_body(
+            "usenet",
+            2,
+            true,
+            &engine("full", "off", "nothing", false, 5_000_000_000, 6),
+        ),
+    )
+    .await;
+    // First by priority and the lower id of the two.
+    insert_client(
+        db,
+        "b",
+        &client_body(
+            "usenet",
+            1,
+            true,
+            &engine("header", "on", "remove", true, 7_000_000_000, 4),
+        ),
+    )
+    .await;
+    // The same priority, a later id.
+    insert_client(
+        db,
+        "z",
+        &client_body(
+            "usenet",
+            1,
+            true,
+            &engine("full", "off", "research", false, 9_000_000_000, 3),
+        ),
+    )
+    .await;
+    // First of all, but disabled.
+    insert_client(
+        db,
+        "c",
+        &client_body(
+            "usenet",
+            1,
+            false,
+            &engine("full", "off", "nothing", false, 3_000_000_000, 2),
+        ),
+    )
+    .await;
+    // Another kind; its body holds the keys as nulls, as the server wrote them.
+    insert_client(
+        db,
+        "q",
+        &client_body(
+            "qbittorrent",
+            1,
+            true,
+            r#","verify":null,"repair":null,"on_unhealthy":null,"fast_start":null"#,
+        ),
+    )
+    .await;
+
+    migrate_with(db, MIGRATIONS).await.unwrap();
+
+    let row = db
+        .query("SELECT * FROM downloader_settings")
+        .fetch_one(db)
+        .await
+        .unwrap();
+    assert_eq!(row.get::<i64>("id").unwrap(), 1);
+    assert_eq!(row.get::<Option<i64>>("speed_limit").unwrap(), None);
+    assert_eq!(row.get::<String>("verify").unwrap(), "header");
+    assert_eq!(row.get::<String>("repair").unwrap(), "on");
+    assert_eq!(row.get::<String>("on_unhealthy").unwrap(), "remove");
+    assert!(row.get::<bool>("fast_start").unwrap());
+    assert_eq!(row.get::<i64>("fast_start_bytes").unwrap(), 7_000_000_000);
+    assert_eq!(row.get::<i64>("fast_start_head_bytes").unwrap(), 8_388_608);
+    assert_eq!(row.get::<i64>("fast_start_tail_bytes").unwrap(), 1_048_576);
+    assert_eq!(row.get::<i64>("fast_start_max_age_days").unwrap(), 30);
+    assert!(!row.get::<bool>("prefetch_continue").unwrap());
+    assert!(row.get::<bool>("prefetch_next_episode").unwrap());
+    assert!(!row.get::<bool>("prefetch_hover").unwrap());
+    assert!(row.get::<bool>("prefetch_title_open").unwrap());
+    assert_eq!(row.get::<i64>("prefetch_connections").unwrap(), 4);
+    assert_eq!(row.get::<i64>("prefetch_hover_dwell_ms").unwrap(), 900);
+    assert_eq!(row.get::<i64>("prefetch_per_minute").unwrap(), 60);
+    assert!(!row.get::<bool>("paused").unwrap());
+    assert_eq!(row.get::<Option<i64>>("resume_at").unwrap(), None);
+
+    for id in ["a", "b", "c", "z", "q"] {
+        let body = body_of(db, id).await;
+        for key in MOVED {
+            assert!(body.get(key).is_none(), "client {id} still holds {key}");
+        }
+    }
+    let usenet = body_of(db, "b").await;
+    assert_eq!(usenet["connections"], 20);
+    assert_eq!(usenet["idle_connections"], 3);
+    assert_eq!(usenet["on_demand"], true);
+    assert_eq!(usenet["priority"], 1);
+    assert_eq!(usenet["host"], "h");
+    let other = body_of(db, "q").await;
+    assert_eq!(other["kind"], "qbittorrent");
+    assert_eq!(other["connections"], 20);
+    assert_eq!(other["username"], "u");
+}
+
+/// Without an enabled built-in Usenet client the row holds the defaults, and a
+/// client saved before a setting existed leaves that setting at its default.
+#[tokio::test]
+async fn the_downloader_settings_start_at_the_defaults() {
+    let test = dbtest::open_empty_db().await;
+    let db = test.db();
+    migrate_before_downloader_settings(db).await;
+    insert_client(
+        db,
+        "off",
+        &client_body("usenet", 1, false, r#","verify":"full""#),
+    )
+    .await;
+    migrate_with(db, MIGRATIONS).await.unwrap();
+    let row = db
+        .query(
+            "SELECT verify, repair, fast_start_bytes, prefetch_per_minute FROM downloader_settings",
+        )
+        .fetch_one(db)
+        .await
+        .unwrap();
+    assert_eq!(row.get::<String>("verify").unwrap(), "header");
+    assert_eq!(row.get::<String>("repair").unwrap(), "on");
+    assert_eq!(row.get::<i64>("fast_start_bytes").unwrap(), 20_000_000_000);
+    assert_eq!(row.get::<i64>("prefetch_per_minute").unwrap(), 30);
+    assert!(body_of(db, "off").await.get("verify").is_none());
+
+    let sparse = dbtest::open_empty_db().await;
+    let db = sparse.db();
+    migrate_before_downloader_settings(db).await;
+    insert_client(
+        db,
+        "old",
+        &client_body("usenet", 1, true, r#","verify":"full""#),
+    )
+    .await;
+    migrate_with(db, MIGRATIONS).await.unwrap();
+    let row = db
+        .query("SELECT verify, repair, on_unhealthy FROM downloader_settings")
+        .fetch_one(db)
+        .await
+        .unwrap();
+    assert_eq!(row.get::<String>("verify").unwrap(), "full");
+    assert_eq!(row.get::<String>("repair").unwrap(), "on");
+    assert_eq!(row.get::<String>("on_unhealthy").unwrap(), "research");
+}
+
+/// A block marked for one engine runs on that engine only, and the lines
+/// outside a block on both.
+#[test]
+fn a_dialect_block_runs_on_its_engine_only() {
+    let body = "A;\n-- @sqlite\nB;\n-- @end\nC;\n-- @postgres\nD;\n-- @end\nE;\n";
+    let sqlite = super::migrate::for_dialect(body, false);
+    let postgres = super::migrate::for_dialect(body, true);
+    let statements = |text: &str| -> Vec<String> {
+        text.lines()
+            .filter(|l| !l.starts_with("--"))
+            .map(str::to_string)
+            .collect()
+    };
+    assert_eq!(statements(&sqlite), ["A;", "B;", "C;", "E;"]);
+    assert_eq!(statements(&postgres), ["A;", "C;", "D;", "E;"]);
 }

@@ -1,5 +1,6 @@
 //! The download client and indexer settings and their store.
 
+pub mod downloader;
 pub mod model;
 pub mod store;
 

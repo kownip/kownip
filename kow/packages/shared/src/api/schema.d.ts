@@ -1397,6 +1397,64 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/downloader/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The built-in downloader's settings
+         * @description What the whole built-in downloader runs on, whichever servers it has:
+         *     the speed limit, how many articles a grab checks, PAR2 repair, what a
+         *     failed health check does, fast start and download ahead. These were
+         *     once set on each built-in Usenet client; a server update took them
+         *     from the first enabled one.
+         */
+        get: operations["getDownloaderSettings"];
+        /**
+         * Replace the built-in downloader's settings
+         * @description Replaces every setting; a field left out takes its default, and the
+         *     speed limit left out or null is no limit. The pause is not touched.
+         *     A change applies to the running downloader at once. A value out of
+         *     range is 400 `invalid_downloader_settings` with `details.field`.
+         */
+        put: operations["putDownloaderSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/downloader/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Pause the built-in downloader
+         * @description Pauses the downloader for `minutes` (1 to 1440), or until it is
+         *     resumed when `minutes` is null or left out. A pause that is already on
+         *     is replaced. The pause is kept across a restart. Playback and health
+         *     checks keep running.
+         */
+        put: operations["pauseDownloader"];
+        post?: never;
+        /**
+         * Resume the built-in downloader
+         * @description Ends a pause. A downloader that is not paused stays as it is.
+         */
+        delete: operations["resumeDownloader"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/remote-path-mappings": {
         parameters: {
             query?: never;
@@ -2577,9 +2635,9 @@ export interface paths {
          * @description Runs the health check of a Usenet stream file now (STAT of every
          *     segment, BODY of the first and 2 random ones) and answers its new
          *     health. The two-miss rule holds: a first miss gives `suspect`; only
-         *     a second miss in a row gives `unhealthy` and runs the client's
+         *     a second miss in a row gives `unhealthy` and runs the downloader's
          *     `on_unhealthy` action. When the release kept PAR2 volumes and the
-         *     client's `repair` is `on`, a second miss gives `repairing` instead
+         *     downloader's `repair` is `on`, a second miss gives `repairing` instead
          *     and the repair runs in the background. When the action removed the
          *     file, `health` is null. A connection, login or time-out error gives
          *     `inconclusive`. A file that is not a live Usenet stream file is
@@ -6034,9 +6092,9 @@ export interface paths {
          *     with a file.
          *
          *     The answer is 202 at once; the download is queued, never awaited.
-         *     Nothing is queued when fast start or the reason's switch is off for
-         *     the file's client, or the file is not a Usenet stream. Each user may
-         *     queue `prefetch_per_minute` files per minute per client; a file
+         *     Nothing is queued when fast start or the reason's switch is off in the
+         *     downloader's settings, or the file is not a Usenet stream. Each user may
+         *     queue `prefetch.prefetch_per_minute` files per minute per client; a file
          *     already queued does not count.
          */
         post: operations["warmItem"];
@@ -8656,6 +8714,7 @@ export interface components {
          *     - `invalid_dependents` (400): The `dependents` value is not one the route allows (`keep` or `redownload`; `remove` for a sign-in provider).
          *     - `invalid_device` (400): A device field is empty, longer than 128 characters or has a control character; `details.field` names it.
          *     - `invalid_download_client` (400): The download client settings are invalid.
+         *     - `invalid_downloader_settings` (400): The downloader settings or the pause are invalid; `details.field` names the field.
          *     - `invalid_email` (400): The email address is not valid.
          *     - `invalid_format` (400): The custom format is invalid.
          *     - `invalid_genre` (400): The genre filter is too long.
@@ -8822,7 +8881,7 @@ export interface components {
          *     - `unhealthy` (503): The database is unreachable.
          * @enum {string}
          */
-        ErrorCode: "dotted_setting_name" | "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_field" | "invalid_client_name" | "invalid_client_version" | "invalid_collection_id" | "invalid_cursor" | "invalid_dependents" | "invalid_device" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_offset" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_player_report" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_provider_field" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_reason" | "invalid_release_name" | "invalid_removal" | "invalid_replacement" | "invalid_report" | "invalid_request" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_segments" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_stream_layout" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_width" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "dav_needs_https" | "files_not_writable" | "forbidden" | "forbidden_origin" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "public_url_mismatch" | "recent_sign_in_required" | "device_sign_in_not_found" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "session_not_found" | "unknown_preference" | "body_timeout" | "already_running" | "already_set_up" | "client_has_dependents" | "client_in_use" | "client_is_public" | "detection_off" | "device_sign_in_approved" | "device_sign_in_pending" | "download_client_name_taken" | "email_taken" | "export_off" | "folder_taken" | "format_in_naming" | "format_name_taken" | "frames_unreadable" | "grab_closed" | "grab_exists" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "issuer_has_links" | "issuer_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "library_busy" | "library_exists" | "no_download_client" | "no_playable_file" | "no_profile" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_runnable" | "not_running" | "not_usenet_client" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "path_mapping_taken" | "pause_unsupported" | "profile_in_use" | "profile_name_taken" | "provider_has_dependents" | "provider_label_taken" | "public_url_required" | "reauthentication_required" | "request_exists" | "request_state" | "signin_provider_off" | "too_many_secrets" | "user_in_room" | "username_taken" | "body_too_large" | "unsupported_media_type" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "signin_provider_unreachable" | "no_providers" | "preparing" | "signin_busy" | "source_unavailable" | "transcode_busy" | "unhealthy";
+        ErrorCode: "dotted_setting_name" | "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_field" | "invalid_client_name" | "invalid_client_version" | "invalid_collection_id" | "invalid_cursor" | "invalid_dependents" | "invalid_device" | "invalid_download_client" | "invalid_downloader_settings" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_offset" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_player_report" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_provider_field" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_reason" | "invalid_release_name" | "invalid_removal" | "invalid_replacement" | "invalid_report" | "invalid_request" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_segments" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_stream_layout" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_width" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "dav_needs_https" | "files_not_writable" | "forbidden" | "forbidden_origin" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "public_url_mismatch" | "recent_sign_in_required" | "device_sign_in_not_found" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "session_not_found" | "unknown_preference" | "body_timeout" | "already_running" | "already_set_up" | "client_has_dependents" | "client_in_use" | "client_is_public" | "detection_off" | "device_sign_in_approved" | "device_sign_in_pending" | "download_client_name_taken" | "email_taken" | "export_off" | "folder_taken" | "format_in_naming" | "format_name_taken" | "frames_unreadable" | "grab_closed" | "grab_exists" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "issuer_has_links" | "issuer_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "library_busy" | "library_exists" | "no_download_client" | "no_playable_file" | "no_profile" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_runnable" | "not_running" | "not_usenet_client" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "path_mapping_taken" | "pause_unsupported" | "profile_in_use" | "profile_name_taken" | "provider_has_dependents" | "provider_label_taken" | "public_url_required" | "reauthentication_required" | "request_exists" | "request_state" | "signin_provider_off" | "too_many_secrets" | "user_in_room" | "username_taken" | "body_too_large" | "unsupported_media_type" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "signin_provider_unreachable" | "no_providers" | "preparing" | "signin_busy" | "source_unavailable" | "transcode_busy" | "unhealthy";
         User: {
             id: string;
             username: string;
@@ -11756,7 +11815,7 @@ export interface components {
         };
         /** @description What a Usenet client's fast start store holds. */
         FastStartStats: {
-            /** @description The client's `fast_start`. */
+            /** @description The downloader's `fast_start.fast_start`. */
             enabled: boolean;
             /**
              * Format: int64
@@ -11765,7 +11824,7 @@ export interface components {
             bytes_used: number;
             /**
              * Format: int64
-             * @description The client's `fast_start_bytes`.
+             * @description The downloader's `fast_start.fast_start_bytes`.
              */
             bytes_limit: number;
             /**
@@ -11800,7 +11859,7 @@ export interface components {
             skipped_bytes: number;
             /**
              * Format: int64
-             * @description The largest `fast_start_bytes` allowed now: the free space of the
+             * @description The largest `fast_start.fast_start_bytes` allowed now: the free space of the
              *     data volume plus what the store holds, less 1 GB. `null` when the
              *     volume cannot be read.
              */
@@ -12967,7 +13026,10 @@ export interface components {
          *     it streams files into the library instead of downloading them.
          *     `usenet` is moss's own Usenet engine: `host`, `port`, `use_tls`,
          *     `username` and `secret` are the Usenet provider's; `on_demand` works
-         *     as for `torrent`. `connections` and `verify` are for `usenet` only.
+         *     as for `torrent`. `connections` and `idle_connections` are for `usenet` only.
+         *     What the Usenet engine does with a release (how it checks and repairs
+         *     it, fast start, download ahead) is not set per client: see
+         *     `DownloaderSettings`.
          *     Every other kind needs `host`.
          */
         DownloadClientInput: {
@@ -13024,32 +13086,6 @@ export interface components {
              */
             connections?: number;
             /**
-             * @description `usenet` only: how many articles a grab checks before it is
-             *     imported. `header` reads each file's first article and probes its
-             *     head and tail, then imports at once; the health check STATs every
-             *     article right after the import. `full` checks every segment of
-             *     every playable file (within `connections`) before the import. A grab with an
-             *     article gone fails and its release is blocklisted. Any other
-             *     kind refuses it (`invalid_download_client`, field `verify`).
-             *     A file imported after a `full` check counts as health-checked
-             *     at import.
-             * @default header
-             * @enum {string}
-             */
-            verify?: "header" | "full";
-            /**
-             * @description `usenet` only: what happens when a stream file misses articles
-             *     at two health checks in a row. `research` blocklists the
-             *     release, deletes the file and searches again when the item is
-             *     monitored; `remove` does the same without the search; `nothing`
-             *     only writes the `health_check_failed` history event (every
-             *     action writes it once). Any other kind refuses it
-             *     (`invalid_download_client`, field `on_unhealthy`).
-             * @default research
-             * @enum {string}
-             */
-            on_unhealthy?: "research" | "remove" | "nothing";
-            /**
              * @description What a finished download that cannot be imported does (any kind).
              *     `wait` keeps the download and sets the grab `import_failed` until
              *     an administrator retries the import or removes it, as Sonarr does;
@@ -13068,89 +13104,10 @@ export interface components {
              */
             redownload_failed?: boolean;
             /**
-             * @description `usenet` only: whether a stream file that misses articles at two
-             *     health checks in a row is first repaired from the release's PAR2
-             *     volumes. `on` runs the repair in the background (one at a time)
-             *     and the `on_unhealthy` action only when it fails; `off` runs the
-             *     action at once. Any other kind refuses it
-             *     (`invalid_download_client`, field `repair`).
-             * @default on
-             * @enum {string}
-             */
-            repair?: "on" | "off";
-            /**
              * @description The titles whose grabs may use this client (see `listTags`). Left
              *     out: none. A bad tag is `invalid_download_client`, field `tags`.
              */
             tags?: components["schemas"]["TagList"];
-            /**
-             * @description `usenet` only: keep the head and tail of each streamed file on
-             *     local disk, so playback starts without waiting on the provider.
-             *     Off leaves what is stored as it is. Applies to the running
-             *     engine. Any other kind refuses it, as it does each field below
-             *     (`invalid_download_client`, the field named).
-             * @default true
-             */
-            fast_start?: boolean;
-            /**
-             * @description `usenet` only: the most bytes the fast start store keeps; the
-             *     least recently played files go first. At most the free space of
-             *     the data volume plus what the store holds now, less 1 GB.
-             * @default 20000000000
-             */
-            fast_start_bytes?: number;
-            /**
-             * @description `usenet` only: bytes kept from the start of each file. A smaller value trims stored files; a larger one fills as files are played.
-             * @default 33554432
-             */
-            fast_start_head_bytes?: number;
-            /**
-             * @description `usenet` only: bytes kept from the end of each file. A file no bigger than head and tail together is kept whole.
-             * @default 2097152
-             */
-            fast_start_tail_bytes?: number;
-            /**
-             * @description `usenet` only: drop stored files not played for this many days. 0 keeps them until the budget needs the room.
-             * @default 0
-             */
-            fast_start_max_age_days?: number;
-            /**
-             * @description `usenet` only: download ahead the head and tail of Continue Watching items.
-             * @default true
-             */
-            prefetch_continue?: boolean;
-            /**
-             * @description `usenet` only: download ahead the next episode of shows in Continue Watching.
-             * @default true
-             */
-            prefetch_next_episode?: boolean;
-            /**
-             * @description `usenet` only: download ahead when a pointer rests on a title.
-             * @default true
-             */
-            prefetch_hover?: boolean;
-            /**
-             * @description `usenet` only: download ahead when a title page opens.
-             * @default true
-             */
-            prefetch_title_open?: boolean;
-            /**
-             * @description `usenet` only: connections download ahead may use, out of
-             *     `connections`. Fewer than `connections` (1 with a single
-             *     connection). Left out, 2, or less to fit.
-             * @default 2
-             */
-            prefetch_connections?: number;
-            /**
-             * @description `usenet` only: how long a pointer rests on a title before download ahead starts, in ms.
-             * @default 500
-             */
-            prefetch_hover_dwell_ms?: number;
-            /**
-             * @description `usenet` only: download ahead requests each user may make per minute.
-             * @default 30
-             */
-            prefetch_per_minute?: number;
             /**
              * @description `usenet` only: connections kept open while nothing plays, out of
              *     `connections` (no more than it). Left out, 2, or less to fit.
@@ -13191,58 +13148,153 @@ export interface components {
             /** @description `usenet`: connections to the provider. Null for other kinds. */
             connections: number | null;
             /**
-             * @description `usenet`: the article check at grab. Null for other kinds.
-             * @enum {string|null}
-             */
-            verify: "header" | "full" | null;
-            /**
-             * @description `usenet`: the action after two failed health checks. A client saved before the setting shows `research`. Null for other kinds.
-             * @enum {string|null}
-             */
-            on_unhealthy: "research" | "remove" | "nothing" | null;
-            /**
              * @description What a finished download that cannot be imported does. A client saved before the setting shows `wait`.
              * @enum {string}
              */
             on_import_failure: "wait" | "research";
             /** @description Whether a failed download is searched for again. A client saved before the setting shows `true`. */
             redownload_failed: boolean;
-            /**
-             * @description `usenet`: whether a failed health check repairs from PAR2 first. A client saved before the setting shows `on`. Null for other kinds.
-             * @enum {string|null}
-             */
-            repair: "on" | "off" | null;
             tags: components["schemas"]["TagList"];
-            /** @description `usenet`: whether fast start is on. A client saved before the setting shows the default. Null for other kinds, as for each field below. */
-            fast_start: boolean | null;
-            /** @description `usenet`: the fast start store budget in bytes. */
-            fast_start_bytes: number | null;
-            /** @description `usenet`: bytes kept from the start of each file. */
-            fast_start_head_bytes: number | null;
-            /** @description `usenet`: bytes kept from the end of each file. */
-            fast_start_tail_bytes: number | null;
-            /** @description `usenet`: days a stored file is kept unplayed; 0 is no limit. */
-            fast_start_max_age_days: number | null;
-            /** @description `usenet`: download ahead for Continue Watching. */
-            prefetch_continue: boolean | null;
-            /** @description `usenet`: download ahead for next episodes. */
-            prefetch_next_episode: boolean | null;
-            /** @description `usenet`: download ahead on hover. */
-            prefetch_hover: boolean | null;
-            /** @description `usenet`: download ahead when a title page opens. */
-            prefetch_title_open: boolean | null;
-            /** @description `usenet`: connections download ahead may use. */
-            prefetch_connections: number | null;
-            /** @description `usenet`: hover wait before download ahead, in ms. */
-            prefetch_hover_dwell_ms: number | null;
-            /** @description `usenet`: download ahead requests per user per minute. */
-            prefetch_per_minute: number | null;
             /** @description `usenet`: connections kept open while nothing plays. */
             idle_connections: number | null;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        /**
+         * @description The settings of the whole built-in downloader. Unknown fields are
+         *     refused.
+         */
+        DownloaderSettings: {
+            /**
+             * @description The most bytes per second downloads may use. Null or left out is no
+             *     limit. Playback and health checks are never throttled.
+             */
+            speed_limit_bytes_per_second?: number | null;
+            /**
+             * @description How many articles a grab checks before it is imported. `header`
+             *     reads each file's first article and probes its head and tail,
+             *     then imports at once; the health check STATs every article right
+             *     after the import. `full` checks every segment of every playable
+             *     file before the import. A grab with an article gone fails and its
+             *     release is blocklisted. A file imported after a `full` check counts
+             *     as health-checked at import.
+             * @default header
+             * @enum {string}
+             */
+            verify?: "header" | "full";
+            /**
+             * @description Whether a stream file that misses articles at two health checks in
+             *     a row is first repaired from the release's PAR2 volumes. `on` runs
+             *     the repair in the background (one at a time) and the `on_unhealthy`
+             *     action only when it fails; `off` runs the action at once.
+             * @default on
+             * @enum {string}
+             */
+            repair?: "on" | "off";
+            /**
+             * @description What happens when a stream file misses articles at two health
+             *     checks in a row. `research` blocklists the release, deletes the
+             *     file and searches again when the item is monitored; `remove` does
+             *     the same without the search; `nothing` only writes the
+             *     `health_check_failed` history event (every action writes it once).
+             * @default research
+             * @enum {string}
+             */
+            on_unhealthy?: "research" | "remove" | "nothing";
+            fast_start?: components["schemas"]["FastStartSettings"];
+            prefetch?: components["schemas"]["PrefetchSettings"];
+        };
+        /**
+         * @description Fast start: the head and tail of each streamed file kept on local disk,
+         *     so playback starts without waiting on the provider. Every server of the
+         *     downloader has a store of its own with these settings. A field left out
+         *     takes its default. Unknown fields are refused.
+         */
+        FastStartSettings: {
+            /**
+             * @description Whether the store is read and written. Off leaves what is stored as it is.
+             * @default true
+             */
+            fast_start?: boolean;
+            /**
+             * @description The most bytes a store keeps; the least recently played files go
+             *     first. At most the free space of the data volume plus what the
+             *     stores hold now, less 1 GB.
+             * @default 20000000000
+             */
+            fast_start_bytes?: number;
+            /**
+             * @description Bytes kept from the start of each file. A smaller value trims stored files; a larger one fills as files are played.
+             * @default 33554432
+             */
+            fast_start_head_bytes?: number;
+            /**
+             * @description Bytes kept from the end of each file. A file no bigger than head and tail together is kept whole.
+             * @default 2097152
+             */
+            fast_start_tail_bytes?: number;
+            /**
+             * @description Drop stored files not played for this many days. 0 keeps them until the budget needs the room.
+             * @default 0
+             */
+            fast_start_max_age_days?: number;
+        };
+        /**
+         * @description Download ahead: what is fetched before a viewer presses play. A field
+         *     left out takes its default. Unknown fields are refused.
+         */
+        PrefetchSettings: {
+            /**
+             * @description Download ahead the head and tail of Continue Watching items.
+             * @default true
+             */
+            prefetch_continue?: boolean;
+            /**
+             * @description Download ahead the next episode of shows in Continue Watching.
+             * @default true
+             */
+            prefetch_next_episode?: boolean;
+            /**
+             * @description Download ahead when a pointer rests on a title.
+             * @default true
+             */
+            prefetch_hover?: boolean;
+            /**
+             * @description Download ahead when a title page opens.
+             * @default true
+             */
+            prefetch_title_open?: boolean;
+            /**
+             * @description Connections download ahead may use on a server. A server with few
+             *     connections gets fewer: at most one less than its `connections`
+             *     (1 with a single connection).
+             * @default 2
+             */
+            prefetch_connections?: number;
+            /**
+             * @description How long a pointer rests on a title before download ahead starts, in ms.
+             * @default 500
+             */
+            prefetch_hover_dwell_ms?: number;
+            /**
+             * @description Download ahead requests each user may make per minute.
+             * @default 30
+             */
+            prefetch_per_minute?: number;
+        };
+        DownloaderPauseInput: {
+            /** @description How long to pause, in minutes. Null or left out pauses until resumed. */
+            minutes?: number | null;
+        };
+        DownloaderPause: {
+            paused: boolean;
+            /**
+             * Format: date-time
+             * @description When the downloader resumes by itself. Null while running and when paused until resumed.
+             */
+            resume_at: string | null;
         };
         /**
          * @description What would lose its source if a download client went. `files` are
@@ -17365,6 +17417,104 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    getDownloaderSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The settings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DownloaderSettings"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    putDownloaderSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DownloaderSettings"];
+            };
+        };
+        responses: {
+            /** @description The stored settings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DownloaderSettings"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    pauseDownloader: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DownloaderPauseInput"];
+            };
+        };
+        responses: {
+            /** @description The pause. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DownloaderPause"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    resumeDownloader: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The pause, now off. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DownloaderPause"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
         };
     };
     listRemotePathMappings: {

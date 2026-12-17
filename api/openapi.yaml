@@ -2328,6 +2328,107 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+  /api/v1/admin/downloader/settings:
+    get:
+      operationId: getDownloaderSettings
+      summary: The built-in downloader's settings
+      description: |
+        What the whole built-in downloader runs on, whichever servers it has:
+        the speed limit, how many articles a grab checks, PAR2 repair, what a
+        failed health check does, fast start and download ahead. These were
+        once set on each built-in Usenet client; a server update took them
+        from the first enabled one.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DownloaderSettings" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    put:
+      operationId: putDownloaderSettings
+      summary: Replace the built-in downloader's settings
+      description: |
+        Replaces every setting; a field left out takes its default, and the
+        speed limit left out or null is no limit. The pause is not touched.
+        A change applies to the running downloader at once. A value out of
+        range is 400 `invalid_downloader_settings` with `details.field`.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DownloaderSettings" }
+      responses:
+        "200":
+          description: The stored settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DownloaderSettings" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/admin/downloader/pause:
+    put:
+      operationId: pauseDownloader
+      summary: Pause the built-in downloader
+      description: |
+        Pauses the downloader for `minutes` (1 to 1440), or until it is
+        resumed when `minutes` is null or left out. A pause that is already on
+        is replaced. The pause is kept across a restart. Playback and health
+        checks keep running.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DownloaderPauseInput" }
+      responses:
+        "200":
+          description: The pause.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DownloaderPause" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    delete:
+      operationId: resumeDownloader
+      summary: Resume the built-in downloader
+      description: Ends a pause. A downloader that is not paused stays as it is.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The pause, now off.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DownloaderPause" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /api/v1/admin/remote-path-mappings:
     get:
       operationId: listRemotePathMappings
@@ -4147,9 +4248,9 @@ paths:
         Runs the health check of a Usenet stream file now (STAT of every
         segment, BODY of the first and 2 random ones) and answers its new
         health. The two-miss rule holds: a first miss gives `suspect`; only
-        a second miss in a row gives `unhealthy` and runs the client's
+        a second miss in a row gives `unhealthy` and runs the downloader's
         `on_unhealthy` action. When the release kept PAR2 volumes and the
-        client's `repair` is `on`, a second miss gives `repairing` instead
+        downloader's `repair` is `on`, a second miss gives `repairing` instead
         and the repair runs in the background. When the action removed the
         file, `health` is null. A connection, login or time-out error gives
         `inconclusive`. A file that is not a live Usenet stream file is
@@ -8995,9 +9096,9 @@ paths:
         with a file.
 
         The answer is 202 at once; the download is queued, never awaited.
-        Nothing is queued when fast start or the reason's switch is off for
-        the file's client, or the file is not a Usenet stream. Each user may
-        queue `prefetch_per_minute` files per minute per client; a file
+        Nothing is queued when fast start or the reason's switch is off in the
+        downloader's settings, or the file is not a Usenet stream. Each user may
+        queue `prefetch.prefetch_per_minute` files per minute per client; a file
         already queued does not count.
       tags: [user]
       security:
@@ -13549,6 +13650,7 @@ components:
         - `invalid_dependents` (400): The `dependents` value is not one the route allows (`keep` or `redownload`; `remove` for a sign-in provider).
         - `invalid_device` (400): A device field is empty, longer than 128 characters or has a control character; `details.field` names it.
         - `invalid_download_client` (400): The download client settings are invalid.
+        - `invalid_downloader_settings` (400): The downloader settings or the pause are invalid; `details.field` names the field.
         - `invalid_email` (400): The email address is not valid.
         - `invalid_format` (400): The custom format is invalid.
         - `invalid_genre` (400): The genre filter is too long.
@@ -13727,6 +13829,7 @@ components:
         - invalid_dependents
         - invalid_device
         - invalid_download_client
+        - invalid_downloader_settings
         - invalid_email
         - invalid_format
         - invalid_genre
@@ -17235,7 +17338,7 @@ components:
       properties:
         enabled:
           type: boolean
-          description: The client's `fast_start`.
+          description: The downloader's `fast_start.fast_start`.
         bytes_used:
           type: integer
           format: int64
@@ -17243,7 +17346,7 @@ components:
         bytes_limit:
           type: integer
           format: int64
-          description: The client's `fast_start_bytes`.
+          description: The downloader's `fast_start.fast_start_bytes`.
         entries:
           type: integer
           format: int64
@@ -17272,7 +17375,7 @@ components:
           type: [integer, "null"]
           format: int64
           description: |
-            The largest `fast_start_bytes` allowed now: the free space of the
+            The largest `fast_start.fast_start_bytes` allowed now: the free space of the
             data volume plus what the store holds, less 1 GB. `null` when the
             volume cannot be read.
         running:
@@ -18563,7 +18666,10 @@ components:
         it streams files into the library instead of downloading them.
         `usenet` is moss's own Usenet engine: `host`, `port`, `use_tls`,
         `username` and `secret` are the Usenet provider's; `on_demand` works
-        as for `torrent`. `connections` and `verify` are for `usenet` only.
+        as for `torrent`. `connections` and `idle_connections` are for `usenet` only.
+        What the Usenet engine does with a release (how it checks and repairs
+        it, fast start, download ahead) is not set per client: see
+        `DownloaderSettings`.
         Every other kind needs `host`.
       required: [name, kind]
       additionalProperties: false
@@ -18623,32 +18729,6 @@ components:
             `usenet` only: connections the engine opens to the provider. Left
             out, 8. Match your provider's plan. A change applies to the running
             engine. Any other kind refuses it.
-        verify:
-          type: string
-          enum: [header, full]
-          default: header
-          description: |
-            `usenet` only: how many articles a grab checks before it is
-            imported. `header` reads each file's first article and probes its
-            head and tail, then imports at once; the health check STATs every
-            article right after the import. `full` checks every segment of
-            every playable file (within `connections`) before the import. A grab with an
-            article gone fails and its release is blocklisted. Any other
-            kind refuses it (`invalid_download_client`, field `verify`).
-            A file imported after a `full` check counts as health-checked
-            at import.
-        on_unhealthy:
-          type: string
-          enum: [research, remove, nothing]
-          default: research
-          description: |
-            `usenet` only: what happens when a stream file misses articles
-            at two health checks in a row. `research` blocklists the
-            release, deletes the file and searches again when the item is
-            monitored; `remove` does the same without the search; `nothing`
-            only writes the `health_check_failed` history event (every
-            action writes it once). Any other kind refuses it
-            (`invalid_download_client`, field `on_unhealthy`).
         on_import_failure:
           type: string
           enum: [wait, research]
@@ -18667,95 +18747,12 @@ components:
             Search again after a failed download (any kind): the release is
             blocklisted and the next one is searched for, also when no
             request asked for the grab.
-        repair:
-          type: string
-          enum: ["on", "off"]
-          default: "on"
-          description: |
-            `usenet` only: whether a stream file that misses articles at two
-            health checks in a row is first repaired from the release's PAR2
-            volumes. `on` runs the repair in the background (one at a time)
-            and the `on_unhealthy` action only when it fails; `off` runs the
-            action at once. Any other kind refuses it
-            (`invalid_download_client`, field `repair`).
         tags:
           allOf:
             - $ref: "#/components/schemas/TagList"
           description: |
             The titles whose grabs may use this client (see `listTags`). Left
             out: none. A bad tag is `invalid_download_client`, field `tags`.
-        fast_start:
-          type: boolean
-          default: true
-          description: |
-            `usenet` only: keep the head and tail of each streamed file on
-            local disk, so playback starts without waiting on the provider.
-            Off leaves what is stored as it is. Applies to the running
-            engine. Any other kind refuses it, as it does each field below
-            (`invalid_download_client`, the field named).
-        fast_start_bytes:
-          type: integer
-          minimum: 1000000000
-          default: 20000000000
-          description: |
-            `usenet` only: the most bytes the fast start store keeps; the
-            least recently played files go first. At most the free space of
-            the data volume plus what the store holds now, less 1 GB.
-        fast_start_head_bytes:
-          type: integer
-          minimum: 4194304
-          maximum: 268435456
-          default: 33554432
-          description: "`usenet` only: bytes kept from the start of each file. A smaller value trims stored files; a larger one fills as files are played."
-        fast_start_tail_bytes:
-          type: integer
-          minimum: 0
-          maximum: 33554432
-          default: 2097152
-          description: "`usenet` only: bytes kept from the end of each file. A file no bigger than head and tail together is kept whole."
-        fast_start_max_age_days:
-          type: integer
-          minimum: 0
-          maximum: 365
-          default: 0
-          description: "`usenet` only: drop stored files not played for this many days. 0 keeps them until the budget needs the room."
-        prefetch_continue:
-          type: boolean
-          default: true
-          description: "`usenet` only: download ahead the head and tail of Continue Watching items."
-        prefetch_next_episode:
-          type: boolean
-          default: true
-          description: "`usenet` only: download ahead the next episode of shows in Continue Watching."
-        prefetch_hover:
-          type: boolean
-          default: true
-          description: "`usenet` only: download ahead when a pointer rests on a title."
-        prefetch_title_open:
-          type: boolean
-          default: true
-          description: "`usenet` only: download ahead when a title page opens."
-        prefetch_connections:
-          type: integer
-          minimum: 1
-          maximum: 8
-          default: 2
-          description: |
-            `usenet` only: connections download ahead may use, out of
-            `connections`. Fewer than `connections` (1 with a single
-            connection). Left out, 2, or less to fit.
-        prefetch_hover_dwell_ms:
-          type: integer
-          minimum: 0
-          maximum: 3000
-          default: 500
-          description: "`usenet` only: how long a pointer rests on a title before download ahead starts, in ms."
-        prefetch_per_minute:
-          type: integer
-          minimum: 1
-          maximum: 300
-          default: 30
-          description: "`usenet` only: download ahead requests each user may make per minute."
         idle_connections:
           type: integer
           minimum: 0
@@ -18768,11 +18765,8 @@ components:
       type: object
       required: [id, name, kind, protocol, host, port, use_tls, url_base, username, secret_set, secret_problem,
                  category, priority, enabled, remove_completed, remove_failed, watch_folder,
-                 completed_folder, on_demand, connections, verify, on_unhealthy, on_import_failure, redownload_failed, repair, tags,
-                 fast_start, fast_start_bytes, fast_start_head_bytes, fast_start_tail_bytes,
-                 fast_start_max_age_days, prefetch_continue, prefetch_next_episode, prefetch_hover,
-                 prefetch_title_open, prefetch_connections, prefetch_hover_dwell_ms,
-                 prefetch_per_minute, idle_connections, seed_ratio, seed_minutes,
+                 completed_folder, on_demand, connections, on_import_failure, redownload_failed, tags,
+                 idle_connections, seed_ratio, seed_minutes,
                  created_at, updated_at]
       properties:
         id: { type: string }
@@ -18806,16 +18800,6 @@ components:
         seed_ratio: { type: number, nullable: true }
         seed_minutes: { type: integer, nullable: true }
         connections: { type: integer, nullable: true, description: "`usenet`: connections to the provider. Null for other kinds." }
-        verify:
-          type: string
-          enum: [header, full]
-          nullable: true
-          description: "`usenet`: the article check at grab. Null for other kinds."
-        on_unhealthy:
-          type: string
-          enum: [research, remove, nothing]
-          nullable: true
-          description: "`usenet`: the action after two failed health checks. A client saved before the setting shows `research`. Null for other kinds."
         on_import_failure:
           type: string
           enum: [wait, research]
@@ -18823,27 +18807,157 @@ components:
         redownload_failed:
           type: boolean
           description: "Whether a failed download is searched for again. A client saved before the setting shows `true`."
-        repair:
-          type: string
-          enum: ["on", "off"]
-          nullable: true
-          description: "`usenet`: whether a failed health check repairs from PAR2 first. A client saved before the setting shows `on`. Null for other kinds."
         tags: { $ref: "#/components/schemas/TagList" }
-        fast_start: { type: boolean, nullable: true, description: "`usenet`: whether fast start is on. A client saved before the setting shows the default. Null for other kinds, as for each field below." }
-        fast_start_bytes: { type: integer, nullable: true, description: "`usenet`: the fast start store budget in bytes." }
-        fast_start_head_bytes: { type: integer, nullable: true, description: "`usenet`: bytes kept from the start of each file." }
-        fast_start_tail_bytes: { type: integer, nullable: true, description: "`usenet`: bytes kept from the end of each file." }
-        fast_start_max_age_days: { type: integer, nullable: true, description: "`usenet`: days a stored file is kept unplayed; 0 is no limit." }
-        prefetch_continue: { type: boolean, nullable: true, description: "`usenet`: download ahead for Continue Watching." }
-        prefetch_next_episode: { type: boolean, nullable: true, description: "`usenet`: download ahead for next episodes." }
-        prefetch_hover: { type: boolean, nullable: true, description: "`usenet`: download ahead on hover." }
-        prefetch_title_open: { type: boolean, nullable: true, description: "`usenet`: download ahead when a title page opens." }
-        prefetch_connections: { type: integer, nullable: true, description: "`usenet`: connections download ahead may use." }
-        prefetch_hover_dwell_ms: { type: integer, nullable: true, description: "`usenet`: hover wait before download ahead, in ms." }
-        prefetch_per_minute: { type: integer, nullable: true, description: "`usenet`: download ahead requests per user per minute." }
         idle_connections: { type: integer, nullable: true, description: "`usenet`: connections kept open while nothing plays." }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    DownloaderSettings:
+      type: object
+      description: |
+        The settings of the whole built-in downloader. Unknown fields are
+        refused.
+      additionalProperties: false
+      properties:
+        speed_limit_bytes_per_second:
+          type: [integer, "null"]
+          minimum: 102400
+          description: |
+            The most bytes per second downloads may use. Null or left out is no
+            limit. Playback and health checks are never throttled.
+        verify:
+          type: string
+          enum: [header, full]
+          default: header
+          description: |
+            How many articles a grab checks before it is imported. `header`
+            reads each file's first article and probes its head and tail,
+            then imports at once; the health check STATs every article right
+            after the import. `full` checks every segment of every playable
+            file before the import. A grab with an article gone fails and its
+            release is blocklisted. A file imported after a `full` check counts
+            as health-checked at import.
+        repair:
+          type: string
+          enum: ["on", "off"]
+          default: "on"
+          description: |
+            Whether a stream file that misses articles at two health checks in
+            a row is first repaired from the release's PAR2 volumes. `on` runs
+            the repair in the background (one at a time) and the `on_unhealthy`
+            action only when it fails; `off` runs the action at once.
+        on_unhealthy:
+          type: string
+          enum: [research, remove, nothing]
+          default: research
+          description: |
+            What happens when a stream file misses articles at two health
+            checks in a row. `research` blocklists the release, deletes the
+            file and searches again when the item is monitored; `remove` does
+            the same without the search; `nothing` only writes the
+            `health_check_failed` history event (every action writes it once).
+        fast_start: { $ref: "#/components/schemas/FastStartSettings" }
+        prefetch: { $ref: "#/components/schemas/PrefetchSettings" }
+    FastStartSettings:
+      type: object
+      description: |
+        Fast start: the head and tail of each streamed file kept on local disk,
+        so playback starts without waiting on the provider. Every server of the
+        downloader has a store of its own with these settings. A field left out
+        takes its default. Unknown fields are refused.
+      additionalProperties: false
+      properties:
+        fast_start:
+          type: boolean
+          default: true
+          description: Whether the store is read and written. Off leaves what is stored as it is.
+        fast_start_bytes:
+          type: integer
+          minimum: 1000000000
+          default: 20000000000
+          description: |
+            The most bytes a store keeps; the least recently played files go
+            first. At most the free space of the data volume plus what the
+            stores hold now, less 1 GB.
+        fast_start_head_bytes:
+          type: integer
+          minimum: 4194304
+          maximum: 268435456
+          default: 33554432
+          description: Bytes kept from the start of each file. A smaller value trims stored files; a larger one fills as files are played.
+        fast_start_tail_bytes:
+          type: integer
+          minimum: 0
+          maximum: 33554432
+          default: 2097152
+          description: Bytes kept from the end of each file. A file no bigger than head and tail together is kept whole.
+        fast_start_max_age_days:
+          type: integer
+          minimum: 0
+          maximum: 365
+          default: 0
+          description: Drop stored files not played for this many days. 0 keeps them until the budget needs the room.
+    PrefetchSettings:
+      type: object
+      description: |
+        Download ahead: what is fetched before a viewer presses play. A field
+        left out takes its default. Unknown fields are refused.
+      additionalProperties: false
+      properties:
+        prefetch_continue:
+          type: boolean
+          default: true
+          description: Download ahead the head and tail of Continue Watching items.
+        prefetch_next_episode:
+          type: boolean
+          default: true
+          description: Download ahead the next episode of shows in Continue Watching.
+        prefetch_hover:
+          type: boolean
+          default: true
+          description: Download ahead when a pointer rests on a title.
+        prefetch_title_open:
+          type: boolean
+          default: true
+          description: Download ahead when a title page opens.
+        prefetch_connections:
+          type: integer
+          minimum: 1
+          maximum: 8
+          default: 2
+          description: |
+            Connections download ahead may use on a server. A server with few
+            connections gets fewer: at most one less than its `connections`
+            (1 with a single connection).
+        prefetch_hover_dwell_ms:
+          type: integer
+          minimum: 0
+          maximum: 3000
+          default: 500
+          description: How long a pointer rests on a title before download ahead starts, in ms.
+        prefetch_per_minute:
+          type: integer
+          minimum: 1
+          maximum: 300
+          default: 30
+          description: Download ahead requests each user may make per minute.
+    DownloaderPauseInput:
+      type: object
+      additionalProperties: false
+      properties:
+        minutes:
+          type: [integer, "null"]
+          minimum: 1
+          maximum: 1440
+          description: How long to pause, in minutes. Null or left out pauses until resumed.
+    DownloaderPause:
+      type: object
+      required: [paused, resume_at]
+      properties:
+        paused: { type: boolean }
+        resume_at:
+          type: [string, "null"]
+          format: date-time
+          description: When the downloader resumes by itself. Null while running and when paused until resumed.
     ClientDependents:
       type: object
       description: |

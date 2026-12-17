@@ -667,9 +667,16 @@ async fn remove_failed_download(h: &Handler, grab: &moss_acquisition::grab::Grab
     if !stored.settings.remove_failed {
         return;
     }
+    let downloader = match h.defaults.downloader().get().await {
+        Ok(downloader) => downloader,
+        Err(e) => {
+            tracing::warn!(grab = %grab.id, error = %e, "titles: cannot read the downloader settings");
+            return;
+        }
+    };
     let adapter = moss_download::build_with(
         stored.settings.client_kind(),
-        grab.connection(&stored),
+        grab.connection(&stored, &downloader),
         h.client_http.clone(),
         h.usenet.as_ref(),
     );

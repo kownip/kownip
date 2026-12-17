@@ -38,6 +38,7 @@ use serde::Serialize;
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
+use crate::clients::downloader::DownloaderSettings;
 use crate::clients::store::Store as ClientStore;
 use moss_catalog::history;
 use moss_catalog::libraries::{delete_catalog_file, Invalidator, Removed};
@@ -1116,14 +1117,13 @@ impl UsenetHealth {
     }
 
     /// Syncs enabled Usenet clients into the shared runtime and returns the
-    /// primary client's unhealthy action and repair switch.
+    /// downloader's unhealthy action and repair switch.
     async fn provider(&self) -> Result<(OnUnhealthy, Repair), String> {
-        let clients = sync_runtime(&self.db, &self.usenet).await?;
-        clients
-            .into_iter()
-            .next()
-            .map(|(_, action, repair)| (action, repair))
-            .ok_or_else(|| "no Usenet provider is set up".to_string())
+        let (servers, downloader) = sync_runtime(&self.db, &self.usenet).await?;
+        if servers.is_empty() {
+            return Err("no Usenet provider is set up".to_string());
+        }
+        Ok((downloader.on_unhealthy, downloader.repair))
     }
 
     /// The file failed twice: blocklist, remove and search per `action`,
@@ -1269,39 +1269,40 @@ pub async fn monitored_owner(
     Ok(on)
 }
 
-/// The enabled built-in Usenet clients: each one's server, unhealthy action
-/// and repair switch.
-pub(crate) async fn usenet_clients(db: &Db) -> Result<Vec<(Server, OnUnhealthy, Repair)>, String> {
-    let clients = ClientStore::new(db.clone())
+/// The enabled built-in Usenet clients' servers in priority order, with the
+/// downloader settings they run on.
+pub(crate) async fn usenet_clients(db: &Db) -> Result<(Vec<Server>, DownloaderSettings), String> {
+    let store = ClientStore::new(db.clone());
+    let clients = store
         .list_clients()
         .await
         .map_err(|_| "cannot read the download clients".to_string())?;
-    Ok(clients
+    let downloader = store
+        .downloader()
+        .get()
+        .await
+        .map_err(|_| "cannot read the downloader settings".to_string())?;
+    let servers = clients
         .into_iter()
         .filter(|c| c.settings.client_kind() == ClientKind::BuiltinUsenet && c.settings.enabled)
-        .map(|c| {
-            (
-                Server::of(&c.settings.connection(&c.secret)),
-                c.settings.on_unhealthy.unwrap_or_default(),
-                c.settings.repair.unwrap_or_default(),
-            )
-        })
-        .collect())
+        .map(|c| Server::of(&c.settings.connection(&c.secret, &downloader)))
+        .collect();
+    Ok((servers, downloader))
 }
 
-/// Syncs all enabled built-in Usenet clients from `db` into `usenet` and
-/// returns them.
+/// Syncs all enabled built-in Usenet clients and the downloader settings from
+/// `db` into `usenet` and returns them. Call it after either changes: a
+/// running engine takes the new values at once.
 pub async fn sync_runtime(
     db: &Db,
     usenet: &UsenetRuntime,
-) -> Result<Vec<(Server, OnUnhealthy, Repair)>, String> {
-    let clients = usenet_clients(db).await?;
-    let servers: Vec<Server> = clients.iter().map(|(s, _, _)| s.clone()).collect();
+) -> Result<(Vec<Server>, DownloaderSettings), String> {
+    let (servers, downloader) = usenet_clients(db).await?;
     usenet
-        .sync_providers(servers)
+        .sync_providers(servers.clone())
         .await
         .map_err(|_| "the Usenet engine cannot start".to_string())?;
-    Ok(clients)
+    Ok((servers, downloader))
 }
 
 /// Adds the job's task kind to `scheduler`. Call it before the scheduler

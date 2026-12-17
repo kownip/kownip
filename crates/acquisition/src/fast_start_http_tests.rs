@@ -52,7 +52,7 @@ impl Routes {
 
 #[tokio::test]
 async fn a_series_warms_the_episode_play_would_start() {
-    let e = env("wsr", FastStartFields::default()).await;
+    let e = env("wsr", DownloaderSettings::default()).await;
     let r = routes(&e, &e.fast);
     // Episode 2 in progress: the resume episode, not the first unwatched.
     e.save("a", "episode", &e.ep2, false).await;
@@ -60,14 +60,14 @@ async fn a_series_warms_the_episode_play_would_start() {
     assert!(r.live(KIND_WARM, &e.key(&e.ep2)).await);
     assert_eq!(r.warm_tasks(&e).await, 1);
 
-    let e = env("wsn", FastStartFields::default()).await;
+    let e = env("wsn", DownloaderSettings::default()).await;
     let r = routes(&e, &e.fast);
     // Nothing seen: the first episode.
     assert_eq!(r.warm("b", &e.series, "hover").await.0, 202);
     assert!(r.live(KIND_WARM, &e.key(&e.ep1)).await);
     assert_eq!(r.warm_tasks(&e).await, 1);
 
-    let e = env("wsw", FastStartFields::default()).await;
+    let e = env("wsw", DownloaderSettings::default()).await;
     let r = routes(&e, &e.fast);
     // Episode 1 watched: the first unwatched.
     e.save("c", "episode", &e.ep1, true).await;
@@ -98,7 +98,7 @@ fn all_off_is_all_false_and_the_default_dwell() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_warm_task_does_not_wait_while_a_stream_is_open() {
-    let e = env("wbs", FastStartFields::default()).await;
+    let e = env("wbs", DownloaderSettings::default()).await;
     let w = Want {
         file_id: e.movie_a.1.clone(),
         reason: Reason::Hover,
