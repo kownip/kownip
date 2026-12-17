@@ -167,6 +167,7 @@ fn cases() -> Vec<Case> {
                 json!({"version": 1, "pick": {"off": true}}),
                 json!({"version": 1, "pick": {"track": 3}, "fileId": "file-1", "audioLanguage": "ja"}),
                 json!({"version": 1, "pick": {"burn": 2}, "fileId": "file_2"}),
+                json!({"version": 1, "audioLanguage": "en", "audioTrack": 2, "audioFileId": "file-1"}),
             ],
             bad: vec![
                 json!({"version": 1, "pick": {}}),
@@ -180,6 +181,11 @@ fn cases() -> Vec<Case> {
                 json!({"version": 1, "fileId": "a b"}),
                 json!({"version": 1, "audioLanguage": "japanese"}),
                 json!({"version": 1, "note": "x"}),
+                json!({"version": 1, "audioTrack": 2}),
+                json!({"version": 1, "audioFileId": "file-1"}),
+                json!({"version": 1, "audioTrack": 0, "audioFileId": "file-1"}),
+                json!({"version": 1, "audioTrack": 1.5, "audioFileId": "file-1"}),
+                json!({"version": 1, "audioTrack": 2, "audioFileId": "a b"}),
             ],
         },
         Case {

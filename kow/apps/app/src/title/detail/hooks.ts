@@ -2,9 +2,9 @@ import { type RefObject, useLayoutEffect, useMemo, useRef, useState } from 'reac
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAcquisition, useErrorToast, useServerInfo, useToast } from '@kow/shared'
 import { useRoomPlay } from '../../watch-together/roomPlay'
-import { episodeQuery, itemSubtitleKeys, seasonQuery, itemSubtitleQuery, progressKeys, progressQuery, seriesEpisodesQuery, seriesProgressKeys, seriesProgressQuery } from '../../queries/titles'
-import { saveSubtitle, setWatched, type Progress, type SavedPick, type SubtitlePick } from '../playback'
-import { subtitleChoices, type SubtitleChoice } from '../specs'
+import { episodeQuery, itemAudioKeys, itemAudioQuery, itemSubtitleKeys, seasonQuery, itemSubtitleQuery, progressKeys, progressQuery, seriesEpisodesQuery, seriesProgressKeys, seriesProgressQuery } from '../../queries/titles'
+import { saveItemAudio, saveSubtitle, setWatched, type Progress, type SavedAudio, type SavedPick, type SubtitlePick } from '../playback'
+import { subtitleChoices, type AudioChoice, type SubtitleChoice } from '../specs'
 import { mainFile } from '../titleMore'
 import { watchChanged } from '../../changed'
 import { type OwnedEpisode, type Play, type Series, heldOnly, isHeldSeason, isOwned } from './model'
@@ -42,9 +42,12 @@ export function useListedSeasons(series: Series | undefined): Series['seasons'] 
 
 /* ---- playback ---- */
 
-/** Playing is the player's: it opens the player page, or swaps the stream when one is already in the corner. */
+/** Playing is the player's: it opens the player page, or swaps the stream when one is already in the corner. A movie's
+    audio pick is saved on moss (per item, with its file), where the player reads it. */
 export function usePlayer(movieId?: string) {
   const start = useRoomPlay()
+  const toast = useToast()
+  const client = useQueryClient()
   const [burn, setBurn] = useState<number>()
   const [subtitlePick, setSubtitlePick] = useState<SubtitlePick>()
   const selectSubtitle = (n: number | undefined, choices: SubtitleChoice[]) => {
@@ -53,7 +56,14 @@ export function usePlayer(movieId?: string) {
     setSubtitlePick(n === undefined ? { off: true } : choice?.burn ? { burn: n } : { track: n })
   }
   const [fileId, setFileId] = useState<string>()
-  const [audio, setAudio] = useState<string>()
+  const audio = useQuery({ ...itemAudioQuery(movieId ?? ''), enabled: !!movieId }).data
+  const setAudio = (a: AudioChoice, file: { id: string }) => {
+    if (!movieId) return
+    const saved: SavedAudio = { ...(a.language ? { language: a.language } : {}), track: { number: a.number, fileId: file.id } }
+    void client.cancelQueries({ queryKey: itemAudioKeys.one(movieId) })
+    client.setQueryData(itemAudioKeys.one(movieId), saved)
+    void saveItemAudio(movieId, { track: a.number, fileId: file.id, language: a.language }).catch(() => { toast("Couldn't save audio choice"); void client.invalidateQueries({ queryKey: itemAudioKeys.one(movieId) }) })
+  }
   const play: Play = (itemId, from, label, sub, onNavigate) => start({ id: itemId, title: label, sub, startMs: from, onNavigate, subtitle: itemId === movieId ? subtitlePick : undefined })
   return { play, player: null, burn, setBurn: selectSubtitle, fileId, setFileId, audio, setAudio }
 }

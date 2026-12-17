@@ -10,6 +10,9 @@ A client starts playback with `POST /api/v1/playback/...` and sends a `ClientPro
 **The promise (N1):** when selection answers with a stream, the client can decode every part of it, as the profile states it.
 **The harm when it breaks:** the player gets a stream it cannot decode. It shows an error, a black picture or silence, where a transcode or a clear refusal was possible.
 
+**The second promise (N2):** when the request names an audio track (`audio_track`, in `Preferences.audio_track`) and selection answers with a stream, that stream carries that track (`Selection.audio` and `target.audio`), whatever the audio languages say.
+**The harm when it breaks:** the viewer picks the second English track and hears the first one.
+
 This skill checks N1 on the real code, not on a model:
 
 - `select_with_defaults` runs against vod's real `capability_matrix`, `transcode_entries`, `transcode_capabilities_for` and `can_serve_with` (re-exported for tests as `moss_vodengine::real`).
@@ -28,10 +31,10 @@ Run `git diff --name-only 15439e4f..HEAD` and `git status --short`. If a file in
 
 | Check | Covered files and symbols | What it verifies |
 | --- | --- | --- |
-| proptest `prop_client_plays_what_it_is_sent` in [negotiation.rs](../../../crates/playback/src/selection/tests/negotiation.rs) | `crates/playback/src/selection/mod.rs`: `select_with_defaults`, `Picker::{try_transcode, try_audio_transcode}`, `direct_fits`, `tracks_fit_profile`, `codec_allowed`, `codec_family`, `codec_detailed`, `same_codec_family`, `codec_list_allows`, `video_within_limits`, `bitrate_over`, `profile_allows`, `caps_supports`, `transcode_supports`, `transcode_spec`, `transcode_profile`, `transcode_height`, `video_bitrate_cap`, `audio_transcode_spec`, `choose_video`, `choose_audio`, `misfit_reason`<br>`crates/playback/src/selection/limits.rs`: `video_detail`, `video_misfit`, `audio_misfit`, `max_channels`<br>`crates/vod/src/api/capability.rs`: `can_serve_with`, `can_serve_transcode`, `can_serve_audio_transcode`, `track_verdict`, `pick_track`, `selected_indexes`, `transcode_capabilities_for`, `transcode_entries`, `audio_only_codecs`<br>`crates/vod/src/capability/mod.rs`: `table`, `serves`<br>`crates/vod/src/transcode/spec.rs`: `output_size`, `level`, `codecs_attr`, `default_bitrate`<br>`crates/vod/src/transcode/ffargs.rs` (`build`: the audio of a transcode) and `ffargs/profile.rs` (`encoder_args`, `pixel_filter`: H.264 High, 8-bit) | N1 on 300,000 random negotiations in a release build (about 4 s; 1,000 under `make check`, which builds without optimisation). Each varies the engine (transcode on or off, HDR tone mapping, an E-AC-3 encoder, a missing decoder), the profile (protocols, packagers, codec lists in several spellings, sizes, video and audio limits, direct containers, a bitrate cap), the file (0–2 video tracks of 6 codecs with profile, level, depth, HDR and size, 0–3 audio tracks of 12 codecs, text and picture subtitles, 5 containers, a bitrate) and the request (quality preset, burn-in, subtitle mode, audio language). |
+| proptest `prop_client_plays_what_it_is_sent` in [negotiation.rs](../../../crates/playback/src/selection/tests/negotiation.rs) | `crates/playback/src/selection/mod.rs`: `select_with_defaults`, `Picker::{try_transcode, try_audio_transcode}`, `direct_fits`, `tracks_fit_profile`, `codec_allowed`, `codec_family`, `codec_detailed`, `same_codec_family`, `codec_list_allows`, `video_within_limits`, `bitrate_over`, `profile_allows`, `caps_supports`, `transcode_supports`, `transcode_spec`, `transcode_profile`, `transcode_height`, `video_bitrate_cap`, `audio_transcode_spec`, `choose_video`, `choose_audio`, `misfit_reason`<br>`crates/playback/src/selection/limits.rs`: `video_detail`, `video_misfit`, `audio_misfit`, `max_channels`<br>`crates/vod/src/api/capability.rs`: `can_serve_with`, `can_serve_transcode`, `can_serve_audio_transcode`, `track_verdict`, `pick_track`, `selected_indexes`, `transcode_capabilities_for`, `transcode_entries`, `audio_only_codecs`<br>`crates/vod/src/capability/mod.rs`: `table`, `serves`<br>`crates/vod/src/transcode/spec.rs`: `output_size`, `level`, `codecs_attr`, `default_bitrate`<br>`crates/vod/src/transcode/ffargs.rs` (`build`: the audio of a transcode) and `ffargs/profile.rs` (`encoder_args`, `pixel_filter`: H.264 High, 8-bit) | N1 on 300,000 random negotiations in a release build (about 4 s; 1,000 under `make check`, which builds without optimisation). Each varies the engine (transcode on or off, HDR tone mapping, an E-AC-3 encoder, a missing decoder), the profile (protocols, packagers, codec lists in several spellings, sizes, video and audio limits, direct containers, a bitrate cap), the file (0–2 video tracks of 6 codecs with profile, level, depth, HDR and size, 0–3 audio tracks of 12 codecs, text and picture subtitles, 5 containers, a bitrate) and the request (quality preset, burn-in, subtitle mode, audio language, an explicit audio track that can be past the file's last one). N2 on the same cases. |
 | `exhaustive_client_plays_what_it_is_sent` (ignored under `make check`) | as above | N1 for every combination, within bounds, of file video codec (6) × audio codec (11 or none) × container (3) × every subset of the bare video names {h264, hevc, av1, vp9} × every subset of the audio names {aac, ac3, eac3, flac, opus, mp3} × 3 transports (kow's HLS, HLS with direct play, DASH with WebM direct play) × transcoding on or off: 1,327,104 negotiations. Every profile kow can send is among them. |
 | `open_findings_still_reproduce` | `Picker::try_transcode`, `transcode_spec` | F1 and F2 below still happen. It fails when one is fixed, so that its exemption is removed. |
-| mutants in `scripts/mutants/*.patch` | `crates/playback/src/selection/mod.rs` | Each is a broken copy of the real code, and N1 must catch each one. See "Broken variants". |
+| mutants in `scripts/mutants/*.patch` | `crates/playback/src/selection/mod.rs` | Each is a broken copy of the real code, and N1 or N2 must catch each one. See "Broken variants". |
 
 **Not covered:**
 
@@ -87,7 +90,7 @@ A fix for each belongs in selection: before a transcode, check that the profile 
 
 ## Broken variants
 
-Each patch in `scripts/mutants/` breaks one rule in `crates/playback/src/selection/mod.rs`. `check.sh --mutants` applies each one, and N1 must fail as a new violation (not as F1 or F2):
+Each patch in `scripts/mutants/` breaks one rule in `crates/playback/src/selection/mod.rs`. `check.sh --mutants` applies each one, and N1 or N2 must fail as a new violation (not as F1 or F2):
 
 | Mutant | The broken rule | Caught by |
 | --- | --- | --- |
@@ -102,6 +105,8 @@ Each patch in `scripts/mutants/` breaks one rule in `crates/playback/src/selecti
 | `detail_ignored` | `same_codec_family` admits a detailed entry for any stream of its codec | prop: `video av1 (av01.0.04M.08) is not in video_codecs` |
 | `packager_ignored` | `profile_allows` checks only the protocol | prop: `hls+fmp4 is not in the profile's protocols and packagers` |
 | `transcode_ignores_bitrate_cap` | `video_bitrate_cap` is always 0 | prop: `stream is 4000000 bit/s, over the profile's 2000000` |
+| `audio_track_ignored` | the explicit `audio_track` is dropped: the language picks the track | prop (N2): `the request named audio track 2, the stream carries 1` |
+| `audio_track_fit_on_language_pick` | the profile check of the audio uses the track the language picks, not the explicit one | prop (N1): `audio … is not in audio_codecs` |
 
 ## Workflow when code changes
 

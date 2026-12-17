@@ -1,7 +1,7 @@
 // The one owner of the player's video element: the engine, the media events, the commands and the saved progress.
 // React reads it with useSyncExternalStore and calls its methods. Every timer and listener it starts ends in dispose().
 import { ApiError, getConfig } from '@kow/shared'
-import type { PlaybackReport, Quality, SubtitlePick, requestPlayback } from '../../title/playback'
+import type { AudioPick, PlaybackReport, Quality, SubtitlePick, requestPlayback } from '../../title/playback'
 import { attachPlayback } from '../engine'
 import { mediaFailure, type PlaybackFailure } from '../mediaError'
 import { PREPARING_TEXT, PrepareAborted, PrepareTimeout, startWhenPrepared } from '../preparing'
@@ -21,7 +21,7 @@ const MAX_STEP = 5 // seconds; a larger move between two timeupdates is not play
 export type Phase = 'idle' | 'loading' | 'playing' | 'paused' | 'ended' | 'upnext' | 'missing'
 
 /** What a stream is asked for: a new quality, audio or burned-in track is a new stream; a text track only swaps the subtitle. */
-export interface Choice { quality: Quality; subtitle: SubtitlePick | undefined; audio: string | undefined }
+export interface Choice { quality: Quality; subtitle: SubtitlePick | undefined; audio: AudioPick | undefined }
 
 /** The subtitle moss chose: a text track (ass, vtt) in segments, or a pgs track as one raw document at `url`. */
 export interface ShownSubtitle { format: 'ass' | 'pgs' | 'vtt'; segments?: SubtitleSegments; url?: string }
@@ -40,7 +40,8 @@ export interface StreamMode {
 type Answer = Awaited<ReturnType<typeof requestPlayback>>
 
 const burnOf = (p: SubtitlePick | undefined) => (p && 'burn' in p ? p.burn : undefined)
-const sameChoice = (a: Choice, b: Choice) => a.quality === b.quality && a.audio === b.audio && JSON.stringify(a.subtitle) === JSON.stringify(b.subtitle)
+const sameAudio = (a: AudioPick | undefined, b: AudioPick | undefined) => JSON.stringify(a) === JSON.stringify(b)
+const sameChoice = (a: Choice, b: Choice) => a.quality === b.quality && sameAudio(a.audio, b.audio) && JSON.stringify(a.subtitle) === JSON.stringify(b.subtitle)
 
 export interface PlayerState {
   readonly phase: Phase
@@ -281,7 +282,7 @@ export class PlayerController implements EventListenerObject {
   // The stream
 
   /** The saved choices are in: asks for the first stream. `quality`, `audio` and `subtitle` replace the choice where given. */
-  begin(saved: { quality?: Quality; audio?: string; subtitle?: SubtitlePick }): void {
+  begin(saved: { quality?: Quality; audio?: AudioPick; subtitle?: SubtitlePick }): void {
     if (this.begun) return
     this.begun = true
     const c = this.state.choice
@@ -299,9 +300,9 @@ export class PlayerController implements EventListenerObject {
     this.choose({ subtitle })
   }
 
-  /** `want`: the audio track the viewer picked in that language. */
-  setAudio(audio: string | undefined, want?: number): void {
-    this.wantAudio = want
+  /** A track pick is the track moss must serve: the viewer is told when the answer carries another one. */
+  setAudio(audio: AudioPick | undefined): void {
+    this.wantAudio = audio && 'track' in audio ? audio.track : undefined
     this.choose({ audio })
   }
 
@@ -340,7 +341,7 @@ export class PlayerController implements EventListenerObject {
       c = { ...c, quality: 'original' }
       this.set({ choice: { ...this.state.choice, quality: 'original' } })
     }
-    const restream = !was || was.quality !== c.quality || was.audio !== c.audio || burnOf(was.subtitle) !== burnOf(c.subtitle)
+    const restream = !was || was.quality !== c.quality || !sameAudio(was.audio, c.audio) || burnOf(was.subtitle) !== burnOf(c.subtitle)
     // With transcoding off the server plays the file as it is whatever was asked; keep the stream that is loaded.
     if (was && was.quality !== c.quality && c.quality !== 'original' && res.mode === 'remux') {
       this.endSession(res.session_id) // the new stream is not used
@@ -349,7 +350,7 @@ export class PlayerController implements EventListenerObject {
       return
     }
     this.applied = c
-    if (this.wantAudio && this.wantAudio !== res.tracks.audio) this.options.notify('The server chose another track in that language')
+    if (this.wantAudio && this.wantAudio !== res.tracks.audio) this.options.notify('The server chose another audio track')
     this.wantAudio = undefined
     const base = getConfig().apiBase
     const s = res.subtitle
@@ -387,7 +388,7 @@ export class PlayerController implements EventListenerObject {
     if (was) {
       this.wantAudio = undefined
       this.set({ choice: was })
-      this.options.notify(was.quality !== c.quality ? "Couldn't change the quality" : was.audio !== c.audio ? "Couldn't change the audio" : "Couldn't change the subtitles")
+      this.options.notify(was.quality !== c.quality ? "Couldn't change the quality" : !sameAudio(was.audio, c.audio) ? "Couldn't change the audio" : "Couldn't change the subtitles")
       return
     }
     const code = err instanceof ApiError ? err.code : undefined
@@ -461,7 +462,7 @@ export class PlayerController implements EventListenerObject {
     }
     const c = s.choice
     const sub = !c.subtitle ? 'default' : JSON.stringify(c.subtitle)
-    lines.push(`asked: quality ${c.quality}, audio ${c.audio ?? 'default'}, subtitle ${sub}${s.noOriginal ? ', original declined' : ''}`)
+    lines.push(`asked: quality ${c.quality}, audio ${!c.audio ? 'default' : 'track' in c.audio ? `track ${c.audio.track}` : c.audio.language}, subtitle ${sub}${s.noOriginal ? ', original declined' : ''}`)
     if (s.stream) {
       const p = s.stream.processing
       const parts = [`mode ${s.stream.mode}`]

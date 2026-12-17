@@ -13641,6 +13641,7 @@ components:
         - `empty_patch` (400): The patch sets no field.
         - `invalid_access` (400): A replace request left out a required list.
         - `invalid_after` (400): The `after` value is not a non-negative integer.
+        - `invalid_audio` (400): The audio track is invalid.
         - `invalid_client` (400): A field of the client info is too long.
         - `invalid_client_field` (400): A client field is invalid; the message names it.
         - `invalid_client_name` (400): The client name is too long.
@@ -13820,6 +13821,7 @@ components:
         - empty_patch
         - invalid_access
         - invalid_after
+        - invalid_audio
         - invalid_client
         - invalid_client_field
         - invalid_client_name
@@ -16386,6 +16388,17 @@ components:
             overriding subtitle language and mode preferences. An unknown track
             or a non-subtitle track is rejected with `invalid_subtitle`. Cannot
             be combined with `burn_subtitle`.
+        audio_track:
+          type: integer
+          minimum: 1
+          description: |
+            Select a specific audio track by its per-file `Track.number`. It
+            wins over `preferences.audio_languages` and the saved and server
+            audio defaults, and the stream carries that track in every mode
+            (direct play, remux, transcode). A number that is not an audio
+            track of the played file is rejected with `invalid_audio`. Track
+            numbers belong to one file: send `file_id` with it when the item
+            has more than one file.
         burn_subtitle:
           type: integer
           minimum: 1
@@ -17027,7 +17040,7 @@ components:
         language: { $ref: "#/components/schemas/PreferenceLanguage" }
     ItemSubtitlePreference:
       type: object
-      description: Key `item-subtitle-{item_id}`. `pick` has exactly one of its fields.
+      description: Key `item-subtitle-{item_id}`. `pick` has exactly one of its fields. `audioTrack` and `audioFileId` are both set or both left out.
       additionalProperties: false
       required: [version]
       properties:
@@ -17043,6 +17056,8 @@ components:
             burn: { type: integer, minimum: 1, maximum: 4096 }
         fileId: { type: string, minLength: 1, maxLength: 128, pattern: "^[A-Za-z0-9_-]+$", description: The file the track numbers belong to. }
         audioLanguage: { $ref: "#/components/schemas/PreferenceLanguage" }
+        audioTrack: { type: integer, minimum: 1, maximum: 4096, description: "The audio track picked (`Track.number`) of the file `audioFileId`." }
+        audioFileId: { type: string, minLength: 1, maxLength: 128, pattern: "^[A-Za-z0-9_-]+$", description: The file `audioTrack` belongs to. }
     SeriesPlaybackPreference:
       type: object
       description: Key `series-playback-{series_id}`. The defaults for every episode of the series.

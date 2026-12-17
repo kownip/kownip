@@ -124,9 +124,9 @@ export function subtitleChoices(file: VideoFile | undefined): SubtitleChoice[] {
 export interface AudioChoice {
   /** The track's number, as `Track.number` and the playback response's `tracks.audio` name it. */
   number: number
-  /** Language code the playback request prefers, "en". */
-  language: string
-  /** Language display name, e.g. "English". */
+  /** The track's language code, "en", when it has one. */
+  language?: string
+  /** Language display name, e.g. "English", with the track's title or count when two tracks read the same. */
   name: string
   /** Codec and channel summary for a badge, e.g. "E-AC-3 5.1". */
   badge?: string
@@ -136,18 +136,26 @@ export interface AudioChoice {
   short: string
 }
 
-/** The file's audio tracks as menu choices. Tracks without a language cannot be asked for, so they are left out. */
+/** The file's audio tracks as menu choices, one per track: moss plays a track by its number. Tracks that would read the
+    same ("English · AC-3 2.0" twice) get their titles when the titles differ ("Commentary"), and a count (1, 2) when not. */
 export function audioChoices(file: VideoFile | undefined): AudioChoice[] {
-  return (file?.tracks ?? []).filter((t) => t.type === 'audio' && t.language).map((t) => {
-    const lang = names?.of(t.language!) ?? t.language!
+  const tracks = (file?.tracks ?? []).filter((t) => t.type === 'audio')
+  const langOf = (t: Track) => (t.language ? (names?.of(t.language) ?? t.language) : 'Unknown')
+  const plain = tracks.map((t) => [langOf(t), audioFormat(t)].filter(Boolean).join(' · '))
+  return tracks.map((t, i) => {
+    const same = tracks.filter((_, j) => plain[j] === plain[i])
+    const titles = same.map((o) => o.title?.trim())
+    const apart = same.length > 1 && titles.every((x) => x) && new Set(titles).size === titles.length
+    const suffix = same.length < 2 ? '' : apart ? ` · ${t.title!.trim()}` : ` · ${same.indexOf(t) + 1}`
+    const lang = langOf(t)
     const format = audioFormat(t)
     return {
       number: t.number,
-      language: t.language!,
-      name: lang,
+      language: t.language || undefined,
+      name: lang + suffix,
       badge: format || undefined,
-      label: [lang, format].filter(Boolean).join(' · '),
-      short: [lang, format].filter(Boolean).join(' '),
+      label: plain[i]! + suffix,
+      short: [lang, format].filter(Boolean).join(' ') + suffix.replace(' · ', ' '),
     }
   })
 }

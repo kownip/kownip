@@ -673,3 +673,53 @@ test('wide: the collapsed header shows clear art beside the facts and falls back
   expect(within(header).queryByRole('img', { name: 'Ashfall' })).toBeNull()
   expect(within(header).getByRole('heading', { name: 'Ashfall', level: 1 })).toHaveTextContent('Ashfall')
 })
+
+/* ---- a film with two audio tracks in one language ---- */
+
+const twoEnglish = { kind: 'movie', movie: { ...(movie as Extract<LoadedTitle, { kind: 'movie' }>).movie, files: [{ id: 'f1', playable: true, tracks: [
+  { type: 'video', number: 1, codec: 'h264', width: 1920, height: 1080 },
+  { type: 'audio', number: 1, codec: 'eac3', channels: 6, language: 'en', default: true },
+  { type: 'audio', number: 2, codec: 'ac3', channels: 2, language: 'en', default: false },
+] }] } } as unknown as LoadedTitle
+
+/** moss's preference store for the film's choices: GET answers what the last PUT saved. Returns the saved documents. */
+function preferenceServer() {
+  const saved: Record<string, unknown>[] = []
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    if (String(url).includes('/me/preferences/item-subtitle-m1')) {
+      if (init?.method === 'PUT') saved.push(JSON.parse(String(init.body)).value)
+      const value = saved.at(-1)
+      if (value) return new Response(JSON.stringify({ value, updated_at: '2026-01-01T00:00:00Z' }), { status: 200 })
+    }
+    return new Response(JSON.stringify({ error: { code: 'not_found', message: 'no' } }), { status: 404 })
+  }))
+  return saved
+}
+const checks = (menu: HTMLElement) => within(menu).getAllByRole('menuitemradio').map((item) => [item.textContent?.trim(), item.getAttribute('aria-checked')])
+
+test('phone: two English tracks are two rows; the default is ticked, and a pick ticks only that track and saves it with its file', async () => {
+  phoneWidth()
+  const saved = preferenceServer()
+  mount(twoEnglish, null)
+  const open = async () => {
+    fireEvent.click(within(screen.getByRole('group', { name: 'Title actions' })).getByRole('button', { name: /^Audio/ }))
+    return screen.findByRole('menu', { name: 'Audio' })
+  }
+  let menu = await open()
+  await waitFor(() => expect(checks(menu)).toEqual([['English · E-AC-3 5.1', 'true'], ['English · AC-3 2.0', 'false']]))
+  fireEvent.click(within(menu).getByRole('menuitemradio', { name: 'English · AC-3 2.0' }))
+  await waitFor(() => expect(saved.at(-1)).toMatchObject({ version: 1, audioTrack: 2, audioFileId: 'f1', audioLanguage: 'en' }))
+  menu = await open()
+  expect(checks(menu)).toEqual([['English · E-AC-3 5.1', 'false'], ['English · AC-3 2.0', 'true']])
+})
+
+test('desktop: the Audio selector lists both English tracks and ticks only the saved one', async () => {
+  const saved = preferenceServer()
+  saved.push({ version: 1, audioLanguage: 'en', audioTrack: 2, audioFileId: 'f1' })
+  mount(twoEnglish, null)
+  const button = await screen.findByRole('button', { name: /Audio/ })
+  await waitFor(() => expect(button).toHaveTextContent('English AC-3 2.0'))
+  fireEvent.click(button)
+  const menu = await screen.findByRole('menu')
+  expect(checks(menu)).toEqual([['English · E-AC-3 5.1', 'false'], ['English · AC-3 2.0', 'true']])
+})

@@ -978,6 +978,7 @@ impl Service {
             quality,
             burn_subtitle,
             subtitle_track,
+            audio_track,
             client_name,
             client_version,
             client_ip,
@@ -1006,6 +1007,14 @@ impl Service {
                 }));
             }
             preferences.subtitle_track = requested;
+        }
+        if let Some(requested) = audio_track {
+            if requested < 1 {
+                return Err(StartError::Invalid(InvalidRequest::AudioTrack {
+                    out_of_range: true,
+                }));
+            }
+            preferences.audio_track = requested;
         }
         let client_name = client_name.trim().to_string();
         if client_name.chars().count() > MAX_CLIENT_NAME {
@@ -1099,8 +1108,19 @@ impl Service {
         let selection = match answers.selection {
             Ok(selection) => selection,
             Err(selection::Error::InvalidSubtitle(e)) => {
-                // Only a burn request is checked against the file's tracks.
-                return Err(StartError::Invalid(InvalidRequest::BurnSubtitleTrack(e)));
+                // The request names a burn-in or a subtitle track, never both.
+                return Err(StartError::Invalid(if burn > 0 {
+                    InvalidRequest::BurnSubtitleTrack(e)
+                } else {
+                    InvalidRequest::SubtitleTrack {
+                        out_of_range: false,
+                    }
+                }));
+            }
+            Err(selection::Error::InvalidAudio(_)) => {
+                return Err(StartError::Invalid(InvalidRequest::AudioTrack {
+                    out_of_range: false,
+                }));
             }
             Err(selection::Error::CannotPlay(e)) => return Err(StartError::CannotPlay(e)),
             // Profile and preference validation already happened above, so this
@@ -1379,6 +1399,9 @@ pub struct StartRequest {
     pub burn_subtitle: Option<i64>,
     /// An explicit subtitle track selection.
     pub subtitle_track: Option<i64>,
+    /// An explicit audio track (`Track.number`); it wins over the audio
+    /// languages.
+    pub audio_track: Option<i64>,
     /// Labels the session in the streams list. Blank means none.
     pub client_name: String,
     /// The version of the app that plays. Blank means none.
@@ -1461,6 +1484,12 @@ pub enum InvalidRequest {
     /// `subtitle_track` is below 1 (`out_of_range`) or comes with
     /// `burn_subtitle`.
     SubtitleTrack {
+        /// The track number is below 1.
+        out_of_range: bool,
+    },
+    /// `audio_track` is below 1 (`out_of_range`) or names no audio track of
+    /// the file.
+    AudioTrack {
         /// The track number is below 1.
         out_of_range: bool,
     },
