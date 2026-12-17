@@ -88,7 +88,7 @@ export function SettingsTabs({ label, tabs, tab, sub, onChange, onPreview, end, 
   const previewSub = (id: string | undefined) => { setOverSub(id); onPreview?.(id ? open.id : undefined, id) }
   const chooseTab = (id: string) => onChange(id)
   const chooseSub = (id: string) => onChange(open.id, id)
-  const main = { label, tabs: tabs.map((t) => ({ id: t.id, label: t.label, icon: t.icon })), value: open.id }
+  const main = { label, tabs: tabs.map((t) => ({ id: t.id, label: t.label, icon: t.icon, count: t.count })), value: open.id }
 
   // One tab with no sub tabs and no `end`: nothing to choose, so no bar.
   if (tabs.length === 1 && !open.sub && !end) return <div className="kow-set-tabs">{children?.(tabs[0]!.id)}</div>

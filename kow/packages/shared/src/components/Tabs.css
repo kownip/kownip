@@ -28,3 +28,6 @@
   .kow-tabs [role='tab'] { flex: 1 0 auto; padding: 0 14px; }
 }
 
+
+/* The count after a tab's label (TabItem.count). */
+.kow-tab-count { display: inline-block; min-width: 18px; height: 18px; margin-left: 8px; padding: 0 6px; border-radius: 999px; background: var(--surface-line); color: var(--text); font-size: var(--fs-2xs); font-weight: 600; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; vertical-align: 1px; }

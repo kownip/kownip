@@ -7,7 +7,8 @@ import { useMagnifier } from '../hooks/useMagnifier'
 import { reducedMotion } from '../motion/reducedMotion'
 import './Tabs.css'
 
-export interface TabItem { id: string; label: string; icon?: ComponentType<IconProps> }
+/** `count`: a number after the label while it is above zero (the open warnings of a page). */
+export interface TabItem { id: string; label: string; icon?: ComponentType<IconProps>; count?: number }
 
 /** Dragging across the bar with a mouse scrubs the magnifier (see useMagnifier). */
 const SLOP = 4
@@ -127,7 +128,7 @@ export function Tabs({ label, tabs, value, onChange, onPreview, bare, phoneMenu 
         .map((t) => ({ id: t.id, label: t.label, left: before.left.get(t.id) ?? 0, width: before.widths.get(t.id) ?? 0 }))
     }
     setGhosts(leaving)
-    seen.current = { tabs: ids ? ids.split('|').map((id) => ({ id, label: els.find((el) => el.dataset.tab === id)?.textContent ?? '' })) : [], left, widths, width, flight }
+    seen.current = { tabs: ids ? ids.split('|').map((id) => ({ id, label: Array.from(els.find((el) => el.dataset.tab === id)?.childNodes ?? []).find((node) => node.nodeType === Node.TEXT_NODE)?.textContent ?? '' })) : [], left, widths, width, flight }
   }, [ids])
 
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
@@ -159,6 +160,7 @@ export function Tabs({ label, tabs, value, onChange, onPreview, bare, phoneMenu 
           onKeyDown={onKeyDown}
         >
           {tab.label}
+          {!!tab.count && <span className="kow-tab-count">{tab.count}</span>}
         </button>
       ))}
       {ghosts.map((ghost) => (
