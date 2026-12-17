@@ -37,6 +37,14 @@
 .drawer-modal .drawer-body { padding: 4px 28px 32px; }
 .drawer-modal .drawer-foot { padding: 14px 28px; }
 
+/* Above the phone layout a panel grows with the window by --hero-scale (the app sets it: cardSize.ts), as every page does.
+   The panel's box is not zoomed, so its limits keep to the window (100vw, 100vh): its width grows by the scale, and its
+   parts are zoomed to fill it. A panel with a fixed height scales that height too (AcquisitionForms.css, Settings.css). */
+@media (min-width: 521px) {
+  .drawer { width: min(calc(var(--drawer-w) * var(--hero-scale, 1)), calc(100vw - 2 * var(--drawer-inset))); }
+  .drawer-modal { width: min(calc(var(--modal-w, 1240px) * var(--hero-scale, 1)), calc(100vw - 2 * var(--drawer-inset))); }
+  .drawer > * { zoom: var(--hero-scale, 1); }
+}
 /* A phone has no room to float: the drawer fills the screen and drops its frame. */
 @media (max-width: 520px) {
   .drawer { inset: 0; width: 100vw; }

@@ -94,10 +94,14 @@ export function useMagnifier(ref: RefObject<HTMLElement | null>, options: Magnif
   const scrub = useRef<Scrub | null>(null)
   const swallowClick = useRef(false)
 
-  // The bar's origin along the lens's axis, so positions are stored relative to the bar's content.
-  const origin = (bar: HTMLElement, vertical: boolean) => {
+  // A pointer coordinate as a place in the bar's content, along the lens's axis. The items' offsets are in the bar's own
+  // pixels, which a zoomed bar (or a zoomed parent) scales on the screen, so the pointer's distance is divided by the zoom.
+  const inBar = (bar: HTMLElement, vertical: boolean, client: number) => {
     const r = bar.getBoundingClientRect()
-    return vertical ? r.top + bar.clientTop - bar.scrollTop : r.left + bar.clientLeft - bar.scrollLeft
+    const zoom = bar.currentCSSZoom ?? 1
+    return vertical
+      ? (client - r.top) / zoom - bar.clientTop + bar.scrollTop
+      : (client - r.left) / zoom - bar.clientLeft + bar.scrollLeft
   }
 
   // Where the pointer wants the lens, and which item it is over. The lens itself is moved by `frame`.
@@ -109,7 +113,7 @@ export function useMagnifier(ref: RefObject<HTMLElement | null>, options: Magnif
     const v = state.vertical
     const start = (el: HTMLElement) => { const at = within(bar, el); return v ? at.top : at.left }
     const size = (el: HTMLElement) => (v ? el.offsetHeight : el.offsetWidth)
-    const at = client - origin(bar, v)
+    const at = inBar(bar, v, client)
     let best = all[0]
     if (!best) return
     for (const el of all) {

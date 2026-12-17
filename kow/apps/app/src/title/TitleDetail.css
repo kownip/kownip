@@ -117,9 +117,10 @@
 /* ---- season chips, directly above the list ---- */
 .hm.td { --td-inset: 40px; --td-row-inset: calc(var(--td-inset) - 10px); --chips-h: 40px; --td-list-top: calc(var(--gap) * 2); padding-bottom: var(--pad); }
 /* The page is the user's colour at the header, goes to black behind the hero, and comes back to the user's colour behind the list. */
-.hm.td::after { content: ''; position: absolute; z-index: -1; inset: 0 0 auto 0; pointer-events: none; height: calc(var(--header-h) + var(--gap) * 2 + clamp(572px, 70.4vh, 792px) + var(--pad) * 2 + 320px); background: linear-gradient(180deg, transparent var(--header-h), #000 calc(var(--header-h) + var(--gap)), #000 80%, transparent); }
+.hm.td::after { content: ''; position: absolute; z-index: -1; inset: 0 0 auto 0; pointer-events: none; height: calc(var(--bar-h) + var(--gap) * 2 + clamp(572px, 70.4vh, 792px) + var(--pad) * 2 + 320px); background: linear-gradient(180deg, transparent var(--bar-h), #000 calc(var(--bar-h) + var(--gap)), #000 80%, transparent); }
 /* At the page's end the list fills the window below the header bar, with --td-list-top between the bar and the chips. */
-.td-list { min-height: calc(100dvh - var(--header-h) - var(--gap) - var(--td-list-top) - var(--pad)); }
+.hm.td.td--sheet { --bar-h: var(--header-h); } /* a sheet has no header bar: it keeps the height it was laid out with */
+.td-list { min-height: calc(100dvh - var(--bar-h) - var(--gap) - var(--td-list-top) - var(--pad)); }
 /* On a wide window the chips and the rows stay at most --title-list-w wide, centred, as a settings page does. The side
    padding grows instead of a max-width, so the scroller keeps the full width and the wheel scrolls it anywhere. The rows
    sit 10px further out than the chips, as they do at every width. */
@@ -154,7 +155,7 @@ html:has(.td[data-hero-collapsed]) body { min-height: 0; }
 .td[data-hero-collapsed] .td-scroll { flex: 1; min-height: 0; max-height: none; overscroll-behavior-y: contain; }
 
 /* ---- the scroller: fades before its top and its bottom edge ---- */
-.td-scroll { position: relative; --ft: 0px; --fb: 0px; list-style: none; margin: 0; padding: 6px var(--td-row-inset) 16px; scroll-padding-block: calc(var(--ft) + 8px) calc(var(--fb) + 16px); max-height: max(320px, calc(100dvh - var(--header-h) - var(--gap) - var(--td-list-top) - var(--chips-h) - var(--pad))); overflow-y: auto; overflow-anchor: none; scrollbar-width: none;
+.td-scroll { position: relative; --ft: 0px; --fb: 0px; list-style: none; margin: 0; padding: 6px var(--td-row-inset) 16px; scroll-padding-block: calc(var(--ft) + 8px) calc(var(--fb) + 16px); max-height: max(320px, calc(100dvh - var(--bar-h) - var(--gap) - var(--td-list-top) - var(--chips-h) - var(--pad))); overflow-y: auto; overflow-anchor: none; scrollbar-width: none;
   -webkit-mask-image: linear-gradient(180deg, #000 0, #000 calc(100% - var(--fb)), transparent 100%);
   mask-image: linear-gradient(180deg, #000 0, #000 calc(100% - var(--fb)), transparent 100%);
   transition: --ft var(--dur-fast) var(--ease-out), --fb var(--dur-fast) var(--ease-out); }
@@ -344,6 +345,9 @@ html[data-reduced-motion] .td-disc { scale: none !important; }
 .td-details-panel { --modal-w: clamp(1040px, 86vw, 1600px); }
 @media (min-width: 521px) {
   .drawer-modal.td-details-panel { height: min(var(--modal-h-title), calc(100vh - 2 * var(--drawer-inset))); }
+  /* An information modal (this one, the season's, the request card) keeps its share of the window: its width is not
+     multiplied by --hero-scale as other panels' are (Drawer.css). What is in it still grows by the zoom. */
+  .drawer-modal.td-details-panel { width: min(var(--modal-w), calc(100vw - 2 * var(--drawer-inset))); }
 }
 .td-step svg { width: 18px; height: 18px; }
 .td-step-back svg { rotate: 180deg; }
@@ -351,6 +355,10 @@ html[data-reduced-motion] .td-disc { scale: none !important; }
 /* The hero: the still from edge to edge under the header, faded out at the bottom, the title and actions on it. */
 /* --td-hero-h is substituted where it is used (inside the body, the size container), so its cqi is the body's width. */
 .td-details-panel { --td-pad: 28px; --ef-bleed: var(--td-pad); --td-hero-h: clamp(320px, calc((100cqi + 2 * var(--td-pad)) / 2.2), 56vh); }
+/* Inside the zoom (Drawer.css) a vh is multiplied by --hero-scale: the cap is divided by it to stay 56% of the window. */
+@media (min-width: 521px) {
+  .td-details-panel { --td-hero-h: clamp(320px, calc((100cqi + 2 * var(--td-pad)) / 2.2), 56vh / var(--hero-scale, 1)); }
+}
 /* The episode's still fills the top of the modal edge to edge, under the floating header (as the phone sheet does), and
    fades into the panel; the episode's name and its actions sit on it, sized like a smaller Home hero. */
 /* Its height follows the width at 2.2:1, capped at 56vh. Not `aspect-ratio`: with an auto width the browser carries the
@@ -487,8 +495,18 @@ html[data-reduced-motion] .td-disc { scale: none !important; }
      the window's height too, so the heights that fit the list in the window are divided by the scale (the chips' row,
      inside the zoom, is not). */
   .td:not(.td--sheet):not(.td--phone) .td-list { zoom: var(--hero-scale, 1); }
-  .td:not(.td--sheet):not(.td--phone):not([data-hero-collapsed]) .td-list { min-height: calc((100dvh - var(--header-h) - var(--gap) - var(--td-list-top) - var(--pad)) / var(--hero-scale, 1)); }
-  .td:not(.td--sheet):not(.td--phone):not([data-hero-collapsed]) .td-scroll { max-height: max(320px, calc((100dvh - var(--header-h) - var(--gap) - var(--td-list-top) - var(--pad)) / var(--hero-scale, 1) - var(--chips-h))); }
+  /* Back and the breadcrumbs grow with the rest of the page (the header bar too: HomePage.css). */
+  .td:not(.td--sheet):not(.td--phone) .hero-top { gap: calc(12px * var(--hero-scale, 1)); }
+  .td:not(.td--sheet):not(.td--phone) .hero-top > * { zoom: var(--hero-scale, 1); }
+  /* The season chips and the count beside them are a step larger than the phone's, closer to the hero's controls. */
+  .td:not(.td--sheet):not(.td--phone) .td-chip { height: 40px; padding: 0 18px; font-size: var(--fs-md); }
+  .td:not(.td--sheet):not(.td--phone) .td-count { font-size: var(--fs-md); }
+  /* The top section (Back, the breadcrumbs, the text and the buttons) is at most --title-top-w wide, centred in the hero.
+     The art still fills the hero. */
+  .td:not(.td--sheet):not(.td--phone) .hero-copy { padding-inline: max(var(--hero-inset), (100% - var(--title-top-w)) / 2); }
+  .td:not(.td--sheet):not(.td--phone) .hero-top { left: max(var(--gap), (100% - var(--title-top-w)) / 2 + var(--gap) - var(--hero-inset)); }
+  .td:not(.td--sheet):not(.td--phone):not([data-hero-collapsed]) .td-list { min-height: calc((100dvh - var(--bar-h) - var(--gap) - var(--td-list-top) - var(--pad)) / var(--hero-scale, 1)); }
+  .td:not(.td--sheet):not(.td--phone):not([data-hero-collapsed]) .td-scroll { max-height: max(320px, calc((100dvh - var(--bar-h) - var(--gap) - var(--td-list-top) - var(--pad)) / var(--hero-scale, 1) - var(--chips-h))); }
 }
 
 /* ---- ultrawide (21:9 and wider): no hero card. As on Home (HomePage.css), the art is the page's backdrop: it runs
@@ -501,16 +519,16 @@ html[data-reduced-motion] .td-disc { scale: none !important; }
    --td-shelf is the height of Home's first shelf at the default card size (a row of wide cards): the cards grow with
    --card-px, the title and the meta line below them do not. ---- */
 @media (min-width: 821px) and (min-aspect-ratio: 21 / 9) {
-  .hm.td:not(.td--sheet) { --td-above: calc(var(--header-h) + max(var(--gap), var(--pad))); --td-shelf: calc(143px + 170 * var(--card-px)); overflow-x: clip; }
+  .hm.td:not(.td--sheet) { --td-above: calc(var(--bar-h) + max(var(--gap), var(--pad))); --td-shelf: calc(143px + 170 * var(--card-px)); overflow-x: clip; }
   .td:not(.td--sheet) .hero {
     margin: var(--pad) calc(-1 * var(--page-x)) 0; border-radius: 0;
     overflow: visible; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none;
   }
   .td:not(.td--sheet) .hero::before, .td:not(.td--sheet) .hero::after { display: none; }
   /* The text and the buttons keep the place they had in the card (the hero is --page-x wider on each side now), and stay
-     at most --title-hero-w wide, centred, so they do not reach the window's edges. */
-  .td:not(.td--sheet) .hero-copy { padding-inline: max(var(--hero-inset) + var(--page-x), (100% - var(--title-hero-w)) / 2); padding-bottom: 24px; }
-  .td:not(.td--sheet) .hero-top { left: calc(var(--gap) + var(--page-x)); }
+     at most --title-top-w wide, centred, so they do not reach the window's edges. */
+  .td:not(.td--sheet) .hero-copy { padding-inline: max(var(--hero-inset) + var(--page-x), (100% - var(--title-top-w)) / 2); padding-bottom: 24px; }
+  .td:not(.td--sheet) .hero-top { left: max(var(--gap) + var(--page-x), (100% - var(--title-top-w)) / 2 + var(--gap) - var(--hero-inset)); }
   .td:not(.td--sheet) .hero-fill {
     /* Before any scroll the hero's top is --td-above below the window's top, so these put the art's top at the window's
        top and its bottom a gap above the window's bottom, as on Home. It always runs on at least --gap below the hero. */

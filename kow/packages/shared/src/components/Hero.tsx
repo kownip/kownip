@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes
 import { Menu, type MenuEntry } from './Menu'
 import { Select } from './Fields'
 import { ChevronIcon } from '../icons'
+import { afterTransition } from '../motion/afterTransition'
 import './Hero.css'
 
 export interface HeroProps {
@@ -267,7 +268,17 @@ export function HeroActions({ children, className }: { children: ReactNode; clas
 export function HeroTitle({ title, src, onOpen }: { title: string; src?: string; onOpen?: () => void }) {
   const [failed, setFailed] = useState(false)
   const content = src && !failed ? <img className="hero-logo" src={src} alt={title} onError={() => setFailed(true)} /> : title
-  return <h1>{onOpen ? <button type="button" className="hero-title-btn" aria-haspopup="dialog" title="Title information" onClick={onOpen}>{content}</button> : content}</h1>
+  // The release of a press pops the clear art past its size and back (Hero.css). The information opens when that ends,
+  // so the pop is seen. A click with no press in it (a key, reduced motion) leaves the art at its size and opens at once.
+  const cancelOpen = useRef<() => void>(undefined)
+  useEffect(() => () => cancelOpen.current?.(), [])
+  const open = (button: HTMLButtonElement) => {
+    cancelOpen.current?.()
+    const scale = getComputedStyle(button).scale
+    if (scale === 'none' || scale === '' || scale === '1') { onOpen?.(); return }
+    cancelOpen.current = afterTransition(button, 'scale', () => onOpen?.())
+  }
+  return <h1>{onOpen ? <button type="button" className="hero-title-btn" aria-haspopup="dialog" title="Title information" onClick={(event) => open(event.currentTarget)}>{content}</button> : content}</h1>
 }
 
 export function HeroDivider() {

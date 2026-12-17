@@ -4,6 +4,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type CSSP
 import { createPortal } from 'react-dom'
 import { Avatar, ChevronIcon, Drawer, Glass, SlidersIcon, WatchTogetherIcon, PauseIcon, usePhone, usePhoneLayout } from '@kow/shared'
 import { useJoinNotice } from './WatchTogetherBridge'
+import { readHeroScale } from '../cardSize'
 import { WatchTogetherPanel } from './WatchTogetherViews'
 import { MemberFaces } from './PlayerWatchTogether'
 import { SheetHeadContext, type SheetHead } from './views/sheetHead'
@@ -55,7 +56,9 @@ function Widget({ variant, onOpenChange }: { variant: 'header' | 'player'; onOpe
       // In the player the panel goes into the player's root, not into the zoomed tools row (a zoomed ancestor would scale its
       // offsets), and the root is what goes fullscreen, so the panel stays visible there.
       // Right-aligned to the button, but never past the left edge: the panel is as wide as .wt-pop allows.
-      const edge = Math.min(Math.max(12, innerWidth - r.right), innerWidth - Math.min(380, innerWidth - 24) - 12)
+      // The panel is 380px at the window's scale (WatchTogetherWidget.css); the player's panel keeps 380px.
+      const width = 380 * (variant === 'player' ? 1 : readHeroScale())
+      const edge = Math.min(Math.max(12, innerWidth - r.right), innerWidth - Math.min(width, innerWidth - 24) - 12)
       setHost(variant === 'player' ? trigger.current?.closest('.pl') ?? document.body : document.body)
       setAt({ right: edge, top: r.bottom + 8 })
     }

@@ -38,3 +38,11 @@
 .confirm-option .field-hint { color: var(--faint); font-size: var(--fs-sm); padding-left: 28px; }
 .confirm-warning { display: grid; gap: 8px; margin-top: 14px; padding: 10px 12px; border-radius: var(--radius-item); background: var(--pill-negative-bg); color: var(--pill-negative-ink); font-size: var(--fs-sm); }
 .confirm-warning p:first-child { font-weight: 500; }
+
+/* Above the phone layout the dialog grows with the window by --hero-scale, as every page does: its width by the scale,
+   its contents by a zoom (the box is not zoomed, so 100% and 100svh keep to the window). */
+@media (min-width: 521px) {
+  .confirm { width: min(calc(440px * var(--hero-scale, 1)), 100%); }
+  .confirm.wide { width: min(calc(720px * var(--hero-scale, 1)), 100%); }
+  .confirm > * { zoom: var(--hero-scale, 1); }
+}

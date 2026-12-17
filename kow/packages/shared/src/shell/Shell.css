@@ -213,6 +213,17 @@
 }
 .h-actions { display: flex; align-items: center; gap: 4px; margin-left: auto; flex: none; }
 
+/* Above the phone layout the whole frame grows with the window by --hero-scale (the app sets it: cardSize.ts), as Home
+   and the title page do. The side rail's column and the header's height are scaled, and what is in them is zoomed to
+   fill them; the page is zoomed inside the canvas, whose padding keeps its size. */
+@media (min-width: 861px) {
+  .app { grid-template-columns: calc(var(--side-rail, var(--side-rail-w)) * var(--hero-scale, 1)) minmax(0, 1fr); }
+  .side-rail { zoom: var(--hero-scale, 1); }
+  .topbar { height: calc(var(--header-h) * var(--hero-scale, 1)); }
+  .topbar > * { zoom: var(--hero-scale, 1); }
+  .canvas > .page { zoom: var(--hero-scale, 1); }
+}
+
 /* phone: the header floats over the body (which carries matching top padding), so tucking it away moves
    nothing else. It stays down while something inside it has focus. */
 @media (max-width: 860px) {

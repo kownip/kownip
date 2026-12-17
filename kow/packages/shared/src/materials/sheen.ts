@@ -41,6 +41,8 @@ function lightEdges(): () => void {
     if (stale) { lit = [...document.querySelectorAll<HTMLElement>(SELECTOR)]; stale = false }
     /* Read every rect first, then write, so the browser lays out once instead of once per element. */
     const rects = lit.map((el) => el.getBoundingClientRect())
+    /* The spot's place is written in the element's own pixels, which a zoomed element (or parent) scales on the screen. */
+    const zooms = lit.map((el) => el.currentCSSZoom ?? 1)
     /* Only clickable things light all round: a tile inside a button or link counts the whole control. */
     const hosts = lit.map((el, i) => {
       const host = el.closest('button, a')
@@ -56,8 +58,9 @@ function lightEdges(): () => void {
       const dy = Math.max(r.top - y, 0, y - r.bottom)
       const near = x >= 0 && Math.hypot(dx, dy) < REACH
       if (near) {
-        el.style.setProperty('--sheen-x', `${Math.round(x - r.left)}px`)
-        el.style.setProperty('--sheen-y', `${Math.round(y - r.top)}px`)
+        const zoom = zooms[i] ?? 1
+        el.style.setProperty('--sheen-x', `${Math.round((x - r.left) / zoom)}px`)
+        el.style.setProperty('--sheen-y', `${Math.round((y - r.top) / zoom)}px`)
       }
       const o = near ? '1' : '0'
       if (el.dataset.sheenOn !== o) {

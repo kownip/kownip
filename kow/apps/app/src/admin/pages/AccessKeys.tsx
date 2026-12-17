@@ -175,7 +175,7 @@ export function AccessKeys() {
         <ToolGroup>
           <button type="button" className="icon-btn" aria-label="Refresh access keys" onClick={() => void keysQ.refetch()}>
             <RefreshIcon />
-            <Tip>Refresh access keys</Tip>
+            <Tip end>Refresh access keys</Tip>
           </button>
         </ToolGroup>
       </Toolbar>

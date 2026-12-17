@@ -16,7 +16,15 @@
 .hm[data-size='x-large'] { --cs: 1.8; }
 
 /* ---- header ---- */
-.hm-bar { position: sticky; top: var(--gap); z-index: 20; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: var(--gap); min-height: var(--header-h); padding: 0 var(--gap) 0 var(--pad); margin-bottom: var(--gap); }
+/* --bar-h is the header bar's height on the screen. Above the phone layout the bar grows with the hero (--hero-scale,
+   cardSize.ts), as everything on Home and the title page does: each child is zoomed, not the bar, so its padding and
+   its corners keep their size. Rules that fit things under the bar use --bar-h, not --header-h. */
+.hm { --bar-h: var(--header-h); }
+@media (min-width: 761px) {
+  .hm { --bar-h: calc(var(--header-h) * var(--hero-scale, 1)); }
+  .hm-bar > * { zoom: var(--hero-scale, 1); }
+}
+.hm-bar { position: sticky; top: var(--gap); z-index: 20; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: var(--gap); min-height: var(--bar-h); padding: 0 var(--gap) 0 var(--pad); margin-bottom: var(--gap); }
 .hm-brand { justify-self: start; display: inline-flex; align-items: center; gap: 10px; color: var(--text); }
 .hm-brand svg { height: 28px; width: auto; }
 .hm-brand .brand-mark { display: none; }
@@ -26,7 +34,7 @@
 }
 .hm-nav-wrap { display: contents; }
 /* The page fades to the ground as it scrolls up under the bar, so content never meets the bar's edge hard. */
-.hm::before { content: ''; position: fixed; inset: 0 0 auto 0; z-index: 10; height: calc(var(--header-h) + var(--gap) * 2); background: linear-gradient(180deg, var(--ground) 45%, transparent); pointer-events: none; }
+.hm::before { content: ''; position: fixed; inset: 0 0 auto 0; z-index: 10; height: calc(var(--bar-h) + var(--gap) * 2); background: linear-gradient(180deg, var(--ground) 45%, transparent); pointer-events: none; }
 .hm-nav { position: relative; justify-self: start; display: flex; align-items: center; gap: 6px; user-select: none; -webkit-user-select: none; }
 .hm-nav .hm-pop { display: flex; }
 /* No box round the items: one lit capsule rests under the current page and slides to it, as in the Settings tab bar. */
@@ -159,7 +167,7 @@ button.hm-hit:hover, button.hm-hit:focus-visible:where([data-input-mode="keyboar
     --hero-copy-pad: calc(var(--gap) + var(--hero-btn-h) + var(--hero-arrow-gap));
     --hero-copy-left: calc(var(--page-x) + var(--hero-inset) + 8px);
     /* The art runs up behind the header bar to the window's top edge; the bottom stays where it was. */
-    --hero-under-bar: calc(var(--header-h) + var(--gap));
+    --hero-under-bar: calc(var(--bar-h) + var(--gap));
     height: calc(100vh - var(--gap));
     min-height: calc(620px + var(--hero-under-bar)); margin: calc(-1 * var(--hero-under-bar)) calc(-1 * var(--page-x)) 0; border-radius: 0;
     overflow: visible; background: none; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none;
@@ -253,8 +261,9 @@ button.hm-hit:hover, button.hm-hit:focus-visible:where([data-input-mode="keyboar
 .hm-card--all { align-self: start; }
 .hm-disc-box { position: absolute; left: 0; right: 0; top: 0; display: grid; place-items: center; aspect-ratio: 2 / 3; pointer-events: none; }
 .hm-card--wide .hm-disc-box { aspect-ratio: 16 / 9; }
-.hm-disc { position: relative; display: grid; place-items: center; width: 52px; height: 52px; padding: 0; border: 0; border-radius: 50%; color: var(--text); cursor: pointer; pointer-events: auto; opacity: 0; transition: opacity var(--dur-fast) var(--ease-soft), scale var(--dur-base) var(--ease-out), background-color var(--dur-fast) var(--ease-soft); }
-.hm-disc svg { width: 22px; height: 22px; margin-left: 3px; }
+/* The play disc grows with its card: the window's --card-px and the chosen poster size --cs, as .hm-row's columns do. */
+.hm-disc { --disc-px: calc(var(--card-px) * var(--cs)); position: relative; display: grid; place-items: center; width: calc(52 * var(--disc-px)); height: calc(52 * var(--disc-px)); padding: 0; border: 0; border-radius: 50%; color: var(--text); cursor: pointer; pointer-events: auto; opacity: 0; transition: opacity var(--dur-fast) var(--ease-soft), scale var(--dur-base) var(--ease-out), background-color var(--dur-fast) var(--ease-soft); }
+.hm-disc svg { width: calc(22 * var(--disc-px)); height: calc(22 * var(--disc-px)); margin-left: calc(3 * var(--disc-px)); }
 :root:not([data-input-mode="keyboard"]) .hm-card:has(.hm-art:hover) .hm-disc, :root:not([data-input-mode="keyboard"]) .hm-disc:hover, .hm-disc:focus-visible:where([data-input-mode="keyboard"] *) { opacity: 1; }
 .hm-disc[aria-busy] { opacity: 1; cursor: progress; }
 /* The ring the player shows while it loads (its keyframes), on the disc's edge. */

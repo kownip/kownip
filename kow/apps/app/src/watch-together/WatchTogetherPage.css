@@ -34,3 +34,9 @@
   .wtp-exit { grid-template-columns: 1fr; }
   .wtp-exit:has(> :nth-child(2)) { grid-template-columns: 1fr 1fr; }
 }
+
+/* Above the phone layout the page grows with the window by --hero-scale, as every page does (its header bar is scaled
+   in HomePage.css). */
+@media (min-width: 761px) {
+  .hm.lgp > :not(.hm-bar) { zoom: var(--hero-scale, 1); }
+}
