@@ -17,7 +17,7 @@ Glass is for the floating chrome layer only. Content is a quiet surface. Never g
 | `menu` | glass | `Menu`; the confirmation dialog (`ConfirmDialog`) |
 | `sheet` | glass | `Drawer` |
 | `toast` | glass | `Toast` |
-| `tip` | glass | Tooltips in `Toolbar`, `Menu` and `Sidebar` |
+| `tip` | glass | Tooltips in `Toolbar`, `Menu` and `Sidebar`, the title page's `data-tip` tips, the `Spotlight` card (both through `TipShape`) |
 | `control` | glass | `Tabs` (the capsule), the title page's download progress button (`.acq-pbtn`). Its lit states — the tab and side rail capsules, lit icon buttons, the header search field and avatar — keep their own state washes, see below |
 | `panel` | content | `Surface` panel, `Panel`. Not lit: the sheen is for the controls inside it |
 | `tile` | content | `Surface` tile, `Tile` |
@@ -42,9 +42,11 @@ copying a fill, and the `control` role's lit state is the one place a component 
 58%) with `--glass-blur`, no dim underneath, `--radius-panel` and `--shadow-float`. Rows are 38px at
 `--fs-sm` in full ink, hover is a white 12% wash, icons stay muted.
 
-**Tips.** The side rail tooltip's opaque `17,17,17` at 94% is the canonical `tip` fill, and every tip now
-uses it: the toolbar tip and the menu triggers gave up their menu glass over a menu dim (and their
-blur) for it. Those two fills are opaque enough that the change is a tone, not a shape.
+**Tips.** Every tip is glass: a grey fill (`64,64,70` at 55%) under `blur(24px) saturate(1.8)`, a lit top edge
+(white 42%), a 16% hairline and a drop shadow. It is lighter than the page and the chrome under it, so a tip stands
+out; the old near-black `17,17,17` blended in (a user request). A tip that points at something draws the role through
+`TipShape`: one glass layer clipped to the box and its arrow, so the blur runs under the arrow too, with the line, the
+lit edge and the shadow drawn round the whole outline.
 
 ## Properties
 

@@ -29,10 +29,16 @@ const onResize = (change: () => void) => { window.addEventListener('resize', cha
 /** The window's card scale, for the width of a card's image. It changes in steps of 0.05 as the window resizes. */
 export const useWindowCardScale = () => useSyncExternalStore(onResize, readScaleStep, () => 1)
 
-/** Keeps `--window-scale` on the root, the window's card scale as a number, for CSS that cannot get a number from a
-    length (the Home hero's text and clear art are zoomed by it). It is set on each resize, outside React. */
-export function installWindowScale() {
-  const set = () => document.documentElement.style.setProperty('--window-scale', String(readWindowScale()))
+/** How much the window enlarges a hero's text, buttons and clear art: 60% of the card scale's growth, at most 1.2. At
+    the full card scale the hero reads too large on an ultrawide window. */
+export const heroScale = (cardScale: number) => Math.min(1.2, 1 + (cardScale - 1) * 0.6)
+/** The window's hero scale now. */
+export const readHeroScale = () => heroScale(readWindowScale())
+
+/** Keeps `--hero-scale` on the root, the hero scale as a number, for CSS that cannot get a number from a length (Home's
+    and the title page's hero text is zoomed by it). It is set on each resize, outside React. */
+export function installHeroScale() {
+  const set = () => document.documentElement.style.setProperty('--hero-scale', String(readHeroScale()))
   set()
   window.addEventListener('resize', set)
 }

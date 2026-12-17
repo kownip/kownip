@@ -77,13 +77,15 @@
   box-shadow: inset 0 1px 0 var(--mat-toast-edge), var(--mat-toast-shadow);
 }
 
-/* tip: the quiet label beside the side rail and below a toolbar control. No blur, no edge, no shadow. */
+/* tip: the label beside the side rail, below a toolbar control, or over a title page control. A tip that points at
+   something draws this role through TipShape, which clips it to the arrow's outline and draws the edge and shadow. */
 [data-material="tip"] {
   border-radius: var(--mat-tip-radius);
   background: var(--mat-all-live, var(--mat-tip-fill)) var(--mat-all-solid, var(--mat-tip-fallback));
   -webkit-backdrop-filter: var(--mat-all-live, var(--mat-tip-blur)) var(--mat-all-solid, none);
   backdrop-filter: var(--mat-all-live, var(--mat-tip-blur)) var(--mat-all-solid, none);
   border: 1px solid var(--mat-tip-line);
+  box-shadow: inset 0 1px 0 var(--mat-tip-edge), var(--mat-tip-shadow);
 }
 
 /* control: the tab capsule. A real border, a lit top hairline, no drop shadow. */

@@ -1,6 +1,6 @@
 // The status dialog of an episode (or a film) that is on the way: the download (its stage, what went wrong, the
 // release), where it is on the way to the library, and every action on it, in one place. The status pill on the selected row opens it, as does
-// Status… in the row's "…" menu.
+// Status in the row's "…" menu.
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import { DownloadIcon, Drawer, FolderIcon, LibraryIcon, ReleasesIcon, RequestsIcon, SearchIcon, VerifyIcon, WarningIcon, type MenuEntry } from '@kow/shared'
 import { ActivityIcon, statusMenu, useAcquisitionControls, type ActionGroup, type StatusAction } from './AcquisitionStatus'

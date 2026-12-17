@@ -1,5 +1,5 @@
 import type { ComponentType, ReactNode } from 'react'
-import { ColorScheme } from './ColorScheme'
+import { ColorPalette } from './ColorPalette'
 import { EmbeddedStyle } from './EmbeddedStyle'
 import { ReduceMotionControl, ReduceTransparencyControl, SurfaceStyle } from './Effects'
 import { PosterSize } from './PosterSize'
@@ -132,7 +132,7 @@ export const APPEARANCE: Tab[] = [
         title: 'Color',
         rows: [
           choice('mode', 'Mode', 'Light, dark, or whichever your device is using.', ['Light', 'Dark', 'System'], 'System'),
-          { id: 'accent', name: 'Color scheme', desc: 'The color of selections, links and progress, and the glow behind the glass.', control: <ColorScheme /> },
+          { id: 'accent', name: 'Color palette', desc: 'The colors of selections, links and progress, and the glow behind the glass.', control: <ColorPalette /> },
           choice('background', 'Background', 'What sits behind the glass.', ['Solid', 'Gradient', 'Artwork']),
           choice('radius', 'Corner radius', 'How round buttons, panels and cards are.', ['Sharp', 'Soft', 'Round'], 'Soft'),
         ],

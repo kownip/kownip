@@ -1,5 +1,5 @@
 import { backdropImageWidth, getConfig, imageWidthFor, posterSrc } from '@kow/shared'
-import { readWindowScale } from '../cardSize'
+import { readHeroScale } from '../cardSize'
 
 /* The pictures of a title page, asked of moss at the width each is drawn (see images.ts in shared). The title page and
    the prefetch that decodes the hero use the same functions, so they load the same address once. */
@@ -7,8 +7,8 @@ import { readWindowScale } from '../cardSize'
 /** A backdrop or a full-width still: the hero. */
 export const heroSrc = (url?: string) => posterSrc(url, getConfig().apiBase, backdropImageWidth())
 /** The clear art over the hero (at most 640px wide, times the window's scale: TitleDetail.css zooms the hero's text by
-    --window-scale, as Home does). */
-export const logoSrc = (url?: string) => posterSrc(url, getConfig().apiBase, imageWidthFor(640 * readWindowScale()))
+    --hero-scale, as Home does). */
+export const logoSrc = (url?: string) => posterSrc(url, getConfig().apiBase, imageWidthFor(640 * readHeroScale()))
 /** An episode's thumbnail in a list: 168px wide at its widest. */
 export const thumbSrc = (url?: string) => posterSrc(url, getConfig().apiBase, imageWidthFor(168))
 /** The still at the top of the episode details, as wide as the details (at most 640px). */

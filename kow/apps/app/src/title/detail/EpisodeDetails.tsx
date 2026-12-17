@@ -81,7 +81,7 @@ export function EpisodeDetails({ items, current, onStep, series, season, progres
           ) : forAdmin.length > 0 && (
             <HeroActions className="td-hero-acts">
               {forAdmin.flatMap((entry, i) => (typeof entry === 'object' && 'onSelect' in entry
-                ? [<HeroButton key={entry.label} primary={i === 0} disabled={entry.disabled} onClick={entry.onSelect}>{entry.icon}{entry.label.replace('…', '')}</HeroButton>]
+                ? [<HeroButton key={entry.label} primary={i === 0} disabled={entry.disabled} onClick={entry.onSelect}>{entry.icon}{entry.label}</HeroButton>]
                 : []))}
             </HeroActions>
           )}

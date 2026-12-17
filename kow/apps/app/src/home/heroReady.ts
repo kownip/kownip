@@ -2,7 +2,7 @@
 // them at once. Shared by the wide billboard and the phone hero.
 import { queryOptions, skipToken, type QueryClient } from '@tanstack/react-query'
 import { backdropImageWidth, getConfig, imageWidthFor, posterSrc, withImageWidth } from '@kow/shared'
-import { readWindowScale } from '../cardSize'
+import { readHeroScale } from '../cardSize'
 import { heroArtQuery } from '../queries/titles'
 import { readHomeCopy, type SavedHero } from './homeCopy'
 import type { HeroDetail, Title } from './model'
@@ -12,9 +12,9 @@ import type { HeroDetail, Title } from './model'
 export type ReadyHero = { detail?: { tagline?: string; overview?: string }; art?: string; logo?: string; backdrop?: string }
 
 /** The backdrop and the clear art of a title, asked of moss at the width this window draws them (the clear art grows
-    with the window: HomePage.css zooms the hero's text by --window-scale). */
+    with the window: HomePage.css zooms the hero's text by --hero-scale). */
 export const heroBackdropSrc = (url?: string) => withImageWidth(url, backdropImageWidth())
-export const heroLogoSrc = (url?: string) => withImageWidth(url, imageWidthFor(640 * readWindowScale()))
+export const heroLogoSrc = (url?: string) => withImageWidth(url, imageWidthFor(640 * readHeroScale()))
 
 const artOf = (backdrop?: string) => backdrop ? `url("${heroBackdropSrc(backdrop)}") center / cover` : undefined
 

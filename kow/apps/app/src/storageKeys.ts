@@ -11,6 +11,9 @@ export const PINS = defineKey<string[]>('kow.pins', [], (raw) =>
 /** How the search results show: a list or cards. */
 export const SEARCH_VIEW = defineKey<'list' | 'cards'>('kow.search.view', 'list', (raw) => (raw === 'list' || raw === 'cards' ? raw : undefined))
 
+/** How a series page lists its episodes: with pictures and descriptions, or as a compact table. */
+export const EPISODE_VIEW = defineKey<'list' | 'table'>('kow.episodes.view', 'list', (raw) => (raw === 'list' || raw === 'table' ? raw : undefined))
+
 /** The width of the libraries page's server pane, in px. */
 export const LIBRARIES_PANE = defineKey<number>('kow.libraries.pane', 240, (raw) => (typeof raw === 'number' && Number.isFinite(raw) ? raw : undefined))
 
@@ -27,7 +30,6 @@ export const APP_KEYS = {
   cardSize: 'kow-card-size',
   swipeActions: 'kow-swipe-actions',
   slashTip: 'kow.tip.slash',
-  titleOverviewPrefix: 'kownip.title.overview.',
   keyboardTipSeenPrefix: 'kow.keyboardTip.seen.',
   /** Home's one saved copy of its rows, one key for each server and user. */
   homeCopyPrefix: 'kow.home.copy:',

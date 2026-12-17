@@ -37,7 +37,7 @@ const FLAGS = {
 
 type Call = { method: string; path: string; body?: unknown }
 /** A fake moss: the flags, the film's settings, the preset (answered with `after`) and the writes (which can fail). */
-function server({ after = FLAGS, fail = '' }: { after?: typeof FLAGS; fail?: string } = {}) {
+function server({ flags = FLAGS, after = FLAGS, fail = '' }: { flags?: typeof FLAGS; after?: typeof FLAGS; fail?: string } = {}) {
   const calls: Call[] = []
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status })
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
@@ -46,7 +46,7 @@ function server({ after = FLAGS, fail = '' }: { after?: typeof FLAGS; fail?: str
     calls.push({ method, path, body: init?.body ? JSON.parse(String(init.body)) : undefined })
     if (path.endsWith('/auth/me')) return json(200, { id: 'u1', username: 'ada', display_name: 'Ada', is_admin: true })
     if (fail && `${method} ${path}` === fail) return json(500, { error: { code: 'internal', message: 'boom' } })
-    if (path === '/api/v1/admin/series/s1/monitoring') return json(200, method === 'POST' ? after : FLAGS)
+    if (path === '/api/v1/admin/series/s1/monitoring') return json(200, method === 'POST' ? after : flags)
     if (path === '/api/v1/admin/movies/m1/settings') return json(200, { id: 'm1', library_id: 'l1', monitored: true, profile_id: null, tags: [], path: null, minimum_availability: 'released' })
     if (method !== 'GET') return json(200, {})
     return json(404, { error: { code: 'not_found', message: 'no' } })
@@ -103,7 +103,47 @@ test('a preset kownip cannot preview is applied on Save, and a change made after
   expect(moss.writes()).toEqual([
     { method: 'POST', path: '/api/v1/admin/series/s1/monitoring', body: { preset: 'missing' } },
     { method: 'PATCH', path: '/api/v1/admin/seasons/se2', body: { monitored: false } },
+    { method: 'PUT', path: '/api/v1/admin/episodes/monitored', body: { ids: ['e3', 'e4'], monitored: false } },
   ])
+})
+
+test('while the series is off only its switch shows; turning an episode on turns its season on', async () => {
+  const off = { ...FLAGS, monitored: false, seasons: FLAGS.seasons.map((x) => ({ ...x, monitored: false })), episodes: FLAGS.episodes.map((x) => ({ ...x, monitored: false })) }
+  server({ flags: off })
+  mount(<SeriesMonitoringDialog series={{ id: 's1', title: 'Ashfall' }} onClose={vi.fn()} />)
+  const series = await screen.findByRole('switch', { name: 'Monitored' })
+  expect(screen.queryByRole('checkbox', { name: 'Monitor Season 1' })).toBeNull()
+  expect(screen.queryByRole('button', { name: /^Monitor: / })).toBeNull()
+  fireEvent.click(series)
+  expand('Season 1')
+  // One of two episodes on: the season turns on and its box is partly checked.
+  fireEvent.click(box('Monitor Season 1 episode 1'))
+  expect(box('Monitor Season 1').indeterminate).toBe(true)
+  expect(box('Monitor Season 2').checked).toBe(false)
+  // Off again: the hidden changes are dropped, so there is nothing to save.
+  fireEvent.click(series)
+  expect(screen.queryByRole('checkbox', { name: 'Monitor Season 1' })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+})
+
+test('the season box monitors every episode in the season, and a second click stops them all', async () => {
+  const moss = server()
+  const onClose = await openSeries()
+  expand('Season 1')
+  const season = box('Monitor Season 1')
+  expect(season.indeterminate).toBe(true)
+  fireEvent.click(season)
+  expect(box('Monitor Season 1').checked).toBe(true)
+  expect(box('Monitor Season 1 episode 2').checked).toBe(true)
+  fireEvent.click(box('Monitor Season 1'))
+  expect(box('Monitor Season 1').checked).toBe(false)
+  expect(box('Monitor Season 1').indeterminate).toBe(false)
+  expect(box('Monitor Season 1 episode 1').checked).toBe(false)
+  expect(box('Monitor Season 1 episode 2').checked).toBe(false)
+  fireEvent.click(box('Monitor Season 1'))
+  save()
+  await waitFor(() => expect(onClose).toHaveBeenCalled())
+  expect(moss.writes()).toEqual([{ method: 'PUT', path: '/api/v1/admin/episodes/monitored', body: { ids: ['e2'], monitored: true } }])
 })
 
 test('a refused save shows the error and keeps the dialog open with the changes', async () => {

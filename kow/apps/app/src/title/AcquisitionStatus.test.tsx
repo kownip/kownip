@@ -1,5 +1,5 @@
 // The title page's download and request status: the lane on a row, the selected row's progress button and actions, the
-// season chips' counts, the Download overview strip, the refresh after an import, and the phone's episode sheet.
+// season chips' counts in the table view, the refresh after an import, and the phone's episode sheet.
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClientProvider } from '@tanstack/react-query'
@@ -130,7 +130,7 @@ test('a failed import shows the reason, with Try another release and Retry impor
   await waitFor(() => expect(moss.actions()).toContainEqual({ method: 'DELETE', url: '/api/v1/admin/grabs/g1?blocklist=search' }))
 })
 
-test('the "…" menu holds every action of the selected row, and Status… opens the status dialog', async () => {
+test('the "…" menu holds every action of the selected row, and Status opens the status dialog', async () => {
   server(true, importFailed)
   mount()
   const sel = await selectRow('1-2')
@@ -142,8 +142,8 @@ test('the "…" menu holds every action of the selected row, and Status… opens
     if (name?.startsWith('Status:')) continue
     expect(names).toContain(name)
   }
-  expect(names).toContain('Details…')
-  fireEvent.click(within(menu).getByRole('menuitem', { name: 'Status…' }))
+  expect(names).toContain('Details')
+  fireEvent.click(within(menu).getByRole('menuitem', { name: 'Status' }))
   expect(await screen.findByRole('dialog', { name: /E2/ })).toBeInTheDocument()
 })
 
@@ -187,27 +187,18 @@ test('the actions follow the stage: Pause while it downloads, nothing to cancel 
   expect(within(sel).queryByRole('button', { name: 'Pause download' })).toBeNull()
 })
 
-test('Download overview: More turns the strip on, the setting is kept per user, and × hides it', async () => {
+test('the table view counts each season on its chip and says how many are in the library and on the way; the list does not', async () => {
   server(true, downloading)
   mount()
-  // Off: the chips carry no counts, bars or checks.
+  // The list: the chips carry no counts, bars or checks.
   const chip = await screen.findByRole('button', { name: 'Season 1' })
   expect(chip).not.toHaveTextContent('1/3')
   expect(chip.querySelector('.acq-chipbar')).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Season 2' }).querySelector('.acq-count')).not.toBeInTheDocument()
-  expect(screen.queryByRole('region', { name: 'Download overview' })).not.toBeInTheDocument()
-  fireEvent.click(screen.getByRole('button', { name: 'More actions' }))
-  const entry = screen.getByRole('menuitemcheckbox', { name: 'Download overview' })
-  expect(entry).toHaveAttribute('aria-checked', 'false')
-  fireEvent.click(entry)
-  const strip = await screen.findByRole('region', { name: 'Download overview' })
-  expect(screen.getByRole('button', { name: 'Season 1, 1 of 3' })).toHaveTextContent('1/3')
-  expect(strip).toHaveTextContent('Season 1 · 1 of 3 in the library · 1 on the way')
-  expect([...strip.querySelectorAll('.acq-seg')].map((s) => s.getAttribute('data-state'))).toEqual(['owned', 'downloading', 'none', 'none'])
-  expect(localStorage.getItem('kownip.title.overview.u1')).toBe('on')
-  fireEvent.click(within(strip).getByRole('button', { name: 'Hide download overview' }))
-  await waitFor(() => expect(screen.queryByRole('region', { name: 'Download overview' })).not.toBeInTheDocument())
-  expect(localStorage.getItem('kownip.title.overview.u1')).toBeNull()
+  fireEvent.click(await screen.findByRole('radio', { name: 'Table' }))
+  expect(await screen.findByRole('button', { name: 'Season 1, 1 of 3' })).toHaveTextContent('1/3')
+  await waitFor(() => expect(document.querySelector('.td-count')).toHaveTextContent('1 of 3 in the library · 1 on the way'))
+  localStorage.removeItem('kow.episodes.view')
 })
 
 test('when a grab goes away the episodes are read again, and the imported row says Added just now', async () => {

@@ -94,7 +94,7 @@ test('an edge moves with the arrow keys, and Save sends only the kind that chang
   await waitFor(() => expect(calls).toEqual([{
     method: 'PUT', path: '/api/v1/admin/segments/files/f1/intro', body: { spans: [{ start_ms: 31_000, end_ms: 80_000, final: false }] },
   }]))
-  expect(await screen.findByRole('dialog', { name: 'Intro and credits' })).toBeInTheDocument()
+  expect(await screen.findByRole('dialog', { name: 'Intro/Credits' })).toBeInTheDocument()
   expect(onClose).not.toHaveBeenCalled()
 })
 
@@ -179,7 +179,7 @@ test('several versions are named, and Escape goes back to the times', async () =
   await openEditor(2)
   expect(screen.getByText(/This episode has 2 versions/)).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'Back to intro and credits' }))
-  expect(await screen.findByRole('dialog', { name: 'Intro and credits' })).toBeInTheDocument()
+  expect(await screen.findByRole('dialog', { name: 'Intro/Credits' })).toBeInTheDocument()
 })
 
 test('two fingers moving apart zoom the timeline in, and together zoom it out', async () => {

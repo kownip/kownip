@@ -13,7 +13,7 @@ export function titleActionGroups(kind: 'movie' | 'series', acquisition: boolean
     [
       { id: 'files', label: kind === 'series' ? 'Manage Episodes' : 'Manage Files', icon: <FileVideoIcon /> },
       { id: 'history', label: 'History', icon: <HistoryIcon /> },
-      ...(kind === 'series' ? [{ id: 'segments' as const, label: 'Intro and Credits', icon: <ScanIcon /> }] : []),
+      ...(kind === 'series' ? [{ id: 'segments' as const, label: 'Intro/Credits', icon: <ScanIcon /> }] : []),
     ],
     [
       { id: 'monitoring', label: kind === 'series' ? 'Series Monitoring' : 'Monitoring', icon: <BookmarkIcon />, acquisition: true },

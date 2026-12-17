@@ -1,11 +1,13 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { InfoIcon, ScanIcon, isKeyboardInput, useAuth, scrollBehavior, reducedMotion, type MenuEntry } from '@kow/shared'
+import { BookmarkIcon, BookmarkOffIcon, CheckIcon, Checkbox, ChevronIcon, ScanIcon, SearchIcon, isKeyboardInput, useAuth, scrollBehavior, reducedMotion, type MenuEntry } from '@kow/shared'
 import { seriesResumeQuery } from '../../queries/titles'
+import { titleFilesQuery } from '../../queries/titleAdmin'
+import { DeleteEpisodeDialog } from './DeleteEpisodeDialog'
 import { type Progress } from '../playback'
-import { useSeriesMonitoring } from '../Monitoring'
+import { useEpisodeMonitorToggle, useSeriesMonitoring } from '../Monitoring'
 import { episodeActivity, useAcquisitionActions, useImportRefresh, useTitleAcquisition } from '../acquisition'
-import { ChipCount, OverviewStrip, segmentLabel, segmentState, type SeasonCount } from '../AcquisitionStatus'
+import { ChipCount, type SeasonCount } from '../AcquisitionStatus'
 import { usePhoneLayout } from '../../phone/PhoneChrome'
 import { mainFile } from '../titleMore'
 import { SegmentsDialog } from '../SegmentsDialog'
@@ -13,29 +15,38 @@ import { type SwipeChoices } from '../SwipeRow'
 import { useSwipes, type SwipeSlot } from '../swipeActions'
 import { type Episode, type EpisodeListItem, type OwnedEpisode, type Play, type RowMonitor, type Season, type Series, episodeEyebrow, episodeKey, episodePlace, isOwned, seasonName } from './model'
 import { useEpisodeSearches } from './episodeSearches'
-import { useListAfterPage, useListedSeasons, useSeriesGuide, useWatchedToggle } from './hooks'
+import { useEpisodesWatched, useListAfterPage, useListedSeasons, useSeriesGuide, useWatchedToggle } from './hooks'
 import { EpisodeDetails, SeasonDetails, episodeLinks, seasonCurrent } from './EpisodeDetails'
 import { EpisodeSheet, PhoneEpisodeRow, SWIPE_KEYS, episodeSwipe } from './PhoneEpisode'
-import { EpisodeRow, MissingRow, revealRow } from './EpisodeRow'
+import { EpisodeRow, MissingRow, revealRow, type ClickMods } from './EpisodeRow'
+import { EpisodeTable } from './EpisodeTable'
+import { useSegmentSeries, type AdminSegment, type SegmentKind } from '../../queries/segments'
+import { type EpisodeSegments } from './segmentSummary'
+import { EpisodeSelectionBar, type SelectionAction } from './EpisodeSelectionBar'
+import { type EpisodeView } from './EpisodeViewSwitch'
+import { clickKind, extendMarks, noMarks, type Marks } from './selection'
 
 let returningEpisode: { seriesId: string; season: number; episodeId: string } | undefined
 
-/** The list position where a row rests: near the top, with the episode before it showing above. */
+/** The list position where a row rests: a little below the top, with the two episodes before it showing above (one,
+    or none, near the start of the list). */
 const restTop = (row: HTMLElement) => {
-  const before = row.previousElementSibling
-  return before instanceof HTMLElement ? Math.max(0, before.offsetTop - 12) : 0
+  const one = row.previousElementSibling
+  const above = one?.previousElementSibling ?? one
+  return above instanceof HTMLElement ? Math.max(0, above.offsetTop - 12) : 0
 }
 
 /** Season chips directly above a scrolling episode list. The list opens with the episode to watch near the top
     and fades before its top and bottom edges. */
-export function SeasonList({ series, progress, progressPending, play, onCurrent, focus, reveal, fillViewport, overview }: {
+export function SeasonList({ series, progress, progressPending, play, onCurrent, focus, reveal, fillViewport, view = 'list', viewSwitch }: {
   series: Series; progress: Map<string, Progress>; progressPending: boolean; play: Play
   onCurrent: (ep: OwnedEpisode, season: Season) => void; focus?: Episode
   /** Scroll the page down to the episode once the list is ready (arriving from Continue watching or an episode link). */
   reveal?: boolean
   fillViewport: boolean
-  /** The Download overview strip under the chips: shown or not, and the switch (its × turns it off). */
-  overview?: { shown: boolean; setShown: (on: boolean) => void }
+  /** How the episodes are listed, and the switch between the views (shown beside the count while the hero is open; the
+      collapsed hero holds it in its header). */
+  view?: EpisodeView; viewSwitch?: ReactNode
 }) {
   const guide = useSeriesGuide(series.id)
   const listed = useListedSeasons(series)
@@ -55,18 +66,23 @@ export function SeasonList({ series, progress, progressPending, play, onCurrent,
   }
   const monitoring = useSeriesMonitoring(series.id)
   const searches = useEpisodeSearches(series, monitoring)
+  const toggleMonitor = useEpisodeMonitorToggle(series.id)
   /** The episode whose Intro and credits dialog is open. */
   const [segmentsOf, setSegmentsOf] = useState<EpisodeListItem>()
+  /** The episode whose Delete confirm is open. */
+  const [deleting, setDeleting] = useState<OwnedEpisode>()
+  /** An administrator's Delete for an episode with a file, last in its menu. */
+  const deleteOf = (e: EpisodeListItem) => (admin && isOwned(e) && e.files.length > 0 ? () => setDeleting(e) : undefined)
   /** An administrator's entries for an episode: the searches, then Intro and credits when the episode has a file. */
   const adminEntries = (e: EpisodeListItem): MenuEntry[] => [
     ...searches.entries(e),
-    ...(admin && isOwned(e) && mainFile(e.files) ? [{ label: 'Intro and credits…', icon: <ScanIcon />, onSelect: () => setSegmentsOf(e) }] : []),
+    ...(admin && isOwned(e) && mainFile(e.files) ? [{ label: 'Intro/Credits', icon: <ScanIcon />, onSelect: () => setSegmentsOf(e) }] : []),
   ]
   const swipeSettings = useSwipes()
   const toggleWatched = useWatchedToggle()
   /** An administrator's dimming for a row; nothing for anyone else. */
   const monitorOf = (e: EpisodeListItem): RowMonitor | undefined =>
-    monitoring.on ? { unmonitored: !monitoring.wanted(e.season_number, e.number) } : undefined
+    monitoring.on ? { unmonitored: !monitoring.wanted(e.season_number, e.number), off: monitoring.off(e.season_number, e.number) } : undefined
   // Until the guide arrives the chips come from the seasons the series itself lists; specials go last, as moss orders them.
   const seasons: Season[] = guide.data?.seasons ?? listed.toSorted((a, b) => (a.number || Infinity) - (b.number || Infinity))
   const resume = useQuery(seriesResumeQuery(series.id))
@@ -79,15 +95,29 @@ export function SeasonList({ series, progress, progressPending, play, onCurrent,
   const settled = !!guide.data && !progressPending
   // The episode to watch: one part way through, else the first not yet watched, else the first. One the server lacks cannot be it.
   const current = seasonCurrent(items, progress)
-  const [picked, setPicked] = useState<{ season?: number; id: string }>()
+  /** The episode that is open. An `id` of undefined is a pick that closed the open one. */
+  const [picked, setPicked] = useState<{ season?: number; id?: string }>()
   const selectedId = picked && picked.season === season?.number ? picked.id : (numberOf(focus?.season_id) === season?.number ? focus?.id : undefined) ?? current?.id
   /** The key of the episode whose details are open: its id, or "season-number" for one the server does not hold. */
   const [details, setDetails] = useState<string>()
   /** The number of the season whose details are open (from the info button on its chip). */
   const [seasonInfo, setSeasonInfo] = useState<number>()
   const phone = usePhoneLayout()
+  /** The table is an administrator's view, on a phone too. */
+  const table = admin && view === 'table'
+  /** Intro and credits found for each episode, for the table (the admin answer covers the regular seasons). */
+  const segmentData = useSegmentSeries(table ? series.id : undefined)
+  // The quality names of the files, for the table's Status column.
+  const files = useQuery({ ...titleFilesQuery({ kind: 'series', id: series.id }), enabled: table })
+  const quality = new Map((files.data?.items ?? []).flatMap((f) => (f.quality ? [[f.id, f.quality.name] as const] : [])))
+  /** The episodes marked (shift, cmd or ctrl click; the check boxes of the table) for an action on all of them. */
+  const [marks, setMarks] = useState<Marks>(noMarks)
+  const marked = marks.season === season?.number ? marks.keys : noMarks.keys
+  /** The row that a press (before its focus) found open: a click on it closes it again. */
+  const pressed = useRef<{ key: string; openId?: string }>(undefined)
+  const markWatched = useEpisodesWatched()
   const [sheet, setSheet] = useState<EpisodeListItem>()
-  const scroller = useRef<HTMLUListElement>(null)
+  const scroller = useRef<HTMLElement>(null)
   const stopFollowing = useRef<() => void>(() => {})
   const placed = useRef<number | undefined>(undefined)
   const revealed = useRef(false)
@@ -96,6 +126,24 @@ export function SeasonList({ series, progress, progressPending, play, onCurrent,
   const [held, setHeld] = useState(0)
 
   useEffect(() => () => stopFollowing.current(), [])
+  // Escape clears the marks and keeps the key: the page (Escape is Back) and the title sheet (a dialog) do not also
+  // close. The listener captures, so it runs before the page's listener and before the dialog closes. A menu, a text
+  // field or a dialog over the list keeps the key.
+  const anyMarked = marked.size > 0
+  useEffect(() => {
+    if (!anyMarked) return
+    const clear = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
+      if (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable]')) return
+      if (document.querySelector('[role="menu"]')) return
+      const top = [...document.querySelectorAll('dialog[open]')].at(-1)
+      if (top && !(scroller.current && top.contains(scroller.current))) return
+      event.preventDefault()
+      setMarks(noMarks)
+    }
+    document.addEventListener('keydown', clear, true)
+    return () => document.removeEventListener('keydown', clear, true)
+  }, [anyMarked])
   // The list is keyed by season, so a new season is a new element.
   useListAfterPage(scroller, !fillViewport && !phone, season?.number)
 
@@ -187,6 +235,28 @@ export function SeasonList({ series, progress, progressPending, play, onCurrent,
   }
 
   /** A click on a row selects it and brings it to its resting place, with the season chips under the bar. */
+  const closeOpen = () => { if (season) setPicked({ season: season.number, id: undefined }) }
+
+  /** `open` is the episode that was open before the click (a mouse press focuses its row, which opens it). */
+  const mark = (key: string, how: 'range' | 'toggle', open = selectedId) => {
+    if (!season) return
+    const next = extendMarks(items.map(episodeKey), marked, marks.season === season.number ? marks.anchor : undefined, table ? undefined : open, key, how)
+    setMarks({ season: season.number, keys: next.keys, anchor: next.anchor })
+    closeOpen()
+  }
+
+  /** A click on a row: shift or cmd/ctrl marks it, a plain click opens it (or closes it when it was open). */
+  const choose = (key: string, ev: ClickMods) => {
+    const how = clickKind(ev)
+    const openId = pressed.current?.key === key ? pressed.current.openId : selectedId
+    pressed.current = undefined
+    if (how !== 'plain') return mark(key, how, openId)
+    const wasOpen = openId === key
+    if (marked.size) setMarks(noMarks)
+    if (wasOpen) closeOpen()
+    else pick(key)
+  }
+
   const pick = (id: string) => {
     const row = select(id)
     const el = scroller.current
@@ -230,7 +300,8 @@ export function SeasonList({ series, progress, progressPending, play, onCurrent,
       })
     }
     const set = () => {
-      const first = el.querySelector<HTMLElement>('[data-ep]')
+      // In the table the rows pass under the pinned header row at once; in the list, once the first row has gone by.
+      const first = table ? undefined : el.querySelector<HTMLElement>('[data-ep]')
       el.toggleAttribute('data-top', el.scrollTop > (first?.offsetTop ?? 0) + 4)
       el.toggleAttribute('data-end', el.scrollTop + el.clientHeight < el.scrollHeight - 4)
     }
@@ -239,13 +310,33 @@ export function SeasonList({ series, progress, progressPending, play, onCurrent,
     const watch = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(set)
     watch?.observe(el)
     return () => { watch?.disconnect(); el.removeEventListener('scroll', set) }
-  }, [settled, season?.number, selectedId, reveal, focus, series.id])
+  }, [settled, season?.number, selectedId, reveal, focus, series.id, table])
 
   if (!season) return null
+  const onRowFocus = (key: string) => { stopFollowing.current(); setPicked({ season: season.number, id: key }); if (isKeyboardInput()) followFocused() }
   const chooseSeason = (n: number) => {
     if (n === season.number) return
+    setMarks(noMarks)
     setHeld(scroller.current?.offsetHeight ?? 0); setSeasonDirection(n < season.number ? -1 : 1); setChosen(n)
   }
+  const markedItems = items.filter((e) => marked.has(episodeKey(e)))
+  const seasonCount = countOf(season.number)
+  const allMarked = items.length > 0 && markedItems.length === items.length
+  const markAll = (on: boolean) => setMarks(on ? { season: season.number, keys: new Set(items.map(episodeKey)) } : noMarks)
+  const ownedMarked = markedItems.filter(isOwned)
+  const allWatched = ownedMarked.length > 0 && ownedMarked.every((e) => progress.get(e.id)?.watched)
+  /** The marked episodes' Search (an administrator's): the ones that have it and are not searching already. */
+  const searchesOf = markedItems.flatMap((e) => { const entry = searches.entries(e)[0]; return entry && entry !== 'separator' && 'onSelect' in entry && !entry.disabled ? [entry.onSelect] : [] })
+  /** The marked episodes' monitoring (an administrator's, while the series is monitored): Monitor while one of them is
+      left out of search, else Unmonitor. */
+  const monitorable = monitoring.series ? markedItems.filter((e) => monitoring.episode(e.season_number, e.number)) : []
+  const allMonitored = monitorable.length > 0 && monitorable.every((e) => !monitoring.off(e.season_number, e.number))
+  /** What applies to the marked episodes: an action shows when at least one of them can take it. */
+  const bulkActions: SelectionAction[] = [
+    ...(monitorable.length ? [{ key: 'monitor', label: allMonitored ? 'Unmonitor' : 'Monitor', icon: allMonitored ? <BookmarkOffIcon /> : <BookmarkIcon />, onSelect: () => void toggleMonitor(season.number, monitorable.map((e) => e.number), !allMonitored) }] : []),
+    ...(searchesOf.length ? [{ key: 'search', label: 'Search', icon: <SearchIcon />, onSelect: () => searchesOf.forEach((run) => run()) }] : []),
+    ...(ownedMarked.length ? [{ key: 'watched', label: allWatched ? 'Mark unwatched' : 'Mark watched', icon: <CheckIcon />, onSelect: () => void markWatched(ownedMarked, !allWatched, progress) }] : []),
+  ]
   // The sheet follows the list: an episode that arrives while its sheet is open turns into the owned one.
   const sheetEp = sheet && ((guide.data?.items ?? []).find((e) => e.season_number === sheet.season_number && e.number === sheet.number) ?? sheet)
   return (
@@ -253,44 +344,54 @@ export function SeasonList({ series, progress, progressPending, play, onCurrent,
       <div className="td-lhead">
         <div className="td-chips" role="group" aria-label="Season">
           {seasons.map((s) => {
-            // The counts, bars and checks belong to the Download overview: they show only while it is on.
-            const count = overview?.shown ? countOf(s.number) : undefined
+            // The counts, bars and checks belong to the table, an administrator's view for work on the library.
+            const count = table ? countOf(s.number) : undefined
             const on = s.number === season.number
             return (
               <span key={s.number} className="td-chip-slot" data-on={on || undefined}>
-                {/* On a phone the whole chosen chip opens the season's details (the info button is a small target there). */}
+                {/* The chosen chip opens the season's details. */}
                 <button type="button" className={`td-chip quiet${count ? ' acq-chip' : ''}`} data-material="control" aria-pressed={on}
                   aria-label={count ? `${seasonName(s)}, ${count.owned} of ${count.total}` : undefined}
-                  aria-haspopup={phone && on ? 'dialog' : undefined}
-                  onClick={() => (phone && on ? setSeasonInfo(s.number) : chooseSeason(s.number))}>
+                  aria-haspopup={on ? 'dialog' : undefined} data-tip={on ? 'Click for season info' : undefined} data-tip-side="top"
+                  onClick={() => (on ? setSeasonInfo(s.number) : chooseSeason(s.number))}>
                   {seasonName(s)}{count && <ChipCount count={count} />}
                 </button>
-                {/* The chosen chip grows an info button that opens the season's details. */}
-                <button type="button" className="td-chip-info" aria-label={`About ${seasonName(s)}`} inert={!on} tabIndex={on ? undefined : -1}
-                  onClick={() => setSeasonInfo(s.number)}><InfoIcon /></button>
               </span>
             )
           })}
         </div>
-        <span className="td-count">{items.length} {items.length === 1 ? 'episode' : 'episodes'}</span>
+        <span className="td-lhead-end">
+          {/* A phone's table has no header row: the box that marks all sits before the count. */}
+          {table && phone && <Checkbox aria-label="Select all episodes" checked={allMarked} indeterminate={!allMarked && marked.size > 0} onChange={() => markAll(!allMarked)} />}
+          <span className="td-count">{table && seasonCount ? <SeasonSummary count={seasonCount} /> : <>{items.length} {items.length === 1 ? 'episode' : 'episodes'}</>}</span>
+          {(phone || !fillViewport) && viewSwitch}
+        </span>
       </div>
-      {overview?.shown && countOf(season.number) && (
-        <OverviewStrip name={seasonName(season)} count={countOf(season.number)!} compact={phone} onClose={() => overview.setShown(false)}
-          segments={items.map((e) => {
-            const { state, progress: share } = segmentState(isOwned(e), isOwned(e) ? null : activityOf(e))
-            return { key: episodeKey(e), label: segmentLabel(e.number, e.title ?? '', state, share), state, progress: share }
-          })} />
-      )}
       {guide.isError && <p className="tp-error" role="alert">The episodes could not be loaded.</p>}
-      <ul key={season.number} ref={scroller} className="td-scroll" data-season-transition={settled && seasonDirection ? (seasonDirection > 0 ? 'forward' : 'backward') : undefined} style={settled || fillViewport ? undefined : { minHeight: held }}>
+      {table ? (
+        <div key={season.number} ref={scroller as RefObject<HTMLDivElement>} className="td-scroll td-scroll--table" data-season-transition={settled && seasonDirection ? (seasonDirection > 0 ? 'forward' : 'backward') : undefined} style={settled || fillViewport ? undefined : { minHeight: held }}>
+          <EpisodeTable items={items} marks={marked} onMark={(key, how) => mark(key, how)} onMarkAll={markAll}
+            progress={progress} eyebrow={(e) => episodeEyebrow(series.title, season, e)} play={play} monitorOf={monitorOf} adminEntries={adminEntries} searching={searches.searching} activityOf={activityOf}
+            quality={quality} segments={season.number > 0 ? foundSegments(segmentData.data) : undefined}
+            onSegments={setSegmentsOf} onMonitor={monitoring.series ? (e, on) => void toggleMonitor(e.season_number, [e.number], on) : undefined} onSearch={searches.run} onDelete={deleteOf} onDetails={(key) => { if (!phone) return setDetails(key); const e = items.find((i) => episodeKey(i) === key); if (e) setSheet(e) }} />
+        </div>
+      ) : (
+      <ul key={season.number} ref={scroller as RefObject<HTMLUListElement>} className="td-scroll" data-season-transition={settled && seasonDirection ? (seasonDirection > 0 ? 'forward' : 'backward') : undefined} style={settled || fillViewport ? undefined : { minHeight: held }}
+        onMouseDownCapture={(event) => {
+          const key = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-ep]')?.dataset.ep : undefined
+          if (event.shiftKey) event.preventDefault() // no text range between the rows
+          pressed.current = key ? { key, openId: selectedId } : undefined
+        }}>
         {phone ? items.map((e) => <PhoneEpisodeRow key={isOwned(e) ? e.id : `${e.season_number}-${e.number}`} ep={e} progress={isOwned(e) ? progress.get(e.id) : undefined} onOpen={() => setSheet(e)} monitor={monitorOf(e)} swipes={swipesOf(e)}
           acq={activityOf(e)} searching={searches.searching(e)} justAdded={justAdded(e.season_number, e.number)} />)
-        : items.map((e) => !isOwned(e) ? <MissingRow key={episodeKey(e)} ep={e} eyebrow={episodeEyebrow(series.title, season, e)} monitor={monitorOf(e)} searches={searches.entries(e)} searching={searches.searching(e)} acq={activityOf(e)} admin={admin} actions={acqActions} onChoose={searches.choose(e)} selected={episodeKey(e) === selectedId} onSelect={() => pick(episodeKey(e))} onFocus={() => { stopFollowing.current(); setPicked({ season: season.number, id: episodeKey(e) }); if (isKeyboardInput()) followFocused() }} onDetails={() => setDetails(episodeKey(e))} /> : (
-          <EpisodeRow key={e.id} ep={e} monitor={monitorOf(e)} adminEntries={adminEntries(e)} searching={searches.searching(e)} acq={activityOf(e)} admin={admin} actions={acqActions} justAdded={justAdded(e.season_number, e.number)} progress={progress.get(e.id)} eyebrow={episodeEyebrow(series.title, season, e)} selected={e.id === selectedId} play={play}
-            onSelect={() => pick(e.id)} onFocus={() => { stopFollowing.current(); setPicked({ season: season.number, id: e.id }); if (isKeyboardInput()) followFocused() }} onDetails={() => setDetails(e.id)} rememberReturn={() => { returningEpisode = { seriesId: series.id, season: season.number, episodeId: e.id } }} />
+        : items.map((e) => !isOwned(e) ? <MissingRow key={episodeKey(e)} ep={e} eyebrow={episodeEyebrow(series.title, season, e)} monitor={monitorOf(e)} searches={searches.entries(e)} searching={searches.searching(e)} acq={activityOf(e)} admin={admin} actions={acqActions} onChoose={searches.choose(e)} selected={episodeKey(e) === selectedId} marked={marked.has(episodeKey(e))} onSelect={(ev) => choose(episodeKey(e), ev)} onFocus={() => onRowFocus(episodeKey(e))} onDetails={() => setDetails(episodeKey(e))} /> : (
+          <EpisodeRow key={e.id} ep={e} monitor={monitorOf(e)} adminEntries={adminEntries(e)} onDelete={deleteOf(e)} searching={searches.searching(e)} acq={activityOf(e)} admin={admin} actions={acqActions} justAdded={justAdded(e.season_number, e.number)} progress={progress.get(e.id)} eyebrow={episodeEyebrow(series.title, season, e)} selected={e.id === selectedId} marked={marked.has(e.id)} play={play}
+            onSelect={(ev) => choose(e.id, ev)} onFocus={() => onRowFocus(e.id)} onDetails={() => setDetails(e.id)} rememberReturn={() => { returningEpisode = { seriesId: series.id, season: season.number, episodeId: e.id } }} />
         ))}
       </ul>
-      {phone && sheetEp && <EpisodeSheet ep={sheetEp} season={season} adminEntries={adminEntries(sheetEp)} links={(full) => episodeLinks(series, sheetEp, full)} progress={isOwned(sheetEp) ? progress.get(sheetEp.id) : undefined} eyebrow={episodeEyebrow(series.title, season, sheetEp)} play={play} onClose={() => setSheet(undefined)}
+      )}
+      {table && <SeasonSteps seasons={seasons} current={season.number} onStep={chooseSeason} />}
+      {phone && sheetEp && <EpisodeSheet ep={sheetEp} season={season} adminEntries={adminEntries(sheetEp)} onDelete={deleteOf(sheetEp)} links={(full) => episodeLinks(series, sheetEp, full)} progress={isOwned(sheetEp) ? progress.get(sheetEp.id) : undefined} eyebrow={episodeEyebrow(series.title, season, sheetEp)} play={play} onClose={() => setSheet(undefined)}
         acq={activityOf(sheetEp)} admin={admin} actions={acqActions} onChoose={searches.choose(sheetEp)}
         rememberReturn={isOwned(sheetEp) ? () => { returningEpisode = { seriesId: series.id, season: season.number, episodeId: sheetEp.id } } : undefined} />}
       {!phone && details && items.some((e) => episodeKey(e) === details) && <EpisodeDetails items={items} current={details} onStep={(key) => { setDetails(key); select(key) }} series={series} season={season} progress={progress} play={play}
@@ -300,7 +401,13 @@ export function SeasonList({ series, progress, progressPending, play, onCurrent,
           onStep={(n) => { setSeasonInfo(n); chooseSeason(n) }} onClose={() => setSeasonInfo(undefined)}
           rememberReturn={(n, id) => { returningEpisode = { seriesId: series.id, season: n, episodeId: id } }} />
       )}
+      {(!phone || table) && markedItems.length > 0 && <EpisodeSelectionBar count={markedItems.length} actions={bulkActions} onClear={() => setMarks(noMarks)} />}
       {searches.dialog}
+      {deleting && (
+        <DeleteEpisodeDialog seriesId={series.id} name={`${episodePlace(season, deleting.number)}${deleting.title ? ` · ${deleting.title}` : ''}`}
+          fileIds={deleting.files.map((f) => f.id)} monitored={monitoring.wanted(deleting.season_number, deleting.number) && monitoring.on}
+          onClose={() => { setDeleting(undefined); setSheet(undefined) }} />
+      )}
       {segmentsOf?.id && mainFile(segmentsOf.files) && (
         <SegmentsDialog series={series} onClose={() => setSegmentsOf(undefined)} episode={{
           id: segmentsOf.id, season: segmentsOf.season_number, fileId: mainFile(segmentsOf.files)!.id, fileCount: segmentsOf.files.length,
@@ -308,5 +415,45 @@ export function SeasonList({ series, progress, progressPending, play, onCurrent,
         }} />
       )}
     </section>
+  )
+}
+
+/** The intro and credits found for each episode id, from the series' segment answer; undefined while it loads. */
+function foundSegments(data: ReturnType<typeof useSegmentSeries>['data']): ReadonlyMap<string, EpisodeSegments> | undefined {
+  if (!data) return undefined
+  // An episode with several files: the segments and hand-set kinds of all of them.
+  const found = new Map<string, { segments: AdminSegment[]; locked_kinds: SegmentKind[] }>()
+  for (const e of data.episodes) {
+    const held = found.get(e.episode_id) ?? { segments: [], locked_kinds: [] }
+    held.segments.push(...e.segments)
+    held.locked_kinds.push(...e.locked_kinds)
+    found.set(e.episode_id, held)
+  }
+  return found
+}
+
+/** The table's count: "18 of 24 in the library", then how many are on the way. Unaired episodes are not counted. */
+function SeasonSummary({ count }: { count: SeasonCount }) {
+  return <>{count.owned} of {count.total} in the library{count.coming > 0 && <> · <span className="td-count-coming">{count.coming} on the way</span></>}</>
+}
+
+/** Under the table: the seasons before and after this one, in the chips' order, for a quick step. The page goes back
+    up to the chips, so the new season starts at its first episode (a collapsed hero scrolls the list itself, which starts
+    at the top). */
+function SeasonSteps({ seasons, current, onStep }: { seasons: readonly Season[]; current: number; onStep: (n: number) => void }) {
+  const at = seasons.findIndex((s) => s.number === current)
+  const before = at > 0 ? seasons[at - 1] : undefined
+  const after = at >= 0 ? seasons[at + 1] : undefined
+  if (!before && !after) return null
+  const step = (n: number) => (event: MouseEvent<HTMLElement>) => {
+    const head = event.currentTarget.closest('.td:not([data-hero-collapsed])')?.querySelector('.td-lhead')
+    onStep(n)
+    head?.scrollIntoView?.({ block: 'start', behavior: scrollBehavior() })
+  }
+  return (
+    <nav className="td-season-steps" aria-label="Seasons">
+      {before && <button type="button" className="td-season-step td-season-step-back quiet" data-material="control" onClick={step(before.number)}><ChevronIcon />{seasonName(before)}</button>}
+      {after && <button type="button" className="td-season-step quiet" data-material="control" onClick={step(after.number)}>{seasonName(after)}<ChevronIcon /></button>}
+    </nav>
   )
 }

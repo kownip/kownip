@@ -1,5 +1,5 @@
 // The title's information modal: a film or series that no library holds (from a search result, the header's Search or
-// `#/discover/:id`), or one a library holds (a search result in a library, the title page's clearart and its Get Info…).
+// `#/discover/:id`), or one a library holds (a search result in a library, the title page's clearart and its Get Info).
 // It is laid out as a request site's title page: the backdrop behind the top, the poster with the title, the seasons
 // and genres and the request buttons beside it; under them the overview, the key crew, the cast and the seasons, and a
 // table of facts with links out at the side. The panel takes the poster's colour. The stored row
@@ -14,7 +14,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Drawer, HeroActions, HeroButton, getConfig, imageWidthFor, posterSrc, titleDetailsQuery, titleMetadataQuery, usePhoneLayout, type SearchHit, type components } from '@kow/shared'
 import { CrewFolds, EpisodeFacts, Fold } from '../title/EpisodeFacts'
 import { heroSrc } from '../title/titleImages'
-import { usePosterTint } from '../title/posterTint'
+import { usePosterTintState } from '../title/posterTint'
 import { RequestDialog } from './RequestDialog'
 import { openRequest, requestRefusal, requestStateText, seasonFacts, seasonName, useCreateRequest, useRequestInFlight } from './requests'
 import { cancelRequest, myRequestsQuery } from '../queries/requests'
@@ -85,18 +85,24 @@ function keyCrew(crew: Credit[] = []): [string, string][] {
   return [...jobs].slice(0, MAX_CREW).map(([job, names]) => [job, names.join(', ')])
 }
 
-/** The last address given whose picture has loaded, so the art never goes blank while the next one loads. */
-function useLoaded(src: string | undefined): string | undefined {
+/** The last address given whose picture has loaded, so the art never goes blank while the next one loads, and whether
+    the current address is done (loaded or failed). */
+function useLoaded(src: string | undefined): { src?: string; done: boolean } {
   const [loaded, setLoaded] = useState<string>()
+  const [finished, setFinished] = useState<string>()
   useEffect(() => {
     if (!src) return
     const img = new Image()
-    img.onload = () => setLoaded(src)
+    img.onload = () => { setLoaded(src); setFinished(src) }
+    img.onerror = () => setFinished(src)
     img.src = src
-    return () => { img.onload = null }
+    return () => { img.onload = null; img.onerror = null }
   }, [src])
-  return loaded
+  return { src: loaded, done: !src || finished === src }
 }
+
+/** How long the band waits for its pictures and tint before it shows what it has (ms). */
+const ART_WAIT = 1000
 
 function Seasons({ seasons }: { seasons: Season[] }) {
   const list = (
@@ -129,10 +135,24 @@ export function RequestCard({ hit, libraryItem, canOpen = true, onClose }: {
   const inFlight = useRequestInFlight(metadataId ?? '')
   const [granular, setGranular] = useState(false)
   const t: Title | undefined = details.data ?? meta.data
-  const posterUrl = posterSrc(t?.poster_url ?? hit.poster_url, getConfig().apiBase, imageWidthFor(POSTER_W))
-  const poster = useLoaded(posterUrl)
-  const tint = usePosterTint(poster)
-  const backdrop = useLoaded(heroSrc(details.data?.backdrop_url))
+  // The poster that was clicked stays: the provider's (in the details) is often another picture, and a swap when they
+  // arrive reads as a flicker. The provider's shows only when the hit has none.
+  const posterUrl = posterSrc(hit.poster_url ?? t?.poster_url, getConfig().apiBase, imageWidthFor(POSTER_W))
+  const posterImage = useLoaded(posterUrl)
+  const poster = posterImage.src
+  const tintState = usePosterTintState(poster)
+  const backdropImage = useLoaded(heroSrc(details.data?.backdrop_url))
+  const backdrop = backdropImage.src
+  // The band (the blurred poster, the backdrop over it) and the panel's tint show together, in one fade, once each has
+  // come or failed, or after ART_WAIT, whichever is first. Each showing on its own arrival made the top of the panel
+  // change brightness two or three times while it loaded. What comes after the wait still fades in over what is there.
+  const [artLate, setArtLate] = useState(false)
+  useEffect(() => { const timer = window.setTimeout(() => setArtLate(true), ART_WAIT); return () => window.clearTimeout(timer) }, [])
+  // An unmatched library title has no details to wait for.
+  const detailsSettled = metadataId ? !details.isPending : !libraryItem || !library.isPending
+  const artReady = posterImage.done && (!poster || tintState.done) && detailsSettled && backdropImage.done
+  const artShown = artReady || artLate
+  const tint = artShown ? tintState.color : undefined
   const name = t?.title ?? hit.title
   const request = openRequest(mine.data?.items, metadataId ?? '')
   const cancel = useMutation({
@@ -169,12 +189,11 @@ export function RequestCard({ hit, libraryItem, canOpen = true, onClose }: {
   return (
     <Drawer variant={phone ? 'bottom' : 'modal'} head="float" title={name} onClose={onClose} className="td-details-panel rqc-panel">
       <div className="rqc" style={tint ? { '--rqc-tint': tint } as CSSProperties : undefined}>
-        {/* The backdrop behind the top of the card, fading into it; until it comes (or when the provider has none) the
-            poster, blurred. */}
-        <div className="rqc-art" aria-hidden="true">
-          {backdrop
-            ? <div className="rqc-backdrop" style={{ backgroundImage: `url("${backdrop}")` }} />
-            : poster && <div className="rqc-ambient" style={{ backgroundImage: `url("${poster}")` }} />}
+        {/* The backdrop behind the top of the card, fading into it. Until it comes (or when the provider has none) the
+            poster, blurred; the backdrop fades in over it, so the band never jumps from one picture to the other. */}
+        <div className="rqc-art" aria-hidden="true" data-shown={artShown || undefined}>
+          {poster && <div key="ambient" className="rqc-ambient" style={{ backgroundImage: `url("${poster}")` }} />}
+          {backdrop && <div key="backdrop" className="rqc-backdrop" style={{ backgroundImage: `url("${backdrop}")` }} />}
         </div>
         <div className="rqc-head" data-drawer-grab={phone || undefined}>
           <div className="rqc-poster">

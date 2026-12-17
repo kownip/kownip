@@ -115,7 +115,7 @@ test('phone: a film\u2019s More menu has one automatic search (Search Movie), th
   fireEvent.click(await screen.findByRole('button', { name: 'More' }))
   const menu = await screen.findByRole('menu', { name: 'More actions' })
   const labels = within(menu).getAllByRole('menuitem').map((m) => m.textContent?.trim())
-  expect(labels.filter((l) => /Search/.test(l ?? ''))).toEqual(['Search Movie', 'Manual Search…'])
+  expect(labels.filter((l) => /Search/.test(l ?? ''))).toEqual(['Search Movie', 'Manual Search'])
   expect(labels).not.toContain('Search')
 })
 
@@ -319,7 +319,7 @@ test('Manual Search: a cached answer says how old it is, from the oldest fetch',
 test('Manual Search from an episode menu asks moss for that episode', async () => {
   const moss = server(true, { 'POST /api/v1/admin/episodes/e2/release-search': [200, found] })
   mount(series)
-  fireEvent.click(within(await openRowMenu('Second')).getByRole('menuitem', { name: 'Manual Search…' }))
+  fireEvent.click(within(await openRowMenu('Second')).getByRole('menuitem', { name: 'Manual Search' }))
   const dialog = await screen.findByRole('dialog', { name: 'Manual Search' })
   await within(dialog).findByRole('table')
   expect(moss.posts()).toEqual([{ method: 'POST', path: '/api/v1/admin/episodes/e2/release-search', body: undefined }])

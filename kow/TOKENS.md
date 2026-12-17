@@ -16,7 +16,8 @@ device's gap to it in `--debug-delta #c9a2ff`, so neither reads as the player's 
 1px top edge at 36%, a 1px outline at 16%, `blur(36px) saturate(1.5)`. The header
 is a darker glass (black 55%). Toasts are their own glass: an `18,18,18`
 fill at 58% over a 62% black dim (`--glass-menu`, `--glass-menu-base`); tooltips
-are opaque `17,17,17` at 94% (`tip`). Menus are
+are a light grey glass with a lit top edge and a drop shadow (`tip`), so they stand out from the page. A tip that points at something (the title page's `data-tip` tips, the
+`Spotlight` card) draws its fill with `TipShape`, one glass shape with an arrow. Menus are
 heavier: an `18,18,18` fill at 80% over a 72% black dim with `blur(56px)
 saturate(1.6)` (the `menu` role in `packages/shared/src/tokens/themes/glass.css`), so the backdrop only tints them and the
 labels never sit on a bright patch; a menu over the glass header does not become
@@ -220,7 +221,7 @@ Components on top:
   borrow the pill radius. The panel is portalled to `<body>`, so a table's scroller
   can never clip it. A chosen entry is a neutral white 12% wash with full-strength ink
   (never a check mark); hover is neutral white 12%. The one exception is a `toggle` entry in a menu of actions
-  (`role="menuitemcheckbox"`, the title page's Download overview): no wash, ink unchanged, and a `CheckIcon` at the
+  (`role="menuitemcheckbox"`): no wash, ink unchanged, and a `CheckIcon` at the
   right while it is on, because a wash would read as the chosen value of a picker. Menus never nest. `triggerMaterial` puts a chrome
   role on the trigger, for an icon trigger that is quiet at rest and glass on hover (the title page's `.quiet`
   buttons: the `control` role with its fill, blur and edge switched off until hover, focus or open).
@@ -360,14 +361,17 @@ surfaces with a hairline and a lit top edge, and chrome is glass, not 8px flat
 - Poster cards grow with the window. `--card-px` is 1px up to a 1600x900 window, then the smaller of width / 1600 and
   height / 900, at most 2px. A card's size is a count of it (`168 * var(--card-px) * var(--cs)` for a Home poster), and
   `cardSize.ts` uses the same rule for the width of the image it asks for. The library grid's least column width is
-  `148 * var(--card-px)`. `--window-scale` (set on the root by `installWindowScale` in `cardSize.ts`) is the same scale as
-  a number. The Home hero's text, clear art and buttons are zoomed by it.
+  `148 * var(--card-px)`. `--hero-scale` (set on the root by `installHeroScale` in `cardSize.ts`) grows at 60% of the
+  card scale's rate, at most 1.2. The hero's text, clear art and buttons on Home and on a title page
+  are zoomed by it, and so are a title page's season chips and episode list, so the page grows as one.
 - Content width: tables use the full width; forms and prose cap at 720px. A settings page (`.kow-set-page`: admin
   Settings, Playback and the other settings pages, Developer, Preferences) caps at `--set-page-w` (1200px) and is centred,
   so on a wide screen a control stays near its name.
   A page of figures and charts (Insights, `.ins-page`) caps at `--data-page-w` (1560px) and is centred.
   A title page's season chips and episode rows cap at `--title-list-w` (1440px) and are centred the same way. Their side
   padding grows, not a max-width, so the list still scrolls when the pointer is beside the rows.
+  On an ultrawide screen the title page's hero text and buttons cap at `--title-hero-w` (2200px, wider than the list) and
+  are centred the same way.
 
 ## Motion
 
@@ -553,10 +557,21 @@ a 44px glass circle with the initials right on the glass in `--text`, and no nam
 - `--grabber`: white 50%, the title sheet's grab pill over its picture (like the phone's home indicator). That sheet
   has no top hairline.
 
+## Colour palette
+
+The Color palette setting (moss, ocean, canyon, nebula, blossom; `data-scheme` on `:root`, set in
+`packages/shared/src/tokens/schemes.css`) sets the palette's own colours: `--accent`, `--scan`, the three `--logo` stops
+and the three `--backdrop` fields. Neutrals and the status colours (`--positive`, `--negative`, `--warning`, `--fail`, the
+pills) do not change with it, so a state keeps its meaning in every palette. A colour that should follow the palette is
+derived from those tokens, never written as a value:
+
+- `--selection`: the wash on a marked row (episode list and table). `--accent` and `--logo-3` met halfway in oklch, at
+  26% over the ground. `--selection-hover` is the same at 34%. No edge: the wash alone marks the row.
+
 ## Logo colours
 
 The logo (`KownipLogo` for sign-in, `KownipWordmark` for the nav bar, in
-`packages/shared/src/icons/KownipLogo.tsx`) takes its colours from the page, so it follows the colour scheme.
+`packages/shared/src/icons/KownipLogo.tsx`) takes its colours from the page, so it follows the colour palette.
 
 - `--logo-1`, `--logo-2`, `--logo-3`: the accent gradient (light to deep) on the chevron, the k and the dot
   on the i. Each scheme, moss included, sets its own in `schemes.css`. `--logo-2` equals the scheme's

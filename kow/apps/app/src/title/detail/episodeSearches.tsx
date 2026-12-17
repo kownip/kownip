@@ -17,7 +17,7 @@ const searchEntries = (automatic: () => void, manual: () => void, searching = fa
   searching
     ? { key: 'Search', label: 'Searching…', icon: <SearchIcon />, onSelect: automatic, disabled: true }
     : { key: 'Search', label: 'Search', icon: <SearchIcon />, onSelect: automatic },
-  { label: 'Manual Search…', icon: <UserIcon />, onSelect: manual },
+  { label: 'Manual Search', icon: <UserIcon />, onSelect: manual },
 ]
 
 /** An administrator's searches for one episode (Search and Manual Search), and the Manual Search dialog,
@@ -54,5 +54,10 @@ export function useEpisodeSearches(series: Series, monitoring: Monitoring) {
     const id = ep.id ?? monitoring.episode(ep.season_number, ep.number)?.id
     return !!id && running.has(id)
   }
-  return { entries, choose, searching, dialog }
+  /** Starts the episode's automatic Search, or undefined when it cannot (see `entries`). */
+  const run = (ep: EpisodeListItem) => {
+    const id = monitoring.on ? ep.id ?? monitoring.episode(ep.season_number, ep.number)?.id : undefined
+    return id ? () => automatic(id, place(ep)) : undefined
+  }
+  return { entries, choose, run, searching, dialog }
 }

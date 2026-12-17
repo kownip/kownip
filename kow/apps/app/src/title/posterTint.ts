@@ -20,6 +20,13 @@ export function tintOf(data: Uint8ClampedArray): string | undefined {
 }
 
 export function usePosterTint(url: string | undefined): string | undefined {
+  return usePosterTintState(url).color
+}
+
+/** The picture's tint, and whether the reading is over: `done` once the picture has loaded or failed (a picture with
+    no tint, a tainted canvas or a load error ends with no colour). A panel that shows its art and tint together waits
+    for it. */
+export function usePosterTintState(url: string | undefined): { color?: string; done: boolean } {
   const [tint, setTint] = useState<{ url: string; color?: string }>()
   useEffect(() => {
     if (!url) return
@@ -28,17 +35,21 @@ export function usePosterTint(url: string | undefined): string | undefined {
     img.crossOrigin = 'anonymous'
     img.onload = () => {
       if (!live) return
+      let color: string | undefined
       try {
         const canvas = document.createElement('canvas')
         canvas.width = W; canvas.height = H
         const ctx = canvas.getContext('2d', { willReadFrequently: true })
-        if (!ctx) return
-        ctx.drawImage(img, 0, 0, W, H)
-        setTint({ url, color: tintOf(ctx.getImageData(0, 0, W, H).data) })
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, W, H)
+          color = tintOf(ctx.getImageData(0, 0, W, H).data)
+        }
       } catch { /* a tainted canvas: no tint */ }
+      setTint({ url, color })
     }
+    img.onerror = () => { if (live) setTint({ url }) }
     img.src = url
-    return () => { live = false; img.onload = null }
+    return () => { live = false; img.onload = null; img.onerror = null }
   }, [url])
-  return tint && tint.url === url ? tint.color : undefined
+  return tint && tint.url === url ? { color: tint.color, done: true } : { done: false }
 }

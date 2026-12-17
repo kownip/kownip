@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useOverlayRoot } from './ModalLayer'
+import { TipShape } from './TipShape'
 import './Spotlight.css'
 
 const CARD = 320
@@ -75,9 +76,9 @@ export function Spotlight({ target, label, title, children, action = 'Got it', o
       {overlay}
       <div
         ref={card} className="spot-card" data-static={!animateCard || undefined} data-side={place?.side ?? 'below'}
-        style={{ left: place?.left, top: place?.top ?? box.bottom + 22, width: place?.width ?? Math.min(CARD, window.innerWidth - EDGE * 2), visibility: place ? undefined : 'hidden', '--arrow': `${place?.arrow ?? ARROW}px` } as CSSProperties}
+        style={{ left: place?.left, top: place?.top ?? box.bottom + 22, width: place?.width ?? Math.min(CARD, window.innerWidth - EDGE * 2), visibility: place ? undefined : 'hidden' }}
       >
-        <span className="spot-shape" data-material="tip" aria-hidden="true"><i className="spot-arrow" /></span>
+        <TipShape side={place?.side ?? 'below'} arrow={place?.arrow ?? ARROW} size={10} />
         <b>{title}</b>
         <p>{children}</p>
         <button type="button" className="btn primary" onClick={onClose}>{action}</button>

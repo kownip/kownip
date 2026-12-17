@@ -60,7 +60,19 @@ export const airDate = (d?: string) => (d ? new Date(d).toLocaleDateString(undef
 
 /** What an administrator sees of an episode's monitoring: whether the row is dimmed (its series, season or episode is
     not monitored). The Monitoring dialog changes the flags. */
-export type RowMonitor = { unmonitored: boolean }
+/** Why search leaves an episode out: its own flag, its season's or the series' is off (the first that is). */
+export type MonitorOff = 'series' | 'season' | 'episode'
+
+export type RowMonitor = { unmonitored: boolean; off?: MonitorOff }
+
+/** The words on the row of an episode that is not here: when it airs; for an administrator (monitoring applies),
+    "Missing" when search wants it and "Not monitored" when it does not; for anyone else, "Not downloaded". */
+export function notHereText(ep: EpisodeListItem, monitor: RowMonitor | undefined): string {
+  const aired = airDate(ep.air_date)
+  if (ep.availability === 'unaired') return aired ? `Airs ${aired}` : 'Not aired yet'
+  if (!monitor) return 'Not downloaded'
+  return monitor.unmonitored ? 'Not monitored' : 'Missing'
+}
 
 /* ---- the phone's episode list: compact rows, and a bottom sheet for the one tapped ---- */
 

@@ -14,7 +14,7 @@ export function LibraryActions({ lib, pinned, onPin, onInfo, open = false, manag
   const scan = useScanLibrary()
   const items: MenuEntry[] = [
     { label: 'Open library', icon: <LibraryIcon />, onSelect: () => navigate(`/library/${lib.id}`) },
-    { label: 'Get info…', icon: <InfoIcon />, onSelect: onInfo },
+    { label: 'Get info', icon: <InfoIcon />, onSelect: onInfo },
     'separator',
     { label: pinned ? 'Unpin from Browse' : 'Pin to Browse', icon: <PinIcon />, onSelect: onPin, key: 'pin' },
     ...(admin ? ['separator' as const,

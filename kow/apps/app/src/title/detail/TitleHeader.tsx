@@ -95,13 +95,15 @@ function LibraryLink({ info, library, fallback }: { info: Movie | Series; librar
   return <>{library ?? fallback}</>
 }
 
-export function TitleHero({ info, kind, library, collapsed, onToggle, more, onInfo, children }: {
+export function TitleHero({ info, kind, library, collapsed, onToggle, more, onInfo, viewSwitch, children }: {
   info: Movie | Series; kind: 'movie' | 'series'; library?: string
   /** Opens the title's information: the clearart (or the name) is its button. */
   onInfo?: () => void
   collapsed: boolean; onToggle: (animate: boolean) => void; children: (toggle: ReactNode) => ReactNode
   /** The More menu's entries, for the collapsed header's More button (the expanded hero has its own, in `children`). */
   more: MenuEntry[]
+  /** The episode view switch: the collapsed header holds it beside More (the open hero's list header has it). */
+  viewSwitch?: ReactNode
 }) {
   const navigate = useNavigate()
   const backdrop = heroSrc(info.backdrop_url ?? info.poster_url)
@@ -152,7 +154,7 @@ export function TitleHero({ info, kind, library, collapsed, onToggle, more, onIn
     </button>
   )
   if (collapsed) return (
-    <CompactTitleHeader action={toggle} trailing={more.length > 0 ? <div className="td-hero-summary-more"><Menu label="More actions" items={more} triggerClassName="btn td-hero-summary-more-btn" triggerMaterial="control" triggerLabel="More actions"><DotsIcon /></Menu></div> : undefined}>
+    <CompactTitleHeader action={toggle} trailing={more.length > 0 || viewSwitch ? <div className="td-hero-summary-more">{viewSwitch}{more.length > 0 && <Menu label="More actions" items={more} triggerClassName="btn td-hero-summary-more-btn" triggerMaterial="control" triggerLabel="More actions"><DotsIcon /></Menu>}</div> : undefined}>
       <HeroTitle key={logo ?? info.title} title={info.title} src={logo} onOpen={onInfo} />
       <p className="td-facts">{library ? <span><LibraryLink info={info} library={library} /></span> : null}{info.year ? <span>{info.year}</span> : null}<span>{seasons}</span></p>
     </CompactTitleHeader>

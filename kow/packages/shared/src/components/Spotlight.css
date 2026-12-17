@@ -38,14 +38,8 @@
 .spot-card p { margin: 0; color: var(--muted); line-height: 1.5; }
 .spot-card .btn { justify-self: end; margin-top: 4px; }
 
-/* The card is the `tip` material (the fill of the help icon's tooltip), drawn on its own layer behind the words so the
-   arrow can be part of the same shape: the arrow is a triangle of the same fill sharing the layer's edge, and one
-   hairline outlines the whole silhouette, so there is no seam where the arrow meets the box. */
-.spot-card > * { position: relative; }
-.spot-card > .spot-shape { position: absolute; inset: 0; z-index: -1; border: 0; pointer-events: none; filter: drop-shadow(1px 0 0 var(--glass-line)) drop-shadow(-1px 0 0 var(--glass-line)) drop-shadow(0 1px 0 var(--glass-line)) drop-shadow(0 -1px 0 var(--glass-line)); }
-.spot-arrow { position: absolute; left: var(--arrow); width: 16px; height: 16px; background: var(--mat-tip-fill); clip-path: polygon(0 0, 100% 0, 0 100%); translate: -50% 0; }
-.spot-card[data-side="below"] .spot-arrow { top: -7.5px; rotate: 45deg; }
-.spot-card[data-side="above"] .spot-arrow { bottom: -7.5px; rotate: 225deg; }
+/* The card's fill and arrow are a TipShape behind the words. */
+.spot-card > :not(.tip-shape) { position: relative; }
 
 @keyframes spot-fade { from { opacity: 0; } }
 @keyframes spot-rise { from { opacity: 0; translate: 0 var(--rise); } }

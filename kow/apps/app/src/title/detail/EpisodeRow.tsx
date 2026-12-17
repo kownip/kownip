@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { CheckIcon, DotsIcon, DownloadIcon, InfoIcon, Menu, PlayIcon, RefreshIcon, WarningIcon, scrollBehavior, type MenuEntry } from '@kow/shared'
+import { CheckIcon, DotsIcon, DownloadIcon, InfoIcon, Menu, PlayIcon, RefreshIcon, TrashIcon, WarningIcon, scrollBehavior, type MenuEntry } from '@kow/shared'
 import { ReportProblemDialog } from '../ReportProblemDialog'
 import { thumbSrc } from '../titleImages'
 import { isPartial, resumeAt, type Progress } from '../playback'
@@ -9,33 +9,45 @@ import { type AcquisitionActions, type EpisodeActivity } from '../acquisition'
 import { RowAcquisition, SearchingButton, SearchingLane, StatusLane, StatusPill } from '../AcquisitionStatus'
 import { useEpisodeStatus } from '../EpisodeStatus'
 import { withSeparator } from './episodeSearches'
-import { type EpisodeListItem, type OwnedEpisode, type Play, type RowMonitor, airDate, art, left, minutes } from './model'
+import { type EpisodeListItem, type OwnedEpisode, type Play, type RowMonitor, airDate, art, left, minutes, notHereText } from './model'
 import { useEpisodeSubtitle, useFoldedLabels, useWatchedToggle } from './hooks'
 import { IconBtn, PlayBtn } from './pieces'
 import { SubtitleMenu } from './MovieMenus'
 
 /** The episode's "…" menu on a wide screen: Play from beginning and Mark watched or unwatched, then an administrator's
-    entries, then the status of an upgrade on the way and its actions, then Details, Download and Report a problem at
-    the bottom. It holds every action of the selected row. The phone's episode sheet lists the same actions, except
-    Details: the sheet shows the details itself. */
-export function episodeMenu({ watched, playFromStart, toggleWatched, onDetails, download, onReport, adminEntries = [], status = [] }: { watched: boolean; playFromStart: () => void; toggleWatched: () => void; onDetails: () => void; /** Left out when the episode has no file. */ download?: () => void; onReport: () => void; /** An administrator's searches, and Intro and credits. */ adminEntries?: MenuEntry[]; /** Status… and the actions of an upgrade on the way. */ status?: MenuEntry[] }): MenuEntry[] {
+    entries, then the status of an upgrade on the way and its actions, then Details, Download and Report a problem, and
+    an administrator's Delete last. It holds every action of the selected row. The phone's episode sheet lists the same
+    actions, except Details: the sheet shows the details itself. */
+export function episodeMenu({ watched, play, playFromStart, toggleWatched, onDetails, download, onReport, adminEntries = [], status = [], onDelete }: { watched: boolean;
+  /** Play (Resume for a started episode) at the top, for a row with no Play button of its own (the table). Play from
+      beginning then shows only for a started episode, where it does something else. */
+  play?: { resume: boolean; onSelect: () => void }; playFromStart: () => void; toggleWatched: () => void; onDetails: () => void; /** Left out when the episode has no file. */ download?: () => void; onReport: () => void; /** An administrator's searches, and Intro and credits. */ adminEntries?: MenuEntry[]
+  /** Status and the actions of an upgrade on the way. */ status?: MenuEntry[]
+  /** An administrator's Delete of the episode's file; left out for anyone else and for an episode with no file. */ onDelete?: () => void }): MenuEntry[] {
   return [
-    { label: 'Play from beginning', icon: <RefreshIcon />, onSelect: playFromStart },
+    ...(play ? [{ label: play.resume ? 'Resume' : 'Play', icon: <PlayIcon />, onSelect: play.onSelect }] : []),
+    ...(!play || play.resume ? [{ label: 'Play from beginning', icon: <RefreshIcon />, onSelect: playFromStart }] : []),
     { label: watched ? 'Mark unwatched' : 'Mark watched', icon: <CheckIcon />, onSelect: toggleWatched },
     ...withSeparator(adminEntries),
     ...withSeparator(status),
     'separator',
-    { label: 'Details…', icon: <InfoIcon />, onSelect: onDetails },
+    { label: 'Details', icon: <InfoIcon />, onSelect: onDetails },
     ...(download ? [{ label: 'Download', icon: <DownloadIcon />, onSelect: download }] : []),
-    { label: 'Report a problem…', icon: <WarningIcon />, onSelect: onReport },
+    { label: 'Report a problem', icon: <WarningIcon />, onSelect: onReport },
+    ...(onDelete ? ['separator' as const, { label: 'Delete', icon: <TrashIcon />, tone: 'danger' as const, onSelect: onDelete }] : []),
   ]
 }
 
-export function EpisodeRow({ ep, progress, eyebrow, selected, onSelect, onFocus, play, onDetails, rememberReturn, monitor, adminEntries = [], searching = false, acq, admin = false, actions, justAdded }: {
-  ep: OwnedEpisode; progress: Progress | null | undefined; /** The series and the episode's place in it, for the player's loading screen. */ eyebrow: string; selected: boolean; onSelect: (ev: { currentTarget: Element }) => void; play: Play
+/** The keys held during a click: shift and cmd or ctrl mark several episodes. */
+export type ClickMods = { shiftKey: boolean; metaKey: boolean; ctrlKey: boolean }
+
+export function EpisodeRow({ ep, progress, eyebrow, selected, marked = false, onSelect, onFocus, play, onDetails, rememberReturn, monitor, adminEntries = [], onDelete, searching = false, acq, admin = false, actions, justAdded }: {
+  ep: OwnedEpisode; progress: Progress | null | undefined; /** The series and the episode's place in it, for the player's loading screen. */ eyebrow: string; selected: boolean; /** Marked for an action on several episodes. */ marked?: boolean; onSelect: (ev: ClickMods) => void; play: Play
   onDetails: () => void; onFocus: () => void; rememberReturn: () => void; monitor?: RowMonitor
   /** An administrator's searches and Intro and credits, in the "…" menu above Details and Download. */
   adminEntries?: MenuEntry[]
+  /** An administrator's Delete, last in the menu. */
+  onDelete?: () => void
   /** The episode's Search runs: the row shows a Searching lane. */
   searching?: boolean
   /** A grab that replaces the file (an upgrade): the lane on the unselected row, a status pill on the selected one. */
@@ -58,9 +70,9 @@ export function EpisodeRow({ ep, progress, eyebrow, selected, onSelect, onFocus,
   const acts = useFoldedLabels(selected, `${partial ? left(progress) : ''}|${subtitle ?? ''}`)
   const [reporting, setReporting] = useState(false)
   const status = useEpisodeStatus({ a: acq, admin, actions, title: `${eyebrow} · ${ep.title || `Episode ${ep.number}`}` })
-  const entries = episodeMenu({ watched, playFromStart: () => playEp(0), toggleWatched: () => toggleWatched(ep.id, progress, durationMs, ep.series_id), onDetails, download: download(file), onReport: () => setReporting(true), adminEntries, status: status.menu })
+  const entries = episodeMenu({ watched, playFromStart: () => playEp(0), toggleWatched: () => toggleWatched(ep.id, progress, durationMs, ep.series_id), onDetails, download: download(file), onReport: () => setReporting(true), adminEntries, status: status.menu, onDelete })
   return (
-    <li id={`episode-${ep.id}`} className={`td-ep${selected ? ' is-sel' : ''}${watched ? ' is-watched' : ''}${monitor?.unmonitored ? ' is-unmonitored' : ''}${acq ? ' has-acq' : ''}`} data-ep={ep.id} data-episode-playable={ep.playable || undefined}>
+    <li id={`episode-${ep.id}`} className={`td-ep${selected ? ' is-sel' : ''}${marked ? ' is-marked' : ''}${watched ? ' is-watched' : ''}${monitor?.unmonitored ? ' is-unmonitored' : ''}${acq ? ' has-acq' : ''}`} data-ep={ep.id} data-episode-playable={ep.playable || undefined}>
       <span className="td-n">{ep.number}</span>
       {/* The picture selects the episode like the rest of the row; only the play button in its middle plays. */}
       {/* eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions -- the title button beside it is the keyboard way to select */}
@@ -123,9 +135,9 @@ export function episodeMeta(ep: EpisodeListItem, owned: boolean): string {
 
 /** An episode the server does not hold, from the provider's guide: greyed, with nothing to play, but selectable like
     the others so its description and status can be read. */
-export function MissingRow({ ep, eyebrow, selected, onSelect, onFocus, onDetails, monitor, searches = [], searching = false, acq, admin = false, actions, onChoose }: {
+export function MissingRow({ ep, eyebrow, selected, marked = false, onSelect, onFocus, onDetails, monitor, searches = [], searching = false, acq, admin = false, actions, onChoose }: {
   ep: EpisodeListItem; /** The series and the episode's place in it, for the status dialog's title. */ eyebrow: string
-  selected: boolean; onSelect: () => void; onFocus: () => void; onDetails: () => void; monitor?: RowMonitor; searches?: MenuEntry[]
+  selected: boolean; marked?: boolean; onSelect: (ev: ClickMods) => void; onFocus: () => void; onDetails: () => void; monitor?: RowMonitor; searches?: MenuEntry[]
   /** The episode's Search runs: Search shows it on the selected row, a Searching lane on the others. */
   searching?: boolean
   /** What moss does to fetch the episode: a lane on the row, and the progress, the actions and the card when selected. */
@@ -135,17 +147,17 @@ export function MissingRow({ ep, eyebrow, selected, onSelect, onFocus, onDetails
   const acqStatus = useEpisodeStatus({ a: acq, admin, actions, onChoose, searches, title: `${eyebrow} · ${ep.title || `Episode ${ep.number}`}` })
   // The "…" menu holds every action of the selected row: the status and its actions (the searches among them), or the
   // searches; then Details.
-  const menu: MenuEntry[] = [...(acqStatus.active ? acqStatus.menu : searches), ...withSeparator([{ label: 'Details…', icon: <InfoIcon />, onSelect: onDetails }])]
+  const menu: MenuEntry[] = [...(acqStatus.active ? acqStatus.menu : searches), ...withSeparator([{ label: 'Details', icon: <InfoIcon />, onSelect: onDetails }])]
   const aired = airDate(ep.air_date)
-  const status = ep.availability === 'unaired' ? (aired ? `Airs ${aired}` : 'Not aired yet') : 'Not downloaded'
+  const status = notHereText(ep, monitor)
   const key = `${ep.season_number}-${ep.number}`
   return (
-    <li id={`episode-${key}`} className={`td-ep is-missing${selected ? ' is-sel' : ''}${monitor?.unmonitored ? ' is-unmonitored' : ''}${acq ? ' has-acq' : ''}`} data-ep={key}>
+    <li id={`episode-${key}`} className={`td-ep is-missing${selected ? ' is-sel' : ''}${marked ? ' is-marked' : ''}${monitor?.unmonitored ? ' is-unmonitored' : ''}${acq ? ' has-acq' : ''}`} data-ep={key}>
       <span className="td-n">{ep.number}</span>
       {/* eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions -- the title button beside it is the keyboard way to select */}
       <div className="td-th" data-material="tile" style={{ background: art(`${ep.season_number}-${ep.number}`, thumbSrc(ep.thumb_url)) }} onClick={onSelect} />
       <div className="td-txt">
-        <button type="button" className="td-pick" aria-expanded={selected} onClick={(event) => (selected && onTitle(event) ? onDetails() : onSelect())} onFocus={onFocus} onKeyDown={(event) => { if (event.key === ' ' && selected) { event.preventDefault(); onDetails() } }}>
+        <button type="button" className="td-pick" aria-expanded={selected} onClick={(event) => (selected && onTitle(event) ? onDetails() : onSelect(event))} onFocus={onFocus} onKeyDown={(event) => { if (event.key === ' ' && selected) { event.preventDefault(); onDetails() } }}>
           {aired && <span className="td-eyebrow">{ep.availability === 'unaired' ? 'Airs' : 'Aired'} {aired}</span>}
           <b className="td-title">{ep.title || `Episode ${ep.number}`}</b>
           {ep.overview && <span className="td-d">{ep.overview}</span>}
@@ -158,7 +170,7 @@ export function MissingRow({ ep, eyebrow, selected, onSelect, onFocus, onDetails
                   {/* The searches as buttons, as on the details hero: an episode that is not here is fetched from its row. */}
                   {/* While its Search runs, Search shows it: the row then has no lane at the right. */}
                   {searches.flatMap((entry) => (typeof entry === 'object' && 'onSelect' in entry
-                    ? [searching && entry.key === 'Search' ? <SearchingButton key="Search" /> : <button key={entry.label} type="button" className="td-ibtn td-details quiet" data-material="control" disabled={entry.disabled} aria-haspopup={entry.label.endsWith('…') ? 'dialog' : undefined} onClick={entry.onSelect}>{entry.icon}<span>{entry.label.replace('…', '')}</span></button>]
+                    ? [searching && entry.key === 'Search' ? <SearchingButton key="Search" /> : <button key={entry.label} type="button" className="td-ibtn td-details quiet" data-material="control" disabled={entry.disabled} aria-haspopup={entry.key === 'Search' ? undefined : 'dialog'} onClick={entry.onSelect}>{entry.icon}<span>{entry.label}</span></button>]
                     : []))}
                 </div>}
           </div>
