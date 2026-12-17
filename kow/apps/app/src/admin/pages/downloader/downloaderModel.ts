@@ -26,8 +26,14 @@ export const LIMIT_CHOICES_MB = [1, 5, 10, 25, 50]
 
 export const MB = 1_000_000
 
-/** The smallest limit the custom field takes, in MB/s: the API's minimum (100 KiB/s) rounded up to a tenth. */
-export const MIN_LIMIT_MB = Math.ceil((MIN_SPEED_LIMIT / MB) * 10) / 10
+/** The smallest limit a field takes, in MB/s. A limit below the API's minimum (100 KiB/s, 0.1024 MB/s) is sent as that minimum. */
+export const MIN_LIMIT_MB = 0.1
+
+/** The most a field takes, in MB/s: more than any connection gives. */
+export const MAX_LIMIT_MB = 100_000
+
+/** A limit typed in MB/s as the bytes per second the API takes. */
+export const limitBytes = (mb: number) => Math.max(MIN_SPEED_LIMIT, Math.round(mb * MB))
 
 /** What the limit button says. */
 export const limitLabel = (limit: number | null) => (limit == null ? 'No limit' : `Limit ${rate(limit)}`)
@@ -44,10 +50,10 @@ export const isActive = (job: Pick<UsenetJob, 'state'>) => job.state === 'waitin
 /** Nothing runs: not paused, no job open, no bytes moving. */
 export const isIdle = (u: UsenetSnapshot) => !u.paused && u.rate_bytes_per_second === 0 && !u.jobs.some(isActive)
 
-/** `4.6 GB left · 12 min`, or that nothing is left. */
+/** `4.6 GB · 12 min` for the cell that is captioned Left, or null when nothing is left. */
 export function leftText(u: Pick<UsenetSnapshot, 'remaining_bytes' | 'eta_seconds'>): string | null {
   if (u.remaining_bytes <= 0) return null
-  return [`${plain(bytes(u.remaining_bytes))} left`, u.eta_seconds != null ? duration(u.eta_seconds) : ''].filter(Boolean).join(' · ')
+  return [plain(bytes(u.remaining_bytes)), u.eta_seconds != null ? duration(u.eta_seconds) : ''].filter(Boolean).join(' · ')
 }
 
 /** The working folder cannot hold what is left to download. */
@@ -63,11 +69,14 @@ export function jobPercent(job: Pick<UsenetJob, 'state' | 'total_bytes' | 'remai
   return Math.min(100, Math.max(0, Math.floor((done / job.total_bytes) * 100)))
 }
 
-/** The word of a job's state and its tone. A check shows the step it is on (`Par2`), and a job that waits says so. */
+/** The step of a check as a person reads it: `Par2` is PAR2, and the step that is only called Checking adds nothing. */
+const stepLabel = (step: string | null) => (!step || step.toLowerCase() === 'checking' ? '' : step.toLowerCase() === 'par2' ? 'PAR2' : step)
+
+/** The word of a job's state and its tone. A check names the step it is on (`Checking · PAR2`), and a job that waits says so. */
 export function jobWord(job: Pick<UsenetJob, 'state' | 'step'>): { word: string; tone: StatusTone } {
   switch (job.state) {
     case 'waiting': return { word: 'Waiting', tone: 'warning' }
-    case 'checking': return { word: job.step || 'Checking', tone: 'muted' }
+    case 'checking': return { word: ['Checking', stepLabel(job.step)].filter(Boolean).join(' · '), tone: 'muted' }
     case 'downloading': return { word: 'Downloading', tone: 'positive' }
     case 'completed': return { word: 'Done', tone: 'muted' }
     case 'failed': return { word: 'Failed', tone: 'negative' }
@@ -103,15 +112,15 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
 /** One line for each account (a host and a user name) that more than one server signs in to: the providers count the
     connections of all those servers together, so the sum is what the account's limit has to cover. */
-export function sharedAccounts(servers: UsenetServer[]): { key: string; text: string }[] {
-  const groups = new Map<string, UsenetServer[]>()
+export function sharedAccounts(servers: { name: string; host: string; username: string; connections: number }[]): { key: string; text: string }[] {
+  const groups = new Map<string, typeof servers>()
   for (const server of servers) {
     const key = `${server.host.toLowerCase()}|${server.username}`
     groups.set(key, [...(groups.get(key) ?? []), server])
   }
   return [...groups.entries()]
     .filter(([, group]) => group.length > 1)
-    .map(([key, group]) => ({ key, text: `${group[0]!.name}: ${plural(group.reduce((sum, s) => sum + s.connections.limit, 0), 'connection')} across ${group.length} servers` }))
+    .map(([key, group]) => ({ key, text: `${group[0]!.name}: ${plural(group.reduce((sum, s) => sum + s.connections, 0), 'connection')} across ${group.length} servers` }))
 }
 
 /** `1,204,311`. */

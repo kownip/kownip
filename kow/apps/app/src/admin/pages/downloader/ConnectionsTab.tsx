@@ -15,7 +15,7 @@ export function ConnectionsTab({ usenet: u, onRetry, retrying }: { usenet: Usene
       </EmptyState>
     )
   }
-  const shared = sharedAccounts(u.servers)
+  const shared = sharedAccounts(u.servers.map((s) => ({ ...s, connections: s.connections.limit })))
   return (
     <>
       <ul className="dlr-servers" aria-label="Usenet servers">

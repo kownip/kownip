@@ -1,0 +1,9 @@
+:where(html[data-app="admin"]) {
+  /* The tags of a client (TagsField.tsx): chips over the field that adds one. */
+  .tags-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+  .tags-tag { display: inline-flex; align-items: center; gap: 2px; height: 30px; padding: 0 4px 0 12px; border-radius: var(--radius-control); background: var(--pill-neutral-bg); color: var(--pill-neutral-ink); font-size: var(--fs-sm); }
+  .tags-x { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--radius-control); background: none; color: var(--muted); cursor: pointer; }
+  .tags-x:hover { color: var(--text); }
+  .tags-x:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 0; --focus-ring-start: -6px; }
+  .tags-x svg { width: 14px; height: 14px; }
+}

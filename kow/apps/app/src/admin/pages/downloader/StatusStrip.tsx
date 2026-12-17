@@ -1,9 +1,9 @@
 import { useState, type ReactNode } from 'react'
 import { ChevronIcon, Menu, PauseIcon, PlayIcon, Select, Surface, WarningIcon, useErrorToast, type MenuEntry } from '@kow/shared'
-import { MIN_SPEED_LIMIT, useResume, useSetPause, useSetSpeedLimit, type UsenetSnapshot } from '../../api/queries/downloader'
+import { useResume, useSetPause, useChangeSettings, type UsenetSnapshot } from '../../api/queries/downloader'
 import { Sparkline } from '../../components/Sparkline'
 import { bytes } from '../acquisition/queueModel'
-import { LIMIT_CHOICES_MB, MAX_PAUSE_MINUTES, MB, MIN_LIMIT_MB, PAUSE_CHOICES, isIdle, leftText, limitLabel, lowOnSpace, pausedText, rate } from './downloaderModel'
+import { LIMIT_CHOICES_MB, MAX_LIMIT_MB, MAX_PAUSE_MINUTES, MB, MIN_LIMIT_MB, PAUSE_CHOICES, isIdle, leftText, limitBytes, limitLabel, lowOnSpace, pausedText, rate } from './downloaderModel'
 import { NumberDialog } from './NumberDialog'
 
 type Asking = 'pause' | 'limit' | null
@@ -14,7 +14,7 @@ export function StatusStrip({ usenet: u, end }: { usenet: UsenetSnapshot; end?: 
   const showError = useErrorToast()
   const setPause = useSetPause()
   const resume = useResume()
-  const setLimit = useSetSpeedLimit()
+  const setLimit = useChangeSettings()
   const [asking, setAsking] = useState<Asking>(null)
   const idle = isIdle(u)
   const left = leftText(u)
@@ -22,7 +22,7 @@ export function StatusStrip({ usenet: u, end }: { usenet: UsenetSnapshot; end?: 
   const busy = setPause.isPending || resume.isPending
 
   const pauseFor = (minutes: number | null) => setPause.mutate(minutes, { onError: (err) => showError(err, "Couldn't pause the downloads") })
-  const limitTo = (limit: number | null) => setLimit.mutate(limit, { onError: (err) => showError(err, "Couldn't change the speed limit") })
+  const limitTo = (limit: number | null) => setLimit.mutate({ speed_limit_bytes_per_second: limit }, { onError: (err) => showError(err, "Couldn't change the speed limit") })
 
   const pauseItems: MenuEntry[] = [
     { group: 'Pause for' },
@@ -115,13 +115,13 @@ export function StatusStrip({ usenet: u, end }: { usenet: UsenetSnapshot; end?: 
           unit="MB/s"
           initial={current == null ? undefined : current / MB}
           min={MIN_LIMIT_MB}
-          max={100_000}
+          max={MAX_LIMIT_MB}
           step={0.1}
           confirm="Set limit"
           tooLow={`Use ${MIN_LIMIT_MB} MB/s or more. For no limit, choose No limit.`}
           tooHigh="That is more than any connection gives."
           onClose={() => setAsking(null)}
-          onSubmit={(mb) => { setAsking(null); limitTo(Math.max(MIN_SPEED_LIMIT, Math.round(mb * MB))) }}
+          onSubmit={(mb) => { setAsking(null); limitTo(limitBytes(mb)) }}
         />
       )}
     </Surface>

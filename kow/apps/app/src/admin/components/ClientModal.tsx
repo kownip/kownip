@@ -1,8 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
-import { ApiError, Drawer, ExternalIcon, KownipWordmark, Segmented, SettingsIcon } from '@kow/shared'
-import { clientEngineName, kindInfo, useCheckClientDependents, useDeleteClient, useSaveClient, useTestClient, type ClientDependents, type ClientKind, type DependentsChoice, type DownloadClient, type DownloadClientInput, type DownloadClientTestResult } from '../api/queries/downloadClients'
-import { ClientDependentsDialog, dependentsOf, hasDependents, type DependentsAction } from './ClientDependentsDialog'
-import { DEFAULT_CONNECTIONS, fittedIdle, idleError } from './ClientFastStart'
+import { Drawer, ExternalIcon, KownipWordmark, Segmented, SettingsIcon } from '@kow/shared'
+import { clientEngineName, kindInfo, useTestClient, type ClientKind, type DownloadClient, type DownloadClientInput, type DownloadClientTestResult } from '../api/queries/downloadClients'
+import { TestNotice, refusalFor, useClientWrites, type Refusal } from './clientWrites'
 import { CLIENT_SECRET_UNREADABLE_TEXT } from '../../queries/releases'
 import { Field, FormGroup, FormNotice, FormSections, ToggleList, ToggleRow, type FormSection } from './ModalForm'
 import { ENGINE_DETAILS } from './downloadEngineDetails'
@@ -10,13 +9,13 @@ import './AcquisitionForms.css'
 import { ENGINE_ABOUT, ENGINE_WHAT, type Engine, EngineLogo, NATIVE_DETAILS, type Protocol, enginesFor, needsOf } from './ClientEngines'
 
 interface ClientModalProps {
-  /** The client being edited; omit to add one. */
+  /** The client being edited, one of another program; omit to add one. */
   client?: DownloadClient
   onClose: () => void
   onSaved: (message: string) => void
+  /** Called when the person picks one of kownip's own engines: it is set up in the Downloader's settings, not here. */
+  onNative: (choice: { protocol: Protocol; onDemand: boolean }) => void
 }
-
-interface Refusal { field?: string; text: string }
 
 /** What kownip does when a finished download cannot be imported: wait for an admin, or search for another release. */
 type OnImportFailure = NonNullable<DownloadClientInput['on_import_failure']>
@@ -26,47 +25,18 @@ type SectionKey = 'connection' | 'downloads' | 'cleanup'
 /** The section of each field moss can refuse, so a refusal opens it. Name, kind and engine are always in view. */
 const SECTION_OF: Record<string, SectionKey> = {
   host: 'connection', port: 'connection', url_base: 'connection', username: 'connection', secret: 'connection',
-  watch_folder: 'connection', completed_folder: 'connection', connections: 'connection', idle_connections: 'connection',
+  watch_folder: 'connection', completed_folder: 'connection',
   on_import_failure: 'cleanup', redownload_failed: 'cleanup',
-  category: 'downloads', priority: 'downloads', seed_ratio: 'downloads', seed_minutes: 'downloads',
-}
-
-/** What a test says about a folder the client reports; a built-in engine runs inside kownip, so a path mapping never applies to it. */
-export function folderNote(readable: boolean, builtin: boolean): string {
-  if (readable) return 'kownip can read it'
-  return builtin ? 'kownip cannot open its own download folder; check the disk and folder permissions' : 'kownip cannot read it; add a remote path mapping'
-}
-
-/** The text of a 409 `client_in_use`: which indexers and how many open requests send their downloads here. */
-export function inUseText(details: unknown): string {
-  const { indexers = [], requests = [] } = (details ?? {}) as { indexers?: { name: string }[]; requests?: string[] }
-  const parts = [
-    ...(indexers.length > 0 ? [`the ${indexers.length === 1 ? 'indexer' : 'indexers'} ${indexers.map((i) => i.name).join(', ')}`] : []),
-    ...(requests.length > 0 ? [`${requests.length} open ${requests.length === 1 ? 'request' : 'requests'}`] : []),
-  ]
-  return `${parts.join(' and ')} ${parts.length === 1 && indexers.length + requests.length === 1 ? 'sends its' : 'send their'} downloads to this client. Set them to another client first.`
-}
-
-function refusalFor(error: unknown): Refusal {
-  if (error instanceof ApiError) {
-    if (error.code === 'client_in_use') {
-      const text = inUseText(error.details)
-      return { text: text.charAt(0).toUpperCase() + text.slice(1) }
-    }
-    const field = (error.details as { field?: string } | undefined)?.field
-    return { field, text: error.message }
-  }
-  return { text: 'Could not save the download client.' }
+  category: 'downloads', priority: 'downloads',
 }
 
 /** Add or edit a download client, in two steps. First the engine: Kind is Torrent or Usenet; Engine is kownip's own
     engine, its on-demand engine, or another program (SABnzbd, NZBGet, qBittorrent, Transmission, Deluge, a blackhole
-    folder pair). Then its settings: the fields the engine uses. Test signs in and checks the output folders. */
-export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
-  const save = useSaveClient()
-  const remove = useDeleteClient()
+    folder pair). A choice of kownip's own engine goes on to the Downloader's settings (`onNative`), the one place
+    where those are set up. For another program come its settings: the fields the engine uses. Test signs in and
+    checks the output folders. */
+export function ClientModal({ client, onClose, onSaved, onNative }: ClientModalProps) {
   const test = useTestClient()
-  const check = useCheckClientDependents()
   const formId = useId()
   // Add: pick the engine, then set it up. Edit: open on the settings; the gear goes back to the engines.
   const [step, setStep] = useState<'engine' | 'settings'>(client ? 'settings' : 'engine')
@@ -74,7 +44,7 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
   // A new client's name is its engine's name until the user types one.
   const [name, setName] = useState(client?.name)
   const [protocol, setProtocol] = useState<Protocol>(client ? kindInfo(client.kind).protocol : 'torrent')
-  const [engine, setEngine] = useState<Engine>(client ? (client.on_demand ? 'on_demand' : client.kind) : 'torrent')
+  const [engine, setEngine] = useState<Engine>(client ? client.kind : 'torrent')
   // On demand is kownip's own engine of the protocol with `on_demand` set.
   const onDemand = engine === 'on_demand'
   const kind: ClientKind = onDemand ? protocol : engine
@@ -93,25 +63,14 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
   const [redownloadFailed, setRedownloadFailed] = useState(client?.redownload_failed ?? true)
   const [watch, setWatch] = useState(client?.watch_folder ?? '')
   const [done, setDone] = useState(client?.completed_folder ?? '')
-  const [ratio, setRatio] = useState(client?.seed_ratio != null ? String(client.seed_ratio) : '')
-  const [minutes, setMinutes] = useState(client?.seed_minutes != null ? String(client.seed_minutes) : '')
-  const [connections, setConnections] = useState(client?.connections != null ? String(client.connections) : '')
-  // Empty: the server fits its default (2) to the connections.
-  const [idle, setIdle] = useState(client?.idle_connections != null ? String(client.idle_connections) : '')
   const [refusal, setRefusal] = useState<Refusal>()
   const [result, setResult] = useState<DownloadClientTestResult>()
-  // Whether the engine the test ran against is built in (the form may change after).
-  const [testedOwn, setTestedOwn] = useState(false)
-  // The delete or save waiting for a confirm, with what would lose its source. Its counts come from the dependents
-  // check before the request, or from a 409 when they changed in between.
-  const [asking, setAsking] = useState<{ action: DependentsAction; counts: ClientDependents }>()
-  const [checking, setChecking] = useState<DependentsAction>()
   // Empty: the first section shows (Connection when the engine has one), until a tab is picked.
   const [section, setSection] = useState('')
   const info = kindInfo(kind)
   const engineName = (choice: Engine) => clientEngineName(choice === 'on_demand' ? protocol : choice, choice === 'on_demand')
   const defaultName = engineName(engine)
-  const needsHost = !info.folders && kind !== 'torrent'
+  const needsHost = !info.folders
 
   const input = (): DownloadClientInput => ({
     name: name?.trim() || defaultName,
@@ -132,15 +91,9 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
     redownload_failed: redownloadFailed,
     watch_folder: info.folders ? watch.trim() : '',
     completed_folder: info.folders ? done.trim() : '',
-    on_demand: onDemand,
-    ...(kind === 'torrent' && ratio ? { seed_ratio: Number(ratio) } : {}),
-    ...(kind === 'torrent' && minutes ? { seed_minutes: Number(minutes) } : {}),
-    // Usenet only; left out, moss opens 8.
-    ...(kind === 'usenet' && connections ? { connections: Number(connections) } : {}),
-    ...(kind === 'usenet' && idle ? { idle_connections: Number(idle) } : {}),
+    // The client's tags stay as they are: this form does not edit them.
+    ...(client ? { tags: client.tags } : {}),
   })
-  const effectiveConnections = Number(connections) || DEFAULT_CONNECTIONS
-  const idleProblem = kind === 'usenet' ? idleError(idle, effectiveConnections) : undefined
   const edit = () => { setRefusal(undefined); setResult(undefined) }
 
   /** Shows a refusal, and opens the section of its field. */
@@ -169,100 +122,49 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
     stepRef.current?.querySelector<HTMLElement>('[data-step-focus]')?.focus()
   }, [step, moved])
 
-  /** A refused delete or save: a 409 `client_has_dependents` asks about the files; anything else shows the refusal. */
-  const refused = (action: DependentsAction) => (e: unknown) => {
-    const counts = dependentsOf(e)
-    if (counts) return setAsking({ action, counts })
-    setAsking(undefined)
-    refuse(refusalFor(e))
-  }
-  const again = (choice?: DependentsChoice) => (choice === 'redownload' ? ' kownip removes its files and searches for them again.' : '')
-
-  const runSave = (dependents?: DependentsChoice) => save.mutate(
-    { client: input(), existing: client?.id, dependents },
-    { onSuccess: (saved) => onSaved(client ? `Saved ${saved.name}.${again(dependents)}` : `Added ${saved.name}.`), onError: refused('save') },
-  )
-  const runDelete = (dependents?: DependentsChoice) => {
-    if (!client) return
-    remove.mutate({ client: client.id, dependents }, { onSuccess: () => onSaved(`Deleted ${client.name}.${again(dependents)}`), onError: refused('delete') })
-  }
-
-  /** Asks moss what would lose its source, then confirms. A delete always confirms; a save confirms only when
-      something depends on the client, and else saves at once. */
-  const confirmAfterCheck = (action: DependentsAction) => {
-    if (!client) return
-    setRefusal(undefined)
-    setChecking(action)
-    check.mutate(client.id, {
-      onSuccess: (counts) => (action === 'save' && !hasDependents(counts) ? runSave() : setAsking({ action, counts })),
-      onError: (e) => refuse(refusalFor(e)),
-      onSettled: () => setChecking(undefined),
-    })
-  }
-
-  // A save takes a source away from library files when a built-in client changes kind, or a Usenet engine changes
-  // its provider (host, port or user name). Moss decides; this only says when to ask it first.
-  const takesSource = !!client && !!kindInfo(client.kind).builtin && (kind !== client.kind
-    || (kind === 'usenet' && (host.trim() !== (client.host ?? '') || port !== (client.port ? String(client.port) : '') || username.trim() !== (client.username ?? ''))))
+  const writes = useClientWrites({ client, onSaved, onRefused: refuse })
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
     if (step === 'engine') {
+      // One of kownip's own engines is set up in the Downloader's settings.
+      if (onDemand || info.builtin) return onNative({ protocol, onDemand })
       setSection('')
       go('settings')
       return
     }
-    // The server refuses this too; open the section and keep the form.
-    if (idleProblem) {
-      setSection(`${formId}-connection`)
-      return
-    }
-    if (takesSource) confirmAfterCheck('save')
-    else runSave()
+    writes.save(input())
   }
 
   const runTest = () => {
     setRefusal(undefined)
-    const testedKind = onDemand || !!info.builtin
-    test.mutate({ ...input(), ...(client ? { id: client.id } : {}) }, { onSuccess: (r) => { setResult(r); setTestedOwn(testedKind) }, onError: (e) => refuse(refusalFor(e)) })
+    test.mutate({ ...input(), ...(client ? { id: client.id } : {}) }, { onSuccess: setResult, onError: (e) => refuse(refusalFor(e)) })
   }
 
   const errorOf = (field: string) => (refusal?.field === field ? refusal.text : undefined)
   const title = client ? `Edit ${client.name}` : 'Add Download Client'
   // Identifiers and paths: no capitals, corrections or spell check added by the keyboard.
   const plain = { autoCapitalize: 'none', autoCorrect: 'off', spellCheck: false } as const
-  const dirs = result?.ok ? result.output_dirs ?? [] : []
 
   const notice = result
-    ? <FormNotice tone={!result.ok ? 'negative' : dirs.some((d) => !d.readable) ? 'warning' : 'positive'}>
-        <span>{result.ok ? `Connected. Version ${result.version}.` : `The test failed: ${result.error?.message ?? 'no answer'}`}</span>
-        {dirs.length > 0 && (
-          <ul>
-            {dirs.map((dir) => (
-              <li key={dir.remote}>
-                {dir.remote === dir.local ? dir.local : `${dir.remote} → ${dir.local}`}: {folderNote(dir.readable, testedOwn)}
-              </li>
-            ))}
-          </ul>
-        )}
-      </FormNotice>
+    ? <TestNotice result={result} builtin={false} />
     : refusal && !refusal.field && <FormNotice tone="negative">{refusal.text}</FormNotice>
 
   const footer = step === 'engine' ? (
     <>
       {client && <button className="btn drawer-foot-start" type="button" onClick={() => go('settings')}>Back</button>}
       <button className="btn" type="button" onClick={onClose}>Cancel</button>
-      <button className="btn primary" type="submit" form={formId}>Next</button>
+      <button className="btn primary" type="submit" form={formId}>{onDemand || info.builtin ? 'Open settings' : 'Next'}</button>
     </>
   ) : (
     <>
       {notice}
       {client
-        ? <button className="btn danger drawer-foot-start" type="button" onClick={() => confirmAfterCheck('delete')} disabled={!!checking}>{checking === 'delete' ? 'Checking…' : 'Delete'}</button>
+        ? <button className="btn danger drawer-foot-start" type="button" onClick={() => writes.remove(input())} disabled={!!writes.checking}>{writes.checking === 'delete' ? 'Checking…' : 'Delete'}</button>
         : <button className="btn drawer-foot-start" type="button" onClick={() => go('engine')}>Back</button>}
       <button className="btn" type="button" onClick={runTest} disabled={test.isPending}>{test.isPending ? 'Testing…' : 'Test'}</button>
       <button className="btn" type="button" onClick={onClose}>Cancel</button>
-      <button className="btn primary" type="submit" form={formId} disabled={save.isPending || !!checking}>{save.isPending ? 'Saving…' : checking === 'save' ? 'Checking…' : 'Save'}</button>
+      <button className="btn primary" type="submit" form={formId} disabled={writes.saving || !!writes.checking}>{writes.saving ? 'Saving…' : 'Save'}</button>
     </>
   )
 
@@ -275,9 +177,7 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
   const engines = enginesFor(protocol)
   const website = onDemand ? undefined : info.url
   const hasConnection = needsHost || info.user || !!info.secret || !!info.folders
-  const connectionLead = kind === 'usenet'
-    ? "The host, port, user name and password are your Usenet provider's."
-    : info.folders ? 'The folders kownip and the other program share.' : 'Where kownip finds the program.'
+  const connectionLead = info.folders ? 'The folders kownip and the other program share.' : 'Where kownip finds the program.'
   const protocolName = protocol === 'usenet' ? 'Usenet' : 'Torrent'
   const own = onDemand || !!info.builtin
   const detailsTitleId = `${formId}-engine-title`
@@ -420,17 +320,7 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
             </Field>
           </>
         )}
-        {kind === 'usenet' && (
-          <Field label="Connections" hint="Match your provider's plan." error={errorOf('connections')}>
-            <input type="number" min={1} max={100} value={connections} placeholder="8" onChange={(e) => { setConnections(e.target.value); edit() }} />
-          </Field>
-        )}
-        {kind === 'usenet' && (
-          <Field label="Connections kept open" hint="Kept open while nothing plays, so a stream starts at once." error={idleProblem ?? errorOf('idle_connections')}>
-            <input type="number" min={0} value={idle} placeholder={String(fittedIdle(effectiveConnections))} onChange={(e) => { setIdle(e.target.value); edit() }} />
-          </Field>
-        )}
-        {needsHost && kind !== 'usenet' && (
+        {needsHost && (
           <Field label="URL base" wide hint="Only behind a reverse proxy." error={errorOf('url_base')}>
             <input value={urlBase} {...plain} placeholder={`/${kind}`} onChange={(e) => { setUrlBase(e.target.value); edit() }} />
           </Field>
@@ -473,16 +363,6 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
         <Field label="Priority" hint="1 is first among clients of one protocol." error={errorOf('priority')}>
           <input type="number" min={1} max={50} value={priority} onChange={(e) => { setPriority(e.target.value); edit() }} />
         </Field>
-        {kind === 'torrent' && !onDemand && (
-          <>
-            <Field label="Stop seeding at ratio" error={errorOf('seed_ratio')}>
-              <input type="number" min={0} max={1000} step="0.1" value={ratio} placeholder="Never" onChange={(e) => { setRatio(e.target.value); edit() }} />
-            </Field>
-            <Field label="Stop seeding after minutes" error={errorOf('seed_minutes')}>
-              <input type="number" min={0} value={minutes} placeholder="Never" onChange={(e) => { setMinutes(e.target.value); edit() }} />
-            </Field>
-          </>
-        )}
       </FormGroup>
     ),
     cleanup: (
@@ -502,7 +382,7 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
       </FormGroup>
     ),
   }
-  const errorSection = refusal?.field ? SECTION_OF[refusal.field] : idleProblem ? 'connection' : undefined
+  const errorSection = refusal?.field ? SECTION_OF[refusal.field] : undefined
   const sections: FormSection[] = ([
     ...(hasConnection ? [['connection', info.folders ? 'Folders' : 'Connection'] as const] : []),
     ['downloads', 'Downloads'],
@@ -519,17 +399,7 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
             : <FormSections label="Sections" sections={sections} value={section} onChange={setSection} aside={aside} head={head} />}
         </div>
       </form>
-      {asking && client && (
-        <ClientDependentsDialog
-          action={asking.action}
-          name={client.name}
-          protocol={kindInfo(client.kind).protocol}
-          counts={asking.counts}
-          pending={asking.action === 'delete' ? remove.isPending : save.isPending}
-          onChoose={asking.action === 'delete' ? runDelete : runSave}
-          onCancel={() => setAsking(undefined)}
-        />
-      )}
+      {writes.dialog}
     </Drawer>
   )
 }

@@ -1,7 +1,8 @@
 import './Downloader.css'
 import '../AcquisitionDownloads.css'
+import type { ReactNode } from 'react'
 import { useSearchParams } from 'react-router'
-import { Chips, EmptyState, ErrorPanel, SettingsArea, SettingsTabs, SkeletonBar, Surface, useQueryTabs, usePhoneLayout, type SettingsTabItem } from '@kow/shared'
+import { Chips, EmptyState, ErrorPanel, SettingsArea, SettingsIcon, SettingsTabs, SkeletonBar, Surface, useQueryTabs, usePhoneLayout, type SettingsTabItem } from '@kow/shared'
 import { useBuiltinClientOn, useDownloaderSnapshot, type DownloaderSnapshot } from '../../api/queries/downloader'
 import { Link } from '../../router'
 import { ConnectionsTab } from './ConnectionsTab'
@@ -10,6 +11,8 @@ import { StatusStrip } from './StatusStrip'
 import { StatusTab } from './StatusTab'
 import { TorrentTab } from './TorrentTab'
 import { WarningsTab } from './WarningsTab'
+import { DownloaderSettingsModal } from './settings/DownloaderSettingsModal'
+import { useSettingsLink } from './settings/settingsLink'
 
 type Part = 'queue' | 'connections' | 'warnings' | 'status'
 const PARTS: Part[] = ['queue', 'connections', 'warnings', 'status']
@@ -27,16 +30,29 @@ const usenetParts = (warnings: number): SettingsTabItem[] => [
 export function DownloaderPanel() {
   const clients = useBuiltinClientOn()
   const snapshot = useDownloaderSnapshot(clients.on)
+  const link = useSettingsLink()
+  // The settings open from the address, also with no built-in client on: that is where the first server is added.
+  const settings = link.section && (
+    <DownloaderSettingsModal section={link.section} server={link.server} demand={link.demand} onSection={link.open} onServer={link.editServer} onClose={link.close} />
+  )
   if (clients.pending) return <Loading />
   if (!clients.on) {
     return (
-      <EmptyState
-        className="acq-empty dlr-empty"
-        fill={false}
-        action={<Link className="btn" to="/download/clients">Go to Clients</Link>}
-      >
-        No built-in download client is on. Turn one on under Clients, and kownip&apos;s own downloader shows here.
-      </EmptyState>
+      <>
+        <EmptyState
+          className="acq-empty dlr-empty"
+          fill={false}
+          action={
+            <>
+              <button type="button" className="btn primary" onClick={() => link.open('servers')}>Add a server</button>
+              <Link className="btn" to="/download/clients">Go to Clients</Link>
+            </>
+          }
+        >
+          No built-in download client is on. Add a server, or turn one on under Clients, and kownip&apos;s own downloader shows here.
+        </EmptyState>
+        {settings}
+      </>
     )
   }
   if (snapshot.isError && !snapshot.data) {
@@ -46,7 +62,13 @@ export function DownloaderPanel() {
   return (
     <>
       {snapshot.isError && <p className="dlr-note" role="status">Can&apos;t reach the server. These are the last numbers it gave.</p>}
-      <Engines data={snapshot.data} retry={() => void snapshot.refetch()} retrying={snapshot.isFetching} />
+      <Engines
+        data={snapshot.data}
+        retry={() => void snapshot.refetch()}
+        retrying={snapshot.isFetching}
+        settingsButton={<button type="button" className="btn" onClick={() => link.open()}><SettingsIcon />Settings</button>}
+      />
+      {settings}
     </>
   )
 }
@@ -70,7 +92,7 @@ function Loading() {
 
 /** The tabs of the engines that are on, and the open one. The tab and the part are in the address (`?engine=&part=`), the
     job a link names in `?job=`. A job that only the torrent downloader has opens that tab. */
-function Engines({ data, retry, retrying }: { data: DownloaderSnapshot; retry: () => void; retrying: boolean }) {
+function Engines({ data, retry, retrying, settingsButton }: { data: DownloaderSnapshot; retry: () => void; retrying: boolean; settingsButton: ReactNode }) {
   const { usenet, torrent } = data
   const job = useSearchParams()[0].get('job') ?? undefined
   const { tab, sub, onChange } = useQueryTabs('engine', 'part')
@@ -89,27 +111,31 @@ function Engines({ data, retry, retrying }: { data: DownloaderSnapshot; retry: (
     }
     if (!usenet) return null
     return (
-      <>
-        <StatusStrip usenet={usenet} />
-        <SettingsArea area={panel} tab={ownPanel ? panel : undefined}>
-          {(area) => (
-            <div className="dlr-part">
-              {area === 'connections' ? <ConnectionsTab usenet={usenet} onRetry={retry} retrying={retrying} />
-                : area === 'warnings' ? <WarningsTab usenet={usenet} />
-                : area === 'status' ? <StatusTab usenet={usenet} />
-                : <QueueTab usenet={usenet} job={job} />}
-            </div>
-          )}
-        </SettingsArea>
-      </>
+      <SettingsArea area={panel} tab={ownPanel ? panel : undefined}>
+        {(area) => (
+          <div className="dlr-part">
+            {area === 'connections' ? <ConnectionsTab usenet={usenet} onRetry={retry} retrying={retrying} />
+              : area === 'warnings' ? <WarningsTab usenet={usenet} />
+              : area === 'status' ? <StatusTab usenet={usenet} />
+              : <QueueTab usenet={usenet} job={job} />}
+          </div>
+        )}
+      </SettingsArea>
     )
   }
+
+  // The strip describes the whole downloader, so it stands over the tabs. Without a Usenet downloader the Settings button
+  // stands alone.
+  const strip = usenet
+    ? <StatusStrip usenet={usenet} end={settingsButton} />
+    : <div className="dlr-bar">{settingsButton}</div>
 
   // On a phone the page's own pages are already a row of chips that sticks under the top bar, so these rows scroll with the
   // page: a second sticky row would lie over the first.
   if (phone && usenet) {
     return (
       <div className="dlr-phone">
+        {strip}
         {torrent && (
           <Chips
             label="Downloaders"
@@ -125,23 +151,34 @@ function Engines({ data, retry, retrying }: { data: DownloaderSnapshot; retry: (
   }
   if (usenet && torrent) {
     return (
-      <SettingsTabs
-        label="Downloaders"
-        tabs={[{ id: 'usenet', label: 'Usenet', sub: usenetParts(usenet.warnings.length) }, { id: 'torrent', label: 'Torrent' }]}
-        tab={engine}
-        sub={engine === 'usenet' ? part : undefined}
-        onChange={(next, nextSub) => onChange(next, next === 'usenet' ? nextSub ?? 'queue' : undefined)}
-      >
-        {body}
-      </SettingsTabs>
+      <>
+        {strip}
+        <SettingsTabs
+          label="Downloaders"
+          tabs={[{ id: 'usenet', label: 'Usenet', sub: usenetParts(usenet.warnings.length) }, { id: 'torrent', label: 'Torrent' }]}
+          tab={engine}
+          sub={engine === 'usenet' ? part : undefined}
+          onChange={(next, nextSub) => onChange(next, next === 'usenet' ? nextSub ?? 'queue' : undefined)}
+        >
+          {body}
+        </SettingsTabs>
+      </>
     )
   }
   if (usenet) {
     return (
-      <SettingsTabs label="Downloader pages" tabs={usenetParts(usenet.warnings.length)} tab={part} onChange={(next) => onChange('usenet', next)}>
-        {body}
-      </SettingsTabs>
+      <>
+        {strip}
+        <SettingsTabs label="Downloader pages" tabs={usenetParts(usenet.warnings.length)} tab={part} onChange={(next) => onChange('usenet', next)}>
+          {body}
+        </SettingsTabs>
+      </>
     )
   }
-  return body('torrent')
+  return (
+    <>
+      {strip}
+      {body('torrent')}
+    </>
+  )
 }

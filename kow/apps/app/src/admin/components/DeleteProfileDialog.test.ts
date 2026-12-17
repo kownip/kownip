@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import { usesOf } from './DeleteProfileDialog'
-import { inUseText } from './ClientModal'
+import { inUseText } from './clientWrites'
 
 test('a profile in use lists each use, and an unused one none', () => {
   expect(usesOf({ server_default: true, libraries: 1, movies: 2, series: 0, requests: 1 }))
