@@ -2,7 +2,9 @@
 //! its jobs, the download rate, what it holds back and what went wrong lately. Plain
 //! data; the admin crate shapes it for the API.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use super::observe::Warning;
@@ -152,6 +154,52 @@ pub struct UsenetSnapshot {
     pub warnings: Vec<Warning>,
 }
 
+/// Reads the space free on the volume that holds a folder; `None` when it cannot be read.
+pub(super) type ReadFree = dyn Fn(&Path) -> Option<u64> + Send + Sync;
+
+/// The free space on the working folder's volume, read beside the snapshots instead of
+/// inside them. On a network filesystem a statvfs waits in the client's queue behind the
+/// writes the downloads have in flight, for seconds while they run at full speed, and the
+/// Downloader page asks for a snapshot every two seconds. A snapshot gets the last reading
+/// and starts the next one; one reading runs at a time, and only the first is waited for.
+pub(super) struct FreeSpace {
+    folder: PathBuf,
+    read: Box<ReadFree>,
+    /// The last reading; `None` before the first one ends.
+    last: Mutex<Option<Option<u64>>>,
+    reading: AtomicBool,
+}
+
+impl FreeSpace {
+    pub(super) fn new(folder: PathBuf, read: Box<ReadFree>) -> Arc<Self> {
+        Arc::new(Self {
+            folder,
+            read,
+            last: Mutex::new(None),
+            reading: AtomicBool::new(false),
+        })
+    }
+
+    /// The last reading, once the next one is started if none runs.
+    pub(super) async fn get(self: &Arc<Self>) -> Option<u64> {
+        let started = (!self.reading.swap(true, Ordering::AcqRel)).then(|| {
+            let this = Arc::clone(self);
+            tokio::task::spawn_blocking(move || {
+                let free = (this.read)(&this.folder);
+                *this.last.lock().expect("free space") = Some(free);
+                this.reading.store(false, Ordering::Release);
+                free
+            })
+        });
+        let last = *self.last.lock().expect("free space");
+        match (last, started) {
+            (Some(free), _) => free,
+            (None, Some(first)) => first.await.ok().flatten(),
+            (None, None) => None,
+        }
+    }
+}
+
 fn at_unix_ms(ms: i64) -> SystemTime {
     SystemTime::UNIX_EPOCH + Duration::from_millis(u64::try_from(ms).unwrap_or(0))
 }
@@ -233,12 +281,7 @@ impl UsenetRuntime {
         finished.truncate(FINISHED_JOBS);
         active.append(&mut finished);
 
-        let folder = self.folder.clone();
-        let probe = folder.clone();
-        let free_bytes = tokio::task::spawn_blocking(move || crate::fast_start::free_bytes(&probe))
-            .await
-            .ok()
-            .flatten();
+        let free_bytes = self.free_space.get().await;
         let cache = self.cache.stats();
         UsenetSnapshot {
             paused: pause.is_some(),
@@ -251,7 +294,7 @@ impl UsenetRuntime {
             rate_history: self.flow.throughput.history(now),
             remaining_bytes: remaining,
             eta_seconds: (rate > 0 && remaining > 0).then(|| remaining.div_ceil(rate)),
-            working_folder: folder,
+            working_folder: self.folder.clone(),
             free_bytes,
             streams: self.signals.streams(),
             downloads: self.signals.downloads(),
@@ -319,3 +362,7 @@ impl UsenetRuntime {
             .collect()
     }
 }
+
+#[cfg(test)]
+#[path = "snapshot_tests.rs"]
+mod tests;
