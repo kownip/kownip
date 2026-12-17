@@ -223,6 +223,25 @@ impl SourceReader {
         self.len() == 0
     }
 
+    /// Segments the reader has moved onto to read them (see
+    /// [`SegmentReader::segments_read`]).
+    #[must_use]
+    pub fn segments_read(&self) -> u64 {
+        match self {
+            Self::Plain(r) => r.segments_read(),
+            Self::Member(r) => r.segments_read(),
+        }
+    }
+
+    /// Drops the fetches ahead of the read position, for a reader that will not read
+    /// for a while (see [`SegmentReader::release_ahead`]).
+    pub fn release_ahead(&mut self) {
+        match self {
+            Self::Plain(r) => r.release_ahead(),
+            Self::Member(r) => r.release_ahead(),
+        }
+    }
+
     /// Serves and keeps segments through `cache`, shared with other readers.
     #[must_use]
     pub fn with_cache(self, cache: Arc<Cache>) -> Self {

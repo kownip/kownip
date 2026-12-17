@@ -10,8 +10,8 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 use super::engine_usenet::{
-    safe, Patch, Server, UsenetEngine, UsenetRuntime, DEFAULT_CONNECTIONS, STREAM_PREFIX,
-    WAITING_STEP,
+    safe, JobState, Level, Patch, Pause, Server, UsenetEngine, UsenetRuntime, DEFAULT_CONNECTIONS,
+    STREAM_PREFIX, WAITING_STEP,
 };
 use super::usenet_testkit::{plain_layout, post, Article, Impairment, LoopbackServer};
 use super::ItemStatus;
@@ -756,4 +756,271 @@ async fn an_account_change_moves_only_the_held_jobs_and_retires_the_old_engine()
         !old_dir.exists(),
         "nothing was written to the old key's folder"
     );
+}
+
+/// Fires each time a job of `runtime` completes or fails.
+fn settled(runtime: &UsenetRuntime) -> Arc<tokio::sync::Notify> {
+    let settled = Arc::new(tokio::sync::Notify::new());
+    let hook = Arc::clone(&settled);
+    runtime.on_settled(move || hook.notify_one());
+    settled
+}
+
+/// `f`, failing the test if it takes over 30 s.
+async fn within<T>(f: impl std::future::Future<Output = T>) -> T {
+    tokio::time::timeout(Duration::from_secs(30), f)
+        .await
+        .expect("did not happen in time")
+}
+
+fn downloaded(folder: &std::path::Path, job: &str) -> Vec<u8> {
+    let dir = folder.join("kownip").join(job);
+    let files: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    assert_eq!(files.len(), 1, "{files:?}");
+    std::fs::read(&files[0]).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_download_shows_in_the_snapshot_by_server_job_and_rate() {
+    let data = mkv(ARTICLE * 8);
+    let articles = post("snap", "movie.mkv", &data, ARTICLE);
+    let xml = nzb("movie.mkv", &articles, data.len());
+    let nntp = LoopbackServer::start(articles).await.unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let (runtime, engine) =
+        start_runtime(&server(nntp.addr().port()), folder.path().to_path_buf()).await;
+    let settled = settled(&runtime);
+
+    let idle = runtime.snapshot().await;
+    assert!(!idle.paused && idle.jobs.is_empty() && idle.warnings.is_empty());
+    assert_eq!(idle.speed_limit_bytes_per_second, None);
+    assert_eq!(idle.rate_history.len(), 300);
+    assert_eq!(idle.working_folder, folder.path());
+    assert!(idle.free_bytes.is_some_and(|free| free > 0));
+    assert_eq!(idle.servers.len(), 1);
+    assert_eq!(idle.servers[0].key, server(nntp.addr().port()).key());
+    assert_eq!(idle.servers[0].articles.ok, 0);
+
+    let id = engine
+        .add(&xml, "The.Movie.2021", "kownip", false, Verify::Full)
+        .unwrap();
+    within(settled.notified()).await;
+
+    let snapshot = runtime.snapshot().await;
+    let [job] = snapshot.jobs.as_slice() else {
+        panic!("one job: {:?}", snapshot.jobs)
+    };
+    assert_eq!(job.id, id);
+    assert_eq!(job.state, JobState::Completed);
+    assert_eq!(job.articles_done, 8);
+    assert_eq!(job.articles_missing, 0);
+    assert_eq!(job.total_bytes, Some(data.len() as u64));
+    assert_eq!(job.remaining_bytes, Some(0));
+    assert!(job.finished_at.is_some_and(|at| at >= job.added_at));
+    assert_eq!(snapshot.remaining_bytes, 0);
+    assert_eq!(snapshot.downloads, 0);
+
+    // Every written byte is in the history, in the last seconds.
+    assert_eq!(snapshot.rate_history.iter().sum::<u64>(), data.len() as u64);
+    // The server counted the articles of the check and of the download, and their bytes.
+    let server = &snapshot.servers[0];
+    assert!(server.articles.ok >= 8, "{:?}", server.articles);
+    assert_eq!((server.articles.missing, server.articles.failed), (0, 0));
+    assert!(server.bytes >= data.len() as u64);
+    assert_eq!(server.error, None);
+    assert!(snapshot.warnings.is_empty(), "{:?}", snapshot.warnings);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_missing_article_fails_the_job_and_is_counted_and_warned_about() {
+    let data = mkv(ARTICLE * 8);
+    let articles = post("gone", "movie.mkv", &data, ARTICLE);
+    let xml = nzb("movie.mkv", &articles, data.len());
+    // The header check reads the first articles and the tail; the fourth is only
+    // reached by the download.
+    let mut served = articles.clone();
+    served.remove(4);
+    let nntp = LoopbackServer::start(served).await.unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let (runtime, engine) =
+        start_runtime(&server(nntp.addr().port()), folder.path().to_path_buf()).await;
+    let settled = settled(&runtime);
+
+    let id = engine
+        .add(&xml, "The.Movie.2021", "kownip", false, Verify::Header)
+        .unwrap();
+    within(settled.notified()).await;
+
+    let snapshot = runtime.snapshot().await;
+    let job = &snapshot.jobs[0];
+    assert_eq!(job.state, JobState::Failed, "{:?}", job.message);
+    assert_eq!(job.articles_missing, 1);
+    assert_eq!(job.articles_done, 4, "the four before it were written");
+    assert!(job.message.is_some());
+    assert!(snapshot.servers[0].articles.missing >= 1);
+
+    let [warning] = snapshot.warnings.as_slice() else {
+        panic!("one warning: {:?}", snapshot.warnings)
+    };
+    assert_eq!(warning.level, Level::Error);
+    assert_eq!(warning.job.as_deref(), Some(id.as_str()));
+    assert!(
+        warning.text.starts_with("The.Movie.2021: "),
+        "{}",
+        warning.text
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_pause_holds_the_check_and_asks_no_server_until_it_ends() {
+    let data = mkv(ARTICLE * 8);
+    let articles = post("hold", "movie.mkv", &data, ARTICLE);
+    let xml = nzb("movie.mkv", &articles, data.len());
+    let nntp = LoopbackServer::start(articles).await.unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let (runtime, engine) =
+        start_runtime(&server(nntp.addr().port()), folder.path().to_path_buf()).await;
+    let settled = settled(&runtime);
+
+    runtime.set_pause(Some(Pause::Indefinite));
+    engine
+        .add(&xml, "The.Movie.2021", "kownip", false, Verify::Full)
+        .unwrap();
+    within(runtime.wait_parked(1)).await;
+
+    let held = runtime.snapshot().await;
+    assert!(held.paused);
+    assert_eq!(held.resume_at, None);
+    assert_eq!(held.jobs[0].state, JobState::Waiting);
+    assert_eq!(held.jobs[0].step.as_deref(), Some("Paused"));
+    assert_eq!(nntp.body_commands() + nntp.stat_commands(), 0);
+
+    runtime.set_pause(None);
+    within(settled.notified()).await;
+    let done = runtime.snapshot().await;
+    assert!(!done.paused);
+    assert_eq!(done.jobs[0].state, JobState::Completed);
+    assert_eq!(downloaded(folder.path(), "The.Movie.2021"), data);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_pause_stops_a_download_at_the_next_article_and_it_goes_on_whole() {
+    let data = mkv(ARTICLE * 8);
+    let articles = post("mid", "movie.mkv", &data, ARTICLE);
+    let xml = nzb("movie.mkv", &articles, data.len());
+    let nntp = LoopbackServer::start(articles.clone()).await.unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let (runtime, engine) =
+        start_runtime(&server(nntp.addr().port()), folder.path().to_path_buf()).await;
+    let settled = settled(&runtime);
+
+    // The download's read-ahead asks for the sixth article, which waits; the check
+    // never asks for it.
+    let (arrived, release) = nntp.hold_article(&articles[5].message_id);
+    engine
+        .add(&xml, "The.Movie.2021", "kownip", false, Verify::Header)
+        .unwrap();
+    within(arrived).await.unwrap();
+    runtime.set_pause(Some(Pause::Indefinite));
+    let _ = release.send(());
+    within(runtime.wait_parked(1)).await;
+
+    let held = runtime.snapshot().await;
+    let job = &held.jobs[0];
+    assert_eq!(job.state, JobState::Waiting);
+    // The reader cannot pass the held article before the pause was set, so it stopped
+    // at the next boundary, short of the end; what it wrote is whole articles.
+    assert!(job.articles_done <= 6, "{job:?}");
+    assert_eq!(
+        job.remaining_bytes,
+        Some((8 - job.articles_done) * ARTICLE as u64)
+    );
+    assert_eq!(held.downloads, 0, "a held download is no activity");
+    assert!(!runtime.busy());
+
+    runtime.set_pause(None);
+    within(settled.notified()).await;
+    let done = runtime.snapshot().await;
+    assert_eq!(done.jobs[0].state, JobState::Completed);
+    assert_eq!(done.jobs[0].articles_done, 8, "{:?}", done.jobs[0]);
+    assert_eq!(downloaded(folder.path(), "The.Movie.2021"), data);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_timed_pause_reports_when_it_ends() {
+    let folder = tempfile::tempdir().unwrap();
+    let runtime = UsenetRuntime::new(folder.path().to_path_buf());
+    let at = std::time::SystemTime::now() + Duration::from_secs(3600);
+    runtime.set_pause(Some(Pause::Until(at)));
+    let snapshot = runtime.snapshot().await;
+    assert!(snapshot.paused);
+    assert_eq!(snapshot.resume_at, Some(at));
+    assert_eq!(runtime.pause(), Some(Pause::Until(at)));
+
+    runtime.set_pause(Some(Pause::Until(
+        std::time::SystemTime::now() - Duration::from_secs(1),
+    )));
+    assert!(!runtime.snapshot().await.paused);
+    assert_eq!(runtime.pause(), None);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_speed_limit_slows_downloads_and_not_playback_and_a_change_applies_at_once() {
+    let data = mkv(ARTICLE * 8);
+    let articles = post("slow", "movie.mkv", &data, ARTICLE);
+    let xml = nzb("movie.mkv", &articles, data.len());
+    let nntp = LoopbackServer::start(articles).await.unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let (runtime, engine) =
+        start_runtime(&server(nntp.addr().port()), folder.path().to_path_buf()).await;
+    let settled = settled(&runtime);
+
+    // An on-demand copy to play while the download is limited.
+    let od = engine
+        .add(&xml, "The.Movie.OD", "kownip", true, Verify::Full)
+        .unwrap();
+    within(settled.notified()).await;
+    let files = engine.files(&od).unwrap();
+
+    // 1 KiB/s: the download of 128 KiB would take over two minutes.
+    runtime.set_speed_limit(Some(1024));
+    assert_eq!(
+        runtime.snapshot().await.speed_limit_bytes_per_second,
+        Some(1024)
+    );
+    engine
+        .add(&xml, "The.Movie.2021", "kownip", false, Verify::Header)
+        .unwrap();
+
+    // Playback is not charged: 64 KiB are read while the download waits on its limit.
+    let mut reader = runtime
+        .open_stored(&files[0].1, &files[0].0, Some(&od))
+        .await
+        .unwrap();
+    let mut buf = vec![0u8; 64 * 1024];
+    within(reader.read_exact(&mut buf)).await.unwrap();
+    assert_eq!(buf, data[..64 * 1024]);
+    assert!(
+        settled_count(&runtime).await == 0,
+        "the download is still limited"
+    );
+
+    // Lifting the limit frees the running download at once.
+    runtime.set_speed_limit(None);
+    within(settled.notified()).await;
+    assert_eq!(downloaded(folder.path(), "The.Movie.2021"), data);
+}
+
+/// Jobs of `runtime` that are over and are downloads.
+async fn settled_count(runtime: &UsenetRuntime) -> usize {
+    runtime
+        .snapshot()
+        .await
+        .jobs
+        .iter()
+        .filter(|j| !j.is_active() && j.name == "The.Movie.2021")
+        .count()
 }

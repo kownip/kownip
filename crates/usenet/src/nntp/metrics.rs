@@ -105,8 +105,9 @@ pub trait Metrics: Send + Sync {
     /// error. Missing articles are not counted.
     fn failed(&self, _provider: &str, _workload: Workload) {}
 
-    /// A connect failed, background ones included.
-    fn connect_failed(&self, _provider: &str) {}
+    /// A connect failed, background ones included. `reason` is the kind of failure and
+    /// `problem` says it in plain words (see [`Error::connect_problem`]).
+    fn connect_failed(&self, _provider: &str, _reason: Reason, _problem: &str) {}
 
     /// The provider's circuit breaker opened.
     fn tripped(&self, _provider: &str) {}
@@ -148,8 +149,13 @@ impl Meter {
         self.metrics.failed(&self.key, workload);
     }
 
-    pub(crate) fn connect_failed(&self) {
-        self.metrics.connect_failed(&self.key);
+    pub(crate) fn connect_failed(&self, error: &Error) {
+        let reason = match Outcome::of(error) {
+            Outcome::NotRetrieved(reason) => reason,
+            Outcome::Retrieved | Outcome::NotFound | Outcome::Cancelled => Reason::Other,
+        };
+        self.metrics
+            .connect_failed(&self.key, reason, &error.connect_problem());
     }
 
     pub(crate) fn tripped(&self) {

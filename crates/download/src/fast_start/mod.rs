@@ -136,14 +136,20 @@ pub fn store_dir(folder: &Path, key: &str) -> PathBuf {
 /// volume plus what the store holds now, less [`KEEP_FREE_BYTES`]. `None`
 /// when the volume cannot be read.
 pub fn ceiling(dir: &Path) -> Option<u64> {
+    let free = free_bytes(dir)?;
+    Some(
+        free.saturating_add(store::disk_bytes(dir))
+            .saturating_sub(KEEP_FREE_BYTES),
+    )
+}
+
+/// The space free for a user on the volume that holds `dir` (or, when `dir` does not
+/// exist yet, its nearest folder that does). `None` when the volume cannot be read.
+pub fn free_bytes(dir: &Path) -> Option<u64> {
     let mut probe = dir;
     while !probe.exists() {
         probe = probe.parent()?;
     }
     let stats = rustix::fs::statvfs(probe).ok()?;
-    let free = stats.f_bavail.saturating_mul(stats.f_frsize);
-    Some(
-        free.saturating_add(store::disk_bytes(dir))
-            .saturating_sub(KEEP_FREE_BYTES),
-    )
+    Some(stats.f_bavail.saturating_mul(stats.f_frsize))
 }

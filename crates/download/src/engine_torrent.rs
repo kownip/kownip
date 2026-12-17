@@ -64,6 +64,49 @@ pub struct SeedRules {
     pub minutes: Option<u32>,
 }
 
+/// What a torrent is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TorrentState {
+    /// Starting up or checking the files it already has.
+    Checking,
+    Downloading,
+    /// Done and sharing.
+    Seeding,
+    Paused,
+    /// Done and not sharing (or an on-demand torrent, which fetches as it is read).
+    Completed,
+    Failed,
+}
+
+/// One torrent, as the Downloader page shows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TorrentJob {
+    /// The info hash.
+    pub id: String,
+    pub name: String,
+    pub state: TorrentState,
+    pub progress_percent: u32,
+    /// `None` until the torrent's files are known.
+    pub total_bytes: Option<u64>,
+    pub done_bytes: Option<u64>,
+    pub rate_bytes_per_second: u64,
+    pub upload_bytes_per_second: u64,
+    /// Peers connected now.
+    pub peers: u32,
+    /// Uploaded bytes over the torrent's size.
+    pub ratio: Option<f64>,
+    pub eta_seconds: Option<u64>,
+    pub message: Option<String>,
+}
+
+/// Every torrent of the engine, and the speeds across them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TorrentSnapshot {
+    pub rate_bytes_per_second: u64,
+    pub upload_bytes_per_second: u64,
+    pub torrents: Vec<TorrentJob>,
+}
+
 /// The running engine.
 pub struct TorrentEngine {
     session: Arc<Session>,
@@ -157,6 +200,49 @@ fn files_of(handle: &ManagedTorrent) -> Option<Vec<TorrentFile>> {
 
 fn hex(handle: &ManagedTorrent) -> String {
     handle.info_hash().as_string()
+}
+
+/// One torrent of the session as a [`TorrentJob`].
+fn job_of(handle: &Arc<ManagedTorrent>) -> TorrentJob {
+    let stats = handle.stats();
+    let on_demand = handle.only_files().is_some_and(|f| f.is_empty());
+    let total = stats.total_bytes;
+    let (rate, upload, peers) = stats.live.as_ref().map_or((0, 0, 0), |live| {
+        (
+            live.download_speed.as_bytes(),
+            live.upload_speed.as_bytes(),
+            live.snapshot.peer_stats.live,
+        )
+    });
+    let remaining = total.saturating_sub(stats.progress_bytes);
+    let state = match &stats.state {
+        TorrentStatsState::Error => TorrentState::Failed,
+        TorrentStatsState::Initializing { .. } => TorrentState::Checking,
+        _ if on_demand && files_of(handle).is_some() => TorrentState::Completed,
+        TorrentStatsState::Paused if stats.finished => TorrentState::Completed,
+        TorrentStatsState::Paused => TorrentState::Paused,
+        TorrentStatsState::Live if stats.finished => TorrentState::Seeding,
+        TorrentStatsState::Live => TorrentState::Downloading,
+    };
+    TorrentJob {
+        id: hex(handle),
+        name: handle.name().unwrap_or_default(),
+        state,
+        progress_percent: (stats.progress_bytes.min(total) * 100)
+            .checked_div(total)
+            .map_or(0, |p| u32::try_from(p).unwrap_or(100)),
+        total_bytes: (total > 0).then_some(total),
+        done_bytes: (total > 0).then_some(stats.progress_bytes),
+        rate_bytes_per_second: rate,
+        upload_bytes_per_second: upload,
+        peers,
+        ratio: (total > 0).then(|| stats.uploaded_bytes as f64 / total as f64),
+        eta_seconds: (rate > 0 && remaining > 0).then(|| remaining.div_ceil(rate)),
+        message: match stats.state {
+            TorrentStatsState::Error => stats.error.or(Some("the torrent failed".into())),
+            _ => None,
+        },
+    }
 }
 
 impl TorrentEngine {
@@ -326,6 +412,23 @@ impl TorrentEngine {
             }
         });
         (out.into_inner(), done.into_inner())
+    }
+
+    /// Every torrent in the engine with what librqbit reports of it now: its state,
+    /// progress, speeds, peers and time left, and the speeds added up.
+    pub fn snapshot(&self) -> TorrentSnapshot {
+        let torrents = std::cell::RefCell::new(Vec::new());
+        self.session.with_torrents(|all| {
+            for (_, handle) in all {
+                torrents.borrow_mut().push(job_of(handle));
+            }
+        });
+        let torrents = torrents.into_inner();
+        TorrentSnapshot {
+            rate_bytes_per_second: torrents.iter().map(|t| t.rate_bytes_per_second).sum(),
+            upload_bytes_per_second: torrents.iter().map(|t| t.upload_bytes_per_second).sum(),
+            torrents,
+        }
     }
 
     /// Stops a torrent (it keeps its files and stays listed).

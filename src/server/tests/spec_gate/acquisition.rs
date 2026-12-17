@@ -6,7 +6,10 @@ use serde_json::{json, Value};
 use super::market::{self, Shop};
 use super::{delete, get, post, put, Report};
 use moss_acquisition::health::Health;
+use moss_download::engine_usenet::{Pause, Server};
 use moss_download::indexer::client::FetchError;
+use moss_download::usenet_testkit::{mkv, nzb_of, posted};
+use moss_download::Verify;
 use moss_platform::timestamp::Timestamp;
 
 fn without(mut body: Value, field: &str) -> Value {
@@ -144,6 +147,47 @@ pub(super) async fn download_clients() -> Report {
         400,
     )
     .await;
+
+    // The Downloader page: one Usenet server that nothing answers, and a job that fails
+    // for it at once (no wait between tries). No built-in torrent client is on.
+    let runtime = &g.env.app.usenet_runtime;
+    let provider = Server {
+        host: "127.0.0.1".into(),
+        port,
+        tls: false,
+        username: "u".into(),
+        password: "p".into(),
+        connections: 2,
+        fast_start: Default::default(),
+    };
+    let settled = std::sync::Arc::new(tokio::sync::Notify::new());
+    let hook = std::sync::Arc::clone(&settled);
+    runtime.on_settled(move || hook.notify_one());
+    let engine = runtime.engine(&provider).await.expect("the engine");
+    engine.set_retry_delays(Vec::new());
+    let nzb = nzb_of(&[posted("gate", "movie.mkv", &mkv(20_000), 1_700_000_000)]);
+    engine
+        .add(&nzb, "Gate.Movie", "kownip", false, Verify::Header)
+        .expect("a job");
+    settled.notified().await;
+    let downloader = g.send(get("/api/v1/admin/downloader"), 200).await;
+    let queue = &downloader.json["usenet"];
+    assert_eq!(downloader.json["torrent"], Value::Null);
+    assert_eq!(queue["servers"][0]["client_ids"], json!([news]));
+    assert_eq!(queue["jobs"][0]["state"], "failed", "{queue}");
+    assert_eq!(queue["warnings"][0]["level"], "error", "{queue}");
+    runtime.set_pause(Some(Pause::Until(
+        std::time::SystemTime::now() + std::time::Duration::from_secs(3600),
+    )));
+    let paused = g.send(get("/api/v1/admin/downloader"), 200).await;
+    assert_eq!(paused.json["usenet"]["paused"], true);
+    assert!(
+        paused.json["usenet"]["resume_at"].is_string(),
+        "{}",
+        paused.json
+    );
+    runtime.set_pause(None);
+
     let torrent = json!({"name": "Q", "kind": "qbittorrent", "host": "127.0.0.1", "port": port,
                          "seed_ratio": 1.5, "seed_minutes": 60});
     let qbit = g
