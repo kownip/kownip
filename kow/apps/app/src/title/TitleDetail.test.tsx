@@ -4,9 +4,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
 import { AuthProvider, ToastProvider } from '@kow/shared'
 import { PlayContext, type PlayFn } from '../player/context'
-import { SessionContext, type WatchTogetherSession } from '../watch-together/session'
-import { WatchTogetherContext, type WatchTogether } from '../watch-together/useWatchTogether'
-import { expectWire, makeWatchTogether, makeMember, makeRoom } from '../watch-together/testing'
+import { SessionContext, type WatchPartySession } from '../watch-party/session'
+import { WatchPartyContext, type WatchParty } from '../watch-party/useWatchParty'
+import { expectWire, makeWatchParty, makeMember, makeRoom } from '../watch-party/testing'
 import { TitleDetail } from './TitleDetail'
 import { type LoadedTitle, loadEpisode, loadSeason, loadSeriesEpisodes, loadSeriesProgress } from '../queries/titleCalls'
 import { resetWarmed } from '../fast-start/warm'
@@ -40,11 +40,11 @@ const movie = { kind: 'movie', movie: { id: 'm1', library_id: 'l1', title: 'Dune
 const series = { kind: 'series', series: { id: 's1', library_id: 'l1', title: 'Ashfall', year: 2024, genres: [], seasons: [{ id: 'se1', number: 1 }], ratings: [] } } as unknown as LoadedTitle
 
 const sam = makeMember({ id: 'u2:d2', user_id: 'u2', name: 'Sam' })
-const inRoom = (room = {}, me = makeMember()) => makeWatchTogether({ room: makeRoom(room), memberId: me.id, members: [me, sam], send: vi.fn(expectWire) })
+const inRoom = (room = {}, me = makeMember()) => makeWatchParty({ room: makeRoom(room), memberId: me.id, members: [me, sam], send: vi.fn(expectWire) })
 
 const noRetry = { defaultOptions: { queries: { retry: false } } }
-function mount(title: LoadedTitle, watchTogether: WatchTogether | null, play: PlayFn = vi.fn(), { startCollapsed = false, path = '/', acquisition = true } = {}) {
-  const session: WatchTogetherSession = { entered: watchTogether ? { id: 'r1' } : null, enter: vi.fn(), claim: vi.fn(), exit: vi.fn(), farewell: null, clearFarewell: vi.fn() }
+function mount(title: LoadedTitle, watchParty: WatchParty | null, play: PlayFn = vi.fn(), { startCollapsed = false, path = '/', acquisition = true } = {}) {
+  const session: WatchPartySession = { entered: watchParty ? { id: 'r1' } : null, enter: vi.fn(), claim: vi.fn(), exit: vi.fn(), farewell: null, clearFarewell: vi.fn() }
   render(
     <QueryClientProvider client={acquisition ? acquisitionClient(noRetry) : new QueryClient(noRetry)}>
       <AuthProvider>
@@ -52,7 +52,7 @@ function mount(title: LoadedTitle, watchTogether: WatchTogether | null, play: Pl
           <ToastProvider>
             <SessionContext.Provider value={session}>
               <PlayContext.Provider value={play}>
-                <WatchTogetherContext.Provider value={watchTogether}><TitleDetail title={title} startCollapsed={startCollapsed} /></WatchTogetherContext.Provider>
+                <WatchPartyContext.Provider value={watchParty}><TitleDetail title={title} startCollapsed={startCollapsed} /></WatchPartyContext.Provider>
               </PlayContext.Provider>
             </SessionContext.Provider>
           </ToastProvider>

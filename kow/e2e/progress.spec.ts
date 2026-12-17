@@ -2,7 +2,7 @@ import type { Request, Route } from '@playwright/test'
 import { expect, test } from './fixtures'
 import type { Movie } from './support/api'
 import { servers } from './support/env'
-import { appUrl, press, seekTo, waitForPlayer, type Peer } from './support/watchTogether'
+import { appUrl, press, seekTo, waitForPlayer, type Peer } from './support/watchParty'
 
 // Where Continue Watching resumes after a seek. The position is read back from moss, as another device would read it.
 

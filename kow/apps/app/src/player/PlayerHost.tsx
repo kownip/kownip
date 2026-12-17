@@ -21,12 +21,12 @@ const PgsLayer = lazy(() => import('./subtitles/PgsLayer'))
 import { nextSpeed } from './time'
 import { SKIP_LABELS } from './segments'
 import { SyncContext } from './transport'
-import { useWatchTogether } from '../watch-together/useWatchTogether'
-import { useWatchTogetherSession } from '../watch-together/session'
-import { WatchTogetherWidget } from '../watch-together/WatchTogetherWidget'
-import { canControl, findMe, isHostLike, sameId } from '../watch-together/roster'
-import { PlayerWatchTogether, StageUpNext } from '../watch-together/PlayerWatchTogether'
-import { useRoomPresence } from '../watch-together/presence'
+import { useWatchParty } from '../watch-party/useWatchParty'
+import { useWatchPartySession } from '../watch-party/session'
+import { WatchPartyWidget } from '../watch-party/WatchPartyWidget'
+import { canControl, findMe, isHostLike, sameId } from '../watch-party/roster'
+import { PlayerWatchParty, StageUpNext } from '../watch-party/PlayerWatchParty'
+import { useRoomPresence } from '../watch-party/presence'
 import { episodeQuery, filesQuery, itemAudioKeys, itemAudioQuery, itemSubtitleKeys, itemSubtitleQuery, progressKeys, seriesEpisodesQuery, seriesProgressKeys, seriesQuery } from '../queries/titles'
 import { DEFAULT_HIDE_CONTROLS, PLAYBACK_DEFAULTS, playbackDocQuery } from '../preferences/playbackDoc'
 import { PLAYER_DEBUG_INFO, PLAYER_VOLUME } from '../storageKeys'
@@ -47,13 +47,13 @@ interface Session { id: string; title: string; sub: string; start: number; subti
 interface PlayerProps {
   session: Session
   full: boolean
-  /** The box on the page where the player docks (the Watch Together page's screen), or null: then it is the corner card. */
+  /** The box on the page where the player docks (the Watch Party page's screen), or null: then it is the corner card. */
   stage: HTMLElement | null
   /** Shrink to the corner card: leave the player page, the picture keeps playing. */
   onMinimize: () => void
   /** End the stream. */
   onStop: () => void
-  /** The room's title on its player page: Back and Escape go to the Watch Together page, where the stream goes on in the
+  /** The room's title on its player page: Back and Escape go to the Watch Party page, where the stream goes on in the
       room's screen. Unset for any other stream: Back and Escape end it. */
   onBack?: () => void
   /** Told whether this stream is waiting for its first picture. */
@@ -76,14 +76,14 @@ function Player({ session, full, stage, onMinimize, onStop, onBack, onExpand, on
   const menuUp = useRef(false) // a menu is open: the controls stay, or the button it hangs from would vanish under it
   const cast = useCast(video)
   const roomSync = useContext(SyncContext)
-  const watchTogether = useWatchTogether()
+  const watchParty = useWatchParty()
   // The room drives only the player of its own title. Any other title plays on its own: the room's device is away, as when
   // the room's mini player is closed (the driver never attaches to this element).
   // A room the page entered by itself (a reload, a sign-in) drives no player until the person joins (`claim`), except
   // when the page loaded directly on `#/watch/:id` for the room's own title (a reload while watching).
-  const roomSession = useWatchTogetherSession()
-  const autoClaim = full && !!watchTogether?.room && sameId(watchTogether.room.item_id, session.id)
-  const driven = !watchTogether?.room || (sameId(watchTogether.room.item_id, session.id) && (!roomSession.entered?.auto || autoClaim))
+  const roomSession = useWatchPartySession()
+  const autoClaim = full && !!watchParty?.room && sameId(watchParty.room.item_id, session.id)
+  const driven = !watchParty?.room || (sameId(watchParty.room.item_id, session.id) && (!roomSession.entered?.auto || autoClaim))
   const sync = driven ? roomSync : null
   const [report, setReport] = useState<ErrorDescription | null>(null) // the failure, frozen when the viewer chose Report problem
   // The failure whose technical details are open: a new failure starts with them closed.
@@ -117,9 +117,9 @@ function Player({ session, full, stage, onMinimize, onStop, onBack, onExpand, on
   const { quality, audio: audioPick } = snap.choice
   useRoomPresence(session.id, driven)
 
-  // Outside a Watch Together room an episode that ends offers the next one (in a room, moss runs Up Next).
+  // Outside a Watch Party room an episode that ends offers the next one (in a room, moss runs Up Next).
   const playTitle = useRawPlay()
-  const solo = !(driven && watchTogether?.room)
+  const solo = !(driven && watchParty?.room)
   const files = useQuery(filesQuery(session.id))
   const isEpisode = files.data?.kind === 'episode'
   const episodeDetail = useQuery({ ...episodeQuery(isEpisode ? session.id : undefined), retry: false })
@@ -134,8 +134,8 @@ function Player({ session, full, stage, onMinimize, onStop, onBack, onExpand, on
   const nextTarget = adjacent.next ?? (snap.next ? targetFromNext(snap.next, series.data?.title) : undefined)
   const showEpisodeNav = isEpisode || !!prevTarget || !!nextTarget
   const nextUp = snap.next ? nextUpOf(snap.next, series.data?.title) : undefined
-  const saving = !watchTogether?.passOnly
-  const reportFailure = watchTogether?.reportFailure
+  const saving = !watchParty?.passOnly
+  const reportFailure = watchParty?.reportFailure
   useEffect(() => { controller.configure({ saving, reportFailure, upNext: solo }) }, [controller, saving, reportFailure, solo])
   const playNext = () => { if (nextUp) { controller.save(); playTitle({ id: nextUp.id, title: nextUp.title, sub: nextUp.sub }) } }
   const loading = !started && !failed
@@ -157,9 +157,9 @@ function Player({ session, full, stage, onMinimize, onStop, onBack, onExpand, on
   const [wasFull, setWasFull] = useState(full)
   const [holdOver, setHoldOver] = useState(false) // the room hold (below) ran out
   if (full !== wasFull) { setWasFull(full); if (full) { setIntro(true); setSettled(false); setOpening(true); setRollMark(snap.rolls); setHoldOver(false) } else setConfirmExit(false) }
-  // In a Watch Together room the loading screen stays until the picture shows what the room shows: a joiner does not see the
+  // In a Watch Party room the loading screen stays until the picture shows what the room shows: a joiner does not see the
   // warm-up and the seeks that bring it there. After ROOM_HOLD_MAX it ends anyway.
-  const roomHold = driven && !!watchTogether?.room && !watchTogether.inPlace
+  const roomHold = driven && !!watchParty?.room && !watchParty.inPlace
   useEffect(() => {
     if (!roomHold || !started || !intro) return
     const t = window.setTimeout(() => setHoldOver(true), ROOM_HOLD_MAX)
@@ -243,7 +243,7 @@ function Player({ session, full, stage, onMinimize, onStop, onBack, onExpand, on
   if (opening !== seenOpening) { setSeenOpening(opening); if (!opening) setUp(true) }
   // The room closed under this viewer (the host ended it, or they were removed): say so where they are looking. The
   // picture plays on solo.
-  const farewell = useWatchTogetherSession().farewell
+  const farewell = useWatchPartySession().farewell
   const [shownFarewell, setShownFarewell] = useState(farewell)
   if (farewell !== shownFarewell) { setShownFarewell(farewell); if (farewell) setToast(farewell) }
   // The last skip: which way, how many taps, how many seconds in all (taps in one direction add up), and whether the
@@ -285,7 +285,7 @@ function Player({ session, full, stage, onMinimize, onStop, onBack, onExpand, on
     const later = (fn: () => void, ms: number) => { ts.push(window.setTimeout(fn, reducedMotion() ? 0 : ms)) }
     // Paused when it arrived (or the user paused during the fade): there is nothing to fade out, hand over the controls.
     if (!controller.resumes) later(() => setOpening(false), 0)
-    // A Watch Together room that is paused resolves the play without starting the picture: the room decides, so hand over the controls.
+    // A Watch Party room that is paused resolves the play without starting the picture: the room decides, so hand over the controls.
     later(() => controller.resume(() => setOpening(false)), FADE_MS)
     return () => ts.forEach((t) => window.clearTimeout(t))
   }, [intro, started, controller, sync])
@@ -312,7 +312,7 @@ function Player({ session, full, stage, onMinimize, onStop, onBack, onExpand, on
     if (!full) return
     const el = root.current
     if (!el) return
-    const scrollable = '.pm-scroll, .pl-debug-scroll, .wt-glass, .wt-set-scroll, .wt-list, .wt-people, .preview-body, .drawer-body, input[type="range"]'
+    const scrollable = '.pm-scroll, .pl-debug-scroll, .wp-glass, .wp-set-scroll, .wp-list, .wp-people, .preview-body, .drawer-body, input[type="range"]'
     const block = (e: Event) => {
       const target = e.target as Element | null
       if (target?.closest(scrollable)) return
@@ -368,14 +368,14 @@ function Player({ session, full, stage, onMinimize, onStop, onBack, onExpand, on
     setPeek(true)
   }
   // In a room where only the host controls playback, the play, skip and seek controls are off for everyone else.
-  const me = watchTogether?.room ? findMe(watchTogether.members, watchTogether.memberId) : undefined
-  const hostOnly = driven && !!watchTogether?.room && !canControl(watchTogether.room, me)
+  const me = watchParty?.room ? findMe(watchParty.members, watchParty.memberId) : undefined
+  const hostOnly = driven && !!watchParty?.room && !canControl(watchParty.room, me)
   const hostOff = hostOnly && 'Only the host can do this'
-  const roomStepOnly = driven && !!watchTogether?.room && !isHostLike(watchTogether.room, me)
+  const roomStepOnly = driven && !!watchParty?.room && !isHostLike(watchParty.room, me)
   const roomStepOff = roomStepOnly && 'Only the host can do this'
   const stepEpisode = (target: EpisodeTarget | undefined) => {
     if (!target || roomStepOnly) return
-    if (driven && watchTogether?.room) { watchTogether.send({ t: 'set_item', item_id: target.id }); return }
+    if (driven && watchParty?.room) { watchParty.send({ t: 'set_item', item_id: target.id }); return }
     controller.save()
     playTitle({ id: target.id, title: target.title, sub: target.sub })
   }
@@ -429,7 +429,7 @@ function Player({ session, full, stage, onMinimize, onStop, onBack, onExpand, on
     if (document.fullscreenElement) void document.exitFullscreen()
     onStop()
   }
-  // Leave the player page. The room's title goes on playing on the Watch Together page (no question: nothing stops); a player
+  // Leave the player page. The room's title goes on playing on the Watch Party page (no question: nothing stops); a player
   // that failed ends either way.
   const back = () => {
     if (!onBack || failed) return stop()
@@ -459,7 +459,7 @@ function Player({ session, full, stage, onMinimize, onStop, onBack, onExpand, on
       return
     }
     if (e.ctrlKey || e.metaKey || e.altKey) return
-    // A text field (the Watch Together invite search) keeps every key: typing is not a shortcut.
+    // A text field (the Watch Party invite search) keeps every key: typing is not a shortcut.
     if (isTextEntry(e.target)) return
     // Space always pauses and plays, whatever has focus; Enter still presses the focused button. (An open menu stops its own
     // keys before they get here, so Space still picks the menu's focused row.)
@@ -607,13 +607,13 @@ function Player({ session, full, stage, onMinimize, onStop, onBack, onExpand, on
           <div className="pl-head">
             <Btn label="Back" tip onClick={back}><BackIcon /></Btn>
             <div className="pl-name"><b>{session.title || 'Playing'}</b>{session.sub && <span>{session.sub}</span>}</div>
-            <WatchTogetherWidget variant="player" onOpenChange={menuOpen} />
+            <WatchPartyWidget variant="player" onOpenChange={menuOpen} />
             {cast.can && <Btn label={cast.airplay ? 'AirPlay' : 'Cast'} className="pl-cast" disabled={bootOff} on={cast.wireless} onClick={cast.open}><CastIcon /></Btn>}
           </div>
           {driven && (
-            <PlayerWatchTogether
-              upNextNote={snap.next && sameId(watchTogether?.room?.up_next?.item_id, snap.next.id) ? nextUp?.note : undefined}
-              upNextTarget={nextTarget && sameId(watchTogether?.room?.up_next?.item_id, nextTarget.id) ? nextTarget : undefined}
+            <PlayerWatchParty
+              upNextNote={snap.next && sameId(watchParty?.room?.up_next?.item_id, snap.next.id) ? nextUp?.note : undefined}
+              upNextTarget={nextTarget && sameId(watchParty?.room?.up_next?.item_id, nextTarget.id) ? nextTarget : undefined}
             />
           )}
           {snap.phase === 'upnext' && nextUp && (
@@ -656,8 +656,8 @@ function Player({ session, full, stage, onMinimize, onStop, onBack, onExpand, on
             <SeekBar controller={controller} disabled={hostOff || bootOff} room={driven} />
             <div className="pl-tools">
               <Btn label="Minimise to a small window" onClick={minimize}><MiniPlayerIcon /></Btn>
-              {/* In a Watch Together room the room owns the speed (small changes keep the devices in sync). */}
-              {!(driven && watchTogether?.room) && <Btn label="Playback speed" disabled={bootOff} onClick={() => { const s = nextSpeed(speed); setSpeed(s); controller.setRate(s) }} className="pl-text">{speed}×</Btn>}
+              {/* In a Watch Party room the room owns the speed (small changes keep the devices in sync). */}
+              {!(driven && watchParty?.room) && <Btn label="Playback speed" disabled={bootOff} onClick={() => { const s = nextSpeed(speed); setSpeed(s); controller.setRate(s) }} className="pl-text">{speed}×</Btn>}
               <div className="pl-vol">
                 <Btn label={muted ? 'Unmute' : 'Mute'} disabled={bootOff} onClick={() => mute()} ping={pings.mute ?? 0}><span className="pl-swap" data-icon={muted ? 'muted' : 'volume'}><VolumeIcon /><MutedIcon /></span></Btn>
                 <input type="range" min={0} max={1} step={0.01} aria-label="Volume" disabled={booting} value={muted ? 0 : snap.volume} style={{ '--v': `${(muted ? 0 : snap.volume) * 100}%` } as CSSProperties}
@@ -787,7 +787,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null)
   const [stopped, setStopped] = useState<{ key: string } | null>(null) // stopped on a watch route that is still leaving
   const [loadingId, setLoadingId] = useState<string | null>(null)
-  const [slot, setSlot] = useState<StageSlotInfo | null>(null) // the Watch Together page's screen, while it is open
+  const [slot, setSlot] = useState<StageSlotInfo | null>(null) // the Watch Party page's screen, while it is open
   const returnTo = useRef('/')
   const watchPending = useRef(false)
 
@@ -826,21 +826,21 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     watchPending.current = true
     return navigate(`/watch/${encodeURIComponent(s.id)}?${params}`, { replace })
   }
-  const watchTogetherSession = useWatchTogetherSession()
-  const watchTogether = useWatchTogether()
+  const watchPartySession = useWatchPartySession()
+  const watchParty = useWatchParty()
   // Reloading directly on `#/watch/:id` for the room's active title claims the auto-entered room so this tab stays
   // watching instead of falling back to Idle.
   const watchId = watch?.params.id
-  const autoEntered = !!watchTogetherSession.entered?.auto
-  const roomItemId = watchTogether?.room?.item_id
-  const claimRoom = watchTogetherSession.claim
+  const autoEntered = !!watchPartySession.entered?.auto
+  const roomItemId = watchParty?.room?.item_id
+  const claimRoom = watchPartySession.claim
   useEffect(() => {
     if (watchId && autoEntered && sameId(roomItemId, watchId)) claimRoom()
   }, [watchId, autoEntered, roomItemId, claimRoom])
 
   const play: PlayFn = ({ id, title, sub = '', startMs = 0, onNavigate, subtitle, page }) => {
     // Opening the room's title is a join: a room the page entered by itself now drives this player.
-    if (watchTogetherSession.entered?.auto && watchTogether?.room && sameId(watchTogether.room.item_id, id)) watchTogetherSession.claim()
+    if (watchPartySession.entered?.auto && watchParty?.room && sameId(watchParty.room.item_id, id)) watchPartySession.claim()
     const next = { id, title, sub, start: startMs, subtitle }
     // The page shows a stage for this title: the stream plays there, without the player page. Every way in docks it (Watch
     // here, Join, the room's next title); only an explicit "Open player" (`page`) goes to the player page.
@@ -865,17 +865,17 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }
 
   const leave = () => { if (history.length > 1) void navigate(-1); else void navigate(returnTo.current, { replace: true }) }
-  // The room's title belongs to the room: closing its player page goes to the Watch Together page (in place of the player's history
+  // The room's title belongs to the room: closing its player page goes to the Watch Party page (in place of the player's history
   // entry, or back to it when the player was opened from there), not to the page it was opened from.
-  const roomItem = watchTogether?.room ? (watchTogether.room.item_id === null ? null : String(watchTogether.room.item_id)) : undefined
+  const roomItem = watchParty?.room ? (watchParty.room.item_id === null ? null : String(watchParty.room.item_id)) : undefined
   const exit = (id: string) => {
-    if (roomItem != null && sameId(roomItem, id) && returnTo.current.split('?')[0] !== '/watch-together') void navigate('/watch-together', { replace: true })
+    if (roomItem != null && sameId(roomItem, id) && returnTo.current.split('?')[0] !== '/watch-party') void navigate('/watch-party', { replace: true })
     else leave()
   }
   const stop = () => { if (!session) return; setSession(null); if (watch) { setStopped({ key: locationKey }); exit(session.id) } }
-  // Back from the player page of the room's title, in a room this tab takes part in: the Watch Together page, and the stream
+  // Back from the player page of the room's title, in a room this tab takes part in: the Watch Party page, and the stream
   // goes on in its screen. Stopping it there would clear the room's title for everyone.
-  const inRoom = !!watchTogether?.room && !watchTogetherSession.entered?.auto
+  const inRoom = !!watchParty?.room && !watchPartySession.entered?.auto
   const backToRoom = !!session && !!watch && inRoom && roomItem != null && sameId(roomItem, session.id)
 
   // A room that goes idle (its host stopped the video) closes the player of the title it had.

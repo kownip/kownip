@@ -21,7 +21,7 @@ phone hero or sheet snaps into place when the finger lifts. The choice is kept p
 - `rm-phone-hero` at phone width, the hero strip follows the finger, and snaps when it lifts.
 - `rm-phone-sheet` at phone width, a poster opens the title sheet; a half drag snaps back at once.
 - Not in the journey yet: the player (open, skip, menus, minimise and expand), scrolls that a script starts (keyboard
-  navigation, letter jumps: `instant`, not `smooth`), loops that stop (Watch Together marquee, skeleton sweeps, sign-in
+  navigation, letter jumps: `instant`, not `smooth`), loops that stop (Watch Party marquee, skeleton sweeps, sign-in
   posters), spinners that pulse instead of turning, and tooltip fade-outs.
 
 ## How to get to it (user POV)

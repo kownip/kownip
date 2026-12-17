@@ -36,7 +36,7 @@ All from `kow/`. Lint is `npm run lint`; regenerate API types with `npm run gen:
 
 ## Browser tests
 
-`npm run e2e` runs the Watch Together browser suite (`e2e/`, Playwright). It is not part of `npm test`.
+`npm run e2e` runs the Watch Party browser suite (`e2e/`, Playwright). It is not part of `npm test`.
 Each case opens two browsers (a host and a guest), reads their player positions and checks that the room
 plays in sync. The cases are in `join`, `sync`, `control`, `membership`, `resume`, `autoplay`, `hidden` and
 `layout` specs. Chromium runs every case. Firefox runs the `sync` and `control` cases.

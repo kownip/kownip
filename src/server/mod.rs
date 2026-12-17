@@ -168,8 +168,8 @@ pub struct Deps {
     pub insights_live: Option<moss_admin::insights::LiveFn>,
     /// Mounts the user administration routes. It needs `access`.
     pub useradmin: bool,
-    /// Watch Together, told when access or a library changes.
-    pub watch_together: Option<moss_playback::watch_together::registry::Registry>,
+    /// Watch Party, told when access or a library changes.
+    pub watch_party: Option<moss_playback::watch_party::registry::Registry>,
     /// Mounts the library-grant administration routes.
     pub accessadmin: bool,
     /// The scan/metadata busy check a library delete goes through.
@@ -435,9 +435,8 @@ impl Server {
                     still_fetcher: deps.still_fetcher.clone(),
                     busy: deps.libraries_busy.clone(),
                     invalidator: deps.libraries_invalidator.clone(),
-                    watch_together: deps.watch_together.clone().map(|watch_together| {
-                        Arc::new(watch_together)
-                            as Arc<dyn moss_catalog::libraries::WatchTogetherRooms>
+                    watch_party: deps.watch_party.clone().map(|watch_party| {
+                        Arc::new(watch_party) as Arc<dyn moss_catalog::libraries::WatchPartyRooms>
                     }),
                     default_scan_schedule: deps.library_scan_schedule.clone(),
                 },
@@ -449,14 +448,14 @@ impl Server {
         events::Handler::new(deps.db.changes().clone(), Arc::clone(&deps.users), access)
             .routes(&mut mux);
 
-        // The Watch Together routes.
-        if let (Some(watch_together), Some(store), Some(access)) = (
-            deps.watch_together.clone(),
+        // The Watch Party routes.
+        if let (Some(watch_party), Some(store), Some(access)) = (
+            deps.watch_party.clone(),
             deps.catalog.clone(),
             deps.access.clone(),
         ) {
-            Arc::new(moss_playback::watch_together::http::Handler::new(
-                watch_together,
+            Arc::new(moss_playback::watch_party::http::Handler::new(
+                watch_party,
                 store,
                 Arc::clone(&deps.users),
                 access,
@@ -598,7 +597,7 @@ impl Server {
         if deps.useradmin {
             if let Some(access) = deps.access.clone() {
                 moss_admin::useradmin::Handler::new(Arc::clone(&deps.users), access)
-                    .with_watch_together(deps.watch_together.clone())
+                    .with_watch_party(deps.watch_party.clone())
                     .with_permissions(moss_accounts::permissions::Store::new(deps.db.clone()))
                     .with_history(moss_playback::history::Store::new(deps.db.clone()))
                     .with_preferences(moss_accounts::preferences::Store::new(
@@ -611,7 +610,7 @@ impl Server {
         if deps.accessadmin {
             if let Some(access) = deps.access.clone() {
                 moss_admin::accessadmin::Handler::new(access)
-                    .with_watch_together(deps.watch_together.clone())
+                    .with_watch_party(deps.watch_party.clone())
                     .routes(&mut mux);
             }
         }
@@ -1049,7 +1048,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
     // The playback start, with every collaborator the app holds.
     let playback = Arc::new(
         crate::server::playback::start_service(app.start_parts())
-            .with_room_passes(Arc::clone(&app.watch_together) as Arc<dyn start::RoomPasses>),
+            .with_room_passes(Arc::clone(&app.watch_party) as Arc<dyn start::RoomPasses>),
     );
     let playback_sessions = Arc::new(
         moss_playback::session_http::Handler::new(
@@ -1252,7 +1251,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
             })
         }),
         useradmin: true,
-        watch_together: Some(app.watch_together.as_ref().clone()),
+        watch_party: Some(app.watch_party.as_ref().clone()),
         accessadmin: true,
         libraries_busy: Some(busy),
         libraries_invalidator: Some(invalidator),
@@ -2091,9 +2090,9 @@ mod app_tests_nfs;
 #[cfg(test)]
 mod app_tests_online;
 #[cfg(test)]
-mod app_tests_watch_together;
+mod app_tests_watch_party;
 #[cfg(test)]
-mod app_tests_watch_together_socket;
+mod app_tests_watch_party_socket;
 #[cfg(test)]
 mod hardening_tests;
 #[cfg(test)]

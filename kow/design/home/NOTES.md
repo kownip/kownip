@@ -20,12 +20,12 @@ Two skins, three layouts, one renderer. Served from `kow/`:
 2. Details: secondary pill. Opens the sheet with file info, cluster and availability.
 3. Library switching: header tabs (A, B) or rail (C).
 4. Search and Request: header icon, expands to a finder. Request is offered inside no-results, so it is never a separate trip.
-5. Watch together, add to list, mark watched: behind the `...` menu. One line of presence ("Mika is watching ... Join") is the only always-visible social item.
+5. Watch Party, add to list, mark watched: behind the `...` menu. One line of presence ("Mika is watching ... Join") is the only always-visible social item.
 6. File metadata (codec, audio, subtitles, container, size, direct play or not): sheet only, with one-line badges on C. Cluster name shows on library cards and in the sheet; offline titles are marked, never hidden.
 
 ## Gaps in moss (outlined with `?gaps=1`)
 
-Cluster per title/library, availability/offline status, request catalogue and request action, title-level media info (today only per file via getMovie), watch-together presence, user list and mark-watched. Everything else follows `Title`, `ContinueItem` and `Track`. All titles, art and people are invented placeholders; counts are computed from the rows.
+Cluster per title/library, availability/offline status, request catalogue and request action, title-level media info (today only per file via getMovie), watch-party presence, user list and mark-watched. Everything else follows `Title`, `ContinueItem` and `Track`. All titles, art and people are invented placeholders; counts are computed from the rows.
 
 ## Glass library (rejected)
 
@@ -39,7 +39,7 @@ Web: header tabs, hover. Mobile: bottom bar, bottom sheet, icon-only actions. TV
 
 Terms are fixed in `kow/GLOSSARY.md`.
 
-- Nav: Home, Browse (a menu of the user's pinned libraries, with "Show all" for the rest and a pin toggle on each), then the user's pinned shortcuts inline. Search and Watch party are icons on the right. Shortcuts are created and managed in Settings (avatar menu, "Shortcuts and pins"), not from the nav.
+- Nav: Home, Browse (a menu of the user's pinned libraries, with "Show all" for the rest and a pin toggle on each), then the user's pinned shortcuts inline. Search and Watch Party are icons on the right. Shortcuts are created and managed in Settings (avatar menu, "Shortcuts and pins"), not from the nav.
 - Settings > Shortcuts (later): needs an animation or picture that shows what is being built (the filters narrowing a set of posters, for example). Also still to design: the filter picker and "New shortcut" flow. Kept for when the front page is implemented.
 - Terms: a **personal shortcut** is a pinned page filled by **filters** (a kind plus tags that must all match). **Collections** will be hand-picked rows (later); tags stay off the viewer's screen. Naming settled 2026-11-02; nothing in the repos uses "hub".
 - Personal libraries (home videos) sit under "Personal" in the Libraries menu and show only as a quiet "new clips" line on Home.

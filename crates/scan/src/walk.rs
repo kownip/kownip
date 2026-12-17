@@ -189,8 +189,8 @@ pub(crate) async fn walk(
     }
     // Quality fields for files the walk did not save (older rows).
     walker.scanner.store.fill_file_quality(&lib.id).await;
-    if let (false, Some(watch_together)) = (removed_ids.is_empty(), scanner.watch_together.get()) {
-        watch_together.files_gone_soon(removed_ids);
+    if let (false, Some(watch_party)) = (removed_ids.is_empty(), scanner.watch_party.get()) {
+        watch_party.files_gone_soon(removed_ids);
     }
     if scanner.purge_grace.0 >= 0 {
         let purged = walker

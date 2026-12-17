@@ -99,6 +99,13 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
             "/../../migrations/0007_history_direct_mode.sql"
         )),
     ),
+    (
+        "0008_watch_party",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../migrations/0008_watch_party.sql"
+        )),
+    ),
 ];
 
 const CREATE_MIGRATIONS_TABLE: &str = "CREATE TABLE IF NOT EXISTS schema_migrations (\n\tversion    TEXT PRIMARY KEY,\n\tapplied_at TEXT NOT NULL,\n\tchecksum   TEXT NOT NULL\n)";

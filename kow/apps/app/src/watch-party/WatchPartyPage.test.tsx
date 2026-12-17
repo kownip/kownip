@@ -1,0 +1,99 @@
+import { afterEach, expect, test, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter, Route, Routes } from 'react-router'
+import { AuthProvider, ToastProvider } from '@kow/shared'
+import { WatchPartyInvitePage, WatchPartyPage, WatchPartySettingsPage, WatchPartySettingsSectionPage } from './WatchPartyPage'
+import { WatchPartyContext, type WatchParty } from './useWatchParty'
+import { SessionContext, type WatchPartySession } from './session'
+import { makeWatchParty, makeMember, makeRoom } from './testing'
+
+afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+
+function mountPage(initial: string, watchParty: WatchParty | null, phone = true) {
+  // The phone keeps the page of sections; a wide window has the desk (desk/WatchPartyDesk.test.tsx).
+  vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: phone && query.includes('max-width'), media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const path = String(input).replace(/^.*\/api\/v1/, '')
+    if (path === '/watch-party/rooms/current') return json({ id: 'r1', code: 'CODE99', name: 'Treble', item: null })
+    if (path === '/watch-party/rooms/r1/invitable') return json({ items: [] })
+    if (path === '/auth/me') return json({ id: 'u1', username: 'admin', display_name: 'Admin', is_admin: true })
+    return json({ items: [] })
+  }))
+  const session: WatchPartySession = { entered: watchParty?.room ? { id: 'r1' } : null, enter: vi.fn(), claim: vi.fn(), exit: vi.fn(), farewell: null, clearFarewell: vi.fn() }
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(
+    <QueryClientProvider client={client}>
+<ToastProvider>
+      <AuthProvider>
+        <MemoryRouter initialEntries={[initial]}>
+          <SessionContext.Provider value={session}>
+            <WatchPartyContext.Provider value={watchParty}>
+              <Routes>
+                <Route path="/watch-party" element={<WatchPartyPage />} />
+                <Route path="/watch-party/invite" element={<WatchPartyInvitePage />} />
+                <Route path="/watch-party/settings" element={<WatchPartySettingsPage />} />
+                <Route path="/watch-party/settings/:section" element={<WatchPartySettingsSectionPage />} />
+              </Routes>
+            </WatchPartyContext.Provider>
+          </SessionContext.Provider>
+        </MemoryRouter>
+      </AuthProvider>
+    </ToastProvider>
+</QueryClientProvider>,
+  )
+}
+
+test('in-room WatchPartyPage keeps Invite and Settings on separate pages rather than inline', async () => {
+  const watchParty = makeWatchParty({
+    room: makeRoom({ name: 'Treble', item_id: null, file_id: null, phase: 'idle', settings: { name: 'Treble', access: 'open', max_members: 8, control: 'everyone', stall_policy: 'pause_once', gate_timeout_ms: 10_000, auto_next: true, queue_adds: 'ask' } }),
+    memberId: 'u1:d1',
+    members: [makeMember()],
+  })
+  mountPage('/watch-party', watchParty)
+
+  expect(screen.getByRole('heading', { level: 1, name: 'Treble' })).toBeTruthy()
+  // Main room page does not inline the Invite search field or Room settings controls.
+  expect(screen.queryByRole('textbox', { name: 'Find people to invite' })).toBeNull()
+  expect(screen.queryByRole('switch', { name: 'Smooth Catch-Up' })).toBeNull()
+
+  // Navigate to Invite page and back.
+  fireEvent.click(screen.getByRole('button', { name: 'Invite' }))
+  expect(await screen.findByRole('heading', { level: 1, name: 'Invite' })).toBeTruthy()
+  expect(screen.getByRole('textbox', { name: 'Find people to invite' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+  expect(await screen.findByRole('heading', { level: 1, name: 'Treble' })).toBeTruthy()
+
+  // Navigate to Settings list, drill into Playback, and return.
+  fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+  expect(await screen.findByRole('heading', { level: 1, name: 'Room Settings' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Room' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Device' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Playback' }))
+  expect(await screen.findByRole('heading', { level: 1, name: 'Playback' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: /^Wait for Slow Members:/ })).toBeTruthy()
+  expect(screen.queryByRole('switch', { name: 'Smooth Catch-Up' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+  expect(await screen.findByRole('heading', { level: 1, name: 'Room Settings' })).toBeTruthy()
+})
+
+test('non-host mobile settings pages hide host-only sections and fields', async () => {
+  const watchParty = makeWatchParty({
+    room: makeRoom({ name: 'Treble', host: 'u2', item_id: null, file_id: null, phase: 'idle' }),
+    memberId: 'u1:d1',
+    members: [makeMember({ id: 'u2:d2', user_id: 'u2', name: 'Sam' }), makeMember()],
+  })
+  mountPage('/watch-party/settings/room', watchParty)
+
+  // A direct visit to the host's Room section goes to Room settings. It holds only Device, so it shows its settings in
+  // place of a list: no host setting, read-only or not.
+  expect(await screen.findByRole('heading', { level: 1, name: 'Room Settings' })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Room' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Playback' })).toBeNull()
+  expect(screen.getByRole('switch', { name: 'Smooth Catch-Up' })).toBeTruthy()
+  expect(screen.getByRole('switch', { name: 'Show Sync Meter' })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: /^Wait for Slow Members:/ })).toBeNull()
+  expect(screen.queryByRole('button', { name: /^Who Can Join:/ })).toBeNull()
+})

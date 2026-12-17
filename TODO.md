@@ -5,6 +5,12 @@ done, verified (its gate passes), committed and merged, **delete it from this
 file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 `docs/backlog.md`. An item needs its gate written before it starts.
 
+- [ ] **WI. Watch Together becomes Watch Party, with a new icon** (owner, 2026-12-17). The name changes everywhere: the
+  app (the phone tab too, which said "Rooms"), `/watch-party` routes and API paths, code, tables (`0008_watch_party`),
+  specs and skills. The icon is a group of three people. Gate: `make check`, kow checks, the migration test, a check in
+  the app at 390px and desktop.
+  Branch: t3/redesign-watch-party-icon, worktree: /home/ahri/.t3/worktrees/kownip-server/t3-d54d5c1e-70c0b3b4880e23dc
+
 - [ ] **TW. Title page hero: full height on ultrawide, scaled like Home** (2026-12-16). At 21:9 the title's art runs
   from the window's top to its bottom, then fades; the hero's text and buttons zoom by `--window-scale` as Home's do.
   Gate: kow checks, verify-kownip `ultrawide`.
@@ -68,12 +74,12 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
   `KOWNIP_SERVER_HTTP_ADDR=0.0.0.0:23976`. Gate: config and settings tests; moss started with no address set answers
   `/healthz` on 23976; `make check`; then the kow item.
 
-- [ ] **L14 (moss). Acknowledged Watch Together commands.** Every client command (`play`, `pause`, `seek`, `set_item`,
+- [ ] **L14 (moss). Acknowledged Watch Party commands.** Every client command (`play`, `pause`, `seek`, `set_item`,
   `next_now`, `set_settings`, ...) carries `cid`, a counter per device. moss answers each one: `ack {cid, rev}`, also
   when the command changes nothing, or `error {code, cid}`. moss drops a repeated `cid` from the same device, so a
-  resent command applies once. Plan: add a section to `docs/watch-together.md` (4.1) before code. Gate: room tests (ack
+  resent command applies once. Plan: add a section to `docs/watch-party.md` (4.1) before code. Gate: room tests (ack
   for an applied command, ack for a no-op, error with cid, a duplicate cid applied once, also after a reconnect);
-  spec and `src/watch_together/wire_examples.json`; `make check`.
+  spec and `crates/playback/src/watch_party/wire_examples.json`; `make check`.
 
 - [ ] **TP1. Seek-bar previews (trickplay) as a background job.** Proposed, not started. Decided 2026-12-09 (owner,
   option C+D of the vod thumbnails decision; vod's item is closed as not vod's job): after scan, moss makes previews
@@ -413,7 +419,7 @@ Take them in this order.
 - [ ] **M-L2b. Move `download/` from moss-files to moss-playback** (Sonnet). Moves only. Gate: `make check`.
 - [ ] **M-L2c. Check whether the release profile has LTO** (Sonnet). Gate: binary size and release build time with and without.
 - [ ] **M-P3-5. Split the longest files** (Sonnet; Opus for `App::new`). Moves only, one file per commit. `server/mod.rs` is done by
-  M-X10 and M-X3; `watch_together/room.rs` waits for Watch Together step L14. Gate: `make check` after each file.
+  M-X10 and M-X3; `watch_party/room.rs` waits for Watch Party step L14. Gate: `make check` after each file.
 - [ ] **M-X8. Make a wrong start-up order impossible** (Opus). After M-X1, M-X3 and the `App::new` part of M-P3-5. M-X1, M-X3 and M-X8
   all change `app/mod.rs`: never at the same time. Gate: registering a task kind after the scheduler starts does not compile;
   the start-up tests; `make check`.

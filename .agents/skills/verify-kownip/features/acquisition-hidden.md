@@ -26,7 +26,7 @@ feature on. `acquisition.md` covers the switch; this file covers what the app sh
 ## How to get to it (user POV)
 
 Install kownip and do not turn acquisition on. Every page a user can reach is in scope: Home and its search pane,
-Library, a title, Search, Watch Together, Preferences, the phone's More, and for an admin the whole admin portal.
+Library, a title, Search, Watch Party, Preferences, the phone's More, and for an admin the whole admin portal.
 
 ## Driving it with verify-kownip
 

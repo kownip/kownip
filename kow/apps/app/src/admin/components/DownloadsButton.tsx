@@ -1,4 +1,4 @@
-// The admin phone top bar's Downloads chip, drawn like the Watch Together chip: a glass pill. With nothing downloading it is the
+// The admin phone top bar's Downloads chip, drawn like the Watch Party chip: a glass pill. With nothing downloading it is the
 // round icon; while something downloads it widens to a progress ring round the icon and "2 · 38%"; a download that needs
 // a look gives it the amber edge. A tap opens the queue in a bottom sheet, with the Download page's own Remove action and a
 // way to the full page.
@@ -30,7 +30,7 @@ export function overall(items: Entry[]): number | undefined {
   return total ? Math.min(1, Math.max(0, (total - left) / total)) : undefined
 }
 
-/** The width of `inner`, followed as it changes, so the pill can ease to it (as the Watch Together pill does). */
+/** The width of `inner`, followed as it changes, so the pill can ease to it (as the Watch Party pill does). */
 function useWidth(inner: RefObject<HTMLElement | null>): number | null {
   const [w, setW] = useState<number | null>(null)
   useLayoutEffect(() => {

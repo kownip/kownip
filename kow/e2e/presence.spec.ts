@@ -3,7 +3,7 @@
 import type { Page } from '@playwright/test'
 import { expect, servers, test } from './fixtures'
 import { diffMs, readPair, readPosition } from './support/measure'
-import { appUrl, pressAt, reveal, roomOfTwo, waitForPlayer, type Peer } from './support/watchTogether'
+import { appUrl, pressAt, reveal, roomOfTwo, waitForPlayer, type Peer } from './support/watchParty'
 import { maxMedianMs } from './support/sync'
 
 /** Escape, then Enter on Close in the dialog: Stop. The player's root takes the key, so focus goes there first. */
@@ -18,7 +18,7 @@ async function escape(page: Page): Promise<void> {
 
 /** The panel of the header pill (on a page without the full player). */
 async function openPill(page: Page): Promise<void> {
-  await page.locator('.wt-pill').getByRole('button', { name: /^Watch Together/ }).click()
+  await page.locator('.wp-pill').getByRole('button', { name: /^Watch Party/ }).click()
 }
 
 /** The host plays `id` from its title page: the host's Play sets the room's title. The page's own Play, not the Play
@@ -27,7 +27,7 @@ async function hostPlays(host: Peer, id: string): Promise<void> {
   await host.page.goto(appUrl(`/title/${id}`))
   await host.page.getByRole('main').getByRole('button', { name: /^Play/ }).first().click()
   await expect.poll(async () => {
-    const res = await host.context.request.get(`${servers().appUrl}/api/v1/watch-together/rooms/current`)
+    const res = await host.context.request.get(`${servers().appUrl}/api/v1/watch-party/rooms/current`)
     return ((await res.json()) as { item?: { id: string } }).item?.id
   }, { message: "the room's title changes" }).toBe(id)
 }
@@ -92,7 +92,7 @@ test('a guest who presses Not now never holds up the host', async ({ peer, movie
   await waitForPlayer(host.page)
   await notice(guest).getByRole('button', { name: 'Not now' }).click()
   await expect(notice(guest)).toHaveCount(0)
-  await expect(guest.page.locator('.wt-pill').getByRole('button', { name: 'Join' }), 'the pill keeps a Join button').toBeVisible()
+  await expect(guest.page.locator('.wp-pill').getByRole('button', { name: 'Join' }), 'the pill keeps a Join button').toBeVisible()
 
   await host.page.goto(appUrl(`/watch/${otherMovie.id}`))
   await waitForPlayer(host.page)
@@ -153,8 +153,8 @@ test("the host's panel marks a guest whose player is closed as Idle", async ({ p
   await roomOfTwo(host, guest, movie)
   await escape(guest.page)
   await reveal(host.page)
-  await host.page.locator('.pl').getByRole('button', { name: /^Watch Together/ }).click()
-  const row = host.page.locator('.wt-member').filter({ hasText: guest.user.username })
+  await host.page.locator('.pl').getByRole('button', { name: /^Watch Party/ }).click()
+  const row = host.page.locator('.wp-member').filter({ hasText: guest.user.username })
   await expect(row).toContainText('Idle')
-  await expect(row.locator('.wt-dot')).toHaveAttribute('data-dot', 'quiet')
+  await expect(row.locator('.wp-dot')).toHaveAttribute('data-dot', 'quiet')
 })

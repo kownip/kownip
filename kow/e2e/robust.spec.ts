@@ -1,13 +1,13 @@
 import { expect, test } from './fixtures'
 import { diffMs, readPair } from './support/measure'
-import { press, reveal, roomOfTwo, seekTo, startRoom } from './support/watchTogether'
+import { press, reveal, roomOfTwo, seekTo, startRoom } from './support/watchParty'
 
 test('sign-out ends the room on this tab: another user who signs in sees no room and no socket', async ({ peer, admin, movie }) => {
   const host = await peer()
   const [other] = await admin.createUsers(1, 'u')
   const sockets: Array<{ closed: boolean }> = []
   host.page.on('websocket', (ws) => {
-    if (!ws.url().includes('/watch-together/rooms/')) return
+    if (!ws.url().includes('/watch-party/rooms/')) return
     const s = { closed: false }
     sockets.push(s)
     ws.on('close', () => { s.closed = true })
@@ -26,7 +26,7 @@ test('sign-out ends the room on this tab: another user who signs in sees no room
 
   await expect(host.page.locator('video')).toHaveCount(0)
   expect(sockets.every((s) => s.closed), 'no room socket stays open').toBe(true)
-  await host.page.getByRole('button', { name: /^Watch Together/ }).first().click()
+  await host.page.getByRole('button', { name: /^Watch Party/ }).first().click()
   await expect(host.page.getByRole('button', { name: 'Start a room' })).toBeVisible()
   await expect(host.page.getByRole('button', { name: 'End room' })).toHaveCount(0)
 })

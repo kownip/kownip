@@ -45,7 +45,7 @@ mod service;
 mod settings;
 mod title_admin;
 mod titles;
-mod watch_together;
+mod watch_party;
 mod world;
 
 /// What an area sent.
@@ -127,7 +127,7 @@ areas! {
     title_moves_and_removal: title_admin::moves_and_removal,
     title_searches: title_admin::searches,
     users_and_roles: accounts::users_and_roles,
-    watch_together: watch_together::run,
+    watch_party: watch_party::run,
 }
 
 fn block_on(area: impl std::future::Future<Output = Report>) -> Report {

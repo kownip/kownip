@@ -381,7 +381,7 @@ fn test_server_logging_to(
         watching_source: None,
         insights_live: None,
         useradmin: false,
-        watch_together: None,
+        watch_party: None,
         accessadmin: false,
         libraries_busy: None,
         libraries_invalidator: None,

@@ -899,32 +899,32 @@ If a page needs a value that is not a token, add the token and document it in `T
 - Keyboard: toolbar buttons, menus (arrows, Home, End, Escape) and rows all work.
 - Every icon-only control has an accessible name.
 
-## The Watch Together widget
+## The Watch Party widget
 
-`WatchTogetherWidget` sits in the Shell `actions` slot (and the Home top bar). Not in a room it lists rooms (a locked room asks for
+`WatchPartyWidget` sits in the Shell `actions` slot (and the Home top bar). Not in a room it lists rooms (a locked room asks for
 its code in place), takes a code, and says "Start a room from a title's page." On a phone the panel is a bottom sheet
 (`Drawer variant="bottom"`): each view hands its title, Back and Settings to the sheet's header (`SheetHeadContext`).
-Tests: `WatchTogetherWidget.test.tsx`.
-On a wide window the header menu is information and one way to the Watch Together page (`views/Launcher.tsx`). Out of a room: up to three
-open rooms to read, then Open Watch Together. In a room: the host, what plays, who is here and who needs attention, then Open room. It
+Tests: `WatchPartyWidget.test.tsx`.
+On a wide window the header menu is information and one way to the Watch Party page (`views/Launcher.tsx`). Out of a room: up to three
+open rooms to read, then Open Watch Party. In a room: the host, what plays, who is here and who needs attention, then Open room. It
 does no room work: Create room, Join, Invite, Play or Pause, Leave and the settings are on the page. The phone sheet and the
 player's menu keep the full views.
 
-### The Watch Together page on a wide window
+### The Watch Party page on a wide window
 
-`#/watch-together` is `watch-together/desk/WatchTogetherDesk.tsx` (the phone keeps `WatchTogetherPage`). Out of a room: a screen panel (Create room, Join with a
+`#/watch-party` is `watch-party/desk/WatchPartyDesk.tsx` (the phone keeps `WatchPartyPage`). Out of a room: a screen panel (Create room, Join with a
 code) and the rooms as tiles. In a room: the head (Back, the room's name and pills, Settings), the room's screen with the queue under it,
 and a rail at their right, the full height. The screen is the one player docked in the page (`player/stage.tsx`:
 `StageSlot` registers a box, the player draws itself over it with `data-mode="stage"`; leaving the page puts it back in the corner).
 The room's title loads there by itself (`desk/Stage.tsx`): when the page opens, and when the room starts a title. Only a title the
 person stopped on the page shows its still with Watch here and Open player.
 The page is one window high and does not scroll: the screen is the widest 16:9 that leaves the rail 300px and the queue its height,
-and the rail takes the rest of the width, up to 460px (CSS only, from container units, `WatchTogetherDesk.css`). The rail shows the people
+and the rail takes the rest of the width, up to 460px (CSS only, from container units, `WatchPartyDesk.css`). The rail shows the people
 (`desk/People.tsx`: a row each with name and status, the host's actions on a row, then Invite) or, while Room settings is on (a
 toggle button, `aria-pressed`; the rail's close button turns it off), the room's settings in tabs (`desk/RoomPanel.tsx`): Room (the
 code, the name, Joining) and Playback (the playback rules, Waiting) for the host and the acting host, and Device (Smooth Catch-Up,
 Debug) for everyone. A member gets no setting they cannot change: they see Device alone, with no tabs. Leave room
-and End room stay at the rail's foot. The Watch Together page's setting labels and headers are Title Case ("Who Can Join", "Room
+and End room stay at the rail's foot. The Watch Party page's setting labels and headers are Title Case ("Who Can Join", "Room
 Settings", "Queue"), not uppercase: an exception to the sentence case rule in `TOKENS.md`. **The queue** is a slim horizontal bar (`desk/QueueBar.tsx`) under the screen, and under Now playing on the phone page
 and in the in-room view. The cards share the row's width so that part of one more card
 shows past the last whole one, and the row fades out at its right edge: both say it scrolls. On the wide page the title that plays comes first, marked "Now playing" (the other two have their own
@@ -934,7 +934,7 @@ Move later, Remove; a member removes only their own. A suggestion adds to the qu
 host (rule "ask"); under "host" it is not clickable. The host's "Requests · N" menu accepts or declines requests; a member sees "Waiting
 for the host". Play on a title other than the room's own opens a prompt (`useRoomPlay` in `roomPlay.tsx`, drawn by `SetItemAnswers`):
 host Play now / Play next / Add to queue; member Add to queue, Ask the host, or "Only the host can add titles." (setting "Who can add
-titles", `queue_adds`); an idle room's host sets the title directly. Tests: `desk/WatchTogetherDesk.test.tsx`, `views/Launcher.test.tsx`, the stage in `player/PlayerHost.test.tsx`.
+titles", `queue_adds`); an idle room's host sets the title directly. Tests: `desk/WatchPartyDesk.test.tsx`, `views/Launcher.test.tsx`, the stage in `player/PlayerHost.test.tsx`.
 Queue tests: `desk/QueueBar.test.tsx`, `roomPlay.test.tsx`.
 
 In a room the header button grows into a pill (the same button; it opens the panel). It holds the round still (the
@@ -945,9 +945,9 @@ and back with faded edges; under reduced motion it is cut with an ellipsis and t
 shows the still and the status only. The full player keeps the plain icon button.
 
 When the room starts a title that this device does not show, a join notice drops down from the pill: "<host> started
-<Title>", Join and Not now (`WatchTogetherBridge`). The pill then has an amber edge, the same text and a Join button, until the
+<Title>", Join and Not now (`WatchPartyBridge`). The pill then has an amber edge, the same text and a Join button, until the
 person joins or the title changes. The player opens or switches by itself only for the host or acting host, for a device
-that already shows the room's player, for the first title after a join or a resume, and on the wide Watch Together page (its screen).
+that already shows the room's player, for the first title after a join or a resume, and on the wide Watch Party page (its screen).
 
 The panel in a room has no header. A Now Playing card comes first: the still, "Now playing · Paused", the show,
 "S1 · E4 · <episode title>", a progress bar with the time played and the time left, and Open player (the whole card
@@ -964,20 +964,20 @@ then Joining: Who Can Join, Member Limit as a stepper, 2 to 16), Playback (Who C
 the next episode, Who Can Add Titles, then Waiting: Wait for Slow Members, 3, 5, 10, 20 or 30 s) and Device (Smooth
 catch-up, then Debug), each group with a one-line footer that says what the choice does. Room and Playback are only for the
 host and the acting host; another member gets Device only (`editableSettingsTabs`). No Members section. Every icon button has a tooltip and an accessible name. Invite holds "Copy invite link" (the
-absolute `#/watch-together/<code>` address), the code with its own copy button, and, for the host or acting host, the people to
+absolute `#/watch-party/<code>` address), the code with its own copy button, and, for the host or acting host, the people to
 invite. There are no playback buttons in the panel.
 
-In the player (`PlayerWatchTogether.tsx`): a member strip in the head (four faces, "+N", a dot for a mark), short notices, one prompt at a
+In the player (`PlayerWatchParty.tsx`): a member strip in the head (four faces, "+N", a dot for a mark), short notices, one prompt at a
 time (share, join, then drift; the drift prompt counts down from 5 s and answers sync), a waiting screen that names who the room waits
 for ("Resume now" for the host), and play, skip and seek off for guests when control is host-only. A room is started only
-from the Watch Together drawer or dropdown and the Watch Together page ("Start a room": a name, then create). It starts with
-no title; the host's next Play sets it (`useRoomPlay`, `set_item`). A title page has no Watch Together action. `#/watch-together/:code`
+from the Watch Party drawer or dropdown and the Watch Party page ("Start a room": a name, then create). It starts with
+no title; the host's next Play sets it (`useRoomPlay`, `set_item`). A title page has no Watch Party action. `#/watch-party/:code`
 previews a room and joins on one tap (`JoinPage`). The first title after a join (a code, an invite link, a room
-in the list) opens by itself; a room entered by itself never opens one. Invite lists people from `/watch-together/rooms/{id}/invitable` (no access is marked; sharing asks first). A member of a room is
-in it: when the page loads or the user signs in and `/watch-together/rooms/current` names a room, the page enters it by itself
-(`WatchTogetherRoot`), connected as not watching, with no Resume step. Such a room drives no player and opens none: the join
+in the list) opens by itself; a room entered by itself never opens one. Invite lists people from `/watch-party/rooms/{id}/invitable` (no access is marked; sharing asks first). A member of a room is
+in it: when the page loads or the user signs in and `/watch-party/rooms/current` names a room, the page enters it by itself
+(`WatchPartyRoot`), connected as not watching, with no Resume step. Such a room drives no player and opens none: the join
 notice asks, and a player already open stays the person's own until they join (Join, Open player, or a Play of the
-room's title). After Leave or End the page does not enter that room again by itself. Notices name who paused, resumed or skipped (`changed_by`), and stay silent for your own change. The Edit library dialog has the switch "Allow sharing in Watch Together" (`watch_together_sharing`, sent only when changed).
+room's title). After Leave or End the page does not enter that room again by itself. Notices name who paused, resumed or skipped (`changed_by`), and stay silent for your own change. The Edit library dialog has the switch "Allow sharing in Watch Party" (`watch_party_sharing`, sent only when changed).
 
 ## Phone layout (760px and below)
 
@@ -985,21 +985,21 @@ At 760px and below every client page has the phone chrome (`apps/app/src/phone/P
 change. The admin portal keeps its own frame.
 
 - **Top bar** (`PhoneTopBar`, the `bar` role): flush with the top edge, `--phone-bar-h` tall plus the top safe area. Left:
-  the kownip mark (it opens Home), or Back on a title, a library and Watch Together. Middle: a search field. Right: the
-  Watch Together button (`WatchTogetherWidget`). It hides when the page scrolls down and comes back when it scrolls up; it stays while
+  the kownip mark (it opens Home), or Back on a title, a library and Watch Party. Middle: a search field. Right: the
+  Watch Party button (`WatchPartyWidget`). It hides when the page scrolls down and comes back when it scrolls up; it stays while
   something in it has focus. Off the Search page the field is a button that opens Search with the field focused. On
   the Search page it is the live field (`?q=`) and the page hides its own field. Focus opens it to the full width; the
-  mark and the Watch Together button step aside. One X at its right end clears the text ("Clear search", the focus stays),
+  mark and the Watch Party button step aside. One X at its right end clears the text ("Clear search", the focus stays),
   or, when the field is empty, closes search and goes back ("Close search").
 - **Tab bar** (`PhoneTabs`): Home (`#/`), Library (`library/*`), More (`more` and `preferences/*`). It is the settings
   pages' phone tab bar: the markup and CSS of the Shell's phone side rail (`Shell.css`, the `.ph-rail` box). The page
   keeps `--phone-tabs-h` (plus the bottom safe area) free at the bottom. The mini player and toasts sit above it; the
   full player hides it.
 - **Shell pages** (Library, Search, Shortcuts, Preferences) pass the chrome through `Shell`'s `phone` prop. The Shell then
-  hides its own header and side rail at 760px and below. Home, a title, More and Watch Together render
+  hides its own header and side rail at 760px and below. Home, a title, More and Watch Party render
   `WindowPhoneChrome` through `TopBar`.
 - **More** (`#/more`, phone only; wider screens go to Home): a profile card, then the preference pages, System (admins),
-  Watch Together (opens `#/watch-together`), and Sign out last in the danger colour. The list, rows and card are the shared
+  Watch Party (opens `#/watch-party`), and Sign out last in the danger colour. The list, rows and card are the shared
   `MoreScreen`, `ProfileCard` and `MoreGroup` (`packages/shared/src/components/MoreList.tsx`). The admin portal's More
   uses them too.
 - **Home hero** (`home/PhoneHero.tsx`): as tall as the smaller of 66% of the screen and 1.6 times its width, under
@@ -1085,8 +1085,8 @@ change. The admin portal keeps its own frame.
   width it fills the free height under the content above it, down to the tab strip, and centres the message there
   with no scroll. Admin lists and the client's Home and Library use it (the admin keeps its wide-screen looks through
   the `empty`, `live-none` and `acq-empty` classes).
-- **Watch Together** (`#/watch-together`): the page form of the Watch Together panel, built from the same pieces in `WatchTogetherViews.tsx`.
-- **Player at phone width**: the Watch Together button opens the same bottom sheet as elsewhere, over the player. The cast
+- **Watch Party** (`#/watch-party`): the page form of the Watch Party panel, built from the same pieces in `WatchPartyViews.tsx`.
+- **Player at phone width**: the Watch Party button opens the same bottom sheet as elsewhere, over the player. The cast
   button (AirPlay on Safari, else Cast) sits at the top right on the row of Back and the title, only when a screen is
   found, and shows and hides with the other controls; the bottom row does not have it. Full screen uses the element
   Fullscreen API where it exists; on an iPhone (no such API) it opens Safari's own video player
@@ -1098,7 +1098,7 @@ change. The admin portal keeps its own frame.
 - **Admin portal at phone width**: the header is the shared `PhoneTopBar` (`packages/shared/src/shell/PhoneTopBar.tsx`,
   through `Shell`'s `phoneBar` prop): the mark goes back to the app, the field opens the app's Search, and the right slot
   is the Downloads button (the download queue in a bottom sheet, with Remove and See all). The client fills the slot
-  with the Watch Together button through `PhoneBarActions`. The tab bar is Dashboard and More; a page opened from More becomes a
+  with the Watch Party button through `PhoneBarActions`. The tab bar is Dashboard and More; a page opened from More becomes a
   middle tab until the portal is left. More is the shared More list built from `NAV_GROUPS`.
 - **Admin page headers at phone width**: header controls sit on the title row at the right; the section's settings
   button (`SectionGear`, the same `SlidersIcon` as the wide Settings button) is last. A section's other pages are one

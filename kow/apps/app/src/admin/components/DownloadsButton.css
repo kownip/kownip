@@ -1,8 +1,8 @@
 :where(html[data-app="admin"]) {
 /* The admin phone top bar's Downloads button and its sheet (DownloadsButton.tsx). The rows sit on the `panel` role. */
-/* The chip is the Watch Together pill's twin (WatchTogetherWidget.css, phone size): a glass control as tall as the other top-bar buttons (`--control-height`, its 1px border included). Idle it
+/* The chip is the Watch Party pill's twin (WatchPartyWidget.css, phone size): a glass control as tall as the other top-bar buttons (`--control-height`, its 1px border included). Idle it
    is a circle with the icon; while downloading the same button widens (the width eases to the measured content) to a
-   progress ring round the icon and the count and percent. A download that needs a look tints it amber, like a Watch Together prompt. */
+   progress ring round the icon and the count and percent. A download that needs a look tints it amber, like a Watch Party prompt. */
 .dl-pill { position: relative; display: inline-block; flex: none; box-sizing: content-box; height: calc(var(--control-height) - 2px); overflow: hidden; border-radius: var(--radius-control); vertical-align: middle; transition: width var(--dur-slow) var(--ease-elastic), background-color var(--dur-fast) var(--ease-soft); }
 .dl-pill[data-needs] { background-image: linear-gradient(var(--notice-tint), var(--notice-tint)); border-color: var(--notice-line); }
 .dl-pill-in { display: inline-flex; align-items: center; width: max-content; height: 100%; }

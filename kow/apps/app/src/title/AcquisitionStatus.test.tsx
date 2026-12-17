@@ -6,8 +6,8 @@ import { QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
 import { AuthProvider, ToastProvider } from '@kow/shared'
 import { PlayContext } from '../player/context'
-import { SessionContext, type WatchTogetherSession } from '../watch-together/session'
-import { WatchTogetherContext } from '../watch-together/useWatchTogether'
+import { SessionContext, type WatchPartySession } from '../watch-party/session'
+import { WatchPartyContext } from '../watch-party/useWatchParty'
 import { TitleDetail } from './TitleDetail'
 import { type LoadedTitle, loadSeriesEpisodes } from '../queries/titleCalls'
 import { acquisitionTiming, resetImports, type TitleAcquisition } from './acquisition'
@@ -68,7 +68,7 @@ function server(is_admin: boolean, list: TitleAcquisition[]) {
 }
 
 function mount(title: LoadedTitle = series) {
-  const session: WatchTogetherSession = { entered: null, enter: vi.fn(), claim: vi.fn(), exit: vi.fn(), farewell: null, clearFarewell: vi.fn() }
+  const session: WatchPartySession = { entered: null, enter: vi.fn(), claim: vi.fn(), exit: vi.fn(), farewell: null, clearFarewell: vi.fn() }
   render(
     <QueryClientProvider client={acquisitionClient({ defaultOptions: { queries: { retry: false } } })}>
       <AuthProvider>
@@ -76,7 +76,7 @@ function mount(title: LoadedTitle = series) {
           <ToastProvider>
             <SessionContext.Provider value={session}>
               <PlayContext.Provider value={vi.fn()}>
-                <WatchTogetherContext.Provider value={null}><TitleDetail title={title} startCollapsed={false} /></WatchTogetherContext.Provider>
+                <WatchPartyContext.Provider value={null}><TitleDetail title={title} startCollapsed={false} /></WatchPartyContext.Provider>
               </PlayContext.Provider>
             </SessionContext.Provider>
           </ToastProvider>

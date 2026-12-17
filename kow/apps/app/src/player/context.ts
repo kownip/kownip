@@ -3,14 +3,14 @@ import type { SubtitlePick } from '../title/playback'
 
 /** Start playing something. With a stream already in the corner it swaps that stream and stays in the corner; with
     nothing playing (or the player page open) it opens the player page. `startMs` is where to begin. While the page shows a
-    stage for this title (the Watch Together page's screen), it plays there and the player page does not open, unless `page` asks
+    stage for this title (the Watch Party page's screen), it plays there and the player page does not open, unless `page` asks
     for the player page. */
 export type PlayFn = (item: { id: string; title: string; sub?: string; startMs?: number; subtitle?: SubtitlePick; onNavigate?: () => void; page?: boolean }) => void
 
 export const PlayContext = createContext<PlayFn>(() => {})
 
-/** The plain play function: opens the player for the item. Only the room's own player (WatchTogetherBridge, "Open player")
-    uses it directly; pages use `usePlay` from `watch-together/roomPlay`, which sends a host's choice to the room. */
+/** The plain play function: opens the player for the item. Only the room's own player (WatchPartyBridge, "Open player")
+    uses it directly; pages use `usePlay` from `watch-party/roomPlay`, which sends a host's choice to the room. */
 export const useRawPlay = () => useContext(PlayContext)
 
 /** The id of the stream the corner player is still loading (before its first picture), else null. Lets the button

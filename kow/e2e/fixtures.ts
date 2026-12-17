@@ -3,7 +3,7 @@ import { test as base, type Browser, type BrowserContext } from '@playwright/tes
 import { Admin, type Movie } from './support/api'
 import { servers } from './support/env'
 import { HIDDEN_TAB, MUTE_MEDIA, RECORD_EVENTS } from './support/measure'
-import { signIn, type Peer } from './support/watchTogether'
+import { signIn, type Peer } from './support/watchParty'
 
 const NO_AUDIO = process.env.E2E_NO_AUDIO === '1'
 
@@ -77,8 +77,8 @@ export const test = base.extend<Fixtures, Workers>({
     })
     // End the rooms (only a host can), so the next test's room list holds nothing else.
     for (const c of contexts) {
-      const cur = await c.request.get(`${servers().mossUrl}/api/v1/watch-together/rooms/current`).catch(() => null)
-      if (cur?.ok()) await c.request.delete(`${servers().mossUrl}/api/v1/watch-together/rooms/${((await cur.json()) as { id: string }).id}`).catch(() => null)
+      const cur = await c.request.get(`${servers().mossUrl}/api/v1/watch-party/rooms/current`).catch(() => null)
+      if (cur?.ok()) await c.request.delete(`${servers().mossUrl}/api/v1/watch-party/rooms/${((await cur.json()) as { id: string }).id}`).catch(() => null)
     }
     for (const c of contexts) await c.close().catch(() => {})
     for (const b of browsers.values()) await b.close().catch(() => {})

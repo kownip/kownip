@@ -47,6 +47,10 @@ const FROZEN: &[(&str, &str)] = &[
         "0007_history_direct_mode",
         "cc06228481734b075467ac62b33ea9c09ecedb11bdeac077ee44ee1c567d528f",
     ),
+    (
+        "0008_watch_party",
+        "d02200c92d320c3edee692093906b169fd6abf07722406e01acf0dbfa59bfb19",
+    ),
 ];
 
 type Migrations = Vec<(&'static str, &'static str)>;
@@ -374,6 +378,93 @@ async fn the_watch_together_rename_keeps_every_room_row() {
         lines(select(&["room_id"], "FROM watch_together_members")).await,
         ["room2"]
     );
+}
+
+/// `0008_watch_party` renames the Watch Together tables and the library sharing
+/// column of a server that holds rooms. Every row comes through, the index moves
+/// to its new name, and the foreign keys still hold.
+#[tokio::test]
+async fn the_watch_party_rename_keeps_every_room_row() {
+    const TABLES: [(&str, &str); 6] = [
+        ("rooms", "id"),
+        ("members", "room_id"),
+        ("invites", "room_id"),
+        ("passes", "room_id"),
+        ("queue", "room_id"),
+        ("history", "room_id"),
+    ];
+    let test = dbtest::open_empty_db().await;
+    let db = test.db();
+    let at = MIGRATIONS
+        .iter()
+        .position(|(version, _)| *version == "0008_watch_party")
+        .expect("0008_watch_party is registered");
+    migrate_with(db, &MIGRATIONS[..at]).await.unwrap();
+    for statement in [
+        "INSERT INTO users (id, username, display_name, created_at, updated_at) VALUES \
+         ('u1', 'alice', 'Alice', 1, 1), ('u2', 'bob', 'Bob', 1, 1)",
+        "INSERT INTO libraries (id, name, kind, root_path, created_at, watch_together_sharing) \
+         VALUES ('private', 'Private', 'movies', '/p', 1, FALSE), \
+         ('shared', 'Shared', 'movies', '/s', 1, TRUE)",
+        "INSERT INTO watch_together_rooms (id, code, host_user_id, item_id, file_id, duration_ms, \
+         settings, phase, position_ms, anchor_ms, rev, created_at, last_active_at) VALUES \
+         ('room1', 'ABCD12', 'u1', 'mov1', 'file1', 7200000, '{}', 'playing', 61000, 50, 9, 10, 20)",
+        "INSERT INTO watch_together_members (room_id, user_id, name, joined_at) VALUES \
+         ('room1', 'u1', 'Alice', 12)",
+        "INSERT INTO watch_together_invites (room_id, user_id) VALUES ('room1', 'u2')",
+        "INSERT INTO watch_together_passes (room_id, user_id) VALUES ('room1', 'u2')",
+        "INSERT INTO watch_together_queue (room_id, pos, entry_id, item_id, added_by) VALUES \
+         ('room1', 0, 7, 'mov2', 'u1')",
+        "INSERT INTO watch_together_history (room_id, pos, item_id) VALUES ('room1', 0, 'mov0')",
+    ] {
+        exec(db, statement).await;
+    }
+
+    migrate_with(db, &MIGRATIONS[..=at]).await.unwrap();
+
+    let rooms_of = |table: &'static str, column: &'static str| async move {
+        db.fetch_all(&format!("SELECT {column} AS room FROM watch_party_{table}"))
+            .await
+            .unwrap_or_else(|e| panic!("watch_party_{table}: {e}"))
+            .iter()
+            .map(|row| row.get::<String>("room").unwrap())
+            .collect::<Vec<_>>()
+    };
+    for (table, column) in TABLES {
+        assert_eq!(rooms_of(table, column).await, ["room1"], "{table}");
+        let old = format!("SELECT {column} FROM watch_together_{table}");
+        assert!(db.fetch_all(&old).await.is_err(), "{old} still works");
+    }
+    let sharing = db
+        .fetch_all("SELECT watch_party_sharing FROM libraries ORDER BY id")
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get::<bool>("watch_party_sharing").unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(sharing, [false, true]);
+    let indexes = schema(db).await;
+    assert!(indexes
+        .iter()
+        .any(|line| line.contains("watch_party_rooms_last_active")));
+    assert!(!indexes
+        .iter()
+        .any(|line| line.contains("watch_together_rooms_last_active")));
+
+    // The foreign keys point at the renamed tables.
+    assert!(
+        db.execute("INSERT INTO watch_party_passes (room_id, user_id) VALUES ('no-room', 'u1')")
+            .await
+            .is_err(),
+        "a pass for a room that does not exist was accepted"
+    );
+    exec(db, "DELETE FROM watch_party_rooms WHERE id = 'room1'").await;
+    for (table, column) in TABLES {
+        assert!(
+            rooms_of(table, column).await.is_empty(),
+            "{table} kept rows of a deleted room"
+        );
+    }
 }
 
 /// A migration that fails halfway leaves no trace: not its first statement,

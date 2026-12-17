@@ -18,7 +18,7 @@
 //! A signed link is valid for hours, and the user's rights can end sooner.
 //! So the mount asks its [`Gate`] whether the user of the link may still
 //! have the file: the user is enabled and sees the file's library (or
-//! watches it through a Watch Together room pass). The answer is kept for
+//! watches it through a Watch Party room pass). The answer is kept for
 //! [`GATE_TTL_MS`], so a disabled user and a removed library stop within
 //! that time.
 
@@ -76,7 +76,7 @@ impl Gate {
     }
 
     /// Whether `user_id` may have `file_id` at `now`. `via_pass` is a
-    /// Watch Together room pass: it covers the file without the library. `key` names
+    /// Watch Party room pass: it covers the file without the library. `key` names
     /// the link, for the kept answer.
     ///
     /// When the check itself fails (the database is busy), the last answer

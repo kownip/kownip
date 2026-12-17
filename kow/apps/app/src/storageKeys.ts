@@ -39,9 +39,9 @@ export const APP_KEYS = {
   prefsSeededPrefix: 'kow.prefs.seeded.',
   /** The user id whose settings the followed local keys hold (the last person who signed in or changed one here). Device only. */
   prefsOwner: 'kow.prefs.owner',
-  watchTogetherPrefs: 'kownip.watchTogether.prefs',
-  watchTogetherEnabledPrefix: 'kownip.watchTogether.enabled.',
-  watchTogetherPlacePrefix: 'kownip.watchTogether.place.',
-  watchTogetherDevice: 'kow.watchTogether.device',
-  watchTogetherSeekPrefix: 'kownip.watchTogether.seekMs.',
+  watchPartyPrefs: 'kownip.watchParty.prefs',
+  watchPartyEnabledPrefix: 'kownip.watchParty.enabled.',
+  watchPartyPlacePrefix: 'kownip.watchParty.place.',
+  watchPartyDevice: 'kow.watchParty.device',
+  watchPartySeekPrefix: 'kownip.watchParty.seekMs.',
 } as const

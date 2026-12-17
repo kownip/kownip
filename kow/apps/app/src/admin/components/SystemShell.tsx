@@ -125,7 +125,7 @@ function Frame() {
       brandLabel={originLabel()}
       primary={adminPrimary}
       morePath={MORE}
-      // The Downloads chip takes the Watch Together chip's place; on a phone the Watch Together button follows the user's setting.
+      // The Downloads chip takes the Watch Party chip's place; on a phone the Watch Party button follows the user's setting.
       phone={(hidden) => phone && <><PhoneTopBar hidden={hidden} onBack={back.go} backLabel={back.label} actions={<PhoneBarButtons extra={acquisition && <DownloadsButton />} />} /><PhoneTabs hidden={hidden} /></>}
       account={
         <AccountMenu

@@ -148,7 +148,7 @@ UserQueriesTitleAcquisition(u, lib) ==
 
 \* All other routes (libraries, titles, rows, collections, movies, series, episodes,
 \* seasons, languages, images, search, continue-watching, progress, playback, segments,
-\* warm, download, Watch Together rooms) check visible / can_see against dbGrants.
+\* warm, download, Watch Party rooms) check visible / can_see against dbGrants.
 UserQueriesGuardedRoute(u, lib) ==
     /\ UNCHANGED vars
 
