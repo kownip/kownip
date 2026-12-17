@@ -127,6 +127,7 @@ impl Env {
                 created_at: Timestamp(1_700_000_000_000),
                 updated_at: Timestamp(1_700_000_000_000),
                 request_id: None,
+                category: None,
             })
             .await
             .unwrap();
