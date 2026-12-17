@@ -570,12 +570,34 @@ describe('PlayerHost', () => {
     }
   })
 
-  it('shows unavailable toasts when A or S is pressed without multiple audio tracks or subtitles', async () => {
+  it('shows a toast when A is pressed on a file with no audio tracks', async () => {
     await opened()
     key('a')
-    expect(screen.getByText('No other audio tracks for this title')).toBeInTheDocument()
-    key('s')
-    expect(screen.getByText('No subtitles for this title')).toBeInTheDocument()
+    expect(screen.getByText('No audio tracks for this title')).toBeInTheDocument()
+  })
+
+  it('opens the Audio tab for a single track, so its codec shows, and the Subtitles tab when there are none', async () => {
+    vi.mocked(loadFiles).mockResolvedValue({ kind: 'movie', files: [{
+      id: 'f1', container: 'mkv', duration_ms: 600_000, size: 1, playable: true,
+      tracks: [
+        { type: 'video', number: 0, codec: 'h264', default: true, forced: false },
+        { type: 'audio', number: 1, codec: 'eac3', channels: 6, language: 'eng', default: true, forced: false },
+      ],
+    }] } as never)
+    try {
+      await opened()
+      key('a')
+      const dialog = screen.getByRole('dialog', { name: 'Playback settings' })
+      expect(within(dialog).getByRole('tab', { name: 'Audio' })).toHaveAttribute('aria-selected', 'true')
+      const only = within(dialog).getByRole('menuitemradio', { name: /English/ })
+      expect(only).toHaveAttribute('aria-checked', 'true')
+      expect(only.querySelector('.pm-opt-badge')).not.toBeEmptyDOMElement()
+      fireEvent.click(within(dialog).getByRole('tab', { name: 'Subtitles' }))
+      expect(within(dialog).getByRole('menuitemradio', { name: 'Off' })).toHaveAttribute('aria-checked', 'true')
+      expect(within(dialog).getByText('No subtitles for this title')).toBeInTheDocument()
+    } finally {
+      vi.mocked(loadFiles).mockResolvedValue({ files: [] } as never)
+    }
   })
 
   it('names what plays to the system (the AirPlay screen shows it), and takes the name back when it closes', async () => {
