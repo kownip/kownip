@@ -1,101 +1,125 @@
-/* The Downloader: the live state of kownip's built-in download engines (`GET /api/v1/admin/downloader`), its pause and
-   its settings. The types are the spec's; the calls are the typed `api`. */
+/* kownip's own downloaders: each built-in client (`usenet`, `torrent`) is one, with its own live state, pause and
+   settings. The brief state of all of them (`GET /admin/downloaders`) feeds the Clients list; the full state of one
+   (`GET /admin/download-clients/{id}/live`) feeds its page. The types are the spec's; the calls are the typed `api`. */
 import { useMemo } from 'react'
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { POLL, api, type components } from '@kow/shared'
-import { kindInfo, useClients, type DownloadClient } from './downloadClients'
+import { acquisitionKeys } from './acquisitionKeys'
+import { useClients, type DownloadClient, type DownloadClientInput } from './downloadClients'
 
 type S = components['schemas']
-export type DownloaderSnapshot = S['DownloaderSnapshot']
+export type DownloaderSummary = S['DownloaderSummary']
+export type DownloaderLive = S['DownloaderLive']
 export type UsenetSnapshot = S['UsenetSnapshot']
-export type UsenetServer = S['UsenetServer']
+export type UsenetAccountState = S['UsenetAccountState']
 export type UsenetJob = S['UsenetJob']
 export type UsenetJobState = UsenetJob['state']
 export type DownloaderWarning = S['DownloaderWarning']
 export type TorrentSnapshot = S['TorrentSnapshot']
 export type TorrentJob = S['TorrentJob']
 export type TorrentState = TorrentJob['state']
-export type DownloaderPause = S['DownloaderPause']
+export type DownloadClientAccount = S['DownloadClientAccount']
+export type DownloadClientAccountInput = S['DownloadClientAccountInput']
+export type FastStartSettings = S['FastStartSettings']
+export type PrefetchSettings = S['PrefetchSettings']
 
-/** The settings as the API answers them: every field is there. The spec marks them all optional because a body may leave
-    one out (it then takes its default), and a body from the page always holds the whole object. */
-export type DownloaderSettings = Required<Omit<S['DownloaderSettings'], 'speed_limit_bytes_per_second' | 'fast_start' | 'prefetch'>> & {
-  speed_limit_bytes_per_second: number | null
-  fast_start: Required<S['FastStartSettings']>
-  prefetch: Required<S['PrefetchSettings']>
-}
+/** What a downloader does with a grab: downloads it to disk, or adds its files to the library and fetches them as
+    they play. Set when the downloader is made; it never changes. */
+export type DownloaderMode = NonNullable<DownloadClient['mode']>
+/** A built-in client: one of kownip's own downloaders. */
+export type Downloader = DownloadClient & { kind: 'usenet' | 'torrent' }
+
+export const isDownloader = (client: DownloadClient): client is Downloader => client.kind === 'usenet' || client.kind === 'torrent'
+
+/** The mode of a downloader; `download` when the answer leaves it out. */
+export const modeOf = (client: Pick<DownloadClient, 'mode'>): DownloaderMode => client.mode ?? 'download'
 
 /** The smallest speed limit the API takes (100 KiB/s). */
 export const MIN_SPEED_LIMIT = 102_400
 
-const downloaderKey = ['downloader'] as const
-const settingsKey = [...downloaderKey, 'settings'] as const
+const liveKey = (id: string) => [...acquisitionKeys.downloaders, 'live', id]
 
-/** The snapshot of the engines, asked again every 2 seconds while the page is open. A hidden tab does not ask (the
-    query client's default). `enabled` is false while no built-in client is on. The last answer stays on screen while the
-    next one is on its way, so a number never blinks out. */
-export const useDownloaderSnapshot = (enabled = true) =>
+/** The brief state of every downloader, asked again every 2 seconds while the list is on screen. A hidden tab does not
+    ask (the query client's default). */
+export const useDownloaders = (enabled = true) =>
   useQuery({
-    queryKey: downloaderKey,
-    queryFn: () => api.get('/api/v1/admin/downloader'),
+    queryKey: acquisitionKeys.downloaders,
+    queryFn: () => api.get('/api/v1/admin/downloaders'),
     enabled,
     refetchInterval: POLL.live,
     placeholderData: keepPreviousData,
   })
 
-/** The settings, as the API holds them. Spec gap: the answer has every field of `DownloaderSettings`, `fast_start` and
-    `prefetch` included, though the spec marks them optional. */
-const asFull = (settings: S['DownloaderSettings']) => settings as DownloaderSettings
-const readSettings = async () => asFull(await api.get('/api/v1/admin/downloader/settings'))
+/** What one downloader is doing now, asked again every 2 seconds while its page is open. The last answer stays on
+    screen while the next one is on its way, so a number never blinks out. */
+export const useDownloaderLive = (id: string | undefined) =>
+  useQuery({
+    queryKey: liveKey(id ?? ''),
+    queryFn: id ? () => api.get('/api/v1/admin/download-clients/{id}/live', { path: { id } }) : skipToken,
+    refetchInterval: POLL.live,
+    placeholderData: keepPreviousData,
+  })
 
-/** Pause the downloads for `minutes` (1 to 1440), or until someone resumes them (`null`). */
-export const useSetPause = () => {
+const useRefreshDownloader = () => {
   const queryClient = useQueryClient()
+  return () => queryClient.invalidateQueries({ queryKey: acquisitionKeys.downloaders })
+}
+
+/** Pause one downloader for `minutes` (1 to 1440), or until someone resumes it (`null`). */
+export const useSetPause = (id: string) => {
+  const refresh = useRefreshDownloader()
   return useMutation({
-    mutationFn: (minutes: number | null) => api.put('/api/v1/admin/downloader/pause', { body: { minutes } }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: downloaderKey }),
+    mutationFn: (minutes: number | null) => api.put('/api/v1/admin/download-clients/{id}/pause', { path: { id }, body: { minutes } }),
+    onSuccess: refresh,
   })
 }
 
-export const useResume = () => {
-  const queryClient = useQueryClient()
+export const useResume = (id: string) => {
+  const refresh = useRefreshDownloader()
   return useMutation({
-    mutationFn: () => api.delete('/api/v1/admin/downloader/pause'),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: downloaderKey }),
+    mutationFn: () => api.delete('/api/v1/admin/download-clients/{id}/pause', { path: { id } }),
+    onSuccess: refresh,
   })
 }
 
-/** The settings, for the screens that edit them. */
-export const useDownloaderSettings = () => useQuery({ queryKey: settingsKey, queryFn: readSettings })
-
-/** Change some of the settings. `PUT` takes the whole object and fills what it misses with defaults, so this reads the
-    settings first and sends them back with `part` laid over them: a section never undoes another's save. */
-export const useChangeSettings = () => {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: async (part: Partial<DownloaderSettings>) => {
-      const current = await readSettings()
-      return asFull(await api.put('/api/v1/admin/downloader/settings', { body: { ...current, ...part } }))
-    },
-    onSuccess: (saved) => {
-      queryClient.setQueryData(settingsKey, saved)
-      return queryClient.invalidateQueries({ queryKey: downloaderKey })
-    },
-  })
-}
-
-/** At least one enabled client is one of kownip's own engines. */
-export const hasBuiltinClient = (clients: readonly DownloadClient[] | undefined) => !!clients?.some((client) => client.enabled && kindInfo(client.kind).builtin)
-
-/** Whether a built-in client is on, from the clients list (`pending` while it is not read yet; `enabled` false asks nothing). The Downloader page and
-    its place in the menus show only while one is. */
-export function useBuiltinClientOn(enabled = true) {
-  const clients = useClients(enabled)
-  return { pending: clients.isPending, on: hasBuiltinClient(clients.data?.items) }
-}
-
-/** The ids of the enabled built-in clients: a download of one of them has a page in the Downloader. */
-export function useBuiltinClientIds(): ReadonlySet<string> {
+/** The ids of the built-in clients: a download of one of them has a place on that downloader's page. */
+export function useDownloaderIds(): ReadonlySet<string> {
   const clients = useClients()
-  return useMemo(() => new Set((clients.data?.items ?? []).filter((c) => c.enabled && kindInfo(c.kind).builtin).map((c) => c.id)), [clients.data])
+  return useMemo(() => new Set((clients.data?.items ?? []).filter(isDownloader).map((c) => c.id)), [clients.data])
+}
+
+/** The accounts of a saved downloader as the input that keeps them: each by its id, so its stored password stays. */
+export const accountInputs = (client: Pick<DownloadClient, 'accounts' | 'mode'>): DownloadClientAccountInput[] =>
+  (client.accounts ?? []).map((a) => ({
+    id: a.id, name: a.name, host: a.host, port: a.port, use_tls: a.use_tls, username: a.username,
+    connections: a.connections, priority: a.priority, enabled: a.enabled,
+    ...(modeOf(client) === 'on_demand' && a.idle_connections != null ? { idle_connections: a.idle_connections } : {}),
+  }))
+
+/** A saved downloader as the input that saves it again unchanged. Only the fields of its kind and mode go back: the
+    API refuses the others. The answer carries a field exactly when it belongs to the mode, so that is the test. */
+export function downloaderInput(client: Downloader): DownloadClientInput {
+  const usenet = client.kind === 'usenet'
+  return {
+    name: client.name,
+    kind: client.kind,
+    mode: modeOf(client),
+    category: client.category,
+    priority: client.priority,
+    enabled: client.enabled,
+    remove_completed: client.remove_completed,
+    remove_failed: client.remove_failed,
+    on_import_failure: client.on_import_failure,
+    redownload_failed: client.redownload_failed,
+    tags: client.tags,
+    ...(usenet ? { accounts: accountInputs(client) } : {}),
+    ...(client.speed_limit_bytes_per_second !== undefined ? { speed_limit_bytes_per_second: client.speed_limit_bytes_per_second } : {}),
+    ...(usenet && client.verify ? { verify: client.verify } : {}),
+    ...(client.repair ? { repair: client.repair } : {}),
+    ...(client.on_unhealthy ? { on_unhealthy: client.on_unhealthy } : {}),
+    ...(client.fast_start ? { fast_start: client.fast_start } : {}),
+    ...(client.prefetch ? { prefetch: client.prefetch } : {}),
+    ...(!usenet && client.seed_ratio != null ? { seed_ratio: client.seed_ratio } : {}),
+    ...(!usenet && client.seed_minutes != null ? { seed_minutes: client.seed_minutes } : {}),
+  }
 }

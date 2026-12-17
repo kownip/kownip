@@ -1,13 +1,19 @@
 :where(html[data-app="admin"]) {
-/* The Downloader page: a status strip over the tabs of the Usenet downloader (queue, servers, warnings, status) and the
-   torrent downloader's table. The tables are the Download page's (`dl-table`); this file adds what is new. */
+/* The page of one downloader (DownloaderPage.tsx): a crumb back to Clients, its name and kind, a status strip over its
+   tabs. The tables are the Download page's (`dl-table`); this file adds what is new. */
+.dlr-page .crumb { display: inline-flex; align-items: center; justify-self: start; gap: 2px; margin-left: -4px; color: var(--faint); font-size: var(--fs-sm); text-decoration: none; }
+.dlr-page .crumb:hover { color: var(--text); }
+.dlr-page .crumb:focus-visible:where([data-input-mode="keyboard"] *) { outline: 0; border-radius: 6px; box-shadow: 0 0 0 2px var(--text); }
+.dlr-page .crumb svg { width: 16px; height: 16px; }
+.dlr-page .title-stack { display: grid; gap: 2px; min-width: 0; }
+.dlr-page .title-stack h1 { overflow-wrap: anywhere; }
+.dlr-kind { margin: 0; color: var(--muted); font-size: var(--fs-sm); }
 
 .kow-empty.dlr-empty .kow-empty-text { max-width: 60ch; }
 .dlr-note { margin: 0 0 var(--gap); color: var(--pill-warning-ink); font-size: var(--fs-sm); }
 .dlr-faint { color: var(--faint); }
 .dlr-loading { display: grid; gap: var(--gap); }
 .dlr-part { display: grid; gap: var(--gap); min-width: 0; }
-.dlr-phone { display: grid; gap: var(--gap); min-width: 0; }
 
 /* --- the status strip: the facts of the downloader on one line. A fact is a small caption over its value, with no box of
    its own; the controls (pause, the limit) are the buttons they are. --- */
@@ -22,10 +28,8 @@
 .dlr-now > span:first-child { min-width: 7ch; }
 .dlr-speed { min-width: 13rem; }
 .dlr-end { display: flex; align-items: center; gap: 8px; margin-left: auto; }
-.dlr-end .btn, .dlr-bar .btn { gap: 8px; }
-.dlr-end svg, .dlr-bar svg { width: 18px; height: 18px; }
-/* The Settings button alone, where there is no Usenet downloader to have a strip. */
-.dlr-bar { display: flex; justify-content: flex-end; margin-bottom: var(--gap); }
+.dlr-end .btn { gap: 8px; }
+.dlr-end svg { width: 18px; height: 18px; }
 /* The pause control is one pill of two buttons: the pause (or resume) and the menu of lengths. */
 .dlr-pause { display: inline-flex; }
 .dlr-pause .btn { height: var(--control-height); }
@@ -95,7 +99,7 @@
   .dlr-detail dl { grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: var(--gap); }
 }
 
-/* --- the servers: a card each, in as many columns as fit --- */
+/* --- the accounts: a card each, in as many columns as fit --- */
 .dlr-servers { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: var(--gap); align-items: start; margin: 0; padding: 0; list-style: none; }
 .dlr-server { display: grid; align-content: start; gap: 10px; min-width: 0; padding: var(--gap) 18px; border: 1px solid var(--surface-line); border-radius: var(--radius-item); background: var(--surface); }
 .dlr-server[data-state="error"] { border-color: color-mix(in srgb, var(--pill-negative-ink) 45%, var(--surface-line)); }
@@ -104,7 +108,10 @@
 .dlr-server-name { min-width: 0; margin: 0; overflow-wrap: anywhere; font-size: var(--fs-lg); font-weight: 500; line-height: 24px; }
 .dlr-server-addr { margin: -4px 0 0; color: var(--muted); font-family: var(--mono); font-size: var(--fs-xs); overflow-wrap: anywhere; }
 .dlr-server-off { margin: 0; color: var(--faint); font-size: var(--fs-sm); }
-.dlr-server-off a { color: var(--accent); font-weight: 600; text-decoration: none; }
+.dlr-server-off a, .dlr-server-off .dlr-inline { color: var(--accent); font-weight: 600; text-decoration: none; }
+.dlr-server-off .dlr-inline { height: auto; padding: 0; font-size: inherit; }
+/* Which accounts share the load with this one (the same priority). */
+.dlr-server-note { margin: -2px 0 0; color: var(--muted); font-size: var(--fs-sm); }
 .dlr-conn { display: grid; gap: 6px; }
 .dlr-conn-text { margin: 0; color: var(--muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 .dlr-conn-text strong { color: var(--text); font-weight: 500; }
@@ -122,7 +129,6 @@
 .dlr-server-error-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-md); }
 .dlr-server-error-row .dlr-faint { color: color-mix(in srgb, var(--pill-negative-ink) 70%, transparent); font-size: var(--fs-xs); }
 .dlr-server-error .btn { height: var(--control-height-sm); padding: 0 14px; font-size: var(--fs-sm); }
-.dlr-shared { display: grid; gap: 4px; margin: var(--gap) 0 0; padding: 0; list-style: none; color: var(--muted); font-size: var(--fs-sm); }
 
 /* --- the warnings --- */
 .dlr-warns { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--surface-line); }

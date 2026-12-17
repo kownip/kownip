@@ -12,9 +12,15 @@ import { count, isActive, jobEta, jobPercent, jobStatePercent, jobWord, orderedJ
 
 type Column = 'name' | 'state' | 'progress' | 'speed' | 'missing' | 'left'
 
-/** The jobs of the Usenet downloader: the open ones first, then the finished. A row opens to its detail. `job` is the id
-    a link asked for: its row opens, scrolls into view and is lit once. */
-export function QueueTab({ usenet: u, job }: { usenet: UsenetSnapshot; job?: string }) {
+/** The jobs of a Usenet downloader: the open ones first, then the finished. A row opens to its detail. `job` is the id
+    a link asked for: its row opens, scrolls into view and is lit once. `label` names the table and `empty` is what
+    shows while there is no job (an on-demand downloader's jobs are the checks before a release is added). */
+export function QueueTab({ usenet: u, job, label = 'Downloads', empty = 'Nothing is downloading. A download that kownip starts shows here while it runs.' }: {
+  usenet: UsenetSnapshot
+  job?: string
+  label?: string
+  empty?: string
+}) {
   const prefs = useTablePrefs(DOWNLOADER_TABLE, [])
   const jobs = useMemo(() => orderedJobs(u.jobs), [u.jobs])
   const [open, setOpen] = useState<Set<string>>(() => new Set(job ? [job] : []))
@@ -76,7 +82,7 @@ export function QueueTab({ usenet: u, job }: { usenet: UsenetSnapshot; job?: str
     },
   ]
 
-  if (jobs.length === 0) return <EmptyState className="acq-empty dlr-empty" fill={false}>Nothing is downloading. A download that kownip starts shows here while it runs.</EmptyState>
+  if (jobs.length === 0) return <EmptyState className="acq-empty dlr-empty" fill={false}>{empty}</EmptyState>
 
   return (
     <>
@@ -86,7 +92,7 @@ export function QueueTab({ usenet: u, job }: { usenet: UsenetSnapshot; job?: str
         rows={jobs}
         columns={columns}
         rowKey={(j) => j.id}
-        label="Downloads"
+        label={label}
         prefs={prefs}
         fit
         plainClickOpens

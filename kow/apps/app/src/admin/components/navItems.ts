@@ -1,7 +1,7 @@
 import type { ComponentType } from 'react'
 import {
   AppsIcon, JobsIcon, KeyIcon,
-  BlocklistIcon, DownloadIcon, DriveIcon, HistoryIcon, LibrariesIcon, RequestsIcon, SettingsIcon, LayersIcon, RadarIcon, RosetteIcon, RulerIcon, SearchIcon, ServerIcon, type IconProps,
+  BlocklistIcon, DownloadIcon, HistoryIcon, LibrariesIcon, RequestsIcon, SettingsIcon, LayersIcon, RadarIcon, RosetteIcon, RulerIcon, SearchIcon, ServerIcon, type IconProps,
 } from '@kow/shared'
 
 export { JOBS_PATH, navGroups, NAV_GROUP_LABELS, type NavItem } from '../../systemNav'
@@ -44,7 +44,7 @@ export const requestDownloadsPath = (requestId: string) => `${DOWNLOAD_PATH}?req
 
 /** A tab of a page's settings view, or one of a page's other pages: a route under the page, with its icon in the side
     rail. */
-export interface SettingsTab { id: string; label: string; icon?: ComponentType<IconProps>; /** Listed only while a built-in download client is on (`whenBuiltin`). */ builtin?: true }
+export interface SettingsTab { id: string; label: string; icon?: ComponentType<IconProps> }
 
 /** The Releases page's other pages (`/releases/<id>`): the rules that pick a release. The page itself is the search. */
 export const RELEASE_VIEWS: SettingsTab[] = [
@@ -60,12 +60,10 @@ export const DOWNLOAD_VIEWS: SettingsTab[] = [
   { id: 'blocklist', label: 'Blocklist', icon: BlocklistIcon },
   { id: 'indexers', label: 'Indexers', icon: RadarIcon },
   { id: 'clients', label: 'Clients', icon: ServerIcon },
-  { id: 'downloader', label: 'Downloader', icon: DriveIcon, builtin: true },
 ]
-export const DOWNLOADER_PATH = `${DOWNLOAD_PATH}/downloader`
-
-/** The pages to list: those that need a built-in client only while one is on. */
-export const whenBuiltin = <T extends { builtin?: true }>(pages: T[], builtinOn: boolean): T[] => pages.filter((page) => !page.builtin || builtinOn)
+export const CLIENTS_PATH = `${DOWNLOAD_PATH}/clients`
+/** The page of one of kownip's own downloaders (a built-in client). */
+export const downloaderPath = (clientId: string) => `${CLIENTS_PATH}/${encodeURIComponent(clientId)}`
 
 /** The Apps page: the apps that sign in with kownip. Its other page (`/apps/keys`) holds the access keys that let other
     apps read the library. */
@@ -77,7 +75,7 @@ export const ACCESS_KEYS_PATH = `${APPS_PATH}/keys`
 
 /** A page of a section, for the phone: its name, icon and route. `settings` marks the section's settings view, which a
     phone opens from a gear on the title row instead of listing it with the others. */
-export interface SubPage { label: string; icon: ComponentType<IconProps>; to: string; settings?: boolean; builtin?: true }
+export interface SubPage { label: string; icon: ComponentType<IconProps>; to: string; settings?: boolean }
 
 /** The sections that have pages of their own, by section path. A phone lists the pages without `settings` in a selector
     under the title, and puts the `settings` one behind the gear (SectionNav.tsx). */
@@ -95,7 +93,7 @@ export const SECTION_PAGES: Record<string, SubPage[]> = {
   ],
   [DOWNLOAD_PATH]: [
     { label: 'Queue', icon: DownloadIcon, to: DOWNLOAD_PATH },
-    ...DOWNLOAD_VIEWS.map((v) => ({ label: v.label, icon: v.icon ?? HistoryIcon, to: `${DOWNLOAD_PATH}/${v.id}`, ...(v.builtin && { builtin: true as const }) })),
+    ...DOWNLOAD_VIEWS.map((v) => ({ label: v.label, icon: v.icon ?? HistoryIcon, to: `${DOWNLOAD_PATH}/${v.id}` })),
   ],
   [APPS_PATH]: [
     { label: 'Sign-in apps', icon: AppsIcon, to: APPS_PATH },
