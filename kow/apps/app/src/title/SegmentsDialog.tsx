@@ -70,7 +70,7 @@ export function SegmentsDialog({ series, episode, onClose }: {
     )
   }
   return (
-    <TitleDialog title="Intro and credits" description={name} onClose={onClose}>
+    <TitleDialog title="Intro/Credits" description={name} onClose={onClose}>
       <div className="sgd">
         {episode
           ? <EpisodeTimes fileId={episode.fileId} onEdit={() => setEditing(true)} />

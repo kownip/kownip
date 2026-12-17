@@ -42,7 +42,7 @@ test('the appearance, browse, swipe, search and portal fields', () => {
     doc('swipe-actions', { leftShort: 'play', leftLong: 'watched', rightShort: 'none', rightLong: 'restart' }),
     doc('admin-portal', { refreshSeconds: 15, showAdvancedSettings: true }),
   )).toEqual([
-    'Colour scheme: Ocean', 'Poster size: Extra large', 'Keyboard help button: Off', 'Keyboard tips turned off: On',
+    'Color palette: Ocean', 'Poster size: Extra large', 'Keyboard help button: Off', 'Keyboard tips turned off: On',
     'Libraries pinned to Browse: Films, A removed library', 'Search results: Cards',
     'Short swipe left: Play', 'Long swipe left: Mark as watched', 'Short swipe right: Nothing', 'Long swipe right: Play from the start',
     'Refresh the lists: Every 15 seconds', 'Show advanced settings: On',

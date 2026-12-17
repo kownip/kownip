@@ -3,8 +3,7 @@
 // AcquisitionStatus.tsx.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { ApiError, POLL, clearStored, defineKeys, defineTextKey, useAcquisition, useAuth, useErrorToast, useStored, useToast, writeStored, type components } from '@kow/shared'
-import { APP_KEYS } from '../storageKeys'
+import { ApiError, POLL, useAcquisition, useAuth, useErrorToast, useToast, type components } from '@kow/shared'
 import { downloadsChanged, titleFilesChanged } from '../changed'
 import { titleAcquisitionKeys, titleAcquisitionQuery, pauseGrab, removeGrab, resumeGrab, retryGrabImport, type GrabRemoval, type TitleAcquisitionList } from '../queries/downloads'
 import { continueKeys, seriesEpisodesKeys, seriesProgressKeys, titleKeys } from '../queries/titles'
@@ -470,24 +469,4 @@ export function useImportRefresh(titleId: string, data: TitleAcquisitionList | u
     const set = added.get(titleId)
     return !!set && (set.has(addedKey(season, number)) || set.has(addedKey(season, null)))
   }, [titleId])
-}
-
-/* ---- the Download overview setting, per user on this device ---- */
-
-const overviewKey = defineKeys((userId) => defineTextKey(APP_KEYS.titleOverviewPrefix + userId, false, (v) => v === 'on', () => 'on'))
-
-export function setOverviewShown(userId: string, on: boolean): void {
-  if (on) writeStored(overviewKey(userId), true)
-  else clearStored(overviewKey(userId))
-}
-
-/** Whether the signed-in user shows the Download overview strip, and the switch. Off when nobody is signed in, and without acquisition. */
-export function useOverviewSetting(): { userId?: string; shown: boolean; setShown: (on: boolean) => void } {
-  const { state } = useAuth()
-  const acquisition = useAcquisition()
-  const userId = acquisition && state.status === 'signedIn' ? state.user.id : undefined
-  const [stored] = useStored(overviewKey(userId ?? ''))
-  const shown = !!userId && stored
-  const setShown = useCallback((on: boolean) => { if (userId) setOverviewShown(userId, on) }, [userId])
-  return { userId, shown, setShown }
 }

@@ -89,6 +89,19 @@ export function useSeriesWatchedToggle(seriesId: string) {
   return { watched, toggle, enabled: episodes.length > 0 }
 }
 
+/** Marks several episodes watched, or unwatched, in one go. */
+export function useEpisodesWatched() {
+  const client = useQueryClient()
+  const showError = useErrorToast()
+  return (episodes: readonly OwnedEpisode[], watched: boolean, progress: ReadonlyMap<string, Progress>) => {
+    const seriesIds = new Set(episodes.map((e) => e.series_id))
+    return Promise.all(episodes.map((e) => setWatched(e.id, watched, (e.runtime_s ?? 0) * 1000 || progress.get(e.id)?.duration_ms || 1)))
+      .then(() => { watchChanged(client) })
+      .catch((err: unknown) => showError(err, "Couldn't save the watched state"))
+      .finally(() => Promise.all([...[...seriesIds].map((id) => client.invalidateQueries({ queryKey: seriesProgressKeys.series(id) })), client.invalidateQueries({ queryKey: progressKeys.all })]))
+  }
+}
+
 /** Folds a selected episode row's action labels into icons, one at a time, until the actions fit on one row: Details
     first, then Subtitles, then Play. It sets `data-fold` on the row (0, all labelled, to 3) and fits again when the row
     resizes or a label changes (`labels`). */
@@ -123,10 +136,15 @@ function pageScroller(el: HTMLElement): HTMLElement {
   return (document.scrollingElement as HTMLElement | null) ?? document.documentElement
 }
 
+/** The ultrawide layout of the title page (TitleDetail.css): the list is in view from the start, over the art. */
+const ULTRAWIDE = '(min-width: 821px) and (min-aspect-ratio: 21 / 9)'
+
 /**
  * Wheel scrolling over the episode list moves the page first. Down: the list scrolls only after the page is at its
  * end. Up: the list goes back to its top before the page moves. What one wheel event does not use on the first goes
- * to the second. Off while `on` is false (the list fills the window, or a phone, where the page alone scrolls).
+ * to the second. Off while `on` is false (the list fills the window, or a phone, where the page alone scrolls), and on
+ * an ultrawide window outside the title sheet: there the list is in view from the start, so it scrolls first and the
+ * browser gives the rest to the page.
  */
 export function useListAfterPage(list: RefObject<HTMLElement | null>, on: boolean, key: unknown) {
   useLayoutEffect(() => {
@@ -134,6 +152,7 @@ export function useListAfterPage(list: RefObject<HTMLElement | null>, on: boolea
     if (!el || !on) return
     const wheel = (event: WheelEvent) => {
       if (event.ctrlKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return
+      if (!el.closest('.td--sheet') && window.matchMedia?.(ULTRAWIDE).matches) return
       const page = pageScroller(el)
       const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? page.clientHeight : 1
       const delta = event.deltaY * unit
@@ -155,7 +174,7 @@ export function useListAfterPage(list: RefObject<HTMLElement | null>, on: boolea
   }, [list, on, key])
 }
 
-/** The dialog behind "File info…": what is on disk, for the person who asks. */
+/** The dialog behind "File info": what is on disk, for the person who asks. */
 /* ---- the episode list ---- */
 
 /** An episode's saved subtitle choice and the way to change it (saved on moss per item). Asked only while `on`. */

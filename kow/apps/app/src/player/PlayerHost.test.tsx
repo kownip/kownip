@@ -1013,6 +1013,8 @@ describe('a file that moss is still preparing', () => {
 describe('a file whose source is not available', () => {
   const unavailable = (reason: string, message = 'The source is gone') => new ApiError(503, 'source_unavailable', message, { reason })
   const ok = { url: '/stream/a.m3u8', mode: 'remux', segments: NO_SEGMENTS, tracks: { audio: 1 } } as Awaited<ReturnType<typeof requestPlayback>>
+  // The messages name a film: every test starts on a movie, whichever test ran before it.
+  beforeEach(() => { vi.mocked(loadFiles).mockImplementation(async () => ({ kind: 'movie', files: [] })) })
   afterEach(() => {
     vi.mocked(requestPlayback).mockReset().mockImplementation(async () => ok)
     vi.mocked(loadFiles).mockReset().mockImplementation(async () => ({ kind: 'movie', files: [] }))

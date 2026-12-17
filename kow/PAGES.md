@@ -1050,10 +1050,9 @@ change. The admin portal keeps its own frame.
   Open in Downloads for administrators, and the card with the release, the source, the size and who asked. While
   searching or requested, the button is Search now or Approve for an administrator and a disabled pill for others.
   An owned episode with a grab is an upgrade: the lane and card, with "Upgrading 42%". When a grab goes away, kow reads
-  the episodes again, and the new row says "Added just now" for this session. Season chips show "held of aired" with a
-  small bar, and a check when the season is complete. More actions has a Download overview toggle (series, signed in;
-  kept per user in `localStorage` as `kownip.title.overview.<userId>`) that shows a strip of one segment per episode
-  above the episodes, with an × to hide it. Phone: the row has a status line and a bar, and a ring on the still while it
+  the episodes again, and the new row says "Added just now" for this session. In the table view (administrators), the season chips
+  show "held of aired" with a small bar, and a check when the season is complete, and the count reads "18 of 24 in the
+  library · 2 on the way" (unaired episodes are not counted). Phone: the row has a status line and a bar, and a ring on the still while it
   downloads or imports; the episode sheet has the progress button across the width, then the labelled actions (Other
   release, Cancel, Downloads, More) and a compact card.
 - **Library tab**: the libraries as a grouped list (the servers first when there are several). A library page has a
@@ -1095,5 +1094,6 @@ change. The admin portal keeps its own frame.
 1. Tests next to the page (`*.test.tsx`): toolbar order and dividers, selection and bulk
    actions, row menu, empty, loading and error states. `Libraries.test.tsx` is the template.
 2. `npm run typecheck`, `npm run lint`, `npm test`.
-3. Look at it in a browser at desktop width (about 1400px) and phone width (390px): no
-   clipped menus, no overflow, the action column over the page, the phone header on one row.
+3. Look at it in a browser at phone width (390px), desktop width (about 1400px) and ultrawide width (3440px): no
+   clipped menus, no overflow, the action column over the page, the phone header on one row, and at ultrawide no
+   content stretched too far and no fill or edge that stops short of the backdrop.

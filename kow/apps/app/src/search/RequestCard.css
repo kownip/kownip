@@ -5,26 +5,31 @@
 .drawer-modal.rqc-panel { height: min(var(--modal-h-title), calc(100vh - 2 * var(--drawer-inset))); }
 .td-details-panel.drawer-bottom.rqc-panel { --rqc-poster-w: 112px; --rqc-art-h: 340px; }
 
-/* The panel takes the poster's colour (--rqc-tint, once the poster has loaded) from the top, fading out lower down, as
-   the season details do. */
+/* The panel darkens from the top, fading out lower down, from its first frame: it is glass, and without this base the
+   bright page behind it shows through until the art arrives, then turns dark. Over the base, the poster's colour
+   (--rqc-tint, once the poster has loaded) fades in with the art, as the season details do. */
 .rqc { position: relative; isolation: isolate; padding-bottom: 8px; }
-.rqc::before {
+.rqc::before, .rqc::after {
   content: ''; position: absolute; z-index: -2; inset: 0 calc(-1 * var(--td-pad)) auto; height: min(900px, 100%); pointer-events: none;
-  background: linear-gradient(color-mix(in oklab, var(--rqc-tint, var(--ground)) 45%, var(--ground)), color-mix(in oklab, var(--rqc-tint, var(--ground)) 30%, transparent) 55%, transparent);
-  opacity: 0;
 }
-.rqc[style]::before { opacity: 1; }
-.rqc::before { transition: opacity var(--dur-slow) var(--ease-soft); }
+.rqc::before { background: linear-gradient(var(--ground), color-mix(in oklab, var(--ground) 30%, transparent) 55%, transparent); }
+.rqc::after {
+  background: linear-gradient(color-mix(in oklab, var(--rqc-tint, var(--ground)) 45%, var(--ground)), color-mix(in oklab, var(--rqc-tint, var(--ground)) 30%, transparent) 55%, transparent);
+  opacity: 0; transition: opacity var(--dur-slow) var(--ease-soft);
+}
+.rqc[style]::after { opacity: 1; }
 
 /* The backdrop behind the head and the top of the overview, dimmed so the text on it reads, fading into the panel. */
 .rqc-art {
   position: absolute; z-index: -1; top: 0; left: calc(-1 * var(--td-pad)); right: calc(-1 * var(--td-pad)); height: var(--rqc-art-h);
   overflow: hidden; pointer-events: none;
+  opacity: 0; transition: opacity var(--dur-slow) var(--ease-soft);
   -webkit-mask-image: linear-gradient(#000 35%, transparent); mask-image: linear-gradient(#000 35%, transparent);
 }
+.rqc-art[data-shown] { opacity: 1; }
 .rqc-art::after { content: ''; position: absolute; inset: 0; background: linear-gradient(color-mix(in srgb, var(--ground) 30%, transparent), color-mix(in srgb, var(--ground) 72%, transparent)); }
 .rqc-backdrop, .rqc-ambient { position: absolute; inset: 0; background-size: cover; background-position: center 25%; }
-/* No backdrop yet, or none at all: the poster, blurred and spread over the top. */
+/* Under the backdrop (and alone while there is none): the poster, blurred and spread over the top. */
 .rqc-ambient { filter: blur(28px) saturate(1.3); scale: 1.25; }
 .rqc-backdrop, .rqc-ambient { animation: rqc-in var(--dur-slow) var(--ease-soft); --reduced-animation: var(--reduced-fade); }
 @keyframes rqc-in { from { opacity: 0; } }

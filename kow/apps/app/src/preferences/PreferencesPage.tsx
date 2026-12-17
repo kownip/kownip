@@ -37,7 +37,7 @@ const SECTIONS: Section[] = [
   },
   {
     key: 'appearance', label: 'Appearance', icon: <AppearanceIcon />, body: () => <Appearance />,
-    lead: 'How kownip looks on this device: color scheme and theme, surface style, poster size, and glass and transparency effects.', summary: 'How kownip looks on this device.',
+    lead: 'How kownip looks on this device: color palette and theme, surface style, poster size, and glass and transparency effects.', summary: 'How kownip looks on this device.',
   },
   {
     key: 'player', label: 'Player', icon: <PlayIcon />, body: () => <Player />,

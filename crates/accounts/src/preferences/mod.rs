@@ -134,7 +134,7 @@ pub const REGISTRY: &[Setting] = &[
         name: "user.settings.appearance.scheme",
         key: keys::APPEARANCE,
         label: "Appearance",
-        description: "The colour scheme and how the app looks, on every device.",
+        description: "The colour palette and how the app looks, on every device.",
         page: "appearance",
     },
 ];

@@ -1,0 +1,4 @@
+/* The shape spans the box plus 32px (the PAD in TipShape.tsx) on every side, room for the arrow and the shadow. */
+.tip-shape { position: absolute; inset: -32px; z-index: -1; pointer-events: none; }
+.tip-shape > .tip-glass[data-material] { position: absolute; inset: 0; border: 0; border-radius: 0; box-shadow: none; }
+.tip-line { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }

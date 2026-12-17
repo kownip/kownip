@@ -112,8 +112,32 @@ export function SeriesMonitoringDialog({ series, onClose }: { series: { id: stri
   const draft = edits ?? data
 
   const change = (next: (m: SeriesMonitoring) => SeriesMonitoring) => { if (draft) setEdits(next(draft)) }
-  const setSeason = (sid: string, monitored: boolean) => change((m) => ({ ...m, seasons: m.seasons.map((s) => (s.id === sid ? { ...s, monitored } : s)) }))
-  const setEpisode = (eid: string, monitored: boolean) => change((m) => ({ ...m, episodes: m.episodes.map((e) => (e.id === eid ? { ...e, monitored } : e)) }))
+  /** Turning the series off drops the unsaved preset and season and episode changes: they are hidden while it is off,
+      and Save would otherwise send changes nobody can see. */
+  const setSeries = (monitored: boolean) => {
+    if (monitored || !data) return change((m) => ({ ...m, monitored }))
+    setPreset(null)
+    setEdits({ ...data, monitored: false })
+  }
+  // The season box sets the season and every episode in it, so a click on it monitors (or stops) the whole season.
+  const setSeason = (sid: string, monitored: boolean) => change((m) => {
+    const season = m.seasons.find((s) => s.id === sid)?.number
+    return {
+      ...m,
+      seasons: m.seasons.map((s) => (s.id === sid ? { ...s, monitored } : s)),
+      episodes: m.episodes.map((e) => (e.season === season ? { ...e, monitored } : e)),
+    }
+  })
+  // Search wants an episode only when its season is on too: turning an episode on turns its season on, or the change
+  // would do nothing. Turning one off changes only that one.
+  const setEpisode = (eid: string, monitored: boolean) => change((m) => {
+    const season = m.episodes.find((e) => e.id === eid)?.season
+    return {
+      ...m,
+      seasons: monitored ? m.seasons.map((s) => (s.number === season ? { ...s, monitored: true } : s)) : m.seasons,
+      episodes: m.episodes.map((e) => (e.id === eid ? { ...e, monitored } : e)),
+    }
+  })
   const choosePreset = (value: Preset) => {
     if (!draft) return
     const shown = previewPreset(draft, value)
@@ -158,7 +182,10 @@ export function SeriesMonitoringDialog({ series, onClose }: { series: { id: stri
     body = (
       <div className="mon">
         <Switch label="Monitored" hint="While this is off, search skips every episode." checked={draft.monitored}
-          onChange={(monitored) => change((m) => ({ ...m, monitored }))} />
+          onChange={setSeries} />
+        {/* While the series is off, search skips every episode: the preset and the seasons would change nothing, so they
+            are hidden. The stored season and episode flags stay, and show again when the series is turned on. */}
+        {draft.monitored && <>
         <div className="mon-preset">
           <span className="mon-label" aria-hidden="true">Monitor</span>
           <Select field name="Monitor" value={chosen}
@@ -171,12 +198,15 @@ export function SeriesMonitoringDialog({ series, onClose }: { series: { id: stri
           {seasons.map((s) => {
             const eps = draft.episodes.filter((e) => e.season === s.number).toSorted((a, b) => a.number - b.number)
             const on = eps.filter((e) => e.monitored).length
+            // Checked when search wants the whole season, partly checked when it wants some of it.
+            const all = s.monitored && on === eps.length
+            const some = s.monitored && on > 0 && on < eps.length
             const expanded = open.has(s.number)
             const listId = `${uid}-s${s.number}`
             return (
               <li key={s.id} className="mon-season" data-material="well">
                 <div className="mon-season-row">
-                  <Checkbox aria-label={`Monitor ${seasonName(s.number)}`} checked={s.monitored} onChange={(e) => setSeason(s.id, e.currentTarget.checked)} />
+                  <Checkbox aria-label={`Monitor ${seasonName(s.number)}`} checked={all} indeterminate={some} onChange={() => setSeason(s.id, !all)} />
                   <button type="button" className="mon-season-btn" aria-expanded={expanded} aria-controls={listId} disabled={eps.length === 0} onClick={() => toggleOpen(s.number)}>
                     <span className="mon-season-name">{seasonName(s.number)}</span>
                     <span className="mon-count">{on}/{eps.length}</span>
@@ -204,6 +234,7 @@ export function SeriesMonitoringDialog({ series, onClose }: { series: { id: stri
             )
           })}
         </ul>
+        </>}
       </div>
     )
   }

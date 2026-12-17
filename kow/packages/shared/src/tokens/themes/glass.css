@@ -56,16 +56,16 @@
   --mat-toast-radius: var(--radius-nested);
   --mat-toast-fallback: var(--glass-fallback);
 
-  /* tip: tooltips in the side rail and the toolbar. The side rail's opaque 17,17,17 is canonical; the toolbar
-     tip uses the menu fill instead and has no blur. */
-  --mat-tip-fill: rgba(17, 17, 17, 0.94);
+  /* tip: every tooltip. Glass, lighter than the page and the chrome under it: a grey fill with a strong blur, a lit
+     top edge and a drop shadow, so it stands out (a user request: the near-black tip blended in). */
+  --mat-tip-fill: rgba(64, 64, 70, 0.55);
   --mat-tip-base: transparent;
-  --mat-tip-blur: none;
-  --mat-tip-line: var(--glass-line);
-  --mat-tip-edge: transparent;
-  --mat-tip-shadow: none;
+  --mat-tip-blur: blur(24px) saturate(1.8);
+  --mat-tip-line: rgba(255, 255, 255, 0.16);
+  --mat-tip-edge: rgba(255, 255, 255, 0.42);
+  --mat-tip-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
   --mat-tip-radius: var(--radius-item);
-  --mat-tip-fallback: var(--surface);
+  --mat-tip-fallback: rgb(44, 44, 48);
 
   /* control: the lit small surfaces inside chrome: tab and side rail capsules, icon buttons, the search
      field, the avatar. The role is the base fill; hover and selection are stronger states. */

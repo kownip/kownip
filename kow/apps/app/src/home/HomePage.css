@@ -178,10 +178,10 @@ button.hm-hit:hover, button.hm-hit:focus-visible:where([data-input-mode="keyboar
     min-height: calc(var(--hero-under-bar) + max(620px, calc(var(--foot) - var(--hero-copy-pad) + var(--hero-btn-h) + 2.5 * var(--gap))));
   }
   .hm:not(.hm--embedded) .hm-main .hero-previous { padding-left: var(--hero-copy-left); }
-  /* The clear art, the text and the buttons grow with the window as the cards do: --window-scale is --card-px as a
-     number (cardSize.ts sets it). Each child is zoomed, not the block, so the block's padding keeps its place. */
-  .hm:not(.hm--embedded) .hm-main .hero-copy { gap: calc(10px * var(--window-scale, 1)); }
-  .hm:not(.hm--embedded) .hm-main .hero-copy > * { zoom: var(--window-scale, 1); }
+  /* The clear art, the text and the buttons grow with the window more slowly than the cards: --hero-scale
+     (cardSize.ts sets it). Each child is zoomed, not the block, so the block's padding keeps its place. */
+  .hm:not(.hm--embedded) .hm-main .hero-copy { gap: calc(10px * var(--hero-scale, 1)); }
+  .hm:not(.hm--embedded) .hm-main .hero-copy > * { zoom: var(--hero-scale, 1); }
   /* Next keeps its place from the right edge as the margin grows, and its middle below the header bar. */
   .hm:not(.hm--embedded) .hm-main .hero-next:not(.hero-previous) { padding-top: var(--hero-under-bar); padding-right: calc(var(--page-x) + var(--hero-inset) - var(--pad)); }
   /* The sharp art keeps to the right side, under two thirds of the width, and fades in from its left edge; the text side

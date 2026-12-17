@@ -1,6 +1,6 @@
 // The title page's download and request status (AcquisitionStatus.tsx, not Acquisition.tsx: macOS file names ignore case, so
 // it would clash with acquisition.ts): the lane on an episode row, the progress button and the actions of a
-// selected row, the details card, the season chips' counts, the Download overview strip and the phone's pieces. The
+// selected row, the details card, the season chips' counts and the phone's pieces. The
 // data and the words are in acquisition.ts.
 import { useId, useState, type CSSProperties, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router'
@@ -344,7 +344,7 @@ export function RowAcquisition({ a, admin, controls, onStatus }: { a: EpisodeAct
 
 /** The status entries of an episode's "…" menu: Status first, then every action, under its group's name. */
 export function statusMenu(controls: StatusAction[], onStatus: () => void, extra: Partial<Record<ActionGroup, MenuEntry[]>> = {}): MenuEntry[] {
-  const out: MenuEntry[] = [{ label: 'Status…', icon: <InfoIcon />, onSelect: onStatus }]
+  const out: MenuEntry[] = [{ label: 'Status', icon: <InfoIcon />, onSelect: onStatus }]
   for (const g of ACTION_GROUPS) {
     const items: MenuEntry[] = [
       ...(extra[g.key] ?? []),
@@ -450,7 +450,7 @@ function Cell({ label, children }: { label: string; children: ReactNode }) {
   return <div className="acq-cell"><dt>{label}</dt><dd>{children}</dd></div>
 }
 
-/* ---- season chips and the overview ---- */
+/* ---- season chips ---- */
 
 /** Episodes of a season: held, all (not counting unaired ones), and on the way. */
 export interface SeasonCount { owned: number; total: number; coming: number }
@@ -470,48 +470,6 @@ export function ChipCount({ count }: { count: SeasonCount }) {
       )}
     </>
   )
-}
-
-export type SegmentState = 'owned' | 'downloading' | 'importing' | 'searching' | 'requested' | 'none'
-/** One episode in the overview strip. */
-export interface Segment { key: string; label: string; state: SegmentState; progress?: number }
-
-/** Which segment an episode is, from whether it is held and what moss does for it. */
-export function segmentState(owned: boolean, a: EpisodeActivity | null): { state: SegmentState; progress?: number } {
-  if (owned && !a) return { state: 'owned' }
-  if (!a) return { state: 'none' }
-  switch (a.kind) {
-    case 'importing':
-    case 'adding': return { state: 'importing' }
-    case 'searching':
-    case 'not_found': return { state: 'searching' }
-    case 'requested': return { state: 'requested' }
-    default: return { state: 'downloading', progress: a.progress ?? 0 }
-  }
-}
-
-/** "Season 1 · 2 of 24 in the library · 4 on the way", then one segment per episode, and a close button. */
-export function OverviewStrip({ name, count, segments, onClose, compact }: { name: string; count: SeasonCount; segments: Segment[]; onClose: () => void; compact?: boolean }) {
-  return (
-    <section className={`acq-strip${compact ? ' is-compact' : ''}`} aria-label="Download overview">
-      <p className="acq-strip-sum">
-        <b>{name}</b> · {count.owned} of {count.total} in the library{count.coming > 0 && <> · <span className="acq-strip-coming">{count.coming} on the way</span></>}
-      </p>
-      <ol className="acq-segs">
-        {segments.map((s) => (
-          <li key={s.key} className="acq-seg" data-state={s.state} title={s.label} aria-label={s.label}
-            style={s.state === 'downloading' ? { '--acq-fill': `${(s.progress ?? 0) * 100}%` } as CSSProperties : undefined} />
-        ))}
-      </ol>
-      <button type="button" className="acq-strip-x quiet" data-material="control" aria-label="Hide download overview" onClick={onClose}><CloseIcon /></button>
-    </section>
-  )
-}
-
-/** "E3: Downloading 42%", for a segment's name. */
-export const segmentLabel = (n: number, title: string, state: SegmentState, progress?: number) => {
-  const what = { owned: 'In the library', downloading: `Downloading${progress !== undefined ? ` ${percent(progress)}` : ''}`, importing: 'Importing', searching: 'Searching', requested: 'Waiting for approval', none: 'Not in the library' }[state]
-  return `Episode ${n}${title ? `, ${title}` : ''}: ${what}`
 }
 
 /* ---- the phone ---- */

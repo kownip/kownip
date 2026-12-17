@@ -206,7 +206,7 @@ test('wide: a season whose credits fail to load says so and keeps its links', as
   vi.mocked(loadSeason).mockRejectedValue(new Error('server down'))
   const withTmdb = { kind: 'series', series: { ...(twoSeasons as { series: object }).series, external_ids: { tmdb: '42' } } } as unknown as LoadedTitle
   mount(withTmdb, null)
-  fireEvent.click(await screen.findByRole('button', { name: 'About Season 1' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Season 1', pressed: true }))
   const panel = await screen.findByRole('dialog', { name: 'Ashfall · Season 1' })
   expect(await within(panel).findByRole('alert')).toHaveTextContent('The cast and crew could not be loaded.')
   expect(within(panel).queryByText(/No cast or crew/)).toBeNull()
@@ -217,13 +217,13 @@ test('wide: a failed reload of a season keeps the credits it has and shows no er
   vi.mocked(loadSeriesEpisodes).mockResolvedValue(guide as never)
   vi.mocked(loadSeason).mockReset().mockResolvedValueOnce(seasonOne as never).mockRejectedValue(new Error('server down'))
   mount(twoSeasons, null)
-  fireEvent.click(await screen.findByRole('button', { name: 'About Season 1' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Season 1', pressed: true }))
   let panel = await screen.findByRole('dialog', { name: 'Ashfall · Season 1' })
   expect(await within(panel).findByText('Sia Season')).toBeInTheDocument()
   fireEvent.click(within(panel).getByRole('button', { name: 'Close' }))
   await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Ashfall · Season 1' })).toBeNull())
   // Opening it again reads the season again (the answer is old), and that read fails.
-  fireEvent.click(screen.getByRole('button', { name: 'About Season 1' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Season 1', pressed: true }))
   panel = await screen.findByRole('dialog', { name: 'Ashfall · Season 1' })
   await waitFor(() => expect(loadSeason).toHaveBeenCalledTimes(2))
   await act(async () => { await Promise.resolve() })
@@ -277,6 +277,9 @@ function monitoringServer({ is_admin = true, fail = false, series = true } = {})
     calls.push({ method, path, body })
     if (path.endsWith('/auth/me')) return json(200, { id: 'u1', username: 'ada', display_name: 'Ada', is_admin })
     if (path === '/api/v1/admin/series/s1/monitoring') return json(200, flags)
+    // Pilot's file: an intro found, and the credits set by hand to none.
+    if (path === '/api/v1/admin/segments/series/s1') return json(200, { series_id: 's1', episodes: [{ season_id: 'se1', episode_id: 'e1', episode: 1, file_id: 'fe1', duration_ms: 2_700_000, locked_kinds: ['credits'],
+      segments: [{ kind: 'intro', start_ms: 92_000, end_ms: 182_000, final: true, source: 'fingerprint', confidence: 0.9, locked: false }] }] })
     const season = path.match(/^\/api\/v1\/admin\/seasons\/(\w+)$/)?.[1]
     const episode = path.match(/^\/api\/v1\/admin\/episodes\/(\w+)$/)?.[1]
     if ((season || episode) && method === 'PATCH') {
@@ -287,6 +290,16 @@ function monitoringServer({ is_admin = true, fail = false, series = true } = {})
       }
       flags = { ...flags, episodes: flags.episodes.map((e) => (e.id === episode ? { ...e, monitored: body!.monitored } : e)) }
       return json(200, flags.episodes.find((e) => e.id === episode))
+    }
+    if (path === '/api/v1/admin/files/delete' && method === 'POST') {
+      const { ids } = body as unknown as { ids: string[] }
+      return json(200, { deleted: ids, missing: [], failed: [] })
+    }
+    if (path === '/api/v1/admin/episodes/monitored' && method === 'PUT') {
+      if (fail) return json(500, { error: { code: 'internal', message: 'boom' } })
+      const { ids, monitored } = body as unknown as { ids: string[]; monitored: boolean }
+      flags = { ...flags, episodes: flags.episodes.map((e) => (ids.includes(e.id) ? { ...e, monitored } : e)) }
+      return json(200, { updated: ids.length })
     }
     return json(404, { error: { code: 'not_found', message: 'no' } })
   }))
@@ -314,7 +327,7 @@ test('without acquisition a series page lists only the seasons and episodes that
   expect(screen.getByText('2 episodes')).toBeInTheDocument()
   expect(screen.getByText('1 season')).toBeInTheDocument()
   for (const name of ['Lost', 'Later', 'Not downloaded', 'Season 2']) expect(screen.queryByText(name)).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: 'About Season 1' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Season 1', pressed: true }))
   const panel = await screen.findByRole('dialog', { name: 'Ashfall · Season 1' })
   expect(panel).toHaveTextContent('2 episodes')
   expect(panel).not.toHaveTextContent(/downloaded/)
@@ -327,15 +340,14 @@ test('without acquisition a title has no search and no monitoring, and moss is a
   mount(movie, null, undefined, { acquisition: false })
   await waitFor(() => expect(server.calls.some((c) => c.path.endsWith('/auth/me'))).toBe(true))
   let menu = await openDesktopMore()
-  await waitFor(() => expect(itemLabels(menu).slice(0, 5)).toEqual(['Get Info…', 'Manage Files', 'History', 'Edit', 'Delete']))
-  for (const name of ['Search Movie', 'Manual Search…', 'Monitoring']) expect(itemLabels(menu)).not.toContain(name)
+  await waitFor(() => expect(itemLabels(menu).slice(0, 5)).toEqual(['Get Info', 'Manage Files', 'History', 'Edit', 'Delete']))
+  for (const name of ['Search Movie', 'Manual Search', 'Monitoring']) expect(itemLabels(menu)).not.toContain(name)
   expect(menu.firstElementChild).not.toHaveAttribute('role', 'separator')
-  expect(within(menu).queryByRole('menuitemcheckbox', { name: 'Download overview' })).toBeNull()
   cleanup()
   mount(twoSeasons, null, undefined, { acquisition: false })
   await screen.findByRole('button', { name: 'Play Pilot' })
   menu = await openDesktopMore()
-  await waitFor(() => expect(itemLabels(menu)).toEqual(['Get Info…', 'Manage Episodes', 'History', 'Intro and Credits', 'Edit', 'Delete', 'Report a problem…']))
+  await waitFor(() => expect(itemLabels(menu)).toEqual(['Get Info', 'Manage Episodes', 'History', 'Intro/Credits', 'Edit', 'Delete', 'Report a problem']))
   // Without acquisition Report a problem is the series' one general item: no divider starts or ends the menu.
   expect(menu.firstElementChild).not.toHaveAttribute('role', 'separator')
   expect(menu.lastElementChild).not.toHaveAttribute('role', 'separator')
@@ -357,7 +369,7 @@ test('phone: a film gets the film actions in More', async () => {
   mount(movie, null)
   await waitFor(() => expect(fetch).toHaveBeenCalled())
   const menu = await openMore()
-  await waitFor(() => expect(menuLabels(menu).slice(0, 8)).toEqual(['Get Info…', 'Search Movie', 'Manual Search…', 'Manage Files', 'History', 'Monitoring', 'Edit', 'Delete']))
+  await waitFor(() => expect(menuLabels(menu).slice(0, 8)).toEqual(['Get Info', 'Search Movie', 'Manual Search', 'Manage Files', 'History', 'Monitoring', 'Edit', 'Delete']))
   fireEvent.click(within(menu).getByRole('menuitem', { name: 'Search Movie' }))
   expect(await screen.findByRole('alertdialog', { name: 'Search Movie' })).toHaveTextContent('Search for this movie?')
 })
@@ -398,8 +410,8 @@ test("an administrator opens Intro and credits from an episode's menu; a viewer 
   signedInAs(true)
   mount(twoSeasons, null)
   fireEvent.click(await screen.findByRole('button', { name: 'Actions for Pilot' }))
-  fireEvent.click(await screen.findByRole('menuitem', { name: 'Intro and credits…' }))
-  const dialog = await screen.findByRole('dialog', { name: 'Intro and credits' })
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Intro/Credits' }))
+  const dialog = await screen.findByRole('dialog', { name: 'Intro/Credits' })
   expect(within(dialog).getByRole('button', { name: 'Check this episode' })).toBeInTheDocument()
   expect(within(dialog).getByText('Ashfall · S1 · E1 · Pilot')).toBeInTheDocument()
   cleanup()
@@ -407,7 +419,108 @@ test("an administrator opens Intro and credits from an episode's menu; a viewer 
   mount(twoSeasons, null)
   fireEvent.click(await screen.findByRole('button', { name: 'Actions for Pilot' }))
   expect(await screen.findByRole('menuitem', { name: 'Download' })).toBeInTheDocument()
-  expect(screen.queryByRole('menuitem', { name: 'Intro and credits…' })).toBeNull()
+  expect(screen.queryByRole('menuitem', { name: 'Intro/Credits' })).toBeNull()
+})
+
+test("an administrator's episode menu ends with Delete, which asks first and then deletes the episode's file", async () => {
+  const moss = monitoringServer()
+  vi.mocked(loadSeriesEpisodes).mockResolvedValue(guide as never)
+  mount(twoSeasons, null)
+  fireEvent.click(await screen.findByRole('button', { name: 'Actions for Pilot' }))
+  const menu = await screen.findByRole('menu', { name: 'Actions for Pilot' })
+  await waitFor(() => expect(itemLabels(menu).at(-1)).toBe('Delete'))
+  // No entry ends in an ellipsis.
+  expect(itemLabels(menu).filter((label) => label?.endsWith('…'))).toEqual([])
+  fireEvent.click(within(menu).getByRole('menuitem', { name: 'Delete' }))
+  const confirm = await screen.findByRole('alertdialog', { name: 'Delete S1 · E1 · Pilot?' })
+  expect(moss.calls.some((c) => c.path === '/api/v1/admin/files/delete')).toBe(false)
+  fireEvent.click(within(confirm).getByRole('button', { name: 'Delete' }))
+  await waitFor(() => expect(screen.queryByRole('alertdialog', { name: 'Delete S1 · E1 · Pilot?' })).toBeNull())
+  expect(moss.calls.filter((c) => c.path === '/api/v1/admin/files/delete')).toEqual([{ method: 'POST', path: '/api/v1/admin/files/delete', body: { ids: ['fe1'] } }])
+})
+
+test('table: Monitored shows a filled bookmark or a crossed one, a left-out row is greyed out, and a click on Intro/Credits opens that dialog', async () => {
+  monitoringServer()
+  onTestFinished(() => localStorage.removeItem('kow.episodes.view'))
+  localStorage.setItem('kow.episodes.view', '"table"')
+  vi.mocked(loadSeriesEpisodes).mockResolvedValue(guide as never)
+  mount(twoSeasons, null)
+  const table = await screen.findByRole('table')
+  expect(await within(table).findByRole('columnheader', { name: 'Monitored' })).toBeInTheDocument()
+  const pilot = within(table).getByRole('row', { name: /Pilot/ })
+  const second = within(table).getByRole('row', { name: /Second/ })
+  expect(await within(pilot).findByRole('button', { name: 'Monitor Pilot', pressed: true })).toBeInTheDocument()
+  expect(within(second).getByRole('button', { name: 'Monitor Second', pressed: false })).toBeInTheDocument()
+  // Search leaves Second out: its row is greyed out.
+  expect(second).toHaveClass('is-unmonitored')
+  expect(pilot).not.toHaveClass('is-unmonitored')
+  const cell = await within(pilot).findByRole('button', { name: 'Intro/Credits for Pilot: Intro: 1:32 to 3:02. Credits: none, set by hand' })
+  expect(cell).toHaveTextContent('Intro')
+  fireEvent.click(cell)
+  expect(await screen.findByRole('dialog', { name: 'Intro/Credits' })).toBeInTheDocument()
+  expect(pilot).toHaveAttribute('aria-selected', 'false') // the click opens the dialog and does not mark the row
+})
+
+test('table: a click on the bookmark turns the episode over, and on in a season that is off turns the season on', async () => {
+  const moss = monitoringServer()
+  onTestFinished(() => localStorage.removeItem('kow.episodes.view'))
+  localStorage.setItem('kow.episodes.view', '"table"')
+  vi.mocked(loadSeriesEpisodes).mockResolvedValue(guide as never)
+  mount(twoSeasons, null)
+  const table = await screen.findByRole('table')
+  const pilot = await within(table).findByRole('button', { name: 'Monitor Pilot', pressed: true })
+  // Search sits beside a filled bookmark, and is gone (inert, faded out) beside a crossed one.
+  expect(within(table).getByRole('button', { name: 'Search for Pilot' })).toHaveAttribute('data-shown')
+  expect(within(table).getByRole('button', { name: 'Search for Second' })).toHaveAttribute('inert')
+  fireEvent.click(pilot)
+  await waitFor(() => expect(within(table).getByRole('button', { name: 'Monitor Pilot' })).toHaveAttribute('aria-pressed', 'false'))
+  expect(within(table).getByRole('row', { name: /Pilot/ })).toHaveAttribute('aria-selected', 'false')
+  expect(within(table).getByRole('button', { name: 'Search for Pilot' })).toHaveAttribute('inert')
+  expect(within(table).getByRole('button', { name: 'Search for Pilot' })).not.toHaveAttribute('data-shown')
+  // The step under the table goes to the next season.
+  fireEvent.click(within(screen.getByRole('navigation', { name: 'Seasons' })).getByRole('button', { name: 'Season 2' }))
+  fireEvent.click(await within(await screen.findByRole('table')).findByRole('button', { name: 'Monitor Return', pressed: false }))
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Monitor Return' })).toHaveAttribute('aria-pressed', 'true'))
+  expect(moss.calls.filter((c) => c.method !== 'GET')).toEqual([
+    { method: 'PUT', path: '/api/v1/admin/episodes/monitored', body: { ids: ['e1'], monitored: false } },
+    { method: 'PATCH', path: '/api/v1/admin/seasons/se2', body: { monitored: true } },
+    { method: 'PUT', path: '/api/v1/admin/episodes/monitored', body: { ids: ['e3'], monitored: true } },
+  ])
+})
+
+test('table: the strip of marked episodes turns their monitoring on, then off', async () => {
+  const moss = monitoringServer()
+  onTestFinished(() => localStorage.removeItem('kow.episodes.view'))
+  localStorage.setItem('kow.episodes.view', '"table"')
+  vi.mocked(loadSeriesEpisodes).mockResolvedValue(guide as never)
+  mount(twoSeasons, null)
+  const table = await screen.findByRole('table')
+  await within(table).findByRole('button', { name: 'Monitor Pilot', pressed: true })
+  fireEvent.click(within(table).getByRole('checkbox', { name: 'Select all episodes' }))
+  const bar = await screen.findByRole('toolbar', { name: 'Actions for the selected episodes' })
+  // Second is left out of search, so the strip offers Monitor.
+  fireEvent.click(within(bar).getByRole('button', { name: 'Monitor' }))
+  await waitFor(() => expect(within(table).getByRole('button', { name: 'Monitor Second' })).toHaveAttribute('aria-pressed', 'true'))
+  fireEvent.click(await within(bar).findByRole('button', { name: 'Unmonitor' }))
+  await waitFor(() => expect(within(table).getByRole('button', { name: 'Monitor Pilot' })).toHaveAttribute('aria-pressed', 'false'))
+  expect(moss.calls.filter((c) => c.method !== 'GET')).toEqual([
+    { method: 'PUT', path: '/api/v1/admin/episodes/monitored', body: { ids: ['e1', 'e2'], monitored: true } },
+    { method: 'PUT', path: '/api/v1/admin/episodes/monitored', body: { ids: ['e1', 'e2'], monitored: false } },
+  ])
+})
+
+test('table: with the series not monitored there is no Monitored column and no row is greyed out', async () => {
+  monitoringServer({ series: false })
+  onTestFinished(() => localStorage.removeItem('kow.episodes.view'))
+  localStorage.setItem('kow.episodes.view', '"table"')
+  vi.mocked(loadSeriesEpisodes).mockResolvedValue(guide as never)
+  mount(twoSeasons, null)
+  const table = await screen.findByRole('table')
+  await within(table).findByRole('button', { name: /^Intro\/Credits for Pilot/ })
+  expect(within(table).queryByRole('columnheader', { name: 'Monitored' })).toBeNull()
+  expect(within(table).queryByRole('button', { name: /^Monitor / })).toBeNull()
+  // Nothing says why, so no row is greyed out.
+  expect(table.querySelectorAll('.is-unmonitored')).toHaveLength(0)
 })
 
 /** Answers `GET /fast-start` with `flags` and a warm with 202; anything else is 404. Returns the warm calls. */
@@ -437,10 +550,11 @@ test('wide: a click on an episode brings the chips and the list to its resting p
   mount(series, null)
   const title = await screen.findByRole('button', { name: 'Part 3' })
   const list = title.closest<HTMLElement>('.td-scroll')!
-  const before = list.querySelector<HTMLElement>('[data-ep="e2"]')!
-  // jsdom has no layout. The second row moves up while the first one, which was open, closes.
+  // The clicked row rests with the two episodes before it showing: the first row is the one at the top.
+  const twoAbove = list.querySelector<HTMLElement>('[data-ep="e1"]')!
+  // jsdom has no layout. The row moves up while the rows above it settle.
   let top = 400
-  Object.defineProperty(before, 'offsetTop', { get: () => top })
+  Object.defineProperty(twoAbove, 'offsetTop', { get: () => top })
   Object.defineProperty(list, 'scrollHeight', { value: 1000 })
   Object.defineProperty(list, 'clientHeight', { value: 300 })
 
@@ -449,12 +563,97 @@ test('wide: a click on an episode brings the chips and the list to its resting p
   expect(list.scrollTop).toBe(0)
   expect(scrolled).toEqual([])
 
+  // A mouse click on another row presses first, then focuses, then clicks.
+  const other = list.querySelector<HTMLElement>('[data-ep="e1"] .td-pick')!
+  act(() => other.focus())
+  scrolled.length = 0
+  act(() => title.blur())
+  fireEvent.mouseDown(title)
+  act(() => title.focus())
   fireEvent.click(title)
   expect(scrolled).toEqual([document.querySelector('.td-lhead')])
   await waitFor(() => expect(list.scrollTop).toBeGreaterThan(50))
   top = 100
-  // The second row rests 12px below the top of the list.
+  // The first row rests 12px below the top of the list.
   await waitFor(() => expect(Math.abs(list.scrollTop - 88)).toBeLessThan(1), { timeout: 2000 })
+})
+
+const threeEpisodes = () => {
+  const episode = (n: number) => ({ id: `e${n}`, series_id: 's1', season_number: 1, number: n, title: `Part ${n}`, availability: 'available', playable: true, files: [] })
+  vi.mocked(loadSeriesEpisodes).mockResolvedValue({ seasons: [{ number: 1, title: 'Season 1', episode_count: 4, available_count: 4 }], items: [1, 2, 3, 4].map(episode) } as never)
+}
+/** A mouse click: the press, the focus, then the click. */
+const clickRow = (button: HTMLElement, mods: { shiftKey?: boolean; metaKey?: boolean } = {}) => {
+  fireEvent.mouseDown(button, mods)
+  act(() => button.focus())
+  fireEvent.click(button, mods)
+}
+
+test('wide: a click on the open episode closes it again', async () => {
+  threeEpisodes()
+  mount(series, null)
+  const title = await screen.findByRole('button', { name: 'Part 3' })
+  clickRow(title)
+  expect(title).toHaveAttribute('aria-expanded', 'true')
+  act(() => title.blur())
+  clickRow(title)
+  expect(title).toHaveAttribute('aria-expanded', 'false')
+  act(() => title.blur())
+  clickRow(title)
+  expect(title).toHaveAttribute('aria-expanded', 'true')
+})
+
+test('wide: cmd and shift clicks mark episodes, the strip counts them and Escape clears them', async () => {
+  threeEpisodes()
+  mount(series, null)
+  const part = async (n: number) => screen.findByRole('button', { name: `Part ${n}` })
+  clickRow(await part(2))
+  clickRow(await part(4), { metaKey: true })
+  const bar = await screen.findByRole('toolbar', { name: 'Actions for the selected episodes' })
+  expect(within(bar).getByRole('status')).toHaveTextContent('2 selected')
+  expect(within(bar).getByRole('button', { name: 'Mark watched' })).toBeInTheDocument()
+  expect(document.querySelectorAll('.td-ep.is-marked')).toHaveLength(2)
+  expect((await part(2)).getAttribute('aria-expanded')).toBe('false')
+  clickRow(await part(1), { shiftKey: true })
+  expect(within(bar).getByRole('status')).toHaveTextContent('4 selected')
+  // The list keeps the key, so the page does not also go Back.
+  expect(fireEvent.keyDown(document.body, { key: 'Escape' })).toBe(false)
+  await waitFor(() => expect(screen.queryByRole('toolbar', { name: 'Actions for the selected episodes' })).toBeNull())
+  expect(document.querySelectorAll('.td-ep.is-marked')).toHaveLength(0)
+})
+
+test('wide: the table view lists the episodes with check boxes that mark them, and the choice is kept', async () => {
+  signedInAs(true)
+  onTestFinished(() => localStorage.removeItem('kow.episodes.view'))
+  threeEpisodes()
+  mount(series, null)
+  await screen.findByRole('button', { name: 'Part 3' })
+  fireEvent.click(await screen.findByRole('radio', { name: 'Table' }))
+  const table = await screen.findByRole('table')
+  expect(within(table).getAllByRole('row')).toHaveLength(5)
+  fireEvent.click(within(table).getByRole('checkbox', { name: 'Select Part 2' }))
+  fireEvent.click(within(table).getByRole('checkbox', { name: 'Select Part 4' }), { shiftKey: true })
+  const bar = await screen.findByRole('toolbar', { name: 'Actions for the selected episodes' })
+  expect(within(bar).getByRole('status')).toHaveTextContent('3 selected')
+  fireEvent.click(within(table).getByRole('checkbox', { name: 'Select all episodes' }))
+  await waitFor(() => expect(within(bar).getByRole('status')).toHaveTextContent('4 selected'))
+  expect(localStorage.getItem('kow.episodes.view')).toBe('"table"')
+  // The table has no Play button: the row's menu starts with Play, and Play from beginning is left out of an unstarted episode.
+  fireEvent.click(within(table).getByRole('button', { name: 'Actions for Part 2' }))
+  const menu = await screen.findByRole('menu', { name: 'Actions for Part 2' })
+  expect(itemLabels(menu)[0]).toBe('Play')
+  expect(itemLabels(menu)).not.toContain('Play from beginning')
+})
+
+test('wide: the table view is an administrator\'s: a viewer gets no switch and the list, whatever was kept', async () => {
+  signedInAs(false)
+  onTestFinished(() => localStorage.removeItem('kow.episodes.view'))
+  localStorage.setItem('kow.episodes.view', '"table"')
+  threeEpisodes()
+  mount(series, null)
+  await screen.findByRole('button', { name: 'Part 3' })
+  expect(screen.queryByRole('radio', { name: 'Table' })).toBeNull()
+  expect(screen.queryByRole('table')).toBeNull()
 })
 
 test('wide: the collapsed header shows clear art beside the facts and falls back to the title on error', async () => {

@@ -1,5 +1,7 @@
-/* Colour schemes: the one data hue and the glow behind the glass. Moss is the default (plain :root). A scheme
-   changes only --accent, --scan, the three --logo stops and the three --backdrop fields; the status colours
+/* Colour palettes (the Color palette setting; `data-scheme` and the file name keep the old word, so saved choices stay):
+   the one data hue, the selection wash and the glow behind the glass. Moss is the default (plain :root). A palette
+   sets only --accent, --scan, the three --logo stops and the three --backdrop fields, and the --selection washes follow
+   from them (the last block); the status colours
    (--positive, --negative, --warning, --fail and the pills) keep their meaning in every scheme.
    Like moss (green over teal), each scheme mixes two hues about 60 to 90 degrees apart, with a deeper
    third field, at similar lightness so the blend stays smooth. Each accent is at least 9:1 on the ground
@@ -48,4 +50,12 @@
   --backdrop-1: rgba(215, 85, 135, 0.38);
   --backdrop-2: rgba(235, 125, 80, 0.34);
   --backdrop-3: rgba(145, 60, 155, 0.32);
+}
+
+/* Selection: the wash on marked rows (the episode list and table). It is the palette's two hues met halfway (the
+   accent and the deep --logo-3, as the backdrop blends them), laid thin over the ground. It follows every palette with no
+   value of its own, and stays clear of the status colours. */
+:root {
+  --selection: color-mix(in oklch, color-mix(in oklch, var(--accent), var(--logo-3)) 26%, transparent);
+  --selection-hover: color-mix(in oklch, color-mix(in oklch, var(--accent), var(--logo-3)) 34%, transparent);
 }

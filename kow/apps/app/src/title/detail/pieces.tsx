@@ -1,5 +1,5 @@
-import { useEffect, useRef, type ReactNode } from 'react'
-import { PlayIcon } from '@kow/shared'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { PlayIcon, TipShape } from '@kow/shared'
 import { isPartial, type Progress } from '../playback'
 import { left } from './model'
 
@@ -12,22 +12,30 @@ export function IconBtn({ label, onClick, pressed, children }: { label: string; 
   )
 }
 
-/** The one tooltip for every `data-tip` on the page; fixed, so a scroller's clipping never cuts it. */
+/** The space between a tip and its host, room for the arrow. */
+const TIP_GAP = 10
+/** The arrow keeps this far from the tip's ends, off the round corners. */
+const TIP_ARROW_INSET = 12
+
+interface TipPlace { text: string; host: DOMRect; above: boolean }
+
+/** The one tooltip for every `data-tip` on the page; fixed, so a scroller's clipping never cuts it. Its arrow points
+    at the middle of what it names. A tip on a bar at the foot of the window, or one that must not cover what is under
+    its host, opens upwards (data-tip-side="top"). */
 export function Tip() {
   const ref = useRef<HTMLDivElement>(null)
+  const [tip, setTip] = useState<TipPlace>()
+  const [pos, setPos] = useState<{ left: number; top: number; arrow: number }>()
   useEffect(() => {
-    const el = ref.current!
+    let current: HTMLElement | null = null
     const show = (t: EventTarget | null) => {
       const host = t instanceof Element ? t.closest<HTMLElement>('[data-tip]') : null
-      if (!host) { el.hidden = true; return }
-      const r = host.getBoundingClientRect()
-      el.textContent = host.dataset.tip!
-      el.hidden = false
-      el.style.left = `${Math.min(Math.max(8, r.left + r.width / 2 - el.offsetWidth / 2), innerWidth - el.offsetWidth - 8)}px`
-      el.style.top = `${r.bottom + 8}px`
+      if (host === current) return
+      current = host
+      setTip(host ? { text: host.dataset.tip!, host: host.getBoundingClientRect(), above: host.dataset.tipSide === 'top' } : undefined)
     }
     const over = (e: Event) => show(e.target)
-    const hide = () => { el.hidden = true }
+    const hide = () => { current = null; setTip(undefined) }
     document.addEventListener('pointerover', over)
     document.addEventListener('focusin', over)
     document.addEventListener('pointerdown', hide)
@@ -41,7 +49,26 @@ export function Tip() {
       removeEventListener('scroll', hide, true)
     }
   }, [])
-  return <div ref={ref} className="td-tip" role="tooltip" data-material="tip" hidden />
+  // Placed once its size is known: centred on the host, kept inside the window, the arrow still on the host.
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!tip || !el) return setPos(undefined)
+    const { host: r } = tip
+    const centre = r.left + r.width / 2
+    const left = Math.min(Math.max(8, centre - el.offsetWidth / 2), innerWidth - el.offsetWidth - 8)
+    setPos({
+      left,
+      top: tip.above ? r.top - el.offsetHeight - TIP_GAP : r.bottom + TIP_GAP,
+      arrow: Math.min(Math.max(TIP_ARROW_INSET, centre - left), el.offsetWidth - TIP_ARROW_INSET),
+    })
+  }, [tip])
+  if (!tip) return null
+  return (
+    <div ref={ref} className="td-tip" role="tooltip" style={pos ? { left: pos.left, top: pos.top } : { visibility: 'hidden' }}>
+      <TipShape side={tip.above ? 'above' : 'below'} arrow={pos?.arrow ?? 0} />
+      <span>{tip.text}</span>
+    </div>
+  )
 }
 
 /** The episode row's filled action: the time left sits beside it when the item is part way through. */

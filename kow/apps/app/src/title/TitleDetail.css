@@ -44,7 +44,7 @@
 .td-hero-summary .td-back-icon { margin-inline: calc(-1 * var(--td-row-inset)) var(--td-row-inset); }
 /* The collapsed header's More menu, at the right: the same entries as the hero's More, and the same rounded square
    (the hero's 13px corner on a 48px button, scaled to 44px). */
-.td-hero-summary-more { grid-column: 3; justify-self: end; }
+.td-hero-summary-more { grid-column: 3; justify-self: end; display: flex; align-items: center; gap: 12px; }
 .td-hero-summary .btn.td-hero-summary-more-btn { justify-content: center; width: 44px; height: 44px; padding: 0; border-radius: 12px; }
 .td-hero-summary-more-btn svg { width: var(--icon); height: var(--icon); }
 /* Clear art (or a compact fallback title) sits beside the short facts on one row and stops before the centre toggle. */
@@ -102,8 +102,7 @@
 .td-subs span { font-size: var(--fs-xs); font-weight: 600; letter-spacing: 0.04em; }
 .td-details { padding: 0 12px 0 10px; }
 .td-details span { font-size: var(--fs-xs); font-weight: 600; letter-spacing: 0.04em; }
-.td-tip { position: fixed; z-index: 99; padding: 5px 10px; font-size: var(--fs-xs); white-space: nowrap; pointer-events: none; }
-.td-tip[hidden] { display: none; }
+.td-tip { position: fixed; z-index: 99; isolation: isolate; padding: 6px 11px; color: var(--text); font-size: var(--fs-xs); font-weight: 500; white-space: nowrap; pointer-events: none; }
 
 /* The one filled action is frosted white: lifted by the backdrop, then fully white on hover. Only the colour layer
    under the gradient animates, so the hover does not flash. */
@@ -138,16 +137,9 @@ html[data-reduced-motion] .td-chip-slot { scale: none !important; }
   opacity: 0; transition: opacity 0.2s ease; }
 .td-chip-slot[data-on]::before { opacity: 1; }
 .td-chip { transition: color 0.2s ease, padding 0.28s cubic-bezier(0.2, 0.8, 0.2, 1); }
-.td-chip[aria-pressed='true'] { background: transparent; backdrop-filter: none; color: var(--ground); border-color: transparent; padding-right: 6px; }
-/* The chosen chip grows an info button at its end, inside the pill. Other chips hold it at zero width. */
-.td-chip-info { display: grid; place-items: center; width: 0; margin: 0; padding: 0; overflow: hidden; border: 0; border-radius: 999px; background: none; color: var(--ground); opacity: 0; cursor: pointer;
-  transition: width 0.28s cubic-bezier(0.2, 0.8, 0.2, 1), margin 0.28s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.2s ease; }
-.td-chip-info svg { width: 16px; height: 16px; flex: none; }
-.td-chip-slot[data-on] .td-chip-info { width: 24px; margin-right: 6px; opacity: 1; }
-.td-chip-slot[data-on] .td-chip-info:hover { opacity: 0.7; }
-/* The button clips its overflow, so the ring sits inside it and pulses inward. */
-.td-chip-info:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--ground); --focus-ring-rest: -2px; --focus-ring-start: -6px; }
+.td-chip[aria-pressed='true'] { background: transparent; backdrop-filter: none; color: var(--ground); border-color: transparent; }
 .td-count { flex: none; color: var(--muted); font-size: var(--fs-sm); }
+.td-count-coming { color: var(--text); }
 /* Beside the count, the strip keeps its gap on the right (no bleed there) and fades out over its last 48px, so a chip
    cut off by the scroll fades away before the count instead of running into it. */
 .td:not(.td--phone) .td-chips { margin-right: 0; -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 48px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 48px), transparent); }
@@ -178,17 +170,27 @@ html:has(.td[data-hero-collapsed]) body { min-height: 0; }
 .td-scroll[data-end] { --fb: 14px; }
 
 /* ---- an episode row; the selected one opens to hold more ---- */
-.td-ep { position: relative; display: grid; grid-template-columns: 28px 168px minmax(0, 1fr) auto 40px; gap: 16px; align-items: center; padding: 12px 10px; margin-top: 4px; scroll-margin: 12px; border-radius: var(--radius-item);
-  transition: grid-template-columns var(--dur-slow) var(--ease-in-out), background-color var(--dur-base) var(--ease-soft), padding var(--dur-base) var(--ease-soft); }
-.td-ep:hover { background: var(--active); }
-.td-ep.is-sel { grid-template-columns: 28px 260px minmax(0, 1fr) auto 40px; align-items: start; padding: 16px 10px 18px; background: var(--active); border-radius: var(--radius-panel); box-shadow: inset 0 0 0 1px var(--surface-line); }
+.td-ep { position: relative; display: grid; grid-template-columns: 28px 168px minmax(0, 1fr) auto 40px; gap: 16px; align-items: center; padding: 12px 10px; margin-top: 4px; scroll-margin: 12px; border-radius: var(--radius-item); isolation: isolate;
+  transition: grid-template-columns var(--dur-slow) var(--ease-in-out), padding var(--dur-base) var(--ease-soft); }
+/* A lit row (hovered, selected or marked) has a layer under it: its tint (--td-row-tint) over a dark base and a blur of
+   what is behind, so its text stays readable where the art runs behind the list (ultrawide). Over the plain ground only
+   the tint shows. The layer fades in as one piece. It is a pseudo-element because a backdrop-filter on the row would
+   hold the row's fixed menus and tips. */
+.td-ep { --td-row-tint: var(--active); }
+.td-ep::before { content: ''; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none; opacity: 0;
+  background: linear-gradient(var(--td-row-tint), var(--td-row-tint)) color-mix(in srgb, var(--ground) 60%, transparent);
+  -webkit-backdrop-filter: var(--glass-blur); /* material-allow: a lit row's layer, a pseudo-element that fades in (a role on the row would hold its fixed menus) */
+  backdrop-filter: var(--glass-blur); /* material-allow: a lit row's layer, a pseudo-element that fades in (a role on the row would hold its fixed menus) */
+  transition: opacity var(--dur-base) var(--ease-soft); }
+.td-ep:is(:hover, .is-sel, .is-marked)::before { opacity: 1; }
+.td-ep.is-sel { grid-template-columns: 28px 260px minmax(0, 1fr) auto 40px; align-items: start; padding: 16px 10px 18px; border-radius: var(--radius-panel); box-shadow: inset 0 0 0 1px var(--surface-line); }
 /* A missing episode (no file to play) is grey and dim, whatever moss does to fetch it: the number, the still, the title
    and overview, the length and the menu. Its download status (the lane, and the selected row's progress and actions)
    keeps full contrast, so it stays readable. */
 .td-ep.is-missing { --miss-dim: 0.45; }
 .td-ep.is-missing.is-sel { --miss-dim: 0.85; }
 .td-ep.is-missing > :not(.td-txt, .acq-m), .td-ep.is-missing .td-pick { opacity: var(--miss-dim); }
-.td-ep.is-missing:not(.is-sel):hover { background: none; }
+.td-ep.is-missing:not(.is-sel, .is-marked):hover::before { opacity: 0; }
 .td-ep.is-missing .td-th { filter: grayscale(1); }
 .td-ep.is-missing.is-sel .td-d { max-height: none; height: auto; -webkit-line-clamp: unset; }
 .td-n { color: var(--faint); text-align: right; font-variant-numeric: tabular-nums; }
@@ -465,50 +467,95 @@ html[data-reduced-motion] .td-disc { scale: none !important; }
 .menu.td-series-language-menu[data-material="menu"] { box-shadow: var(--mat-menu-shadow); }
 :root[data-sheen] .menu.td-series-language-menu::after { display: none; }
 
+/* The soft art beside the sharp picture is a blurred copy of the whole picture (the ultrawide layer), not its left edge
+   spread across the card: the colours follow the picture instead of running in flat bands. Every width but the phone
+   (it has its own header); a user request. will-change gives the blur a layer of its own. Without it Safari blurs
+   each paint tile apart, and the soft art shows as a grid of blocks. */
+@media (min-width: 761px) {
+  .td:not(.td--sheet) .hero-fill > .hero-blur { display: none; }
+  .td:not(.td--sheet) .hero-fill > .hero-wide-blur { display: block; inset: -80px; background-position: center !important; background-size: 100% 100% !important; filter: blur(80px); will-change: transform; }
+}
+
 /* The hero's text and buttons grow with the window as Home's do (HomePage.css): each child of the text block is zoomed
-   by --window-scale (cardSize.ts), not the block, so its padding keeps its place. The synopsis's extra height is
+   by --hero-scale (cardSize.ts), not the block, so its padding keeps its place. The synopsis's extra height is
    measured inside the zoom, so it is scaled to the hero's pixels. */
 @media (min-width: 821px) {
-  .td:not(.td--sheet):not(.td--phone) .hero { min-height: calc(clamp(572px, 70.4vh, 792px) + var(--lede-extra-height, 0px) * var(--window-scale, 1)); }
-  .td:not(.td--sheet):not(.td--phone) .hero-copy { gap: calc(10px * var(--window-scale, 1)); }
-  .td:not(.td--sheet):not(.td--phone) .hero-copy > * { zoom: var(--window-scale, 1); }
+  .td:not(.td--sheet):not(.td--phone) .hero { min-height: calc(clamp(572px, 70.4vh, 792px) + var(--lede-extra-height, 0px) * var(--hero-scale, 1)); }
+  .td:not(.td--sheet):not(.td--phone) .hero-copy { gap: calc(10px * var(--hero-scale, 1)); }
+  .td:not(.td--sheet):not(.td--phone) .hero-copy > * { zoom: var(--hero-scale, 1); }
+  /* The season chips and the episode list grow with the hero, so the page grows as one. A zoom scales lengths inside it,
+     the window's height too, so the heights that fit the list in the window are divided by the scale (the chips' row,
+     inside the zoom, is not). */
+  .td:not(.td--sheet):not(.td--phone) .td-list { zoom: var(--hero-scale, 1); }
+  .td:not(.td--sheet):not(.td--phone):not([data-hero-collapsed]) .td-list { min-height: calc((100dvh - var(--header-h) - var(--gap) - var(--td-list-top) - var(--pad)) / var(--hero-scale, 1)); }
+  .td:not(.td--sheet):not(.td--phone):not([data-hero-collapsed]) .td-scroll { max-height: max(320px, calc((100dvh - var(--header-h) - var(--gap) - var(--td-list-top) - var(--pad)) / var(--hero-scale, 1) - var(--chips-h))); }
 }
 
 /* ---- ultrawide (21:9 and wider): no hero card. As on Home (HomePage.css), the art is the page's backdrop: it runs
-   from edge to edge of the window and from the window's top edge (behind the header bar) to its bottom edge, and fades
-   into the ground across the bottom of the window, under the season chips and the first episodes. The layers are
-   Home's: a soft enlarged copy of the art over the whole width, the sharp art on the right, fading in from its left
-   edge, and a scrim on the text side. --td-above is the distance from the window's top to the hero's top: the header
-   bar, then its bottom margin and the hero's top margin, which collapse into the larger of the two; --td-fade is how far the fade reaches past the window's bottom edge (it starts as
-   far above it). ---- */
+   from edge to edge of the window, and the season chips and the first episodes sit over its foot, where it fades
+   into the ground. As the page scrolls, the art lags it and dims, as the phone's backdrop does
+   (phone/backdropScroll.css). The layers are Home's: a soft enlarged copy of the art over the whole width, the sharp
+   art on the right, fading in from its left edge, and a scrim on the text side. The art has Home's size: it starts at the
+   window's top edge, behind the header bar (--td-above is how far the hero sits below that edge), ends a gap above the
+   window's bottom edge, and fades out where Home's does. Home fades over its first shelf; the title page has no shelf, so
+   --td-shelf is the height of Home's first shelf at the default card size (a row of wide cards): the cards grow with
+   --card-px, the title and the meta line below them do not. ---- */
 @media (min-width: 821px) and (min-aspect-ratio: 21 / 9) {
-  .hm.td:not(.td--sheet) { --td-above: calc(var(--header-h) + max(var(--gap), var(--pad))); --td-fade: 20vh; overflow-x: clip; }
+  .hm.td:not(.td--sheet) { --td-above: calc(var(--header-h) + max(var(--gap), var(--pad))); --td-shelf: calc(143px + 170 * var(--card-px)); overflow-x: clip; }
   .td:not(.td--sheet) .hero {
     margin: var(--pad) calc(-1 * var(--page-x)) 0; border-radius: 0;
     overflow: visible; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none;
   }
   .td:not(.td--sheet) .hero::before, .td:not(.td--sheet) .hero::after { display: none; }
-  /* The text keeps the place it had in the card: the hero is --page-x wider on each side now. */
-  .td:not(.td--sheet) .hero-copy { padding-inline: calc(var(--hero-inset) + var(--page-x)); padding-bottom: 24px; }
+  /* The text and the buttons keep the place they had in the card (the hero is --page-x wider on each side now), and stay
+     at most --title-hero-w wide, centred, so they do not reach the window's edges. */
+  .td:not(.td--sheet) .hero-copy { padding-inline: max(var(--hero-inset) + var(--page-x), (100% - var(--title-hero-w)) / 2); padding-bottom: 24px; }
   .td:not(.td--sheet) .hero-top { left: calc(var(--gap) + var(--page-x)); }
-  /* The art covers the window's height, or the hero's if the hero is taller, and runs --td-fade further. */
   .td:not(.td--sheet) .hero-fill {
-    top: calc(-1 * var(--td-above)); bottom: auto; height: calc(max(100vh, 100% + var(--td-above)) + var(--td-fade)); pointer-events: none;
-    -webkit-mask-image: linear-gradient(#000 calc(100% - 2 * var(--td-fade)), transparent);
-    mask-image: linear-gradient(#000 calc(100% - 2 * var(--td-fade)), transparent);
+    /* Before any scroll the hero's top is --td-above below the window's top, so these put the art's top at the window's
+       top and its bottom a gap above the window's bottom, as on Home. It always runs on at least --gap below the hero. */
+    top: calc(-1 * var(--td-above));
+    bottom: min(calc(100% + var(--td-above) + var(--gap) - 100vh), calc(-1 * var(--gap)));
+    pointer-events: none;
+    --fade-from: calc(100% - var(--td-shelf) - 4 * var(--gap));
+    --fade-to: calc(100% - var(--td-shelf) * 0.45);
+    -webkit-mask-image: linear-gradient(#000 var(--fade-from), transparent var(--fade-to));
+    mask-image: linear-gradient(#000 var(--fade-from), transparent var(--fade-to));
   }
-  .td:not(.td--sheet) .hero-fill > .hero-blur { display: none; }
-  /* will-change gives the blur a layer of its own. Without it Safari blurs each paint tile apart, and the soft art shows
-     as a grid of blocks. */
-  .td:not(.td--sheet) .hero-fill > .hero-wide-blur { display: block; inset: -80px; background-position: center !important; background-size: 100% 100% !important; filter: blur(80px); will-change: transform; }
-  /* The sharp art ends at the window's bottom edge and fades into the soft art over the fade's first half, so it has no
-     hard bottom edge when the page scrolls. */
-  .td:not(.td--sheet) .hero-fill > .hero-picture {
-    bottom: var(--td-fade); height: auto; max-width: 66%;
-    -webkit-mask-image: linear-gradient(90deg, transparent, #000 40%), linear-gradient(#000 calc(100% - var(--td-fade)), transparent);
+  /* The sharp art ends where the fade has hidden it, so its blurred foot (below) stays in sight. */
+  .td:not(.td--sheet) .hero-fill > .hero-picture, .td:not(.td--sheet) .hero-fill > .hero-deep > .hero-picture { bottom: calc(var(--td-shelf) * 0.45); height: auto; max-width: 66%; -webkit-mask-image: linear-gradient(90deg, transparent, #000 40%); mask-image: linear-gradient(90deg, transparent, #000 40%); }
+  /* The sharp art blurs gradually over the bottom 30% of the picture, as the phone's hero does under its text: a lightly
+     blurred copy fades in from 70% of the picture's height, a deeply blurred one a little later. The masks are on the
+     copies of the picture, so they move with it as the art lags the scroll. */
+  .td:not(.td--sheet) .hero-deep { display: block; inset: 0; }
+  .td:not(.td--sheet) .hero-deep > .hero-blur { display: none; }
+  .td:not(.td--sheet) .hero-deep > .hero-picture { top: 0; right: 0; left: auto; }
+  .td:not(.td--sheet) .hero-deep-1 { filter: blur(12px) brightness(0.9); }
+  .td:not(.td--sheet) .hero-deep-2 { filter: blur(48px) brightness(0.8); }
+  .td:not(.td--sheet) .hero-fill > .hero-deep-1 > .hero-picture {
+    -webkit-mask-image: linear-gradient(90deg, transparent, #000 40%), linear-gradient(transparent 70%, rgba(0, 0, 0, 0.6) 80%, #000 88%, #000 94%, transparent);
     -webkit-mask-composite: source-in;
-    mask-image: linear-gradient(90deg, transparent, #000 40%), linear-gradient(#000 calc(100% - var(--td-fade)), transparent);
+    mask-image: linear-gradient(90deg, transparent, #000 40%), linear-gradient(transparent 70%, rgba(0, 0, 0, 0.6) 80%, #000 88%, #000 94%, transparent);
     mask-composite: intersect;
+  }
+  .td:not(.td--sheet) .hero-fill > .hero-deep-2 > .hero-picture {
+    -webkit-mask-image: linear-gradient(90deg, transparent, #000 40%), linear-gradient(transparent 78%, rgba(0, 0, 0, 0.5) 88%, #000 96%);
+    -webkit-mask-composite: source-in;
+    mask-image: linear-gradient(90deg, transparent, #000 40%), linear-gradient(transparent 78%, rgba(0, 0, 0, 0.5) 88%, #000 96%);
+    mask-composite: intersect;
+  }
+  /* The scroll effect of the phone's backdrop, run by the browser in step with the window's scroll: the art lags (0.4 of
+     the scroll, over a window's height of scroll) and dims to half over the first half of it. The fill's mask stays put,
+     so the fade keeps its place under the chips. The art layers carry it, as on Home: the fill has its own fade-in.
+     Without support for scroll-driven animations the art scrolls with the page. */
+  @supports (animation-timeline: scroll()) {
+    .td:not(.td--sheet) .hero-fill .hero-art {
+      --bd-h: 100vh;
+      will-change: transform, opacity;
+      animation: bd-lag linear both, bd-dim linear both;
+      animation-timeline: scroll(root), scroll(root);
+      animation-range: 0 var(--bd-h), 0 calc(var(--bd-h) / 2);
+    }
   }
   .td:not(.td--sheet) .hero-scrim { background: linear-gradient(90deg, color-mix(in srgb, var(--ground) 65%, transparent), transparent 60%); }
   /* The list and the movie's sections draw over the art that runs on below the hero. */
@@ -564,6 +611,11 @@ html[data-reduced-motion] .td-disc { scale: none !important; }
   .td--phone .td-chips { flex: none; gap: 6px; margin: -6px calc(-1 * var(--gap)) 0; padding: 6px var(--gap) 8px; }
   .td--phone .td-chip { height: 32px; padding: 0 14px; font-size: var(--fs-sm); }
   .td--phone .td-count { font-size: var(--fs-xs); }
+  /* One row: the box that marks all (the table only) and the count at the start, the view switch at the end. The box
+     lines up with the boxes of the rows. */
+  .td--phone .td-lhead-end { gap: 12px; }
+  .td--phone .td-lhead-end > .kow-check { margin-left: 14px; }
+  .td--phone .td-lhead-end > .kow-segmented { margin-left: auto; }
   /* The episodes are part of the page: no inner scroller, no faded edges. */
   .td--phone .td-scroll { max-height: none; padding: 0; overflow: visible; -webkit-mask-image: none; mask-image: none; }
   .td--phone .td-sec h2 { margin-left: 0; }
@@ -590,3 +642,166 @@ html[data-reduced-motion] .td-disc { scale: none !important; }
 @media (max-width: 520px) { .td-details-panel { --td-pad: 20px; } }
 /* As a bottom sheet (the season details, the request card), the body's padding is --gap. */
 .td-details-panel.drawer-bottom { --td-pad: var(--gap); }
+
+/* ---- the episode view switch (the shared Segmented capsule) ---- */
+.td-lhead-end { display: flex; flex: none; align-items: center; gap: 16px; }
+
+/* ---- marked episodes (shift, cmd or ctrl click; the check boxes of the table) ---- */
+.td-ep.is-marked { --td-row-tint: var(--selection); box-shadow: none; }
+.td-ep.is-marked:hover { --td-row-tint: var(--selection-hover); }
+.td-ep.is-marked .td-n { color: var(--text); font-weight: 600; }
+.td-bar { position: fixed; z-index: 40; left: 50%; bottom: 24px; display: flex; align-items: center; gap: 4px; padding: 6px 8px; border-radius: var(--radius-control); transform: translateX(-50%); animation: td-bar-in var(--dur-base) var(--ease-out); }
+/* The strip is glass, so its buttons have no material (never glass on glass): on hover they take the menu rows' wash. */
+.td-bar .td-ibtn { border: 0; border-radius: var(--radius-control); transition: background-color var(--dur-fast) var(--ease-soft), color var(--dur-fast) var(--ease-soft); }
+.td-bar .td-ibtn:hover:not(:disabled), .td-bar .td-ibtn:focus-visible:where([data-input-mode="keyboard"] *) { background: color-mix(in srgb, var(--text) 12%, transparent); }
+/* The count with a cross after it: one button that clears the marks. */
+.td-bar-clear { gap: 8px; padding: 0 10px 0 14px; }
+.td-bar-clear svg { width: 18px; height: 18px; }
+.td-bar-count { color: var(--text); font-size: var(--fs-sm); font-weight: 500; white-space: nowrap; }
+.td-bar-div { align-self: stretch; width: 1px; margin: 8px 6px; background: var(--surface-line); }
+@keyframes td-bar-in { from { opacity: 0; transform: translate(-50%, 12px); } }
+
+/* ---- the table view: one 44px line per episode, for work on many at once ---- */
+/* No edge fades: the header row stays put at the top and the rows scroll under it. */
+.td-scroll.td-scroll--table, .td-scroll.td-scroll--table[data-top] { padding-top: 0; -webkit-mask-image: none; mask-image: none; }
+.td-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+/* The header as on the flat admin tables: faint small text, closed by one hairline. It covers the rows that pass under it. */
+.td-table th { position: sticky; top: 0; z-index: 2; height: 40px; padding: 0 10px; border-bottom: 1px solid var(--surface-line); color: var(--faint); font-size: var(--fs-xs); font-weight: 400; text-align: left; white-space: nowrap; transition: background-color var(--dur-fast) var(--ease-soft); }
+/* The header row has no fill of its own while the table is at its top, so the backdrop shows through it as it does
+   around the chips (on a wide window the backdrop runs behind the list). Once rows scroll under it, it covers them. */
+.td-scroll--table[data-top] .td-table th { background: var(--ground); }
+.td-table td { height: 44px; padding: 0 10px; color: var(--muted); white-space: nowrap; transition: background-color var(--dur-fast) var(--ease-soft); }
+.td-table tbody tr + tr td { border-top: 1px solid color-mix(in srgb, var(--surface-line) 50%, transparent); }
+/* A row's wash has round ends; marked rows that touch join into one block, as a selection does on the admin tables. */
+.td-table tbody td:first-child { border-radius: var(--radius-item) 0 0 var(--radius-item); }
+.td-table tbody td:last-child { border-radius: 0 var(--radius-item) var(--radius-item) 0; }
+.td-tr { cursor: default; user-select: none; -webkit-user-select: none; }
+.td-tr:hover td { background: var(--active); }
+.td-tr:hover td, .td-tr:hover + tr td, .td-tr.is-marked td, .td-tr.is-marked + tr td { border-top-color: transparent; }
+.td-tr.is-marked td { background: var(--selection); }
+.td-tr.is-marked:hover td { background: var(--selection-hover); }
+.td-tr.is-marked + .td-tr.is-marked td:first-child { border-top-left-radius: 0; }
+.td-tr.is-marked + .td-tr.is-marked td:last-child { border-top-right-radius: 0; }
+.td-tr.is-marked:has(+ .td-tr.is-marked) td:first-child { border-bottom-left-radius: 0; }
+.td-tr.is-marked:has(+ .td-tr.is-marked) td:last-child { border-bottom-right-radius: 0; }
+
+/* The lead cell holds the number and the check box in one place. The box shows on hover, on keyboard focus, on a marked
+   row, and on every row while any row is marked; the number shows otherwise. */
+.td-tc-lead { width: 24px; padding-inline: 14px 6px !important; }
+.td-tlead { display: grid; place-items: center start; }
+.td-tlead > * { grid-area: 1 / 1; }
+.td-tnum { color: var(--faint); transition: opacity var(--dur-fast) var(--ease-soft); }
+td.td-tc-lead .kow-check { opacity: 0; transition: opacity var(--dur-fast) var(--ease-soft); }
+.td-tr:hover .kow-check, .td-tr:focus-within .kow-check, .td-tr.is-marked .kow-check, .td-table[data-marking] td .kow-check { opacity: 1; }
+.td-tr:hover .td-tnum, .td-tr:focus-within .td-tnum, .td-tr.is-marked .td-tnum, .td-table[data-marking] .td-tnum { opacity: 0; }
+
+/* The title takes 30% and cuts off; the facts to its right share the rest, 14px apart on each side. */
+.td-table td:not(.td-tc-lead, .td-tc-act), .td-table th:not(.td-tc-lead, .td-tc-act) { padding-inline: 14px; }
+.td-tc-title { width: 30%; max-width: 0; }
+.td-ttl { display: block; min-width: 0; overflow: hidden; color: var(--text); font-size: var(--fs-md); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.td-tnone, .td-tmore { color: var(--faint); }
+/* "+N" after a badge: more tracks than the badge shows, in the badge's size. */
+.td-tmore { font-size: var(--fs-2xs); }
+/* An episode that is not here sits back (its text only, so a wash on the row stays whole). */
+.td-tr.is-missing td, .td-tr.is-missing .td-ttl { color: var(--faint); }
+.td-tr.is-missing .td-ttl { font-weight: 400; }
+/* An episode that search leaves out is greyed out, all but its checkbox, bookmark and menu, which still work.
+   The content fades, not the cell: opacity on a cell also fades its hover and selection fill. */
+.td-tr.is-unmonitored > td:not(.td-tc-lead, .td-tc-mon, .td-tc-search, .td-tc-act) > * { opacity: 0.45; }
+/* The number fades by its colour: its opacity hides it under the checkbox on hover. */
+.td-tr.is-unmonitored .td-tnum { color: color-mix(in srgb, var(--faint) 45%, transparent); }
+
+/* Status: an icon in its tone (the words are its tip), the quality badge of a file, or a dash. */
+.td-state { display: inline-grid; place-items: center; width: 20px; height: 20px; color: var(--muted); vertical-align: middle; }
+.td-state svg { width: 16px; height: 16px; }
+.td-state[data-tone="running"] { color: var(--pill-positive-ink); }
+.td-state[data-tone="warning"] { color: var(--pill-warning-ink); }
+.td-state[data-tone="negative"] { color: var(--pill-negative-ink); }
+.td-ring circle { fill: none; stroke: color-mix(in srgb, currentColor 25%, transparent); stroke-width: 2.5; }
+.td-ring circle[data-fill] { stroke: currentColor; stroke-linecap: round; transition: stroke-dasharray var(--dur-fast) var(--ease-soft); }
+
+/* The facts of a file as small square badges: the quality, the HDR format, the subtitle languages, the segments found. */
+.td-badge { display: inline-flex; align-items: center; height: 20px; padding: 0 6px; border-radius: var(--radius-mark); background: var(--pill-neutral-bg); color: var(--pill-neutral-ink); font-size: var(--fs-2xs); font-weight: 600; line-height: 1; text-transform: uppercase; vertical-align: middle; }
+.td-badge + .td-badge { margin-left: 4px; }
+.td-badge-res { color: var(--text); text-transform: none; }
+/* The video codec and the audio format: names as written (HEVC, E-AC-3 2.0), not upper case. */
+.td-badge-fact { text-transform: none; }
+.td-badge-hdr { margin-left: 4px; background: var(--pill-warning-bg); color: var(--pill-warning-ink); }
+.td-badge-more { background: none; color: var(--faint); }
+/* Intro and credits: a two-part bar (as on the season chips) and a word. Found: green. Set by hand to none (the
+   episode has none): a muted fill, so it reads as done. Not found: the empty track. The word is bright once both are done. */
+/* The cell is a button that opens the Intro/Credits dialog: quiet until the pointer is on it. */
+.td-segm { display: inline-flex; align-items: center; gap: 10px; height: 30px; margin-inline: -8px; padding: 0 8px; border: 0; border-radius: var(--radius-item); background: none; color: var(--faint); font: inherit; font-size: var(--fs-xs); vertical-align: middle; cursor: pointer; transition: background-color var(--dur-fast) var(--ease-soft); }
+.td-segm:hover, .td-segm:focus-visible:where([data-input-mode="keyboard"] *) { background: var(--active); }
+.td-segm[data-complete] { color: var(--text); }
+.td-segm-bar { display: inline-flex; gap: 3px; }
+.td-segm-bar i { width: 18px; height: 6px; border-radius: var(--radius-control); background: color-mix(in srgb, var(--text) 10%, transparent); }
+.td-segm-bar i[data-state="found"] { background: var(--positive); }
+.td-segm-bar i[data-state="none"] { background: color-mix(in srgb, var(--text) 40%, transparent); }
+
+.td-tc-mon { text-align: center; }
+/* Monitored: a filled bookmark, grey. Not monitored: the crossed one, fainter (the greyed row says the rest). A quiet
+   button: a click turns the episode's flag over. */
+.td-mon { display: inline-grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--radius-item); background: none; color: var(--faint); vertical-align: middle; cursor: pointer; transition: background-color var(--dur-fast) var(--ease-soft), color var(--dur-fast) var(--ease-soft); }
+.td-mon[data-on] { color: var(--muted); }
+.td-mon:hover, .td-mon:focus-visible:where([data-input-mode="keyboard"] *) { background: var(--active); color: var(--text); }
+.td-mon svg { width: 16px; height: 16px; }
+/* Search, in its own narrow column: only for a monitored episode. It keeps its cell while hidden, so the row does not
+   move; it grows in with a small pop when the bookmark fills and fades out when it empties. */
+.td-tc-search { width: 40px; padding-inline: 0 !important; text-align: center; }
+.td-msearch { display: inline-grid; vertical-align: middle; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--radius-item); background: none; color: var(--muted); cursor: pointer;
+  opacity: 0; scale: 0.6; transition: opacity var(--dur-fast) var(--ease-soft), scale var(--dur-fast) var(--ease-soft), background-color var(--dur-fast) var(--ease-soft), color var(--dur-fast) var(--ease-soft); }
+.td-msearch[data-shown] { opacity: 1; scale: 1; transition: opacity var(--dur-base) var(--ease-out), scale var(--dur-base) var(--ease-overshoot), background-color var(--dur-fast) var(--ease-soft), color var(--dur-fast) var(--ease-soft); }
+.td-msearch:hover, .td-msearch:focus-visible:where([data-input-mode="keyboard"] *) { background: var(--active); color: var(--text); }
+.td-msearch:disabled { color: var(--faint); cursor: default; }
+.td-msearch svg { width: 16px; height: 16px; }
+/* Under the table: a step to the season before and the season after. */
+.td-season-steps { display: flex; justify-content: space-between; gap: 12px; padding: 16px 0 8px; }
+.td-season-step { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 14px; border: 1px solid transparent; color: var(--muted); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
+.td-season-step:hover { color: var(--text); }
+.td-season-step:only-child:not(.td-season-step-back) { margin-left: auto; }
+.td-season-step svg { width: 16px; height: 16px; }
+.td-season-step-back svg { rotate: 180deg; }
+/* The facts as one line under the title: a phone only. */
+.td-tc-meta { display: none; }
+
+/* The menu is always there, quiet. */
+.td-tc-act { width: 40px; padding-inline: 0 8px !important; text-align: right; }
+.td-table .td-tmenu { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border-radius: var(--radius-item); color: var(--faint); }
+.td-table .td-tmenu svg { width: 18px; height: 18px; }
+.td-tr:hover .td-tmenu { color: var(--text); }
+
+.td-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+/* Narrower windows drop the columns that matter least first. */
+@media (max-width: 1280px) { .td-tc-run { display: none; } }
+@media (max-width: 1100px) { .td-tc-subs, .td-tc-date { display: none; } }
+@media (max-width: 960px) { .td-tc-video, .td-tc-seg { display: none; } }
+
+/* A phone: two lines per episode (the title, then its facts), the status and the menu at the end. There is no
+   header row: the box that marks all sits before the episode count (SeasonList). */
+@media (max-width: 760px) {
+  .td-table, .td-table tbody { display: block; }
+  .td-table thead { display: none; }
+  .td-tr { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto auto auto; grid-template-areas: "lead title status mon act" "lead meta status mon act"; align-items: center; column-gap: 12px; padding: 10px 0 10px 14px; border-radius: var(--radius-item); transition: background-color var(--dur-fast) var(--ease-soft); }
+  .td-tr + .td-tr { border-top: 1px solid color-mix(in srgb, var(--surface-line) 50%, transparent); }
+  .td-tr > td { display: block; height: auto; padding: 0 !important; border: 0 !important; border-radius: 0 !important; background: none !important; }
+  .td-tr > :is(.td-tc-date, .td-tc-run, .td-tc-video, .td-tc-audio, .td-tc-subs, .td-tc-seg) { display: none; }
+  .td-tr > .td-tc-lead { grid-area: lead; width: auto; }
+  .td-tr > .td-tc-title { grid-area: title; width: auto; max-width: none; }
+  .td-tr > .td-tc-meta { display: flex; grid-area: meta; align-items: center; gap: 8px; min-width: 0; overflow: hidden; color: var(--faint); font-size: var(--fs-xs); }
+  .td-tmeta-txt { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .td-tmeta-subs { display: inline-flex; flex: none; }
+  .td-tr > .td-tc-status { grid-area: status; }
+  /* A file's quality is too long for the row: its resolution is in the line under the title instead. */
+  .td-tr > .td-tc-status[data-state="file"] { display: none; }
+  .td-tr > .td-tc-mon { grid-area: mon; }
+  /* A phone row has no room for Search: it is in the episode's menu. */
+  .td-tr > .td-tc-search { display: none; }
+  .td-tr > .td-tc-act { grid-area: act; width: auto; }
+  .td-tr:hover { background: var(--active); }
+  .td-tr.is-marked { background: var(--selection); }
+  .td-tr:hover + .td-tr, .td-tr.is-marked + .td-tr { border-top-color: transparent; }
+  .td-tr.is-marked + .td-tr.is-marked { border-top-left-radius: 0; border-top-right-radius: 0; }
+  .td-tr.is-marked:has(+ .td-tr.is-marked) { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+  html[data-phone-tabs] .td-bar { bottom: calc(var(--phone-tabs-h) + env(safe-area-inset-bottom, 0px) + 12px); }
+}

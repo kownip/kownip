@@ -1,6 +1,6 @@
-import { useQuery } from '@tanstack/react-query'
-import { useAcquisition, useAuth } from '@kow/shared'
-import { monitoringQuery, type SeriesMonitoring } from '../queries/titleAdmin'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useAcquisition, useAuth, useErrorToast } from '@kow/shared'
+import { monitoringQuery, setEpisodesMonitored, setSeasonMonitored, type SeriesMonitoring } from '../queries/titleAdmin'
 
 /** moss's rule: search wants an episode only when the series, its season and the episode are all monitored. */
 export function isWanted(data: SeriesMonitoring, seasonNumber: number, number: number): boolean {
@@ -23,7 +23,43 @@ export function useSeriesMonitoring(seriesId: string) {
       True when the flags are not known. */
   const wanted = (seasonNumber: number, number: number) => !data || isWanted(data, seasonNumber, number)
 
-  return { on, episode, wanted }
+  /** Which flag leaves the episode out of search, or undefined when search wants it (or the flags are not known). */
+  const off = (seasonNumber: number, number: number): 'series' | 'season' | 'episode' | undefined => {
+    if (!data) return undefined
+    if (!data.monitored) return 'series'
+    if (data.seasons.find((x) => x.number === seasonNumber)?.monitored === false) return 'season'
+    return episode(seasonNumber, number)?.monitored === false ? 'episode' : undefined
+  }
+
+  return { on, series: !!data?.monitored, episode, wanted, off }
+}
+
+/** Turns the flag of one or more episodes of a season on or off, as the Monitoring dialog does: turning an episode on
+    turns its season on too, or search would still skip it. The rows change at once; an error puts them back and shows a toast. */
+export function useEpisodeMonitorToggle(seriesId: string) {
+  const client = useQueryClient()
+  const showError = useErrorToast()
+  const key = monitoringQuery(seriesId).queryKey
+  return async (seasonNumber: number, numbers: readonly number[], monitored: boolean) => {
+    const before = client.getQueryData(key)
+    const eps = new Set(before?.episodes.filter((e) => e.season === seasonNumber && numbers.includes(e.number)))
+    if (!before || eps.size === 0) return
+    const season = monitored ? before.seasons.find((s) => s.number === seasonNumber && !s.monitored) : undefined
+    client.setQueryData(key, {
+      ...before,
+      seasons: before.seasons.map((s) => (s === season ? { ...s, monitored: true } : s)),
+      episodes: before.episodes.map((e) => (eps.has(e) ? { ...e, monitored } : e)),
+    })
+    try {
+      if (season) await setSeasonMonitored(season.id, true)
+      await setEpisodesMonitored({ ids: [...eps].map((e) => e.id), monitored })
+    } catch (err) {
+      client.setQueryData(key, before)
+      showError(err, "Couldn't change the monitoring")
+    } finally {
+      await client.invalidateQueries({ queryKey: key })
+    }
+  }
 }
 
 export type Monitoring = ReturnType<typeof useSeriesMonitoring>

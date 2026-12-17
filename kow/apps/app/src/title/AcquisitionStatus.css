@@ -106,27 +106,6 @@ button.acq-pbtn:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2
 .td-chip[aria-pressed="true"] .acq-chip-owned { background: color-mix(in srgb, var(--accent) 55%, var(--ground)); }
 .td-chip[aria-pressed="true"] .acq-chip-coming { background: color-mix(in srgb, var(--ground) 45%, transparent); }
 
-/* ---- the Download overview strip, under the chips ---- */
-.acq-strip { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 12px; margin: 2px 0 12px; padding-inline: var(--td-inset); }
-.acq-strip-sum { margin: 0; color: var(--muted); font-size: var(--fs-sm); }
-.acq-strip-sum b { color: var(--text); font-weight: 600; }
-.acq-strip-coming { color: var(--text); }
-.acq-segs { display: flex; gap: 3px; margin: 0; padding: 0; list-style: none; }
-.acq-seg { flex: 1 1 0; min-width: 2px; height: 8px; border-radius: var(--radius-control); background: color-mix(in srgb, var(--text) 8%, transparent); }
-.acq-seg[data-state="owned"] { background: color-mix(in srgb, var(--accent) 55%, transparent); }
-.acq-seg[data-state="downloading"] { background: linear-gradient(90deg, var(--text) var(--acq-fill, 0%), color-mix(in srgb, var(--text) 16%, transparent) var(--acq-fill, 0%)); }
-.acq-seg[data-state="importing"] { background: var(--text); }
-.acq-seg[data-state="searching"] { background: color-mix(in srgb, var(--text) 35%, transparent); }
-.acq-seg[data-state="requested"] { background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--text) 45%, transparent) 0 3px, transparent 3px 6px); }
-.acq-strip-x { grid-area: 1 / 2 / 3 / 3; display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border-radius: var(--radius-control); color: var(--muted); }
-.acq-strip-x svg { width: 18px; height: 18px; }
-.acq-strip-x:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 2px; }
-.acq-strip.is-compact { gap: 6px 8px; margin: 2px 0 8px; padding-inline: 0; }
-.acq-strip.is-compact .acq-strip-sum { font-size: var(--fs-xs); }
-.acq-strip.is-compact .acq-segs { gap: 2px; }
-.acq-strip.is-compact .acq-seg { height: 6px; }
-.acq-strip.is-compact .acq-strip-x { width: 32px; height: 32px; }
-
 /* ---- the phone ---- */
 .acq-pstatus { display: grid; gap: 3px; min-width: 0; }
 .acq-pstatus-t { overflow: hidden; color: var(--text); font-size: var(--fs-2xs); font-weight: 600; line-height: 1.25; white-space: nowrap; text-overflow: ellipsis; }

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
-import { CheckIcon, DotsIcon, HeroActions, HeroButton, HeroDivider, HeroIconButton, HeroMenu, PlayIcon, RefreshIcon, useAuth, useOriginName } from '@kow/shared'
+import { CheckIcon, DotsIcon, HeroActions, HeroButton, HeroDivider, HeroIconButton, HeroMenu, PlayIcon, RefreshIcon, useAuth, useOriginName, useStored } from '@kow/shared'
 import { TopBar } from '../home/page/TopBar'
 import { useHomeScopes } from '../home/homeScopes'
 import { ChromeProvider } from '../home/chrome'
@@ -16,7 +16,7 @@ import { useFastStart, warm } from '../fast-start/warm'
 import { isPartial, resumeAt } from './playback'
 import { SeriesLanguages } from './SeriesLanguages'
 import { mainFile, useTitleMore } from './titleMore'
-import { activityLabel, episodeActivity, useAcquisitionActions, useImportRefresh, useOverviewSetting, useTitleAcquisition } from './acquisition'
+import { activityLabel, episodeActivity, useAcquisitionActions, useImportRefresh, useTitleAcquisition } from './acquisition'
 import { FilmAcquisition, FilmAcquisitionCard, SheetAcquisition, AcquisitionCard } from './AcquisitionStatus'
 import { usePhoneLayout } from '../phone/PhoneChrome'
 import './TitleDetail.css'
@@ -26,6 +26,8 @@ import { MovieMenus, MovieSelectors } from './detail/MovieMenus'
 import { MoreTitles, MovieDetails, PhoneTitleHeader, TitleHero } from './detail/TitleHeader'
 import { SeasonList } from './detail/SeasonList'
 import { Tip } from './detail/pieces'
+import { EpisodeViewSwitch } from './detail/EpisodeViewSwitch'
+import { EPISODE_VIEW } from '../storageKeys'
 
 /** Play, My list, watched and more, then (for a movie) the Video, Audio and Subtitles choices on the same row. */
 export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; startCollapsed: boolean }) {
@@ -93,7 +95,9 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
   const watchedLabel = title.kind === 'movie' ? (watched ? 'Mark unwatched' : 'Mark watched') : watched ? 'Mark show unwatched' : 'Mark show watched'
   const { state: auth } = useAuth()
   const admin = auth.status === 'signedIn' && auth.user.is_admin
-  const overview = useOverviewSetting()
+  const [episodeView, setEpisodeView] = useStored(EPISODE_VIEW)
+  // The table is an administrator's view: everyone else sees the list.
+  const viewSwitch = title.kind === 'series' && admin ? <EpisodeViewSwitch view={episodeView} onChange={setEpisodeView} /> : undefined
   // More: the admin title actions first, then the general items (titleMore.tsx). Download saves the version picked in
   // the Version menu, else the one Play starts with.
   const { more, dialogs, openInfo } = useTitleMore({ kind: title.kind, id: info.id, name: info.title, title, fileId, canOpenInfo: false, onDeleted: () => closeTitle(navigate) })
@@ -141,7 +145,7 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
           {phone ? (
             <PhoneTitleHeader info={info} kind={title.kind} onInfo={openInfo}>{phoneActions}</PhoneTitleHeader>
           ) : <TitleHero info={info} kind={title.kind} library={lib.data?.name} collapsed={heroCollapsed}
-            onToggle={(animate) => toggleTitleHero(() => setHeroCollapsed((value) => !value), animate)} more={more} onInfo={openInfo}>
+            onToggle={(animate) => toggleTitleHero(() => setHeroCollapsed((value) => !value), animate)} more={more} onInfo={openInfo} viewSwitch={viewSwitch}>
             {(collapse) => title.kind === 'series' ? (
               <HeroActions className="td-series-actions">
                 <div className="td-series-buttons">{actions}</div>
@@ -168,7 +172,7 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
             </>
           )}
           {dialogs}
-          {title.kind === 'series' && <SeasonList series={title.series} progress={progressById} progressPending={seriesProgress.isPending} play={play} onCurrent={onCurrent} focus={focus} reveal={reveal} fillViewport={heroCollapsed} overview={overview} />}
+          {title.kind === 'series' && <SeasonList series={title.series} progress={progressById} progressPending={seriesProgress.isPending} play={play} onCurrent={onCurrent} focus={focus} reveal={reveal} fillViewport={heroCollapsed} view={episodeView} viewSwitch={viewSwitch} />}
         </main>
       </div>
       {player}

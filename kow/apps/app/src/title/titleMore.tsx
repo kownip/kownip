@@ -2,7 +2,7 @@
 // The title page and the library's poster cards show the same menu, so both build it here.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
-  DownloadIcon, DownloadOverviewIcon, InfoIcon, UserIcon, WarningIcon,
+  DownloadIcon, InfoIcon, UserIcon, WarningIcon,
   useErrorToast, type components, type MenuEntry,
 } from '@kow/shared'
 import type { LoadedTitle } from '../queries/titleCalls'
@@ -19,7 +19,6 @@ import { DeleteTitleDialog } from './DeleteTitleDialog'
 import { movieTarget, useTitleSearch, useWantedCount } from './searches'
 import { searchMovieReleases } from '../queries/releases'
 import { ReleaseSearch } from './ReleaseSearch'
-import { useOverviewSetting } from './acquisition'
 import { ReportProblemDialog } from './ReportProblemDialog'
 
 type VideoFile = components['schemas']['VideoFile']
@@ -62,10 +61,10 @@ export function useTitleMore({ kind, id, name, title, fileId, canOpenInfo = true
   name: string
   title?: LoadedTitle
   fileId?: string
-  /** Whether Get Info… has an Open button for a title in a library. The title's own page turns it off. */
+  /** Whether Get Info has an Open button for a title in a library. The title's own page turns it off. */
   canOpenInfo?: boolean
   onDeleted: () => void
-}): { more: MenuEntry[]; dialogs: ReactNode; /** Opens the title's information modal (Get Info…). */ openInfo: () => void } {
+}): { more: MenuEntry[]; dialogs: ReactNode; /** Opens the title's information modal (Get Info). */ openInfo: () => void } {
   const download = useDownload()
   const movie = title?.kind === 'movie' ? title.movie : undefined
   const movieFile = movie ? movie.files.find((f) => f.id === fileId) ?? mainFile(movie.files) : undefined
@@ -83,22 +82,18 @@ export function useTitleMore({ kind, id, name, title, fileId, canOpenInfo = true
     files: () => setDialog('files'), history: () => setDialog('history'), segments: () => setDialog('segments'), monitoring: () => setDialog('monitoring'), edit: () => setDialog('edit'), delete: () => setDialog('delete'),
   }
   const ref = { kind, id, title: name }
-  const overview = useOverviewSetting()
-  const overviewEntry: MenuEntry[] = kind === 'series' && overview.userId
-    ? [{ label: 'Download overview', icon: <DownloadOverviewIcon />, toggle: true, checked: overview.shown, onSelect: () => overview.setShown(!overview.shown) }]
-    : []
   const [reporting, setReporting] = useState(false)
-  const reportEntry: MenuEntry = { label: 'Report a problem…', icon: <WarningIcon />, onSelect: () => setReporting(true) }
+  const reportEntry: MenuEntry = { label: 'Report a problem', icon: <WarningIcon />, onSelect: () => setReporting(true) }
   const baseMore: MenuEntry[] = kind === 'movie'
-    ? [{ label: 'File info…', icon: <InfoIcon />, onSelect: () => setShowInfo(true) }, ...(downloadMovie ? [{ label: 'Download', icon: <DownloadIcon />, onSelect: downloadMovie }] : []), reportEntry]
-    : [...overviewEntry, reportEntry]
-  const manualMovieEntry: MenuEntry = { label: 'Manual Search…', icon: <UserIcon />, onSelect: () => setManualMovie(true) }
+    ? [{ label: 'File info', icon: <InfoIcon />, onSelect: () => setShowInfo(true) }, ...(downloadMovie ? [{ label: 'Download', icon: <DownloadIcon />, onSelect: downloadMovie }] : []), reportEntry]
+    : [reportEntry]
+  const manualMovieEntry: MenuEntry = { label: 'Manual Search', icon: <UserIcon />, onSelect: () => setManualMovie(true) }
   // An administrator finds the title actions at the top, with the general items below them. Search Movie there is the
   // film's one automatic search, with Manual Search after it.
   const adminMenu = useTitleActionEntries({ kind, onSearchMonitored, wanted, open: openAction, searchExtras: kind === 'movie' ? [manualMovieEntry] : [] })
   const rest = adminMenu.entries.length ? [...adminMenu.entries.slice(1), ...(baseMore.length ? ['separator' as const, ...baseMore] : [])] : baseMore
-  // Get Info… is first, for everyone: the same modal as a search result's.
-  const infoEntry: MenuEntry = { label: 'Get Info…', icon: <InfoIcon />, onSelect: () => setTitleInfo(true) }
+  // Get Info is first, for everyone: the same modal as a search result's.
+  const infoEntry: MenuEntry = { label: 'Get Info', icon: <InfoIcon />, onSelect: () => setTitleInfo(true) }
   const more: MenuEntry[] = [infoEntry, ...(rest.length ? ['separator' as const, ...rest] : [])]
   const movieName = movie ? (movie.year ? `${movie.title} (${movie.year})` : movie.title) : name
 
