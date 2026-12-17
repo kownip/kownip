@@ -38,6 +38,18 @@ pub struct Job {
     pub tone_map: String,
 }
 
+/// The mp4 muxer options of every fMP4 transcode (`-hls_segment_options`).
+///
+/// `use_editlist=0`: every run of a stream must write the same init (the
+/// session pins the first one and refuses a run whose init differs). The
+/// muxer writes an edit list for a track only when that track has a sample
+/// before the init is written, and the list is always the identity (one
+/// entry, media time 0): timing is in each fragment's tfdt. So a run that
+/// starts where one track has nothing left (audio that ends before the last
+/// video segment) wrote an init without it, and every other run of the stream
+/// then failed with "init differs from the pinned one".
+const FMP4_SEGMENT_OPTIONS: &str = "movflags=+frag_discont+negative_cts_offsets:use_editlist=0";
+
 fn add(argv: &mut Vec<String>, args: &[&str]) {
     argv.extend(args.iter().map(|s| (*s).to_owned()));
 }
@@ -176,7 +188,7 @@ pub fn build(j: &Job) -> Vec<String> {
                 "-hls_fmp4_init_filename",
                 "init.mp4",
                 "-hls_segment_options",
-                "movflags=+frag_discont+negative_cts_offsets",
+                FMP4_SEGMENT_OPTIONS,
             ],
         );
         ".m4s"
@@ -300,7 +312,7 @@ pub fn build_audio(j: &AudioJob) -> Vec<String> {
         "-hls_fmp4_init_filename".into(),
         "init.mp4".into(),
         "-hls_segment_options".into(),
-        "movflags=+frag_discont+negative_cts_offsets".into(),
+        FMP4_SEGMENT_OPTIONS.into(),
         "-method".into(),
         "PUT".into(),
         "-http_persistent".into(),
@@ -347,7 +359,7 @@ mod tests {
     #[test]
     fn build_audio_golden() {
         let mut j = job();
-        let tail = "-f hls -hls_time 6.000 -hls_list_size 0 -hls_playlist_type event -hls_segment_type fmp4 -hls_fmp4_init_filename init.mp4 -hls_segment_options movflags=+frag_discont+negative_cts_offsets -method PUT -http_persistent 1";
+        let tail = "-f hls -hls_time 6.000 -hls_list_size 0 -hls_playlist_type event -hls_segment_type fmp4 -hls_fmp4_init_filename init.mp4 -hls_segment_options movflags=+frag_discont+negative_cts_offsets:use_editlist=0 -method PUT -http_persistent 1";
         assert_eq!(build_audio(&j).join(" "), format!("ffmpeg -hide_banner -nostdin -loglevel error -y -reconnect 1 -reconnect_on_network_error 1 -reconnect_delay_max 5 -i <IN> -map 0:1 -vn -sn -dn -c:a aac -ac 6 -b:a 384000 -output_ts_offset 0.000 {tail} -start_number 0 -hls_segment_filename <OUT>/seg-%d.m4s <OUT>/ffmpeg.m3u8"));
         j.start_segment = 3;
         j.audio_pos = 2;
@@ -400,7 +412,7 @@ mod video_tests {
         let head = "ffmpeg -hide_banner -nostdin -loglevel error -y -reconnect 1 -reconnect_on_network_error 1 -reconnect_delay_max 5 -i <IN> -map 0:0 -vf format=yuv420p -map 0:1 -c:v libx264 -preset veryfast -profile:v high -level:v 4.1 -crf 21 -maxrate 4000000 -bufsize 8000000 -sc_threshold 0 -bf 0 -force_key_frames expr:gte(t,n_forced*4.000) -c:a aac -ac 2 -b:a 160k -output_ts_offset 10.000 -muxdelay 0 -muxpreload 0 -f hls -hls_time 4.000 -hls_list_size 0 -hls_playlist_type event";
         assert_eq!(build(&j).join(" "), format!("{head} -hls_segment_type mpegts -method PUT -http_persistent 1 -start_number 0 -hls_segment_filename <OUT>/seg-%d.ts <OUT>/ffmpeg.m3u8"));
         j.fmp4 = true;
-        assert_eq!(build(&j).join(" "), format!("{head} -hls_segment_type fmp4 -hls_fmp4_init_filename init.mp4 -hls_segment_options movflags=+frag_discont+negative_cts_offsets -method PUT -http_persistent 1 -start_number 0 -hls_segment_filename <OUT>/seg-%d.m4s <OUT>/ffmpeg.m3u8"));
+        assert_eq!(build(&j).join(" "), format!("{head} -hls_segment_type fmp4 -hls_fmp4_init_filename init.mp4 -hls_segment_options movflags=+frag_discont+negative_cts_offsets:use_editlist=0 -method PUT -http_persistent 1 -start_number 0 -hls_segment_filename <OUT>/seg-%d.m4s <OUT>/ffmpeg.m3u8"));
     }
     #[test]
     fn backend_golden_matrix() {
@@ -477,7 +489,7 @@ mod video_more_tests {
         fmp4: bool,
     ) -> String {
         let mux = if fmp4 {
-            "-hls_segment_type fmp4 -hls_fmp4_init_filename init.mp4 -hls_segment_options movflags=+frag_discont+negative_cts_offsets"
+            "-hls_segment_type fmp4 -hls_fmp4_init_filename init.mp4 -hls_segment_options movflags=+frag_discont+negative_cts_offsets:use_editlist=0"
         } else {
             "-hls_segment_type mpegts"
         };
