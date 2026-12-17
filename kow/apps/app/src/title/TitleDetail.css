@@ -116,10 +116,11 @@
 .td-left { margin-left: 4px; padding-left: 10px; border-left: 1px solid rgba(0, 0, 0, 0.25); font-weight: 400; opacity: 0.72; }
 
 /* ---- season chips, directly above the list ---- */
-.hm.td { --td-inset: 40px; --td-row-inset: calc(var(--td-inset) - 10px); --chips-h: 40px; padding-bottom: var(--pad); }
+.hm.td { --td-inset: 40px; --td-row-inset: calc(var(--td-inset) - 10px); --chips-h: 40px; --td-list-top: calc(var(--gap) * 2); padding-bottom: var(--pad); }
 /* The page is the user's colour at the header, goes to black behind the hero, and comes back to the user's colour behind the list. */
 .hm.td::after { content: ''; position: absolute; z-index: -1; inset: 0 0 auto 0; pointer-events: none; height: calc(var(--header-h) + var(--gap) * 2 + clamp(572px, 70.4vh, 792px) + var(--pad) * 2 + 320px); background: linear-gradient(180deg, transparent var(--header-h), #000 calc(var(--header-h) + var(--gap)), #000 80%, transparent); }
-.td-list { min-height: calc(100dvh - var(--header-h) - var(--gap) * 2 - var(--pad)); }
+/* At the page's end the list fills the window below the header bar, with --td-list-top between the bar and the chips. */
+.td-list { min-height: calc(100dvh - var(--header-h) - var(--gap) - var(--td-list-top) - var(--pad)); }
 /* On a wide window the chips and the rows stay at most --title-list-w wide, centred, as a settings page does. The side
    padding grows instead of a max-width, so the scroller keeps the full width and the wheel scrolls it anywhere. The rows
    sit 10px further out than the chips, as they do at every width. */
@@ -161,7 +162,7 @@ html:has(.td[data-hero-collapsed]) body { min-height: 0; }
 .td[data-hero-collapsed] .td-scroll { flex: 1; min-height: 0; max-height: none; overscroll-behavior-y: contain; }
 
 /* ---- the scroller: fades before its top and its bottom edge ---- */
-.td-scroll { position: relative; --ft: 0px; --fb: 0px; list-style: none; margin: 0; padding: 6px var(--td-row-inset) 16px; scroll-padding-block: calc(var(--ft) + 8px) calc(var(--fb) + 16px); max-height: max(320px, calc(100dvh - var(--header-h) - var(--gap) * 2 - var(--chips-h) - var(--pad))); overflow-y: auto; overflow-anchor: none; scrollbar-width: none;
+.td-scroll { position: relative; --ft: 0px; --fb: 0px; list-style: none; margin: 0; padding: 6px var(--td-row-inset) 16px; scroll-padding-block: calc(var(--ft) + 8px) calc(var(--fb) + 16px); max-height: max(320px, calc(100dvh - var(--header-h) - var(--gap) - var(--td-list-top) - var(--chips-h) - var(--pad))); overflow-y: auto; overflow-anchor: none; scrollbar-width: none;
   -webkit-mask-image: linear-gradient(180deg, #000 0, #000 calc(100% - var(--fb)), transparent 100%);
   mask-image: linear-gradient(180deg, #000 0, #000 calc(100% - var(--fb)), transparent 100%);
   transition: --ft var(--dur-fast) var(--ease-out), --fb var(--dur-fast) var(--ease-out); }
@@ -464,13 +465,24 @@ html[data-reduced-motion] .td-disc { scale: none !important; }
 .menu.td-series-language-menu[data-material="menu"] { box-shadow: var(--mat-menu-shadow); }
 :root[data-sheen] .menu.td-series-language-menu::after { display: none; }
 
+/* The hero's text and buttons grow with the window as Home's do (HomePage.css): each child of the text block is zoomed
+   by --window-scale (cardSize.ts), not the block, so its padding keeps its place. The synopsis's extra height is
+   measured inside the zoom, so it is scaled to the hero's pixels. */
+@media (min-width: 821px) {
+  .td:not(.td--sheet):not(.td--phone) .hero { min-height: calc(clamp(572px, 70.4vh, 792px) + var(--lede-extra-height, 0px) * var(--window-scale, 1)); }
+  .td:not(.td--sheet):not(.td--phone) .hero-copy { gap: calc(10px * var(--window-scale, 1)); }
+  .td:not(.td--sheet):not(.td--phone) .hero-copy > * { zoom: var(--window-scale, 1); }
+}
+
 /* ---- ultrawide (21:9 and wider): no hero card. As on Home (HomePage.css), the art is the page's backdrop: it runs
-   from edge to edge of the window, and the season chips and the first episodes sit over its foot, where it fades
-   into the ground. The layers are Home's: a soft enlarged copy of the art over the whole width, the sharp art on the
-   right, fading in from its left edge, and a scrim on the text side. --td-bleed is how far the art runs on below
-   the hero. ---- */
+   from edge to edge of the window and from the window's top edge (behind the header bar) to its bottom edge, and fades
+   into the ground across the bottom of the window, under the season chips and the first episodes. The layers are
+   Home's: a soft enlarged copy of the art over the whole width, the sharp art on the right, fading in from its left
+   edge, and a scrim on the text side. --td-above is the distance from the window's top to the hero's top: the header
+   bar, then its bottom margin and the hero's top margin, which collapse into the larger of the two; --td-fade is how far the fade reaches past the window's bottom edge (it starts as
+   far above it). ---- */
 @media (min-width: 821px) and (min-aspect-ratio: 21 / 9) {
-  .hm.td:not(.td--sheet) { --td-bleed: 280px; overflow-x: clip; }
+  .hm.td:not(.td--sheet) { --td-above: calc(var(--header-h) + max(var(--gap), var(--pad))); --td-fade: 20vh; overflow-x: clip; }
   .td:not(.td--sheet) .hero {
     margin: var(--pad) calc(-1 * var(--page-x)) 0; border-radius: 0;
     overflow: visible; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none;
@@ -479,19 +491,25 @@ html[data-reduced-motion] .td-disc { scale: none !important; }
   /* The text keeps the place it had in the card: the hero is --page-x wider on each side now. */
   .td:not(.td--sheet) .hero-copy { padding-inline: calc(var(--hero-inset) + var(--page-x)); padding-bottom: 24px; }
   .td:not(.td--sheet) .hero-top { left: calc(var(--gap) + var(--page-x)); }
+  /* The art covers the window's height, or the hero's if the hero is taller, and runs --td-fade further. */
   .td:not(.td--sheet) .hero-fill {
-    bottom: calc(-1 * var(--td-bleed)); pointer-events: none;
-    --fade-from: calc(100% - var(--td-bleed) - 120px);
-    --fade-to: calc(100% - var(--td-bleed) * 0.55);
-    -webkit-mask-image: linear-gradient(transparent, #000 48px, #000 var(--fade-from), transparent var(--fade-to));
-    mask-image: linear-gradient(transparent, #000 48px, #000 var(--fade-from), transparent var(--fade-to));
+    top: calc(-1 * var(--td-above)); bottom: auto; height: calc(max(100vh, 100% + var(--td-above)) + var(--td-fade)); pointer-events: none;
+    -webkit-mask-image: linear-gradient(#000 calc(100% - 2 * var(--td-fade)), transparent);
+    mask-image: linear-gradient(#000 calc(100% - 2 * var(--td-fade)), transparent);
   }
   .td:not(.td--sheet) .hero-fill > .hero-blur { display: none; }
   /* will-change gives the blur a layer of its own. Without it Safari blurs each paint tile apart, and the soft art shows
      as a grid of blocks. */
   .td:not(.td--sheet) .hero-fill > .hero-wide-blur { display: block; inset: -80px; background-position: center !important; background-size: 100% 100% !important; filter: blur(80px); will-change: transform; }
-  /* The sharp art ends where the fade has hidden it, so it keeps about the size it had in the card. */
-  .td:not(.td--sheet) .hero-fill > .hero-picture { bottom: calc(var(--td-bleed) * 0.55); height: auto; max-width: 66%; -webkit-mask-image: linear-gradient(90deg, transparent, #000 40%); mask-image: linear-gradient(90deg, transparent, #000 40%); }
+  /* The sharp art ends at the window's bottom edge and fades into the soft art over the fade's first half, so it has no
+     hard bottom edge when the page scrolls. */
+  .td:not(.td--sheet) .hero-fill > .hero-picture {
+    bottom: var(--td-fade); height: auto; max-width: 66%;
+    -webkit-mask-image: linear-gradient(90deg, transparent, #000 40%), linear-gradient(#000 calc(100% - var(--td-fade)), transparent);
+    -webkit-mask-composite: source-in;
+    mask-image: linear-gradient(90deg, transparent, #000 40%), linear-gradient(#000 calc(100% - var(--td-fade)), transparent);
+    mask-composite: intersect;
+  }
   .td:not(.td--sheet) .hero-scrim { background: linear-gradient(90deg, color-mix(in srgb, var(--ground) 65%, transparent), transparent 60%); }
   /* The list and the movie's sections draw over the art that runs on below the hero. */
   .td:not(.td--sheet) :is(.td-list, .td-sec) { position: relative; z-index: 1; }

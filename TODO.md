@@ -5,6 +5,11 @@ done, verified (its gate passes), committed and merged, **delete it from this
 file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 `docs/backlog.md`. An item needs its gate written before it starts.
 
+- [ ] **TW. Title page hero: full height on ultrawide, scaled like Home** (2026-12-16). At 21:9 the title's art runs
+  from the window's top to its bottom, then fades; the hero's text and buttons zoom by `--window-scale` as Home's do.
+  Gate: kow checks, verify-kownip `ultrawide`.
+  Branch: kow/title-page-ultrawide-scaling, worktree: /Users/littlerandom/.worktrees/kownip-server/t3-1b8242e6-8a4331c49624446b
+
 - [ ] **DV. Developer tabs in Settings** (2026-12-15). The Developer page's API and Diagnostics tabs become tabs of the
   admin Settings page; `/developer` goes there and leaves the side rail. Gate: kow tests, kow checks.
   Branch: kownip/admin-shell-developer-tabs-settings, worktree: /Users/littlerandom/.worktrees/kownip-server/t3-057e4182-7f8fa2c7ee920ceb
