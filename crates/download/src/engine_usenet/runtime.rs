@@ -504,8 +504,8 @@ impl UsenetRuntime {
     }
 
     /// Returns once `n` downloads or checks wait for a pause to end (tests).
-    #[cfg(test)]
-    pub(crate) async fn wait_parked(&self, n: usize) {
+    #[cfg(any(test, feature = "testing"))]
+    pub async fn wait_parked(&self, n: usize) {
         self.flow.gate.wait_parked(n).await;
     }
 

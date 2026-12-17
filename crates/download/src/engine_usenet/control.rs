@@ -96,7 +96,7 @@ impl Gate {
     }
 
     /// Returns once `n` waiters are parked in [`wait_open`](Self::wait_open).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     pub(super) async fn wait_parked(&self, n: usize) {
         let mut parked = self.parked.subscribe();
         let _ = parked.wait_for(|now| *now == n).await;

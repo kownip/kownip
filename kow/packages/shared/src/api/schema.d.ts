@@ -1349,6 +1349,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/downloader": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What the built-in download engines are doing
+         * @description The state of kownip's built-in Usenet downloader and torrent engine, for the
+         *     Downloader page, which asks every couple of seconds. `usenet` is `null` while
+         *     no built-in Usenet client is enabled, `torrent` while no built-in torrent
+         *     client is. The Usenet downloader has one entry in `servers` for each provider
+         *     (host, port and user name); built-in clients of one provider are one server.
+         */
+        get: operations["getDownloader"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/download-client-tests": {
         parameters: {
             query?: never;
@@ -11503,6 +11527,233 @@ export interface components {
             refreshSeconds?: 0 | 5 | 15 | 60;
             showAdvancedSettings?: boolean;
         };
+        /** @description What the built-in download engines are doing now. */
+        DownloaderSnapshot: {
+            /** @description `null` when no built-in Usenet client is enabled. */
+            usenet: components["schemas"]["UsenetSnapshot"] | null;
+            /** @description `null` when no built-in torrent client is enabled. */
+            torrent: components["schemas"]["TorrentSnapshot"] | null;
+        };
+        /** @description The built-in Usenet downloader. */
+        UsenetSnapshot: {
+            /** @description Downloads take no new article and no new check starts. Playback and health checks go on. */
+            paused: boolean;
+            /**
+             * Format: date-time
+             * @description When a pause for a set time ends. `null` when not paused, or paused until resumed.
+             */
+            resume_at: string | null;
+            /**
+             * Format: int64
+             * @description The limit on all downloads together; `null` is none. Playback and health checks are not limited.
+             */
+            speed_limit_bytes_per_second: number | null;
+            /**
+             * Format: int64
+             * @description Bytes written by all downloads, per second over the last 5 seconds.
+             */
+            rate_bytes_per_second: number;
+            /** @description Bytes written in each of the last 300 seconds, oldest first; zeros when idle. */
+            rate_history: number[];
+            /**
+             * Format: int64
+             * @description What the downloads that are not over still have to fetch.
+             */
+            remaining_bytes: number;
+            /**
+             * Format: int64
+             * @description `remaining_bytes` at the current rate; `null` when idle.
+             */
+            eta_seconds: number | null;
+            /** @description The folder downloads are written to (a path on the server). */
+            working_folder: string;
+            /**
+             * Format: int64
+             * @description Free space on the working folder's volume; `null` when it cannot be read.
+             */
+            free_bytes: number | null;
+            activity: {
+                /** @description Playback streams reading now. */
+                streams: number;
+                /** @description Downloads running now (not held by a pause). */
+                downloads: number;
+            };
+            /** @description The article cache streams and downloads share. */
+            cache: {
+                /** Format: int64 */
+                used_bytes: number;
+                /** Format: int64 */
+                capacity_bytes: number;
+                /** Format: int64 */
+                hits: number;
+                /** Format: int64 */
+                misses: number;
+            };
+            /** @description One per provider, in the order they are asked. */
+            servers: components["schemas"]["UsenetServer"][];
+            /** @description The jobs that are not over, oldest first, then the most recent finished ones (at most 50). */
+            jobs: components["schemas"]["UsenetJob"][];
+            /** @description Newest first, at most 100. */
+            warnings: components["schemas"]["DownloaderWarning"][];
+        };
+        /** @description One Usenet provider (host, port and user name). Built-in clients that share it are one server. */
+        UsenetServer: {
+            /** @description Stable for a host, port and user name; use it as an opaque id. */
+            key: string;
+            /** @description The built-in download clients that use it. */
+            client_ids: string[];
+            /** @description The first client's name. */
+            name: string;
+            host: string;
+            port: number;
+            tls: boolean;
+            username: string;
+            /** @description The first client's priority; 1 is asked first. */
+            priority: number;
+            backup: boolean;
+            /**
+             * @description `connected`: connections are open. `connecting`: opening the first one. `idle`: none open
+             *     and nothing wrong. `error`: the server refuses or kept failing (see `error`). `disabled`:
+             *     every client of it is switched off.
+             * @enum {string}
+             */
+            state: "connected" | "connecting" | "idle" | "error" | "disabled";
+            connections: {
+                open: number;
+                /** @description Open connections with a request on them. */
+                busy: number;
+                connecting: number;
+                /** @description The most that may be open now; lower than the client's setting while the server turns connections away. */
+                limit: number;
+            };
+            /**
+             * Format: int64
+             * @description Bytes from this server per second, over the last 5 whole seconds.
+             */
+            rate_bytes_per_second: number;
+            /** @description Articles asked of this server since kownip started. */
+            articles: {
+                /** Format: int64 */
+                ok: number;
+                /**
+                 * Format: int64
+                 * @description The server said it does not have it.
+                 */
+                missing: number;
+                /** Format: int64 */
+                failed: number;
+            };
+            /**
+             * Format: int64
+             * @description Bytes received since kownip started.
+             */
+            bytes: number;
+            /** @description The last connect or login error, in plain words; it stays after the server recovers. */
+            error: string | null;
+            /** Format: date-time */
+            error_at: string | null;
+        };
+        /** @description One download of the built-in Usenet downloader. */
+        UsenetJob: {
+            /** @description The job's id, which the grab keeps as its `client_item_id`. */
+            id: string;
+            /** @description The client of the grab that follows the job. */
+            client_id: string | null;
+            /** @description The open grab that follows the job. */
+            grab_id: string | null;
+            name: string;
+            category: string;
+            /**
+             * @description `waiting`: held by a pause, or waiting to ask the servers again.
+             * @enum {string}
+             */
+            state: "waiting" | "checking" | "downloading" | "completed" | "failed";
+            /** @description What the check is doing, or `Paused` while held; as `DownloadLive.step`. */
+            step: string | null;
+            step_percent: number | null;
+            /** Format: int64 */
+            total_bytes: number | null;
+            /** Format: int64 */
+            remaining_bytes: number | null;
+            /**
+             * Format: int64
+             * @description Only while downloading, once it is known.
+             */
+            rate_bytes_per_second: number | null;
+            /** Format: int64 */
+            eta_seconds: number | null;
+            articles: {
+                /**
+                 * Format: int64
+                 * @description Articles the download has read.
+                 */
+                done: number;
+                /**
+                 * Format: int64
+                 * @description Articles no server has. A download stops at the first.
+                 */
+                missing: number;
+            };
+            /** @description Why it failed. */
+            message: string | null;
+            /** Format: date-time */
+            added_at: string;
+            /** Format: date-time */
+            finished_at: string | null;
+        };
+        /** @description Something that went wrong in a download engine. */
+        DownloaderWarning: {
+            /**
+             * Format: date-time
+             * @description The last time it happened.
+             */
+            at: string;
+            /** @enum {string} */
+            level: "warning" | "error";
+            /** @description The server's `name`. */
+            server: string | null;
+            /** @description The job's `id`. */
+            job: string | null;
+            text: string;
+            /** @description How many times the same text came within a minute of each other; they are one entry. */
+            repeats: number;
+        };
+        /** @description The built-in torrent engine. */
+        TorrentSnapshot: {
+            /** Format: int64 */
+            rate_bytes_per_second: number;
+            /** Format: int64 */
+            upload_bytes_per_second: number;
+            torrents: components["schemas"]["TorrentJob"][];
+        };
+        TorrentJob: {
+            /** @description The info hash; the grab's `client_item_id`. */
+            id: string;
+            client_id: string | null;
+            grab_id: string | null;
+            name: string;
+            /** @enum {string} */
+            state: "checking" | "downloading" | "seeding" | "paused" | "completed" | "failed";
+            progress_percent: number;
+            /**
+             * Format: int64
+             * @description `null` until the torrent's files are known.
+             */
+            total_bytes: number | null;
+            /** Format: int64 */
+            done_bytes: number | null;
+            /** Format: int64 */
+            rate_bytes_per_second: number;
+            /** Format: int64 */
+            upload_bytes_per_second: number;
+            /** @description Peers connected now. */
+            peers: number;
+            /** @description Uploaded bytes over the torrent's size. */
+            ratio: number | null;
+            /** Format: int64 */
+            eta_seconds: number | null;
+            message: string | null;
+        };
         /** @description What a Usenet client's fast start store holds. */
         FastStartStats: {
             /** @description The client's `fast_start`. */
@@ -17064,6 +17315,28 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+        };
+    };
+    getDownloader: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The engines. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DownloaderSnapshot"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
         };
     };
     testDownloadClient: {

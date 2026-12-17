@@ -2271,6 +2271,30 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/admin/downloader:
+    get:
+      operationId: getDownloader
+      summary: What the built-in download engines are doing
+      description: |
+        The state of kownip's built-in Usenet downloader and torrent engine, for the
+        Downloader page, which asks every couple of seconds. `usenet` is `null` while
+        no built-in Usenet client is enabled, `torrent` while no built-in torrent
+        client is. The Usenet downloader has one entry in `servers` for each provider
+        (host, port and user name); built-in clients of one provider are one server.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The engines.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DownloaderSnapshot" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /api/v1/admin/download-client-tests:
     post:
       operationId: testDownloadClient
@@ -16970,6 +16994,240 @@ components:
         version: { type: integer, enum: [1] }
         refreshSeconds: { type: integer, enum: [0, 5, 15, 60], description: Seconds between refreshes of the portal's lists; 0 is off. }
         showAdvancedSettings: { type: boolean }
+    DownloaderSnapshot:
+      type: object
+      description: What the built-in download engines are doing now.
+      required: [usenet, torrent]
+      properties:
+        usenet:
+          allOf:
+            - $ref: "#/components/schemas/UsenetSnapshot"
+          nullable: true
+          description: "`null` when no built-in Usenet client is enabled."
+        torrent:
+          allOf:
+            - $ref: "#/components/schemas/TorrentSnapshot"
+          nullable: true
+          description: "`null` when no built-in torrent client is enabled."
+    UsenetSnapshot:
+      type: object
+      description: The built-in Usenet downloader.
+      required: [paused, resume_at, speed_limit_bytes_per_second, rate_bytes_per_second, rate_history, remaining_bytes, eta_seconds, working_folder, free_bytes, activity, cache, servers, jobs, warnings]
+      properties:
+        paused:
+          type: boolean
+          description: Downloads take no new article and no new check starts. Playback and health checks go on.
+        resume_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: When a pause for a set time ends. `null` when not paused, or paused until resumed.
+        speed_limit_bytes_per_second:
+          type: [integer, "null"]
+          format: int64
+          description: The limit on all downloads together; `null` is none. Playback and health checks are not limited.
+        rate_bytes_per_second:
+          type: integer
+          format: int64
+          description: Bytes written by all downloads, per second over the last 5 seconds.
+        rate_history:
+          type: array
+          description: Bytes written in each of the last 300 seconds, oldest first; zeros when idle.
+          items: { type: integer, format: int64 }
+        remaining_bytes:
+          type: integer
+          format: int64
+          description: What the downloads that are not over still have to fetch.
+        eta_seconds:
+          type: [integer, "null"]
+          format: int64
+          description: "`remaining_bytes` at the current rate; `null` when idle."
+        working_folder:
+          type: string
+          description: The folder downloads are written to (a path on the server).
+        free_bytes:
+          type: [integer, "null"]
+          format: int64
+          description: Free space on the working folder's volume; `null` when it cannot be read.
+        activity:
+          type: object
+          required: [streams, downloads]
+          properties:
+            streams: { type: integer, description: Playback streams reading now. }
+            downloads: { type: integer, description: Downloads running now (not held by a pause). }
+        cache:
+          type: object
+          description: The article cache streams and downloads share.
+          required: [used_bytes, capacity_bytes, hits, misses]
+          properties:
+            used_bytes: { type: integer, format: int64 }
+            capacity_bytes: { type: integer, format: int64 }
+            hits: { type: integer, format: int64 }
+            misses: { type: integer, format: int64 }
+        servers:
+          type: array
+          description: One per provider, in the order they are asked.
+          items: { $ref: "#/components/schemas/UsenetServer" }
+        jobs:
+          type: array
+          description: The jobs that are not over, oldest first, then the most recent finished ones (at most 50).
+          items: { $ref: "#/components/schemas/UsenetJob" }
+        warnings:
+          type: array
+          description: Newest first, at most 100.
+          items: { $ref: "#/components/schemas/DownloaderWarning" }
+    UsenetServer:
+      type: object
+      description: One Usenet provider (host, port and user name). Built-in clients that share it are one server.
+      required: [key, client_ids, name, host, port, tls, username, priority, backup, state, connections, rate_bytes_per_second, articles, bytes, error, error_at]
+      properties:
+        key:
+          type: string
+          description: Stable for a host, port and user name; use it as an opaque id.
+        client_ids:
+          type: array
+          description: The built-in download clients that use it.
+          items: { type: string }
+        name:
+          type: string
+          description: The first client's name.
+        host: { type: string }
+        port: { type: integer }
+        tls: { type: boolean }
+        username: { type: string }
+        priority:
+          type: integer
+          description: The first client's priority; 1 is asked first.
+        backup: { type: boolean }
+        state:
+          type: string
+          enum: [connected, connecting, idle, error, disabled]
+          description: |
+            `connected`: connections are open. `connecting`: opening the first one. `idle`: none open
+            and nothing wrong. `error`: the server refuses or kept failing (see `error`). `disabled`:
+            every client of it is switched off.
+        connections:
+          type: object
+          required: [open, busy, connecting, limit]
+          properties:
+            open: { type: integer }
+            busy: { type: integer, description: Open connections with a request on them. }
+            connecting: { type: integer }
+            limit: { type: integer, description: The most that may be open now; lower than the client's setting while the server turns connections away. }
+        rate_bytes_per_second:
+          type: integer
+          format: int64
+          description: Bytes from this server per second, over the last 5 whole seconds.
+        articles:
+          type: object
+          description: Articles asked of this server since kownip started.
+          required: [ok, missing, failed]
+          properties:
+            ok: { type: integer, format: int64 }
+            missing: { type: integer, format: int64, description: The server said it does not have it. }
+            failed: { type: integer, format: int64 }
+        bytes:
+          type: integer
+          format: int64
+          description: Bytes received since kownip started.
+        error:
+          type: [string, "null"]
+          description: The last connect or login error, in plain words; it stays after the server recovers.
+        error_at:
+          type: string
+          format: date-time
+          nullable: true
+    UsenetJob:
+      type: object
+      description: One download of the built-in Usenet downloader.
+      required: [id, client_id, grab_id, name, category, state, step, step_percent, total_bytes, remaining_bytes, rate_bytes_per_second, eta_seconds, articles, message, added_at, finished_at]
+      properties:
+        id:
+          type: string
+          description: The job's id, which the grab keeps as its `client_item_id`.
+        client_id: { type: [string, "null"], description: The client of the grab that follows the job. }
+        grab_id: { type: [string, "null"], description: The open grab that follows the job. }
+        name: { type: string }
+        category: { type: string }
+        state:
+          type: string
+          enum: [waiting, checking, downloading, completed, failed]
+          description: "`waiting`: held by a pause, or waiting to ask the servers again."
+        step:
+          type: [string, "null"]
+          description: What the check is doing, or `Paused` while held; as `DownloadLive.step`.
+        step_percent:
+          type: [integer, "null"]
+        total_bytes: { type: [integer, "null"], format: int64 }
+        remaining_bytes: { type: [integer, "null"], format: int64 }
+        rate_bytes_per_second:
+          type: [integer, "null"]
+          format: int64
+          description: Only while downloading, once it is known.
+        eta_seconds: { type: [integer, "null"], format: int64 }
+        articles:
+          type: object
+          required: [done, missing]
+          properties:
+            done: { type: integer, format: int64, description: Articles the download has read. }
+            missing: { type: integer, format: int64, description: Articles no server has. A download stops at the first. }
+        message: { type: [string, "null"], description: Why it failed. }
+        added_at: { type: string, format: date-time }
+        finished_at:
+          type: string
+          format: date-time
+          nullable: true
+    DownloaderWarning:
+      type: object
+      description: Something that went wrong in a download engine.
+      required: [at, level, server, job, text, repeats]
+      properties:
+        at: { type: string, format: date-time, description: The last time it happened. }
+        level:
+          type: string
+          enum: [warning, error]
+        server:
+          type: [string, "null"]
+          description: The server's `name`.
+        job:
+          type: [string, "null"]
+          description: The job's `id`.
+        text: { type: string }
+        repeats:
+          type: integer
+          description: How many times the same text came within a minute of each other; they are one entry.
+    TorrentSnapshot:
+      type: object
+      description: The built-in torrent engine.
+      required: [rate_bytes_per_second, upload_bytes_per_second, torrents]
+      properties:
+        rate_bytes_per_second: { type: integer, format: int64 }
+        upload_bytes_per_second: { type: integer, format: int64 }
+        torrents:
+          type: array
+          items: { $ref: "#/components/schemas/TorrentJob" }
+    TorrentJob:
+      type: object
+      required: [id, client_id, grab_id, name, state, progress_percent, total_bytes, done_bytes, rate_bytes_per_second, upload_bytes_per_second, peers, ratio, eta_seconds, message]
+      properties:
+        id: { type: string, description: The info hash; the grab's `client_item_id`. }
+        client_id: { type: [string, "null"] }
+        grab_id: { type: [string, "null"] }
+        name: { type: string }
+        state:
+          type: string
+          enum: [checking, downloading, seeding, paused, completed, failed]
+        progress_percent: { type: integer }
+        total_bytes: { type: [integer, "null"], format: int64, description: "`null` until the torrent's files are known." }
+        done_bytes: { type: [integer, "null"], format: int64 }
+        rate_bytes_per_second: { type: integer, format: int64 }
+        upload_bytes_per_second: { type: integer, format: int64 }
+        peers: { type: integer, description: Peers connected now. }
+        ratio:
+          type: [number, "null"]
+          description: Uploaded bytes over the torrent's size.
+        eta_seconds: { type: [integer, "null"], format: int64 }
+        message: { type: [string, "null"] }
     FastStartStats:
       type: object
       description: What a Usenet client's fast start store holds.

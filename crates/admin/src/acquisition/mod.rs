@@ -20,6 +20,8 @@
 //! - `GET`, `DELETE /api/v1/admin/download-clients/{id}/fast-start`: the
 //!   fast start store of a built-in Usenet client, and clearing it (see
 //!   `fast_start.rs`). Deleting the last client of a provider deletes it.
+//! - `GET /api/v1/admin/downloader`: what the built-in Usenet and torrent engines
+//!   are doing now (see `downloader.rs`).
 //! - `POST /api/v1/admin/download-client-tests`: version and output folders.
 //! - `GET`, `POST /api/v1/admin/grabs`: the newest grabs; send a release to
 //!   a client (see [`grabs`]).
@@ -36,6 +38,7 @@
 //! the indexer or client fails; only a bad request body is a 4xx.
 
 mod blocked;
+mod downloader;
 mod fast_start;
 mod grabs;
 mod queue;
@@ -456,6 +459,11 @@ impl Handler {
                 "GET /api/v1/admin/download-clients/{id}/items",
                 Level::Admin,
                 client_items,
+            )
+            .add(
+                "GET /api/v1/admin/downloader",
+                Level::Admin,
+                downloader::get_downloader,
             )
             .add(
                 "GET /api/v1/admin/download-clients/{id}/fast-start",
@@ -1502,6 +1510,8 @@ pub(super) fn no_content() -> Response {
 
 #[cfg(test)]
 mod client_dependents_tests;
+#[cfg(test)]
+mod downloader_tests;
 #[cfg(test)]
 mod fast_start_tests;
 #[cfg(test)]
