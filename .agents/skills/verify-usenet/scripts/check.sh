@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Run TLC on all Usenet engine and downloader TLA+ models (~5s total).
+# Run TLC on all Usenet engine and downloader TLA+ models (~1 min total, most of it
+# UsenetDownloadControls).
 #
 # Usage:
 #   bash .agents/skills/verify-usenet/scripts/check.sh              # all models
@@ -33,6 +34,9 @@ models=(
     "UsenetDownloaderJobs:docs/tla/UsenetDownloaderJobs.tla:docs/tla/UsenetDownloaderJobs.cfg"
     "UsenetRuntimeSync:docs/tla/UsenetRuntimeSync.tla:docs/tla/UsenetRuntimeSync.cfg"
     "UsenetHealthFirstCheck:docs/tla/UsenetHealthFirstCheck.tla:docs/tla/UsenetHealthFirstCheck.cfg"
+    # Safety of the pause and the speed limit (2 downloads), then its liveness (1 download).
+    "UsenetDownloadControls:docs/tla/UsenetDownloadControls.tla:docs/tla/UsenetDownloadControls.cfg"
+    "UsenetDownloadControls:docs/tla/UsenetDownloadControls.tla:docs/tla/UsenetDownloadControlsLive.cfg"
 )
 
 
@@ -49,25 +53,31 @@ for entry in "${models[@]}"; do
         continue
     fi
     matched=1
-    meta="$tmpdir/$name"
+    run=$(basename "$cfg" .cfg)
+    meta="$tmpdir/$run"
     mkdir -p "$meta"
     echo "=== verify-usenet: $name ($cfg) ==="
     if "$java_bin" -XX:+UseParallelGC -cp "$jar" tlc2.TLC \
         -workers auto -cleanup -noGenerateSpecTE \
-        -metadir "$meta" -config "$cfg" "$tla" >"$tmpdir/$name.out" 2>&1; then
-        grep -E "Model checking completed|states found|Finished in" "$tmpdir/$name.out" || true
-        echo "PASS: $name"
+        -metadir "$meta" -config "$cfg" "$tla" >"$tmpdir/$run.out" 2>&1; then
+        grep -E "Model checking completed|states found|Finished in" "$tmpdir/$run.out" || true
+        echo "PASS: $run"
     else
-        grep -E "Error:|Invariant|State [0-9]+:|states found|Finished in" "$tmpdir/$name.out" | head -n 40 || true
-        echo "FAIL: $name"
+        grep -E "Error:|Invariant|State [0-9]+:|states found|Finished in" "$tmpdir/$run.out" | head -n 40 || true
+        echo "FAIL: $run"
         status=1
     fi
 done
 
-# Broken variants: "<name>:<tla>:<cfg>:<invariant it must break>".
+# Broken variants: "<name>:<tla>:<cfg>:<invariant it must break>". The last field is
+# `Deadlock` for a variant that must hang (TLC reports "Deadlock reached").
 must_fail=(
     "UsenetDownloaderJobs:docs/tla/UsenetDownloaderJobs.tla:docs/tla/UsenetDownloaderJobsUnlockedRekey.cfg:SingleEngineRunsJob"
     "UsenetDownloaderJobs:docs/tla/UsenetDownloaderJobs.tla:docs/tla/UsenetDownloaderJobsMoveAll.cfg:RemovedJobNeverResurrectsOnDisk"
+    "UsenetDownloaderJobs:docs/tla/UsenetDownloaderJobs.tla:docs/tla/UsenetDownloaderJobsHeldUncancellable.cfg:Deadlock"
+    # UsenetDownloadControlsOld.cfg is the code at ec86191c (open finding, see SKILL.md).
+    "UsenetDownloadControls:docs/tla/UsenetDownloadControls.tla:docs/tla/UsenetDownloadControlsOld.cfg:ReleasedOnlyWhenOpen"
+    "UsenetDownloadControls:docs/tla/UsenetDownloadControls.tla:docs/tla/UsenetDownloadControlsParkHolds.cfg:ParkedHoldNothing"
 )
 
 for entry in "${must_fail[@]}"; do
@@ -82,7 +92,12 @@ for entry in "${must_fail[@]}"; do
     "$java_bin" -XX:+UseParallelGC -cp "$jar" tlc2.TLC \
         -workers auto -cleanup -noGenerateSpecTE \
         -metadir "$meta" -config "$cfg" "$tla" >"$tmpdir/$variant.out" 2>&1 || true
-    if grep -q "Invariant $invariant is violated" "$tmpdir/$variant.out"; then
+    if [[ "$invariant" == "Deadlock" ]]; then
+        pattern="Deadlock reached"
+    else
+        pattern="Invariant $invariant is violated"
+    fi
+    if grep -q "$pattern" "$tmpdir/$variant.out"; then
         echo "PASS: $variant breaks $invariant"
     else
         grep -E "Error:|No error|states found" "$tmpdir/$variant.out" | head -n 5 || true
@@ -92,7 +107,7 @@ for entry in "${must_fail[@]}"; do
 done
 
 if [[ $matched -eq 0 ]]; then
-    echo "verify-usenet: unknown model '$filter' (expected one of: UsenetPoolAdmission, SegmentCache, UsenetDownloaderJobs, UsenetRuntimeSync, UsenetHealthFirstCheck)" >&2
+    echo "verify-usenet: unknown model '$filter' (expected one of: UsenetPoolAdmission, SegmentCache, UsenetDownloaderJobs, UsenetRuntimeSync, UsenetHealthFirstCheck, UsenetDownloadControls)" >&2
     exit 2
 fi
 

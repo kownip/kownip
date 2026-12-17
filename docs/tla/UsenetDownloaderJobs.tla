@@ -41,6 +41,20 @@
 (* job a `remove` had let go of: the removed download came back.          *)
 (* RekeyLocked = FALSE models one old engine instance only: the restarted  *)
 (* old engine and the halted one share the variables of OldKey.            *)
+(*                                                                         *)
+(* The pause (`Gate`, `engine_usenet/control.rs`): `run()` calls           *)
+(* `clear_to_go` before every check, and a paused runtime parks the task   *)
+(* there (`runPc = "gate"`, `Job::held`) until the pause ends. A resume    *)
+(* sends it on to the check (`GateOpen`); a retry of the check goes back   *)
+(* to the gate (`PlanUnavailableRetry`). The wait is inside                *)
+(* `cancel.run_until_cancelled`, so a `remove` or a `halt_and_wait` (the   *)
+(* rekey) does not wait for a pause to end: GateCancellable = TRUE.        *)
+(* GateCancellable = FALSE (broken variant) is a held task that ignores    *)
+(* the cancel; with a pause that is never lifted (MaxResumes = 0) the      *)
+(* removal and the rekey hang: TLC reports a deadlock. A pause in force    *)
+(* with a task parked and no removal asked is a valid end state (`Done`).  *)
+(* The pause itself (a download held between two reads, the timed end) is  *)
+(* `UsenetDownloadControls`.                                               *)
 (***************************************************************************)
 EXTENDS Naturals, FiniteSets
 
@@ -51,7 +65,10 @@ CONSTANTS
     OldKey,      \* the engine whose account changed (an element of Engines)
     NewKey,      \* the engine for the new account (an element of Engines)
     RekeyLocked, \* BOOLEAN: the engines lock is held through the rekey
-    HeldOnly     \* BOOLEAN: `retire` moves only the jobs the engine holds
+    HeldOnly,    \* BOOLEAN: `retire` moves only the jobs the engine holds
+    GateCancellable, \* BOOLEAN: a task held by a pause stops when its job is cancelled
+    MaxPauses,   \* pauses of the runtime
+    MaxResumes   \* resumes of the runtime
 
 JobStates == {"none", "importing", "downloading", "completed", "failed"}
 
@@ -59,7 +76,7 @@ VARIABLES
     started,      \* [Engines -> BOOLEAN]
     inMem,        \* [Engines -> BOOLEAN]: job present in engine.jobs
     memState,     \* [Engines -> JobStates]
-    runPc,        \* [Engines -> {"none", "planning", "planned", "downloading", "done"}]
+    runPc,        \* [Engines -> {"none", "gate", "planning", "planned", "downloading", "done"}]
     savePending,  \* [Engines -> JobStates]
     cancelled,    \* [Engines -> BOOLEAN]: per-job CancellationToken
     retries,      \* [Engines -> 0..MaxRetries]
@@ -71,16 +88,22 @@ VARIABLES
     settledCount, \* Nat: total on_settled invocations for this job
     rk,           \* the rekey: "idle", "halt" (old engine out of the map,
                   \* tasks stopping), "waited" (tasks done), "done"
-    retired       \* BOOLEAN: the old engine is retired (saves, adds nothing)
+    retired,      \* BOOLEAN: the old engine is retired (saves, adds nothing)
+    paused,       \* BOOLEAN: `Gate` holds the downloads (`UsenetRuntime::set_pause`)
+    pauses,       \* pauses made
+    resumes       \* resumes made
+
+gateVars == <<paused, pauses, resumes>>
 
 vars == <<started, inMem, memState, runPc, savePending, cancelled, retries,
-          diskJob, diskData, added, removing, removed, settledCount, rk, retired>>
+          diskJob, diskData, added, removing, removed, settledCount, rk, retired,
+          paused, pauses, resumes>>
 
 TypeOK ==
     /\ started \in [Engines -> BOOLEAN]
     /\ inMem \in [Engines -> BOOLEAN]
     /\ memState \in [Engines -> JobStates]
-    /\ runPc \in [Engines -> {"none", "planning", "planned", "downloading", "done"}]
+    /\ runPc \in [Engines -> {"none", "gate", "planning", "planned", "downloading", "done"}]
     /\ savePending \in [Engines -> JobStates]
     /\ cancelled \in [Engines -> BOOLEAN]
     /\ retries \in [Engines -> 0..MaxRetries]
@@ -92,6 +115,9 @@ TypeOK ==
     /\ settledCount \in Nat
     /\ rk \in {"idle", "halt", "waited", "done"}
     /\ retired \in BOOLEAN
+    /\ paused \in BOOLEAN
+    /\ pauses \in 0..MaxPauses
+    /\ resumes \in 0..MaxResumes
 
 Init ==
     /\ started = [e \in Engines |-> FALSE]
@@ -109,6 +135,9 @@ Init ==
     /\ settledCount = 0
     /\ rk = "idle"
     /\ retired = FALSE
+    /\ paused = FALSE
+    /\ pauses = 0
+    /\ resumes = 0
 
 \* Start an engine: `UsenetEngine::start_on` -> `resume()`.
 \* Fixed = TRUE reads only `diskJob[e]` (`<folder>/.jobs/<safe(key)>/`).
@@ -126,7 +155,7 @@ StartEngine(e) ==
                /\ inMem' = [inMem EXCEPT ![e] = TRUE]
                /\ memState' = [memState EXCEPT ![e] = diskJob[e]]
                /\ runPc' = [runPc EXCEPT ![e] =
-                     IF diskJob[e] = "importing" THEN "planning"
+                     IF diskJob[e] = "importing" THEN "gate"
                      ELSE IF diskJob[e] = "downloading" THEN "planned"
                      ELSE "done"]
            ELSE
@@ -137,12 +166,12 @@ StartEngine(e) ==
                IN  /\ inMem' = [inMem EXCEPT ![e] = TRUE]
                    /\ memState' = [memState EXCEPT ![e] = diskJob[src]]
                    /\ runPc' = [runPc EXCEPT ![e] =
-                         IF diskJob[src] = "importing" THEN "planning"
+                         IF diskJob[src] = "importing" THEN "gate"
                          ELSE IF diskJob[src] = "downloading" THEN "planned"
                          ELSE "done"]
            ELSE
                UNCHANGED <<inMem, memState, runPc>>
-    /\ UNCHANGED <<savePending, retries, diskJob, diskData, added, removing, removed, settledCount, rk, retired>>
+    /\ UNCHANGED <<savePending, retries, diskJob, diskData, added, removing, removed, settledCount, rk, retired, gateVars>>
 
 \* `UsenetEngine::add`: inserts job, saves synchronously, spawns `run()`.
 AddJob(e) ==
@@ -152,11 +181,21 @@ AddJob(e) ==
     /\ added' = TRUE
     /\ inMem' = [inMem EXCEPT ![e] = TRUE]
     /\ memState' = [memState EXCEPT ![e] = "importing"]
-    /\ runPc' = [runPc EXCEPT ![e] = "planning"]
+    /\ runPc' = [runPc EXCEPT ![e] = "gate"]
     /\ diskJob' = [diskJob EXCEPT ![e] = "importing"]
-    /\ UNCHANGED <<started, savePending, cancelled, retries, diskData, removing, removed, settledCount, rk, retired>>
+    /\ UNCHANGED <<started, savePending, cancelled, retries, diskData, removing, removed, settledCount, rk, retired, gateVars>>
 
-\* `run()` retry on `PlanError::Unavailable`.
+\* `run()` before each check: `clear_to_go` returns at once when the runtime is not
+\* paused. A paused one parks the task (`Job::held`) until `Resume`.
+GateOpen(e) ==
+    /\ runPc[e] = "gate"
+    /\ ~cancelled[e]
+    /\ ~paused
+    /\ runPc' = [runPc EXCEPT ![e] = "planning"]
+    /\ UNCHANGED <<started, inMem, memState, savePending, cancelled, retries, diskJob, diskData, added, removing, removed, settledCount, rk, retired, gateVars>>
+
+\* `run()` retry on `PlanError::Unavailable`: `continue` goes back to the top of the
+\* loop, which waits at the gate again.
 PlanUnavailableRetry(e) ==
     /\ runPc[e] = "planning"
     /\ ~cancelled[e]
@@ -164,7 +203,8 @@ PlanUnavailableRetry(e) ==
     /\ retries[e] < MaxRetries
     /\ retries' = [retries EXCEPT ![e] = @ + 1]
     /\ savePending' = [savePending EXCEPT ![e] = "importing"]
-    /\ UNCHANGED <<started, inMem, memState, runPc, cancelled, diskJob, diskData, added, removing, removed, settledCount, rk, retired>>
+    /\ runPc' = [runPc EXCEPT ![e] = "gate"]
+    /\ UNCHANGED <<started, inMem, memState, cancelled, diskJob, diskData, added, removing, removed, settledCount, rk, retired, gateVars>>
 
 \* `run()` finishes `plan()` -> updates `j.files` under `jobs` lock, prepares `save()`.
 PlanOkSnapshot(e) ==
@@ -176,7 +216,7 @@ PlanOkSnapshot(e) ==
            savePending' = [savePending EXCEPT ![e] = memState[e]]
        ELSE
            UNCHANGED savePending
-    /\ UNCHANGED <<started, inMem, memState, cancelled, retries, diskJob, diskData, added, removing, removed, settledCount, rk, retired>>
+    /\ UNCHANGED <<started, inMem, memState, cancelled, retries, diskJob, diskData, added, removing, removed, settledCount, rk, retired, gateVars>>
 
 \* `save()` writes `.tmp` and renames to `<id>.json`.
 \* Fixed = TRUE acquires `disk_lock` and re-checks `inMem[e]` before writing.
@@ -190,7 +230,7 @@ SaveFlush(e) ==
                         ELSE diskJob
        ELSE
            diskJob' = [diskJob EXCEPT ![e] = savePending[e]]
-    /\ UNCHANGED <<started, inMem, memState, runPc, cancelled, retries, diskData, added, removing, removed, settledCount, rk, retired>>
+    /\ UNCHANGED <<started, inMem, memState, runPc, cancelled, retries, diskData, added, removing, removed, settledCount, rk, retired, gateVars>>
 
 \* `run()` sets `Downloading` and `download()` reads `job.dir` once.
 StartDownload(e) ==
@@ -204,7 +244,7 @@ StartDownload(e) ==
        ELSE
            /\ runPc' = [runPc EXCEPT ![e] = "done"]
            /\ UNCHANGED <<memState, savePending>>
-    /\ UNCHANGED <<started, inMem, cancelled, retries, diskJob, diskData, added, removing, removed, settledCount, rk, retired>>
+    /\ UNCHANGED <<started, inMem, cancelled, retries, diskJob, diskData, added, removing, removed, settledCount, rk, retired, gateVars>>
 
 \* `download()` writes target file and renames from `.kownip-partial`.
 \* Fixed = TRUE checks `cancel.is_cancelled()` before creating/renaming target files.
@@ -220,17 +260,20 @@ DownloadWriteData(e) ==
            /\ settledCount' = settledCount + 1
        ELSE
            UNCHANGED <<memState, savePending, settledCount>>
-    /\ UNCHANGED <<started, inMem, cancelled, retries, diskJob, added, removing, removed, rk, retired>>
+    /\ UNCHANGED <<started, inMem, cancelled, retries, diskJob, added, removing, removed, rk, retired, gateVars>>
 
 \* Fixed = TRUE: `job.cancel.cancel()` stops `run()` / `download()` at any await
-\* (aborting pending save/download work cleanly without touching disk).
+\* (aborting pending save/download work cleanly without touching disk), also the one
+\* held by a pause (`clear_to_go` waits inside `run_until_cancelled`).
+\* GateCancellable = FALSE: the held task ignores the cancel.
 CancelRun(e) ==
     /\ Fixed
     /\ cancelled[e]
     /\ runPc[e] \in {"planning", "planned", "downloading"}
+                    \union (IF GateCancellable THEN {"gate"} ELSE {})
     /\ runPc' = [runPc EXCEPT ![e] = "done"]
     /\ savePending' = [savePending EXCEPT ![e] = "none"]
-    /\ UNCHANGED <<started, inMem, memState, cancelled, retries, diskJob, diskData, added, removing, removed, settledCount, rk, retired>>
+    /\ UNCHANGED <<started, inMem, memState, cancelled, retries, diskJob, diskData, added, removing, removed, settledCount, rk, retired, gateVars>>
 
 \* Fixed = TRUE: Step 1 of `remove(id, delete_files=TRUE)`:
 \* removes from `self.jobs` and cancels `job.cancel`.
@@ -244,7 +287,7 @@ RemoveStart(e) ==
     /\ memState' = [memState EXCEPT ![e] = "none"]
     /\ cancelled' = [cancelled EXCEPT ![e] = TRUE]
     /\ removing' = [removing EXCEPT ![e] = TRUE]
-    /\ UNCHANGED <<started, runPc, savePending, retries, diskJob, diskData, added, removed, settledCount, rk, retired>>
+    /\ UNCHANGED <<started, runPc, savePending, retries, diskJob, diskData, added, removed, settledCount, rk, retired, gateVars>>
 
 \* Fixed = TRUE: Step 2 of `remove(id, delete_files=TRUE)`:
 \* `task.await` completed (`runPc[e] = "done"` and any `savePending[e]` drained),
@@ -259,7 +302,7 @@ RemoveFinish(e) ==
     /\ removed' = TRUE
     /\ diskJob' = [diskJob EXCEPT ![e] = "none"]
     /\ diskData' = FALSE
-    /\ UNCHANGED <<started, inMem, memState, runPc, savePending, cancelled, retries, added, removing, settledCount, rk, retired>>
+    /\ UNCHANGED <<started, inMem, memState, runPc, savePending, cancelled, retries, added, removing, settledCount, rk, retired, gateVars>>
 
 \* Fixed = FALSE: legacy `remove(id, delete_files=TRUE)` removes from `self.jobs`
 \* and deletes `<id>.json` and `job.dir` without cancelling or awaiting `run()`.
@@ -272,11 +315,11 @@ RemoveLegacy(e) ==
     /\ memState' = [memState EXCEPT ![e] = "none"]
     /\ diskJob' = [x \in Engines |-> "none"]
     /\ diskData' = FALSE
-    /\ UNCHANGED <<started, runPc, savePending, cancelled, retries, added, removing, settledCount, rk, retired>>
+    /\ UNCHANGED <<started, runPc, savePending, cancelled, retries, added, removing, settledCount, rk, retired, gateVars>>
 
 \* The engine loads a saved job state (`start_on` or `adopt`).
 LoadState(st) ==
-    IF st = "importing" THEN "planning"
+    IF st = "importing" THEN "gate"
     ELSE IF st = "downloading" THEN "planned"
     ELSE "done"
 
@@ -290,7 +333,7 @@ RekeyBegin ==
     /\ rk' = "halt"
     /\ started' = [started EXCEPT ![OldKey] = FALSE]
     /\ cancelled' = [cancelled EXCEPT ![OldKey] = TRUE]
-    /\ UNCHANGED <<inMem, memState, runPc, savePending, retries, diskJob, diskData, added, removing, removed, settledCount, retired>>
+    /\ UNCHANGED <<inMem, memState, runPc, savePending, retries, diskJob, diskData, added, removing, removed, settledCount, retired, gateVars>>
 
 \* `rekey` step 2: `halt_and_wait` returns: the tasks it collected stopped.
 RekeyWaited ==
@@ -298,7 +341,7 @@ RekeyWaited ==
     /\ runPc[OldKey] \in {"none", "done"}
     /\ savePending[OldKey] = "none"
     /\ rk' = "waited"
-    /\ UNCHANGED <<started, inMem, memState, runPc, savePending, cancelled, retries, diskJob, diskData, added, removing, removed, settledCount, retired>>
+    /\ UNCHANGED <<started, inMem, memState, runPc, savePending, cancelled, retries, diskJob, diskData, added, removing, removed, settledCount, retired, gateVars>>
 
 \* `rekey` step 3: `retire` (under `disk_lock`: mark retired, move the jobs
 \* the engine holds, delete the other files), the old engine is dropped,
@@ -320,22 +363,44 @@ RekeyMove ==
               ELSE /\ inMem' = [inMem EXCEPT ![OldKey] = started[OldKey] /\ @]
                    /\ memState' = [memState EXCEPT ![OldKey] = IF started[OldKey] THEN @ ELSE "none"]
                    /\ UNCHANGED runPc
-    /\ UNCHANGED <<savePending, cancelled, retries, diskData, added, removing, removed, settledCount>>
+    /\ UNCHANGED <<savePending, cancelled, retries, diskData, added, removing, removed, settledCount, gateVars>>
 
+\* `UsenetRuntime::set_pause`: downloads are held until `Resume`.
+Pause ==
+    /\ ~paused
+    /\ pauses < MaxPauses
+    /\ paused' = TRUE
+    /\ pauses' = pauses + 1
+    /\ UNCHANGED <<started, inMem, memState, runPc, savePending, cancelled, retries, diskJob, diskData, added, removing, removed, settledCount, rk, retired, resumes>>
+
+\* `set_pause(None)`, or a timed pause that has run out.
+Resume ==
+    /\ paused
+    /\ resumes < MaxResumes
+    /\ paused' = FALSE
+    /\ resumes' = resumes + 1
+    /\ UNCHANGED <<started, inMem, memState, runPc, savePending, cancelled, retries, diskJob, diskData, added, removing, removed, settledCount, rk, retired, pauses>>
+
+\* End state. A pause that stays in force may leave a task parked at the gate, as long as
+\* nobody asked it to stop: that is a held download, not a hang.
 Done ==
     /\ added
     /\ rk \in {"idle", "done"}
-    /\ \A e \in Engines : runPc[e] \in {"none", "done"} /\ savePending[e] = "none"
+    /\ \A e \in Engines :
+           (runPc[e] \in {"none", "done"}
+            \/ (paused /\ runPc[e] = "gate" /\ ~cancelled[e]))
+           /\ savePending[e] = "none"
     /\ \A e \in Engines : cancelled[e] => (removed \/ (e = OldKey /\ rk = "done"))
     /\ UNCHANGED vars
 
 Next ==
     \/ \E e \in Engines :
-           StartEngine(e) \/ AddJob(e) \/ PlanUnavailableRetry(e)
+           StartEngine(e) \/ AddJob(e) \/ GateOpen(e) \/ PlanUnavailableRetry(e)
            \/ PlanOkSnapshot(e) \/ SaveFlush(e)
            \/ StartDownload(e) \/ DownloadWriteData(e)
            \/ CancelRun(e) \/ RemoveStart(e) \/ RemoveFinish(e) \/ RemoveLegacy(e)
     \/ RekeyBegin \/ RekeyWaited \/ RekeyMove
+    \/ Pause \/ Resume
     \/ Done
 
 Spec == Init /\ [][Next]_vars
@@ -346,7 +411,7 @@ Spec == Init /\ [][Next]_vars
 \* A cancelled task does not count: it stops at its next await and writes
 \* nothing (DownloadWriteData and SaveFlush need it not cancelled or held).
 SingleEngineRunsJob ==
-    Cardinality({e \in Engines : runPc[e] \in {"planning", "planned", "downloading"}
+    Cardinality({e \in Engines : runPc[e] \in {"gate", "planning", "planned", "downloading"}
                                  /\ ~cancelled[e]}) <= 1
 
 \* `on_settled` fires at most once for the job.
