@@ -111,7 +111,6 @@ async fn poll_once<F: std::future::Future>(
 /// Each round shows it with a chance of one half on the unfixed code, so a pass of the
 /// forty rounds on it is one in 2^40. Found by `docs/tla/UsenetDownloadControls.tla`
 /// (`UsenetDownloadControlsOld.cfg`, `ReleasedOnlyWhenOpen`).
-#[ignore = "open finding: the wait returns when its timer fires, even if a newer pause was set; remove this when `Gate::wait_open` reads the pause again after the timer"]
 #[tokio::test(start_paused = true)]
 async fn a_pause_set_as_the_timer_of_an_older_one_fires_is_waited_out() {
     for round in 0..40 {

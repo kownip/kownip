@@ -35,16 +35,21 @@
 (*                                                                         *)
 (* `Gate::wait_open` is `Chk` (read the pause; mark it seen), `Wake` (a    *)
 (* `set` was made since: read again), `Fire` (the timer of a timed pause   *)
-(* fired). `set` is `SetPause`: it replaces the pause and bumps the        *)
-(* version a waiter compares with the one it saw. The select! of the code  *)
+(* fired). `Gate::set` is `SetNone`, `SetIndef`, `SetTimed`: a set that    *)
+(* changes the pause replaces it and bumps the version a waiter compares   *)
+(* with the one it saw; a set of the value already set wakes no one        *)
+(* (`send_if_modified`), so it is no step here. The select! of the code    *)
 (* picks any ready branch, so `Fire` and `Wake` may both be enabled.       *)
 (*                                                                         *)
-(* Recheck = TRUE: the wait reads the pause again when its timer fires and *)
-(* returns only when the pause is over (the doc comment of `wait_open`: "A *)
-(* new pause set while waiting is waited out too").                        *)
-(* Recheck = FALSE: the code at ec86191c. `sleep(left) => return` returns  *)
-(* at once, whatever was set since. `UsenetDownloadControlsOld.cfg`        *)
-(* breaks `ReleasedOnlyWhenOpen` with it.                                  *)
+(* Recheck = TRUE: the code since the fix `fix(download): wait out a pause *)
+(* set as an older timer fires`. When the timer fires the wait returns     *)
+(* only if the pause in the channel is still the `Pause::Until(at)` it     *)
+(* slept for (a comparison of the value, not of the clock); any other      *)
+(* pause goes round the loop (`Chk`) and is waited out (the doc comment of *)
+(* `wait_open`: "A new pause set while waiting is waited out too").        *)
+(* Recheck = FALSE: the code before the fix (up to 9f1da217).              *)
+(* `sleep(left) => return` returns at once, whatever was set since.        *)
+(* `UsenetDownloadControlsOld.cfg` breaks `ReleasedOnlyWhenOpen` with it.  *)
 (*                                                                         *)
 (* ParkReleases = FALSE: the gate sits inside the slot of a fetch: a fetch *)
 (* the pause finds keeps its slot, and finishes only once the gate opens.  *)
@@ -187,9 +192,10 @@ DlHeld == Cardinality({d \in Downloads : fq[d] = "hold"}) + SumDr(Downloads)
 
 \* ---- The environment: the administrator and the clock ----
 
-\* `Gate::set(None)`: resume by hand.
+\* `Gate::set(None)`: resume by hand. Setting the pause that is set wakes no one.
 SetNone ==
     /\ ver < MaxGateEvents
+    /\ pause # "none"
     /\ pause' = "none" /\ until' = 0
     /\ ver' = ver + 1
     /\ UNCHANGED <<now, timers, lim, lev, ph, w, seen, wat, fq, dr, buf, act, held,
@@ -198,6 +204,7 @@ SetNone ==
 \* `Gate::set(Some(Pause::Indefinite))`.
 SetIndef ==
     /\ ver < MaxGateEvents
+    /\ pause # "indef"
     /\ pause' = "indef" /\ until' = 0
     /\ ver' = ver + 1
     /\ UNCHANGED <<now, timers, lim, lev, ph, w, seen, wat, fq, dr, buf, act, held,
@@ -207,6 +214,7 @@ SetIndef ==
 SetTimed(at) ==
     /\ ver < MaxGateEvents
     /\ timers < MaxTimers
+    /\ ~(pause = "timed" /\ until = at)
     /\ pause' = "timed" /\ until' = at
     /\ ver' = ver + 1
     /\ timers' = timers + 1
@@ -365,14 +373,15 @@ Wake(d) ==
     /\ UNCHANGED <<pause, until, now, ver, timers, lim, lev, ph, seen, fq, dr, buf,
                    act, held, partial, reads, cx, oph, free, acts, bad>>
 
-\* `sleep(left)` fired. The code returns at once (`Recheck = FALSE`).
+\* `sleep(left)` fired. With `Recheck` the wait returns only when the channel still
+\* holds the `Pause::Until(at)` it slept for, else it goes round to `Chk`; without it
+\* (the code before the fix) it returns at once.
 Fire(d) ==
     /\ ph[d] \in ParkedPhases /\ w[d] = "timed" /\ now >= wat[d]
-    /\ IF Recheck
-       THEN /\ w' = [w EXCEPT ![d] = "chk"]
-            /\ UNCHANGED bad
-       ELSE /\ w' = [w EXCEPT ![d] = "done"]
-            /\ bad' = (bad \/ IsPaused)
+    /\ LET stillThatPause == pause = "timed" /\ until = wat[d]
+           returns == ~Recheck \/ stillThatPause
+       IN /\ w' = [w EXCEPT ![d] = IF returns THEN "done" ELSE "chk"]
+          /\ bad' = (bad \/ (returns /\ IsPaused))
     /\ wat' = [wat EXCEPT ![d] = 0]
     /\ UNCHANGED <<pause, until, now, ver, timers, lim, lev, ph, seen, fq, dr, buf,
                    act, held, partial, reads, cx, oph, free, acts>>

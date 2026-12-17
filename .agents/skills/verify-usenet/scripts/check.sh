@@ -37,6 +37,8 @@ models=(
     # Safety of the pause and the speed limit (2 downloads), then its liveness (1 download).
     "UsenetDownloadControls:docs/tla/UsenetDownloadControls.tla:docs/tla/UsenetDownloadControls.cfg"
     "UsenetDownloadControls:docs/tla/UsenetDownloadControls.tla:docs/tla/UsenetDownloadControlsLive.cfg"
+    # Two timed pauses (1 download): a newer timed pause set as the older timer fires is waited out.
+    "UsenetDownloadControls:docs/tla/UsenetDownloadControls.tla:docs/tla/UsenetDownloadControlsNewerTimer.cfg"
 )
 
 
@@ -75,7 +77,7 @@ must_fail=(
     "UsenetDownloaderJobs:docs/tla/UsenetDownloaderJobs.tla:docs/tla/UsenetDownloaderJobsUnlockedRekey.cfg:SingleEngineRunsJob"
     "UsenetDownloaderJobs:docs/tla/UsenetDownloaderJobs.tla:docs/tla/UsenetDownloaderJobsMoveAll.cfg:RemovedJobNeverResurrectsOnDisk"
     "UsenetDownloaderJobs:docs/tla/UsenetDownloaderJobs.tla:docs/tla/UsenetDownloaderJobsHeldUncancellable.cfg:Deadlock"
-    # UsenetDownloadControlsOld.cfg is the code at ec86191c (open finding, see SKILL.md).
+    # UsenetDownloadControlsOld.cfg is the code before the stale-timer fix (a resolved finding, see SKILL.md).
     "UsenetDownloadControls:docs/tla/UsenetDownloadControls.tla:docs/tla/UsenetDownloadControlsOld.cfg:ReleasedOnlyWhenOpen"
     "UsenetDownloadControls:docs/tla/UsenetDownloadControls.tla:docs/tla/UsenetDownloadControlsParkHolds.cfg:ParkedHoldNothing"
 )
