@@ -101,7 +101,8 @@
       a.dl-link { text-decoration: none; }
       a.dl-link:hover { text-decoration: underline; text-underline-offset: 3px; }
       a.dl-link:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 2px; border-radius: var(--radius-item); }
-      .dl-chips { display: flex; gap: 4px; overflow: hidden; }
+      /* Chips wrap to a new line rather than being cut: a narrow Formats column showed `Repack` as `Repacl`. */
+      .dl-chips { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
       :is(.dl-cf, .dl-lang) {
         display: inline-flex; flex: none; align-items: center; gap: 6px; max-width: 100%; height: 22px; padding: 0 8px;
         overflow: hidden; border-radius: var(--radius-control); font-size: var(--fs-xs); white-space: nowrap; text-overflow: ellipsis;
