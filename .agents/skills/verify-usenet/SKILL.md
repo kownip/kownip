@@ -7,11 +7,11 @@ description: "Formally verify kownip's Usenet engine (NNTP connection pool, prio
 
 This skill formally verifies the high-consequence concurrency and state-machine invariants of `moss-usenet` (`crates/usenet/`) and the built-in Usenet downloader (`crates/download/src/engine_usenet/`) using bounded TLA+ models checked by TLC.
 
-**Sync commit:** `72ae7bd6`
+**Sync commit:** `b4962fd1`
 
 ## When this skill applies
 
-Run `git diff --name-only 72ae7bd6..HEAD` (and `git status --short` for uncommitted edits). If any file listed in the **Coverage record** below changed, follow this skill before calling the change done.
+Run `git diff --name-only b4962fd1..HEAD` (and `git status --short` for uncommitted edits). If any file listed in the **Coverage record** below changed, follow this skill before calling the change done.
 
 ## Coverage record
 
@@ -108,7 +108,7 @@ Findings 1 to 5 of the initial TLA+ pass were fixed (through `43a92963`) in `b7b
 
 ## How to handle a change or a failure
 
-1. **Check for drift first**: Run `git diff 72ae7bd6..HEAD -- crates/usenet/src/nntp/ crates/usenet/src/reader/ crates/download/src/engine_usenet/ crates/acquisition/src/usenet_health.rs crates/acquisition/src/downloaders.rs`. Inspect every changed lock scope, await point, guard condition, or state transition against the corresponding TLA+ action.
+1. **Check for drift first**: Run `git diff b4962fd1..HEAD -- crates/usenet/src/nntp/ crates/usenet/src/reader/ crates/download/src/engine_usenet/ crates/acquisition/src/usenet_health.rs crates/acquisition/src/downloaders.rs`. Inspect every changed lock scope, await point, guard condition, or state transition against the corresponding TLA+ action.
 2. **Update the model to match the code**: Every TLA+ action must remain 1-to-1 with an indivisible step in Rust (one mutex critical section or one atomic operation). If the code splits a lock into two, split the TLA+ action into two; if the code removes a guard, remove it in the model.
 3. **Run `check.sh` and inspect with `/statechart`**:
    - **Real bug vs modeling error**: Walk the shortest counterexample line by line against the Rust code. If every step in the counterexample is reachable in the Rust code (e.g. a real await point or lock release allows that interleaving), **it is a real bug** — fix the Rust code (or report the finding). Only adjust the model if a step is genuinely impossible in Rust (and cite the exact lock/ownership invariant that prevents it).
