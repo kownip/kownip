@@ -211,8 +211,10 @@ pub struct UsenetEngine {
     budget: Budget,
     folder: PathBuf,
     jobs: Mutex<BTreeMap<String, Job>>,
-    /// Serializes `<id>.json` writes and deletes (`disk_lock` -> `jobs`, never reverse).
-    disk_lock: Mutex<()>,
+    /// Serializes `<id>.json` writes and deletes (`disk_lock` -> `jobs`, never
+    /// reverse). Holds `true` once [`UsenetEngine::retire`] moved the saved
+    /// jobs away: the engine then saves and adds nothing.
+    disk_lock: Mutex<bool>,
     applied: Mutex<Server>,
     retry_delays: Mutex<Vec<Duration>>,
     stopped: tokio_util::sync::CancellationToken,
@@ -350,7 +352,7 @@ impl UsenetEngine {
             budget,
             folder,
             jobs: Mutex::new(BTreeMap::new()),
-            disk_lock: Mutex::new(()),
+            disk_lock: Mutex::new(false),
             applied: Mutex::new(server.clone()),
             retry_delays: Mutex::new(PROVIDER_RETRY_DELAYS.to_vec()),
             stopped: tokio_util::sync::CancellationToken::new(),
@@ -364,6 +366,22 @@ impl UsenetEngine {
 
     pub(super) fn halt(&self) {
         self.stopped.cancel();
+    }
+
+    /// Halts the engine and waits until every job task stopped, so nothing
+    /// writes the engine's saved jobs any more (see [`UsenetRuntime::rekey`]).
+    pub(super) async fn halt_and_wait(&self) {
+        self.stopped.cancel();
+        let tasks: Vec<_> = self
+            .jobs
+            .lock()
+            .expect("jobs")
+            .values()
+            .filter_map(|j| j.task.clone())
+            .collect();
+        for task in tasks {
+            task.await;
+        }
     }
 
     /// Updates fast-start and client settings for this engine.
@@ -439,6 +457,14 @@ impl UsenetEngine {
         nzb::parse(&xml).map_err(err)?;
         let id = moss_platform::random::uuid_v4();
         let dir = self.folder.join(safe(category)).join(safe(name));
+        // The insert and the first save are one step under `disk_lock`, so a
+        // rekey moves the job with its saved file, or the add is refused.
+        let disk = self.disk_lock.lock().expect("disk lock");
+        if *disk {
+            return Err(Error::Refused(
+                "the provider account changed; send the download again".into(),
+            ));
+        }
         self.jobs.lock().expect("jobs").insert(
             id.clone(),
             Job {
@@ -463,7 +489,8 @@ impl UsenetEngine {
                 task: None,
             },
         );
-        self.save(&id);
+        self.write(&id);
+        drop(disk);
         self.spawn_run(&id);
         Ok(id)
     }
@@ -644,7 +671,16 @@ impl UsenetEngine {
     }
 
     fn save(&self, id: &str) {
-        let _disk = self.disk_lock.lock().expect("disk lock");
+        let disk = self.disk_lock.lock().expect("disk lock");
+        if *disk {
+            return;
+        }
+        self.write(id);
+        drop(disk);
+    }
+
+    /// Writes `<id>.json`. The caller holds `disk_lock`.
+    fn write(&self, id: &str) {
         let saved = {
             let jobs = self.jobs.lock().expect("jobs");
             let Some(j) = jobs.get(id) else { return };
@@ -692,6 +728,30 @@ impl UsenetEngine {
     }
 
     fn resume(self: &Arc<Self>) {
+        self.load(None);
+    }
+
+    /// Retires the engine for [`UsenetRuntime::rekey`]: from now on it saves
+    /// and adds nothing, and the saved jobs it still holds move to `to`. A job
+    /// that a `remove` let go of is not moved (its file is deleted). Call
+    /// after [`UsenetEngine::halt_and_wait`]. Returns the ids moved.
+    pub(super) fn retire(&self, to: &Path) -> std::io::Result<HashSet<String>> {
+        let mut retired = self.disk_lock.lock().expect("disk lock");
+        *retired = true;
+        let held: HashSet<String> = self.jobs.lock().expect("jobs").keys().cloned().collect();
+        runtime::move_jobs(&self.jobs_dir(), to, Some(&held))
+    }
+
+    /// Loads the saved jobs `ids` that this engine does not hold yet (jobs
+    /// moved here from another provider key by [`UsenetRuntime::rekey`]),
+    /// and starts the unfinished ones.
+    pub(super) fn adopt(self: &Arc<Self>, ids: &HashSet<String>) {
+        self.load(Some(ids));
+    }
+
+    /// Loads the saved jobs (`only` those, when set) that the engine does
+    /// not hold yet, and starts the unfinished ones.
+    fn load(self: &Arc<Self>, only: Option<&HashSet<String>>) {
         let Ok(entries) = std::fs::read_dir(self.jobs_dir()) else {
             return;
         };
@@ -708,6 +768,11 @@ impl UsenetEngine {
             else {
                 continue;
             };
+            if only.is_some_and(|ids| !ids.contains(&id))
+                || self.jobs.lock().expect("jobs").contains_key(&id)
+            {
+                continue;
+            }
             let Ok(saved) = std::fs::read(&path)
                 .map_err(|e| e.to_string())
                 .and_then(|b| serde_json::from_slice::<Saved>(&b).map_err(|e| e.to_string()))

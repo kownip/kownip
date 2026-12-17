@@ -12,6 +12,9 @@ pub enum Error {
     /// The database failed.
     #[error(transparent)]
     Db(#[from] db::Error),
+    /// A pattern names custom formats that do not exist.
+    #[error("naming: unknown custom formats")]
+    UnknownFormats(Vec<moss_release::naming::FormatRef>),
     /// The stored settings are not valid JSON for a [`Config`].
     #[error("naming: stored config: {0}")]
     Corrupt(String),
@@ -46,10 +49,35 @@ impl Store {
         }
     }
 
-    /// Saves `config`, replacing any earlier one.
+    /// Saves `config`, replacing any earlier one. `UnknownFormats` when a
+    /// pattern names a custom format that does not exist (names match
+    /// ignoring case); checked in the write's transaction, so a format
+    /// rename or delete cannot slip in between.
     pub async fn put(&self, config: &Config, now: Timestamp) -> Result<(), Error> {
         let body = serde_json::to_string(config).expect("a config is JSON");
         let mut tx = self.db.begin().await?;
+        let refs = config.format_refs();
+        if !refs.is_empty() {
+            let rows = self
+                .db
+                .query("SELECT body FROM custom_formats")
+                .fetch_all_tx(&mut tx)
+                .await?;
+            let mut names = Vec::with_capacity(rows.len());
+            for row in &rows {
+                let body: String = row.get("body")?;
+                let format: moss_release::CustomFormat =
+                    serde_json::from_str(&body).map_err(|e| Error::Corrupt(e.to_string()))?;
+                names.push(format.name.trim().to_string());
+            }
+            let unknown: Vec<_> = refs
+                .into_iter()
+                .filter(|r| !names.iter().any(|n| n.eq_ignore_ascii_case(&r.name)))
+                .collect();
+            if !unknown.is_empty() {
+                return Err(Error::UnknownFormats(unknown));
+            }
+        }
         self.db
             .query("DELETE FROM naming_config WHERE id = 1")
             .execute_tx(&mut tx)

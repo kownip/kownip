@@ -291,6 +291,8 @@ export function refusalFor(error: unknown): Problem {
     }
     if (error.code === 'unknown_format') return { field: 'scores', text: 'A format with a score no longer exists. Close the editor and open it again.' }
     if (error.code === 'invalid_size_limits') return { text: error.message }
+    if (error.code === 'profile_in_use') return { text: 'Something uses this profile now. Close this and try again.' }
+    if (error.code === 'invalid_replacement') return { text: 'The profile you picked is gone. Pick another one.' }
   }
   return { text: describeError(error, '').message }
 }

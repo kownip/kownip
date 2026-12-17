@@ -3168,6 +3168,7 @@ dependencies = [
  "moss-release",
  "moss-scan",
  "moss-vodengine",
+ "proptest",
  "regex",
  "reqwest 0.12.28",
  "serde",
@@ -3514,6 +3515,7 @@ dependencies = [
 name = "moss-release"
 version = "0.1.0"
 dependencies = [
+ "proptest",
  "regex",
  "serde",
  "thiserror 2.0.21",

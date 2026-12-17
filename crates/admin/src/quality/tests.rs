@@ -390,3 +390,172 @@ async fn a_profile_keeps_its_format_scores_and_refuses_unknown_formats() {
         "a refused update changes nothing"
     );
 }
+
+/// The server default profile is stored, not "the first by name": the first
+/// profile made becomes it, and no rename moves it.
+#[tokio::test]
+async fn the_first_profile_is_the_default_and_a_rename_keeps_it() {
+    let db = dbtest::open_test_db().await;
+    let store = Store::new(db.db().clone());
+    let app = router(store.clone());
+    let url = "/api/v1/admin/quality-profiles";
+    let (_, zeta) = call(&app, Method::POST, url, Some(profile("Zeta")), ADMIN).await;
+    let (_, beta) = call(&app, Method::POST, url, Some(profile("Beta")), ADMIN).await;
+    let zeta = zeta["id"].as_str().unwrap().to_string();
+    let beta = beta["id"].as_str().unwrap().to_string();
+    assert_eq!(store.default_profile().await.unwrap(), Some(zeta.clone()));
+
+    // Renames that change the name order change nothing.
+    for (id, name) in [(&zeta, "Alpha"), (&beta, "Aaa"), (&zeta, "zzz")] {
+        let (status, body) = call(
+            &app,
+            Method::PUT,
+            &format!("{url}/{id}"),
+            Some(profile(name)),
+            ADMIN,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(store.default_profile().await.unwrap(), Some(zeta.clone()));
+    }
+}
+
+/// A profile that something uses is not deleted without a replacement; with
+/// one, every reference moves to it in the same step.
+#[tokio::test]
+async fn a_profile_in_use_needs_a_replacement_to_be_deleted() {
+    let db = dbtest::open_test_db().await;
+    let store = Store::new(db.db().clone());
+    let app = router(store.clone());
+    let url = "/api/v1/admin/quality-profiles";
+    let (_, old) = call(&app, Method::POST, url, Some(profile("Old")), ADMIN).await;
+    let (_, new) = call(&app, Method::POST, url, Some(profile("New")), ADMIN).await;
+    let old = old["id"].as_str().unwrap().to_string();
+    let new = new["id"].as_str().unwrap().to_string();
+    db.db()
+        .query(
+            "INSERT INTO requests (id, user_id, metadata_id, kind, library_id, profile_id, state, created_at, updated_at) \
+             VALUES ('r1', 'u1', 'm1', 'movie', 'l1', ?, 'wanted', 1, 1)",
+        )
+        .bind(old.as_str())
+        .execute(db.db())
+        .await
+        .unwrap();
+
+    // In use: the server default and one request.
+    let (status, usage) = call(
+        &app,
+        Method::GET,
+        &format!("{url}/{old}/usage"),
+        None,
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{usage}");
+    assert_eq!(usage["server_default"], json!(true));
+    assert_eq!(usage["requests"], json!(1));
+    let (status, err) = call(&app, Method::DELETE, &format!("{url}/{old}"), None, ADMIN).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{err}");
+    assert_eq!(err["error"]["code"], json!("profile_in_use"));
+    assert_eq!(err["error"]["details"]["requests"], json!(1));
+
+    // A replacement that is the profile itself, or none, is refused.
+    for bad in [old.as_str(), "nope"] {
+        let (status, err) = call(
+            &app,
+            Method::DELETE,
+            &format!("{url}/{old}?replacement={bad}"),
+            None,
+            ADMIN,
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{err}");
+        assert_eq!(err["error"]["code"], json!("invalid_replacement"));
+    }
+
+    let (status, _) = call(
+        &app,
+        Method::DELETE,
+        &format!("{url}/{old}?replacement={new}"),
+        None,
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(store.default_profile().await.unwrap(), Some(new.clone()));
+    let row = db
+        .db()
+        .query("SELECT profile_id FROM requests WHERE id = 'r1'")
+        .fetch_one(db.db())
+        .await
+        .unwrap();
+    assert_eq!(row.get::<String>("profile_id").unwrap(), new);
+
+    // The last profile, used by nothing but the default, may go.
+    db.db().execute("DELETE FROM requests").await.unwrap();
+    let (status, err) = call(&app, Method::DELETE, &format!("{url}/{new}"), None, ADMIN).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{err}");
+    assert_eq!(store.default_profile().await.unwrap(), None);
+}
+
+/// A naming pattern names a format by its name, so a rename rewrites the
+/// pattern in the same step, a name a pattern cannot hold is refused, and a
+/// format a pattern names is not deleted.
+#[tokio::test]
+async fn a_format_rename_rewrites_the_naming_patterns_that_name_it() {
+    let db = dbtest::open_test_db().await;
+    let app = router(Store::new(db.db().clone()));
+    let naming = moss_acquisition::naming::Store::new(db.db().clone());
+    let id = make_format(&app, "HDR").await;
+    let other = make_format(&app, "DV").await;
+    let config = moss_release::naming::Config {
+        movie_file: "{Movie Title} {Custom Format:hdr} {[Custom Formats:-HDR,DV]}".into(),
+        ..Default::default()
+    };
+    naming
+        .put(&config, moss_platform::timestamp::Timestamp::now())
+        .await
+        .unwrap();
+
+    let uri = format!("{FORMATS}/{id}");
+    let (status, put) = call(&app, Method::PUT, &uri, Some(format("HDR10")), ADMIN).await;
+    assert_eq!(status, StatusCode::OK, "{put}");
+    assert_eq!(
+        naming.get().await.unwrap().movie_file,
+        "{Movie Title} {Custom Format:HDR10} {[Custom Formats:-HDR10,DV]}"
+    );
+
+    // A name a pattern cannot hold is refused, and nothing changes.
+    let (status, err) = call(&app, Method::PUT, &uri, Some(format("HDR/DV")), ADMIN).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{err}");
+    assert_eq!(err["error"]["code"], "format_in_naming");
+    let (_, read) = call(&app, Method::GET, &uri, None, ADMIN).await;
+    assert_eq!(read["name"], "HDR10");
+
+    // A format a pattern names is not deleted; one no pattern names is.
+    let (status, err) = call(&app, Method::DELETE, &uri, None, ADMIN).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{err}");
+    assert_eq!(err["error"]["details"]["patterns"], json!(["movie_file"]));
+    naming
+        .put(
+            &moss_release::naming::Config::default(),
+            moss_platform::timestamp::Timestamp::now(),
+        )
+        .await
+        .unwrap();
+    let (status, _) = call(&app, Method::DELETE, &uri, None, ADMIN).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    // A naming save that names a format that does not exist is refused.
+    let unknown = moss_release::naming::Config {
+        movie_file: "{Movie Title} {Custom Format:HDR10}".into(),
+        ..Default::default()
+    };
+    assert!(matches!(
+        naming
+            .put(&unknown, moss_platform::timestamp::Timestamp::now())
+            .await,
+        Err(moss_acquisition::naming::Error::UnknownFormats(_))
+    ));
+    let _ = other;
+}

@@ -119,21 +119,22 @@ pub(super) fn media_facts(tracks: &[Track], bit_depth: Option<u8>) -> Option<Med
     })
 }
 
-/// The formats a file is held against, built once per plan.
+/// The formats a file is held against, built once per plan. Matched by id,
+/// as everywhere else; only the name that goes into the file name is a name.
 pub(super) struct Formats {
     set: FormatSet,
-    /// Names of the formats flagged "include in name".
-    included: Vec<String>,
+    /// `(id, name)` of the formats flagged "include in name".
+    included: Vec<(String, String)>,
 }
 
 impl Formats {
-    pub(super) fn new(formats: &[CustomFormat]) -> Formats {
+    pub(super) fn new(formats: &[(String, CustomFormat)]) -> Formats {
         Formats {
-            set: FormatSet::new(formats.iter().map(|f| (f.name.as_str(), f))),
+            set: FormatSet::new(formats.iter().map(|(id, f)| (id.as_str(), f))),
             included: formats
                 .iter()
-                .filter(|f| f.include_in_name)
-                .map(|f| f.name.clone())
+                .filter(|(_, f)| f.include_in_name)
+                .map(|(id, f)| (id.clone(), f.name.clone()))
                 .collect(),
         }
     }
@@ -159,8 +160,8 @@ pub(super) fn file_info(
     let custom_formats = formats
         .included
         .iter()
-        .filter(|name| matched.iter().any(|m| m == name))
-        .cloned()
+        .filter(|(id, _)| matched.iter().any(|m| m == id))
+        .map(|(_, name)| name.clone())
         .collect();
     // An unknown quality still has a title, as in Radarr (`Unknown`).
     let quality = Some(QualityName {

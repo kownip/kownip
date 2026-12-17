@@ -51,10 +51,11 @@ struct Answer {
     items: Result<Vec<DownloadItem>, String>,
 }
 
-/// The clients' answers for a set of grabs.
+/// The clients' answers for a set of grabs, by client and the category the
+/// grabs were sent with.
 #[derive(Default)]
 pub struct Activity {
-    answers: HashMap<String, Answer>,
+    answers: HashMap<(String, Option<String>), Answer>,
 }
 
 /// One grab as its client sees it.
@@ -77,9 +78,13 @@ impl Activity {
         usenet: Option<&std::sync::Arc<moss_download::engine_usenet::UsenetRuntime>>,
         grabs: impl IntoIterator<Item = &'g GrabRecord>,
     ) -> Result<Activity, StoreError> {
-        let mut answers: HashMap<String, Answer> = HashMap::new();
-        for client_id in grabs.into_iter().filter_map(|g| g.client_id.as_deref()) {
-            if answers.contains_key(client_id) {
+        let mut answers: HashMap<(String, Option<String>), Answer> = HashMap::new();
+        for g in grabs {
+            let Some(client_id) = g.client_id.as_deref() else {
+                continue;
+            };
+            let key = (client_id.to_string(), g.category.clone());
+            if answers.contains_key(&key) {
                 continue;
             }
             let answer = match clients.get_client(client_id).await {
@@ -87,7 +92,7 @@ impl Activity {
                     let kind = stored.settings.client_kind();
                     let adapter = moss_download::build_with(
                         kind,
-                        stored.settings.connection(&stored.secret),
+                        g.connection(&stored),
                         http.clone(),
                         usenet,
                     );
@@ -102,14 +107,17 @@ impl Activity {
                 },
                 Err(e) => return Err(e),
             };
-            answers.insert(client_id.to_string(), answer);
+            answers.insert(key, answer);
         }
         Ok(Activity { answers })
     }
 
     /// What the client of `g` says about it.
     pub fn look(&self, g: &GrabRecord) -> Look<'_> {
-        let answer = g.client_id.as_deref().and_then(|c| self.answers.get(c));
+        let answer = g
+            .client_id
+            .as_ref()
+            .and_then(|c| self.answers.get(&(c.clone(), g.category.clone())));
         let Some(answer) = answer else {
             return Look {
                 live: None,

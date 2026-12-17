@@ -1607,10 +1607,10 @@ pub struct NewRequest {
     /// The titles_metadata row of a film or a series.
     pub metadata_id: String,
     /// The library it goes into; empty takes the default library of the
-    /// title's kind (the first by name the caller may see).
+    /// title's kind (see [`Requests::default_library`]).
     pub library_id: String,
     /// The quality profile; `None` takes the library's default profile,
-    /// else the first by name.
+    /// else the server's default profile.
     pub profile_id: Option<String>,
     /// One season (series only), with `episodes`.
     pub season: Option<u32>,
@@ -1807,8 +1807,9 @@ pub struct OptionDefaults {
 }
 
 /// The profile of a request or title that names none: the library's
-/// default (`defaults`), else the first quality profile by name. `None`
-/// when there is no profile at all.
+/// default (`defaults`), else the server's default profile. `None` when
+/// there is no profile at all. Never chosen by name, so a rename changes
+/// nothing.
 pub async fn default_profile_id(
     quality: &QualityStore,
     defaults: Option<&crate::clients::store::Store>,
@@ -1823,13 +1824,39 @@ pub async fn default_profile_id(
             return Ok(Some(id));
         }
     }
-    Ok(quality
-        .list_profiles()
-        .await
-        .map_err(|e| e.to_string())?
-        .into_iter()
-        .next()
-        .map(|p| p.id))
+    quality.default_profile().await.map_err(|e| e.to_string())
+}
+
+/// The ids of the open requests (pending, wanted or grabbed) whose
+/// options pin the download client `client_id`. A delete of the client, or
+/// a change of its protocol, is refused while there are some: their grabs
+/// would fail.
+pub async fn requests_pinning(
+    db: &moss_platform::db::Db,
+    client_id: &str,
+) -> Result<Vec<String>, moss_platform::db::Error> {
+    let rows = db
+        .query(
+            "SELECT id, options FROM requests WHERE state IN (?, ?, ?) AND options IS NOT NULL \
+             ORDER BY created_at, id",
+        )
+        .bind(state::PENDING)
+        .bind(state::WANTED)
+        .bind(state::GRABBED)
+        .fetch_all(db)
+        .await?;
+    let mut out = Vec::new();
+    for row in &rows {
+        let options: String = row.get("options")?;
+        let pinned = serde_json::from_str::<TitleOptions>(&options)
+            .ok()
+            .and_then(|o| o.client_id)
+            .is_some_and(|c| c == client_id);
+        if pinned {
+            out.push(row.get("id")?);
+        }
+    }
+    Ok(out)
 }
 
 /// Whether `err` is a unique-index violation (here: a second open request
@@ -2239,8 +2266,36 @@ impl Requests {
         }
     }
 
+    /// The default library of a title of `title_kind` among `libraries`
+    /// (the ones `actor` may see, from [`Self::libraries_for`]): the stored
+    /// default of that kind when it is among them, else the only one. `None`
+    /// when there is no such library or the choice is not clear: the
+    /// request must then name one. Never chosen by name, so a rename changes
+    /// nothing.
+    async fn default_library(
+        &self,
+        title_kind: &str,
+        libraries: &[LibraryInfo],
+    ) -> Result<Option<String>, RequestError> {
+        let kind = if title_kind == moss_catalog::TITLE_MOVIE {
+            "movies"
+        } else {
+            "shows"
+        };
+        if let Some(store) = &self.defaults {
+            let stored = store.default_library(kind).await.map_err(store_err)?;
+            if let Some(id) = stored.filter(|id| libraries.iter().any(|l| &l.id == id)) {
+                return Ok(Some(id));
+            }
+        }
+        Ok(match libraries {
+            [only] => Some(only.id.clone()),
+            _ => None,
+        })
+    }
+
     /// The libraries of a title of `title_kind` that `actor` may see, by
-    /// name. The first is the default library.
+    /// name (for display only; [`Self::default_library`] picks the default).
     async fn libraries_for(
         &self,
         actor: &Actor,
@@ -2517,14 +2572,18 @@ impl Requests {
             }
         };
         let library_id = if new.library_id.is_empty() {
-            self.libraries_for(actor, &title.kind)
-                .await?
-                .into_iter()
-                .next()
-                .map(|l| l.id)
-                .ok_or(RequestError::Invalid(
+            let libraries = self.libraries_for(actor, &title.kind).await?;
+            if libraries.is_empty() {
+                return Err(RequestError::Invalid(
                     "library_id",
                     "no library of the title's kind is open to you".into(),
+                ));
+            }
+            self.default_library(&title.kind, &libraries)
+                .await?
+                .ok_or(RequestError::Invalid(
+                    "library_id",
+                    "no default library is set for the title's kind; name a library".into(),
                 ))?
         } else {
             if let Some(visible) = self.visible(actor).await? {
@@ -2985,12 +3044,9 @@ impl Requests {
             }
         };
         let mut libraries = Vec::new();
-        for (i, l) in self
-            .libraries_for(actor, &title.kind)
-            .await?
-            .into_iter()
-            .enumerate()
-        {
+        let open = self.libraries_for(actor, &title.kind).await?;
+        let default_library = self.default_library(&title.kind, &open).await?;
+        for l in open {
             let profile_id = default_profile_id(&self.quality, self.defaults.as_ref(), &l.id)
                 .await
                 .map_err(RequestError::Store)?;
@@ -3000,16 +3056,19 @@ impl Requests {
                 self.known_seasons(metadata_id, Some(&l.id)).await?
             };
             libraries.push(LibraryChoice {
+                default: default_library.as_deref() == Some(l.id.as_str()),
                 id: l.id,
                 name: l.name,
                 profile_id,
-                default: i == 0,
                 seasons,
             });
         }
-        let default_library = libraries.first().map(|l| l.id.clone());
-        let default_profile = libraries.first().and_then(|l| l.profile_id.clone());
-        let seasons = match libraries.first() {
+        let chosen = libraries.iter().find(|l| l.default);
+        let default_profile = match chosen {
+            Some(l) => l.profile_id.clone(),
+            None => self.quality.default_profile().await.map_err(store_err)?,
+        };
+        let seasons = match chosen {
             Some(l) => l.seasons.clone(),
             None if !movie => self.known_seasons(metadata_id, None).await?,
             None => Vec::new(),

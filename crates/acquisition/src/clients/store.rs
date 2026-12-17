@@ -25,6 +25,9 @@ pub enum Error {
     /// Another row has that name (or, for a mapping, that host and folder).
     #[error("acquisition: name taken")]
     Taken,
+    /// A library of another kind than the one asked for.
+    #[error("acquisition: library of another kind")]
+    WrongKind,
     /// The database failed.
     #[error(transparent)]
     Db(#[from] db::Error),
@@ -39,6 +42,15 @@ pub enum Error {
         /// What was wrong.
         message: String,
     },
+}
+
+/// The `acquisition_defaults` column of the default library of `kind`.
+fn default_library_column(kind: &str) -> Result<&'static str, Error> {
+    match kind {
+        "movies" => Ok("movies_library_id"),
+        "shows" => Ok("shows_library_id"),
+        _ => Err(Error::WrongKind),
+    }
 }
 
 /// The download clients' names now, by id. A grab keeps the name its client
@@ -613,6 +625,53 @@ impl Store {
         self.db
             .query("DELETE FROM library_profiles WHERE library_id = ?")
             .bind(library_id)
+            .execute(&self.db)
+            .await?;
+        Ok(())
+    }
+
+    /// The library a request for a title of library kind `kind` (`movies`
+    /// or `shows`) goes into when it names none, if one is set.
+    pub async fn default_library(&self, kind: &str) -> Result<Option<String>, Error> {
+        let row = self
+            .db
+            .query(
+                "SELECT movies_library_id, shows_library_id FROM acquisition_defaults WHERE id = 1",
+            )
+            .fetch_optional(&self.db)
+            .await?;
+        let Some(row) = row else { return Ok(None) };
+        Ok(row.get(default_library_column(kind)?)?)
+    }
+
+    /// Sets (or with `None` clears) the default library of kind `kind`.
+    /// `NotFound` when the library does not exist; `WrongKind` when it holds
+    /// another kind.
+    pub async fn set_default_library(
+        &self,
+        kind: &str,
+        library_id: Option<&str>,
+    ) -> Result<(), Error> {
+        let column = default_library_column(kind)?;
+        if let Some(id) = library_id {
+            let row = self
+                .db
+                .query("SELECT kind FROM libraries WHERE id = ?")
+                .bind(id)
+                .fetch_optional(&self.db)
+                .await?
+                .ok_or(Error::NotFound)?;
+            let found: String = row.get("kind")?;
+            if found != kind {
+                return Err(Error::WrongKind);
+            }
+        }
+        self.db
+            .query(&format!(
+                "INSERT INTO acquisition_defaults (id, {column}) VALUES (1, ?) \
+                 ON CONFLICT (id) DO UPDATE SET {column} = excluded.{column}"
+            ))
+            .bind(library_id.map(str::to_string))
             .execute(&self.db)
             .await?;
         Ok(())

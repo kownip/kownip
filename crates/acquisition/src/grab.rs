@@ -160,6 +160,22 @@ pub struct GrabRecord {
     pub updated_at: Timestamp,
     /// The request whose search made it, if one did.
     pub request_id: Option<String>,
+    /// The client category it was sent with. `None` for a grab from before
+    /// grabs kept it: it is in the client's category now.
+    pub category: Option<String>,
+}
+
+impl GrabRecord {
+    /// The connection to reach this grab in `client` (its client): the
+    /// client's settings, in the category the grab was sent with. A change
+    /// of the client's category so does not lose open downloads.
+    pub fn connection(&self, client: &Stored<ClientSettings>) -> moss_download::Connection {
+        let mut connection = client.settings.connection(&client.secret);
+        if let Some(category) = self.category.as_deref().filter(|c| !c.trim().is_empty()) {
+            connection.category = category.to_string();
+        }
+        connection
+    }
 }
 
 /// A grab that did not happen.
@@ -248,7 +264,7 @@ pub struct GrabStore {
 
 const COLUMNS: &str = "id, client_id, client_name, client_item_id, protocol, indexer_id, \
      release_title, guid, info_hash, size, quality, target, state, message, created_at, updated_at, \
-     request_id, custom_formats, languages";
+     request_id, custom_formats, languages, category";
 
 /// A JSON column of a grab row, read into `T`.
 fn json_column<T: serde::de::DeserializeOwned>(column: &str, text: &str) -> Result<T, db::Error> {
@@ -284,6 +300,7 @@ fn scan(row: &Row) -> Result<GrabRecord, db::Error> {
         created_at: Timestamp(row.get("created_at")?),
         updated_at: Timestamp(row.get("updated_at")?),
         request_id: row.get("request_id")?,
+        category: row.get("category")?,
     })
 }
 
@@ -303,7 +320,7 @@ impl GrabStore {
     pub async fn insert(&self, g: &GrabRecord) -> Result<(), db::Error> {
         let sql = format!(
             "INSERT INTO grabs ({COLUMNS}) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         );
         self.db
             .query(&sql)
@@ -326,6 +343,7 @@ impl GrabStore {
             .bind(g.request_id.clone())
             .bind(serde_json::to_string(&g.custom_formats).expect("formats are JSON"))
             .bind(serde_json::to_string(&g.languages).expect("languages are JSON"))
+            .bind(g.category.clone())
             .execute(&self.db)
             .await?;
         self.db.announce(vec![Change::grab(g.id.as_str())]);
@@ -692,14 +710,7 @@ impl Grabber {
             .into_iter()
             .filter(|c| tags.is_none_or(|t| super::tags::applies(t, &c.settings.tags)))
             .collect();
-        clients.sort_by(|a, b| {
-            a.settings.priority.cmp(&b.settings.priority).then_with(|| {
-                a.settings
-                    .name
-                    .to_lowercase()
-                    .cmp(&b.settings.name.to_lowercase())
-            })
-        });
+        clients.sort_by(client_order);
         clients
             .into_iter()
             .next()
@@ -716,8 +727,8 @@ impl Grabber {
         &self.grabs
     }
 
-    /// The enabled clients a title with `tags` may use (the tag rule), by
-    /// priority then name: the clients a request may pin. The first of each
+    /// The enabled clients a title with `tags` may use (the tag rule), in
+    /// [`client_order`]: the clients a request may pin. The first of each
     /// protocol is the one an unpinned grab picks.
     pub async fn eligible_clients(
         &self,
@@ -731,14 +742,7 @@ impl Grabber {
             .into_iter()
             .filter(|c| c.settings.enabled && super::tags::applies(tags, &c.settings.tags))
             .collect();
-        clients.sort_by(|a, b| {
-            a.settings.priority.cmp(&b.settings.priority).then_with(|| {
-                a.settings
-                    .name
-                    .to_lowercase()
-                    .cmp(&b.settings.name.to_lowercase())
-            })
-        });
+        clients.sort_by(client_order);
         Ok(clients)
     }
 
@@ -1057,9 +1061,11 @@ impl Grabber {
                 });
             }
         };
+        let connection = client.settings.connection(&client.secret);
+        let category = connection.category().to_string();
         let adapter = moss_download::build_with(
             client.settings.client_kind(),
-            client.settings.connection(&client.secret),
+            connection,
             self.client_http.clone(),
             self.usenet.as_ref(),
         );
@@ -1093,6 +1099,7 @@ impl Grabber {
             created_at: now,
             updated_at: now,
             request_id,
+            category: Some(category),
         };
         self.grabs
             .insert(&record)
@@ -1175,4 +1182,15 @@ fn bind_states(mut query: db::Query, states: &[&str]) -> db::Query {
 /// `n` SQL placeholders, comma-separated: "?, ?, ?".
 fn placeholders(n: usize) -> String {
     vec!["?"; n].join(", ")
+}
+
+/// The order unpinned grabs pick clients in: by priority, then the oldest
+/// first. Never by name, so renaming a client does not move grabs to
+/// another one.
+pub fn client_order(a: &Stored<ClientSettings>, b: &Stored<ClientSettings>) -> std::cmp::Ordering {
+    a.settings
+        .priority
+        .cmp(&b.settings.priority)
+        .then_with(|| a.created_at.0.cmp(&b.created_at.0))
+        .then_with(|| a.id.cmp(&b.id))
 }

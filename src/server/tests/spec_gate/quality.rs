@@ -177,13 +177,55 @@ pub(super) async fn run() -> Report {
         .await;
     g.send(get(library).p("id", &w.films), 200).await;
     g.send(get("/api/v1/admin/library-profiles"), 200).await;
+
+    // A profile a library uses needs a replacement to be deleted.
+    let usage = "/api/v1/admin/quality-profiles/{id}/usage";
+    g.send(get(usage).p("id", &id), 200).await;
+    g.send(get(usage).p("id", "nope"), 404).await;
+    let drop_hd = "/api/v1/admin/quality-profiles/{id}";
+    g.send(delete(drop_hd).p("id", &id), 409).await;
+    g.send(
+        delete(drop_hd).p("id", &id).q(&format!("replacement={id}")),
+        400,
+    )
+    .await;
     g.send(delete(library).p("id", &w.films), 204).await;
+
+    // The stored defaults: ids, a library of its own kind.
+    let defaults = "/api/v1/admin/acquisition-defaults";
+    g.send(get(defaults), 200).await;
+    g.send(
+        put(defaults).json(
+            json!({"profile_id": id, "movies_library_id": w.films, "shows_library_id": w.shows}),
+        ),
+        200,
+    )
+    .await;
+    g.send(
+        put(defaults).json(json!({"movies_library_id": w.shows})),
+        400,
+    )
+    .await;
+    g.send(put(defaults).json(json!({"profile_id": "nope"})), 404)
+        .await;
 
     g.send(
         delete("/api/v1/admin/quality-profiles/{id}").p("id", &other),
         204,
     )
     .await;
+    // A format a naming pattern names is not deleted.
+    let mut naming = g.send(get("/api/v1/admin/naming"), 200).await.json;
+    naming.as_object_mut().unwrap().remove("tokens");
+    let mut named = naming.clone();
+    named["movie_file"] = json!("{Movie Title} ({Release Year}) {Custom Format:Everything}");
+    g.send(put("/api/v1/admin/naming").json(named), 200).await;
+    g.send(
+        delete("/api/v1/admin/custom-formats/{id}").p("id", &format),
+        409,
+    )
+    .await;
+    g.send(put("/api/v1/admin/naming").json(naming), 200).await;
     g.send(
         delete("/api/v1/admin/custom-formats/{id}").p("id", &format),
         204,

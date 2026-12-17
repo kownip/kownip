@@ -227,5 +227,6 @@ fn grab(id: &str, client: &str, protocol: Protocol, state: &str) -> GrabRecord {
         created_at: Timestamp(NOW),
         updated_at: Timestamp(NOW),
         request_id: None,
+        category: None,
     }
 }

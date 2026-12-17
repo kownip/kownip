@@ -2,6 +2,7 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { api, type components } from '@kow/shared'
 import { markOld } from '../../../changed'
+import { titleAcquisitionKeys } from '../../../queries/downloads'
 import { qualitiesQuery, qualityProfilesQuery } from '../../../queries/qualities'
 import { useSaving } from '../useSaving'
 import { acquisitionKeys } from './acquisitionKeys'
@@ -14,13 +15,16 @@ export type QualityProfile = S['QualityProfile']
 export type QualityProfileInput = S['QualityProfileInput']
 export type QualityProfileItem = S['QualityProfileItem']
 export type FormatScores = S['FormatScores']
+export type ProfileUsage = S['ProfileUsage']
+export type AcquisitionDefaults = S['AcquisitionDefaults']
 
 const setQualityLimits = (key: string, body: SizeLimits) => api.put('/api/v1/admin/qualities/{key}', { path: { key }, body })
 const setQualityTitle = (key: string, title: string) => api.put('/api/v1/admin/qualities/{key}/title', { path: { key }, body: { title } })
 const resetQualityLimits = (key: string) => api.delete('/api/v1/admin/qualities/{key}', { path: { key } })
 const saveQualityProfile = (body: QualityProfileInput, id?: string) =>
   id ? api.put('/api/v1/admin/quality-profiles/{id}', { path: { id }, body }) : api.post('/api/v1/admin/quality-profiles', { body })
-const deleteQualityProfile = (id: string) => api.delete('/api/v1/admin/quality-profiles/{id}', { path: { id } })
+const deleteQualityProfile = (id: string, replacement?: string) =>
+  api.delete('/api/v1/admin/quality-profiles/{id}', { path: { id }, query: replacement ? { replacement } : {} })
 const setLibraryProfile = (id: string, profile: string | null) =>
   profile
     ? api.put('/api/v1/admin/libraries/{id}/quality-profile', { path: { id }, body: { profile_id: profile } })
@@ -68,9 +72,10 @@ export function useQualityProfiles() {
   return useQuery(qualityProfilesQuery())
 }
 
-/** A library names its default profile, and a request offers the profiles. */
+/** A library and the server name their default profile, a request offers the profiles, and a delete with a
+    replacement moves titles to another profile. */
 function profilesChanged(queryClient: QueryClient) {
-  markOld(queryClient, ['library-profiles'], ['request-options'])
+  markOld(queryClient, acquisitionKeys.libraryProfiles, acquisitionKeys.defaults, ['request-options'], titleAcquisitionKeys.all)
   return queryClient.invalidateQueries({ queryKey: qualityProfilesQuery().queryKey })
 }
 
@@ -83,13 +88,34 @@ export function useSaveQualityProfile() {
   })
 }
 
+/** Delete a profile. While something uses it, moss needs `replacement`: that profile takes over every use. */
 export function useDeleteQualityProfile() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (id: string) => deleteQualityProfile(id),
+    mutationFn: ({ id, replacement }: { id: string; replacement?: string }) => deleteQualityProfile(id, replacement),
     onSuccess: () => profilesChanged(queryClient),
   })
 }
+
+/** What uses a profile: what a delete needs a replacement for. */
+export const useProfileUsage = (id: string | undefined) =>
+  useQuery({
+    queryKey: ['quality-profile-usage', id],
+    queryFn: () => api.get('/api/v1/admin/quality-profiles/{id}/usage', { path: { id: id ?? '' } }),
+    enabled: !!id,
+    staleTime: 0,
+  })
+
+/** The stored defaults: the server's default profile and the default library of each kind. */
+export const useAcquisitionDefaults = () =>
+  useQuery({ queryKey: acquisitionKeys.defaults, queryFn: () => api.get('/api/v1/admin/acquisition-defaults') })
+
+export const useSetAcquisitionDefaults = () =>
+  useSaving(
+    (body: Partial<AcquisitionDefaults>) => api.put('/api/v1/admin/acquisition-defaults', { body }),
+    [acquisitionKeys.defaults],
+    (client) => markOld(client, ['request-options'], titleAcquisitionKeys.all),
+  )
 
 /** Every library's default quality profile (libraries with none are left out). */
 export const useLibraryProfiles = () => useQuery({ queryKey: acquisitionKeys.libraryProfiles, queryFn: () => api.get('/api/v1/admin/library-profiles') })

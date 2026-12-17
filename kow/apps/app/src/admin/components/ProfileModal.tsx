@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent } from 'react'
-import { Checkbox, ConfirmDialog, Drawer, GroupIcon, Menu, MenuIcon, MoreIcon, Select, TextInput, type MenuEntry } from '@kow/shared'
+import { Checkbox, Drawer, GroupIcon, Menu, MenuIcon, MoreIcon, Select, TextInput, type MenuEntry } from '@kow/shared'
 import type { CustomFormat } from '../api/queries/formats'
-import { type QualityProfile, type SizeLimits, useDeleteQualityProfile, useSaveQualityProfile } from '../api/queries/qualities'
+import { type QualityProfile, type SizeLimits, useSaveQualityProfile } from '../api/queries/qualities'
+import { DeleteProfileDialog } from './DeleteProfileDialog'
 import {
   applyMove, cloneDraft, fromProfile, makeGroup, moveChoices, moveItem, moveMember, moveTo, newDraft, problemWith, refusalFor, renameGroup, setAllowed, setCutoff, setLimit, sortedFormats,
   clearSize, setScore, setSize, summary, toInput, ungroup,
@@ -44,7 +45,6 @@ const SCROLL_STEP = 14
     others there, or out of one. The handle also moves with the up and down keys. */
 export function ProfileModal({ profile, clone, qualities, formats = [], onClose, onSaved }: ProfileModalProps) {
   const save = useSaveQualityProfile()
-  const remove = useDeleteQualityProfile()
   const formId = useId()
   const nameId = useId()
   const cutoffId = useId()
@@ -211,14 +211,6 @@ export function ProfileModal({ profile, clone, qualities, formats = [], onClose,
         onError: (error) => setProblem(refusalFor(error)),
       },
     )
-  }
-
-  const confirmDelete = () => {
-    if (!profile) return
-    remove.mutate(profile.id, {
-      onSuccess: () => onSaved(`Deleted ${profile.name}.`),
-      onError: (error) => { setDeleting(false); setProblem(refusalFor(error)) },
-    })
   }
 
   const title = profile ? `Edit ${profile.name}` : 'Add quality profile'
@@ -454,17 +446,7 @@ export function ProfileModal({ profile, clone, qualities, formats = [], onClose,
       </form>
 
       {profile && deleting && (
-        <ConfirmDialog
-          tone="danger"
-          title={`Delete ${profile.name}?`}
-          confirmLabel="Delete"
-          pendingLabel="Deleting…"
-          pending={remove.isPending}
-          onConfirm={confirmDelete}
-          onCancel={() => setDeleting(false)}
-        >
-          <p>The profile {profile.name} is removed. Nothing uses profiles yet, so no library or request changes. This cannot be undone.</p>
-        </ConfirmDialog>
+        <DeleteProfileDialog profile={profile} onDeleted={onSaved} onCancel={() => setDeleting(false)} />
       )}
     </Drawer>
   )

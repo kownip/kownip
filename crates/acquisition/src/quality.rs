@@ -6,6 +6,7 @@ use thiserror::Error;
 
 use moss_platform::db::{self, Db, Row, Value};
 use moss_platform::timestamp::Timestamp;
+use moss_release::naming::Config as NamingConfig;
 use moss_release::{CustomFormat, Profile, Quality, SizeLimits};
 
 /// A quality error.
@@ -20,6 +21,23 @@ pub enum Error {
     /// Another custom format has that name.
     #[error("quality: custom format name taken")]
     FormatNameTaken,
+    /// The profile is in use and the delete names no replacement.
+    #[error("quality: profile in use")]
+    InUse(ProfileUsage),
+    /// A profile score names a custom format that does not exist.
+    #[error("quality: unknown custom format {0}")]
+    UnknownFormat(String),
+    /// The naming config names the custom format, and the new name is one a
+    /// naming pattern cannot hold (see [`moss_release::naming::nameable`]).
+    #[error("quality: the naming config cannot name the format so")]
+    FormatNotNameable,
+    /// The naming config names the custom format; `0` lists the patterns.
+    #[error("quality: the naming config names the format")]
+    FormatInNaming(Vec<&'static str>),
+    /// The replacement of a deleted profile is the profile itself, or does
+    /// not exist.
+    #[error("quality: bad replacement profile")]
+    BadReplacement,
     /// The database failed.
     #[error(transparent)]
     Db(#[from] db::Error),
@@ -44,6 +62,30 @@ pub struct StoredProfile {
     pub created_at: Timestamp,
     /// When it last changed.
     pub updated_at: Timestamp,
+}
+
+/// What uses a profile. A delete is refused while any count is above 0,
+/// unless it names a replacement.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+pub struct ProfileUsage {
+    /// Whether it is the server's default profile, while other profiles
+    /// exist.
+    pub server_default: bool,
+    /// Libraries whose default profile it is.
+    pub libraries: i64,
+    /// Films that name it.
+    pub movies: i64,
+    /// Series that name it.
+    pub series: i64,
+    /// Requests (any state) that name it.
+    pub requests: i64,
+}
+
+impl ProfileUsage {
+    /// Whether nothing uses the profile.
+    pub fn is_unused(&self) -> bool {
+        *self == ProfileUsage::default()
+    }
 }
 
 /// A custom format with its id and times.
@@ -223,6 +265,8 @@ impl Store {
         now: Timestamp,
     ) -> Result<StoredProfile, Error> {
         let body = serde_json::to_string(profile).expect("a profile is JSON");
+        let mut tx = self.db.begin().await?;
+        self.check_scores_tx(&mut tx, profile).await?;
         let result = self
             .db
             .query(
@@ -233,18 +277,30 @@ impl Store {
             .bind(body)
             .bind(now.0)
             .bind(now.0)
-            .execute(&self.db)
+            .execute_tx(&mut tx)
             .await;
         match result {
-            Err(e) if is_unique_violation(&e) => Err(Error::NameTaken),
-            Err(e) => Err(Error::Db(e)),
-            Ok(_) => Ok(StoredProfile {
-                id: id.to_string(),
-                profile: profile.clone(),
-                created_at: now,
-                updated_at: now,
-            }),
+            Err(e) if is_unique_violation(&e) => return Err(Error::NameTaken),
+            Err(e) => return Err(Error::Db(e)),
+            Ok(_) => {}
         }
+        // The first profile becomes the server default.
+        self.db
+            .query(
+                "INSERT INTO acquisition_defaults (id, profile_id) VALUES (1, ?) \
+                 ON CONFLICT (id) DO UPDATE SET profile_id = excluded.profile_id \
+                 WHERE acquisition_defaults.profile_id IS NULL",
+            )
+            .bind(id)
+            .execute_tx(&mut tx)
+            .await?;
+        tx.commit().await?;
+        Ok(StoredProfile {
+            id: id.to_string(),
+            profile: profile.clone(),
+            created_at: now,
+            updated_at: now,
+        })
     }
 
     /// Replaces the profile `id`.
@@ -255,6 +311,8 @@ impl Store {
         now: Timestamp,
     ) -> Result<StoredProfile, Error> {
         let body = serde_json::to_string(profile).expect("a profile is JSON");
+        let mut tx = self.db.begin().await?;
+        self.check_scores_tx(&mut tx, profile).await?;
         let result = self
             .db
             .query(
@@ -264,14 +322,52 @@ impl Store {
             .bind(body)
             .bind(now.0)
             .bind(id)
-            .execute(&self.db)
+            .execute_tx(&mut tx)
             .await;
         match result {
-            Err(e) if is_unique_violation(&e) => Err(Error::NameTaken),
-            Err(e) => Err(Error::Db(e)),
-            Ok(0) => Err(Error::NotFound),
-            Ok(_) => self.get_profile(id).await,
+            Err(e) if is_unique_violation(&e) => return Err(Error::NameTaken),
+            Err(e) => return Err(Error::Db(e)),
+            Ok(0) => return Err(Error::NotFound),
+            Ok(_) => {}
         }
+        tx.commit().await?;
+        self.get_profile(id).await
+    }
+
+    /// `UnknownFormat` when a score of `profile` names a format that does
+    /// not exist. Inside the write's transaction, so a format delete cannot
+    /// slip in between the check and the write.
+    async fn check_scores_tx(&self, tx: &mut db::Tx, profile: &Profile) -> Result<(), Error> {
+        for score in &profile.scores {
+            let found = self
+                .db
+                .query("SELECT id FROM custom_formats WHERE id = ?")
+                .bind(score.format.as_str())
+                .fetch_optional_tx(tx)
+                .await?;
+            if found.is_none() {
+                return Err(Error::UnknownFormat(score.format.clone()));
+            }
+        }
+        Ok(())
+    }
+
+    /// The stored naming settings, `None` when none were saved (the
+    /// defaults name no format).
+    async fn naming_tx(&self, tx: &mut db::Tx) -> Result<Option<NamingConfig>, Error> {
+        let row = self
+            .db
+            .query("SELECT body FROM naming_config WHERE id = 1")
+            .fetch_optional_tx(tx)
+            .await?;
+        let Some(row) = row else { return Ok(None) };
+        let body: String = row.get("body")?;
+        serde_json::from_str(&body)
+            .map(Some)
+            .map_err(|e| Error::Corrupt {
+                id: "naming_config".into(),
+                message: e.to_string(),
+            })
     }
 
     /// Every custom format, ordered by name.
@@ -331,7 +427,9 @@ impl Store {
         }
     }
 
-    /// Replaces the custom format `id`.
+    /// Replaces the custom format `id`. A rename also rewrites the name in
+    /// the naming patterns that name the format, in the same transaction
+    /// (`FormatNotNameable` when the new name is one a pattern cannot hold).
     pub async fn update_format(
         &self,
         id: &str,
@@ -339,6 +437,23 @@ impl Store {
         now: Timestamp,
     ) -> Result<StoredFormat, Error> {
         let body = serde_json::to_string(format).expect("a format is JSON");
+        let mut tx = self.db.begin().await?;
+        let row = self
+            .db
+            .query("SELECT id, body, created_at, updated_at FROM custom_formats WHERE id = ?")
+            .bind(id)
+            .fetch_optional_tx(&mut tx)
+            .await?
+            .ok_or(Error::NotFound)?;
+        let old = scan_format(&row)?.format.name;
+        let new = format.name.trim();
+        let mut naming = self.naming_tx(&mut tx).await?;
+        let renamed = naming
+            .as_mut()
+            .filter(|c| old.trim() != new && c.names_format(old.trim()));
+        if renamed.is_some() && !moss_release::naming::nameable(new) {
+            return Err(Error::FormatNotNameable);
+        }
         let result = self
             .db
             .query("UPDATE custom_formats SET name_key = ?, body = ?, updated_at = ? WHERE id = ?")
@@ -346,49 +461,218 @@ impl Store {
             .bind(body)
             .bind(now.0)
             .bind(id)
-            .execute(&self.db)
+            .execute_tx(&mut tx)
             .await;
         match result {
-            Err(e) if is_unique_violation(&e) => Err(Error::FormatNameTaken),
-            Err(e) => Err(Error::Db(e)),
-            Ok(0) => Err(Error::NotFound),
-            Ok(_) => self.get_format(id).await,
+            Err(e) if is_unique_violation(&e) => return Err(Error::FormatNameTaken),
+            Err(e) => return Err(Error::Db(e)),
+            Ok(_) => {}
         }
+        if let Some(config) = renamed {
+            config.rename_format(old.trim(), new);
+            let body = serde_json::to_string(&*config).expect("a config is JSON");
+            self.db
+                .query("UPDATE naming_config SET body = ?, updated_at = ? WHERE id = 1")
+                .bind(body)
+                .bind(now.0)
+                .execute_tx(&mut tx)
+                .await?;
+        }
+        tx.commit().await?;
+        self.get_format(id).await
     }
 
     /// Deletes the custom format `id` and removes its score from every
-    /// profile that has one.
+    /// profile that has one, in one transaction. `FormatInNaming` while a
+    /// naming pattern names it.
     pub async fn delete_format(&self, id: &str, now: Timestamp) -> Result<(), Error> {
-        let n = self
+        let mut tx = self.db.begin().await?;
+        let row = self
             .db
-            .query("DELETE FROM custom_formats WHERE id = ?")
+            .query("SELECT id, body, created_at, updated_at FROM custom_formats WHERE id = ?")
             .bind(id)
-            .execute(&self.db)
-            .await?;
-        if n == 0 {
-            return Err(Error::NotFound);
-        }
-        for stored in self.list_profiles().await? {
-            if stored.profile.scores.iter().any(|s| s.format == id) {
-                let mut profile = stored.profile;
-                profile.scores.retain(|s| s.format != id);
-                self.update_profile(&stored.id, &profile, now).await?;
+            .fetch_optional_tx(&mut tx)
+            .await?
+            .ok_or(Error::NotFound)?;
+        let name = scan_format(&row)?.format.name;
+        if let Some(config) = self.naming_tx(&mut tx).await? {
+            let mut fields: Vec<&'static str> = config
+                .format_refs()
+                .into_iter()
+                .filter(|r| r.name.eq_ignore_ascii_case(name.trim()))
+                .map(|r| r.field)
+                .collect();
+            fields.dedup();
+            if !fields.is_empty() {
+                return Err(Error::FormatInNaming(fields));
             }
         }
+        let profiles = self
+            .db
+            .query("SELECT id, body, created_at, updated_at FROM quality_profiles")
+            .fetch_all_tx(&mut tx)
+            .await?;
+        for row in &profiles {
+            let mut stored = scan(row)?;
+            if !stored.profile.scores.iter().any(|s| s.format == id) {
+                continue;
+            }
+            stored.profile.scores.retain(|s| s.format != id);
+            let body = serde_json::to_string(&stored.profile).expect("a profile is JSON");
+            self.db
+                .query("UPDATE quality_profiles SET body = ?, updated_at = ? WHERE id = ?")
+                .bind(body)
+                .bind(now.0)
+                .bind(stored.id.as_str())
+                .execute_tx(&mut tx)
+                .await?;
+        }
+        self.db
+            .query("DELETE FROM custom_formats WHERE id = ?")
+            .bind(id)
+            .execute_tx(&mut tx)
+            .await?;
+        tx.commit().await?;
         Ok(())
     }
 
-    /// Deletes the profile `id`.
-    pub async fn delete_profile(&self, id: &str) -> Result<(), Error> {
-        let n = self
+    /// The server's default profile: the one a title or request uses when it
+    /// names none and its library has no default. `None` only when there is
+    /// no profile.
+    pub async fn default_profile(&self) -> Result<Option<String>, Error> {
+        let row = self
             .db
-            .query("DELETE FROM quality_profiles WHERE id = ?")
-            .bind(id)
-            .execute(&self.db)
+            .query("SELECT profile_id FROM acquisition_defaults WHERE id = 1")
+            .fetch_optional(&self.db)
             .await?;
-        if n == 0 {
+        Ok(match row {
+            Some(row) => row.get("profile_id")?,
+            None => None,
+        })
+    }
+
+    /// Makes `id` the server's default profile. `NotFound` when there is no
+    /// such profile.
+    pub async fn set_default_profile(&self, id: &str) -> Result<(), Error> {
+        let mut tx = self.db.begin().await?;
+        let known = self
+            .db
+            .query("SELECT id FROM quality_profiles WHERE id = ?")
+            .bind(id)
+            .fetch_optional_tx(&mut tx)
+            .await?;
+        if known.is_none() {
             return Err(Error::NotFound);
         }
+        self.db
+            .query(
+                "INSERT INTO acquisition_defaults (id, profile_id) VALUES (1, ?) \
+                 ON CONFLICT (id) DO UPDATE SET profile_id = excluded.profile_id",
+            )
+            .bind(id)
+            .execute_tx(&mut tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// What uses the profile `id`. `NotFound` when there is no such profile.
+    pub async fn profile_usage(&self, id: &str) -> Result<ProfileUsage, Error> {
+        let mut tx = self.db.begin().await?;
+        let usage = self.usage_tx(&mut tx, id).await?;
+        tx.commit().await?;
+        Ok(usage)
+    }
+
+    async fn usage_tx(&self, tx: &mut db::Tx, id: &str) -> Result<ProfileUsage, Error> {
+        let row = self
+            .db
+            .query(
+                "SELECT \
+                 (SELECT COUNT(*) FROM quality_profiles WHERE id = ?) AS known, \
+                 (SELECT COUNT(*) FROM quality_profiles WHERE id <> ?) AS others, \
+                 (SELECT COUNT(*) FROM acquisition_defaults WHERE profile_id = ?) AS server_default, \
+                 (SELECT COUNT(*) FROM library_profiles WHERE profile_id = ?) AS libraries, \
+                 (SELECT COUNT(*) FROM movies WHERE profile_id = ?) AS movies, \
+                 (SELECT COUNT(*) FROM series WHERE profile_id = ?) AS series, \
+                 (SELECT COUNT(*) FROM requests WHERE profile_id = ?) AS requests",
+            )
+            .bind(id)
+            .bind(id)
+            .bind(id)
+            .bind(id)
+            .bind(id)
+            .bind(id)
+            .bind(id)
+            .fetch_one_tx(tx)
+            .await?;
+        let count = |c: &str| -> Result<i64, Error> { Ok(row.get::<i64>(c)?) };
+        if count("known")? == 0 {
+            return Err(Error::NotFound);
+        }
+        Ok(ProfileUsage {
+            // The last profile may go: there is then no default to keep.
+            server_default: count("server_default")? > 0 && count("others")? > 0,
+            libraries: count("libraries")?,
+            movies: count("movies")?,
+            series: count("series")?,
+            requests: count("requests")?,
+        })
+    }
+
+    /// Deletes the profile `id`. While something uses it (see
+    /// [`ProfileUsage`]) the delete needs `replacement`: every title,
+    /// request, library default and the server default that name `id` then
+    /// name `replacement`, in the same transaction. `InUse` without one,
+    /// `BadReplacement` when `replacement` is `id` or does not exist.
+    pub async fn delete_profile(&self, id: &str, replacement: Option<&str>) -> Result<(), Error> {
+        let mut tx = self.db.begin().await?;
+        let usage = self.usage_tx(&mut tx, id).await?;
+        match replacement {
+            Some(to) => {
+                if to == id {
+                    return Err(Error::BadReplacement);
+                }
+                let known = self
+                    .db
+                    .query("SELECT id FROM quality_profiles WHERE id = ?")
+                    .bind(to)
+                    .fetch_optional_tx(&mut tx)
+                    .await?;
+                if known.is_none() {
+                    return Err(Error::BadReplacement);
+                }
+                for sql in [
+                    "UPDATE acquisition_defaults SET profile_id = ? WHERE profile_id = ?",
+                    "UPDATE library_profiles SET profile_id = ? WHERE profile_id = ?",
+                    "UPDATE movies SET profile_id = ? WHERE profile_id = ?",
+                    "UPDATE series SET profile_id = ? WHERE profile_id = ?",
+                    "UPDATE requests SET profile_id = ? WHERE profile_id = ?",
+                ] {
+                    self.db
+                        .query(sql)
+                        .bind(to)
+                        .bind(id)
+                        .execute_tx(&mut tx)
+                        .await?;
+                }
+            }
+            None if !usage.is_unused() => return Err(Error::InUse(usage)),
+            None => {
+                // The last profile: the server is left with no default.
+                self.db
+                    .query("UPDATE acquisition_defaults SET profile_id = NULL WHERE profile_id = ?")
+                    .bind(id)
+                    .execute_tx(&mut tx)
+                    .await?;
+            }
+        }
+        self.db
+            .query("DELETE FROM quality_profiles WHERE id = ?")
+            .bind(id)
+            .execute_tx(&mut tx)
+            .await?;
+        tx.commit().await?;
         Ok(())
     }
 }

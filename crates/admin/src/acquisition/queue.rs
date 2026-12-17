@@ -164,7 +164,7 @@ impl Handler {
         }
         let adapter = moss_download::build_with(
             kind,
-            stored.settings.connection(&stored.secret),
+            grab.connection(&stored),
             self.client_http.clone(),
             self.usenet.as_ref(),
         );
@@ -428,7 +428,7 @@ pub(super) async fn delete_grab(
         Some(stored) => {
             let adapter = moss_download::build_with(
                 stored.settings.client_kind(),
-                stored.settings.connection(&stored.secret),
+                grab.connection(&stored),
                 h.client_http.clone(),
                 h.usenet.as_ref(),
             );

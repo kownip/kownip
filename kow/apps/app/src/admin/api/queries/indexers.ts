@@ -2,7 +2,8 @@
 import { api, type components } from '@kow/shared'
 import { SEARCH_TIMEOUT_MS, createGrab, type FoundRelease } from '../../../queries/releases'
 import { useQuery, useMutation } from '@tanstack/react-query'
-import { downloadsChanged } from '../../../changed'
+import { downloadsChanged, markOld } from '../../../changed'
+import { titleAcquisitionKeys } from '../../../queries/downloads'
 import { useSaving } from '../useSaving'
 import { acquisitionKeys } from './acquisitionKeys'
 
@@ -23,8 +24,10 @@ const searchReleases = (body: ReleaseSearchInput) => api.post('/api/v1/admin/rel
 
 export const useIndexers = () => useQuery({ queryKey: acquisitionKeys.indexers, queryFn: () => api.get('/api/v1/admin/indexers') })
 
+/** The title pages show indexer names, so a rename marks them old. */
 export const useSaveIndexer = () =>
-  useSaving(({ indexer, existing }: { indexer: IndexerInput; existing?: string }) => saveIndexer(indexer, existing), [acquisitionKeys.indexers])
+  useSaving(({ indexer, existing }: { indexer: IndexerInput; existing?: string }) => saveIndexer(indexer, existing), [acquisitionKeys.indexers],
+    (client) => markOld(client, titleAcquisitionKeys.all))
 
 export const useDeleteIndexer = () => useSaving(deleteIndexer, [acquisitionKeys.indexers])
 export const useTestIndexer = () => useSaving(testIndexer, [acquisitionKeys.indexers])

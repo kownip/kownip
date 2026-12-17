@@ -113,7 +113,7 @@ export function RequestDialog({ metadataId, title, onClose, onDone }: {
     <>
       {refusal && !refusal.field && <p className="tdf-error drawer-foot-start" role="alert">{refusal.text}</p>}
       <button type="button" className="btn" onClick={onClose}>Cancel</button>
-      <button type="button" className="btn primary" disabled={!o || sending || noSeasons || !!folderError} onClick={() => void send()}>
+      <button type="button" className="btn primary" disabled={!o || sending || noSeasons || !!folderError || !form?.library_id} onClick={() => void send()}>
         {create.isPending ? 'Requesting…' : noSeasons ? 'Select seasons' : 'Request'}
       </button>
     </>
@@ -173,7 +173,7 @@ function MainChoices({ o, form, set, tagText, setTagText, refusal, summary, fold
           </Row>
         )}
         <Row label="Library" hint={o.libraries.length === 0 ? 'No library can hold this title.' : undefined}>
-          <Select field name="Library" value={library?.name ?? 'None'}
+          <Select field name="Library" value={library?.name ?? (o.libraries.length > 0 ? 'Pick a library' : 'None')}
             items={o.libraries.map((l) => ({ label: l.name, checked: l.id === form.library_id, onSelect: () => set({ library_id: l.id, profile_id: null, seasons: seasonsForLibrary(o, form, l.id) }) }))} />
         </Row>
       </div>

@@ -48,8 +48,22 @@ export function folderNote(readable: boolean, builtin: boolean): string {
   return builtin ? 'kownip cannot open its own download folder; check the disk and folder permissions' : 'kownip cannot read it; add a remote path mapping'
 }
 
+/** The text of a 409 `client_in_use`: which indexers and how many open requests send their downloads here. */
+export function inUseText(details: unknown): string {
+  const { indexers = [], requests = [] } = (details ?? {}) as { indexers?: { name: string }[]; requests?: string[] }
+  const parts = [
+    ...(indexers.length > 0 ? [`the ${indexers.length === 1 ? 'indexer' : 'indexers'} ${indexers.map((i) => i.name).join(', ')}`] : []),
+    ...(requests.length > 0 ? [`${requests.length} open ${requests.length === 1 ? 'request' : 'requests'}`] : []),
+  ]
+  return `${parts.join(' and ')} ${parts.length === 1 && indexers.length + requests.length === 1 ? 'sends its' : 'send their'} downloads to this client. Set them to another client first.`
+}
+
 function refusalFor(error: unknown): Refusal {
   if (error instanceof ApiError) {
+    if (error.code === 'client_in_use') {
+      const text = inUseText(error.details)
+      return { text: text.charAt(0).toUpperCase() + text.slice(1) }
+    }
     const field = (error.details as { field?: string } | undefined)?.field
     return { field, text: error.message }
   }

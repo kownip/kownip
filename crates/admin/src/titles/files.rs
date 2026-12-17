@@ -218,7 +218,7 @@ impl Handler {
     }
 
     /// The profile and formats a title's files are scored with: the title's
-    /// profile, else the library default, else the first profile by name.
+    /// profile, else the library default, else the server default.
     async fn scorer(&self, library_id: &str, profile_id: Option<&str>) -> Result<Scorer, Failure> {
         let mut profile = None;
         if let Some(id) = profile_id {
@@ -669,7 +669,7 @@ async fn remove_failed_download(h: &Handler, grab: &moss_acquisition::grab::Grab
     }
     let adapter = moss_download::build_with(
         stored.settings.client_kind(),
-        stored.settings.connection(&stored.secret),
+        grab.connection(&stored),
         h.client_http.clone(),
         h.usenet.as_ref(),
     );

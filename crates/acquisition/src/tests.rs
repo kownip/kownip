@@ -1177,6 +1177,7 @@ mod imports {
             created_at: now,
             updated_at: now,
             request_id: None,
+            category: None,
         }
     }
 
@@ -1289,6 +1290,52 @@ mod imports {
         }
         assert_eq!(get("g_gone").await.state, state::LOST);
         assert_eq!(get("g_busy").await.state, state::DOWNLOADING, "still seen");
+    }
+
+    /// A grab is looked for in the category it was sent with: renaming the
+    /// client's category does not lose the downloads it has open.
+    #[tokio::test]
+    async fn a_category_change_keeps_the_open_grabs() {
+        let fake = FakeHttp::start(|seen: &Seen| match seen.q("mode") {
+            "queue" => ok(r#"{"queue": {"paused": false, "slots": [
+                {"nzo_id": "n_busy", "filename": "Busy", "cat": "kownip", "status": "Downloading",
+                 "mb": "10", "mbleft": "5"}]}}"#),
+            "history" => ok(r#"{"history": {"slots": []}}"#),
+            _ => ok("{}"),
+        })
+        .await;
+        let i = setup().await;
+        let clients = IndexerStore::new(i.db.db().clone());
+        let mut settings = sab_client(fake.port);
+        clients
+            .create_client("c0", &settings, &Secret::new("k"), Timestamp::now())
+            .await
+            .unwrap();
+        let grabs = GrabStore::new(i.db.db().clone());
+        let mut sent = grab("g_busy", Some("c0"), "n_busy", "Busy");
+        sent.category = Some("kownip".into());
+        grabs.insert(&sent).await.unwrap();
+
+        // The administrator renames the category.
+        settings.category = "moss".into();
+        clients
+            .update_client("c0", &settings, None, Timestamp::now())
+            .await
+            .unwrap();
+        let poller = Poller::new(
+            grabs.clone(),
+            clients,
+            Blocklist::new(i.db.db().clone()),
+            i.importer.clone(),
+            crate::poll::PollWaker::default(),
+        );
+        for _ in 0..=LOST_AFTER {
+            let report = poller.poll_once().await;
+            assert_eq!(report.lost, 0, "{report:?}");
+        }
+        let got = grabs.get("g_busy").await.unwrap().unwrap();
+        assert_eq!(got.state, state::DOWNLOADING);
+        assert_eq!(got.category.as_deref(), Some("kownip"));
     }
 
     /// A completed download whose job holds only a sample: the import
@@ -2206,9 +2253,12 @@ mod request_flow {
 
     // --- T8: request options -------------------------------------------------
 
+    /// A request for a series into `ls`. An administrator sees two show
+    /// libraries and none is the stored default, so the request names one.
     fn quick(metadata_id: &str) -> NewRequest {
         NewRequest {
             metadata_id: metadata_id.into(),
+            library_id: "ls".into(),
             ..Default::default()
         }
     }

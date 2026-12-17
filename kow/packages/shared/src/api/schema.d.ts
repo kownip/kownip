@@ -946,8 +946,39 @@ export interface paths {
          */
         put: operations["replaceQualityProfile"];
         post?: never;
-        /** Delete a quality profile */
+        /**
+         * Delete a quality profile
+         * @description While titles, requests (in any state), libraries (as their default)
+         *     or the server (as its default, unless it is the last profile) use the
+         *     profile (`getQualityProfileUsage`), the delete needs `replacement`:
+         *     every one of them then uses that profile instead, in the same step.
+         *     Without it the answer is 409 `profile_in_use` (`details` is a
+         *     `ProfileUsage`) and nothing changes. A `replacement` that is the
+         *     profile itself or does not exist is 400 `invalid_replacement`.
+         */
         delete: operations["deleteQualityProfile"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/quality-profiles/{id}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * What uses a quality profile
+         * @description What a delete of the profile would need a replacement for.
+         */
+        get: operations["getQualityProfileUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -992,14 +1023,21 @@ export interface paths {
         get: operations["getCustomFormat"];
         /**
          * Replace a custom format
-         * @description Same checks and error codes as `createCustomFormat`.
+         * @description Same checks and error codes as `createCustomFormat`. A rename also
+         *     rewrites the name in the naming patterns that name the format
+         *     (`{Custom Format:X}`, `{Custom Formats:X,Y}`), in the same step. A
+         *     pattern holds only letters, digits, spaces, `+` and `-`: while a
+         *     pattern names the format, a new name with other characters is 409
+         *     `format_in_naming` and nothing changes.
          */
         put: operations["replaceCustomFormat"];
         post?: never;
         /**
          * Delete a custom format
          * @description Also removes the format's score from every quality profile that has
-         *     one.
+         *     one, in the same step. While a naming pattern names the format the
+         *     answer is 409 `format_in_naming` (`details.patterns` lists the
+         *     patterns) and nothing changes.
          */
         delete: operations["deleteCustomFormat"];
         options?: never;
@@ -1186,10 +1224,18 @@ export interface paths {
          *     `getDownloadClientDependents`); without it the answer is 409
          *     `client_has_dependents` and nothing changes. Moving a `usenet` client
          *     to another provider keeps the Usenet source in the Usenet engine's
-         *     provider pool and needs no `dependents`. The Usenet engine and fast
-         *     start store of a provider no client has after the change stop and
-         *     are deleted. Creating or changing a client lets files whose probe
-         *     failed be probed again at once.
+         *     provider pool and needs no `dependents`. When a built-in `usenet`
+         *     client's host, port or user name changes, its engine's jobs move to
+         *     the new provider account and go on; the old account's fast start
+         *     store is deleted. Creating or changing a client lets files whose
+         *     probe failed be probed again at once.
+         *
+         *     Each grab keeps the category it was sent with, and moss looks for it
+         *     there: a change of `category` does not lose open downloads. While
+         *     indexers or open requests pin the client, a change to a kind of the
+         *     other protocol is 409 `client_in_use` (`details.indexers` lists
+         *     `{id, name}`, `details.requests` the request ids). A rename never
+         *     changes which client anything uses.
          */
         put: operations["replaceDownloadClient"];
         post?: never;
@@ -1207,7 +1253,10 @@ export interface paths {
          *     other client has stops, and its fast start store is deleted. The
          *     built-in torrent engine serves the whole server and keeps running
          *     until restart. Open grabs of the client stay; they no longer name a
-         *     client.
+         *     client. While indexers or open requests (pending, wanted or grabbed)
+         *     pin the client, the answer is 409 `client_in_use` (`details.indexers`
+         *     lists `{id, name}`, `details.requests` the request ids) and nothing
+         *     is deleted: set them to another client first.
          */
         delete: operations["deleteDownloadClient"];
         options?: never;
@@ -1580,6 +1629,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/acquisition-defaults": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The stored acquisition defaults
+         * @description The profile a title or request uses when it names none and its
+         *     library has no default, and the library a request for a film or a
+         *     series goes into when it names none. They are stored ids, never
+         *     chosen by name, so a rename changes none of them. The first profile
+         *     made becomes the default profile.
+         */
+        get: operations["getAcquisitionDefaults"];
+        /**
+         * Set the acquisition defaults
+         * @description Sets the fields the body has; a field left out keeps its value. The
+         *     default profile cannot be cleared (a `null` keeps it). A default
+         *     library may be cleared with `null`; it must hold the kind it is the
+         *     default for, else `invalid_request`. An unknown profile or library is
+         *     404.
+         */
+        put: operations["setAcquisitionDefaults"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/library-profiles": {
         parameters: {
             query?: never;
@@ -1702,11 +1783,14 @@ export interface paths {
          *     the records stay `wanted` with the cause in `reason`, the title
          *     stays in the library, and the periodic search tries again.
          *
-         *     `library_id` defaults to the first library of the title's kind, by
-         *     name, that the caller may see; a user who is not an administrator
-         *     may request only into a library they may see. `profile_id` defaults
-         *     to the library's default profile, else the first quality profile by
-         *     name.
+         *     `library_id` defaults to the stored default library of the title's
+         *     kind (`getAcquisitionDefaults`) when the caller may see it, else to
+         *     the only library of that kind the caller may see; with neither, the
+         *     request must name one (`invalid_request` on `library_id`). A user
+         *     who is not an administrator may request only into a library they
+         *     may see. `profile_id` defaults to the library's default profile,
+         *     else the server's default profile. No default is chosen by name, so
+         *     renaming a library or a profile changes no default.
          *
          *     The advanced fields (`profile_id`, `client_id`, `tags`, `folder`,
          *     `search`, `monitor`, `monitor_new_seasons`, `series_type`,
@@ -1792,14 +1876,17 @@ export interface paths {
          * @description What the caller may pick when requesting the film or series
          *     `metadata_id`, and the defaults a request with only `metadata_id`
          *     takes. Every caller sees `libraries` (those of the title's kind
-         *     they may see, by name; the first is the default) and, for a series,
+         *     they may see, by name; `default` marks the default library, as
+         *     `createRequest` picks it, and none is marked when the request must
+         *     name one) and, for a series,
          *     the seasons of each library (`libraries[].seasons`; `seasons` is the
          *     default library's). A library that holds the series lists its own
          *     seasons, in the series' episode order; otherwise they come from the
          *     stored guide, fetched from the provider when none is stored. `profiles`, `clients` and `tags` are filled only
          *     for a caller with the `request_advanced` permission (`advanced` is
          *     true); otherwise they are empty. `clients` lists the enabled
-         *     clients the tag rule lets the title use, by priority; `default`
+         *     clients the tag rule lets the title use, by priority, then the
+         *     oldest first (never by name); `default`
          *     marks each protocol's automatic pick. `defaults.client_id` is null:
          *     without a pin moss picks the client at grab time. An unknown title
          *     is `invalid_request` on `metadata_id`.
@@ -8580,6 +8667,7 @@ export interface components {
          *     - `invalid_reason` (400): The reason is not one of the allowed values.
          *     - `invalid_release_name` (400): The release name is empty or too long.
          *     - `invalid_removal` (400): The `blocklist` or `removal` value of a download remove is not one the route allows.
+         *     - `invalid_replacement` (400): The replacement profile of a delete is the deleted profile itself, or does not exist.
          *     - `invalid_report` (400): The report names neither a request nor a job.
          *     - `invalid_request` (400): The request for a title is invalid; `details.field` names the field.
          *     - `invalid_root_path` (400): The library root path is invalid.
@@ -8634,6 +8722,7 @@ export interface components {
          *     - `already_running` (409): The same job is already running.
          *     - `already_set_up` (409): An administrator already exists.
          *     - `client_has_dependents` (409): Library files stream from the source this download client provides; choose `dependents=keep` or `dependents=redownload`. `details` has the counts.
+         *     - `client_in_use` (409): Indexers or open requests send their downloads to the download client, or the change takes away the protocol they need. `details` lists them.
          *     - `client_is_public` (409): A public client has no secrets.
          *     - `detection_off` (409): Intro and credits detection is off, or ffmpeg is missing.
          *     - `device_sign_in_approved` (409): The device sign-in is approved already.
@@ -8642,6 +8731,7 @@ export interface components {
          *     - `email_taken` (409): Another user has this email address.
          *     - `export_off` (409): The .strm export is off; turn on KOWNIP_EXPORT_STRM_ENABLED first.
          *     - `folder_taken` (409): The target folder already holds files that are not the title's.
+         *     - `format_in_naming` (409): A naming pattern names the custom format: it cannot be deleted, or renamed to a name a pattern cannot hold. `details.patterns` lists the patterns.
          *     - `format_name_taken` (409): Another custom format has that name.
          *     - `frames_unreadable` (409): The pictures of the file cannot be read: it has no video track, or ffmpeg failed.
          *     - `grab_closed` (409): The download is over; only an open download can be removed, paused or resumed.
@@ -8671,6 +8761,7 @@ export interface components {
          *     - `passkeys_unavailable` (409): Passkeys are off. They need KOWNIP_ACCOUNTS_SIGNIN_METHODS both or passkey and KOWNIP_SERVER_PUBLIC_URL set to an https address with a host name.
          *     - `path_mapping_taken` (409): Another mapping has that host and remote folder.
          *     - `pause_unsupported` (409): The download client cannot pause or resume the download, or it was deleted.
+         *     - `profile_in_use` (409): Titles, requests, libraries or the server default use the profile; delete it with `replacement` set to another profile. `details` has the counts.
          *     - `profile_name_taken` (409): Another profile has that name.
          *     - `provider_has_dependents` (409): People can sign in only with this provider; `details.count` says how many. Retry with `?dependents=remove`.
          *     - `provider_label_taken` (409): Another sign-in provider has the label.
@@ -8707,7 +8798,7 @@ export interface components {
          *     - `unhealthy` (503): The database is unreachable.
          * @enum {string}
          */
-        ErrorCode: "dotted_setting_name" | "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_field" | "invalid_client_name" | "invalid_client_version" | "invalid_collection_id" | "invalid_cursor" | "invalid_dependents" | "invalid_device" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_offset" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_player_report" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_provider_field" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_reason" | "invalid_release_name" | "invalid_removal" | "invalid_report" | "invalid_request" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_segments" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_stream_layout" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_width" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "dav_needs_https" | "files_not_writable" | "forbidden" | "forbidden_origin" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "public_url_mismatch" | "recent_sign_in_required" | "device_sign_in_not_found" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "session_not_found" | "unknown_preference" | "body_timeout" | "already_running" | "already_set_up" | "client_has_dependents" | "client_is_public" | "detection_off" | "device_sign_in_approved" | "device_sign_in_pending" | "download_client_name_taken" | "email_taken" | "export_off" | "folder_taken" | "format_name_taken" | "frames_unreadable" | "grab_closed" | "grab_exists" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "issuer_has_links" | "issuer_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "library_busy" | "library_exists" | "no_download_client" | "no_playable_file" | "no_profile" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_runnable" | "not_running" | "not_usenet_client" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "path_mapping_taken" | "pause_unsupported" | "profile_name_taken" | "provider_has_dependents" | "provider_label_taken" | "public_url_required" | "reauthentication_required" | "request_exists" | "request_state" | "signin_provider_off" | "too_many_secrets" | "user_in_room" | "username_taken" | "body_too_large" | "unsupported_media_type" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "signin_provider_unreachable" | "no_providers" | "preparing" | "signin_busy" | "source_unavailable" | "transcode_busy" | "unhealthy";
+        ErrorCode: "dotted_setting_name" | "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_field" | "invalid_client_name" | "invalid_client_version" | "invalid_collection_id" | "invalid_cursor" | "invalid_dependents" | "invalid_device" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_offset" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_player_report" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_provider_field" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_reason" | "invalid_release_name" | "invalid_removal" | "invalid_replacement" | "invalid_report" | "invalid_request" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_segments" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_stream_layout" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_width" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "dav_needs_https" | "files_not_writable" | "forbidden" | "forbidden_origin" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "public_url_mismatch" | "recent_sign_in_required" | "device_sign_in_not_found" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "session_not_found" | "unknown_preference" | "body_timeout" | "already_running" | "already_set_up" | "client_has_dependents" | "client_in_use" | "client_is_public" | "detection_off" | "device_sign_in_approved" | "device_sign_in_pending" | "download_client_name_taken" | "email_taken" | "export_off" | "folder_taken" | "format_in_naming" | "format_name_taken" | "frames_unreadable" | "grab_closed" | "grab_exists" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "issuer_has_links" | "issuer_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "library_busy" | "library_exists" | "no_download_client" | "no_playable_file" | "no_profile" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_runnable" | "not_running" | "not_usenet_client" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "path_mapping_taken" | "pause_unsupported" | "profile_in_use" | "profile_name_taken" | "provider_has_dependents" | "provider_label_taken" | "public_url_required" | "reauthentication_required" | "request_exists" | "request_state" | "signin_provider_off" | "too_many_secrets" | "user_in_room" | "username_taken" | "body_too_large" | "unsupported_media_type" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "signin_provider_unreachable" | "no_providers" | "preparing" | "signin_busy" | "source_unavailable" | "transcode_busy" | "unhealthy";
         User: {
             id: string;
             username: string;
@@ -13961,6 +14052,27 @@ export interface components {
              */
             logo_url?: string;
         };
+        /** @description What uses a quality profile. */
+        ProfileUsage: {
+            /** @description It is the server's default profile and other profiles exist. */
+            server_default: boolean;
+            /** @description Libraries whose default profile it is. */
+            libraries: number;
+            /** @description Films that name it. */
+            movies: number;
+            /** @description Series that name it. */
+            series: number;
+            /** @description Requests (any state) that name it. */
+            requests: number;
+        };
+        AcquisitionDefaults: {
+            /** @description The server's default profile; null only when there is no profile. */
+            profile_id: string | null;
+            /** @description The default library of a film request; null when none is set. */
+            movies_library_id: string | null;
+            /** @description The default library of a series request; null when none is set. */
+            shows_library_id: string | null;
+        };
         QualityProfile: components["schemas"]["QualityProfileInput"] & {
             id: string;
             /** Format: date-time */
@@ -16223,7 +16335,10 @@ export interface operations {
     };
     deleteQualityProfile: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The id of the profile that takes over the deleted one's uses. */
+                replacement?: string;
+            };
             header?: never;
             path: {
                 id: components["parameters"]["Id"];
@@ -16238,6 +16353,41 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The profile is in use and no `replacement` is set (`profile_in_use`, `details` is a `ProfileUsage`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getQualityProfileUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The uses. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileUsage"];
+                };
             };
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
@@ -16349,7 +16499,19 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            409: components["responses"]["FormatNameTaken"];
+            /**
+             * @description Another custom format already has that name
+             *     (`format_name_taken`), or a naming pattern names the format and
+             *     cannot hold the new name (`format_in_naming`).
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     deleteCustomFormat: {
@@ -16373,6 +16535,15 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            /** @description A naming pattern names the format (`format_in_naming`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     testCustomFormats: {
@@ -16712,9 +16883,11 @@ export interface operations {
             404: components["responses"]["NotFound"];
             /**
              * @description Another download client already has that name
-             *     (`download_client_name_taken`), or library files stream from the
+             *     (`download_client_name_taken`), library files stream from the
              *     source the change takes away and `dependents` is not set
-             *     (`client_has_dependents`, `details` is a `ClientDependents`).
+             *     (`client_has_dependents`, `details` is a `ClientDependents`), or
+             *     the change takes away the protocol that pinning indexers or open
+             *     requests need (`client_in_use`).
              */
             409: {
                 headers: {
@@ -16765,7 +16938,8 @@ export interface operations {
             /**
              * @description Library files stream from the source only this client provides
              *     and `dependents` is not set (`client_has_dependents`,
-             *     `details` is a `ClientDependents`).
+             *     `details` is a `ClientDependents`), or indexers or open requests
+             *     pin the client (`client_in_use`).
              */
             409: {
                 headers: {
@@ -17316,6 +17490,60 @@ export interface operations {
             };
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
+        };
+    };
+    getAcquisitionDefaults: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The defaults. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AcquisitionDefaults"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    setAcquisitionDefaults: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    profile_id?: string | null;
+                    movies_library_id?: string | null;
+                    shows_library_id?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description The defaults now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AcquisitionDefaults"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     listLibraryQualityProfiles: {

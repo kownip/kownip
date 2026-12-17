@@ -597,7 +597,8 @@ test('the request settings change approval and a library default profile', async
   expect(sent('PATCH', '/api/v1/admin/config')[0]!.body).toEqual({ KOWNIP_ACQUISITION_REQUIRE_APPROVAL: 'false' })
   await waitFor(() => expect(screen.getByRole('switch', { name: 'Requests need approval' })).toHaveAttribute('aria-checked', 'false'))
 
-  const select = await screen.findByLabelText('Films')
+  expect(await screen.findByRole('combobox', { name: 'Default library for films' })).toBeTruthy()
+  const select = await screen.findByRole('combobox', { name: 'Films' })
   await waitFor(() => expect(within(select).getByRole('option', { name: 'HD' })).toBeTruthy())
   fireEvent.change(select, { target: { value: 'p1' } })
   await waitFor(() => expect(sent('PUT', '/api/v1/admin/libraries/l1/quality-profile')).toHaveLength(1))

@@ -86,6 +86,31 @@ fn map_error(error: Error) -> Failure {
         )
         .with_details(serde_json::json!({ "field": "name" }))
         .into(),
+        Error::InUse(usage) => api::conflict(
+            crate::codes::PROFILE_IN_USE,
+            "the profile is in use; name a replacement profile to delete it",
+        )
+        .with_details(serde_json::json!(usage))
+        .into(),
+        Error::UnknownFormat(id) => formats::unknown_format(&id),
+        Error::FormatNotNameable => api::conflict(
+            crate::codes::FORMAT_IN_NAMING,
+            "a naming pattern names this custom format, and a pattern cannot hold the new name: use only letters, digits, spaces, + and -",
+        )
+        .with_details(serde_json::json!({ "field": "name" }))
+        .into(),
+        Error::FormatInNaming(fields) => api::conflict(
+            crate::codes::FORMAT_IN_NAMING,
+            "a naming pattern names this custom format; take it out of the pattern first",
+        )
+        .with_details(serde_json::json!({ "patterns": fields }))
+        .into(),
+        Error::BadReplacement => api::bad_request(
+            crate::codes::INVALID_REPLACEMENT,
+            "the replacement must be another profile that exists",
+        )
+        .with_details(serde_json::json!({ "field": "replacement" }))
+        .into(),
         other => Failure::internal(other),
     }
 }
@@ -172,6 +197,11 @@ impl Handler {
                 delete_profile,
             )
             .add(
+                "GET /api/v1/admin/quality-profiles/{id}/usage",
+                Level::Admin,
+                profile_usage,
+            )
+            .add(
                 "GET /api/v1/admin/custom-formats",
                 Level::Admin,
                 formats::list_formats,
@@ -221,22 +251,6 @@ impl Handler {
             defaults: quality.default_limits(),
             customized: overrides.contains_key(&quality),
         })
-    }
-
-    /// A score may name only a custom format that exists.
-    async fn check_scores(&self, profile: &Profile) -> Result<(), Failure> {
-        if profile.scores.is_empty() {
-            return Ok(());
-        }
-        let known = self.store.list_formats().await.map_err(map_error)?;
-        match profile
-            .scores
-            .iter()
-            .find(|s| !known.iter().any(|f| f.id == s.format))
-        {
-            Some(s) => Err(formats::unknown_format(&s.format)),
-            None => Ok(()),
-        }
     }
 }
 
@@ -351,7 +365,6 @@ async fn create_profile(
     request: Request,
 ) -> Result<Response, Failure> {
     let profile = read_profile(request).await?;
-    h.check_scores(&profile).await?;
     let id = moss_catalog::new_id();
     let stored = h
         .store
@@ -379,7 +392,6 @@ async fn put_profile(
     request: Request,
 ) -> Result<Response, Failure> {
     let profile = read_profile(request).await?;
-    h.check_scores(&profile).await?;
     let stored = h
         .store
         .update_profile(&id, &profile, Timestamp::now())
@@ -391,12 +403,30 @@ async fn put_profile(
 async fn delete_profile(
     State(h): State<Arc<Handler>>,
     Path(id): Path<String>,
+    request: Request,
 ) -> Result<Response, Failure> {
+    let query = api::Query::parse(request.uri().query().unwrap_or_default())?;
+    let replacement = query
+        .get("replacement")
+        .map(str::trim)
+        .filter(|r| !r.is_empty());
     h.store
-        .delete_profile(&id)
+        .delete_profile(&id, replacement)
         .await
         .map_err(lookup_error("profile", &id))?;
     Ok(no_content())
+}
+
+async fn profile_usage(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    let usage = h
+        .store
+        .profile_usage(&id)
+        .await
+        .map_err(lookup_error("profile", &id))?;
+    Ok(api::write_json(StatusCode::OK, &usage))
 }
 
 fn no_content() -> Response {

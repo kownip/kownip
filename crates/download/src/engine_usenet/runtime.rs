@@ -517,9 +517,18 @@ impl UsenetRuntime {
     /// Starts or updates the engine for `server` on this runtime.
     pub async fn engine(&self, server: &Server) -> Result<Arc<UsenetEngine>, Error> {
         let mut engines = self.engines.lock().await;
+        self.engine_locked(&mut engines, server).await
+    }
+
+    /// [`UsenetRuntime::engine`] with the engines lock held.
+    async fn engine_locked(
+        &self,
+        engines: &mut HashMap<String, Arc<UsenetEngine>>,
+        server: &Server,
+    ) -> Result<Arc<UsenetEngine>, Error> {
         if let Some(e) = engines.get(&server.key()) {
             e.apply(server)?;
-            self.sync_from_engines(&engines)?;
+            self.sync_from_engines(engines)?;
             return Ok(Arc::clone(e));
         }
         let e = UsenetEngine::start_on(
@@ -533,7 +542,7 @@ impl UsenetRuntime {
         )
         .await?;
         engines.insert(server.key(), Arc::clone(&e));
-        self.sync_from_engines(&engines)?;
+        self.sync_from_engines(engines)?;
         Ok(e)
     }
 
@@ -579,6 +588,52 @@ impl UsenetRuntime {
         drop(engines);
         tracing::info!("usenet engine: stopped, no download client uses the provider any more");
         true
+    }
+
+    /// Moves the jobs of provider `old` to provider `new`: the download
+    /// client that used `old` now uses `new` (its host, port or user
+    /// changed), and no other client uses `old`. Stops the old engine and
+    /// waits for its job tasks, moves its saved jobs to `new`'s folder,
+    /// deletes the old fast-start store (it holds the old provider's
+    /// articles), and starts or reuses `new`'s engine, which resumes the
+    /// moved jobs. Without this the jobs stayed in the old folder, which no
+    /// engine reads, and their grabs were lost.
+    pub async fn rekey(&self, old: &str, new: &Server) -> std::io::Result<()> {
+        if old == new.key() {
+            return Ok(());
+        }
+        // The lock is held to the end: an `engine(old)` call meanwhile (a
+        // poll that read the old settings) would start an engine that loads
+        // the jobs being moved, and two engines would run them. The job
+        // tasks do not take this lock, so the wait cannot deadlock.
+        let mut engines = self.engines.lock().await;
+        let from = self.folder.join(".jobs").join(super::safe(old));
+        let to = self.folder.join(".jobs").join(super::safe(&new.key()));
+        let moved = match engines.remove(old) {
+            Some(engine) => {
+                engine.halt_and_wait().await;
+                if let Some(store) = engine.fast_start() {
+                    let _ = store.remove().await;
+                }
+                // Only the jobs the engine still holds: a job that a
+                // `remove` meanwhile let go of stays removed.
+                engine.retire(&to)?
+            }
+            // No engine: nothing adds or removes a job meanwhile.
+            None => move_jobs(&from, &to, None)?,
+        };
+        super::remove_store_dir(crate::fast_start::store_dir(&self.folder, old)).await;
+        let engine = self
+            .engine_locked(&mut engines, new)
+            .await
+            .map_err(std::io::Error::other)?;
+        engine.adopt(&moved);
+        drop(engines);
+        tracing::info!(
+            jobs = moved.len(),
+            "usenet engine: the provider account changed; its jobs moved"
+        );
+        Ok(())
     }
 
     /// The fast-start store stats of provider `key`.
@@ -902,4 +957,39 @@ pub(super) fn open_window_with(
         .map_err(err)?
         .with_cache(Arc::clone(cache));
     Ok(Box::pin(ReadAhead(reader)))
+}
+
+/// Moves the saved jobs in `from` (`<id>.json`) to `to`, and deletes the
+/// rest of `from`: the `.json.tmp` of a write that never finished, and the
+/// jobs not in `keep` (when set). Returns the ids moved.
+pub(super) fn move_jobs(
+    from: &Path,
+    to: &Path,
+    keep: Option<&HashSet<String>>,
+) -> std::io::Result<HashSet<String>> {
+    let mut moved = HashSet::new();
+    let entries = match std::fs::read_dir(from) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(moved),
+        Err(e) => return Err(e),
+    };
+    std::fs::create_dir_all(to)?;
+    for entry in entries {
+        let path = entry?.path();
+        let id = match path.extension().and_then(|e| e.to_str()) {
+            Some("json") => path.file_stem().and_then(|s| s.to_str()),
+            _ => None,
+        };
+        match id {
+            Some(id) if keep.is_none_or(|k| k.contains(id)) => {
+                std::fs::rename(&path, to.join(format!("{id}.json")))?;
+                moved.insert(id.to_string());
+            }
+            _ => {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    }
+    let _ = std::fs::remove_dir(from);
+    Ok(moved)
 }

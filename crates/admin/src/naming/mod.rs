@@ -175,15 +175,18 @@ fn check(config: &Config) -> Result<(), Failure> {
 }
 
 impl Handler {
-    /// The saved custom formats, and the titles set for qualities.
-    async fn name_sources(&self) -> Result<(Vec<CustomFormat>, HashMap<Quality, String>), Failure> {
+    /// The saved custom formats with their ids, and the titles set for
+    /// qualities.
+    async fn name_sources(
+        &self,
+    ) -> Result<(Vec<(String, CustomFormat)>, HashMap<Quality, String>), Failure> {
         let formats = self
             .quality
             .list_formats()
             .await
             .map_err(internal)?
             .into_iter()
-            .map(|f| f.format)
+            .map(|f| (f.id, f.format))
             .collect();
         let titles = self.quality.titles().await.map_err(internal)?;
         Ok((formats, titles))
@@ -201,7 +204,27 @@ async fn put_config(State(h): State<Arc<Handler>>, request: Request) -> Result<R
     h.store
         .put(&config, Timestamp::now())
         .await
-        .map_err(internal)?;
+        .map_err(|e| match e {
+            moss_acquisition::naming::Error::UnknownFormats(refs) => {
+                let list: Vec<_> = refs
+                    .iter()
+                    .map(|r| {
+                        serde_json::json!({
+                            "field": r.field,
+                            "message": format!("No custom format is named {}", r.name),
+                        })
+                    })
+                    .collect();
+                Failure::from(
+                    api::bad_request(
+                        crate::codes::INVALID_NAMING,
+                        format!("No custom format is named {}", refs[0].name),
+                    )
+                    .with_details(serde_json::json!({ "violations": list })),
+                )
+            }
+            other => internal(other),
+        })?;
     Ok(config_response(&config))
 }
 
