@@ -1,7 +1,7 @@
 import { type RefObject, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAcquisition, useErrorToast, useServerInfo, useToast } from '@kow/shared'
-import { useRoomPlay } from '../../watch-together/roomPlay'
+import { useRoomPlay } from '../../watch-party/roomPlay'
 import { episodeQuery, itemAudioKeys, itemAudioQuery, itemSubtitleKeys, seasonQuery, itemSubtitleQuery, progressKeys, progressQuery, seriesEpisodesQuery, seriesProgressKeys, seriesProgressQuery } from '../../queries/titles'
 import { saveItemAudio, saveSubtitle, setWatched, type Progress, type SavedAudio, type SavedPick, type SubtitlePick } from '../playback'
 import { subtitleChoices, type AudioChoice, type SubtitleChoice } from '../specs'

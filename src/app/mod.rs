@@ -203,8 +203,8 @@ pub struct App {
     pub scans: Arc<moss_scan::Starter>,
     /// Probes one file on demand.
     pub scanner: Arc<moss_scan::Scanner>,
-    /// Watch Together.
-    pub watch_together: Arc<moss_playback::watch_together::registry::Registry>,
+    /// Watch Party.
+    pub watch_party: Arc<moss_playback::watch_party::registry::Registry>,
     /// Intro and credits detection; `None` when it is switched off or there
     /// is no ffmpeg.
     pub segments: Option<Arc<moss_metadata::segments::tasks::Tasks>>,
@@ -1399,8 +1399,8 @@ impl App {
         );
 
         let reindex = Arc::new(moss_search::tasks::Starter::new(Arc::clone(&scheduler)));
-        let watch_together_deps = Arc::new(
-            moss_playback::watch_together::catalog_deps::CatalogDeps::new(
+        let watch_party_deps =
+            Arc::new(moss_playback::watch_party::catalog_deps::CatalogDeps::new(
                 Arc::clone(&store),
                 Arc::clone(&access_service),
                 Arc::clone(&scanner) as Arc<dyn moss_catalog::probe::Prober>,
@@ -1413,26 +1413,25 @@ impl App {
                     )
                     .with_thresholds(Some(Arc::clone(&thresholds))),
                 ),
-            ),
-        );
-        let watch_together = match moss_playback::watch_together::registry::Registry::boot(
-            Arc::new(moss_playback::watch_together::store::Store::new(
+            ));
+        let watch_party = match moss_playback::watch_party::registry::Registry::boot(
+            Arc::new(moss_playback::watch_party::store::Store::new(
                 database.clone(),
             )),
-            watch_together_deps,
+            watch_party_deps,
             Arc::new(Timestamp::now),
             background.token(),
         )
         .await
         {
-            Ok(watch_together) => {
-                watch_together.metrics().register(&registry);
-                scanner.set_watch_together(Arc::new(watch_together.clone()));
-                Arc::new(watch_together)
+            Ok(watch_party) => {
+                watch_party.metrics().register(&registry);
+                scanner.set_watch_party(Arc::new(watch_party.clone()));
+                Arc::new(watch_party)
             }
             Err(e) => {
                 return Err(fail_engine(
-                    format!("app: Watch Together: {e}"),
+                    format!("app: Watch Party: {e}"),
                     &engine,
                     owns_engine,
                     &recorder,
@@ -1475,7 +1474,7 @@ impl App {
             online,
             scans,
             scanner,
-            watch_together,
+            watch_party,
             segments: segments_tasks,
             attributions,
             metadata: metadata_tasks,
@@ -1611,7 +1610,7 @@ impl App {
     }
 
     /// Stops the background work and releases the database: every loop is
-    /// cancelled, Watch Together, the NFS export and the scheduler stop,
+    /// cancelled, Watch Party, the NFS export and the scheduler stop,
     /// and the remaining background tasks get up to [`SHUTDOWN_GRACE`] to
     /// end. Then the engine (if this app built it), the activity recorder
     /// and the database close.
@@ -1625,7 +1624,7 @@ impl App {
         }
         let mut errors: Vec<String> = Vec::new();
         self.background.cancel();
-        self.watch_together.shutdown().await;
+        self.watch_party.shutdown().await;
         self.nfs.close().await;
         self.jellyfin.close().await;
         self.tasks.close().await;

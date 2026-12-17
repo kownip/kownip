@@ -78,7 +78,7 @@ const goTo = registerCustomAction("goTo", async (_document, window, route: strin
   window.location.hash = route;
 });
 const ROUTES = [
-  "/", "/library", "/search?q=dune", "/search?q=breaking", "/search?q=test", "/watch-together", "/preferences/appearance",
+  "/", "/library", "/search?q=dune", "/search?q=breaking", "/search?q=test", "/watch-party", "/preferences/appearance",
   "/preferences/playback", "/more", "/more/system", "/admin/dashboard", "/admin/library", "/admin/library/settings/defaults",
   "/admin/library/settings/naming", "/admin/jobs", "/admin/queue", "/admin/settings", "/admin/playback", "/admin/playback/settings/playback", "/admin/library/settings/segments",
   "/admin/apps", "/admin/apps/strm", "/admin/users", "/admin/issues", "/admin/logs",

@@ -69,12 +69,12 @@ Home, the title page and the search pages use none of these: they sit under the 
 | **In library / Offline** | A title that exists is *in library*. If its cluster is not reachable it is *offline*: shown, not playable, with "Tell me when it is back". | decided |
 | **Quick actions** | The `⋯` menu on a search result; contents depend on the title's state. | decided |
 
-## Together and activity
+## Watch Party and activity
 
 | Term | Meaning | Status |
 |---|---|---|
-| **Watch Together** | The feature: people watch one title in sync (`#/watch-together`). Short label, as on the phone tab bar: "Rooms". | decided |
-| **Room** | One Watch Together session ("Join a room", "Start a room"). Where "room" alone is unclear (admin pages, logs, API errors): "Watch Together room". | decided |
+| **Watch Party** | The feature: people watch one title in sync (`#/watch-party`). | decided |
+| **Room** | One Watch Party session ("Join a room", "Start a room"). Where "room" alone is unclear (admin pages, logs, API errors): "Watch Party room". | decided |
 | **Activity** | Reserved for a stream of what people did (friends' progress, finished titles). | reserved |
 | **Notifications** | Reserved for alerts such as "your request is ready". | reserved |
 | **Continue watching** | Titles the user started and has not finished. | decided |

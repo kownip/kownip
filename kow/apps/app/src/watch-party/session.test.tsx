@@ -1,0 +1,85 @@
+import { useEffect } from 'react'
+import { afterEach, expect, test, vi } from 'vitest'
+import { act, cleanup, render, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { WATCH_PARTY_KEYS } from '../queries/watchParty'
+import { WatchPartyRoot, useWatchPartySession, type WatchPartySession } from './session'
+import { makeWatchParty } from './testing'
+import { WatchPartyContext, type WatchParty } from './useWatchParty'
+
+const auth = vi.hoisted(() => ({ state: { status: 'signedIn', user: { id: 1 } } as unknown }))
+const provider = vi.hoisted(() => ({ url: null as string | null, urls: [] as (string | null)[], onUnauthenticated: undefined as undefined | (() => void) }))
+vi.mock('@kow/shared', async (orig) => ({ ...(await orig<object>()), useAuth: () => ({ state: auth.state }) }))
+vi.mock('./WatchPartyProvider', () => ({
+  WatchPartyProvider: (p: { url: string | null; onUnauthenticated?: () => void; children: React.ReactNode }) => {
+    provider.url = p.url
+    if (provider.urls.at(-1) !== p.url) provider.urls.push(p.url)
+    provider.onUnauthenticated = p.onUnauthenticated
+    return <>{p.children}</>
+  },
+}))
+
+const seen = { session: null as WatchPartySession | null }
+const Probe = () => { const s = useWatchPartySession(); useEffect(() => { seen.session = s }); return null }
+const session = new Proxy({} as WatchPartySession, { get: (_, k) => (seen.session as unknown as Record<string, unknown>)[k as string] })
+const client = new QueryClient()
+const tree = () => <QueryClientProvider client={client}><WatchPartyRoot><Probe /></WatchPartyRoot></QueryClientProvider>
+const signedIn = (id: number) => ({ status: 'signedIn', user: { id } })
+
+afterEach(() => { cleanup(); auth.state = signedIn(1); provider.url = null; provider.urls = []; client.clear() })
+
+test('a room does not outlive its user: sign-out and another sign-in leave no room, socket or cached room', () => {
+  auth.state = signedIn(1)
+  const view = render(tree())
+  act(() => session.enter({ id: 'r1' }))
+  expect(provider.url).toContain('/watch-party/rooms/r1/ws')
+  client.setQueryData(WATCH_PARTY_KEYS.current, { id: 'r1' })
+  client.setQueryData(WATCH_PARTY_KEYS.list, { items: [] })
+
+  auth.state = { status: 'signedOut' }
+  view.rerender(tree())
+  expect(session.entered).toBeNull()
+  expect(provider.url).toBeNull()
+
+  auth.state = signedIn(2)
+  view.rerender(tree())
+  expect(session.entered).toBeNull()
+  expect(provider.url).toBeNull()
+  expect(client.getQueryData(WATCH_PARTY_KEYS.current)).toBeUndefined()
+  expect(client.getQueryData(WATCH_PARTY_KEYS.list)).toBeUndefined()
+})
+
+test('an unauthenticated error from the socket leaves the room without a farewell', () => {
+  render(tree())
+  act(() => session.enter({ id: 'r1' }))
+  act(() => provider.onUnauthenticated?.())
+  expect(session.entered).toBeNull()
+  expect(session.farewell).toBeNull()
+})
+
+// A member of a room is in it: no "Resume" step.
+const member = (room: { id: string } | null) => vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+  const path = String(input).replace(/^.*\/api\/v1/, '')
+  if (path === '/watch-party/rooms/current' && room) return new Response(JSON.stringify({ code: 'C', name: 'weebers', item: null, ...room }), { status: 200 })
+  return new Response(JSON.stringify({ error: { code: 'not_found', message: 'no' } }), { status: 404 })
+}))
+
+test('a room that closes says its farewell once and ends the session', async () => {
+  member(null)
+  const asked = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith('/watch-party/rooms/current')).length
+  const room = (value: WatchParty) => <WatchPartyContext.Provider value={value}>{tree()}</WatchPartyContext.Provider>
+  const view = render(room(makeWatchParty()))
+  act(() => session.enter({ id: 'r1' }))
+  const closed = { kind: 'ended', reason: 'host_ended' } as const
+  view.rerender(room(makeWatchParty({ closed })))
+  expect(session.farewell).toBe('The room ended.')
+  expect(session.entered).toBeNull()
+  await waitFor(() => expect(asked()).toBeGreaterThan(0))
+  act(() => session.clearFarewell())
+  view.rerender(room(makeWatchParty({ closed })))
+  view.rerender(room(makeWatchParty({ closed })))
+  expect(session.farewell).toBeNull()
+  view.rerender(room(makeWatchParty({ closed: { kind: 'removed', reason: 'kicked' } })))
+  expect(session.farewell).toBe('You were removed from the room.')
+  vi.unstubAllGlobals()
+})

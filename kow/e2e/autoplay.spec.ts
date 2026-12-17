@@ -1,7 +1,7 @@
 // Chrome's default: media may not start without a click on the page. The room still has to end up in sync.
 import { expect, test } from './fixtures'
 import { diffs, median } from './support/measure'
-import { reveal, roomOfTwo } from './support/watchTogether'
+import { reveal, roomOfTwo } from './support/watchParty'
 import { maxMedianMs, playAndMeasure } from './support/sync'
 
 test.use({ autoplay: 'blocked' })

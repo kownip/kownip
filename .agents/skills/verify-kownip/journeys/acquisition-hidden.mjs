@@ -25,7 +25,7 @@ const BROKEN = /^(Not found|Couldn't load.*|Could not load.*|Something went wron
 const VIEWER_PAGES = (ids) => [
   ['home', '/'], ['libraries', '/library'], ['library-films', `/library/${ids.films}`], ['library-shows', `/library/${ids.shows}`],
   ['movie', `/title/${ids.movie}`], ['series', `/title/${ids.series}`], ['search-online-title', '/search?q=dune'],
-  ['search-library-title', '/search?q=test'], ['search-filtered', '/search?q=test&kind=movie'], ['watch-together', '/watch-together'],
+  ['search-library-title', '/search?q=test'], ['search-filtered', '/search?q=test&kind=movie'], ['watch-party', '/watch-party'],
   ...['appearance', 'playback', 'home', 'libraries', 'notifications', 'account', 'security', 'devices'].map((p) => [`prefs-${p}`, `/preferences/${p}`]),
   ['more', '/more', 'phone'], ['more-prefs', '/more/preferences', 'phone'],
 ]

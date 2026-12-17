@@ -1,0 +1,100 @@
+/* Debug readout: quiet, tabular, in its own hues so it never reads as the player's time. */
+.wp-clock { display: inline-flex; align-items: center; gap: 8px; font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; line-height: 1.2; white-space: nowrap; pointer-events: none; }
+.wp-clock[data-place="player"] { width: fit-content; max-width: 100%; margin-bottom: 6px; padding: 4px 8px; pointer-events: auto; }
+.wp-clock[data-place="player"] > * + * { padding-left: 8px; border-left: 1px solid var(--surface-line); }
+.wp-clock-room { color: var(--debug-room); font-family: var(--mono); }
+.wp-clock-label { color: var(--faint); font-family: var(--font); }
+.wp-clock-delta { color: var(--debug-delta); font-family: var(--mono); }
+.wp-clock[data-place="menu"] { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 0 4px; }
+
+/* Rushing/dragging sync meter (--●|--): center tick is 0 ms, inner ticks are ±RATE_START (100 ms), edges are ±HARD_SEEK (2 s). */
+.wp-sync {
+  --sync-color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: auto;
+}
+.wp-sync[data-zone="nudge"] { --sync-color: var(--fail); }
+.wp-sync[data-zone="hard"] { --sync-color: var(--negative); }
+
+.wp-sync-track {
+  position: relative;
+  display: inline-block;
+  width: 56px;
+  height: 12px;
+  flex: none;
+}
+.wp-sync-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1.5px;
+  transform: translateY(-50%);
+  border-radius: var(--radius-control);
+  background: var(--surface-edge);
+  transition: background-color var(--dur-fast) var(--ease-soft);
+}
+.wp-sync[data-zone="nudge"] .wp-sync-line { background: color-mix(in srgb, var(--fail) 42%, transparent); }
+.wp-sync[data-zone="hard"] .wp-sync-line { background: color-mix(in srgb, var(--negative) 52%, transparent); }
+
+/* Center marker (|) and ±RATE_START threshold ticks. */
+.wp-sync-center {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 1px;
+  height: 8px;
+  transform: translate(-50%, -50%);
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--text) 55%, transparent);
+}
+.wp-sync-tick {
+  position: absolute;
+  top: 50%;
+  width: 1px;
+  height: 5px;
+  transform: translate(-50%, -50%);
+  background: var(--surface-edge);
+}
+.wp-sync-tick--l { left: 27.5%; }
+.wp-sync-tick--r { left: 72.5%; }
+
+/* Span from center to current offset, scaled purely via GPU transform. */
+.wp-sync-fill {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 28px;
+  height: 1.5px;
+  border-radius: var(--radius-control);
+  background: var(--sync-color);
+  transform-origin: left center;
+  transform: translateY(-50%) scaleX(var(--sync-x, 0));
+  transition: transform var(--dur-fast) var(--ease-soft), background-color var(--dur-fast) var(--ease-soft);
+}
+
+/* Position circle riding on top of the line. */
+.wp-sync-dot {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--sync-color);
+  box-shadow: 0 0 0 1px var(--surface);
+  transform: translate(calc(var(--sync-x, 0) * 25px - 50%), -50%);
+  transition: transform var(--dur-fast) var(--ease-soft), background-color var(--dur-fast) var(--ease-soft);
+}
+
+.wp-sync-rate {
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: var(--fs-2xs);
+  line-height: 1;
+  transition: color var(--dur-fast) var(--ease-soft);
+}
+.wp-sync-rate[data-rate="fast"] { color: var(--fail); font-weight: 500; }
+.wp-sync-rate[data-rate="slow"] { color: var(--debug-room); font-weight: 500; }

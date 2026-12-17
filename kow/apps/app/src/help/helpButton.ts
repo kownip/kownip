@@ -44,7 +44,7 @@ export function useHelpButton() {
   }
 }
 
-/* A page that fills the window to its bottom right corner (the Watch Together page) hides the floating button while it is on screen,
+/* A page that fills the window to its bottom right corner (the Watch Party page) hides the floating button while it is on screen,
    as the player does by its route. The `?` key still opens the help. */
 let hiders = 0
 const listeners = new Set<() => void>()

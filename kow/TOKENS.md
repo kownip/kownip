@@ -11,7 +11,7 @@ The compact floating form-label size is `--fs-2xs` (11px); ordinary small text u
 
 Roles: `ground #000`, `surface #111`, `raised #2a2a2a`, `skeleton #25282d` (loading blocks, a touch cool so they do not read brown against the warm backdrop wash), `--title-tint` and `--title-tint-deep` (a title with no picture: the lightness and chroma of its two-stop gradient; the title gives the hue, as `oklch(var(--title-tint) <hue>)`, so white text reads the same on every hue), text `#fff` / muted
 `#cdcdcd` / faint `#c1c1c1`, one data hue (moss `#9fd35c`), failure `#e5566f`,
-warning `#e5a93b`. The Watch Together debug readout (opt-in on each device) shows the room's time in `--debug-room #6cc7e8` and the
+warning `#e5a93b`. The Watch Party debug readout (opt-in on each device) shows the room's time in `--debug-room #6cc7e8` and the
 device's gap to it in `--debug-delta #c9a2ff`, so neither reads as the player's own time. The navigation layer is glass: white 9% over the backdrop, a
 1px top edge at 36%, a 1px outline at 16%, `blur(36px) saturate(1.5)`. The header
 is a darker glass (black 55%). Toasts are their own glass: an `18,18,18`
@@ -354,7 +354,7 @@ surfaces with a hairline and a lit top edge, and chrome is glass, not 8px flat
 - Panels: padding 16px. No panel inside a panel.
 - Density levels (between Grafana and Sonarr): table row 32px by default, 28px
   compact. Controls 32px tall. Page padding 16px on narrow screens, 24px above. The client's pages (`.hm`: Home,
-  the title page, Watch Together) set their side margin as `--page-x`. On an ultrawide screen (21:9 and wider, above 820px)
+  the title page, Watch Party) set their side margin as `--page-x`. On an ultrawide screen (21:9 and wider, above 820px)
   it is `--page-x-wide` (3% of the width, 24px to 96px), so the text and the rows are not against the edges. The header
   bar keeps `--pad` from the edges, so it is wider than the page under it. The art and the rows that run to the
   window's edges bleed by `--page-x`.
@@ -364,11 +364,11 @@ surfaces with a hairline and a lit top edge, and chrome is glass, not 8px flat
   `148 * var(--card-px)` on the screen. `--hero-scale` (set on the root by `installHeroScale` in `cardSize.ts`) grows at 60% of the
   card scale's rate, at most 1.2. Every page grows by it above the phone layout, so nothing on a screen is left at a
   different size: the shell's header, side rail and page (`Shell.css`), the Home and title page header bar, hero text and
-  buttons, season chips and episode list, the Watch Together pages and the sign-in column. A menu or dropdown takes the
+  buttons, season chips and episode list, the Watch Party pages and the sign-in column. A menu or dropdown takes the
   zoom of the button that opened it (`Menu`). Code that measures the screen inside a zoomed part divides by
   `currentCSSZoom` (the magnifier, the sheen). A size that already grows with `--card-px` inside a zoomed page is divided
   by `--hero-scale` (the library grid), or it grows twice. The Home play disc grows with its card (`--card-px * --cs`).
-  Overlays grow by it too: a drawer or modal (`Drawer`), a confirm dialog, the preview and the Watch Together panel get a
+  Overlays grow by it too: a drawer or modal (`Drawer`), a confirm dialog, the preview and the Watch Party panel get a
   width (and a fixed height, when they have one) times `--hero-scale` and zoom their children, so the box keeps its
   `100vw`/`100vh` limits and its corners. An information modal (`.td-details-panel`: a title's, an episode's or a season's
   information) keeps its share of the window instead (`--modal-w-title`, `--modal-h-title`), and only its contents zoom.
@@ -500,17 +500,17 @@ the stage's tone (`--acq-tone`, mixed into the fill and the edge): `--tone-look`
 `--warning` (paused, stalled) and `--negative` (failed, import failed). The tone is always shown with a label and an
 icon. Green (`--accent`) is not a tone.
 
-## Added with the Watch Together widget
+## Added with the Watch Party widget
 
-`WatchTogetherWidget` (`apps/app/src/watch-together/`, with `WatchTogetherWidget.css`): no new tokens. The header button is the round `icon-btn`
+`WatchPartyWidget` (`apps/app/src/watch-party/`, with `WatchPartyWidget.css`): no new tokens. The header button is the round `icon-btn`
 with a count badge (`--accent` on `--ground`) and a pulse (`--accent`, `--dur-loop`, `--ease-in-out`) when a prompt waits.
 The panel is a `Glass role="menu"` popover, or a `Drawer` on a phone; rows are `data-material="well"`. Marks use
-`--pill-neutral-*` and `--pill-warning-*`; errors `--pill-negative-ink`. New icons: `WatchTogetherIcon` and `CrownIcon`
+`--pill-neutral-*` and `--pill-warning-*`; errors `--pill-negative-ink`. New icons: `WatchPartyIcon` and `CrownIcon`
 (`packages/shared/src/icons/`, 20px, stroke 1.5).
-The player overlays (`PlayerWatchTogether.css`) use `toast` and `sheet` materials; the member dot is `--warning`, the counter `--control`.
+The player overlays (`PlayerWatchParty.css`) use `toast` and `sheet` materials; the member dot is `--warning`, the counter `--control`.
 The room's bottom row puts Invite at the left, a small Settings button (host only; the sliders icon at 1em, as tall as the text) in the middle, and Leave and End at the right. The Settings button uses `--control-height-sm` (`28px`), a small text button in a dense row, and `--fs-xs`.
 
-The header pill (also `WatchTogetherWidget.css`): no new tokens. It is always `data-material="control"` glass: a circle out of a room, a pill with the room name in one. With no poster the icon sits right on the glass (no `--well` disc). Hover and open add the `--glass-row-hover` wash. In a room it keeps a
+The header pill (also `WatchPartyWidget.css`): no new tokens. It is always `data-material="control"` glass: a circle out of a room, a pill with the room name in one. With no poster the icon sits right on the glass (no `--well` disc). Hover and open add the `--glass-row-hover` wash. In a room it keeps a
 `--glass-line` hairline; Needs you is `--notice-tint` with a `--notice-line` edge. The bars are `--accent`, the avatar
 ring `--warning`. The width eases with `--dur-slow` / `--ease-elastic`; parts cross-fade with `--dur-base` /
 `--ease-soft`; the bars loop on `--dur-loop` / `--ease-in-out`; the marquee lasts a multiple of `--dur-loop` (longer
@@ -518,9 +518,9 @@ text, more turns). The join notice is the pill itself (it grows to show who star
 panel the Now Playing card is a `well`, the empty frame is `pending`, the status dots are `--positive`, `--control` and
 `--warning`, the progress fill `--accent` on `--surface-line`. New icons: `InviteIcon`, `LinkIcon`, `PowerIcon`.
 
-## Added with the Watch Together page desk
+## Added with the Watch Party page desk
 
-The Watch Together page on a wide window (`apps/app/src/watch-together/desk/`, `WatchTogetherDesk.css`): no tokens. Surfaces are the material roles
+The Watch Party page on a wide window (`apps/app/src/watch-party/desk/`, `WatchPartyDesk.css`): no tokens. Surfaces are the material roles
 `panel` (the screen, the rail, the hero), `tile` (rooms), `pending` (the empty block) and `control` (Room settings, Invite).
 People status uses `--positive`, `--warning` and `--muted`. The player in stage mode (`.pl[data-mode="stage"]`,
 `PlayerHost.css`) adds no tokens; `.stage-slot` (`player/stage.css`) is a `--radius-panel` 16:9 box.

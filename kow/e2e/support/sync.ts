@@ -1,7 +1,7 @@
 // The sync check shared by the sync, autoplay and hidden specs.
 import { expect, type Page, type TestInfo } from '@playwright/test'
 import { diffs, firstPlaying, median, relands, sampleSync, type Sample } from './measure'
-import { pressAt, type Peer } from './watchTogether'
+import { pressAt, type Peer } from './watchParty'
 
 /** Median |host - guest| must stay at or under this over the sample window, ms. */
 export const MAX_MEDIAN_MS = 40

@@ -628,14 +628,14 @@ test('one checkbox at the top of the list selects and clears every folder that c
 })
 
 
-test('the Watch Together sharing switch saves watch_together_sharing, and a rename alone leaves it out', async () => {
+test('the Watch Party sharing switch saves watch_party_sharing, and a rename alone leaves it out', async () => {
   stub(
     {
-      '/api/v1/libraries': () => json({ items: [lib('a', 'Films', { watch_together_sharing: false })] }),
+      '/api/v1/libraries': () => json({ items: [lib('a', 'Films', { watch_party_sharing: false })] }),
       '/api/v1/jobs': () => json({ items: [] }),
       '/api/v1/libraries/a/scan': notFound,
     },
-    { 'PATCH /api/v1/libraries/a': () => json(lib('a', 'Films', { watch_together_sharing: true })) },
+    { 'PATCH /api/v1/libraries/a': () => json(lib('a', 'Films', { watch_party_sharing: true })) },
   )
   renderLibraries()
   await screen.findByText('Films')
@@ -644,13 +644,13 @@ test('the Watch Together sharing switch saves watch_together_sharing, and a rena
   const dialog = await screen.findByRole('dialog', { name: 'Edit library' })
   expect(dialog).toHaveAccessibleDescription('Configure how “Films” is scanned and matched.')
   fireEvent.click(within(dialog).getByRole('tab', { name: 'Sharing' }))
-  const sharing = within(dialog).getByRole('switch', { name: /Allow sharing in Watch Together/ })
+  const sharing = within(dialog).getByRole('switch', { name: /Allow sharing in Watch Party/ })
   expect(sharing).not.toBeChecked()
   fireEvent.click(sharing)
   fireEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }))
   await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(true))
   const patch = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === 'PATCH')
-  expect(JSON.parse(String(patch?.[1]?.body))).toEqual({ name: 'Films', scan_schedule: '6h', auto_metadata: true, watch_together_sharing: true })
+  expect(JSON.parse(String(patch?.[1]?.body))).toEqual({ name: 'Films', scan_schedule: '6h', auto_metadata: true, watch_party_sharing: true })
 })
 
 /** moss with a media folder set, whose folder browser answers per path; a path in `missing` is not found. */

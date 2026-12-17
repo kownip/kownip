@@ -1,0 +1,131 @@
+/* `#/watch-party` on a wide window (WatchPartyDesk.tsx). Surfaces are material roles (`panel`, `tile`, `pending`, `control`); this file
+   lays them out. */
+
+.dk-main { display: grid; gap: var(--space-lg); max-width: 1480px; margin: 0 auto; padding-top: var(--space-md); position: relative; z-index: 1; }
+.dk-top { display: flex; align-items: center; justify-content: space-between; }
+.dk-back { flex: none; width: var(--control-height); height: var(--control-height); margin: 0; }
+.dk-back svg { width: var(--icon); height: var(--icon); }
+.dk-note { color: var(--muted); font-size: var(--fs-sm); }
+.dk-label { color: var(--muted); font-size: var(--fs-xs); font-weight: 600; }
+.dk-grow { flex: 1; }
+.dk-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.dk .btn { white-space: nowrap; }
+.dk .btn svg { flex: none; width: 18px; height: 18px; }
+
+/* ---- not in a room ---- */
+.dk-lobby { display: grid; gap: var(--space-lg); width: min(1160px, 100%); margin: 0 auto; }
+.dk-hero { display: flex; flex-direction: column; justify-content: flex-end; gap: var(--space-md); min-height: 300px; padding: 40px 44px; border-radius: var(--radius-panel); }
+.dk-hero h1 { font-size: 40px; line-height: 1.05; font-weight: 650; letter-spacing: -0.02em; }
+.dk-hero p { max-width: 560px; color: var(--muted); font-size: var(--fs-base); }
+.dk-hero .btn { height: 44px; padding: 0 20px; font-size: var(--fs-md); }
+.dk-or { color: var(--faint); font-size: var(--fs-sm); }
+.dk-code { display: inline-flex; align-items: center; gap: 6px; height: 44px; padding: 0 4px; border-radius: var(--radius-control); }
+.dk-code .kow-input { width: 200px; height: 36px; border-color: transparent; letter-spacing: 0.08em; }
+.dk-code .kow-input::placeholder { letter-spacing: 0; }
+.dk-code .btn { height: 36px; padding: 0 14px; font-size: var(--fs-sm); }
+.dk-head { display: flex; align-items: baseline; justify-content: space-between; margin: 0 2px 14px; }
+.dk-head h2 { margin: 0; font-size: var(--fs-lg); font-weight: 600; }
+.dk-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: var(--gap); list-style: none; margin: 0; padding: 0; }
+.dk-tile { overflow: hidden; }
+.dk-art { position: relative; aspect-ratio: 16 / 9; background: var(--well); }
+.dk-art-still { display: grid; place-items: center; position: absolute; inset: 0; color: var(--muted); }
+.dk-art-still img { width: 100%; height: 100%; object-fit: cover; }
+.dk-art-still svg { width: 28px; height: 28px; }
+.dk-art-tag { position: absolute; top: 10px; left: 10px; }
+.dk-art-tag svg { width: 12px; height: 12px; }
+.dk-tile-body { display: grid; gap: 2px; padding: 12px 14px 14px; }
+.dk-tile-body > b { font-size: var(--fs-md); font-weight: 600; }
+.dk-tile-title { overflow: hidden; color: var(--muted); font-size: var(--fs-sm); white-space: nowrap; text-overflow: ellipsis; }
+.dk-tile-title[data-none] { color: var(--faint); font-style: italic; }
+.dk-tile-foot { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+.dk-tile-who { flex: 1; color: var(--faint); font-size: var(--fs-xs); }
+.dk-tile-foot .btn { height: 32px; padding: 0 14px 0 12px; font-size: var(--fs-sm); gap: 6px; }
+.dk-tile-foot .btn svg { width: 16px; height: 16px; }
+.dk-faces { display: inline-flex; align-items: center; }
+.dk-faces .avatar-disc { width: 26px; height: 26px; font-size: var(--fs-2xs); box-shadow: 0 0 0 2px var(--surface); }
+.dk-faces .avatar-disc + .avatar-disc, .dk-faces .dk-face-host + .avatar-disc { margin-left: -7px; }
+.dk-face-host { position: relative; display: inline-flex; }
+.dk-face-host svg { position: absolute; z-index: 1; top: -9px; left: 50%; translate: -50% 0; width: 12px; height: 12px; }
+.dk-inline { display: flex; gap: 8px; margin-top: 10px; }
+.dk-inline .kow-input { flex: 1; min-width: 0; }
+.dk-none { display: grid; place-content: center; justify-items: center; gap: 6px; min-height: 200px; border-radius: var(--radius-panel); text-align: center; color: var(--muted); font-size: var(--fs-sm); }
+.dk-none b { color: var(--text); font-size: var(--fs-md); font-weight: 600; }
+
+/* ---- in a room: the head and the screen ---- */
+.dk-head-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 16px; }
+.dk-room-name { overflow: hidden; max-width: 100%; font-size: var(--fs-title); font-weight: 650; letter-spacing: -0.015em; white-space: nowrap; text-overflow: ellipsis; }
+.dk-stage { border-radius: var(--radius-panel); }
+.dk-stage-in { position: absolute; inset: 0; }
+.dk-stage-in[data-material="pending"] { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; text-align: center; }
+.dk-stage-icon svg { width: 28px; height: 28px; color: var(--muted); }
+.dk-stage-still { position: absolute; inset: 0; display: grid; place-items: center; }
+.dk-stage-still img { width: 100%; height: 100%; object-fit: cover; }
+.dk-stage-still svg { width: 40px; height: 40px; color: var(--muted); }
+.dk-stage-still::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 35%, color-mix(in srgb, var(--ground) 85%, transparent)); }
+.dk-stage-cap { position: absolute; left: 32px; right: 28px; bottom: 26px; display: grid; gap: 4px; justify-items: start; }
+.dk-stage-cap > b { font-size: 34px; line-height: 1.1; font-weight: 650; letter-spacing: -0.02em; }
+.dk-stage-cap .dk-acts { margin-top: 12px; }
+.dk-stage-cap .btn { height: 44px; padding: 0 20px; font-size: var(--fs-md); }
+
+
+/* ---- in a room: the rail (people or settings) ---- */
+.dk-rail { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; border-radius: var(--radius-panel); }
+.dk-rail-h { margin: 0; color: var(--muted); font-size: var(--fs-sm); font-weight: 600; }
+.dk-rail-top { display: flex; align-items: center; justify-content: space-between; padding: 8px 6px 0 16px; }
+.dk-rail-foot { flex: none; padding: 12px; border-top: 1px solid var(--surface-line); }
+.dk-rail-foot .wpp-exit { grid-template-columns: 1fr; }
+.dk-rail-foot .wpp-exit:has(> :nth-child(2)) { grid-template-columns: 1fr 1fr; }
+.dk-rail-foot .wpp-wide { height: 40px; font-size: var(--fs-sm); }
+
+.dk-people { display: flex; flex: 1; flex-direction: column; gap: 8px; min-height: 0; padding: 16px 10px 12px; }
+.dk-people > .dk-rail-h { padding: 0 6px; }
+.dk-plist { flex: 0 1 auto; min-height: 0; overflow-y: auto; margin: 0; padding: 0; list-style: none; scrollbar-width: thin; }
+.dk-person { display: flex; }
+.dk-person-in { display: flex; flex: 1; align-items: center; gap: 12px; min-width: 0; padding: 8px 6px; border: 0; border-radius: var(--radius-item); background: none; color: inherit; font: inherit; font-size: var(--fs-sm); text-align: left; }
+button.dk-person-in { cursor: pointer; }
+button.dk-person-in:hover, button.dk-person-in[aria-expanded="true"] { background: var(--surface-fill); }
+.dk-person-text { display: grid; gap: 2px; min-width: 0; }
+.dk-person-name { overflow: hidden; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
+.dk-face .avatar-disc { width: 36px; height: 36px; font-size: var(--fs-xs); }
+.dk-face[data-me] .avatar-disc { background: var(--accent); color: var(--surface); border: 0; }
+.dk-status { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
+.dk-status svg { width: 14px; height: 14px; }
+.dk-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.dk-status[data-dot="sync"] { color: var(--positive); }
+.dk-status[data-dot="warn"] { color: var(--warning); }
+.dk-person[data-offline] :is(.dk-face, .dk-person-name) { opacity: .55; }
+.dk-invite-btn { flex: none; justify-content: center; height: 40px; margin: 4px 6px 0; font-size: var(--fs-sm); }
+.dk-invite { display: grid; gap: 10px; }
+
+.dk-panel-in { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.dk-panel-in > .kow-tabs { width: auto; margin: 8px 10px 0; }
+/* The tabs share the rail's width, so all three fit in its least width. */
+.dk-panel-in > .kow-tabs [role='tab'] { flex: 1 1 auto; padding: 0 6px; }
+.dk-panel-body { flex: 1; min-height: 0; overflow-y: auto; padding: 12px; scrollbar-width: thin; }
+/* The code card and the first group start right under the tabs; the groups after them keep the list's own space. */
+.dk-panel-body > * + * { margin-top: var(--space-lg); }
+
+/* ---- in a room: the sizes ---- */
+/* The page is one window high, with no scrolling. Under the head, .dk-body is the box the sizes come from: the screen is the
+   widest 16:9 that leaves the rail --rail and the queue --queue (the queue bar's fixed height: its head and one row of cards);
+   the rail takes the rest of the width, up to --rail-max, and the full height, beside the screen and the queue. */
+.dk[data-room] { display: flex; flex-direction: column; box-sizing: border-box; height: 100dvh; min-height: 0; padding-bottom: var(--pad); }
+.dk[data-room] .dk-main { flex: 1; grid-template-rows: minmax(0, 1fr); min-height: 0; width: 100%; max-width: none; }
+.dk-room { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.dk-body { flex: 1; min-height: 0; container-type: size; }
+.dk-grid {
+  --rail: 300px; --rail-max: 460px; --queue: 118px; --gap-x: var(--space-md);
+  --w: max(320px, min(100cqw - var(--rail) - var(--gap-x), (100cqh - var(--queue)) * 16 / 9));
+  display: grid; grid-template-columns: var(--w) minmax(var(--rail), var(--rail-max)); grid-template-rows: calc(var(--w) * 9 / 16) minmax(var(--queue), 1fr);
+  column-gap: var(--gap-x); justify-content: center; height: 100cqh;
+}
+.dk-screen { min-width: 0; }
+.dk-screen .dk-stage { width: 100%; }
+.dk-grid > .dk-rail { grid-column: 2; grid-row: 1 / -1; }
+.dk-grid > .qb { grid-column: 1; grid-row: 2; align-self: start; }
+
+/* Above the phone layout the lobby and the room grow with the window by --hero-scale, as every page does (the header bar
+   too: HomePage.css). The room's sizes stay true: .dk-body, the container they come from, is inside the zoom. */
+@media (min-width: 761px) {
+  .hm.dk .dk-main { zoom: var(--hero-scale, 1); }
+}

@@ -33,7 +33,7 @@ pub(crate) struct StartParts {
 }
 
 /// The playback start with every collaborator the app holds but the Watch
-/// Together room passes, which only `/api/v1` adds. Every client layer starts
+/// Party room passes, which only `/api/v1` adds. Every client layer starts
 /// playback through one built here.
 pub(crate) fn start_service(parts: StartParts) -> start::Service {
     let ttl = (parts.ttl)();

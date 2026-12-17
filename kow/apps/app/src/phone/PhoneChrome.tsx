@@ -1,32 +1,32 @@
 // The client's phone chrome, at 760px and below: the shared top bar (PhoneTopBar in shared: the mark, a search field, the
-// buttons at the right) and the bottom tab bar (Home, Library, and Rooms while Watch Together is on and placed in the bottom bar). More opens from the avatar in the top bar. Home, a title, More and the Shell pages (Library, Search, Preferences) all use it.
+// buttons at the right) and the bottom tab bar (Home, Library, and Watch Party while it is on and placed in the bottom bar). More opens from the avatar in the top bar. Home, a title, More and the Shell pages (Library, Search, Preferences) all use it.
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
-import { BrowseIcon, HomeIcon, WatchTogetherIcon, PHONE_QUERY, PhoneTopBar, placeOn, usePhoneLayout, slideTo, useHideOnScroll, useMagnifier, scrollBehavior } from '@kow/shared'
-import { useWatchTogetherEnabled, useWatchTogetherPlace } from '../watch-together/enabled'
-import { useWatchTogether } from '../watch-together/useWatchTogether'
+import { BrowseIcon, HomeIcon, WatchPartyIcon, PHONE_QUERY, PhoneTopBar, placeOn, usePhoneLayout, slideTo, useHideOnScroll, useMagnifier, scrollBehavior } from '@kow/shared'
+import { useWatchPartyEnabled, useWatchPartyPlace } from '../watch-party/enabled'
+import { useWatchParty } from '../watch-party/useWatchParty'
 import { PhoneAccount } from './PhoneAccount'
-import { PhoneWatchTogetherButton } from './PhoneWatchTogether'
+import { PhoneWatchPartyButton } from './PhoneWatchParty'
 import './PhoneChrome.css'
 
 export { PHONE_QUERY, PhoneTopBar, usePhoneLayout }
 
-export type PhoneTab = 'home' | 'library' | 'watchTogether'
+export type PhoneTab = 'home' | 'library' | 'watchParty'
 
-/** The buttons at the right of the phone top bar: `extra`, the Watch Together button (only while Watch Together is on and placed in the top bar), then the account button. */
+/** The buttons at the right of the phone top bar: `extra`, the Watch Party button (only while Watch Party is on and placed in the top bar), then the account button. */
 export function PhoneBarButtons({ extra }: { extra?: ReactNode }) {
-  return <>{extra}<PhoneWatchTogetherButton /><PhoneAccount /></>
+  return <>{extra}<PhoneWatchPartyButton /><PhoneAccount /></>
 }
 
 /** The phone top bar's right slot (App gives it through PhoneBarActions). */
 export const PHONE_BAR_ACTIONS = <PhoneBarButtons />
 
-/** The tab to mark for a route: Library for `library/*`, Rooms for `watch-together/*`, Home for `/`. Other pages (More and the pages under it, a title,
+/** The tab to mark for a route: Library for `library/*`, Watch Party for `watch-party/*`, Home for `/`. Other pages (More and the pages under it, a title,
     Search) mark none. */
 export function currentTab(pathname: string): PhoneTab | null {
   if (pathname === '/' || pathname === '') return 'home'
   if (pathname === '/library' || pathname.startsWith('/library/')) return 'library'
-  if (pathname === '/watch-together' || pathname.startsWith('/watch-together/')) return 'watchTogether'
+  if (pathname === '/watch-party' || pathname.startsWith('/watch-party/')) return 'watchParty'
   return null
 }
 
@@ -35,7 +35,7 @@ const TABS: { key: PhoneTab; to: string; label: string; icon: ReactNode }[] = [
   { key: 'library', to: '/library', label: 'Library', icon: <BrowseIcon /> },
 ]
 
-const WATCH_TOGETHER_TAB = { key: 'watchTogether', to: '/watch-together', label: 'Rooms', icon: <WatchTogetherIcon /> } as const
+const WATCH_PARTY_TAB = { key: 'watchParty', to: '/watch-party', label: 'Watch Party', icon: <WatchPartyIcon /> } as const
 
 /** Scrolls the page back to the top: the Shell's canvas when there is one, else the window. */
 function scrollToTop() {
@@ -47,18 +47,18 @@ function scrollToTop() {
 const HOLD_MS = 200
 const SLOP = 8
 
-/** The bottom tab bar: Home, Library, and Rooms while Watch Together is on. It is the settings pages' phone tab bar (the Shell's side rail CSS): a floating
+/** The bottom tab bar: Home, Library, and Watch Party while it is on. It is the settings pages' phone tab bar (the Shell's side rail CSS): a floating
     rounded bar with the current tab in one sliding capsule; press and hold, or drag along it, to scrub with the magnifier. */
 export function PhoneTabs({ hidden = false }: { hidden?: boolean } = {}) {
   const { pathname } = useLocation()
   const navigate = useNavigate()
   const bar = useRef<HTMLElement>(null)
   const current = currentTab(pathname)
-  const enabled = useWatchTogetherEnabled()
-  const placement = useWatchTogetherPlace()
-  const watchTogetherOn = enabled && placement === 'bottom'
-  const inRoom = !!useWatchTogether()?.room
-  const tabs: { key: PhoneTab; to: string; label: string; icon: ReactNode }[] = watchTogetherOn ? [...TABS, WATCH_TOGETHER_TAB] : TABS
+  const enabled = useWatchPartyEnabled()
+  const placement = useWatchPartyPlace()
+  const watchPartyOn = enabled && placement === 'bottom'
+  const inRoom = !!useWatchParty()?.room
+  const tabs: { key: PhoneTab; to: string; label: string; icon: ReactNode }[] = watchPartyOn ? [...TABS, WATCH_PARTY_TAB] : TABS
 
   // The mini player and the toasts read this mark to sit above the strip.
   useLayoutEffect(() => {
@@ -106,7 +106,7 @@ export function PhoneTabs({ hidden = false }: { hidden?: boolean } = {}) {
     observer?.observe(el)
     void document.fonts?.ready.then(rest)
     return () => { cancelAnimationFrame(frame); observer?.disconnect() }
-  }, [pathname, watchTogetherOn])
+  }, [pathname, watchPartyOn])
 
   // The same bar as the settings pages: the Shell's phone side rail (Shell.css), in a `.ph-rail` box.
   return (
@@ -116,7 +116,7 @@ export function PhoneTabs({ hidden = false }: { hidden?: boolean } = {}) {
         <ul className="side-rail-list">
           {tabs.map((tab) => (
             <li key={tab.key}>
-              <Link to={tab.to} data-to={tab.to} aria-label={tab.key === 'watchTogether' && inRoom ? 'Rooms, in a room' : undefined} aria-current={current === tab.key ? 'page' : undefined}
+              <Link to={tab.to} data-to={tab.to} aria-label={tab.key === 'watchParty' && inRoom ? 'Watch Party, in a room' : undefined} aria-current={current === tab.key ? 'page' : undefined}
                 onClick={(event) => {
                   if (event.metaKey || event.ctrlKey || event.shiftKey) return
                   event.preventDefault()
@@ -124,7 +124,7 @@ export function PhoneTabs({ hidden = false }: { hidden?: boolean } = {}) {
                   go(tab.to)
                 }}>
                 {tab.icon}
-                {tab.key === 'watchTogether' && inRoom && <span className="ph-live" aria-hidden="true" />}
+                {tab.key === 'watchParty' && inRoom && <span className="ph-live" aria-hidden="true" />}
                 <span className="lbl">{tab.label}</span>
               </Link>
             </li>

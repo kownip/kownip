@@ -1,7 +1,7 @@
 // A guest whose tab is in the background still follows the room. (Playwright tabs always report visible, so the
 // hidden document is emulated: visibilityState "hidden", no animation frames and no video frame callbacks.)
 import { expect, test } from './fixtures'
-import { roomOfTwo } from './support/watchTogether'
+import { roomOfTwo } from './support/watchParty'
 import { expectInSync, noteRelands, playAndMeasure } from './support/sync'
 
 test('a hidden guest tab stays in sync', async ({ peer, movie }, info) => {

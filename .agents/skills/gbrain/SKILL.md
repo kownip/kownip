@@ -115,10 +115,10 @@ A `[gbrain notice <code> kind=<kind>]` block is for you, not the user. After a d
 
 ## Worked examples
 
-**"What did we decide about the Watch Together sync gate?"**
+**"What did we decide about the Watch Party sync gate?"**
 
 ```text
-gbrain.search({ query: "Watch Together sync gate decision" })
+gbrain.search({ query: "Watch Party sync gate decision" })
 gbrain.get_page({ slug: "projects/kownip/decisions/...", section: "Decision" })
 ```
 

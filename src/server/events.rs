@@ -1,7 +1,7 @@
 //! The event stream: `GET /api/v1/events`, a WebSocket that says which rows
 //! changed, so a client refetches what it shows instead of polling.
 //!
-//! Frames go one way, server to client, as JSON text with the Watch Together
+//! Frames go one way, server to client, as JSON text with the Watch Party
 //! envelope `{"t": "<type>", ...}`:
 //!
 //! - `reset {reason}`: refetch everything you show. The first frame of every

@@ -18,12 +18,12 @@ moss_platform::error_codes! {
     NO_PROGRESS = "no_progress", NOT_FOUND, "No progress is stored for the item.";
     // 409
     NO_PLAYABLE_FILE = "no_playable_file", CONFLICT, "The item has no file to play.";
-    USER_IN_ROOM = "user_in_room", CONFLICT, "The user is already in a Watch Together room.";
+    USER_IN_ROOM = "user_in_room", CONFLICT, "The user is already in a Watch Party room.";
     // 422
-    BAD_NAME = "bad_name", UNPROCESSABLE_ENTITY, "The Watch Together room name is invalid.";
+    BAD_NAME = "bad_name", UNPROCESSABLE_ENTITY, "The Watch Party room name is invalid.";
     CANNOT_PLAY = "cannot_play", UNPROCESSABLE_ENTITY, "No playback plan fits the file and client.";
     INVALID_STREAM_LAYOUT = "invalid_stream_layout", UNPROCESSABLE_ENTITY, "The on-demand file's post list is invalid or cannot be read.";
-    NO_FILE = "no_file", UNPROCESSABLE_ENTITY, "The item has no playable file for a Watch Together room.";
+    NO_FILE = "no_file", UNPROCESSABLE_ENTITY, "The item has no playable file for a Watch Party room.";
     PROBE_FAILED = "probe_failed", UNPROCESSABLE_ENTITY, "The file could not be probed.";
     // 503
     PREPARING = "preparing", SERVICE_UNAVAILABLE, "The file is being prepared for its first play; retry after Retry-After.";

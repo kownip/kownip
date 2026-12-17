@@ -254,7 +254,7 @@ async fn grants_make_libraries_visible_and_playable() {
 /// Rigorous permission matrix: verifies an ungranted user and a single-library
 /// user (`movie_lib` only) cannot see or probe `show_lib` or its items via any
 /// catalog, search, metadata, image, playback, download, progress, acquisition,
-/// or Watch Together endpoint, and that revoking a grant hides prior progress too.
+/// or Watch Party endpoint, and that revoking a grant hides prior progress too.
 #[tokio::test]
 async fn exhaustive_library_access_upheld_across_all_surfaces() {
     let mut env = new_env().await;
@@ -377,7 +377,7 @@ async fn exhaustive_library_access_upheld_across_all_surfaces() {
         ),
         (
             Method::POST,
-            "/api/v1/watch-together/rooms".to_string(),
+            "/api/v1/watch-party/rooms".to_string(),
             Some(json!({"item_id": f.movie})),
         ),
     ] {
@@ -513,7 +513,7 @@ async fn exhaustive_library_access_upheld_across_all_surfaces() {
         ),
         (
             Method::POST,
-            "/api/v1/watch-together/rooms".to_string(),
+            "/api/v1/watch-party/rooms".to_string(),
             Some(json!({"item_id": f.episode})),
         ),
     ] {

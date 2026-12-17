@@ -3,7 +3,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { createContext, useContext, useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { serverInfoKeys, useAuth } from '@kow/shared'
-import type { WebSocketLike } from '../watch-together/socket'
+import type { WebSocketLike } from '../watch-party/socket'
 import { eventsSocketUrl } from '../queries/sockets'
 import { PreferenceFollower } from '../preferences/follow/follower'
 import { FOLLOWED } from '../preferences/follow/docs'

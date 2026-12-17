@@ -90,14 +90,14 @@ test('the spotlight previews a tip even when the help button and tips are disabl
 
 function FullWindowPage() { useHideHelpButton(); return null }
 
-test('a page that hides the button (the Watch Together page) has no ? button while it is on screen, and the ? key still opens the help', async () => {
-  help(null, '/watch-together', false, <FullWindowPage />)
+test('a page that hides the button (the Watch Party page) has no ? button while it is on screen, and the ? key still opens the help', async () => {
+  help(null, '/watch-party', false, <FullWindowPage />)
   await waitFor(() => {
     fireEvent.keyDown(document.body, { key: '?' })
     expect(screen.getByRole('dialog', { name: 'Keyboard shortcuts' })).toBeInTheDocument()
   })
   expect(screen.queryByRole('button', { name: 'Keyboard shortcuts' })).toBeNull()
   cleanup()
-  help(null, '/watch-together')
+  help(null, '/watch-party')
   expect(await screen.findByRole('button', { name: 'Keyboard shortcuts' })).toBeInTheDocument()
 })
