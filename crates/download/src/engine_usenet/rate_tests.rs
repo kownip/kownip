@@ -157,6 +157,7 @@ fn put_job(engine: &UsenetEngine, id: &str, total: u64) {
             finished_ms: None,
             held: false,
             articles: 0,
+            checkpoint: None,
             missing: Arc::default(),
             cancel: engine.stopped.child_token(),
             task: None,

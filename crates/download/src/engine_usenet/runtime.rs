@@ -524,6 +524,18 @@ impl UsenetRuntimes {
         }
     }
 
+    /// Stops every downloader at the end of the process: as [`Self::stop`], but nothing
+    /// is decided, so each starts again at the next start. Their downloads keep what
+    /// they wrote and go on from there. Returns once every job task has ended.
+    pub async fn close(&self) {
+        let _decided = self.decided.lock().await;
+        let runtimes: Vec<_> = self.runtimes.lock().await.drain().map(|(_, r)| r).collect();
+        for runtime in runtimes {
+            runtime.shut_down();
+            runtime.engine.halt_and_wait().await;
+        }
+    }
+
     /// Removes the downloader of client `id` (deleted): it stops, and its jobs and
     /// fast start store are deleted.
     pub async fn remove(&self, id: &str) {
