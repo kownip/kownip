@@ -6,6 +6,7 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
+use crate::engine_usenet::{DownloaderConfig, Server};
 use moss_usenet::layout::{Layout, Segment};
 use moss_usenet::plan::Source;
 pub use moss_usenet::testkit::{post, Article, Impairment, LoopbackServer};
@@ -32,6 +33,33 @@ pub fn plain_layout(articles: &[Article], len: usize, article_size: usize) -> St
     }
     .to_json()
     .expect("serialize plain test Source")
+}
+
+/// Account `id` of the loopback server at `port`, with no login: `connections`
+/// connections, none kept open, asked at `priority`.
+pub fn account(id: &str, port: u16, connections: usize, priority: u32) -> Server {
+    Server {
+        id: id.into(),
+        host: "127.0.0.1".into(),
+        port,
+        tls: false,
+        username: String::new(),
+        password: String::new(),
+        connections,
+        idle_connections: 0,
+        priority,
+    }
+}
+
+/// Downloader `id` in download mode over `servers`, not paused and not limited.
+pub fn downloader(id: &str, servers: Vec<Server>) -> DownloaderConfig {
+    DownloaderConfig {
+        id: id.into(),
+        servers,
+        fast_start: None,
+        pause: None,
+        speed_limit: None,
+    }
 }
 
 /// The article size of the test posts.

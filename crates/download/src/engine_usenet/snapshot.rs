@@ -1,4 +1,4 @@
-//! The state of a [`UsenetRuntime`] at one moment, for the Downloader page: its servers,
+//! The state of a [`UsenetRuntime`] at one moment, for its downloader's page: its accounts,
 //! its jobs, the download rate, what it holds back and what went wrong lately. Plain
 //! data; the admin crate shapes it for the API.
 
@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use super::observe::Warning;
-use super::runtime::UsenetRuntime;
+use super::runtime::{Shared, UsenetRuntime, UsenetRuntimes};
 use super::{item_of, Job, Pause, State, UsenetEngine};
 
 /// Finished jobs a snapshot lists, the newest first.
@@ -51,18 +51,17 @@ pub struct ArticleCounts {
     pub failed: u64,
 }
 
-/// One server (provider) the downloads use.
+/// One account of the downloader.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerSnapshot {
-    /// [`super::provider_key`]
-    pub key: String,
+    /// The account's id ([`super::Server::id`]).
+    pub id: String,
     pub host: String,
     pub port: u16,
     pub tls: bool,
     pub username: String,
     /// 0 asks first.
     pub priority: u32,
-    pub backup: bool,
     pub state: ServerState,
     pub connections: ServerConnections,
     /// Bytes per second over the last few seconds, of every kind of request.
@@ -141,12 +140,14 @@ pub struct UsenetSnapshot {
     pub working_folder: PathBuf,
     /// Free space on the folder's volume; `None` when it cannot be read.
     pub free_bytes: Option<u64>,
-    /// Streams open now.
+    /// Streams reading from the providers now.
     pub streams: usize,
+    /// Every playback stream open on it, the oldest first.
+    pub open_streams: Vec<super::StreamSnapshot>,
     /// Downloads running now.
     pub downloads: usize,
     pub cache: CacheSnapshot,
-    /// In the order they are asked.
+    /// The installed (enabled) accounts, in priority order.
     pub servers: Vec<ServerSnapshot>,
     /// The jobs that are not over, oldest first, then the last [`FINISHED_JOBS`] finished.
     pub jobs: Vec<JobSnapshot>,
@@ -260,6 +261,42 @@ impl UsenetEngine {
     }
 }
 
+fn cache_snapshot(shared: &Shared) -> CacheSnapshot {
+    let cache = shared.cache.stats();
+    CacheSnapshot {
+        used_bytes: cache.memory_bytes,
+        capacity_bytes: cache.memory_capacity,
+        hits: cache.memory_hits,
+        misses: cache.misses,
+    }
+}
+
+impl UsenetRuntimes {
+    /// The state of a downloader that does not run (switched off): nothing open
+    /// and no jobs, with the folder, free space and article cache every
+    /// downloader shares.
+    pub async fn idle_snapshot(&self) -> UsenetSnapshot {
+        UsenetSnapshot {
+            paused: false,
+            resume_at: None,
+            speed_limit_bytes_per_second: None,
+            rate_bytes_per_second: 0,
+            rate_history: vec![0; super::observe::HISTORY_SECONDS],
+            remaining_bytes: 0,
+            eta_seconds: None,
+            working_folder: self.shared.folder.clone(),
+            free_bytes: self.shared.free_space.get().await,
+            streams: 0,
+            open_streams: Vec::new(),
+            downloads: 0,
+            cache: cache_snapshot(&self.shared),
+            servers: Vec::new(),
+            jobs: Vec::new(),
+            warnings: Vec::new(),
+        }
+    }
+}
+
 impl UsenetRuntime {
     /// The state of the downloader now.
     pub async fn snapshot(&self) -> UsenetSnapshot {
@@ -267,13 +304,7 @@ impl UsenetRuntime {
         let pause = self.flow.gate.current(wall);
         let rate = self.flow.throughput.rate(now);
 
-        let mut jobs = Vec::new();
-        let mut remaining = 0u64;
-        for engine in self.all_running().await {
-            let (mut listed, pending) = engine.job_snapshots(now);
-            jobs.append(&mut listed);
-            remaining += pending;
-        }
+        let (jobs, remaining) = self.engine.job_snapshots(now);
         let (mut active, mut finished): (Vec<_>, Vec<_>) =
             jobs.into_iter().partition(JobSnapshot::is_active);
         active.sort_by_key(|j| (j.added_at, j.id.clone()));
@@ -281,8 +312,7 @@ impl UsenetRuntime {
         finished.truncate(FINISHED_JOBS);
         active.append(&mut finished);
 
-        let free_bytes = self.free_space.get().await;
-        let cache = self.cache.stats();
+        let free_bytes = self.shared.free_space.get().await;
         UsenetSnapshot {
             paused: pause.is_some(),
             resume_at: match pause {
@@ -294,16 +324,12 @@ impl UsenetRuntime {
             rate_history: self.flow.throughput.history(now),
             remaining_bytes: remaining,
             eta_seconds: (rate > 0 && remaining > 0).then(|| remaining.div_ceil(rate)),
-            working_folder: self.folder.clone(),
+            working_folder: self.shared.folder.clone(),
             free_bytes,
             streams: self.signals.streams(),
+            open_streams: self.open_streams.snapshot(),
             downloads: self.signals.downloads(),
-            cache: CacheSnapshot {
-                used_bytes: cache.memory_bytes,
-                capacity_bytes: cache.memory_capacity,
-                hits: cache.memory_hits,
-                misses: cache.misses,
-            },
+            cache: cache_snapshot(&self.shared),
             servers: self.server_snapshots(now),
             jobs: active,
             warnings: self.flow.collector.warnings(),
@@ -311,12 +337,13 @@ impl UsenetRuntime {
     }
 
     fn server_snapshots(&self, now: Instant) -> Vec<ServerSnapshot> {
-        let installed = self.providers.lock().expect("providers").installed.clone();
-        self.client
+        let installed = self.installed.lock().expect("installed").clone();
+        let mut servers: Vec<ServerSnapshot> = self
+            .client
             .providers()
             .into_iter()
             .filter_map(|p| {
-                let server = installed.iter().find(|s| s.key() == p.key)?;
+                let server = installed.iter().find(|s| s.id == p.key)?;
                 let counts = self.flow.collector.server(&p.key, now);
                 let failing = p.open_for.is_some() || p.connect_error.is_some();
                 let state = if failing {
@@ -334,13 +361,12 @@ impl UsenetRuntime {
                     (None, None) => (None, None),
                 };
                 Some(ServerSnapshot {
-                    key: p.key,
+                    id: p.key,
                     host: server.host.clone(),
                     port: server.port,
                     tls: server.tls,
                     username: server.username.clone(),
                     priority: p.priority,
-                    backup: p.backup,
                     state,
                     connections: ServerConnections {
                         open: p.live,
@@ -359,7 +385,9 @@ impl UsenetRuntime {
                     error_at,
                 })
             })
-            .collect()
+            .collect();
+        servers.sort_by_key(|s| s.priority);
+        servers
     }
 }
 

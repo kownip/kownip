@@ -1,7 +1,8 @@
 //! The built-in Usenet engine, backed by `moss-usenet`.
 //!
-//! The `usenet` download client kind runs against the enabled Usenet providers
-//! synced into [`UsenetRuntime`]. An NZB is planned with `moss_usenet::plan`:
+//! Each `usenet` download client is a downloader of its own: a
+//! [`UsenetRuntime`] in the [`UsenetRuntimes`] registry, with its own NNTP
+//! client over its enabled accounts, pause, speed limit and jobs. An NZB is planned with `moss_usenet::plan`:
 //! it reads the first articles, names obfuscated files from the PAR2 index,
 //! maps stored RAR and 7z members to byte ranges, verifies container headers,
 //! and checks that the articles exist. Then, per mode:
@@ -22,7 +23,7 @@
 //! The import also keeps the PAR2 set and the posted date
 //! ([`UsenetRelease`]); the poller stores them for later checks and repair.
 //!
-//! Jobs are saved under `<folder>/.jobs/<key>/` (state, `Source` JSON layouts, the NZB):
+//! Jobs are saved under `<folder>/.jobs/<client id>/` (state, `Source` JSON layouts, the NZB):
 //! after a restart an unfinished job starts again where it can (a known
 //! layout skips the import). On-demand files survive anyway: their markers
 //! hold the `Source` JSON.
@@ -37,6 +38,7 @@ mod layouts_tests;
 mod observe;
 #[cfg(test)]
 mod observe_tests;
+mod open_streams;
 mod rate;
 #[cfg(test)]
 mod rate_tests;
@@ -63,13 +65,14 @@ use moss_usenet::reader::{Budget, Cache, Fault, ReaderOpts, Report};
 use moss_vodengine::storage::stream::Stream;
 
 pub use client::{
-    client_for, client_for_servers, provider_key, ArticleBody, ArticleError, DataFile, Par2Segment,
+    client_for_servers, ArticleBody, ArticleError, DataFile, DownloaderConfig, Par2Segment,
     Par2Volume, Server, UsenetClient, UsenetRelease, Workload, DEFAULT_CONNECTIONS, IDLE_TIMEOUT,
 };
 pub use control::Pause;
 pub use layouts::{LayoutHeader, LayoutStore, StoredLayout};
 pub use observe::{Level, Warning};
-pub use runtime::{Activity, Patch, UsenetRuntime, PATCH_LIST};
+pub use open_streams::StreamSnapshot;
+pub use runtime::{move_legacy_jobs, Activity, Patch, UsenetRuntime, UsenetRuntimes, PATCH_LIST};
 pub use snapshot::{
     ArticleCounts, CacheSnapshot, JobSnapshot, JobState, ServerConnections, ServerSnapshot,
     ServerState, UsenetSnapshot,
@@ -200,7 +203,7 @@ struct Job {
     task: Option<Shared<BoxFuture<'static, ()>>>,
 }
 
-/// A job as saved in `<folder>/.jobs/<key>/<id>.json`.
+/// A job as saved in `<folder>/.jobs/<client id>/<id>.json`.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Saved {
     name: String,
@@ -232,20 +235,20 @@ struct Saved {
     finished_ms: Option<i64>,
 }
 
-/// The running engine for one client/provider key, sharing a [`UsenetRuntime`]'s
-/// NNTP client, segment cache, reader budget, and activity/miss signals.
+/// The jobs of one downloader, on its [`UsenetRuntime`]'s NNTP client, with the
+/// segment cache and reader budget every downloader shares.
 pub struct UsenetEngine {
-    key: String,
+    /// The download client's id.
+    id: String,
     client: Arc<Client>,
     cache: Arc<Cache>,
     budget: Budget,
     folder: PathBuf,
     jobs: Mutex<BTreeMap<String, Job>>,
     /// Serializes `<id>.json` writes and deletes (`disk_lock` -> `jobs`, never
-    /// reverse). Holds `true` once [`UsenetEngine::retire`] moved the saved
-    /// jobs away: the engine then saves and adds nothing.
+    /// reverse). Holds `true` once [`UsenetEngine::retire`] deleted the saved
+    /// jobs (the downloader was deleted): the engine then saves and adds nothing.
     disk_lock: Mutex<bool>,
-    applied: Mutex<Server>,
     retry_delays: Mutex<Vec<Duration>>,
     stopped: tokio_util::sync::CancellationToken,
     fast_start: Option<Arc<super::fast_start::Store>>,
@@ -352,7 +355,8 @@ impl Drop for UsenetEngine {
 impl UsenetEngine {
     #[allow(clippy::too_many_arguments)]
     async fn start_on(
-        server: &Server,
+        id: &str,
+        fast_start: Option<super::fast_start::Settings>,
         folder: PathBuf,
         client: Arc<Client>,
         cache: Arc<Cache>,
@@ -361,32 +365,35 @@ impl UsenetEngine {
         flow: Arc<Flow>,
         on_settled: Arc<RwLock<Option<Settled>>>,
     ) -> Result<Arc<UsenetEngine>, Error> {
-        let dir = super::fast_start::store_dir(&folder, &server.key());
-        let settings = server.fast_start;
-        let fast_start = match tokio::task::spawn_blocking(move || {
-            super::fast_start::Store::open(dir, settings)
-        })
-        .await
-        {
-            Ok(Ok(store)) => Some(store),
-            Ok(Err(e)) => {
-                tracing::warn!(error = %e, "fast start: the store could not be opened; streams read from the provider only");
-                None
-            }
-            Err(e) => {
-                tracing::warn!(error = %e, "fast start: opening the store did not finish; streams read from the provider only");
-                None
+        let fast_start = match fast_start {
+            None => None,
+            Some(settings) => {
+                let dir = super::fast_start::store_dir(&folder, id);
+                match tokio::task::spawn_blocking(move || {
+                    super::fast_start::Store::open(dir, settings)
+                })
+                .await
+                {
+                    Ok(Ok(store)) => Some(store),
+                    Ok(Err(e)) => {
+                        tracing::warn!(error = %e, "fast start: the store could not be opened; streams read from the provider only");
+                        None
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, "fast start: opening the store did not finish; streams read from the provider only");
+                        None
+                    }
+                }
             }
         };
         let engine = Arc::new(UsenetEngine {
-            key: server.key(),
+            id: id.to_string(),
             client,
             cache,
             budget,
             folder,
             jobs: Mutex::new(BTreeMap::new()),
             disk_lock: Mutex::new(false),
-            applied: Mutex::new(server.clone()),
             retry_delays: Mutex::new(PROVIDER_RETRY_DELAYS.to_vec()),
             stopped: tokio_util::sync::CancellationToken::new(),
             fast_start,
@@ -403,7 +410,7 @@ impl UsenetEngine {
     }
 
     /// Halts the engine and waits until every job task stopped, so nothing
-    /// writes the engine's saved jobs any more (see [`UsenetRuntime::rekey`]).
+    /// writes the engine's saved jobs any more (see [`UsenetRuntimes::remove`]).
     pub(super) async fn halt_and_wait(&self) {
         self.stopped.cancel();
         let tasks: Vec<_> = self
@@ -418,22 +425,16 @@ impl UsenetEngine {
         }
     }
 
-    /// Updates fast-start and client settings for this engine.
-    pub fn apply(&self, server: &Server) -> Result<(), Error> {
-        let mut applied = self.applied.lock().expect("applied");
-        if *applied == *server {
-            return Ok(());
+    /// Gives the fast start store new settings.
+    pub(super) fn set_fast_start(&self, settings: Option<super::fast_start::Settings>) {
+        if let (Some(store), Some(settings)) = (&self.fast_start, settings) {
+            store.set_settings(settings);
         }
-        if let Some(store) = &self.fast_start {
-            store.set_settings(server.fast_start);
-        }
-        *applied = server.clone();
-        Ok(())
     }
 
-    /// The engine's provider key.
-    pub fn key(&self) -> &str {
-        &self.key
+    /// The download client's id.
+    pub fn id(&self) -> &str {
+        &self.id
     }
 
     /// The fast start store, when it opened.
@@ -472,11 +473,6 @@ impl UsenetEngine {
         true
     }
 
-    /// The provider settings in use.
-    pub fn applied(&self) -> Server {
-        self.applied.lock().expect("applied").clone()
-    }
-
     /// Takes an NZB and returns the job id. The import and, in download
     /// mode, the download run in the background.
     pub fn add(
@@ -495,9 +491,7 @@ impl UsenetEngine {
         // rekey moves the job with its saved file, or the add is refused.
         let disk = self.disk_lock.lock().expect("disk lock");
         if *disk {
-            return Err(Error::Refused(
-                "the provider account changed; send the download again".into(),
-            ));
+            return Err(Error::Refused("the downloader was deleted".into()));
         }
         self.jobs.lock().expect("jobs").insert(
             id.clone(),
@@ -709,7 +703,7 @@ impl UsenetEngine {
     }
 
     fn jobs_dir(&self) -> PathBuf {
-        self.folder.join(".jobs").join(safe(&self.key))
+        self.folder.join(".jobs").join(safe(&self.id))
     }
 
     fn save(&self, id: &str) {
@@ -771,31 +765,21 @@ impl UsenetEngine {
         }
     }
 
-    fn resume(self: &Arc<Self>) {
-        self.load(None);
-    }
-
-    /// Retires the engine for [`UsenetRuntime::rekey`]: from now on it saves
-    /// and adds nothing, and the saved jobs it still holds move to `to`. A job
-    /// that a `remove` let go of is not moved (its file is deleted). Call
-    /// after [`UsenetEngine::halt_and_wait`]. Returns the ids moved.
-    pub(super) fn retire(&self, to: &Path) -> std::io::Result<HashSet<String>> {
+    /// Retires the engine of a deleted downloader: from now on it saves and
+    /// adds nothing, and its saved jobs are deleted. Call after
+    /// [`UsenetEngine::halt_and_wait`].
+    pub(super) fn retire(&self) {
         let mut retired = self.disk_lock.lock().expect("disk lock");
         *retired = true;
-        let held: HashSet<String> = self.jobs.lock().expect("jobs").keys().cloned().collect();
-        runtime::move_jobs(&self.jobs_dir(), to, Some(&held))
+        if let Err(e) = std::fs::remove_dir_all(self.jobs_dir()) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                tracing::warn!(error = %e, "usenet engine: the saved jobs of a deleted downloader could not be deleted");
+            }
+        }
     }
 
-    /// Loads the saved jobs `ids` that this engine does not hold yet (jobs
-    /// moved here from another provider key by [`UsenetRuntime::rekey`]),
-    /// and starts the unfinished ones.
-    pub(super) fn adopt(self: &Arc<Self>, ids: &HashSet<String>) {
-        self.load(Some(ids));
-    }
-
-    /// Loads the saved jobs (`only` those, when set) that the engine does
-    /// not hold yet, and starts the unfinished ones.
-    fn load(self: &Arc<Self>, only: Option<&HashSet<String>>) {
+    /// Loads the saved jobs and starts the unfinished ones.
+    fn resume(self: &Arc<Self>) {
         let Ok(entries) = std::fs::read_dir(self.jobs_dir()) else {
             return;
         };
@@ -812,9 +796,7 @@ impl UsenetEngine {
             else {
                 continue;
             };
-            if only.is_some_and(|ids| !ids.contains(&id))
-                || self.jobs.lock().expect("jobs").contains_key(&id)
-            {
+            if self.jobs.lock().expect("jobs").contains_key(&id) {
                 continue;
             }
             let Ok(saved) = std::fs::read(&path)
@@ -1127,12 +1109,12 @@ impl UsenetEngine {
         Some(self.jobs.lock().expect("jobs").get(id)?.verify)
     }
 
-    /// Counts one more open stream or running download on the shared runtime while held.
+    /// Counts one more open stream or running download on its downloader while held.
     pub fn activity(&self) -> Activity {
         Activity::start(&self.signals)
     }
 
-    /// Whether a stream is open or a download runs on the shared runtime.
+    /// Whether a stream is open or a download runs on its downloader.
     pub fn busy(&self) -> bool {
         self.signals.is_open()
     }
@@ -1258,25 +1240,38 @@ fn item_of(id: &str, j: &Job, now: Instant) -> DownloadItem {
     }
 }
 
-/// The `usenet` download client: the built-in engine.
+/// The `usenet` download client: its own downloader in the registry.
 pub struct BuiltinUsenet {
     connection: Connection,
-    runtime: Option<Arc<UsenetRuntime>>,
+    runtimes: Option<Arc<UsenetRuntimes>>,
 }
 
 impl BuiltinUsenet {
-    /// An adapter for the provider in `connection` on `runtime`.
-    pub fn new(connection: Connection, runtime: Option<Arc<UsenetRuntime>>) -> BuiltinUsenet {
+    /// An adapter for the downloader of `connection.client_id` in `runtimes`.
+    pub fn new(connection: Connection, runtimes: Option<Arc<UsenetRuntimes>>) -> BuiltinUsenet {
         BuiltinUsenet {
             connection,
-            runtime,
+            runtimes,
         }
     }
 
-    fn runtime(&self) -> Result<&Arc<UsenetRuntime>, Error> {
-        self.runtime
+    fn runtimes(&self) -> Result<&Arc<UsenetRuntimes>, Error> {
+        self.runtimes
             .as_ref()
             .ok_or_else(|| Error::Refused("the built-in Usenet engine is not configured".into()))
+    }
+
+    /// The client's downloader, started when it does not run. A switched-off
+    /// client's downloader does not run.
+    async fn engine(&self) -> Result<Arc<UsenetEngine>, Error> {
+        if !self.connection.enabled {
+            return Err(Error::Refused("the downloader is switched off".into()));
+        }
+        let runtime = self
+            .runtimes()?
+            .ensure(&DownloaderConfig::of(&self.connection))
+            .await?;
+        Ok(Arc::clone(runtime.engine()))
     }
 }
 
@@ -1286,15 +1281,18 @@ impl DownloadClient for BuiltinUsenet {
         ClientKind::BuiltinUsenet
     }
 
+    /// Tests the accounts of the connection (the test route sends one).
     async fn test(&self) -> Result<ClientStatus, Error> {
-        let server = Server::of(&self.connection);
-        let client = client_for(&server)?;
+        if self.connection.servers.is_empty() {
+            return Err(Error::Refused("no account to test".into()));
+        }
+        let client = client_for_servers(&self.connection.servers)?;
         client.verify_connection().await?;
         let output_dirs = if self.connection.on_demand {
             Vec::new()
         } else {
             let folder = self
-                .runtime()?
+                .runtimes()?
                 .folder()
                 .join(safe(self.connection.category()));
             let _ = tokio::fs::create_dir_all(&folder).await;
@@ -1312,11 +1310,7 @@ impl DownloadClient for BuiltinUsenet {
                 "the Usenet engine needs the NZB file".into(),
             ));
         };
-        let engine = self
-            .runtime()?
-            .engine(&Server::of(&self.connection))
-            .await?;
-        engine.add(
+        self.engine().await?.add(
             bytes,
             &grab.name,
             self.connection.category(),
@@ -1326,18 +1320,10 @@ impl DownloadClient for BuiltinUsenet {
     }
 
     async fn items(&self) -> Result<Vec<DownloadItem>, Error> {
-        Ok(self
-            .runtime()?
-            .engine(&Server::of(&self.connection))
-            .await?
-            .items(self.connection.category()))
+        Ok(self.engine().await?.items(self.connection.category()))
     }
 
     async fn remove(&self, id: &str, delete_data: bool) -> Result<(), Error> {
-        self.runtime()?
-            .engine(&Server::of(&self.connection))
-            .await?
-            .remove(id, delete_data)
-            .await
+        self.engine().await?.remove(id, delete_data).await
     }
 }
