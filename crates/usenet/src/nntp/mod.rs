@@ -25,8 +25,10 @@ mod tls;
 mod tests;
 
 use std::fmt;
+use std::sync::Arc;
 use std::time::Duration;
 
+use tokio::sync::watch;
 use tokio::time::Instant;
 
 pub use article::{Body, MAX_DECODED_LEN};
@@ -138,6 +140,36 @@ impl Stage {
     #[must_use]
     pub const fn sent(self) -> bool {
         matches!(self, Self::Pipeline | Self::Reply | Self::Transfer)
+    }
+}
+
+/// Whether a read waits for a body, or it is only fetched ahead of one. It starts as
+/// read-ahead and may become needed while its request still waits for a slot: needed
+/// requests go first.
+#[derive(Clone, Debug, Default)]
+pub struct Need(Arc<watch::Sender<bool>>);
+
+impl Need {
+    /// A need a read already waits for.
+    #[must_use]
+    pub fn now() -> Self {
+        Self(Arc::new(watch::Sender::new(true)))
+    }
+
+    /// A read waits for the body from now on.
+    pub fn raise(&self) {
+        self.0.send_if_modified(|now| !std::mem::replace(now, true));
+    }
+
+    #[must_use]
+    pub fn is_now(&self) -> bool {
+        *self.0.borrow()
+    }
+
+    /// Waits until a read waits for the body.
+    pub async fn raised(&self) {
+        // Cannot fail: `self` keeps the sender.
+        let _ = self.0.subscribe().wait_for(|now| *now).await;
     }
 }
 

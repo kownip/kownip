@@ -249,9 +249,6 @@ fn parse_encoding(c: &mut ebml::Cursor<'_>) -> Result<(RawEncoding, bool), Error
     let encrypted = encryption || e.typ == 1;
     Ok((e, encrypted))
 }
-/// Entries of every type; an empty one takes 2 bytes.
-const MAX_TRACK_ENTRIES: usize = 1024;
-
 pub(super) fn parse_tracks(payload: &[u8]) -> Result<Vec<RawTrack>, Error> {
     use std::cell::RefCell;
     let mut tracks = Vec::new();
@@ -262,7 +259,7 @@ pub(super) fn parse_tracks(payload: &[u8]) -> Result<Vec<RawTrack>, Error> {
             top.parse_element(None)?;
             continue;
         }
-        if tracks.len() == MAX_TRACK_ENTRIES {
+        if media::track_count_exceeded(tracks.len()) {
             return Err(bad("mkv tracks: too many entries"));
         }
         let size = top.read_size(false)?;
@@ -585,15 +582,6 @@ pub(super) fn build_tracks(
                 return Err(bad("mkv_metadata_parse: no extra data for track"));
             }
             continue;
-        }
-        if media::track_count_exceeded(tracks.len()) {
-            return Err(Error::wrap(
-                format!(
-                    "mkv_metadata_parse: track count exceeded: {}",
-                    *ERR_BAD_REQUEST
-                ),
-                &ERR_BAD_REQUEST,
-            ));
         }
         let mut info = media::MediaInfo::default();
         if typ == M::Video {

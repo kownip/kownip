@@ -142,6 +142,10 @@ impl Stream for Counted {
     fn set_end(mut self: Pin<&mut Self>, end: u64) {
         self.inner.as_mut().set_end(end);
     }
+
+    fn stop_ahead(mut self: Pin<&mut Self>) {
+        self.inner.as_mut().stop_ahead();
+    }
 }
 
 /// A [`moss_usenet::plan::SourceReader`] adapted to [`Stream`].
@@ -173,6 +177,10 @@ impl tokio::io::AsyncSeek for ReadAhead {
 impl Stream for ReadAhead {
     fn set_end(self: Pin<&mut Self>, end: u64) {
         self.get_mut().0.set_end(end);
+    }
+
+    fn stop_ahead(self: Pin<&mut Self>) {
+        self.get_mut().0.stop_ahead();
     }
 }
 

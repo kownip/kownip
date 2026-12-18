@@ -30,16 +30,16 @@ Models are in `docs/tla/<Model>.tla` with `<Model>.cfg`.
 
 | Model | Code | States |
 | --- | --- | --- |
-| `SharedTranscode` | `crates/vod/src/transcode/session.rs`: `segment`, `plan_locked`, `start_locked`, `reaching_locked`, `launch`, `abandon`, `await_segment`, `segment_upload`, `store_segment`, `segment_done_locked`, `stop_locked`, `release`, `supervise`, `SourceHealth`, `WatchedFile`<br>`crates/vod/src/transcode/store.rs`: `stage`, `commit`, `open`, `has` | 596,250 |
+| `SharedTranscode` | `crates/vod/src/transcode/session.rs`: `segment`, `plan_locked`, `start_locked`, `reaching_locked`, `launch`, `abandon`, `await_segment`, `segment_upload`, `store_segment`, `segment_done_locked`, `stop_locked`, `pause_locked` and `resume_locked` (the pause of a run that a seek leaves), `release`, `supervise`, `SourceHealth`, `WatchedFile`<br>`crates/vod/src/transcode/store.rs`: `stage`, `commit`, `open`, `has` | 1,294,952 |
 | `EncoderPin` | `crates/vod/src/transcode/session.rs`: `pin`, `pin_hash`, `downgrade`, `reap`, and the init path of `init` | 203 |
 | `SharedAssetLoad` | `crates/vod/src/httpx/engine.rs`: `Flight`, `Lead`, `Waiter`, `Engine::flight` | 36,337 |
-| `StreamPool` | `crates/vodengine/src/storage/stream.rs`: `Pool` (`take_stale`, `next_close`), `Busy`, `spawn_idle_close`, `BlockingReader::{pick,read_on}` | 12,483 |
+| `StreamPool` | `crates/vodengine/src/storage/stream.rs`: `Pool` (`take_stale`, `next_close`), `Busy`, `spawn_idle_close`, `BlockingReader::{pick,read_on}` (`stop_others` takes no step of its own) | 12,483 |
 
 The memory of decoded articles (`reader/cache.rs`) and the NNTP connections have their own models in the skill `verify-usenet`.
 
 ## Run it
 
-Needs Java 11+ and `tla2tools.jar` (at `~/.local/lib/tla/tla2tools.jar`, or set `JAVA` and `TLA2TOOLS`). Checked with TLC 1.7.4 and 1.8.0. About 90 seconds:
+Needs Java 11+ and `tla2tools.jar` (at `~/.local/lib/tla/tla2tools.jar`, or set `JAVA` and `TLA2TOOLS`). Checked with TLC 1.7.4 and 1.8.0. About 3 minutes:
 
 ```sh
 bash .agents/skills/verify-shared-playback/scripts/check.sh            # or add one model's name
@@ -67,7 +67,7 @@ cargo test -p moss-vodengine --locked --lib storage::stream
 | --- | --- |
 | `NoCutSegmentCached` | ffmpeg ends its output early and exits 0 when its input breaks off. The short segment in the cache gives every viewer a jump, until it is evicted. |
 | `NoFalsePastEnd` | The other viewers get 404, which players do not retry: the film ends in the middle. |
-| `SeekSparesWaiters` | One viewer's seek, or another's stop, stops the picture of a viewer. |
+| `SeekSparesWaiters` | One viewer's seek, or another's stop, stops the picture of a viewer. (A seek also pauses the runs of an on-demand file that nobody waits on; a pause that would hit a viewer breaks `EveryRequestEnds`.) |
 | `OneRunPerPosition` | Each viewer costs its own ffmpeg. |
 | `SegmentsMatchInit` | A player keeps its first init segment. Segments of another encoder do not decode under it. |
 | `LiveClientNeverCancelled` | One client closes its tab, and the others get its cancel as an error. |
@@ -80,7 +80,7 @@ cargo test -p moss-vodengine --locked --lib storage::stream
 
 ## Bounds, and what is left out
 
-- `SharedTranscode`: one stream, 2 viewers with one request each, 3 segments, 3 runs, 1 source or launch failure, 1 replan. Once also without `EveryRequestEnds` for 3 viewers, 2 segments and 2 runs (530,420 states). Left out: eviction, pause and resume, the idle reaper, `close`, the concurrency cap against other files, and init uploads. All uploads of a run are assumed to arrive before `supervise` ends it (`unregister` waits for them).
+- `SharedTranscode`: one stream, 2 viewers with one request each, 3 segments, 3 runs, 1 source or launch failure, 1 replan. Once also without `EveryRequestEnds` for 3 viewers, 2 segments and 2 runs (3,105,439 states). The source is on demand or not. Left out: eviction, the pause of a run at the end of its lead, the idle reaper, `close`, the concurrency cap against other files, and init uploads. All uploads of a run are assumed to arrive before `supervise` ends it (`unregister` waits for them).
 - `EncoderPin`: 3 viewers, 2 encoders. A viewer's stream counts as in use until it pauses for `idle_timeout`.
 - `SharedAssetLoad`: 3 requests, 4 loads, 1 load error. Left out: revalidation and eviction of the cached entry.
 - `StreamPool`: 3 readers with 2 reads each on 2 streams. "Nearest" and "least recently used" are any choice. Time is not modelled: any idle stream may close (the idle timer), and it does close in the end. The pool has a reopen (on-demand files always do), so its last stream closes too. Left out: the stream for small reads, a failed reopen, and `close`.

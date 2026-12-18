@@ -6,6 +6,9 @@
 (* use it at a time. The download engine counts a stream as playback while it is *)
 (* open, so an open stream nobody reads keeps the downloader busy: the idle      *)
 (* timer closes every stream idle for IDLE_CLOSE, the last one too.              *)
+(* A read that is a seek also tells the other streams to stop reading ahead      *)
+(* (stop_others). Each is told under its own mutex, for an instant and not       *)
+(* counted as busy, so no step here changes with it.                             *)
 EXTENDS Integers, FiniteSets
 
 CONSTANTS

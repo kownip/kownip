@@ -32,14 +32,14 @@ use bytes::Bytes;
 use futures_util::future::{BoxFuture, FutureExt, Shared, WeakShared};
 use tokio::sync::watch;
 
-use crate::nntp::{BodyOpts, Client, Error, Progress, Step, Workload};
+use crate::nntp::{BodyOpts, Client, Error, Need, Step, Workload};
 
 pub(super) type Body = Result<Bytes, Arc<Error>>;
 type Flight = Shared<BoxFuture<'static, Body>>;
 
 pub(super) enum FlightLookup {
     Hit(Bytes),
-    Join(Flight, watch::Receiver<Step>),
+    Join(Flight, watch::Receiver<Step>, Need),
     Start(Flight),
 }
 
@@ -165,7 +165,7 @@ impl Inflight {
 
 /// What a flight in [`Inflight`] is.
 #[derive(Clone, Copy)]
-enum Kind {
+pub(super) enum Kind {
     Fetch,
     Hedge,
 }
@@ -174,6 +174,7 @@ struct WeakFlight {
     generation: u64,
     flight: WeakShared<BoxFuture<'static, Body>>,
     stage: watch::Receiver<Step>,
+    need: Need,
     workload: Workload,
 }
 
@@ -400,38 +401,32 @@ impl Cache {
 
     /// The article's body from memory, another reader's fetch in flight, or providers;
     /// a fetched body is kept as read at `place`.
-    /// Only a fetch this call starts sends to `progress`; a joined one forwards the
-    /// leader's stages to `stage`.
-    #[allow(clippy::too_many_arguments)]
+    /// Only a fetch this call starts sends to `opts.progress`; a joined one forwards the
+    /// leader's stages to `opts.stage`, and is needed once `opts.need` is.
     pub(super) async fn body(
         self: &Arc<Self>,
         client: &Arc<Client>,
         message_id: &str,
         workload: Workload,
-        begin: Option<u64>,
+        opts: BodyOpts,
         place: Option<Place>,
-        stage: Option<Arc<watch::Sender<Step>>>,
-        progress: Option<Progress>,
     ) -> Body {
         let hit = self.memory().get(message_id);
         if let Some(data) = hit {
             self.served(&self.memory_hits, &data);
             return Ok(data);
         }
-        let (flight, mut leader) = match self.flight(
-            client,
-            message_id,
-            workload,
-            begin,
-            place,
-            stage.clone(),
-            progress,
-        ) {
-            FlightLookup::Hit(data) => return Ok(data),
-            FlightLookup::Start(flight) => return flight.await,
-            FlightLookup::Join(flight, leader) => (flight, leader),
-        };
-        let forward = async {
+        let (stage, need) = (
+            opts.stage.clone(),
+            opts.need.clone().unwrap_or_else(Need::now),
+        );
+        let (flight, mut leader, needed) =
+            match self.start(client, message_id, workload, Kind::Fetch, opts, place) {
+                FlightLookup::Hit(data) => return Ok(data),
+                FlightLookup::Start(flight) => return flight.await,
+                FlightLookup::Join(flight, leader, needed) => (flight, leader, needed),
+            };
+        let forward_stage = async {
             if let Some(stage) = &stage {
                 loop {
                     stage.send_replace(*leader.borrow_and_update());
@@ -442,9 +437,17 @@ impl Cache {
             }
             std::future::pending::<()>().await;
         };
+        let forward_need = async {
+            need.raised().await;
+            needed.raise();
+            std::future::pending::<()>().await;
+        };
         let data = tokio::select! {
+            // The flight first, so `stage` is what this very poll left it at.
+            biased;
             data = flight => data,
-            () = forward => unreachable!("forwarding never ends on its own"),
+            () = forward_stage => unreachable!("forwarding never ends on its own"),
+            () = forward_need => unreachable!("forwarding never ends on its own"),
         };
         if let Some(stage) = &stage {
             stage.send_replace(*leader.borrow());
@@ -462,7 +465,7 @@ impl Cache {
         client: &Arc<Client>,
         message_id: &str,
         workload: Workload,
-        begin: Option<u64>,
+        opts: BodyOpts,
         place: Option<Place>,
     ) -> Body {
         let hit = self.memory().get(message_id);
@@ -470,14 +473,10 @@ impl Cache {
             self.served(&self.memory_hits, &data);
             return Ok(data);
         }
-        let opts = BodyOpts {
-            begin,
-            ..BodyOpts::default()
-        };
         match self.start(client, message_id, workload, Kind::Hedge, opts, place) {
             FlightLookup::Hit(data) => Ok(data),
             FlightLookup::Start(flight) => flight.await,
-            FlightLookup::Join(flight, _) => {
+            FlightLookup::Join(flight, ..) => {
                 let data = flight.await?;
                 self.served(&self.joined, &data);
                 Ok(data)
@@ -491,34 +490,12 @@ impl Cache {
             .fetch_add(data.len() as u64, Ordering::Relaxed);
     }
 
-    /// The fetch in flight for `message_id`, a memory hit when another fetch
-    /// landed after the unlocked check in `body`, or a newly started fetch, whose
-    /// body is kept as read at `place`.
-    /// A fetch is joined only when it started at least as urgent as `workload`:
+    /// The `kind` of flight in progress for `message_id`, joined; a memory hit, also when
+    /// another fetch landed after the caller's own look; or a new one, registered for
+    /// others to join, whose body is kept as read at `place`.
+    /// A flight is joined only when it started at least as urgent as `workload`:
     /// playback never waits behind a health check's admission.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn flight(
-        self: &Arc<Self>,
-        client: &Arc<Client>,
-        message_id: &str,
-        workload: Workload,
-        begin: Option<u64>,
-        place: Option<Place>,
-        stage: Option<Arc<watch::Sender<Step>>>,
-        progress: Option<Progress>,
-    ) -> FlightLookup {
-        let opts = BodyOpts {
-            begin,
-            size: None,
-            progress,
-            stage,
-        };
-        self.start(client, message_id, workload, Kind::Fetch, opts, place)
-    }
-
-    /// The `kind` of flight in progress for `message_id`, joined; a memory hit; or a new
-    /// one, registered for others to join.
-    fn start(
+    pub(super) fn start(
         self: &Arc<Self>,
         client: &Arc<Client>,
         message_id: &str,
@@ -528,13 +505,19 @@ impl Cache {
         place: Option<Place>,
     ) -> FlightLookup {
         let mut inflight = self.inflight.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((flight, leader)) = inflight
+        if let Some((flight, leader, need)) = inflight
             .of(kind)
             .get(message_id)
             .filter(|running| running.workload.lane() <= workload.lane())
-            .and_then(|running| Some((running.flight.upgrade()?, running.stage.clone())))
+            .and_then(|running| {
+                Some((
+                    running.flight.upgrade()?,
+                    running.stage.clone(),
+                    running.need.clone(),
+                ))
+            })
         {
-            return FlightLookup::Join(flight, leader);
+            return FlightLookup::Join(flight, leader, need);
         }
         // Re-check memory under `inflight.lock()`: another fetch may have inserted
         // the body and dropped `Landing` after the unlocked check in `body()`.
@@ -550,6 +533,7 @@ impl Cache {
             .clone()
             .unwrap_or_else(|| Arc::new(watch::channel(Step::default()).0));
         let leader = stage.subscribe();
+        let need = opts.need.clone().unwrap_or_else(Need::now);
         let landing = Landing {
             cache: Arc::downgrade(self),
             key: message_id.into(),
@@ -559,6 +543,7 @@ impl Cache {
         let (cache, client) = (Arc::clone(self), Arc::clone(client));
         let opts = BodyOpts {
             stage: Some(stage),
+            need: Some(need.clone()),
             ..opts
         };
         let flight = async move {
@@ -588,6 +573,7 @@ impl Cache {
                     generation,
                     flight: weak,
                     stage: leader,
+                    need,
                     workload,
                 },
             );

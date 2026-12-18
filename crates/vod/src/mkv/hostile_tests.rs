@@ -113,6 +113,27 @@ fn track_numbers_of_any_size() {
     refused(&file);
 }
 
+/// A release with a video, an audio and a subtitle track for each of many languages
+/// opens, with all of its tracks. Before, the 66th track refused the whole file.
+#[test]
+fn a_film_with_a_hundred_tracks() {
+    let subtitles = |n: u64| (2..=n).map(|i| track(i, TRACK_TYPE_SUBTITLE, b"S_TEXT/UTF8", &[]));
+    let mut file = audio(&[(0, 0), (20, 0)]);
+    file.tracks = std::iter::once(aac(1))
+        .chain(subtitles(100))
+        .collect::<Vec<_>>()
+        .concat();
+    let tracks = parse(&file).unwrap();
+    assert_eq!(tracks.len(), 100);
+    assert_eq!(tracks[99].index, 98, "the 99th subtitle track");
+
+    // A hostile file is still refused before it makes vod keep much.
+    file.tracks = subtitles(media::MAX_TRACK_COUNT as u64 + 2)
+        .collect::<Vec<_>>()
+        .concat();
+    refused(&file);
+}
+
 #[test]
 fn tiny_elements_do_not_grow() {
     let mut file = audio(&[(0, 0)]);

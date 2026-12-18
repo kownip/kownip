@@ -249,6 +249,15 @@ impl SourceReader {
         }
     }
 
+    /// Takes back the fetches ahead that no provider was asked for yet, for a reader whose
+    /// player seems to have left (see [`SegmentReader::stop_ahead`]).
+    pub fn stop_ahead(&mut self) {
+        match self {
+            Self::Plain(r) => r.stop_ahead(),
+            Self::Member(r) => r.stop_ahead(),
+        }
+    }
+
     /// Serves and keeps segments through `cache`, shared with other readers.
     #[must_use]
     pub fn with_cache(self, cache: Arc<Cache>) -> Self {

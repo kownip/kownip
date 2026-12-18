@@ -2,9 +2,9 @@
 //! limits (vod/media_format.h:22-37, ngx_http_vod_conf.c:208-210).
 //!
 //! Every predicate mirrors the C's EXACT comparison so the boundary matches:
-//! the reference rejects the 66th track (not the 65th), a sample of exactly
-//! 10MB (not 10MB-1), and a duration of exactly MAX_DURATION_SEC (not one
-//! tick under). Each documents the C site, the VOD status it returns, and the
+//! the reference rejects a sample of exactly 10MB (not 10MB-1), and a duration
+//! of exactly MAX_DURATION_SEC (not one tick under). The track count is vod's
+//! own ([`track_count_exceeded`]). Each documents the C site, the VOD status it returns, and the
 //! HTTP status that status maps to (ngx_http_vod_utils.c:3-14:
 //! VOD_BAD_DATA -> 404, VOD_BAD_REQUEST -> 400).
 //!
@@ -33,16 +33,12 @@ pub const MAX_FRAME_COUNT: u32 = (MAX_FRAME_TABLE_BYTES / std::mem::size_of::<Fr
 pub fn max_frame_count(file_size: u64) -> u32 {
     file_size.clamp(DEFAULT_MAX_FRAME_COUNT as u64, MAX_FRAME_COUNT as u64) as u32
 }
-/// Ports the track-count guard shared by both demuxers:
-/// `result->base.tracks.nelts > MAX_TRACK_COUNT`, checked BEFORE pushing the
-/// next track (vod/mp4/mp4_parser.c:2949, vod/mkv/mkv_format.c:884). Both
-/// sites return VOD_BAD_REQUEST, i.e. HTTP 400.
-///
-/// Consequence of the `>` (not `>=`): 65 tracks are admitted and only the 66th
-/// is rejected. A caller passes the count ALREADY PUSHED; true means "reject
-/// the next track".
-pub fn track_count_exceeded(pushed: usize) -> bool {
-    pushed > super::MAX_TRACK_COUNT
+/// Whether a file with `count` tracks may not have another one. The reference
+/// refuses the 66th (`nelts > MAX_TRACK_COUNT`, HTTP 400: vod/mp4/mp4_parser.c:2949,
+/// vod/mkv/mkv_format.c:884), so its 65th has no bit in the track mask and no request
+/// selects it; vod admits as many as [`super::TrackMask`] has bits.
+pub fn track_count_exceeded(count: usize) -> bool {
+    count >= super::MAX_TRACK_COUNT
 }
 
 /// Ports the per-sample cap `cur_size > MAX_FRAME_SIZE`

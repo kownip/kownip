@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use rustls::pki_types::ServerName;
 use socket2::{SockRef, TcpKeepalive};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, ReadHalf, WriteHalf};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 use tokio_rustls::TlsConnector;
@@ -169,14 +169,25 @@ impl Endpoint {
 }
 
 /// One NNTP connection. BODY and STAT requests may be pipelined: queue with
-/// [`send_body`](Self::send_body) / [`send_stat`](Self::send_stat),
-/// [`flush`](Self::flush), then read the replies in order with
-/// [`read_body`](Self::read_body) / [`read_stat`](Self::read_stat).
+/// [`Commands::send_body`] / [`Commands::send_stat`], [`Commands::flush`], then read one
+/// reply per request, in order, with [`Replies::read_body_with`] /
+/// [`Replies::read_stat`].
 pub(crate) struct Connection {
-    stream: BufReader<Stream>,
+    replies: Replies,
+    commands: Commands,
+}
+
+/// The sending half of a [`Connection`].
+pub(crate) struct Commands {
+    stream: WriteHalf<Stream>,
+    buf: Vec<u8>,
+    timeout: Duration,
+}
+
+/// The reading half of a [`Connection`].
+pub(crate) struct Replies {
+    stream: BufReader<ReadHalf<Stream>>,
     line: Vec<u8>,
-    write_buf: Vec<u8>,
-    pending: usize,
     timeout: Duration,
 }
 
@@ -242,17 +253,23 @@ impl Connection {
         };
         let secured = Instant::now();
 
+        let (read, write) = tokio::io::split(stream);
         let mut conn = Self {
-            stream: BufReader::with_capacity(READ_BUFFER_LEN, stream),
-            line: Vec::with_capacity(1024),
-            write_buf: Vec::with_capacity(4096),
-            pending: 0,
-            timeout: timeout_after,
+            replies: Replies {
+                stream: BufReader::with_capacity(READ_BUFFER_LEN, read),
+                line: Vec::with_capacity(1024),
+                timeout: timeout_after,
+            },
+            commands: Commands {
+                stream: write,
+                buf: Vec::with_capacity(4096),
+                timeout: timeout_after,
+            },
         };
         *stage = ConnectStage::Greeting;
-        match conn.read_status().await? {
+        match conn.replies.read_status().await? {
             200 | 201 => {}
-            code => return Err(conn.unexpected(code)),
+            code => return Err(conn.replies.unexpected(code)),
         }
         let greeted = Instant::now();
         *stage = ConnectStage::Auth;
@@ -275,6 +292,51 @@ impl Connection {
         Ok(conn)
     }
 
+    /// The two halves, so requests can be sent while a reply is read.
+    pub(crate) const fn halves(&mut self) -> (&mut Commands, &mut Replies) {
+        (&mut self.commands, &mut self.replies)
+    }
+
+    /// Cheap round trip that keeps an idle connection alive and proves it still works. Only
+    /// with no reply outstanding.
+    pub(crate) async fn keepalive(&mut self) -> Result<(), Error> {
+        self.commands.buf.extend_from_slice(b"DATE\r\n");
+        self.commands.flush().await?;
+        match self.replies.read_status().await? {
+            111 => Ok(()),
+            code => Err(self.replies.unexpected(code)),
+        }
+    }
+
+    async fn authenticate(&mut self, username: &str, password: &str) -> Result<(), Error> {
+        if username.is_empty()
+            || !username.bytes().all(|b| b.is_ascii_graphic())
+            || password.bytes().any(|b| b == b'\r' || b == b'\n')
+        {
+            return Err(Error::InvalidArgument("credentials"));
+        }
+
+        self.commands.buf.extend_from_slice(b"AUTHINFO USER ");
+        self.commands.buf.extend_from_slice(username.as_bytes());
+        self.commands.buf.extend_from_slice(b"\r\n");
+        self.commands.flush().await?;
+        match self.replies.read_status().await? {
+            281 => return Ok(()),
+            381 => {}
+            code => return Err(self.replies.rejected(code)),
+        }
+        self.commands.buf.extend_from_slice(b"AUTHINFO PASS ");
+        self.commands.buf.extend_from_slice(password.as_bytes());
+        self.commands.buf.extend_from_slice(b"\r\n");
+        self.commands.flush().await?;
+        match self.replies.read_status().await? {
+            281 => Ok(()),
+            code => Err(self.replies.rejected(code)),
+        }
+    }
+}
+
+impl Commands {
     /// Queues a BODY command; nothing is sent until [`flush`](Self::flush).
     pub(crate) fn send_body(&mut self, message_id: &str) -> Result<(), Error> {
         self.queue(b"BODY <", message_id)
@@ -287,16 +349,32 @@ impl Connection {
 
     fn queue(&mut self, command: &[u8], message_id: &str) -> Result<(), Error> {
         validate_message_id(message_id)?;
-        self.write_buf.extend_from_slice(command);
-        self.write_buf.extend_from_slice(message_id.as_bytes());
-        self.write_buf.extend_from_slice(b">\r\n");
-        self.pending += 1;
+        self.buf.extend_from_slice(command);
+        self.buf.extend_from_slice(message_id.as_bytes());
+        self.buf.extend_from_slice(b">\r\n");
         Ok(())
     }
 
+    /// Sends all queued commands in one write.
+    pub(crate) async fn flush(&mut self) -> Result<(), Error> {
+        if self.buf.is_empty() {
+            return Ok(());
+        }
+        let Self { stream, buf, .. } = self;
+        timeout(self.timeout, async {
+            stream.write_all(buf).await?;
+            stream.flush().await
+        })
+        .await
+        .map_err(|_| Error::Timeout)??;
+        self.buf.clear();
+        Ok(())
+    }
+}
+
+impl Replies {
     /// Reads the reply to the oldest pending STAT request: `Ok` when the article exists.
     pub(crate) async fn read_stat(&mut self) -> Result<(), Error> {
-        self.take_pending()?;
         match self.read_status().await? {
             223 => Ok(()),
             423 | 430 | 451 => Err(Error::NotFound),
@@ -304,45 +382,8 @@ impl Connection {
         }
     }
 
-    fn take_pending(&mut self) -> Result<(), Error> {
-        self.pending = self
-            .pending
-            .checked_sub(1)
-            .ok_or(Error::InvalidArgument("no pending request"))?;
-        Ok(())
-    }
-
-    /// Cheap round trip that keeps an idle connection alive and proves it still works.
-    pub(crate) async fn keepalive(&mut self) -> Result<(), Error> {
-        if self.pending > 0 {
-            return Err(Error::InvalidArgument("requests pending"));
-        }
-        self.write_buf.extend_from_slice(b"DATE\r\n");
-        self.flush().await?;
-        match self.read_status().await? {
-            111 => Ok(()),
-            code => Err(self.unexpected(code)),
-        }
-    }
-
-    /// Sends all queued commands in one write.
-    pub(crate) async fn flush(&mut self) -> Result<(), Error> {
-        if self.write_buf.is_empty() {
-            return Ok(());
-        }
-        let stream = self.stream.get_mut();
-        timeout(self.timeout, async {
-            stream.write_all(&self.write_buf).await?;
-            stream.flush().await
-        })
-        .await
-        .map_err(|_| Error::Timeout)??;
-        self.write_buf.clear();
-        Ok(())
-    }
-
-    /// [`read_body`](Self::read_body), sending decoded bytes to `progress` as they arrive
-    /// once it is wanted.
+    /// Reads the reply to the oldest pending BODY request, sending decoded bytes to
+    /// `progress` as they arrive once it is wanted.
     /// With `begin`, an article for another part of the posted file (its `=ypart` offset
     /// is not `begin`) fails as [`Error::Yenc`] before any byte reaches `progress`.
     /// `moved` runs once the status line is in, and each time body bytes arrive.
@@ -352,7 +393,6 @@ impl Connection {
         begin: Option<u64>,
         mut moved: impl FnMut(),
     ) -> Result<Body, Error> {
-        self.take_pending()?;
         let code = self.read_status().await?;
         moved();
         match code {
@@ -498,33 +538,6 @@ impl Connection {
             total,
             name,
         })
-    }
-
-    async fn authenticate(&mut self, username: &str, password: &str) -> Result<(), Error> {
-        if username.is_empty()
-            || !username.bytes().all(|b| b.is_ascii_graphic())
-            || password.bytes().any(|b| b == b'\r' || b == b'\n')
-        {
-            return Err(Error::InvalidArgument("credentials"));
-        }
-
-        self.write_buf.extend_from_slice(b"AUTHINFO USER ");
-        self.write_buf.extend_from_slice(username.as_bytes());
-        self.write_buf.extend_from_slice(b"\r\n");
-        self.flush().await?;
-        match self.read_status().await? {
-            281 => return Ok(()),
-            381 => {}
-            code => return Err(self.rejected(code)),
-        }
-        self.write_buf.extend_from_slice(b"AUTHINFO PASS ");
-        self.write_buf.extend_from_slice(password.as_bytes());
-        self.write_buf.extend_from_slice(b"\r\n");
-        self.flush().await?;
-        match self.read_status().await? {
-            281 => Ok(()),
-            code => Err(self.rejected(code)),
-        }
     }
 
     /// Buffered bytes, reading more from the socket if none are buffered.

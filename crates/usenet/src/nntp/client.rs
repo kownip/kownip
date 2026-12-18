@@ -16,7 +16,7 @@ use super::missing::Missing;
 use super::pool::{
     health_reserve, join_all, Account, Command, Failure, Pool, PoolConfig, Tag, STREAM_WAIT,
 };
-use super::{ClientOptions, Error, Provider, Stage, Step};
+use super::{ClientOptions, Error, Need, Provider, Stage, Step};
 
 /// Sees every body a request returns, with the message-id, who asked, and whether the
 /// caller had already left (the reply was drained to keep the connection in sync).
@@ -41,6 +41,8 @@ pub struct BodyOpts {
     pub progress: Option<Progress>,
     /// Told each [`Step`] the request takes.
     pub stage: Option<Arc<watch::Sender<Step>>>,
+    /// Set for a body fetched ahead of its reader; `None` is one the caller waits for.
+    pub need: Option<Need>,
 }
 
 /// One provider's pool, as [`Client::providers`] reports it.
@@ -431,6 +433,7 @@ impl Client {
             stage: opts.stage,
             progress: opts.progress,
             begin: opts.begin,
+            need: opts.need.unwrap_or_else(Need::now),
             ..Tag::new(workload)
         }
     }
