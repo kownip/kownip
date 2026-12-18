@@ -16,9 +16,16 @@
 //! already read in order (the evidence its read-ahead grows on): a reader that read a
 //! header or an index and stopped would otherwise claim the whole file after it, and the
 //! articles the others just read, which they may step back into, would go first.
+//!
+//! What was fetched to open a file is read again at every seek of a transcode: a new
+//! ffmpeg opens the file, at its head and its index, before it reads the film where the
+//! player is. While a reader of the file is open those articles go after the ones nobody
+//! is on its way to, but before any a reader is on its way to. A file is opening until one
+//! of its readers reads on past its opening window, so what is kept for it is what the
+//! open asked for, a few windows at most.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use bytes::Bytes;
@@ -42,6 +49,8 @@ pub(super) struct Place {
     pub(super) file: Arc<str>,
     pub(super) start: u64,
     pub(super) end: u64,
+    /// Fetched to open the file ([`Cursor::opening`]).
+    pub(super) opening: bool,
 }
 
 /// Decoded bodies shared by readers, bounded by bytes.
@@ -75,7 +84,14 @@ struct Kept {
 #[derive(Default)]
 struct Cursors {
     next: u64,
-    open: HashMap<u64, (Arc<str>, Arc<Span>)>,
+    open: HashMap<u64, Open>,
+}
+
+struct Open {
+    file: Arc<str>,
+    span: Arc<Span>,
+    /// Shared by the file's readers.
+    opening: Arc<AtomicBool>,
 }
 
 /// The bytes `pos..until` of its file a reader is expected to read.
@@ -92,11 +108,23 @@ pub(super) struct Cursor {
     id: u64,
     file: Arc<str>,
     span: Arc<Span>,
+    opening: Arc<AtomicBool>,
 }
 
 impl Cursor {
     pub(super) fn file(&self) -> &Arc<str> {
         &self.file
+    }
+
+    /// Whether the file is still opening: its readers read its head, its index and the
+    /// start of what they play, and none has read on ([`read_on`](Self::read_on)).
+    pub(super) fn opening(&self) -> bool {
+        self.opening.load(Ordering::Relaxed)
+    }
+
+    /// The reader read past its opening window: the file plays.
+    pub(super) fn read_on(&self) {
+        self.opening.store(false, Ordering::Relaxed);
     }
 
     /// The reader now stands at byte `pos` of its file and is expected to read on to `until`.
@@ -175,19 +203,20 @@ impl Memory {
     }
 
     /// Lets go of one body: the least recently used that no reader will read, else the
-    /// one the readers reach last (the least recently used of those as far ahead).
+    /// least recently used that opened a file still read, else the one the readers reach
+    /// last (the least recently used of those as far ahead).
     fn evict(&mut self, readers: &Readers) {
         let victim = self
             .kept
             .iter()
             .min_by_key(|(_, kept)| {
-                match kept
-                    .place
-                    .as_ref()
-                    .and_then(|place| next_read(place, readers))
-                {
-                    None => (false, 0, kept.used),
-                    Some(distance) => (true, u64::MAX - distance, kept.used),
+                let Some(place) = &kept.place else {
+                    return (0, 0, kept.used);
+                };
+                match next_read(place, readers) {
+                    Some(distance) => (2, u64::MAX - distance, kept.used),
+                    None if place.opening && readers.contains_key(&place.file) => (1, 0, kept.used),
+                    None => (0, 0, kept.used),
                 }
             })
             .map(|(key, _)| Arc::clone(key));
@@ -216,10 +245,10 @@ impl Cursors {
     /// What the open readers are expected to read, `(pos, until)` by file.
     fn positions(&self) -> Readers {
         let mut by_file: Readers = HashMap::new();
-        for (file, span) in self.open.values() {
-            by_file.entry(Arc::clone(file)).or_default().push((
-                span.pos.load(Ordering::Relaxed),
-                span.until.load(Ordering::Relaxed),
+        for open in self.open.values() {
+            by_file.entry(Arc::clone(&open.file)).or_default().push((
+                open.span.pos.load(Ordering::Relaxed),
+                open.span.until.load(Ordering::Relaxed),
             ));
         }
         by_file
@@ -279,23 +308,43 @@ impl Cache {
     }
 
     /// Registers a reader of `file` expected to read bytes `pos..until`, until the cursor
-    /// is dropped.
+    /// is dropped. The file opens with its first reader, unless the memory still holds
+    /// what opened it before (its readers close when a player pauses).
     pub(super) fn cursor(self: &Arc<Self>, file: Arc<str>, pos: u64, until: u64) -> Cursor {
+        let opened = self.memory().kept.values().any(|kept| {
+            kept.place
+                .as_ref()
+                .is_some_and(|place| place.opening && place.file == file)
+        });
         let span = Arc::new(Span {
             pos: AtomicU64::new(pos),
             until: AtomicU64::new(until),
         });
         let mut cursors = self.cursors.lock().unwrap_or_else(PoisonError::into_inner);
+        let opening = cursors
+            .open
+            .values()
+            .find(|open| open.file == file)
+            .map_or_else(
+                || Arc::new(AtomicBool::new(!opened)),
+                |open| Arc::clone(&open.opening),
+            );
         let id = cursors.next;
         cursors.next += 1;
-        cursors
-            .open
-            .insert(id, (Arc::clone(&file), Arc::clone(&span)));
+        cursors.open.insert(
+            id,
+            Open {
+                file: Arc::clone(&file),
+                span: Arc::clone(&span),
+                opening: Arc::clone(&opening),
+            },
+        );
         Cursor {
             cache: Arc::clone(self),
             id,
             file,
             span,
+            opening,
         }
     }
 

@@ -971,6 +971,7 @@ fn the_cache_lets_go_of_what_no_reader_will_read_first() {
             file: Arc::clone(&file),
             start: index * SIZE,
             end: (index + 1) * SIZE,
+            opening: false,
         })
     };
     let body = || bytes::Bytes::from(vec![0; SIZE as usize]);
@@ -1011,6 +1012,59 @@ fn the_cache_lets_go_of_what_no_reader_will_read_first() {
     );
     let stats = cache.stats();
     assert_eq!((stats.memory_items, stats.memory_bytes), (4, 4 * SIZE));
+}
+
+/// What opened a file stays while somebody reads it: it goes after what no reader needs
+/// and before what a reader is on its way to, and like anything else once the file is
+/// closed. Only the first articles open a file: not what a reader reads on past its
+/// opening window, nor where a later reader starts.
+#[tokio::test]
+async fn what_opened_a_file_is_kept_while_it_is_read() {
+    const OPENING: usize = 8;
+    let (data, articles, layout) = posted("film", 1032, 128);
+    let (other_data, other_articles, other_layout) = posted("other", 1033, 128);
+    let server = LoopbackServer::start([articles.clone(), other_articles].concat())
+        .await
+        .unwrap();
+    let client = testkit::client_timed(&[&server], 4, Duration::from_secs(5));
+    let cache = Arc::new(Cache::new(64 * ARTICLE_SIZE as u64));
+    let reader = |layout: &Arc<Layout>| {
+        SegmentReader::new(
+            Arc::clone(&client),
+            Arc::clone(layout),
+            playback(OPENING),
+            budget(),
+        )
+        .with_cache(Arc::clone(&cache))
+    };
+
+    // The index at the end, then the film from its head, past the memory's bound.
+    let last = articles.len() - 1;
+    let mut play = reader(&layout);
+    read_article(&mut play, &data, last).await;
+    for index in 0..100 {
+        read_article(&mut play, &data, index).await;
+    }
+    // A seek: a new reader opens the film again, as a new ffmpeg does.
+    let mut opens = reader(&layout);
+    for index in [0, 1, last] {
+        read_article(&mut opens, &data, index).await;
+    }
+    for index in [0, 1, last] {
+        assert_eq!(fetched(&server, &articles, index..index + 1), 1, "{index}");
+    }
+    assert!(
+        !cache.holds(&articles[3 * OPENING].message_id),
+        "what the film played goes"
+    );
+
+    // Closed, the film makes room for another.
+    drop((play, opens));
+    let mut other = reader(&other_layout);
+    for index in 0..100 {
+        read_article(&mut other, &other_data, index).await;
+    }
+    assert!(!cache.holds(&articles[0].message_id), "nobody reads it");
 }
 
 /// A reader that steps back claims what it steps back into, also beside a stream that a

@@ -558,6 +558,7 @@ impl SegmentReader {
             layout: Arc::clone(&self.layout),
             cache: self.cache.clone(),
             file: self.cursor.as_ref().map(|cursor| Arc::clone(cursor.file())),
+            opening: !self.bounded && self.cursor.as_ref().is_some_and(Cursor::opening),
             workload: self.opts.priority,
             strict: self.opts.strict,
         }
@@ -740,6 +741,11 @@ impl SegmentReader {
     }
 
     fn schedule(&mut self, read_index: usize) {
+        if self.consumed > self.opts.initial_ahead {
+            if let Some(cursor) = &self.cursor {
+                cursor.read_on();
+            }
+        }
         let ahead = self.ahead();
         let end = self
             .end
@@ -1114,6 +1120,8 @@ struct Spec {
     cache: Option<Arc<Cache>>,
     /// The file's [`file_key`], when it reads through the cache.
     file: Option<Arc<str>>,
+    /// Fetches to open the file ([`Cursor::opening`]).
+    opening: bool,
     workload: Workload,
     strict: bool,
 }
@@ -1246,6 +1254,7 @@ async fn fetch(
         file: Arc::clone(file),
         start: hole.at,
         end: hole.at + segment.size,
+        opening: spec.opening,
     });
     let mut misfit = None;
     let mut last = Arc::new(Error::NotFound);
