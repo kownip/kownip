@@ -507,8 +507,9 @@ impl SegmentReader {
     }
 
     /// Drops every fetch ahead of the read position and the budget they hold, for a
-    /// reader that will not read for a while. The next read fetches again from where it
-    /// stands.
+    /// reader that will not read for a while (through a cache, those a provider is
+    /// already sending hold theirs until they land there). The next read fetches again
+    /// from where it stands.
     pub fn release_ahead(&mut self) {
         self.abort_all();
         (self.head, self.next, self.consumed) = (usize::MAX, usize::MAX, 0);
@@ -563,16 +564,19 @@ impl SegmentReader {
         }
         while self.head < index {
             if let Some(fetch) = self.pending.pop_front() {
-                Self::cancel(&fetch);
+                self.cancel(&fetch);
             }
             self.drop_hedge();
             self.head += 1;
         }
     }
 
-    /// Aborts `fetch`, unless the reader already streamed some of it: that one finishes
-    /// in the background so a CRC failure is still reported.
-    fn cancel(fetch: &Fetch) {
+    /// Aborts `fetch`, unless it finishes in the background: when the reader already
+    /// streamed some of it, so a CRC failure is still reported; and, through a cache,
+    /// when its request is on a provider connection, whose reply is read anyway. Then
+    /// the body lands in the cache, and a reader that comes for it meanwhile joins it
+    /// instead of asking the provider again.
+    fn cancel(&self, fetch: &Fetch) {
         let streamed = fetch.partial.as_ref().is_some_and(|partial| {
             let served = partial
                 .served
@@ -580,7 +584,12 @@ impl SegmentReader {
                 .unwrap_or_else(PoisonError::into_inner);
             !served.bytes.is_empty()
         });
-        if !streamed {
+        let sent = self.cache.is_some()
+            && fetch
+                .stage
+                .as_ref()
+                .is_some_and(|stage| stage.borrow().sent());
+        if !streamed && !sent {
             fetch.task.abort();
         }
     }
@@ -712,7 +721,7 @@ impl SegmentReader {
 
     fn abort_all(&mut self) {
         for fetch in std::mem::take(&mut self.pending) {
-            Self::cancel(&fetch);
+            self.cancel(&fetch);
         }
         self.drop_hedge();
         self.acquired = None;

@@ -289,8 +289,6 @@ implementation items. The first four need the release choice work first, because
   in-house engine with nzbdav. Most useful before U4, whose planner tests need real NZBs. Gate: a test that off writes
   nothing and on writes the exact fetched bytes; the files are never committed; `make check`.
 - **MKV with many tracks fails to parse.** A Dr. Strangelove release fails with `mkv_metadata_parse: track count exceeded` (seen on kn-dev 2026-12-17, U17 run). Find the limit and whether it is a real format limit.
-- **U21. A cold start fetches its first articles 2–3 times.** Before the cache is full, the first ~22 articles of a cold on-demand start are fetched 2–3 times (on main before U20 too): probably the probe's fetches, which playback readers do not join. Find which reads fetch them and make them share one fetch.
-- **U22. The remux's step back resets its read-ahead.** The remux steps back ~325 KB at each segment to re-read a segment's start; `align` treats any step back as leaving the window and cancels in-flight fetches. Mostly harmless with ~700 KB production articles; check on kn-dev and keep the window on a small step back if it costs fetches.
 
 ## Quality profiles: follow-ups from item 2
 

@@ -78,6 +78,10 @@ done
 # Broken variants: "<name>:<tla>:<cfg>:<invariant it must break>". The last field is
 # `Deadlock` for a variant that must hang (TLC reports "Deadlock reached").
 must_fail=(
+    # `Cache::flight` without the memory re-check under the lock (finding 1).
+    "SegmentCache:docs/tla/SegmentCache.tla:docs/tla/SegmentCacheOld.cfg:FetchedOnce"
+    # The readers' cancel before U21 (finding 12): a sent fetch dropped, then asked again.
+    "SegmentCache:docs/tla/SegmentCache.tla:docs/tla/SegmentCacheDropSent.cfg:FetchedOnce"
     "SegmentCacheEviction:docs/tla/SegmentCacheEviction.tla:docs/tla/SegmentCacheEvictionBlind.cfg:FetchedOnce"
     "SegmentCacheEviction:docs/tla/SegmentCacheEviction.tla:docs/tla/SegmentCacheEvictionNoReach.cfg:FetchedOnce"
     # `halt_and_wait` before 72ae7bd6 (finding 10): waited on the job map, refused nothing.

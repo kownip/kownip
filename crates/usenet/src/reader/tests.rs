@@ -408,6 +408,108 @@ async fn playback_read_ahead_grows_with_what_the_reader_read() {
     assert_eq!(reader.next - reader.head, opts.max_ahead);
 }
 
+/// Provider requests for each of `articles`, in order.
+fn requests(server: &LoopbackServer, articles: &[testkit::Article]) -> Vec<usize> {
+    articles
+        .iter()
+        .map(|article| server.body_commands_for(&article.message_id))
+        .collect()
+}
+
+/// A reader at the head of a file seeks to its end with its opening read-ahead in
+/// flight, as vod's parse of a Matroska file does on the way to its Cues; the next reader
+/// reads the head. What the provider was already sending lands in the cache and is
+/// asked for once; what was not yet sent is not asked for until a reader wants it.
+/// Before, the seek dropped the fetches on the wire and the next reader asked again for
+/// each: a cold start fetched its first articles twice or more.
+#[tokio::test]
+async fn a_fetch_the_provider_is_sending_outlives_a_seek_away() {
+    const ARTICLES: usize = 16;
+    const SENT: std::ops::Range<usize> = 1..4;
+    let corpus = Corpus::generate(1029, ARTICLES, ARTICLE_SIZE);
+    let server = LoopbackServer::start(corpus.articles.clone())
+        .await
+        .unwrap();
+    let (client, layout) = setup(&corpus, &[&server]);
+    let cache = Arc::new(Cache::new((ARTICLES * ARTICLE_SIZE) as u64));
+    let held: Vec<_> = SENT
+        .map(|index| server.hold_article(&corpus.articles[index].message_id))
+        .collect();
+    // Room for the head and `SENT`: the rest of the opening window waits for budget.
+    let mut parse = SegmentReader::new(
+        Arc::clone(&client),
+        Arc::clone(&layout),
+        playback(8),
+        Budget::new(SENT.end * ARTICLE_SIZE),
+    )
+    .with_cache(Arc::clone(&cache));
+
+    read_article(&mut parse, &corpus.data, 0).await;
+    let mut released = Vec::new();
+    for (arrived, release) in held {
+        arrived.await.unwrap();
+        released.push(release);
+    }
+    read_article(&mut parse, &corpus.data, ARTICLES - 1).await;
+    for release in released {
+        release.send(()).unwrap();
+    }
+    let mut play =
+        SegmentReader::new(client, layout, playback(8), budget()).with_cache(Arc::clone(&cache));
+    let mut head = vec![0; 8 * ARTICLE_SIZE];
+    play.read_exact(&mut head).await.unwrap();
+    assert!(head == corpus.data[..head.len()]);
+
+    let asked = requests(&server, &corpus.articles);
+    assert_eq!(
+        asked[..8],
+        [1; 8],
+        "each article of the head once: {asked:?}"
+    );
+}
+
+/// The remux steps back at each segment to re-read its start: by about 325 KB at
+/// 2.4 Mbit/s and up to 2.3 MB at 16 Mbit/s, measured on its reads. With production-sized
+/// articles (700 KiB) the short one lands in the segment held from before, and the long
+/// one leaves the window: the read-ahead the provider is already sending lands in the
+/// cache rather than being asked for again.
+#[tokio::test]
+async fn the_remux_stepping_back_asks_for_no_article_again() {
+    const ARTICLE: usize = 700 << 10;
+    const ARTICLES: usize = 16;
+    const HELD: usize = 9;
+    let corpus = Corpus::generate(1030, ARTICLES, ARTICLE);
+    let server = LoopbackServer::start(corpus.articles.clone())
+        .await
+        .unwrap();
+    let (client, layout) = setup(&corpus, &[&server]);
+    let cache = Arc::new(Cache::new((ARTICLES * ARTICLE) as u64));
+    let (arrived, release) = server.hold_article(&corpus.articles[HELD].message_id);
+    let mut remux = SegmentReader::new(client, layout, ReaderOpts::playback(), budget())
+        .with_cache(Arc::clone(&cache));
+    let read = |at: u64, len: usize| {
+        let at = usize::try_from(at).unwrap();
+        corpus.data[at..at + len].to_vec()
+    };
+
+    let mut buf = vec![0; 6 * ARTICLE + 100_000];
+    remux.read_exact(&mut buf).await.unwrap();
+    assert!(buf == corpus.data[..buf.len()]);
+    arrived.await.unwrap();
+    for back in [325_000, 2_300_000] {
+        let to = remux.seek(SeekFrom::Current(-back)).await.unwrap();
+        let mut again = vec![0; 200_000];
+        remux.read_exact(&mut again).await.unwrap();
+        assert!(again == read(to, again.len()), "stepped back {back}");
+    }
+    release.send(()).unwrap();
+    let mut rest = Vec::new();
+    remux.read_to_end(&mut rest).await.unwrap();
+
+    let asked = requests(&server, &corpus.articles);
+    assert_eq!(asked, [1; ARTICLES], "each article once: {asked:?}");
+}
+
 /// A file of `articles` articles posted as `prefix`, and its layout.
 fn posted(
     prefix: &str,
