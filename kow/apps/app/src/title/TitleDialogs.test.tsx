@@ -21,7 +21,7 @@ const MOVIE: TitleRef = { kind: 'movie', id: 'm1', title: 'Night Train' }
 
 const file = (id: string, rel_path: string, episode?: [number, number]) => ({
   id, library_id: 'l1', rel_path, size: 1_500_000_000, quality: { key: 'webdl-1080p', name: 'WEBDL-1080p' }, languages: ['English'],
-  release_group: 'GRP', quality_source: 'name', episodes: episode ? [{ id: `e${id}`, season: episode[0], number: episode[1] }] : [],
+  release_group: 'GRP', quality_source: 'name', episodes: episode ? [{ id: `e${episode.join('.')}`, season: episode[0], number: episode[1] }] : [],
   custom_format_score: 10, custom_formats: [], health: null as unknown,
 })
 const health = (state: string, extra: Record<string, unknown> = {}) =>
@@ -99,6 +99,36 @@ test('manage files: shows the files moss could not delete, and a read-only libra
   fireEvent.click(footButton('Delete 1'))
   fireEvent.click(within(await confirmDialog()).getByRole('button', { name: 'Delete' }))
   expect(await within(foot()).findByRole('alert')).toHaveTextContent('kownip cannot write to the library folder')
+})
+
+test('manage files: the delete offers to stop monitoring what loses its last file, on by default', async () => {
+  const twoOfOne = [file('f1', 'A/S01E01.mkv', [1, 1]), file('f2', 'A/S01E01 4K.mkv', [1, 1]), file('f3', 'A/S01E02.mkv', [1, 2])]
+  const deletes = (moss: ReturnType<typeof server>) => moss.writes().map((c) => c.body)
+  const open = async (...names: string[]) => {
+    const moss = server({ 'GET /api/v1/admin/series/s1/files': [200, { items: twoOfOne }] })
+    mount(<ManageFilesDialog title={SERIES} onClose={vi.fn()} />)
+    for (const name of names) fireEvent.click(await screen.findByRole('checkbox', { name: `Select ${name}` }))
+    fireEvent.click(footButton(`Delete ${names.length}`))
+    return { moss, confirm: within(await confirmDialog()) }
+  }
+
+  // The episode keeps its other file: nothing to ask.
+  const kept = await open('S01E01.mkv')
+  expect(kept.confirm.queryByRole('checkbox', { name: 'Stop monitoring' })).toBeNull()
+  fireEvent.click(kept.confirm.getByRole('button', { name: 'Delete' }))
+  await waitFor(() => expect(deletes(kept.moss)).toEqual([{ ids: ['f1'], unmonitor: false }]))
+  cleanup()
+
+  const last = await open('S01E01.mkv', 'S01E02.mkv')
+  expect(last.confirm.getByRole('checkbox', { name: 'Stop monitoring' })).toBeChecked()
+  fireEvent.click(last.confirm.getByRole('button', { name: 'Delete' }))
+  await waitFor(() => expect(deletes(last.moss)).toEqual([{ ids: ['f1', 'f3'], unmonitor: true }]))
+  cleanup()
+
+  const off = await open('S01E02.mkv')
+  fireEvent.click(off.confirm.getByRole('checkbox', { name: 'Stop monitoring' }))
+  fireEvent.click(off.confirm.getByRole('button', { name: 'Delete' }))
+  await waitFor(() => expect(deletes(off.moss)).toEqual([{ ids: ['f3'], unmonitor: false }]))
 })
 
 test('manage files: Edit sends only the changed quality, languages and release group', async () => {

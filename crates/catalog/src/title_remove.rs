@@ -163,7 +163,7 @@ pub async fn remove_title(
                 .filter(|f| file_gone(&library.root_path, &f.rel_path))
                 .map(|f| f.id.clone())
                 .collect();
-            store.mark_files_deleted(&gone, by).await?;
+            store.mark_files_deleted(&gone, by, false).await?;
             tracing::warn!(
                 kind = kind.name(),
                 id,

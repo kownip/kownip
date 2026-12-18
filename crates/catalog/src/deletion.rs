@@ -101,9 +101,15 @@ impl Store {
     /// Marks the files `ids` removed, in one transaction, after an
     /// administrator (`by`) deleted them: a film or episode left with no live
     /// file is told to the hook (see [`Deleted::FilmFiles`] and
-    /// [`Deleted::Episodes`]) in the same transaction. A file already removed,
-    /// or with no row, is skipped.
-    pub async fn mark_files_deleted(&self, ids: &[String], by: &str) -> Result<()> {
+    /// [`Deleted::Episodes`]) in the same transaction. With `unmonitor`, such
+    /// a film or episode also stops being monitored there, so nothing
+    /// downloads it again. A file already removed, or with no row, is skipped.
+    pub async fn mark_files_deleted(
+        &self,
+        ids: &[String],
+        by: &str,
+        unmonitor: bool,
+    ) -> Result<()> {
         if ids.is_empty() {
             return Ok(());
         }
@@ -133,6 +139,9 @@ impl Store {
             if kind == OWNER_EPISODE {
                 sync_has_file(&mut tx, id).await?;
             }
+            if unmonitor {
+                unmonitor_emptied(&mut tx, kind, id).await?;
+            }
             refs.push(IndexRef {
                 kind: kind.clone(),
                 id: id.clone(),
@@ -147,6 +156,20 @@ impl Store {
         self.tree_changed();
         Ok(())
     }
+}
+
+/// Stops monitoring the film or episode `id` when it has no live file. For an
+/// episode, `has_file` must be in step with the files.
+async fn unmonitor_emptied(tx: &mut Tx, owner_kind: &str, id: &str) -> Result<()> {
+    let sql = if owner_kind == OWNER_MOVIE {
+        "UPDATE movies SET monitored = FALSE WHERE id = ? AND NOT EXISTS (\
+         SELECT 1 FROM video_files f WHERE f.owner_kind = 'movie' AND f.owner_id = movies.id \
+         AND f.removed_at IS NULL)"
+    } else {
+        "UPDATE episodes SET monitored = FALSE WHERE id = ? AND has_file = FALSE"
+    };
+    tx.query(sql).bind(id.to_string()).execute_tx(tx).await?;
+    Ok(())
 }
 
 /// The emptied episodes of one show, while [`emptied`] collects them.

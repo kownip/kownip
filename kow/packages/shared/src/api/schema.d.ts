@@ -2622,7 +2622,9 @@ export interface paths {
          *     has no other) and writes `file_deleted` history. In that transaction
          *     an `available` request whose film, or one of whose episodes, is left
          *     with no live file becomes `cancelled`, its `reason` naming what was
-         *     deleted, by whom and when (see `TitleRequest.state`). `ids` holds 1 to 500 file ids; repeats are
+         *     deleted, by whom and when (see `TitleRequest.state`). With
+         *     `unmonitor`, that film or episode also stops being monitored, so the
+         *     server does not download it again. `ids` holds 1 to 500 file ids; repeats are
          *     ignored. Nothing is deleted when an id names no live file (404,
          *     `error.details.unknown_ids`) or when the server cannot write to a
          *     file's library folder (403 `files_not_writable`). A file already
@@ -18919,6 +18921,13 @@ export interface operations {
             content: {
                 "application/json": {
                     ids: string[];
+                    /**
+                     * @description Also stop monitoring each film or episode that is left
+                     *     with no live file. One that keeps another file does not
+                     *     change.
+                     * @default false
+                     */
+                    unmonitor?: boolean;
                 };
             };
         };

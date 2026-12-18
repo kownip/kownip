@@ -189,6 +189,12 @@ impl Env {
 
     /// Deletes `files` as the admin file delete does.
     async fn delete_files(&self, library: &Library, files: &[&VideoFile]) {
+        self.delete_files_with(library, files, false).await;
+    }
+
+    /// As [`Self::delete_files`]; with `unmonitor`, what is left with no file
+    /// stops being monitored.
+    async fn delete_files_with(&self, library: &Library, files: &[&VideoFile], unmonitor: bool) {
         let work: Vec<FileToDelete> = files
             .iter()
             .map(|f| FileToDelete {
@@ -197,7 +203,7 @@ impl Env {
                 rel: f.rel_path.clone(),
             })
             .collect();
-        delete_catalog_files(&self.catalog, None, &work, ADMIN).await;
+        delete_catalog_files(&self.catalog, None, &work, ADMIN, unmonitor).await;
         for f in files {
             let gone = !std::path::Path::new(&library.root_path)
                 .join(&f.rel_path)
@@ -475,7 +481,7 @@ async fn a_failed_request_update_keeps_what_was_to_be_deleted() {
     assert!(env.catalog.get_movie(&movie.id).await.is_ok());
     assert!(env
         .catalog
-        .mark_files_deleted(std::slice::from_ref(&file.id), ADMIN)
+        .mark_files_deleted(std::slice::from_ref(&file.id), ADMIN, false)
         .await
         .is_err());
     assert!(!env
