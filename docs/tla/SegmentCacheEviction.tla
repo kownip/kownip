@@ -7,6 +7,8 @@
 (* segment the last one read past). A third reader read near the start     *)
 (* and stopped: a probe or an index read, whose window stays scheduled,    *)
 (* or the stream a seek left behind, which claims as far as StaleUntil.    *)
+(* Once told that the player left (`stop_ahead`), such a stream claims     *)
+(* nothing, which is Stale = 0.                                            *)
 (* A seek starts a new ffmpeg, which opens the file again: the opener      *)
 (* reads articles 1..Opened once more, at any time after the trailer did.  *)
 (*                                                                         *)

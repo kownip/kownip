@@ -16,9 +16,15 @@
 (*                    headroom(Queue)  = 2,                                *)
 (*                    Downloads queue_cap = MaxConn - 1 = 3.               *)
 (*                                                                         *)
-(* `CheckHealthReserve` and `CheckAccountReserve` are TRUE for the real    *)
-(* code, and set to FALSE only in broken-variant configs to prove the      *)
-(* invariants catch real regressions.                                      *)
+(* Stream tasks start either needed (a read waits for them) or as read-    *)
+(* ahead (`Need`), which a read may come to need at any time (`Raise`).    *)
+(* Read-ahead holds at most `AheadCap` slots of a pool (`Lanes::ahead`);   *)
+(* the pool changes that limit with what it measures (`SetAhead`).         *)
+(*                                                                         *)
+(* `CheckHealthReserve`, `CheckAccountReserve`, `NeededFirst`,             *)
+(* `RaiseHandsOut` and `LeaverHandsOut` are TRUE for the real code, and    *)
+(* set to FALSE only in broken variants to prove the properties catch      *)
+(* real regressions.                                                       *)
 (***************************************************************************)
 EXTENDS Naturals, Sequences, FiniteSets, TLC
 
@@ -26,10 +32,18 @@ CONSTANTS
     QueueTasks,          \* finite set of queue tasks
     HealthTasks,         \* finite set of health tasks
     StreamTasks,         \* finite set of stream tasks
+    AheadTasks,          \* the stream tasks that start as read-ahead
+    AheadCap,            \* slots read-ahead may hold in a pool at first
+    MaxCapChanges,       \* changes of that limit
     MaxConn,             \* provider max_connections (e.g. 4)
     MaxReplaces,         \* max Client::replace calls (0 or 1)
     CheckHealthReserve,  \* TRUE in real code (`downloads.rs` & `pool.rs`)
-    CheckAccountReserve  \* TRUE in real code (`pool.rs:700` Account::reserve)
+    CheckAccountReserve, \* TRUE in real code (`pool.rs` Account::reserve)
+    NeededFirst,         \* TRUE in real code; FALSE: a lane is first in, first out
+    RaiseHandsOut,       \* TRUE in real code; FALSE: a raised need wakes nobody
+    LeaverHandsOut       \* TRUE in real code; FALSE: a waiter leaves without a hand-out
+
+ASSUME AheadTasks \subseteq StreamTasks
 
 Tasks == QueueTasks \cup HealthTasks \cup StreamTasks
 WorkloadOf(t) ==
@@ -70,6 +84,11 @@ VARIABLES
     \* Downloads state per pool (`Client::replace` creates a fresh Downloads per pool)
     free,           \* [Pools -> 0..TotalPermits]
     queueHeld,      \* [Pools -> 0..TotalPermits]
+    aheadHeld,      \* [Pools -> 0..TotalPermits] slots granted as read-ahead
+    aheadCap,       \* [Pools -> 1..TotalPermits]
+    asAhead,        \* SUBSET Tasks: granted as read-ahead (`Held::ahead`)
+    needed,         \* SUBSET Tasks: a read waits for it (`Need::is_now`)
+    capChanges,
     waitQ,          \* [Pools -> [Workloads -> Seq(Tasks)]]
     closedWaiter,   \* SUBSET Tasks (oneshot receiver dropped while waiting)
     \* Shared Account across pools (`pool.rs:117-152`)
@@ -81,77 +100,93 @@ VARIABLES
     retired,        \* [Pools -> BOOLEAN]
     activePool      \* 1..(MaxReplaces + 1)
 
-vars == <<taskState, taskPool, free, queueHeld, waitQ, closedWaiter,
+ahead == <<aheadHeld, aheadCap, asAhead, needed, capChanges>>
+vars == <<taskState, taskPool, free, queueHeld, ahead, waitQ, closedWaiter,
           accountSlots, connecting, busyWorkers, idleWorkers, retired, activePool>>
 
 Max(a, b) == IF a >= b THEN a ELSE b
 Sub(a, b) == IF a >= b THEN a - b ELSE 0
 
-\* Helper: remove leading closed waiters from a lane queue (`downloads.rs:159-163`).
-RECURSIVE PruneClosed(_)
-PruneClosed(q) ==
-    IF Len(q) = 0 THEN <<>>
-    ELSE IF Head(q) \in closedWaiter THEN PruneClosed(Tail(q))
-    ELSE q
+\* A lock hold works on a record `l` of one pool's lanes: `free`, `held` (by the queue),
+\* `ahead` (by read-ahead) and `cap` (its limit), `q` (the waiters), `need` (what a read
+\* waits for), `as` (granted as read-ahead) and `ts` (taskState).
+Lanes(p, ts) ==
+    [free |-> free[p], held |-> queueHeld[p], ahead |-> aheadHeld[p], cap |-> aheadCap[p],
+     q |-> waitQ[p], need |-> needed, as |-> asAhead, ts |-> ts]
 
-\* `Lanes::fits` (`downloads.rs:49-52`), weight = 1.
-Fits(p, w) ==
-    /\ free[p] >= 1
-    /\ (w # "queue" \/ queueHeld[p] + 1 <= QueueCap)
+\* `Ask::ahead`.
+IsAhead(t, need) == t \in StreamTasks /\ t \notin need
 
-\* `Lanes::blocks` (`downloads.rs:56-62`), weight = 1.
-Blocks(p, w) ==
-    LET q == PruneClosed(waitQ[p][w])
-    IN /\ Len(q) > 0
-       /\ (w # "queue" \/ queueHeld[p] + 1 <= QueueCap)
+\* `hand_out` drops the waiters that left first (`retain`).
+Live(q) == SelectSeq(q, LAMBDA t : t \notin closedWaiter)
 
-\* `Lanes::queued` (`downloads.rs:66-71`): Stream < Queue < Health urgency order.
-Queued(p, w) ==
-    \/ Len(PruneClosed(waitQ[p][w])) > 0
-    \/ (w = "queue" /\ Blocks(p, "stream"))
-    \/ (w = "health" /\ (Blocks(p, "stream") \/ Blocks(p, "queue")))
+\* `Lanes::ahead_fits`, weight = 1.
+AheadFits(l, t) == ~IsAhead(t, l.need) \/ l.ahead = 0 \/ l.ahead + 1 <= l.cap
 
-\* Choose next lane to wake in `Downloads::release` (`downloads.rs:166-173`).
-NextWakeLane(p, wq, fr, qh) ==
-    LET streamQ == PruneClosed(wq["stream"])
-        queueQ  == PruneClosed(wq["queue"])
-        healthQ == PruneClosed(wq["health"])
-        streamBlocks == Len(streamQ) > 0
-        queueBlocks  == Len(queueQ) > 0 /\ qh + 1 <= QueueCap
-        healthBlocks == Len(healthQ) > 0
-    IN IF streamBlocks /\ fr >= 1 THEN "stream"
-       ELSE IF ~streamBlocks /\ queueBlocks /\ fr >= 1 /\ qh + 1 <= QueueCap THEN "queue"
-       ELSE IF ~streamBlocks /\ ~queueBlocks /\ healthBlocks /\ fr >= 1 THEN "health"
-       ELSE "none"
+\* `Lanes::next`: the place in lane `q` of the waiter to serve, 0 for none.
+FirstIn(at) == IF at = {} THEN 0 ELSE CHOOSE i \in at : \A j \in at : i <= j
+NextIn(l, q) ==
+    LET read == {i \in DOMAIN q : ~IsAhead(q[i], l.need)}
+    IN IF NeededFirst /\ read # {} THEN FirstIn(read)
+       ELSE FirstIn({i \in DOMAIN q : AheadFits(l, q[i])})
+
+\* The lane `hand_out` serves: the most urgent one with waiters that `Lanes::blocks`.
+NextLane(l) ==
+    IF Len(l.q["stream"]) > 0 THEN "stream"
+    ELSE IF Len(l.q["queue"]) > 0 /\ l.held + 1 <= QueueCap THEN "queue"
+    ELSE IF Len(l.q["health"]) > 0 THEN "health"
+    ELSE "none"
+
+\* `Downloads::hand_out`: gives free slots out until the next waiter does not fit.
+RECURSIVE Serve(_)
+Serve(l) ==
+    LET lane == NextLane(l)
+        at == IF lane = "none" THEN 0 ELSE NextIn(l, l.q[lane])
+    IN IF at = 0 \/ l.free = 0 THEN l
+       ELSE LET t == l.q[lane][at]
+                counts == IsAhead(t, l.need)
+            IN Serve([l EXCEPT
+                !.free = @ - 1,
+                !.held = IF lane = "queue" THEN @ + 1 ELSE @,
+                !.ahead = IF counts THEN @ + 1 ELSE @,
+                !.as = IF counts THEN @ \cup {t} ELSE @,
+                !.q[lane] = SubSeq(@, 1, at - 1) \o SubSeq(@, at + 1, Len(@)),
+                !.ts[t] = "has_permit"])
+HandOut(l) == Serve([l EXCEPT !.q = [w \in Workloads |-> Live(@[w])]])
+
+\* The lanes of pool `p` become `l`.
+SetLanes(p, l) ==
+    /\ free' = [free EXCEPT ![p] = l.free]
+    /\ queueHeld' = [queueHeld EXCEPT ![p] = l.held]
+    /\ aheadHeld' = [aheadHeld EXCEPT ![p] = l.ahead]
+    /\ asAhead' = l.as
+    /\ waitQ' = [waitQ EXCEPT ![p] = l.q]
+    /\ taskState' = l.ts
 
 \* Helper: check whether task t currently holds a Downloads permit on pool p.
 HoldsPermit(t, p) ==
     taskPool[t] = p /\ taskState[t] \in {"has_permit", "connecting", "in_flight"}
 
-\* Release one permit from `w` on pool `p`, handing it to the highest-priority
-\* non-closed waiter if any (`downloads.rs:151-188`).
-ReleasePermit(p, w, curTaskState) ==
-    LET fr1 == free[p] + 1
-        qh1 == IF w = "queue" THEN queueHeld[p] - 1 ELSE queueHeld[p]
-        pruned == [l \in Workloads |-> PruneClosed(waitQ[p][l])]
-        wake == NextWakeLane(p, pruned, fr1, qh1)
-    IN IF wake = "none" THEN
-           /\ free' = [free EXCEPT ![p] = fr1]
-           /\ queueHeld' = [queueHeld EXCEPT ![p] = qh1]
-           /\ waitQ' = [waitQ EXCEPT ![p] = pruned]
-           /\ taskState' = curTaskState
-       ELSE
-           LET winner == Head(pruned[wake])
-           IN /\ free' = [free EXCEPT ![p] = fr1 - 1]
-              /\ queueHeld' = [queueHeld EXCEPT ![p] = IF wake = "queue" THEN qh1 + 1 ELSE qh1]
-              /\ waitQ' = [waitQ EXCEPT ![p] = [pruned EXCEPT ![wake] = Tail(pruned[wake])]]
-              /\ taskState' = [curTaskState EXCEPT ![winner] = "has_permit"]
+\* `Permit::drop` of task `t` on pool `p`: its slot back (`Lanes::give`), then `hand_out`.
+ReleasePermit(p, t, curTaskState) ==
+    LET l == Lanes(p, curTaskState)
+        was == IF t \in asAhead THEN 1 ELSE 0
+    IN SetLanes(p, HandOut(
+        [l EXCEPT !.free = @ + 1,
+                  !.held = IF WorkloadOf(t) = "queue" THEN @ - 1 ELSE @,
+                  !.ahead = @ - was,
+                  !.as = @ \ {t}]))
 
 TypeOK ==
     /\ taskState \in [Tasks -> {"idle", "wait_permit", "has_permit", "connecting", "in_flight", "done"}]
     /\ taskPool \in [Tasks -> 0..(MaxReplaces + 1)]
     /\ free \in [Pools -> 0..TotalPermits]
     /\ queueHeld \in [Pools -> 0..TotalPermits]
+    /\ aheadHeld \in [Pools -> 0..TotalPermits]
+    /\ aheadCap \in [Pools -> 1..TotalPermits]
+    /\ asAhead \subseteq AheadTasks
+    /\ needed \subseteq Tasks
+    /\ capChanges \in 0..MaxCapChanges
     /\ closedWaiter \subseteq Tasks
     /\ accountSlots \in Nat
     /\ connecting \in [Pools -> 0..(MaxConn + Cardinality(Tasks))]
@@ -165,6 +200,11 @@ Init ==
     /\ taskPool = [t \in Tasks |-> 0]
     /\ free = [p \in Pools |-> TotalPermits]
     /\ queueHeld = [p \in Pools |-> 0]
+    /\ aheadHeld = [p \in Pools |-> 0]
+    /\ aheadCap = [p \in Pools |-> AheadCap]
+    /\ asAhead = {}
+    /\ needed = Tasks \ AheadTasks
+    /\ capChanges = 0
     /\ waitQ = [p \in Pools |-> [w \in Workloads |-> <<>>]]
     /\ closedWaiter = {}
     /\ accountSlots = 0
@@ -174,29 +214,51 @@ Init ==
     /\ retired = [p \in Pools |-> FALSE]
     /\ activePool = 1
 
-\* 1. Task enters `Pool::fetch` -> `Downloads::acquire` on `activePool` (`downloads.rs:128-149`).
+\* 1. Task enters `Pool::fetch` -> `Downloads::acquire` on `activePool`: it joins its lane,
+\*    then `hand_out` (two holds of the lock; one between them only serves it earlier).
 AcquirePermit(t) ==
     /\ taskState[t] = "idle"
     /\ LET p == activePool
-           w == WorkloadOf(t)
+           l == Lanes(p, [taskState EXCEPT ![t] = "wait_permit"])
        IN /\ taskPool' = [taskPool EXCEPT ![t] = p]
-          /\ IF ~Queued(p, w) /\ Fits(p, w) THEN
-                 /\ free' = [free EXCEPT ![p] = @ - 1]
-                 /\ queueHeld' = [queueHeld EXCEPT ![p] = IF w = "queue" THEN @ + 1 ELSE @]
-                 /\ taskState' = [taskState EXCEPT ![t] = "has_permit"]
-                 /\ UNCHANGED waitQ
-             ELSE
-                 /\ waitQ' = [waitQ EXCEPT ![p][w] = Append(@, t)]
-                 /\ taskState' = [taskState EXCEPT ![t] = "wait_permit"]
-                 /\ UNCHANGED <<free, queueHeld>>
-          /\ UNCHANGED <<closedWaiter, accountSlots, connecting, busyWorkers, idleWorkers, retired, activePool>>
+          /\ SetLanes(p, HandOut([l EXCEPT !.q[WorkloadOf(t)] = Append(@, t)]))
+          /\ UNCHANGED <<aheadCap, needed, capChanges, closedWaiter, accountSlots, connecting, busyWorkers, idleWorkers, retired, activePool>>
 
-\* 2. Waiting task is cancelled (drops oneshot receiver, `downloads.rs:148`).
+\* 2. Waiting task is cancelled: it drops its oneshot receiver, then `HandOn` hands out the
+\*    slots it kept from others.
 CancelWaiting(t) ==
     /\ taskState[t] = "wait_permit"
-    /\ taskState' = [taskState EXCEPT ![t] = "done"]
-    /\ closedWaiter' = closedWaiter \cup {t}
-    /\ UNCHANGED <<taskPool, free, queueHeld, waitQ, accountSlots, connecting, busyWorkers, idleWorkers, retired, activePool>>
+    /\ LET p == taskPool[t]
+           w == WorkloadOf(t)
+           l == [Lanes(p, [taskState EXCEPT ![t] = "done"]) EXCEPT
+                   !.q[w] = SelectSeq(@, LAMBDA x : x # t)]
+       IN IF LeaverHandsOut
+          THEN SetLanes(p, HandOut(l)) /\ UNCHANGED closedWaiter
+          ELSE /\ closedWaiter' = closedWaiter \cup {t}
+               /\ taskState' = [taskState EXCEPT ![t] = "done"]
+               /\ UNCHANGED <<free, queueHeld, aheadHeld, asAhead, waitQ>>
+    /\ UNCHANGED <<taskPool, aheadCap, needed, capChanges, accountSlots, connecting, busyWorkers, idleWorkers, retired, activePool>>
+
+\* A read comes to wait for a read-ahead (`Need::raise`): its `acquire` wakes and hands
+\* out. The flag and the hand-out are one step.
+Raise(t) ==
+    /\ IsAhead(t, needed)
+    /\ taskState[t] \in {"idle", "wait_permit", "has_permit", "connecting", "in_flight"}
+    /\ needed' = needed \cup {t}
+    /\ IF taskState[t] = "wait_permit" /\ RaiseHandsOut
+       THEN SetLanes(taskPool[t], HandOut([Lanes(taskPool[t], taskState) EXCEPT
+                                          !.need = @ \cup {t}]))
+       ELSE UNCHANGED <<taskState, free, queueHeld, aheadHeld, asAhead, waitQ>>
+    /\ UNCHANGED <<taskPool, aheadCap, capChanges, closedWaiter, accountSlots, connecting, busyWorkers, idleWorkers, retired, activePool>>
+
+\* `Downloads::set_ahead`: the pool measured another depth.
+SetAhead(p, n) ==
+    /\ capChanges < MaxCapChanges
+    /\ n # aheadCap[p]
+    /\ capChanges' = capChanges + 1
+    /\ aheadCap' = [aheadCap EXCEPT ![p] = n]
+    /\ SetLanes(p, HandOut([Lanes(p, taskState) EXCEPT !.cap = n]))
+    /\ UNCHANGED <<taskPool, needed, closedWaiter, accountSlots, connecting, busyWorkers, idleWorkers, retired, activePool>>
 
 \* 3. Task with permit runs `Pool::worker` (`pool.rs:654-712`): pick idle worker or reserve slot.
 PickIdleOrReserve(t) ==
@@ -213,14 +275,14 @@ PickIdleOrReserve(t) ==
              /\ idleWorkers' = [idleWorkers EXCEPT ![p] = @ - 1]
              /\ busyWorkers' = [busyWorkers EXCEPT ![p] = @ + 1]
              /\ taskState' = [taskState EXCEPT ![t] = "in_flight"]
-             /\ UNCHANGED <<taskPool, free, queueHeld, waitQ, closedWaiter, accountSlots, connecting, retired, activePool>>
+             /\ UNCHANGED <<taskPool, free, queueHeld, ahead, waitQ, closedWaiter, accountSlots, connecting, retired, activePool>>
           \/ /\ ~(idleWorkers[p] > 0 /\ ~holdHeadroom)
              /\ spare
              /\ (~CheckAccountReserve \/ accountSlots < MaxConn)
              /\ accountSlots' = accountSlots + 1
              /\ connecting' = [connecting EXCEPT ![p] = @ + 1]
              /\ taskState' = [taskState EXCEPT ![t] = "connecting"]
-             /\ UNCHANGED <<taskPool, free, queueHeld, waitQ, closedWaiter, busyWorkers, idleWorkers, retired, activePool>>
+             /\ UNCHANGED <<taskPool, free, queueHeld, ahead, waitQ, closedWaiter, busyWorkers, idleWorkers, retired, activePool>>
 
 \* 4. Connection succeeds (`pool.rs:868-906`): slot moves from Connecting to Live; worker starts busy.
 ConnectSucceed(t) ==
@@ -229,7 +291,7 @@ ConnectSucceed(t) ==
        IN /\ connecting' = [connecting EXCEPT ![p] = @ - 1]
           /\ busyWorkers' = [busyWorkers EXCEPT ![p] = @ + 1]
           /\ taskState' = [taskState EXCEPT ![t] = "in_flight"]
-          /\ UNCHANGED <<taskPool, free, queueHeld, waitQ, closedWaiter, accountSlots, idleWorkers, retired, activePool>>
+          /\ UNCHANGED <<taskPool, free, queueHeld, ahead, waitQ, closedWaiter, accountSlots, idleWorkers, retired, activePool>>
 
 \* 5. Connection fails or is cancelled (`Connecting::drop`, `pool.rs:961-969`, + `Permit::drop`).
 ConnectFailOrCancel(t) ==
@@ -238,11 +300,12 @@ ConnectFailOrCancel(t) ==
            w == WorkloadOf(t)
        IN /\ connecting' = [connecting EXCEPT ![p] = @ - 1]
           /\ accountSlots' = accountSlots - 1
-          /\ ReleasePermit(p, w, [taskState EXCEPT ![t] = "done"])
-          /\ UNCHANGED <<taskPool, closedWaiter, busyWorkers, idleWorkers, retired, activePool>>
+          /\ ReleasePermit(p, t, [taskState EXCEPT ![t] = "done"])
+          /\ UNCHANGED <<taskPool, aheadCap, needed, capChanges, closedWaiter, busyWorkers, idleWorkers, retired, activePool>>
 
-\* 6. Request completes (`Ticket::drop`, `pool.rs:346-350`): worker becomes idle (or closes if retired)
-\*    and Downloads permit is released to next eligible waiter.
+\* 6. Request completes (`Ticket::drop`): worker becomes idle (or closes if retired), then the
+\*    Downloads permit goes to the next eligible waiters. In that order, so a request woken by
+\*    the slot sees the worker idle; that makes it one step here.
 FinishRequest(t) ==
     /\ taskState[t] = "in_flight"
     /\ LET p == taskPool[t]
@@ -255,15 +318,15 @@ FinishRequest(t) ==
              ELSE
                  /\ idleWorkers' = [idleWorkers EXCEPT ![p] = @ + 1]
                  /\ UNCHANGED accountSlots
-          /\ ReleasePermit(p, w, [taskState EXCEPT ![t] = "done"])
-          /\ UNCHANGED <<taskPool, closedWaiter, connecting, retired, activePool>>
+          /\ ReleasePermit(p, t, [taskState EXCEPT ![t] = "done"])
+          /\ UNCHANGED <<taskPool, aheadCap, needed, capChanges, closedWaiter, connecting, retired, activePool>>
 
 \* 7. Idle connection closes on idle timeout (`Live::drop`, `pool.rs:1015-1024`).
 CloseIdle(p) ==
     /\ idleWorkers[p] > 0
     /\ idleWorkers' = [idleWorkers EXCEPT ![p] = @ - 1]
     /\ accountSlots' = accountSlots - 1
-    /\ UNCHANGED <<taskState, taskPool, free, queueHeld, waitQ, closedWaiter, connecting, busyWorkers, retired, activePool>>
+    /\ UNCHANGED <<taskState, taskPool, free, queueHeld, ahead, waitQ, closedWaiter, connecting, busyWorkers, retired, activePool>>
 
 \* 8. `Client::replace` (`client.rs:151-205`): retires activePool (closing its idle connections now),
 \*    activates next pool sharing the same `Account`.
@@ -274,7 +337,7 @@ ReplacePool ==
           /\ accountSlots' = accountSlots - idleWorkers[old]
           /\ idleWorkers' = [idleWorkers EXCEPT ![old] = 0]
           /\ activePool' = old + 1
-          /\ UNCHANGED <<taskState, taskPool, free, queueHeld, waitQ, closedWaiter, connecting, busyWorkers>>
+          /\ UNCHANGED <<taskState, taskPool, free, queueHeld, ahead, waitQ, closedWaiter, connecting, busyWorkers>>
 
 \* Valid terminal stutter so CHECK_DEADLOCK can stay enabled without false positives.
 Done ==
@@ -285,8 +348,8 @@ Done ==
 Next ==
     \/ \E t \in Tasks :
            AcquirePermit(t) \/ CancelWaiting(t) \/ PickIdleOrReserve(t)
-           \/ ConnectSucceed(t) \/ ConnectFailOrCancel(t) \/ FinishRequest(t)
-    \/ \E p \in Pools : CloseIdle(p)
+           \/ ConnectSucceed(t) \/ ConnectFailOrCancel(t) \/ FinishRequest(t) \/ Raise(t)
+    \/ \E p \in Pools : CloseIdle(p) \/ \E n \in 1..TotalPermits : SetAhead(p, n)
     \/ ReplacePool
     \/ Done
 
@@ -305,6 +368,7 @@ PermitConservation ==
     \A p \in Pools :
         /\ free[p] + Cardinality({t \in Tasks : HoldsPermit(t, p)}) = TotalPermits
         /\ queueHeld[p] = Cardinality({t \in Tasks : HoldsPermit(t, p) /\ WorkloadOf(t) = "queue"})
+        /\ aheadHeld[p] = Cardinality({t \in asAhead : HoldsPermit(t, p)})
 
 \* Download queue never exceeds its promised cap (total - ExpectedHealthReserve).
 QueueWithinCap ==
@@ -322,7 +386,7 @@ AccountCapNeverExceeded ==
 \* When all tasks have finished, no permits are leaked on any pool.
 NoPermitLeakAtRest ==
     (\A t \in Tasks : taskState[t] \in {"idle", "done"})
-        => \A p \in Pools : free[p] = TotalPermits /\ queueHeld[p] = 0
+        => \A p \in Pools : free[p] = TotalPermits /\ queueHeld[p] = 0 /\ aheadHeld[p] = 0
 
 \* When all tasks and idle workers are gone, zero account slots remain held.
 NoAccountLeakAtRest ==
@@ -340,7 +404,8 @@ HealthNotStarvedByQueue ==
         noHealthHeld == \A t \in Tasks :
             WorkloadOf(t) = "health" => (taskPool[t] # p \/ taskState[t] \in {"idle", "done"})
     IN (noStream /\ noHealthHeld /\ queueHeld[p] >= ExpectedQueueCap)
-           => (~Queued(p, "health") /\ Fits(p, "health"))
+           => \A t \in HealthTasks :
+                  HandOut([Lanes(p, taskState) EXCEPT !.q["health"] = <<t>>]).ts[t] = "has_permit"
 
 \* Queue headroom guarantee: when only queue tasks hold or open connections on activePool
 \* (no stream/health activity on any pool), queue leaves StreamHeadroom + ExpectedHealthReserve
@@ -351,6 +416,29 @@ QueueRespectsHeadroom ==
     IN (onlyQueue /\ \A p \in Pools : idleWorkers[p] = 0)
            => accountSlots <= MaxConn - ExpectedQueueHeadroom
 
+\* ---- The order in the stream lane ----
+
+Waits(t, p) == taskPool[t] = p /\ taskState[t] = "wait_permit"
+
+\* What a read waits for waits only while no slot is free: never for read-ahead to come in.
+ReadWaitsOnlyForASlot ==
+    \A p \in Pools, t \in StreamTasks \cap needed : Waits(t, p) => free[p] = 0
+
+\* No slot lies free while `hand_out` would give it to somebody: every change that makes
+\* room (a permit back, a raised need, a waiter gone, a new limit) hands out.
+NoSlotLeftLying ==
+    \A p \in Pools : HandOut(Lanes(p, taskState)).free = free[p]
+
+\* Read-ahead is granted a slot only within its limit, and only when no read waits.
+AheadGrants ==
+    \A t \in asAhead' \ asAhead :
+        LET p == taskPool'[t]
+        IN /\ aheadHeld'[p] <= Max(1, aheadCap'[p])
+           /\ ~\E other \in StreamTasks \cap needed' :
+                 taskPool'[other] = p /\ taskState'[other] = "wait_permit"
+AheadGrantsInOrder == [][AheadGrants]_vars
+
 QueueSym == Permutations(QueueTasks)
+AheadSym == QueueSym \cup Permutations(AheadTasks)
 
 =============================================================================
