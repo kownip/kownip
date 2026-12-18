@@ -5,40 +5,6 @@ done, verified (its gate passes), committed and merged, **delete it from this
 file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 `docs/backlog.md`. An item needs its gate written before it starts.
 
-- [ ] **AW. Admin pages: a body width cap on ultrawide** (owner, 2026-12-17). Every admin page's body is at most
-  `--admin-page-w` (1560px, what Play history and the Dashboard had) wide, centred, as Play history already was; settings
-  pages stay at `--set-page-w`. Gate: kow checks, a look at 21:9.
-  - Download queue and History: every row is the same height. The Formats chips stay on one line, with a `+N` chip
-    for those that do not fit; a History result's message is one line, cut short.
-  - History: a Release column (linked to the release's indexer page, `info_url`, new in moss); Grabbed is Date
-    (`11:11AM` today, `Yesterday`, `Dec 12 2021`); the columns resized to fit. Blocklist links its release too.
-  - Queue, History, Blocklist: a pager with a per-page menu (shared PageSizeMenu).
-  - Download page: line tabs (as Insights) in place of the capsule strip; page descriptions at most two lines (test).
-  - Clients tab: Add client as a button centred under the last client; a richer client row (status and more).
-  - History: only the title text opens the title; an info button opens Download Details (plain rows, badges).
-  - Blocklist: multi-select with a bulk delete, as Jobs (moss: `POST /admin/blocklist/delete`).
-  - Escape on a page below another (a downloader under Clients) goes up to it, as the phone's Back does.
-  - Capsule tabs (SettingsTabs) only on settings-format pages (Settings, Preferences); every other admin page uses
-    LineTabs (Download, Releases with Reset all at the end, Logs, a downloader's page). Line tabs a size larger.
-  - Requests settings: a settings-layout page with tabs General, Profiles, Formats, Sizes (the last three moved from
-    Releases); Releases is only Search; old Releases addresses redirect.
-  - Insights and Playback: a person's name goes to their user page, not to a sheet.
-  - Issues becomes a page under Requests (`/requests/issues`; `/issues` redirects).
-  - Security page (queued): Settings' Sign-in area moves to a new Security page; the Apps page (and its access keys)
-    become tabs of it.
-  - Jobs (queued with Security): the Scheduled list moves off the Jobs page to its own sub page, `/jobs/scheduled`.
-  - ToggleList (ModalForm): a row's hover fill reaches every edge and no longer covers the list's line.
-  - User page, Downloads tab: shows what the user asked kownip to download (their requests and what happened to
-    each), not the "no copies on devices" note.
-  - Insights session tables (Plays, Watch history, Live): rows redesigned to a fixed two-line height; plain
-    reasons, fewer columns, no wrapping.
-  - Libraries rows: three click zones. Chevron area unfolds, the middle opens the library, the right area opens
-    the menu. One hover highlight: the whole row over the middle, sliding to the left or right strip.
-  - moss: a request carries its library `title_id`, so the user Downloads tab and the Requests page link titles
-    without a metadata read per row.
-  - DataTable: the resize line shows only on the handle (hover, focus, drag), not on a header hover.
-  Branch: kownip/admin-shell-ultrawide-body-width, worktree: /Users/littlerandom/.worktrees/kownip-server/t3-b2fc22d7-b4f165949413aa39
-
 - [ ] **PM. Path mappings per download client** (owner, 2026-12-17). Remote path mappings move from one global list
   keyed by host into each outside client's settings (`path_mappings` in the client body, edited in the client modal).
   Migration 0012 copies each mapping onto every client with its host and drops `remote_path_mappings`; the
@@ -75,11 +41,6 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
   - M-N1: a reverse proxy that rewrites `Host` needs `KOWNIP_SERVER_PUBLIC_URL` set, or every write gets 403: check the
     home and public setup.
   - M-N2: the sealing tests of indexer and client secrets on Postgres.
-
-- [ ] **MR. One repo for moss, vod and kow** (owner, 2026-12-10). Plan: `kownip-server/docs/monorepo-plan.md` (local). Full tests run
-  once, when the parts are joined. Worktrees are under `/Users/littlerandom/development/kownip-worktrees/`.
-  - [ ] MR5. Join, test and merge; rename this folder to `kownip`; point `./dev public` at it. Gate: `make check`, the kow
-    checks, and a title plays on the live server.
 
 - [ ] **DP1. Default port 23976.** (Decided 2026-12-08: 23.976 fps; unassigned at IANA, and no app in the self-hosted
   catalogs uses it. 8080 is the default of qBittorrent and SABnzbd.) One port serves the API, video and the web app
@@ -171,7 +132,6 @@ Prowlarr source for reference: `../reference/` (read only). All three are GPL-3.
 and moss has no license yet: learn the rules from them, but copy no regex, code
 or test file. Items 1 to 5 (the release name parser, the quality list, profile and upgrade rules, custom formats with per-profile scores, the decision engine with release profile terms and ranking, and the numbering of anime releases, in `src/release/`, with the admin API of items 2 and 3 in `src/admin/quality/`) are done. Request flow and indexer client come last.
 
-
 - [ ] **8. File naming: left over.** The engine, the settings API (`/admin/naming`, `/admin/naming/test`), the rename preview and apply, and the kow screens (Acquisition → Naming, a library's Rename files) are done. Still to do by hand on a copy of `.content`: `PUT /admin/naming`, `POST /admin/naming/test`, a read-only folder (403 `files_not_writable`), a busy library (409 `library_busy`), and the `too_long` and `missing_metadata` plan statuses. Gate: each shown on the copy.
 
 ## Indexers and download clients
@@ -182,20 +142,6 @@ download clients are outside clients (Sonarr-style adapters) plus two built-in
 engines (Usenet on InfiniDysk crates, torrent on librqbit), each with a download
 mode and an on-demand mode served through vod's `Source`. SABnzbd, NZBGet and the
 torrent clients are GPL: learn from their docs and API, copy no code.
-
-- [ ] **D11. Run every indexer Prowlarr runs: design first** (asked 2026-11-25, with the importer). moss
-  reads only Newznab and Torznab feeds today, so the importer reports Prowlarr's site-specific (Cardigann YAML
-  definition) indexers as not importable. Write `docs/indexer-definitions.md`: how moss would run the definitions
-  (search, login and cookies, Cloudflare, rate limits, categories), where the definitions come from and how they are
-  kept current, and the license position (the Prowlarr code is GPL; the definitions repository's license must be
-  checked before use). No code in this item. Gate: the note is written and read by the owner; it lists a test for each rule.
-  Status (2026-12-08): note written (`docs/indexer-definitions.md`, 42 rule tests). Recommendation: do not build the engine now; the
-  importer offers each indexer moss cannot run as a Prowlarr Torznab feed. The definitions repository has no licence.
-  Decided 2026-12-09: option A. moss stays on Newznab and Torznab; no definitions engine now. The importer offers each
-  Prowlarr indexer moss cannot run as a feed through Prowlarr (note step P0, done inside I7; with M-N2 the Prowlarr host
-  counts as the admin's base URL once the admin approves the import plan). The engine question is tracked, priority high, in
-  https://github.com/kownip/moss/issues/11, to be thought about soon. No implementation from this item.
-
 
 - [ ] **D15. Search like Sonarr: ids and title, both.** Prowlarr's history on starr (2026-11-26) shows that Sonarr sends two
   searches per episode to each indexer and merges them: `tvsearch` with every id the indexer takes (tvdb, tvmaze, imdb, tmdb)
@@ -267,14 +213,10 @@ time, after the current title-management and kow work. Each step keeps moss work
 
 **Owner away on 2026-12-09 until 18:00:** U4 and U5 wait until the owner is home (their gates need the live Usenet account).
 
-- [ ] **U4. Planner and switch-over.** `plan` (PAR2 names with the 95-100 % size guard, name scoring, layouts,
-  members, sample STAT) returning `ImportPlan`; new marker layout format, with no `server` key (markers name no
-  provider; reads go to the provider pool; design section 1, decided 2026-12-03); `engine_usenet.rs` and `storage/stream.rs` on
-  the new code; move what is still used of `infinidysk/` into
-  `crates/usenet`, delete `infinidysk/` and the in-memory DB. Gate: planner tests on
-  obfuscated, PAR2-named, RAR, 7z and plain NZBs; an on-demand grab end to end on the fake server; a marker imported through one provider plays after
-  that client is replaced by another provider; the Night of the
-  Living Dead REMUX plays live; on starr one reader does at least 61 MB/s and a seek gets its first byte in under 0.3 s (nzbdav's numbers, design section 11); `cargo tree` shows no infinidysk; `make check`. Also: one `UsenetRuntime` that owns the engine's process-wide state (optimizations.md M-P1-5 group 1, moved here: the new engine gets it from the start; tune the reader preset windows on starr; the probe preset stays strict, and the derived AES key is stored as is (decided 2026-12-04). Branch: feat/usenet-u4, worktree: /Users/littlerandom/.worktrees/kownip/t3-88bb8635-ed9691bff7da41fa
+- [ ] **U4. Usenet engine: live checks left** (the planner and the switch-over are merged; `infinidysk/` is gone). By hand,
+  on the real servers: the Night of the Living Dead REMUX plays live; on starr one reader does at least 61 MB/s and a seek
+  gets its first byte in under 0.3 s (nzbdav's numbers, design section 11); a marker imported through one provider plays
+  after that client is replaced by another provider. Gate: each one seen and noted here.
 - [ ] **U4b (moss). Download clients: dependents for provider-free markers.** Merge with U4. Markers name no provider after U4, so
   deleting a Usenet client, or changing its provider, leaves files without a source only when no Usenet provider is
   left. Change the gone-source rule and the `dependents` count in `stream_sources.rs`, `client_redownload`, and the
@@ -421,7 +363,6 @@ Take them in this order.
   `/api/v1/admin/exports/...` routes to match moss-files (`api/openapi.yaml`, then re-pin kow). Gate: `make check`; kow's
   build and tests.
 - [ ] **M-L2b. Move `download/` from moss-files to moss-playback** (Sonnet). Moves only. Gate: `make check`.
-- [ ] **M-L2c. Check whether the release profile has LTO** (Sonnet). Gate: binary size and release build time with and without.
 - [ ] **M-P3-5. Split the longest files** (Sonnet; Opus for `App::new`). Moves only, one file per commit. `server/mod.rs` is done by
   M-X10 and M-X3; `watch_party/room.rs` waits for Watch Party step L14. Gate: `make check` after each file.
 - [ ] **M-X8. Make a wrong start-up order impossible** (Opus). After M-X1, M-X3 and the `App::new` part of M-P3-5. M-X1, M-X3 and M-X8
