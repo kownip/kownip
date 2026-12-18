@@ -368,6 +368,56 @@ async fn plain_video_plans_and_uses_repost_alternates() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_step_is_told_as_it_begins_and_timed_for_the_log() {
+    let articles = post("steps", "Movie.2024.mkv", &mkv(20_000, 1), ARTICLE);
+    let server = LoopbackServer::start(articles.clone()).await.unwrap();
+    let (asked, answer) = server.hold_article(&articles[0].message_id);
+    let client = client(&[&server]);
+    let nzb = make_nzb(&[("\"Movie.2024.mkv\" yEnc", 1_700_000_000, &articles)]);
+
+    let progress = Arc::new(Progress::new());
+    let mut steps = progress.steps();
+    let planning = tokio::spawn({
+        let progress = Arc::clone(&progress);
+        async move { plan(&client, &nzb, "Movie.2024", &Rules::full(), &progress).await }
+    });
+    // The change wakes a listener while the step still runs: its article is held.
+    asked.await.unwrap();
+    steps.changed().await.unwrap();
+    let so_far: Vec<Step> = steps.borrow_and_update().iter().map(|(s, _)| *s).collect();
+    assert_eq!(so_far, [Step::Starting, Step::Headers]);
+    let _ = answer.send(());
+    planning.await.unwrap().unwrap();
+
+    // A listener that did not look in between still has every step, in order.
+    let entered = steps.borrow_and_update().clone();
+    let order: Vec<Step> = entered.iter().map(|(s, _)| *s).collect();
+    assert_eq!(
+        order,
+        [
+            Step::Starting,
+            Step::Headers,
+            Step::Par2,
+            Step::Layouts,
+            Step::Archives,
+            Step::Checking,
+            Step::Verifying,
+            Step::Saving,
+        ]
+    );
+    assert!(entered.is_sorted_by_key(|(_, at)| *at));
+
+    // The log line gives each step the time until the next one began.
+    let end = entered[7].1 + Duration::from_millis(7);
+    let line = progress.step_times(end);
+    let parts: Vec<&str> = line.split(", ").collect();
+    assert_eq!(parts.len(), 8, "{line}");
+    let headers = entered[2].1.duration_since(entered[1].1).as_millis();
+    assert_eq!(parts[1], format!("Reading file headers {headers}ms"));
+    assert_eq!(parts[7], "Saving 7ms");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn obfuscated_naming_scoring_and_release_fallback() {
     // 1. Obfuscated subject + obfuscated yEnc name -> falls back to release name.
     let data1 = mkv(8_000, 2);

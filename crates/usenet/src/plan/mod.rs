@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 use futures_util::stream::{self, StreamExt as _};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeek, AsyncSeekExt, ReadBuf};
+use tokio::sync::watch;
 
 use crate::archive::{detect, Format, Member, MemberError, MemberReader};
 use crate::layout::{Layout, Segment};
@@ -471,17 +472,6 @@ pub enum Step {
 }
 
 impl Step {
-    const ALL: [Self; 8] = [
-        Self::Starting,
-        Self::Headers,
-        Self::Par2,
-        Self::Layouts,
-        Self::Archives,
-        Self::Checking,
-        Self::Verifying,
-        Self::Saving,
-    ];
-
     /// Human-readable label shown in the client items view.
     #[must_use]
     pub const fn label(self) -> &'static str {
@@ -508,6 +498,9 @@ pub struct Snapshot {
     pub eta: Option<Duration>,
 }
 
+/// A step and when it began.
+pub type StepAt = (Step, Instant);
+
 /// Thread-safe progress tracker updated by [`plan`] while running.
 #[derive(Debug)]
 pub struct Progress {
@@ -515,18 +508,20 @@ pub struct Progress {
     answered: AtomicU64,
     issued: AtomicU64,
     expected: AtomicU64,
-    step: AtomicU8,
+    /// Every step entered so far, in order; the last one is the current step.
+    steps: watch::Sender<Vec<StepAt>>,
     shown: AtomicU8,
 }
 
 impl Default for Progress {
     fn default() -> Self {
+        let started = Instant::now();
         Self {
-            started: Instant::now(),
+            started,
             answered: AtomicU64::new(0),
             issued: AtomicU64::new(0),
             expected: AtomicU64::new(0),
-            step: AtomicU8::new(Step::Starting as u8),
+            steps: watch::Sender::new(vec![(Step::Starting, started)]),
             shown: AtomicU8::new(0),
         }
     }
@@ -553,8 +548,34 @@ impl Progress {
     /// Current step.
     #[must_use]
     pub fn step(&self) -> Step {
-        let idx = usize::from(self.step.load(Ordering::Relaxed));
-        Step::ALL.get(idx).copied().unwrap_or(Step::Starting)
+        self.steps
+            .borrow()
+            .last()
+            .map_or(Step::Starting, |(step, _)| *step)
+    }
+
+    /// Every step entered so far with the time it began, in order. The channel changes
+    /// when a new step begins; a receiver that comes late still reads every step.
+    #[must_use]
+    pub fn steps(&self) -> watch::Receiver<Vec<StepAt>> {
+        self.steps.subscribe()
+    }
+
+    /// How long each step took up to `end`, as one line for a log:
+    /// `Reading file headers 120ms, Reading PAR2 45ms`.
+    #[must_use]
+    pub fn step_times(&self, end: Instant) -> String {
+        let steps = self.steps.borrow();
+        let ends = steps.iter().skip(1).map(|(_, at)| *at).chain([end]);
+        let parts: Vec<String> = steps
+            .iter()
+            .zip(ends)
+            .map(|((step, at), until)| {
+                let took = until.saturating_duration_since(*at).as_millis();
+                format!("{} {took}ms", step.label())
+            })
+            .collect();
+        parts.join(", ")
     }
 
     pub(crate) fn request(&self) {
@@ -568,7 +589,13 @@ impl Progress {
 
     /// Enters `step`, expecting `remaining` more requests after those already issued.
     pub fn enter(&self, step: Step, remaining: usize) {
-        self.step.store(step as u8, Ordering::Relaxed);
+        self.steps.send_if_modified(|steps| {
+            let new = steps.last().is_none_or(|(current, _)| *current != step);
+            if new {
+                steps.push((step, Instant::now()));
+            }
+            new
+        });
         let issued = self.issued.load(Ordering::Relaxed);
         self.expected
             .store(issued + remaining as u64, Ordering::Relaxed);

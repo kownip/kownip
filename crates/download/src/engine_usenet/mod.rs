@@ -445,56 +445,6 @@ pub fn safe(part: &str) -> String {
     }
 }
 
-/// Watches a check's step every [`STEP_SAMPLE`] and keeps when each step
-/// was first seen, for the log line at its end.
-struct StepClock {
-    seen: Arc<Mutex<Vec<(Step, Instant)>>>,
-    task: tokio::task::JoinHandle<()>,
-}
-
-const STEP_SAMPLE: Duration = Duration::from_millis(100);
-
-impl StepClock {
-    fn start(progress: Arc<Progress>) -> StepClock {
-        let seen: Arc<Mutex<Vec<(Step, Instant)>>> = Arc::new(Mutex::new(Vec::new()));
-        let into = Arc::clone(&seen);
-        let task = tokio::spawn(async move {
-            loop {
-                let step = progress.snapshot().step;
-                {
-                    let mut seen = into.lock().expect("steps");
-                    if seen.last().map(|(s, _)| *s) != Some(step) {
-                        seen.push((step, Instant::now()));
-                    }
-                }
-                tokio::time::sleep(STEP_SAMPLE).await;
-            }
-        });
-        StepClock { seen, task }
-    }
-
-    fn finish(self, end: Instant) -> String {
-        self.task.abort();
-        let seen = self.seen.lock().expect("steps").clone();
-        let mut parts = Vec::with_capacity(seen.len());
-        for (i, (step, at)) in seen.iter().enumerate() {
-            let until = seen.get(i + 1).map_or(end, |(_, next)| *next);
-            parts.push(format!(
-                "{} {}ms",
-                step.label(),
-                until.saturating_duration_since(*at).as_millis()
-            ));
-        }
-        parts.join(", ")
-    }
-}
-
-impl Drop for StepClock {
-    fn drop(&mut self) {
-        self.task.abort();
-    }
-}
-
 impl Drop for UsenetEngine {
     fn drop(&mut self) {
         self.stopped.cancel();
