@@ -6,9 +6,6 @@
        there is one), then the table or the cards. The tab line is the only rule up there: the table's header is short,
        so its own rule reads as the table's top, not as a second line under the tabs. */
     .acq-view .dt.dt-flat thead th { height: 32px; padding-bottom: var(--space-2xs); }
-      flex: 1 1 140px; min-width: 0; height: var(--control-height); padding: 0 12px;
-      border-radius: 10px; border: 1px solid var(--control); background: var(--surface); color: var(--text);
-    }
     .acq-requests { display: grid; gap: var(--gap); }
     /* A request's title links to its title page when a library holds it. */
     .acq-requests a.acq-title-link { color: var(--text); text-decoration: none; }
