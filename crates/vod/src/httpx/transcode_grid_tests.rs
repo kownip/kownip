@@ -774,18 +774,8 @@ fn a_cues_loaded_file_lists_only_the_segments_the_encoder_writes() {
             // A fresh engine for each order, so no segment is cached.
             let in_order = cues_rig(dir.path(), &ffmpeg, 2000, Some(probes.clone()));
             let tail_first = cues_rig(dir.path(), &ffmpeg, 2000, Some(probes.clone()));
-            // An audio-only run from the first segment sometimes stops one
-            // segment short whichever way the file loads (docs/backlog.md,
-            // "Transcode: an audio-only run sometimes stops one segment
-            // short"): its playlists are requested from the tail only, as
-            // `every_listed_transcode_segment_answers` requests them.
-            let in_order = if playlist.starts_with("index-a1-") {
-                every_segment_answers(&in_order, &base, playlist)
-            } else {
-                every_segment_answers_in_order(&in_order, &base, playlist)
-            };
             let got = (
-                in_order,
+                every_segment_answers_in_order(&in_order, &base, playlist),
                 every_segment_answers(&tail_first, &base, playlist),
             );
             match got {
