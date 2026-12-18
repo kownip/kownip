@@ -314,6 +314,36 @@ async fn missing_articles_are_repaired_also_when_the_download_finds_them() {
     }
 }
 
+/// An article chooses its place in the file. One far past the end is a lost one: the
+/// file on disk does not grow to it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_article_past_the_end_of_its_file_is_repaired_as_a_lost_one() {
+    let data = movie(10 * ARTICLE);
+    let post = Post::new("x", "a.7z", &compressed("Movie.2021.mkv", &data), 4);
+    let mut articles = post.served(&[]);
+    let wire = &articles[3].wire;
+    let line = |begin: u64| {
+        format!(
+            "=ypart begin={begin} end={}\r\n",
+            begin + ARTICLE as u64 - 1
+        )
+    };
+    let (real, far) = (line(3 * ARTICLE as u64 + 1), line((1 << 60) + 1));
+    let at = wire.windows(real.len()).position(|w| w == real.as_bytes());
+    let at = at.expect("the article says where it is");
+    let moved = [&wire[..at], far.as_bytes(), &wire[at + real.len()..]].concat();
+    articles[3].wire = moved;
+    let server = LoopbackServer::start(articles).await.unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let (_runtimes, engine) = engine_on(folder.path(), &server).await;
+    let id = engine
+        .add(&post.nzb(), JOB, "kownip", false, Verify::Header)
+        .unwrap();
+    let item = settled(&engine, &id).await;
+    assert_eq!(item.status, ItemStatus::Completed, "{:?}", item.message);
+    assert!(downloaded(folder.path()) == [("Movie.2021.mkv".to_owned(), data)]);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_post_the_par2_files_cannot_repair_fails_and_leaves_nothing() {
     // The last article is one short slice; every other one is two.

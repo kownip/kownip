@@ -8,7 +8,7 @@
 
 use std::collections::HashSet;
 use std::fs::File;
-use std::io::{self, BufReader, Read, Seek, SeekFrom};
+use std::io::{self, BufRead as _, BufReader, Read, Seek as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -72,7 +72,7 @@ impl Volumes {
         while let Some(start) = find_magic(&mut file, at, cancelled)? {
             at = start + 1;
             let mut header = [0; HEADER];
-            file.seek(SeekFrom::Start(start))?;
+            go_to(&mut file, start)?;
             if !read_whole(&mut file, &mut header)? {
                 break;
             }
@@ -160,31 +160,45 @@ impl Volumes {
     }
 }
 
-/// The offset of the next packet magic from `at` on.
+/// The offset of the next packet magic from `at` on. It reads on from the buffer of
+/// `file`: a file can be full of magics that start no packet, so finding one must not
+/// cost a read of the whole buffer.
 fn find_magic(
     file: &mut BufReader<File>,
     at: u64,
     cancelled: &AtomicBool,
 ) -> Result<Option<u64>, DiskError> {
-    file.seek(SeekFrom::Start(at))?;
-    let (mut start, mut buf) = (at, vec![0; CHUNK]);
-    let mut kept = 0;
+    let mut start = at;
     loop {
         stop_if(cancelled)?;
-        let n = file.read(&mut buf[kept..])?;
-        if n == 0 {
+        go_to(file, start)?;
+        let buf = file.fill_buf()?;
+        if buf.is_empty() {
             return Ok(None);
         }
-        let have = kept + n;
-        if let Some(found) = buf[..have].windows(MAGIC.len()).position(|w| w == MAGIC) {
-            return Ok(Some(start + found as u64));
+        let Some(first) = buf.iter().position(|&b| b == MAGIC[0]) else {
+            start += buf.len() as u64;
+            continue;
+        };
+        start += first as u64;
+        go_to(file, start)?;
+        // It may straddle two reads.
+        let mut found = [0; MAGIC.len()];
+        if !read_whole(file, &mut found)? {
+            return Ok(None);
         }
-        // The magic may straddle two reads.
-        let keep = have.min(MAGIC.len() - 1);
-        buf.copy_within(have - keep..have, 0);
-        start += (have - keep) as u64;
-        kept = keep;
+        if found == *MAGIC {
+            return Ok(Some(start));
+        }
+        start += 1;
     }
+}
+
+/// Goes to `at`, within the buffer when it is there.
+fn go_to(file: &mut BufReader<File>, at: u64) -> io::Result<()> {
+    let now = file.stream_position()?;
+    let by = i64::try_from(i128::from(at) - i128::from(now));
+    file.seek_relative(by.map_err(|_| io::ErrorKind::InvalidInput)?)
 }
 
 /// Fills `buf`; `false` when the file ends first.
@@ -337,9 +351,11 @@ pub fn slice_checksum(
 /// Refuses a set whose last slices are mostly padding: hashing it would cost more than
 /// the files.
 fn check_padding(set: &RepairSet<'_>) -> Result<(), Error> {
-    let data: u64 = set.sources().iter().map(|s| s.file.length).sum();
-    let padded = set.inputs().map_or(0, <[_]>::len) as u64 * set.slice_size() as u64;
-    if padded.saturating_sub(data) > data.max(crate::repair::MAX_PADDING_BYTES) {
+    // The lengths are claims of any size: their sum can be more than a `u64` holds.
+    let lengths = set.sources().iter().map(|s| u128::from(s.file.length));
+    let data: u128 = lengths.sum();
+    let padded = set.inputs().map_or(0, <[_]>::len) as u128 * set.slice_size() as u128;
+    if padded.saturating_sub(data) > data.max(crate::repair::MAX_PADDING_BYTES.into()) {
         return Err(Error::Invalid("checksum padding exceeds limit"));
     }
     Ok(())

@@ -819,3 +819,41 @@ async fn a_job_that_waits_for_its_turn_is_queued() {
         assert!(f.settled(id).await.is_complete());
     }
 }
+
+/// How many of the chunks of a multipart body (each 16 KiB of `fill`, after `head`)
+/// a POST to `uri` reads, and its error.
+async fn chunks_read(f: &Fixture, uri: String, head: &str) -> (usize, String) {
+    let read = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = std::sync::Arc::clone(&read);
+    let head = head.as_bytes().to_vec();
+    let chunks = (0..1000).map(move |i| {
+        seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let chunk = if i == 0 {
+            head.clone()
+        } else {
+            vec![b'a'; 16 << 10]
+        };
+        Ok::<_, std::io::Error>(chunk)
+    });
+    let request = Request::post(uri)
+        .header(header::CONTENT_TYPE, "multipart/form-data; boundary=xyz")
+        .body(Body::from_stream(futures_util::stream::iter(chunks)));
+    let answer = json(f.send(request.expect("request")).await).await;
+    let error = text(&answer, "/error").to_string();
+    (read.load(std::sync::atomic::Ordering::SeqCst), error)
+}
+
+#[tokio::test]
+async fn a_request_without_a_good_key_makes_kownip_read_little_or_nothing() {
+    let f = Fixture::new(Mode::Download, Vec::new()).await;
+    // A part whose header does not end.
+    let head = "--xyz\r\nContent-Disposition: form-data; name=\"";
+    let wrong = sab_uri(&[("mode", "addfile"), ("apikey", "wrong")]);
+    assert_eq!(
+        chunks_read(&f, wrong, head).await,
+        (0, "API Key Incorrect".to_string())
+    );
+    let (read, error) = chunks_read(&f, sab_uri(&[("mode", "addfile")]), head).await;
+    assert_eq!(error, "the form could not be read");
+    assert!(read <= 6, "{read} chunks were read");
+}

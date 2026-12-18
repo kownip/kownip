@@ -172,3 +172,15 @@ fn damaged_recovery_packets_are_not_counted_and_a_cancel_stops() {
         Err(DiskError::Par2(Error::Slice { .. }))
     ));
 }
+
+/// Also a check on time: it is slow when each false packet costs a read of a whole buffer.
+#[test]
+fn a_set_behind_a_great_many_false_packets_is_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut file = b"PAR2\0PKT".repeat(1 << 18);
+    // Across the end of a read, too.
+    file.extend_from_slice(b"PAR2");
+    file.extend_from_slice(INDEX);
+    let volumes = volumes(dir.path(), &[&file]);
+    assert_eq!(volumes.sets().len(), 1);
+}

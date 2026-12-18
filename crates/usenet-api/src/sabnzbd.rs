@@ -116,14 +116,29 @@ impl Sabnzbd {
     async fn answer(&self, request: Request) -> Result<Json, Refused> {
         let (parts, body) = request.into_parts();
         let mut params = form::query(parts.uri.query().unwrap_or_default());
-        let mut form = form::Form::of(&parts.headers, body)?;
-        form.read_fields(&mut params).await?;
-        let mode = params.get("mode").cloned().unwrap_or_default();
         // As in SABnzbd, no key is needed for the version.
-        if mode == "version" {
-            return Ok(json!({"version": VERSION}));
+        let is_version = |params: &Params| params.get("mode").is_some_and(|m| m == "version");
+        let version = || Ok(json!({"version": VERSION}));
+        if is_version(&params) {
+            return version();
         }
-        self.authenticate(&params).await?;
+        let mut form = form::Form::of(&parts.headers, body)?;
+        // A key in the query is checked before anything of the body is read, one in the
+        // form as soon as the form had it.
+        let in_query = key_in(&params).is_some();
+        if in_query {
+            self.authenticate(&params).await?;
+            form.trust();
+        }
+        form.read_fields(&mut params).await?;
+        if is_version(&params) {
+            return version();
+        }
+        if !in_query {
+            self.authenticate(&params).await?;
+            form.trust();
+        }
+        let mode = params.get("mode").cloned().unwrap_or_default();
         let name = params.get("name").map_or("", String::as_str);
         let filter = Filter::of(&params);
         match (mode.as_str(), name) {
@@ -140,11 +155,9 @@ impl Sabnzbd {
         }
     }
 
-    /// Finds the administrator whose key the request has, as `apikey` or, from
-    /// an app set up with a user name and a password, as the password.
+    /// Finds the administrator whose key the request has.
     async fn authenticate(&self, params: &Params) -> Result<Holder, Refused> {
-        let sent = |name: &str| params.get(name).filter(|key| !key.is_empty());
-        let Some(secret) = sent("apikey").or_else(|| sent("ma_password")) else {
+        let Some(secret) = key_in(params) else {
             return Err(Refused::new("API Key Required"));
         };
         let found = self.keys.holder_by_secret(secret).await;
@@ -201,6 +214,13 @@ impl Sabnzbd {
             Err(e) => Err(Refused::new(e.to_string())),
         }
     }
+}
+
+/// The key in `params`: `apikey` or, from an app set up with a user name and a
+/// password, the password.
+fn key_in(params: &Params) -> Option<&String> {
+    let sent = |name: &str| params.get(name).filter(|key| !key.is_empty());
+    sent("apikey").or_else(|| sent("ma_password"))
 }
 
 /// The answer of a request that failed with `error`.

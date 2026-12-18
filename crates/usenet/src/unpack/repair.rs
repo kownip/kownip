@@ -62,8 +62,27 @@ impl Repair {
         // Each slice is checked, then may be read again to rebuild others.
         ctl.expect(sets.iter().map(|set| 2 * slices(set)).sum());
         let mut damaged = Vec::new();
+        // The files grow to the lengths the sets claim, which nothing proves: a slice of
+        // zeros is whole without any data.
+        let size = |file: &Posted| Ok::<_, std::io::Error>(std::fs::metadata(&file.path)?.len());
+        let mut room = limits.bytes;
+        for file in posted.iter() {
+            room = room.saturating_add(size(file)?.saturating_mul(limits.ratio));
+        }
+        let mut grown = 0u64;
         for set in &sets {
             let matched = match_files(set, posted, ctl)?;
+            for (source, found) in set.sources().iter().zip(&matched) {
+                let have = found.map_or(Ok(0), |i| size(&posted[i]))?;
+                grown = grown.saturating_add(source.file.length.saturating_sub(have));
+            }
+            if grown > room {
+                return Err(UnpackError::new(
+                    Fault::Unusable,
+                    "the PAR2 files describe far more than the post holds",
+                ));
+            }
+            limits.check_space(dir, grown)?;
             let files = matched
                 .iter()
                 .map(|found| found.map(|i| File::open(&posted[i].path)).transpose())
@@ -95,7 +114,6 @@ impl Repair {
                     // Nothing of it was posted, so its names may be another file's.
                     file.subject.clone_from(&source.file.name);
                     file.par2 = Some(source.file.name.clone());
-                    limits.check_space(dir, length)?;
                     File::create(&file.path)?;
                 }
                 // The checksums cover the whole file: bytes after it are padding.
@@ -242,7 +260,10 @@ fn match_files(
         }
         if found.is_none() {
             let size = set.slice_size() as u64;
-            let there: Vec<u64> = (0..length / size)
+            // Past the longest file of the set there is nothing to compare with.
+            let longest = (0..sources.len()).filter(free);
+            let longest = longest.map(|at| sources[at].file.slices.len()).max();
+            let there: Vec<u64> = (0..(length / size).min(longest.unwrap_or(0) as u64))
                 .filter(|position| !lost(position * size..(position + 1) * size))
                 .collect();
             // Spread over the file: damage comes in runs.

@@ -474,3 +474,93 @@ fn damage_beyond_the_recovery_data_fails_only_for_a_needed_file() {
     assert_eq!(error.fault, Fault::Damaged);
     assert!(File::open(out).is_ok());
 }
+
+/// A PAR2 set of files that are `lengths` long, with slices of `slice` bytes: one slice
+/// each, whose checksum is nothing's.
+fn claims(slice: u64, lengths: &[u64]) -> Vec<u8> {
+    use md5::{Digest as _, Md5};
+    let ids: Vec<[u8; 16]> = (1..).map(|n| [n; 16]).take(lengths.len()).collect();
+    let mut main = slice.to_le_bytes().to_vec();
+    main.extend_from_slice(&u32::try_from(ids.len()).unwrap().to_le_bytes());
+    main.extend(ids.iter().flatten());
+    let set: [u8; 16] = Md5::digest(&main).into();
+    let packet = |kind: &[u8; 16], body: &[u8]| {
+        let tail = [&set[..], kind, body].concat();
+        let length = 32 + tail.len() as u64;
+        [
+            &b"PAR2\0PKT"[..],
+            &length.to_le_bytes(),
+            &Md5::digest(&tail),
+            &tail,
+        ]
+        .concat()
+    };
+    let mut out = packet(b"PAR 2.0\0Main\0\0\0\0", &main);
+    for (id, length) in ids.iter().zip(lengths) {
+        let file = [&id[..], &[7; 32], &length.to_le_bytes(), b"Movie.mkv\0\0\0"].concat();
+        out.extend(packet(b"PAR 2.0\0FileDesc", &file));
+        out.extend(packet(
+            b"PAR 2.0\0IFSC\0\0\0\0",
+            &[&id[..], &[9; 20]].concat(),
+        ));
+    }
+    out
+}
+
+#[test]
+fn a_par2_set_cannot_make_files_far_larger_than_its_post() {
+    const TIB: u64 = 1 << 40;
+    let small = Limits {
+        free: |_| Some(1 << 30),
+        ..limits()
+    };
+    for (slice, lengths, limits, expected) in [
+        (TIB, &[TIB][..], limits(), Fault::Unusable),
+        // Each is within the limits, all of them are not.
+        (4 << 20, &[4 << 20; 200], limits(), Fault::Unusable),
+        (1 << 29, &[1 << 29, 1 << 29, 1 << 29], small, Fault::Disk),
+        // Together more than a `u64` holds.
+        (1 << 63, &[1 << 63, 1 << 63], limits(), Fault::Unusable),
+    ] {
+        let limits = Limits {
+            bytes: if expected == Fault::Disk {
+                TIB
+            } else {
+                64 << 20
+            },
+            ..limits
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let ctl = Control::default();
+        let mut repair = Repair::default();
+        let set = par2(dir.path(), "i", &claims(slice, lengths));
+        repair.add(&set, &ctl).unwrap();
+        assert_eq!(repair.sets(), 1);
+        let mut files = posted(dir.path(), &[("a", b"small")]);
+        let refused = repair.check(&mut files, dir.path(), &limits, &ctl);
+        assert_eq!(refused.unwrap_err().fault, expected);
+        let made = std::fs::read_dir(dir.path()).unwrap();
+        for entry in made {
+            assert!(entry.unwrap().metadata().unwrap().len() < 64 << 10);
+        }
+    }
+}
+
+/// Nothing is kept for each slice a huge file could have: the set has only a few.
+#[test]
+fn a_file_far_longer_than_those_of_the_set_is_compared_at_little_cost() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctl = Control::default();
+    let mut files = posted(dir.path(), &[("a", b"")]);
+    File::options()
+        .write(true)
+        .open(&files[0].path)
+        .unwrap()
+        .set_len(1 << 42)
+        .unwrap();
+    files[0].holes.push(0..4096);
+    let mut repair = Repair::default();
+    repair.add(&par2(dir.path(), "i", INDEX), &ctl).unwrap();
+    repair.name(&mut files, &ctl).unwrap();
+    assert_eq!(files[0].par2, None);
+}

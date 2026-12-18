@@ -27,7 +27,7 @@ use std::time::Instant;
 
 use futures_util::stream::{self, StreamExt as _};
 use moss_usenet::nntp::{self, Body, BodyOpts, Client, Workload};
-use moss_usenet::nzb::{Nzb, Segment};
+use moss_usenet::nzb::{self, Nzb, Segment};
 use moss_usenet::plan::{is_checkable, Release};
 use moss_usenet::unpack::{unpack, Control, Fault, Limits, Posted, Repair, UnpackError};
 use tokio::io::{AsyncSeekExt as _, AsyncWriteExt as _};
@@ -723,7 +723,11 @@ impl Work<'_> {
                 };
                 let encoded = u64::from(segments[kept.segments].bytes);
                 let body = body.unwrap_or_else(|e| std::panic::resume_unwind(e.into_panic()));
-                if let Some(body) = body.map_err(FetchError::Unavailable)? {
+                let body = body.map_err(FetchError::Unavailable)?;
+                // One that says it is past the end of its file is as good as lost: written
+                // there, it would make a file of any size.
+                let body = body.filter(|body| fits(&self.nzb.files[file], body));
+                if let Some(body) = body {
                     let size = body.data.len() as u64;
                     let charged = engine.flow.limiter.charge(size);
                     let charged = self.cancel.run_until_cancelled(charged).await;
@@ -758,6 +762,17 @@ impl Work<'_> {
         }
         Ok(())
     }
+}
+
+/// Whether `body` can be a part of `file`: it ends within the size the NZB gives the
+/// file, or its articles can add up to. Twice that, as an NZB can be a little wrong.
+fn fits(file: &nzb::File, body: &Body) -> bool {
+    let length = body.data.len() as u64;
+    let parts = length.saturating_mul(file.segments.len() as u64);
+    let most = file.bytes().max(parts).saturating_mul(2);
+    body.offset
+        .checked_add(length)
+        .is_some_and(|end| end <= most)
 }
 
 /// The body of `segment`, from the first of its ids a provider has whole; `None` when

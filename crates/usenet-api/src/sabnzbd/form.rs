@@ -2,6 +2,8 @@
 //! uploaded NZB.
 
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::task::{ready, Context, Poll};
 
 use axum::body::{Body, BodyDataStream, Bytes};
@@ -12,7 +14,8 @@ use multer::{Constraints, Field, Multipart, SizeLimit};
 use super::{Params, Refused};
 use crate::jobs::MAX_NZB;
 
-/// The largest text of a form: a URL-encoded body, or one field.
+/// The largest text of a form: a URL-encoded body, or one field. Also how much of a
+/// form may be read before the key in it is checked.
 const MAX_TEXT: usize = 64 << 10;
 
 /// The most text fields of a form.
@@ -50,15 +53,21 @@ pub(super) enum Form {
     Parts {
         parts: Box<Multipart<'static>>,
         file: Option<Box<Field<'static>>>,
+        /// See [`Form::trust`].
+        trusted: Arc<AtomicBool>,
     },
 }
 
 /// A body that gives one chunk and then lets its reader work. The form reader
 /// takes every chunk that is there before it looks at one, so without this an
-/// NZB would be in memory before the key in front of it was checked.
+/// NZB would be in memory before the key in front of it was checked. The reader also
+/// keeps a part's header of any length: until the request is `trusted`, the body
+/// ends with an error after [`MAX_TEXT`].
 struct ChunkByChunk {
     body: BodyDataStream,
     gave: bool,
+    read: usize,
+    trusted: Arc<AtomicBool>,
 }
 
 impl Stream for ChunkByChunk {
@@ -69,8 +78,15 @@ impl Stream for ChunkByChunk {
             cx.waker().wake_by_ref();
             return Poll::Pending;
         }
+        if self.read >= MAX_TEXT && !self.trusted.load(Ordering::Relaxed) {
+            let error = axum::Error::new("the form has no key in its first fields");
+            return Poll::Ready(Some(Err(error)));
+        }
         let chunk = ready!(Pin::new(&mut self.body).poll_next(cx));
         self.gave = chunk.is_some();
+        if let Some(Ok(chunk)) = &chunk {
+            self.read += chunk.len();
+        }
         Poll::Ready(chunk)
     }
 }
@@ -95,14 +111,25 @@ impl Form {
         // One byte more than an NZB may have, so the read can tell.
         let whole = (MAX_NZB + MAX_FIELDS * MAX_TEXT) as u64;
         let limits = Constraints::new().size_limit(SizeLimit::new().whole_stream(whole));
+        let trusted = Arc::new(AtomicBool::new(false));
         let body = ChunkByChunk {
             body: body.into_data_stream(),
             gave: false,
+            read: 0,
+            trusted: Arc::clone(&trusted),
         };
         Ok(Form::Parts {
             parts: Box::new(Multipart::with_constraints(body, boundary, limits)),
             file: None,
+            trusted,
         })
+    }
+
+    /// The key of the request is good: all of the form may be read.
+    pub(super) fn trust(&self) {
+        if let Form::Parts { trusted, .. } = self {
+            trusted.store(true, Ordering::Relaxed);
+        }
     }
 
     /// Reads the fields into `params`, up to the file: its bytes are read only
@@ -118,7 +145,7 @@ impl Form {
                     params.entry(name).or_insert(value);
                 }
             }
-            Form::Parts { parts, file } => {
+            Form::Parts { parts, file, .. } => {
                 for _ in 0..MAX_FIELDS {
                     let Some(field) = parts.next_field().await.map_err(|_| unreadable())? else {
                         return Ok(());
