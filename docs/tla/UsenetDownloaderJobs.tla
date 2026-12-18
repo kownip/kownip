@@ -51,6 +51,18 @@
 (* not modelled: a cancel keeps it, `remove` deletes it after the task     *)
 (* ended (with `job.dir` here), `retire` deletes it with the jobs.         *)
 (*                                                                         *)
+(* A post that is repaired or unpacked (`engine_usenet/unpack.rs`) takes   *)
+(* the same steps. Its fetches are the download. Its work on the disk      *)
+(* (`on_disk`: `spawn_blocking`, which the task waits for even when it is  *)
+(* cancelled) and the moves from `<id>.work/ready` to `job.dir` are        *)
+(* `WriteStart`..`WriteBack`, the last move is in `WriteFinish`. It also   *)
+(* tries again when the providers are unavailable                          *)
+(* (`DownloadUnavailableRetry`). Not modelled: the work folder `<id>.work` *)
+(* (the task deletes it once the job is over, `remove` after the task      *)
+(* ended, `resume` when no job needs it, `retire` with the jobs) and the   *)
+(* line for an active place (`active.rs`), a wait before the gate inside   *)
+(* `run_until_cancelled`, as the gate is.                                  *)
+(*                                                                         *)
 (* Fixed = FALSE models the code before findings 3 and 4: `save()` writes  *)
 (* outside `disk_lock` without re-checking `jobs`, `remove()` neither      *)
 (* cancels nor waits, `download()` writes without a cancel check.          *)
@@ -293,6 +305,21 @@ PlanUnavailableRetry(e) ==
     /\ UNCHANGED <<regVars, inMem, memState, cancelled, removing, diskJob, diskData,
                    added, removed, settledCount, gateVars>>
 
+\* `download_post()` retry on `FetchError::Unavailable`: `schedule_retry` saves the job,
+\* which waits and starts from its turn and the gate again. It is not checked again
+\* then: going through "planning" here only adds steps, as after a restart.
+DownloadUnavailableRetry(e) ==
+    /\ runPc[e] = "downloading"
+    /\ ~cancelled[e]
+    /\ inMem[e]
+    /\ savePending[e] = "none"
+    /\ retries[e] < MaxRetries
+    /\ retries' = [retries EXCEPT ![e] = @ + 1]
+    /\ savePending' = [savePending EXCEPT ![e] = memState[e]]
+    /\ runPc' = [runPc EXCEPT ![e] = "gate"]
+    /\ UNCHANGED <<regVars, inMem, memState, cancelled, removing, diskJob, diskData,
+                   added, removed, settledCount, gateVars>>
+
 \* `run()` finishes `plan()` -> updates `j.files` under `jobs` lock, prepares `save()`.
 PlanOkSnapshot(e) ==
     /\ runPc[e] = "planning"
@@ -511,6 +538,7 @@ Done ==
 Next ==
     \/ \E e \in Engines :
            StartEngine(e) \/ Stop(e) \/ AddEnter(e) \/ AddWrite(e) \/ GateOpen(e) \/ PlanUnavailableRetry(e)
+           \/ DownloadUnavailableRetry(e)
            \/ PlanOkSnapshot(e) \/ SaveFlush(e)
            \/ StartDownload(e) \/ Checkpoint(e) \/ WriteStart(e) \/ WriteBack(e) \/ WriteFinish(e)
            \/ CancelRun(e) \/ RemoveStart(e) \/ RemoveFinish(e) \/ RemoveLegacy(e)

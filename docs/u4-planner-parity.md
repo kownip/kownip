@@ -53,9 +53,9 @@ replacing InfiniDysk-specific storage/SQLite types (`FileMeta`, `Omitted`, `Par2
 - **Deobfuscation and duplicate numbering**: **Kept** (obfuscated videos and matching-stem sidecars
   such as `.en.srt` take the nearest readable ancestor folder or fall back to sanitized `release`;
   case-insensitive collisions get ` (2)`, ` (3)`, ...).
-- **NZB filename password parsing (`job_name`, `password`, `without_password`)**: **Dropped**.
-  *Reason*: Decision 8 — U9 (passworded archives) is parked and encrypted posts are refused at
-  import.
+- **NZB filename password parsing (`job_name`, `password`, `without_password`)**: **Kept** since U9
+  (`crates/usenet/src/password.rs`): the `{{pw}}` of the file name and the `<meta type="password">`
+  of the NZB are tried in turn.
 
 ### 4. Segment layouts (`Step::Layouts`)
 - **Fast uniform layout + `measure` fallback**: **Kept** (uses first + last yEnc headers when
@@ -79,11 +79,14 @@ replacing InfiniDysk-specific storage/SQLite types (`FileMeta`, `Omitted`, `Par2
   numbers, stored members mapped onto compacted `Source::Member { volumes, member }`).
 - **Nested archives (`expand`)**: **Kept** (expands unencrypted stored RAR/7z inside outer stored
   archives up to `NESTED_DEPTH = 3`, mapping member spans back onto the outer volume `Layout`s).
-- **Compressed archive members**: **Kept as refusal** (`PlanError::Refused` with clear reason).
+- **Compressed archive members**: **Kept as refusal** (`PlanError::Refused` with clear reason,
+  `Cause::Compressed`). A job that downloads to disk then fetches the post as it is and unpacks it
+  (U5: `crates/usenet/src/unpack/`, `crates/download/src/engine_usenet/unpack.rs`); it does the same
+  for a damaged post with PAR2 files (`Cause::Damaged`).
 - **Encrypted / password-protected archives and KDF derivation (`DERIVATIONS`, `StopOnDrop`)**:
-  **Dropped from planner** (fails immediately with `PlanError::Refused`). *Reason*: Decision 8 —
-  password-protected posts fail at import while U9 is parked. (`Source::Member` retains `Member`
-  with `crypt: Option<Crypt>` for future U9 support.)
+  **Kept** since U9 (`plan/keys.rs`): each password's key is derived once per archive salt, off the
+  runtime, with a bound on the hash rounds of one plan. A missing or wrong password is a refusal
+  (`Cause::Password`). The key goes into `Member::crypt`.
 
 ### 6. Filtering, inner NZBs, and playable checks
 - **Sample filtering (`filter_entries`)**: **Kept** (drops videos in `sample`/`samples` directories
