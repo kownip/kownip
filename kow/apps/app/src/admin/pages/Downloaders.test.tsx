@@ -449,6 +449,17 @@ describe('the settings of a downloader', () => {
     ])
   })
 
+  test('removing one of two accounts asks nothing: a Usenet provider is left', async () => {
+    const two = downloader({ accounts: [...(downloader().accounts as Row[]), { ...(downloader().accounts as Row[])[0]!, id: 'a2', name: 'Fill', priority: 1 }] })
+    use(fakeServer({ clients: [two], live: LIVE }))
+    renderPage('/download/clients/d1?settings=accounts&account=a2')
+    await screen.findByRole('form', { name: 'Edit Fill' })
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
+    await waitFor(() => expect(fake.sent('PUT', '/api/v1/admin/download-clients/d1')).toHaveLength(1))
+    expect(fake.sent('GET', '/api/v1/admin/download-clients/d1/dependents')).toEqual([])
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+  })
+
   test('?account=new adds a fallback after the last account; the only account cannot be removed', async () => {
     use(fakeServer({ live: LIVE }))
     renderPage('/download/clients/d1?settings=accounts&account=new')
