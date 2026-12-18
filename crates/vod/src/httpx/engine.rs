@@ -247,6 +247,29 @@ pub struct Engine {
     /// For the engine's own problem lines (an index read, encode or write
     /// failure; a subtitle track dropped) and the request line.
     pub(crate) logger: crate::transcode::log::Logger,
+    /// The probes the media server stored (`set_stored_probe`).
+    stored_probe: Option<Arc<dyn StoredProbe>>,
+}
+
+/// The probe a media server stored for an item (`api::ProbeStore`), read
+/// back when the item loads to be served: what a Cues load
+/// (`super::load_lazy`) cannot know without reading the end of the file.
+pub trait StoredProbe: Send + Sync {
+    /// The last frame of each track the probe of `id` at `version`
+    /// measured. `None` when no probe of that version is stored.
+    fn last_frames(&self, id: &Id, version: &str) -> Result<Option<Vec<StoredLastFrame>>>;
+}
+
+/// One track's last frame in a stored probe ([`StoredProbe`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StoredLastFrame {
+    /// The track's position in the asset's tracks.
+    pub track: usize,
+    /// What the probe saw at that position, to check it is the same track:
+    /// its type, and the timescale of a `Starts` time (0 with `NoFrames`).
+    pub media_type: crate::media::MediaType,
+    pub timescale: u32,
+    pub frame: crate::media::LastFrame,
 }
 impl Engine {
     pub fn new(source: Arc<dyn Source>, segment_duration: u64) -> Result<Self> {
@@ -284,6 +307,7 @@ impl Engine {
             authorizer: None,
             on_request: None,
             logger: crate::transcode::log::Logger::default(),
+            stored_probe: None,
         })
     }
     /// Sets the logger for the engine's own lines and for the request line.
@@ -303,6 +327,12 @@ impl Engine {
     /// route has been parsed and before the source is opened.
     pub fn set_authorizer(&mut self, authorizer: AuthorizerFn) {
         self.authorizer = Some(authorizer);
+    }
+    /// Where a Cues-loaded asset finds its stored probe (see
+    /// [`StoredProbe`]); without one, its transcode grid counts from the
+    /// file's stated duration. Call it before serving starts.
+    pub fn set_stored_probe(&mut self, store: Arc<dyn StoredProbe>) {
+        self.stored_probe = Some(store);
     }
     /// SetOnRequest registers the request hook.
     pub fn set_on_request(&mut self, hook: RequestHook) {
@@ -620,7 +650,13 @@ impl Engine {
         let version = file.version();
         let started = Instant::now();
         let counted = CountingFile::new(file.as_ref());
-        let (asset, outcome) = match self.load_indexed(ctx, &counted, id, &version) {
+        let loaded =
+            self.load_indexed(ctx, &counted, id, &version)
+                .and_then(|(mut asset, outcome)| {
+                    self.apply_stored_probe(id, &version, &mut asset)?;
+                    Ok((asset, outcome))
+                });
+        let (asset, outcome) = match loaded {
             Ok(loaded) => loaded,
             Err(error) => {
                 let stats = counted.stats();
@@ -699,6 +735,37 @@ impl Engine {
                 self.index_writer.submit(job);
             }
         }
+    }
+    /// Give the frameless tracks of a Cues-loaded asset the last frames its
+    /// stored probe measured. A stored track that is not the asset's (another
+    /// type or timescale at that position) is left out. A store that fails
+    /// fails the load: an asset cached without them would list a transcode
+    /// segment past the end for as long as it stays cached.
+    fn apply_stored_probe(&self, id: &Id, version: &str, asset: &mut Asset) -> Result<()> {
+        let Some(store) = &self.stored_probe else {
+            return Ok(());
+        };
+        if asset.mkv_lazy.is_none() {
+            return Ok(());
+        }
+        let stored = store.last_frames(id, version).map_err(|error| {
+            super::source_failed(
+                format!("failed to read the stored probe of {:?}", id),
+                Some(&error),
+            )
+        })?;
+        for s in stored.into_iter().flatten() {
+            let Some(track) = asset.tracks.get_mut(s.track) else {
+                continue;
+            };
+            let same_clock = matches!(s.frame, crate::media::LastFrame::NoFrames)
+                || track.media_info.timescale == s.timescale;
+            if track.media_info.media_type == s.media_type && same_clock && track.frames.is_empty()
+            {
+                track.last_frame = Some(s.frame);
+            }
+        }
+        Ok(())
     }
     pub(super) fn load_indexed(
         &self,

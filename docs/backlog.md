@@ -180,6 +180,19 @@ tag and notes; a release build pushes `:X.Y.Z`, `:X.Y` and `:stable` next to `:u
 - Item 5: spec decision first (new profile fields), then tests.
 - Item 6: a kow test or a manual check that the specs label matches the stream moss selects.
 
+## Transcode: an audio-only run sometimes stops one segment short
+
+Found 2026-12-17 (branch `kownip-server/mkv-last-frame-segment-count`), not caused by it: the whole-file path does
+it too. In `transcode_grid_tests`'s `c.mkv` (AAC at 44.1 kHz, last packet at 6014 ms, 2 s grid), and `b.mkv` the same
+way (E-AC-3, last packet at 6016 ms), the audio-only rendition `index-a1-qaac2r160.m3u8` lists 4 segments. A run from segment 1, requested in order, usually ends
+`reason=closed segments=4` in about 0.4 s, but about 1 in 8 under CPU load it stalls about 2 s and ends
+`reason=finished segments=3`: seg-4 then answers 404 "segment is past the end of the output". The same input gives two
+outputs, so the cause is in the run's end (ffmpeg's last packet near the boundary, or how the session decides the run
+finished; the stall hints at the input read through the loopback), not in the grid count. The video renditions of
+the same files did not do it. `a_cues_loaded_file_lists_only_the_segments_the_encoder_writes` requests audio-only
+playlists from the tail only until this is fixed. Gate: find the cause; a test that requests that rendition in order many times under
+load, every run writing the 4th segment (or the grid not listing it, if ffmpeg's output really varies).
+
 ## Phase 14 leftovers (cross-library titles, tags, hubs)
 
 Briefs written 2026-10-22; none is in the spec as of 0.35.0 (credits, 14.2, are built: `migrations/0018_credits.sql`,

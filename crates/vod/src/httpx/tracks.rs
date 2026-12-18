@@ -41,6 +41,9 @@ fn rescale_summary(
         media::MediaType::Video | media::MediaType::Audio
     );
     track.first_frame_time_offset = clip_start;
+    // In the old timescale, and rescaling could move it by a tick across a
+    // segment boundary; the transcode grid reads the asset's own tracks.
+    track.last_frame = None;
     track.total_frames_duration = match framed {
         Some(framed) => framed,
         None if skeleton => media::rescale_time(end, cur, new_timescale) - clip_start,
@@ -545,6 +548,11 @@ pub fn timeline_total_millis(segment_ms: u64, tracks: &[impl Borrow<media::Track
 /// an audio-only stream), so segment k exists when a frame starts at or after
 /// `k * segment_ms` on that timeline. The comparison is exact, in the track's
 /// ticks. 0 when nothing of `tracks` presents after `origin_ms`.
+///
+/// A track without its frame table (a Cues-loaded Matroska track) counts from
+/// its `last_frame` (the stored probe's): the file's stated duration can end
+/// just past a multiple of `segment_ms` that no frame reaches. Without one it
+/// counts from that duration.
 pub fn transcode_total_millis(
     segment_ms: u64,
     origin_ms: u64,
@@ -560,25 +568,26 @@ pub fn transcode_total_millis(
         if scale == 0 {
             continue;
         }
-        let out = |served: u64| {
-            (i128::from(served) + i128::from(t.start_shift)
-                - i128::from(t.timeline_late)
-                - i128::from(t.ffmpeg_skew))
-                * 1000
-                - i128::from(origin_ms) * scale
-        };
+        let out = |source: i128| source * 1000 - i128::from(origin_ms) * scale;
         let dts_end = t.first_frame_time_offset + t.total_frames_duration;
-        let mut end = out(dts_end);
-        let mut last_start = None::<i128>;
-        // The frame that presents last is among the last few in decode order
-        // (B-frames reorder only within a short run).
-        let mut dts = dts_end;
-        for f in t.frames.iter().rev().take(32) {
-            dts = dts.saturating_sub(u64::from(f.duration));
-            let pts = dts + u64::from(f.pts_delay);
-            end = end.max(out(pts + u64::from(f.duration)));
-            last_start = last_start.max(Some(out(pts)));
-        }
+        let mut end = out(source_ticks(t, dts_end));
+        let last_start = match last_frames(t) {
+            Some((start, frames_end)) => {
+                end = end.max(out(frames_end));
+                Some(out(start))
+            }
+            None => match t.last_frame {
+                // Past the last frame's start, so that frame's segment
+                // counts even when the stated duration ends before it.
+                Some(media::LastFrame::Starts(start)) => {
+                    let start = out(i128::from(start));
+                    end = end.max(start + 1);
+                    Some(start)
+                }
+                Some(media::LastFrame::NoFrames) => continue,
+                None => None,
+            },
+        };
         end_ms = end_ms.max((end.max(0) + scale - 1) / scale);
         if segment_ms == 0 {
             continue;
@@ -586,8 +595,9 @@ pub fn transcode_total_millis(
         let n = match last_start {
             Some(s) if s >= 0 => s / (i128::from(segment_ms) * scale) + 1,
             Some(_) => 0,
-            // No frames (a Cues-loaded Matroska track): the track's end is all
-            // that is known.
+            // No frames and no stored last frame (a Cues-loaded Matroska
+            // track probed before the probe measured it): the track's end is
+            // all that is known.
             None if end > 0 => (end - 1) / (i128::from(segment_ms) * scale) + 1,
             None => 0,
         };
@@ -599,6 +609,44 @@ pub fn transcode_total_millis(
         end_ms.min(segments * i128::from(segment_ms))
     };
     u64::try_from(total).unwrap_or(0)
+}
+
+/// A served position of `t`, in its ticks, on the source's own timeline.
+fn source_ticks(t: &media::Track, served: u64) -> i128 {
+    i128::from(served) + i128::from(t.start_shift)
+        - i128::from(t.timeline_late)
+        - i128::from(t.ffmpeg_skew)
+}
+
+/// From `t`'s frame table: where its frame that presents last starts, and
+/// where its last frames end, on the source's own timeline in its ticks.
+/// `None` without frames.
+fn last_frames(t: &media::Track) -> Option<(i128, i128)> {
+    let mut dts = t.first_frame_time_offset + t.total_frames_duration;
+    let mut last: Option<(i128, i128)> = None;
+    // The frame that presents last is among the last few in decode order
+    // (B-frames reorder only within a short run).
+    for f in t.frames.iter().rev().take(32) {
+        dts = dts.saturating_sub(u64::from(f.duration));
+        let pts = dts + u64::from(f.pts_delay);
+        let start = source_ticks(t, pts);
+        let end = source_ticks(t, pts + u64::from(f.duration));
+        last = Some(match last {
+            Some((s, e)) => (s.max(start), e.max(end)),
+            None => (start, end),
+        });
+    }
+    last
+}
+
+/// The last frame of `t` for a probe to store: from its frame table, else the
+/// one a Cues load measured. `None` for a frameless track whose end was not
+/// measured.
+pub fn track_last_frame(t: &media::Track) -> Option<media::LastFrame> {
+    match last_frames(t) {
+        Some((start, _)) => i64::try_from(start).ok().map(media::LastFrame::Starts),
+        None => t.last_frame,
+    }
 }
 
 /// [`timeline_total_millis`] of the [`serve_tracks`] tracks, from segment

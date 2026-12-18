@@ -81,6 +81,9 @@ mod audio_transcode_tests;
 #[cfg(test)]
 mod transcode_grid_tests;
 
+#[cfg(test)]
+mod last_frame_tests;
+
 mod indexblob;
 pub use indexblob::*;
 

@@ -14,6 +14,12 @@
       "codec_name": "h264",
       "default": true,
       "duration_ms": 10042,
+      "last_frame_start": {
+        "at": {
+          "ticks": 192000,
+          "timescale": 19200
+        }
+      },
       "bitrate_bps": 1917648,
       "video": {
         "width": 853,
@@ -30,6 +36,12 @@
       "codec_name": "aac",
       "default": true,
       "duration_ms": 10069,
+      "last_frame_start": {
+        "at": {
+          "ticks": 479744,
+          "timescale": 48000
+        }
+      },
       "bitrate_bps": 445854,
       "audio": {
         "channels": 6,

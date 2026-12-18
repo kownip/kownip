@@ -514,6 +514,9 @@ impl<'a> Reader<'a> {
                 timeline_late,
                 ffmpeg_skew,
                 edit_cut,
+                // The index holds whole-file assets, whose tracks read their
+                // frames.
+                last_frame: None,
                 clip_start_time,
                 original_clip_time,
                 clip_from_frame_offset,

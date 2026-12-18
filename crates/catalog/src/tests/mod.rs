@@ -16,6 +16,7 @@ mod guess_kind;
 mod import;
 mod libraries;
 mod metadata_store;
+mod probe_writers;
 mod reads;
 mod regroup;
 mod step5_store;
