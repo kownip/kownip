@@ -11,7 +11,7 @@ use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::ServerConfig;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{sleep, sleep_until, Instant};
 use tokio_rustls::TlsAcceptor;
@@ -27,9 +27,15 @@ pub struct Impairment {
     pub response_delay: Duration,
     /// Article body bytes per second per connection; `None` is unlimited.
     pub bandwidth: Option<u64>,
+    /// TCP slow start over this round trip: a connection sends [`INITIAL_WINDOW`] body
+    /// bytes in its first round trip and twice as many in each next one, up to
+    /// `bandwidth`, so a new connection is slower than a warm one.
+    pub slow_start: Option<Duration>,
 }
 
 const BODY_CHUNK: usize = 64 * 1024;
+/// TCP's initial congestion window: 10 segments of 1460 bytes.
+pub const INITIAL_WINDOW: u64 = 14_600;
 
 #[derive(Clone, Copy)]
 struct Behavior {
@@ -95,6 +101,8 @@ struct Acceptor {
     stalls: Stalls,
     holds: Holds,
     asked: BodyCounts,
+    /// Whether connections are greeted; they wait while it is `false`.
+    greet: Arc<watch::Sender<bool>>,
 }
 
 impl Acceptor {
@@ -114,6 +122,7 @@ impl Acceptor {
                     stalls: Arc::clone(&self.stalls),
                     holds: Arc::clone(&self.holds),
                     asked: Arc::clone(&self.asked),
+                    greet: self.greet.subscribe(),
                 };
                 // A failed connection only affects the test that owns it.
                 tokio::spawn(async move {
@@ -264,6 +273,7 @@ impl LoopbackServer {
             stalls: Arc::default(),
             holds: Arc::default(),
             asked: Arc::default(),
+            greet: Arc::new(watch::Sender::new(true)),
         };
         Ok(Self {
             addr,
@@ -326,6 +336,18 @@ impl LoopbackServer {
     #[must_use]
     pub fn stat_commands(&self) -> usize {
         self.stats.load(Ordering::SeqCst)
+    }
+
+    /// Holds the greeting of every connection, open or opened later, until
+    /// [`greet`](Self::greet): a provider slow to let connections in.
+    pub fn hold_greetings(&self) {
+        self.acceptor.greet.send_replace(false);
+    }
+
+    /// Greets the connections [`hold_greetings`](Self::hold_greetings) held, and those to
+    /// come.
+    pub fn greet(&self) {
+        self.acceptor.greet.send_replace(true);
     }
 
     /// Holds the next BODY reply until released; returns its arrival and release signals.
@@ -405,6 +427,7 @@ struct Limit {
     stalls: Stalls,
     holds: Holds,
     asked: BodyCounts,
+    greet: watch::Receiver<bool>,
 }
 
 async fn delay(duration: Duration) {
@@ -430,6 +453,10 @@ async fn serve<S: AsyncRead + AsyncWrite>(
     let impairment = limit.behavior.impairment;
     let mut lines = BufReader::new(read).lines();
     let mut remaining = limit.behavior.close_after.unwrap_or(usize::MAX);
+    // When the connection sent its first body byte, and body bytes sent since.
+    let mut ramp: Option<(Instant, u64)> = None;
+    let mut greet = limit.greet.clone();
+    let _ = greet.wait_for(|&greet| greet).await;
     delay(impairment.handshake_delay).await;
     write.write_all(b"200 loopback ready\r\n").await?;
 
@@ -494,19 +521,30 @@ async fn serve<S: AsyncRead + AsyncWrite>(
                         delay(duration).await;
                         wire = tail;
                     }
-                    match impairment.bandwidth {
-                        None => write.write_all(wire).await?,
-                        Some(rate) => {
-                            // Pace against a deadline so timer rounding does not accumulate.
-                            let start = Instant::now();
-                            let mut sent = 0u128;
-                            for chunk in wire.chunks(BODY_CHUNK) {
-                                write.write_all(chunk).await?;
-                                sent += chunk.len() as u128;
+                    if impairment.bandwidth.is_none() && impairment.slow_start.is_none() {
+                        write.write_all(wire).await?;
+                    } else {
+                        // Pace against deadlines so timer rounding does not accumulate.
+                        let start = Instant::now();
+                        let (ramp_start, ramped) = ramp.get_or_insert((start, 0));
+                        let mut sent = 0u128;
+                        for chunk in wire.chunks(BODY_CHUNK) {
+                            write.write_all(chunk).await?;
+                            sent += chunk.len() as u128;
+                            *ramped += chunk.len() as u64;
+                            let mut until = start;
+                            if let Some(rate) = impairment.bandwidth {
                                 let nanos = sent * 1_000_000_000 / u128::from(rate.max(1));
                                 let nanos = u64::try_from(nanos).unwrap_or(u64::MAX);
-                                sleep_until(start + Duration::from_nanos(nanos)).await;
+                                until = until.max(start + Duration::from_nanos(nanos));
                             }
+                            if let Some(rtt) = impairment.slow_start {
+                                // Round trips for the window to have grown past `ramped`.
+                                #[allow(clippy::cast_precision_loss)]
+                                let rounds = (1.0 + *ramped as f64 / INITIAL_WINDOW as f64).log2();
+                                until = until.max(*ramp_start + rtt.mul_f64(rounds));
+                            }
+                            sleep_until(until).await;
                         }
                     }
                 } else {

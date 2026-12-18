@@ -130,6 +130,18 @@ fn ffmpeg() -> Option<std::path::PathBuf> {
 /// frame every 2 s, and AC-3 audio (Chrome cannot play it, so it is
 /// transcoded), with the Cues at the end as a muxer writes them.
 fn film(ffmpeg: &std::path::Path, dir: &std::path::Path, ms: u64) -> Vec<u8> {
+    film_at(ffmpeg, dir, ms, "320x180", 2400)
+}
+
+/// [`film`] in `size` pictures at `kbps` kbit/s.
+fn film_at(
+    ffmpeg: &std::path::Path,
+    dir: &std::path::Path,
+    ms: u64,
+    size: &str,
+    kbps: u32,
+) -> Vec<u8> {
+    let rate = format!("{kbps}k");
     let out = dir.join("film.mkv");
     let status = std::process::Command::new(ffmpeg)
         .args([
@@ -141,12 +153,12 @@ fn film(ffmpeg: &std::path::Path, dir: &std::path::Path, ms: u64) -> Vec<u8> {
             "lavfi",
             "-i",
         ])
-        .arg("testsrc2=size=320x180:rate=24,noise=alls=40:allf=t")
+        .arg(format!("testsrc2=size={size}:rate=24,noise=alls=40:allf=t"))
         .args(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000"])
         .args(["-t", &(ms / 1000).to_string()])
         .args(["-c:v", "libx264", "-preset", "ultrafast"])
-        .args(["-b:v", "2400k", "-minrate", "2400k", "-maxrate", "2400k"])
-        .args(["-bufsize", "2400k", "-g", "48", "-keyint_min", "48"])
+        .args(["-b:v", &rate, "-minrate", &rate, "-maxrate", &rate])
+        .args(["-bufsize", &rate, "-g", "48", "-keyint_min", "48"])
         .args([
             "-sc_threshold",
             "0",
@@ -219,7 +231,15 @@ fn quoted<'a>(text: &'a str, key: &str) -> Option<&'a str> {
     text.split(key).nth(1)?.split('"').next()
 }
 
-/// The film posted in `article`-sized articles on a loopback provider some way off,
+/// A provider some way off: each answer waits, each connection is limited.
+const NEAR: Impairment = Impairment {
+    handshake_delay: Duration::ZERO,
+    response_delay: Duration::from_millis(20),
+    bandwidth: Some(8 << 20),
+    slow_start: None,
+};
+
+/// The film posted in `article`-sized articles on `provider`,
 /// opened by vod through a downloader with the article memory bounded to `cache`
 /// bytes (the product's is 256 MiB).
 struct Rig {
@@ -233,19 +253,17 @@ struct Rig {
 }
 
 impl Rig {
-    async fn new(data: &[u8], article: usize, cache: Option<u64>, ffmpeg: &std::path::Path) -> Rig {
+    async fn new(
+        data: &[u8],
+        article: usize,
+        cache: Option<u64>,
+        provider: Impairment,
+        ffmpeg: &std::path::Path,
+    ) -> Rig {
         let articles = post("f", "film.mkv", data, article);
-        // A provider some way off: each answer waits, each connection is limited.
-        let nntp = LoopbackServer::start_impaired(
-            articles.clone(),
-            Impairment {
-                response_delay: Duration::from_millis(20),
-                bandwidth: Some(8 << 20),
-                ..Impairment::default()
-            },
-        )
-        .await
-        .unwrap();
+        let nntp = LoopbackServer::start_impaired(articles.clone(), provider)
+            .await
+            .unwrap();
         let folder = tempfile::tempdir().unwrap();
         let runtimes = UsenetRuntimes::new(folder.path().to_path_buf());
         if let Some(cache) = cache {
@@ -385,8 +403,14 @@ const BASE: &str = "/hlsfmp4/f1/";
 /// articles: the master playlist `master`, the video (and audio) playlist, the
 /// init segments, then the first 3 segments of each track together. Then it
 /// waits until the engine stops asking the provider.
-async fn cold_start(data: &[u8], article: usize, master: &str, ffmpeg: &std::path::Path) -> Start {
-    let rig = Rig::new(data, article, None, ffmpeg).await;
+async fn cold_start(
+    data: &[u8],
+    article: usize,
+    provider: Impairment,
+    master: &str,
+    ffmpeg: &std::path::Path,
+) -> Start {
+    let rig = Rig::new(data, article, None, provider, ffmpeg).await;
     let (tracks, mut delivered) = rig.playlists(master).await;
     delivered += rig.inits(&tracks).await;
     for i in 0..3 {
@@ -429,7 +453,7 @@ async fn a_cold_start_fetches_about_what_the_player_asked_for() {
     // the opening windows of the reader at the head and of the one at the
     // Cues. Before, a reader opened the whole 64-article window after its
     // first article: 95 articles for 3 segments of 9.
-    let remux = cold_start(&data, ARTICLE, "master.m3u8", &ffmpeg).await;
+    let remux = cold_start(&data, ARTICLE, NEAR, "master.m3u8", &ffmpeg).await;
     eprintln!("remux: {remux}; 3 segments are {} articles", segments(3));
     let read = remux.read;
     assert!(
@@ -451,7 +475,14 @@ async fn a_cold_start_fetches_about_what_the_player_asked_for() {
     // at most one full window past that (the run's reader reads on) and the
     // opening windows at the head and the Cues. Before, the run's lead was 15
     // segments: it read through segment 18 and the start fetched 257 articles.
-    let chrome = cold_start(&data, ARTICLE, "master-v1-a1-t-qaac1r96.m3u8", &ffmpeg).await;
+    let chrome = cold_start(
+        &data,
+        ARTICLE,
+        NEAR,
+        "master-v1-a1-t-qaac1r96.m3u8",
+        &ffmpeg,
+    )
+    .await;
     let run_end = segments(3 + LEAD + 1) + IN_TRANSIT / ARTICLE;
     eprintln!("chrome: {chrome}; the run may read {run_end} articles");
     assert!(
@@ -487,7 +518,7 @@ async fn a_cold_start_fetches_each_article_once() {
     let dir = tempfile::tempdir().unwrap();
     let data = film(&ffmpeg, dir.path(), FILM_MS);
     for master in ["master.m3u8", "master-v1-a1-t-qaac1r96.m3u8"] {
-        let start = cold_start(&data, POSTED_ARTICLE, master, &ffmpeg).await;
+        let start = cold_start(&data, POSTED_ARTICLE, NEAR, master, &ffmpeg).await;
         eprintln!("{master}: {start}");
         assert_eq!(start.again, 0, "{master}: {start}");
     }
@@ -516,7 +547,7 @@ async fn a_long_play_with_a_transcode_fetches_each_article_once() {
         data.len() as u64 > 5 * LONG_CACHE,
         "the film is several times the memory"
     );
-    let rig = Rig::new(&data, LONG_ARTICLE, Some(LONG_CACHE), &ffmpeg).await;
+    let rig = Rig::new(&data, LONG_ARTICLE, Some(LONG_CACHE), NEAR, &ffmpeg).await;
     let (tracks, _) = rig.playlists("master-v1-a1-t-qaac1r96.m3u8").await;
     assert_eq!(tracks.len(), 2, "a video and a transcoded audio track");
     rig.inits(&tracks).await;
@@ -552,4 +583,35 @@ async fn a_long_play_with_a_transcode_fetches_each_article_once() {
         after - after_distinct <= after_distinct / 20,
         "after the seek, {after} fetches for {after_distinct} articles"
     );
+}
+
+/// A provider on another continent, 120 ms away: a connect (TCP, TLS, greeting and
+/// login) takes 5 round trips, an answer one and a bit, and a connection's window grows
+/// from TCP's first one to about 5 MB/s.
+const FAR: Impairment = Impairment {
+    handshake_delay: Duration::from_millis(600),
+    response_delay: Duration::from_millis(130),
+    bandwidth: Some(5 << 20),
+    slow_start: Some(Duration::from_millis(120)),
+};
+
+/// A cold start of a film at a Blu-ray's bitrate (about 14 articles a segment) from a far
+/// provider asks for each article once, with playback's hedging. The readers' first
+/// fetches wait out the connects, and the new connections' windows are still small when
+/// their bodies come in. Before, a fetch's hedge clock ran from when it was queued, so
+/// such a head was raced as soon as its request went out, and a body still coming in on a
+/// new connection was raced too: 2 articles fetched twice (kn-dev, U23: 3 a start).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_cold_start_from_a_far_provider_fetches_each_article_once() {
+    let Some(ffmpeg) = ffmpeg() else {
+        eprintln!("skipped: no ffmpeg on PATH to make the film");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let data = film_at(&ffmpeg, dir.path(), 40_000, "1280x720", 20_000);
+    for master in ["master.m3u8", "master-v1-a1-t-qaac1r96.m3u8"] {
+        let start = cold_start(&data, POSTED_ARTICLE, FAR, master, &ffmpeg).await;
+        eprintln!("{master}: {start}");
+        assert_eq!(start.again, 0, "{master}: {start}");
+    }
 }

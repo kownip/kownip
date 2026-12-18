@@ -345,16 +345,16 @@ impl Connection {
     /// once it is wanted.
     /// With `begin`, an article for another part of the posted file (its `=ypart` offset
     /// is not `begin`) fails as [`Error::Yenc`] before any byte reaches `progress`.
-    /// `replied` runs once the status line is in.
+    /// `moved` runs once the status line is in, and each time body bytes arrive.
     pub(crate) async fn read_body_with(
         &mut self,
         progress: Option<&Progress>,
         begin: Option<u64>,
-        replied: impl FnOnce(),
+        mut moved: impl FnMut(),
     ) -> Result<Body, Error> {
         self.take_pending()?;
         let code = self.read_status().await?;
-        replied();
+        moved();
         match code {
             222 => {}
             // 451 is a provider-specific "article unavailable".
@@ -416,6 +416,7 @@ impl Connection {
             let buf = self.fill().await?;
             let decoded = data.len();
             let (used, end) = decode_incremental(buf, &mut data, &mut state);
+            moved();
             crc = crc32(crc, &data[decoded..]);
             self.stream.consume(used);
             if !checked && data.len() > decoded {
