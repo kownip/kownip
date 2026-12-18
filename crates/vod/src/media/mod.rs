@@ -124,7 +124,7 @@ impl FormatId {
 }
 
 /// The reference's track_mask_t: a bitmap indexed by track index within a
-/// media type.
+/// media type. It has a bit for every track the demuxers admit.
 pub type TrackMask = [u64; MAX_TRACK_COUNT / 64];
 
 pub fn track_mask_set_all(m: &mut TrackMask) {
@@ -134,7 +134,6 @@ pub fn track_mask_set_all(m: &mut TrackMask) {
 }
 
 pub fn track_mask_is_bit_set(m: &TrackMask, bit: u32) -> bool {
-    // The demuxers admit a 65th track; the mask has no bit for it.
     m.get((bit / 64) as usize)
         .is_some_and(|word| word & (1u64 << (bit % 64)) != 0)
 }
@@ -144,7 +143,11 @@ pub fn track_mask_set_bit(m: &mut TrackMask, bit: u32) {
 }
 
 // Limit constants. Sources cited so drift is detectable by re-reading the C.
-pub const MAX_TRACK_COUNT: usize = 64; // vod/media_format.h:32
+/// Tracks in one file. No container has such a limit: it bounds what a hostile file
+/// makes vod keep (an empty MKV entry takes 2 bytes). The reference has 64
+/// (vod/media_format.h:32), the bits of its mask, which releases with many subtitle
+/// languages exceed.
+pub const MAX_TRACK_COUNT: usize = 1024;
 pub const MAX_FRAME_SIZE: u32 = 10 * 1024 * 1024; // vod/media_format.h:24
 pub const MAX_DURATION_SEC: u32 = 1_000_000; // vod/media_format.h:35
 
