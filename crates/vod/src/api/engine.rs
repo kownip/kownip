@@ -81,6 +81,11 @@ pub struct Options {
     pub source: Option<Arc<dyn Source>>,
     /// Target segment length in milliseconds; zero means 4000.
     pub segment_duration_ms: u64,
+    /// Matroska files with Cues at or above this size load through their Cues
+    /// (`httpx::cues`): only the head and the Cues before the first byte is
+    /// served, then a window per segment. Smaller ones are parsed whole. Zero
+    /// means 256 MiB.
+    pub mkv_cues_min_size: u64,
     /// Metadata cache capacity in parsed-asset entries. Zero means 64.
     pub cache_size: i64,
     /// Caps the metadata cache by estimated parsed-asset bytes; zero or less
@@ -486,6 +491,9 @@ pub fn new(opts: Options) -> Result<Engine> {
     engine.set_ignore_edit_list(opts.ignore_edit_list);
     if let Some(store) = opts.probe_store.clone() {
         engine.set_stored_probe(Arc::new(super::probe::StoredProbes(store)));
+    }
+    if opts.mkv_cues_min_size > 0 {
+        engine.set_mkv_cues_min_size(opts.mkv_cues_min_size);
     }
     match opts.revalidate_after {
         Revalidate::Default => engine.set_revalidate_after(Some(Duration::ZERO)),

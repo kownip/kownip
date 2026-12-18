@@ -257,6 +257,13 @@ pub trait File: Send + Sync {
     /// Version identifies this exact content (ETag, or size+mtime+inode).
     /// Equal Version => identical bytes. It keys the metadata cache.
     fn version(&self) -> String;
+    /// The bytes are downloaded as they are read (an on-demand file): work
+    /// that reads before a client asks for it (a transcode run ahead of the
+    /// player) costs a download, not a disk read. The default is false.
+    /// Wrappers forward it.
+    fn on_demand(&self) -> bool {
+        false
+    }
 }
 
 /// `f.ReadAt` for callers that need all of `buf` or an error (`io.ReadFull`

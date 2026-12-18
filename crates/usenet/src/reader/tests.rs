@@ -36,7 +36,7 @@ fn budget() -> Budget {
     Budget::new(64 << 20)
 }
 
-/// Playback with exactly `window` segments in flight once reading.
+/// Playback with up to `window` segments in flight.
 fn playback(window: usize) -> ReaderOpts {
     ReaderOpts {
         max_ahead: window,
@@ -355,4 +355,52 @@ async fn a_reader_that_let_go_of_its_read_ahead_reads_on_from_where_it_stood() {
     reader.read_to_end(&mut rest).await.unwrap();
     assert!(rest == corpus.data[3 * ARTICLE_SIZE..]);
     assert_eq!(reader.segments_read(), 8);
+}
+
+/// The read-ahead of a playback reader grows with what it reads: one that stops
+/// after a short read (a playlist's, an index's, a seek away) has asked the
+/// provider for the opening window plus about what it read, not the whole window;
+/// one that reads on has the whole window, so steady playback keeps its rate.
+#[tokio::test]
+async fn playback_read_ahead_grows_with_what_the_reader_read() {
+    const READ: usize = 10;
+    let opts = ReaderOpts::playback();
+    let corpus = Corpus::generate(17, 4 * opts.max_ahead, ARTICLE_SIZE);
+    let server = LoopbackServer::start(corpus.articles.clone())
+        .await
+        .unwrap();
+    let (client, layout) = setup(&corpus, &[&server]);
+    let mut reader = SegmentReader::new(client, layout, opts, budget());
+    assert_eq!(reader.ahead(), opts.initial_ahead, "a fresh reader");
+
+    let mut head = vec![0; READ * ARTICLE_SIZE];
+    reader.read_exact(&mut head).await.unwrap();
+    assert!(head == corpus.data[..head.len()]);
+    // It stands at most on segment READ, having moved past at most READ
+    // segments: its window ahead of it is the opening one plus those.
+    let scheduled = reader.next;
+    assert!(
+        scheduled <= READ + opts.initial_ahead + READ,
+        "scheduled {scheduled} segments after reading {READ}"
+    );
+    until(
+        Duration::from_secs(5),
+        "the scheduled fetches arrive",
+        || server.body_commands() >= scheduled,
+    )
+    .await;
+    assert_eq!(
+        server.body_commands(),
+        scheduled,
+        "asked the provider for more than the reader scheduled"
+    );
+    assert!(
+        scheduled < opts.max_ahead,
+        "a short read must not open the whole window ({scheduled})"
+    );
+
+    let mut rest = vec![0; opts.max_ahead * ARTICLE_SIZE];
+    reader.read_exact(&mut rest).await.unwrap();
+    assert_eq!(reader.ahead(), opts.max_ahead, "a reader that reads on");
+    assert_eq!(reader.next - reader.head, opts.max_ahead);
 }

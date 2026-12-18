@@ -253,6 +253,8 @@ Built (spec 0.34.0; `src/platform/tasks/`). Open, from `task-scheduler.md`:
   requests stay in state `available`. A series delete should move them to a state that says the title is gone (or
   remove them). Gate: a delete test that checks the request state; spec if a new state shows.
 
+- **vod-test's Chrome expectation table is pinned to an old Chrome.** `test_expectation_table_records_the_browser_it_was_measured_on` fails since the Mac's Chrome is 159.0.8154.110 and the table pins .59; re-measure the table on purpose, don't just bump the version.
+
 ## Download sources and subtitle fetching
 
 Parked 2026-11-19: the first work is release choice and automation (`../TODO.md`), which touches nothing outside moss.
@@ -285,9 +287,7 @@ implementation items. The first four need the release choice work first, because
   An opt-in, dev-only setting (off by default) that saves each grabbed NZB to a folder outside any repo, to compare the
   in-house engine with nzbdav. Most useful before U4, whose planner tests need real NZBs. Gate: a test that off writes
   nothing and on writes the exact fetched bytes; the files are never committed; `make check`.
-- **U17. Cold-start over-read.** On kn-dev a cold on-demand start fetched 240–480 MB from the provider to deliver
-  6–60 MB of segments, and after imports 9 of 10 connections showed busy for ~80 s with no stream. Measure again after
-  OS (idle pools now close); find what reads ahead that far.
+- **MKV with many tracks fails to parse.** A Dr. Strangelove release fails with `mkv_metadata_parse: track count exceeded` (seen on kn-dev 2026-12-17, U17 run). Find the limit and whether it is a real format limit.
 
 ## Quality profiles: follow-ups from item 2
 

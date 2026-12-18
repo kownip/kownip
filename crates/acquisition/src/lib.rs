@@ -62,6 +62,8 @@ mod http_tests;
 #[cfg(test)]
 mod metadata_tests;
 #[cfg(test)]
+mod od_cold_start_tests;
+#[cfg(test)]
 mod rename_props;
 #[cfg(test)]
 mod tests;

@@ -60,7 +60,7 @@ pub struct ReaderOpts {
     /// Segments in flight right after opening or a far seek, so a probe-sized read stays
     /// cheap. Large articles (1 MiB and up) start at 16 MiB worth instead, when lower.
     pub initial_ahead: usize,
-    /// Segments in flight once the reader reads on.
+    /// The most segments in flight: the window grows to it as the reader reads on.
     pub max_ahead: usize,
     /// Race a slow head segment with a second request.
     pub hedge: bool,
@@ -73,7 +73,7 @@ pub struct ReaderOpts {
 }
 
 impl ReaderOpts {
-    /// Playback: a window that opens wide once the first segment is read, hedged, and
+    /// Playback: a window that grows to 64 segments as the reader reads on, hedged, and
     /// missing articles filled so the player carries on.
     #[must_use]
     pub const fn playback() -> Self {
@@ -574,8 +574,12 @@ impl SegmentReader {
         tokio::spawn(async move { client.prewarm(target).await });
     }
 
-    /// Segments to keep in flight ahead of the reader. Large articles grow the window by
-    /// the opening size per segment read, so an open does not queue the whole window.
+    /// Segments to keep in flight ahead of the reader. The window grows as the reader
+    /// reads on: large articles by the opening size per segment read, others by one
+    /// segment per segment read, so an open does not queue the whole window, and a
+    /// reader that stops (a playlist's or an index's read, a seek away) has fetched
+    /// ahead at most the opening window plus about what it read. A reader that keeps
+    /// reading has the whole window once it read that much.
     fn ahead(&self) -> usize {
         let ReaderOpts {
             initial_ahead,
@@ -594,11 +598,7 @@ impl SegmentReader {
                 .saturating_add(self.consumed.saturating_mul(base))
                 .min(max_ahead);
         }
-        if self.consumed > 0 {
-            max_ahead
-        } else {
-            initial_ahead
-        }
+        initial_ahead.saturating_add(self.consumed).min(max_ahead)
     }
 
     fn schedule(&mut self, read_index: usize) {

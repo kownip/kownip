@@ -62,6 +62,9 @@ pub struct EngineOptions {
     pub source: Arc<dyn Source>,
     /// Target segment length; zero means vod's 4000 ms.
     pub segment_duration_ms: u64,
+    /// Matroska files with Cues at or above this size load through their Cues;
+    /// zero means vod's 256 MiB.
+    pub mkv_cues_min_size: u64,
     /// The byte cap of vod's parsed-media cache (KOWNIP_PLAYBACK_MEDIA_CACHE_BYTES).
     /// The least recently used files go first; the newest one stays even when
     /// it alone is over the cap. Zero or less means no byte cap.
@@ -91,6 +94,7 @@ impl Default for EngineOptions {
             // fail the way vod fails a missing source.
             source: Arc::new(MissingSource),
             segment_duration_ms: 0,
+            mkv_cues_min_size: 0,
             media_cache_bytes: moss_platform::config::DEFAULT_MEDIA_CACHE_BYTES,
             index_db: None,
             index_dialect: vod::api::IndexDialect::Sqlite,
@@ -121,6 +125,7 @@ pub fn open_engine(options: EngineOptions) -> Result<VodAdapter> {
     let engine = vod::api::new(vod::api::Options {
         source: Some(options.source),
         segment_duration_ms: options.segment_duration_ms,
+        mkv_cues_min_size: options.mkv_cues_min_size,
         cache_bytes: options.media_cache_bytes,
         index_db: options.index_db,
         index_dialect: options.index_dialect,
