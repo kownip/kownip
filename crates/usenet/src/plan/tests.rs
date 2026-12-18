@@ -115,6 +115,16 @@ struct RarChunk<'a> {
 }
 
 fn rar5_volume(number: u32, last: bool, chunks: &[RarChunk<'_>]) -> Vec<u8> {
+    rar5_volume_with(number, last, chunks, None)
+}
+
+/// `extra` is the extra area of each file header: its records, each with its size.
+fn rar5_volume_with(
+    number: u32,
+    last: bool,
+    chunks: &[RarChunk<'_>],
+    extra: Option<&[u8]>,
+) -> Vec<u8> {
     fn block(fields: &[u8]) -> Vec<u8> {
         let mut header = Vec::new();
         vint(fields.len() as u64, &mut header);
@@ -138,9 +148,14 @@ fn rar5_volume(number: u32, last: bool, chunks: &[RarChunk<'_>]) -> Vec<u8> {
         let mut f = Vec::new();
         vint(2, &mut f);
         vint(
-            0x2 | u64::from(c.split_before) << 3 | u64::from(c.split_after) << 4,
+            0x2 | u64::from(extra.is_some())
+                | u64::from(c.split_before) << 3
+                | u64::from(c.split_after) << 4,
             &mut f,
         );
+        if let Some(extra) = extra {
+            vint(extra.len() as u64, &mut f);
+        }
         vint(c.data.len() as u64, &mut f);
         vint(0, &mut f); // file flags
         vint(c.total, &mut f);
@@ -149,6 +164,7 @@ fn rar5_volume(number: u32, last: bool, chunks: &[RarChunk<'_>]) -> Vec<u8> {
         vint(0, &mut f); // host OS
         vint(c.name.len() as u64, &mut f);
         f.extend_from_slice(c.name.as_bytes());
+        f.extend_from_slice(extra.unwrap_or_default());
         out.extend(block(&f));
         out.extend_from_slice(c.data);
     }
@@ -783,6 +799,168 @@ async fn refusals_return_clear_reasons() {
         .await
         .unwrap_err();
     assert!(matches!(err_mid, PlanError::Refused(m) if m.to_string().contains("Missing articles")));
+}
+
+/// `data` padded with zeros to whole blocks and encrypted, CBC chained from `iv`.
+fn encrypt(key: &crate::archive::crypt::Key, iv: [u8; 16], data: &[u8]) -> Vec<u8> {
+    use crate::archive::crypt::Key;
+    use aes::cipher::{Array, BlockCipherEncrypt, KeyInit};
+    let mut out = data.to_vec();
+    out.resize(data.len().next_multiple_of(16), 0);
+    let mut prev = iv;
+    for block in out.as_chunks_mut::<16>().0 {
+        for (b, p) in block.iter_mut().zip(prev) {
+            *b ^= p;
+        }
+        let mut b = Array(*block);
+        match key {
+            Key::Aes128(k) => aes::Aes128::new(&Array(*k)).encrypt_block(&mut b),
+            Key::Aes256(k) => aes::Aes256::new(&Array(*k)).encrypt_block(&mut b),
+        }
+        block.copy_from_slice(&b);
+        prev = b.into();
+    }
+    out
+}
+
+/// A stored, encrypted member in `vols` RAR5 volumes, without a password check value,
+/// so only the content tells a wrong password.
+fn rar5_encrypted(name: &str, data: &[u8], vols: usize, password: &str) -> Vec<Vec<u8>> {
+    let (salt, iv, lg2) = ([7u8; 16], [9u8; 16], 4u8);
+    let kdf = crate::archive::crypt::Kdf::Rar5 {
+        salt,
+        lg2,
+        check: None,
+    };
+    let sealed = encrypt(&kdf.derive(password).unwrap().key, iv, data);
+    let mut record = vec![1, 0, 0, lg2]; // type, version, flags, cost
+    record.extend(salt);
+    record.extend(iv);
+    record.insert(0, u8::try_from(record.len()).unwrap());
+    let parts: Vec<&[u8]> = sealed.chunks(sealed.len().div_ceil(vols)).collect();
+    let n = parts.len();
+    (0..n)
+        .map(|i| {
+            let chunk = RarChunk {
+                name,
+                total: data.len() as u64,
+                data: parts[i],
+                split_before: i > 0,
+                split_after: i + 1 < n,
+                stored: true,
+            };
+            rar5_volume_with(
+                u32::try_from(i).unwrap(),
+                i + 1 == n,
+                &[chunk],
+                Some(&record),
+            )
+        })
+        .collect()
+}
+
+/// Plans one post of `files`, the NZB with the `meta` passwords and the job with the
+/// `named` ones.
+async fn plan_encrypted(
+    files: &[(String, Vec<u8>)],
+    meta: &[&str],
+    named: &[&str],
+) -> (Arc<Client>, LoopbackServer, Result<ImportPlan, PlanError>) {
+    let posted: Vec<Vec<Article>> = files
+        .iter()
+        .enumerate()
+        .map(|(i, (name, data))| post(&format!("enc{i}"), name, data, ARTICLE))
+        .collect();
+    let listed: Vec<(&str, i64, &[Article])> = files
+        .iter()
+        .zip(&posted)
+        .map(|((name, _), articles)| (name.as_str(), 1_700_000_000, articles.as_slice()))
+        .collect();
+    let mut nzb = make_nzb(&listed);
+    for password in meta {
+        nzb.meta
+            .push(("password".to_owned(), (*password).to_owned()));
+    }
+    let mut rules = Rules::full();
+    for password in named {
+        rules.passwords.push(password);
+    }
+    let server = LoopbackServer::start(posted.into_iter().flatten())
+        .await
+        .unwrap();
+    let client = client(&[&server]);
+    let planned = plan(&client, &nzb, "Rel", &rules, &Progress::new()).await;
+    (client, server, planned)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn encrypted_archives_read_byte_exact_with_the_password_of_the_nzb_or_the_name() {
+    let movie = mkv(9_001, 7);
+    let one = |name: &str, data: Vec<u8>| vec![(name.to_owned(), data)];
+    let volumes = |sets: Vec<Vec<u8>>| -> Vec<(String, Vec<u8>)> {
+        sets.into_iter()
+            .enumerate()
+            .map(|(i, data)| (format!("movie.part{}.rar", i + 1), data))
+            .collect()
+    };
+    let posts = [
+        (
+            "rar5",
+            volumes(rar5_encrypted("Movie.mkv", &movie, 3, "secret")),
+        ),
+        // Made by 7-Zip 24.09: `7zz a -mx0 -psecret -mhe=off|on enc.7z Movie.mkv`.
+        ("7z", one("movie.7z", fixture("movie-encrypted.7z"))),
+        (
+            "7z, headers too",
+            one("movie.7z", fixture("movie-encrypted-headers.7z")),
+        ),
+    ];
+    for (what, files) in &posts {
+        for (meta, named) in [
+            (&["secret"][..], &[][..]),
+            (&[], &["secret"]),
+            // A wrong one first: the right one is still found.
+            (&["wrong"], &["secret"]),
+        ] {
+            let (client, _server, planned) = plan_encrypted(files, meta, named).await;
+            let planned = planned.unwrap_or_else(|e| panic!("{what} {meta:?}: {e}"));
+            assert_eq!(planned.files.len(), 1, "{what}");
+            let source = &planned.files[0].source;
+            assert!(read_source(&client, source).await == movie, "{what}");
+            assert_eq!(
+                planned.passwords.reveal().collect::<Vec<_>>(),
+                ["secret"],
+                "{what}"
+            );
+            // The plan is what a job and a marker keep: no password in it.
+            let json = source.to_json().unwrap();
+            assert!(!json.contains("secret"), "{what}");
+            let kept = Source::from_compact(&source.to_compact()).unwrap();
+            assert!(read_source(&client, &kept).await == movie, "{what}");
+        }
+        for (meta, named) in [(&[][..], &[][..]), (&["wrong"], &["mistaken"])] {
+            let (_, _server, planned) = plan_encrypted(files, meta, named).await;
+            let refused = planned.unwrap_err();
+            assert_eq!(refused.cause(), Some(Cause::Password), "{what}: {refused}");
+            assert!(
+                !["wrong", "mistaken"]
+                    .iter()
+                    .any(|p| refused.to_string().contains(p)),
+                "the refusal names no password: {refused}"
+            );
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_archive_in_an_encrypted_archive_is_refused_as_one_to_unpack() {
+    let inner = rar5_set("Movie.mkv", &mkv(6_000, 3), 1, true).remove(0);
+    let files = [(
+        "outer.rar".to_owned(),
+        rar5_encrypted("inner.rar", &inner, 1, "secret").remove(0),
+    )];
+    let (_, _server, planned) = plan_encrypted(&files, &["secret"], &[]).await;
+    assert_eq!(planned.unwrap_err().cause(), Some(Cause::Compressed));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -360,6 +360,7 @@ async fn env(setup: Setup<'_>) -> Env {
             name: name.clone(),
             segments: segments(&files[0]),
         }],
+        ..UsenetRelease::default()
     };
     UsenetReleases::new(db.db().clone())
         .save(job, None, TITLE, &release, Timestamp::now())

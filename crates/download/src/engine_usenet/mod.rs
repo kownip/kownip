@@ -79,6 +79,7 @@ pub use client::{
 };
 pub use control::Pause;
 pub use layouts::{LayoutHeader, LayoutStore, StoredLayout};
+pub use moss_usenet::password::{split_name, Passwords};
 pub use observe::{Level, Warning};
 pub use open_streams::StreamSnapshot;
 pub use runtime::{move_legacy_jobs, Activity, Patch, UsenetRuntime, UsenetRuntimes, PATCH_LIST};
@@ -115,9 +116,11 @@ pub const PROVIDER_RETRY_DELAYS: [Duration; 6] = [
 pub const WAITING_STEP: &str = "Waiting for the Usenet provider";
 
 /// The import rules for `verify`: `full` checks every segment; `header`
-/// checks none beyond the head and tail probes every plan makes.
-fn rules(verify: Verify) -> Rules {
+/// checks none beyond the head and tail probes every plan makes. `passwords` are tried
+/// after those in the NZB.
+fn rules(verify: Verify, passwords: &Passwords) -> Rules {
     Rules {
+        passwords: passwords.clone(),
         check_percent: match verify {
             Verify::Full => 100,
             Verify::Header => 0,
@@ -238,6 +241,8 @@ enum State {
 #[derive(Clone)]
 struct Job {
     name: String,
+    /// The password of a `name{{password}}` job name, which `name` no longer holds.
+    passwords: Passwords,
     category: String,
     on_demand: bool,
     verify: Verify,
@@ -295,6 +300,8 @@ struct Job {
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Saved {
     name: String,
+    #[serde(default, skip_serializing_if = "Passwords::is_empty")]
+    passwords: Passwords,
     category: String,
     on_demand: bool,
     #[serde(default)]
@@ -556,7 +563,8 @@ impl UsenetEngine {
     }
 
     /// Takes an NZB and returns the job id. The import and, in download
-    /// mode, the download run in the background.
+    /// mode, the download run in the background. The password of a `name{{password}}`
+    /// name is tried on the post's archives; the job's name does not hold it.
     pub fn add(
         self: &Arc<Self>,
         nzb_bytes: &[u8],
@@ -574,7 +582,10 @@ impl UsenetEngine {
             let _ = release.recv();
         }
         let id = moss_platform::random::uuid_v4();
-        let dir = self.folder.join(safe(category)).join(safe(name));
+        let (name, password) = split_name(name);
+        let mut passwords = Passwords::default();
+        passwords.push(password.as_deref().unwrap_or_default());
+        let dir = self.folder.join(safe(category)).join(safe(&name));
         // The insert and the first save are one step under `disk_lock`, so a
         // rekey moves the job with its saved file, or the add is refused.
         let disk = self.disk_lock.lock().expect("disk lock");
@@ -584,7 +595,8 @@ impl UsenetEngine {
         self.jobs.lock().expect("jobs").insert(
             id.clone(),
             Job {
-                name: name.to_string(),
+                name,
+                passwords,
                 category: category.to_string(),
                 on_demand,
                 verify,
@@ -834,6 +846,7 @@ impl UsenetEngine {
                 .collect();
             Saved {
                 name: j.name.clone(),
+                passwords: j.passwords.clone(),
                 category: j.category.clone(),
                 on_demand: j.on_demand,
                 verify: j.verify,
@@ -937,6 +950,7 @@ impl UsenetEngine {
                 id,
                 Job {
                     name: saved.name,
+                    passwords: saved.passwords,
                     category: saved.category,
                     on_demand: saved.on_demand,
                     verify: saved.verify,
@@ -1602,14 +1616,19 @@ impl DownloadClient for BuiltinUsenet {
     }
 
     async fn add(&self, grab: &Grab) -> Result<String, Error> {
-        let GrabSource::File { bytes, .. } = &grab.source else {
+        let GrabSource::File { bytes, file_name } = &grab.source else {
             return Err(Error::Refused(
                 "the Usenet engine needs the NZB file".into(),
             ));
         };
+        // The password of a post can be in the name of its file: `Name{{password}}.nzb`.
+        let name = match (split_name(&grab.name), split_name(file_name).1) {
+            ((name, None), Some(password)) => format!("{name}{{{{{password}}}}}"),
+            _ => grab.name.clone(),
+        };
         self.engine().await?.add(
             bytes,
-            &grab.name,
+            &name,
             self.connection.category(),
             self.connection.on_demand,
             self.connection.verify,

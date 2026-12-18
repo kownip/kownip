@@ -5,6 +5,7 @@ use moss_usenet::nntp::{
     Client, ClientOptions, Error as NntpError, NoMetrics, Provider, Secret,
     Workload as NntpWorkload,
 };
+use moss_usenet::password::Passwords;
 use moss_usenet::plan;
 
 use crate::{Connection, Error};
@@ -81,6 +82,10 @@ pub struct UsenetRelease {
     /// a release kept before they were.
     #[serde(default)]
     pub files: Vec<DataFile>,
+    /// The passwords that opened an archive of the post. A release kept before they
+    /// were has none.
+    #[serde(default, skip_serializing_if = "Passwords::is_empty")]
+    pub passwords: Passwords,
 }
 
 /// One file of a post that is not a PAR2 volume.
@@ -116,7 +121,7 @@ pub struct Par2Segment {
     pub size: Option<u32>,
 }
 
-pub(super) fn release_from_plan(release: plan::Release) -> UsenetRelease {
+pub(super) fn release_from_plan(release: plan::Release, passwords: Passwords) -> UsenetRelease {
     let map_seg = |s: plan::ReleaseSegment| Par2Segment {
         id: s.id,
         bytes: s.bytes,
@@ -141,6 +146,7 @@ pub(super) fn release_from_plan(release: plan::Release) -> UsenetRelease {
                 segments: f.segments.into_iter().map(map_seg).collect(),
             })
             .collect(),
+        passwords,
     }
 }
 

@@ -137,6 +137,16 @@ impl Encryption {
 }
 
 impl Kdf {
+    /// The hash rounds [`Kdf::derive`] takes.
+    #[must_use]
+    pub fn rounds(&self) -> u64 {
+        match self {
+            Self::Rar5 { lg2, .. } => 1 << (*lg2).min(MAX_LG2),
+            Self::Rar4 { .. } => 1 << 18,
+            Self::SevenZip { cycles, .. } => 1 << (*cycles).min(MAX_LG2),
+        }
+    }
+
     /// Derives the key for `password`. Fails with [`Error::WrongPassword`] when the
     /// archive's password check disagrees.
     pub fn derive(&self, password: &str) -> Result<Derived, Error> {

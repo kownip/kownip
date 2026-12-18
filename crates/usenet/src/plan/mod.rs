@@ -7,7 +7,8 @@ mod archive;
 mod compact;
 #[cfg(test)]
 mod compact_tests;
-mod names;
+mod keys;
+pub(crate) mod names;
 #[cfg(test)]
 mod tests;
 
@@ -28,9 +29,11 @@ use crate::archive::{detect, Format, Member, MemberError, MemberReader};
 use crate::layout::{Layout, Segment};
 use crate::nntp::{self, Body, BodyOpts, Client, Workload};
 use crate::nzb::{self, Nzb};
+use crate::password::Passwords;
 use crate::reader::{BlockingReader, Budget, Cache, Gaps, ReaderOpts, Report, SegmentReader};
 
 use archive::{nntp_to_plan_error, PlannedEntry, Volume};
+use keys::Keys;
 use names::{Kind, NameOrigin};
 
 pub use compact::{CompactError, VERSION as COMPACT_VERSION};
@@ -371,6 +374,9 @@ pub struct Release {
 pub struct ImportPlan {
     pub files: Vec<PlannedFile>,
     pub release: Release,
+    /// The passwords that opened an archive of the post; none when nothing was
+    /// encrypted. Keep them with the release: the posts stay encrypted.
+    pub passwords: Passwords,
 }
 
 /// Policy knobs for [`plan`].
@@ -380,6 +386,8 @@ pub struct Rules {
     pub check_percent: u8,
     /// Extra filename globs to drop.
     pub blocklist: Vec<String>,
+    /// Passwords to try on encrypted archives, after those of the NZB itself.
+    pub passwords: Passwords,
 }
 
 impl Rules {
@@ -388,7 +396,7 @@ impl Rules {
     pub fn full() -> Self {
         Self {
             check_percent: 100,
-            blocklist: Vec::new(),
+            ..Self::default()
         }
     }
 
@@ -404,6 +412,7 @@ impl Default for Rules {
         Self {
             check_percent: SAMPLE_PERCENT,
             blocklist: Vec::new(),
+            passwords: Passwords::default(),
         }
     }
 }
@@ -426,6 +435,7 @@ impl PlanError {
         PlanError::Refused(Refusal {
             file: None,
             reason: reason.into(),
+            cause: Cause::Other,
         })
     }
 
@@ -434,8 +444,40 @@ impl PlanError {
         PlanError::Refused(Refusal {
             file: Some(file.to_string()),
             reason: reason.into(),
+            cause: Cause::Other,
         })
     }
+
+    /// The same refusal, for `cause`.
+    pub(crate) fn because(self, cause: Cause) -> PlanError {
+        match self {
+            PlanError::Refused(refusal) => PlanError::Refused(Refusal { cause, ..refusal }),
+            unavailable @ PlanError::Unavailable(_) => unavailable,
+        }
+    }
+
+    /// What kind of refusal it is; `None` when the providers were unavailable.
+    #[must_use]
+    pub fn cause(&self) -> Option<Cause> {
+        match self {
+            PlanError::Refused(refusal) => Some(refusal.cause),
+            PlanError::Unavailable(_) => None,
+        }
+    }
+}
+
+/// What kind of fault a [`Refusal`] is about: a download to disk can still repair a
+/// damaged post and unpack a compressed one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cause {
+    /// Articles, or whole files of the post, are missing or corrupt.
+    Damaged,
+    /// The content can be read only by unpacking an archive.
+    Compressed,
+    /// An archive is encrypted and no known password opens it.
+    Password,
+    /// Anything else: no download helps.
+    Other,
 }
 
 /// Why the post is unusable: the reason, and the file it names, if any. It
@@ -447,6 +489,7 @@ pub struct Refusal {
     pub file: Option<String>,
     /// The reason, without the file name.
     pub reason: String,
+    pub cause: Cause,
 }
 
 impl std::fmt::Display for Refusal {
@@ -632,10 +675,11 @@ fn missing(name: &str) -> PlanError {
         name,
         "Missing articles on every provider. The NZB is likely taken down or expired.",
     )
+    .because(Cause::Damaged)
 }
 
 fn lacks(name: &str) -> PlanError {
-    PlanError::refused_in(name, "the NZB lacks segments of this file")
+    PlanError::refused_in(name, "the NZB lacks segments of this file").because(Cause::Damaged)
 }
 
 fn estimate_checks(segments: usize, media: usize, percent: u8) -> usize {
@@ -1376,6 +1420,15 @@ pub async fn plan(
 
     let cache = Arc::new(Cache::new(PROBE_CACHE_BYTES));
     let budget = Budget::new(PROBE_BUDGET_BYTES);
+    let keys = Keys::new(&Passwords::of_nzb(nzb).and(&rules.passwords));
+    let probe = archive::Probe {
+        client,
+        cache: &cache,
+        budget: &budget,
+        keys: &keys,
+        blocklist: &rules.blocklist,
+        progress,
+    };
 
     let data_files: Vec<_> = nzb
         .files
@@ -1585,35 +1638,11 @@ pub async fn plan(
             .filter_map(|(_, i)| volumes.remove(i))
             .collect();
         let found = match kind {
-            0 => {
-                archive::rar_set(vols, client, &cache, &budget, &rules.blocklist, progress).await?
-            }
-            1 => {
-                archive::sevenzip_set(
-                    vols,
-                    &numbers,
-                    client,
-                    &cache,
-                    &budget,
-                    &rules.blocklist,
-                    progress,
-                )
-                .await?
-            }
+            0 => archive::rar_set(&vols, probe).await?,
+            1 => archive::sevenzip_set(&vols, &numbers, probe).await?,
             _ => archive::split_set(vols, &numbers)?.into_iter().collect(),
         };
-        entries.extend(
-            archive::expand(
-                found,
-                1,
-                client,
-                &cache,
-                &budget,
-                &rules.blocklist,
-                progress,
-            )
-            .await?,
-        );
+        entries.extend(archive::expand(found, 1, probe).await?);
     }
 
     if only_nested_nzbs(&entries, &rules.blocklist) {
@@ -1625,9 +1654,10 @@ pub async fn plan(
         .iter()
         .any(|e| e.path.last().and_then(|n| names::media_kind(n)).is_some());
     if entries.is_empty() || !has_playable {
-        return Err(
-            dropped_missing.unwrap_or_else(|| PlanError::refused("No playable files found."))
-        );
+        let sealed = entries.iter().find(|e| archive::is_sealed_archive(e));
+        return Err(dropped_missing
+            .or_else(|| sealed.map(|e| archive::sealed_error(&e.path.join("/"))))
+            .unwrap_or_else(|| PlanError::refused(NOTHING_PLAYABLE)));
     }
 
     let mut paths: Vec<Vec<String>> = entries.iter().map(|e| e.path.clone()).collect();
@@ -1652,5 +1682,6 @@ pub async fn plan(
     Ok(ImportPlan {
         files,
         release: release_record,
+        passwords: keys.opened(),
     })
 }

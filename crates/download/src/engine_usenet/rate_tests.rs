@@ -136,6 +136,7 @@ fn put_job(engine: &UsenetEngine, id: &str, total: u64) {
     engine.jobs.lock().unwrap().insert(
         id.to_string(),
         Job {
+            passwords: super::Passwords::default(),
             name: id.to_string(),
             category: "kownip".into(),
             on_demand: false,

@@ -6,8 +6,10 @@
 //! of a stream marker. To find the set of a catalog file, read its marker
 //! and call [`UsenetReleases::get`] with the marker's `job`.
 
-use moss_download::engine_usenet::{DataFile, Par2Segment, Par2Volume, UsenetRelease};
+use moss_download::engine_usenet::{DataFile, Par2Segment, Par2Volume, Passwords, UsenetRelease};
 use moss_platform::db::{self, Db};
+use moss_platform::sealed;
+use moss_platform::secrets::Secret;
 use moss_platform::timestamp::Timestamp;
 
 /// A stored release.
@@ -25,6 +27,11 @@ pub struct StoredRelease {
     pub created_at: Timestamp,
 }
 
+/// The associated data of a row's sealed passwords.
+fn password_label(download_id: &str) -> String {
+    sealed::row_label("usenet_downloads", download_id)
+}
+
 /// Keeps the stored releases.
 #[derive(Clone)]
 pub struct UsenetReleases {
@@ -35,6 +42,44 @@ impl UsenetReleases {
     /// A store over `db`.
     pub fn new(db: Db) -> UsenetReleases {
         UsenetReleases { db }
+    }
+
+    /// The stored text of `passwords`: sealed, or `None` when there are none. Without
+    /// the server's key they are not stored: a plain password never reaches the
+    /// database.
+    fn seal_passwords(&self, download_id: &str, passwords: &Passwords) -> Option<String> {
+        if passwords.is_empty() {
+            return None;
+        }
+        let Some(key) = self.db.sealing_key() else {
+            tracing::warn!(
+                job = download_id,
+                "downloads: no secret key is loaded, so the post's password is not stored"
+            );
+            return None;
+        };
+        let json = serde_json::to_string(passwords).expect("passwords are JSON");
+        Some(key.seal(&password_label(download_id), &Secret::new(json)))
+    }
+
+    /// Opens what [`seal_passwords`](Self::seal_passwords) stored. Passwords that do not
+    /// open are lost, not an error: the rest of the release is still good.
+    fn open_passwords(&self, download_id: &str, stored: Option<String>) -> Passwords {
+        let Some(stored) = stored else {
+            return Passwords::default();
+        };
+        let opened = self
+            .db
+            .sealing_key()
+            .and_then(|key| key.open(&password_label(download_id), &stored).ok())
+            .and_then(|secret| serde_json::from_str(secret.reveal()).ok());
+        opened.unwrap_or_else(|| {
+            tracing::warn!(
+                job = download_id,
+                "downloads: the stored password of the post does not open with this secret key"
+            );
+            Passwords::default()
+        })
     }
 
     /// Stores `release` for `download_id`, replacing an older row.
@@ -54,13 +99,14 @@ impl UsenetReleases {
         let insert = tx
             .query(
                 "INSERT INTO usenet_downloads (download_id, grab_id, release_title, posted_at, \
-                 created_at) VALUES (?, ?, ?, ?, ?)",
+                 created_at, passwords) VALUES (?, ?, ?, ?, ?, ?)",
             )
             .bind(download_id)
             .bind(grab_id.map(str::to_string))
             .bind(release_title)
             .bind(release.posted_at)
-            .bind(now.0);
+            .bind(now.0)
+            .bind(self.seal_passwords(download_id, &release.passwords));
         tx.execute(insert).await?;
         for (i, volume) in release.par2.iter().enumerate() {
             let segments = serde_json::to_string(&volume.segments).expect("segments are JSON");
@@ -109,7 +155,7 @@ impl UsenetReleases {
         let Some(row) = self
             .db
             .query(
-                "SELECT download_id, grab_id, release_title, posted_at, created_at \
+                "SELECT download_id, grab_id, release_title, posted_at, created_at, passwords \
                  FROM usenet_downloads WHERE download_id = ?",
             )
             .bind(download_id)
@@ -165,8 +211,53 @@ impl UsenetReleases {
                 posted_at: row.get("posted_at")?,
                 par2,
                 files,
+                passwords: self.open_passwords(download_id, row.get("passwords")?),
             },
             created_at: Timestamp(row.get("created_at")?),
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use moss_platform::db::dbtest::open_test_db;
+    use moss_platform::sealed::{is_sealed, SealingKey};
+
+    #[tokio::test]
+    async fn the_passwords_are_stored_sealed_and_open_again() {
+        let db = open_test_db().await;
+        let store = UsenetReleases::new(db.db().clone());
+        let mut release = UsenetRelease::default();
+        release.passwords.push("secret");
+        for (id, release) in [("job", &release), ("open", &UsenetRelease::default())] {
+            store
+                .save(id, None, "Movie", release, Timestamp(1))
+                .await
+                .unwrap();
+        }
+        let column = |id: &'static str| {
+            let db = db.db().clone();
+            async move {
+                db.query("SELECT passwords FROM usenet_downloads WHERE download_id = ?")
+                    .bind(id)
+                    .fetch_one(&db)
+                    .await
+                    .unwrap()
+                    .get::<Option<String>>("passwords")
+                    .unwrap()
+            }
+        };
+        let stored = column("job").await.expect("stored");
+        assert!(is_sealed(&stored) && !stored.contains("secret"));
+        assert_eq!(column("open").await, None);
+        let kept = store.get("job").await.unwrap().unwrap();
+        assert_eq!(kept.release, release);
+        assert!(!format!("{kept:?}").contains("secret"));
+
+        // With another key the password is lost, the rest of the release is not.
+        db.set_sealing_key(SealingKey::generate());
+        let kept = store.get("job").await.unwrap().unwrap();
+        assert!(kept.release.passwords.is_empty());
     }
 }

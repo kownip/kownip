@@ -12,14 +12,27 @@ use std::sync::Arc;
 use futures_util::stream::{self, StreamExt as _};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeek, AsyncSeekExt};
 
+use super::keys::Keys;
 use super::names::{self, Kind};
-use super::{PlanError, Progress, Source, Step, CONCURRENCY};
+use super::{signature, Cause, PlanError, Progress, Source, Step, CONCURRENCY};
+use crate::archive::crypt::{Crypt, Encryption, Kdf, BLOCK};
 use crate::archive::{detect, rar, sevenzip, Format, Member, MemberReader, Part};
 use crate::layout::Layout;
 use crate::nntp::{self, Client};
 use crate::reader::{Budget, Cache, ReaderOpts, SegmentReader};
 
-const NESTED_DEPTH: usize = 3;
+pub(crate) const NESTED_DEPTH: usize = 3;
+
+/// What reading the archives of one plan needs.
+#[derive(Clone, Copy)]
+pub(crate) struct Probe<'a> {
+    pub client: &'a Arc<Client>,
+    pub cache: &'a Arc<Cache>,
+    pub budget: &'a Budget,
+    pub keys: &'a Keys,
+    pub blocklist: &'a [String],
+    pub progress: &'a Progress,
+}
 
 /// One posted or nested file viewed as byte parts over `layout_volumes`.
 #[derive(Clone)]
@@ -53,7 +66,8 @@ impl Volume {
         match source {
             Source::Plain { layout } => Some(Self::from_layout(name, Arc::clone(layout))),
             Source::Member { volumes, member } => {
-                // Encrypted members are already refused before expansion, but guard anyway.
+                // An archive inside an encrypted one cannot be read in place: its parts
+                // would be spans of a cipher chain.
                 if member.crypt.is_some() {
                     return None;
                 }
@@ -289,7 +303,8 @@ pub(crate) fn nntp_to_plan_error(error: &nntp::Error) -> PlanError {
         | nntp::Error::TooLarge
         | nntp::Error::InvalidArgument(_) => PlanError::refused(format!(
             "Missing articles: {error}. The NZB may be incomplete or expired."
-        )),
+        ))
+        .because(Cause::Damaged),
         nntp::Error::Unavailable
         | nntp::Error::Io(_)
         | nntp::Error::Timeout
@@ -303,7 +318,7 @@ pub(crate) fn nntp_to_plan_error(error: &nntp::Error) -> PlanError {
 }
 
 /// Compacts `(Arc<Layout>, Part)` pairs into the distinct volumes + remapped `Vec<Part>`.
-fn compact_member(slices: Vec<(Arc<Layout>, Part)>) -> Source {
+fn compact_member(slices: Vec<(Arc<Layout>, Part)>, crypt: Option<Crypt>) -> Source {
     let mut volumes = Vec::new();
     let mut by_ptr: HashMap<usize, usize> = HashMap::new();
     let mut parts = Vec::with_capacity(slices.len());
@@ -321,7 +336,7 @@ fn compact_member(slices: Vec<(Arc<Layout>, Part)>) -> Source {
     }
     Source::Member {
         volumes,
-        member: Member { parts, crypt: None },
+        member: Member { parts, crypt },
     }
 }
 
@@ -330,15 +345,17 @@ struct RarMember {
     size: Option<u64>,
     stored: bool,
     encrypted: bool,
+    /// How to decrypt it, from its first part: the parts are one cipher chain.
+    crypt: Option<Encryption>,
     open: bool,
     slices: Vec<(Arc<Layout>, Part)>,
 }
 
-fn encrypted_error(name: &str) -> PlanError {
-    PlanError::refused_in(
-        name,
-        "archive is encrypted and password-protected archives are not supported.",
-    )
+/// What an archive that no known password opens is refused with.
+pub(crate) const SEALED: &str = "archive is encrypted, and the post has no password that opens it.";
+
+pub(crate) fn encrypted_error(name: &str) -> PlanError {
+    PlanError::refused_in(name, SEALED).because(Cause::Password)
 }
 
 fn compressed_error(name: &str, kind: &str) -> PlanError {
@@ -349,23 +366,150 @@ fn compressed_error(name: &str, kind: &str) -> PlanError {
              only stored (uncompressed) archive contents are supported."
         ),
     )
+    .because(Cause::Compressed)
+}
+
+/// Whether `entry` is an archive inside an encrypted one ([`Volume::from_source`]).
+pub(crate) fn is_sealed_archive(entry: &PlannedEntry) -> bool {
+    matches!(&entry.source, Source::Member { member, .. } if member.crypt.is_some())
+        && entry
+            .path
+            .last()
+            .is_some_and(|n| matches!(names::classify(n), Kind::Rar { .. } | Kind::SevenZip { .. }))
+}
+
+pub(crate) fn sealed_error(name: &str) -> PlanError {
+    PlanError::refused_in(
+        name,
+        "an archive inside an encrypted archive cannot be streamed.",
+    )
+    .because(Cause::Compressed)
+}
+
+/// Runs `open` with each password of `keys` in turn, the last good one first, until one
+/// opens the archives. Without a password, once: an archive that needs one is refused.
+async fn with_passwords<T, F>(
+    keys: &Keys,
+    open: impl Fn(Option<usize>) -> F,
+) -> Result<T, PlanError>
+where
+    F: Future<Output = Result<T, PlanError>>,
+{
+    let mut refusal = None;
+    for password in keys.order() {
+        keys.begin();
+        match open(Some(password)).await {
+            Err(e) if e.cause() == Some(Cause::Password) => refusal = Some(e),
+            done => {
+                if done.is_ok() {
+                    keys.worked(password);
+                }
+                return done;
+            }
+        }
+    }
+    match refusal {
+        Some(e) => Err(e),
+        None => open(None).await,
+    }
+}
+
+/// The key to read a stored member of `size` bytes with, whose ciphertext is `slices`.
+/// When the archive has no check value for the password, the member's own first bytes
+/// tell a wrong one.
+async fn member_crypt(
+    name: &str,
+    size: u64,
+    encryption: &Encryption,
+    slices: &[(Arc<Layout>, Part)],
+    password: Option<usize>,
+    probe: Probe<'_>,
+) -> Result<Crypt, PlanError> {
+    let derived = probe.keys.derive(name, password, &encryption.kdf).await?;
+    let crypt = Crypt {
+        iv: encryption.iv(&derived),
+        key: derived.key,
+        size,
+    };
+    let held: u64 = slices.iter().map(|(_, p)| p.data.end - p.data.start).sum();
+    if held < size.next_multiple_of(BLOCK as u64) {
+        return Err(
+            PlanError::refused_in(name, "archive volumes are missing or inconsistent")
+                .because(Cause::Damaged),
+        );
+    }
+    let checked = matches!(encryption.kdf, Kdf::Rar5 { check: Some(_), .. });
+    if let (false, Some((need, valid))) = (checked, head_check(name)) {
+        let Source::Member { volumes, member } =
+            compact_member(slices.to_vec(), Some(crypt.clone()))
+        else {
+            unreachable!("compact_member makes a member");
+        };
+        let reader = MemberReader::new(
+            Arc::clone(probe.client),
+            &volumes,
+            &member,
+            ReaderOpts::probe(),
+            probe.budget.clone(),
+        )
+        .map_err(|e| PlanError::refused_in(name, e.to_string()))?
+        .with_cache(Arc::clone(probe.cache));
+        let head = ProbeReader::Member(reader)
+            .read_range(0, need.min(size), probe.progress)
+            .await?;
+        if !valid(&head) {
+            return Err(encrypted_error(name));
+        }
+    }
+    Ok(crypt)
+}
+
+/// The bytes a check of a file's start needs, and the check.
+type HeadCheck = (u64, fn(&[u8]) -> bool);
+
+/// How the content of a file called `name` begins: enough to tell the right password
+/// from a wrong one. `None` when its kind has no such mark.
+fn head_check(name: &str) -> Option<HeadCheck> {
+    let leaf = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    if let Some(known) = signature(leaf) {
+        return Some(known);
+    }
+    if matches!(
+        names::classify(leaf),
+        Kind::Rar { .. } | Kind::SevenZip { .. }
+    ) {
+        return Some((8, |b| detect(b).is_some()));
+    }
+    let (_, ext) = leaf.rsplit_once('.')?;
+    Some(match ext.to_ascii_lowercase().as_str() {
+        "avi" | "wav" => (4, |b| b == b"RIFF"),
+        "wmv" | "wma" => (4, |b| b == [0x30, 0x26, 0xB2, 0x75]),
+        "mpg" | "mpeg" | "vob" => (3, |b| b == [0, 0, 1]),
+        "flv" => (3, |b| b == b"FLV"),
+        "ogm" | "ogg" | "oga" | "opus" => (4, |b| b == b"OggS"),
+        "flac" => (4, |b| b == b"fLaC"),
+        "mp3" => (3, |b| {
+            b == b"ID3" || matches!(b, [0xFF, x, ..] if x & 0xE0 == 0xE0)
+        }),
+        "pdf" => (4, |b| b == b"%PDF"),
+        "epub" | "kepub" => (2, |b| b == b"PK"),
+        _ => return None,
+    })
 }
 
 fn archive_error(name: &str, error: &crate::archive::Error) -> PlanError {
     match error {
         crate::archive::Error::WrongPassword => encrypted_error(name),
-        other => PlanError::refused_in(name, other.to_string()),
+        other => PlanError::refused_in(name, other.to_string()).because(Cause::Damaged),
     }
 }
 
-async fn scan_rar(
-    vol: Volume,
-    client: &Arc<Client>,
-    cache: &Arc<Cache>,
-    budget: &Budget,
-    progress: &Progress,
-) -> Result<(Volume, rar::Volume, Vec<rar::Entry>), PlanError> {
-    let mut reader = ProbeReader::open_volume(&vol, client, cache, budget)?;
+async fn scan_rar<'a>(
+    vol: &'a Volume,
+    password: Option<usize>,
+    probe: Probe<'_>,
+) -> Result<(&'a Volume, rar::Volume, Vec<rar::Entry>), PlanError> {
+    let mut reader = ProbeReader::open_volume(vol, probe.client, probe.cache, probe.budget)?;
     let mut scanner = rar::Scanner::new();
     let mut entries = Vec::new();
     let (mut at, mut buf) = (0u64, Vec::new());
@@ -383,20 +527,24 @@ async fn scan_rar(
                     return Err(PlanError::refused_in(
                         &vol.name,
                         "RAR headers run past the end of the volume",
-                    ));
+                    )
+                    .because(Cause::Damaged));
                 }
                 let to_read = len.min(vol.len - offset);
-                buf = reader.read_range(offset, to_read, progress).await?;
+                buf = reader.read_range(offset, to_read, probe.progress).await?;
                 if buf.is_empty() {
-                    return Err(PlanError::refused_in(
-                        &vol.name,
-                        "RAR volume ended unexpectedly",
-                    ));
+                    return Err(
+                        PlanError::refused_in(&vol.name, "RAR volume ended unexpectedly")
+                            .because(Cause::Damaged),
+                    );
                 }
                 at = offset;
             }
             rar::Step::Entry(entry) => entries.push(entry),
-            rar::Step::Key(_) => return Err(encrypted_error(&vol.name)),
+            rar::Step::Key(kdf) => {
+                let derived = probe.keys.derive(&vol.name, password, &kdf).await?;
+                scanner.add_key(kdf, derived);
+            }
             rar::Step::End { .. } => break,
         }
     }
@@ -405,15 +553,19 @@ async fn scan_rar(
 }
 
 pub(crate) async fn rar_set(
-    vols: Vec<Volume>,
-    client: &Arc<Client>,
-    cache: &Arc<Cache>,
-    budget: &Budget,
-    blocklist: &[String],
-    progress: &Progress,
+    vols: &[Volume],
+    probe: Probe<'_>,
 ) -> Result<Vec<PlannedEntry>, PlanError> {
-    let mut scans: Vec<(Volume, rar::Volume, Vec<rar::Entry>)> = stream::iter(vols)
-        .map(|vol| scan_rar(vol, client, cache, budget, progress))
+    with_passwords(probe.keys, |password| rar_set_with(vols, password, probe)).await
+}
+
+async fn rar_set_with(
+    vols: &[Volume],
+    password: Option<usize>,
+    probe: Probe<'_>,
+) -> Result<Vec<PlannedEntry>, PlanError> {
+    let mut scans: Vec<(&Volume, rar::Volume, Vec<rar::Entry>)> = stream::iter(0..vols.len())
+        .map(|i| scan_rar(&vols[i], password, probe))
         .buffered(CONCURRENCY)
         .collect::<Vec<_>>()
         .await
@@ -443,6 +595,7 @@ pub(crate) async fn rar_set(
                     size: e.size,
                     stored: true,
                     encrypted: false,
+                    crypt: e.crypt.clone(),
                     open: false,
                     slices: Vec::new(),
                 });
@@ -458,7 +611,7 @@ pub(crate) async fn rar_set(
 
     let mut out = Vec::new();
     for (i, m) in members.into_iter().enumerate() {
-        if names::is_blocked(&m.name, blocklist) {
+        if names::is_blocked(&m.name, probe.blocklist) {
             continue;
         }
         if m.open || headless.contains(&i) {
@@ -471,10 +624,28 @@ pub(crate) async fn rar_set(
                 );
                 continue;
             }
-            return Err(PlanError::refused_in(&m.name, "RAR volumes are missing"));
+            return Err(
+                PlanError::refused_in(&m.name, "RAR volumes are missing").because(Cause::Damaged)
+            );
         }
+        let mut crypt = None;
         if m.encrypted {
-            return Err(encrypted_error(&m.name));
+            let Some(encryption) = &m.crypt else {
+                // Older than AES: nothing here reads it.
+                return Err(encrypted_error(&m.name));
+            };
+            if !m.stored {
+                probe
+                    .keys
+                    .derive(&m.name, password, &encryption.kdf)
+                    .await?;
+                return Err(compressed_error(&m.name, "RAR"));
+            }
+            let Some(size) = m.size else {
+                return Err(encrypted_error(&m.name));
+            };
+            crypt =
+                Some(member_crypt(&m.name, size, encryption, &m.slices, password, probe).await?);
         }
         if !m.stored {
             return Err(compressed_error(&m.name, "RAR"));
@@ -484,17 +655,17 @@ pub(crate) async fn rar_set(
             .iter()
             .map(|(_, p)| p.data.end - p.data.start)
             .sum();
-        if m.size.is_some_and(|size| size != len) {
-            return Err(PlanError::refused_in(
-                &m.name,
-                "RAR volumes are missing or inconsistent",
-            ));
+        if crypt.is_none() && m.size.is_some_and(|size| size != len) {
+            return Err(
+                PlanError::refused_in(&m.name, "RAR volumes are missing or inconsistent")
+                    .because(Cause::Damaged),
+            );
         }
         let path = names::path_of(&m.name);
         if !path.is_empty() {
             out.push(PlannedEntry {
                 path,
-                source: compact_member(m.slices),
+                source: compact_member(m.slices, crypt),
             });
         }
     }
@@ -502,18 +673,26 @@ pub(crate) async fn rar_set(
 }
 
 pub(crate) async fn sevenzip_set(
-    vols: Vec<Volume>,
+    vols: &[Volume],
     numbers: &[u32],
-    client: &Arc<Client>,
-    cache: &Arc<Cache>,
-    budget: &Budget,
-    blocklist: &[String],
-    progress: &Progress,
+    probe: Probe<'_>,
+) -> Result<Vec<PlannedEntry>, PlanError> {
+    if numbers.iter().enumerate().any(|(i, n)| *n as usize != i) {
+        let name = vols.first().map_or("", |v| v.name.as_str());
+        return Err(PlanError::refused_in(name, "7z volumes are missing").because(Cause::Damaged));
+    }
+    with_passwords(probe.keys, |password| {
+        sevenzip_set_with(vols, password, probe)
+    })
+    .await
+}
+
+async fn sevenzip_set_with(
+    vols: &[Volume],
+    password: Option<usize>,
+    probe: Probe<'_>,
 ) -> Result<Vec<PlannedEntry>, PlanError> {
     let name = vols.first().map_or_default(|v| v.name.clone());
-    if numbers.iter().enumerate().any(|(i, n)| *n as usize != i) {
-        return Err(PlanError::refused_in(&name, "7z volumes are missing"));
-    }
     let starts: Vec<u64> = vols
         .iter()
         .scan(0u64, |start, v| {
@@ -524,7 +703,7 @@ pub(crate) async fn sevenzip_set(
         .collect();
     let total = starts.last().zip(vols.last()).map_or(0, |(s, v)| s + v.len);
 
-    let mut probe = ProbeReader::open_concat(&vols, &name, client, cache, budget)?;
+    let mut input = ProbeReader::open_concat(vols, &name, probe.client, probe.cache, probe.budget)?;
     let mut reader = sevenzip::Reader::new();
     let (mut at, mut buf) = (0u64, Vec::new());
     let entries = loop {
@@ -537,28 +716,32 @@ pub(crate) async fn sevenzip_set(
                     return Err(PlanError::refused_in(
                         &name,
                         "7z headers point past the end of the archive",
-                    ));
+                    )
+                    .because(Cause::Damaged));
                 }
-                buf = probe.read_range(offset, len, progress).await?;
+                buf = input.read_range(offset, len, probe.progress).await?;
                 if (buf.len() as u64) < len {
-                    return Err(PlanError::refused_in(
-                        &name,
-                        "7z archive ended unexpectedly",
-                    ));
+                    return Err(
+                        PlanError::refused_in(&name, "7z archive ended unexpectedly")
+                            .because(Cause::Damaged),
+                    );
                 }
                 at = offset;
             }
-            sevenzip::Step::Key(_) => return Err(encrypted_error(&name)),
+            sevenzip::Step::Key(kdf) => {
+                let derived = probe.keys.derive(&name, password, &kdf).await?;
+                reader.add_key(kdf, derived);
+            }
             sevenzip::Step::Done(entries) => break entries,
         }
     };
 
     let mut out = Vec::new();
     for e in entries {
-        if names::is_blocked(&e.name, blocklist) {
+        if names::is_blocked(&e.name, probe.blocklist) {
             continue;
         }
-        if e.encrypted || e.crypt.is_some() {
+        if e.encrypted && password.is_none() {
             return Err(encrypted_error(&e.name));
         }
         let Some(range) = e.data else {
@@ -573,15 +756,29 @@ pub(crate) async fn sevenzip_set(
             let local = range.start.max(start) - start..range.end.min(end) - start;
             slices.extend(v.slice(local)?);
         }
+        let crypt = match &e.crypt {
+            Some(encryption) => {
+                Some(member_crypt(&e.name, e.size, encryption, &slices, password, probe).await?)
+            }
+            None => None,
+        };
         let path = names::path_of(&e.name);
         if !path.is_empty() {
             out.push(PlannedEntry {
                 path,
-                source: compact_member(slices),
+                source: compact_member(slices, crypt),
             });
         }
     }
     Ok(out)
+}
+
+/// Whether the sorted volume `numbers` start at 0 or 1 and leave none out.
+pub(crate) fn contiguous(numbers: &[u32]) -> bool {
+    numbers.first().is_none_or(|&n| n <= 1)
+        && numbers
+            .windows(2)
+            .all(|w| w[0].checked_add(1) == Some(w[1]))
 }
 
 pub(crate) fn split_set(
@@ -595,8 +792,10 @@ pub(crate) fn split_set(
     let Some((stem, _)) = name.rsplit_once('.') else {
         return Ok(None);
     };
-    if numbers.first().is_some_and(|&n| n > 1) || numbers.windows(2).any(|w| w[1] != w[0] + 1) {
-        return Err(PlanError::refused_in(stem, "split file parts are missing"));
+    if !contiguous(numbers) {
+        return Err(
+            PlanError::refused_in(stem, "split file parts are missing").because(Cause::Damaged)
+        );
     }
     let path = names::path_of(stem);
     if path.is_empty() {
@@ -620,11 +819,7 @@ type NestedSets = BTreeMap<(u8, Vec<String>, String), Vec<(u32, Volume)>>;
 pub(crate) fn expand<'a>(
     entries: Vec<PlannedEntry>,
     level: usize,
-    client: &'a Arc<Client>,
-    cache: &'a Arc<Cache>,
-    budget: &'a Budget,
-    blocklist: &'a [String],
-    progress: &'a Progress,
+    probe: Probe<'a>,
 ) -> Expanded<'a> {
     Box::pin(async move {
         if level > NESTED_DEPTH {
@@ -650,8 +845,11 @@ pub(crate) fn expand<'a>(
                 continue;
             };
             let keep_as_archive = if kind == 0 {
-                let mut reader = ProbeReader::open_volume(&volume, client, cache, budget)?;
-                let head = reader.read_range(0, 8.min(volume.len), progress).await?;
+                let mut reader =
+                    ProbeReader::open_volume(&volume, probe.client, probe.cache, probe.budget)?;
+                let head = reader
+                    .read_range(0, 8.min(volume.len), probe.progress)
+                    .await?;
                 matches!(detect(&head), Some(Format::Rar4 | Format::Rar5))
             } else {
                 true
@@ -665,22 +863,20 @@ pub(crate) fn expand<'a>(
             }
         }
         if !sets.is_empty() {
-            progress.enter(Step::Archives, sets.len());
+            probe.progress.enter(Step::Archives, sets.len());
         }
         for ((kind, dir, _), mut members) in sets {
             members.sort_unstable_by_key(|(n, _)| *n);
             let numbers: Vec<u32> = members.iter().map(|(n, _)| *n).collect();
             let vols: Vec<Volume> = members.into_iter().map(|(_, v)| v).collect();
             let mut found = match kind {
-                0 => rar_set(vols, client, cache, budget, blocklist, progress).await?,
-                _ => {
-                    sevenzip_set(vols, &numbers, client, cache, budget, blocklist, progress).await?
-                }
+                0 => rar_set(&vols, probe).await?,
+                _ => sevenzip_set(&vols, &numbers, probe).await?,
             };
             for item in &mut found {
                 item.path.splice(0..0, dir.iter().cloned());
             }
-            out.extend(expand(found, level + 1, client, cache, budget, blocklist, progress).await?);
+            out.extend(expand(found, level + 1, probe).await?);
         }
         Ok(out)
     })

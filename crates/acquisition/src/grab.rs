@@ -17,7 +17,8 @@ use super::health::{Health, HitKind};
 use super::search::MatchedFormat;
 use crate::clients::model::ClientSettings;
 use crate::clients::store::{Store as ClientStore, Stored};
-use moss_download::indexer::page_url;
+use moss_download::engine_usenet::split_name;
+use moss_download::indexer::{nzb_password, page_url};
 use moss_download::{Grab, GrabSource};
 use moss_platform::changes::Change;
 use moss_platform::db::{self, Db, Row};
@@ -654,6 +655,7 @@ pub struct Grabber {
 /// A file name for the release: its name with path and control characters
 /// replaced, and the extension.
 fn file_name(title: &str, ext: &str) -> String {
+    let (title, _) = split_name(title);
     let clean: String = title
         .chars()
         .map(|c| {
@@ -780,11 +782,13 @@ impl Grabber {
     }
 
     /// Fetches the release's file, or its magnet link. The link may reach
-    /// the local network only on the host and port of `indexer`'s base URL.
+    /// the local network only on the host and port of `indexer`'s base URL. For the
+    /// `builtin` engine, the file name of an NZB holds the password its indexer names.
     async fn source(
         &self,
         req: &GrabRequest,
         indexer: Option<&crate::clients::store::StoredIndexer>,
+        builtin: bool,
     ) -> Result<GrabSource, SourceError> {
         let Some(url) = req.download_url.as_deref() else {
             return match (&req.magnet_url, req.protocol) {
@@ -831,6 +835,7 @@ impl Grabber {
         if !status.is_success() {
             return Err(GrabError::Fetch(format!("HTTP {}", status.as_u16())).into());
         }
+        let password = nzb_password(response.headers(), &req.title);
         let bytes = moss_download::indexer::read_body(response, MAX_FILE)
             .await
             .map_err(|e| match e {
@@ -847,8 +852,12 @@ impl Grabber {
                         GrabError::Fetch("the indexer did not send an NZB".into()).into()
                     }));
                 }
+                let mut name = file_name(&req.title, "nzb");
+                if let (true, Some(password)) = (builtin, &password) {
+                    name = format!("{}{{{{{password}}}}}.nzb", name.trim_end_matches(".nzb"));
+                }
                 Ok(GrabSource::File {
-                    file_name: file_name(&req.title, "nzb"),
+                    file_name: name,
                     bytes: bytes.to_vec(),
                 })
             }
@@ -1039,7 +1048,13 @@ impl Grabber {
             .download_url
             .as_deref()
             .is_some_and(|u| u.starts_with("http://") || u.starts_with("https://"));
-        let source = self.source(req, indexer.as_ref()).await;
+        let source = self
+            .source(
+                req,
+                indexer.as_ref(),
+                client.settings.client_kind() == moss_download::ClientKind::BuiltinUsenet,
+            )
+            .await;
         if let (Some(indexer), true) = (&indexer, fetches) {
             let _ = self
                 .health
@@ -1073,6 +1088,7 @@ impl Grabber {
         };
         let connection = client.connection();
         let category = connection.category().to_string();
+        let (title, _) = split_name(&req.title);
         let adapter = moss_download::build_with(
             client.settings.client_kind(),
             connection,
@@ -1080,7 +1096,7 @@ impl Grabber {
             self.usenet.as_ref(),
         );
         let grab = Grab {
-            name: req.title.clone(),
+            name: title.clone(),
             source,
             info_hash: req.info_hash.clone(),
         };
@@ -1096,7 +1112,7 @@ impl Grabber {
             client_item_id: item_id,
             protocol: req.protocol,
             indexer_id: req.indexer_id.clone(),
-            release_title: req.title.clone(),
+            release_title: title,
             guid: req.guid.clone(),
             info_hash,
             info_url: req.info_url.as_deref().and_then(page_url),

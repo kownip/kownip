@@ -18,6 +18,7 @@ mod tests;
 
 use moss_platform::timestamp::Timestamp;
 use moss_release::{Protocol, Release};
+use moss_usenet::password::split_name;
 
 pub use client::{fetch_caps, fetch_results, FetchError};
 pub use feed::{parse_caps, parse_results, parse_total, ParseError};
@@ -173,6 +174,21 @@ impl IndexerRelease {
         }
         release
     }
+}
+
+/// The password in the name the indexer gives the NZB (`Name{{password}}.nzb` in
+/// `Content-Disposition`), else the one in the release's `title`. Never log it.
+pub fn nzb_password(headers: &reqwest::header::HeaderMap, title: &str) -> Option<String> {
+    let given = headers
+        .get(reqwest::header::CONTENT_DISPOSITION)
+        .map(|v| String::from_utf8_lossy(v.as_bytes()).into_owned())
+        .unwrap_or_default();
+    // `filename*=UTF-8''...` is percent-encoded.
+    let decoded = percent_encoding::percent_decode_str(&given).decode_utf8_lossy();
+    split_name(&given)
+        .1
+        .or_else(|| split_name(&decoded).1)
+        .or_else(|| split_name(title).1)
 }
 
 /// `raw` as a link to a release's page on its indexer (`info_url`), or
