@@ -48,6 +48,7 @@ moss_platform::error_codes! {
     NOT_BUILTIN_CLIENT = "not_builtin_client", CONFLICT, "The download client is an external one, not a built-in downloader.";
     NOT_FAILED = "not_failed", CONFLICT, "The task is not failed.";
     NOT_IN_LIBRARY = "not_in_library", CONFLICT, "No library holds the title.";
+    NOT_OUTSIDE_JOB = "not_outside_job", CONFLICT, "The job is one of kownip's own downloads; it is removed with its grab.";
     NOT_PAUSABLE = "not_pausable", CONFLICT, "Only a built-in download client in `download` mode can pause.";
     NOT_PAUSED = "not_paused", CONFLICT, "The job is not paused.";
     NOT_RUNNABLE = "not_runnable", CONFLICT, "The schedule starts no job; it is a listener such as the NFS export.";

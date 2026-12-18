@@ -52,7 +52,7 @@ const usenetLive = (over: Row = {}): Row => ({
   kind: 'usenet', client_id: 'd1', mode: 'download', paused: false, resume_at: null, speed_limit_bytes_per_second: null, rate_bytes_per_second: 12_400_000,
   rate_history: [0, 5e6, 12e6], remaining_bytes: 4_600_000_000, eta_seconds: 720, working_folder: '/data/usenet', free_bytes: 200_000_000_000,
   activity: { streams: 0, downloads: 1 }, streams: [], cache: { used_bytes: 0, capacity_bytes: 1_000_000_000, hits: 0, misses: 0 }, accounts: [accountState()],
-  jobs: [{ id: 'j1', client_id: 'd1', grab_id: 'g1', name: 'Some.Show.S01E01', category: 'kownip', state: 'downloading', step: null, step_percent: null, total_bytes: 2e9,
+  jobs: [{ id: 'j1', client_id: 'd1', grab_id: 'g1', outside: false, name: 'Some.Show.S01E01', category: 'kownip', state: 'downloading', step: null, step_percent: null, total_bytes: 2e9,
     remaining_bytes: 5e8, rate_bytes_per_second: 12_400_000, eta_seconds: 90, articles: { done: 1200, missing: 0 }, message: null, added_at: T, finished_at: null }],
   warnings: [], ...over,
 })
@@ -77,7 +77,7 @@ const summary = (over: Row = {}): Row => ({
 })
 
 /** moss's clients, the downloaders' live state, their pause and the tests, in memory. A PUT keeps what it was sent. */
-function fakeServer(opts: { clients?: Row[]; summaries?: Row[]; live?: Record<string, Row>; test?: Row } = {}) {
+function fakeServer(opts: { clients?: Row[]; summaries?: Row[]; live?: Record<string, Row>; test?: Row; removeJob?: () => Response | undefined } = {}) {
   const calls: { method: string; path: string; body: Row }[] = []
   let clients = opts.clients ?? [downloader(), external()]
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status })
@@ -96,6 +96,7 @@ function fakeServer(opts: { clients?: Row[]; summaries?: Row[]; live?: Record<st
     if (path === '/api/v1/admin/downloaders') return json(200, { items: opts.summaries ?? [summary()] })
     if (path === '/api/v1/admin/download-client-tests') return json(200, opts.test ?? { ok: true, version: 'news 1.0' })
     if (one && one[2] === '/live') return opts.live?.[one[1]!] ? json(200, opts.live[one[1]!]) : json(404, { error: { code: 'not_found', message: 'no client' } })
+    if (path.includes('/jobs/') && method === 'DELETE') return opts.removeJob?.() ?? new Response(null, { status: 204 })
     if (one && one[2] === '/pause') return json(200, { paused: method === 'PUT', resume_at: null })
     if (one && one[2] === '/dependents') return json(200, { files: 0, episodes: 0, movies: 0, open_grabs: 0 })
     if (one && !one[2] && method === 'PUT') {
@@ -350,6 +351,37 @@ describe('a downloader page', () => {
     const row = within(checks.getByRole('table', { name: 'Checks' })).getByText('Arcane.S02E01').closest('tr')!
     // The state cell holds the whole state: the step and its percent.
     expect(row.querySelector('.dlr-state')!.textContent).toBe('Checking · Verify42%')
+  })
+
+  test('a download another app added says so and is removed after a question; one of kownip has no Remove', async () => {
+    const own = (usenetLive().jobs as Row[])[0]!
+    const outside = { ...own, id: 'o1', client_id: null, grab_id: null, outside: true, name: 'Sonarr.Show.S02E03', category: 'tv' }
+    const live = { d1: usenetLive({ jobs: [own, outside] }) }
+    let refuse = true
+    const removeJob = () => {
+      if (refuse) return new Response(JSON.stringify({ error: { code: 'internal', message: 'The disk is read-only.' } }), { status: 500 })
+      live.d1 = usenetLive({ jobs: [own] })
+      return undefined
+    }
+    use(fakeServer({ live, removeJob }))
+    renderPage('/download/clients/d1')
+    const table = within(await screen.findByRole('table', { name: 'Downloads' }))
+    fireEvent.click(table.getByText('Some.Show.S01E01'))
+    expect(await table.findByRole('link', { name: 'Show in Downloads' })).toBeTruthy()
+    expect(table.queryByRole('button', { name: 'Remove' })).toBeNull()
+    fireEvent.click(table.getByText('Sonarr.Show.S02E03'))
+    expect(await table.findByText('by another app')).toBeTruthy()
+
+    fireEvent.click(table.getByRole('button', { name: 'Remove' }))
+    const dialog = within(await screen.findByRole('alertdialog', { name: 'Remove Sonarr.Show.S02E03?' }))
+    expect(dialog.getByText('Another app added this download. kownip removes it from Usenet download and deletes its files.')).toBeTruthy()
+    fireEvent.click(dialog.getByRole('button', { name: 'Remove' }))
+    expect((await dialog.findByRole('alert')).textContent).toBe('The disk is read-only.')
+    refuse = false
+    fireEvent.click(dialog.getByRole('button', { name: 'Remove' }))
+    await waitFor(() => expect(screen.queryByText('Sonarr.Show.S02E03')).toBeNull())
+    expect(fake.sent('DELETE', '/api/v1/admin/download-clients/d1/jobs/o1')).toHaveLength(2)
+    expect(table.getByText('Some.Show.S01E01')).toBeTruthy()
   })
 
   test('torrent on demand: Torrents and Status, and no Pause', async () => {

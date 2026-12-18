@@ -7,7 +7,7 @@
 //! server or on hosts that end in `.invalid` with no connection kept open, so
 //! nothing reaches outside.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -841,6 +841,67 @@ async fn a_usenet_downloader_lists_its_jobs_held_by_its_pause_and_what_it_counte
     assert!(done["free_bytes"].as_u64().is_some_and(|free| free > 0));
 }
 
+/// Sonarr's job (the SABnzbd API) is in the downloader's list, marked, and an
+/// administrator removes it there with what it wrote. kownip's own are not removed so:
+/// the grab would stay and wait for a job that is gone.
+#[tokio::test]
+async fn an_administrator_removes_a_job_another_app_added() {
+    let post = posted("out", "show.mkv", &mkv(2 * ARTICLE), 1_700_000_000);
+    let nntp = LoopbackServer::start(post.articles.clone()).await.unwrap();
+    let nzb = nzb_of(&[post]);
+    let env = env().await;
+    let provider = account("Main", "127.0.0.1", nntp.addr().port());
+    let id = env
+        .create_id(usenet("News", "download", vec![provider]))
+        .await;
+    let engine = Arc::clone(env.runtime(&id).await.engine());
+    let settled = env.settled();
+    let mut jobs = Vec::new();
+    for (name, category) in [("Outside", "tv"), ("Own", "kownip"), ("Grabbed", "tv")] {
+        let job = engine.add(&nzb, name, category, false, Verify::Full);
+        jobs.push(job.unwrap());
+        tokio::time::timeout(WITHIN, settled.notified())
+            .await
+            .unwrap();
+    }
+    env.grab("grab-1", &id, &jobs[2], Protocol::Usenet).await;
+    let listed = |live: &Value| -> HashMap<String, bool> {
+        let jobs = live["jobs"].as_array().unwrap().iter();
+        jobs.map(|j| (j["name"].as_str().unwrap().into(), j["outside"] == true))
+            .collect()
+    };
+    assert_eq!(
+        listed(&env.live(&id).await),
+        HashMap::from([
+            ("Outside".into(), true),
+            ("Own".into(), false),
+            ("Grabbed".into(), false)
+        ])
+    );
+
+    let uri = |client: &str, job: &str| format!("{CLIENTS}/{client}/jobs/{job}");
+    let remove = |uri: String| async { env.admin(Method::DELETE, &{ uri }, None).await };
+    for own in &jobs[1..] {
+        let (status, body) = remove(uri(&id, own)).await;
+        assert_eq!(
+            (status, code(&body)),
+            (StatusCode::CONFLICT, "not_outside_job")
+        );
+    }
+    let folder = env.folder.path().join("tv/Outside");
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+    let (status, _) = env
+        .call(Method::DELETE, &uri(&id, &jobs[0]), Some(false), None)
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(remove(uri(&id, &jobs[0])).await.0, StatusCode::NO_CONTENT);
+    assert!(!folder.exists());
+    assert_eq!(listed(&env.live(&id).await).len(), 2);
+    for gone in [uri(&id, &jobs[0]), uri("nope", &jobs[1])] {
+        assert_eq!(remove(gone).await.0, StatusCode::NOT_FOUND);
+    }
+}
+
 /// A snapshot as the engine would give it, with one of each kind of thing to
 /// map; its one account is `account`.
 fn engine_snapshot(account: &str) -> UsenetSnapshot {
@@ -949,8 +1010,13 @@ fn the_engine_snapshot_is_shaped_for_the_page() {
             client_id: Some("a".into()),
         },
     )]);
-    let body =
-        serde_json::to_value(usenet_body(&client, engine_snapshot("acc-1"), &grabs)).unwrap();
+    let body = serde_json::to_value(usenet_body(
+        &client,
+        engine_snapshot("acc-1"),
+        &grabs,
+        &HashSet::new(),
+    ))
+    .unwrap();
 
     assert_eq!(body["kind"], "usenet");
     assert_eq!(body["client_id"], "a");

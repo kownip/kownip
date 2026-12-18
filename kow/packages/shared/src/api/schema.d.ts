@@ -1342,6 +1342,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/download-clients/{id}/jobs/{job}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description The job's id (`UsenetJob.id`). */
+                job: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a job another app added
+         * @description Removes a job of a built-in Usenet client that another app added
+         *     through the SABnzbd API or the WebDAV share (`UsenetJob.outside`),
+         *     and deletes what it wrote to the downloads folder. One of kownip's
+         *     own downloads is 409 `not_outside_job`: it is removed with its grab
+         *     (`DELETE /api/v1/admin/grabs/{id}`).
+         */
+        delete: operations["deleteDownloaderJob"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/download-clients/{id}/pause": {
         parameters: {
             query?: never;
@@ -7868,7 +7896,7 @@ export interface paths {
          *
          *     An upload does not replace. A name a job of the category has is 409,
          *     so a client that sends a file again adds no second job. A job added
-         *     here is removed through the SABnzbd API (`sabnzbdApi`).
+         *     here is removed on its downloader's page (`deleteDownloaderJob`).
          */
         put: operations["putDavNzb"];
         post?: never;
@@ -7910,8 +7938,11 @@ export interface paths {
          *     separated by commas, or `all`; in the history also `completed` and
          *     `failed`). Any other mode or action is `not implemented`.
          *
-         *     - A new job goes to the built-in Usenet client a grab of kownip's own
-         *       would use. `cat` must be one of
+         *     - A new job goes to the enabled built-in Usenet client in download
+         *       mode with the lowest priority number and no tags. An on-demand
+         *       client writes no files an app could import: without one in download
+         *       mode, and for a `cat` that is the category of an on-demand client,
+         *       the add is refused and the error says so. `cat` must be one of
          *       `KOWNIP_EXPORT_SABNZBD_CATEGORIES`, or `*` or nothing for none.
          *       `priority`, `pp` and `script` are taken and do nothing.
          *     - kownip fetches an `addurl` link by the rules of its own grabs: http
@@ -7919,9 +7950,11 @@ export interface paths {
          *     - Only jobs other apps added are listed and deleted, never kownip's
          *       own downloads.
          *     - `storage` of a completed job is its folder on the server's disk. A
-         *       job of an on-demand client has none: it is the job's folder in the
-         *       WebDAV share (`/dav/content/...`), which the app sees when that
-         *       share is mounted and mapped.
+         *       job of an on-demand client (an NZB put in the WebDAV share) is not
+         *       listed.
+         *     - A job that failed because the disk is full has SABnzbd's own
+         *       `fail_message` for it. Sonarr and Radarr then warn, and do not
+         *       blocklist the release.
          *     - `del_files=1` deletes what an unfinished or a failed job wrote. As
          *       in SABnzbd the files of a completed job stay.
          */
@@ -8839,6 +8872,7 @@ export interface components {
          *     - `not_failed` (409): The task is not failed.
          *     - `not_builtin_client` (409): The download client is an external one, not a built-in downloader.
          *     - `not_in_library` (409): No library holds the title.
+         *     - `not_outside_job` (409): The job is one of kownip's own downloads; it is removed with its grab.
          *     - `not_pausable` (409): Only a built-in download client in `download` mode can pause.
          *     - `not_paused` (409): The job is not paused.
          *     - `not_probed` (409): The file has not been probed.
@@ -8888,7 +8922,7 @@ export interface components {
          *     - `unhealthy` (503): The database is unreachable.
          * @enum {string}
          */
-        ErrorCode: "dotted_setting_name" | "empty_patch" | "invalid_access" | "invalid_after" | "invalid_audio" | "invalid_client" | "invalid_client_field" | "invalid_client_name" | "invalid_client_version" | "invalid_collection_id" | "invalid_cursor" | "invalid_dependents" | "invalid_device" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_offset" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_player_report" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_provider_field" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_release_name" | "invalid_removal" | "invalid_replacement" | "invalid_report" | "invalid_request" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_segments" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_stream_layout" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_width" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "dav_needs_https" | "files_not_writable" | "forbidden" | "forbidden_origin" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "public_url_mismatch" | "recent_sign_in_required" | "device_sign_in_not_found" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "session_not_found" | "unknown_preference" | "body_timeout" | "already_running" | "already_set_up" | "client_has_dependents" | "client_in_use" | "client_is_public" | "detection_off" | "device_sign_in_approved" | "device_sign_in_pending" | "download_client_name_taken" | "email_taken" | "export_off" | "folder_taken" | "format_in_naming" | "format_name_taken" | "frames_unreadable" | "grab_closed" | "grab_exists" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "issuer_has_links" | "issuer_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "library_busy" | "library_exists" | "no_download_client" | "no_playable_file" | "no_profile" | "not_failed" | "not_builtin_client" | "not_in_library" | "not_pausable" | "not_paused" | "not_probed" | "not_runnable" | "not_running" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "pause_unsupported" | "profile_in_use" | "profile_name_taken" | "provider_has_dependents" | "provider_label_taken" | "public_url_required" | "reauthentication_required" | "request_exists" | "request_state" | "signin_provider_off" | "too_many_secrets" | "torrent_client_exists" | "user_in_room" | "username_taken" | "body_too_large" | "unsupported_media_type" | "bad_name" | "cannot_play" | "field_not_for_mode" | "mode_fixed" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "signin_provider_unreachable" | "no_providers" | "preparing" | "signin_busy" | "source_unavailable" | "transcode_busy" | "unhealthy";
+        ErrorCode: "dotted_setting_name" | "empty_patch" | "invalid_access" | "invalid_after" | "invalid_audio" | "invalid_client" | "invalid_client_field" | "invalid_client_name" | "invalid_client_version" | "invalid_collection_id" | "invalid_cursor" | "invalid_dependents" | "invalid_device" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_offset" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_player_report" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_provider_field" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_release_name" | "invalid_removal" | "invalid_replacement" | "invalid_report" | "invalid_request" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_segments" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_stream_layout" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_width" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "dav_needs_https" | "files_not_writable" | "forbidden" | "forbidden_origin" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "public_url_mismatch" | "recent_sign_in_required" | "device_sign_in_not_found" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "session_not_found" | "unknown_preference" | "body_timeout" | "already_running" | "already_set_up" | "client_has_dependents" | "client_in_use" | "client_is_public" | "detection_off" | "device_sign_in_approved" | "device_sign_in_pending" | "download_client_name_taken" | "email_taken" | "export_off" | "folder_taken" | "format_in_naming" | "format_name_taken" | "frames_unreadable" | "grab_closed" | "grab_exists" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "issuer_has_links" | "issuer_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "library_busy" | "library_exists" | "no_download_client" | "no_playable_file" | "no_profile" | "not_failed" | "not_builtin_client" | "not_in_library" | "not_outside_job" | "not_pausable" | "not_paused" | "not_probed" | "not_runnable" | "not_running" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "pause_unsupported" | "profile_in_use" | "profile_name_taken" | "provider_has_dependents" | "provider_label_taken" | "public_url_required" | "reauthentication_required" | "request_exists" | "request_state" | "signin_provider_off" | "too_many_secrets" | "torrent_client_exists" | "user_in_room" | "username_taken" | "body_too_large" | "unsupported_media_type" | "bad_name" | "cannot_play" | "field_not_for_mode" | "mode_fixed" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "signin_provider_unreachable" | "no_providers" | "preparing" | "signin_busy" | "source_unavailable" | "transcode_busy" | "unhealthy";
         User: {
             id: string;
             username: string;
@@ -11832,6 +11866,8 @@ export interface components {
             client_id: string | null;
             /** @description The open grab that follows the job. */
             grab_id: string | null;
+            /** @description Another app added it (the SABnzbd API or the WebDAV share). Only such a job is removed by `deleteDownloaderJob`. */
+            outside: boolean;
             name: string;
             category: string;
             /**
@@ -17486,6 +17522,40 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             /** @description The client is an external one, not a built-in downloader (`not_builtin_client`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteDownloaderJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description The job's id (`UsenetJob.id`). */
+                job: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The job is gone. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The job is one of kownip's own downloads (`not_outside_job`). */
             409: {
                 headers: {
                     [name: string]: unknown;

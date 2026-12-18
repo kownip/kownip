@@ -206,7 +206,8 @@ matching tab.
   (`StatusStrip`, from `GET .../live` every 2 seconds: in download mode the pause pill with its lengths and the
   limit; the speed with a `Sparkline`; what is left and free space, or the streams playing; the Settings button at its
   end) and the tabs (`SettingsTabs`, `?part=`). Usenet download: **Queue** (a `dl-table`, a row opens to its detail;
-  `?job=<id>` opens it, scrolls to it and lights it once), **Accounts** (a card for each account in priority order,
+  `?job=<id>` opens it, scrolls to it and lights it once; a download another app added, through the SABnzbd API or the
+  WebDAV share, says so there and has **Remove**, `useJobRemove`), **Accounts** (a card for each account in priority order,
   Primary, Fallback 1…, with "Shares load with" at equal priority), **Warnings** (a count after the tab), **Status**.
   Usenet on demand: **Streams** (a summary line, then the checks), **Accounts**, **Warnings**, **Status**; no pause
   and no limit. Torrent: **Torrents**, **Status**. The **Settings** button opens

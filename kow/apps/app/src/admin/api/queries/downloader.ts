@@ -81,6 +81,15 @@ export const useResume = (id: string) => {
   })
 }
 
+/** Remove a job of one downloader that another app added (`outside`). */
+export const useRemoveJob = (id: string) => {
+  const refresh = useRefreshDownloader()
+  return useMutation({
+    mutationFn: (job: string) => api.delete('/api/v1/admin/download-clients/{id}/jobs/{job}', { path: { id, job } }),
+    onSuccess: refresh,
+  })
+}
+
 /** The ids of the built-in clients: a download of one of them has a place on that downloader's page. */
 export function useDownloaderIds(): ReadonlySet<string> {
   const clients = useClients()

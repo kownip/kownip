@@ -213,6 +213,17 @@ pub(super) async fn download_clients() -> Report {
     );
     g.send(get(live).p("id", &news), 200).await;
     g.send(get(live).p("id", "nope"), 404).await;
+
+    // A job another app added is removed here, one of kownip's own is not.
+    let outside = engine
+        .add(&nzb, "Gate.Show", "tv", false, Verify::Header)
+        .expect("a job");
+    let own = queue["jobs"][0]["id"].as_str().expect("id");
+    let job = "/api/v1/admin/download-clients/{id}/jobs/{job}";
+    let remove = |id: &str, name: &str| delete(job).p("id", id).p("job", name);
+    g.send(remove(&grabber, own), 409).await;
+    g.send(remove(&grabber, &outside), 204).await;
+    g.send(remove(&grabber, &outside), 404).await;
     let list = g.send(get("/api/v1/admin/downloaders"), 200).await.json;
     let ids: Vec<&str> = list["items"]
         .as_array()

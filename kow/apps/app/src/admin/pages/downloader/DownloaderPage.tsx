@@ -111,11 +111,11 @@ function Body({ client, live, stale, retry, retrying }: { client: Downloader; li
     }
     switch (panel as Part) {
       case 'streams':
-        return <StreamsTab usenet={live} job={job} />
+        return <StreamsTab usenet={live} client={client.name} job={job} />
       case 'accounts': return <AccountsTab usenet={live} onRetry={retry} retrying={retrying} onEdit={(id) => link.editAccount(id)} />
       case 'warnings': return <WarningsTab usenet={live} />
       case 'status': return <UsenetStatusTab usenet={live} />
-      default: return <QueueTab usenet={live} job={job} />
+      default: return <QueueTab usenet={live} client={client.name} job={job} />
     }
   }
 

@@ -7,8 +7,7 @@
 //! are at `/dav/content/<category>/<name>/`. An app of the SABnzbd API imports from a
 //! folder on disk, so its jobs go to clients in download mode only ([`Way`]).
 //!
-//! A job belongs to another app when it is in none of kownip's own categories
-//! and no grab names it.
+//! [`outside_jobs`] says which jobs belong to another app.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -17,6 +16,7 @@ use std::sync::{Arc, RwLock};
 use moss_acquisition::clients::model::ClientSettings;
 use moss_acquisition::clients::store::{Store as ClientStore, Stored};
 use moss_acquisition::grab::{self, client_order, FetchedNzb, GrabError};
+use moss_acquisition::outside_jobs::{self, own_categories};
 use moss_acquisition::tags;
 use moss_download::engine_usenet::{
     files_in, safe, split_name, DownloaderConfig, JobEntry, JobFile, JobState, Passwords,
@@ -38,9 +38,6 @@ const RESERVED: [&str; 2] = [".jobs", "patches"];
 /// The longest job name, in bytes: a folder name holds 255, with room for the
 /// number of a second job of the name.
 const MAX_NAME: usize = 240;
-
-/// How many ids one query asks for.
-const IDS_PER_QUERY: usize = 500;
 
 /// A failure to read the database or the downloaders.
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
@@ -239,31 +236,11 @@ impl Jobs {
 
     /// The jobs other apps added, the oldest first.
     pub async fn outside(&self) -> Result<Vec<Job>, Error> {
-        let own = own_categories(&self.usenet_clients().await?);
         let mut jobs = self.all().await;
-        jobs.retain(|job| !own.contains(&job.entry.job.category));
-        let ids: Vec<&str> = jobs.iter().map(Job::id).collect();
-        let grabbed = self.grabbed(&ids).await?;
-        jobs.retain(|job| !grabbed.contains(job.id()));
+        let named = jobs.iter().map(|j| (j.id(), j.entry.job.category.as_str()));
+        let outside = outside_jobs::outside(&self.clients, named).await?;
+        jobs.retain(|job| outside.contains(job.id()));
         Ok(jobs)
-    }
-
-    /// Which of `ids` are jobs of grabs.
-    async fn grabbed(&self, ids: &[&str]) -> Result<HashSet<String>, Error> {
-        let db = self.clients.db();
-        let mut found = HashSet::new();
-        for ids in ids.chunks(IDS_PER_QUERY) {
-            let marks = vec!["?"; ids.len()].join(", ");
-            let sql = format!("SELECT client_item_id FROM grabs WHERE client_item_id IN ({marks})");
-            let mut query = db.query(&sql);
-            for id in ids {
-                query = query.bind(*id);
-            }
-            for row in query.fetch_all(&db).await? {
-                found.insert(row.get("client_item_id")?);
-            }
-        }
-        Ok(found)
     }
 
     /// Adds `nzb` as a job named `name` (an `.nzb` ending is dropped) in
@@ -389,14 +366,6 @@ impl Jobs {
         }
         removed
     }
-}
-
-/// The categories kownip's own downloads go to.
-fn own_categories(clients: &[Stored<ClientSettings>]) -> HashSet<String> {
-    clients
-        .iter()
-        .map(|c| c.connection().category().to_string())
-        .collect()
 }
 
 /// The category names in the setting `text`: separated by commas, each a name

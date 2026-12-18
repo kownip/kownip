@@ -12,7 +12,7 @@ type Column = 'name' | 'open' | 'read' | 'speed'
 
 /** An on-demand downloader's open streams, the one reading now first, and under them the checks of releases kownip
     grabbed, while there are any. `job` is a check a link named. */
-export function StreamsTab({ usenet: u, job }: { usenet: UsenetSnapshot; job?: string }) {
+export function StreamsTab({ usenet: u, client, job }: { usenet: UsenetSnapshot; client: string; job?: string }) {
   const prefs = useTablePrefs(DOWNLOADER_STREAMS_TABLE, [])
   const now = useNow(1000)
   const checksId = useId()
@@ -61,7 +61,7 @@ export function StreamsTab({ usenet: u, job }: { usenet: UsenetSnapshot; job?: s
       {(u.jobs.length > 0 || job) && (
         <section className="dlr-checks" aria-labelledby={checksId}>
           <h3 id={checksId} className="kow-set-group-title">Checks</h3>
-          <QueueTab usenet={u} job={job} label="Checks"
+          <QueueTab usenet={u} client={client} job={job} label="Checks"
             empty="Nothing is being checked. A release that kownip grabs is checked here before its files are added to the library." />
         </section>
       )}

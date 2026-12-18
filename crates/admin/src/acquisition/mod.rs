@@ -21,7 +21,8 @@
 //! - `GET /api/v1/admin/downloaders`, `GET /api/v1/admin/download-clients/{id}/live`:
 //!   what each built-in downloader is doing now; `PUT`, `DELETE
 //!   /api/v1/admin/download-clients/{id}/pause`: a download-mode downloader's
-//!   pause (see `downloader.rs`).
+//!   pause; `DELETE .../download-clients/{id}/jobs/{job}`: a job another app added
+//!   (see `downloader.rs`).
 //! - `POST /api/v1/admin/download-client-tests`: version and output folders.
 //! - `GET`, `POST /api/v1/admin/grabs`: the newest grabs; send a release to
 //!   a client (see [`grabs`]).
@@ -519,6 +520,11 @@ impl Handler {
                 "DELETE /api/v1/admin/download-clients/{id}/pause",
                 Level::Admin,
                 downloader::delete_pause,
+            )
+            .add(
+                "DELETE /api/v1/admin/download-clients/{id}/jobs/{job}",
+                Level::Admin,
+                downloader::delete_job,
             )
             .add(
                 "POST /api/v1/admin/download-client-tests",

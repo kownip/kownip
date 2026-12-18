@@ -2266,6 +2266,41 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/admin/download-clients/{id}/jobs/{job}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - name: job
+        in: path
+        required: true
+        description: The job's id (`UsenetJob.id`).
+        schema: { type: string }
+    delete:
+      operationId: deleteDownloaderJob
+      summary: Remove a job another app added
+      description: |
+        Removes a job of a built-in Usenet client that another app added
+        through the SABnzbd API or the WebDAV share (`UsenetJob.outside`),
+        and deletes what it wrote to the downloads folder. One of kownip's
+        own downloads is 409 `not_outside_job`: it is removed with its grab
+        (`DELETE /api/v1/admin/grabs/{id}`).
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "204":
+          description: The job is gone.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The job is one of kownip's own downloads (`not_outside_job`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /api/v1/admin/download-clients/{id}/pause:
     parameters:
       - $ref: "#/components/parameters/Id"
@@ -12113,7 +12148,7 @@ paths:
 
         An upload does not replace. A name a job of the category has is 409,
         so a client that sends a file again adds no second job. A job added
-        here is removed through the SABnzbd API (`sabnzbdApi`).
+        here is removed on its downloader's page (`deleteDownloaderJob`).
       tags: [admin]
       security: []
       parameters:
@@ -13808,6 +13843,7 @@ components:
         - `not_failed` (409): The task is not failed.
         - `not_builtin_client` (409): The download client is an external one, not a built-in downloader.
         - `not_in_library` (409): No library holds the title.
+        - `not_outside_job` (409): The job is one of kownip's own downloads; it is removed with its grab.
         - `not_pausable` (409): Only a built-in download client in `download` mode can pause.
         - `not_paused` (409): The job is not paused.
         - `not_probed` (409): The file has not been probed.
@@ -13990,6 +14026,7 @@ components:
         - not_failed
         - not_builtin_client
         - not_in_library
+        - not_outside_job
         - not_pausable
         - not_paused
         - not_probed
@@ -17376,13 +17413,14 @@ components:
     UsenetJob:
       type: object
       description: One job of a built-in Usenet downloader.
-      required: [id, client_id, grab_id, name, category, state, step, step_percent, total_bytes, remaining_bytes, rate_bytes_per_second, eta_seconds, articles, message, added_at, finished_at]
+      required: [id, client_id, grab_id, outside, name, category, state, step, step_percent, total_bytes, remaining_bytes, rate_bytes_per_second, eta_seconds, articles, message, added_at, finished_at]
       properties:
         id:
           type: string
           description: The job's id, which the grab keeps as its `client_item_id`.
         client_id: { type: [string, "null"], description: The client of the grab that follows the job. }
         grab_id: { type: [string, "null"], description: The open grab that follows the job. }
+        outside: { type: boolean, description: "Another app added it (the SABnzbd API or the WebDAV share). Only such a job is removed by `deleteDownloaderJob`." }
         name: { type: string }
         category: { type: string }
         state:
